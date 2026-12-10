@@ -72,6 +72,10 @@ describe('Bolaget capital operations', () => {
     const status = await ku31StatusGet.run(ctx, ku31StatusGet.input.parse({ income_year: '2026' }), { dryRun: false })
     expect(status).toMatchObject({ ok: true, data: { income_year: 2026, ready: true } })
     expect(ku31StatusGet.output.safeParse((status as { data: unknown }).data).success).toBe(true)
+    // The withdrawal's row id is the app's alone (the never-filed PATCH is UI only): the machine answer leaves it out.
+    expect((status as { data: { withdrawals: unknown[] } }).data.withdrawals).toEqual([
+      { specification_number: 2, identity: 'XXXXXXXX-5678', name: 'Bo Ek', party_id: null, last_in_file_at: '2027-01-10T09:00:00Z', withdrawn_in_file_at: null, never_filed: false },
+    ])
     expect(vi.mocked(loadKu31Status).mock.calls[0]![1]).toBe(2026)
   })
 

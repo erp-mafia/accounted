@@ -21,6 +21,7 @@ import { bookDividend, cancelDividend, createDividend, payDividend, recordLedger
 import { createShareholderContribution } from '@/lib/bolaget/capital/contributions'
 import { bookCapitalChange, createCapitalChange } from '@/lib/bolaget/capital/capital-changes'
 import { loadKu31Status } from '@/lib/bolaget/capital/ku31'
+import { kuWithdrawalsForApi } from '@/lib/bolaget/capital/ku-file-identifiers'
 import { loadCapitalView } from '@/lib/bolaget/capital/view'
 import { CapitalChangeBookBody, ContributionCounterAccount, DividendBookBody, DividendPayBody, KuWithdrawalOut } from '@/lib/bolaget/capital/schemas'
 import {
@@ -241,7 +242,11 @@ export const ku31StatusGet = defineOperation({
     visibility: 'search',
     keywords: ['ku31', 'kontrolluppgift utdelning', 'kontrolluppgifter', 'fåmansföretag', 'utdelning kontrolluppgift'],
   },
-  run: (ctx, input) => gated(ctx, async () => ({ ok: true, data: await loadKu31Status(ctx, input.income_year) })),
+  run: (ctx, input) =>
+    gated(ctx, async () => {
+      const status = await loadKu31Status(ctx, input.income_year)
+      return { ok: true, data: { ...status, withdrawals: kuWithdrawalsForApi(status.withdrawals) } }
+    }),
 })
 
 // ── Writes ───────────────────────────────────────────────────────────

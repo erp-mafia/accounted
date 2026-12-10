@@ -113,7 +113,7 @@ describe('Bolaget owner tax operations', () => {
       famansforetag: { value: true, confirmed: true },
       recipients: [{ party_id: PARTY, name: 'Anna Ek', identity: 'XXXXXXXX-1234', interest: 8_000, tax_withheld: 2_400, reported_interest: 8_000, reported_tax: 2_400, delagare: true, expected_tax: 2_400, reason: null }],
       legal_person_interest: 0,
-      withdrawals: [],
+      withdrawals: [{ id: 'w1', specification_number: 3, identity: 'XXXXXXXX-5678', name: 'Bo Ek', party_id: null, last_in_file_at: '2027-01-10T09:00:00Z', withdrawn_in_file_at: null, never_filed: true }],
       contact: { name: null, phone: null, email: null },
       blockers: [{ code: 'KU20_CONTACT_MISSING', message_sv: 'x' }],
       warnings: [],
@@ -121,6 +121,10 @@ describe('Bolaget owner tax operations', () => {
     })
     const status = await ku20StatusGet.run(ctx, ku20StatusGet.input.parse({ income_year: '2026' }), { dryRun: false })
     expect(ku20StatusGet.output.safeParse((status as { data: unknown }).data).success).toBe(true)
+    // The withdrawal's row id is the app's alone (the never-filed PATCH is UI only): the machine answer leaves it out.
+    expect((status as { data: { withdrawals: unknown[] } }).data.withdrawals).toEqual([
+      { specification_number: 3, identity: 'XXXXXXXX-5678', name: 'Bo Ek', party_id: null, last_in_file_at: '2027-01-10T09:00:00Z', withdrawn_in_file_at: null, never_filed: true },
+    ])
   })
 
   it('never takes a personnummer: the inputs are strict', () => {

@@ -298,7 +298,7 @@ describe('/api/bolaget/capital/ku31/{year}', () => {
   })
 
   it('downloads the file as XML, and refuses with the blockers when not ready', async () => {
-    vi.mocked(generateKu31File).mockResolvedValueOnce({ ok: true, data: { filename: 'KU31_2026_5560000001.xml', xml: '<?xml version="1.0"?><Skatteverket/>', recipients: 1, total_reported: 1 } })
+    vi.mocked(generateKu31File).mockResolvedValueOnce({ ok: true, data: { filename: 'KU31_2026_5560000001.xml', xml: '<?xml version="1.0"?><Skatteverket/>', recipients: 1, withdrawals: 0, total_reported: 1 } })
     const file = await getKu31File(req('/api/bolaget/capital/ku31/2026/file', undefined, 'GET'), yearParams('2026'))
     expect(file.status).toBe(200)
     expect(file.headers.get('Content-Type')).toContain('application/xml')

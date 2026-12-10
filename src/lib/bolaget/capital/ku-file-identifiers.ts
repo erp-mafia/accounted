@@ -149,6 +149,15 @@ export async function loadKuWithdrawals(companyId: string, form: KuForm, year: n
 }
 
 /**
+ * The withdrawals as the v1 API and MCP answer them: without the row id. Only
+ * the app acts on a withdrawal (PATCH /api/bolaget/capital/ku-withdrawals/{id}
+ * is UI only), so the machine surface gets no id it could not use.
+ */
+export function kuWithdrawalsForApi(withdrawals: readonly KuWithdrawal[]): Array<Omit<KuWithdrawal, 'id'>> {
+  return withdrawals.map(({ id: _id, ...withdrawal }) => withdrawal)
+}
+
+/**
  * The borttag a file with these recipients carries, with the personnummer
  * decrypted for the file: every withdrawal not said never filed. Null when a
  * stored personnummer does not read (the file cannot carry its borttag).

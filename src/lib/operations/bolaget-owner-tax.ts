@@ -22,6 +22,7 @@ import { createOwnerLoan, setLoanInterest, updateOwnerLoan } from '@/lib/bolaget
 import { loadOwnerLoansView } from '@/lib/bolaget/owner-tax/loans-view'
 import { K10InputsBody, LoanInterestBody, OwnerLoanCreateBody, OwnerLoanUpdateBody } from '@/lib/bolaget/owner-tax/schemas'
 import { KuWithdrawalOut } from '@/lib/bolaget/capital/schemas'
+import { kuWithdrawalsForApi } from '@/lib/bolaget/capital/ku-file-identifiers'
 import { DEFAULT_LOAN_ACCOUNTS, LOAN_DIRECTIONS, LOAN_EXCEPTIONS, LOAN_KINDS, LOAN_RELATIONS, LOAN_STATUSES } from '@/lib/bolaget/owner-tax/types'
 import { defineOperation, type OperationContext, type OperationOutcome } from './types'
 import { stagedTitle, mapTitleText } from '@/lib/pending-operations/staged-title'
@@ -347,7 +348,11 @@ export const ku20StatusGet = defineOperation({
     visibility: 'search',
     keywords: ['ku20', 'kontrolluppgift ränta', 'ränta aktieägarlån', 'ränteinkomst', 'kontrolluppgifter'],
   },
-  run: (ctx, input) => gated(ctx, async () => ({ ok: true, data: await loadKu20Status(ctx, input.income_year) })),
+  run: (ctx, input) =>
+    gated(ctx, async () => {
+      const status = await loadKu20Status(ctx, input.income_year)
+      return { ok: true, data: { ...status, withdrawals: kuWithdrawalsForApi(status.withdrawals) } }
+    }),
 })
 
 // ── Writes ───────────────────────────────────────────────────────────
