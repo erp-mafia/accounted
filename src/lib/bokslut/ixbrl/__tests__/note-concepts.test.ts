@@ -50,8 +50,9 @@ describe('renderConceptTexts', () => {
 describe('the concepts the K3 notes carry', () => {
   const note1 = buildK3RedovisningsPrinciper({ hasComponents: true, deferredTax: 'none', hasCapitalizedLease: false })
   const note1Concepts = new Set((note1.conceptTexts ?? []).map((part) => part.concept))
-  const matrixConcepts = DISCLOSURE_REQUIREMENTS.filter((entry) => entry.placement !== 'management_report' && entry.concept).map(
-    (entry) => entry.concept as string,
+  // The requirement's concept and the ones its choices name (not.avvikelser).
+  const matrixConcepts = DISCLOSURE_REQUIREMENTS.filter((entry) => entry.placement !== 'management_report').flatMap(
+    (entry) => [entry.concept, ...(entry.choices ?? []).map((choice) => choice.concept)].filter((concept): concept is string => Boolean(concept)),
   )
 
   it('are text concepts of the K3 registry, each in the year’s context', () => {

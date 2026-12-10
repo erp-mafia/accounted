@@ -435,18 +435,43 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'not.avvikelser',
     code: 'AR-K3-NOTE-DEPARTURES',
     title: 'Avvikelser från redovisningsprinciper',
-    concept: 'RedovisningsprinciperAvvikelserGrundlaggandePrinciper',
-    sources: ['ÅRL 2 kap. 3 § tredje stycket', 'ÅRL 2 kap. 4 § andra stycket', 'ÅRL 5 kap. 5 §'],
+    // ÅRL 2 kap. 3 § has two stycken; the second is the deviation from
+    // allmänna råd or rekommendationer (riksdagen's consolidated text; K3
+    // chapter 3 quotes it as "andra stycket").
+    sources: ['ÅRL 2 kap. 3 § andra stycket', 'ÅRL 2 kap. 4 § andra stycket', 'ÅRL 5 kap. 5 §'],
     frameworks: K3,
     sizes: ALL_SIZES,
     placement: 'note',
     producer: 'typed',
     question:
-      'Har företaget avvikit från en grundläggande redovisningsprincip (ÅRL 2 kap. 4 §) eller från en bestämmelse för att ge en rättvisande bild?',
+      'Har företaget avvikit från en grundläggande redovisningsprincip (ÅRL 2 kap. 4 §) eller från ett allmänt råd eller en rekommendation (ÅRL 2 kap. 3 §)?',
     textLabel: 'Ange skälen för avvikelsen och en bedömning av effekten på ställning och resultat.',
+    // The two deviations are two disclosures, each with its own concept in
+    // the K3 element list (rev 2026-08-31, sheet Noter): a deviation from a
+    // grundläggande princip (ÅRL 2 kap. 4 § andra stycket) is disclosed under
+    // ÅRL 5 kap. 5 § (RedovisningsprinciperAvvikelserGrundlaggandePrinciper),
+    // one from allmänna råd or rekommendationer under ÅRL 2 kap. 3 § andra
+    // stycket (RedovisningsprinciperAvvikelseAllmannaRadRekommendationer). The
+    // choice says which one the text is. An answer stored before the choices
+    // existed names none and is asked again.
+    choices: [
+      {
+        value: 'grundlaggande_princip',
+        label: 'Från en grundläggande redovisningsprincip (ÅRL 2 kap. 4 §)',
+        text: null,
+        concept: 'RedovisningsprinciperAvvikelserGrundlaggandePrinciper',
+      },
+      {
+        value: 'allmant_rad',
+        label: 'Från ett allmänt råd eller en rekommendation (ÅRL 2 kap. 3 §)',
+        text: null,
+        concept: 'RedovisningsprinciperAvvikelseAllmannaRadRekommendationer',
+      },
+    ],
     applicability: () => 'ask',
     render: (_ctx, answer) => text(answer),
-    missingMessage: 'Ange om företaget har avvikit från en grundläggande redovisningsprincip (ÅRL 5 kap. 5 §).',
+    missingMessage:
+      'Ange om företaget har avvikit från en grundläggande redovisningsprincip (ÅRL 5 kap. 5 §) eller från ett allmänt råd eller en rekommendation (ÅRL 2 kap. 3 §).',
   },
   {
     id: 'not.principbyte',

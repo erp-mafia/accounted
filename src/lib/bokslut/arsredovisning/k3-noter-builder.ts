@@ -65,25 +65,34 @@ export function buildK3RedovisningsPrinciper(params: {
 }): NoteEntry {
   const { hasComponents, deferredTax, hasCapitalizedLease, holdsLand = false } = params
   const sides = params.deferredTaxSides ?? { liability: true, asset: false }
-  // The statement of the law and the normgivning applied, then the general
-  // valuation and depreciation text: one RedovisningsVarderingsprinciper
-  // fact in the iXBRL document, as the general valuation text is in
-  // Bolagsverket's K3 example 3.
+  // Every paragraph carries the most detailed concept the K3 taxonomy has
+  // for what it says (Tillämpningsanvisning iXBRL §2.3.2), read off the
+  // concepts' documentation in the K3 element list (rev 2026-08-31, sheet
+  // Noter), as in Bolagsverket's K3 example 3: there the framework and the
+  // general valuation sentences are the RedovisningsVarderingsprinciper
+  // fact, and almost the same depreciation sentence as below
+  // (anskaffningsvärde less accumulated depreciation, linear, land not
+  // depreciated) is a
+  // RedovisningsprinciperAvskrivningMateriellaAnlaggningstillgangar fact.
+  // The depreciation sentences are a paragraph of their own, so each fact
+  // holds whole paragraphs.
   const general: string[] = [
     'Årsredovisningen är upprättad i enlighet med Årsredovisningslagen (1995:1554) och Bokföringsnämndens allmänna råd BFNAR 2012:1 Årsredovisning och koncernredovisning (K3).',
-    'Värderingsprinciper: Tillgångar och skulder värderas till anskaffningsvärde om inget annat anges. Materiella anläggningstillgångar redovisas till anskaffningsvärde med avdrag för ackumulerade avskrivningar och eventuella nedskrivningar. Avskrivning sker linjärt över tillgångens bedömda nyttjandeperiod.' +
+    'Värderingsprinciper: Tillgångar och skulder värderas till anskaffningsvärde om inget annat anges.',
+  ]
+  const depreciation: string[] = [
+    'Materiella anläggningstillgångar redovisas till anskaffningsvärde med avdrag för ackumulerade avskrivningar och eventuella nedskrivningar. Avskrivning sker linjärt över tillgångens bedömda nyttjandeperiod.' +
       (holdsLand ? ` ${MARK_NOT_DEPRECIATED}` : ''),
   ]
   if (hasComponents) {
-    general.push(
+    depreciation.push(
       'Komponentavskrivning: Materiella anläggningstillgångar med betydande komponenter som har väsentligt olika nyttjandeperioder delas upp och varje komponent skrivs av separat. Anskaffningsvärdet fördelas på komponenterna baserat på relativ andel av tillgångens värde.',
     )
   }
-  // Every other paragraph with the most detailed concept the K3 taxonomy has
-  // for what it says (Tillämpningsanvisning iXBRL §2.3.2), read off the
-  // concepts' documentation in the K3 element list (rev 2026-08-31, sheet
-  // Noter).
-  const paragraphs: NoteConceptText[] = general.map((text) => ({ concept: 'RedovisningsVarderingsprinciper', text }))
+  const paragraphs: NoteConceptText[] = [
+    ...general.map((text) => ({ concept: 'RedovisningsVarderingsprinciper', text })),
+    ...depreciation.map((text) => ({ concept: 'RedovisningsprinciperAvskrivningMateriellaAnlaggningstillgangar', text })),
+  ]
   // The uppskjuten skatt and leasing paragraphs below describe what the
   // BOOKS show, never a policy the document cannot back up. No code
   // capitalizes leases, so every lease is expensed as operational under the

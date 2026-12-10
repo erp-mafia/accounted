@@ -96,7 +96,7 @@ describe('applyK3Disclosures', () => {
       context({
         'pr.varulager': { choice: 'fifo' },
         'fb.externa_faktorer': { applies: true, text: 'Höjda räntor har ökat räntekostnaderna.' },
-        'not.avvikelser': { applies: true, text: 'Skälen för avvikelsen.' },
+        'not.avvikelser': { applies: true, choice: 'grundlaggande_princip', text: 'Skälen för avvikelsen.' },
         'not.handelser_efter_balansdagen': { applies: false },
       }),
       eligibility('smaller'),
@@ -129,7 +129,7 @@ describe('applyK3Disclosures', () => {
       value,
       context({
         'pr.varulager': { choice: 'fifo' },
-        'not.avvikelser': { applies: true, text: 'Skälen för avvikelsen.' },
+        'not.avvikelser': { applies: true, choice: 'grundlaggande_princip', text: 'Skälen för avvikelsen.' },
         'not.handelser_efter_balansdagen': { applies: false },
       }),
       eligibility('smaller'),
@@ -146,6 +146,37 @@ describe('applyK3Disclosures', () => {
     expect(avvikelser.body).toBe('Skälen för avvikelsen.')
     expect(medelantal.concept).toBeUndefined()
     expect(handelser.concept).toBe('NotVasentligaHandelserRakenskapsaretsSlut')
+  })
+
+  it('tags a deviation with the concept of the provision the company deviated from', () => {
+    const deviation = (choice: string | undefined) => {
+      const value = report()
+      const evaluations = applyK3Disclosures(
+        value,
+        context({
+          'pr.varulager': { choice: 'fifo' },
+          'not.avvikelser': { applies: true, ...(choice ? { choice } : {}), text: 'Skälen för avvikelsen.' },
+        }),
+        eligibility('smaller'),
+        profile,
+        'not_first',
+      )
+      return {
+        evaluation: evaluations.find((e) => e.id === 'not.avvikelser'),
+        note: value.noter.find((note) => note.title === 'Avvikelser från redovisningsprinciper'),
+      }
+    }
+    // ÅRL 5 kap. 5 §: a deviation from a grundläggande princip (ÅRL 2 kap. 4 § andra stycket).
+    expect(deviation('grundlaggande_princip').note?.concept).toBe('RedovisningsprinciperAvvikelserGrundlaggandePrinciper')
+    // ÅRL 2 kap. 3 § andra stycket: a deviation from allmänna råd or rekommendationer.
+    const fromGuidance = deviation('allmant_rad')
+    expect(fromGuidance.note?.concept).toBe('RedovisningsprinciperAvvikelseAllmannaRadRekommendationer')
+    expect(fromGuidance.note?.body).toBe('Skälen för avvikelsen.')
+    // Without the choice nothing says which disclosure the text is: the note waits for it.
+    const unsaid = deviation(undefined)
+    expect(unsaid.evaluation?.status).toBe('missing')
+    expect(unsaid.evaluation?.concept).toBeNull()
+    expect(unsaid.note).toBeUndefined()
   })
 
   it('takes a note 1 the user rewrote as one part of the general principles concept', () => {

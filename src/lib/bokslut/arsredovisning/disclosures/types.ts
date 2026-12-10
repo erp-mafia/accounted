@@ -55,6 +55,12 @@ export interface DisclosureChoice {
    * well; an empty string prints nothing (an answer, not a disclosure).
    */
   text: string | null
+  /**
+   * The K3 taxonomy concept the printed text is tagged with when this
+   * choice is made, in place of the requirement's: the choice says what the
+   * text discloses.
+   */
+  concept?: string
 }
 
 /**
@@ -88,7 +94,7 @@ export interface DisclosureRequirement {
   /**
    * The K3 taxonomy concept the printed text is tagged with in iXBRL, where
    * one exists: the förvaltningsberättelse's (fdr), or the principles' and
-   * notes' (fdisc).
+   * notes' (fdisc). A choice may name its own (DisclosureChoice.concept).
    */
   concept?: string
   /** The law and the K3 points behind it. */

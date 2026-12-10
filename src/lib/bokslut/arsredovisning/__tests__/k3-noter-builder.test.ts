@@ -139,16 +139,30 @@ describe('buildK3RedovisningsPrinciper', () => {
 
   it('carries each paragraph with the concept the iXBRL document tags it with, the body their text', () => {
     const note = principles({ hasComponents: true })
-    expect(note.conceptTexts?.map((part) => [part.concept, part.text.split(':')[0]])).toEqual([
-      ['RedovisningsVarderingsprinciper', 'Årsredovisningen är upprättad i enlighet med Årsredovisningslagen (1995'],
-      ['RedovisningsVarderingsprinciper', 'Värderingsprinciper'],
-      ['RedovisningsVarderingsprinciper', 'Komponentavskrivning'],
-      ['RedovisningsprinciperSkatter', 'Uppskjuten skatt'],
-      ['RedovisningsprinciperIntakter', 'Intäktsredovisning'],
-      ['RedovisningsprinciperLeasing', 'Leasing'],
-      ['RedovisningsprinciperFinansiellaInstrument', 'Finansiella instrument'],
+    expect(note.conceptTexts?.map((part) => [part.concept, part.text.split(' ').slice(0, 2).join(' ')])).toEqual([
+      ['RedovisningsVarderingsprinciper', 'Årsredovisningen är'],
+      ['RedovisningsVarderingsprinciper', 'Värderingsprinciper: Tillgångar'],
+      ['RedovisningsprinciperAvskrivningMateriellaAnlaggningstillgangar', 'Materiella anläggningstillgångar'],
+      ['RedovisningsprinciperAvskrivningMateriellaAnlaggningstillgangar', 'Komponentavskrivning: Materiella'],
+      ['RedovisningsprinciperSkatter', 'Uppskjuten skatt:'],
+      ['RedovisningsprinciperIntakter', 'Intäktsredovisning: Intäkter'],
+      ['RedovisningsprinciperLeasing', 'Leasing: Samtliga'],
+      ['RedovisningsprinciperFinansiellaInstrument', 'Finansiella instrument:'],
     ])
     expect(note.body).toBe(note.conceptTexts?.map((part) => part.text).join('\n\n'))
+  })
+
+  it('tags the framework and the general valuation sentence as the general principles and the depreciation of materiella anläggningstillgångar with its own concept, as K3 example 3 does', () => {
+    const note = buildK3RedovisningsPrinciper({ hasComponents: false, deferredTax: 'none', hasCapitalizedLease: false, holdsLand: true })
+    const textsOf = (concept: string) =>
+      note.conceptTexts?.filter((part) => part.concept === concept).map((part) => part.text)
+    expect(textsOf('RedovisningsVarderingsprinciper')).toEqual([
+      'Årsredovisningen är upprättad i enlighet med Årsredovisningslagen (1995:1554) och Bokföringsnämndens allmänna råd BFNAR 2012:1 Årsredovisning och koncernredovisning (K3).',
+      'Värderingsprinciper: Tillgångar och skulder värderas till anskaffningsvärde om inget annat anges.',
+    ])
+    expect(textsOf('RedovisningsprinciperAvskrivningMateriellaAnlaggningstillgangar')).toEqual([
+      'Materiella anläggningstillgångar redovisas till anskaffningsvärde med avdrag för ackumulerade avskrivningar och eventuella nedskrivningar. Avskrivning sker linjärt över tillgångens bedömda nyttjandeperiod. Mark skrivs inte av.',
+    ])
   })
 
   it('carries no Skatter part when the deferred-tax paragraph is left out', () => {
