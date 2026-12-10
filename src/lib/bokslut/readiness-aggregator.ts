@@ -21,6 +21,7 @@ import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
 import { frameworkForYear } from '@/lib/bokslut/framework-for-year'
 import { loadK3FirstYearTransition } from '@/lib/bokslut/arsredovisning/k3-first-year'
 import { loadK3DeferredTaxRefusals } from '@/lib/bokslut/arsredovisning/k3-deferred-tax'
+import { isOutsideSupportCode } from '@/lib/bokslut/arsredovisning/flow/issues'
 import { k3TransitionHref } from '@/lib/bokslut/k3-transition/transition'
 
 const log = createLogger('bokslut-readiness')
@@ -331,9 +332,11 @@ async function startPeriodChecks(
   // refuses the year otherwise (AR-K3-DEFERRED-TAX-NOT-COMPUTED,
   // AR-K3-DEFERRED-TAX-MISMATCH, AR-K3-TAX-PLAN-MISSING), a first K3 year
   // after K2 included, whose transition books the opening deferred tax
-  // unless the 35.27 relief is chosen (k3-deferred-tax.ts). The same
-  // decision, read while the year is open, so the year is not closed past
-  // it. A warning, never a blocker: a failed read costs only this reminder.
+  // unless the 35.27 relief is chosen, and which is outside what Accounted
+  // supports when it chose the relief and carries deferred tax
+  // (k3-deferred-tax.ts). The same decision, read while the year is open, so
+  // the year is not closed past it, nor its deferred tax posted unawares. A
+  // warning, never a blocker: a failed read costs only this reminder.
   const k3DeferredTaxReminderRead = (async (): Promise<BokslutReminder | null> => {
     try {
       if (!(await openK3YearRead)) return null
@@ -344,7 +347,9 @@ async function startPeriodChecks(
         severity: 'warning',
         message: [
           ...refusals.flatMap((issue) => [issue.message, issue.remediation]),
-          'Gör det innan räkenskapsåret stängs: årsredovisningen enligt K3 kräver det.',
+          refusals.every((issue) => isOutsideSupportCode(issue.code))
+            ? 'Ta ställning till det innan räkenskapsåret stängs: bokslutet föreslår årets uppskjutna skatt i steget Dispositioner och bokför den över resultaträkningen.'
+            : 'Gör det innan räkenskapsåret stängs: årsredovisningen enligt K3 kräver det.',
         ]
           .filter(Boolean)
           .join(' '),

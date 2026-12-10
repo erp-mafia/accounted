@@ -4,6 +4,9 @@
  * 35.11), unless the relief in 35.27 is chosen, and the year-end's deferred
  * tax step measures the year's change from what the ledger holds, the
  * transition included, so 8940 carries only the change after it (29.22).
+ * Under the relief the step computes the balansdag all the same, and the
+ * årsredovisning refuses a year that carries deferred tax: K3 does not
+ * settle whether it goes through the result (29.22) or equity (35.11).
  * Run here through the real step, the K3 årsredovisning's reading of it and
  * its scope checks, and what the close warns of; only the ledger's figures
  * are planted.
@@ -37,7 +40,23 @@ const TRANSITION: Voucher = { id: 'je-k3', source_type: 'system', accounts: ['20
 /** The year's own deferred tax, as the step posts it (commit_deferred_tax). */
 const YEARS_POSTING: Voucher = { id: 'je-deferred', source_type: 'year_end', accounts: ['8940', '2240'] }
 
-function books(input: { vouchers: Voucher[]; inputsSaved: boolean }) {
+/** The transition committed on the year: its voucher, or none under the relief, which books no deferred tax. */
+function transitionRow(relief: boolean) {
+  return {
+    id: 'k3-transition', company_id: CO, fiscal_period_id: FY2026.id, deferred_tax_relief: relief, relief_rules: [],
+    changed_principles: 'Byggnader skrivs av per komponent.', committed_at: '2026-01-15T00:00:00Z',
+    ...(relief
+      ? { journal_entry_id: null, opening_deferred_tax: 0, deferred_tax_items: [], journal_entry: null }
+      : {
+          journal_entry_id: TRANSITION.id,
+          opening_deferred_tax: 20_600,
+          deferred_tax_items: [{ kind: 'manual', label: 'Byggnad', carrying_amount: 1_100_000, tax_value: 1_000_000, temporary_difference: 100_000, tax_rate: 0.206, deferred_tax: 20_600 }],
+          journal_entry: { status: 'posted' },
+        }),
+  }
+}
+
+function books(input: { vouchers: Voucher[]; inputsSaved: boolean; relief?: boolean }) {
   return createRowsMockSupabase({
     fiscal_periods: [{
       ...FY2026, company_id: CO, opening_balance_entry_id: null, is_closed: false, locked_at: null, closing_entry_id: null, closed_externally: false,
@@ -55,6 +74,7 @@ function books(input: { vouchers: Voucher[]; inputsSaved: boolean }) {
       : [],
     // No profile saved: the årsredovisning's own question stays unanswered.
     annual_report_profiles: [],
+    k3_transitions: [transitionRow(input.relief ?? false)],
     assets: [],
   }).supabase
 }
@@ -79,7 +99,7 @@ const refusals = async (supabase: ReturnType<typeof books>) =>
   (await loadK3DeferredTaxRefusals(supabase as never, CO, FY2026)).map((issue) => issue.code)
 
 /** The K3 scope checks of a first K3 year after K2 whose transition is booked, on the balance sheet the posting left. */
-async function scopeIssues(supabase: ReturnType<typeof books>, skatteskuld: number) {
+async function scopeIssues(supabase: ReturnType<typeof books>, skatteskuld: number, relief = false) {
   const tbRows = [{ account_number: '2240', closing_debit: 0, closing_credit: skatteskuld }]
   const deferredTax = await loadK3DeferredTaxState(supabase as never, CO, FY2026, tbRows, [])
   const { issues } = evaluateAnnualReportEligibility({
@@ -111,7 +131,7 @@ async function scopeIssues(supabase: ReturnType<typeof books>, skatteskuld: numb
       firstYear: 'after_k2',
       temporaryDifferenceHints: [],
       deferredTax,
-      transition: { this_year: true, earlier: false, year_name: null, committed: true },
+      transition: { this_year: true, earlier: false, year_name: null, committed: true, deferred_tax_relief: relief },
     },
   })
   return { deferredTax, issues }
@@ -160,20 +180,21 @@ describe('the uppskjuten skatt of the first K3 year after K2', () => {
     expect(await refusals(posted)).toEqual([])
   })
 
-  it('under the 35.27 relief books none at the transition, and the balansdag is computed under kapitel 29 all the same, its change in the result', async () => {
+  it('under the 35.27 relief books none at the transition and computes the balansdag under kapitel 29 all the same, and the årsredovisning refuses the year that carries it (K3 35.27, 29.22, 35.11)', async () => {
     ledgerHolds(0)
-    const saved = books({ vouchers: [], inputsSaved: true })
+    const saved = books({ vouchers: [], inputsSaved: true, relief: true })
     const built = await proposal(saved)
     expect(built?.snapshot).toMatchObject({ opening: 0, closing: 18_540, change: 18_540 })
     expect(built?.proposal?.lines).toEqual([
       expect.objectContaining({ account_number: '8940', debit_amount: 18_540, credit_amount: 0 }),
       expect.objectContaining({ account_number: '2240', debit_amount: 0, credit_amount: 18_540 }),
     ])
-    expect(await refusals(saved)).toEqual(['AR-K3-DEFERRED-TAX-MISMATCH'])
+    // Said before the close posts it, and not taken back by posting it.
+    expect(await refusals(saved)).toEqual(['AR-K3-DEFERRED-TAX-RELIEF-UNSUPPORTED'])
 
     ledgerHolds(18_540)
-    const posted = books({ vouchers: [YEARS_POSTING], inputsSaved: true })
-    expect((await scopeIssues(posted, 18_540)).issues).toEqual([])
-    expect(await refusals(posted)).toEqual([])
+    const posted = books({ vouchers: [YEARS_POSTING], inputsSaved: true, relief: true })
+    expect((await scopeIssues(posted, 18_540, true)).issues.map((issue) => issue.code)).toEqual(['AR-K3-DEFERRED-TAX-RELIEF-UNSUPPORTED'])
+    expect(await refusals(posted)).toEqual(['AR-K3-DEFERRED-TAX-RELIEF-UNSUPPORTED'])
   })
 })

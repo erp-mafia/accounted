@@ -170,7 +170,7 @@ export interface K3ScopeInput {
    * (facts.ts transition); null when none is started. Absent reads as none,
    * so a first K3 year after K2 fails closed.
    */
-  transition?: Pick<K3TransitionForYear, 'this_year' | 'earlier' | 'year_name' | 'committed'> | null
+  transition?: Pick<K3TransitionForYear, 'this_year' | 'earlier' | 'year_name' | 'committed' | 'deferred_tax_relief'> | null
 }
 
 export interface EvaluateAnnualReportEligibilityInput {
@@ -231,7 +231,9 @@ const PREVIOUS_YEAR_WITHOUT_FIGURES: Record<'missing' | PreviousYearGap, { reaso
  * both codes: the årsredovisning blocks on it (k3ScopeIssues) and the
  * bokslut warns on it before the close (k3-first-year.ts).
  */
-export function k3TransitionIssue(transition: K3ScopeInput['transition']): AnnualReportComplianceIssue | null {
+export function k3TransitionIssue(
+  transition: Pick<K3TransitionForYear, 'this_year' | 'earlier' | 'year_name' | 'committed'> | null | undefined,
+): AnnualReportComplianceIssue | null {
   if (transition?.this_year && transition.committed) return null
   const otherYear = transition?.year_name ? `räkenskapsåret ${transition.year_name}` : 'ett annat räkenskapsår'
   if (transition && !transition.this_year && transition.earlier && transition.committed) {
@@ -459,7 +461,19 @@ function throughTheStep(
  *     reaches, has a temporary difference nobody computed: an error. A
  *     year no plan can reach any more was declared without one, its book
  *     depreciation the deduction, and is not held to it, also once it is
- *     opened again (realPropertyAwaitingTaxPlan).
+ *     opened again (realPropertyAwaitingTaxPlan);
+ *   - a first K3 year whose transition chose the relief in 35.27 ("En
+ *     uppskjuten skatteskuld eller en uppskjuten skattefordran ... behöver
+ *     inte redovisas i ingångsbalansräkningen, om uppgifterna inte kan tas
+ *     fram utan oskälig kostnad") and that carries deferred tax all the same,
+ *     on the balance sheet or in what the step computes: the year is outside
+ *     what Accounted supports, and is not asked to compute or post its
+ *     deferred tax. Whether that deferred tax goes through the
+ *     result on the first balansdag (29.22: "Förändringar i uppskjuten
+ *     skatteskuld eller uppskjuten skattefordran ska redovisas i
+ *     resultaträkningen om inte förändringen är hänförlig till en post som
+ *     redovisas i eget kapital") or against equity as a transition
+ *     difference (35.11) the text does not settle.
  * Inputs that compute to nothing pass with a yes: an underskott not judged
  * usable carries no skattefordran (29.29). In a year that does not take the
  * step now, the way out names each gate and who opens it. An unanswered
@@ -472,14 +486,32 @@ function throughTheStep(
 function deferredTaxIssues(
   issues: AnnualReportComplianceIssue[],
   profile: Pick<AnnualReportProfile, 'has_other_temporary_differences'>,
-  k3: Pick<K3ScopeInput, 'deferredTax' | 'temporaryDifferenceHints'> | undefined,
+  k3: Pick<K3ScopeInput, 'deferredTax' | 'temporaryDifferenceHints' | 'transition'> | undefined,
 ): void {
   const deferredTax = k3?.deferredTax
   const yes = profile.has_other_temporary_differences === true
   if (deferredTax) {
     // Either post counts on its own: the two can net to nothing.
     const holds = Math.abs(deferredTax.balanceSheet.liability) >= 0.005 || Math.abs(deferredTax.balanceSheet.asset) >= 0.005
-    if (deferredTax.basis === 'none' && (holds || yes)) {
+    const transition = k3?.transition
+    // Outside what Accounted supports, the year is not asked to compute or
+    // post its deferred tax: that posting is the reading the text leaves open.
+    const underRelief = Boolean(
+      transition?.this_year && transition.deferred_tax_relief && (holds || Math.abs(deferredTax.computed) >= 0.005),
+    )
+    if (underRelief) {
+      issues.push(
+        issue(
+          'AR-K3-DEFERRED-TAX-RELIEF-UNSUPPORTED',
+          `Vid övergången till K3 har lättnadsregeln i K3 punkt 35.27 valts, så ingen uppskjuten skatt redovisas i ingångsbalansräkningen. ${
+            holds
+              ? `Balansräkningen har ändå uppskjuten skatt (${balanceSheetDeferredTax(deferredTax.balanceSheet)}).`
+              : `Bokslutet beräknar ändå uppskjuten skatt för året (${netDeferredTax(deferredTax.computed)}).`
+          } K3 anger inte om den uppskjutna skatten på det första balansdagen då ska redovisas i resultaträkningen (punkt 29.22) eller direkt mot eget kapital (punkt 35.11), och ett sådant år stöder Accounted inte.`,
+          'Upprätta årsredovisningen med redovisningskonsult eller revisor.',
+        ),
+      )
+    } else if (deferredTax.basis === 'none' && (holds || yes)) {
       const { remediation, wayOut } = throughTheStep(
         deferredTax.access,
         `Ange underlaget ${DEFERRED_TAX_STEP} och spara det, även om det inte ger någon uppskjuten skatt, till exempel för att ett underskott inte bedöms kunna utnyttjas (K3 29.29). Föreslår bokslutet en förändring av den uppskjutna skatten bokför du den där.`,
@@ -515,7 +547,7 @@ function deferredTaxIssues(
         way_out: wayOut,
       })
     }
-    if (deferredTax.withoutTaxPlan.length > 0) {
+    if (!underRelief && deferredTax.withoutTaxPlan.length > 0) {
       issues.push(
         issue(
           'AR-K3-TAX-PLAN-MISSING',
@@ -529,7 +561,7 @@ function deferredTaxIssues(
     }
     // A plan stated that applies from a later year: the year is computed
     // without it, which may be what the company meant. Said, never a block.
-    if (deferredTax.laterTaxPlan.length > 0) {
+    if (!underRelief && deferredTax.laterTaxPlan.length > 0) {
       issues.push({
         code: 'AR-K3-TAX-PLAN-LATER-YEAR',
         severity: 'warning',
@@ -559,7 +591,7 @@ function deferredTaxIssues(
  */
 export function k3DeferredTaxIssues(
   profile: Pick<AnnualReportProfile, 'has_other_temporary_differences'>,
-  k3: Pick<K3ScopeInput, 'deferredTax' | 'temporaryDifferenceHints'>,
+  k3: Pick<K3ScopeInput, 'deferredTax' | 'temporaryDifferenceHints' | 'transition'>,
 ): AnnualReportComplianceIssue[] {
   const issues: AnnualReportComplianceIssue[] = []
   deferredTaxIssues(issues, profile, k3)

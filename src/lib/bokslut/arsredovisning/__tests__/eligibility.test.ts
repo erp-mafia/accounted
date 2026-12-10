@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getAnnualReportCapabilities } from '../capabilities'
 import { emptyAnnualReportProfile, type AnnualReportProfile } from '../compliance-types'
-import { evaluateAnnualReportEligibility, k3TransitionIssue } from '../eligibility'
+import { evaluateAnnualReportEligibility, k3DeferredTaxIssues, k3TransitionIssue } from '../eligibility'
 import { issuesByFlowStep, requiredQuestions } from '../flow/issues'
 import type { K3DeferredTaxState } from '../k3-deferred-tax'
 import { laterTaxPlanWarning } from '@/lib/bokslut/assets/building-tax'
@@ -671,7 +671,7 @@ describe('the K3 scope checks (fail closed)', () => {
   describe('the first K3 year after K2 (K3 kapitel 35)', () => {
     const afterK2 = (transition?: NonNullable<Parameters<typeof evaluateAnnualReportEligibility>[0]['k3']>['transition']) =>
       evaluate({ k3: { ...k3, firstYear: 'after_k2', ...(transition !== undefined ? { transition } : {}) } })
-    const committedHere = { this_year: true, earlier: false, year_name: null, committed: true }
+    const committedHere = { this_year: true, earlier: false, year_name: null, committed: true, deferred_tax_relief: false }
 
     it('is prepared on the transition committed on the year', () => {
       expect(afterK2(committedHere).issues).toEqual([])
@@ -689,11 +689,11 @@ describe('the K3 scope checks (fail closed)', () => {
       const started = afterK2({ ...committedHere, committed: false })
       expect(codes(started)).toEqual(['AR-K3-TRANSITION-MISSING'])
       expect(started.issues[0].message).toContain('inte bokförd')
-      const later = afterK2({ this_year: false, earlier: false, year_name: '2027', committed: false })
+      const later = afterK2({ this_year: false, earlier: false, year_name: '2027', committed: false, deferred_tax_relief: false })
       expect(codes(later)).toEqual(['AR-K3-TRANSITION-MISSING'])
       expect(later.issues[0].message).toContain('räkenskapsåret 2027')
       // Started on an earlier year and never booked: still this year's to make.
-      expect(codes(afterK2({ this_year: false, earlier: true, year_name: '2024', committed: false }))).toEqual([
+      expect(codes(afterK2({ this_year: false, earlier: true, year_name: '2024', committed: false, deferred_tax_relief: false }))).toEqual([
         'AR-K3-TRANSITION-MISSING',
       ])
       // None of them sends the year elsewhere: the year is finished in Accounted.
@@ -703,7 +703,7 @@ describe('the K3 scope checks (fail closed)', () => {
     })
 
     it('sends a return to K3 after K2 elsewhere: the transition is made once per company (K3 35.1 andra stycket)', () => {
-      const result = afterK2({ this_year: false, earlier: true, year_name: '2023', committed: true })
+      const result = afterK2({ this_year: false, earlier: true, year_name: '2023', committed: true, deferred_tax_relief: false })
       expect(codes(result)).toEqual(['AR-K3-FIRST-YEAR-UNSUPPORTED'])
       expect(result.issues[0].message).toContain('redan räkenskapsåret 2023')
       expect(result.issues[0].remediation).toMatch(/redovisningskonsult eller revisor/)
@@ -714,13 +714,61 @@ describe('the K3 scope checks (fail closed)', () => {
         null,
         committedHere,
         { ...committedHere, committed: false },
-        { this_year: false, earlier: false, year_name: '2027', committed: true },
-        { this_year: false, earlier: true, year_name: '2023', committed: true },
+        { this_year: false, earlier: false, year_name: '2027', committed: true, deferred_tax_relief: false },
+        { this_year: false, earlier: true, year_name: '2023', committed: true, deferred_tax_relief: false },
       ]
       for (const transition of transitions) {
         const issue = k3TransitionIssue(transition)
         expect(afterK2(transition).issues).toEqual(issue ? [issue] : [])
       }
+    })
+
+    // K3 35.27: the relief books no deferred tax in the opening balance.
+    // Whether the first balansdag's deferred tax then goes through the result
+    // (29.22) or against equity (35.11) the text does not settle.
+    describe('under the 35.27 relief', () => {
+      type Transition = NonNullable<Parameters<typeof evaluateAnnualReportEligibility>[0]['k3']>['transition']
+      const relief = { ...committedHere, deferred_tax_relief: true }
+      const withDeferredTax = (deferredTax: K3DeferredTaxState, transition: Transition = relief) =>
+        evaluate({ k3: { ...k3, firstYear: 'after_k2', transition, deferredTax } })
+      const posted: K3DeferredTaxState = { ...NO_DEFERRED_TAX, balanceSheet: { liability: 18_540, asset: 0 }, basis: 'posted', computed: 18_540 }
+
+      it('sends a year that carries deferred tax elsewhere, posted or only computed, so the close can say so before it posts', () => {
+        const onBalanceSheet = withDeferredTax(posted)
+        expect(codes(onBalanceSheet)).toEqual(['AR-K3-DEFERRED-TAX-RELIEF-UNSUPPORTED'])
+        expect(onBalanceSheet.issues[0]).toMatchObject({ severity: 'error', section: 'scope' })
+        expect(onBalanceSheet.issues[0].message).toMatch(/lättnadsregeln i K3 punkt 35\.27/)
+        expect(onBalanceSheet.issues[0].message).toMatch(/Balansräkningen har ändå uppskjuten skatt \(skatteskuld 18\s540\skr\)/)
+        expect(onBalanceSheet.issues[0].message).toMatch(/resultaträkningen \(punkt 29\.22\) eller direkt mot eget kapital \(punkt 35\.11\)/)
+        expect(onBalanceSheet.issues[0].remediation).toMatch(/redovisningskonsult eller revisor/)
+        // Computed and not yet posted: refused, and not asked to post it.
+        const computed = withDeferredTax({ ...NO_DEFERRED_TAX, computed: -2_060 })
+        expect(codes(computed)).toEqual(['AR-K3-DEFERRED-TAX-RELIEF-UNSUPPORTED'])
+        expect(computed.issues[0].message).toMatch(/Bokslutet beräknar ändå uppskjuten skatt för året \(skattefordran 2\s060\skr\)/)
+        // Nor asked for a tax plan to compute it with.
+        const withoutPlan = withDeferredTax({ ...posted, withoutTaxPlan: ['Kontorshuset'], laterTaxPlan: ['Lagerhuset'] })
+        expect(codes(withoutPlan)).toEqual(['AR-K3-DEFERRED-TAX-RELIEF-UNSUPPORTED'])
+        // Chosen on a transition not booked yet: said already, with the transition still to book.
+        expect(codes(withDeferredTax(posted, { ...relief, committed: false }))).toEqual([
+          'AR-K3-TRANSITION-MISSING',
+          'AR-K3-DEFERRED-TAX-RELIEF-UNSUPPORTED',
+        ])
+      })
+
+      it('accepts a year that carries none, and the first K3 year without the relief or on another year', () => {
+        expect(withDeferredTax(NO_DEFERRED_TAX).issues).toEqual([])
+        expect(withDeferredTax(posted, committedHere).issues).toEqual([])
+        // A transition made on another year is not this year's: the year is judged by that alone.
+        const other = { this_year: false, earlier: true, year_name: '2023', committed: true, deferred_tax_relief: true }
+        expect(codes(withDeferredTax(posted, other))).toEqual(['AR-K3-FIRST-YEAR-UNSUPPORTED'])
+      })
+
+      it('is one decision: the close reads the same findings (k3DeferredTaxIssues)', () => {
+        for (const deferredTax of [NO_DEFERRED_TAX, posted, { ...NO_DEFERRED_TAX, computed: -2_060 }]) {
+          const scope = withDeferredTax(deferredTax).issues.filter((issue) => issue.code.includes('DEFERRED-TAX'))
+          expect(k3DeferredTaxIssues(k3Profile(), { deferredTax, temporaryDifferenceHints: [], transition: relief })).toEqual(scope)
+        }
+      })
     })
   })
 

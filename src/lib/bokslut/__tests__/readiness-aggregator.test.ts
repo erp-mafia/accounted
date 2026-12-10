@@ -917,6 +917,29 @@ describe('buildBokslutReadinessReport: the deferred tax of a K3 year', () => {
     expect(report.blockers).toEqual([])
   })
 
+  it('says before the close posts it that a first K3 year under the 35.27 relief carrying deferred tax is outside what Accounted supports', async () => {
+    // Computed on the balansdag and not posted yet, a building without a tax
+    // plan besides: the year is not asked to compute or post its deferred tax.
+    const computedOnly: K3DeferredTaxState = {
+      ...notComputed, balanceSheet: { liability: 0, asset: 0 }, basis: 'inputs', computed: 18_540, withoutTaxPlan: ['Kontorshuset'],
+    }
+    const relief = { this_year: true, earlier: false, year_name: null, committed: true, deferred_tax_relief: true }
+    const refusals = k3DeferredTaxIssues({ has_other_temporary_differences: true }, { deferredTax: computedOnly, temporaryDifferenceHints: [], transition: relief })
+    expect(refusals.map((refusal) => refusal.code)).toEqual(['AR-K3-DEFERRED-TAX-RELIEF-UNSUPPORTED'])
+    const [outside] = refusals
+    k3DeferredTaxMock.mockResolvedValueOnce(refusals)
+
+    const report = await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1')
+
+    // Nothing in the bokslut answers it: the close is told what it would post, not asked to do it first.
+    expect(reminderOf(report)?.message).toBe(
+      `${outside.message} ${outside.remediation} Ta ställning till det innan räkenskapsåret stängs: bokslutet föreslår årets uppskjutna skatt i steget Dispositioner och bokför den över resultaträkningen.`,
+    )
+    expect(reminderOf(report)?.message).not.toMatch(/kräver det/)
+    expect(report.ready).toBe(true)
+    expect(report.blockers).toEqual([])
+  })
+
   it('stays silent when nothing would be refused, reads nothing for a K2 year or a closed year, and a failed read costs only the reminder', async () => {
     expect(reminderOf(await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1'))).toBeUndefined()
 

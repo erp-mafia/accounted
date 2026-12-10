@@ -355,12 +355,14 @@ describe('a K3 check that finds the year outside what the K3 document covers', (
       k3: { firstYear, temporaryDifferenceHints: [], deferredTax, transition },
     })
     // The transition to K3 as the year reads it: none, started, committed on
-    // the year, and committed on an earlier year (a return to K3 after K2).
+    // the year, with or without the 35.27 relief, and committed on an earlier
+    // year (a return to K3 after K2).
     const transitions: Transition[] = [
       null,
-      { this_year: true, earlier: false, year_name: null, committed: false },
-      { this_year: true, earlier: false, year_name: null, committed: true },
-      { this_year: false, earlier: true, year_name: '2023', committed: true },
+      { this_year: true, earlier: false, year_name: null, committed: false, deferred_tax_relief: false },
+      { this_year: true, earlier: false, year_name: null, committed: true, deferred_tax_relief: false },
+      { this_year: true, earlier: false, year_name: null, committed: true, deferred_tax_relief: true },
+      { this_year: false, earlier: true, year_name: '2023', committed: true, deferred_tax_relief: false },
     ]
     const inputs = profiles.map((profile) => year(profile, sizes[0], 'not_first', noDeferredTax))
     for (const metrics of sizes) {
@@ -378,7 +380,9 @@ describe('a K3 check that finds the year outside what the K3 document covers', (
       }
     }
     const elsewhere = [...raised.values()].filter((found) => SENT_ELSEWHERE.test(`${found.message} ${found.remediation ?? ''}`))
-    expect(elsewhere.map((found) => found.code)).toEqual(expect.arrayContaining(['AR-K3-STORRE-UNSUPPORTED', 'AR-K3-FIRST-YEAR-UNSUPPORTED']))
+    expect(elsewhere.map((found) => found.code)).toEqual(
+      expect.arrayContaining(['AR-K3-STORRE-UNSUPPORTED', 'AR-K3-FIRST-YEAR-UNSUPPORTED', 'AR-K3-DEFERRED-TAX-RELIEF-UNSUPPORTED']),
+    )
     // The first K3 year after K2 without its transition is finished in
     // Accounted: a deviation on Företaget, whose action leads to the transition.
     const missing = raised.get('AR-K3-TRANSITION-MISSING')
