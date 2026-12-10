@@ -222,7 +222,11 @@ export function renderCoverPage(
  * when the values correspond (TA §2.7.3), and a tkr figure rounded from the
  * whole-krona one always does. The unit is said in the table's heading, as
  * for kronor; the rows keep the taxonomy's own labels (TA §2.20). Soliditet
- * is a percentage either way. Empty when there are no rows.
+ * is a percentage either way. A K3 document's rows carry balansomslutning,
+ * tagged Tillgangar at each balance sheet date under the K3 element list's
+ * row heading (rev 2026-08-31, sheet Förvaltningsberättelse, row 59), in
+ * the place both K3 examples give it; K2's rows do not. Empty when there
+ * are no rows.
  */
 export function renderFlerarsoversikt(
   writer: FactWriter,
@@ -274,6 +278,16 @@ export function renderFlerarsoversikt(
           amount('ResultatEfterFinansiellaPoster', ctxId, rows[index].resultatEfterFinansiellaPoster),
         'period',
       ) +
+      (rows.some((row) => row.balansomslutning !== undefined)
+        ? rowFor(
+            'Balansomslutning',
+            (ctxId, index) => {
+              const value = rows[index].balansomslutning
+              return value === undefined ? '' : amount('Tillgangar', ctxId, value)
+            },
+            'balans',
+          )
+        : '') +
       rowFor(
         'Soliditet (%)',
         (ctxId, index) => {

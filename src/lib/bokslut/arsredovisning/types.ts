@@ -50,6 +50,13 @@ export interface FlerarsoversiktRow {
   result_after_financial: number
   /** Soliditet = eget kapital / totala tillgångar, in percent. */
   soliditet_pct: number | null
+  /**
+   * K3 only: balansomslutning, the year's Summa tillgångar in whole kronor,
+   * as both K3 examples on taxonomier.se show it (K3 element list rev
+   * 2026-08-31, sheet Förvaltningsberättelse, row 59: Tillgangar). Absent
+   * for K2, whose flerårsöversikt does not have it.
+   */
+  balance_sheet_total?: number
 }
 
 export interface EgenKapitalRow {

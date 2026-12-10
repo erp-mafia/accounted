@@ -17,7 +17,8 @@
  *     as its Årets resultat (the mapper's currentYearDerived), and what the
  *     result account held under Balanserat resultat;
  *   - a K3 year lists an account under one of K3's own posts in a year the
- *     K3 balance sheet shows that post (toK3Presentation).
+ *     K3 balance sheet shows that post, and under förändring av
+ *     ersättningsfonder in the resultaträkning (toK3Presentation).
  * A post's accounts add up to its exact amount, which the report prints in
  * whole kronor: the difference is a rounding line. Nothing is adjusted to
  * fit: a post whose lines do not tie within that rounding says so.
@@ -57,7 +58,14 @@ import {
 } from '@/lib/bokslut/ixbrl/k2-mapper'
 import { K3_CONCEPT_RENAMES, k3ConceptAmounts } from '@/lib/bokslut/ixbrl/k3-adapters'
 import type { ConceptAmounts } from '@/lib/bokslut/ixbrl/types'
-import { CURRENT_TAX_RECEIVABLE_CONCEPT, K3_SPLITS, k3BrPostForAccount, toK3Presentation } from '../k3-presentation'
+import {
+  CURRENT_TAX_RECEIVABLE_CONCEPT,
+  K3_RR_SPLITS,
+  K3_SPLITS,
+  k3BrPostForAccount,
+  k3RrPostForAccount,
+  toK3Presentation,
+} from '../k3-presentation'
 import type { ArsredovisningData, StatementRow } from '../types'
 
 /** One account behind a post. */
@@ -183,10 +191,9 @@ const reclassificationTargets = new Map<string, string | null>()
 /**
  * The post the mapper presents a deviating balance of a sign
  * reclassification rule in (a credit skattekonto as Skatteskulder, a debit
- * tax or VAT liability as Övriga fordringar). The mapper keeps that table to
- * itself, and this module never changes it, so the mapper is asked: one
- * account at the start of the rule's range, with a deviating balance, mapped
- * on its own. The post holding the balance afterwards is the rule's.
+ * tax or VAT liability as Övriga fordringar), asked of the mapper itself:
+ * one account at the start of the rule's range, with a deviating balance,
+ * mapped on its own. The post holding the balance afterwards is the rule's.
  */
 function reclassificationTarget(rule: SignReclassificationRule, legalForm: K2LegalForm): string | null {
   const key = `${rule.id}:${legalForm}`
@@ -215,7 +222,7 @@ function currentTaxSource(account: string, legalForm: K2LegalForm): string | nul
   if (known !== undefined) return known
   const pair = probePair(account, PROBE, 0)
   const k2 = mapTrialBalancesToK2(pair, null, { legalForm })
-  const k3 = toK3Presentation(k2, pair.full, null)
+  const k3 = toK3Presentation(k2, pair, null)
   const source = k3.br[CURRENT_TAX_RECEIVABLE_CONCEPT]?.current === PROBE ? postHolding(k2.br, PROBE) : null
   currentTaxSources.set(key, source)
   return source
@@ -285,6 +292,20 @@ function k3YearPosts(posts: Posts, presented: K2MappingResult, field: Field, leg
     for (const source of sources) {
       move(source, CURRENT_TAX_RECEIVABLE_CONCEPT, 'debit', (entry) => currentTaxSource(entry.row.account_number, legalForm) === source)
     }
+  }
+  return next
+}
+
+/** The year's income statement posts with the accounts K3 carves out (K3_RR_SPLITS, always) moved to K3's own post. */
+function k3IncomePosts(posts: Posts): Posts {
+  const next: Posts = new Map([...posts].map(([concept, list]) => [concept, [...list]]))
+  for (const split of K3_RR_SPLITS) {
+    const list = next.get(split.from) ?? []
+    const belongs = (entry: Placed) => k3RrPostForAccount(entry.row.account_number) === split.concept
+    const moving = list.filter(belongs)
+    if (moving.length === 0) continue
+    next.set(split.from, list.filter((entry) => !belongs(entry)))
+    for (const entry of moving) place(next, split.concept, entry.row, split.orientation, entry.reclassified)
   }
   return next
 }
@@ -491,21 +512,22 @@ export function annualReportRowAccounts(input: RowAccountsInput): AnnualReportRo
     ? { posts: yearPosts(previousPair, legalForm, previousResult), result: previousResult }
     : null
 
-  // Resultaträkning: the list buildRrRows prints for the report's mapping.
-  const rrK3 = isK3Presentation(mapping)
+  // The statements as the report prints them: K3's own posts and sums for a
+  // K3 year (toK3Presentation), as buildArsredovisningReport presents them.
+  const k3 = data.accounting_framework === 'k3'
+  const balanceSheet: K2MappingResult = k3 ? toK3Presentation(mapping, trialBalances.current, trialBalances.previous) : mapping
+
+  // Resultaträkning: the list buildRrRows prints for the report's statements.
+  const rrK3 = k3 || isK3Presentation(mapping)
   const rrPrinted = printedRows(
     rrK3 ? K3_RESULTATRAKNING : K2_RESULTATRAKNING,
-    rrK3 ? k3ConceptAmounts(mapping.rr, mapping.br).rr : mapping.rr,
-    mapping.totals,
+    rrK3 ? k3ConceptAmounts(balanceSheet.rr, balanceSheet.br).rr : balanceSheet.rr,
+    balanceSheet.totals,
   )
   const rrYears = (year: YearAccounts): YearAccounts =>
-    rrK3 ? { ...year, posts: renamed(year.posts, K3_CONCEPT_RENAMES.rr) } : year
+    rrK3 ? { ...year, posts: renamed(k3IncomePosts(year.posts), K3_CONCEPT_RENAMES.rr) } : year
 
   // Balansräkning: the lists buildBrRows prints, K3's own posts for a K3 year.
-  const k3 = data.accounting_framework === 'k3'
-  const balanceSheet: K2MappingResult = k3
-    ? toK3Presentation(mapping, trialBalances.current.full, trialBalances.previous ? trialBalances.previous.full : null)
-    : mapping
   const brAmounts = k3 ? k3ConceptAmounts(balanceSheet.rr, balanceSheet.br).br : balanceSheet.br
   const equityNodes: readonly StatementNode[] = k3 ? K3_BALANSRAKNING_EGET_KAPITAL_SKULDER : K2_BALANSRAKNING_EGET_KAPITAL_SKULDER
   // Member capital in place of share capital, for the form the mapper was given it for (k2LegalFormOf).

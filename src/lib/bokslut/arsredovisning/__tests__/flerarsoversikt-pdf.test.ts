@@ -123,3 +123,66 @@ describe.each(TEMPLATES)('flerårsöversikt in the %s PDF', (_name, framework, T
     expect(pdf).toContain('2 650 500')
   }, RENDER_TIMEOUT)
 })
+
+describe('balansomslutning in the K3 PDF', () => {
+  /** The K3 report with each year's balansomslutning; undefined leaves a year without one. */
+  function withTotals(totals: Array<number | undefined>, tkr?: boolean): ArsredovisningData {
+    const data = report('k3', tkr)
+    data.forvaltningsberattelse.flerarsoversikt = data.forvaltningsberattelse.flerarsoversikt.map((row, index) =>
+      totals[index] === undefined ? row : { ...row, balance_sheet_total: totals[index] },
+    )
+    return data
+  }
+
+  type Element = { props: { style?: unknown; children?: unknown } }
+  /** Every element of a rendered tree, depth first. */
+  function elements(node: unknown): Element[] {
+    if (Array.isArray(node)) return node.flatMap(elements)
+    if (!node || typeof node !== 'object' || !('props' in node)) return []
+    const element = node as Element
+    return [element, ...elements(element.props.children)]
+  }
+  /** The cells of the overview's header and of each year's row, as [text, style], spaces as the PDF text has them. */
+  function overviewCells(data: ArsredovisningData): Array<Array<[string, unknown]>> {
+    const cells = (row: Element) =>
+      elements(row.props.children)
+        .filter((cell) => typeof cell.props.children === 'string' || typeof cell.props.children === 'number')
+        .map((cell): [string, unknown] => [String(cell.props.children).replace(/\s/g, ' '), cell.props.style])
+    const rows = elements(ArsredovisningK3PDF({ data })).filter((row) => {
+      const texts = cells(row).map(([text]) => text)
+      return texts[0] === 'År' || data.forvaltningsberattelse.flerarsoversikt.some((year) => texts[0] === year.year)
+    })
+    return rows.map(cells)
+  }
+
+  it('prints a total, a real 0 and "-" for a year without one, in the column under its heading', async () => {
+    // 2023 has no total (its trial balance failed to load), 2024 had no
+    // assets, 2025 has 20 716 kr.
+    const data = withTotals([undefined, 0, 20_716])
+    const pdf = await text(ArsredovisningK3PDF({ data }))
+    expect(pdf).toContain('Resultat e.fin.posterBalansomslutningSoliditet (%)')
+    // Year, nettoomsättning, resultat efter finansiella poster, balansomslutning, soliditet.
+    expect(pdf).toContain('20230-1 500-100.0')
+    expect(pdf).toContain('2024400400098.4')
+    expect(pdf).toContain('20252 650 500-4 68420 71681.6')
+    // Every row has the cell, aligned as the other amounts are.
+    const [header, ...years] = overviewCells(data)
+    expect(header.map(([label]) => label)).toEqual(['År', 'Nettoomsättning', 'Resultat e.fin.poster', 'Balansomslutning', 'Soliditet (%)'])
+    expect(years.map((cells) => cells[3][0])).toEqual(['-', '0', '20 716'])
+    for (const cells of [header, ...years]) expect(cells[3][1]).toBe(cells[1][1])
+  }, RENDER_TIMEOUT)
+
+  it('prints the totals in thousands of kronor when the year asks for it', async () => {
+    const pdf = await text(ArsredovisningK3PDF({ data: withTotals([undefined, 0, 20_716], true) }))
+    // 20 716 kr is 21 tkr; the real 0 and the missing year as in kronor.
+    expect(pdf).toContain('20230-2-100.0')
+    expect(pdf).toContain('202400098.4')
+    expect(pdf).toContain('20252 651-52181.6')
+  }, RENDER_TIMEOUT)
+
+  it('prints no column when no year has a total', async () => {
+    const data = report('k3', undefined)
+    expect(await text(ArsredovisningK3PDF({ data }))).not.toContain('Balansomslutning')
+    expect(overviewCells(data)[0].map(([label]) => label)).toEqual(['År', 'Nettoomsättning', 'Resultat e.fin.poster', 'Soliditet (%)'])
+  }, RENDER_TIMEOUT)
+})

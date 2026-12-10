@@ -647,14 +647,14 @@ describe('validateAnnualReportCompleteness', () => {
       { account_number: '2240', account_name: 'Uppskjuten skatteskuld', closing_debit: 0, closing_credit: 60 },
       { account_number: '3010', account_name: 'Revenue', closing_debit: 0, closing_credit: 20 },
     ]
-    const mapping = toK3Presentation(mapTrialBalancesToK2({ full, preClosing }, null), full as never, null)
+    const mapping = toK3Presentation(mapTrialBalancesToK2({ full, preClosing }, null), { full, preClosing } as never, null)
     const balanceRows = buildBrRows(mapping)
     value.report.resultatrakning = buildRrRows(mapping)
     value.report.balansrakning.assets = balanceRows.assets
     value.report.balansrakning.equity_liabilities = balanceRows.equityLiabilities
     value.report.balansrakning.total_assets = mapping.totals.tillgangar.current
     value.report.balansrakning.total_equity_liabilities = mapping.totals.egetKapitalSkulder.current
-    expect(balanceRows.equityLiabilities.some((row) => row.label === 'Avsättningar för uppskjutna skatter')).toBe(true)
+    expect(balanceRows.equityLiabilities.some((row) => row.label === 'Uppskjuten skatteskuld')).toBe(true)
 
     const ixbrl = { rr: mapping.rr, br: mapping.br, totals: mapping.totals }
     expect(

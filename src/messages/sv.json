@@ -16811,6 +16811,7 @@
         "unit_thousands": "Tusental kronor",
         "revenue": "Nettoomsättning",
         "result": "Resultat efter finansiella poster",
+        "balance_sheet_total": "Balansomslutning",
         "solidity": "Soliditet (%)",
         "empty": "Inga år att visa ännu.",
         "note": "Räknas ut från bokföringen."

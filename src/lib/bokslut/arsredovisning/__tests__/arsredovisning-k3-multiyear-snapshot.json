@@ -4,25 +4,29 @@
       "year": "2022",
       "net_revenue": 0,
       "result_after_financial": 0,
-      "soliditet_pct": null
+      "soliditet_pct": null,
+      "balance_sheet_total": 0
     },
     {
       "year": "2023",
       "net_revenue": 0,
       "result_after_financial": 0,
-      "soliditet_pct": null
+      "soliditet_pct": null,
+      "balance_sheet_total": 0
     },
     {
       "year": "2024",
       "net_revenue": 0,
       "result_after_financial": 0,
-      "soliditet_pct": null
+      "soliditet_pct": null,
+      "balance_sheet_total": 0
     },
     {
       "year": "2025",
       "net_revenue": 0,
       "result_after_financial": 0,
-      "soliditet_pct": null
+      "soliditet_pct": null,
+      "balance_sheet_total": 0
     }
   ],
   "noter": [
