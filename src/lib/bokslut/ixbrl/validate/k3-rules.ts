@@ -33,6 +33,7 @@ import {
   K3_BALANSRAKNING_TILLGANGAR,
   K3_RESULTATRAKNING,
   statementSums,
+  type StatementTotals,
 } from '../document/statements'
 import { getEntryPoint } from '../taxonomy/entry-points'
 import { getConcept, getRegistry } from '../taxonomy/registry'
@@ -98,12 +99,14 @@ export function runK3PreflightChecks(input: IxbrlArsredovisningInput): Preflight
   if (!k3) return []
   const issues: PreflightIssue[] = []
 
+  // build-input.ts tags a K3 report's own statements (toK3Presentation): an
+  // input built from the K2 posts lacks K3's own posts and sums.
   if (k3.balanceSheetSource !== 'k3_presentation') {
     issues.push(
       issue(
         'ACC-K3-POSTS-SOURCE',
         'error',
-        'K3:s egna balansräkningsposter (uppskjuten skatt, aktuell skattefordran, balanserade utvecklingsutgifter, fond för utvecklingsutgifter, fond för verkligt värde) redovisas ännu inte som egna poster i iXBRL-underlaget.',
+        'iXBRL-underlaget är byggt på K2:s poster: K3:s egna poster i balans- och resultaträkningen (till exempel uppskjuten skatt, aktuell skattefordran och ersättningsfonder) saknas som egna poster.',
       ),
     )
   }
@@ -294,6 +297,8 @@ function statementSumIssues(input: IxbrlArsredovisningInput): PreflightIssue[] {
   const registry = getRegistry(getEntryPoint(input.entryPointId).registryId)
   const balanceOf = (concept: string) => getConcept(registry, concept)?.balance ?? null
   const { rr, br } = k3ConceptAmounts(input.rr, input.br)
+  // With K3's own sums, when the input carries them (K3Subtotals).
+  const totals: StatementTotals = input.totals
   const statements = [
     { name: 'Resultaträkningen', rows: K3_RESULTATRAKNING, amounts: rr },
     { name: 'Balansräkningen', rows: K3_BALANSRAKNING_TILLGANGAR, amounts: br },
@@ -303,12 +308,16 @@ function statementSumIssues(input: IxbrlArsredovisningInput): PreflightIssue[] {
   for (const field of ['current', 'previous'] as const) {
     for (const statement of statements) {
       for (const sum of statementSums(statement.rows, balanceOf)) {
-        const reported = input.totals[sum.total][field]
-        if (reported === null) continue
+        const reported = totals[sum.total]?.[field] ?? null
+        // An input without K3's own sums (K3Subtotals) prints their posts as
+        // the section's own (printedRows): a sum of or over them is not
+        // checked here. Only an input built from the K2 posts lacks them,
+        // and ACC-K3-POSTS-SOURCE refuses it.
+        if (reported === null || sum.rows.some((row) => row.total && totals[row.total] === undefined)) continue
         const added = roundOre(
           sum.rows.reduce(
             (total, row) =>
-              total + row.weight * ((row.total ? input.totals[row.total][field] : statement.amounts[row.concept]?.[field]) ?? 0),
+              total + row.weight * ((row.total ? totals[row.total]?.[field] : statement.amounts[row.concept]?.[field]) ?? 0),
             0,
           ),
         )

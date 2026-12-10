@@ -16811,6 +16811,7 @@
         "unit_thousands": "SEK thousands",
         "revenue": "Net revenue",
         "result": "Result after financial items",
+        "balance_sheet_total": "Total assets",
         "solidity": "Equity ratio (%)",
         "empty": "No years to show yet.",
         "note": "Calculated from the books."

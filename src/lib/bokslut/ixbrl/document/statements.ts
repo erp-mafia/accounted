@@ -17,7 +17,22 @@ import type { FactWriter } from './ix'
 import { moneyRow, sectionRow } from './layout'
 import { el, escapeText } from './xml'
 
-export type TotalKey = keyof K2MappingResult['totals']
+/**
+ * The sums only K3's lists print: the subsections the K3 form sums of its
+ * own (K3 element list rev 2026-08-31, sheet Balansräkning, rows 92, 102
+ * and 113). toK3Presentation adds them to a K3 report's totals; a K2
+ * mapping never carries them.
+ */
+export interface K3Subtotals {
+  avsattningarPensioner: ConceptAmount
+  skulderKreditinstitutLangfristiga: ConceptAmount
+  skulderKreditinstitutKortfristiga: ConceptAmount
+}
+
+/** The totals a row list reads: the mapper's, and K3's own sums for a K3 list. */
+export type StatementTotals = K2MappingResult['totals'] & Partial<K3Subtotals>
+
+export type TotalKey = keyof K2MappingResult['totals'] | keyof K3Subtotals
 
 export type StatementNode =
   | {
@@ -66,7 +81,7 @@ const group = (showIf: TotalKey, ...children: StatementNode[]): StatementNode =>
 
 // ---- resultaträkning (kostnadsslagsindelad) --------------------------------
 
-function resultatrakning(otherAppropriations: string): StatementNode[] {
+function resultatrakning(otherAppropriations: string, ownAppropriations: StatementNode[] = []): StatementNode[] {
   return [
     section('Rörelseintäkter, lagerförändringar m.m.'),
     post('Nettoomsättning', 'Nettoomsattning', { alwaysShow: true }),
@@ -116,6 +131,7 @@ function resultatrakning(otherAppropriations: string): StatementNode[] {
       cost('Lämnade koncernbidrag', 'LamnadeKoncernbidrag'),
       post('Förändring av periodiseringsfonder', 'ForandringPeriodiseringsfond'),
       post('Förändring av överavskrivningar', 'ForandringOveravskrivningar'),
+      ...ownAppropriations,
       post('Övriga bokslutsdispositioner', otherAppropriations),
       subtotal('Summa bokslutsdispositioner', 'Bokslutsdispositioner', 'bokslutsdispositioner'),
     ),
@@ -130,8 +146,15 @@ function resultatrakning(otherAppropriations: string): StatementNode[] {
 /** K2 AB risbs 2024-09-12. */
 export const K2_RESULTATRAKNING: StatementNode[] = resultatrakning('OvrigaBokslutsdispositioner')
 
-/** K3 AB risbs 2021-10-31 (fisbn): K3 names the other appropriations AndraBokslutsdispositioner. */
-export const K3_RESULTATRAKNING: StatementNode[] = resultatrakning('AndraBokslutsdispositioner')
+/**
+ * K3 AB risbs 2021-10-31 (fisbn): K3 names the other appropriations
+ * AndraBokslutsdispositioner, and förändring av ersättningsfonder (BAS 886x)
+ * is a post of its own before them (K3 element list rev 2026-08-31, sheet
+ * Kostnadsslagsindelad resultaträkning, rows 44-45; toK3Presentation).
+ */
+export const K3_RESULTATRAKNING: StatementNode[] = resultatrakning('AndraBokslutsdispositioner', [
+  post('Förändring av ersättningsfonder', 'ForandringErsattningsfond'),
+])
 
 // ---- balansräkning ------------------------------------------------------------
 
@@ -302,7 +325,10 @@ export const K2_BALANSRAKNING_EGET_KAPITAL_SKULDER: StatementNode[] = [
  * utvecklingsarbeten, uppskjuten skattefordran, aktuell skattefordran (the
  * taxonomy spells it AktuellSkattefodran), fond för utvecklingsutgifter,
  * fond för verkligt värde, uppskjuten skatteskuld and avsättningar för
- * övriga skatter. K2 names that K3 does not use are renamed
+ * övriga skatter; färdiga varor and handelsvaror, and ersättningsfonder
+ * (element list rev 2026-08-31, rows 37-38 and 85). The pension provisions
+ * and the skulder till kreditinstitut are summed as the form sums them
+ * (K3Subtotals). K2 names that K3 does not use are renamed
  * (ForskottImmateriella... → PagaendeUtvecklingsarbetenForskott...,
  * OvrigaObeskattadeReserver → AndraObeskattadeReserver) by the K3 mapping.
  */
@@ -352,6 +378,12 @@ export const K3_BALANSRAKNING_TILLGANGAR: StatementNode[] = [
     subsection('Varulager m.m.'),
     post('Råvaror och förnödenheter', 'LagerRavarorFornodenheter'),
     post('Varor under tillverkning', 'LagerVarorUnderTillverkning'),
+    // Färdiga varor (145x) and handelsvaror (146x) each on its own, as the
+    // element list (rev 2026-08-31, sheet Balansräkning, rows 37-38) has
+    // them for a company that splits the post; the combined post (row 39)
+    // prints only what toK3Presentation could not tell apart.
+    post('Färdiga varor', 'LagerFardigaVaror'),
+    post('Handelsvaror', 'LagerHandelsvaror'),
     post('Färdiga varor och handelsvaror', 'LagerFardigaVarorHandelsvaror'),
     post('Övriga lagertillgångar', 'OvrigaLagertillgangar'),
     post('Pågående arbete för annans räkning', 'PagaendeArbetenAnnansRakningOmsattningstillgangar'),
@@ -387,14 +419,17 @@ export const K3_BALANSRAKNING_EGET_KAPITAL_SKULDER: StatementNode[] = [
   section('Eget kapital'),
   subsection('Bundet eget kapital'),
   post('Aktiekapital', 'Aktiekapital', { alwaysShow: true }),
-  post('Ej registrerat aktiekapital', 'EjRegistreratAktiekapital'),
+  // Every row is the row heading of the K3 element list (rev 2026-08-31,
+  // sheet Balansräkning), the K3 PDF's as well (statement-rows.ts): rows 68
+  // and 76 here, 93 and 121 below, differ from the concepts' own labels.
+  post('Pågående ny- och fondemission', 'EjRegistreratAktiekapital'),
   post('Bunden överkursfond', 'OverkursfondBunden'),
   post('Uppskrivningsfond', 'Uppskrivningsfond'),
   post('Reservfond', 'Reservfond'),
   post('Fond för utvecklingsutgifter', 'FondUtvecklingsutgifter'),
   subtotal('Summa bundet eget kapital', 'BundetEgetKapital', 'bundetEgetKapital'),
   subsection('Fritt eget kapital'),
-  post('Överkursfond', 'Overkursfond'),
+  post('Fri överkursfond', 'Overkursfond'),
   post('Fond för verkligt värde', 'FondVerkligtVarde'),
   post('Balanserat resultat', 'BalanseratResultat', { alwaysShow: true }),
   post('Årets resultat', 'AretsResultatEgetKapital', { alwaysShow: true }),
@@ -405,17 +440,23 @@ export const K3_BALANSRAKNING_EGET_KAPITAL_SKULDER: StatementNode[] = [
     section('Obeskattade reserver'),
     post('Periodiseringsfonder', 'Periodiseringsfonder'),
     post('Ackumulerade överavskrivningar', 'AckumuleradeOveravskrivningar'),
+    post('Ersättningsfonder', 'Ersattningsfonder'),
     post('Andra obeskattade reserver', 'AndraObeskattadeReserver'),
     subtotal('Summa obeskattade reserver', 'ObeskattadeReserver', 'obeskattadeReserver'),
   ),
   group(
     'avsattningar',
     section('Avsättningar'),
-    // The row heading of the K3 element list (rev 2026-08-31, sheet
-    // Balansräkning); the K3 PDF prints this list too (statement-rows.ts).
-    post('Avsättningar för pensioner och liknande förpliktelser enligt tryggandelagen', 'AvsattningarPensionerLiknandeForpliktelserEnligtLag'),
-    post('Övriga avsättningar för pensioner och liknande förpliktelser', 'OvrigaAvsattningarPensionerLiknandeForpliktelser'),
-    post('Avsättningar för uppskjutna skatter', 'UppskjutenSkatteskuld'),
+    // Avsättningar för pensioner och liknande förpliktelser is one post of
+    // ÅRL bilaga 1 (C 1): the form sums its two rows (rows 89-92).
+    group(
+      'avsattningarPensioner',
+      subsection('Avsättningar för pensioner och liknande förpliktelser'),
+      post('Avsättningar för pensioner och liknande förpliktelser enligt tryggandelagen', 'AvsattningarPensionerLiknandeForpliktelserEnligtLag'),
+      post('Övriga avsättningar för pensioner och liknande förpliktelser', 'OvrigaAvsattningarPensionerLiknandeForpliktelser'),
+      subtotal('Summa avsättningar för pensioner och liknande förpliktelser', 'AvsattningarPensionerLiknandeForpliktelser', 'avsattningarPensioner'),
+    ),
+    post('Uppskjuten skatteskuld', 'UppskjutenSkatteskuld'),
     post('Avsättningar för övriga skatter', 'AvsattningarOvrigSkatt'),
     post('Övriga avsättningar', 'OvrigaAvsattningar'),
     subtotal('Summa avsättningar', 'Avsattningar', 'avsattningar'),
@@ -424,8 +465,15 @@ export const K3_BALANSRAKNING_EGET_KAPITAL_SKULDER: StatementNode[] = [
     'langfristigaSkulder',
     section('Långfristiga skulder'),
     post('Obligationslån', 'Obligationslan'),
-    post('Checkräkningskredit', 'CheckrakningskreditLangfristig'),
-    post('Övriga skulder till kreditinstitut', 'OvrigaLangfristigaSkulderKreditinstitut'),
+    // Skulder till kreditinstitut, one post of ÅRL bilaga 1 (D 2), summed
+    // as rows 99-102 sum it; rows 110-113 the same for kortfristiga skulder.
+    group(
+      'skulderKreditinstitutLangfristiga',
+      subsection('Skulder till kreditinstitut'),
+      post('Checkräkningskredit', 'CheckrakningskreditLangfristig'),
+      post('Övriga skulder till kreditinstitut', 'OvrigaLangfristigaSkulderKreditinstitut'),
+      subtotal('Summa skulder till kreditinstitut', 'SkulderKreditinstitutLangfristiga', 'skulderKreditinstitutLangfristiga'),
+    ),
     post('Skulder till koncernföretag', 'SkulderKoncernforetagLangfristiga'),
     post('Skulder till intresseföretag och gemensamt styrda företag', 'SkulderIntresseforetagGemensamtStyrdaForetagLangfristiga'),
     post('Skulder till övriga företag som det finns ett ägarintresse i', 'SkulderOvrigaForetagAgarintresseLangfristiga'),
@@ -433,8 +481,13 @@ export const K3_BALANSRAKNING_EGET_KAPITAL_SKULDER: StatementNode[] = [
     subtotal('Summa långfristiga skulder', 'LangfristigaSkulder', 'langfristigaSkulder'),
   ),
   section('Kortfristiga skulder'),
-  post('Checkräkningskredit', 'CheckrakningskreditKortfristig'),
-  post('Övriga skulder till kreditinstitut', 'OvrigaKortfristigaSkulderKreditinstitut'),
+  group(
+    'skulderKreditinstitutKortfristiga',
+    subsection('Skulder till kreditinstitut'),
+    post('Checkräkningskredit', 'CheckrakningskreditKortfristig'),
+    post('Övriga skulder till kreditinstitut', 'OvrigaKortfristigaSkulderKreditinstitut'),
+    subtotal('Summa skulder till kreditinstitut', 'SkulderKreditinstitutKortfristiga', 'skulderKreditinstitutKortfristiga'),
+  ),
   post('Förskott från kunder', 'ForskottFranKunder'),
   post('Pågående arbete för annans räkning', 'PagaendeArbetenAnnansRakningKortfristigaSkulder'),
   post('Leverantörsskulder', 'Leverantorsskulder', { alwaysShow: true }),
@@ -442,7 +495,7 @@ export const K3_BALANSRAKNING_EGET_KAPITAL_SKULDER: StatementNode[] = [
   post('Skulder till koncernföretag', 'SkulderKoncernforetagKortfristiga'),
   post('Skulder till intresseföretag och gemensamt styrda företag', 'SkulderIntresseforetagGemensamtStyrdaForetagKortfristiga'),
   post('Skulder till övriga företag som det finns ett ägarintresse i', 'SkulderOvrigaForetagAgarintresseKortfristiga'),
-  post('Skatteskulder', 'Skatteskulder'),
+  post('Aktuella skatteskulder', 'Skatteskulder'),
   post('Övriga skulder', 'OvrigaKortfristigaSkulder', { alwaysShow: true }),
   post('Fakturerad men ej upparbetad intäkt', 'FaktureradEjUpparbetadIntakt'),
   post('Upplupna kostnader och förutbetalda intäkter', 'UpplupnaKostnaderForutbetaldaIntakter'),
@@ -493,12 +546,20 @@ type PrintedRow = HeadingNode | ((PostNode | SumNode) & { amount: ConceptAmount 
 export function printedRows(
   rows: readonly StatementNode[],
   amounts: ConceptAmounts,
-  totals: K2MappingResult['totals'],
+  totals: StatementTotals,
 ): PrintedRow[] {
   return rows.flatMap((row): PrintedRow[] => {
     if (row.kind === 'heading') return [row]
-    if (row.kind === 'group') return hasAmount(totals[row.showIf]) ? printedRows(row.children, amounts, totals) : []
-    if (row.kind === 'sum') return [{ ...row, amount: totals[row.total] }]
+    if (row.kind === 'group') {
+      const shown = totals[row.showIf]
+      // Totals without K3's own sums (K3Subtotals: an input built from the K2
+      // posts, or saved before them) print the group's posts as the
+      // section's own, as the list printed them before: no post is lost.
+      if (shown === undefined) return printedRows(row.children.filter((child) => child.kind === 'post'), amounts, totals)
+      return hasAmount(shown) ? printedRows(row.children, amounts, totals) : []
+    }
+    // A K3 sum prints only in its group, which the totals carry.
+    if (row.kind === 'sum') return [{ ...row, amount: totals[row.total] ?? NO_AMOUNT }]
     const amount = amounts[row.concept]
     return row.alwaysShow || hasAmount(amount) ? [{ ...row, amount: amount ?? NO_AMOUNT }] : []
   })
@@ -509,7 +570,7 @@ export function renderStatementRows(
   writer: FactWriter,
   rows: readonly StatementNode[],
   amounts: ConceptAmounts,
-  totals: K2MappingResult['totals'],
+  totals: StatementTotals,
   ctx: { current: string; previous: string | null },
 ): string[] {
   return printedRows(rows, amounts, totals).map((row) => {

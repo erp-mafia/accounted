@@ -307,7 +307,11 @@ describe('one row list for the PDF and the filing', () => {
       row('2096', 'credit', 900),
       row('2240', 'credit', 950),
       row('2250', 'credit', 970),
+      // K3: handelsvaror beside färdiga varor (1450), and an ersättningsfond.
+      row('1460', 'debit', 980),
+      row('2160', 'credit', 990),
     )
+    preClosing.push(row('8860', 'credit', 3_000))
     return { full, preClosing }
   }
 
@@ -336,7 +340,7 @@ describe('one row list for the PDF and the filing', () => {
 
   it('K3: the same posts, labels, order and amounts, the taxonomy\'s own', () => {
     const pair = everyPost()
-    const k3 = toK3Presentation(mapTrialBalancesToK2(pair, pair), pair.full, pair.full)
+    const k3 = toK3Presentation(mapTrialBalancesToK2(pair, pair), pair, pair)
     const named = k3ConceptAmounts(k3.rr, k3.br)
     const balance = buildBrRows(k3)
     expect(printed(buildRrRows(k3))).toEqual(filedRows(K3_RESULTATRAKNING, named.rr, k3.totals))

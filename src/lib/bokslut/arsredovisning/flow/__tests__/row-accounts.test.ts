@@ -104,7 +104,8 @@ function report(
 ): RowAccountsInput {
   const mapping = mapTrialBalancesToK2(current, previous, { legalForm: options.legalForm, currentYearOpen: options.currentYearOpen })
   const k3 = options.framework === 'k3'
-  const br = buildBrRows(k3 ? toK3Presentation(mapping, current.full, previous ? previous.full : null) : mapping)
+  const presented = k3 ? toK3Presentation(mapping, current, previous) : mapping
+  const br = buildBrRows(presented)
   return {
     data: {
       company: {
@@ -113,7 +114,7 @@ function report(
         entity_type: options.legalForm === 'ekonomisk_forening' ? 'ekonomisk_forening' : 'aktiebolag',
         registered_office: 'Stockholm',
       },
-      resultatrakning: buildRrRows(mapping),
+      resultatrakning: buildRrRows(presented),
       balansrakning: {
         assets: br.assets,
         total_assets: 0,
@@ -343,8 +344,34 @@ describe('annualReportRowAccounts', () => {
       ['2510', -30000, -25800, true],
       ['2518', 41500.5, 35690.43, true],
     ])
-    expect(accountsOf(entry(result.equity_liabilities, equity_liabilities, 'Avsättningar för uppskjutna skatter'))).toEqual([
+    expect(accountsOf(entry(result.equity_liabilities, equity_liabilities, 'Uppskjuten skatteskuld'))).toEqual([
       ['2240', 7000.2, 6020.17, false],
+    ])
+  })
+
+  it('lists a K3 year’s färdiga varor, handelsvaror, ersättningsfond and its change under their own posts', () => {
+    const balances: Row[] = [
+      ...K3_BALANCES,
+      ['1450', 'Lager av färdiga varor', 20000.4, 0],
+      ['1460', 'Lager av handelsvaror', 35500.3, 0],
+      ['2161', 'Ersättningsfond maskiner och inventarier', 0, 30000],
+      ['2210', 'Avsättningar för pensioner enligt tryggandelagen', 0, 15000],
+      ['2350', 'Andra långfristiga skulder till kreditinstitut', 0, 10000.7],
+    ]
+    const income: Row[] = [...INCOME, ['8861', 'Avsättning till ersättningsfond för inventarier', 30000, 0]]
+    const input = report(closedYear(income, balances), closedYear(scaled(income, 0.86), scaled(balances, 0.86)), { framework: 'k3' })
+    const result = annualReportRowAccounts(input)
+
+    expectEveryPostTies(input, result, 2)
+    const { assets, equity_liabilities } = input.data.balansrakning
+    expect(accountsOf(entry(result.assets, assets, 'Färdiga varor'))).toEqual([['1450', 20000.4, 17200.34, false]])
+    expect(accountsOf(entry(result.assets, assets, 'Handelsvaror'))).toEqual([['1460', 35500.3, 30530.26, false]])
+    expect(accountsOf(entry(result.equity_liabilities, equity_liabilities, 'Ersättningsfonder'))).toEqual([['2161', 30000, 25800, false]])
+    expect(accountsOf(entry(result.income_statement, input.data.resultatrakning, 'Förändring av ersättningsfonder'))).toEqual([
+      ['8861', -30000, -25800, false],
+    ])
+    expect(accountsOf(entry(result.equity_liabilities, equity_liabilities, 'Övriga skulder till kreditinstitut'))).toEqual([
+      ['2350', 10000.7, 8600.6, false],
     ])
   })
 

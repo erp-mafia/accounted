@@ -18,10 +18,12 @@ vi.mock('@/lib/bokslut/arsredovisning/narrative-service', async (importOriginal)
 import { buildIxbrlInput } from '../build-input'
 import { generateK2IxbrlDocument } from '../document/k2-document'
 import { generateIxbrlDocument } from '../document/generate'
+import type { StatementTotals } from '../document/statements'
 import { K3_IXBRL_DISABLED_MESSAGE } from '../taxonomy/entry-points'
 import { runPreflightChecks } from '../validate/rules'
 import type { ArsredovisningData } from '@/lib/bokslut/arsredovisning/types'
 import { mapTrialBalancesToK2, type K2MappingResult, type TrialBalancePair, type TrialBalanceRowLike } from '../k2-mapper'
+import { toK3Presentation } from '@/lib/bokslut/arsredovisning/k3-presentation'
 import { CURRENT, PREVIOUS } from './fixtures'
 import {
   buildEquitySpecification,
@@ -284,10 +286,15 @@ describe('buildIxbrlInput: a K3 year', () => {
     accounting_framework: 'k3',
   } as unknown as ArsredovisningData
 
-  async function buildK3(data: ArsredovisningData, presentation?: 'k3') {
-    const mapping = mapTrialBalancesToK2(CURRENT, PREVIOUS)
-    // What P1's toK3Presentation marks a K3 mapping with.
-    if (presentation) Object.assign(mapping, { presentation })
+  /** The fixture's year with balance accounts on top (they balance among themselves). */
+  const withBalances = (pair: TrialBalancePair, rows: TrialBalanceRowLike[]): TrialBalancePair => ({
+    full: [...pair.full, ...rows],
+    preClosing: [...pair.preClosing, ...rows],
+  })
+
+  async function buildK3(data: ArsredovisningData, presentation?: 'k3', balances: TrialBalanceRowLike[] = []) {
+    const current = withBalances(CURRENT, balances)
+    const mapping = mapTrialBalancesToK2(current, PREVIOUS)
     return buildIxbrlInput(makeSupabase() as never, 'co1', 'fp1', {
       report: {
         // Every report carries the equity specification from the ledger
@@ -295,6 +302,8 @@ describe('buildIxbrlInput: a K3 year', () => {
         data: { ...data, equity_specification: equitySpecification(PREVIOUS, mapping) },
         statements: {
           mapping,
+          // What buildArsredovisningReport adds for a K3 year.
+          ...(presentation ? { k3Presentation: toK3Presentation(mapping, current, PREVIOUS) } : {}),
           comparison: { id: 'fp0', period_start: '2024-01-01', period_end: '2024-12-31', loaded: true },
         },
       },
@@ -377,6 +386,58 @@ describe('buildIxbrlInput: a K3 year', () => {
     expect(input.forvaltningsberattelse.egetKapitalSpecifikation).toBeUndefined()
     const codes = runPreflightChecks(input, '2026-03-20').errors.map((issue) => issue.code)
     expect(codes.filter((code) => code.endsWith('-SOURCE'))).toEqual([])
+  })
+
+  it('tags the K3 report\'s own posts and sums, which preflight lets through', async () => {
+    vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', 'true')
+    vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', 'true')
+    const tb = (account: string, debit: number, credit: number): TrialBalanceRowLike => ({
+      account_number: account,
+      account_name: account,
+      closing_debit: debit,
+      closing_credit: credit,
+    })
+    // The report's flerårsöversikt as buildArsredovisningReport gives a K3
+    // year, with a balansomslutning the input takes from the balance sheet.
+    const overview = (year: string) => ({ year, net_revenue: 0, result_after_financial: 0, soliditet_pct: null, balance_sheet_total: 1 })
+    const data = {
+      ...K3_REPORT,
+      forvaltningsberattelse: { ...K3_REPORT.forvaltningsberattelse, flerarsoversikt: [overview('2024'), overview('2025')] },
+    } as ArsredovisningData
+    const input = await buildK3(data, 'k3', [
+      tb('1010', 50_000, 0),
+      tb('1460', 30_000, 0),
+      tb('2161', 0, 30_000),
+      tb('2350', 0, 50_000),
+    ])
+    expect(input.k3?.balanceSheetSource).toBe('k3_presentation')
+    expect(input.br['BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten'].current).toBe(50_000)
+    expect(input.br['KoncessionerPatentLicenserVarumarkenLiknandeRattigheter'].current).toBe(0)
+    expect(input.br['LagerHandelsvaror'].current).toBe(30_000)
+    expect(input.br['Ersattningsfonder'].current).toBe(30_000)
+    // K3's own sums ride on the totals (K3Subtotals), read as the row lists read them.
+    const totals: StatementTotals = input.totals
+    expect(totals.skulderKreditinstitutLangfristiga).toEqual({ current: 50_000, previous: 0 })
+    const codes = runPreflightChecks(input, '2026-03-20').errors.map((issue) => issue.code)
+    expect(codes).not.toContain('ACC-K3-POSTS-SOURCE')
+    expect(codes).not.toContain('ACC-K3-SUM')
+    const { xhtml } = generateIxbrlDocument(input)
+    for (const concept of [
+      'BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten',
+      'LagerHandelsvaror',
+      'Ersattningsfonder',
+      'SkulderKreditinstitutLangfristiga',
+    ]) {
+      expect(xhtml).toContain(`name="se-gen-base:${concept}"`)
+    }
+    expect(xhtml).not.toContain('name="se-gen-base:KoncessionerPatentLicenserVarumarkenLiknandeRattigheter"')
+    // Balansomslutning repeats Summa tillgångar, value for value (TA 2.7.3).
+    expect(input.forvaltningsberattelse.flerarsoversikt.map((row) => row.balansomslutning)).toEqual([
+      input.totals.tillgangar.current,
+      input.totals.tillgangar.previous,
+    ])
+    expect(xhtml).toContain('<th>Balansomslutning</th>')
+    expect(xhtml.match(/name="se-gen-base:Tillgangar"/g)).toHaveLength(4)
   })
 
   it('leaves a K2 year without a K3 part', async () => {

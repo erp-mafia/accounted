@@ -3,8 +3,9 @@
  * structure. The K3 forms have no calculation linkbase to check it against
  * (Guide K3-taxonomier 2.1.3), K2's have: read off the K2 lists, every sum
  * row must be one of the official K2 AB 2024-09-12 calculation arcs, with
- * its weight. The K3 lists are the K2 lists with K3's own posts added, so
- * the same reading holds there, and K3's own posts land in their sums.
+ * its weight. The K3 lists are the K2 lists with K3's own posts and
+ * subsection sums added, so the same reading holds there, and K3's own posts
+ * land in their sums.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -82,11 +83,34 @@ describe('statementSums', () => {
         'FrittEgetKapital +FondVerkligtVarde',
         'Avsattningar +UppskjutenSkatteskuld',
         'Avsattningar +AvsattningarOvrigSkatt',
+        'VarulagerMm +LagerFardigaVaror',
+        'VarulagerMm +LagerHandelsvaror',
+        'ObeskattadeReserver +Ersattningsfonder',
+        'Bokslutsdispositioner +ForandringErsattningsfond',
         'Bokslutsdispositioner +AndraBokslutsdispositioner',
         'EgetKapitalSkulder +EgetKapital',
         'Tillgangar +Anlaggningstillgangar',
       ]),
     )
+  })
+
+  it('sums K3’s own subsections, and adds them into their section as one row', () => {
+    const arcs = asArcs(sumsOf('k3-ab-2021-10-31', K3_BALANSRAKNING_EGET_KAPITAL_SKULDER))
+    expect(arcs).toEqual(
+      expect.arrayContaining([
+        'AvsattningarPensionerLiknandeForpliktelser +AvsattningarPensionerLiknandeForpliktelserEnligtLag',
+        'AvsattningarPensionerLiknandeForpliktelser +OvrigaAvsattningarPensionerLiknandeForpliktelser',
+        'Avsattningar +AvsattningarPensionerLiknandeForpliktelser',
+        'SkulderKreditinstitutLangfristiga +CheckrakningskreditLangfristig',
+        'SkulderKreditinstitutLangfristiga +OvrigaLangfristigaSkulderKreditinstitut',
+        'LangfristigaSkulder +SkulderKreditinstitutLangfristiga',
+        'SkulderKreditinstitutKortfristiga +CheckrakningskreditKortfristig',
+        'SkulderKreditinstitutKortfristiga +OvrigaKortfristigaSkulderKreditinstitut',
+        'KortfristigaSkulder +SkulderKreditinstitutKortfristiga',
+      ]),
+    )
+    expect(arcs).not.toContain('Avsattningar +AvsattningarPensionerLiknandeForpliktelserEnligtLag')
+    expect(arcs).not.toContain('KortfristigaSkulder +CheckrakningskreditKortfristig')
   })
 
   it('reads the K3 lists as the K2 lists, K3’s own posts and names aside', () => {
@@ -98,13 +122,32 @@ describe('statementSums', () => {
       'FondVerkligtVarde',
       'UppskjutenSkatteskuld',
       'AvsattningarOvrigSkatt',
+      'LagerFardigaVaror',
+      'LagerHandelsvaror',
+      'Ersattningsfonder',
+      'ForandringErsattningsfond',
+    ])
+    // K3's own sums of a subsection stand for their rows in the section's sum.
+    const k3Subsections = new Set([
+      'AvsattningarPensionerLiknandeForpliktelser',
+      'SkulderKreditinstitutLangfristiga',
+      'SkulderKreditinstitutKortfristiga',
     ])
     const k2Names: Record<string, string> = {
       AndraBokslutsdispositioner: 'OvrigaBokslutsdispositioner',
       AndraObeskattadeReserver: 'OvrigaObeskattadeReserver',
       PagaendeUtvecklingsarbetenForskottImmateriellaAnlaggningstillgangar: 'ForskottImmateriellaAnlaggningstillgangar',
     }
-    const k3 = asArcs(sumsOf('k3-ab-2021-10-31', K3_RESULTATRAKNING, K3_BALANSRAKNING_TILLGANGAR, K3_BALANSRAKNING_EGET_KAPITAL_SKULDER))
+    const k3Sums = sumsOf('k3-ab-2021-10-31', K3_RESULTATRAKNING, K3_BALANSRAKNING_TILLGANGAR, K3_BALANSRAKNING_EGET_KAPITAL_SKULDER)
+    const flattened = k3Sums
+      .filter((sum) => !k3Subsections.has(sum.concept))
+      .map((sum) => ({
+        ...sum,
+        rows: sum.rows.flatMap((row) =>
+          k3Subsections.has(row.concept) ? (k3Sums.find((inner) => inner.concept === row.concept)?.rows ?? []) : [row],
+        ),
+      }))
+    const k3 = asArcs(flattened)
       .filter((arc) => !k3Only.has(arc.split(/ [+-]/)[1]))
       .map((arc) => arc.replace(/[+-](\w+)$/, (row, concept: string) => row[0] + (k2Names[concept] ?? concept)))
     const k2 = asArcs(sumsOf('k2-ab-2024-09-12', K2_RESULTATRAKNING, K2_BALANSRAKNING_TILLGANGAR, K2_BALANSRAKNING_EGET_KAPITAL_SKULDER))

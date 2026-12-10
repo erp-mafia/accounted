@@ -26,6 +26,8 @@ export interface FlerarsRow {
   resultatEfterFinansiellaPoster: number
   /** Percent with one decimal, e.g. 35.5: null when not computable. */
   soliditetPct: number | null
+  /** K3 only: balansomslutning (Tillgangar), whole SEK. Absent for K2. */
+  balansomslutning?: number
 }
 
 export interface EgetKapitalForandring {
@@ -113,7 +115,11 @@ export interface IxbrlArsredovisningInput {
   rr: ConceptAmounts
   /** BR concept-keyed amounts (risbs posts). */
   br: ConceptAmounts
-  /** Computed subtotals/totals from the mapper (same orientation rules). */
+  /**
+   * Computed subtotals/totals from the mapper (same orientation rules). A
+   * K3 input built from the K3 report carries the sums only K3's lists
+   * print as well (K3Subtotals), which the row lists read as StatementTotals.
+   */
   totals: import('./k2-mapper').K2MappingResult['totals']
   /**
    * The year has no closing entry yet: Årets resultat in the balance sheet is

@@ -2872,7 +2872,7 @@ describe('buildArsredovisningData: K3 balance sheet posts (K3 4.3, ÅRL bilaga 1
     const k2Data = await buildArsredovisningData(k2, 'co1', 'fp1')
     const label = (rows: { label: string; current: number | null }[], name: string) =>
       rows.find((r) => r.label === name)?.current
-    expect(label(k3Data.balansrakning.equity_liabilities, 'Avsättningar för uppskjutna skatter')).toBe(70_600)
+    expect(label(k3Data.balansrakning.equity_liabilities, 'Uppskjuten skatteskuld')).toBe(70_600)
     expect(label(k3Data.balansrakning.equity_liabilities, 'Övriga avsättningar')).toBeUndefined()
     expect(label(k2Data.balansrakning.equity_liabilities, 'Uppskjuten skatteskuld')).toBeUndefined()
     expect(label(k2Data.balansrakning.equity_liabilities, 'Övriga avsättningar')).toBe(70_600)
@@ -3121,6 +3121,24 @@ describe('buildArsredovisningData: comparison year never closed in the books (cr
       { year: '2024', net_revenue: 500_000, result_after_financial: 60_000, soliditet_pct: 58.8 },
       { year: '2025', net_revenue: 1_000_000, result_after_financial: 151_340, soliditet_pct: 72.8 },
     ])
+  })
+
+  it('K3: the flerårsöversikt adds each year\'s balansomslutning, and K2\'s rows stay without it', async () => {
+    const supabase = makeSupabase({ accountingFramework: 'k3', previousPeriodId: 'fp0' })
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+
+    // Summa tillgångar of each year (K3 element list, Förvaltningsberättelse row 59).
+    expect(data.forvaltningsberattelse.flerarsoversikt).toEqual([
+      { year: '2024', net_revenue: 500_000, result_after_financial: 60_000, soliditet_pct: 58.8, balance_sheet_total: 253_000 },
+      { year: '2025', net_revenue: 1_000_000, result_after_financial: 151_340, soliditet_pct: 72.8, balance_sheet_total: 380_000 },
+    ])
+    expect(data.balansrakning.total_assets).toBe(380_000)
+
+    const k2 = makeSupabase({ accountingFramework: 'k2', previousPeriodId: 'fp0' })
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    const k2Data = await buildArsredovisningData(k2, 'co1', 'fp1')
+    expect(k2Data.forvaltningsberattelse.flerarsoversikt.every((row) => !('balance_sheet_total' in row))).toBe(true)
   })
 
   it('K3: the equity specification opens on the derived equity and reads the year from its verifikat', async () => {

@@ -316,6 +316,8 @@ export function ArsredovisningK3PDF({
   // the figures the iXBRL document tags (roundThousands), so the two agree.
   const overviewTkr = data.forvaltningsberattelse.flerarsoversikt_tkr === true
   const overviewAmount = (kronor: number) => fmt(overviewTkr ? roundThousands(kronor) : kronor)
+  // Balansomslutning, as the iXBRL document tags it (renderFlerarsoversikt).
+  const overviewTotals = data.forvaltningsberattelse.flerarsoversikt.some((row) => row.balance_sheet_total !== undefined)
   // The kassaflödesanalys as the iXBRL file has it: the chapter 7 statement,
   // or the summary a version stored before it carries.
   const cashFlow = k3CashFlowInput(data)
@@ -379,6 +381,7 @@ export function ArsredovisningK3PDF({
           <Text style={styles.colLabel}>År</Text>
           <Text style={styles.colAmount}>Nettoomsättning</Text>
           <Text style={styles.colAmount}>Resultat e.fin.poster</Text>
+          {overviewTotals && <Text style={styles.colAmount}>Balansomslutning</Text>}
           <Text style={styles.colAmount}>Soliditet (%)</Text>
         </View>
         {data.forvaltningsberattelse.flerarsoversikt.map((row) => (
@@ -386,6 +389,11 @@ export function ArsredovisningK3PDF({
             <Text style={styles.colLabel}>{row.year}</Text>
             <Text style={styles.colAmount}>{overviewAmount(row.net_revenue)}</Text>
             <Text style={styles.colAmount}>{overviewAmount(row.result_after_financial)}</Text>
+            {overviewTotals && (
+              <Text style={styles.colAmount}>
+                {row.balance_sheet_total === undefined ? '-' : overviewAmount(row.balance_sheet_total)}
+              </Text>
+            )}
             <Text style={styles.colAmount}>
               {row.soliditet_pct === null ? '-' : row.soliditet_pct.toFixed(1)}
             </Text>

@@ -30,8 +30,9 @@ export function DirectorsReportMust({ done, title, children }: { done: boolean; 
 
 /**
  * The flerårsöversikt as the report states it, newest year first: the three
- * key figures K2 requires, in kronor or, when the year states it so, in
- * thousands rounded the way the PDF and the iXBRL file round them.
+ * key figures K2 requires, and a K3 year's balansomslutning, in kronor or,
+ * when the year states it so, in thousands rounded the way the PDF and the
+ * iXBRL file round them.
  */
 export function OverviewTable({ rows, thousands }: { rows: readonly FlerarsoversiktRow[]; thousands: boolean }) {
   const t = useTranslations('annualReportFlow.directors_report')
@@ -40,6 +41,15 @@ export function OverviewTable({ rows, thousands }: { rows: readonly Flerarsovers
   const lines: Array<{ key: string; label: string; cell: (row: FlerarsoversiktRow) => string }> = [
     { key: 'revenue', label: t('overview.revenue'), cell: (row) => amount(row.net_revenue) },
     { key: 'result', label: t('overview.result'), cell: (row) => amount(row.result_after_financial) },
+    ...(rows.some((row) => row.balance_sheet_total !== undefined)
+      ? [
+          {
+            key: 'balance_sheet_total',
+            label: t('overview.balance_sheet_total'),
+            cell: (row: FlerarsoversiktRow) => (row.balance_sheet_total === undefined ? '-' : amount(row.balance_sheet_total)),
+          },
+        ]
+      : []),
     {
       key: 'solidity',
       label: t('overview.solidity'),

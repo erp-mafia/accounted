@@ -89,7 +89,7 @@ import {
   noteAsset,
 } from './asset-note-figures'
 import { k2EquityPosts, loadEquityEntries, loadEquitySpecification } from './equity-specification'
-import { k3BrPostForAccount, k3EquityPosts, toK3Presentation } from './k3-presentation'
+import { k3BrPostForAccount, k3EquityPosts, toK3Presentation, type K3MappingResult } from './k3-presentation'
 import { inYearOpeningWarnings, moveInYearOpenings, type InYearOpeningOutcome } from './in-year-opening'
 import { EQUITY_REQUIREMENT_ID, USER_CLASSIFIABLE_KINDS, type EquityMovementKind } from './equity-kinds'
 import {
@@ -165,6 +165,12 @@ export function k3ContentsNotice(hasCashFlow: boolean): string {
 export interface AnnualReportStatements {
   /** The K2 mapping of the current year against the comparison year. */
   mapping: K2MappingResult
+  /**
+   * K3 only: the same statements with K3's own posts and sums
+   * (toK3Presentation), as the K3 report prints them and its iXBRL tags
+   * them. Absent for K2.
+   */
+  k3Presentation?: K3MappingResult
   /**
    * The comparison year (the year ending the day before this one starts,
    * pickPreviousFiscalPeriod), null when there is none. `loaded` is false when its trial balances could not be built:
@@ -471,14 +477,15 @@ export async function buildArsredovisningReport(
   const persistedRd = narrative?.resultatdisposition ?? undefined
   const persistedAgmDate = narrative?.agm_date ?? null
 
-  const flerarsoversikt = buildFlerarsoversikt(overviewSlice, fiscalPeriodId, mapping, tbPairs, legalForm)
+  const flerarsoversikt = buildFlerarsoversikt(overviewSlice, fiscalPeriodId, mapping, tbPairs, legalForm, accountingFramework === 'k3')
 
-  // K3's own balance sheet posts (K3 4.3, ÅRL bilaga 1), carved out of the
-  // K2 posts: the K2 mapping stays the source of every total, the
-  // resultatdisposition and the iXBRL; a K2 report never passes here.
+  // K3's own posts (K3 4.3, ÅRL bilaga 1), carved out of the K2 posts: the
+  // K2 mapping stays the source of every total and the resultatdisposition,
+  // the K3 statements and their iXBRL read the posts from here; a K2 report
+  // never passes here.
   const k3Presentation =
     accountingFramework === 'k3'
-      ? toK3Presentation(mapping, tbFull.rows, previousTb ? previousTb.full : null)
+      ? toK3Presentation(mapping, { full: tbFull.rows, preClosing: tbPreClosing.rows }, previousTb)
       : null
   const balanceSheetMapping = k3Presentation ?? mapping
 
@@ -644,7 +651,7 @@ export async function buildArsredovisningReport(
     shareCapital = k2Noter.shareCapital
   }
 
-  const resultatrakning = buildRrRows(mapping)
+  const resultatrakning = buildRrRows(k3Presentation ?? mapping)
   const brRows = buildBrRows(balanceSheetMapping)
 
   // K3: the inputs of the disclosure matrix and of the K3 scope checks,
@@ -864,6 +871,7 @@ export async function buildArsredovisningReport(
     data,
     statements: {
       mapping,
+      ...(k3Presentation ? { k3Presentation } : {}),
       comparison: prevPeriodRow
         ? {
             id: prevPeriodRow.id,
@@ -981,6 +989,8 @@ function buildFlerarsoversikt(
   currentMapping: K2MappingResult,
   tbPairs: Map<string, TrialBalancePair | null>,
   legalForm: K2LegalForm,
+  /** K3 adds balansomslutning (FlerarsoversiktRow.balance_sheet_total); K2's rows stay as they are. */
+  k3: boolean,
 ): FlerarsoversiktRow[] {
   const rows: FlerarsoversiktRow[] = []
   for (const p of overviewSlice) {
@@ -1008,6 +1018,7 @@ function buildFlerarsoversikt(
         net_revenue: Math.round(netRevenue),
         result_after_financial: Math.round(resultAfterFinancial),
         soliditet_pct: soliditet,
+        ...(k3 ? { balance_sheet_total: mapping.totals.tillgangar.current } : {}),
       })
     } catch {
       // Prior periods may lack continuity if SIE import was partial. Skip
@@ -1017,6 +1028,7 @@ function buildFlerarsoversikt(
         net_revenue: 0,
         result_after_financial: 0,
         soliditet_pct: null,
+        ...(k3 ? { balance_sheet_total: 0 } : {}),
       })
     }
   }
