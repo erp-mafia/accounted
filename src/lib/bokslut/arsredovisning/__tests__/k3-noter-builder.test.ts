@@ -1,10 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import {
-  anyAssetHasComponents,
   buildK3RedovisningsPrinciper,
-  buildMateriellaAnlaggningsNot,
   buildUppskjutenSkattNot,
+  depreciatesPerComponent,
+  depreciationPrincipleAssets,
 } from '../k3-noter-builder'
+import { depreciationPrinciples } from '../anlaggningstillgangar-note'
+import type { Asset, AssetComponent } from '@/types'
 
 /** Default: no komponentavskrivning, no legacy 2240 balance. */
 function principles(
@@ -337,276 +339,130 @@ describe('buildUppskjutenSkattNot', () => {
   })
 })
 
-describe('buildMateriellaAnlaggningsNot', () => {
-  it('returns null when there are no tangible assets', () => {
-    const note = buildMateriellaAnlaggningsNot({
-      noteNumber: 5,
-      assets: [],
-    })
-    expect(note).toBeNull()
-  })
-
-  it('returns null when only immaterial assets exist (they belong in a separate note)', () => {
-    const note = buildMateriellaAnlaggningsNot({
-      noteNumber: 5,
-      assets: [
-        {
-          name: 'Software License',
-          category: 'immaterial',
-          acquisition_date: '2025-01-01',
-          acquisition_cost: 50_000,
-          k3_components: null,
-          disposed_at: null,
-          useful_life_months: 60,
-        },
-      ],
-    })
-    expect(note).toBeNull()
-  })
-
-  it('emits the avskrivningstider summary for tangible assets without components', () => {
-    const note = buildMateriellaAnlaggningsNot({
-      noteNumber: 3,
-      assets: [
-        {
-          name: 'Macbook Pro',
-          category: 'computer',
-          acquisition_date: '2025-01-01',
-          acquisition_cost: 30_000,
-          k3_components: null,
-          disposed_at: null,
-          useful_life_months: 36, // 3 år
-        },
-        {
-          name: 'Skrivbord',
-          category: 'equipment',
-          acquisition_date: '2025-01-01',
-          acquisition_cost: 5_000,
-          k3_components: null,
-          disposed_at: null,
-          useful_life_months: 60, // 5 år
-        },
-      ],
-    })
-    expect(note).not.toBeNull()
-    expect(note!.title).toBe('Materiella anläggningstillgångar')
-    expect(note!.body).toMatch(/Datorer: 3 år/)
-    expect(note!.body).toMatch(/Inventarier: 5 år/)
-    // Should NOT mention komponentuppdelning since no components were given
-    expect(note!.body).not.toMatch(/Komponentuppdelning/)
-  })
-
-  it('names a förbättringsutgift på annans fastighet in the avskrivningstider summary', () => {
-    const note = buildMateriellaAnlaggningsNot({
-      noteNumber: 3,
-      assets: [
-        {
-          name: 'Ombyggnad hyrd lokal',
-          category: 'leasehold_improvement',
-          acquisition_date: '2025-01-01',
-          acquisition_cost: 120_000,
-          k3_components: null,
-          disposed_at: null,
-          useful_life_months: 84,
-        },
-      ],
-    })
-    expect(note!.body).toMatch(/Förbättringsutgifter på annans fastighet: 7 år/)
-  })
-
-  it('renders per-component sub-totals when an asset has K3 components', () => {
-    const note = buildMateriellaAnlaggningsNot({
-      noteNumber: 3,
-      assets: [
-        {
-          name: 'Lokalbyggnad Sjövägen 12',
-          category: 'building',
-          acquisition_date: '2020-01-01',
-          acquisition_cost: 5_000_000,
-          k3_components: [
-            {
-              name: 'Stomme',
-              acquisition_cost: 3_000_000,
-              accumulated_depreciation: 300_000,
-              useful_life_months: 600, // 50 år
-            },
-            {
-              name: 'Tak',
-              acquisition_cost: 800_000,
-              accumulated_depreciation: 200_000,
-              useful_life_months: 360, // 30 år
-            },
-            {
-              name: 'Installationer',
-              acquisition_cost: 1_200_000,
-              accumulated_depreciation: 600_000,
-              useful_life_months: 240, // 20 år
-            },
-          ],
-          disposed_at: null,
-          useful_life_months: 600,
-        },
-      ],
-    })
-    expect(note).not.toBeNull()
-    expect(note!.body).toMatch(/Komponentuppdelning/)
-    expect(note!.body).toMatch(/Stomme/)
-    expect(note!.body).toMatch(/Tak/)
-    expect(note!.body).toMatch(/Installationer/)
-    // Per-component totals must reconcile: 3,000,000 + 800,000 + 1,200,000 = 5,000,000
-    // Look for the summary line
-    expect(note!.body).toMatch(/Summa:/)
-    // Total acquisition cost text (with sv-SE separator)
-    // Just confirm 5 000 000 appears as a sub-total somewhere
-    expect(note!.body).toMatch(/5\s?000\s?000/)
-  })
-
-  // F3: mark has no useful life; the filed note may never read "0 år" for it.
-  it('states that mark is not depreciated instead of giving it an avskrivningstid', () => {
-    const land = {
-      name: 'Tomt Sjövägen 12',
-      category: 'land',
+describe('depreciationPrincipleAssets (the K3 "Avskrivningar" note)', () => {
+  const asset = (overrides: Partial<Asset>): Asset =>
+    ({
+      id: 'a1',
+      name: 'Kontorshus',
+      category: 'building',
       acquisition_date: '2020-01-01',
-      acquisition_cost: 900_000,
-      k3_components: null,
+      acquisition_cost: 1_000_000,
+      salvage_value: 0,
+      useful_life_months: 600,
       disposed_at: null,
-      useful_life_months: 0,
-    }
-    const only = buildMateriellaAnlaggningsNot({ noteNumber: 3, assets: [land] })
-    expect(only?.body).toContain('Mark skrivs inte av.')
-    expect(only?.body).not.toMatch(/: 0 år|land|Avskrivningstider/)
+      bas_asset_account: '1110',
+      k3_components: null,
+      ...overrides,
+    }) as Asset
+  const component = (overrides: Partial<AssetComponent>): AssetComponent =>
+    ({
+      id: 'c1',
+      asset_id: 'a1',
+      name: 'Stomme',
+      cost: 800_000,
+      useful_life_months: 1200,
+      salvage_value: 0,
+      acquisition_date: '2020-01-01',
+      depreciation_start_date: null,
+      opening_accumulated_depreciation: 0,
+      opening_depreciation_date: null,
+      replaces_component_id: null,
+      derecognised_at: null,
+      derecognition_journal_entry_id: null,
+      derecognition_depreciation: 0,
+      sort_order: 0,
+      created_at: '2020-01-01T00:00:00Z',
+      ...overrides,
+    }) as AssetComponent
 
-    const withBuilding = buildMateriellaAnlaggningsNot({
-      noteNumber: 3,
-      assets: [land, { ...land, name: 'Kontorshus', category: 'building', useful_life_months: 600 }],
-    })
-    expect(withBuilding?.body).toMatch(/Byggnader: 50 år/)
-    expect(withBuilding?.body).toContain('Mark skrivs inte av.')
-    expect(withBuilding?.body).not.toMatch(/: 0 år/)
-  })
-
-  it('gives a mark component no avskrivningstid either', () => {
-    const note = buildMateriellaAnlaggningsNot({
-      noteNumber: 3,
-      assets: [
-        {
-          name: 'Kontorshus',
-          category: 'building',
-          acquisition_date: '2020-01-01',
-          acquisition_cost: 1_000_000,
-          k3_components: [
-            { name: 'Stomme', acquisition_cost: 900_000, accumulated_depreciation: 90_000, useful_life_months: 1200 },
-            { name: 'Mark', acquisition_cost: 100_000, accumulated_depreciation: 0, useful_life_months: 0 },
-          ],
-          disposed_at: null,
-          useful_life_months: 1200,
-        },
+  it('reads a component asset as its components on the books in the year, each with its own useful life (K3 17.4, 17.23)', () => {
+    const building = asset({
+      components: [
+        component({ id: 'c1', name: 'Stomme', useful_life_months: 1200 }),
+        component({ id: 'c2', name: 'Tak', useful_life_months: 360, sort_order: 1 }),
+        // Replaced during the year: depreciated until then, a grund of the year's avskrivningar.
+        component({ id: 'c3', name: 'Fönster', useful_life_months: 240, derecognised_at: '2025-06-30', sort_order: 2 }),
+        // Its replacement.
+        component({ id: 'c4', name: 'Fönster', useful_life_months: 300, acquisition_date: '2025-06-30', sort_order: 3 }),
+        // Bought after the balance sheet date.
+        component({ id: 'c5', name: 'Hiss', useful_life_months: 180, acquisition_date: '2026-02-01', sort_order: 4 }),
+        // Replaced before the year: not depreciated in it.
+        component({ id: 'c6', name: 'Hiss', useful_life_months: 120, derecognised_at: '2024-12-31', sort_order: 5 }),
       ],
     })
-    expect(note?.body).toMatch(/Mark: .*\(skrivs inte av\)/)
-    expect(note?.body).not.toMatch(/avskrivningstid 0 år/)
+    const read = depreciationPrincipleAssets([building], '2025-01-01', '2025-12-31')
+    expect(read.map((row) => row.useful_life_months)).toEqual([1200, 360, 240, 300])
+    expect(read.every((row) => row.category === 'building' && row.bas_asset_account === '1110')).toBe(true)
+    expect(depreciationPrinciples(read).rows).toEqual([{ label: 'Byggnader', period: '20-100 år', post: null }])
   })
 
-  it('skips disposed assets in the calculation', () => {
-    const note = buildMateriellaAnlaggningsNot({
-      noteNumber: 3,
-      assets: [
-        {
-          name: 'Old Macbook',
-          category: 'computer',
-          acquisition_date: '2020-01-01',
-          acquisition_cost: 20_000,
-          k3_components: null,
-          disposed_at: '2025-06-01',
-          useful_life_months: 36,
-        },
+  it('reads a component without a useful life as mark: not depreciated, never "0 år" (K3 17.13)', () => {
+    const building = asset({
+      components: [
+        component({ id: 'c1', name: 'Stomme', useful_life_months: 1200 }),
+        component({ id: 'c2', name: 'Mark', useful_life_months: null, sort_order: 1 }),
       ],
     })
-    expect(note).toBeNull()
-  })
-})
-
-describe('anyAssetHasComponents', () => {
-  it('returns false for empty array', () => {
-    expect(anyAssetHasComponents([])).toBe(false)
+    const principles = depreciationPrinciples(depreciationPrincipleAssets([building], '2025-01-01', '2025-12-31'))
+    expect(principles.rows).toEqual([{ label: 'Byggnader', period: '100 år', post: null }])
+    expect(principles.holdsLand).toBe(true)
   })
 
-  it('returns false when no asset has a components array', () => {
-    expect(
-      anyAssetHasComponents([
-        {
-          name: 'X',
-          category: 'computer',
-          acquisition_date: '2025-01-01',
-          acquisition_cost: 1000,
-          k3_components: null,
-          disposed_at: null,
-          useful_life_months: 36,
-        },
-      ]),
-    ).toBe(false)
+  it('reads a plain asset with its own useful life, the projection of active components when no rows were read', () => {
+    expect(depreciationPrincipleAssets([asset({ category: 'equipment', useful_life_months: 60, bas_asset_account: '1220' })], '2025-01-01', '2025-12-31'))
+      .toEqual([{ category: 'equipment', useful_life_months: 60, disposed_at: null, bas_asset_account: '1220' }])
+    const projected = asset({ k3_components: [{ component_id: 'c1', name: 'Stomme', cost: 1_000_000, useful_life_months: 1200 }] })
+    expect(depreciationPrincipleAssets([projected], '2025-01-01', '2025-12-31').map((row) => row.useful_life_months)).toEqual([1200])
   })
 
-  it('returns true when at least one asset has a valid components array', () => {
-    expect(
-      anyAssetHasComponents([
-        {
-          name: 'Y',
-          category: 'building',
-          acquisition_date: '2025-01-01',
-          acquisition_cost: 1_000_000,
-          k3_components: [
-            {
-              name: 'Stomme',
-              acquisition_cost: 800_000,
-              accumulated_depreciation: 0,
-              useful_life_months: 600,
-            },
-          ],
-          disposed_at: null,
-          useful_life_months: 600,
-        },
-      ]),
-    ).toBe(true)
+  it('gives note 1 the paragraph on komponentavskrivning by the same rule: components on the books in the year, an asset sold in it included', () => {
+    const withComponents = (overrides: Partial<Asset>) => asset({ components: [component({ id: 'c1' })], ...overrides })
+    const inYear = (assets: Asset[]) => depreciatesPerComponent(assets, '2025-01-01', '2025-12-31')
+    expect(inYear([withComponents({ disposed_at: '2025-06-30' })])).toBe(true)
+    expect(inYear([withComponents({ disposed_at: '2024-12-31' })])).toBe(false)
+    expect(inYear([withComponents({ acquisition_date: '2026-01-15' })])).toBe(false)
+    // Its only component replaced before the year: the asset is read as itself.
+    expect(inYear([asset({ components: [component({ derecognised_at: '2024-12-31' })] })])).toBe(false)
+    expect(inYear([asset({})])).toBe(false)
   })
 
-  it('ignores disposed assets when checking for components', () => {
-    expect(
-      anyAssetHasComponents([
-        {
-          name: 'Sold Building',
-          category: 'building',
-          acquisition_date: '2020-01-01',
-          acquisition_cost: 1_000_000,
-          k3_components: [
-            {
-              name: 'Stomme',
-              acquisition_cost: 800_000,
-              accumulated_depreciation: 0,
-              useful_life_months: 600,
-            },
-          ],
-          disposed_at: '2025-06-01',
-          useful_life_months: 600,
-        },
-      ]),
-    ).toBe(false)
+  it('prints a useful life that is not whole years in months when asked, whole years as before', () => {
+    // K3: a component may be depreciated over a few months (k3-components.ts).
+    const building = asset({
+      components: [component({ id: 'c1', useful_life_months: 3 }), component({ id: 'c2', useful_life_months: 600, sort_order: 1 })],
+    })
+    const read = depreciationPrincipleAssets([building], '2025-01-01', '2025-12-31')
+    expect(depreciationPrinciples(read, undefined, 'years-or-months').rows).toEqual([
+      { label: 'Byggnader', period: '3 månader-50 år', post: null },
+    ])
+    const period = (months: number[], format?: 'years' | 'years-or-months') =>
+      depreciationPrinciples(months.map((m) => ({ category: 'equipment', useful_life_months: m, disposed_at: null })), undefined, format)
+        .rows[0].period
+    expect(period([3], 'years-or-months')).toBe('3 månader')
+    expect(period([1], 'years-or-months')).toBe('1 månad')
+    expect(period([18, 30], 'years-or-months')).toBe('18-30 månader')
+    expect(period([60], 'years-or-months')).toBe('5 år')
+    expect(period([36, 60], 'years-or-months')).toBe('3-5 år')
+    expect(period([60, 66], 'years-or-months')).toBe('5 år-66 månader')
+    // The K2 note keeps whole years, rounded, as it always has.
+    expect(period([18])).toBe('2 år')
+    expect(period([36, 60])).toBe('3-5 år')
   })
 
-  it('rejects malformed component payloads (typeguard)', () => {
-    expect(
-      anyAssetHasComponents([
-        {
-          name: 'Bad data',
-          category: 'building',
-          acquisition_date: '2025-01-01',
-          acquisition_cost: 1_000_000,
-          // Missing required fields
-          k3_components: [{ name: 'Stomme' }],
-          disposed_at: null,
-          useful_life_months: 600,
-        },
-      ]),
-    ).toBe(false)
+  it('reads the assets on the books in the year: not bought after it, not sold before it; one sold in it was depreciated in it (ÅRL 5 kap. 8 § andra stycket)', () => {
+    const read = depreciationPrincipleAssets(
+      [
+        asset({ id: 'later', acquisition_date: '2026-01-15' }),
+        asset({ id: 'sold-before', disposed_at: '2024-12-31', useful_life_months: 300 }),
+        asset({ id: 'sold', disposed_at: '2025-06-01', category: 'vehicle', useful_life_months: 96, bas_asset_account: '1240' }),
+        asset({ id: 'sold-after', disposed_at: '2026-03-01', useful_life_months: 120 }),
+      ],
+      '2025-01-01',
+      '2025-12-31',
+    )
+    expect(read).toEqual([
+      { category: 'vehicle', useful_life_months: 96, disposed_at: null, bas_asset_account: '1240' },
+      { category: 'building', useful_life_months: 120, disposed_at: null, bas_asset_account: '1110' },
+    ])
   })
 })

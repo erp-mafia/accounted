@@ -338,20 +338,39 @@ export interface PostGrossMovement {
 const DEPRECIATION_NAME = /avskrivning/i
 const COMBINED_NAME = /av-\s*och\s*nedskrivning/i
 
+/** The register's accounts of accumulated avskrivningar and of nedskrivningar. */
+interface RegisterAccounts {
+  accumulated: ReadonlySet<string>
+  writeDown: ReadonlySet<string>
+}
+
+/**
+ * What one of a post's accounts of 1000-1299 holds. An account holds
+ * accumulated avskrivningar when the register depreciates an asset on it or
+ * its name says so, and nedskrivningar when its name says so or the register
+ * wrote down on it; one that holds both, or is named for both, cannot be
+ * told apart; every other account of the post holds anskaffningsvärden.
+ */
+function accountKindOf(row: Row, registerAccounts: RegisterAccounts): 'cost' | 'accumulated' | 'writeDown' | 'combined' {
+  const name = row.account_name ?? ''
+  const writeDown = isImpairment(row) || registerAccounts.writeDown.has(row.account_number)
+  const accumulated = registerAccounts.accumulated.has(row.account_number) || DEPRECIATION_NAME.test(name)
+  if ((writeDown && accumulated) || COMBINED_NAME.test(name)) return 'combined'
+  if (writeDown) return 'writeDown'
+  return accumulated ? 'accumulated' : 'cost'
+}
+
 /**
  * The year's movement on each post's accounts of 1000-1299, split in
- * anskaffningsvärden and accumulated avskrivningar: the evidence a stated
- * omräkningsdifferens needs (statedTranslationIssues in
- * k2-fixed-asset-note.ts). An account holds accumulated avskrivningar when
- * the register depreciates an asset on it or its name says so; a write-down
- * account (by name, or one the register wrote down on) is neither, its
- * movements are read on their own; every other account of the post holds
- * anskaffningsvärden.
+ * anskaffningsvärden and accumulated avskrivningar (accountKindOf): the
+ * evidence a stated omräkningsdifferens needs (statedTranslationIssues in
+ * k2-fixed-asset-note.ts). A write-down account's movements are read on
+ * their own.
  */
 export function grossMovementsByPost(
   rows: readonly Row[],
   postOfAccount: (account: string) => string | null,
-  registerAccounts: { accumulated: ReadonlySet<string>; writeDown: ReadonlySet<string> },
+  registerAccounts: RegisterAccounts,
 ): Map<string, PostGrossMovement> {
   const movements = new Map<string, PostGrossMovement>()
   for (const row of rows) {
@@ -360,14 +379,12 @@ export function grossMovementsByPost(
     if (!post) continue
     const movement = movements.get(post) ?? { cost: 0, depreciation: 0 }
     movements.set(post, movement)
-    const name = row.account_name ?? ''
-    const writeDown = isImpairment(row) || registerAccounts.writeDown.has(row.account_number)
-    const accumulated = registerAccounts.accumulated.has(row.account_number) || DEPRECIATION_NAME.test(name)
-    if ((writeDown && accumulated) || COMBINED_NAME.test(name)) {
+    const kind = accountKindOf(row, registerAccounts)
+    if (kind === 'combined') {
       movement.depreciation = null
-    } else if (writeDown) {
+    } else if (kind === 'writeDown') {
       continue
-    } else if (accumulated) {
+    } else if (kind === 'accumulated') {
       if (movement.depreciation !== null) {
         movement.depreciation = roundOre(movement.depreciation + (row.period_credit || 0) - (row.period_debit || 0))
       }
@@ -376,6 +393,56 @@ export function grossMovementsByPost(
     }
   }
   return movements
+}
+
+/** What the accounts of one balance sheet post held at the start of the year, gross. */
+export interface PostGrossOpening {
+  /** Net debit on the post's anskaffningskonton. */
+  cost: number
+  /** Net credit on its accounts of accumulated avskrivningar; null when one of its accounts also holds nedskrivningar. */
+  depreciation: number | null
+  /** Net credit on its write-down accounts; null as `depreciation`. */
+  impairment: number | null
+  /** Net credit on all its accounts of avskrivningar and nedskrivningar. */
+  contra: number
+}
+
+/**
+ * Each post's accounts of 1000-1299 at the start of the year, split as
+ * grossMovementsByPost splits the year's movements (accountKindOf), with the
+ * write-down accounts on their own: the books a note's opening anskaffnings-
+ * värden, avskrivningar and nedskrivningar are compared with
+ * (fixedAssetGrossOpeningDifferences in k2-fixed-asset-note.ts).
+ */
+export function grossOpeningsByPost(
+  rows: readonly Row[],
+  postOfAccount: (account: string) => string | null,
+  registerAccounts: RegisterAccounts,
+): Map<string, PostGrossOpening> {
+  const openings = new Map<string, PostGrossOpening>()
+  for (const row of rows) {
+    if (row.account_number < '1000' || row.account_number >= '1300') continue
+    const post = postOfAccount(row.account_number)
+    if (!post) continue
+    const opening = openings.get(post) ?? { cost: 0, depreciation: 0, impairment: 0, contra: 0 }
+    openings.set(post, opening)
+    const debit = net(row.opening_debit, row.opening_credit)
+    const kind = accountKindOf(row, registerAccounts)
+    if (kind === 'cost') {
+      opening.cost = roundOre(opening.cost + debit)
+      continue
+    }
+    opening.contra = roundOre(opening.contra - debit)
+    if (kind === 'combined') {
+      opening.depreciation = null
+      opening.impairment = null
+    } else if (kind === 'accumulated') {
+      if (opening.depreciation !== null) opening.depreciation = roundOre(opening.depreciation - debit)
+    } else if (opening.impairment !== null) {
+      opening.impairment = roundOre(opening.impairment - debit)
+    }
+  }
+  return openings
 }
 
 /**

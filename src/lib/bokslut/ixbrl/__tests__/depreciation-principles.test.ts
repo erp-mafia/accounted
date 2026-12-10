@@ -1,17 +1,18 @@
 /**
- * The K2 "Avskrivningar" note in the iXBRL document: each row a tuple of
- * its balance sheet post's table of avskrivningsprinciper, which is
+ * The "Avskrivningar" note in the iXBRL document, K2 and K3: each row a
+ * tuple of its balance sheet post's table of avskrivningsprinciper, which is
  * Bolagsverket's test criterion "minst en not som redovisas som en tuple i
  * XBRL" (Testunderlag för K2-årsredovisning 5.0, 2024-09-12).
  */
 import { XMLValidator } from 'fast-xml-parser'
 import { describe, expect, it } from 'vitest'
-import { K2_FIXED_ASSET_NOTE_POSTS } from '@/lib/bokslut/arsredovisning/k2-fixed-asset-note'
+import { K2_FIXED_ASSET_NOTE_POSTS, K3_FIXED_ASSET_NOTE_POSTS } from '@/lib/bokslut/arsredovisning/k2-fixed-asset-note'
 import type { DepreciationPrinciple } from '@/lib/bokslut/arsredovisning/types'
 import { depreciationPrincipleConcepts } from '../document/depreciation-principles'
 import { generateK2IxbrlDocument } from '../document/k2-document'
+import { generateK3IxbrlDocument } from '../document/k3-document'
 import { getRegistry } from '../taxonomy/registry'
-import { makeInput } from './fixtures'
+import { makeInput, makeK3FixedAssetNoteInput } from './fixtures'
 
 const registry = getRegistry('k2-ab-2024-09-12')
 
@@ -156,5 +157,40 @@ describe('the Avskrivningar note in the K2 document', () => {
     const { xhtml } = generate(undefined)
     expect(tuples(xhtml)).toEqual([])
     expect(xhtml).toContain('• Inventarier: 5 år')
+  })
+})
+
+describe('the Avskrivningar note in the K3 document', () => {
+  const k3Registry = getRegistry('k3-ab-2021-10-31')
+  const DEVELOPMENT = 'BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten'
+
+  it('finds the table of every K3 post and uses every table the K3 taxonomy has', () => {
+    for (const post of K3_FIXED_ASSET_NOTE_POSTS) expect(depreciationPrincipleConcepts(k3Registry, post), post).not.toBeNull()
+    const used = new Set(K3_FIXED_ASSET_NOTE_POSTS.map((post) => depreciationPrincipleConcepts(k3Registry, post)!.tuple))
+    const inTaxonomy = Object.keys(k3Registry.tuples).filter((name) => name.startsWith('Avskrivningsprincip'))
+    expect(inTaxonomy.filter((name) => !used.has(name))).toEqual([])
+    // K2 has no post of balanserade utgifter för utvecklingsarbeten, nor its table.
+    expect(depreciationPrincipleConcepts(registry, DEVELOPMENT)).toBeNull()
+  })
+
+  it('tags balanserade utgifter för utvecklingsarbeten as a tuple of its own table', () => {
+    const { xhtml } = generateK3IxbrlDocument(makeK3FixedAssetNoteInput())
+    expect(XMLValidator.validate(xhtml)).toBe(true)
+    expect(tuples(xhtml).filter((tuple) => tuple.concept.startsWith('Avskrivningsprincip'))).toEqual([
+      {
+        concept: `AvskrivningsprincipImmateriellaAnlaggningstillgangar${DEVELOPMENT}Tuple`,
+        members: [
+          { name: 'AvskrivningsprincipImmateriellAnlaggningstillgangBenamning', order: '1.0', context: 'period0', value: 'Immateriella anläggningstillgångar' },
+          { name: 'AvskrivningsprincipImmateriellAnlaggningstillgangNyttjandeperiod', order: '3.0', context: 'period0', value: '5 år' },
+        ],
+      },
+      {
+        concept: 'AvskrivningsprincipMateriellaAnlaggningstillgangarInventarierVerktygInstallationerTuple',
+        members: [
+          { name: 'AvskrivningsprincipMateriellAnlaggningstillgangBenamning', order: '1.0', context: 'period0', value: 'Inventarier' },
+          { name: 'AvskrivningsprincipMateriellAnlaggningstillgangNyttjandeperiod', order: '3.0', context: 'period0', value: '10 år' },
+        ],
+      },
+    ])
   })
 })

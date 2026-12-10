@@ -1,6 +1,7 @@
 /**
- * The K2 "Avskrivningar" note in the iXBRL document: each row (a kind of
- * asset and the period it is depreciated over) is a tuple of the taxonomy's
+ * The "Avskrivningar" note in the iXBRL document, K2 and K3 alike (each
+ * with its own registry): each row (a kind of asset and the period it is
+ * depreciated over) is a tuple of the taxonomy's
  * table of avskrivningsprinciper for the balance sheet post the assets are
  * booked on, as in Bolagsverket's example document 1 (se-gaap-ext
  * `Avskrivningsprincip…Tuple` with the members Benämning and
@@ -24,6 +25,11 @@ import { el, escapeText } from './xml'
  * the table "Byggnader": mark is not depreciated.
  */
 const TABLE_OF_POST: Record<string, { kind: 'Immateriell' | 'Materiell'; table: string }> = {
+  // K3 only: the K2 registry has no such table, so a K2 document never finds it.
+  BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten: {
+    kind: 'Immateriell',
+    table: 'BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten',
+  },
   KoncessionerPatentLicenserVarumarkenLiknandeRattigheter: {
     kind: 'Immateriell',
     table: 'KoncessionerPatentLicenserVarumarkenLiknandeRattigheter',

@@ -29,7 +29,7 @@ Then tell the user in two lines what you found and the deadlines: the årsstämm
    - the förvaltningsberättelse (\`description\`, \`important_events\`);
    - the board's proposed resultatdisposition (\`resultatdisposition\`, \`proposed_dividend\`): the user's decision, never yours (\`tax-planning\` helps them decide);
    - the disclosures (long-term debt, ställda säkerheter, eventualförpliktelser), a manual medelantal anställda, koncernförhållanden;
-   - under K2, \`fixed_asset_note_rows\` for the anläggningstillgångar rows neither the register nor the ledger can tell apart;
+   - under K2 and K3, \`fixed_asset_note_rows\` for the anläggningstillgångar rows neither the register nor the ledger can tell apart;
    - under K3, \`note_overrides\` and \`disclosure_answers\`.
 3. Answers the checks read (revisionsberättelse, deferred tax, dividend prudence and the like): \`gnubok_update_arsredovisning_compliance\`.
 4. Write no fact the user did not give you. Ask for each one.

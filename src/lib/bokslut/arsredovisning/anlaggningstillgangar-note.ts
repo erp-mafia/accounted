@@ -1,7 +1,8 @@
 /**
- * Anläggningstillgångar roll-forward note (ÅRL 5:8 §).
+ * Anläggningstillgångar roll-forward (ÅRL 5:8 §) per group of assets, which
+ * the note per balance sheet post builds on (k2-fixed-asset-note.ts).
  *
- * Required disclosure per category:
+ * Required disclosure per group:
  *   - Ingående anskaffningsvärde
  *   + Årets inköp (tillkommande tillgångar)
  *   − Årets försäljningar/utrangeringar (avgående)
@@ -38,9 +39,8 @@ import { roundOre } from '@/lib/money'
 import { ASSET_ACQUISITION_TYPES, assetAcquisitionType } from '@/lib/bokslut/assets/acquisition-type'
 import type { WriteDownMovement } from '@/lib/bokslut/assets/value-adjustments'
 import type { AssetAcquisitionType } from '@/types'
-import type { DepreciationPrinciple, NoteEntry } from './types'
+import type { DepreciationPrinciple } from './types'
 import type { AssetDepreciationFigures } from './asset-note-figures'
-import { formatNoteKronor } from './pdf-format'
 
 export interface AnlaggningAsset {
   category: string
@@ -118,6 +118,33 @@ export interface DepreciationPrinciplePosts {
 }
 
 /**
+ * How a useful life prints. 'years': in whole years, rounded, as the K2 note
+ * always has. 'years-or-months': a life that is not whole years in months
+ * ("3 månader"), so a component of a few months (K3 17.4,
+ * lib/bokslut/assets/k3-components.ts) never prints as "0 år"; whole years
+ * as before. The tagged value is the same text, unit included: Nyttjandeperiod
+ * is a string concept (xbrli:stringItemType) whose row in the K3 element
+ * list is headed "År", so a bare number would read as years.
+ */
+export type UsefulLifeFormat = 'years' | 'years-or-months'
+
+function yearsPeriod(sortedYears: readonly number[]): string {
+  return sortedYears.length === 1 ? `${sortedYears[0]} år` : `${sortedYears[0]}-${sortedYears[sortedYears.length - 1]} år`
+}
+
+function yearsOrMonthsPeriod(sortedMonths: readonly number[]): string {
+  const low = sortedMonths[0]
+  const high = sortedMonths[sortedMonths.length - 1]
+  const whole = (months: number) => months % 12 === 0
+  if (whole(low) && whole(high)) return yearsPeriod(low === high ? [low / 12] : [low / 12, high / 12])
+  const inMonths = (months: number) => `${months} ${months === 1 ? 'månad' : 'månader'}`
+  if (low === high) return inMonths(low)
+  if (!whole(low) && !whole(high)) return `${low}-${high} månader`
+  const end = (months: number) => (whole(months) ? `${months / 12} år` : inMonths(months))
+  return `${end(low)}-${end(high)}`
+}
+
+/**
  * The depreciation period per category of the assets on the books, and
  * whether the company holds mark (which is not depreciated: it has no
  * limited useful life, useful_life_months 0, so it is never a "0 år" row).
@@ -133,8 +160,9 @@ export function depreciationPrinciples(
     bas_asset_account?: string
   }>,
   posts?: DepreciationPrinciplePosts,
+  lifeFormat: UsefulLifeFormat = 'years',
 ): { rows: DepreciationPrinciple[]; holdsLand: boolean } {
-  const groups = new Map<string, { category: string; post: string | null; years: Set<number> }>()
+  const groups = new Map<string, { category: string; post: string | null; lives: Set<number> }>()
   let holdsLand = false
   for (const asset of assets) {
     if (asset.disposed_at) continue
@@ -144,17 +172,19 @@ export function depreciationPrinciples(
     }
     const post = posts && asset.bas_asset_account ? posts.postOfAccount(asset.bas_asset_account) : null
     const key = `${asset.category}|${post ?? ''}`
-    if (!groups.has(key)) groups.set(key, { category: asset.category, post, years: new Set() })
-    groups.get(key)!.years.add(Math.round(asset.useful_life_months / 12))
+    if (!groups.has(key)) groups.set(key, { category: asset.category, post, lives: new Set() })
+    groups
+      .get(key)!
+      .lives.add(lifeFormat === 'years' ? Math.round(asset.useful_life_months / 12) : asset.useful_life_months)
   }
   const perCategory = new Map<string, number>()
   for (const group of groups.values()) perCategory.set(group.category, (perCategory.get(group.category) ?? 0) + 1)
-  const rows = [...groups.values()].map(({ category, post, years }) => {
-    const sorted = [...years].sort((a, b) => a - b)
+  const rows = [...groups.values()].map(({ category, post, lives }) => {
+    const sorted = [...lives].sort((a, b) => a - b)
     const name = CATEGORY_LABELS[category] ?? category
     return {
       label: posts && post && (perCategory.get(category) ?? 0) > 1 ? `${name} (${posts.labelOfPost(post)})` : name,
-      period: sorted.length === 1 ? `${sorted[0]} år` : `${sorted[0]}-${sorted[sorted.length - 1]} år`,
+      period: lifeFormat === 'years' ? yearsPeriod(sorted) : yearsOrMonthsPeriod(sorted),
       post,
     }
   })
@@ -310,85 +340,12 @@ function roundedPerSatt(values: Record<AssetAcquisitionType, number>): Record<As
   return rounded
 }
 
-/**
- * Document-level totals for the roll-forward: used by build-data to
- * cross-check the note's closing book value against the balansräkning.
- */
-export function computeRollforwardTotals(
-  assets: AnlaggningAsset[],
-  periodStart: string,
-  periodEnd: string,
-): { ubRedovisat: number; ubAck: number; ubNed: number } {
-  const rows = buildRollforward(assets, periodStart, periodEnd)
-  return {
-    ubRedovisat:
-      Math.round(rows.reduce((sum, r) => sum + r.ubRedovisat, 0) * 100) / 100,
-    ubAck: Math.round(rows.reduce((sum, r) => sum + r.ubAck, 0) * 100) / 100,
-    ubNed: roundOre(rows.reduce((sum, r) => sum + r.ubNed, 0)),
-  }
-}
-
 /** True when an asset carries any write-down movement for the year. */
 export function holdsWriteDowns(assets: readonly AnlaggningAsset[]): boolean {
   return assets.some((asset) => {
     const w = asset.writeDowns
     return Boolean(w && (w.opening !== 0 || w.writtenDown !== 0 || w.reversed !== 0 || w.disposed !== 0 || w.closing !== 0))
   })
-}
-
-const fmt = (n: number) => formatNoteKronor(n)
-
-/**
- * Build the anläggningstillgångar roll-forward note. Returns null when no
- * assets fall within the period: the caller should skip the note.
- */
-export function buildAnlaggningstillgangarNote(params: {
-  noteNumber: number
-  assets: AnlaggningAsset[]
-  periodStart: string
-  periodEnd: string
-}): NoteEntry | null {
-  const { noteNumber, assets, periodStart, periodEnd } = params
-  const rows = buildRollforward(assets, periodStart, periodEnd)
-  if (rows.length === 0) return null
-
-  // A reduction is written with the note's minus sign, except a zero one
-  // ("-0 kr" reads as a typo in the filed document): fmt never signs a zero.
-  // Rounded before the sign, so a half krona rounds as it does unsigned.
-  const minus = (n: number) => fmt(-Math.round(n))
-  const lines: string[] = []
-  for (const row of rows) {
-    const label = CATEGORY_LABELS[row.category] ?? row.category
-    lines.push(label)
-    lines.push(`  Ingående anskaffningsvärde: ${fmt(row.ibAnskaffning)} kr`)
-    if (row.tillkommande !== 0)
-      lines.push(`  Årets inköp: ${fmt(row.tillkommande)} kr`)
-    if (row.avgaende !== 0)
-      lines.push(`  Årets försäljningar/utrangeringar: ${minus(row.avgaende)} kr`)
-    lines.push(`  Utgående anskaffningsvärde: ${fmt(row.ubAnskaffning)} kr`)
-    lines.push(`  Ingående ackumulerade avskrivningar: ${minus(row.ibAck)} kr`)
-    if (row.aretsAvskrivning !== 0)
-      lines.push(`  Årets avskrivningar: ${minus(row.aretsAvskrivning)} kr`)
-    if (row.avgaendeAck !== 0)
-      lines.push(`  Återförda avskrivningar på avgående: ${fmt(row.avgaendeAck)} kr`)
-    lines.push(`  Utgående ackumulerade avskrivningar: ${minus(row.ubAck)} kr`)
-    // ÅRL 5 kap. 8 § p. 5: årets nedskrivningar, for a category that has any.
-    if (row.ibNed !== 0 || row.aretsNed !== 0 || row.aterfordaNed !== 0 || row.avgaendeNed !== 0 || row.ubNed !== 0) {
-      lines.push(`  Ingående ackumulerade nedskrivningar: ${minus(row.ibNed)} kr`)
-      if (row.aretsNed !== 0) lines.push(`  Årets nedskrivningar: ${minus(row.aretsNed)} kr`)
-      if (row.aterfordaNed !== 0) lines.push(`  Årets återförda nedskrivningar: ${fmt(row.aterfordaNed)} kr`)
-      if (row.avgaendeNed !== 0) lines.push(`  Återförda nedskrivningar på avgående: ${fmt(row.avgaendeNed)} kr`)
-      lines.push(`  Utgående ackumulerade nedskrivningar: ${minus(row.ubNed)} kr`)
-    }
-    lines.push(`  Utgående redovisat värde: ${fmt(row.ubRedovisat)} kr`)
-    lines.push('')
-  }
-
-  return {
-    number: noteNumber,
-    title: 'Anläggningstillgångar',
-    body: lines.join('\n').trimEnd(),
-  }
 }
 
 export { buildRollforward as _buildRollforwardForTests }

@@ -1,4 +1,6 @@
 import type { NoteConceptText, NoteEntry } from './types'
+import type { Asset } from '@/types'
+import { componentsOf } from '@/lib/bokslut/assets/component-depreciation'
 import type { DeferredTaxMovement } from '@/lib/bokslut/tax-provision/deferred-tax-service'
 import { roundOre } from '@/lib/money'
 import { MARK_NOT_DEPRECIATED } from './anlaggningstillgangar-note'
@@ -16,9 +18,8 @@ import { formatNoteKronor } from './pdf-format'
  *     saldo, and the year's uppskjuten skatt on 8940).
  *   - (Förändring av eget kapital is no longer built here: the one
  *     specification for K2 and K3 is equity-specification.ts.)
- *   - When component depreciation is used, the materiella anläggnings-not must
- *     break out anskaffningsvärden, avskrivningar och bokfört värde per
- *     huvudkomponent.
+ *   - The "Avskrivningar" note reads a component asset as its components,
+ *     each with its own useful life.
  *
  * The functions in this file are pure: they take pre-computed numbers and
  * return the note structures. The caller (buildArsredovisningData) is
@@ -250,163 +251,80 @@ export function buildUppskjutenSkattNot(params: {
   }
 }
 
-// ─── Materiella anläggningstillgångar ────────────────────────────────────
+// ─── Avskrivningar ───────────────────────────────────────────────────────
 
-/**
- * Per-component breakdown for an asset under K3 komponentavskrivning.
- * Shape mirrors what we expect to find on Asset.k3_components when item
- * 18c lands: kept loose here so the field can evolve without breaking
- * this builder. We accept anything with the four fields we need.
- */
-export interface K3ComponentBreakdown {
-  name: string
-  /** Anskaffningsvärde for this component. */
-  acquisition_cost: number
-  /** Ackumulerade avskrivningar so far. */
-  accumulated_depreciation: number
-  /** Useful life in months (drives the avskrivningstid disclosure). */
-  useful_life_months: number
-}
-
-interface AssetWithComponents {
-  name: string
+/** An asset, or one of its components, as the "Avskrivningar" note reads it (depreciationPrinciples). */
+export interface DepreciationPrincipleAsset {
   category: string
-  acquisition_date: string
-  acquisition_cost: number
-  k3_components: unknown | null
-  disposed_at: string | null
   useful_life_months: number
+  disposed_at: string | null
+  bas_asset_account: string
 }
 
-/**
- * Type guard: validates that an unknown payload from Asset.k3_components is
- * actually an array of K3ComponentBreakdown rows we can render. The DB stores
- * the field as JSONB so callers receive `unknown`; the migration plan for
- * 18c will tighten the type, but we keep this guard so the builder is safe
- * to call against today's column.
- */
-function isComponentArray(value: unknown): value is K3ComponentBreakdown[] {
-  if (!Array.isArray(value)) return false
-  return value.every((item) => {
-    if (!item || typeof item !== 'object') return false
-    const obj = item as Record<string, unknown>
-    return (
-      typeof obj.name === 'string' &&
-      typeof obj.acquisition_cost === 'number' &&
-      typeof obj.accumulated_depreciation === 'number' &&
-      typeof obj.useful_life_months === 'number'
-    )
-  })
+/** On the books at some point in the year: in by its end, not gone before its start. */
+function heldInYear(inAt: string, goneAt: string | null, periodStart: string, periodEnd: string): boolean {
+  return inAt <= periodEnd && !(goneAt !== null && goneAt < periodStart)
 }
 
-/**
- * "Materiella anläggningstillgångar" note. When component depreciation is
- * in use for any asset, render per-component sub-totals so the reader can
- * see how the asset breaks down. Otherwise fall back to the K2-style
- * avskrivningstider summary.
- *
- * Caller passes the asset list as-is from listAssets(); this function
- * filters out disposed assets and skips immaterial / non-tangible categories
- * (those belong in their own note).
- */
-export function buildMateriellaAnlaggningsNot(params: {
-  noteNumber: number
-  assets: AssetWithComponents[]
-}): NoteEntry | null {
-  const { noteNumber, assets } = params
-  const tangibleCategories = new Set([
-    'building',
-    'land_improvement',
-    'leasehold_improvement',
-    'machinery',
-    'equipment',
-    'vehicle',
-    'computer',
-    'other_tangible',
-  ])
-  const active = assets.filter(
-    (a) => !a.disposed_at && tangibleCategories.has(a.category),
+/** An asset's components on the books in the year; none for an asset not depreciated per component. */
+function componentsHeldInYear(asset: Asset, periodStart: string, periodEnd: string) {
+  return componentsOf(asset).filter((component) =>
+    heldInYear(component.acquisitionDate, component.derecognisedAt, periodStart, periodEnd),
   )
-  // Mark is a tangible asset without a useful life: never depreciated, so
-  // it is named in the principle, never given an avskrivningstid.
-  const holdsLand = assets.some((a) => !a.disposed_at && a.category === 'land')
-  if (active.length === 0 && !holdsLand) return null
+}
 
-  const linesOut: string[] = [
-    'Materiella anläggningstillgångar redovisas till anskaffningsvärde med avdrag för ackumulerade avskrivningar.' +
-      (holdsLand ? ` ${MARK_NOT_DEPRECIATED}` : ''),
-  ]
+/**
+ * Whether an asset on the books in the year is depreciated per component
+ * (K3 17.4), which gives note 1 its paragraph on komponentavskrivning. The
+ * register is read as the "Avskrivningar" note reads it
+ * (depreciationPrincipleAssets), so the paragraph is there whenever that
+ * note gives components' useful lives, for an asset sold during the year
+ * too.
+ */
+export function depreciatesPerComponent(assets: readonly Asset[], periodStart: string, periodEnd: string): boolean {
+  return assets.some(
+    (asset) =>
+      heldInYear(asset.acquisition_date, asset.disposed_at || null, periodStart, periodEnd)
+      && componentsHeldInYear(asset, periodStart, periodEnd).length > 0,
+  )
+}
 
-  // Group by category for the avskrivningstider summary.
-  const categoryLabels: Record<string, string> = {
-    building: 'Byggnader',
-    land_improvement: 'Markanläggningar',
-    leasehold_improvement: 'Förbättringsutgifter på annans fastighet',
-    machinery: 'Maskiner',
-    equipment: 'Inventarier',
-    vehicle: 'Fordon',
-    computer: 'Datorer',
-    other_tangible: 'Övriga materiella anläggningstillgångar',
-  }
-  const byCategory = new Map<string, Set<number>>()
-  for (const a of active) {
-    const years = Math.round(a.useful_life_months / 12)
-    if (!byCategory.has(a.category)) byCategory.set(a.category, new Set())
-    byCategory.get(a.category)!.add(years)
-  }
-  if (byCategory.size > 0) linesOut.push('', 'Avskrivningstider per kategori:')
-  for (const [cat, yearsSet] of byCategory.entries()) {
-    const yrs = Array.from(yearsSet).sort((a, b) => a - b)
-    const yrsLabel =
-      yrs.length === 1 ? `${yrs[0]} år` : `${yrs[0]}-${yrs[yrs.length - 1]} år`
-    linesOut.push(`  • ${categoryLabels[cat] ?? cat}: ${yrsLabel}`)
-  }
-
-  // If any asset has components, render a per-component breakdown per asset.
-  const fmt = (n: number) => formatNoteKronor(n)
-  const withComponents = active.filter((a) => isComponentArray(a.k3_components))
-  if (withComponents.length > 0) {
-    linesOut.push('', 'Komponentuppdelning per tillgång:')
-    for (const asset of withComponents) {
-      const components = asset.k3_components as K3ComponentBreakdown[]
-      linesOut.push('', asset.name)
-      let totalCost = 0
-      let totalAccum = 0
-      for (const c of components) {
-        const bookValue = c.acquisition_cost - c.accumulated_depreciation
-        const years = Math.round(c.useful_life_months / 12)
-        // A mark component (no useful life) is not written off: no "0 år".
-        const life = years > 0 ? `avskrivningstid ${years} år` : 'skrivs inte av'
-        linesOut.push(
-          `  • ${c.name}: anskaffningsvärde ${fmt(c.acquisition_cost)} kr, ackumulerad avskrivning ${fmt(c.accumulated_depreciation)} kr, bokfört värde ${fmt(bookValue)} kr (${life})`,
-        )
-        totalCost += c.acquisition_cost
-        totalAccum += c.accumulated_depreciation
-      }
-      linesOut.push(
-        `  Summa: anskaffningsvärde ${fmt(totalCost)} kr, ackumulerad avskrivning ${fmt(totalAccum)} kr, bokfört värde ${fmt(totalCost - totalAccum)} kr`,
-      )
+/**
+ * The register as the K3 "Avskrivningar" note reads it (ÅRL 5 kap. 8 §
+ * andra stycket: "Grunderna för avskrivning av anläggningstillgångarnas
+ * olika poster ska anges"; K3 17.23 and 18.28: the nyttjandeperiod
+ * applied): the assets on the books at some point in the year (bought by
+ * its end and not sold before its start), each with its useful life. One
+ * sold during the year was depreciated in it, so its post's avskrivningar
+ * of the year have their grund in the note. An asset depreciated per
+ * component is its components on the books in the year, by the same rule,
+ * each with a useful life of its own (K3 17.4, 17.13); a component without
+ * one is mark, which is not depreciated (K3 17.13,
+ * lib/bokslut/assets/k3-components.ts).
+ */
+export function depreciationPrincipleAssets(
+  assets: readonly Asset[],
+  periodStart: string,
+  periodEnd: string,
+): DepreciationPrincipleAsset[] {
+  const held: DepreciationPrincipleAsset[] = []
+  for (const asset of assets) {
+    if (!heldInYear(asset.acquisition_date, asset.disposed_at || null, periodStart, periodEnd)) continue
+    const onBooks = componentsHeldInYear(asset, periodStart, periodEnd)
+    const entry = (category: string, usefulLifeMonths: number): DepreciationPrincipleAsset => ({
+      category,
+      useful_life_months: usefulLifeMonths,
+      disposed_at: null,
+      bas_asset_account: asset.bas_asset_account,
+    })
+    if (onBooks.length === 0) {
+      held.push(entry(asset.category, asset.useful_life_months))
+      continue
+    }
+    for (const component of onBooks) {
+      const life = component.usefulLifeMonths
+      held.push(life === null || life <= 0 ? entry('land', 0) : entry(asset.category, life))
     }
   }
-
-  return {
-    number: noteNumber,
-    title: 'Materiella anläggningstillgångar',
-    body: linesOut.join('\n'),
-  }
+  return held
 }
-
-// ─── Helpers (exported for tests + integration) ──────────────────────────
-
-/**
- * True iff any (non-disposed) asset has K3 components configured. Caller can
- * use this to decide whether to:
- *   - include the komponentavskrivning paragraph in redovisningsprinciper
- *   - render the per-component sub-totals in materiella anläggnings-not.
- */
-export function anyAssetHasComponents(assets: AssetWithComponents[]): boolean {
-  return assets.some(
-    (a) => !a.disposed_at && isComponentArray(a.k3_components),
-  )
-}
-

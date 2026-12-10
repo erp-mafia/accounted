@@ -420,14 +420,13 @@ describe('moveInYearOpenings', () => {
   })
 })
 
-describe('inYearOpeningWarnings (the K3 note, which ties only its total and prints per category)', () => {
+describe('inYearOpeningWarnings (K3: a post whose value ties while its gross figures may not)', () => {
   const outcome = (overrides: Partial<InYearOpeningOutcome>): InYearOpeningOutcome => ({
     post: INV, inYear: 30_000, registerAtStart: 30_000, booksAtStart: 24_000, costAtStart: 60_000, booksCostAtStart: 60_000,
     moved: 6_000, estimatedAcross: [], reason: 'moved', ...overrides,
   })
   const label = (post: string) => (post === INV ? 'Inventarier, verktyg och installationer' : post)
-  const category = (name: string) => ({ equipment: 'Inventarier', computer: 'Datorer' })[name] ?? name
-  const warn = (outcomes: InYearOpeningOutcome[]) => inYearOpeningWarnings(outcomes, label, category).map((text) => text.replace(/ /g, ' '))
+  const warn = (outcomes: InYearOpeningOutcome[]) => inYearOpeningWarnings(outcomes, label).map((text) => text.replace(/\u00a0/g, ' '))
 
   it('says nothing for a post that now opens as the books do', () => {
     expect(warn([outcome({})])).toEqual([])
@@ -459,10 +458,7 @@ describe('inYearOpeningWarnings (the K3 note, which ties only its total and prin
     expect(warn([outcome({ booksAtStart: 30_000, moved: 0, booksCostAtStart: 70_000 })])).toEqual([])
   })
 
-  it('names a move shared between categories by estimate', () => {
-    const [warning] = warn([outcome({ estimatedAcross: ['equipment', 'computer'] })])
-    expect(warning).toContain('6 000 kr av årets avskrivningar bokfördes före de datum som redan avskrivet belopp är angivet per')
-    expect(warning).toContain('fördelar det mellan Inventarier och Datorer efter tillgångarnas avskrivningsplaner')
-    expect(warn([outcome({ estimatedAcross: ['equipment'] })])).toEqual([])
+  it('no longer names a move shared between categories: the note is per post and prints no categories', () => {
+    expect(warn([outcome({ estimatedAcross: ['equipment', 'computer'] })])).toEqual([])
   })
 })
