@@ -945,6 +945,16 @@ describe('getErrorMessage: PT409 database refusals', () => {
     expect(getErrorMessage(err, { locale: 'en' })).toBe(getErrorEntry('BANK_INGEST_ROUTE_UNRESOLVED')!.message_en)
   })
 
+  // delete_last_voucher (20261210060512): the verifikat a K3 transition was
+  // booked with is undone by storno, never deleted.
+  it("names the way back, a storno, when Radera meets the K3 transition's verifikat", () => {
+    const err = { code: 'PT409', message: 'JOURNAL_ENTRY_DELETE_K3_TRANSITION' }
+    expect(getErrorMessage(err)).toBe(getErrorEntry('JOURNAL_ENTRY_DELETE_K3_TRANSITION')!.message_sv)
+    expect(getErrorMessage(err)).toContain('Återför det med storno')
+    expect(getErrorMessage(err, { locale: 'en' })).toBe(getErrorEntry('JOURNAL_ENTRY_DELETE_K3_TRANSITION')!.message_en)
+    expect(getErrorMessage(err, { locale: 'en' })).toContain('Reverse it (storno)')
+  })
+
   it('keeps the generic conflict for an unregistered name, never echoing it', () => {
     const message = getErrorMessage({ code: 'PT409', message: 'SOME_UNREGISTERED_REFUSAL' })
     expect(message).toBe('En konflikt uppstod. Ladda om sidan och försök igen.')

@@ -181,6 +181,37 @@ describe('DELETE /api/bookkeeping/journal-entries/[id]', () => {
     expect(reanchorOrphanedSupplierInvoiceDocuments).not.toHaveBeenCalled()
   })
 
+  // The verifikat a K3 transition was booked with is undone by storno, which
+  // opens the transition again: the RPC refuses the delete by its registered
+  // name (PT409, migration 20261210060512), and the route answers that code,
+  // an expected refusal, never an error log.
+  it("answers a typed 409 naming the storno for the K3 transition's verifikat", async () => {
+    enqueue({ data: { id: 'je-1', source_type: 'system', source_id: null, import_batch_id: null, reverses_id: null } })
+    enqueue({ data: [] })
+    enqueue({
+      error: {
+        code: 'PT409',
+        message: 'JOURNAL_ENTRY_DELETE_K3_TRANSITION',
+        hint: 'Reverse the transition voucher (storno): the transition opens again with its component splits and is booked again.',
+        details: 'je-1',
+      },
+    })
+
+    const { status, body } = await parseJsonResponse<{
+      error: { code: string; message: string; details?: { entry_id?: string }; remediation?: { tool?: string } }
+    }>(await run())
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('JOURNAL_ENTRY_DELETE_K3_TRANSITION')
+    expect(body.error.message).toMatch(/^Verifikatet bokför övergången till K3 och kan inte raderas\./)
+    expect(body.error.message).toContain('Återför det med storno')
+    expect(body.error.details?.entry_id).toBe('je-1')
+    expect(body.error.remediation?.tool).toBe('gnubok_reverse_journal_entry')
+    expect(reanchorOrphanedSupplierInvoiceDocuments).not.toHaveBeenCalled()
+    expect(logRecords.filter((r) => r.level === 'error')).toEqual([])
+    expect(logRecords.some((r) => r.level === 'warn' && r.msg === 'JOURNAL_ENTRY_DELETE_K3_TRANSITION')).toBe(true)
+  })
+
   // The payment row and bank rows are linked by ON DELETE SET NULL FKs, so the
   // route must read them while the entry exists and hand them to the sync:
   // looked up after the RPC they are gone, and the payment row stayed in the
