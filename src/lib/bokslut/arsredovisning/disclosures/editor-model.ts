@@ -3,6 +3,7 @@
  * tested once (the component renders them).
  */
 import type { EquityMovementKind } from '../equity-kinds'
+import type { EquitySpecificationYear, LossCoverTransfer, UnclassifiedEquityEntry } from '../equity-specification'
 import type { DisclosureAnswer, DisclosureAnswers, DisclosureEvaluation } from './types'
 
 /**
@@ -125,4 +126,45 @@ export function overridesAfterRead(
   base: Readonly<Record<string, EquityMovementKind | undefined>>,
 ): Record<string, EquityMovementKind | undefined> {
   return withChanged(stored, draft, Object.keys(equityOverridesPatch(base, draft)))
+}
+
+/**
+ * The equity verifikat the editor lists. A transfer the user may state as
+ * täckning av förlust (loss_cover_transfers) gets that choice against the
+ * kind the ledger reads, unless a classification of another kind is saved
+ * for it (through the API): it is then listed with the rest, the verifikat
+ * the ledger could not classify and those the user classified.
+ */
+export function equityEditorEntries(
+  year: Pick<EquitySpecificationYear, 'unclassified' | 'user_classified' | 'loss_cover_transfers'> | null,
+  saved: Readonly<Record<string, EquityMovementKind | undefined>>,
+): { classify: UnclassifiedEquityEntry[]; lossCover: LossCoverTransfer[] } {
+  const lossCover = (year?.loss_cover_transfers ?? []).filter((entry) => {
+    const kind = saved[entry.journal_entry_id]
+    return kind === undefined || kind === 'tackning_forlust'
+  })
+  const listed = new Set(lossCover.map((entry) => entry.journal_entry_id))
+  const classify = [...(year?.unclassified ?? []), ...(year?.user_classified ?? [])].filter(
+    (entry) => !listed.has(entry.journal_entry_id),
+  )
+  return { classify, lossCover }
+}
+
+/** A loss-cover transfer's choice: täckning av förlust, or the kind the ledger reads it as. */
+export type LossCoverChoice = 'tackning_forlust' | 'as_booked'
+
+export function lossCoverChoice(
+  draft: Readonly<Record<string, EquityMovementKind | undefined>>,
+  id: string,
+): LossCoverChoice {
+  return draft[id] === 'tackning_forlust' ? 'tackning_forlust' : 'as_booked'
+}
+
+/** The draft with a loss-cover transfer's choice: täckning av förlust is a classification, as booked is none. */
+export function withLossCoverChoice(
+  draft: Readonly<Record<string, EquityMovementKind | undefined>>,
+  id: string,
+  choice: LossCoverChoice,
+): Record<string, EquityMovementKind | undefined> {
+  return { ...draft, [id]: choice === 'tackning_forlust' ? 'tackning_forlust' : undefined }
 }

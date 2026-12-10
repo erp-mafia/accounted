@@ -25,9 +25,13 @@ import {
   contentApplies,
   disclosureAnswersPatch,
   editableDisclosures,
+  equityEditorEntries,
   equityOverridesPatch,
+  lossCoverChoice,
   overridesAfterRead,
   takesText,
+  withLossCoverChoice,
+  type LossCoverChoice,
 } from '@/lib/bokslut/arsredovisning/disclosures/editor-model'
 import type {
   DisclosureAnswer,
@@ -36,7 +40,7 @@ import type {
 } from '@/lib/bokslut/arsredovisning/disclosures/types'
 import {
   EQUITY_REQUIREMENT_ID,
-  USER_CLASSIFIABLE_KINDS,
+  UNCLASSIFIED_CHOICE_KINDS,
   equityMovementLabel,
   type EquityMovementKind,
 } from '@/lib/bokslut/arsredovisning/equity-kinds'
@@ -112,8 +116,9 @@ export function K3DisclosureEditor({
 
   const editable = editableDisclosures(evaluations)
   const unsupported = evaluations.filter((e) => e.status === 'unsupported')
-  // Verifikat still to classify, and those already classified so the choice can be changed.
-  const equityEntries = [...(equityYear?.unclassified ?? []), ...(equityYear?.user_classified ?? [])]
+  // Verifikat still to classify, those already classified so the choice can be changed,
+  // and the transfers that may be stated as täckning av förlust.
+  const { classify: equityEntries, lossCover } = equityEditorEntries(equityYear, equityOverrides)
 
   const setAnswer = (id: string, change: Partial<DisclosureAnswer>) =>
     setDraft((current) => ({ ...current, [id]: { ...(current[id] ?? {}), ...change } }))
@@ -280,11 +285,45 @@ export function K3DisclosureEditor({
                   <SelectValue placeholder={t('choose')} />
                 </SelectTrigger>
                 <SelectContent>
-                  {USER_CLASSIFIABLE_KINDS.map((kind) => (
+                  {UNCLASSIFIED_CHOICE_KINDS.map((kind) => (
                     <SelectItem key={kind} value={kind}>
                       {equityMovementLabel(kind, 'k3')}
                     </SelectItem>
                   ))}
+                </SelectContent>
+              </Select>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {lossCover.length > 0 && (
+        <div className="space-y-3">
+          <p className="text-sm font-medium">{t('loss_cover_title')}</p>
+          <p className="text-xs text-muted-foreground">{t('loss_cover_description')}</p>
+          {lossCover.map((entry) => (
+            <div key={entry.journal_entry_id} className="grid gap-2 md:grid-cols-2 md:items-center">
+              <p className="text-sm">
+                <span className="tabular-nums">{formatDate(entry.entry_date)}</span>{' '}
+                {entry.voucher ?? ''} {entry.description ?? ''}{' '}
+                <span className="tabular-nums">{formatCurrency(entry.amount)}</span>
+              </p>
+              <Select
+                value={lossCoverChoice(draftOverrides, entry.journal_entry_id)}
+                onValueChange={(next) =>
+                  setDraftOverrides((current) => withLossCoverChoice(current, entry.journal_entry_id, next as LossCoverChoice))
+                }
+              >
+                <SelectTrigger aria-label={t('loss_cover_kind_label')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="as_booked">
+                    {t('loss_cover_as_booked', {
+                      kinds: entry.default_kinds.map((kind) => equityMovementLabel(kind, 'k3')).join(', '),
+                    })}
+                  </SelectItem>
+                  <SelectItem value="tackning_forlust">{equityMovementLabel('tackning_forlust', 'k3')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>

@@ -289,6 +289,26 @@ describe('the equity table: the rows K3\'s eget kapital matrix has of its own', 
     expect(facts(table, 'ForandringEgetKapitalTotaltSkatteeffekt')).toEqual({ period0: '-18720' })
   })
 
+  it('leaves a skatteeffekt that lowers fri överkursfond untagged: the matrix cell is black, positive and zero values only', () => {
+    const { table, warnings } = render(
+      K3,
+      kind('skatteeffekt', 'Skatteeffekt'),
+      [
+        post('Overkursfond', 'Fri överkursfond', 10_000, { skatteeffekt: -2_000 }),
+        post('BalanseratResultat', 'Balanserat resultat', 50_000, { skatteeffekt: -3_000 }),
+      ],
+      'k3',
+    )
+    expect(table).not.toContain('ForandringEgetKapitalOverkursfondSkatteeffekterEmissionsutgifter')
+    expect(printedRow(table, 'Skatteeffekt')).toEqual([-2_000, -3_000, -5_000])
+    // The green cells take a decrease: balanserat resultat and the total.
+    expect(facts(table, 'ForandringEgetKapitalBalanseratResultatSkatteeffekter')).toEqual({ period0: '-3000' })
+    expect(facts(table, 'ForandringEgetKapitalTotaltSkatteeffekt')).toEqual({ period0: '-5000' })
+    expect(warnings).toEqual([
+      'Förändringar i eget kapital: Skatteeffekt (Fri överkursfond) har inget eget begrepp i taxonomin och lämnas otaggade: granska raderna innan inlämning.',
+    ])
+  })
+
   it('prints the K3 opening and closing rows, and nothing of it without the K3 rows', () => {
     const posts = [post('Reservfond', 'Reservfond', 0, { forandring_reservfond: 30_000 }), post('BalanseratResultat', 'Balanserat resultat', 100_000, { forandring_reservfond: -30_000 })]
     const k3 = render(K3, kind('forandring_reservfond', 'Förändring av reservfond'), posts, 'k3')

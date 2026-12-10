@@ -12,6 +12,12 @@ import {
   type EquityYearInput,
 } from '../equity-specification'
 import { K2_BR_LAYOUT } from '@/lib/bokslut/ixbrl/k2-mapper'
+import { renderEquityTable } from '@/lib/bokslut/ixbrl/document/equity-table'
+import { FactWriter } from '@/lib/bokslut/ixbrl/document/ix'
+import { k3EquityFromSpecification } from '@/lib/bokslut/ixbrl/k3-adapters'
+import { getEntryPoint } from '@/lib/bokslut/ixbrl/taxonomy/entry-points'
+import { getRegistry } from '@/lib/bokslut/ixbrl/taxonomy/registry'
+import { equityEditorEntries, equityOverridesPatch, withLossCoverChoice } from '../disclosures/editor-model'
 import { k3EquityPosts } from '../k3-presentation'
 
 const POSTS = k2EquityPosts('aktiebolag')
@@ -736,6 +742,13 @@ describe('K2 years read as before (pins: K2 output does not change)', () => {
     expect(spec.unclassified).toHaveLength(2)
   })
 
+  it('reads a transfer from the reservfond to balanserat resultat as an omföring, and lists nothing to state as täckning av förlust', () => {
+    const fromReserve = entry([['2086', 4_000, 0], ['2091', 0, 4_000]])
+    const spec = computeEquitySpecificationYear(POSTS, year([tb('2086', 20_000, 16_000), tb('2091', -40_000, -36_000)], [fromReserve]))
+    expect(movementsOf(spec)).toEqual({ Reservfond: { omforing: -4_000 }, BalanseratResultat: { omforing: 4_000 } })
+    expect(spec).not.toHaveProperty('loss_cover_transfers')
+  })
+
   it('prints an omföring with the general label among the K2 labels', () => {
     const spec = buildEquitySpecification({
       posts: POSTS,
@@ -795,6 +808,172 @@ describe('K3 years: the rows K3\'s eget kapital matrix has of its own', () => {
       BalanseratResultat: { forandring_reservfond: -10_000, tackning_forlust: 4_000 },
     })
     expect(covered.user_classified?.map((e) => e.kind)).toEqual(['tackning_forlust'])
+  })
+
+  describe('täckning av förlust, which the books cannot show (ÅRL 4 kap. 7 § första stycket 2, 8 §)', () => {
+    const fromReserve = entry([['2086', 4_000, 0], ['2091', 0, 4_000]], { id: 'je-reservfond' })
+    const fromFund = entry([['2089', 3_000, 0], ['2091', 0, 3_000]], { id: 'je-fond' })
+    const fromOthers = entry(
+      [['2081', 1_000, 0], ['2087', 2_000, 0], ['2085', 500, 0], ['2097', 1_500, 0], ['2091', 0, 5_000]],
+      { id: 'je-ovriga' },
+    )
+    const toReserve = entry([['2091', 1_000, 0], ['2086', 0, 1_000]], { id: 'je-till-reservfond', voucher: 'A7' })
+    const toResult = entry([['2086', 700, 0], ['2099', 0, 700]], { id: 'je-till-arets' })
+    const entries = [fromReserve, fromFund, fromOthers, toReserve, toResult]
+    const tbRows = [
+      tb('2081', 50_000, 49_000),
+      tb('2085', 10_000, 9_500),
+      tb('2086', 20_000, 16_300),
+      tb('2087', 5_000, 3_000),
+      tb('2089', 10_000, 7_000),
+      tb('2097', 4_000, 2_500),
+      tb('2091', -40_000, -29_000),
+      tb('2099', 0, 700),
+    ]
+    const ties = (spec: ReturnType<typeof k3Year>) =>
+      spec.posts.every((p) => p.opening + Object.values(p.movements).reduce((a, b) => a + b, 0) === p.closing && !('ovrigt' in p.movements))
+
+    it('lists every transfer from bundet eget kapital or fri överkursfond to balanserat resultat, read as booked', () => {
+      const spec = k3Year(tbRows, entries)
+      expect(spec.loss_cover_transfers?.map((t) => [t.journal_entry_id, t.amount, t.concepts, t.default_kinds])).toEqual([
+        ['je-reservfond', 4_000, ['Reservfond'], ['forandring_reservfond']],
+        ['je-fond', 3_000, ['FondUtvecklingsutgifter'], ['upplosning_fond_utvecklingsutgifter']],
+        ['je-ovriga', 5_000, ['Aktiekapital', 'OverkursfondBunden', 'Uppskrivningsfond', 'Overkursfond'], ['omforing']],
+      ])
+      expect(spec.totals.movements).not.toHaveProperty('tackning_forlust')
+      expect(ties(spec)).toBe(true)
+    })
+
+    it('shows them as täckning av förlust once the user says so, and the closing balances still tie', () => {
+      const chosen = { 'je-reservfond': 'tackning_forlust', 'je-fond': 'tackning_forlust', 'je-ovriga': 'tackning_forlust' } as const
+      const spec = k3Year(tbRows, entries, chosen)
+      expect(movementsOf(spec)).toEqual({
+        Aktiekapital: { tackning_forlust: -1_000 },
+        OverkursfondBunden: { tackning_forlust: -2_000 },
+        Uppskrivningsfond: { tackning_forlust: -500 },
+        Reservfond: { tackning_forlust: -4_000, forandring_reservfond: 300 },
+        FondUtvecklingsutgifter: { tackning_forlust: -3_000 },
+        Overkursfond: { tackning_forlust: -1_500 },
+        BalanseratResultat: { tackning_forlust: 12_000, forandring_reservfond: -1_000 },
+        AretsResultatEgetKapital: { forandring_reservfond: 700 },
+      })
+      expect(ties(spec)).toBe(true)
+      expect(spec.user_classified?.map((e) => [e.journal_entry_id, e.kind])).toEqual([
+        ['je-reservfond', 'tackning_forlust'],
+        ['je-fond', 'tackning_forlust'],
+        ['je-ovriga', 'tackning_forlust'],
+      ])
+      // Still listed, with what the ledger reads them as, so the choice can be taken back.
+      expect(spec.loss_cover_transfers?.map((t) => t.default_kinds)).toEqual([
+        ['forandring_reservfond'],
+        ['upplosning_fond_utvecklingsutgifter'],
+        ['omforing'],
+      ])
+    })
+
+    it('takes the editor\'s choice to the K3 document as the matrix\'s row, ties, and takes it back', () => {
+      const balance = balanceSheet(
+        {
+          Aktiekapital: 49_000,
+          OverkursfondBunden: 3_000,
+          Uppskrivningsfond: 9_500,
+          Reservfond: 16_300,
+          FondUtvecklingsutgifter: 7_000,
+          Overkursfond: 2_500,
+          BalanseratResultat: -29_000,
+          AretsResultatEgetKapital: 700,
+        },
+        null,
+      )
+      const build = (overrides: Record<string, EquityMovementKind>) =>
+        buildEquitySpecification({ posts: K3_POSTS, current: year(tbRows, entries), previous: null, balanceSheet: balance, overrides, rowLabels: 'k3' })
+
+      const { lossCover } = equityEditorEntries(build({}).current, {})
+      expect(lossCover.map((t) => t.journal_entry_id)).toEqual(['je-reservfond', 'je-fond', 'je-ovriga'])
+      const draft = withLossCoverChoice({}, 'je-reservfond', 'tackning_forlust')
+      const patch = equityOverridesPatch({}, draft)
+      expect(patch).toEqual({ 'je-reservfond': 'tackning_forlust' })
+
+      const covered = build({ 'je-reservfond': 'tackning_forlust' })
+      expect(covered.integrity_issues).toEqual([])
+      expect(ties(covered.current)).toBe(true)
+      expect(covered.kinds).toContain('tackning_forlust')
+
+      const entryPoint = getEntryPoint('k3-ab-risbs-2021-10-31')
+      const registry = getRegistry(entryPoint.registryId)
+      const writer = new FactWriter(entryPoint, registry, '556999-9997')
+      writer.addDurationContext('period0', '2026-01-01', '2026-12-31')
+      writer.addInstantContext('balans0', '2026-12-31')
+      writer.addInstantContext('balans1', '2025-12-31')
+      const equity = k3EquityFromSpecification(covered, balance.br)
+      const warnings: string[] = []
+      const table = renderEquityTable(writer, registry, equity, equity.posts, { period: 'period0', opening: 'balans1', closing: 'balans0' }, warnings)
+      const fact = (name: string) => new RegExp(`name="se-gen-base:${name}"[^>]*>([^<]*)<`).exec(table)?.[1].replace(/\s/g, '')
+      expect(fact('ForandringEgetKapitalReservfondTackningForlust')).toBe('4000')
+      expect(fact('ForandringEgetKapitalBalanseratResultatTackningForlust')).toBe('4000')
+      expect(fact('ForandringEgetKapitalTotaltTackningForlust')).toBe('0')
+      // The omföring left of je-ovriga has no concept of its own, as before.
+      expect(warnings).toEqual([
+        'Förändringar i eget kapital: Omföring mellan poster i eget kapital (Aktiekapital), Omföring mellan poster i eget kapital (Bunden överkursfond), Omföring mellan poster i eget kapital (Uppskrivningsfond), Omföring mellan poster i eget kapital (Fri överkursfond), Omföring mellan poster i eget kapital (Balanserat resultat), Omföring mellan poster i eget kapital (totalt) har inget eget begrepp i taxonomin och lämnas otaggade: granska raderna innan inlämning.',
+      ])
+
+      // Back to as booked: the classification is removed and the transfer reads as booked again.
+      const saved = { 'je-reservfond': 'tackning_forlust' } as const
+      expect(equityOverridesPatch(saved, withLossCoverChoice(draft, 'je-reservfond', 'as_booked'))).toEqual({ 'je-reservfond': null })
+      expect(build({}).kinds).not.toContain('tackning_forlust')
+    })
+
+    it('lists neither a storno nor the year-end development fund transfer that also credits the fund', () => {
+      const allocation = entry([['2091', 2_000, 0], ['2086', 0, 2_000]], { id: 'je-avsattning', entry_date: '2026-02-01' })
+      const storno = entry([['2086', 2_000, 0], ['2091', 0, 2_000]], { id: 'je-storno', voucher: 'A12', reverses_id: 'je-avsattning', source_type: 'storno' })
+      const yearEnd = entry([['2091', 10_000, 0], ['2089', 0, 10_000], ['2089', 40_000, 0], ['2091', 0, 40_000]], { source_type: 'year_end' })
+      const rows = [tb('2086', 20_000, 20_000), tb('2089', 100_000, 70_000), tb('2091', -40_000, -10_000)]
+      const warnings: string[] = []
+      const spec = computeEquitySpecificationYear(K3_POSTS, year(rows, [allocation, storno, yearEnd]), { 'je-storno': 'tackning_forlust' }, warnings, 'k3')
+      expect(spec).not.toHaveProperty('loss_cover_transfers')
+      expect(movementsOf(spec)).toEqual({
+        FondUtvecklingsutgifter: { aktivering_utvecklingsutgifter: 10_000, upplosning_fond_utvecklingsutgifter: -40_000 },
+        BalanseratResultat: { aktivering_utvecklingsutgifter: -10_000, upplosning_fond_utvecklingsutgifter: 40_000 },
+      })
+      expect(warnings).toEqual([
+        'Verifikat A12 (2026-03-01) kan inte redovisas som täckning av förlust: det är en storno, en rättelse av ett annat verifikat. Verifikatet visas som bokfört.',
+      ])
+    })
+
+    it('refuses täckning av förlust for any other verifikat, with a warning that says why', () => {
+      const warnings: string[] = []
+      const spec = computeEquitySpecificationYear(
+        K3_POSTS,
+        year(tbRows, entries),
+        { 'je-till-reservfond': 'tackning_forlust' },
+        warnings,
+        'k3',
+      )
+      expect(spec.posts.find((p) => p.concept === 'Reservfond')?.movements).toEqual({ forandring_reservfond: -3_700 })
+      expect(spec.user_classified).toBeUndefined()
+      expect(warnings).toEqual([
+        'Verifikat A7 (2026-03-01) kan inte redovisas som täckning av förlust: raden Täckning av förlust i K3-taxonomins förändringar i eget kapital visar bara en minskning av aktiekapital, bunden överkursfond, uppskrivningsfond, reservfond, fond för utvecklingsutgifter eller fri överkursfond som förs till balanserat resultat. Verifikatet visas som bokfört.',
+      ])
+    })
+  })
+
+  it('refuses a skatteeffekt that lowers fri överkursfond: the matrix cell takes increases only', () => {
+    const lowers = entry([['2097', 1_000, 0], ['2240', 0, 1_000]], { id: 'je-lowers', voucher: 'A8' })
+    const raises = entry([['2240', 600, 0], ['2097', 0, 600]], { id: 'je-raises', voucher: 'A9' })
+    const warnings: string[] = []
+    const spec = computeEquitySpecificationYear(
+      K3_POSTS,
+      year([tb('2097', 10_000, 9_600)], [lowers, raises]),
+      { 'je-lowers': 'skatteeffekt', 'je-raises': 'skatteeffekt' },
+      warnings,
+      'k3',
+    )
+    expect(movementsOf(spec)).toEqual({ Overkursfond: { ovrigt: -1_000, skatteeffekt: 600 } })
+    expect(spec.unclassified.map((e) => e.journal_entry_id)).toEqual(['je-lowers'])
+    expect(spec.user_classified?.map((e) => e.journal_entry_id)).toEqual(['je-raises'])
+    expect(warnings[0]).toBe(
+      'Verifikat A8 (2026-03-01) kan inte redovisas som skatteeffekt: det minskar fri överkursfond, och raden Skatteeffekt i K3-taxonomins förändringar i eget kapital tar bara en ökning av fri överkursfond. Verifikatet visas som bokfört.',
+    )
   })
 
   it('keeps the deferred tax on an uppskrivning and a fair value change as Skatteeffekt (K3 6.3, 29.22)', () => {

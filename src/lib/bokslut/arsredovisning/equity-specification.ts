@@ -55,6 +55,7 @@ import {
   K3_ONLY_KINDS,
   equityBalanceLabel,
   equityMovementLabel,
+  k3MatrixRefuses,
   type EquityMovementKind,
   type EquityRowLabels,
 } from './equity-kinds'
@@ -225,6 +226,25 @@ export interface EquitySpecificationYear {
   /** Verifikat the user classified (the overrides), so the choice can be seen
    *  and changed. Absent when there are none. */
   user_classified?: Array<UnclassifiedEquityEntry & { kind: EquityMovementKind }>
+  /**
+   * K3 only: the year's transfers the user may state as täckning av förlust
+   * (isLossCoverTransfer), whether they did or not. Absent when there are none.
+   */
+  loss_cover_transfers?: LossCoverTransfer[]
+}
+
+/** A transfer from LOSS_COVER_SOURCES to balanserat resultat. */
+export interface LossCoverTransfer {
+  journal_entry_id: string
+  voucher: string | null
+  entry_date: string
+  description: string | null
+  /** What reached balanserat resultat. */
+  amount: number
+  /** The posts it came from. */
+  concepts: string[]
+  /** What the ledger reads it as when the user states nothing. */
+  default_kinds: EquityMovementKind[]
 }
 
 export interface EquitySpecification {
@@ -464,6 +484,83 @@ const K3_TRANSFER_ROWS: ReadonlyArray<{
 ]
 
 /**
+ * K3 only: the posts K3's eget kapital matrix shows taken to cover a loss.
+ * Its row Täckning av förlust has a cell "Minskning av aktiekapitalet vid
+ * täckning av förlust" and the same for bunden överkursfond,
+ * uppskrivningsfond, reservfond, fond för utvecklingsutgifter and fri
+ * överkursfond, against "Ökning av balanserat resultat vid täckning av
+ * förlust", with the total "Förändring inom eget kapital vid täckning av
+ * förlust". Whether a transfer from one of them to balanserat resultat
+ * covers a loss is a decision the books do not show: ÅRL 4 kap. 7 § första
+ * stycket 2 lets an aktiebolag take the uppskrivningsfond or the fond för
+ * utvecklingsutgifter i anspråk for "täckning av förlust enligt fastställd
+ * balansräkning när förlusten inte kan täckas av fritt eget kapital", and
+ * 4 kap. 8 § lists that apart from moving the part of the fund that
+ * answers to a depreciation or a disposal to fritt eget kapital. The ledger
+ * reads such a transfer as what it books (förändring av reservfond,
+ * upplösning, omföring); the user may state it as täckning av förlust.
+ */
+const LOSS_COVER_SOURCES: ReadonlySet<string> = new Set([
+  'Aktiekapital',
+  'OverkursfondBunden',
+  'Uppskrivningsfond',
+  'Reservfond',
+  'FondUtvecklingsutgifter',
+  'Overkursfond',
+])
+
+/**
+ * A verifikat that debits LOSS_COVER_SOURCES and credits balanserat resultat
+ * by as much, line by line, and moves no other equity post. A verifikat that
+ * also credits a source (the year-end transfer of the development fund,
+ * which shows aktivering beside upplösning) is not one, and neither is a
+ * storno (the caller leaves those out): it corrects another verifikat.
+ */
+function isLossCoverTransfer(analysis: EntryAnalysis): boolean {
+  if (!isZeroOre(analysis.equityNet)) return false
+  let source = false
+  let retained = false
+  for (const [concept, sides] of analysis.gross) {
+    if (isZeroOre(sides.credit) && isZeroOre(sides.debit)) continue
+    if (concept === RETAINED_CONCEPT && isZeroOre(sides.debit)) retained = true
+    else if (LOSS_COVER_SOURCES.has(concept) && isZeroOre(sides.credit)) source = true
+    else return false
+  }
+  return source && retained
+}
+
+/**
+ * K3 only: why the matrix cannot show a verifikat as the kind the user chose
+ * for it, or null when it can. Täckning av förlust takes only a transfer
+ * from LOSS_COVER_SOURCES to balanserat resultat (isLossCoverTransfer), never
+ * a storno; a cell that takes increases only refuses a decrease
+ * (k3MatrixRefuses).
+ */
+function k3ChoiceRefusal(
+  kind: EquityMovementKind,
+  parts: readonly EntryPart[],
+  entry: { lossCover: boolean; storno: boolean },
+  posts: readonly EquityPostDefinition[],
+): string | null {
+  const row = equityMovementLabel(kind, 'k3')
+  const postLabel = (concept: string) =>
+    (posts.find((post) => post.concept === concept)?.label ?? EQUITY_POST_LABELS[concept] ?? concept).toLowerCase()
+  if (kind === 'tackning_forlust' && entry.storno) {
+    return `kan inte redovisas som ${row.toLowerCase()}: det är en storno, en rättelse av ett annat verifikat.`
+  }
+  if (kind === 'tackning_forlust' && !entry.lossCover) {
+    const sources = [...LOSS_COVER_SOURCES].map(postLabel)
+    return `kan inte redovisas som ${row.toLowerCase()}: raden ${row} i K3-taxonomins förändringar i eget kapital visar bara en minskning av ${sources.slice(0, -1).join(', ')} eller ${sources[sources.length - 1]} som förs till balanserat resultat.`
+  }
+  const refused = parts.find((part) => part.kind === kind && k3MatrixRefuses(kind, part.concept, part.amount))
+  if (refused) {
+    const post = postLabel(refused.concept)
+    return `kan inte redovisas som ${row.toLowerCase()}: det minskar ${post}, och raden ${row} i K3-taxonomins förändringar i eget kapital tar bara en ökning av ${post}.`
+  }
+  return null
+}
+
+/**
  * K3 only: carve the matrix's own transfers out of an internal transfer
  * (`internal` loses what they take). Each fund movement is matched with
  * its counterparts moving the other way, largest first; what finds none
@@ -611,6 +708,7 @@ export function computeEquitySpecificationYear(
   const partsByEntry = new Map<string, EntryPart[]>()
   const unclassified: UnclassifiedEquityEntry[] = []
   const userClassified: Array<UnclassifiedEquityEntry & { kind: EquityMovementKind }> = []
+  const lossCoverTransfers: LossCoverTransfer[] = []
   // Originals before their storno, so a reversal takes the kind of what it reverses.
   const ordered = [...input.entries].sort((a, b) =>
     a.reverses_id && !b.reverses_id ? 1 : !a.reverses_id && b.reverses_id ? -1 : a.entry_date.localeCompare(b.entry_date),
@@ -619,14 +717,36 @@ export function computeEquitySpecificationYear(
     const analysis = analyse(entry, posts)
     if (!analysis) continue
     const chosen = overrides[entry.id]
-    const userKind = chosen && (k3 || !K3_ONLY_KINDS.has(chosen)) ? chosen : undefined
+    let userKind = chosen && (k3 || !K3_ONLY_KINDS.has(chosen)) ? chosen : undefined
     // K3: a storno that undoes its verifikat exactly takes its movements,
     // negated, kind by kind (a year-end transfer can be two of the matrix's rows).
     const reversed = entry.reverses_id ? partsByEntry.get(entry.reverses_id) : undefined
-    const parts =
-      k3 && !userKind && reversed && mirrors(analysis, reversed)
+    const partsAs = (kind: EquityMovementKind | undefined): EntryPart[] =>
+      k3 && !kind && reversed && mirrors(analysis, reversed)
         ? reversed.map((part) => ({ ...part, amount: roundOre(-part.amount) }))
-        : classifyEntry(analysis, userKind ?? (entry.reverses_id ? kindByEntry.get(entry.reverses_id) ?? null : null), k3)
+        : classifyEntry(analysis, kind ?? (entry.reverses_id ? kindByEntry.get(entry.reverses_id) ?? null : null), k3)
+    let parts = partsAs(userKind)
+    const storno = Boolean(entry.reverses_id)
+    const lossCover = k3 && !storno && isLossCoverTransfer(analysis)
+    // K3: a choice the matrix cannot show is refused where it is applied,
+    // and the verifikat reads as booked.
+    const refusal = k3 && userKind ? k3ChoiceRefusal(userKind, parts, { lossCover, storno }, posts) : null
+    if (refusal) {
+      warnings.push(`Verifikat ${entry.voucher ?? entry.id} (${entry.entry_date}) ${refusal} Verifikatet visas som bokfört.`)
+      userKind = undefined
+      parts = partsAs(undefined)
+    }
+    if (lossCover) {
+      lossCoverTransfers.push({
+        journal_entry_id: entry.id,
+        voucher: entry.voucher,
+        entry_date: entry.entry_date,
+        description: entry.description,
+        amount: analysis.byConcept.get(RETAINED_CONCEPT) ?? 0,
+        concepts: [...analysis.byConcept.keys()].filter((concept) => concept !== RETAINED_CONCEPT),
+        default_kinds: [...new Set((userKind ? partsAs(undefined) : parts).map((part) => part.kind))],
+      })
+    }
     partsByEntry.set(entry.id, parts)
     for (const part of parts) addMovement(movements.get(part.concept)!, part.kind, part.amount)
     if (userKind) {
@@ -727,6 +847,7 @@ export function computeEquitySpecificationYear(
     derived,
     unclassified,
     ...(userClassified.length > 0 ? { user_classified: userClassified } : {}),
+    ...(lossCoverTransfers.length > 0 ? { loss_cover_transfers: lossCoverTransfers } : {}),
   }
 }
 
@@ -901,6 +1022,9 @@ function presentEquitySpecificationYear(
     unclassified: exact.unclassified.map((entry) => ({ ...entry, amount: kr(entry.amount) })),
     ...(exact.user_classified
       ? { user_classified: exact.user_classified.map((entry) => ({ ...entry, amount: kr(entry.amount) })) }
+      : {}),
+    ...(exact.loss_cover_transfers
+      ? { loss_cover_transfers: exact.loss_cover_transfers.map((entry) => ({ ...entry, amount: kr(entry.amount) })) }
       : {}),
   }
 }

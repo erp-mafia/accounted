@@ -5,10 +5,11 @@
  * concept where it has one. Shared by the K3 document (fscie concepts, K3
  * 6.3) and the K2 document (se-gen-base, the same names): the registry of
  * the document decides which concepts exist, and a figure without a concept,
- * or one that moves the other way than its concept says, prints untagged
- * with a warning.
+ * or one that moves the other way than its concept says (on a K3 table also
+ * a decrease in a cell K3's matrix takes increases only in, k3MatrixRefuses),
+ * prints untagged with a warning.
  */
-import { equityBalanceLabel } from '@/lib/bokslut/arsredovisning/equity-kinds'
+import { equityBalanceLabel, k3MatrixRefuses } from '@/lib/bokslut/arsredovisning/equity-kinds'
 import { getConcept, type TaxonomyRegistry } from '../taxonomy/registry'
 import type { K3EquityInput } from '../types'
 import type { FactWriter } from './ix'
@@ -208,7 +209,7 @@ export function renderEquityTable(
     const cells = posts.map((post, index) => {
       const amount = amounts[index]
       if (amount === 0) return td('')
-      const fact = tagged(conceptOf(FSCIE_POST_KEY[post.concept]), amount)
+      const fact = k3 && k3MatrixRefuses(kind, post.concept, amount) ? null : tagged(conceptOf(FSCIE_POST_KEY[post.concept]), amount)
       if (fact === null) untagged.add(`${label} (${post.label})`)
       return td(fact ?? signedSek(amount))
     })

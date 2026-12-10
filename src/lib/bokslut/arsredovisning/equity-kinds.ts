@@ -149,7 +149,13 @@ export const K3_ONLY_KINDS: ReadonlySet<EquityMovementKind> = new Set<EquityMove
  */
 export const EQUITY_REQUIREMENT_ID = 'fb.eget_kapital'
 
-/** Kinds the user may assign to a verifikat the ledger cannot classify. */
+/**
+ * Kinds the user may assign to an equity verifikat
+ * (equity_movement_overrides): any of them to one the ledger cannot
+ * classify, and on a K3 year täckning av förlust to a transfer the
+ * specification lists in loss_cover_transfers. A K3 year refuses a choice
+ * its eget kapital matrix cannot show (equity-specification.ts).
+ */
 export const USER_CLASSIFIABLE_KINDS: readonly EquityMovementKind[] = [
   'rattelse_av_fel',
   'andrad_redovisningsprincip',
@@ -168,3 +174,37 @@ export const USER_CLASSIFIABLE_KINDS: readonly EquityMovementKind[] = [
   'tackning_forlust',
   'skatteeffekt',
 ]
+
+/**
+ * The kinds offered for a verifikat the ledger cannot classify: all but
+ * täckning av förlust, a transfer between equity posts that such a
+ * verifikat (it moves equity against other accounts) never is.
+ */
+export const UNCLASSIFIED_CHOICE_KINDS: readonly EquityMovementKind[] = USER_CLASSIFIABLE_KINDS.filter(
+  (kind) => kind !== 'tackning_forlust',
+)
+
+/**
+ * Cells of K3's eget kapital matrix whose label reads both ways but whose
+ * text is black, which the matrix's sheet Färgkodning reads as "positvt och
+ * noll värde" (green text: "både positivt och negativt värde"): the cell
+ * takes an increase of its post, never a decrease
+ * (forandring-eget-kapital-k3-k3k-20211031-ab_rev20260831.xlsx, sheet
+ * Förändring EK K3 ÅR). Of the rows the specification tags only fri
+ * överkursfond's Skatteeffekt ("Ökning (minkning) av fri överkursfond till
+ * följd av skatteeffekt på emissionsutgifter", black). The other black cells
+ * say their one direction in the label ("Minskning av", "Ökning av",
+ * "Förändring inom eget kapital"), which the iXBRL table reads off it.
+ */
+const K3_INCREASE_ONLY_CELLS: Readonly<Partial<Record<EquityMovementKind, readonly string[]>>> = {
+  skatteeffekt: ['Overkursfond'],
+}
+
+/**
+ * Whether K3's eget kapital matrix has no place for this movement of a post
+ * (credit-positive `amount`) in the row of `kind`: a decrease in a cell that
+ * takes increases only (K3_INCREASE_ONLY_CELLS).
+ */
+export function k3MatrixRefuses(kind: string, concept: string, amount: number): boolean {
+  return amount < 0 && (K3_INCREASE_ONLY_CELLS[kind as EquityMovementKind]?.includes(concept) ?? false)
+}

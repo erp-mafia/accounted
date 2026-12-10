@@ -16166,6 +16166,10 @@
     "equity_kind_label": "Kind of change",
     "equity_separate": "Show the changes in equity as a statement of its own instead of in the management report",
     "equity_comment": "Comment on the changes in equity (optional): printed under the specification",
+    "loss_cover_title": "Transfers to retained earnings",
+    "loss_cover_description": "These vouchers move restricted equity or the free share premium reserve to retained earnings. The books do not show whether a transfer covers a loss: choose Täckning av förlust if it does.",
+    "loss_cover_kind_label": "Kind of transfer",
+    "loss_cover_as_booked": "As booked: {kinds}",
     "save": "Save K3 disclosures",
     "saved": "The K3 disclosures have been saved",
     "save_error": "Could not save the K3 disclosures"
