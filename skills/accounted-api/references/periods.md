@@ -3169,7 +3169,7 @@ Generates the iXBRL document Bolagsverket's digital filing takes (K2, Bolagsverk
 **Do not use for:** The pre-flight result as JSON (GET .../arsredovisning/ixbrl/validate) or a printable copy (GET .../arsredovisning/pdf).
 
 **Pitfalls:**
-- K2 aktiebolag only.
+- K2 aktiebolag. A K3 year (K3 AB risbs 2021-10-31) only for an aktiebolag that K3 is switched on for, until K3 opens for every company; no other legal form.
 - The live draft is refused while an SIE import is unfinished (409); a frozen version stays readable.
 - proposed_dividend (whole SEK) applies to the live draft only.
 
@@ -3195,7 +3195,7 @@ Generates the K2 inline XBRL document (the live draft, or a frozen version with 
 **Do not use for:** The ÅRL/K2 completeness checks per stage (accounted_validate_arsredovisning), or the document itself (GET .../arsredovisning/ixbrl, v1 only).
 
 **Pitfalls:**
-- K2 aktiebolag only: the iXBRL generator does not produce K3 documents.
+- K2 aktiebolag. A K3 year only for an aktiebolag that K3 is switched on for, until K3 opens for every company: it is then checked with the K3 rules (ACC-K3-*), and any other K3 year is refused. Direct filing of K3 is a separate gate and stays closed.
 - A validation with issues still answers 200; read ok and error_count.
 - An unknown version_id answers 404 NOT_FOUND.
 

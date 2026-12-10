@@ -841,12 +841,12 @@ export const arsredovisningValidateIxbrl = defineOperation({
     doNotUseFor:
       'The ÅRL/K2 completeness checks per stage (gnubok_validate_arsredovisning), or the document itself (GET .../arsredovisning/ixbrl, v1 only).',
     pitfalls: [
-      // K3 documents exist only behind NEXT_PUBLIC_K3_IXBRL_ENABLED (default
-      // off). The docs say what every company gets: a company's own K3
-      // switch (k3-release.ts) is not read here.
+      // K3 documents exist behind NEXT_PUBLIC_K3_IXBRL_ENABLED (default off)
+      // or a company's own K3 switch (k3-release.ts). The docs are the same
+      // for every company, so they name the switch and do not read it.
       k3IxbrlReleased()
         ? 'K2 and K3 aktiebolag: a K3 year is checked with the K3 rules (ACC-K3-*), and a K3 document built from fallbacks (equity from closing balances, the summary cash flow) does not pass.'
-        : 'K2 aktiebolag only: the iXBRL generator does not produce K3 documents.',
+        : 'K2 aktiebolag. A K3 year only for an aktiebolag that K3 is switched on for, until K3 opens for every company: it is then checked with the K3 rules (ACC-K3-*), and any other K3 year is refused. Direct filing of K3 is a separate gate and stays closed.',
       'A validation with issues still answers 200; read ok and error_count.',
       'An unknown version_id answers 404 NOT_FOUND.',
     ],

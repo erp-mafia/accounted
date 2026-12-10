@@ -18,12 +18,12 @@ export const GET = v1ReportFileHandler({
   useWhen: 'Archiving the digital document, or validating it with external tools.',
   doNotUseFor: 'The pre-flight result as JSON (GET .../arsredovisning/ixbrl/validate) or a printable copy (GET .../arsredovisning/pdf).',
   pitfalls: [
-    // K3 documents exist only behind NEXT_PUBLIC_K3_IXBRL_ENABLED (default
-    // off). The docs say what every company gets: a company's own K3 switch
-    // (k3-release.ts) is not read here.
+    // K3 documents exist behind NEXT_PUBLIC_K3_IXBRL_ENABLED (default off) or
+    // a company's own K3 switch (k3-release.ts). The docs are the same for
+    // every company, so they name the switch and do not read it.
     k3IxbrlReleased()
       ? 'K2 and K3 aktiebolag (K3 AB risbs 2021-10-31 for a K3 year); no other legal form.'
-      : 'K2 aktiebolag only.',
+      : 'K2 aktiebolag. A K3 year (K3 AB risbs 2021-10-31) only for an aktiebolag that K3 is switched on for, until K3 opens for every company; no other legal form.',
     'The live draft is refused while an SIE import is unfinished (409); a frozen version stays readable.',
     'proposed_dividend (whole SEK) applies to the live draft only.',
   ],
