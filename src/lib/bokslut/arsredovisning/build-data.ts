@@ -43,8 +43,14 @@ import {
   buildK3RedovisningsPrinciper,
   depreciatesPerComponent,
   depreciationPrincipleAssets,
+  financialInstrumentHoldings,
 } from './k3-noter-builder'
 import { loadK3DeferredTaxState, type K3DeferredTaxState } from './k3-deferred-tax'
+import { readDevelopmentModel } from '@/lib/bokslut/assets/development-model'
+import { developmentAssetsOfYear } from '@/lib/bokslut/development-fund'
+import { contractRevenueOnBalansdag } from '@/lib/bokslut/pagaende-arbeten/register'
+import { isReceivedDividendAccount } from '@/lib/reports/kassaflodesanalys-statement'
+import { PUBLIC_GRANT_ACCOUNT_RANGE } from '@/lib/bookkeeping/bas-data/forening-gift-and-grant-accounts'
 import {
   buildRollforward,
   depreciationPrincipleLines,
@@ -108,6 +114,8 @@ import {
   grossMovementsByPost,
   grossOpeningsByPost,
   hasBothWriteDownMovements,
+  holdsFixedAssetImpairments,
+  holdsShareImpairments,
   tangibleImpairmentBalance,
   withoutInternalMovements,
   writeDownsOutsideRegisterByPost,
@@ -676,8 +684,19 @@ export async function buildArsredovisningReport(
   if (accountingFramework === 'k3') {
     const shareCapitalRow = brRows.equityLiabilities.find((row) => row.semantic_key === 'balance_sheet_share_capital')?.current ?? null
     const equityRow = brRows.equityLiabilities.find((row) => row.semantic_key === 'balance_sheet_equity_total')?.current ?? null
+    // The principles' facts read beside the books: the company's recorded
+    // model for own development (K3 18.7), the register's own development
+    // in the year as the fond för utvecklingsutgifter reads it, and the
+    // pågående arbeten register's uppdrag for the balansdag (K3 23.29).
+    const [previousYear, deferredTax, developmentExpenditureModel, contractRegister] = await Promise.all([
+      previousYearFrameworkOf(supabase, companyId, prevPeriodRow?.id ?? null),
+      loadK3DeferredTaxState(supabase, companyId, period, tbFull.rows, k3Assets),
+      readDevelopmentModel(supabase, companyId),
+      contractRevenueOnBalansdag(supabase, companyId, period.period_end),
+    ])
     const { publicCompany: _publicCompany, ...facts } = collectDisclosureFacts({
       tbFullRows: tbFull.rows,
+      tbPreClosingRows: tbPreClosing.rows,
       assets: k3Assets,
       equitySpecification: equity_specification,
       fixedAssetNoteFromRegister: k3FixedAssetNoteFromRegister,
@@ -685,11 +704,14 @@ export async function buildArsredovisningReport(
         shareCapitalRow !== null && equityRow !== null && shareCapitalRow > 0 && equityRow * 2 < shareCapitalRow,
       publicCompany: null,
       transition: k3Transition,
+      developmentExpenditureModel,
+      ownDevelopment: developmentAssetsOfYear(k3Assets, period).own.length > 0,
+      impairments: holdsFixedAssetImpairments(tbFull.rows),
+      shareImpairments: holdsShareImpairments(tbFull.rows),
+      publicGrantAccounts: [PUBLIC_GRANT_ACCOUNT_RANGE],
+      isDividendAccount: isReceivedDividendAccount,
+      contractRegister,
     })
-    const [previousYear, deferredTax] = await Promise.all([
-      previousYearFrameworkOf(supabase, companyId, prevPeriodRow?.id ?? null),
-      loadK3DeferredTaxState(supabase, companyId, period, tbFull.rows, k3Assets),
-    ])
     k3 = { facts, answers: k3DisclosureAnswers(narrative), previousYear, previousYearGap, deferredTax }
   }
   const balansrakning = {
@@ -1985,11 +2007,19 @@ async function buildK3Noter(
   // operational" simplification, so the trial balance decides the leasing
   // wording.
   const hasCapitalizedLease = hasCapitalizedLeaseAsset(tbFullRows)
+  // The K3 balance sheet post an account is presented in: the principles'
+  // finansiella instrument and the Avskrivningar note below read the same.
+  const legalForm = k2LegalFormOf(entityType)
+  const postOfAccount = (account: string) => k3BrPostForAccount(account, legalForm)
   notes.push(
     buildK3RedovisningsPrinciper({
       hasComponents,
       hasCapitalizedLease,
       holdsLand: assets.some((a) => !a.disposed_at && a.category === 'land'),
+      financialInstruments: financialInstrumentHoldings(tbFullRows, {
+        postOfAccount,
+        post: (concept) => balanceSheet?.[concept],
+      }),
     }),
   )
 
@@ -2031,8 +2061,6 @@ async function buildK3Noter(
   // immateriella included: each row a tuple of its post's table of
   // avskrivningsprinciper in the iXBRL document (depreciation-principles.ts).
   // A component asset gives its components' useful lives (K3 17.4, 17.13).
-  const legalForm = k2LegalFormOf(entityType)
-  const postOfAccount = (account: string) => k3BrPostForAccount(account, legalForm)
   const labelOfPost = (post: string) => k3AssetPostLabel(post) ?? k2AssetPostLabel(post) ?? post
   // A life that is not whole years prints in months: a component can be
   // depreciated over a few months (k3-components.ts).

@@ -11,6 +11,7 @@ import { makeFullCashFlowStatement } from '@/lib/bokslut/ixbrl/__tests__/cash-fl
 import type { buildArsredovisningData, K3BuildContext } from '../../build-data'
 import { emptyAnnualReportProfile, type AnnualReportEligibilityResult } from '../../compliance-types'
 import type { DisclosureFacts } from '../../disclosures'
+import { keyRatioDefinitions } from '../../k3-key-ratios'
 import { applyK3Disclosures } from '../../model'
 import { applyNoteOverrides } from '../../note-overrides'
 import type { NoteEntry } from '../../types'
@@ -110,7 +111,9 @@ describe('the text the own-text editor starts from', () => {
   it('is the generated text without the principle paragraphs printed after it', () => {
     const report = built({}, TWO_PARAGRAPHS)
     const paragraphs = principleParagraphs(report)
-    expect(paragraphs).toHaveLength(2)
+    // The two answered and the key ratio definitions, always last.
+    expect(paragraphs).toHaveLength(3)
+    expect(paragraphs[2]).toBe(keyRatioDefinitions())
     expect(principlesNote(report).body).not.toBe(GENERATED)
     expect(ownNoteText(principlesNote(report), paragraphs)).toEqual({ text: GENERATED, generated: GENERATED, own: false })
   })
@@ -124,10 +127,10 @@ describe('the text the own-text editor starts from', () => {
     })
   })
 
-  it('is the whole text when no paragraph is printed after it', () => {
+  it('is the whole generated text when only the key ratio definitions are printed after it', () => {
     const report = built({}, {})
     const paragraphs = principleParagraphs(report)
-    expect(paragraphs).toEqual([])
+    expect(paragraphs).toEqual([keyRatioDefinitions()])
     expect(ownNoteText(principlesNote(report), paragraphs)?.text).toBe(GENERATED)
   })
 
@@ -141,7 +144,7 @@ describe('the text the own-text editor starts from', () => {
   it('leaves out the kassaflödesanalys paragraph printed first, when the document keeps the statement', () => {
     const report = built({}, TWO_PARAGRAPHS, WITH_CASH_FLOW)
     const paragraphs = principleParagraphs(report)
-    expect(paragraphs).toHaveLength(3)
+    expect(paragraphs).toHaveLength(4)
     expect(paragraphs[0]).toMatch(/^Kassaflödesanalys: Kassaflödesanalysen är upprättad enligt indirekt metod\./)
     expect(principlesNote(report).body).toBe([GENERATED, ...paragraphs].join('\n\n'))
     expect(ownNoteText(principlesNote(report), paragraphs)).toEqual({ text: GENERATED, generated: GENERATED, own: false })

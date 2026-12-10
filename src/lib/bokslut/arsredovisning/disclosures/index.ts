@@ -102,10 +102,23 @@ export function evaluateRequirement(requirement: DisclosureRequirement, ctx: Dis
       return { ...base, status: 'met', content: requirement.renderNone ?? null, message: null }
     }
   }
+  // The company's own records disagree: the person settles it, nothing is printed.
+  const conflict = requirement.conflict?.(ctx, answer) ?? null
+  if (conflict) return { ...base, status: 'missing', content: null, message: conflict }
   if (!contentGiven(requirement, answer, ctx)) {
     return { ...base, status: 'missing', content: null, message: requirement.missingMessage }
   }
-  return { ...base, status: 'met', content: requirement.render?.(ctx, answer) ?? null, message: null }
+  // Only where nothing is asked: an 'ask' requirement keeps its question in
+  // the editor, or the answer that it applies could not be taken back.
+  const fromFacts =
+    requirement.producer !== 'generated' && applicability === 'applies' && requirement.satisfiedByFacts?.(ctx) === true
+  return {
+    ...base,
+    status: 'met',
+    content: requirement.render?.(ctx, answer) ?? null,
+    message: null,
+    ...(fromFacts ? { from_facts: true as const } : {}),
+  }
 }
 
 /** Evaluate the matrix for a report. */

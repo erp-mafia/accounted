@@ -17,6 +17,7 @@ import {
   fetchRegisterBalances,
   unregisteredBalances,
 } from './posting'
+import { contractRevenueDisclosures, type ContractRevenueDisclosures } from './disclosures'
 import type { ContractRevenueSettings, ContractRevenueYearPreview, ContractRow, ContractRowInput } from './types'
 
 export type { ContractRevenueSettings, ContractRevenueYearPreview, ContractRow, ContractRowInput } from './types'
@@ -196,6 +197,34 @@ export async function listContracts(supabase: SupabaseClient, companyId: string)
     .order('created_at', { ascending: true })
   if (error) throw error
   return (data ?? []) as unknown as ContractRow[]
+}
+
+/**
+ * The register as the årsredovisning of the year ending on balansdag reads it
+ * (K3 23.29): the uppdrag stated for that day and what the notes disclose of
+ * them under the chosen method. Null when no method is chosen or no uppdrag
+ * is stated for the day; the year's report then asks.
+ */
+export async function contractRevenueOnBalansdag(
+  supabase: SupabaseClient,
+  companyId: string,
+  balansdag: string,
+): Promise<{ contracts: ContractInput[]; disclosures: ContractRevenueDisclosures } | null> {
+  const [settings, rows] = await Promise.all([
+    getContractRevenueSettings(supabase, companyId),
+    listContracts(supabase, companyId),
+  ])
+  const stated = rows.filter((row) => row.figures_as_of === balansdag)
+  if (!settings || stated.length === 0) return null
+  const contracts = stated.map(contractFromRow)
+  // The positions do not depend on the ledger, so no balances are read.
+  const result = computeContractRevenue(
+    settings.method,
+    contracts,
+    { ...DEFAULT_CONTRACT_REVENUE_ACCOUNTS, revenueAdjustment: settings.revenue_account },
+    {},
+  )
+  return { contracts, disclosures: contractRevenueDisclosures(result, contracts) }
 }
 
 export async function createContract(

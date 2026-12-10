@@ -1,4 +1,4 @@
-import type { ContractRevenueMethod } from './calculator'
+import type { ContractInput, ContractRevenueMethod } from './calculator'
 
 /**
  * The one Swedish name of each method for pågående arbeten, as K3 kapitel 23
@@ -18,4 +18,16 @@ export const CONTRACT_REVENUE_METHOD_NAMES: Readonly<Record<ContractRevenueMetho
 /** The name inside a sentence ("enligt successiv vinstavräkning"). */
 export function contractRevenueMethodInText(method: ContractRevenueMethod): string {
   return CONTRACT_REVENUE_METHOD_NAMES[method].toLowerCase()
+}
+
+/**
+ * How the färdigställandegrad is measured, as K3 23.22 kommentar names the
+ * methods, inside a sentence ("genom en bedömning av ..."): the
+ * årsredovisning's principle for pågående uppdrag names each one the
+ * register's uppdrag use (K3 23.29 b).
+ */
+export const COMPLETION_METHODS_IN_TEXT: Readonly<Record<ContractInput['fardigstallandegrad_metod'], string>> = {
+  utgifter: 'förhållandet mellan nedlagda uppdragsutgifter för utfört arbete på balansdagen och beräknade totala uppdragsutgifter',
+  undersokning: 'utfört arbete på basis av gjorda undersökningar',
+  fysisk: 'den fysiska färdigställandegraden för uppdraget',
 }

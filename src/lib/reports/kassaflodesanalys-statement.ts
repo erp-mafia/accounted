@@ -207,6 +207,15 @@ function classifyFinancial(account: string): Bucket {
   return 'ovriga_finansiella_poster'
 }
 
+/**
+ * Whether an account holds dividends received, as the kassaflödesanalys
+ * shows them (erhållen utdelning): also the utdelning whose principle the
+ * K3 notes describe (K3 23.28).
+ */
+export function isReceivedDividendAccount(account: string): boolean {
+  return classifyFinancial(account) === 'erhallen_utdelning'
+}
+
 /** Avskrivningar, nedskrivningar and realised results inside rörelseresultat. */
 function operatingTransfer(account: string): Transfer | undefined {
   if (account.startsWith('781')) return { kind: 'immateriella', category: 'avskrivningar_nedskrivningar' }

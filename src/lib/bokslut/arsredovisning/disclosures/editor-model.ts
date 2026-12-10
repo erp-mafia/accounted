@@ -68,13 +68,15 @@ export function answeredInK3Editor(requirement: {
 
 /**
  * The requirements the user answers: not met by a field of its own
- * (existing), not ruled out by the books, and with something to say (a
- * generated requirement only when its applicability is a question).
+ * (existing), not ruled out by the books, not answered by the books or a
+ * register (from_facts), and with something to say (a generated
+ * requirement only when its applicability is a question).
  */
 export function editableDisclosures(evaluations: readonly DisclosureEvaluation[]): DisclosureEvaluation[] {
   return evaluations.filter(
     (e) =>
       !e.existing
+      && !e.from_facts
       && e.applicability !== 'not_applicable'
       && (e.producer !== 'generated' || e.applicability === 'ask'),
   )

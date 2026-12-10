@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { SLP_RATE, generateSlpLines, isSlpPensionAccount } from '../slp-lines'
+import { SLP_PENSION_ACCOUNTS, SLP_RATE, generateSlpLines, isSlpPensionAccount } from '../slp-lines'
 
 describe('SLP_RATE', () => {
   it('is the statutory 24.26 % (SLF 1991:687)', () => {
@@ -18,6 +18,10 @@ describe('isSlpPensionAccount', () => {
     for (const account of ['7400', '7420', '7533', '2514', '6200', '741', '74100', '']) {
       expect(isSlpPensionAccount(account)).toBe(false)
     }
+  })
+
+  it('reads the one list the year-end calculator queries', () => {
+    expect(SLP_PENSION_ACCOUNTS).toEqual(['7410', '7411', '7412', '7413', '7414', '7415', '7416', '7417', '7418', '7419'])
   })
 })
 

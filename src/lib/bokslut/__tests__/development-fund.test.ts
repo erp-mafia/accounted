@@ -30,7 +30,9 @@ vi.mock('@/lib/bokslut/assets/register-carrying-amounts', () => ({
   loadCarryingAmountsAt: (...args: unknown[]) => carryingMock(...args),
 }))
 
-const { buildDevelopmentFundProposal, developmentFundFigures, developmentFundLines } = await import('../development-fund')
+const { buildDevelopmentFundProposal, developmentAssetsOfYear, developmentFundFigures, developmentFundLines } = await import(
+  '../development-fund'
+)
 
 type Row = {
   account_number: string
@@ -94,6 +96,24 @@ beforeEach(() => {
   proposeMock.mockResolvedValue({ items: [] })
   listAssetsMock.mockResolvedValue([])
   registerCarrying({}, {})
+})
+
+// What the fund follows and the K3 principles read as the company's own
+// development (K3 18.7): an asset on 1010-1019 marked as own development.
+describe('developmentAssetsOfYear', () => {
+  it('reads the register\'s assets on 1010-1019 during the year, and of them the marked own development', () => {
+    const own = asset({ id: 'own' })
+    const licence = asset({ id: 'licence', bas_asset_account: '1012', own_development: false })
+    const later = asset({ id: 'later', acquisition_date: '2027-01-05' })
+    const sold = asset({ id: 'sold', disposed_at: '2025-11-30' })
+    const soldInYear = asset({ id: 'sold-in-year', disposed_at: '2026-06-30' })
+    const software = asset({ id: 'software', bas_asset_account: '1030' })
+    const { inYear, own: marked } = developmentAssetsOfYear([own, licence, later, sold, soldInYear, software], PERIOD)
+    expect(inYear.map((a) => a.id)).toEqual(['own', 'licence', 'sold-in-year'])
+    expect(marked.map((a) => a.id)).toEqual(['own', 'sold-in-year'])
+    // A purchased licence alone is no own development.
+    expect(developmentAssetsOfYear([licence], PERIOD).own).toEqual([])
+  })
 })
 
 describe('developmentFundFigures', () => {

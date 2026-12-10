@@ -1,5 +1,5 @@
 import type { NoteConceptText, NoteEntry } from './types'
-import type { Asset } from '@/types'
+import type { Asset, TrialBalanceRow } from '@/types'
 import { componentsOf } from '@/lib/bokslut/assets/component-depreciation'
 import { MARK_NOT_DEPRECIATED } from './anlaggningstillgangar-note'
 import { noteBodyOf } from './note-concept-texts'
@@ -9,7 +9,11 @@ import { noteBodyOf } from './note-concept-texts'
  *
  * K3 requires a richer note set than K2:
  *   - Verbose redovisningsprinciper covering komponentavskrivning (when used),
- *     uppskjuten skatt, intäktsredovisning, leasing och finansiella instrument.
+ *     aktuell and uppskjuten skatt, leasing and the finansiella instrument
+ *     the books hold. The principles the books or the person decide
+ *     (intäkter, pågående uppdrag, ersättningar till anställda, offentliga
+ *     bidrag, nedskrivningar, ...) are the disclosure matrix's
+ *     (disclosures/k3-mindre.ts), appended to this note (applyK3Disclosures).
  *   - (Förändring av eget kapital is no longer built here: the one
  *     specification for K2 and K3 is equity-specification.ts.)
  *   - The "Avskrivningar" note reads a component asset as its components,
@@ -43,8 +47,147 @@ import { noteBodyOf } from './note-concept-texts'
  * not compute that way, or whose register holds real property without the
  * tax plan the computation needs (eligibility.ts, k3-deferred-tax.ts).
  */
+/**
+ * The principle for aktuell skatt (K3 8.3 andra stycket: "skatter, inklusive
+ * uppskjuten skatt"), in K3's own terms: the skattekostnad is aktuell and
+ * uppskjuten skatt (29.3), aktuell skatt is the year's tax and what is left
+ * of earlier years' (29.4), in the resultaträkning unless it belongs to an
+ * item in equity (29.8), at the probable amount under the rates and rules
+ * of the balansdag, not discounted (29.9). It stands right before the
+ * deferred tax paragraph, of the same concept, so the two are one fact.
+ */
+export const K3_CURRENT_TAX_PRINCIPLE =
+  'Aktuell skatt: Skattekostnaden består av aktuell skatt och uppskjuten skatt. Aktuell skatt är inkomstskatt för räkenskapsåret som avser årets skattepliktiga resultat och den del av tidigare räkenskapsårs inkomstskatt som ännu inte har redovisats. Den värderas till det sannolika beloppet enligt de skattesatser och skatteregler som gäller på balansdagen och nuvärdeberäknas inte. Aktuell skatt redovisas i resultaträkningen om den inte är hänförlig till en transaktion eller händelse som redovisas direkt mot eget kapital.'
+
 export const K3_DEFERRED_TAX_PRINCIPLE =
   'Uppskjuten skatt: Uppskjuten skatt redovisas på temporära skillnader, det vill säga skillnader mellan redovisat och skattemässigt värde på tillgångar och skulder. En uppskjuten skatteskuld redovisas för skattepliktiga temporära skillnader och en uppskjuten skattefordran för avdragsgilla temporära skillnader och för möjligheten att i framtiden använda skattemässiga underskottsavdrag. En uppskjuten skattefordran värderas till högst det belopp som sannolikt kommer att återvinnas baserat på innevarande och framtida skattepliktiga resultat. Uppskjuten skatt värderas enligt de skattesatser och skatteregler som är beslutade före balansdagen och nuvärdeberäknas inte. Förändringar i uppskjuten skatt redovisas i resultaträkningen om de inte är hänförliga till en post som redovisas i eget kapital. Den uppskjutna skatteskuld som är hänförlig till obeskattade reserver särredovisas inte i juridisk person, utan obeskattade reserver redovisas med bruttobeloppet i balansräkningen.'
+
+/** The finansiella instrument the balance sheet presents (financialInstrumentHoldings), one per sentence of the principle. */
+export interface FinancialInstrumentHoldings {
+  tradeReceivables: boolean
+  shortTermInvestments: boolean
+  longTermSecurities: boolean
+  longTermReceivables: boolean
+  longTermLiabilities: boolean
+}
+
+/**
+ * The balance sheet posts each sentence describes: kundfordringar; övriga
+ * kortfristiga placeringar (andelar i koncernföretag are outside chapter 11,
+ * 11.2 a); andra långfristiga värdepappersinnehav; the långfristiga
+ * fordringar on koncernföretag, intresseföretag and others with an
+ * ägarintresse, delägare and others; and the långfristiga skulder.
+ */
+const FINANCIAL_INSTRUMENT_POSTS: Readonly<Record<keyof FinancialInstrumentHoldings, readonly string[]>> = {
+  tradeReceivables: ['Kundfordringar'],
+  shortTermInvestments: ['OvrigaKortfristigaPlaceringar'],
+  longTermSecurities: ['AndraLangfristigaVardepappersinnehav'],
+  longTermReceivables: [
+    'FordringarKoncernforetagLangfristiga',
+    'FordringarIntresseforetagGemensamtStyrdaForetagLangfristiga',
+    'FordringarOvrigaForetagAgarintresseLangfristiga',
+    'LanDelagareNarstaende',
+    'AndraLangfristigaFordringar',
+  ],
+  longTermLiabilities: [
+    'Obligationslan',
+    'CheckrakningskreditLangfristig',
+    'OvrigaLangfristigaSkulderKreditinstitut',
+    'SkulderKoncernforetagLangfristiga',
+    'SkulderIntresseforetagGemensamtStyrdaForetagLangfristiga',
+    'SkulderOvrigaForetagAgarintresseLangfristiga',
+    'OvrigaLangfristigaSkulder',
+  ],
+}
+
+/**
+ * Accounts within those posts that the sentences do not describe: 1384
+ * Derivat (a derivative held as an anläggningstillgång is valued under ÅRL
+ * 4 kap. 9 §, K3 11.22), 1385 Kapitalförsäkring (an insurance contract,
+ * outside chapter 11 by 11.2 k) and 2396 Derivat (K3 11.21 under 11.23).
+ */
+const NOT_DESCRIBED_ACCOUNTS: readonly string[] = ['1384', '1385', '2396']
+
+type BalanceRow = Pick<TrialBalanceRow, 'account_number' | 'opening_debit' | 'opening_credit' | 'closing_debit' | 'closing_credit'>
+
+/** The balance sheet as the document presents it, by post (the K3 presentation). */
+export interface PresentedBalanceSheet {
+  /** The post an account is presented in (k3BrPostForAccount); null when none. */
+  postOfAccount: (account: string) => string | null
+  /** The post's amounts as printed; absent when the balance sheet has no such post. */
+  post: (concept: string) => { current: number; previous: number | null } | undefined
+}
+
+/**
+ * The finansiella instrument note 1 describes, read off the balance sheet's
+ * posts (one definition of which account is which post): a sentence when
+ * its post is printed with an amount in either year and holds, at the start
+ * or the end of the year, an account the sentence describes.
+ */
+export function financialInstrumentHoldings(
+  rows: readonly BalanceRow[],
+  balanceSheet: PresentedBalanceSheet,
+): FinancialInstrumentHoldings {
+  const printed = (concept: string) => {
+    const amount = balanceSheet.post(concept)
+    return amount !== undefined && (amount.current !== 0 || (amount.previous ?? 0) !== 0)
+  }
+  const described = (posts: readonly string[]) =>
+    posts.some(
+      (post) =>
+        printed(post)
+        && rows.some(
+          (row) =>
+            !NOT_DESCRIBED_ACCOUNTS.includes(row.account_number)
+            && balanceSheet.postOfAccount(row.account_number) === post
+            && (Math.abs((row.opening_debit || 0) - (row.opening_credit || 0)) >= 0.005
+              || Math.abs((row.closing_debit || 0) - (row.closing_credit || 0)) >= 0.005),
+        ),
+    )
+  return {
+    tradeReceivables: described(FINANCIAL_INSTRUMENT_POSTS.tradeReceivables),
+    shortTermInvestments: described(FINANCIAL_INSTRUMENT_POSTS.shortTermInvestments),
+    longTermSecurities: described(FINANCIAL_INSTRUMENT_POSTS.longTermSecurities),
+    longTermReceivables: described(FINANCIAL_INSTRUMENT_POSTS.longTermReceivables),
+    longTermLiabilities: described(FINANCIAL_INSTRUMENT_POSTS.longTermLiabilities),
+  }
+}
+
+/**
+ * The principle for finansiella instrument, for those the books hold (K3
+ * 8.3 andra stycket). Chapter 11 is the only way a document reaches here:
+ * verkligt värde (chapter 12) stops it (AR-K3-FAIR-VALUE-UNSUPPORTED).
+ * Valued from anskaffningsvärdet, taken up when the company becomes party to
+ * the contract (11.13); kundfordringar at what is expected to be paid,
+ * lägsta värdets princip (4 kap. 9 § ÅRL, chapter 11 kommentar: befarade
+ * förluster); kortfristiga placeringar at the lower of anskaffningsvärde and
+ * nettoförsäljningsvärde (4 kap. 9 § första stycket ÅRL); långfristiga
+ * värdepappersinnehav from anskaffningsvärdet less nedskrivningar (4 kap. 3
+ * and 5 §§ ÅRL); långfristiga fordringar and skulder at upplupet
+ * anskaffningsvärde (11.16 andra stycket, 11.24). Nothing is said of the
+ * options the books do not show (11.16 första stycket: interest-bearing
+ * short-term items may be at upplupet anskaffningsvärde).
+ */
+function financialInstrumentsPrinciple(held: FinancialInstrumentHoldings | undefined): string {
+  const sentences = [
+    'Finansiella instrument värderas utifrån anskaffningsvärdet enligt K3 kapitel 11. En finansiell tillgång eller finansiell skuld tas upp i balansräkningen när företaget blir part i instrumentets avtalsmässiga villkor.',
+  ]
+  if (held?.tradeReceivables) sentences.push('Kundfordringar värderas till det belopp som beräknas inflyta, med hänsyn till befarade förluster.')
+  if (held?.shortTermInvestments) {
+    sentences.push('Kortfristiga placeringar värderas till det lägsta av anskaffningsvärdet och nettoförsäljningsvärdet på balansdagen.')
+  }
+  if (held?.longTermSecurities) {
+    sentences.push('Långfristiga värdepappersinnehav värderas utifrån anskaffningsvärdet med avdrag för eventuella nedskrivningar.')
+  }
+  if (held?.longTermReceivables && held.longTermLiabilities) {
+    sentences.push('Långfristiga fordringar och långfristiga skulder värderas till upplupet anskaffningsvärde.')
+  } else if (held?.longTermReceivables) {
+    sentences.push('Långfristiga fordringar värderas till upplupet anskaffningsvärde.')
+  } else if (held?.longTermLiabilities) {
+    sentences.push('Långfristiga skulder värderas till upplupet anskaffningsvärde.')
+  }
+  return `Finansiella instrument: ${sentences.join(' ')}`
+}
 
 /**
  * K3 redovisningsprinciper note body. More verbose than K2: K3 punkt 2.6 +
@@ -69,8 +212,10 @@ export function buildK3RedovisningsPrinciper(params: {
   hasCapitalizedLease: boolean
   /** Mark is on the books: it has no useful life and is not depreciated. */
   holdsLand?: boolean
+  /** The finansiella instrument the books hold (financialInstrumentHoldings); absent, none is named. */
+  financialInstruments?: FinancialInstrumentHoldings
 }): NoteEntry {
-  const { hasComponents, hasCapitalizedLease, holdsLand = false } = params
+  const { hasComponents, hasCapitalizedLease, holdsLand = false, financialInstruments } = params
   // Every paragraph carries the most detailed concept the K3 taxonomy has
   // for what it says (Tillämpningsanvisning iXBRL §2.3.2), read off the
   // concepts' documentation in the K3 element list (rev 2026-08-31, sheet
@@ -113,17 +258,13 @@ export function buildK3RedovisningsPrinciper(params: {
   const leasingParagraph = hasCapitalizedLease
     ? 'Leasing: Leasingavgifter för operationella leasingavtal kostnadsförs linjärt i resultaträkningen över leasingperioden. Balansräkningen innehåller leasade tillgångar som redovisas som anläggningstillgång med tillhörande avskrivningar.'
     : 'Leasing: Samtliga leasingavtal redovisas som operationella leasingavtal med stöd av undantaget i K3 punkt 20.29, som medger att även finansiella leasingavtal redovisas som operationella i juridisk person. Leasingavgifterna kostnadsförs linjärt i resultaträkningen över leasingperioden.'
+  // Intäkter are the matrix's (pr.intakter): the books cannot tell what the
+  // nettoomsättning is, so the paragraph is built from the person's answer.
   paragraphs.push(
+    { concept: 'RedovisningsprinciperSkatter', text: K3_CURRENT_TAX_PRINCIPLE },
     { concept: 'RedovisningsprinciperSkatter', text: K3_DEFERRED_TAX_PRINCIPLE },
-    {
-      concept: 'RedovisningsprinciperIntakter',
-      text: 'Intäktsredovisning: Intäkter redovisas till det verkliga värdet av det som erhållits eller kommer att erhållas och redovisas när väsentliga risker och förmåner har överförts till köparen, beloppet kan mätas tillförlitligt och det är sannolikt att de ekonomiska fördelarna tillfaller företaget.',
-    },
     { concept: 'RedovisningsprinciperLeasing', text: leasingParagraph },
-    {
-      concept: 'RedovisningsprinciperFinansiellaInstrument',
-      text: 'Finansiella instrument: Finansiella instrument redovisas initialt till anskaffningsvärde inklusive transaktionskostnader. Kundfordringar värderas till det belopp som beräknas inflyta. Övriga finansiella tillgångar och skulder redovisas till upplupet anskaffningsvärde.',
-    },
+    { concept: 'RedovisningsprinciperFinansiellaInstrument', text: financialInstrumentsPrinciple(financialInstruments) },
   )
   return {
     number: 1,

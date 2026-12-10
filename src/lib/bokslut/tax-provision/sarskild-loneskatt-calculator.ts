@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
-import { SLP_RATE } from '@/lib/bookkeeping/slp-lines'
+import { SLP_PENSION_ACCOUNTS, SLP_RATE } from '@/lib/bookkeeping/slp-lines'
 import { roundOre, roundToWholeKronor, sumOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import {
@@ -109,7 +109,6 @@ export async function assessSarskildLoneskatt(
   // its posted storno, for both pension costs and previously booked SLP.
   // Beside it: the verifikat a year-end chain runs through, whatever accounts
   // they book, and whether the year is closed.
-  const PENSION_ACCOUNTS = Array.from({ length: 10 }, (_, i) => `741${i}`)
   const [data, chainEntries, closingEntryId] = await Promise.all([
     fetchEntryLines<Row>({
       supabase,
@@ -120,7 +119,7 @@ export async function assessSarskildLoneskatt(
           .eq('fiscal_period_id', fiscalPeriodId)
           .in('status', ['posted', 'reversed']),
       filterLines: (q: EntryLinesQuery) =>
-        q.in('account_number', [...PENSION_ACCOUNTS, ...BOOKED_SLP_ACCOUNTS]),
+        q.in('account_number', [...SLP_PENSION_ACCOUNTS, ...BOOKED_SLP_ACCOUNTS]),
       attachEntriesAs: null,
     }),
     fetchAllRows<VerifikatLink>(

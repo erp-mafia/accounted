@@ -156,6 +156,27 @@ export function developmentFundLines(figures: DevelopmentFundFigures, freeEquity
 
 const kr = (amount: number) => `${amount.toLocaleString('sv-SE', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} kr`
 
+type RegisterDevelopmentAsset = Pick<Asset, 'bas_asset_account' | 'acquisition_date' | 'disposed_at' | 'own_development'>
+
+/**
+ * The register's assets on 1010-1019 during the year (acquired by its end,
+ * not disposed of before its start), and of them the company's own
+ * development, those marked own_development: what the fund follows, and
+ * what the K3 principles read as own development capitalised (K3 18.7).
+ */
+export function developmentAssetsOfYear<A extends RegisterDevelopmentAsset>(
+  assets: readonly A[],
+  period: { period_start: string; period_end: string },
+): { inYear: A[]; own: A[] } {
+  const inYear = assets.filter(
+    (asset) =>
+      isOwnDevelopmentAccount(asset.bas_asset_account) &&
+      asset.acquisition_date <= period.period_end &&
+      !(asset.disposed_at && asset.disposed_at < period.period_start),
+  )
+  return { inYear, own: inYear.filter((asset) => asset.own_development === true) }
+}
+
 /**
  * The fund's year-end transfer, a warning when it cannot be proposed (with
  * what to do), or null when the fund does not apply (a form without one, a
@@ -187,14 +208,7 @@ export async function buildDevelopmentFundProposal(
   if (!period?.period_start || !period.period_end) return null
 
   const openingDay = addDaysIso(period.period_start, -1)
-  // The register's assets on 1010-1019 during the year.
-  const inYear = assets.filter(
-    (asset) =>
-      isOwnDevelopmentAccount(asset.bas_asset_account) &&
-      asset.acquisition_date <= period.period_end &&
-      !(asset.disposed_at && asset.disposed_at < period.period_start),
-  )
-  const own = inYear.filter((asset) => asset.own_development === true)
+  const { inYear, own } = developmentAssetsOfYear(assets, period)
   const unmarked = inYear.filter((asset) => asset.own_development !== true)
   const atClose = inYear.filter((asset) => onBooksAt(asset, period.period_end))
   const ownAtOpening = own.filter((asset) => onBooksAt(asset, openingDay))

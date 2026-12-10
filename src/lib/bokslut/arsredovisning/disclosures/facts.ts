@@ -7,13 +7,18 @@
  * optional field here and sets it where the facts are collected (one call in
  * build-data.ts). A requirement that reads it treats a missing field as "not
  * known from the books" and asks the user instead. Planned:
- *   - P2: `developmentModel` (the recorded aktiverings- or
- *     kostnadsföringsmodell, K3 18.7), `deferredTax` (temporary differences,
- *     1370 included, K3 29), `components` and `impairments` figures.
+ *   - P2: `deferredTax` (temporary differences, 1370 included, K3 29),
+ *     `components` figures.
  * `transition` (the first K3 year after K2, K3 kapitel 35) is fed.
  */
 import type { TrialBalanceRow } from '@/types'
 import type { K3TransitionForYear } from '@/lib/bokslut/k3-transition/transition-service'
+import type { DevelopmentModel } from '@/lib/bokslut/assets/development-model'
+import { isBasInterestIncomeAccount } from '@/lib/bookkeeping/result-account-ranges'
+import { isSlpPensionAccount } from '@/lib/bookkeeping/slp-lines'
+import type { ContractInput, ContractRevenueMethod } from '@/lib/bokslut/pagaende-arbeten/calculator'
+import type { ContractRevenueDisclosures } from '@/lib/bokslut/pagaende-arbeten/disclosures'
+import { NETTOOMSATTNING_RANGES } from '@/lib/reports/income-definitions'
 import type { EquityMovementKind } from '../equity-kinds'
 import type { EquitySpecification, UnclassifiedEquityEntry } from '../equity-specification'
 
@@ -58,11 +63,54 @@ export interface DisclosureFacts {
   /** The company is a publikt aktiebolag (profile answer, null unanswered). */
   publicCompany: boolean | null
 
-  // ── Fed by later phases (absent until then) ──────────────────────────
-  /** K3 18.7: the model the company chose for internally generated intangibles (P2). */
+  // ── Absent when not read (a requirement then asks, or does not apply) ─
+  /**
+   * K3 18.7: the model for internally generated intangibles the company
+   * recorded (companies.development_expenditure_model); absent when it
+   * recorded none. Never read from the balances: 1010-1019 also holds
+   * purchased licences (development-fund.ts).
+   */
   developmentModel?: 'aktiveringsmodellen' | 'kostnadsforingsmodellen'
   /** The company's transition to K3 (K3 kapitel 35) as this year reads it; null when none is started. */
   transition?: K3TransitionForYear | null
+  /** The asset register carries the company's own development in the year (developmentAssetsOfYear). */
+  ownDevelopment?: boolean
+  /** Nettoomsättning (3000-3799) booked in the year, before the resultatavslut. */
+  netRevenue?: boolean
+  /** Erhållna offentliga bidrag (BAS 3980-3989) booked in the year, before the resultatavslut. */
+  publicGrants?: boolean
+  /** The year's pension costs and provisions as the books show them before the resultatavslut (pensionsOfYear). */
+  pensions?: 'none' | 'premiums' | 'other'
+  /** Nedskrivningar of immateriella or materiella anläggningstillgångar on the books at the start of the year or moved in it. */
+  impairments?: boolean
+  /** Nedskrivningar of andelar i dotter-, intresse- or gemensamt styrda företag, likewise (holdsShareImpairments). */
+  shareImpairments?: boolean
+  /**
+   * Ränta and utdelning booked as income in the year, before the
+   * resultatavslut (K3 23.28): interest on the BAS ränteintäkter accounts
+   * (isBasInterestIncomeAccount), dividends on those the kassaflödesanalys
+   * shows as erhållen utdelning.
+   */
+  financialIncome?: { interest: boolean; dividends: boolean }
+  /** The pågående arbeten register's uppdrag stated for the balansdag; null when it holds none. */
+  contractRevenue?: ContractRevenueFacts | null
+}
+
+/**
+ * What the pågående arbeten register says of the year's uppdrag (K3 23.29):
+ * the method the company chose, the kinds of uppdrag stated for the
+ * balansdag, and how the färdigställandegrad of those in progress is
+ * measured (contractRevenueDisclosures).
+ */
+export interface ContractRevenueFacts {
+  method: ContractRevenueMethod
+  fixedPrice: boolean
+  runningAccount: boolean
+  completionMethods: ContractRevenueDisclosures['completionMethods']
+  /** Successiv: an uppdrag till fast pris whose outcome cannot be estimated reliably, its income at most the reimbursable costs (K3 23.23). */
+  unreliableOutcome: boolean
+  /** The register provides for a befarad förlust (K3 23.24, 23.32). */
+  lossProvision: boolean
 }
 
 function inRanges(account: string, ranges: readonly Range[]): boolean {
@@ -92,6 +140,14 @@ function anyActivity(rows: readonly TbRow[], ranges: readonly Range[]): boolean 
 export interface CollectDisclosureFactsInput {
   /** The year's FULL trial balance. */
   tbFullRows: readonly TbRow[]
+  /**
+   * The year's trial balance without its resultatavslut (closingEntry
+   * 'exclude-final'). The resultatavslut books every result account back to
+   * zero against 2099, so in a closed year the full trial balance shows no
+   * net amount on them: what the year booked on the result accounts
+   * (nettoomsättning, bidrag, pensions, ränta and utdelning) is read here.
+   */
+  tbPreClosingRows: readonly TbRow[]
   assets: ReadonlyArray<{ category: string; disposed_at: string | null; k3_components?: unknown }>
   equitySpecification: EquitySpecification | undefined
   equityBelowHalfShareCapital: boolean
@@ -100,16 +156,98 @@ export interface CollectDisclosureFactsInput {
   fixedAssetNoteFromRegister: boolean
   /** K3: the transition to K3 as the year reads it (loadK3TransitionForYear); absent when not read. */
   transition?: K3TransitionForYear | null
+  /** The model recorded on the company (companies.development_expenditure_model); absent when not read. */
+  developmentExpenditureModel?: DevelopmentModel | null
+  /** The register carries own development in the year (developmentAssetsOfYear); absent when not read. */
+  ownDevelopment?: boolean
+  /** Nedskrivningar of immateriella or materiella anläggningstillgångar in the ledger (holdsFixedAssetImpairments); absent when not read. */
+  impairments?: boolean
+  /** Nedskrivningar of andelar i dotter-, intresse- or gemensamt styrda företag in the ledger (holdsShareImpairments); absent when not read. */
+  shareImpairments?: boolean
+  /**
+   * Whether an account holds dividends received (the kassaflödesanalys's
+   * erhållen utdelning, isReceivedDividendAccount), handed in by the server
+   * for the same reason as publicGrantAccounts; absent, financialIncome is
+   * not read.
+   */
+  isDividendAccount?: (account: string) => boolean
+  /**
+   * The accounts of erhållna offentliga bidrag (PUBLIC_GRANT_ACCOUNT_RANGE,
+   * BAS 3980-3989), handed in by the server, since the BAS data stays out of
+   * the client bundle this module is part of; absent, publicGrants is not read.
+   */
+  publicGrantAccounts?: ReadonlyArray<{ readonly start: string; readonly end: string }>
+  /** The pågående arbeten register for the balansdag (contractRevenueOnBalansdag); absent when not read. */
+  contractRegister?: {
+    contracts: ReadonlyArray<Pick<ContractInput, 'kind' | 'tillforlitligt_utfall'>>
+    disclosures: Pick<ContractRevenueDisclosures, 'principle' | 'completionMethods' | 'befarade_forluster'>
+  } | null
 }
 
 const r = (start: string, end: string): Range => ({ start, end })
 
+/** Any amount booked in the year on an account the predicate names (its own movements, not the opening balance). */
+function bookedInYearOn(rows: readonly TbRow[], isAccount: (account: string) => boolean): boolean {
+  return rows.some(
+    (row) =>
+      isAccount(row.account_number)
+      && [row.period_debit, row.period_credit].some((amount) => Math.abs(amount || 0) >= 0.005),
+  )
+}
+
+/** Any amount booked on the ranges in the year (its own movements, not the opening balance). */
+function bookedInYear(rows: readonly TbRow[], ranges: readonly Range[]): boolean {
+  return bookedInYearOn(rows, (account) => inRanges(account, ranges))
+}
+
+/**
+ * Income booked in the year on an account the predicate names: one whose
+ * movements in the year are a net credit. A cost among them is not income
+ * (8255 Avkastningsskatt kapitalplacering is in BAS group 825, ränteintäkter).
+ */
+function incomeInYear(rows: readonly TbRow[], isAccount: (account: string) => boolean): boolean {
+  return rows.some(
+    (row) => isAccount(row.account_number) && (row.period_credit || 0) - (row.period_debit || 0) >= 0.005,
+  )
+}
+
+/** The company's recorded model by the name K3 gives it (18.7). */
+const DEVELOPMENT_MODEL_NAMES = {
+  capitalise: 'aktiveringsmodellen',
+  expense: 'kostnadsforingsmodellen',
+} as const satisfies Record<DevelopmentModel, NonNullable<DisclosureFacts['developmentModel']>>
+
+/**
+ * Pensions (K3 kapitel 28) as the books show them: premiums only
+ * (Pensionsförsäkringspremier, isSlpPensionAccount) without a pension
+ * provision is a plan financed by premiums, which the person describes as
+ * avgiftsbestämd or by the förenklingsregler of 28.14 b (28.12, 28.13,
+ * 28.18). Any other pension cost (förändring av pensionsskuld,
+ * pensionsstiftelse, pensionsutbetalningar, PRI fees, 7420-7499), one on the
+ * gruppkonto 7400-7409 that says no more, or a provision for pensions
+ * (2210-2219 enligt tryggandelagen, 2230-2239 övriga) is a plan the person
+ * describes in words.
+ */
+function pensionsOfYear(rows: readonly TbRow[]): NonNullable<DisclosureFacts['pensions']> {
+  if (
+    bookedInYear(rows, [r('7400', '7409'), r('7420', '7499')])
+    || anyActivity(rows, [r('2210', '2219'), r('2230', '2239')])
+  ) {
+    return 'other'
+  }
+  return bookedInYearOn(rows, isSlpPensionAccount) ? 'premiums' : 'none'
+}
+
 export function collectDisclosureFacts(input: CollectDisclosureFactsInput): DisclosureFacts {
   const rows = input.tbFullRows
+  // The result accounts as the year booked them, not zeroed by the resultatavslut.
+  const booked = input.tbPreClosingRows
   const spec = input.equitySpecification
   const post = (concept: string) => spec?.current.posts.find((p) => p.concept === concept)
   const revaluation = post('Uppskrivningsfond')
   const liveAssets = input.assets.filter((asset) => !asset.disposed_at)
+  const recordedModel = input.developmentExpenditureModel
+  const isDividendAccount = input.isDividendAccount
   return {
     goodwill: closingNet(rows, [r('1070', '1079')]),
     capitalizedDevelopment: closingNet(rows, [r('1010', '1019')]),
@@ -146,6 +284,38 @@ export function collectDisclosureFacts(input: CollectDisclosureFactsInput): Disc
     equityBelowHalfShareCapital: input.equityBelowHalfShareCapital,
     publicCompany: input.publicCompany,
     ...(input.transition !== undefined ? { transition: input.transition } : {}),
+    ...(recordedModel ? { developmentModel: DEVELOPMENT_MODEL_NAMES[recordedModel] } : {}),
+    ...(input.ownDevelopment !== undefined ? { ownDevelopment: input.ownDevelopment } : {}),
+    netRevenue: bookedInYear(booked, NETTOOMSATTNING_RANGES),
+    ...(input.publicGrantAccounts ? { publicGrants: bookedInYear(booked, input.publicGrantAccounts) } : {}),
+    pensions: pensionsOfYear(booked),
+    ...(input.impairments !== undefined ? { impairments: input.impairments } : {}),
+    ...(input.shareImpairments !== undefined ? { shareImpairments: input.shareImpairments } : {}),
+    ...(isDividendAccount
+      ? {
+          financialIncome: {
+            interest: incomeInYear(booked, isBasInterestIncomeAccount),
+            dividends: incomeInYear(booked, isDividendAccount),
+          },
+        }
+      : {}),
+    ...(input.contractRegister !== undefined ? { contractRevenue: contractRevenueFacts(input.contractRegister) } : {}),
+  }
+}
+
+function contractRevenueFacts(register: CollectDisclosureFactsInput['contractRegister']): ContractRevenueFacts | null {
+  if (!register || register.contracts.length === 0) return null
+  const fixedPrice = register.contracts.filter((contract) => contract.kind === 'fast_pris')
+  return {
+    method: register.disclosures.principle,
+    fixedPrice: fixedPrice.length > 0,
+    runningAccount: register.contracts.some((contract) => contract.kind === 'lopande_rakning'),
+    completionMethods: register.disclosures.completionMethods,
+    // 23.23 is a rule of successiv vinstavräkning: the färdigställandemetod
+    // recognises nothing before the work is done (23.31).
+    unreliableOutcome:
+      register.disclosures.principle === 'successiv' && fixedPrice.some((contract) => !contract.tillforlitligt_utfall),
+    lossProvision: register.disclosures.befarade_forluster > 0,
   }
 }
 

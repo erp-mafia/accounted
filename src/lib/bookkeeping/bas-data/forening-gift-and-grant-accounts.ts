@@ -1,6 +1,14 @@
 import { isAccountNumber } from '@/lib/invariants/account-number'
 
 /**
+ * BAS 3980-3989 Erhållna offentliga bidrag on their own, for any legal form:
+ * an aktiebolag's K3 principle for offentliga bidrag (K3 24.3-24.4) is
+ * written when the year books one (build-data.ts hands it to
+ * collectDisclosureFacts). The förening's list below holds it.
+ */
+export const PUBLIC_GRANT_ACCOUNT_RANGE: { readonly start: string; readonly end: string } = { start: '3980', end: '3989' }
+
+/**
  * The accounts that hold an ideell förening's gåvor och bidrag: 3980-3989
  * Erhållna offentliga bidrag (3981 EU, 3985 statliga, 3987 kommunala, 3988
  * för personal, 3989 övriga) and 3993 Erhållna donationer och gåvor, the
@@ -14,7 +22,7 @@ import { isAccountNumber } from '@/lib/invariants/account-number'
  * for the accounts INK3R_GIFT_AND_GRANT_EXCEPTIONS names.
  */
 export const FORENING_GIFT_AND_GRANT_ACCOUNT_RANGES: ReadonlyArray<{ readonly start: string; readonly end: string }> = [
-  { start: '3980', end: '3989' },
+  PUBLIC_GRANT_ACCOUNT_RANGE,
   { start: '3993', end: '3993' },
 ]
 
