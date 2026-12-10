@@ -84,6 +84,7 @@ import {
 import {
   computeAssetNoteFigures,
   hasComponentRows,
+  loadComponentSplitScheduleIds,
   loadPostedSchedules,
   loadTransitionSplitOpenings,
   noteAsset,
@@ -1133,6 +1134,7 @@ async function buildRollforwardAssets(
     fiscalPeriods: allPeriods,
     currentPeriodId: fiscalPeriodId,
     transitionSplits,
+    componentSplitScheduleIds: await loadComponentSplitScheduleIds(supabase, companyId, assets, schedules),
   })
   const period = allPeriods.find((row) => row.id === fiscalPeriodId)
   const splitByAsset = new Map(transitionSplits.map((split) => [split.asset_id, split]))

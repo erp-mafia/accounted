@@ -2300,6 +2300,7 @@ describe('buildArsredovisningData: a component asset split at the transition to 
     original_salvage: '0.00',
   }
   const posted = (fiscalPeriodId: string, amount: number) => ({
+    id: `schedule-${fiscalPeriodId}`,
     asset_id: 'press-1',
     fiscal_period_id: fiscalPeriodId,
     planned_depreciation: amount,
@@ -2319,7 +2320,7 @@ describe('buildArsredovisningData: a component asset split at the transition to 
       closing_credit: Math.max(-closing, 0),
     }
   }
-  /** The paginated reads by the table each reads: the years, the posted schedules, the splits. */
+  /** The paginated reads by the table each reads: the years, the posted schedules, the splits per component and at the transition. */
   function plant(tables: Record<string, unknown[]>) {
     mockFetchAllRows.mockImplementation(async (page: unknown) => {
       const source = String(page)
@@ -2335,6 +2336,11 @@ describe('buildArsredovisningData: a component asset split at the transition to 
     } as never)
   }
   const schedules = [posted('fpm1', 29_200), posted('fp0', 29_200), posted('fp1', 26_280)]
+  // Posted under K2 on the asset as a whole; 2025 per component.
+  const componentSplits = [
+    { schedule_id: 'schedule-fp1', component_id: 'c1', amount: 8_760 },
+    { schedule_id: 'schedule-fp1', component_id: 'c2', amount: 17_520 },
+  ]
   const build = () =>
     buildArsredovisningData(
       // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
@@ -2353,7 +2359,12 @@ describe('buildArsredovisningData: a component asset split at the transition to 
   }
 
   it('opens the first K3 year at the split: the cost unchanged and the depreciation carried into the components', async () => {
-    plant({ fiscal_periods: PERIODS, depreciation_schedules: schedules, asset_transition_splits: [split] })
+    plant({
+      fiscal_periods: PERIODS,
+      depreciation_schedules: schedules,
+      depreciation_schedule_components: componentSplits,
+      asset_transition_splits: [split],
+    })
     const data = await build()
 
     expect(rowsOf(data)).toEqual({
@@ -2375,10 +2386,19 @@ describe('buildArsredovisningData: a component asset split at the transition to 
     ])
   })
 
-  it('reads the K2 depreciation once: without the split the posted K2 years would count on top of the carried opening', async () => {
-    plant({ fiscal_periods: PERIODS, depreciation_schedules: schedules, asset_transition_splits: [] })
-    const { rows } = rowsOf(await build())
-    expect(rows['depreciation.opening']).toBe(116_800)
+  it('reads the K2 depreciation once when the record of the split is gone', async () => {
+    // Deleting the transition voucher deletes the transition and its split
+    // row and leaves the components: the rows posted on the asset as a whole
+    // are still in their openings.
+    plant({
+      fiscal_periods: PERIODS,
+      depreciation_schedules: schedules,
+      depreciation_schedule_components: componentSplits,
+      asset_transition_splits: [],
+    })
+    const data = await build()
+    expect(rowsOf(data).rows).toMatchObject({ 'depreciation.opening': 58_400, 'depreciation.arets': 26_280 })
+    expect(data.warnings.filter((w) => w.startsWith('Anläggningsnot'))).toEqual([])
   })
 })
 

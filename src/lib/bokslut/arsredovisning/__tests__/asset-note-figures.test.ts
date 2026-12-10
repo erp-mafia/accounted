@@ -258,14 +258,26 @@ describe('computeAssetNoteFigures', () => {
       expect(f).toEqual({ ibAck: 58_400, aretsAvskrivning: 15_407, avgaendeAck: 0 })
     })
 
-    it('without the split rows the old double count would have read 116 800', () => {
-      const f = computeAssetNoteFigures({
-        assets: [splitAsset()],
-        postedSchedules: [...k2Rows, posted('asset-1', 'fp2025', 15_407)],
-        fiscalPeriods: ALL_PERIODS,
-        currentPeriodId: 'fp2025',
-      }).get('asset-1')
-      expect(f?.ibAck).toBe(116_800)
+    it('counts the K2 depreciation once when the record of the split is gone: the rows posted on the asset as a whole are in the openings', () => {
+      // Deleting the transition voucher deletes the transition and its split
+      // row and leaves the components. The 2023 and 2024 rows carry no
+      // component split; the 2025 row, posted per component, does.
+      const row = (periodId: string, amount: number): PostedScheduleRow => ({
+        ...posted('asset-1', periodId, amount),
+        id: `schedule-${periodId}`,
+      })
+      const figures = (componentSplitScheduleIds: ReadonlySet<string>, asset: Asset = splitAsset()) =>
+        computeAssetNoteFigures({
+          assets: [asset],
+          postedSchedules: [row('fp2023', 29_200), row('fp2024', 29_200), row('fp2025', 15_407)],
+          fiscalPeriods: ALL_PERIODS,
+          currentPeriodId: 'fp2025',
+          componentSplitScheduleIds,
+        }).get('asset-1')
+      expect(figures(new Set(['schedule-fp2025']))).toEqual({ ibAck: 58_400, aretsAvskrivning: 15_407, avgaendeAck: 0 })
+      // A plain asset's rows all count, split ids or not.
+      const plain = makeAsset({ acquisition_date: '2023-01-01' })
+      expect(figures(new Set(), plain)).toEqual({ ibAck: 58_400, aretsAvskrivning: 15_407, avgaendeAck: 0 })
     })
 
     it('previews the first K3 year from the components when nothing is posted yet, with the carried opening only', () => {
