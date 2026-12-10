@@ -1,7 +1,8 @@
 /**
- * Anläggningstillgångar roll-forward note (ÅRL 5:8 §).
+ * Anläggningstillgångar roll-forward (ÅRL 5:8 §) per group of assets, which
+ * the note per balance sheet post builds on (k2-fixed-asset-note.ts).
  *
- * Required disclosure per category:
+ * Required disclosure per group:
  *   - Ingående anskaffningsvärde
  *   + Årets inköp (tillkommande tillgångar)
  *   − Årets försäljningar/utrangeringar (avgående)
@@ -38,9 +39,8 @@ import { roundOre } from '@/lib/money'
 import { ASSET_ACQUISITION_TYPES, assetAcquisitionType } from '@/lib/bokslut/assets/acquisition-type'
 import type { WriteDownMovement } from '@/lib/bokslut/assets/value-adjustments'
 import type { AssetAcquisitionType } from '@/types'
-import type { DepreciationPrinciple, NoteEntry } from './types'
+import type { DepreciationPrinciple } from './types'
 import type { AssetDepreciationFigures } from './asset-note-figures'
-import { formatNoteKronor } from './pdf-format'
 
 export interface AnlaggningAsset {
   category: string
@@ -310,85 +310,12 @@ function roundedPerSatt(values: Record<AssetAcquisitionType, number>): Record<As
   return rounded
 }
 
-/**
- * Document-level totals for the roll-forward: used by build-data to
- * cross-check the note's closing book value against the balansräkning.
- */
-export function computeRollforwardTotals(
-  assets: AnlaggningAsset[],
-  periodStart: string,
-  periodEnd: string,
-): { ubRedovisat: number; ubAck: number; ubNed: number } {
-  const rows = buildRollforward(assets, periodStart, periodEnd)
-  return {
-    ubRedovisat:
-      Math.round(rows.reduce((sum, r) => sum + r.ubRedovisat, 0) * 100) / 100,
-    ubAck: Math.round(rows.reduce((sum, r) => sum + r.ubAck, 0) * 100) / 100,
-    ubNed: roundOre(rows.reduce((sum, r) => sum + r.ubNed, 0)),
-  }
-}
-
 /** True when an asset carries any write-down movement for the year. */
 export function holdsWriteDowns(assets: readonly AnlaggningAsset[]): boolean {
   return assets.some((asset) => {
     const w = asset.writeDowns
     return Boolean(w && (w.opening !== 0 || w.writtenDown !== 0 || w.reversed !== 0 || w.disposed !== 0 || w.closing !== 0))
   })
-}
-
-const fmt = (n: number) => formatNoteKronor(n)
-
-/**
- * Build the anläggningstillgångar roll-forward note. Returns null when no
- * assets fall within the period: the caller should skip the note.
- */
-export function buildAnlaggningstillgangarNote(params: {
-  noteNumber: number
-  assets: AnlaggningAsset[]
-  periodStart: string
-  periodEnd: string
-}): NoteEntry | null {
-  const { noteNumber, assets, periodStart, periodEnd } = params
-  const rows = buildRollforward(assets, periodStart, periodEnd)
-  if (rows.length === 0) return null
-
-  // A reduction is written with the note's minus sign, except a zero one
-  // ("-0 kr" reads as a typo in the filed document): fmt never signs a zero.
-  // Rounded before the sign, so a half krona rounds as it does unsigned.
-  const minus = (n: number) => fmt(-Math.round(n))
-  const lines: string[] = []
-  for (const row of rows) {
-    const label = CATEGORY_LABELS[row.category] ?? row.category
-    lines.push(label)
-    lines.push(`  Ingående anskaffningsvärde: ${fmt(row.ibAnskaffning)} kr`)
-    if (row.tillkommande !== 0)
-      lines.push(`  Årets inköp: ${fmt(row.tillkommande)} kr`)
-    if (row.avgaende !== 0)
-      lines.push(`  Årets försäljningar/utrangeringar: ${minus(row.avgaende)} kr`)
-    lines.push(`  Utgående anskaffningsvärde: ${fmt(row.ubAnskaffning)} kr`)
-    lines.push(`  Ingående ackumulerade avskrivningar: ${minus(row.ibAck)} kr`)
-    if (row.aretsAvskrivning !== 0)
-      lines.push(`  Årets avskrivningar: ${minus(row.aretsAvskrivning)} kr`)
-    if (row.avgaendeAck !== 0)
-      lines.push(`  Återförda avskrivningar på avgående: ${fmt(row.avgaendeAck)} kr`)
-    lines.push(`  Utgående ackumulerade avskrivningar: ${minus(row.ubAck)} kr`)
-    // ÅRL 5 kap. 8 § p. 5: årets nedskrivningar, for a category that has any.
-    if (row.ibNed !== 0 || row.aretsNed !== 0 || row.aterfordaNed !== 0 || row.avgaendeNed !== 0 || row.ubNed !== 0) {
-      lines.push(`  Ingående ackumulerade nedskrivningar: ${minus(row.ibNed)} kr`)
-      if (row.aretsNed !== 0) lines.push(`  Årets nedskrivningar: ${minus(row.aretsNed)} kr`)
-      if (row.aterfordaNed !== 0) lines.push(`  Årets återförda nedskrivningar: ${fmt(row.aterfordaNed)} kr`)
-      if (row.avgaendeNed !== 0) lines.push(`  Återförda nedskrivningar på avgående: ${fmt(row.avgaendeNed)} kr`)
-      lines.push(`  Utgående ackumulerade nedskrivningar: ${minus(row.ubNed)} kr`)
-    }
-    lines.push(`  Utgående redovisat värde: ${fmt(row.ubRedovisat)} kr`)
-    lines.push('')
-  }
-
-  return {
-    number: noteNumber,
-    title: 'Anläggningstillgångar',
-    body: lines.join('\n').trimEnd(),
-  }
 }
 
 export { buildRollforward as _buildRollforwardForTests }

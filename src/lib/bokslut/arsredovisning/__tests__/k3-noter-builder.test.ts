@@ -374,23 +374,25 @@ describe('depreciationPrincipleAssets (the K3 "Avskrivningar" note)', () => {
       ...overrides,
     }) as AssetComponent
 
-  it('reads a component asset as its components on the books, each with its own useful life (K3 17.4, 17.23)', () => {
+  it('reads a component asset as its components on the books in the year, each with its own useful life (K3 17.4, 17.23)', () => {
     const building = asset({
       components: [
         component({ id: 'c1', name: 'Stomme', useful_life_months: 1200 }),
         component({ id: 'c2', name: 'Tak', useful_life_months: 360, sort_order: 1 }),
-        // Replaced during the year: off the books on the balance sheet date.
+        // Replaced during the year: depreciated until then, a grund of the year's avskrivningar.
         component({ id: 'c3', name: 'Fönster', useful_life_months: 240, derecognised_at: '2025-06-30', sort_order: 2 }),
         // Its replacement.
         component({ id: 'c4', name: 'Fönster', useful_life_months: 300, acquisition_date: '2025-06-30', sort_order: 3 }),
         // Bought after the balance sheet date.
         component({ id: 'c5', name: 'Hiss', useful_life_months: 180, acquisition_date: '2026-02-01', sort_order: 4 }),
+        // Replaced before the year: not depreciated in it.
+        component({ id: 'c6', name: 'Hiss', useful_life_months: 120, derecognised_at: '2024-12-31', sort_order: 5 }),
       ],
     })
-    const read = depreciationPrincipleAssets([building], '2025-12-31')
-    expect(read.map((row) => row.useful_life_months)).toEqual([1200, 360, 300])
+    const read = depreciationPrincipleAssets([building], '2025-01-01', '2025-12-31')
+    expect(read.map((row) => row.useful_life_months)).toEqual([1200, 360, 240, 300])
     expect(read.every((row) => row.category === 'building' && row.bas_asset_account === '1110')).toBe(true)
-    expect(depreciationPrinciples(read).rows).toEqual([{ label: 'Byggnader', period: '25-100 år', post: null }])
+    expect(depreciationPrinciples(read).rows).toEqual([{ label: 'Byggnader', period: '20-100 år', post: null }])
   })
 
   it('reads a component without a useful life as mark: not depreciated, never "0 år" (K3 17.13)', () => {
@@ -400,27 +402,32 @@ describe('depreciationPrincipleAssets (the K3 "Avskrivningar" note)', () => {
         component({ id: 'c2', name: 'Mark', useful_life_months: null, sort_order: 1 }),
       ],
     })
-    const principles = depreciationPrinciples(depreciationPrincipleAssets([building], '2025-12-31'))
+    const principles = depreciationPrinciples(depreciationPrincipleAssets([building], '2025-01-01', '2025-12-31'))
     expect(principles.rows).toEqual([{ label: 'Byggnader', period: '100 år', post: null }])
     expect(principles.holdsLand).toBe(true)
   })
 
   it('reads a plain asset with its own useful life, the projection of active components when no rows were read', () => {
-    expect(depreciationPrincipleAssets([asset({ category: 'equipment', useful_life_months: 60, bas_asset_account: '1220' })], '2025-12-31'))
+    expect(depreciationPrincipleAssets([asset({ category: 'equipment', useful_life_months: 60, bas_asset_account: '1220' })], '2025-01-01', '2025-12-31'))
       .toEqual([{ category: 'equipment', useful_life_months: 60, disposed_at: null, bas_asset_account: '1220' }])
     const projected = asset({ k3_components: [{ component_id: 'c1', name: 'Stomme', cost: 1_000_000, useful_life_months: 1200 }] })
-    expect(depreciationPrincipleAssets([projected], '2025-12-31').map((row) => row.useful_life_months)).toEqual([1200])
+    expect(depreciationPrincipleAssets([projected], '2025-01-01', '2025-12-31').map((row) => row.useful_life_months)).toEqual([1200])
   })
 
-  it('holds the register as on the balance sheet date: not bought after it, not sold by it, sold after it still held', () => {
+  it('reads the assets on the books in the year: not bought after it, not sold before it; one sold in it was depreciated in it (ÅRL 5 kap. 8 § andra stycket)', () => {
     const read = depreciationPrincipleAssets(
       [
         asset({ id: 'later', acquisition_date: '2026-01-15' }),
-        asset({ id: 'sold', disposed_at: '2025-06-01' }),
+        asset({ id: 'sold-before', disposed_at: '2024-12-31', useful_life_months: 300 }),
+        asset({ id: 'sold', disposed_at: '2025-06-01', category: 'vehicle', useful_life_months: 96, bas_asset_account: '1240' }),
         asset({ id: 'sold-after', disposed_at: '2026-03-01', useful_life_months: 120 }),
       ],
+      '2025-01-01',
       '2025-12-31',
     )
-    expect(read).toEqual([{ category: 'building', useful_life_months: 120, disposed_at: null, bas_asset_account: '1110' }])
+    expect(read).toEqual([
+      { category: 'vehicle', useful_life_months: 96, disposed_at: null, bas_asset_account: '1240' },
+      { category: 'building', useful_life_months: 120, disposed_at: null, bas_asset_account: '1110' },
+    ])
   })
 })

@@ -11,6 +11,8 @@ import type { AnlaggningAsset } from '../anlaggningstillgangar-note'
 import {
   buildK2FixedAssetTables,
   carriedFromEarlierYears,
+  carriedIntoK3Year,
+  k2KoncessionerSplitOf,
   fixedAssetNoteBody,
   fixedAssetNoteCarryingTotal,
   fixedAssetOpeningCarrying,
@@ -958,5 +960,72 @@ describe('the note over K3\'s posts', () => {
     expect(mergeFixedAssetNoteRows({}, stated)).toEqual(stated)
     expect([...carriedFromEarlierYears([stated]).keys()]).toEqual([])
     expect([...carriedFromEarlierYears([stated], K3_FIXED_ASSET_NOTE_POSTS).entries()]).toEqual([[DEVELOPMENT, { cost: 5_000, depreciation: 0 }]])
+  })
+})
+
+describe('a K3 year reads what K2 years stated by their accounts', () => {
+  const DEVELOPMENT = 'BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten'
+  const KONCESSIONER = 'KoncessionerPatentLicenserVarumarkenLiknandeRattigheter'
+  const onKoncessioner = { [KONCESSIONER]: { 'cost.omrakningsdifferenser': 5_000, 'depreciation.omrakningsdifferenser': 1_000 } }
+  const k2Year = (...posts: string[]) => ({ rows: onKoncessioner, k2: { koncessionerAssetPosts: new Set(posts) } })
+  const entries = (carried: Map<string, CarriedOpening>) => Object.fromEntries(carried)
+
+  it('puts a K2 year\'s row on koncessioner on balanserade utgifter when the register\'s assets there were all on 1010-1019', () => {
+    const { carried, unplaced } = carriedIntoK3Year([k2Year(DEVELOPMENT)], null)
+    expect(entries(carried)).toEqual({ [DEVELOPMENT]: { cost: 5_000, depreciation: -1_000 } })
+    expect(unplaced).toBeNull()
+  })
+
+  it('keeps it on koncessioner when they were all on its other accounts', () => {
+    expect(entries(carriedIntoK3Year([k2Year(KONCESSIONER)], null).carried)).toEqual({
+      [KONCESSIONER]: { cost: 5_000, depreciation: -1_000 },
+    })
+  })
+
+  it('keeps it on koncessioner and says how much when the register cannot tell: assets on both posts, or none', () => {
+    for (const year of [k2Year(DEVELOPMENT, KONCESSIONER), k2Year()]) {
+      const { carried, unplaced } = carriedIntoK3Year([year], null)
+      expect(entries(carried)).toEqual({ [KONCESSIONER]: { cost: 5_000, depreciation: -1_000 } })
+      expect(unplaced).toEqual({ cost: 5_000, depreciation: 1_000 })
+    }
+  })
+
+  it('places every K2 year\'s rows on koncessioner by the split rows: that part on balanserade utgifter, the rest on koncessioner', () => {
+    const { carried, unplaced } = carriedIntoK3Year([k2Year(DEVELOPMENT, KONCESSIONER), k2Year(KONCESSIONER)], {
+      cost: 7_000,
+      depreciation: 2_000,
+    })
+    expect(entries(carried)).toEqual({
+      [DEVELOPMENT]: { cost: 7_000, depreciation: -2_000 },
+      [KONCESSIONER]: { cost: 3_000, depreciation: 0 },
+    })
+    expect(unplaced).toBeNull()
+  })
+
+  it('reads a K3 year\'s rows, and a K2 year\'s on the posts K3 does not split, by their post', () => {
+    const k3Year = { rows: onKoncessioner }
+    const buildings = { rows: { ByggnaderMark: { 'cost.omrakningsdifferenser': 9_000 } }, k2: { koncessionerAssetPosts: new Set<string>() } }
+    expect(entries(carriedIntoK3Year([k3Year, buildings], null).carried)).toEqual({
+      [KONCESSIONER]: { cost: 5_000, depreciation: -1_000 },
+      ByggnaderMark: { cost: 9_000, depreciation: 0 },
+    })
+  })
+
+  it('keeps the split rows on balanserade utgifter of a K3 year, and only there', () => {
+    const stated = {
+      [DEVELOPMENT]: { 'k2.cost.omrakningsdifferenser': 7_000, 'cost.omrakningsdifferenser': 1_000 },
+      [KONCESSIONER]: { 'k2.cost.omrakningsdifferenser': 3_000 },
+    }
+    expect(normalizeFixedAssetNoteRows(stated, K3_FIXED_ASSET_NOTE_POSTS)).toEqual({
+      [DEVELOPMENT]: { 'k2.cost.omrakningsdifferenser': 7_000, 'cost.omrakningsdifferenser': 1_000 },
+    })
+    expect(normalizeFixedAssetNoteRows(stated)).toEqual({})
+    expect(mergeFixedAssetNoteRows(stated, { [DEVELOPMENT]: { 'k2.depreciation.omrakningsdifferenser': -2_000 } })).toEqual({
+      [DEVELOPMENT]: { 'k2.cost.omrakningsdifferenser': 7_000, 'cost.omrakningsdifferenser': 1_000, 'k2.depreciation.omrakningsdifferenser': -2_000 },
+    })
+    expect(k2KoncessionerSplitOf(normalizeFixedAssetNoteRows(stated, K3_FIXED_ASSET_NOTE_POSTS))).toEqual({ cost: 7_000, depreciation: 0 })
+    expect(k2KoncessionerSplitOf({ [DEVELOPMENT]: { 'cost.omrakningsdifferenser': 1_000 } })).toBeNull()
+    // Not an omräkningsdifferens of the year: nothing of it carries as one.
+    expect(carriedFromEarlierYears([{ [DEVELOPMENT]: { 'k2.cost.omrakningsdifferenser': 7_000 } }], K3_FIXED_ASSET_NOTE_POSTS).size).toBe(0)
   })
 })

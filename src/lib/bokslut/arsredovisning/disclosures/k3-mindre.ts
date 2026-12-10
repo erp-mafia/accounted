@@ -413,7 +413,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     sizes: ALL_SIZES,
     placement: 'principles',
     producer: 'generated',
-    existing: 'Not 1 (linjär avskrivning) och noten Materiella anläggningstillgångar (nyttjandeperioder ur anläggningsregistret)',
+    existing: 'Not 1 (linjär avskrivning) och noten Avskrivningar (nyttjandeperioder per balansräkningspost ur anläggningsregistret)',
     applicability: () => 'applies',
     missingMessage: 'Avskrivningsmetod och nyttjandeperioder saknas.',
   },

@@ -503,6 +503,27 @@ describe('POST .../arsredovisning/narrative', () => {
       expect(wrote(client)).toBe(false)
     })
 
+    it('saves the split rows of a K3 year on balanserade utgifter, signed, and refuses them on another post or in a K2 year', async () => {
+      const split = { 'k2.cost.omrakningsdifferenser': 7_000, 'k2.depreciation.omrakningsdifferenser': -2_000 }
+      const k3Year = { data: { fiscal_period_id: PERIOD_ID, framework: 'k3', source: 'user' }, error: null }
+      const k3Client = use({ ...WITH_STORED, fiscal_period_frameworks: k3Year })
+      const saved3 = await post({ fixed_asset_note_rows: { BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten: split } })
+      expect(saved3.status).toBe(200)
+      expect(saved(k3Client)).toMatchObject({ BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten: split })
+
+      const otherPost = use({ ...WITH_STORED, fiscal_period_frameworks: k3Year })
+      const refused = await post({ fixed_asset_note_rows: { KoncessionerPatentLicenserVarumarkenLiknandeRattigheter: split } })
+      expect(refused.status).toBe(400)
+      expect(JSON.stringify(await refused.json())).toContain('anges bara på posten Balanserade utgifter')
+      expect(wrote(otherPost)).toBe(false)
+
+      const k2Year = { data: { fiscal_period_id: PERIOD_ID, framework: 'k2', source: 'user' }, error: null }
+      const k2Client = use({ ...WITH_STORED, fiscal_period_frameworks: k2Year })
+      const inK2 = await post({ fixed_asset_note_rows: { BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten: split } })
+      expect(inK2.status).toBe(400)
+      expect(wrote(k2Client)).toBe(false)
+    })
+
     it('lets a K3 year clear rows: clearing states nothing', async () => {
       const k3Year = { data: { fiscal_period_id: PERIOD_ID, framework: 'k3', source: 'user' }, error: null }
       const client = use({

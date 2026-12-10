@@ -263,25 +263,30 @@ export interface DepreciationPrincipleAsset {
 
 /**
  * The register as the K3 "Avskrivningar" note reads it (ÅRL 5 kap. 8 §
- * andra stycket; K3 17.23 and 18.28: the nyttjandeperiod applied): the
- * assets held on the balance sheet date (bought by it and not sold by it,
- * so one sold after it still was), each with its useful life. An asset
- * depreciated per component is its components on the books that day, each
- * with a useful life of its own (K3 17.4, 17.13); a component without one is
- * mark, which is not depreciated (K3 17.13, lib/bokslut/assets/k3-components.ts).
+ * andra stycket: "Grunderna för avskrivning av anläggningstillgångarnas
+ * olika poster ska anges"; K3 17.23 and 18.28: the nyttjandeperiod
+ * applied): the assets on the books at some point in the year (bought by
+ * its end and not sold before its start), each with its useful life. One
+ * sold during the year was depreciated in it, so its post's avskrivningar
+ * of the year have their grund in the note. An asset depreciated per
+ * component is its components on the books in the year, by the same rule,
+ * each with a useful life of its own (K3 17.4, 17.13); a component without
+ * one is mark, which is not depreciated (K3 17.13,
+ * lib/bokslut/assets/k3-components.ts).
  */
 export function depreciationPrincipleAssets(
   assets: readonly Asset[],
+  periodStart: string,
   periodEnd: string,
 ): DepreciationPrincipleAsset[] {
   const held: DepreciationPrincipleAsset[] = []
   for (const asset of assets) {
     if (asset.acquisition_date > periodEnd) continue
-    if (asset.disposed_at && asset.disposed_at <= periodEnd) continue
+    if (asset.disposed_at && asset.disposed_at < periodStart) continue
     const onBooks = componentsOf(asset).filter(
       (component) =>
         component.acquisitionDate <= periodEnd
-        && !(component.derecognisedAt !== null && component.derecognisedAt <= periodEnd),
+        && !(component.derecognisedAt !== null && component.derecognisedAt < periodStart),
     )
     const entry = (category: string, usefulLifeMonths: number): DepreciationPrincipleAsset => ({
       category,

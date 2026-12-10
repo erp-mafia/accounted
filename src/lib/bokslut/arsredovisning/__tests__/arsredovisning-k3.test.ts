@@ -88,6 +88,8 @@ function makeSupabase(opts: {
   equityEntries?: unknown[]
   /** The year's own row in fiscal_period_frameworks; absent means none (company default). */
   yearFramework?: { framework: 'k2' | 'k3'; source?: string; change_reason?: string | null }
+  /** The rows of fiscal_period_frameworks by fiscal period, for a company whose years differ. */
+  frameworkByPeriod?: Record<string, 'k2' | 'k3'>
   /** sie_imports rows in place for the years asked about (balance-file-year.ts); none unless planted. */
   sieImports?: unknown[]
   /** The archived SIE files by storage path. */
@@ -109,6 +111,24 @@ function makeSupabase(opts: {
           }),
       }
       return query
+    }
+    if (table === 'fiscal_period_frameworks' && opts.frameworkByPeriod) {
+      const byPeriod = opts.frameworkByPeriod
+      return {
+        select: () => ({
+          eq: () => ({
+            eq: (_column: string, fiscalPeriodId: string) => ({
+              maybeSingle: () =>
+                Promise.resolve({
+                  data: byPeriod[fiscalPeriodId]
+                    ? { fiscal_period_id: fiscalPeriodId, framework: byPeriod[fiscalPeriodId], source: 'election', decided_at: '2026-01-10T10:00:00Z' }
+                    : null,
+                  error: null,
+                }),
+            }),
+          }),
+        }),
+      }
     }
     if (table === 'fiscal_period_frameworks' && opts.yearFramework) {
       return {
@@ -1403,6 +1423,38 @@ describe('buildArsredovisningData: write-downs in the anläggningar note (ÅRL 5
     expect(note?.body).not.toContain('Maskiner')
   })
 
+  it('K3: the Avskrivningar note gives the grund of an asset sold during the year, whose avskrivningar are the year\'s', async () => {
+    // The car was the only asset of its category: sold in November, it was
+    // depreciated for eleven months of the year (ÅRL 5 kap. 8 § andra stycket).
+    const depreciable = (overrides: Record<string, unknown>) => ({
+      ...landWithoutWriteDowns,
+      category: 'equipment',
+      acquisition_cost: 60_000,
+      useful_life_months: 60,
+      bas_asset_account: '1220',
+      bas_accumulated_account: '1229',
+      bas_expense_account: '7832',
+      ...overrides,
+    })
+    plantLedger(
+      [ledgerRow('1130', 900_000), ledgerRow('1220', 60_000)],
+      [
+        landWithoutWriteDowns,
+        depreciable({ id: 'equipment-1', name: 'Dator' }),
+        depreciable({ id: 'sold-in-year', name: 'Bil', category: 'vehicle', useful_life_months: 96, bas_asset_account: '1240', bas_accumulated_account: '1249', disposed_at: '2025-11-30' }),
+        depreciable({ id: 'sold-before', name: 'Svarv', category: 'machinery', useful_life_months: 120, bas_asset_account: '1210', bas_accumulated_account: '1219', disposed_at: '2024-06-30' }),
+      ],
+    )
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    const data = await buildArsredovisningData(makeSupabase({ accountingFramework: 'k3' }), 'co1', 'fp1')
+    const note = data.noter.find((n) => n.title === 'Avskrivningar')
+    expect(note?.depreciationPrinciples).toEqual([
+      { label: 'Inventarier', period: '5 år', post: 'InventarierVerktygInstallationer' },
+      { label: 'Fordon', period: '8 år', post: 'InventarierVerktygInstallationer' },
+    ])
+    expect(note?.body).not.toContain('Maskiner')
+  })
+
   it('K2: a company with mark only has the sentence and no rows', async () => {
     plantLedger([ledgerRow('1130', 900_000)], [landWithoutWriteDowns])
     // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
@@ -1515,6 +1567,121 @@ describe('buildArsredovisningData: write-downs in the anläggningar note (ÅRL 5
         },
       ])
       expect(note?.body.split('\n').at(-1)).toBe('Mark skrivs inte av.')
+    })
+
+    // K2's koncessioner holds 1010-1019 (BFNAR 2016:10 punkt 4.7): a row a K2
+    // year stated on it is read by its accounts in a K3 year.
+    describe('what a K2 year stated on koncessioner, in a K3 year', () => {
+      const YEARS = [
+        { id: 'fp0', name: '2024', period_start: '2024-01-01', period_end: '2024-12-31' },
+        { id: 'fp1', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+      ]
+      // A program bought 2023-01-01 for 100 000 over ten years on 1012. In
+      // 2024, a K2 year, an omräkningsdifferens of 5 000 raised it on the
+      // books, stated on koncessioner, the K2 post of 1010-1019.
+      const program = {
+        ...development,
+        id: 'prog-1',
+        name: 'Program',
+        acquisition_date: '2023-01-01',
+        acquisition_cost: 100_000,
+        useful_life_months: 120,
+      }
+      const programBooks = [ledgerRow('1012', 105_000), ledgerRow('1019', -20_000, 0, 10_000)]
+      const licenceBooks = [ledgerRow('1020', 100_000), ledgerRow('1029', -50_000, 0, 10_000)]
+      const STATED_IN_K2_YEAR = { KoncessionerPatentLicenserVarumarkenLiknandeRattigheter: { 'cost.omrakningsdifferenser': 5_000 } }
+      const noteOf = (data: Awaited<ReturnType<typeof buildArsredovisningData>>) =>
+        data.noter.find((n) => n.title === 'Anläggningstillgångar')
+      const fixedAssetErrors = (data: Awaited<ReturnType<typeof buildArsredovisningData>>) =>
+        (data.errors ?? []).filter((e) => e.startsWith('Anläggningsnot'))
+      const fixedAssetWarnings = (data: Awaited<ReturnType<typeof buildArsredovisningData>>) =>
+        data.warnings.filter((w) => w.startsWith('Anläggningsnot'))
+
+      it('lands on balanserade utgifter when the register\'s assets on koncessioner\'s accounts were all on 1010-1019 that year', async () => {
+        plantLedger(programBooks, [program], YEARS)
+        const supabase = makeSupabase({
+          accountingFramework: 'k3',
+          frameworkByPeriod: { fp0: 'k2', fp1: 'k3' },
+          fixedAssetNoteRowsByPeriod: { fp0: STATED_IN_K2_YEAR },
+        })
+        // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+        const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+        expect(noteOf(data)?.fixedAssets?.map((table) => [table.post, table.carrying])).toEqual([
+          ['BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten', 75_000],
+        ])
+        expect(noteOf(data)?.body).toMatch(/Ingående anskaffningsvärden: 105\s000 kr/)
+        expect(fixedAssetErrors(data)).toEqual([])
+        expect(fixedAssetWarnings(data)).toEqual([])
+      })
+
+      it('K2: the same year under K2 keeps the row on koncessioner, as before', async () => {
+        plantLedger(programBooks, [program], YEARS)
+        const supabase = makeSupabase({ accountingFramework: 'k2', fixedAssetNoteRowsByPeriod: { fp0: STATED_IN_K2_YEAR } })
+        // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+        const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+        expect(noteOf(data)?.fixedAssets?.map((table) => [table.post, table.carrying])).toEqual([
+          ['KoncessionerPatentLicenserVarumarkenLiknandeRattigheter', 75_000],
+        ])
+        expect(data.errors).toBeUndefined()
+      })
+
+      it('when the register cannot tell, says so, and the split rows place it', async () => {
+        // A licence on 1020 too: the register held assets on both K3 posts.
+        plantLedger([...programBooks, ...licenceBooks], [program, licence], YEARS)
+        const build = (rows?: Record<string, Record<string, number>>) =>
+          buildArsredovisningData(
+            // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+            makeSupabase({
+              accountingFramework: 'k3',
+              frameworkByPeriod: { fp0: 'k2', fp1: 'k3' },
+              fixedAssetNoteRowsByPeriod: { fp0: STATED_IN_K2_YEAR },
+              ...(rows ? { fixedAssetNoteRows: rows } : {}),
+            }),
+            'co1',
+            'fp1',
+          )
+        const unplaced = await build()
+        expect(fixedAssetWarnings(unplaced)).toEqual([
+          expect.stringMatching(/^Anläggningsnoten: omräkningsdifferenser som angavs på posten Koncessioner.*\(anskaffningsvärden 5\s000 kr\).*k2\.cost\.omrakningsdifferenser/),
+        ])
+        // On koncessioner it does not tie: the document stays blocked until it is placed.
+        expect(fixedAssetErrors(unplaced)).toEqual([
+          expect.stringMatching(/^Anläggningsnoten för Koncessioner, patent, licenser, varumärken samt liknande rättigheter: redovisat värde \(45\s000 kr\)/),
+        ])
+
+        const placed = await build({ BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten: { 'k2.cost.omrakningsdifferenser': 5_000 } })
+        expect(noteOf(placed)?.fixedAssets?.map((table) => [table.post, table.carrying])).toEqual([
+          ['BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten', 75_000],
+          ['KoncessionerPatentLicenserVarumarkenLiknandeRattigheter', 40_000],
+        ])
+        expect(fixedAssetErrors(placed)).toEqual([])
+        expect(fixedAssetWarnings(placed)).toEqual([])
+      })
+
+      it('reads the split rows of an earlier K3 year in the years after it', async () => {
+        const threeYears = [
+          { id: 'fpk2', name: '2023', period_start: '2023-01-01', period_end: '2023-12-31' },
+          { id: 'fp0', name: '2024', period_start: '2024-01-01', period_end: '2024-12-31' },
+          { id: 'fp1', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+        ]
+        plantLedger([...programBooks, ...licenceBooks], [program, licence], threeYears)
+        const supabase = makeSupabase({
+          accountingFramework: 'k3',
+          frameworkByPeriod: { fpk2: 'k2', fp0: 'k3', fp1: 'k3' },
+          fixedAssetNoteRowsByPeriod: {
+            fpk2: STATED_IN_K2_YEAR,
+            fp0: { BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten: { 'k2.cost.omrakningsdifferenser': 5_000 } },
+          },
+        })
+        // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+        const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+        expect(noteOf(data)?.fixedAssets?.map((table) => [table.post, table.carrying])).toEqual([
+          ['BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten', 75_000],
+          ['KoncessionerPatentLicenserVarumarkenLiknandeRattigheter', 40_000],
+        ])
+        expect(fixedAssetErrors(data)).toEqual([])
+        expect(fixedAssetWarnings(data)).toEqual([])
+      })
     })
   })
 })

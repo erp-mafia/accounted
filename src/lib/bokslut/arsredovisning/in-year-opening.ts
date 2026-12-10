@@ -29,11 +29,9 @@
  * is: its accumulated accounts hold more than avskrivningar.
  *
  * Where less than the gap moves, the outcome says why and the note keeps the
- * difference; so does a cost-side difference the move cannot see. The K2
- * note's tie-out reports both per post (fixedAssetPostTieOut). The K3 note
- * ties only its total and prints per register category, so
- * inYearOpeningWarnings names the post, and also a move shared between
- * categories by estimate. Nothing is written to the books: the figures are
+ * difference; so does a cost-side difference the move cannot see. The
+ * note's tie-out reports both per post, K2 and K3 alike
+ * (fixedAssetPostTieOut). Nothing is written to the books: the figures are
  * computed when the report is built, and a version locked for signing
  * renders from its stored copy.
  */
@@ -48,7 +46,6 @@ import { writeDownMovement } from '@/lib/bokslut/assets/value-adjustments'
 import type { Asset, TrialBalanceRow } from '@/types'
 import type { AssetDepreciationFigures } from './asset-note-figures'
 import { tangibleImpairmentBalance } from './ledger-fixed-asset-notes'
-import { formatPdfKronor } from './pdf-format'
 
 type LedgerRow = Pick<
   TrialBalanceRow,
@@ -126,7 +123,7 @@ export function openingDatedInYear(asset: Asset, period: Period): number {
  * year to its stated day, at most the in-year part: how a post's moved amount
  * is shared between its assets. A component asset sums its components stated
  * inside the year, each on its own plan. Only a weight: the note is per post,
- * and only a note that groups otherwise (K3, per category) sees the shares.
+ * K2 and K3 alike, so the shares never print.
  */
 function inYearWeight(asset: Asset, period: Period, inYear: number): number {
   const opening = openingDepreciationOf(asset)
@@ -301,41 +298,4 @@ export function moveInYearOpenings(params: {
     }
   }
   return { figures, outcomes }
-}
-
-/**
- * The K3 note ties only its total to the books, and prints per register
- * category, so a post with opening amounts dated inside the year is named
- * here when its figures may not be the books': its accumulated avskrivningar
- * at the start of the year still differ (nothing or too little could move),
- * a move was made while its anskaffningsvärden differ (the move may then
- * hold that difference), or a move was shared between categories by
- * estimate. The K2 note reports the first two per post in its tie-out
- * (fixedAssetPostTieOut) and prints no categories.
- */
-export function inYearOpeningWarnings(
-  outcomes: readonly InYearOpeningOutcome[],
-  labelOfPost: (post: string) => string,
-  labelOfCategory: (category: string) => string,
-): string[] {
-  const warnings: string[] = []
-  for (const outcome of outcomes) {
-    const label = labelOfPost(outcome.post)
-    const opening = roundOre(outcome.registerAtStart - outcome.moved)
-    if (Math.abs(opening - outcome.booksAtStart) > KRONA) {
-      warnings.push(
-        `Anläggningsnoten för ${label}: ackumulerade avskrivningar vid årets ingång (${formatPdfKronor(opening)} kr) stämmer inte med postens bokförda (${formatPdfKronor(outcome.booksAtStart)} kr). Redan avskrivet belopp är angivet per ett datum inne i året för tillgångar i posten, och årets avskrivningar i noten blir då fel med skillnaden. Kontrollera att tillgångarna ligger på postens konton, att redan avskrivet belopp är det som var bokfört det datumet och att årets avskrivningar är bokförda.`,
-      )
-    } else if (outcome.moved > 0 && Math.abs(outcome.costAtStart - outcome.booksCostAtStart) > KRONA) {
-      warnings.push(
-        `Anläggningsnoten för ${label}: ingående anskaffningsvärden (${formatPdfKronor(outcome.costAtStart)} kr) stämmer inte med postens bokförda (${formatPdfKronor(outcome.booksCostAtStart)} kr). Noten räknar ingående och årets avskrivningar för posten från bokföringen, eftersom redan avskrivet belopp är angivet per ett datum inne i året, och en skillnad på postens konton kan då ingå i årets avskrivningar. Kontrollera att tillgångarna i anläggningsregistret ligger på postens konton och att köp och avyttringar är bokförda samma år som de är registrerade.`,
-      )
-    }
-    if (outcome.estimatedAcross.length > 1) {
-      warnings.push(
-        `Anläggningsnoten för ${label}: ${formatPdfKronor(outcome.moved)} kr av årets avskrivningar bokfördes före de datum som redan avskrivet belopp är angivet per. Bokföringen visar beloppet för posten men inte per tillgång, så noten fördelar det mellan ${outcome.estimatedAcross.map(labelOfCategory).join(' och ')} efter tillgångarnas avskrivningsplaner. Kontrollera fördelningen.`,
-      )
-    }
-  }
-  return warnings
 }
