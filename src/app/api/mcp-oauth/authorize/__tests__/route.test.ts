@@ -1287,6 +1287,46 @@ describe('Copilot Studio connectors', () => {
     expect(html).toContain('Verifierad')
     expect(html).toContain('global.consent.azure-apim.net')
   })
+
+  /** The URL a navigation page sends the browser to, read from its meta refresh. */
+  function refreshTarget(html: string): URL {
+    const content = html.match(/<meta http-equiv="refresh" content="0;url=([^"]+)">/)?.[1]
+    expect(content).toBeDefined()
+    return new URL(content!.replace(/&amp;/g, '&'))
+  }
+
+  // Power Platform's global consent host forwards the callback to a regional
+  // consent server and on from there along a chain Microsoft does not
+  // publish. Chromium checks a form post's CSP form-action on every redirect
+  // hop, so a 303 from the consent POST stopped at an unnamed hop: Allow
+  // issued a code that never reached Copilot Studio. A page that navigates
+  // on its own is not a form submission, so its hops are not checked.
+  it('POST answers with a page that navigates to the callback, not a redirect form-action would stop', async () => {
+    const response = await POST(
+      new Request(buildAuthorizeUrl({ ...params, scope: 'mcp' }), { method: 'POST', body: consentForm('mcp') }),
+    )
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('location')).toBeNull()
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(response.headers.get('referrer-policy')).toBe('no-referrer')
+    const target = refreshTarget(await response.text())
+    expect(target.origin).toBe('https://global.consent.azure-apim.net')
+    expect(target.pathname).toBe('/redirect/cr7d9-5fmonday-20mcp-20test-2077-5f0f516cbecf05asda')
+    expect(target.searchParams.get('code')).toBe('test-auth-code')
+    expect(target.searchParams.get('state')).toBe('xyz')
+  })
+
+  it('POST sends a denial to the callback through the same page', async () => {
+    const formData = consentForm('mcp')
+    formData.set('consent', 'deny')
+    const response = await POST(new Request(buildAuthorizeUrl({ ...params, scope: 'mcp' }), { method: 'POST', body: formData }))
+
+    expect(response.status).toBe(200)
+    const target = refreshTarget(await response.text())
+    expect(target.searchParams.get('error')).toBe('access_denied')
+    expect(target.searchParams.get('state')).toBe('xyz')
+  })
 })
 
 describe('native apps on their own URI scheme (RFC 8252)', () => {
