@@ -61,6 +61,54 @@ describe('editableDisclosures', () => {
     expect(ids).not.toContain('pr.varulager')
     expect(ids).not.toContain('not.medelantal')
   })
+
+  // A question the books or a register answer is not asked again: the
+  // document already says it (from_facts).
+  it('does not ask what the books or a register answer', () => {
+    const asked = (overrides: Partial<DisclosureFacts>) =>
+      editableDisclosures(evaluateDisclosures({ framework: 'k3', size: 'smaller', facts: { ...facts, ...overrides }, answers: {} })).map(
+        (e) => e.id,
+      )
+    expect(asked({ pensions: 'other' })).toContain('pr.ersattningar')
+    // Premiums alone do not say whether a plan is avgiftsbestämd (K3 28.14 b, 28.18).
+    expect(asked({ pensions: 'premiums' })).toContain('pr.ersattningar')
+    expect(asked({ capitalizedDevelopment: 5000 })).toContain('pr.utveckling')
+    // The setting and the register's own development answer it; a balance on 1010-1019 does not.
+    expect(asked({ developmentModel: 'aktiveringsmodellen', ownDevelopment: true })).not.toContain('pr.utveckling')
+    expect(asked({ capitalizedDevelopment: 5000, developmentModel: 'aktiveringsmodellen' })).toContain('pr.utveckling')
+    expect(asked({ contractsInProgress: 1 })).toContain('pr.intakter_uppdrag')
+    expect(
+      asked({
+        contractsInProgress: 1,
+        contractRevenue: {
+          method: 'successiv',
+          fixedPrice: true,
+          runningAccount: false,
+          completionMethods: ['utgifter'],
+          unreliableOutcome: false,
+          lossProvision: false,
+        },
+      }),
+    ).not.toContain('pr.intakter_uppdrag')
+    const fromRegister = evaluateRequirement(DISCLOSURE_REQUIREMENTS.find((r) => r.id === 'pr.intakter_uppdrag')!, {
+      framework: 'k3',
+      size: 'smaller',
+      facts: {
+        ...facts,
+        contractRevenue: {
+          method: 'fardigstallande',
+          fixedPrice: true,
+          runningAccount: false,
+          completionMethods: [],
+          unreliableOutcome: false,
+          lossProvision: false,
+        },
+      },
+      answers: {},
+    })
+    expect(fromRegister.from_facts).toBe(true)
+    expect(evaluate('pr.intakter_uppdrag').from_facts).toBeUndefined()
+  })
 })
 
 describe('a blocked answer', () => {

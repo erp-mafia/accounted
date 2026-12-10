@@ -16,6 +16,18 @@ import {
 import { editableDisclosures } from '../editor-model'
 import type { K3TransitionForYear } from '@/lib/bokslut/k3-transition/transition-service'
 import type { EquitySpecification } from '../../equity-specification'
+import type { ContractRevenueFacts } from '../facts'
+import { keyRatioDefinitions } from '../../k3-key-ratios'
+import { PUBLIC_GRANT_ACCOUNT_RANGE } from '@/lib/bookkeeping/bas-data/forening-gift-and-grant-accounts'
+import {
+  computeContractRevenue,
+  DEFAULT_CONTRACT_REVENUE_ACCOUNTS,
+  type ContractInput,
+  type ContractRevenueMethod,
+} from '@/lib/bokslut/pagaende-arbeten/calculator'
+import { contractRevenueDisclosures } from '@/lib/bokslut/pagaende-arbeten/disclosures'
+import { isReceivedDividendAccount } from '@/lib/reports/kassaflodesanalys-statement'
+import { addActivity, buildTrialBalanceRows, type AccountSums } from '@/lib/reports/trial-balance'
 
 function facts(overrides: Partial<DisclosureFacts> = {}): DisclosureFacts {
   return {
@@ -56,6 +68,17 @@ const requirement = (id: string) => {
   if (!found) throw new Error(`no requirement ${id}`)
   return found
 }
+
+/** The pågående arbeten register's facts, with nothing unusual unless given. */
+const registerFacts = (overrides: Partial<ContractRevenueFacts> = {}): ContractRevenueFacts => ({
+  method: 'successiv',
+  fixedPrice: true,
+  runningAccount: false,
+  completionMethods: [],
+  unreliableOutcome: false,
+  lossProvision: false,
+  ...overrides,
+})
 
 describe('the K3 disclosure matrix', () => {
   it('has unique ids, a code and a source on every requirement', () => {
@@ -174,10 +197,10 @@ describe('the K3 disclosure matrix', () => {
     expect(e.hint).toMatch(/rättats/)
   })
 
-  it('takes the development model from the books when a later phase feeds it', () => {
+  it('takes the development model the company recorded', () => {
     const e = evaluateRequirement(
       requirement('pr.utveckling'),
-      ctx({ facts: facts({ developmentModel: 'kostnadsforingsmodellen' }) }),
+      ctx({ facts: facts({ developmentModel: 'kostnadsforingsmodellen' }), answers: { 'pr.utveckling': { applies: true } } }),
     )
     expect(e.status).toBe('met')
     expect(e.content).toMatch(/kostnadsföringsmodellen/)
@@ -454,6 +477,413 @@ describe('the K3 disclosure matrix', () => {
   })
 })
 
+describe('the K3 principles built from the books and the answers', () => {
+  const evaluate = (id: string, f: Partial<DisclosureFacts> = {}, answers: Record<string, DisclosureAnswer> = {}) =>
+    evaluateRequirement(requirement(id), ctx({ facts: facts(f), answers }))
+
+  // K3 23.29 a and 23.3: the measurement for every intäkt, then what the
+  // person says the nettoomsättning is; 23.8's risker och fördelar only for
+  // varor (the old fixed text claimed them for every business).
+  it('builds the intäkter principle from what the nettoomsättning is', () => {
+    expect(evaluate('pr.intakter', { netRevenue: false }).status).toBe('not_applicable')
+    expect(evaluate('pr.intakter', { netRevenue: true }).status).toBe('missing')
+    const measurement =
+      'Intäkter: Intäkter värderas till det verkliga värdet av det som erhållits eller kommer att erhållas, med avdrag för handelsrabatter, mängdrabatter och liknande prisavdrag.'
+    const goods = evaluate('pr.intakter', { netRevenue: true }, { 'pr.intakter': { choice: 'varor' } })
+    expect(goods.status).toBe('met')
+    expect(goods.concept).toBe('RedovisningsprinciperIntakter')
+    expect(goods.content).toMatch(new RegExp(`^${measurement} Försäljning av varor redovisas som intäkt när de väsentliga risker och fördelar`))
+    const services = evaluate('pr.intakter', { netRevenue: true }, { 'pr.intakter': { choice: 'tjanster' } })
+    expect(services.content).toBe(
+      `${measurement} Tjänsteuppdrag på löpande räkning redovisas som intäkt i takt med att arbetet utförs och material levereras eller förbrukas.`,
+    )
+    expect(services.content).not.toMatch(/risker/)
+    const both = evaluate('pr.intakter', { netRevenue: true }, { 'pr.intakter': { choice: 'varor_och_tjanster' } })
+    expect(both.content).toContain('Försäljning av varor redovisas')
+    expect(both.content).toContain('Tjänsteuppdrag på löpande räkning')
+    // Anything else is the person's own words, after the measurement.
+    expect(evaluate('pr.intakter', { netRevenue: true }, { 'pr.intakter': { choice: 'annat' } }).status).toBe('missing')
+    const other = evaluate('pr.intakter', { netRevenue: true }, { 'pr.intakter': { choice: 'annat', text: 'Abonnemang redovisas linjärt.' } })
+    expect(other.content).toBe(`${measurement} Abonnemang redovisas linjärt.`)
+  })
+
+  // K3 23.29 b: the register holds the method and each uppdrag's measure,
+  // so nothing is asked when it states uppdrag for the balansdag.
+  it('reads the pågående uppdrag principle from the register, without asking', () => {
+    const successiv = evaluate('pr.intakter_uppdrag', {
+      contractRevenue: registerFacts({ runningAccount: true, completionMethods: ['utgifter', 'fysisk'] }),
+    })
+    expect(successiv.status).toBe('met')
+    expect(successiv.from_facts).toBe(true)
+    expect(successiv.content).toBe(
+      'Pågående uppdrag: Inkomster från uppdrag till fast pris redovisas enligt successiv vinstavräkning, med utgångspunkt i uppdragets färdigställandegrad på balansdagen. ' +
+        'Färdigställandegraden fastställs, beroende på uppdrag, genom en bedömning av förhållandet mellan nedlagda uppdragsutgifter för utfört arbete på balansdagen och beräknade totala uppdragsutgifter eller den fysiska färdigställandegraden för uppdraget. ' +
+        'Uppdrag på löpande räkning redovisas som intäkt i takt med att arbetet utförs och material levereras eller förbrukas.',
+    )
+    const oneMeasure = evaluate('pr.intakter_uppdrag', {
+      contractRevenue: registerFacts({ completionMethods: ['undersokning'] }),
+    })
+    expect(oneMeasure.content).toContain('Färdigställandegraden fastställs genom en bedömning av utfört arbete på basis av gjorda undersökningar.')
+    expect(oneMeasure.content).not.toContain('löpande räkning')
+    const fardigstallande = evaluate('pr.intakter_uppdrag', {
+      contractRevenue: registerFacts({ method: 'fardigstallande' }),
+    })
+    expect(fardigstallande.content).toBe(
+      'Pågående uppdrag: Inkomster från uppdrag till fast pris redovisas enligt färdigställandemetoden (K3 punkt 23.31), som intäkt när arbetet väsentligen är fullgjort.',
+    )
+    // The register's answer wins over an old one given in the editor.
+    const answered = evaluate(
+      'pr.intakter_uppdrag',
+      { contractsInProgress: 5000, contractRevenue: registerFacts({ method: 'fardigstallande' }) },
+      { 'pr.intakter_uppdrag': { choice: 'successiv', text: 'Egen text.' } },
+    )
+    expect(answered.content).toBe(fardigstallande.content)
+    // Without uppdrag in the register, pågående arbete in the balance sheet still asks.
+    expect(evaluate('pr.intakter_uppdrag', { contractRevenue: null, contractsInProgress: 5000 }).status).toBe('missing')
+    expect(evaluate('pr.intakter_uppdrag', { contractRevenue: null }).status).toBe('not_applicable')
+  })
+
+  // K3 18.7: the model is the one the company recorded, the setting or the
+  // answer here, and it applies without asking when the register carries
+  // own development (the fond för utvecklingsutgifter's reading).
+  it('states the development model the company recorded, and asks whether it applies unless the register carries own development', () => {
+    const capitalise = evaluate('pr.utveckling', { developmentModel: 'aktiveringsmodellen', ownDevelopment: true })
+    expect(capitalise.status).toBe('met')
+    expect(capitalise.from_facts).toBe(true)
+    expect(capitalise.content).toMatch(/^Immateriella tillgångar: .*aktiveringsmodellen/)
+    // No own development in the register: whether it applies is asked, the
+    // setting's model is printed on a yes and nothing on a no.
+    const recorded = evaluate('pr.utveckling', { developmentModel: 'kostnadsforingsmodellen' })
+    expect(recorded.applicability).toBe('ask')
+    expect(recorded.status).toBe('missing')
+    expect(recorded.hint).toBe('Modellen är vald under Inställningar, Bokföring: kostnadsföringsmodellen.')
+    const yes = evaluate('pr.utveckling', { developmentModel: 'kostnadsforingsmodellen' }, { 'pr.utveckling': { applies: true } })
+    expect(yes.status).toBe('met')
+    expect(yes.content).toMatch(/kostnadsföringsmodellen: de kostnadsförs när de uppkommer/)
+    // The answer stays where it can be changed.
+    expect(yes.from_facts).toBeUndefined()
+    expect(editableDisclosures([yes]).map((e) => e.id)).toEqual(['pr.utveckling'])
+    // Nothing recorded: the person picks the model.
+    expect(evaluate('pr.utveckling', {}, { 'pr.utveckling': { applies: true } }).status).toBe('missing')
+    const picked = evaluate('pr.utveckling', { ownDevelopment: true }, { 'pr.utveckling': { choice: 'aktiveringsmodellen' } })
+    expect(picked.status).toBe('met')
+    expect(picked.from_facts).toBeUndefined()
+    expect(picked.content).toMatch(/aktiveringsmodellen/)
+  })
+
+  // The reviewer's repro: 1010-1019 holds a purchased licence (the register's
+  // old default) while the company recorded the kostnadsföringsmodell.
+  it('never reads the model from 1010-1019 or 2089, and names what the balance may be', () => {
+    const rows = [
+      { account_number: '1012', opening_debit: 0, opening_credit: 0, period_debit: 60_000, period_credit: 0, closing_debit: 60_000, closing_credit: 0 },
+      { account_number: '2089', opening_debit: 0, opening_credit: 0, period_debit: 0, period_credit: 0, closing_debit: 0, closing_credit: 0 },
+    ]
+    const facts = collectDisclosureFacts({
+      tbFullRows: rows,
+      tbPreClosingRows: rows,
+      assets: [],
+      equitySpecification: undefined,
+      equityBelowHalfShareCapital: false,
+      publicCompany: null,
+      fixedAssetNoteFromRegister: false,
+      developmentExpenditureModel: 'expense',
+      ownDevelopment: false,
+    })
+    expect(facts.developmentModel).toBe('kostnadsforingsmodellen')
+    const e = evaluateRequirement(requirement('pr.utveckling'), ctx({ facts }))
+    expect(e.applicability).toBe('ask')
+    expect(e.content).toBeNull()
+    expect(e.from_facts).toBeUndefined()
+    // A stored no stands over the recorded model: nothing is printed.
+    const no = evaluateRequirement(requirement('pr.utveckling'), ctx({ facts, answers: { 'pr.utveckling': { applies: false } } }))
+    expect(no.status).toBe('met')
+    expect(no.content).toBeNull()
+    // Nothing recorded, a balance on 1010-1019 and no own development in the register.
+    const unmarked = evaluate('pr.utveckling', { capitalizedDevelopment: 60_000 })
+    expect(unmarked.applicability).toBe('ask')
+    expect(unmarked.hint).toMatch(/inga tillgångar markerade som eget utvecklingsarbete.*förvärvade tillgångar, till exempel licenser/)
+  })
+
+  // Two of the company's own records that disagree are asked about; neither is picked.
+  it('asks when the register, the setting and the answer disagree on the model', () => {
+    // Own development in the register, the kostnadsföringsmodell recorded (K3 18.8).
+    const expensed = evaluate('pr.utveckling', { developmentModel: 'kostnadsforingsmodellen', ownDevelopment: true })
+    expect(expensed.status).toBe('missing')
+    expect(expensed.content).toBeNull()
+    expect(expensed.message).toMatch(/markerade som eget utvecklingsarbete, men kostnadsföringsmodellen är vald/)
+    expect(expensed.message).toMatch(/välj aktiveringsmodellen under Inställningar, Bokföring\.$/)
+    expect(expensed.hint).toBe(expensed.message)
+    expect(editableDisclosures([expensed]).map((e) => e.id)).toEqual(['pr.utveckling'])
+    // The same, answered here.
+    const answered = evaluate('pr.utveckling', { ownDevelopment: true }, { 'pr.utveckling': { choice: 'kostnadsforingsmodellen' } })
+    expect(answered.status).toBe('missing')
+    expect(answered.message).toMatch(/eller ange aktiveringsmodellen\.$/)
+    // The answer here against the setting.
+    const differs = evaluate(
+      'pr.utveckling',
+      { developmentModel: 'aktiveringsmodellen' },
+      { 'pr.utveckling': { applies: true, choice: 'kostnadsforingsmodellen' } },
+    )
+    expect(differs.status).toBe('missing')
+    expect(differs.content).toBeNull()
+    expect(differs.message).toBe(
+      'Här anges kostnadsföringsmodellen, men under Inställningar, Bokföring är aktiveringsmodellen vald. Ange samma modell på båda ställena (K3 punkt 18.7).',
+    )
+    // The same model in both places is no disagreement.
+    expect(
+      evaluate('pr.utveckling', { developmentModel: 'aktiveringsmodellen', ownDevelopment: true }, { 'pr.utveckling': { choice: 'aktiveringsmodellen' } }).status,
+    ).toBe('met')
+    // A no comes first: the company has no such utgifter.
+    expect(evaluate('pr.utveckling', { developmentModel: 'aktiveringsmodellen' }, { 'pr.utveckling': { applies: false, choice: 'kostnadsforingsmodellen' } }).status).toBe('met')
+  })
+
+  // K3 28.8, 28.13, 28.14 b and 28.18: premiums alone do not say whether a
+  // plan is avgiftsbestämd or förmånsbestämd under the förenklingsregler,
+  // so the person says (the reviewer's repro: 7411 alone was written as
+  // avgiftsbestämd); any other pension cost or provision is described.
+  it('asks how premiums are accounted for, and asks for a description of any other plan', () => {
+    expect(evaluate('pr.ersattningar', { pensions: 'none' }).status).toBe('not_applicable')
+    expect(evaluate('pr.ersattningar').status).toBe('not_applicable')
+    const premiums = evaluate('pr.ersattningar', { pensions: 'premiums' })
+    expect(premiums.status).toBe('missing')
+    expect(premiums.from_facts).toBeUndefined()
+    expect(premiums.content).toBeNull()
+    expect(premiums.concept).toBe('RedovisningsprinciperErsattningAnstallda')
+    expect(premiums.choices.map((c) => c.value)).toEqual(['avgiftsbestamda', 'forenklingsregler', 'annat'])
+    const fees =
+      'Avgifter för avgiftsbestämda planer redovisas som skuld efter avdrag för eventuellt redan betalda avgifter eller som tillgång om de redan betalda avgifterna är större än de avgifter som ska betalas för tjänster som utförts före balansdagen, och som kostnad, till den del avgifterna inte ska redovisas som en del av anskaffningsvärdet för en tillgång, till exempel lager, byggnader och mark eller maskiner och inventarier.'
+    expect(evaluate('pr.ersattningar', { pensions: 'premiums' }, { 'pr.ersattningar': { choice: 'avgiftsbestamda' } }).content).toBe(
+      `Ersättningar till anställda: Företagets pensionsplaner är avgiftsbestämda: företaget betalar fastställda avgifter till ett annat företag och har ingen legal eller informell förpliktelse att betala något ytterligare, även om det andra företaget inte kan uppfylla sitt åtagande. ${fees}`,
+    )
+    // 28.18 only with the choice of 28.14 b.
+    const simplified = evaluate('pr.ersattningar', { pensions: 'premiums' }, { 'pr.ersattningar': { choice: 'forenklingsregler' } })
+    expect(simplified.content).toBe(
+      `Ersättningar till anställda: Förmånsbestämda pensionsplaner redovisas enligt förenklingsreglerna i K3 punkterna 28.18-28.22 (punkt 28.14 b): en förmånsbestämd plan redovisas som en avgiftsbestämd plan om en pensionspremie betalas. ${fees}`,
+    )
+    expect(premiums.content ?? '').not.toMatch(/28\.18/)
+    expect(evaluate('pr.ersattningar', { pensions: 'premiums' }, { 'pr.ersattningar': { choice: 'annat' } }).status).toBe('missing')
+    // Any other plan is described.
+    const other = evaluate('pr.ersattningar', { pensions: 'other' })
+    expect(other.status).toBe('missing')
+    expect(other.hint).toMatch(/7400-7409 eller 7420-7499.*välj Annat/)
+    const wrongChoice = evaluate('pr.ersattningar', { pensions: 'other' }, { 'pr.ersattningar': { choice: 'avgiftsbestamda' } })
+    expect(wrongChoice.status).toBe('missing')
+    expect(wrongChoice.content).toBeNull()
+    expect(wrongChoice.message).toMatch(/välj Annat och beskriv/)
+    const described = evaluate(
+      'pr.ersattningar',
+      { pensions: 'other' },
+      { 'pr.ersattningar': { choice: 'annat', text: 'Pensionerna tryggas genom avsättning.' } },
+    )
+    expect(described.status).toBe('met')
+    expect(described.content).toBe('Ersättningar till anställda: Pensionerna tryggas genom avsättning.')
+  })
+
+  it('writes the nedskrivningar principle only when the books hold one', () => {
+    expect(evaluate('pr.nedskrivningar').status).toBe('not_applicable')
+    expect(evaluate('pr.nedskrivningar', { impairments: false }).status).toBe('not_applicable')
+    const held = evaluate('pr.nedskrivningar', { impairments: true })
+    expect(held.status).toBe('met')
+    expect(held.concept).toBe('RedovisningsprinciperNedskrivningarAnlaggningstillgangar')
+    // K3 27.5 and ÅRL 4 kap. 5 §: the återvinningsvärde, and no återföring of goodwill.
+    expect(held.content).toContain('det högsta av verkligt värde med avdrag för försäljningskostnader och nyttjandevärdet')
+    expect(held.content).toMatch(/^Nedskrivningar: För immateriella och materiella anläggningstillgångar bedöms/)
+    // K3 27.14 andra stycket and 27.15 andra stycket as BFN words them.
+    expect(held.content).toContain(
+      'En tidigare nedskrivning återförs endast om de skäl som låg till grund för beräkningen av återvinningsvärdet vid den senaste nedskrivningen har förändrats.',
+    )
+    expect(held.content).toContain(
+      'En återföring får inte leda till att det redovisade värdet överstiger vad tillgången skulle ha redovisats till efter avskrivningar, om den inte hade skrivits ned.',
+    )
+    // The goodwill sentence only where the books hold goodwill.
+    expect(held.content).not.toMatch(/goodwill/)
+    const withGoodwill = evaluate('pr.nedskrivningar', { impairments: true, goodwill: 120000 })
+    expect(withGoodwill.content).toMatch(/Nedskrivningar av goodwill återförs inte\.$/)
+  })
+
+  // K3 27.1 c: of the finansiella anläggningstillgångar, chapter 27 covers
+  // andelar i dotter-, intresse- och gemensamt styrda företag.
+  it('writes the nedskrivningar principle for andelar the books write down', () => {
+    const shares = evaluate('pr.nedskrivningar', { shareImpairments: true })
+    expect(shares.status).toBe('met')
+    expect(shares.content).toMatch(/^Nedskrivningar: För andelar i dotterföretag, intresseföretag och gemensamt styrda företag bedöms/)
+    expect(shares.content).not.toMatch(/goodwill/)
+    const both = evaluate('pr.nedskrivningar', { impairments: true, shareImpairments: true })
+    expect(both.content).toMatch(
+      /^Nedskrivningar: För immateriella och materiella anläggningstillgångar samt andelar i dotterföretag, intresseföretag och gemensamt styrda företag bedöms/,
+    )
+  })
+
+  // K3 24.3-24.6: a bidrag booked as intäkt is written from the books; one
+  // to an anläggningstillgång is asked, since 24.5 gives two ways.
+  it('writes the offentliga bidrag principle from the books and asks how a bidrag to an anläggningstillgång is shown', () => {
+    expect(evaluate('pr.bidrag_intakter').status).toBe('not_applicable')
+    const income = evaluate('pr.bidrag_intakter', { publicGrants: true })
+    expect(income.status).toBe('met')
+    expect(income.content).toMatch(/^Offentliga bidrag: Ett offentligt bidrag som inte är förenat med krav på framtida prestation redovisas som intäkt/)
+    const asset = (f: Partial<DisclosureFacts>, choice?: string) =>
+      evaluate('pr.bidrag', f, { 'pr.bidrag': { applies: true, ...(choice ? { choice } : {}) } })
+    expect(asset({}).status).toBe('missing')
+    expect(asset({}, 'forutbetald_intakt').content).toBe(
+      'Offentliga bidrag: Offentliga bidrag som avser förvärv av anläggningstillgångar redovisas som förutbetald intäkt, som förs till resultaträkningen på ett systematiskt sätt över tillgångarnas nyttjandeperiod (K3 punkt 24.5).',
+    )
+    expect(asset({}, 'minskat_anskaffningsvardet').content).toMatch(/^Offentliga bidrag: Offentliga bidrag som avser förvärv av anläggningstillgångar har minskat/)
+    // After the paragraph on bidrag as intäkt it continues it, of the same concept.
+    expect(asset({ publicGrants: true }, 'forutbetald_intakt').content).toMatch(/^Offentliga bidrag som avser förvärv/)
+    expect(evaluate('pr.bidrag', {}, { 'pr.bidrag': { applies: false } }).status).toBe('met')
+  })
+
+  // The reviewer's repro: an uppdrag till fast pris without a reliable
+  // outcome is booked at its reimbursable costs (K3 23.23), so the note says
+  // so; a befarad förlust the register provides for is stated too (23.24,
+  // 23.32).
+  it('states the register’s rule for an uppdrag without a reliable outcome and for a befarad förlust', () => {
+    const contract = (overrides: Partial<ContractInput> = {}): ContractInput => ({
+      id: 'u1',
+      name: 'Uppdrag',
+      kind: 'fast_pris',
+      uppdragsinkomst: 1_000_000,
+      beraknade_totala_utgifter: 800_000,
+      nedlagda_utgifter: 300_000,
+      fakturerat: 200_000,
+      innehallna_belopp: 0,
+      tillforlitligt_utfall: true,
+      fardigstallandegrad_metod: 'utgifter',
+      angiven_fardigstallandegrad: null,
+      ersattningsbara_utgifter: null,
+      upparbetat_lopande: null,
+      vasentligen_fullgjort: false,
+      ...overrides,
+    })
+    // As contractRevenueOnBalansdag reads the register.
+    const fromRegister = (method: ContractRevenueMethod, contracts: ContractInput[]) => {
+      const result = computeContractRevenue(method, contracts, { ...DEFAULT_CONTRACT_REVENUE_ACCOUNTS, revenueAdjustment: '3010' }, {})
+      const facts = collectDisclosureFacts({
+        tbFullRows: [],
+        tbPreClosingRows: [],
+        assets: [],
+        equitySpecification: undefined,
+        equityBelowHalfShareCapital: false,
+        publicCompany: null,
+        fixedAssetNoteFromRegister: false,
+        contractRegister: { contracts, disclosures: contractRevenueDisclosures(result, contracts) },
+      })
+      return { result, content: evaluateRequirement(requirement('pr.intakter_uppdrag'), ctx({ facts })).content ?? '' }
+    }
+    const rule2323 =
+      'Kan det ekonomiska utfallet av ett uppdrag inte beräknas på ett tillförlitligt sätt, redovisas en intäkt endast med belopp som motsvarar de uppkomna uppdragsutgifter som sannolikt kommer att ersättas av beställaren.'
+    const rule2324 =
+      'Är det sannolikt att de totala uppdragsutgifterna kommer att överstiga den totala uppdragsinkomsten från ett uppdrag, redovisas den befarade förlusten som en kostnad oavsett om uppdraget har påbörjats eller inte.'
+
+    const unreliable = fromRegister('successiv', [contract({ tillforlitligt_utfall: false })])
+    expect(unreliable.result.positions[0].upparbetad_intakt).toBe(300_000)
+    expect(unreliable.content).toContain(rule2323)
+    expect(fromRegister('successiv', [contract()]).content).not.toContain(rule2323)
+    // The färdigställandemetod recognises nothing before the work is done.
+    expect(fromRegister('fardigstallande', [contract({ tillforlitligt_utfall: false })]).content).not.toContain(rule2323)
+
+    const loss = contract({ beraknade_totala_utgifter: 1_200_000 })
+    const successivLoss = fromRegister('successiv', [loss])
+    expect(successivLoss.result.positions[0].befarad_forlust).toBeGreaterThan(0)
+    expect(successivLoss.content).toContain(rule2324)
+    expect(fromRegister('fardigstallande', [loss]).content).toContain(rule2324)
+    expect(fromRegister('successiv', [contract()]).content).not.toContain(rule2324)
+  })
+
+  // The reviewer's repro: the nettoomsättning's answer and the register
+  // both said how uppdrag på löpande räkning are recognised.
+  it('says once how uppdrag på löpande räkning are recognised', () => {
+    const runningCount = (content: Array<string | null>) => content.join(' ').match(/på löpande räkning/g)?.length ?? 0
+    const services = { 'pr.intakter': { choice: 'tjanster' } }
+    for (const method of ['successiv', 'fardigstallande'] as const) {
+      const f = { netRevenue: true, contractRevenue: registerFacts({ method, runningAccount: true, completionMethods: ['utgifter'] }) }
+      const both = [evaluate('pr.intakter', f, services), evaluate('pr.intakter_uppdrag', f, services)]
+      expect(runningCount(both.map((e) => e.content))).toBe(1)
+      expect(both[1].content).toMatch(/^Pågående uppdrag: Inkomster från uppdrag till fast pris/)
+      // Goods only: the register's sentence stays.
+      const goods = { 'pr.intakter': { choice: 'varor' } }
+      expect(evaluate('pr.intakter_uppdrag', f, goods).content).toMatch(/Uppdrag på löpande räkning redovisas som intäkt/)
+    }
+    // Only uppdrag på löpande räkning in the register, already described: nothing more to say.
+    const onlyRunning = { netRevenue: true, contractRevenue: registerFacts({ fixedPrice: false, runningAccount: true }) }
+    const none = evaluate('pr.intakter_uppdrag', onlyRunning, services)
+    expect(none.status).toBe('met')
+    expect(none.content).toBeNull()
+    // Without the register, the färdigställandemetod's own choice.
+    const typed = { 'pr.intakter': { choice: 'varor_och_tjanster' }, 'pr.intakter_uppdrag': { choice: 'fardigstallande' } }
+    const typedBoth = [evaluate('pr.intakter', { netRevenue: true, contractsInProgress: 5000 }, typed), evaluate('pr.intakter_uppdrag', { netRevenue: true, contractsInProgress: 5000 }, typed)]
+    expect(runningCount(typedBoth.map((e) => e.content))).toBe(1)
+    expect(typedBoth[1].content).toBe(
+      'Pågående uppdrag: Pågående uppdrag till fast pris redovisas enligt färdigställandemetoden (K3 punkt 23.31): intäkten redovisas när uppdraget i allt väsentligt har slutförts.',
+    )
+  })
+
+  // K3 23.28: a holding company's intäkter are often only utdelning and
+  // ränta, with no nettoomsättning for pr.intakter.
+  it('writes the ränta and utdelning principle from the income the year books, without asking', () => {
+    expect(evaluate('pr.intakter_ranta_utdelning').status).toBe('not_applicable')
+    expect(evaluate('pr.intakter_ranta_utdelning', { financialIncome: { interest: false, dividends: false } }).status).toBe('not_applicable')
+    const general =
+      'redovisas som intäkt när det är sannolikt att de ekonomiska fördelar som är förknippade med transaktionen kommer att tillfalla företaget och inkomsten kan beräknas på ett tillförlitligt sätt.'
+    const both = evaluate('pr.intakter_ranta_utdelning', { financialIncome: { interest: true, dividends: true } })
+    expect(both.status).toBe('met')
+    expect(both.producer).toBe('generated')
+    expect(both.concept).toBe('RedovisningsprinciperIntakterRantaRoyaltyUtdelning')
+    expect(both.content).toBe(
+      `Ränta och utdelning: Ränta och utdelning ${general} Ränta redovisas som intäkt enligt effektivräntemetoden. Utdelning redovisas när ägarens rätt att erhålla betalning har säkerställts.`,
+    )
+    expect(evaluate('pr.intakter_ranta_utdelning', { financialIncome: { interest: false, dividends: true } }).content).toBe(
+      `Utdelning: Utdelning ${general} Utdelning redovisas när ägarens rätt att erhålla betalning har säkerställts.`,
+    )
+    expect(evaluate('pr.intakter_ranta_utdelning', { financialIncome: { interest: true, dividends: false } }).content).toBe(
+      `Ränta: Ränta ${general} Ränta redovisas som intäkt enligt effektivräntemetoden.`,
+    )
+    // Right after the uppdrag among the principles.
+    const ids = DISCLOSURE_REQUIREMENTS.filter((r) => r.placement === 'principles').map((r) => r.id)
+    expect(ids.indexOf('pr.intakter_ranta_utdelning')).toBe(ids.indexOf('pr.intakter_uppdrag') + 1)
+  })
+
+  // The reviewer's repro: a company with only 8012 and 8310 had no intäkter
+  // principle and no completeness issue for one.
+  it('gives a holding company with only utdelning and ränta its intäkter principle and nothing to answer', () => {
+    const credit = (account_number: string, amount: number) => ({
+      account_number,
+      opening_debit: 0,
+      opening_credit: 0,
+      period_debit: 0,
+      period_credit: amount,
+      closing_debit: 0,
+      closing_credit: amount,
+    })
+    const rows = [credit('8012', 400_000), credit('8310', 1_200)]
+    const holding = collectDisclosureFacts({
+      tbFullRows: rows,
+      tbPreClosingRows: rows,
+      assets: [],
+      equitySpecification: undefined,
+      equityBelowHalfShareCapital: false,
+      publicCompany: null,
+      fixedAssetNoteFromRegister: false,
+      isDividendAccount: isReceivedDividendAccount,
+    })
+    const evaluations = evaluateDisclosures(ctx({ facts: holding }))
+    const byId = (id: string) => evaluations.find((e) => e.id === id)
+    expect(byId('pr.intakter')?.status).toBe('not_applicable')
+    expect(byId('pr.intakter_ranta_utdelning')?.status).toBe('met')
+    expect(byId('pr.intakter_ranta_utdelning')?.content).toMatch(/^Ränta och utdelning: /)
+    expect(disclosureIssues(evaluations).map((issue) => issue.code)).not.toContain('AR-K3-PRINCIPLES-INTEREST-DIVIDENDS')
+  })
+
+  it('defines the flerårsöversikt’s key ratios last among the principles, always', () => {
+    const e = evaluate('pr.nyckeltal')
+    expect(e.status).toBe('met')
+    expect(e.concept).toBe('Nyckeltalsdefinitioner')
+    expect(e.content).toBe(keyRatioDefinitions())
+    const principles = DISCLOSURE_REQUIREMENTS.filter((r) => r.placement === 'principles')
+    expect(principles[principles.length - 1].id).toBe('pr.nyckeltal')
+  })
+})
+
 describe('normalizeDisclosureAnswers', () => {
   it('keeps known ids and the four answer fields only', () => {
     expect(
@@ -484,8 +914,10 @@ describe('collectDisclosureFacts', () => {
   })
 
   it('reads the balances the requirements key on', () => {
+    const rows = [row('1070', 50000), row('1460', 1200), row('1470', 300), row('2094', 0, 100), row('1310', 1000), row('1370', 400)]
     const f = collectDisclosureFacts({
-      tbFullRows: [row('1070', 50000), row('1460', 1200), row('1470', 300), row('2094', 0, 100), row('1310', 1000), row('1370', 400)],
+      tbFullRows: rows,
+      tbPreClosingRows: rows,
       assets: [{ category: 'building', disposed_at: null }],
       equitySpecification: undefined,
       equityBelowHalfShareCapital: false,
@@ -510,6 +942,7 @@ describe('collectDisclosureFacts', () => {
     const read = (equitySpecification: EquitySpecification | undefined, transition?: K3TransitionForYear | null) =>
       collectDisclosureFacts({
         tbFullRows: [],
+        tbPreClosingRows: [],
         assets: [],
         equitySpecification,
         equityBelowHalfShareCapital: false,
@@ -522,6 +955,174 @@ describe('collectDisclosureFacts', () => {
     // The transition is carried as read; absent when not read (a K2 report).
     expect(read(spec, null).transition).toBeNull()
     expect('transition' in read(spec)).toBe(false)
+  })
+
+  const input = (rows: ReturnType<typeof row>[], extra: Partial<Parameters<typeof collectDisclosureFacts>[0]> = {}) =>
+    collectDisclosureFacts({
+      tbFullRows: rows,
+      tbPreClosingRows: rows,
+      assets: [],
+      equitySpecification: undefined,
+      equityBelowHalfShareCapital: false,
+      publicCompany: null,
+      fixedAssetNoteFromRegister: false,
+      ...extra,
+    })
+  const opening = (account_number: string, amount: number) => ({ ...row(account_number, amount), opening_debit: amount > 0 ? amount : 0, opening_credit: amount < 0 ? -amount : 0 })
+
+  it('reads nettoomsättning and offentliga bidrag booked in the year, not an opening balance', () => {
+    expect(input([{ ...row('3010', -100_000), period_credit: 100_000 }]).netRevenue).toBe(true)
+    expect(input([opening('3010', -100_000)]).netRevenue).toBe(false)
+    expect(input([]).netRevenue).toBe(false)
+    const grants = { publicGrantAccounts: [PUBLIC_GRANT_ACCOUNT_RANGE] }
+    expect(input([{ ...row('3985', 0), period_credit: 40_000 }], grants).publicGrants).toBe(true)
+    expect(input([{ ...row('3990', 0), period_credit: 40_000 }], grants).publicGrants).toBe(false)
+    expect(input([opening('3980', -40_000)], grants).publicGrants).toBe(false)
+    // Read only with the accounts the server hands in.
+    expect('publicGrants' in input([{ ...row('3985', 0), period_credit: 40_000 }])).toBe(false)
+  })
+
+  it('reads the pensions the books show', () => {
+    const booked = (account_number: string) => ({ ...row(account_number, 0), period_debit: 10_000 })
+    expect(input([]).pensions).toBe('none')
+    expect(input([booked('7410'), booked('7412')]).pensions).toBe('premiums')
+    // The gruppkonto says nothing of the plan; a pension debt or other pension cost is not a premium.
+    expect(input([booked('7400')]).pensions).toBe('other')
+    expect(input([booked('7410'), booked('7420')]).pensions).toBe('other')
+    expect(input([booked('7410'), opening('2210', -50_000)]).pensions).toBe('other')
+    expect(input([opening('2230', -50_000)]).pensions).toBe('other')
+  })
+
+  // K3 18.7: the model the company recorded, never one read from the
+  // balances (1010-1019 also holds purchased licences, 2089 is the fund).
+  it('reads the development model from what the company recorded only', () => {
+    expect(input([]).developmentModel).toBeUndefined()
+    expect(input([], { developmentExpenditureModel: null }).developmentModel).toBeUndefined()
+    expect(input([], { developmentExpenditureModel: 'expense' }).developmentModel).toBe('kostnadsforingsmodellen')
+    expect(input([], { developmentExpenditureModel: 'capitalise' }).developmentModel).toBe('aktiveringsmodellen')
+    expect(input([row('1012', 60_000)], { developmentExpenditureModel: 'expense' }).developmentModel).toBe('kostnadsforingsmodellen')
+    expect(input([row('1012', 60_000)]).developmentModel).toBeUndefined()
+    expect(input([opening('2089', -30_000)]).developmentModel).toBeUndefined()
+    // Written off in full: 1010 and its accumulated amortisation 1019.
+    expect(input([opening('1010', 100_000), opening('1019', -100_000)]).developmentModel).toBeUndefined()
+    expect('ownDevelopment' in input([])).toBe(false)
+    expect(input([], { ownDevelopment: true }).ownDevelopment).toBe(true)
+  })
+
+  it('carries the impairments and the register only when they were read', () => {
+    expect('impairments' in input([])).toBe(false)
+    expect(input([], { impairments: true }).impairments).toBe(true)
+    expect('shareImpairments' in input([])).toBe(false)
+    expect(input([], { shareImpairments: true }).shareImpairments).toBe(true)
+    expect('contractRevenue' in input([])).toBe(false)
+    expect(input([], { contractRegister: null }).contractRevenue).toBeNull()
+    const disclosures = { principle: 'successiv' as const, completionMethods: ['utgifter' as const], befarade_forluster: 0 }
+    const fixed = { kind: 'fast_pris' as const, tillforlitligt_utfall: true }
+    const running = { kind: 'lopande_rakning' as const, tillforlitligt_utfall: true }
+    expect(input([], { contractRegister: { contracts: [], disclosures } }).contractRevenue).toBeNull()
+    expect(input([], { contractRegister: { contracts: [fixed, running], disclosures } }).contractRevenue).toEqual({
+      method: 'successiv',
+      fixedPrice: true,
+      runningAccount: true,
+      completionMethods: ['utgifter'],
+      unreliableOutcome: false,
+      lossProvision: false,
+    })
+    expect(input([], { contractRegister: { contracts: [running], disclosures } }).contractRevenue).toMatchObject({
+      fixedPrice: false,
+      runningAccount: true,
+    })
+    // 23.23 for an uppdrag till fast pris only, under successiv vinstavräkning only.
+    const unreliable = { kind: 'fast_pris' as const, tillforlitligt_utfall: false }
+    expect(input([], { contractRegister: { contracts: [unreliable], disclosures } }).contractRevenue?.unreliableOutcome).toBe(true)
+    expect(
+      input([], { contractRegister: { contracts: [{ ...running, tillforlitligt_utfall: false }], disclosures } }).contractRevenue
+        ?.unreliableOutcome,
+    ).toBe(false)
+    expect(
+      input([], { contractRegister: { contracts: [unreliable], disclosures: { ...disclosures, principle: 'fardigstallande' } } })
+        .contractRevenue?.unreliableOutcome,
+    ).toBe(false)
+    expect(
+      input([], { contractRegister: { contracts: [fixed], disclosures: { ...disclosures, befarade_forluster: 20_000 } } })
+        .contractRevenue?.lossProvision,
+    ).toBe(true)
+  })
+
+  // K3 23.28: ränta and utdelning the year books as income; a cost among the
+  // ränteintäkter accounts (8255 avkastningsskatt) is not income.
+  it('reads the ränta and utdelning booked as income, with the dividend accounts the server hands in', () => {
+    const credit = (account_number: string, amount: number) => ({ ...row(account_number, 0), period_credit: amount })
+    const debit = (account_number: string, amount: number) => ({ ...row(account_number, 0), period_debit: amount })
+    const dividends = { isDividendAccount: isReceivedDividendAccount }
+    expect('financialIncome' in input([credit('8310', 500)])).toBe(false)
+    expect(input([], dividends).financialIncome).toEqual({ interest: false, dividends: false })
+    expect(input([credit('8012', 200_000), credit('8310', 500)], dividends).financialIncome).toEqual({ interest: true, dividends: true })
+    expect(input([credit('8314', 12)], dividends).financialIncome).toEqual({ interest: true, dividends: false })
+    expect(input([debit('8255', 3_000)], dividends).financialIncome).toEqual({ interest: false, dividends: false })
+    // An emissionsinsats brings no cash and is no dividend (the kassaflödesanalys's reading).
+    expect(input([credit('8016', 5_000)], dividends).financialIncome).toEqual({ interest: false, dividends: false })
+    expect(input([credit('8210', 1_000)], dividends).financialIncome?.dividends).toBe(true)
+  })
+
+  // A closed year: the full trial balance carries the resultatavslut, which
+  // books every result account back to zero against 2099 (year-end-service),
+  // as generateTrialBalance reads it with closingEntry 'include'; the
+  // reviewer's repro read the holding company's ränta and utdelning as none
+  // once its year was closed. What the year booked on the result accounts is
+  // read without it ('exclude-final').
+  it('reads what the year booked on the result accounts in a closed year as in an open one', () => {
+    // The year's verifikat, debit positive.
+    const year: ReadonlyArray<readonly [string, number]> = [
+      ['3010', -300_000],
+      ['3985', -40_000],
+      ['7411', 20_000],
+      ['8012', -500_000],
+      ['8310', -2_000],
+      ['1930', 822_000],
+    ]
+    const resultatavslut = year.filter(([account]) => account >= '3000').map(([account, amount]) => [account, -amount] as const)
+    const result = resultatavslut.reduce((sum, [, amount]) => sum + amount, 0)
+    const rowsOf = (entries: ReadonlyArray<readonly [string, number]>) => {
+      const sums: AccountSums = new Map()
+      for (const [account, amount] of entries) addActivity(sums, account, Math.max(amount, 0), Math.max(-amount, 0))
+      return buildTrialBalanceRows(new Map(), sums, new Map())
+    }
+    const preClosing = rowsOf(year)
+    const full = rowsOf([...year, ...resultatavslut, ['2099', -result]])
+    const read = (tbFullRows: typeof full, tbPreClosingRows: typeof full) =>
+      collectDisclosureFacts({
+        tbFullRows,
+        tbPreClosingRows,
+        assets: [],
+        equitySpecification: undefined,
+        equityBelowHalfShareCapital: false,
+        publicCompany: null,
+        fixedAssetNoteFromRegister: false,
+        publicGrantAccounts: [PUBLIC_GRANT_ACCOUNT_RANGE],
+        isDividendAccount: isReceivedDividendAccount,
+      })
+    const fromResultAccounts = ({ netRevenue, publicGrants, pensions, financialIncome }: DisclosureFacts) => ({
+      netRevenue,
+      publicGrants,
+      pensions,
+      financialIncome,
+    })
+    const closed = read(full, preClosing)
+    expect(fromResultAccounts(closed)).toEqual({
+      netRevenue: true,
+      publicGrants: true,
+      pensions: 'premiums',
+      financialIncome: { interest: true, dividends: true },
+    })
+    expect(fromResultAccounts(closed)).toEqual(fromResultAccounts(read(preClosing, preClosing)))
+    // The full trial balance shows no net amount on them once the year is closed.
+    expect(read(full, full).financialIncome).toEqual({ interest: false, dividends: false })
+    const evaluations = evaluateDisclosures(ctx({ facts: closed }))
+    expect(evaluations.find((e) => e.id === 'pr.intakter_ranta_utdelning')?.content).toMatch(/^Ränta och utdelning: /)
+    expect(evaluations.find((e) => e.id === 'pr.intakter')?.applicability).toBe('applies')
+    expect(evaluations.find((e) => e.id === 'pr.bidrag_intakter')?.content).toMatch(/^Offentliga bidrag: /)
+    expect(evaluations.find((e) => e.id === 'pr.ersattningar')?.applicability).toBe('applies')
   })
 
   it('names the assets that often carry temporary differences, for the profile question', () => {

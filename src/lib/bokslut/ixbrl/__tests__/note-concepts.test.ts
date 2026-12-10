@@ -61,7 +61,21 @@ describe('the concepts the K3 notes carry', () => {
   })
 
   it('give each principle and note of the matrix a concept of its own, none of note 1’s own', () => {
-    expect(new Set(matrixConcepts).size).toBe(matrixConcepts.length)
+    // Entries that share a concept stand next to each other in the matrix, so
+    // when both are printed they are one fact (renderConceptTexts): offentliga
+    // bidrag as intäkt and to anläggningstillgångar.
+    const entries = DISCLOSURE_REQUIREMENTS.filter((entry) => entry.placement !== 'management_report' && entry.concept)
+    const runs = entries.filter((entry, index) => index === 0 || entries[index - 1].concept !== entry.concept)
+    const runConcepts = runs.map((entry) => entry.concept)
+    expect(new Set(runConcepts).size).toBe(runConcepts.length)
+    for (const concept of matrixConcepts) {
+      const at = DISCLOSURE_REQUIREMENTS.flatMap((entry, index) => (entry.concept === concept ? [index] : []))
+      expect(at[at.length - 1] - at[0], concept).toBe(at.length - 1)
+    }
+    expect(DISCLOSURE_REQUIREMENTS.filter((entry) => entry.concept === 'RedovisningsprinciperOffentligaBidrag').map((entry) => entry.id)).toEqual([
+      'pr.bidrag_intakter',
+      'pr.bidrag',
+    ])
     for (const concept of matrixConcepts) expect(note1Concepts.has(concept), concept).toBe(false)
   })
 })

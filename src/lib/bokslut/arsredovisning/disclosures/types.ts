@@ -131,6 +131,15 @@ export interface DisclosureRequirement {
     message: string
     when: (ctx: DisclosureContext, answer: DisclosureAnswer) => boolean
   }
+  /**
+   * What the company recorded disagrees with itself (a register against a
+   * setting, or the books or a setting against the answer here): the message
+   * that asks the person to settle it, or null. While there is one the
+   * requirement is missing with it and prints nothing, whatever the answer:
+   * neither record is picked. An answer that the requirement does not apply
+   * comes first.
+   */
+  conflict?: (ctx: DisclosureContext, answer: DisclosureAnswer) => string | null
   /** Why the requirement cannot be met yet, in the user's words (unmet). */
   missingMessage: string
 }
@@ -160,4 +169,12 @@ export interface DisclosureEvaluation {
   hint: string | null
   /** Met by an existing field or check (the matrix lists it, the editor does not ask). */
   existing: string | null
+  /**
+   * A question or text met from the books, a register or a setting instead
+   * (satisfiedByFacts) on a requirement that applies without asking: the
+   * editor does not ask what the document already says. Absent otherwise,
+   * also for a requirement that asks whether it applies, so its answer
+   * stays where it can be changed.
+   */
+  from_facts?: true
 }

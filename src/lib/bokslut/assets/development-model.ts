@@ -52,14 +52,33 @@ export async function getDevelopmentModel(
   ])
   if (error) throw new Error(`Kunde inte läsa redovisningsprinciperna: ${error.message}`)
   const row = data as { accounting_framework?: string | null; development_expenditure_model?: string | null } | null
-  const model = row?.development_expenditure_model
   const k3 = years.length === 0
     ? row?.accounting_framework === 'k3'
     : years.some((year) => !year.is_closed && !year.locked_at && year.framework === 'k3')
   return {
-    model: model === 'expense' || model === 'capitalise' ? model : null,
+    model: developmentModelOf(row?.development_expenditure_model),
     framework: k3 ? 'k3' : 'k2',
   }
+}
+
+/** The stored column as a model: null when none is recorded. */
+function developmentModelOf(value: string | null | undefined): DevelopmentModel | null {
+  return value === 'expense' || value === 'capitalise' ? value : null
+}
+
+/**
+ * The model recorded on the company alone, null when none is: what the K3
+ * principles note reads (K3 18.7, 18.28 kommentar), with no judgement of
+ * which years report under K3 (the årsredovisning is built for one K3 year).
+ */
+export async function readDevelopmentModel(supabase: SupabaseClient, companyId: string): Promise<DevelopmentModel | null> {
+  const { data, error } = await supabase
+    .from('companies')
+    .select('development_expenditure_model')
+    .eq('id', companyId)
+    .maybeSingle()
+  if (error) throw new Error(`Kunde inte läsa redovisningsprinciperna: ${error.message}`)
+  return developmentModelOf((data as { development_expenditure_model?: string | null } | null)?.development_expenditure_model)
 }
 
 /**

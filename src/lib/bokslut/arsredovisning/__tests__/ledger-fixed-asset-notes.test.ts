@@ -5,6 +5,8 @@ import {
   grossMovementsByPost,
   grossOpeningsByPost,
   hasBothWriteDownMovements,
+  holdsFixedAssetImpairments,
+  holdsShareImpairments,
   tangibleImpairmentBalance,
   withoutInternalMovements,
   writeDownsOutsideRegisterByPost,
@@ -103,6 +105,40 @@ describe('impairments of intangible and tangible fixed assets', () => {
 
 // K2: the table of a post shows every nedskrivning of the post, so what the
 // ledger holds beyond the register is summed per post, not judged per account.
+// What decides the K3 principle for nedskrivningar (pr.nedskrivningar).
+describe('holdsFixedAssetImpairments', () => {
+  it('reads an impairment account of an immateriell or materiell anläggningstillgång held at the start of the year or moved in it', () => {
+    expect(holdsFixedAssetImpairments([row('1118', 'Ackumulerade nedskrivningar på byggnader', -40000, 0, 0)])).toBe(true)
+    expect(holdsFixedAssetImpairments([row('1078', 'Ackumulerade nedskrivningar av goodwill', 0, 0, 25000)])).toBe(true)
+    expect(holdsFixedAssetImpairments([row('1219', 'Ackumulerade avskrivningar på maskiner', -40000, 0, 8000)])).toBe(false)
+    expect(holdsFixedAssetImpairments([row('1218', 'Ackumulerade nedskrivningar på maskiner', 0, 0, 0)])).toBe(false)
+    expect(holdsFixedAssetImpairments([])).toBe(false)
+  })
+
+  it('does not read the finansiella anläggningstillgångar, which holdsShareImpairments reads', () => {
+    expect(holdsFixedAssetImpairments([row('1318', 'Ackumulerade nedskrivningar av andelar i koncernföretag', -20000, 0, 10000)])).toBe(false)
+  })
+})
+
+// K3 27.1 c: of the finansiella anläggningstillgångar, chapter 27 covers
+// andelar i dotter-, intresse- och gemensamt styrda företag only.
+describe('holdsShareImpairments', () => {
+  it('reads an impairment account of andelar i koncern-, intresse- or gemensamt styrda företag held at the start of the year or moved in it', () => {
+    expect(holdsShareImpairments([row('1318', 'Ackumulerade nedskrivningar av andelar i koncernföretag', -20000, 0, 0)])).toBe(true)
+    expect(holdsShareImpairments([row('1332', 'Ackumulerade nedskrivningar av andelar i intresseföretag', 0, 0, 15000)])).toBe(true)
+    expect(holdsShareImpairments([row('1334', 'Ackumulerade nedskrivningar av andelar i gemensamt styrda företag', -5000, 0, 0)])).toBe(true)
+    expect(holdsShareImpairments([row('1318', 'Ackumulerade nedskrivningar av andelar i koncernföretag', 0, 0, 0)])).toBe(false)
+    expect(holdsShareImpairments([row('1310', 'Andelar i koncernföretag', 100000, 0, 0)])).toBe(false)
+    expect(holdsShareImpairments([])).toBe(false)
+  })
+
+  it('leaves the finansiella anläggningstillgångar chapter 11 values, and the immateriella and materiella', () => {
+    expect(holdsShareImpairments([row('1337', 'Ackumulerade nedskrivningar av andelar i övriga företag som det finns ett ägarintresse i', -5000, 0, 0)])).toBe(false)
+    expect(holdsShareImpairments([row('1358', 'Ackumulerade nedskrivningar av andra långfristiga värdepappersinnehav', -5000, 0, 0)])).toBe(false)
+    expect(holdsShareImpairments([row('1118', 'Ackumulerade nedskrivningar på byggnader', -40000, 0, 0)])).toBe(false)
+  })
+})
+
 describe('writeDownsOutsideRegisterByPost', () => {
   const postOf = (account: string) => (account >= '1100' && account < '1200' ? 'ByggnaderMark' : account >= '1200' && account < '1300' ? 'Inventarier' : null)
   const registered = new Map([['1118', { opening: 100_000, writtenDown: 50_000, reversed: 20_000, disposed: 0, closing: 130_000 }]])

@@ -25,7 +25,8 @@ vi.mock('@/lib/reports/trial-balance', () => ({
 vi.mock('@/lib/reports/kassaflodesanalys', () => ({
   generateKassaflodesanalysWithStatement: vi.fn(),
 }))
-vi.mock('@/lib/bokslut/assets/asset-service', () => ({
+vi.mock('@/lib/bokslut/assets/asset-service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bokslut/assets/asset-service')>()),
   listAssets: vi.fn().mockResolvedValue([]),
 }))
 const mockFetchAllRows = vi.hoisted(() => vi.fn())
@@ -107,6 +108,10 @@ function makeSupabase(opts: {
   deferredTaxVouchers?: unknown[]
   /** The company's k3_transitions row, as loadK3TransitionForYear reads it; none unless planted. */
   k3Transition?: Record<string, unknown> | null
+  /** companies.development_expenditure_model; none recorded unless planted. */
+  developmentModel?: 'expense' | 'capitalise'
+  /** The pågående arbeten register (contract_revenue_settings and _contracts); empty unless planted. */
+  contractRevenue?: { settings: { method: 'successiv' | 'fardigstallande'; revenue_account: string }; contracts: unknown[] }
 }): ChainableMock {
   const from = vi.fn((table: string) => {
     if (table === 'k3_transitions') {
@@ -115,6 +120,22 @@ function makeSupabase(opts: {
           eq: () => ({ maybeSingle: () => Promise.resolve({ data: opts.k3Transition ?? null, error: null }) }),
         }),
       }
+    }
+    if (table === 'contract_revenue_settings') {
+      const query = {
+        select: () => query,
+        eq: () => query,
+        maybeSingle: () => Promise.resolve({ data: opts.contractRevenue?.settings ?? null, error: null }),
+      }
+      return query
+    }
+    if (table === 'contract_revenue_contracts') {
+      const query = {
+        select: () => query,
+        eq: () => query,
+        order: () => Promise.resolve({ data: opts.contractRevenue?.contracts ?? [], error: null }),
+      }
+      return query
     }
     if (table === 'sie_imports') {
       // whereSieImportInPlace(select().eq(company_id)).in(fiscal_period_id)
@@ -251,6 +272,7 @@ function makeSupabase(opts: {
                 data: {
                   entity_type: opts.entityType ?? 'aktiebolag',
                   accounting_framework: opts.accountingFramework,
+                  ...(opts.developmentModel ? { development_expenditure_model: opts.developmentModel } : {}),
                 },
                 error: null,
               }),
@@ -1078,6 +1100,138 @@ describe('buildArsredovisningData: K3', () => {
         /finns ännu inte i mallen och behöver kompletteras manuellt/.test(w),
       ),
     ).toBeUndefined()
+  })
+
+  // Note 1's principles are built from the company's facts (K3 8.3): the
+  // model recorded for own development (18.7), the register's uppdrag for
+  // the balansdag (23.29), the year's nedskrivningar (27) and the
+  // finansiella instrument the books hold (11).
+  describe('the facts note 1 is built from', () => {
+    const tbRow = (account_number: string, account_name: string, opening: number, closing: number) => ({
+      account_number,
+      account_name,
+      account_class: Number(account_number[0]),
+      opening_debit: opening > 0 ? opening : 0,
+      opening_credit: opening < 0 ? -opening : 0,
+      period_debit: closing - opening > 0 ? closing - opening : 0,
+      period_credit: closing - opening < 0 ? opening - closing : 0,
+      closing_debit: closing > 0 ? closing : 0,
+      closing_credit: closing < 0 ? -closing : 0,
+    })
+    const contract = (overrides: Record<string, unknown> = {}) => ({
+      id: 'c1',
+      company_id: 'co1',
+      name: 'Ombyggnad',
+      kind: 'fast_pris',
+      figures_as_of: '2025-12-31',
+      contract_value: '1000000.00',
+      expected_total_cost: '800000.00',
+      costs_to_date: '400000.00',
+      billed_to_date: '300000.00',
+      retained_amounts: '0',
+      reliable_outcome: true,
+      grade_method: 'utgifter',
+      stated_grade: null,
+      reimbursable_costs: null,
+      value_worked: null,
+      substantially_complete: false,
+      ...overrides,
+    })
+
+    it("reads the company's development model, the register for the balansdag, the year's nedskrivningar and offentliga bidrag", async () => {
+      mockedTrialBalance.mockResolvedValue({
+        rows: [
+          tbRow('1118', 'Ackumulerade nedskrivningar på byggnader', -40_000, -40_000),
+          tbRow('3985', 'Erhållna statliga bidrag', 0, -40_000),
+        ],
+        totalDebit: 0,
+        totalCredit: 0,
+        isBalanced: true,
+      })
+      const supabase = makeSupabase({
+        accountingFramework: 'k3',
+        developmentModel: 'expense',
+        contractRevenue: {
+          settings: { method: 'successiv', revenue_account: '3090' },
+          contracts: [contract(), contract({ id: 'c2', name: 'Tak', figures_as_of: '2024-12-31', grade_method: 'fysisk' })],
+        },
+      })
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      const build = await buildArsredovisningReport(supabase, 'co1', 'fp1')
+      expect(build.k3?.facts).toMatchObject({
+        developmentModel: 'kostnadsforingsmodellen',
+        impairments: true,
+        publicGrants: true,
+        contractRevenue: { method: 'successiv', fixedPrice: true, runningAccount: false, completionMethods: ['utgifter'] },
+      })
+    })
+
+    // A closed year: the full trial balance (closingEntry 'include') carries
+    // the resultatavslut, which books every result account back to zero
+    // against 2099. What the year booked on them is read without it.
+    it('reads what the year booked on the result accounts in a closed year, before the resultatavslut', async () => {
+      const year = [
+        tbRow('3010', 'Försäljning', 0, -300_000),
+        tbRow('3985', 'Erhållna statliga bidrag', 0, -40_000),
+        tbRow('7411', 'Premier för kollektiva pensionsförsäkringar', 0, 20_000),
+        tbRow('8012', 'Utdelning på andelar i dotterföretag', 0, -500_000),
+        tbRow('8310', 'Ränteintäkter från omsättningstillgångar', 0, -2_000),
+      ]
+      // The resultatavslut moves each account the other way by what the year booked on it.
+      const closed = year.map((row) => {
+        const booked = row.period_debit + row.period_credit
+        return { ...row, period_debit: booked, period_credit: booked, closing_debit: 0, closing_credit: 0 }
+      })
+      mockedTrialBalance.mockImplementation(async (_client, _companyId, _periodId, opts) => ({
+        rows: opts?.closingEntry === 'include' ? [...closed, tbRow('2099', 'Årets resultat', 0, -822_000)] : year,
+        totalDebit: 0,
+        totalCredit: 0,
+        isBalanced: true,
+      }))
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      const build = await buildArsredovisningReport(makeSupabase({ accountingFramework: 'k3' }), 'co1', 'fp1')
+      expect(build.k3?.facts).toMatchObject({
+        netRevenue: true,
+        publicGrants: true,
+        pensions: 'premiums',
+        financialIncome: { interest: true, dividends: true },
+      })
+    })
+
+    it('leaves the model unknown and the register empty when neither holds anything', async () => {
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      const build = await buildArsredovisningReport(makeSupabase({ accountingFramework: 'k3' }), 'co1', 'fp1')
+      expect(build.k3?.facts.developmentModel).toBeUndefined()
+      expect(build.k3?.facts.contractRevenue).toBeNull()
+      expect(build.k3?.facts.impairments).toBe(false)
+      expect(build.k3?.facts.publicGrants).toBe(false)
+    })
+
+    it('reads none of it for a K2 report', async () => {
+      const supabase = makeSupabase({ accountingFramework: 'k2' })
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      await buildArsredovisningReport(supabase, 'co1', 'fp1')
+      const tables = supabase.from.mock.calls.map(([table]) => table)
+      expect(tables).not.toContain('contract_revenue_settings')
+      expect(tables).not.toContain('contract_revenue_contracts')
+    })
+
+    it('names in note 1 the finansiella instrument the books hold', async () => {
+      mockedTrialBalance.mockResolvedValue({
+        rows: [tbRow('1510', 'Kundfordringar', 0, 25_000), tbRow('2350', 'Andra långfristiga skulder till kreditinstitut', -100_000, -80_000)],
+        totalDebit: 0,
+        totalCredit: 0,
+        isBalanced: true,
+      })
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      const data = await buildArsredovisningData(makeSupabase({ accountingFramework: 'k3' }), 'co1', 'fp1')
+      const principles = data.noter.find((note) => note.key === 'redovisningsprinciper')
+      const instruments = principles?.conceptTexts?.find((part) => part.concept === 'RedovisningsprinciperFinansiellaInstrument')?.text
+      expect(instruments).toContain('Kundfordringar värderas till det belopp som beräknas inflyta, med hänsyn till befarade förluster.')
+      expect(instruments).toContain('Långfristiga skulder värderas till upplupet anskaffningsvärde.')
+      expect(instruments).not.toContain('Kortfristiga placeringar')
+      expect(instruments).not.toContain('Långfristiga fordringar')
+    })
   })
 })
 

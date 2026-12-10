@@ -15,6 +15,7 @@ import { ContractRevenueRefusedError } from '@/lib/bookkeeping/errors'
 import {
   ContractRevenueError,
   bookContractRevenueYear,
+  contractRevenueOnBalansdag,
   deleteContractRevenueSettings,
   previewContractRevenueYear,
   saveContractRevenueSettings,
@@ -263,5 +264,38 @@ describe('previewContractRevenueYear', () => {
       expect.objectContaining({ account_number: '1620', debit_amount: 100_000 }),
       expect.objectContaining({ account_number: '3090', credit_amount: 100_000 }),
     ])
+  })
+})
+
+// What the årsredovisning's principle for pågående uppdrag reads (K3 23.29).
+describe('contractRevenueOnBalansdag', () => {
+  const read = () => contractRevenueOnBalansdag(mock.supabase as never, 'company-1', '2026-12-31')
+
+  it('gives the uppdrag stated for the balansdag, with the method and the measures of those in progress', async () => {
+    mock.enqueueMany([
+      { data: SETTINGS },
+      {
+        data: [
+          contract(),
+          contract({ id: 'c2', name: 'Fasad', grade_method: 'fysisk' }),
+          contract({ id: 'c3', name: 'Klar', grade_method: 'undersokning', substantially_complete: true }),
+          contract({ id: 'c4', name: 'Löpande', kind: 'lopande_rakning' }),
+          contract({ id: 'c5', name: 'Tak', figures_as_of: '2025-12-31', grade_method: 'undersokning' }),
+        ],
+      },
+    ])
+    const register = await read()
+    expect(register?.contracts.map((c) => c.id)).toEqual(['c1', 'c2', 'c3', 'c4'])
+    expect(register?.disclosures.principle).toBe('successiv')
+    // c3 is väsentligen fullgjort and c5 stated for another day: neither measure is in use.
+    expect(register?.disclosures.completionMethods).toEqual(['utgifter', 'fysisk'])
+    expect(postingPort.draftJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('is null without a method, or without an uppdrag stated for the balansdag', async () => {
+    mock.enqueueMany([{ data: null }, { data: [contract()] }])
+    expect(await read()).toBeNull()
+    mock.enqueueMany([{ data: SETTINGS }, { data: [contract({ figures_as_of: '2025-12-31' })] }])
+    expect(await read()).toBeNull()
   })
 })
