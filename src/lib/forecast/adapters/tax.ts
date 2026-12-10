@@ -29,9 +29,10 @@
  * they land on the skattekonto, not in the bank.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { hasEnded } from '@/lib/dates/iso'
+import { addDaysIso, hasEnded } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
 import { resolveSkattekontoSource } from '@/lib/payments/orders/skattekonto-sources'
+import { SKATTEKONTO_CREDIT_WINDOW_DAYS, type SkattekontoCredit } from '@/lib/payments/orders/skattekonto-underway'
 import { getAgiPaymentDueDate, TAX_DEADLINE_CONFIGS, type CompanySettingsForDeadlines } from '@/lib/tax/deadline-config'
 import { getNextBankingDay } from '@/lib/tax/swedish-holidays'
 import { vatPeriodDeadline } from '@/lib/vat/filing-record-store'
@@ -213,6 +214,8 @@ export interface LoadedTaxInputs {
   synced: boolean
   saldo: number
   snapshotFetchedAtMs: number | null
+  /** Deposits Skatteverket booked in the last SKATTEKONTO_CREDIT_WINDOW_DAYS (skattekontoPaymentsCovering); absent is not known. */
+  skattekontoCredits?: SkattekontoCredit[]
   upcoming: UpcomingSkattekontoRow[]
   fSkattMonthly: number | null
   fSkattDueDates: string[]
@@ -345,7 +348,7 @@ export async function loadTaxInputs(
   window: ForecastWindow,
   options: LoadTaxInputsOptions = {},
 ): Promise<LoadedTaxInputs> {
-  const [settingsRes, snapshotRes, upcomingRes] = await Promise.all([
+  const [settingsRes, snapshotRes, upcomingRes, creditsRes] = await Promise.all([
     supabase
       .from('company_settings')
       .select('vat_registered, moms_period, vat_taxable_base_over_40m, preliminary_tax_monthly, preliminary_tax_first_due_date')
@@ -363,8 +366,16 @@ export async function loadTaxInputs(
       .select('transaktionsdatum, forfallodatum, belopp_skatteverket, transaktionstext')
       .eq('company_id', companyId)
       .eq('status', 'upcoming'),
+    // Deposits Skatteverket booked lately: a payment the bank executed covers until its own is among them.
+    supabase
+      .from('skattekonto_transactions')
+      .select('transaktionsdatum, belopp_skatteverket')
+      .eq('company_id', companyId)
+      .eq('status', 'booked')
+      .gt('belopp_skatteverket', 0)
+      .gte('transaktionsdatum', addDaysIso(window.today, -SKATTEKONTO_CREDIT_WINDOW_DAYS)),
   ])
-  for (const res of [settingsRes, snapshotRes, upcomingRes]) {
+  for (const res of [settingsRes, snapshotRes, upcomingRes, creditsRes]) {
     if (res.error) throw Object.assign(new Error(`tax read failed: ${res.error.message}`), { code: res.error.code })
   }
   const settings = (settingsRes.data ?? {
@@ -404,6 +415,7 @@ export async function loadTaxInputs(
     synced,
     saldo: synced ? roundOre(rawSaldo) : 0,
     snapshotFetchedAtMs: fetchedAtMs,
+    skattekontoCredits: (creditsRes.data ?? []) as SkattekontoCredit[],
     upcoming: ((upcomingRes.data ?? []) as Array<{
       transaktionsdatum: string
       forfallodatum: string | null

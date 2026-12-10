@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { UNANSWERED_SIGNING_MINUTES } from '../status'
-import { isSkattekontoPaymentUnderway, skattekontoPaymentsCovering, skattekontoDuplicateRank } from '../skattekonto-underway'
+import { isSkattekontoPaymentUnderway, SKATTEKONTO_CREDIT_WINDOW_DAYS, skattekontoPaymentsCovering, skattekontoDuplicateRank } from '../skattekonto-underway'
 
 const FETCHED = Date.parse('2026-10-16T05:00:00Z')
 const NOW = Date.parse('2026-10-16T10:00:00Z')
@@ -126,5 +126,61 @@ describe('skattekontoDuplicateRank', () => {
       { id: 'signed', pays: true, status: 'accepted' },
     ].sort((a, b) => skattekontoDuplicateRank(a) - skattekontoDuplicateRank(b))
     expect(ranked.map((p) => p.id)).toEqual(['signed', 'paid', 'waiting', 'at-bank-unsigned'])
+  })
+})
+
+describe('skattekontoPaymentsCovering: an executed payment Skatteverket has not booked yet', () => {
+  // The case reported: the bank executed the payment at 02:46 on the 10th, the
+  // saldo was fetched at 09:00 the same day and still lacked it, since
+  // Skatteverket books a deposit days after the bank day.
+  const EXECUTED = '2026-12-10T01:46:05Z'
+  const FETCHED_AFTER = Date.parse('2026-12-10T08:00:00Z')
+  const NOW_10TH = Date.parse('2026-12-10T13:00:00Z')
+  const paid = [{ amount: '36012.00', status: 'executed', executed_at: EXECUTED, signing: null }]
+
+  it('covers its amount until its deposit is booked, though it executed before the saldo was fetched', () => {
+    expect(skattekontoPaymentsCovering(paid, FETCHED_AFTER, NOW_10TH, [])).toBe(36012)
+  })
+
+  it('stops covering once Skatteverket has booked a deposit of the same amount on or after the bank day', () => {
+    const booked = [{ transaktionsdatum: '2026-12-14', belopp_skatteverket: '36012.00' }]
+    expect(skattekontoPaymentsCovering(paid, FETCHED_AFTER, Date.parse('2026-12-14T12:00:00Z'), booked)).toBe(0)
+  })
+
+  it('does not take a deposit of another amount, a charge, or one booked before the bank day for it', () => {
+    const other = [
+      { transaktionsdatum: '2026-12-11', belopp_skatteverket: 36000 },
+      { transaktionsdatum: '2026-12-11', belopp_skatteverket: -36012 },
+      { transaktionsdatum: '2026-12-09', belopp_skatteverket: 36012 },
+    ]
+    expect(skattekontoPaymentsCovering(paid, FETCHED_AFTER, NOW_10TH, other)).toBe(36012)
+  })
+
+  it('lets one deposit answer one payment: two of the same amount and one booked deposit leave one covering', () => {
+    const two = [
+      { amount: 5000, status: 'executed', executed_at: '2026-12-08T01:46:00Z', signing: null },
+      { amount: 5000, status: 'executed', executed_at: '2026-12-09T01:46:00Z', signing: null },
+    ]
+    expect(skattekontoPaymentsCovering(two, FETCHED_AFTER, NOW_10TH, [{ transaktionsdatum: '2026-12-09', belopp_skatteverket: 5000 }])).toBe(5000)
+  })
+
+  it(`takes it as in the saldo ${SKATTEKONTO_CREDIT_WINDOW_DAYS} days after the bank day, deposit seen or not`, () => {
+    const nowLate = Date.parse(`2026-12-${10 + SKATTEKONTO_CREDIT_WINDOW_DAYS}T12:00:00Z`)
+    expect(skattekontoPaymentsCovering(paid, FETCHED_AFTER, nowLate, [])).toBe(0)
+    expect(skattekontoPaymentsCovering(paid, FETCHED_AFTER, nowLate - 24 * 3600_000, [])).toBe(36012)
+  })
+
+  it('without the booked rows counts it only when executed after the fetch, as before', () => {
+    expect(skattekontoPaymentsCovering(paid, FETCHED_AFTER, NOW_10TH)).toBe(0)
+    expect(skattekontoPaymentsCovering(paid, FETCHED_AFTER, NOW_10TH, null)).toBe(0)
+    expect(skattekontoPaymentsCovering(paid, Date.parse('2026-12-10T00:00:00Z'), NOW_10TH, null)).toBe(36012)
+  })
+
+  it('counts a payment executed after the fetch once, deposits read or not', () => {
+    expect(skattekontoPaymentsCovering(paid, Date.parse('2026-12-10T00:00:00Z'), NOW_10TH, [])).toBe(36012)
+  })
+
+  it('without a snapshot still counts no executed payment', () => {
+    expect(skattekontoPaymentsCovering(paid, null, NOW_10TH, [])).toBe(0)
   })
 })

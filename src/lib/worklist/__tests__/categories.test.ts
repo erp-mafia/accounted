@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 
@@ -1478,6 +1479,35 @@ describe('listSkattekontoPaymentDue', () => {
     enqueue({ data: null })
     const due = await listSkattekontoPaymentDue(supabase, COMPANY, TODAY)
     expect(due).toMatchObject({ due: '2026-09-12', charge: 27500, balance: 20000, amount: 7500 })
+  })
+
+  it('never asks again for a charge an executed bank payment covers while Skatteverket has not booked its deposit', async () => {
+    // Executed an hour ago, before the saldo below was fetched: Skatteverket
+    // books the deposit days later, so the saldo still lacks it.
+    const executedAt = new Date(Date.now() - 3600_000).toISOString()
+    enqueue({
+      data: [{ transaktionsdatum: '2026-09-14', forfallodatum: '2026-09-14', belopp_skatteverket: -36012 }],
+    })
+    enqueue({ data: { value: { saldo: { saldoSkatteverket: 64 }, fetchedAt: Date.now() - 60_000 } } })
+    enqueue({ data: [{ amount: '36012.00', status: 'executed', executed_at: executedAt, signing: null }] })
+    enqueue({ data: [] }) // no deposit booked yet
+    await expect(listSkattekontoPaymentDue(supabase, COMPANY, TODAY)).resolves.toBeNull()
+    expect(findCalls('skattekonto_transactions', 'eq')).toContainEqual(['status', 'booked'])
+    expect(mockSupabase.from).not.toHaveBeenCalledWith('companies')
+  })
+
+  it('asks again once Skatteverket booked the deposit but the saldo still falls short', async () => {
+    const executedAt = new Date(Date.now() - 3600_000).toISOString()
+    enqueue({
+      data: [{ transaktionsdatum: '2026-09-14', forfallodatum: '2026-09-14', belopp_skatteverket: -40000 }],
+    })
+    enqueue({ data: { value: { saldo: { saldoSkatteverket: 36076 }, fetchedAt: Date.now() - 60_000 } } })
+    enqueue({ data: [{ amount: '36012.00', status: 'executed', executed_at: executedAt, signing: null }] })
+    enqueue({ data: [{ transaktionsdatum: todayIsoStockholm(), belopp_skatteverket: '36012.00' }] })
+    enqueue({ data: company })
+    enqueue({ data: null })
+    const due = await listSkattekontoPaymentDue(supabase, COMPANY, TODAY)
+    expect(due).toMatchObject({ charge: 40000, balance: 36076, amount: 3924 })
   })
 
   it('never asks again for a charge a bank payment on its way covers', async () => {

@@ -25,6 +25,7 @@ import { roundOre } from '@/lib/money'
 import {
   isSkattekontoPaymentUnderway,
   skattekontoPaymentsCovering,
+  type SkattekontoCredit,
   type SkattekontoPaymentSigning,
 } from '@/lib/payments/orders/skattekonto-underway'
 import type { CashFlow, ForecastCaveat, ForecastWindow } from '../types'
@@ -152,11 +153,13 @@ export function skattekontoPaymentsInFlight(
   orders: readonly PaymentOrderRow[],
   snapshotFetchedAtMs: number | null,
   nowMs: number = Date.now(),
+  credits: readonly SkattekontoCredit[] | null = null,
 ): number {
   return skattekontoPaymentsCovering(
     orders.filter((o) => isLedgerCurrency(o.currency)),
     snapshotFetchedAtMs,
     nowMs,
+    credits,
   )
 }
 
