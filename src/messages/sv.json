@@ -16591,6 +16591,7 @@
       "temporary_differences_help": "Till exempel mellan bokförda och skattemässiga värden på byggnader, eller outnyttjade underskottsavdrag.",
       "action_framework": "Byt regelverk",
       "action_sie": "Exportera SIE",
+      "action_sie_import": "Importera SIE4 med verifikationer",
       "action_company": "Ändra i Företagsuppgifter",
       "action_fiscal_year": "Ändra räkenskapsåret",
       "saves_itself": "Svaren sparas direkt",

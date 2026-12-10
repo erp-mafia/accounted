@@ -64,6 +64,7 @@ describe("K3's size class and the previous year in the books", () => {
     expect(model.report.accounting_framework).toBe('k3')
     expect(model.eligibility.size_classification).toBe('smaller')
     expect(sizeIssue(model)).toBeUndefined()
+    expect(model.report.k3_previous_year?.figures_gap).toBeNull()
   })
 
   it('asks when 2024 is in Accounted but holds no bookkeeping', async () => {
@@ -72,14 +73,17 @@ describe("K3's size class and the previous year in the books", () => {
     expect(model.report.previous_period?.name).toBe('2024')
     expect(model.eligibility.size_classification).toBe('unknown')
     expect(sizeIssue(model)?.message).toMatch(/^Föregående räkenskapsår saknar bokföring i Accounted/)
+    // Steg 1 offers the SIE import for it (flow/company-questions.ts, sieImportSettlesSize).
+    expect(model.report.k3_previous_year?.figures_gap).toBe('empty')
   })
 
-  it('says to try again when the figures of 2024 cannot be read', async () => {
+  it('says to reload the page when the figures of 2024 cannot be read', async () => {
     const model = await build(k3(reportBooks('aktiebolag')), { unreadable2024: true })
     expect(model.report.previous_period).toBeNull()
     expect(model.eligibility.size_classification).toBe('unknown')
     expect(sizeIssue(model)?.message).toMatch(/^Föregående räkenskapsårs siffror kunde inte läsas/)
-    expect(sizeIssue(model)?.remediation).toBe('Försök igen, och kontakta supporten om felet kvarstår.')
+    expect(sizeIssue(model)?.remediation).toBe('Ladda om sidan så läses siffrorna igen. Kontakta supporten om felet kvarstår.')
+    expect(model.report.k3_previous_year?.figures_gap).toBe('unreadable')
   })
 
   it('leaves K2 reading an empty 2024 from its figures', async () => {

@@ -625,7 +625,8 @@ describe('the K3 scope checks (fail closed)', () => {
       expect(unreadable.size_classification).toBe('unknown')
       const size = unreadable.issues.find((issue) => issue.code === 'AR-K3-SIZE-UNKNOWN')
       expect(size?.message).toMatch(/^Föregående räkenskapsårs siffror kunde inte läsas/)
-      expect(size?.remediation).toBe('Försök igen, och kontakta supporten om felet kvarstår.')
+      // No action brings them but a page load, which reads them again.
+      expect(size?.remediation).toBe('Ladda om sidan så läses siffrorna igen. Kontakta supporten om felet kvarstår.')
     })
 
     it('leaves a year with its previous year in Accounted classified from both years', () => {

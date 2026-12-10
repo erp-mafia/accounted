@@ -16591,6 +16591,7 @@
       "temporary_differences_help": "For example between the book and tax values of buildings, or unused tax losses.",
       "action_framework": "Change the framework",
       "action_sie": "Export SIE",
+      "action_sie_import": "Import SIE4 with vouchers",
       "action_company": "Change in company details",
       "action_fiscal_year": "Change the financial year",
       "saves_itself": "Answers are saved as you go",

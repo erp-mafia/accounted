@@ -14,6 +14,7 @@ import {
   companyQuestions,
   firstYearAnswersSize,
   noFactApplies,
+  sieImportSettlesSize,
   type CompanyQuestionsInput,
 } from '../company-questions'
 import { issuesByFlowStep, outsideSupport, requiredQuestions, type FlowIssueReport } from '../issues'
@@ -164,6 +165,19 @@ describe("the size of a K3 year without the previous year's figures", () => {
       expect(outsideSupport(step)).toEqual([])
     },
   )
+
+  it('offers the SIE import where the previous year lacks verifikat, and no action for figures that could not be read', () => {
+    expect(sieImportSettlesSize({ figures_gap: 'empty' })).toBe(true)
+    expect(sieImportSettlesSize({ figures_gap: 'opening_balances' })).toBe(true)
+    // A page load reads them again: the line says so, and nothing else brings them.
+    expect(sieImportSettlesSize({ figures_gap: 'unreadable' })).toBe(false)
+    const unreadable = sizeIssues('not_first', { current: SMALL.current, previous: ZERO }, 'unreadable')[0]
+    expect(unreadable.remediation).toMatch(/^Ladda om sidan .*Kontakta supporten om felet kvarstår\.$/)
+    // A year Accounted holds with figures of its own, or not at all, or a report built before the gap was recorded.
+    expect(sieImportSettlesSize({ figures_gap: null })).toBe(false)
+    expect(sieImportSettlesSize({})).toBe(false)
+    expect(sieImportSettlesSize(undefined)).toBe(false)
+  })
 
   it('is a deviation for a comparative figure missing from a year Accounted holds, and when that is not known', () => {
     const missingFigure = sizeIssues('not_first', { current: SMALL.current, previous: { ...SMALL.current, net_revenue: null } })

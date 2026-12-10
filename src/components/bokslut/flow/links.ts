@@ -44,3 +44,6 @@ export function onePageHref(periodId: string, step?: AnnualReportFlowStepKey): s
  * Accounted cannot.
  */
 export const SIE_EXPORT_HREF = '/import?view=export#sie-export'
+
+/** The SIE import, opened on its wizard: a year's verifikat brought into Accounted. */
+export const SIE_IMPORT_HREF = '/import?mode=sie'

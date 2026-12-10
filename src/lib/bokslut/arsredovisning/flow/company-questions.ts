@@ -7,6 +7,7 @@
  */
 import type { AnnualReportComplianceIssue, AnnualReportEligibilityResult, AnnualReportProfile } from '../compliance-types'
 import { usesNewK2Restrictions } from '../eligibility'
+import type { K3PreviousYear } from '../types'
 
 /** A yes-or-no fact about the company, as the profile stores it. */
 export type CompanyFactKey =
@@ -135,6 +136,20 @@ export function companyQuestionCodes(questions: CompanyQuestions): ReadonlySet<s
  */
 export function firstYearAnswersSize(questions: readonly Pick<AnnualReportComplianceIssue, 'code'>[]): boolean {
   return questions.some((issue) => issue.code === 'AR-K3-SIZE-UNKNOWN')
+}
+
+/**
+ * Whether importing the previous year's SIE4 file with its verifikat is the
+ * way out of a K3 year's size that Accounted holds that year for but cannot
+ * read (AR-K3-SIZE-UNKNOWN, then a deviation): the year holds no
+ * bookkeeping, or only its ingående balans from an SIE balance file
+ * (report.k3_previous_year.figures_gap). Once the import has booked the
+ * verifikat the size is read from the books; a klarmarkerat year is refused
+ * with the way to reopen it (sie-import.ts, closedPeriodRefusal). Figures
+ * that could not be read have no such way out: a page load reads them again.
+ */
+export function sieImportSettlesSize(previousYear: Pick<K3PreviousYear, 'figures_gap'> | undefined): boolean {
+  return previousYear?.figures_gap === 'empty' || previousYear?.figures_gap === 'opening_balances'
 }
 
 /** Whether the step's open questions still include this one. */

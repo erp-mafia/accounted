@@ -13,6 +13,7 @@ import {
   companyQuestionCodes,
   companyQuestionOpen,
   firstYearAnswersSize,
+  sieImportSettlesSize,
   companyQuestions,
   noFactApplies,
   type CompanyFactKey,
@@ -24,7 +25,7 @@ import { parseDecimalInput } from '@/lib/money'
 import { cn } from '@/lib/utils'
 import { useAnnualReportFlow } from '../flow-context'
 import { FlowSaveNote, FlowUnitInput, useFieldDraft } from '../fields'
-import { SIE_EXPORT_HREF } from '../links'
+import { SIE_EXPORT_HREF, SIE_IMPORT_HREF } from '../links'
 import { FlowFooter, FlowSection, FlowStepHead, FlowStepQuestions } from '../parts'
 import { AnswerChoice, FlowQuestion, YesNo } from '../questions'
 import { useFlowSave } from '../use-flow-save'
@@ -178,6 +179,11 @@ export function CompanyStep() {
     // A year outside what Accounted's K3 document covers is prepared by a redovisningskonsult
     // or revisor, as the finding says: from the SIE file.
     if (isOutsideSupportCode(code)) return { label: t('action_sie'), href: SIE_EXPORT_HREF }
+    // The size of a year whose previous year Accounted holds without verifikat: importing that
+    // year's SIE4 with them settles it (company-questions.ts). Unreadable figures have no action.
+    if (code === 'AR-K3-SIZE-UNKNOWN' && sieImportSettlesSize(previousYear)) {
+      return { label: t('action_sie_import'), href: SIE_IMPORT_HREF }
+    }
     if (code.startsWith('AR-FISCAL-PERIOD-')) return { label: t('action_fiscal_year'), href: FISCAL_YEAR_SETTINGS }
     // Every other K2 finding on this step is a reason the company may not use K2.
     if (code.startsWith('AR-K2-')) return { label: t('action_framework'), href: BOOKKEEPING_SETTINGS }

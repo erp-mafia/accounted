@@ -2,6 +2,7 @@ import type { KassaflodesanalysReport } from '@/lib/reports/kassaflodesanalys'
 import type { EquitySpecification } from './equity-specification'
 import type { EquityMovementKind } from './equity-kinds'
 import type { DisclosureAnswers, DisclosureEvaluation, K3FirstYearStatus } from './disclosures/types'
+import type { PreviousYearGap } from './eligibility'
 import type { FixedAssetNoteTable } from './k2-fixed-asset-note'
 
 /**
@@ -25,6 +26,13 @@ export interface K3PreviousYear {
    * decide and the profile answer does.
    */
   recorded_framework: 'k2' | 'k3' | null
+  /**
+   * Why that year gives no figures of its own (build-data.ts): no
+   * bookkeeping, only its ingående balans from an SIE balance file, or
+   * figures that could not be read. Null when it gives them or is not held;
+   * absent on reports built before it.
+   */
+  figures_gap?: PreviousYearGap | null
 }
 
 /**

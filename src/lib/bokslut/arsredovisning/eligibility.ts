@@ -191,7 +191,8 @@ const PREVIOUS_YEAR_WITHOUT_FIGURES: Record<'missing' | PreviousYearGap, { reaso
   },
   unreadable: {
     reason: 'Föregående räkenskapsårs siffror kunde inte läsas',
-    remediation: 'Försök igen, och kontakta supporten om felet kvarstår.',
+    // Read again on every page load (model.ts builds the report on each read).
+    remediation: 'Ladda om sidan så läses siffrorna igen. Kontakta supporten om felet kvarstår.',
   },
 }
 
