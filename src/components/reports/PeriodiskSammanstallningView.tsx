@@ -55,6 +55,15 @@ function inFile(row: PsRow, column: 'services' | 'goods' | 'triangulation'): boo
   return row[column] !== 0 || row.booked?.[column] === true
 }
 
+/**
+ * The customer cards on a row: one VAT number is one row, so cards that share
+ * a number are listed together. `customers` is read with ?? because a
+ * response from before it existed has only the one card.
+ */
+function rowCustomers(row: PsRow): Array<{ id: string; name: string | null }> {
+  return row.customers ?? (row.customerId ? [{ id: row.customerId, name: row.customerName }] : [])
+}
+
 function typeBadge(row: PsRow) {
   const types: string[] = []
   if (inFile(row, 'services')) types.push('Tjänster')
@@ -410,8 +419,13 @@ export function PeriodiskSammanstallningView() {
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">{typeBadge(row)}</TableCell>
                         <TableCell className="text-xs">
-                          {row.customerId
-                            ? <Link href={`/customers/${row.customerId}`} className="underline-offset-4 hover:underline">{row.customerName ?? '-'}</Link>
+                          {rowCustomers(row).length > 0
+                            ? rowCustomers(row).map((customer, j) => (
+                                <span key={customer.id}>
+                                  {j > 0 && ', '}
+                                  <Link href={`/customers/${customer.id}`} className="underline-offset-4 hover:underline">{customer.name ?? '-'}</Link>
+                                </span>
+                              ))
                             : <span className="text-muted-foreground">-</span>
                           }
                         </TableCell>

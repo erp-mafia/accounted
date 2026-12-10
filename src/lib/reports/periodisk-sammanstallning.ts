@@ -19,6 +19,7 @@ import {
 import { fetchDynamicVatAccounts } from './vat-revenue-accounts'
 import { normalizeCountryCode } from '@/lib/vat/country-codes'
 import { roundOre } from '@/lib/money'
+import { psColumnInFile, psFileVatNumber } from './periodisk-sammanstallning-csv'
 
 /**
  * Periodisk sammanställning (EC Sales List / SKV 5740).
@@ -79,8 +80,17 @@ export interface PsRow {
    * filöverföring".
    */
   booked: { services: boolean; goods: boolean; triangulation: boolean }
+  /** The first of `customers`, for a caller that reads one card. */
   customerId: string | null
   customerName: string | null
+  /**
+   * Every customer card with a sale or kreditfaktura on this row, in the
+   * order met. A row is one VAT number ("Varje VAT-nummer får bara förekomma
+   * en gång i den periodiska sammanställningen", Skatteverket, "Periodisk
+   * sammanställning för varor och tjänster"), so cards that share a number
+   * share the row and its sums.
+   */
+  customers: Array<{ id: string; name: string }>
   hasBlockingIssue: boolean
 }
 
@@ -341,8 +351,13 @@ export function normalizeVatNumber(raw: string | null | undefined): string {
   return stripped
 }
 
-function round(value: number): number {
-  return Math.round(value)
+/**
+ * Whole kronor, as the file takes them ("Ange inte ören"): to the öre first
+ * (roundOre), so a sum of öre amounts rounds by its decimal value, not its
+ * binary one (15 319,77 + 11 564,97 + 256,76 kr is 27 142, not 27 141).
+ */
+function wholeKronor(value: number): number {
+  return Math.round(roundOre(value))
 }
 
 /** Voucher label for messages ("A123"), or the id when the entry has none. */
@@ -830,8 +845,10 @@ async function namedBuyerCards(
 interface Accumulator {
   country: string
   vatNumber: string
-  customerId: string | null
-  customerName: string | null
+  /** Every customer card filed on this row, id to name, in the order met. */
+  cards: Map<string, string>
+  /** The cards with a posting that counts (chainCounts): the row's customers. */
+  counted: Set<string>
   services: number
   goods: number
   triangulation: number
@@ -847,14 +864,35 @@ interface Accumulator {
 }
 
 /**
- * Whether a column had a sale or a kreditfaktura: a chain of its that does not
- * net to 0 in the whole kronor the file is in, so a rättelse that moves a sale
- * by öre is no sale either.
+ * Whether a booking chain counts: it does not net to 0 in the whole kronor the
+ * file is in, so a booking its own storno or rättelse takes out is no sale,
+ * and a rättelse that moves a sale by öre is no sale either.
  */
+function chainCounts(net: number): boolean {
+  return wholeKronor(net) !== 0
+}
+
+/** Whether a column had a sale or a kreditfaktura: a chain of its that counts. */
 function chainsBooked(nets: Map<string, number>): boolean {
-  for (const net of nets.values()) if (round(roundOre(net)) !== 0) return true
+  for (const net of nets.values()) if (chainCounts(net)) return true
   return false
 }
+
+/**
+ * A posting filed under a customer card, with what the file needs from that
+ * card and does not have. Settled once the period is summed: it stands only
+ * while its chain counts on its row.
+ */
+interface CardPosting {
+  acc: Accumulator
+  bucket: PsBucket
+  chain: string
+  cardId: string
+  findings: PsWarning[]
+  blocking: boolean
+}
+
+const LIST_SV = new Intl.ListFormat('sv', { type: 'conjunction' })
 
 export async function generatePeriodiskSammanstallning(
   supabase: SupabaseClient,
@@ -918,7 +956,7 @@ export async function generatePeriodiskSammanstallning(
 
   const accumulators = new Map<string, Accumulator>()
   const warnings: PsWarning[] = []
-  let goodsLineSeen = false
+  const cardPostings: CardPosting[] = []
   // Verifikat already reported as MIXED_CUSTOMER_SETTLEMENT: one warning per
   // verifikat, not one per line.
   const mixedReported = new Set<string>()
@@ -936,7 +974,6 @@ export async function generatePeriodiskSammanstallning(
       unattributed.push({ ...line, bucket })
       continue
     }
-    if (bucket === 'goods' || bucket === 'triangulation') goodsLineSeen = true
 
     // One posting, several invoices (a deposit settling more than one): fine
     // while they are the same customer, undecidable when they are not. The
@@ -991,7 +1028,7 @@ export async function generatePeriodiskSammanstallning(
           : {}),
         amount: net,
       })
-      bucketRow(accumulators, '??', '??', null, null, bucket, net, chain, true)
+      bucketRow(accumulators, '??', '??', null, bucket, net, chain).blocking = true
       continue
     }
 
@@ -1003,10 +1040,13 @@ export async function generatePeriodiskSammanstallning(
     const rawVat = customer.vat_number ?? ''
     const normalizedVat = normalizeVatNumber(rawVat)
 
+    // What the file needs from the card and does not have. Raised only if
+    // the posting counts on its row, decided once the period is summed.
+    const findings: PsWarning[] = []
     let blocking = false
 
     if (!isoCountry) {
-      warnings.push({
+      findings.push({
         level: 'error',
         code: 'MISSING_COUNTRY',
         message: `Kund "${customer.name}" saknar land. Uppdatera kunden innan CSV laddas ner.`,
@@ -1020,7 +1060,7 @@ export async function generatePeriodiskSammanstallning(
       // setEuSaleBuyer refuses a card outside the EU or in Sweden, but the
       // card can be changed after it was named: an error, so the file waits
       // (the non-EU warning below never blocks the CSV).
-      warnings.push({
+      findings.push({
         level: 'error',
         code: 'NON_EU_COUNTRY_ON_EU_ACCOUNT',
         message:
@@ -1035,7 +1075,7 @@ export async function generatePeriodiskSammanstallning(
       })
       blocking = true
     } else if (!EU_COUNTRIES.has(isoCountry)) {
-      warnings.push({
+      findings.push({
         level: 'warning',
         code: 'NON_EU_COUNTRY_ON_EU_ACCOUNT',
         message:
@@ -1050,7 +1090,7 @@ export async function generatePeriodiskSammanstallning(
     }
 
     if (!normalizedVat) {
-      warnings.push({
+      findings.push({
         level: 'error',
         code: 'MISSING_VAT_NUMBER',
         message: `Kund "${customer.name}" saknar VAT-nummer.`,
@@ -1068,7 +1108,7 @@ export async function generatePeriodiskSammanstallning(
       if (prefixMatch && isoCountry) {
         const expected = toVatCountryCode(isoCountry)
         if (prefixMatch[1] !== expected) {
-          warnings.push({
+          findings.push({
             level: 'warning',
             code: 'COUNTRY_PREFIX_MISMATCH',
             message:
@@ -1086,7 +1126,7 @@ export async function generatePeriodiskSammanstallning(
         ? (Date.now() - new Date(validatedAt).getTime()) / (1000 * 60 * 60 * 24) > 30
         : true
       if (!customer.vat_number_validated || stale) {
-        warnings.push({
+        findings.push({
           level: 'warning',
           code: 'VIES_UNVALIDATED',
           message:
@@ -1098,44 +1138,30 @@ export async function generatePeriodiskSammanstallning(
       }
     }
 
-    bucketRow(
-      accumulators,
-      vatCountry || isoCountry || '??',
-      normalizedVat || '??',
-      customer.id,
-      customer.name,
-      bucket,
-      net,
-      chain,
-      blocking,
-    )
+    const acc = bucketRow(accumulators, vatCountry || isoCountry || '??', normalizedVat || '??', customer, bucket, net, chain)
+    cardPostings.push({ acc, bucket, chain, cardId: customer.id, findings, blocking })
+  }
+
+  // A posting counts on its row when its booking chain does there
+  // (chainCounts, the rule the row's columns are booked by). One that does
+  // not, a booking its own storno or rättelse takes out, is no sale and
+  // leaves no row, so it raises nothing about its card and does not make the
+  // card one of the row's customers.
+  for (const posting of cardPostings) {
+    if (!chainCounts(posting.acc.chainNets[posting.bucket].get(posting.chain) ?? 0)) continue
+    warnings.push(...posting.findings)
+    if (posting.blocking) posting.acc.blocking = true
+    posting.acc.counted.add(posting.cardId)
   }
 
   warnings.push(...(await declaredUnattributedWarnings(supabase, companyId, start, end, ledger, unattributed)))
-
-  // Goods-sold-with-quarterly-period: blocking under SFL 35 kap. 2 §.
-  // Companies selling goods intra-EU must file PS monthly; a quarterly filing
-  // is structurally non-compliant and must not be exportable as CSV.
-  if (goodsLineSeen && periodType === 'quarterly') {
-    warnings.push({
-      level: 'error',
-      code: 'GOODS_SOLD_WITH_QUARTERLY_PERIOD',
-      message:
-        'Du har varuförsäljning i perioden. Periodisk sammanställning för varor ska ' +
-        'rapporteras månadsvis (35 kap. 2 § SFL). Byt period eller kontakta Skatteverket.',
-    })
-  }
 
   // Round and sort. A buyer whose sales in the period net to 0 kr (a sale and
   // its kreditfaktura) keeps its row, with 0 in the columns that had sales:
   // "Om det sammanlagda beloppet blir 0 kronor anger du 0" (Skatteverket,
   // "Lämna periodisk sammanställning med filöverföring"). A booking that its
-  // own storno or rättelse takes out is no sale and leaves no row. One VAT
-  // number is one row ("Varje VAT-nummer får bara förekomma en gång i den
-  // periodiska sammanställningen"), so a zero row whose VAT number another
-  // row carries adds its 0 columns to that row.
+  // own storno or rättelse takes out is no sale and leaves no row.
   const rows: PsRow[] = []
-  const zeroRows: PsRow[] = []
   for (const acc of accumulators.values()) {
     const booked = {
       services: chainsBooked(acc.chainNets.services),
@@ -1144,46 +1170,50 @@ export async function generatePeriodiskSammanstallning(
     }
     if (!booked.services && !booked.goods && !booked.triangulation) {
       if (acc.sawActivity) {
+        const names = Array.from(acc.cards.values(), (name) => `"${name}"`)
+        const [first] = acc.cards
         warnings.push({
           level: 'warning',
           code: 'ZERO_NET_EXCLUDED',
           message:
-            `Kund "${acc.customerName ?? acc.vatNumber}" nettar till 0 kr för perioden genom storno eller rättelse ` +
-            '(makulering), utan försäljning eller kreditfaktura. Ingen rad i filen.',
-          customerId: acc.customerId ?? undefined,
-          customerName: acc.customerName ?? undefined,
+            `${names.length > 1 ? `Kunderna ${LIST_SV.format(names)}` : `Kund ${names[0] ?? `"${acc.vatNumber}"`}`} ` +
+            'nettar till 0 kr för perioden genom storno eller rättelse (makulering), utan försäljning eller ' +
+            'kreditfaktura. Ingen rad i filen.',
+          customerId: first?.[0],
+          customerName: first?.[1],
         })
       }
       continue
     }
-    const row: PsRow = {
+    const customers = Array.from(acc.cards, ([id, name]) => ({ id, name })).filter((card) => acc.counted.has(card.id))
+    rows.push({
       country: acc.country,
       vatNumber: acc.vatNumber,
-      services: round(acc.services),
-      goods: round(acc.goods),
-      triangulation: round(acc.triangulation),
+      services: wholeKronor(acc.services),
+      goods: wholeKronor(acc.goods),
+      triangulation: wholeKronor(acc.triangulation),
       booked,
-      customerId: acc.customerId,
-      customerName: acc.customerName,
+      customerId: customers[0]?.id ?? null,
+      customerName: customers[0]?.name ?? null,
+      customers,
       hasBlockingIssue: acc.blocking,
-    }
-    if (row.services === 0 && row.goods === 0 && row.triangulation === 0) zeroRows.push(row)
-    else rows.push(row)
+    })
   }
-  const byVatNumber = new Map(rows.map((row) => [`${row.country}${row.vatNumber}`, row]))
-  for (const row of zeroRows) {
-    const same = byVatNumber.get(`${row.country}${row.vatNumber}`)
-    if (!same) {
-      byVatNumber.set(`${row.country}${row.vatNumber}`, row)
-      rows.push(row)
-      continue
-    }
-    same.booked = {
-      services: same.booked.services || row.booked.services,
-      goods: same.booked.goods || row.booked.goods,
-      triangulation: same.booked.triangulation || row.booked.triangulation,
-    }
-    same.hasBlockingIssue ||= row.hasBlockingIssue
+
+  // Goods-sold-with-quarterly-period: blocking under SFL 35 kap. 2 §.
+  // Companies selling goods intra-EU must file PS monthly; a quarterly filing
+  // is structurally non-compliant and must not be exportable as CSV. Asked of
+  // the columns the file writes (psColumnInFile), so a goods sale its own
+  // storno or rättelse takes out is no goods sale, while one with a
+  // kreditfaktura is (its 0 is in the file).
+  if (periodType === 'quarterly' && rows.some((row) => psColumnInFile(row, 'goods') || psColumnInFile(row, 'triangulation'))) {
+    warnings.push({
+      level: 'error',
+      code: 'GOODS_SOLD_WITH_QUARTERLY_PERIOD',
+      message:
+        'Du har varuförsäljning i perioden. Periodisk sammanställning för varor ska ' +
+        'rapporteras månadsvis (35 kap. 2 § SFL). Byt period eller kontakta Skatteverket.',
+    })
   }
 
   rows.sort((a, b) => {
@@ -1222,26 +1252,35 @@ export async function generatePeriodiskSammanstallning(
   }
 }
 
+/**
+ * Adds a posting to the row it is filed on: the buyer's VAT number as the
+ * file writes it (psFileVatNumber), so customer cards that share one are one
+ * row with one sum per column, rounded once ("Varje VAT-nummer får bara
+ * förekomma en gång i den periodiska sammanställningen. Du ska för varje
+ * köpare ange det sammanlagda värdet [...]", Skatteverket, "Periodisk
+ * sammanställning för varor och tjänster"). A card without a country or a
+ * VAT number has no number to file under and keeps a row of its own.
+ */
 function bucketRow(
   map: Map<string, Accumulator>,
   country: string,
   vatNumber: string,
-  customerId: string | null,
-  customerName: string | null,
-  bucket: 'services' | 'goods' | 'triangulation',
+  customer: { id: string; name: string } | null,
+  bucket: PsBucket,
   amount: number,
   /** The booking chain the posting belongs to (chainKey). */
   chain: string,
-  blocking: boolean,
-): void {
-  const key = `${country}|${vatNumber}|${customerId ?? ''}`
+): Accumulator {
+  const key = country !== '??' && vatNumber !== '??'
+    ? `vat:${psFileVatNumber({ country, vatNumber })}`
+    : `card:${country}|${vatNumber}|${customer?.id ?? ''}`
   let acc = map.get(key)
   if (!acc) {
     acc = {
       country,
       vatNumber,
-      customerId,
-      customerName,
+      cards: new Map(),
+      counted: new Set(),
       services: 0,
       goods: 0,
       triangulation: 0,
@@ -1251,11 +1290,12 @@ function bucketRow(
     }
     map.set(key, acc)
   }
+  if (customer && !acc.cards.has(customer.id)) acc.cards.set(customer.id, customer.name)
   acc[bucket] += amount
   const nets = acc.chainNets[bucket]
   nets.set(chain, (nets.get(chain) ?? 0) + amount)
   if (amount !== 0) acc.sawActivity = true
-  if (blocking) acc.blocking = true
+  return acc
 }
 
 /**

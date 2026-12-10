@@ -469,7 +469,7 @@ export const reportsPeriodiskSammanstallning = defineOperation({
         data: {
           period: { type: 'quarterly', year: 2026, period: 2, start: '2026-04-01', end: '2026-06-30', label: 'Kvartal 2 2026' },
           rows: [
-            { country: 'DE', vatNumber: '123456789', services: 42000, goods: 0, triangulation: 0, booked: { services: true, goods: false, triangulation: false }, customerId: '4f1a…', customerName: 'Beispiel GmbH', hasBlockingIssue: false },
+            { country: 'DE', vatNumber: '123456789', services: 42000, goods: 0, triangulation: 0, booked: { services: true, goods: false, triangulation: false }, customerId: '4f1a…', customerName: 'Beispiel GmbH', customers: [{ id: '4f1a…', name: 'Beispiel GmbH' }], hasBlockingIssue: false },
           ],
           warnings: [],
           totals: { services: 42000, goods: 0, triangulation: 0, grand: 42000, rowCount: 1 },
