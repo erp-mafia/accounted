@@ -98,3 +98,55 @@ export function stagedSupplierPayees(data: Record<string, unknown> | null | unde
   // currencies out still carries one.
   return { payees, total: typeof total === 'number' && batchInOneCurrency(data) ? { amount: total, currency } : null }
 }
+
+/**
+ * An order's account on the approve card, from payeeLabel
+ * (lib/operations/payment-orders.ts): an employee's account arrives masked
+ * already ("8327-****1234") and an IBAN without its BIC; the rest reads as on
+ * the prepare card.
+ */
+function orderAccount(payee: Record<string, unknown>): string | null {
+  const { type, source, label } = payee
+  if (typeof label !== 'string') return null
+  if (type === 'bank_account' && source === 'employee') return /^\d{4,5}-\*{4}\d{4}$/.test(label) ? label : null
+  if (type === 'iban' && /^[A-Z]{2}[0-9A-Z ]+$/.test(label)) return maskIban(label)
+  return shownAccount(payee)
+}
+
+/**
+ * The payments an agent's staged approval states (preview_data of
+ * approve_payment_orders, the dry run of gnubok_approve_payment_orders), one
+ * row per order: who is paid, the account as the review shows it, the
+ * amount, and the total when the payments share one currency. null when any
+ * order is not stated whole: the review then keeps its plain form.
+ */
+export function stagedOrderPayees(data: Record<string, unknown> | null | undefined): StagedSupplierPayees | null {
+  const orders = data?.payment_orders
+  if (!Array.isArray(orders) || orders.length === 0) return null
+  const payees: PayeeListRow[] = []
+  for (const value of orders) {
+    if (value === null || typeof value !== 'object') return null
+    const line = value as Record<string, unknown>
+    const payee = line.payee
+    if (payee === null || typeof payee !== 'object') return null
+    const fields = payee as Record<string, unknown>
+    const account = orderAccount(fields)
+    if (
+      account === null ||
+      typeof line.payment_order_id !== 'string' ||
+      typeof fields.name !== 'string' ||
+      typeof line.amount !== 'number' ||
+      !Number.isFinite(line.amount) ||
+      typeof line.currency !== 'string'
+    ) {
+      return null
+    }
+    payees.push({ key: line.payment_order_id, name: fields.name, account, amount: line.amount, currency: line.currency })
+  }
+  const total = data?.total_amount
+  const currency = data?.currency
+  return {
+    payees,
+    total: typeof total === 'number' && Number.isFinite(total) && typeof currency === 'string' ? { amount: total, currency } : null,
+  }
+}

@@ -217,3 +217,40 @@ describe("the amount at the head of the review and on the proposal's row", () =>
     expect(stagedSupplierPayees(euro)?.total).toEqual({ amount: 2000, currency: 'EUR' })
   })
 })
+
+describe("an agent's staged approval of bank payments (approve_payment_orders), as the person reviews it", () => {
+  /** One payment of the dry run of gnubok_approve_payment_orders, as staging stores it. */
+  const order = (id: string, name: string, amount: number, payee: Record<string, string>, currency = 'SEK') => ({
+    payment_order_id: id,
+    supplier_invoice_id: null,
+    invoice_number: null,
+    payee: { name, ...payee, check: 'known' },
+    amount,
+    currency,
+    requested_execution_date: '2026-12-11',
+    cash_account_id: '22222222-2222-4222-8222-222222222222',
+  })
+
+  it('lists each payment with its account masked: an employee account as staged, an IBAN without its BIC to its last four', () => {
+    const orders = [
+      order('44444444-4444-4444-8444-444444444441', 'Northwind Traders', 12500, { type: 'bankgiro', label: 'BG 5050-1055', source: 'supplier' }),
+      order('44444444-4444-4444-8444-444444444442', 'Alex Example', 28000, { type: 'bank_account', label: '6000-****6789', source: 'employee' }),
+      order('44444444-4444-4444-8444-444444444443', 'Tailspin GmbH', 1200, { type: 'iban', label: 'DE00 1234 5678 9012 3456 78', source: 'supplier' }, 'EUR'),
+    ]
+    const page = renderInLocale(
+      createElement(OperationPreview, {
+        op: { operation_type: 'approve_payment_orders', preview_data: { payment_orders: orders, order_count: 3, total_amount: null, currency: null } },
+        detail: true,
+        template: false,
+      }),
+      'en',
+    )
+    const text = visibleText(page).join(' | ')
+    for (const shown of ['Northwind Traders', 'BG 5050-1055', 'Alex Example', '6000-****6789', 'Tailspin GmbH', 'DE00 **** 5678']) {
+      expect(text).toContain(shown)
+    }
+    expect(text).toContain(money(1200, 'EUR'))
+    expect(page).not.toContain('1234 5678 9012')
+    expect(page).not.toContain('DE00123456789012345678')
+  })
+})

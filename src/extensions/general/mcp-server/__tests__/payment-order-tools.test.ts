@@ -102,14 +102,18 @@ beforeEach(() => {
 })
 
 describe('bank payment tools', () => {
-  it('registers the four tools under the suppliers scopes, stays out of tools/list, and the two writes stage', () => {
-    for (const name of ['gnubok_list_payment_orders', 'gnubok_prepare_payments', 'gnubok_cancel_payment_order', 'gnubok_get_payments_signing_link']) {
+  it('registers the five tools under the suppliers scopes, stays out of tools/list, and the three writes stage', () => {
+    for (const name of ['gnubok_list_payment_orders', 'gnubok_prepare_payments', 'gnubok_approve_payment_orders', 'gnubok_cancel_payment_order', 'gnubok_get_payments_signing_link']) {
       expect(tool(name).catalogVisibility).toBe('search')
       expect(TOOL_SCOPE_MAP[name]).toBeDefined()
     }
     expect(isStagingTool(tool('gnubok_prepare_payments'))).toBe(true)
     expect(isStagingTool(tool('gnubok_cancel_payment_order'))).toBe(true)
-    expect(STAGE_BRIDGE_TARGETS.map((t) => t.name)).toEqual(expect.arrayContaining(['gnubok_prepare_payments', 'gnubok_cancel_payment_order']))
+    expect(isStagingTool(tool('gnubok_approve_payment_orders'))).toBe(true)
+    expect(STAGE_BRIDGE_TARGETS.map((t) => t.name)).toEqual(
+      expect.arrayContaining(['gnubok_prepare_payments', 'gnubok_approve_payment_orders', 'gnubok_cancel_payment_order']),
+    )
+    expect(TOOL_SCOPE_MAP.gnubok_approve_payment_orders).toBe('suppliers:write')
     expect(TOOL_SCOPE_MAP.gnubok_prepare_payments).toBe('suppliers:write')
     expect(TOOL_SCOPE_MAP.gnubok_list_payment_orders).toBe('suppliers:read')
   })
@@ -128,11 +132,17 @@ describe('bank payment tools', () => {
     )
   })
 
-  it('offers no tool that approves, signs or resolves a bank payment', () => {
+  it('offers no tool that signs or resolves a bank payment, and approves only by staging, never confirming an account', () => {
     const names = tools.map((t) => t.name)
-    expect(names.filter((n) => /payment_order|payments/.test(n) && /approve|sign|resolve|poll/.test(n))).toEqual([
+    expect(names.filter((n) => /payment_order|payments/.test(n) && /approve|sign|resolve|poll/.test(n)).sort()).toEqual([
+      'gnubok_approve_payment_orders',
       'gnubok_get_payments_signing_link',
     ])
+    const approve = tool('gnubok_approve_payment_orders')
+    expect(isStagingTool(approve)).toBe(true)
+    const properties = (approve.inputSchema as { properties: Record<string, unknown> }).properties
+    expect(Object.keys(properties)).toEqual(expect.arrayContaining(['payment_order_ids', 'approval_note']))
+    expect(Object.keys(properties).filter((key) => /confirm|payee/.test(key))).toEqual([])
   })
 
   it('prepare stages a pending operation after a bank-free preview, and writes nothing else', async () => {
