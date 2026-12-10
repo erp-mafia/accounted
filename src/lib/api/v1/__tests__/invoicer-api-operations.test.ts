@@ -72,6 +72,8 @@ import { POST as bookCollectedPayment } from '@/app/api/v1/companies/[companyId]
 import { POST as bookSetoff } from '@/app/api/v1/companies/[companyId]/setoffs/route'
 import { POST as linkCreditNote } from '@/app/api/v1/companies/[companyId]/invoices/[id]/link-credit-note/route'
 import { POST as sendInvoice } from '@/app/api/v1/companies/[companyId]/invoices/[id]/send/route'
+import { POST as sendPaymentConfirmation } from '@/app/api/v1/companies/[companyId]/invoices/[id]/send-payment-confirmation/route'
+import { POST as createInvoiceFromWebshopOrder } from '@/app/api/v1/companies/[companyId]/webshop-orders/[orderId]/create-invoice/route'
 import { listEndpoints } from '../registry'
 import '../load-routes'
 
@@ -112,6 +114,8 @@ const HANDLERS: Record<string, Handler> = {
   'collections.settlements.list': collectionSettlements as Handler,
   'collections.payments.book': bookCollectedPayment as Handler,
   'invoices.setoff.book': bookSetoff as Handler,
+  'invoices.send-payment-confirmation': sendPaymentConfirmation as Handler,
+  'webshop-orders.create-invoice': createInvoiceFromWebshopOrder as Handler,
 }
 
 interface Door {

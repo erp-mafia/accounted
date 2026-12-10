@@ -6067,6 +6067,96 @@ Example response `200`:
 
 ---
 
+### `POST /api/v1/companies/{companyId}/webshop-orders/{orderId}/create-invoice`
+
+**Create a draft customer invoice from one webshop order, linked to the order.**
+`scope:invoices:write · risk:low · idempotent · dry-run · reversible`
+
+Creates an unnumbered draft kundfaktura from the order's lines, VAT rates and currency, exactly as Skapa faktura on the Orders page, and links it to the order: the order's booking_status becomes invoiced, so the order is never booked from the order itself (Bokför, POST /webshop-orders/book-day) and the sale is booked once, by the invoice. The customer is customer_id when given, else the company's customer with the order's email, else a new customer from the order's buyer (or from `customer`, for a store that sends no names), which needs customers:write as well. With paid_at_issue the draft is for a kontantfaktura: the order must be paid, and the invoice is dated the day it was paid. Nothing is booked or sent here. Dry-runnable: the dry run answers the draft it would create and writes nothing.
+
+**Use when:** A webshop order should be invoiced rather than booked as a sale, e.g. a business customer who wants an invoice for an order paid by card. For a kontantfaktura: this with paid_at_issue=true, then POST /invoices/{id}/mark-sent with paid_at_issue, then POST /invoices/{id}/send-payment-confirmation to email it.
+**Do not use for:** Booking the order as a sale (POST /webshop-orders/{orderId}/book or book-day), refunds (credit the invoice instead), or an order that is already booked, invoiced, marked as booked or hidden.
+
+**Pitfalls:**
+- Refused when the order is already invoiced (409 WEBSHOP_ORDER_ALREADY_INVOICED with details.invoice_id), booked, marked as booked, voided, hidden, a refund, or still in the transactions feed.
+- A sync from the store that changes the order while the draft is made leaves nothing behind: 409 CONFLICT (details.cause order_changed_by_sync); call again.
+- paid_at_issue=true on an unpaid order is refused (WEBSHOP_ORDER_NOT_PAID).
+- The draft has no number until it is sent or marked sent; review its lines and VAT before that. Deleting the draft releases the order.
+- Issuing it paid with POST /invoices/{id}/mark-sent needs paid_at_issue.account_number: the account the customer paid to, usually the one the store books the order's payment method to (1686 for a card payment provider, 19xx for a bank account).
+- A new customer gets the order's billing address when the store sent one; a scraped organisation number is never written to the customer card.
+- Creating that customer is a customer write: a key without customers:write gets 403 INSUFFICIENT_SCOPE (details.required_scope customers:write), dry run too, unless customer_id is given or a customer already has the order's email.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `orderId` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+
+Request body:
+```ts
+{
+  customer_id?: string,
+  customer?: { name?: string | null, company?: string | null, email?: string | null },
+  paid_at_issue?: boolean
+}
+```
+
+Example request:
+```json
+{
+  "paid_at_issue": true
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    webshop_order_id: string,
+    invoice_id: string,
+    invoice_status: "draft",
+    customer_id: string,
+    customer_created: boolean,
+    invoice_date: string,
+    due_date: string,
+    currency: string,
+    total: number
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "webshop_order_id": "3f2a…",
+    "invoice_id": "0e9c…",
+    "invoice_status": "draft",
+    "customer_id": "7c1d…",
+    "customer_created": false,
+    "invoice_date": "2026-10-14",
+    "due_date": "2026-11-13",
+    "currency": "SEK",
+    "total": 1250
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `POST /api/v1/companies/{companyId}/webshop-orders/book-day`
 
 **Book a store's orders and refunds of one day and one payment method as one verifikat, with a day summary as underlag.**

@@ -345,6 +345,8 @@ describe('the doors the role is refused inside its scopes', () => {
       'collections.settlements.list': 'GET /api/collections/settlements',
       'collections.payments.book': 'POST /api/collections/payments/[id]/book',
       'invoices.setoff.book': 'POST /api/parties/[id]/setoffs',
+      'invoices.send-payment-confirmation': 'POST /api/invoices/[id]/send-payment-confirmation',
+      'webshop-orders.create-invoice': 'POST /api/webshop-orders/[id]/create-invoice',
     })
   })
 

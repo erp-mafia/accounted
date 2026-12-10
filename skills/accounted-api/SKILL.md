@@ -8,7 +8,7 @@ description: >-
   transactions and reconciliation, payroll (lön), VAT/moms and financial
   reports, SIE import/export, documents, webhooks. Covers auth with
   gnubok_sk_ API keys, conventions (dry-run, idempotency, cursor
-  pagination, scopes), and all 517 endpoints.
+  pagination, scopes), and all 519 endpoints.
 ---
 
 <!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. Regenerate with `npm run apiskill:generate`. -->
@@ -225,7 +225,7 @@ call can undo it, e.g. invoice credit).
 
 ## Endpoint index
 
-API version `2026-05-12`, 517 operations. Paths are shown without
+API version `2026-05-12`, 519 operations. Paths are shown without
 their `/api/v1` prefix (full base URL: `https://app.accounted.se/api/v1`).
 
 ### Core (25)
@@ -373,7 +373,7 @@ POST /companies/{companyId}/tax-loss-carryforwards : Save one fiscal year of the
 GET /companies/{companyId}/tax-loss-carryforwards/{id} : One fiscal year of the underskottsregister, checked against the year before it [scope:reports:read risk:low idempotent]
 ```
 
-### Invoices (AR) (38)
+### Invoices (AR) (39)
 
 Full detail: [references/invoices.md](references/invoices.md)
 
@@ -404,6 +404,7 @@ GET /companies/{companyId}/invoices/{id}/peppol : Check whether a customer invoi
 GET /companies/{companyId}/invoices/{id}/peppol/deliveries : List an invoice's Peppol deliveries and their network status [scope:invoices:read risk:low idempotent]
 POST /companies/{companyId}/invoices/{id}/quote-status : Record the customer decision on a quote (offert) [scope:invoices:write risk:low idempotent dry-run reversible]
 POST /companies/{companyId}/invoices/{id}/send : Send a draft invoice to the customer by email [scope:invoices:write risk:high idempotent dry-run]
+POST /companies/{companyId}/invoices/{id}/send-payment-confirmation : Email a paid invoice to the customer as a payment confirmation (betalningsbekräftelse) [scope:invoices:write risk:medium idempotent dry-run]
 POST /companies/{companyId}/invoices/{id}/send-peppol : Send a customer invoice as a Peppol e-invoice (BIS Billing 3) through the access point [scope:invoices:write risk:high idempotent dry-run]
 GET /companies/{companyId}/invoices/{id}/underlag : List the archived documents a customer invoice rests on (its underlag), oldest link first [scope:invoices:read risk:low idempotent]
 POST /companies/{companyId}/invoices/{id}/underlag : Link archived documents to a customer invoice as its underlag [scope:invoices:write risk:low idempotent dry-run reversible]
@@ -589,7 +590,7 @@ PATCH /companies/{companyId}/owner-loans/{id} : Update an owner loan: outstandin
 POST /companies/{companyId}/owner-loans/{id}/interest : Record the interest on an owner loan for an inkomstår and the tax withheld: the figures KU20 reports [scope:companies:write risk:low idempotent dry-run reversible]
 ```
 
-### Banking (75)
+### Banking (76)
 
 Full detail: [references/banking.md](references/banking.md)
 
@@ -667,6 +668,7 @@ POST /companies/{companyId}/transactions/ingest : Bulk-ingest transactions (up t
 GET /companies/{companyId}/webshop-orders : The order and refund rows synced from the company's webshops, newest first [scope:transactions:read risk:low idempotent]
 GET /companies/{companyId}/webshop-orders/{orderId} : One webshop order row with its line items and the booking the Orders page would prefill [scope:transactions:read risk:low idempotent]
 POST /companies/{companyId}/webshop-orders/{orderId}/book : Book one webshop order or refund with your own lines, linked to the order with its orderunderlag [scope:bookkeeping:write risk:high idempotent dry-run]
+POST /companies/{companyId}/webshop-orders/{orderId}/create-invoice : Create a draft customer invoice from one webshop order, linked to the order [scope:invoices:write risk:low idempotent dry-run reversible]
 POST /companies/{companyId}/webshop-orders/book-day : Book a store's orders and refunds of one day and one payment method as one verifikat, with a day summary as underlag [scope:bookkeeping:write risk:high idempotent dry-run]
 GET /companies/{companyId}/webshop-orders/oss-underlag : Underlag for the OSS declaration (unionsordningen): a quarter's sales to consumers in other EU countries, per country and VAT rate, in euro [scope:reports:read risk:low idempotent]
 ```

@@ -75,6 +75,14 @@ export interface OperationContext {
    * has one cap whichever door it calls.
    */
   apiKeyId?: string
+  /**
+   * The calling key's scopes (ApiV1Context.scopes), set by the v1 door only:
+   * for an operation whose input decides that a further scope is needed
+   * (webshop-orders.create-invoice creates a customer card only for a key
+   * that may create customers). Undefined on every other door, so an
+   * operation that asks must treat undefined as not granted.
+   */
+  keyScopes?: readonly ApiKeyScope[]
 }
 
 /** A non-blocking note about a write that went through, in both languages. */
