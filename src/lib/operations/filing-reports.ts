@@ -350,7 +350,7 @@ export const reportsInk3 = defineOperation({
   docs: {
     summary: 'INK3 underlag (ideell förening): INK3R, INK3S and INK3SUF values per ruta for a räkenskapsår.',
     description:
-      "The figures an ideell förening types into Skatteverket's e-tjänst Inkomstdeklaration 2, 3 och 4, by field code: INK3R (balance sheet from the closed books; income statement in two columns, enligt redovisningen from the books before the resultatavslut and som ska tas upp/dras av from the company's per-account treatment), INK3S (7.1/7.2, 7.5a and 7.9/7.10 computed, the rest entered) and INK3SUF (entered; part of filing only when the company states the förening is allmännyttig). Overrides the company saved replace the computed figure. filing holds every field with a value. Field codes from the Skatteverket edition that covers the räkenskapsår's beskattningsperiod: 2025P4 (2025P4 to 2026P3) or 2026P4 (2026P4 to 2027P3); fieldTable names it. Read-only: nothing is filed and no SRU file exists. Only a person registered with Skatteverket or Bolagsverket as ensam firmatecknare can sign directly in the e-tjänst; a deklarationsombud passes the return on to Mina sidor, where the ombud or an ensam firmatecknare signs it, and a return with a särskild uppgift (INK3SUF) only an ensam firmatecknare may sign; on paper (SKV 2003) a behörig firmatecknare signs the first page.",
+      "The figures an ideell förening types into Skatteverket's e-tjänst Inkomstdeklaration 2, 3 och 4, by field code: INK3R (balance sheet from the closed books; income statement in two columns, enligt redovisningen from the books before the resultatavslut and som ska tas upp/dras av from the company's per-account treatment), INK3S (7.1/7.2, 7.5a and 7.9/7.10 computed, the rest entered) and INK3SUF (4.1, 4.2 and 4.5 from the exempt accounts of INK3R 6.1, 6.3 and 6.4, the rest entered; filed only when the company states the förening is allmännyttig). blanketter names the bilagor to file: an allmännyttig förening with only tax-exempt activity files the first page and INK3SUF alone, so INK3R and INK3S are left out of filing. Overrides the company saved replace the computed figure. filing holds every field with a value. Field codes from the Skatteverket edition that covers the räkenskapsår's beskattningsperiod: 2025P4 (2025P4 to 2026P3) or 2026P4 (2026P4 to 2027P3); fieldTable names it. Read-only: nothing is filed and no SRU file exists. Only a person registered with Skatteverket or Bolagsverket as ensam firmatecknare can sign directly in the e-tjänst; a deklarationsombud passes the return on to Mina sidor, where the ombud or an ensam firmatecknare signs it, and a return with a särskild uppgift (INK3SUF) only an ensam firmatecknare may sign; on paper (SKV 2003) a behörig firmatecknare signs the first page.",
     useWhen: "Preparing or checking an ideell förening's INK3 after bokslut, or answering what goes in a ruta.",
     doNotUseFor:
       'Aktiebolag or ekonomisk förening (GET /reports/ink2), enskild firma (GET /reports/ne-bilaga), deciding whether the förening is allmännyttig (the company states it), or submitting anything to Skatteverket.',
@@ -359,6 +359,7 @@ export const reportsInk3 = defineOperation({
       'Only räkenskapsår in a covered beskattningsperiod (2025P4 to 2027P3: ending 2025-09-01 to 2027-08-31); others answer 422 TAX_DECL_INK3_PERIOD_NOT_SUPPORTED.',
       'A field with needsInput true has no final figure yet: a shared or unclassified account feeds it. The treatments and overrides are set in the app, not over v1 or MCP.',
       'allmannyttig null means the company has not stated it; INK3SUF is left out of filing until it says yes.',
+      'complete stays false for an allmännyttig förening until INK3SUF names at least one ändamål enligt stadgarna.',
       'Amounts are whole kronor with öre dropped.',
     ],
     example: {
@@ -369,7 +370,8 @@ export const reportsInk3 = defineOperation({
           beskattningsperiod: '2026P4',
           allmannyttig: true,
           sufApplicable: true,
-          filing: { '8650': 42000, '8653': 120000, '8673': 120000, '8663': 18000, '8685': 9000, '8686': 9000, '8695': 9000, '8822': 'X' },
+          blanketter: ['INK3R', 'INK3S', 'INK3SUF'],
+          filing: { '8640': 42000, '8650': 42000, '8653': 120000, '8673': 120000, '8663': 18000, '8685': 9000, '8686': 9000, '8695': 9000, '8822': 'X' },
           totals: { totalAssets: 310000, totalEquityLiabilities: 310000, bookkeepingResult: 18000, taxableResult: 9000, taxableSurplus: 9000 },
           complete: true,
           warnings: [],
@@ -387,6 +389,9 @@ export const reportsInk3 = defineOperation({
       companyInfo: z.object({ companyName: z.string(), orgNumber: z.string().nullable() }),
       allmannyttig: z.boolean().nullable(),
       sufApplicable: z.boolean(),
+      blanketter: z
+        .array(z.enum(['INK3R', 'INK3S', 'INK3SUF']))
+        .describe('The bilagor to file with the first page; filing holds only their fields.'),
       fields: z.array(Ink3FieldSchema),
       filing: z.record(z.string(), z.union([z.number(), z.string()])),
       accounts: z.array(
