@@ -10,6 +10,7 @@
  */
 
 import type { VatPeriodType } from '@/types'
+import type { VatLock } from './inlamnat'
 
 /** Which Skatteverket view(s) to fetch. */
 export type SkvVatDeclarationState = 'submitted' | 'decided' | 'both'
@@ -32,8 +33,9 @@ export type SkvVatDeclarationStatusResult =
       /** Skatteverket period identifier (YYYYMM: the period's last month). */
       redovisningsperiod: string
       /**
-       * Skatteverket's /inlamnat body (the declaration as filed), or null when
-       * nothing has been submitted for the period or state='decided'.
+       * Skatteverket's /inlamnat body: the list of every filing of the period
+       * (lib/skatteverket/inlamnat.ts), or null when nothing has been submitted
+       * for the period or state='decided'.
        */
       submitted: unknown
       /**
@@ -41,6 +43,13 @@ export type SkvVatDeclarationStatusResult =
        * has not decided the period yet or state='submitted'.
        */
       decided: unknown
+      /**
+       * The declaration this app locked for signing for the period, read when
+       * Skatteverket has something on file: only a filing in `submitted` made
+       * after it is its signature (vatFilingAfterLock). Absent when the app
+       * holds no declaration locked for signing for the period.
+       */
+      lock?: VatLock
     }
   | {
       ok: false

@@ -1,6 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createExtensionContext } from '@/lib/extensions/context-factory'
-import type { ExtensionSettings } from '@/lib/extensions/types'
 import type {
   SkvVatDeclarationStatusInput,
   SkvVatDeclarationStatusResult,
@@ -11,7 +10,7 @@ import { resolveRedovisare, resolveRedovisningsperiod } from './declaration-prep
 import { skvAuthCodeToStructured } from './error-map'
 import { isSkatteverketEnabled } from '@/lib/skatteverket/enabled'
 import { recordVatFilingConfirmed } from '@/lib/vat/filing-record-store'
-import { readVatFilings, vatFilingAfterLock, vatLockOf } from '@/lib/skatteverket/inlamnat'
+import { readVatFilings, vatFilingAfterLock, vatLockOf, type VatLock } from '@/lib/skatteverket/inlamnat'
 import { recordVatDecision } from '@/lib/reports/vat-skatteverket-decisions'
 import { createServiceClient } from '@/lib/supabase/server'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -114,11 +113,17 @@ export async function fetchVatDeclarationStatus(
       decided = result.body
     }
 
+    // A declaration this app locked for signing rides along with its lock, as
+    // on /declaration/submitted: the answer lists every filing of the period,
+    // and only one made after the lock is its signature (vatFilingAfterLock).
+    let lock: VatLock | null = null
     if (vatDeclarationOnFile(submitted, decided)) {
-      // Best effort: the answer is Skatteverket's, and a failed local write
-      // must not hide it. The cron still reconciles a period left behind.
+      // Best effort: the answer is Skatteverket's, and a failed local read or
+      // write must not hide it. The cron still reconciles a period left behind.
       try {
-        await confirmLockedSubmission(supabase, companyId, redovisningsperiod, ctx.settings, submitted)
+        const stored = await ctx.settings.get<unknown>(`submission_${redovisningsperiod}`)
+        lock = vatLockOf(stored)
+        await confirmLockedSubmission(supabase, companyId, stored, submitted)
       } catch (err) {
         ctx.log.warn('skv declaration-status: recording the confirmed filing failed', {
           message: err instanceof Error ? err.message : String(err),
@@ -126,7 +131,7 @@ export async function fetchVatDeclarationStatus(
       }
     }
 
-    return { ok: true, redovisare, redovisningsperiod, submitted, decided }
+    return { ok: true, redovisare, redovisningsperiod, submitted, decided, ...(lock ? { lock } : {}) }
   } catch (err) {
     if (err instanceof SkatteverketAuthError) {
       const mapped = skvAuthCodeToStructured(err.code)
@@ -150,7 +155,8 @@ export async function fetchVatDeclarationStatus(
  * Whether Skatteverket has a declaration on file for the period: /inlamnat or
  * /beslutat answered a body (nothing on file is a 404, read as null). One
  * test for the readers of fetchVatDeclarationStatus's answer: the filing is
- * recorded on it here, and the MCP status tool offers the lock on it.
+ * recorded on it here, and the MCP status tool offers the lock on it unless
+ * a declaration locked here still waits for its signature.
  */
 export function vatDeclarationOnFile(submitted: unknown, decided: unknown): boolean {
   return Boolean(submitted || decided)
@@ -180,11 +186,9 @@ export function vatDeclarationOnFile(submitted: unknown, decided: unknown): bool
 async function confirmLockedSubmission(
   supabase: SupabaseClient,
   companyId: string,
-  redovisningsperiod: string,
-  settings: Pick<ExtensionSettings, 'get'>,
+  raw: unknown,
   submitted: unknown,
 ): Promise<void> {
-  const raw = await settings.get<unknown>(`submission_${redovisningsperiod}`)
   const state = (typeof raw === 'string' ? JSON.parse(raw) : raw) as {
     status?: unknown
     periodType?: unknown

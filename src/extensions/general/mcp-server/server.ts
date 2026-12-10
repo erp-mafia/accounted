@@ -893,6 +893,7 @@ import { readAgiSubmissionStatus } from '@/extensions/general/skatteverket/lib/a
 import { buildMomsuppgift, resolveArbetsgivare } from '@/extensions/general/skatteverket/lib/declaration-prep'
 import { readVatRefusal } from '@/extensions/general/skatteverket/lib/vat-refusal'
 import { fetchVatDeclarationStatus, vatDeclarationOnFile } from '@/extensions/general/skatteverket/lib/declaration-status'
+import { readVatFilings, vatFilingAfterLock } from '@/lib/skatteverket/inlamnat'
 import { booksLockOffer } from '@/lib/operations/vat-filings'
 import { resolveUserReadAuth } from '@/extensions/general/skatteverket/lib/resolve-auth'
 import type { SkvVatDeclarationState } from '@/lib/skatteverket/declaration-status'
@@ -23421,9 +23422,8 @@ export const tools: McpTool[] = [
       // the ombud grant, not only the caller's own BankID connection, and the
       // räkenskapsår-aware redovisningsperiod. Failures keep their structured
       // code (SKATTEVERKET_NOT_CONNECTED, SKATTEVERKET_API_ERROR, ...).
-      const result = await fetchVatDeclarationStatus(supabase, userId, companyId, {
-        periodType, year, period, state: (args.state as SkvVatDeclarationState | undefined) ?? 'both',
-      })
+      const state = (args.state as SkvVatDeclarationState | undefined) ?? 'both'
+      const result = await fetchVatDeclarationStatus(supabase, userId, companyId, { periodType, year, period, state })
       if (!result.ok) {
         if (result.code === 'SKATTEVERKET_NOT_CONNECTED') {
           throw await skvReadRefusal(supabase, companyId, userId, { meanwhile: VAT_STATUS_WITHOUT_SKATTEVERKET })
@@ -23431,12 +23431,30 @@ export const tools: McpTool[] = [
         if (result.code === 'SKATTEVERKET_UNAVAILABLE') throw skvUnavailableRefusal(VAT_STATUS_WITHOUT_SKATTEVERKET)
         throw codedRefusal(result.code, result.error)
       }
-      const { redovisare, redovisningsperiod, submitted, decided } = result
-      // A declaration on file is the moment the period is done, and filing
-      // freezes nothing: while the period's last day is open, offer the lock.
+      const { redovisare, redovisningsperiod, submitted, decided, lock } = result
       // `next` is left out of the output schema on purpose: this tool is in
       // tools/list, whose budget is frozen (payload-size.bench.test.ts), and
       // output schemas are open, so a client takes the key as it comes.
+      // Skatteverket lists every filing of the period, so a declaration locked
+      // here for signing (a correction of a filed period) is filed only by one
+      // made after the lock (lib/skatteverket/inlamnat.ts), as the kvittens
+      // cron and the Moms panel read it: until then the agent polls again. A
+      // beslut alone (state decided) cannot say which filing it decided, so
+      // with a lock and no list the answer offers nothing.
+      if (lock && state === 'decided') return { redovisare, redovisningsperiod, submitted, decided }
+      if (lock && !vatFilingAfterLock(readVatFilings(submitted), lock)) {
+        return {
+          redovisare, redovisningsperiod, submitted, decided,
+          next: {
+            description:
+              'Not filed yet: the momsdeklaration locked for signing for this period has no filing at Skatteverket made after the lock (a filing in submitted from before it is the one a correction corrects). It is filed once the user signs it with BankID through its signing link; poll again then.',
+            tool: 'gnubok_vat_declaration_status',
+            args: { period_type: periodType, year, period },
+          },
+        }
+      }
+      // A declaration on file is the moment the period is done, and filing
+      // freezes nothing: while the period's last day is open, offer the lock.
       const lockOffer = vatDeclarationOnFile(submitted, decided)
         ? await booksLockOffer(supabase, companyId, skvPeriodToEndDate(redovisningsperiod), 'filed')
         : null
