@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  SECOND_PRESS_HELD,
   SECOND_PRESS_IDLE,
   SECOND_PRESS_MIN_MS,
   SECOND_PRESS_WINDOW_MS,
@@ -34,5 +35,15 @@ describe('second press', () => {
     const again = pressSecond(first.state, late)
     expect(again.approve).toBe(false)
     expect(again.state).toEqual({ armedAt: late })
+  })
+
+  it('holds a bulk arming while its summary is read, and still ignores a double click', () => {
+    const first = pressSecond(SECOND_PRESS_IDLE, 1000, SECOND_PRESS_HELD)
+    expect(first.approve).toBe(false)
+    expect(pressSecond(first.state, 1000 + SECOND_PRESS_MIN_MS - 1, SECOND_PRESS_HELD).approve).toBe(false)
+    // Minutes later the same arming is still the one the press answers.
+    const later = 1000 + 10 * 60_000
+    expect(isArmed(first.state, later, SECOND_PRESS_HELD)).toBe(true)
+    expect(pressSecond(first.state, later, SECOND_PRESS_HELD)).toEqual({ state: SECOND_PRESS_IDLE, approve: true })
   })
 })
