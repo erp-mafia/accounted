@@ -764,7 +764,7 @@ describe('buildArsredovisningData: K3', () => {
     // Posted, but no inputs are saved and the register holds nothing: the
     // step computes nothing for the year now, whatever the posting held.
     expect(build.k3?.deferredTax).toEqual({
-      balanceSheet: 70_600,
+      balanceSheet: { liability: 70_600, asset: 0 },
       basis: 'posted',
       computed: 0,
       access: { lockedThrough: null, year: null },
@@ -797,7 +797,7 @@ describe('buildArsredovisningData: K3', () => {
     // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
     const build = await buildArsredovisningReport(makeSupabase({ accountingFramework: 'k3' }), 'co1', 'fp1')
     expect(build.k3?.deferredTax).toEqual({
-      balanceSheet: -40_900,
+      balanceSheet: { liability: 0, asset: 40_900 },
       basis: 'none',
       computed: 0,
       access: { lockedThrough: null, year: null },

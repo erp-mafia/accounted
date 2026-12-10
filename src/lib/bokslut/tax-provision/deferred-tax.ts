@@ -120,14 +120,29 @@ export interface DeferredTaxPosting {
 }
 
 /**
+ * What the posting leaves on the two accounts for the closing deferred tax:
+ * net, a liability on 2240 and nothing on 1370, or the reverse. K3 29.32:
+ * "Fordran och skuld som avser aktuell skatt samt uppskjutna
+ * skattefordringar och uppskjutna skatteskulder ska nettoredovisas endast
+ * om företaget har legal rätt till kvittning", and its kommentar: "Legal
+ * kvittningsrätt föreligger normalt när aktuella skatter för en viss period
+ * (dvs. ett räkenskapsår) debiteras av en och samma skattemyndighet och
+ * skatterna kan betalas med ett nettobelopp." The K3 årsredovisning holds
+ * each of the two balance sheet posts to it (eligibility.ts).
+ */
+export function deferredTaxTarget(closing: number): DeferredTaxBalances {
+  return { liability: Math.max(0, closing), asset: Math.max(0, -closing) }
+}
+
+/**
  * The voucher that takes the ledger from what it holds to the closing
- * deferred tax, presented net (29.32): a net liability on 2240 and nothing
- * on 1370, or the reverse; the change against 8940 (29.22: in the income
- * statement, there being no item here recognised in equity).
+ * deferred tax, presented net (29.32, deferredTaxTarget): a net liability on
+ * 2240 and nothing on 1370, or the reverse; the change against 8940 (29.22:
+ * in the income statement, there being no item here recognised in equity).
  */
 export function deferredTaxPosting(balances: DeferredTaxBalances, closing: number): DeferredTaxPosting {
   const opening = roundOre(balances.liability - balances.asset)
-  const target = { liability: Math.max(0, closing), asset: Math.max(0, -closing) }
+  const target = deferredTaxTarget(closing)
   const change = roundOre(closing - opening)
   const lines: CreateJournalEntryLineInput[] = []
   const liabilityMove = roundOre(target.liability - balances.liability)

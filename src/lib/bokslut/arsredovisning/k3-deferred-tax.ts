@@ -36,6 +36,7 @@ import { reachableRealPropertyWithLaterTaxPlan, realPropertyAwaitingTaxPlan } fr
 import { periodLockVerdict } from '@/lib/core/bookkeeping/period-status'
 import { closingDeficitOnLedger } from '@/lib/bokslut/dispositions-proposal-builder'
 import { computeDeferredTaxItems, readDeferredTaxAssessment } from '@/lib/bokslut/tax-provision/deferred-tax-service'
+import type { DeferredTaxBalances } from '@/lib/bokslut/tax-provision/deferred-tax'
 import { deferredTaxPostingYears } from '@/lib/bokslut/tax-provision/deferred-tax-postings'
 import type { Asset, FiscalPeriod, TrialBalanceRow } from '@/types'
 import { K3_SPLITS } from './k3-presentation'
@@ -72,11 +73,14 @@ export interface K3DeferredTaxStepAccess {
 
 export interface K3DeferredTaxState {
   /**
-   * The net deferred tax the balance sheet carries on the balansdag: the
-   * uppskjuten skatteskuld less the uppskjuten skattefordran, kronor and
-   * öre. Positive is a liability.
+   * The deferred tax the balance sheet carries on the balansdag, post by
+   * post, kronor and öre: Avsättningar för uppskjutna skatter as a credit
+   * balance (liability) and Uppskjuten skattefordran as a debit balance
+   * (asset). Kept apart: the year-end posts the deferred tax net on one of
+   * them (deferredTaxTarget, K3 29.32), so a balance on both is not what it
+   * posts, even where the two net to what it computes.
    */
-  balanceSheet: number
+  balanceSheet: DeferredTaxBalances
   basis: K3DeferredTaxBasis
   /**
    * The net deferred tax the year-end's deferred tax step computes for the
@@ -105,15 +109,16 @@ function closingDebit(rows: readonly TbRow[], concept: 'UppskjutenSkatteskuld' |
 }
 
 /**
- * The net deferred tax the balance sheet's two posts carry, from the year's
- * FULL trial balance (closing entries included), as the balance sheet reads
- * it. Positive is a liability.
+ * The deferred tax the balance sheet's two posts carry, each on its own,
+ * from the year's FULL trial balance (closing entries included), as the
+ * balance sheet reads it.
  */
-export function deferredTaxOnBalanceSheet(tbRows: readonly TbRow[]): number {
-  // Debit-positive: the skatteskuld's credit balance is negative here.
-  const skuld = closingDebit(tbRows, 'UppskjutenSkatteskuld')
-  const fordran = closingDebit(tbRows, 'UppskjutenSkattefordran')
-  return roundOre(0 - skuld - fordran)
+export function deferredTaxOnBalanceSheet(tbRows: readonly TbRow[]): DeferredTaxBalances {
+  return {
+    // Debit-positive: the skatteskuld's credit balance is negative there.
+    liability: roundOre(0 - closingDebit(tbRows, 'UppskjutenSkatteskuld')),
+    asset: closingDebit(tbRows, 'UppskjutenSkattefordran'),
+  }
 }
 
 /** The year's fiscal_periods row, as far as the step's way back reads it. */

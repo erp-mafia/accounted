@@ -74,14 +74,14 @@ beforeEach(() => {
 
 /** The net deferred tax on the balance sheet's own posts (K3 29.19 sista stycket). */
 describe('deferredTaxOnBalanceSheet', () => {
-  it('nets the skatteskuld against the skattefordran on the K3 posts, to the öre', () => {
-    // Both posts' whole BAS ranges count, as the balance sheet shows them.
+  it('reads the skatteskuld and the skattefordran each on its own K3 post, to the öre', () => {
+    // Both posts' whole BAS ranges count, as the balance sheet shows them,
+    // and neither is netted against the other.
     expect(
       deferredTaxOnBalanceSheet([tb('2240', 0, 2_543.07), tb('2241', 0, 400), tb('1370', 1_000, 0), tb('1930', 50_000, 0)]),
-    ).toBe(1_943.07)
-    // A skattefordran is negative; nothing on the posts is zero.
-    expect(deferredTaxOnBalanceSheet([tb('1370', 5_150, 0)])).toBe(-5_150)
-    expect(deferredTaxOnBalanceSheet([tb('1930', 1_000, 0)])).toBe(0)
+    ).toEqual({ liability: 2_943.07, asset: 1_000 })
+    expect(deferredTaxOnBalanceSheet([tb('1370', 5_150, 0)])).toEqual({ liability: 0, asset: 5_150 })
+    expect(deferredTaxOnBalanceSheet([tb('1930', 1_000, 0)])).toEqual({ liability: 0, asset: 0 })
   })
 })
 
@@ -201,6 +201,23 @@ describe('the K3 scope checks on the books as they stand', () => {
     expect(issues[0].remediation).toMatch(/Uppskjuten skatt i steget Dispositioner/)
   })
 
+  it('refuses an imported 1370 and 2240 that net to nothing, with neither a posting nor saved inputs, as not computed', async () => {
+    // The årsredovisning shows each post: neither has anything computed behind it.
+    const issues = await check({ tb: [{ account: '1370', debit: 10_000 }, { account: '2240', credit: 10_000 }] }, false)
+    expect(issues.map((issue) => issue.code)).toEqual(['AR-K3-DEFERRED-TAX-NOT-COMPUTED'])
+    expect(issues[0].message).toMatch(/skattefordran 10\s000\skr och skatteskuld 10\s000\skr/)
+  })
+
+  it('refuses a balance on both posts where the saved inputs give their net, as the year-end posts it on one (K3 29.32)', async () => {
+    const issues = await check(
+      { tb: [{ account: '2240', credit: 15_300 }, { account: '1370', debit: 5_000 }], inputs: { manual_items: GIVES_10_300 } },
+      true,
+    )
+    expect(issues.map((issue) => issue.code)).toEqual(['AR-K3-DEFERRED-TAX-MISMATCH'])
+    expect(issues[0].message).toMatch(/för året nu \(skatteskuld 10\s300\skr\)/)
+    expect(issues[0].message).toMatch(/K3 29\.32/)
+  })
+
   it('refuses last year’s skattefordran when this year’s inputs give none (K3 29.30)', async () => {
     // The underskott was used up this year: the inputs still say recognised,
     // but nothing is left to recognise.
@@ -302,7 +319,7 @@ describe('the K3 scope checks on the books as they stand', () => {
     const { supabase, tbRows, tables } = books(POSTED_10_300)
     const state = await loadK3DeferredTaxState(supabase as never, CO, FY2026, tbRows, [])
     expect(state).toEqual({
-      balanceSheet: 10_300,
+      balanceSheet: { liability: 10_300, asset: 0 },
       basis: 'posted',
       computed: 10_300,
       access: { lockedThrough: null, year: null },

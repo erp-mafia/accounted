@@ -66,7 +66,7 @@ const context = (answers: K3BuildContext['answers']): K3BuildContext => ({
   facts,
   answers,
   previousYear: { fiscal_period_id: 'fp-2025', framework: 'k3', source: 'election', reliable: true },
-  deferredTax: { balanceSheet: 0, basis: 'inputs' as const, computed: 0, access: { lockedThrough: null, year: null }, withoutTaxPlan: [], laterTaxPlan: [] },
+  deferredTax: { balanceSheet: { liability: 0, asset: 0 }, basis: 'inputs' as const, computed: 0, access: { lockedThrough: null, year: null }, withoutTaxPlan: [], laterTaxPlan: [] },
 })
 
 const statement = makeFullCashFlowStatement()

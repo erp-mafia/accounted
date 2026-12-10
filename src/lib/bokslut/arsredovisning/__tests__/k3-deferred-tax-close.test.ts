@@ -173,7 +173,7 @@ describe('the K3 deferred tax on a recognised loss across the close', () => {
     })
     ledgerResult(-105_000)
     const afterClose = await reportIssues(closed, fordran)
-    expect(afterClose.deferredTax).toMatchObject({ basis: 'posted', balanceSheet: -21_630, computed: -21_630 })
+    expect(afterClose.deferredTax).toMatchObject({ basis: 'posted', balanceSheet: { liability: 0, asset: 21_630 }, computed: -21_630 })
     expect(afterClose.issues).toEqual([])
 
     // Opened again: the reopen stornoes the revaluation, so it is pending

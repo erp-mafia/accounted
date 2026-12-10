@@ -330,12 +330,12 @@ describe('a K3 check that finds the year outside what the K3 document covers', (
     // a closed year, and real property waiting on a tax plan or with one that
     // applies from a later year. Each has a way back in Accounted.
     const noDeferredTax: K3DeferredTaxState = {
-      balanceSheet: 0, basis: 'inputs', computed: 0, access: { lockedThrough: null, year: null }, withoutTaxPlan: [], laterTaxPlan: [],
+      balanceSheet: { liability: 0, asset: 0 }, basis: 'inputs', computed: 0, access: { lockedThrough: null, year: null }, withoutTaxPlan: [], laterTaxPlan: [],
     }
     const deferredTaxStates: K3DeferredTaxState[] = [
       noDeferredTax,
-      { ...noDeferredTax, basis: 'none', balanceSheet: 70_600 },
-      { ...noDeferredTax, basis: 'posted', balanceSheet: 70_600, access: { lockedThrough: null, year: 'closed' } },
+      { ...noDeferredTax, basis: 'none', balanceSheet: { liability: 70_600, asset: 0 } },
+      { ...noDeferredTax, basis: 'posted', balanceSheet: { liability: 70_600, asset: 0 }, access: { lockedThrough: null, year: 'closed' } },
       { ...noDeferredTax, withoutTaxPlan: ['Kontorshuset'], laterTaxPlan: ['Lagerhuset'] },
     ]
     const year = (profile: AnnualReportProfile, metrics: AnnualReportSizeMetrics, firstYear: K3FirstYearStatus, deferredTax: K3DeferredTaxState): EvaluateAnnualReportEligibilityInput => ({

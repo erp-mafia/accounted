@@ -13,7 +13,7 @@ import sv from '@/messages/sv.json'
  * compute to nothing, and every building on its tax plan.
  */
 const NO_DEFERRED_TAX: K3DeferredTaxState = {
-  balanceSheet: 0,
+  balanceSheet: { liability: 0, asset: 0 },
   basis: 'inputs',
   computed: 0,
   access: { lockedThrough: null, year: null },
@@ -490,12 +490,12 @@ describe('the K3 scope checks (fail closed)', () => {
   })
 
   it('accepts deferred tax the year-end computed for the year, whatever the answer', () => {
-    const posted: K3DeferredTaxState = { ...NO_DEFERRED_TAX, balanceSheet: 41_200, basis: 'posted', computed: 41_200 }
+    const posted: K3DeferredTaxState = { ...NO_DEFERRED_TAX, balanceSheet: { liability: 41_200, asset: 0 }, basis: 'posted', computed: 41_200 }
     expect(evaluate({ k3: { ...k3, deferredTax: posted } }).issues).toEqual([])
     const yes = { ...k3Profile(), has_other_temporary_differences: true }
     expect(evaluate({ profile: yes, k3: { ...k3, deferredTax: posted } }).issues).toEqual([])
     // A skattefordran on an underskott, to the öre, from the year's saved inputs.
-    const asset: K3DeferredTaxState = { ...NO_DEFERRED_TAX, balanceSheet: -2_543.07, computed: -2_543.07 }
+    const asset: K3DeferredTaxState = { ...NO_DEFERRED_TAX, balanceSheet: { liability: 0, asset: 2_543.07 }, computed: -2_543.07 }
     expect(evaluate({ k3: { ...k3, deferredTax: asset } }).issues).toEqual([])
     // Inputs that compute to nothing answer a yes: an underskott not judged usable (K3 29.29).
     expect(evaluate({ profile: yes }).issues).toEqual([])
@@ -503,7 +503,7 @@ describe('the K3 scope checks (fail closed)', () => {
 
   it('blocks deferred tax in the balance sheet the computation does not close at (K3 29.14, 29.17-29.19, 29.25)', () => {
     // Booked by hand or imported, and this year's inputs say otherwise.
-    const imported = evaluate({ k3: { ...k3, deferredTax: { ...NO_DEFERRED_TAX, balanceSheet: 12_000 } } })
+    const imported = evaluate({ k3: { ...k3, deferredTax: { ...NO_DEFERRED_TAX, balanceSheet: { liability: 12_000, asset: 0 } } } })
     const issue = imported.issues.find((i) => i.code === 'AR-K3-DEFERRED-TAX-MISMATCH')
     expect(issue?.severity).toBe('error')
     expect(issue?.section).toBe('scope')
@@ -515,14 +515,14 @@ describe('the K3 scope checks (fail closed)', () => {
     expect(issue?.remediation).toMatch(/konto 2240 och 1370, så uppskjuten skatt på ett annat konto behöver först flyttas dit/)
     expect(issue?.remediation).toMatch(/Uppskjuten skatt i steget Dispositioner/)
     // A skattefordran the year no longer stands behind, and one öre apart.
-    const asset = evaluate({ k3: { ...k3, deferredTax: { ...NO_DEFERRED_TAX, balanceSheet: -5_000 } } })
+    const asset = evaluate({ k3: { ...k3, deferredTax: { ...NO_DEFERRED_TAX, balanceSheet: { liability: 0, asset: 5_000 } } } })
     expect(asset.issues.find((i) => i.code === 'AR-K3-DEFERRED-TAX-MISMATCH')?.message).toMatch(/skattefordran 5\s000\skr/)
-    const ore = evaluate({ k3: { ...k3, deferredTax: { ...NO_DEFERRED_TAX, balanceSheet: 100.01, computed: 100 } } })
+    const ore = evaluate({ k3: { ...k3, deferredTax: { ...NO_DEFERRED_TAX, balanceSheet: { liability: 100.01, asset: 0 }, computed: 100 } } })
     expect(codes(ore)).toContain('AR-K3-DEFERRED-TAX-MISMATCH')
     // The year has posted its deferred tax, and the computation has moved
     // since: the posting only decides the way back, a storno and a new one.
     const afterPosting = evaluate({
-      k3: { ...k3, deferredTax: { ...NO_DEFERRED_TAX, basis: 'posted', balanceSheet: 41_200, computed: 50_000 } },
+      k3: { ...k3, deferredTax: { ...NO_DEFERRED_TAX, basis: 'posted', balanceSheet: { liability: 41_200, asset: 0 }, computed: 50_000 } },
     })
     const posted = afterPosting.issues.find((i) => i.code === 'AR-K3-DEFERRED-TAX-MISMATCH')
     expect(posted?.message).toMatch(/stämmer inte med den som bokslutet beräknar för året nu \(skatteskuld 50\s000\skr\)/)
@@ -534,7 +534,7 @@ describe('the K3 scope checks (fail closed)', () => {
     const none: K3DeferredTaxState = { ...NO_DEFERRED_TAX, basis: 'none' }
     // Nothing on the balance sheet and no yes: nothing to compute.
     expect(evaluate({ k3: { ...k3, deferredTax: none } }).issues).toEqual([])
-    const balance = evaluate({ k3: { ...k3, deferredTax: { ...none, balanceSheet: 10_300, computed: 0 } } })
+    const balance = evaluate({ k3: { ...k3, deferredTax: { ...none, balanceSheet: { liability: 10_300, asset: 0 }, computed: 0 } } })
     expect(codes(balance)).toEqual(['AR-K3-DEFERRED-TAX-NOT-COMPUTED'])
     expect(balance.issues[0].message).toMatch(/skatteskuld 10\s300\skr/)
     expect(balance.issues[0].remediation).toMatch(/Uppskjuten skatt i steget Dispositioner/)
@@ -545,11 +545,38 @@ describe('the K3 scope checks (fail closed)', () => {
     // The retired refusal and the retired warning are gone for good.
     expect(codes(yes)).not.toContain('AR-K3-TEMPORARY-DIFFERENCES-UNSUPPORTED')
     expect(codes(yes)).not.toContain('AR-K3-DEFERRED-TAX-NOT-BOOKED')
+    // A skattefordran and a skatteskuld that net to nothing: each post counts
+    // on its own, as the balance sheet shows each.
+    const both = evaluate({ k3: { ...k3, deferredTax: { ...none, balanceSheet: { liability: 10_000, asset: 10_000 }, computed: 0 } } })
+    expect(codes(both)).toEqual(['AR-K3-DEFERRED-TAX-NOT-COMPUTED'])
+    expect(both.issues[0].message).toMatch(/uppskjuten skatt \(skattefordran 10\s000\skr och skatteskuld 10\s000\skr\)/)
+  })
+
+  it('holds each post to what the year-end posts on it, the deferred tax net on one post (K3 29.32)', () => {
+    // The saved inputs give a skatteskuld of 10 300 kr; the ledger holds
+    // 15 300 kr on the skatteskuld and 5 000 kr on the skattefordran. The net
+    // is the computation, but the year-end posts it net on one post.
+    const both = evaluate({
+      k3: { ...k3, deferredTax: { ...NO_DEFERRED_TAX, balanceSheet: { liability: 15_300, asset: 5_000 }, computed: 10_300 } },
+    })
+    expect(codes(both)).toEqual(['AR-K3-DEFERRED-TAX-MISMATCH'])
+    expect(both.issues[0].message).toMatch(
+      /\(skattefordran 5\s000\skr och skatteskuld 15\s300\skr\) stämmer inte med den som bokslutet beräknar för året nu \(skatteskuld 10\s300\skr\)/,
+    )
+    expect(both.issues[0].message).toMatch(/nettoredovisar uppskjuten skattefordran och skatteskuld \(K3 29\.32\) och bokför den uppskjutna skatten på en av posterna/)
+    // The same net on its one post holds, either way round.
+    const liability = evaluate({ k3: { ...k3, deferredTax: { ...NO_DEFERRED_TAX, balanceSheet: { liability: 10_300, asset: 0 }, computed: 10_300 } } })
+    expect(liability.issues).toEqual([])
+    const asset = evaluate({ k3: { ...k3, deferredTax: { ...NO_DEFERRED_TAX, balanceSheet: { liability: 0, asset: 10_300 }, computed: -10_300 } } })
+    expect(asset.issues).toEqual([])
+    // A balance on one post alone that the computation does not give says nothing of the other post.
+    const one = evaluate({ k3: { ...k3, deferredTax: { ...NO_DEFERRED_TAX, balanceSheet: { liability: 12_000, asset: 0 }, computed: 10_300 } } })
+    expect(one.issues[0].message).not.toMatch(/K3 29\.32/)
   })
 
   describe('the way to the step from a year that does not take it now', () => {
     const notComputed = (access: K3DeferredTaxState['access']) => {
-      const deferredTax: K3DeferredTaxState = { ...NO_DEFERRED_TAX, basis: 'none', balanceSheet: 10_300, access }
+      const deferredTax: K3DeferredTaxState = { ...NO_DEFERRED_TAX, basis: 'none', balanceSheet: { liability: 10_300, asset: 0 }, access }
       const [found] = evaluate({ k3: { ...k3, deferredTax } }).issues
       expect(found.code).toBe('AR-K3-DEFERRED-TAX-NOT-COMPUTED')
       return found
@@ -594,7 +621,7 @@ describe('the K3 scope checks (fail closed)', () => {
       expect(steps.indexOf('Bokföring låst')).toBeLessThan(steps.indexOf('Öppna igen'))
       // The same gates stand before a storno and a new posting.
       const mismatch = evaluate({
-        k3: { ...k3, deferredTax: { ...NO_DEFERRED_TAX, basis: 'posted', balanceSheet: 10_300, access: { lockedThrough: null, year: 'locked' } } },
+        k3: { ...k3, deferredTax: { ...NO_DEFERRED_TAX, basis: 'posted', balanceSheet: { liability: 10_300, asset: 0 }, access: { lockedThrough: null, year: 'locked' } } },
       }).issues[0]
       expect(mismatch).toMatchObject({ code: 'AR-K3-DEFERRED-TAX-MISMATCH', way_out: 'unlock_year' })
       expect(mismatch.remediation).toMatch(/Lås upp.*storno/)

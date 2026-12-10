@@ -18,7 +18,12 @@ import type {
 } from './compliance-types'
 import type { K3FirstYearStatus } from './disclosures/types'
 import type { K3DeferredTaxState, K3DeferredTaxStepAccess } from './k3-deferred-tax'
-import { DEFERRED_TAX_ASSET_ACCOUNT, DEFERRED_TAX_LIABILITY_ACCOUNT } from '@/lib/bokslut/tax-provision/deferred-tax'
+import {
+  DEFERRED_TAX_ASSET_ACCOUNT,
+  DEFERRED_TAX_LIABILITY_ACCOUNT,
+  deferredTaxTarget,
+  type DeferredTaxBalances,
+} from '@/lib/bokslut/tax-provision/deferred-tax'
 import { laterTaxPlanWarning } from '@/lib/bokslut/assets/building-tax'
 
 const LARGE_COMPANY_THRESHOLDS = {
@@ -305,6 +310,33 @@ function netDeferredTax(amount: number): string {
   return formatCurrency(0)
 }
 
+/** Whether both balance sheet posts for deferred tax hold a balance. */
+function bothDeferredTaxPosts({ liability, asset }: DeferredTaxBalances): boolean {
+  return Math.abs(liability) >= 0.005 && Math.abs(asset) >= 0.005
+}
+
+/** The balance sheet's deferred tax in words: each post when both hold a balance, else the net. */
+function balanceSheetDeferredTax(posts: DeferredTaxBalances): string {
+  return bothDeferredTaxPosts(posts)
+    ? `skattefordran ${formatCurrency(posts.asset)} och skatteskuld ${formatCurrency(posts.liability)}`
+    : netDeferredTax(roundOre(posts.liability - posts.asset))
+}
+
+/**
+ * Whether each balance sheet post holds what the year-end's posting leaves
+ * on it for the computation (deferredTaxTarget): the deferred tax net on one
+ * post, as K3 29.32 has it where the company has a legal right of offset.
+ * So the net is what is compared, and a balance on both posts never holds,
+ * even where the two net to the computation.
+ */
+function holdsComputedDeferredTax(state: K3DeferredTaxState): boolean {
+  const target = deferredTaxTarget(state.computed)
+  return (
+    Math.abs(roundOre(state.balanceSheet.liability - target.liability)) < 0.005 &&
+    Math.abs(roundOre(state.balanceSheet.asset - target.asset)) < 0.005
+  )
+}
+
 /** Where the year-end takes the year's deferred tax: the step, and its inputs. */
 const DEFERRED_TAX_STEP = 'under Uppskjuten skatt i steget Dispositioner i bokslutet för året'
 
@@ -367,15 +399,16 @@ function throughTheStep(
  * year-end's step computes for the year now (k3-deferred-tax.ts), whether
  * or not the year has posted its deferred tax:
  *   - with neither the year's own posting nor inputs saved for the year,
- *     a balance (an SIE or manual opening balance, a voucher booked by
- *     hand, last year's posting) or a yes to other temporary differences
- *     has nothing computed behind it: an error (29.19 a: a skatteskuld for
- *     every taxable temporary difference; only the skattefordran is held to
- *     what is probable, 29.29);
- *   - a balance sheet that is not what the computation closes at: an error,
- *     also when the year's posting was right when it was made and a tax
- *     plan or the inputs changed after it. The posting only decides the way
- *     back: storno and post again;
+ *     a balance on either post (an SIE or manual opening balance, a voucher
+ *     booked by hand, last year's posting) or a yes to other temporary
+ *     differences has nothing computed behind it: an error (29.19 a: a
+ *     skatteskuld for every taxable temporary difference; only the
+ *     skattefordran is held to what is probable, 29.29);
+ *   - a balance sheet that is not what the computation closes at, post by
+ *     post as the year-end posts it, net on one post (29.32,
+ *     holdsComputedDeferredTax): an error, also when the year's posting was
+ *     right when it was made and a tax plan or the inputs changed after it.
+ *     The posting only decides the way back: storno and post again;
  *   - real property with no tax plan stated, in a year a plan stated now
  *     reaches, has a temporary difference nobody computed: an error. A
  *     year no plan can reach any more was declared without one, its book
@@ -396,7 +429,8 @@ function deferredTaxIssues(
   const deferredTax = k3?.deferredTax
   const yes = profile.has_other_temporary_differences === true
   if (deferredTax) {
-    const holds = Math.abs(deferredTax.balanceSheet) >= 0.005
+    // Either post counts on its own: the two can net to nothing.
+    const holds = Math.abs(deferredTax.balanceSheet.liability) >= 0.005 || Math.abs(deferredTax.balanceSheet.asset) >= 0.005
     if (deferredTax.basis === 'none' && (holds || yes)) {
       const { remediation, wayOut } = throughTheStep(
         deferredTax.access,
@@ -406,13 +440,13 @@ function deferredTaxIssues(
         ...issue(
           'AR-K3-DEFERRED-TAX-NOT-COMPUTED',
           holds
-            ? `Balansräkningen har uppskjuten skatt (${netDeferredTax(deferredTax.balanceSheet)}), men bokslutet har inte beräknat årets uppskjutna skatt: året har varken en egen bokföring av uppskjuten skatt eller ett sparat underlag för uppskjuten skatt. ${DEFERRED_TAX_MEASURE}, och en uppskjuten skattefordran omprövas varje balansdag (29.30), så ett saldo från ett tidigare år, en import eller en verifikation räcker inte som underlag.`
+            ? `Balansräkningen har uppskjuten skatt (${balanceSheetDeferredTax(deferredTax.balanceSheet)}), men bokslutet har inte beräknat årets uppskjutna skatt: året har varken en egen bokföring av uppskjuten skatt eller ett sparat underlag för uppskjuten skatt. ${DEFERRED_TAX_MEASURE}, och en uppskjuten skattefordran omprövas varje balansdag (29.30), så ett saldo från ett tidigare år, en import eller en verifikation räcker inte som underlag.`
             : 'Bolaget har angett att det har temporära skillnader utöver obeskattade reserver, men bokslutet har inte beräknat årets uppskjutna skatt: året har varken en egen bokföring av uppskjuten skatt eller ett sparat underlag för uppskjuten skatt. En uppskjuten skatteskuld redovisas för alla skattepliktiga temporära skillnader (K3 29.19 a).',
           remediation,
         ),
         way_out: wayOut,
       })
-    } else if (Math.abs(roundOre(deferredTax.balanceSheet - deferredTax.computed)) >= 0.005) {
+    } else if (!holdsComputedDeferredTax(deferredTax)) {
       const accounts = `Bokslutet bokför den uppskjutna skatten på konto ${DEFERRED_TAX_LIABILITY_ACCOUNT} och ${DEFERRED_TAX_ASSET_ACCOUNT}, så uppskjuten skatt på ett annat konto behöver först flyttas dit med en verifikation.`
       const { remediation, wayOut } = throughTheStep(
         deferredTax.access,
@@ -423,7 +457,11 @@ function deferredTaxIssues(
       issues.push({
         ...issue(
           'AR-K3-DEFERRED-TAX-MISMATCH',
-          `Den uppskjutna skatten i balansräkningen (${netDeferredTax(deferredTax.balanceSheet)}) stämmer inte med den som bokslutet beräknar för året nu (${netDeferredTax(deferredTax.computed)}). ${DEFERRED_TAX_MEASURE}, så hela beloppet behöver ett underlag i bokslutet för året.`,
+          `Den uppskjutna skatten i balansräkningen (${balanceSheetDeferredTax(deferredTax.balanceSheet)}) stämmer inte med den som bokslutet beräknar för året nu (${netDeferredTax(deferredTax.computed)}). ${DEFERRED_TAX_MEASURE}, så hela beloppet behöver ett underlag i bokslutet för året.${
+            bothDeferredTaxPosts(deferredTax.balanceSheet)
+              ? ' Bokslutet nettoredovisar uppskjuten skattefordran och skatteskuld (K3 29.32) och bokför den uppskjutna skatten på en av posterna, så saldon på båda stämmer inte med beräkningen.'
+              : ''
+          }`,
           remediation,
         ),
         way_out: wayOut,
