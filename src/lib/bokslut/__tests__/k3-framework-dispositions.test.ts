@@ -113,9 +113,9 @@ function makeSupabase(opts: {
       return chain
     }
     if (table === 'journal_entry_lines') {
-      // Used by listExistingPeriodiseringsfonder and calculateSarskildLoneskatt.
-      // We return either the test-supplied periodiseringsfond rows (when the
-      // builder is walking 21xx) or an empty SLP result.
+      // Used by calculateSarskildLoneskatt: an empty SLP result unless the
+      // test supplies rows. The periodiseringsfonder are read from the
+      // generateTrialBalance mock (listExistingPeriodiseringsfonder).
       const rows = opts.periodiseringsfondRows
         ? opts.periodiseringsfondRows.flatMap((f) => [
             {

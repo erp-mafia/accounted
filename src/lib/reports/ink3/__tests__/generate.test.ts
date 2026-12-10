@@ -9,10 +9,6 @@ const trialBalance = vi.fn()
 vi.mock('@/lib/reports/trial-balance', () => ({
   generateTrialBalance: (...args: unknown[]) => trialBalance(...args),
 }))
-vi.mock('@/lib/bokslut/reserves/periodiseringsfond-service', async (orig) => ({
-  ...(await orig<typeof import('@/lib/bokslut/reserves/periodiseringsfond-service')>()),
-  listExistingPeriodiseringsfonder: vi.fn().mockResolvedValue([]),
-}))
 
 import { generateInk3Underlag, Ink3WrongLegalFormError } from '../ink3-engine'
 import { Ink3PeriodNotSupportedError } from '../field-table'
@@ -86,6 +82,35 @@ describe('generateInk3Underlag', () => {
     expect(underlag.filing).toMatchObject({ '8650': 15_000, '8653': 5_000, '8673': 5_000, '8751': 10_000, '8663': 10_000, '8822': 'X' })
     expect(underlag.complete).toBe(true)
     expect(trialBalance.mock.calls.map((c) => (c[3] as { closingEntry: string }).closingEntry)).toEqual(['include', 'exclude-final'])
+  })
+
+  it('takes 7.5a from the fonder the closed books\' trial balance opens the year with', async () => {
+    // The trial balance opens 2124 at 100 000 kr however the year got its IB
+    // (a linked IB verifikat, or one on the first day the year does not link).
+    const fond: TrialBalanceRow = {
+      account_number: '2124',
+      account_name: 'Periodiseringsfond 2024',
+      account_class: 2,
+      opening_debit: 0,
+      opening_credit: 100_000,
+      period_debit: 0,
+      period_credit: 0,
+      closing_debit: 0,
+      closing_credit: 100_000,
+    }
+    // Only the closed books' trial balance carries the fond: 7.5a must read it.
+    trialBalance.mockImplementation(async (_s: unknown, _c: unknown, _p: unknown, options: { closingEntry: string }) => ({
+      rows: options.closingEntry === 'include'
+        ? [...rows({ '1930': 130_000, '2069': -10_000, '2068': -20_000 }), fond]
+        : rows({ '1930': 30_000, '2068': -20_000, '3901': -15_000, '3010': -5_000, '5010': 10_000 }),
+      totalDebit: 0,
+      totalCredit: 0,
+      isBalanced: true,
+    }))
+    const { supabase } = setup({ inputs: { allmannyttig: true, account_treatments: {}, field_overrides: {} } })
+    const underlag = await generateInk3Underlag(supabase, COMPANY, PERIOD)
+    // 100 000 kr at 2,55 % (statslåneräntan 2025-11-30) for a twelve-month 2026.
+    expect(underlag.filing['8688']).toBe(2_550)
   })
 
   it('reads the chart\'s SRU codes: an income account coupled to 8651 goes to 6.2, taxable in full', async () => {

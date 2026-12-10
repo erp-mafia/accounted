@@ -707,10 +707,10 @@ export async function buildArsredovisningReport(
       `Datum för ${meetingLabel} saknas. Fastställelseintyget i PDF:en lämnas tomt på datumraden tills det fylls i nedan.`,
     )
   } else {
-    // ÅRL 8 kap 3 §: the meeting must be held after the räkenskapsår ends
-    // and within 6 months of period end. A date before period_end is
-    // logically impossible; after the deadline is a legally defective
-    // fastställelseintyg.
+    // ABL 7 kap. 10 § (for a förening, meetingRule above): the meeting is
+    // held after the räkenskapsår ends and within 6 months of period end. A
+    // date before period_end is logically impossible; after the deadline is a
+    // legally defective fastställelseintyg.
     if (persistedAgmDate <= period.period_end) {
       warnings.push(
         `Datum för ${meetingLabel} (${persistedAgmDate}) ligger på eller före räkenskapsårets slut (${period.period_end}): fastställelseintyget blir juridiskt felaktigt. Kontrollera datumet.`,
