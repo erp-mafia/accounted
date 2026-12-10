@@ -9,6 +9,7 @@
  */
 import { z } from 'zod'
 import { BookWebshopOrderSchema, CreateInvoiceFromWebshopOrderSchema, OssUnderlagQuerySchema } from '@/lib/api/schemas'
+import { scopeSatisfied } from '@/lib/auth/scope-catalog'
 import { isoDateSchema } from '@/lib/invariants/zod'
 import { buildOrderBookingLines } from '@/lib/webshop-orders/booking-lines'
 import { webshopOrderBookingStatus } from '@/lib/webshop-orders/booking-status'
@@ -492,7 +493,7 @@ export const webshopOrdersCreateInvoice = defineOperation({
   docs: {
     summary: 'Create a draft customer invoice from one webshop order, linked to the order.',
     description:
-      'Creates an unnumbered draft kundfaktura from the order\'s lines, VAT rates and currency, exactly as Skapa faktura on the Orders page, and links it to the order: the order\'s booking_status becomes invoiced, so the order is never booked from the order itself (Bokför, POST /webshop-orders/book-day) and the sale is booked once, by the invoice. The customer is customer_id when given, else the company\'s customer with the order\'s email, else a new customer from the order\'s buyer (or from `customer`, for a store that sends no names). With paid_at_issue the draft is for a kontantfaktura: the order must be paid, and the invoice is dated the day it was paid. Nothing is booked or sent here. Dry-runnable: the dry run answers the draft it would create and writes nothing.',
+      'Creates an unnumbered draft kundfaktura from the order\'s lines, VAT rates and currency, exactly as Skapa faktura on the Orders page, and links it to the order: the order\'s booking_status becomes invoiced, so the order is never booked from the order itself (Bokför, POST /webshop-orders/book-day) and the sale is booked once, by the invoice. The customer is customer_id when given, else the company\'s customer with the order\'s email, else a new customer from the order\'s buyer (or from `customer`, for a store that sends no names), which needs customers:write as well. With paid_at_issue the draft is for a kontantfaktura: the order must be paid, and the invoice is dated the day it was paid. Nothing is booked or sent here. Dry-runnable: the dry run answers the draft it would create and writes nothing.',
     useWhen:
       'A webshop order should be invoiced rather than booked as a sale, e.g. a business customer who wants an invoice for an order paid by card. For a kontantfaktura: this with paid_at_issue=true, then POST /invoices/{id}/mark-sent with paid_at_issue, then POST /invoices/{id}/send-payment-confirmation to email it.',
     doNotUseFor:
@@ -503,6 +504,7 @@ export const webshopOrdersCreateInvoice = defineOperation({
       'The draft has no number until it is sent or marked sent; review its lines and VAT before that. Deleting the draft releases the order.',
       'Issuing it paid with POST /invoices/{id}/mark-sent needs paid_at_issue.account_number: the account the customer paid to, usually the one the store books the order\'s payment method to (1686 for a card payment provider, 19xx for a bank account).',
       'A new customer gets the order\'s billing address when the store sent one; a scraped organisation number is never written to the customer card.',
+      'Creating that customer is a customer write: a key without customers:write gets 403 INSUFFICIENT_SCOPE (details.required_scope customers:write), dry run too, unless customer_id is given or a customer already has the order\'s email.',
     ],
     example: {
       request: { paid_at_issue: true },
@@ -524,8 +526,8 @@ export const webshopOrdersCreateInvoice = defineOperation({
   },
   input: z.object({
     webshop_order_id: WEBSHOP_ORDER_ID,
-    customer_id: invoiceCustomerId.describe('The customer to invoice. Omitted: the customer with the order\'s email, else a new customer from the order\'s buyer.'),
-    customer: invoiceNewCustomer.describe('The buyer to create when no customer matches (name or company, email). Ignored with customer_id.'),
+    customer_id: invoiceCustomerId.describe('The customer to invoice. Omitted: the customer with the order\'s email, else a new customer from the order\'s buyer (needs customers:write).'),
+    customer: invoiceNewCustomer.describe('The buyer to create when no customer matches (name or company, email); needs customers:write. Ignored with customer_id.'),
     paid_at_issue: invoicePaidAtIssue.describe('A kontantfaktura: the order must be paid, and the draft is dated the day it was paid.'),
   }),
   output: z.object({
@@ -551,6 +553,7 @@ export const webshopOrdersCreateInvoice = defineOperation({
     'WEBSHOP_ORDER_LEGACY_TRANSACTION_BOOKED',
     'WEBSHOP_ORDER_LEGACY_TRANSACTION_OPEN',
     'CUSTOMER_NOT_FOUND',
+    'INSUFFICIENT_SCOPE',
     'WEBSHOP_ORDER_CREATE_INVOICE_MISSING_CUSTOMER',
     'WEBSHOP_ORDER_CREATE_INVOICE_CUSTOMER_FAILED',
     'INVOICE_CREATE_INSERT_FAILED',
@@ -562,7 +565,11 @@ export const webshopOrdersCreateInvoice = defineOperation({
     pathParams: { orderId: 'webshop_order_id' },
   },
   run: async (ctx, { webshop_order_id, ...input }, { dryRun }) => {
-    const outcome = await (await createInvoice()).createInvoiceFromWebshopOrder(ctx, webshop_order_id, input, { dryRun })
+    // Creating the buyer's card is a customer write: only for a key that
+    // holds customers:write. No key scopes (a door that passes none) creates
+    // nothing.
+    const mayCreateCustomer = ctx.keyScopes !== undefined && scopeSatisfied(ctx.keyScopes, 'customers:write')
+    const outcome = await (await createInvoice()).createInvoiceFromWebshopOrder(ctx, webshop_order_id, input, { dryRun, mayCreateCustomer })
     if (!outcome.ok || outcome.dryRun) return outcome
     const { invoice, customer, customerCreated } = outcome.data
     return {

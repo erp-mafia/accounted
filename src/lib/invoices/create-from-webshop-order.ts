@@ -73,12 +73,16 @@ export interface WebshopOrderInvoiceCreated {
  * and the v1 operation webshop-orders.create-invoice. A dry run makes every
  * check and read the write would, the VIES check of a checkout VAT number
  * included, and answers the draft it would create without writing anything.
+ *
+ * `mayCreateCustomer: false` (a key without customers:write) refuses, dry
+ * run too, the call that would create the buyer's customer card: the draft
+ * then needs customer_id or an existing customer with the order's email.
  */
 export async function createInvoiceFromWebshopOrder(
   ctx: OperationContext,
   orderId: string,
   input: CreateInvoiceFromWebshopOrderInput,
-  options: { dryRun: boolean } = { dryRun: false },
+  options: { dryRun: boolean; mayCreateCustomer?: boolean } = { dryRun: false },
 ): Promise<OperationOutcome<WebshopOrderInvoiceCreated>> {
   const { supabase, companyId, userId, log } = ctx
   const { customer_id } = input
@@ -194,6 +198,17 @@ export async function createInvoiceFromWebshopOrder(
       customer = data && data.email?.toLowerCase() === billingEmail.toLowerCase() ? data : null
     }
     if (!customer) {
+      // Creating the card is a customer write: a key that may not create
+      // customers names one (customer_id) or matches one by email instead.
+      if (options.mayCreateCustomer === false) {
+        return {
+          ok: false,
+          code: 'INSUFFICIENT_SCOPE',
+          details: { required_scope: 'customers:write' },
+          messageSv: 'Köparen finns inte som kund, och nyckeln får inte skapa kunder. Ange customer_id för en befintlig kund, eller använd en nyckel med customers:write så skapas kunden från ordern.',
+          messageEn: 'The buyer is not a customer yet, and the key may not create customers. Pass customer_id of an existing customer, or use a key with customers:write to create the customer from the order.',
+        }
+      }
       const name = billingCompany || billingName
       if (!name) return { ok: false, code: 'WEBSHOP_ORDER_CREATE_INVOICE_MISSING_CUSTOMER' }
       // The scraped orgnr is deliberately NOT written to the customer's

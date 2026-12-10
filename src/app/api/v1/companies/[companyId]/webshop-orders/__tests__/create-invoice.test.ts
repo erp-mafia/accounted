@@ -3,8 +3,9 @@
  * (operation webshop-orders.create-invoice): the Orders page's Skapa faktura
  * through the v1 door. The rules are the page's own
  * (lib/invoices/create-from-webshop-order.ts, pinned in depth by the
- * dashboard route's tests); these pin the door: the scope, the envelope, a
- * kontantfaktura draft linked to its order, and a dry run that writes nothing.
+ * dashboard route's tests); these pin the door: the scope (a new customer
+ * card only with customers:write), the envelope, a kontantfaktura draft
+ * linked to its order, and a dry run that writes nothing.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase, type TableMockResult } from '@/tests/helpers'
@@ -234,7 +235,53 @@ describe('POST /api/v1/companies/:companyId/webshop-orders/:orderId/create-invoi
     expect(wroteTo(client, 'customers')).toBe(false)
   })
 
+  it('403 INSUFFICIENT_SCOPE for a key without customers:write when the buyer would become a new customer, writing nothing', async () => {
+    for (const query of ['', '?dry_run=true']) {
+      const client = makeClient({
+        company_members: MEMBER,
+        webshop_orders: { data: order(), error: null },
+        // No customer has the order's email: the buyer would become a new one.
+        customers: { data: null, error: null },
+      })
+      mockServiceClient.mockReturnValue(client)
+
+      const res = await post({ paid_at_issue: true }, { query })
+      expect(res.status, query).toBe(403)
+      const body = await res.json()
+      expect(body.error.code).toBe('INSUFFICIENT_SCOPE')
+      expect(body.error.details).toMatchObject({ required_scope: 'customers:write' })
+      for (const table of ['customers', 'invoices', 'invoice_items', 'webshop_orders']) {
+        expect(wroteTo(client, table), `${query} ${table}`).toBe(false)
+      }
+    }
+  })
+
+  it('without customers:write, invoices the customer that already has the order\'s email', async () => {
+    const client = makeClient({
+      company_members: MEMBER,
+      webshop_orders: [{ data: order(), error: null }, { data: [{ id: ORDER_ID }], error: null }],
+      customers: { data: CUSTOMER, error: null },
+      invoices: { data: { id: INVOICE_ID, company_id: COMPANY_ID, status: 'draft', invoice_number: null, ...BUILD.invoiceFields }, error: null },
+      invoice_items: { data: null, error: null },
+    })
+    mockServiceClient.mockReturnValue(client)
+
+    const res = await post({ paid_at_issue: true })
+    expect(res.status).toBe(201)
+    expect((await res.json()).data).toMatchObject({ customer_id: CUSTOMER_ID, customer_created: false })
+    expect(wroteTo(client, 'customers')).toBe(false)
+  })
+
   it('dry run: answers the draft and the customer it would create, and writes nothing', async () => {
+    // Creating the buyer's card needs customers:write besides invoices:write.
+    mockValidate.mockResolvedValue({
+      userId: 'user-1',
+      companyId: COMPANY_ID,
+      apiKeyId: 'ak_1',
+      apiKeyName: 'CI key',
+      scopes: ['invoices:write', 'customers:write'],
+      mode: 'live',
+    })
     const client = makeClient({
       company_members: MEMBER,
       webshop_orders: { data: order(), error: null },
