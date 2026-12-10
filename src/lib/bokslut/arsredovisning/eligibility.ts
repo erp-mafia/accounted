@@ -6,6 +6,7 @@ import {
   supportsIxbrl,
 } from '@/lib/company/entity-type'
 import { k3IxbrlEnabledFor, k3IxbrlReleased } from '@/lib/bokslut/ixbrl/k3-release'
+import { k3ArsredovisningReleasedFor } from './k3-release'
 import type {
   AnnualReportComplianceIssue,
   AnnualReportEligibilityResult,
@@ -555,19 +556,23 @@ export function evaluateAnnualReportEligibility(
   }
   // K3 files digitally only once its iXBRL document is switched on for every
   // company (NEXT_PUBLIC_K3_IXBRL_ENABLED). Until then the copy says what is
-  // and is not possible. Without the company's own K3 switch it points at no
-  // paper flow: paper for K3 opens with the reviewed K3 document, not before.
-  // With it (k3-release.ts), for a form the K3 document covers, the K3 report
-  // is released and its iXBRL document built, so the copy points at paper:
-  // direct filing still waits for the flags. A form it does not cover (a
-  // förening) gets neither, as capabilities.ts says, so it keeps the copy
-  // every other company gets.
+  // and is not possible, for the company (k3-release.ts). A released K3
+  // report (the årsredovisning release flag or the company's own K3 switch,
+  // for a form the K3 document covers) goes on paper, and only the switch
+  // builds its iXBRL document too, so only then is the document offered: the
+  // copy follows the paper and iXBRL capabilities (capabilities.ts). An
+  // unreleased one points at no paper flow: paper for K3 opens with the
+  // reviewed K3 document, not before. A form it does not cover (a förening)
+  // is never released, so it keeps the copy every other unreleased report
+  // gets.
   if (input.framework === 'k3' && !k3IxbrlReleased()) {
     digitalIssues.push(
-      k3IxbrlEnabledFor(input.entityType, profile.company_id)
+      k3ArsredovisningReleasedFor(input.entityType, profile.company_id)
         ? issue(
             'AR-DIGITAL-FRAMEWORK',
-            'Accounted lämnar ännu inte in K3-årsredovisningar digitalt. iXBRL-dokumentet går att förhandsgranska och ladda ned, men direktinlämningen av K3 är inte öppnad.',
+            k3IxbrlEnabledFor(input.entityType, profile.company_id)
+              ? 'Accounted lämnar ännu inte in K3-årsredovisningar digitalt. iXBRL-dokumentet går att förhandsgranska och ladda ned, men direktinlämningen av K3 är inte öppnad.'
+              : 'Accounted lämnar ännu inte in K3-årsredovisningar digitalt, och inget iXBRL-dokument skapas för K3-årsredovisningar än.',
             'Lämna in årsredovisningen till Bolagsverket på papper.',
           )
         : issue(

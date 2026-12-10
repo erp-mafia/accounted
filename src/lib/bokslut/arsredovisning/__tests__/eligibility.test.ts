@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { getAnnualReportCapabilities } from '../capabilities'
 import { emptyAnnualReportProfile, type AnnualReportProfile } from '../compliance-types'
 import { evaluateAnnualReportEligibility } from '../eligibility'
 import { issuesByFlowStep, requiredQuestions } from '../flow/issues'
@@ -379,6 +380,49 @@ describe('evaluateAnnualReportEligibility', () => {
       const before = k2Year()
       vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', 'company-1')
       expect(k2Year()).toEqual(before)
+    })
+  })
+
+  // What the K3 filing notice says follows what the company has: the paper
+  // flow once the K3 report is released for it, the iXBRL document once it
+  // is built for it (capabilities.ts), and no notice once K3 files digitally.
+  describe('the K3 filing notice, for each release state', () => {
+    const DRAFT = 'Accounted kan ännu inte lämna in en K3-årsredovisning digitalt: K3-dokumentet finns som PDF för granskning, men inget iXBRL-dokument skapas för det än.'
+    const PAPER = 'Accounted lämnar ännu inte in K3-årsredovisningar digitalt, och inget iXBRL-dokument skapas för K3-årsredovisningar än.'
+    const PAPER_WITH_IXBRL =
+      'Accounted lämnar ännu inte in K3-årsredovisningar digitalt. iXBRL-dokumentet går att förhandsgranska och ladda ned, men direktinlämningen av K3 är inte öppnad.'
+    const ON_PAPER = 'Lämna in årsredovisningen till Bolagsverket på papper.'
+
+    it.each([
+      ['every flag off', '', '', '', DRAFT],
+      ['the iXBRL flag alone', '', 'true', '', DRAFT],
+      ['the årsredovisning flag alone', 'true', '', '', PAPER],
+      ['the company switch', '', '', 'company-1', PAPER_WITH_IXBRL],
+      ['the årsredovisning flag and the company switch', 'true', '', 'company-1', PAPER_WITH_IXBRL],
+      ['both release flags', 'true', 'true', '', null],
+    ] as const)('with %s', (_state, arsredovisning, ixbrl, switchedOn, message) => {
+      vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', arsredovisning)
+      vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', ixbrl)
+      vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', switchedOn)
+      const result = evaluateAnnualReportEligibility({
+        entityType: 'aktiebolag',
+        framework: 'k3',
+        periodStart: '2026-01-01',
+        periodEnd: '2026-12-31',
+        profile: { ...completeProfile(), has_other_temporary_differences: false },
+        metrics,
+        k3: { firstYear: 'not_first', deferredTaxBooked: [], temporaryDifferenceHints: [] },
+      })
+      const notice = result.digital_issues.find((item) => item.code === 'AR-DIGITAL-FRAMEWORK') ?? null
+      expect(notice?.message ?? null).toBe(message)
+      // The notice offers what the capabilities give the company, and no more.
+      const capabilities = getAnnualReportCapabilities('aktiebolag', 'k3', result, 'company-1')
+      if (notice) {
+        expect(notice.remediation === ON_PAPER).toBe(capabilities.paper.enabled)
+        expect(notice.message.includes('går att förhandsgranska')).toBe(capabilities.ixbrl_preview.enabled)
+      } else {
+        expect(result.digital_filing_eligible).toBe(true)
+      }
     })
   })
 })
