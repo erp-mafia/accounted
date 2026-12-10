@@ -9,13 +9,14 @@ vi.mock('@/lib/supabase/server', () => ({
 vi.mock('@/lib/company/context', () => ({
   getActiveCompanyId: vi.fn().mockResolvedValue('company-1'),
 }))
-vi.mock('@/lib/bokslut/ixbrl/build-input', () => ({
-  buildIxbrlInput: vi.fn(),
+// The live draft's iXBRL input is the canonical model's (file-service.ts).
+vi.mock('@/lib/bokslut/arsredovisning/model', () => ({
+  buildCanonicalAnnualReport: vi.fn(),
 }))
 
 import { createClient } from '@/lib/supabase/server'
 import { createQueuedMockSupabase } from '@/tests/helpers'
-import { buildIxbrlInput } from '@/lib/bokslut/ixbrl/build-input'
+import { buildCanonicalAnnualReport } from '@/lib/bokslut/arsredovisning/model'
 import { makeInput } from '@/lib/bokslut/ixbrl/__tests__/fixtures'
 import { GET } from '../route'
 import { GET as GET_VALIDATE } from '../validate/route'
@@ -28,6 +29,11 @@ function mkReq(query = '') {
 
 function mkParams(id = PERIOD_1) {
   return { params: Promise.resolve({ id }) }
+}
+
+/** The canonical model of the live draft, with this iXBRL input. */
+function liveDraft(input: ReturnType<typeof makeInput>) {
+  vi.mocked(buildCanonicalAnnualReport).mockResolvedValue({ ixbrl: input } as never)
 }
 
 function authedSupabase() {
@@ -56,7 +62,7 @@ describe('GET /api/bookkeeping/fiscal-periods/[id]/arsredovisning/ixbrl', () => 
 
   it('returns 404 when the period is missing', async () => {
     authedSupabase()
-    vi.mocked(buildIxbrlInput).mockRejectedValue(new Error('Fiscal period not found'))
+    vi.mocked(buildCanonicalAnnualReport).mockRejectedValue(new Error('Fiscal period not found'))
 
     const res = await GET(mkReq(), mkParams())
     expect(res.status).toBe(404)
@@ -70,13 +76,13 @@ describe('GET /api/bookkeeping/fiscal-periods/[id]/arsredovisning/ixbrl', () => 
 
     expect(res.status).toBe(404)
     expect((await res.json()).error.code).toBe('PERIOD_NOT_FOUND')
-    expect(buildIxbrlInput).not.toHaveBeenCalled()
+    expect(buildCanonicalAnnualReport).not.toHaveBeenCalled()
     expect(supabase.rpc).not.toHaveBeenCalledWith('acquire_sie_period_read', expect.anything())
   })
 
   it('returns the generated XHTML inline for iframe preview', async () => {
     authedSupabase()
-    vi.mocked(buildIxbrlInput).mockResolvedValue(makeInput())
+    liveDraft(makeInput())
 
     const res = await GET(mkReq(), mkParams())
     expect(res.status).toBe(200)
@@ -91,17 +97,17 @@ describe('GET /api/bookkeeping/fiscal-periods/[id]/arsredovisning/ixbrl', () => 
 
   it('serves as attachment with ?download=1 and forwards utdelning', async () => {
     authedSupabase()
-    vi.mocked(buildIxbrlInput).mockResolvedValue(makeInput())
+    liveDraft(makeInput())
 
     const res = await GET(mkReq('?download=1&utdelning=50000'), mkParams())
     expect(res.status).toBe(200)
     expect(res.headers.get('Content-Disposition')).toContain('attachment')
     expect(res.headers.get('Content-Disposition')).toContain('arsredovisning-2025-12-31.xhtml')
-    expect(vi.mocked(buildIxbrlInput)).toHaveBeenCalledWith(
+    expect(vi.mocked(buildCanonicalAnnualReport)).toHaveBeenCalledWith(
       expect.anything(),
       'company-1',
       PERIOD_1,
-      { proposedDividend: 50000 },
+      { stage: 'draft', proposedDividend: 50000 },
     )
   })
 
@@ -113,28 +119,28 @@ describe('GET /api/bookkeeping/fiscal-periods/[id]/arsredovisning/ixbrl', () => 
     // The version answered 500, the negative dividend went into the
     // document and a dividend that was no number was dropped silently.
     authedSupabase()
-    vi.mocked(buildIxbrlInput).mockResolvedValue(makeInput())
+    liveDraft(makeInput())
 
     const res = await GET(mkReq(query), mkParams())
     expect(res.status).toBe(400)
     expect((await res.json()).type).toBe('validation_error')
-    expect(buildIxbrlInput).not.toHaveBeenCalled()
+    expect(buildCanonicalAnnualReport).not.toHaveBeenCalled()
   })
 
   it('reads an empty utdelning or version as none, as before', async () => {
     authedSupabase()
-    vi.mocked(buildIxbrlInput).mockResolvedValue(makeInput())
+    liveDraft(makeInput())
 
     const res = await GET(mkReq('?version=&utdelning='), mkParams())
     expect(res.status).toBe(200)
-    expect(vi.mocked(buildIxbrlInput).mock.calls[0][3]?.proposedDividend).toBeUndefined()
+    expect(vi.mocked(buildCanonicalAnnualReport).mock.calls[0][3]?.proposedDividend).toBeUndefined()
   })
 
   it('returns 500 envelope when generation explodes', async () => {
     authedSupabase()
     const broken = makeInput()
     broken.entryPointId = 'okant-entry-point'
-    vi.mocked(buildIxbrlInput).mockResolvedValue(broken)
+    liveDraft(broken)
 
     const res = await GET(mkReq(), mkParams())
     expect(res.status).toBe(500)
@@ -151,7 +157,7 @@ describe('GET /api/bookkeeping/fiscal-periods/[id]/arsredovisning/ixbrl/validate
     const input = makeInput()
     // Keep date rules deterministic: the fixture period ends 2025-12-31 and
     // AGM is 2026-03-15, both in the past relative to the suite's clock.
-    vi.mocked(buildIxbrlInput).mockResolvedValue(input)
+    liveDraft(input)
 
     const res = await GET_VALIDATE(mkReq('/validate'), mkParams())
     expect(res.status).toBe(200)
@@ -167,7 +173,7 @@ describe('GET /api/bookkeeping/fiscal-periods/[id]/arsredovisning/ixbrl/validate
     const input = makeInput()
     input.underskrifter.signers = []
     input.totals.tillgangar = { current: 1, previous: 1 }
-    vi.mocked(buildIxbrlInput).mockResolvedValue(input)
+    liveDraft(input)
 
     const res = await GET_VALIDATE(mkReq('/validate'), mkParams())
     expect(res.status).toBe(200)
@@ -185,7 +191,7 @@ describe('GET /api/bookkeeping/fiscal-periods/[id]/arsredovisning/ixbrl/validate
     broken.totals = { ...broken.totals }
     // Force a generation error by pointing at a non-existent entry point.
     broken.entryPointId = 'okant-entry-point'
-    vi.mocked(buildIxbrlInput).mockResolvedValue(broken)
+    liveDraft(broken)
 
     const res = await GET_VALIDATE(mkReq('/validate'), mkParams())
     expect(res.status).toBe(200)
@@ -197,7 +203,7 @@ describe('GET /api/bookkeeping/fiscal-periods/[id]/arsredovisning/ixbrl/validate
 
   it('returns 404 when the period is missing', async () => {
     authedSupabase()
-    vi.mocked(buildIxbrlInput).mockRejectedValue(new Error('Fiscal period not found'))
+    vi.mocked(buildCanonicalAnnualReport).mockRejectedValue(new Error('Fiscal period not found'))
 
     const res = await GET_VALIDATE(mkReq('/validate'), mkParams())
     expect(res.status).toBe(404)
@@ -209,19 +215,19 @@ describe('GET /api/bookkeeping/fiscal-periods/[id]/arsredovisning/ixbrl/validate
     ['a dividend that is no number', '/validate?utdelning=abc'],
   ])('answers 400 for %s, as v1 does', async (_, query) => {
     authedSupabase()
-    vi.mocked(buildIxbrlInput).mockResolvedValue(makeInput())
+    liveDraft(makeInput())
 
     const res = await GET_VALIDATE(mkReq(query), mkParams())
     expect(res.status).toBe(400)
-    expect(buildIxbrlInput).not.toHaveBeenCalled()
+    expect(buildCanonicalAnnualReport).not.toHaveBeenCalled()
   })
 
   it('validates the document with the dividend asked for', async () => {
     authedSupabase()
-    vi.mocked(buildIxbrlInput).mockResolvedValue(makeInput())
+    liveDraft(makeInput())
 
     const res = await GET_VALIDATE(mkReq('/validate?utdelning=1200'), mkParams())
     expect(res.status).toBe(200)
-    expect(vi.mocked(buildIxbrlInput)).toHaveBeenCalledWith(expect.anything(), 'company-1', PERIOD_1, { proposedDividend: 1200 })
+    expect(vi.mocked(buildCanonicalAnnualReport)).toHaveBeenCalledWith(expect.anything(), 'company-1', PERIOD_1, { stage: 'draft', proposedDividend: 1200 })
   })
 })

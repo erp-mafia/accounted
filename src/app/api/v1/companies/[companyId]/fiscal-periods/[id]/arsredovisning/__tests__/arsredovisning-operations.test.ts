@@ -56,7 +56,6 @@ vi.mock('@/lib/bokslut/arsredovisning/version-service', async () => {
     getAnnualReportVersion: vi.fn(),
   }
 })
-vi.mock('@/lib/bokslut/ixbrl/build-input', () => ({ buildIxbrlInput: vi.fn() }))
 vi.mock('@react-pdf/renderer', () => ({ renderToBuffer: vi.fn() }))
 vi.mock('@/lib/bokslut/arsredovisning/arsredovisning-pdf', () => ({ ArsredovisningPDF: vi.fn() }))
 vi.mock('@/lib/bokslut/arsredovisning/arsredovisning-k3-pdf', () => ({ ArsredovisningK3PDF: vi.fn() }))
@@ -69,7 +68,6 @@ import {
   getAnnualReportVersion,
   hasStatementIntegrityErrors,
 } from '@/lib/bokslut/arsredovisning/version-service'
-import { buildIxbrlInput } from '@/lib/bokslut/ixbrl/build-input'
 import { makeInput } from '@/lib/bokslut/ixbrl/__tests__/fixtures'
 import { renderToBuffer } from '@react-pdf/renderer'
 import { POST as postNarrative } from '../narrative/route'
@@ -195,6 +193,11 @@ const MODEL = {
   eligibility: { k2_eligible: true, digital_filing_eligible: true, issues: [], digital_issues: [] },
   validation: { stage: 'draft', ok: true, error_count: 0, warning_count: 0, issues: [] },
   ixbrl: null,
+}
+
+/** The canonical model of the live draft with this iXBRL input: the live iXBRL files read it (file-service.ts). */
+function liveDraft(input: ReturnType<typeof makeInput>) {
+  vi.mocked(buildCanonicalAnnualReport).mockResolvedValue({ ...MODEL, ixbrl: input } as never)
 }
 
 const VERSION_ROW = {
@@ -1084,19 +1087,19 @@ describe('file routes and the iXBRL pre-flight', () => {
   })
 
   it('GET ixbrl answers the XHTML document with the dividend forwarded', async () => {
-    vi.mocked(buildIxbrlInput).mockResolvedValue(makeInput())
+    liveDraft(makeInput())
     use(leaseRpcs)
     const res = await getIxbrl(request(`${BASE}/ixbrl?proposed_dividend=50000`), periodParams)
     expect(res.status).toBe(200)
     expect(res.headers.get('Content-Type')).toContain('application/xhtml+xml')
     expect(await res.text()).toContain('ID_DATUM_UNDERTECKNANDE_FASTSTALLELSEINTYG')
-    expect(buildIxbrlInput).toHaveBeenCalledWith(expect.anything(), COMPANY_ID, PERIOD_ID, { proposedDividend: 50000 })
+    expect(buildCanonicalAnnualReport).toHaveBeenCalledWith(expect.anything(), COMPANY_ID, PERIOD_ID, { stage: 'draft', proposedDividend: 50000 })
   })
 
   it('GET ixbrl/validate answers the pre-flight as JSON under the SIE lease (issues are not failures)', async () => {
     const input = makeInput()
     input.underskrifter.signers = []
-    vi.mocked(buildIxbrlInput).mockResolvedValue(input)
+    liveDraft(input)
     const client = use(leaseRpcs)
     const res = await validateIxbrl(request(`${BASE}/ixbrl/validate`), periodParams)
     expect(res.status).toBe(200)
@@ -1112,13 +1115,13 @@ describe('file routes and the iXBRL pre-flight', () => {
   })
 
   it('GET ixbrl/validate waits for an unfinished SIE import: 409 SIE_IMPORT_UNFINISHED before the books are read', async () => {
-    vi.mocked(buildIxbrlInput).mockResolvedValue(makeInput())
+    liveDraft(makeInput())
     // acquire_sie_period_read's own refusal (migration 20260913200705).
     use({ 'rpc:acquire_sie_period_read': { data: null, error: { code: '55000', message: 'SIE_IMPORT_HOLD: importen pågår eller är oavslutad: fortsätt eller ångra den' } } })
     const res = await validateIxbrl(request(`${BASE}/ixbrl/validate`), periodParams)
     expect(res.status).toBe(409)
     expect((await res.json()).error.code).toBe('SIE_IMPORT_UNFINISHED')
-    expect(buildIxbrlInput).not.toHaveBeenCalled()
+    expect(buildCanonicalAnnualReport).not.toHaveBeenCalled()
   })
 
   it('GET ixbrl/validate reports what the generator left untagged, once', async () => {
@@ -1152,7 +1155,7 @@ describe('file routes and the iXBRL pre-flight', () => {
       },
     ]
     input.warnings = [...input.warnings, 'En varning som redan finns i underlaget.']
-    vi.mocked(buildIxbrlInput).mockResolvedValue(input)
+    liveDraft(input)
     use(leaseRpcs)
     const res = await validateIxbrl(request(`${BASE}/ixbrl/validate`), periodParams)
     expect(res.status).toBe(200)
@@ -1165,7 +1168,7 @@ describe('file routes and the iXBRL pre-flight', () => {
   })
 
   it('GET ixbrl/validate 404 PERIOD_NOT_FOUND for a missing period, 400 for a malformed version id', async () => {
-    vi.mocked(buildIxbrlInput).mockRejectedValue(new Error('Fiscal period not found'))
+    vi.mocked(buildCanonicalAnnualReport).mockRejectedValue(new Error('Fiscal period not found'))
     use(leaseRpcs)
     const res = await validateIxbrl(request(`${BASE}/ixbrl/validate`), periodParams)
     expect(res.status).toBe(404)

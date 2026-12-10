@@ -1633,7 +1633,7 @@ exports[`annual report over a ledger: aktiebolag > builds the canonical model, i
 }
 `;
 
-exports[`annual report over a ledger: aktiebolag > builds the iXBRL input on its own (the file and preflight path) unchanged 1`] = `
+exports[`annual report over a ledger: aktiebolag > builds the iXBRL input on its own unchanged 1`] = `
 {
   "br": {
     "AckumuleradeOveravskrivningar": {
@@ -3934,7 +3934,7 @@ exports[`annual report over a ledger: enskild_firma > builds the canonical model
 }
 `;
 
-exports[`annual report over a ledger: enskild_firma > builds the iXBRL input on its own (the file and preflight path) unchanged 1`] = `
+exports[`annual report over a ledger: enskild_firma > builds the iXBRL input on its own unchanged 1`] = `
 {
   "br": {
     "AckumuleradeOveravskrivningar": {
