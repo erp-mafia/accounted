@@ -955,6 +955,22 @@ describe('getErrorMessage: PT409 database refusals', () => {
     expect(getErrorMessage(err, { locale: 'en' })).toContain('Reverse it (storno)')
   })
 
+  // correct_entry_metadata and correct_entry_lines_inline (20261210142317):
+  // the same verifikat keeps its date and its lines; a storno opens the
+  // transition again, and its text alone is corrected.
+  it.each([
+    ['JOURNAL_RATTELSE_K3_TRANSITION_DATE', 'Texten kan rättas', 'Its text can be corrected'],
+    ['JOURNAL_RATTELSE_K3_TRANSITION_LINES', 'Återför det med storno', 'Reverse it (storno)'],
+  ])("names the way back, a storno, when inline rättelse meets the K3 transition's verifikat (%s)", (name, sv, en) => {
+    const err = { code: 'PT409', message: name }
+    expect(getErrorMessage(err)).toBe(getErrorEntry(name)!.message_sv)
+    expect(getErrorMessage(err)).toContain(sv)
+    expect(getErrorMessage(err)).toContain('storno')
+    expect(getErrorMessage(err, { locale: 'en' })).toBe(getErrorEntry(name)!.message_en)
+    expect(getErrorMessage(err, { locale: 'en' })).toContain(en)
+    expect(getErrorMessage(err, { locale: 'en' })).toContain('storno')
+  })
+
   it('keeps the generic conflict for an unregistered name, never echoing it', () => {
     const message = getErrorMessage({ code: 'PT409', message: 'SOME_UNREGISTERED_REFUSAL' })
     expect(message).toBe('En konflikt uppstod. Ladda om sidan och försök igen.')

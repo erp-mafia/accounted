@@ -13999,6 +13999,35 @@ const DB_CONFLICTS = {
       tool: 'gnubok_reverse_journal_entry',
     },
   },
+  // 20261210142317 (correct_entry_metadata, correct_entry_lines_inline): the
+  // same verifikat keeps its date (booked on the transition date, K3 35.7) and the
+  // lines commit_k3_transition booked. The inline rättelse doors
+  // (lib/core/bookkeeping/journal-entry-corrections.ts) answer these as 409s,
+  // the dry runs before anything is staged.
+  JOURNAL_RATTELSE_K3_TRANSITION_DATE: {
+    httpStatus: 409,
+    message_sv:
+      'Verifikatet bokför övergången till K3, så dess datum ändras inte i verifikatet. Texten kan rättas. Återför verifikatet med storno för att ändra övergången. Då öppnas den igen och kan bokföras på nytt under Bokslut, på övergångsdagen.',
+    message_en:
+      'This voucher posts the transition to K3, so its date is not changed inside the voucher. Its text can be corrected. Reverse the voucher (storno) to change the transition: it then opens again and can be posted again under Year-end, on the transition date.',
+    remediation: {
+      description:
+        'The voucher of a committed K3 transition (BFNAR 2012:1 kap. 35) is booked on the transition date (K3 35.7), and its date is not corrected inline. A text-only correction (description alone) goes through. To change the transition, reverse the voucher with gnubok_reverse_journal_entry, keeping the default storno date (the voucher\'s own), so no balance holds both the old and the new transition between the two dates: the transition is then open again (gnubok_get_k3_transition), its component splits can be changed or undone (gnubok_split_asset_at_k3_transition), and it is committed again with a new voucher on the transition date (gnubok_commit_k3_transition). The new commit needs the first K3 year open and after the company lock date.',
+      tool: 'gnubok_reverse_journal_entry',
+    },
+  },
+  JOURNAL_RATTELSE_K3_TRANSITION_LINES: {
+    httpStatus: 409,
+    message_sv:
+      'Verifikatet bokför övergången till K3, och dess rader rättas inte i verifikatet. Återför det med storno i stället. Då öppnas övergången igen och kan bokföras på nytt under Bokslut med rätt belopp.',
+    message_en:
+      'This voucher posts the transition to K3, and its lines are not corrected inside the voucher. Reverse it (storno) instead. The transition then opens again and can be posted again under Year-end with the right amounts.',
+    remediation: {
+      description:
+        'The voucher of a committed K3 transition (BFNAR 2012:1 kap. 35) books what the transition records, so its lines change only with the transition. Reverse it with gnubok_reverse_journal_entry, keeping the default storno date (the voucher\'s own), so no balance holds both the old and the new transition between the two dates: the transition is then open again (gnubok_get_k3_transition), its component splits can be changed or undone (gnubok_split_asset_at_k3_transition), and it is committed again with a new voucher (gnubok_commit_k3_transition). The new commit needs the first K3 year open and after the company lock date.',
+      tool: 'gnubok_reverse_journal_entry',
+    },
+  },
 } satisfies Record<string, StructuredErrorEntry>
 
 /**

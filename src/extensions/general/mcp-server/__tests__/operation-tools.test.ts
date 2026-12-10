@@ -285,6 +285,81 @@ describe('generated operation tools', () => {
     })
   })
 
+  // correct_entry_lines_inline and correct_entry_metadata refuse the lines and
+  // a new date of the verifikat a K3 transition was booked with (migration
+  // 20261210142317): the staging dry runs read the same pointer, so neither
+  // stages a proposal that could only fail, and its text alone still stages.
+  describe("an inline rättelse of the K3 transition's verifikat", () => {
+    const entryId = '5a1a0000-0000-4000-8000-000000000021'
+    const stage = (
+      toolName: string,
+      input: Record<string, unknown>,
+      writes: { table: string; method: string; row: unknown }[],
+    ) => {
+      const { supabase } = createRowsMockSupabase(
+        {
+          journal_entries: [
+            {
+              id: entryId,
+              company_id: 'company-1',
+              status: 'posted',
+              description: 'Övergång till K3 (BFNAR 2012:1 kap. 35)',
+              entry_date: '2026-01-01',
+              source_type: 'system',
+              source_id: null,
+              fiscal_period_id: 'fp-2026',
+              voucher_series: 'A',
+              voucher_number: 1,
+            },
+          ],
+          fiscal_periods: [
+            { id: 'fp-2026', company_id: 'company-1', period_start: '2026-01-01', period_end: '2026-12-31', is_closed: false, locked_at: null, opening_balance_entry_id: null },
+          ],
+          company_settings: [{ company_id: 'company-1', bookkeeping_locked_through: null }],
+          k3_transitions: [{ id: 'k3t-1', company_id: 'company-1', fiscal_period_id: 'fp-2026', journal_entry_id: entryId }],
+          pending_operations: [],
+        },
+        writes,
+      )
+      const tool = tools.find((t) => t.name === toolName)!
+      return tool.execute({ journal_entry_id: entryId, ...input }, 'company-1', 'user-1', supabase as never)
+    }
+
+    it.each([
+      [
+        'gnubok_correct_entry_lines',
+        { strike_line_ids: ['5a1a0000-0000-4000-8000-0000000000c1'], lines: [{ account_number: '2099', debit_amount: 20600 }] },
+        'JOURNAL_RATTELSE_K3_TRANSITION_LINES',
+      ],
+      ['gnubok_correct_entry_metadata', { entry_date: '2026-06-30' }, 'JOURNAL_RATTELSE_K3_TRANSITION_DATE'],
+    ])('%s refuses to stage it, naming the verifikat and the storno', async (toolName, input, code) => {
+      const writes: { table: string; method: string; row: unknown }[] = []
+      const refusal = await stage(toolName, input, writes).then(
+        () => null,
+        (err: unknown) => err,
+      )
+
+      expect(writes).toEqual([])
+      const { error } = toToolError(refusal)
+      expect(error).toMatchObject({ code, retryable: false })
+      expect(error.details).toMatchObject({ journal_entry_id: entryId })
+      expect(error.remediation?.tool).toBe('gnubok_reverse_journal_entry')
+    })
+
+    it('previews a text-only rättelse of it', async () => {
+      const writes: { table: string; method: string; row: unknown }[] = []
+      const staged = (await stage(
+        'gnubok_correct_entry_metadata',
+        { description: 'Övergång till K3 per 2026-01-01', dry_run: true },
+        writes,
+      )) as { dry_run?: boolean; preview?: Record<string, unknown> }
+
+      expect(writes).toEqual([])
+      expect(staged.dry_run).toBe(true)
+      expect(staged.preview).toMatchObject({ new_description: 'Övergång till K3 per 2026-01-01', new_entry_date: '2026-01-01' })
+    })
+  })
+
   it('refuses a sub-dimension whose parent is not in the registry at staging, without staging anything', async () => {
     const tool = tools.find((t) => t.name === 'gnubok_create_dimension')!
     const written: string[] = []
