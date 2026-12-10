@@ -191,10 +191,9 @@ const reclassificationTargets = new Map<string, string | null>()
 /**
  * The post the mapper presents a deviating balance of a sign
  * reclassification rule in (a credit skattekonto as Skatteskulder, a debit
- * tax or VAT liability as Övriga fordringar). The mapper keeps that table to
- * itself, and this module never changes it, so the mapper is asked: one
- * account at the start of the rule's range, with a deviating balance, mapped
- * on its own. The post holding the balance afterwards is the rule's.
+ * tax or VAT liability as Övriga fordringar), asked of the mapper itself:
+ * one account at the start of the rule's range, with a deviating balance,
+ * mapped on its own. The post holding the balance afterwards is the rule's.
  */
 function reclassificationTarget(rule: SignReclassificationRule, legalForm: K2LegalForm): string | null {
   const key = `${rule.id}:${legalForm}`

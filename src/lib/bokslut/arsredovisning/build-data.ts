@@ -479,9 +479,9 @@ export async function buildArsredovisningReport(
 
   const flerarsoversikt = buildFlerarsoversikt(overviewSlice, fiscalPeriodId, mapping, tbPairs, legalForm, accountingFramework === 'k3')
 
-  // K3's own posts (K3 4.3, ÅRL bilaga 1), carved out of the K2 posts: the
-  // K2 mapping stays the source of every total and the resultatdisposition,
-  // the K3 statements and their iXBRL read the posts from here; a K2 report
+  // K3's own posts (K3 4.3, ÅRL bilaga 1), carved out of the K2 posts. The
+  // K2 mapping stays the source of every total; the K3 statements, their
+  // iXBRL and the resultatdisposition read the posts from here. A K2 report
   // never passes here.
   const k3Presentation =
     accountingFramework === 'k3'
@@ -528,10 +528,14 @@ export async function buildArsredovisningReport(
   })
   const memberDisclosures = isForening ? memberDisclosuresFrom(narrative) : null
   const proposedDividend = narrative?.proposed_dividend ?? 0
-  const retainedEarnings = mapping.br['BalanseratResultat']?.current ?? 0
-  const sharePremiumReserve = mapping.br['Overkursfond']?.current ?? 0
-  const currentYearResult = mapping.br['AretsResultatEgetKapital']?.current ?? 0
-  const distributableEquity = mapping.totals.frittEgetKapital.current
+  // The resultatdisposition states the posts of the balance sheet it stands
+  // beside, which the iXBRL document tags with the same concepts in the same
+  // context (TA §2.7.3): a K3 report's balanserat resultat is K3's, without
+  // fond för verkligt värde (2096, a post of its own).
+  const retainedEarnings = balanceSheetMapping.br['BalanseratResultat']?.current ?? 0
+  const sharePremiumReserve = balanceSheetMapping.br['Overkursfond']?.current ?? 0
+  const currentYearResult = balanceSheetMapping.br['AretsResultatEgetKapital']?.current ?? 0
+  const distributableEquity = balanceSheetMapping.totals.frittEgetKapital.current
 
   // Duplicate-value consistency with the RR (mirrors build-input.ts). Since
   // #1116 buildFlerarsoversikt maps every year through mapTrialBalancesToK2
@@ -1023,12 +1027,12 @@ function buildFlerarsoversikt(
     } catch {
       // Prior periods may lack continuity if SIE import was partial. Skip
       // rather than blocking the whole årsredovisning.
+      // No balansomslutning either: the year's total is unknown, not 0.
       rows.push({
         year: p.name,
         net_revenue: 0,
         result_after_financial: 0,
         soliditet_pct: null,
-        ...(k3 ? { balance_sheet_total: 0 } : {}),
       })
     }
   }

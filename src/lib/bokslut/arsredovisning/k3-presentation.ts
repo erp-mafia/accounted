@@ -35,6 +35,7 @@ import type { ConceptAmount, ConceptAmounts } from '@/lib/bokslut/ixbrl/types'
 import {
   K2_RR_MAPPINGS,
   k2BrPostForAccount,
+  SIGN_RECLASSIFICATION_POSTS,
   type K2LegalForm,
   type K2MappingResult,
   type TrialBalanceRowLike,
@@ -141,9 +142,31 @@ export const K3_RR_SPLITS: readonly K3Split[] = [
   },
 ]
 
-/** Aktuell skattefordran: BAS 1640-1649 with a debit balance. */
-const CURRENT_TAX_RECEIVABLE_RANGES: readonly Range[] = [{ start: '1640', end: '1649' }]
-export const CURRENT_TAX_RECEIVABLE_CONCEPT = 'AktuellSkattefodran'
+/**
+ * Aktuell skattefordran, carved out of Övriga fordringar like the posts
+ * above: the balances of BAS 1640-1649 (skattefordringar) and 2500-2599
+ * (skatteskulder) that the mapper presents there. Their sign decides which
+ * post holds them (K3 29.6: what has been paid beyond the tax for the year
+ * and earlier years is an asset in a post of its own, what is not yet paid
+ * a skuld). A 1640-1649 account in debit sits in Övriga fordringar; one in
+ * credit the mapper presents under Skatteskulder
+ * (tax_account_credit_to_liability), which K3 prints as aktuella
+ * skatteskulder. The 25xx accounts sit in Övriga fordringar when they net
+ * to a debit (tax_liability_debit_to_receivable), under Skatteskulder
+ * otherwise (lib/reports/sign-reclassification.ts). Each sign already sits
+ * in the K2 post its K3 post comes from, so the presentation reclassifies
+ * nothing: it carves only what Övriga fordringar holds (presentedIn).
+ */
+const CURRENT_TAX_RECEIVABLE: K3Split = {
+  concept: 'AktuellSkattefodran',
+  from: 'OvrigaFordringarKortfristiga',
+  orientation: 'debit',
+  ranges: [
+    { start: '1640', end: '1649' },
+    { start: '2500', end: '2599' },
+  ],
+}
+export const CURRENT_TAX_RECEIVABLE_CONCEPT = CURRENT_TAX_RECEIVABLE.concept
 
 function inRanges(account: string, ranges: readonly Range[]): boolean {
   return ranges.some((range) => account >= range.start && account <= range.end)
@@ -179,22 +202,20 @@ function balanceOf(
 }
 
 /**
- * The current tax receivable: 1640-1649 accounts in debit, plus the 25xx
- * skatteskulder when they net to a debit (the mapper moves that net to Övriga
- * fordringar: lib/reports/sign-reclassification.ts, tax_liability_debit_to_receivable).
+ * The K2 balance sheet post that holds each account's balance in one year, as
+ * the mapper places it: the post of its BAS range (k2BrPostForAccount), or
+ * the one a sign reclassification moves it to (which accounts:
+ * lib/reports/sign-reclassification.ts; which post: the mapper's
+ * SIGN_RECLASSIFICATION_POSTS).
  */
-function currentTaxReceivable(rows: readonly TrialBalanceRowLike[]): number {
-  const receivables = sumOre(
-    rows.filter((row) => inRanges(row.account_number, CURRENT_TAX_RECEIVABLE_RANGES)).map(net).filter((n) => n > 0),
-  )
-  const rule = SIGN_RECLASSIFICATION_RULES.find((r) => r.id === 'tax_liability_debit_to_receivable')
-  let overpaid = 0
-  if (rule) {
-    const balances = new Map(rows.map((row) => [row.account_number, net(row)]))
-    const moved = new Set(selectReclassifiedAccounts(rule, balances))
-    overpaid = sumOre(rows.filter((row) => moved.has(row.account_number)).map(net))
+function presentedIn(rows: readonly TrialBalanceRowLike[], legalForm: K2LegalForm): (account: string) => string | null {
+  const balances = new Map(rows.map((row) => [row.account_number, net(row)]))
+  const moved = new Map<string, string>()
+  for (const rule of SIGN_RECLASSIFICATION_RULES) {
+    const target = SIGN_RECLASSIFICATION_POSTS[rule.id].targetConcept
+    for (const account of selectReclassifiedAccounts(rule, balances)) moved.set(account, target)
   }
-  return roundWhole(receivables + overpaid)
+  return (account) => moved.get(account) ?? k2BrPostForAccount(account, legalForm)
 }
 
 function move(amounts: ConceptAmounts, from: string, to: string, field: Field, amount: number) {
@@ -214,7 +235,8 @@ function bySource(splits: readonly K3Split[]): Array<[string, K3Split[]]> {
 
 /**
  * One year of a K2 post carved into the K3 posts that come out of it and
- * what is left of it, whose accounts `holds` names. Each part prints its
+ * what is left of it. `holds` names the accounts the K2 post holds that
+ * year; a K3 post takes those of them in its ranges. Each part prints its
  * accounts' balance in whole kronor (roundWhole, as the mapper rounds every
  * post); the K2 post's own rounding beyond them goes a krona at a time to
  * the part the equity specification would give it (roundingDifferenceTaker):
@@ -236,7 +258,7 @@ function carve(
   const orientation = splits[0].orientation
   const inSplit = (account: string) => splits.some((split) => inRanges(account, split.ranges))
   const exact = [
-    ...splits.map((split) => balanceOf(rows, (account) => inRanges(account, split.ranges), orientation)),
+    ...splits.map((split) => balanceOf(rows, (account) => holds(account) && inRanges(account, split.ranges), orientation)),
     balanceOf(rows, (account) => holds(account) && !inSplit(account), orientation),
   ]
   const parts = exact.map((amount, key) => ({ key, exact: amount, shown: roundWhole(amount) }))
@@ -298,10 +320,11 @@ interface YearTrialBalances {
 /**
  * The K2 mapping with K3's own posts. `current` and `previous` are the trial
  * balances the mapping was built from (previous null without a comparison
- * year). Every split is carved out of its K2 post (carve), whatever is left
- * of the post: no sign reclassification touches a split's accounts
- * (lib/reports/sign-reclassification.ts). Totals are unchanged by
- * construction.
+ * year). Every split is carved out of what its K2 post holds in the year
+ * (carve, presentedIn), whatever is left of the post: no sign
+ * reclassification touches an account of K3_SPLITS, and aktuell
+ * skattefordran takes only the balances the mapper presents in Övriga
+ * fordringar. Totals are unchanged by construction.
  */
 export function toK3Presentation(
   mapping: K2MappingResult,
@@ -323,7 +346,6 @@ export function toK3Presentation(
     rr[split.concept] = { current: 0, previous: hasPrevious ? 0 : null }
   }
   const legalForm = mapping.legalForm
-  const brHolds = (from: string) => (account: string) => k2BrPostForAccount(account, legalForm) === from
   const rrHolds = (from: string) => {
     const ranges = K2_RR_MAPPINGS.find((post) => post.concept === from)?.ranges ?? []
     return (account: string) => inRanges(account, ranges)
@@ -335,13 +357,11 @@ export function toK3Presentation(
     K3_DIVIDED_POSTS.filter((from) => years.some(([field, year]) => dividesYear(br, from, year.full, field))),
   )
   for (const [field, year] of years) {
-    for (const [from, splits] of bySource(K3_SPLITS)) {
+    const postOf = presentedIn(year.full, legalForm)
+    for (const [from, splits] of bySource([...K3_SPLITS, CURRENT_TAX_RECEIVABLE])) {
       if (K3_DIVIDED_POSTS.includes(from) && !divided.has(from)) continue
-      carve(br, from, splits, year.full, field, brHolds(from))
+      carve(br, from, splits, year.full, field, (account) => postOf(account) === from)
     }
-    const tax = currentTaxReceivable(year.full)
-    const available = br['OvrigaFordringarKortfristiga']?.[field] ?? 0
-    if (tax > 0 && available >= tax) move(br, 'OvrigaFordringarKortfristiga', CURRENT_TAX_RECEIVABLE_CONCEPT, field, tax)
     for (const [from, splits] of bySource(K3_RR_SPLITS)) carve(rr, from, splits, year.preClosing, field, rrHolds(from))
   }
   // The K2 nudge to review 2089 under Reservfond does not apply: K3 shows it as its own post.

@@ -460,6 +460,39 @@ describe('buildIxbrlInput: a K3 year', () => {
     }
   })
 
+  it('prints and tags both posts of a K3 group whose posts net to 0: the appropriations and the pensions', async () => {
+    vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', 'true')
+    vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', 'true')
+    const tb = (account: string, debit: number, credit: number): TrialBalanceRowLike => ({
+      account_number: account,
+      account_name: account,
+      closing_debit: debit,
+      closing_credit: credit,
+    })
+    const input = await buildK3(K3_REPORT, 'k3', [
+      tb('8861', 30_000, 0),
+      tb('8899', 0, 30_000),
+      tb('2210', 0, 10_000),
+      tb('2230', 10_000, 0),
+    ])
+    expect(input.rr['ForandringErsattningsfond'].current).toBe(-30_000)
+    expect(input.rr['OvrigaBokslutsdispositioner'].current).toBe(30_000)
+    expect(input.br['AvsattningarPensionerLiknandeForpliktelserEnligtLag'].current).toBe(10_000)
+    expect(input.br['OvrigaAvsattningarPensionerLiknandeForpliktelser'].current).toBe(-10_000)
+    const codes = runPreflightChecks(input, '2026-03-20').errors.map((issue) => issue.code)
+    expect(codes).not.toContain('ACC-K3-SUM')
+    const { xhtml } = generateIxbrlDocument(input)
+    for (const concept of [
+      'ForandringErsattningsfond',
+      'AndraBokslutsdispositioner',
+      'AvsattningarPensionerLiknandeForpliktelserEnligtLag',
+      'OvrigaAvsattningarPensionerLiknandeForpliktelser',
+      'AvsattningarPensionerLiknandeForpliktelser',
+    ]) {
+      expect(xhtml).toContain(`name="se-gen-base:${concept}"`)
+    }
+  })
+
   it('leaves a K2 year without a K3 part', async () => {
     vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', 'true')
     vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', 'true')

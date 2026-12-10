@@ -648,9 +648,11 @@ const RECLASSIFIED_ACCOUNTS: Record<string, string> = {
  * K2 BR posts each shared sign-reclassification rule moves between. The rules
  * themselves (ranges, mode, warning) live in lib/reports/sign-reclassification
  * .ts so INK2R presents the same balance sheet as the årsredovisning. Only the
- * post names are K2-specific; the arithmetic below stays öre-exact here.
+ * post names are K2-specific; the arithmetic below stays öre-exact here. The
+ * K3 statements read it to know which post holds an account's balance
+ * (lib/bokslut/arsredovisning/k3-presentation.ts).
  */
-const SIGN_RECLASSIFICATION_POSTS: Record<
+export const SIGN_RECLASSIFICATION_POSTS: Record<
   SignReclassificationId,
   { sourceConcept: string; targetConcept: string }
 > = {

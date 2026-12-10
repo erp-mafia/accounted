@@ -56,6 +56,7 @@ import { k3NoteOrder } from '../k3-note-order'
 import type { TrialBalanceRowLike } from '@/lib/bokslut/ixbrl/k2-mapper'
 import { CURRENT, PREVIOUS } from '@/lib/bokslut/ixbrl/__tests__/fixtures'
 import type { TrialBalanceRow } from '@/types'
+import type { ArsredovisningData } from '../types'
 // Captured from the sequential (pre-dedupe) implementation: the parallel
 // TB-pair fetch must reproduce it byte for byte.
 import multiYearSnapshot from './arsredovisning-k3-multiyear-snapshot.json'
@@ -2964,6 +2965,87 @@ describe('buildArsredovisningData: prior-period TB dedupe (multi-year)', () => {
     )
     expect(data.noter).toEqual(multiYearSnapshot.noter)
     expect(data.warnings).toEqual(multiYearSnapshot.warnings)
+  })
+})
+
+describe('buildArsredovisningData: an overview year whose trial balance fails to load (K3)', () => {
+  const FOUR_PERIODS = [
+    { id: 'fp1', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+    { id: 'fp0', name: '2024', period_start: '2024-01-01', period_end: '2024-12-31' },
+    { id: 'fpA', name: '2023', period_start: '2023-01-01', period_end: '2023-12-31' },
+    { id: 'fpB', name: '2022', period_start: '2022-01-01', period_end: '2022-12-31' },
+  ]
+
+  it('leaves that year\'s balansomslutning out and keeps a year\'s real 0', async () => {
+    mockFetchAllRows.mockResolvedValue(FOUR_PERIODS)
+    const standard = mockedTrialBalance.getMockImplementation()!
+    mockedTrialBalance.mockImplementation(async (client, companyId, periodId, opts) => {
+      if (periodId === 'fpB') throw new Error('trial balance failed')
+      return standard(client, companyId, periodId, opts)
+    })
+    const supabase = makeSupabase({ accountingFramework: 'k3', previousPeriodId: 'fp0' })
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+
+    const year = (name: string) => data.forvaltningsberattelse.flerarsoversikt.find((row) => row.year === name)
+    // 2022 failed to load: no balansomslutning, so the PDF prints "-" and
+    // the iXBRL document tags none. 2023 loaded with no assets: a real 0.
+    expect(year('2022')).toEqual({ year: '2022', net_revenue: 0, result_after_financial: 0, soliditet_pct: null })
+    expect(year('2023')).toMatchObject({ balance_sheet_total: 0 })
+  })
+})
+
+describe('buildArsredovisningData: the resultatdisposition beside the balance sheet', () => {
+  // 137 000 kr balanserade vinstmedel (2098) and a fond för verkligt värde
+  // (2096) of 700.50 kr: K2 presents them as one post, K3 as two.
+  const tbRow = (account: string, debitNet: number): TrialBalanceRow => ({
+    account_number: account,
+    account_name: account,
+    account_class: Number(account[0]),
+    opening_debit: 0,
+    opening_credit: 0,
+    period_debit: 0,
+    period_credit: 0,
+    closing_debit: Math.max(debitNet, 0),
+    closing_credit: Math.max(-debitNet, 0),
+  })
+  const BALANCES = [tbRow('1930', 199_999.5), tbRow('2081', -25_000), tbRow('2096', -700.5), tbRow('2098', -137_000)]
+
+  beforeEach(() => {
+    mockedTrialBalance.mockImplementation(async (_client, _companyId, _periodId, opts) => ({
+      rows: [...BALANCES, opts?.closingEntry === 'include' ? tbRow('2099', -37_299) : tbRow('3001', -37_299)],
+      totalDebit: 0,
+      totalCredit: 0,
+      isBalanced: true,
+    }))
+  })
+
+  const equityRow = (data: ArsredovisningData, label: string) =>
+    data.balansrakning.equity_liabilities.find((row) => row.label === label)?.current
+
+  it('K3: states the balanserat resultat of the K3 balance sheet, the one value the iXBRL document tags', async () => {
+    const supabase = makeSupabase({ accountingFramework: 'k3' })
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+    expect(equityRow(data, 'Fond för verkligt värde')).toBe(701)
+    expect(equityRow(data, 'Balanserat resultat')).toBe(137_000)
+    expect(data.forvaltningsberattelse.resultatdisposition_amounts).toMatchObject({
+      retained_earnings: 137_000,
+      current_year_result: 37_299,
+      total: equityRow(data, 'Summa fritt eget kapital'),
+    })
+  })
+
+  it('K2: states the one post that holds both', async () => {
+    const supabase = makeSupabase({ accountingFramework: 'k2' })
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+    expect(equityRow(data, 'Balanserat resultat')).toBe(137_701)
+    expect(data.forvaltningsberattelse.resultatdisposition_amounts).toMatchObject({
+      retained_earnings: 137_701,
+      current_year_result: 37_299,
+      total: 175_000,
+    })
   })
 })
 

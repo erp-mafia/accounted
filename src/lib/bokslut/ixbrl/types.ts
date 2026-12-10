@@ -48,8 +48,10 @@ export interface EgetKapitalForandring {
 }
 
 export interface Resultatdisposition {
-  /** Balanserat resultat ONLY (2090-2096 + 2098): must stay value-identical
-   *  to the BalanseratResultat fact in BR/eget kapital (TA §2.7.3). */
+  /** Balanserat resultat ONLY, as the balance sheet beside it has it (K2:
+   *  2090-2096 + 2098; K3 without 2096, fond för verkligt värde): must stay
+   *  value-identical to the BalanseratResultat fact in BR/eget kapital
+   *  (TA §2.7.3). */
   balanseratResultat: number
   /** Fri överkursfond (2097), shown as its own row tagged Overkursfond. */
   overkursfond: number

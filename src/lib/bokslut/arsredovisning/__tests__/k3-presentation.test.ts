@@ -263,6 +263,70 @@ describe('toK3Presentation', () => {
   })
 })
 
+describe('aktuell skattefordran', () => {
+  /** A year of these balance rows, its equity on 2081 and no result. */
+  const year = (rows: TrialBalanceRowLike[]) => {
+    const debitNet = rows.reduce((sum, r) => sum + r.closing_debit - r.closing_credit, 0)
+    const full = [...rows, row('2081', -Math.round(debitNet * 100) / 100)]
+    return { full, preClosing: full }
+  }
+  const presented = (rows: TrialBalanceRowLike[]) => {
+    const pair = year(rows)
+    const base = mapTrialBalancesToK2(pair, null)
+    return { base, k3: toK3Presentation(base, pair, null) }
+  }
+
+  it('takes the mapper’s rounding krona when its balance has öre, so Övriga fordringar prints nothing it does not hold', () => {
+    // 1640 1 000.40 and bank 100.30: the assets come to 1 100.70, the posts
+    // round to 1 100, and the mapper gives the krona to Övriga fordringar.
+    const { base, k3 } = presented([row('1640', 1_000.4), row('1930', 100.3)])
+    expect(base.br['OvrigaFordringarKortfristiga'].current).toBe(1_001)
+    expect(k3.br['AktuellSkattefodran'].current).toBe(1_001)
+    expect(k3.br['OvrigaFordringarKortfristiga'].current).toBe(0)
+  })
+
+  it('carves the receivable out when the mapper takes its rounding krona away', () => {
+    // 1640 1 000.50 and bank 100.50: the posts round to 1 102 against assets
+    // of 1 101, and the mapper lowers Övriga fordringar to 1 000.
+    const { base, k3 } = presented([row('1640', 1_000.5), row('1930', 100.5)])
+    expect(base.br['OvrigaFordringarKortfristiga'].current).toBe(1_000)
+    expect(k3.br['AktuellSkattefodran'].current).toBe(1_000)
+    expect(k3.br['OvrigaFordringarKortfristiga'].current).toBe(0)
+  })
+
+  it('leaves a receivable booked in whole kronor beside it as booked', () => {
+    // 1680 at 5 000 beside the 1640 above: Övriga fordringar prints 5 000, not 4 999.
+    const { base, k3 } = presented([row('1640', 1_000.5), row('1680', 5_000), row('1930', 100.5)])
+    expect(base.br['OvrigaFordringarKortfristiga'].current).toBe(6_000)
+    expect(k3.br['AktuellSkattefodran'].current).toBe(1_000)
+    expect(k3.br['OvrigaFordringarKortfristiga'].current).toBe(5_000)
+    expect(k3.totals.kortfristigaFordringar).toEqual(base.totals.kortfristigaFordringar)
+  })
+
+  it('takes a 1640-1649 account in debit and leaves one in credit with the aktuella skatteskulder', () => {
+    const { base, k3 } = presented([row('1641', 500), row('1642', -200), row('1930', 1_000)])
+    expect(base.br['Skatteskulder'].current).toBe(200)
+    expect(k3.br['AktuellSkattefodran'].current).toBe(500)
+    expect(k3.br['OvrigaFordringarKortfristiga'].current).toBe(0)
+    expect(k3.br['Skatteskulder'].current).toBe(200)
+    const printed = buildBrRows(k3)
+    expect(printed.assets.find((r) => r.label === 'Aktuell skattefordran')?.current).toBe(500)
+    expect(printed.equityLiabilities.find((r) => r.label === 'Aktuella skatteskulder')?.current).toBe(200)
+  })
+
+  it('takes the 25xx only when they net to a debit, and never a VAT receivable', () => {
+    // 25xx netting to a credit stays tax owed; 26xx netting to a debit is a
+    // momsfordran, which stays in Övriga fordringar.
+    const owed = presented([row('1640', 800), row('2512', -3_000), row('2518', 1_000), row('1930', 5_000)])
+    expect(owed.k3.br['AktuellSkattefodran'].current).toBe(800)
+    expect(owed.k3.br['Skatteskulder'].current).toBe(2_000)
+    const vat = presented([row('2611', -1_000), row('2641', 1_500), row('2512', -3_000), row('2518', 5_000), row('1930', 1_000)])
+    expect(vat.base.br['OvrigaFordringarKortfristiga'].current).toBe(2_500)
+    expect(vat.k3.br['AktuellSkattefodran'].current).toBe(2_000)
+    expect(vat.k3.br['OvrigaFordringarKortfristiga'].current).toBe(500)
+  })
+})
+
 describe('K3_SPLITS', () => {
   const accounts = (ranges: readonly { start: string; end: string }[]) =>
     ranges.flatMap((range) => {
@@ -380,6 +444,20 @@ describe('buildBrRows with K3 posts', () => {
     ])
   })
 
+  it('prints both pension posts when they net to 0 beside another provision', () => {
+    // 2210 in credit 10 000 against 2230 in debit 10 000; the fixture's
+    // 2240 and 2250 keep Avsättningar printed.
+    const year = withRows([row('2210', -10_000), row('2230', 10_000)])
+    const k3Rows = buildBrRows(toK3Presentation(mapTrialBalancesToK2(year, null), year, null)).equityLiabilities
+    const at = (label: string) => k3Rows.findIndex((r) => r.label === label)
+    expect(k3Rows.slice(at('Avsättningar för pensioner och liknande förpliktelser'), at('Uppskjuten skatteskuld')).map((r) => [r.label, r.current])).toEqual([
+      ['Avsättningar för pensioner och liknande förpliktelser', null],
+      ['Avsättningar för pensioner och liknande förpliktelser enligt tryggandelagen', 10_000],
+      ['Övriga avsättningar för pensioner och liknande förpliktelser', -10_000],
+      ['Summa avsättningar för pensioner och liknande förpliktelser', 0],
+    ])
+  })
+
   it('prints the posts of a K3 sum the totals do not carry as the section’s own, so none is lost', () => {
     const year = withRows([row('2210', -20_000), row('2350', -90_000), row('2480', -3_000), row('1510', 113_000)])
     const base = mapTrialBalancesToK2(year, null)
@@ -411,6 +489,22 @@ describe('buildRrRows with K3 posts', () => {
     expect(k2Rows.find((r) => r.label === 'Övriga bokslutsdispositioner')?.current).toBe(15_000)
     const result = (rows: { label: string; current: number | null }[]) => rows.find((r) => r.label === 'Årets resultat')?.current
     expect(result(k3Rows)).toBe(result(k2Rows))
+  })
+
+  it('prints förändring av ersättningsfonder and the other appropriations when they net to 0', () => {
+    // 8861 in debit 30 000 against 8899 in credit 30 000: the K2 post is 0.
+    const preClosing = [...PRE_CLOSING, row('8861', 30_000), row('8899', -30_000)]
+    const year = { full: FULL, preClosing }
+    const base = mapTrialBalancesToK2(year, null)
+    expect(base.rr['OvrigaBokslutsdispositioner'].current).toBe(0)
+    const k3Rows = buildRrRows(toK3Presentation(base, year, null))
+    const at = (label: string) => k3Rows.findIndex((r) => r.label === label)
+    expect(k3Rows.slice(at('Bokslutsdispositioner'), at('Summa bokslutsdispositioner') + 1).map((r) => [r.label, r.current])).toEqual([
+      ['Bokslutsdispositioner', null],
+      ['Förändring av ersättningsfonder', -30_000],
+      ['Övriga bokslutsdispositioner', 30_000],
+      ['Summa bokslutsdispositioner', 0],
+    ])
   })
 })
 
