@@ -13982,6 +13982,23 @@ const DB_CONFLICTS = {
       tool: 'gnubok_update_company_settings',
     },
   },
+  // 20261210060512 (delete_last_voucher): the verifikat a K3 transition was
+  // booked with. Deleted, it took the transition and its split records with
+  // it and left the split components on the assets. A storno, the
+  // rättelsepost (BFL 5 kap. 5 §), opens the transition again, and the
+  // voucher DELETE route answers this code as a 409.
+  JOURNAL_ENTRY_DELETE_K3_TRANSITION: {
+    httpStatus: 409,
+    message_sv:
+      'Verifikatet bokför övergången till K3 och kan inte raderas. Återför det med storno i stället. Då öppnas övergången igen och kan bokföras på nytt under Bokslut.',
+    message_en:
+      'This voucher posts the transition to K3 and cannot be deleted. Reverse it (storno) instead. The transition then opens again and can be posted again under Year-end.',
+    remediation: {
+      description:
+        'The voucher of a committed K3 transition (BFNAR 2012:1 kap. 35) is corrected by storno, never deleted (BFL 5 kap. 5 §). Reverse it with gnubok_reverse_journal_entry: the transition is then open again (gnubok_get_k3_transition), its component splits can be changed or undone (gnubok_split_asset_at_k3_transition), and it is committed again with a new voucher (gnubok_commit_k3_transition).',
+      tool: 'gnubok_reverse_journal_entry',
+    },
+  },
 } satisfies Record<string, StructuredErrorEntry>
 
 /**

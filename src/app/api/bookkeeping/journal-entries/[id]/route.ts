@@ -15,6 +15,7 @@ import { sessionFailureResponse } from '@/lib/operations/session'
 import { bookkeepingErrorResponse } from '@/lib/bookkeeping/errors'
 import { reanchorOrphanedSupplierInvoiceDocuments } from '@/lib/core/documents/supplier-invoice-underlag'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { conflictCode } from '@/lib/errors/structured-errors'
 import {
   SIE_DELETE_BLOCK_CODE,
   readSieDeleteBlock,
@@ -120,6 +121,14 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
     const raisedBlock = sieDeleteBlockFromDbError(error)
     if (raisedBlock) {
       return errorResponseFromCode(SIE_DELETE_BLOCK_CODE[raisedBlock], log, {
+        requestId,
+        details: { entry_id: id },
+      })
+    }
+    // The verifikat a K3 transition was booked with: the RPC refuses it by
+    // its registered name (PT409, conflictCode), and a storno undoes it.
+    if (error.code === 'PT409' && conflictCode(error.message) === 'JOURNAL_ENTRY_DELETE_K3_TRANSITION') {
+      return errorResponseFromCode('JOURNAL_ENTRY_DELETE_K3_TRANSITION', log, {
         requestId,
         details: { entry_id: id },
       })
