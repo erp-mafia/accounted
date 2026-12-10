@@ -14719,6 +14719,12 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     message_sv: 'En eller flera betalningar har ändrats under tiden. Ladda om och försök igen.',
     message_en: 'One or more payments changed in the meantime. Reload and try again.',
   },
+  // A staged approval (gnubok_approve_payment_orders) whose payment changed after staging.
+  PAYMENT_ORDERS_CHANGED_SINCE_STAGED: {
+    httpStatus: 409,
+    message_sv: 'En betalning har ändrats sedan förslaget gjordes: belopp, konto eller dag stämmer inte längre. Godkänn betalningen under Betalningar eller gör ett nytt förslag.',
+    message_en: 'A payment changed after the proposal was made: its amount, account or day no longer matches. Approve the payment on Betalningar or make a new proposal.',
+  },
   PAYMENT_ORDERS_MIXED_ACCOUNTS: {
     httpStatus: 400,
     message_sv: 'Betalningar från olika konton signeras var för sig.',

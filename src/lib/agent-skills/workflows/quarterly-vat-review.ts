@@ -182,7 +182,7 @@ If the momsredovisning was not booked in step 5 (the user chose to wait), book i
 
 Remind the user of the payment: \`net_due\` by \`deadline_label\` from the close check. Synced skattekonto rows are booked with \`gnubok_book_skattekonto_rows\` (search-only, reach it via \`gnubok_stage_tool\` if your client needs to; staged); do that only if the user asks.
 
-When the user wants to pay the moms from the bank, \`gnubok_prepare_payments({ cash_account_id, skattekonto: { source: "vat_declaration", period_type, year, period } })\` stages one draft payment to Skatteverket's bankgiro 5050-1055 with the company's OCR number: ruta 49 as filed, paid the banking day before the deadline. It answers \`PAYMENTS_UNAVAILABLE\` when bank payments are not switched on for the company. Nothing reaches the bank until the user signs it with BankID on the Betalningar page (\`gnubok_get_payments_signing_link\`). Nothing is booked by the payment: the bank row to Skatteverket is booked like any other, against 1630. One payment to Skatteverket is open at a time, so when an AGI is due the same day the answer warns \`same_due_date_parts\`: pay both as one with \`skattekonto: { source: "due_date", due_date }\` (a refund in ruta 49 is left out, never netted).
+When the user wants to pay the moms from the bank, \`gnubok_prepare_payments({ cash_account_id, skattekonto: { source: "vat_declaration", period_type, year, period } })\` stages one draft payment to Skatteverket's bankgiro 5050-1055 with the company's OCR number: ruta 49 as filed, paid the banking day before the deadline. It answers \`PAYMENTS_UNAVAILABLE\` when bank payments are not switched on for the company. Nothing reaches the bank until the draft is approved and signed: once the proposal is approved, \`gnubok_approve_payment_orders({ payment_order_ids })\` (search-only, staged) approves the draft, and the user signs it with BankID on the Betalningar page (\`gnubok_get_payments_signing_link\`) or through a signing link (\`gnubok_request_payment_signature\`). Nothing is booked by the payment: the bank row to Skatteverket is booked like any other, against 1630. One payment to Skatteverket is open at a time, so when an AGI is due the same day the answer warns \`same_due_date_parts\`: pay both as one with \`skattekonto: { source: "due_date", due_date }\` (a refund in ruta 49 is left out, never netted).
 
 ## When Skatteverket is not connected
 
@@ -247,7 +247,7 @@ End with short groups, in the user's language:
 - \`gnubok_vat_declaration_validate\`, \`gnubok_vat_declaration_status\`: Skatteverket reads
 - \`gnubok_vat_declaration_submit\`: stage the filing (high risk)
 - \`gnubok_list_pending_operations\`, \`gnubok_approve_pending_operation\`, \`gnubok_reject_pending_operation\`: approval
-- \`gnubok_prepare_payments\` (with \`skattekonto\`), \`gnubok_get_payments_signing_link\`: pay the moms in to the skattekonto from the bank (the user signs)
+- \`gnubok_prepare_payments\` (with \`skattekonto\`), \`gnubok_approve_payment_orders\`, \`gnubok_get_payments_signing_link\`: pay the moms in to the skattekonto from the bank (the user signs)
 `
 
 export const quarterlyVatReviewSkill: Skill = {

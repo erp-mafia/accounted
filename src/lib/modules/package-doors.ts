@@ -466,6 +466,7 @@ const SUPPLIER_INVOICES_AND_PAYMENTS: PackageDoors = {
     'DELETE /api/v1/companies/:companyId/suppliers/:id',
     'POST /api/v1/companies/:companyId/suppliers/bulk-create',
     'op:payment-orders.approve',
+    'op:payment-orders.attest',
     'op:payment-orders.cancel',
     'op:payment-orders.prepare',
     'op:payment-orders.unapprove',
