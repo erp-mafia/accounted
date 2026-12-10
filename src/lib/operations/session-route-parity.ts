@@ -289,6 +289,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/bookkeeping/accruals/post-due/cron': machine(CRON),
   'POST /api/bookkeeping/finance-leases': gap('P3', 'register a finansiellt leasingavtal (K3 kapitel 20, behind NEXT_PUBLIC_FINANCE_LEASE_ENABLED), dashboard first'),
   'POST /api/bookkeeping/finance-leases/book': gap('P3', 'book the year of the finansiella leasingavtal (start and year-end adjustment), dashboard first'),
+  'DELETE /api/bookkeeping/finance-leases/:id': gap('P3', 'delete a finansiellt leasingavtal whose start is not booked, dashboard first'),
   'POST /api/bookkeeping/tax-loss-carryforwards': covered([`POST ${V}/tax-loss-carryforwards`, 'gnubok_save_tax_loss_carryforward']),
   // The year-end stock count (inventeringslista, LIV 1955:257), behind BOLAGET_COMPANY_IDS.
   'POST /api/bookkeeping/inventory-counts': covered(['gnubok_save_inventory_count'], 'served while BOLAGET_COMPANY_IDS is set'),
@@ -1303,5 +1304,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 165 -> 163: emailing a betalningsbekräftelse and making a draft invoice
  * from a webshop order, through POST .../invoices/:id/send-payment-confirmation
  * and POST .../webshop-orders/:orderId/create-invoice.
+ * 163 -> 164: deleting a finansiellt leasingavtal whose start is not booked
+ * (DELETE /api/bookkeeping/finance-leases/:id), dashboard first like the
+ * register's other two routes, behind NEXT_PUBLIC_FINANCE_LEASE_ENABLED.
  */
-export const GAP_CEILING = 163
+export const GAP_CEILING = 164

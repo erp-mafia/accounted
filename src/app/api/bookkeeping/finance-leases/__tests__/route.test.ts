@@ -14,6 +14,7 @@ vi.mock('@/lib/bokslut/leasing/register', async (importOriginal) => ({
 
 import { requireAuth } from '@/lib/auth/require-auth'
 import {
+  FinanceLeaseError,
   createFinanceLease,
   financeLeaseCapitalisationChosen,
   listFinanceLeases,
@@ -135,4 +136,31 @@ describe('POST /api/bookkeeping/finance-leases', () => {
       }),
     )
   })
+
+  it('returns 409 for an account the momsdeklaration reads, with the sentence that names it', async () => {
+    vi.mocked(createFinanceLease).mockRejectedValue(
+      new FinanceLeaseError(
+        'FINANCE_LEASE_ACCOUNT_VAT',
+        { lease: 'Grävmaskin', account: '5220', ruta: 'ruta21' },
+        { sv: 'Konto 5220 läses av momsdeklarationen i ruta 21.', en: 'Account 5220 is read by the VAT return in box 21.' },
+      ),
+    )
+    const res = await post(body)
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toMatchObject({
+      code: 'FINANCE_LEASE_ACCOUNT_VAT',
+      message: 'Konto 5220 läses av momsdeklarationen i ruta 21.',
+      message_en: 'Account 5220 is read by the VAT return in box 21.',
+    })
+  })
+
+  it.each(['FINANCE_LEASE_STARTED_BEFORE_K3', 'FINANCE_LEASE_START_YEAR_BOOKED'] as const)(
+    'returns 409 for a lease the register could never book (%s)',
+    async (code) => {
+      vi.mocked(createFinanceLease).mockRejectedValue(new FinanceLeaseError(code, { leases: ['Grävmaskin'] }))
+      const res = await post(body)
+      expect(res.status).toBe(409)
+      expect((await res.json()).error.code).toBe(code)
+    },
+  )
 })

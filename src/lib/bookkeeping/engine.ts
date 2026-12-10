@@ -20,6 +20,8 @@ import {
   ContractRevenueRefusedError,
   contractRevenueRefusalFromRpc,
   DeferredTaxAlreadyPostedError,
+  FinanceLeaseRefusedError,
+  financeLeaseRefusalFromRpc,
   K3TransitionBlockedError,
   k3TransitionBlockFromRpc,
   CannotCancelNonDraftError,
@@ -2052,6 +2054,72 @@ export async function commitK3Transition(
     what: 'K3 transition',
   })
   return { entry }
+}
+
+/**
+ * A year of finansiella leasingavtal (K3 kapitel 20), drafted through the
+ * posting port: the start of each lease that begins in the year and the
+ * year-end adjustment for every lease.
+ */
+export interface FinanceLeaseYearPostingInput {
+  fiscalPeriodId: string
+  /** Each new lease's start draft (asset and liability, K3 20.5), numbered in this order. */
+  starts: Array<{ leaseId: string; draft: Pick<JournalEntry, 'id'> }>
+  /** The year-end adjustment's draft (K3 20.9, 20.11), or null when the year has none. */
+  yearEnd: Pick<JournalEntry, 'id'> | null
+}
+
+/**
+ * Commit a year of finansiella leasingavtal: the year recorded in
+ * finance_lease_postings, then each start numbered and linked to its lease,
+ * then the year-end verifikat, in one database transaction
+ * (commit_finance_lease_year, which delegates numbering to
+ * commit_journal_entry). A year booked already (a retry, a double click), a
+ * year not reported under K3, a company without the capitalisation choice or
+ * a register that changed since the year was computed is refused
+ * (FinanceLeaseRefusedError) before any number is drawn; every draft is left
+ * cancelled on any refusal.
+ */
+export async function commitFinanceLeaseYear(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  input: FinanceLeaseYearPostingInput,
+): Promise<{ starts: JournalEntry[]; yearEnd: JournalEntry | null }> {
+  const actor = getActor()
+  const { error } = await supabase.rpc('commit_finance_lease_year', {
+    p_company_id: companyId,
+    p_fiscal_period_id: input.fiscalPeriodId,
+    p_starts: input.starts.map((start) => ({ lease_id: start.leaseId, entry_id: start.draft.id })),
+    p_year_end_entry_id: input.yearEnd?.id ?? null,
+    p_actor_type: actor?.type ?? null,
+    p_actor_label: actor?.label ?? null,
+  })
+  if (error) {
+    const pgCode = (error as { code?: string }).code
+    for (const draft of [...input.starts.map((start) => start.draft), ...(input.yearEnd ? [input.yearEnd] : [])]) {
+      await cancelRefusedSqlDraft(supabase, companyId, draft.id, 'commit_finance_lease_year')
+    }
+    const refusal = pgCode === 'PT409' ? financeLeaseRefusalFromRpc(error.message) : null
+    if (refusal) throw new FinanceLeaseRefusedError(refusal)
+    log.error('commit_finance_lease_year RPC failed', error, {
+      operation: 'commit_finance_lease_year',
+      companyId,
+      userId,
+      pgCode,
+    })
+    throw new BookkeepingDatabaseError('commit_finance_lease_year', error.message, error.code)
+  }
+  const reload = (entryId: string, what: string) =>
+    reloadCommittedSqlEntry(supabase, companyId, userId, entryId, {
+      operation: 'commit_finance_lease_year',
+      fetchOperation: 'fetch_finance_lease_year_entry',
+      what,
+    })
+  const starts: JournalEntry[] = []
+  for (const start of input.starts) starts.push(await reload(start.draft.id, 'finance lease start'))
+  const yearEnd = input.yearEnd ? await reload(input.yearEnd.id, 'finance lease year-end') : null
+  return { starts, yearEnd }
 }
 
 /**

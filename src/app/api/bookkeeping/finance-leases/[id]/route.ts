@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { financeLeaseEnabled } from '@/lib/env/finance-lease-switch'
-import { FinanceLeaseError, getFinanceLease } from '@/lib/bokslut/leasing/register'
+import { FinanceLeaseError, deleteFinanceLease, getFinanceLease } from '@/lib/bokslut/leasing/register'
 
 /**
  * GET /api/bookkeeping/finance-leases/[id]: one finansiellt leasingavtal and
@@ -40,4 +40,28 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       throw err
     }
   },
+)
+
+/**
+ * DELETE /api/bookkeeping/finance-leases/[id]: removes a lease whose start is
+ * not booked, so a lease the register cannot book (begun before the first K3
+ * year, or in a year booked without it) never stops the others. A lease
+ * whose start is booked is part of the books: FINANCE_LEASE_BOOKED.
+ */
+export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
+  'bookkeeping.finance-leases.delete',
+  async (_request, ctx, { params }) => {
+    if (!financeLeaseEnabled()) return errorResponseFromCode('FINANCE_LEASE_DISABLED', ctx.log, { requestId: ctx.requestId })
+    const { id } = await params
+    try {
+      await deleteFinanceLease(ctx.supabase, ctx.companyId, id)
+      return NextResponse.json({ data: { id } })
+    } catch (err) {
+      if (err instanceof FinanceLeaseError) {
+        return errorResponseFromCode(err.code, ctx.log, { requestId: ctx.requestId, details: err.details })
+      }
+      throw err
+    }
+  },
+  { requireWrite: true, uuidParams: { id: 'FINANCE_LEASE_NOT_FOUND' } },
 )

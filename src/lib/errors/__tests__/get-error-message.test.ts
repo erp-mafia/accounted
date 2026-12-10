@@ -368,6 +368,38 @@ describe('getErrorMessage: a mailbox send refused while sending is not active', 
   })
 })
 
+describe('getErrorMessage: a finance lease the register refuses, by name', () => {
+  const body = {
+    error: {
+      code: 'FINANCE_LEASE_STARTED_BEFORE_K3',
+      message:
+        'Leasingavtalet Grävmaskin började före det första räkenskapsåret enligt K3 i bokföringen och bokförs inte av leasingregistret.',
+      message_en: 'The lease Grävmaskin began before the first financial year under K3 in the books and is not booked by the lease register.',
+      details: { leases: ['Grävmaskin'] },
+    },
+  }
+
+  it('shows the sentence naming the lease, in either language', () => {
+    expect(getErrorMessage(body, { locale: 'sv', statusCode: 409 })).toBe(body.error.message)
+    expect(getErrorMessage(body, { locale: 'en', statusCode: 409 })).toBe(body.error.message_en)
+  })
+
+  it.each(['FINANCE_LEASE_START_NOT_BOOKED', 'FINANCE_LEASE_START_YEAR_BOOKED', 'FINANCE_LEASE_ACCOUNT_VAT'] as const)(
+    'shows the English sentence of %s too',
+    (code) => {
+      const named = { error: { ...body.error, code } }
+      expect(getErrorMessage(named, { locale: 'en', statusCode: 409 })).toBe(body.error.message_en)
+    },
+  )
+
+  it('keeps the registry line when the refusal composed none', () => {
+    const bare = { error: { code: 'FINANCE_LEASE_STARTED_BEFORE_K3', message: 'x' } }
+    expect(getErrorMessage(bare, { locale: 'en', statusCode: 409 })).toBe(
+      getErrorEntry('FINANCE_LEASE_STARTED_BEFORE_K3')?.message_en,
+    )
+  })
+})
+
 describe('getErrorMessage: existing patterns still work', () => {
   it('regex match for "Entry date ... outside fiscal period" on plain string', () => {
     const msg = getErrorMessage('Entry date 2024-06-15 is outside fiscal period "FY 2025"')

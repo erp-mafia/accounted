@@ -496,6 +496,9 @@ const SETTINGS_FIELDS: Record<string, string> = {
   aktiekapital: 'Aktiekapital',
   antal_aktier: 'Antal aktier',
   is_sandbox: 'Sandlåda',
+  // K3 20.5 instead of the legal-entity relief of K3 20.29.
+  finance_lease_capitalisation: 'Finansiella leasingavtal som tillgång och skuld (K3 kap. 20)',
+  fx_revaluation_monthly: 'Valutaomvärdering varje månadsskifte',
 }
 
 const SETTINGS_VALUE_LABELS: Record<string, Record<string, string>> = {
