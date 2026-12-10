@@ -14,7 +14,7 @@ import {
   resultClosingAccounts,
 } from '@/lib/company/entity-type'
 import {
-  listExistingPeriodiseringsfonder,
+  existingFonderFromTrialBalance,
   resolveSchablonintaktRate,
   SchablonintaktRateNotConfiguredError,
   type ExistingFond,
@@ -597,7 +597,7 @@ export async function generateInk3Underlag(
 ): Promise<Ink3Underlag> {
   const { data: period, error: periodError } = await supabase
     .from('fiscal_periods')
-    .select('id, name, period_start, period_end, is_closed, closing_entry_id, opening_balance_entry_id')
+    .select('id, name, period_start, period_end, is_closed, closing_entry_id')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .single()
@@ -613,17 +613,10 @@ export async function generateInk3Underlag(
 
   const table = resolveInk3FieldTable(period.period_end as string)
 
-  const [inputs, closed, preClosing, fonder, chartAccounts] = await Promise.all([
+  const [inputs, closed, preClosing, chartAccounts] = await Promise.all([
     loadInk3Inputs(supabase, companyId, fiscalPeriodId),
     generateTrialBalance(supabase, companyId, fiscalPeriodId, { closingEntry: 'include' }),
     generateTrialBalance(supabase, companyId, fiscalPeriodId, { closingEntry: 'exclude-final' }),
-    listExistingPeriodiseringsfonder(
-      supabase,
-      companyId,
-      period.period_end as string,
-      period.period_start as string,
-      (period.opening_balance_entry_id as string | null) ?? null,
-    ),
     // The company's own coupling of income accounts to 6.1-6.5 (BAS note 1).
     fetchAllRows<{ account_number: string; sru_code: string | null }>(({ from, to }) =>
       supabase
@@ -641,7 +634,9 @@ export async function generateInk3Underlag(
     closedRows: closed.rows,
     preClosingRows: preClosing.rows,
     closingAccount: resultClosingAccounts(entityType).closing,
-    fonder,
+    // The fonder as the closed books' trial balance opens and closes them,
+    // the year's IB in it however the year got one.
+    fonder: existingFonderFromTrialBalance(closed.rows, period.period_end as string),
     periodStart: period.period_start as string,
     periodEnd: period.period_end as string,
     isClosed: Boolean(period.is_closed),

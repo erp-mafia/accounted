@@ -74,13 +74,7 @@ export async function loadDispositionState(
     readYearResult(supabase, companyId, period.id),
     loadTaxAdjustmentSnapshot(supabase, companyId, period.id, form),
     getBookedBolagsskatt(supabase, companyId, period.id),
-    listExistingPeriodiseringsfonder(
-      supabase,
-      companyId,
-      period.period_end,
-      period.period_start,
-      period.opening_balance_entry_id,
-    ),
+    listExistingPeriodiseringsfonder(supabase, companyId, period),
     loadBuildingTaxAdjustment(supabase, companyId, period),
   ])
   const heldFonder = existingFonder.some((fond) => fond.opening_balance > 0)

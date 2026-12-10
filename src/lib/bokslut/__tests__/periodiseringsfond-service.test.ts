@@ -4,6 +4,7 @@ import {
   proposeAvsattning,
   proposeAteforing,
   listExistingPeriodiseringsfonder,
+  existingFonderFromTrialBalance,
   getPeriodiseringsfondCohortAccount,
   getSchablonintaktRate,
   resolveSchablonintaktRate,
@@ -12,11 +13,13 @@ import {
   PFOND_MAX_HOLD_YEARS,
   type ExistingFond,
 } from '../reserves/periodiseringsfond-service'
-import { fetchEntryLines } from '@/lib/bookkeeping/entry-lines'
+import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { fondSchablonintakt, type DispositionState } from '../dispositions-proposal-builder'
+import type { TrialBalanceRow } from '@/types'
 
-vi.mock('@/lib/bookkeeping/entry-lines', () => ({
-  fetchEntryLines: vi.fn(),
+vi.mock('@/lib/reports/trial-balance', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/reports/trial-balance')>()),
+  generateTrialBalance: vi.fn(),
 }))
 
 describe('getPeriodiseringsfondCohortAccount', () => {
@@ -357,107 +360,106 @@ describe('proposeAteforing: a fond without a cohort year', () => {
   })
 })
 
+/**
+ * A trial balance row of one account, its opening and closing balances
+ * credit-positive (a fond is a credit balance), as generateTrialBalance gives it.
+ */
+function tbRow(accountNumber: string, opening: number, closing: number): TrialBalanceRow {
+  const movement = closing - opening
+  return {
+    account_number: accountNumber,
+    account_name: `Konto ${accountNumber}`,
+    account_class: Number(accountNumber.charAt(0)),
+    opening_debit: Math.max(0, -opening),
+    opening_credit: Math.max(0, opening),
+    period_debit: Math.max(0, -movement),
+    period_credit: Math.max(0, movement),
+    closing_debit: Math.max(0, -closing),
+    closing_credit: Math.max(0, closing),
+  }
+}
+
 describe('listExistingPeriodiseringsfonder', () => {
   const supabase = {} as SupabaseClient
-  const mockFetchEntryLines = vi.mocked(fetchEntryLines)
+  const mockTrialBalance = vi.mocked(generateTrialBalance)
 
   beforeEach(() => {
     vi.clearAllMocks()
   })
 
-  /** Chainable query spy that records every filter call in order. */
-  function makeChainableQuery() {
-    const calls: Array<[string, ...unknown[]]> = []
-    const q: Record<string, unknown> = {}
-    for (const m of ['eq', 'in', 'gte', 'lte'] as const) {
-      q[m] = vi.fn((...args: unknown[]) => {
-        calls.push([m, ...args])
-        return q
-      })
-    }
-    return { q, calls }
+  function trialBalanceOf(rows: TrialBalanceRow[]) {
+    mockTrialBalance.mockResolvedValue({ rows, totalDebit: 0, totalCredit: 0, isBalanced: true })
   }
 
-  it('calls fetchEntryLines with entry dates attached for the opening-balance split', async () => {
-    mockFetchEntryLines.mockResolvedValue([])
+  it("reads the year's trial balance with every entry in it, the balance-sheet reading", async () => {
+    trialBalanceOf([])
 
     const result = await listExistingPeriodiseringsfonder(
-      supabase, 'company-1', '2025-12-31', '2025-01-01',
+      supabase, 'company-1', { id: 'period-2025', period_end: '2025-12-31' },
     )
 
     expect(result).toEqual([])
-    expect(mockFetchEntryLines).toHaveBeenCalledTimes(1)
-    expect(mockFetchEntryLines).toHaveBeenCalledWith(
-      expect.objectContaining({
-        supabase,
-        entryColumns: 'id, entry_date',
-        lineColumns: 'account_number, debit_amount, credit_amount',
-      }),
+    expect(mockTrialBalance).toHaveBeenCalledTimes(1)
+    expect(mockTrialBalance).toHaveBeenCalledWith(
+      supabase,
+      'company-1',
+      'period-2025',
+      expect.objectContaining({ closingEntry: 'include' }),
     )
   })
 
-  it('scopes entries to company/posted+reversed/closing date and lines to the 21xx range', async () => {
-    mockFetchEntryLines.mockResolvedValue([])
-
-    await listExistingPeriodiseringsfonder(supabase, 'company-1', '2025-12-31', '2025-01-01')
-
-    const options = mockFetchEntryLines.mock.calls[0][0]
-
-    const entries = makeChainableQuery()
-    options.filterEntries(entries.q)
-    // Both statuses: a reversed original and its storno must cancel; a
-    // posted-only view would show the storno's debit as a phantom negative
-    // fond balance.
-    expect(entries.calls).toEqual([
-      ['eq', 'company_id', 'company-1'],
-      ['in', 'status', ['posted', 'reversed']],
-      ['lte', 'entry_date', '2025-12-31'],
+  it("takes a fond's opening balance from the trial balance's IB, which an IB verifikat on the year's first day opens", async () => {
+    // A posted IB verifikat on 2026-01-01 that the year does not link: the
+    // trial balance opens 2124 with it (findUnlinkedOpeningBalance) and keeps
+    // it out of the year's movements. Read here as it opens there.
+    trialBalanceOf([
+      tbRow('1930', -100_000, -200_000),
+      tbRow('2124', 100_000, 100_000),
     ])
 
-    expect(options.filterLines).toBeDefined()
-    const lines = makeChainableQuery()
-    options.filterLines?.(lines.q)
-    expect(lines.calls).toEqual([
-      ['gte', 'account_number', '2110'],
-      ['lte', 'account_number', '2199'],
-    ])
-  })
-
-  it('sums per-account balances (credit minus debit), splits opening vs closing, and maps cohort years', async () => {
-    mockFetchEntryLines.mockResolvedValue([
-      // 2125 avsatt during the period: closing 80_000, opening 0
-      {
-        account_number: '2125', debit_amount: 0, credit_amount: 100_000,
-        journal_entries: { entry_date: '2026-12-31' },
-      },
-      {
-        account_number: '2125', debit_amount: 20_000, credit_amount: 0,
-        journal_entries: { entry_date: '2026-12-31' },
-      },
-      // Numeric strings and nulls coerce like the embed rows did; booked in
-      // a prior period so it is part of the opening balance
-      {
-        account_number: '2120', debit_amount: null, credit_amount: '50000',
-        journal_entries: { entry_date: '2020-12-31' },
-      },
-      // 2129 is the 2019 collision account per the BAS 2020 seed
-      {
-        account_number: '2129', debit_amount: 0, credit_amount: 10_000,
-        journal_entries: { entry_date: '2019-12-31' },
-      },
-      // 2150 (ackumulerade överavskrivningar) is in the fetched 21xx range
-      // but is not a periodiseringsfond: skipped
-      {
-        account_number: '2150', debit_amount: 0, credit_amount: 5_000,
-        journal_entries: { entry_date: '2020-12-31' },
-      },
-    ])
-
-    const result = await listExistingPeriodiseringsfonder(
-      supabase, 'company-1', '2026-12-31', '2026-01-01',
+    const fonder = await listExistingPeriodiseringsfonder(
+      supabase, 'company-1', { id: 'period-2026', period_end: '2026-12-31' },
     )
 
-    // Sorted by cohort_year ascending
+    expect(fonder).toEqual([
+      {
+        account_number: '2124',
+        cohort_year: 2024,
+        balance: 100_000,
+        opening_balance: 100_000,
+        must_return_this_year: false,
+      },
+    ])
+    // 100 000 kr at 2,55 % (SLR 2025-11-30), as INK2S 4.6a reads the same row.
+    const state = { fiscalYear: 2026, periodStart: '2026-01-01', periodEnd: '2026-12-31', existingFonder: fonder }
+    expect(fondSchablonintakt(state as DispositionState).amount).toBe(2_550)
+  })
+
+  it('propagates a trial balance that cannot be read', async () => {
+    mockTrialBalance.mockRejectedValue(new Error('get_trial_balance_aggregates failed'))
+
+    await expect(
+      listExistingPeriodiseringsfonder(supabase, 'company-1', { id: 'period-2025', period_end: '2025-12-31' }),
+    ).rejects.toThrow('get_trial_balance_aggregates failed')
+  })
+})
+
+describe('existingFonderFromTrialBalance', () => {
+  it('reads opening and closing credit-positive, maps cohort years and sorts the oldest first', () => {
+    const result = existingFonderFromTrialBalance(
+      [
+        // 2125 avsatt during the year: closing 80 000, opening 0
+        tbRow('2125', 0, 80_000),
+        tbRow('2120', 50_000, 50_000),
+        // 2129 is the 2019 collision account per the BAS 2020 seed
+        tbRow('2129', 10_000, 10_000),
+        // 2150 (ackumulerade överavskrivningar) is not a periodiseringsfond
+        tbRow('2150', 5_000, 5_000),
+        tbRow('1930', -50_000, -50_000),
+      ],
+      '2026-12-31',
+    )
+
     expect(result).toEqual([
       {
         account_number: '2129',
@@ -483,93 +485,35 @@ describe('listExistingPeriodiseringsfonder', () => {
     ])
   })
 
-  it('keeps a fond booked on 211x or 213x, the whole INK2R 2.29 range, in the list', async () => {
-    mockFetchEntryLines.mockResolvedValue([
-      // 2110 names no year: in the base, six-year limit unknown
-      {
-        account_number: '2110', debit_amount: 0, credit_amount: 200_000,
-        journal_entries: { entry_date: '2022-12-31' },
-      },
-      // 2130 is "Periodiseringsfond 2020: nr 2": cohort 2020
-      {
-        account_number: '2130', debit_amount: 0, credit_amount: 30_000,
-        journal_entries: { entry_date: '2020-12-31' },
-      },
-      // 2135 avsatt on the closing date: opening 0
-      {
-        account_number: '2135', debit_amount: 0, credit_amount: 40_000,
-        journal_entries: { entry_date: '2025-12-31' },
-      },
-      {
-        account_number: '2124', debit_amount: 0, credit_amount: 60_000,
-        journal_entries: { entry_date: '2024-12-31' },
-      },
-      // Outside 211x-213x: never a periodiseringsfond
-      {
-        account_number: '2150', debit_amount: 0, credit_amount: 70_000,
-        journal_entries: { entry_date: '2024-12-31' },
-      },
-      {
-        account_number: '2140', debit_amount: 0, credit_amount: 9_000,
-        journal_entries: { entry_date: '2024-12-31' },
-      },
-    ])
-
-    const result = await listExistingPeriodiseringsfonder(
-      supabase, 'company-1', '2026-12-31', '2026-01-01',
+  it('keeps a fond booked on 211x or 213x, the whole INK2R 2.29 range, in the list', () => {
+    const result = existingFonderFromTrialBalance(
+      [
+        // 2110 names no year: in the base, six-year limit unknown
+        tbRow('2110', 200_000, 200_000),
+        // 2130 is "Periodiseringsfond 2020: nr 2": cohort 2020
+        tbRow('2130', 30_000, 30_000),
+        tbRow('2135', 40_000, 40_000),
+        tbRow('2124', 60_000, 60_000),
+        // Outside 211x-213x: never a periodiseringsfond
+        tbRow('2140', 9_000, 9_000),
+        tbRow('2150', 70_000, 70_000),
+      ],
+      '2026-12-31',
     )
 
     // Oldest cohort first, the fond without a cohort year last
-    expect(result).toEqual([
-      {
-        account_number: '2130',
-        cohort_year: 2020,
-        balance: 30_000,
-        opening_balance: 30_000,
-        must_return_this_year: true, // 2020 + 6 = 2026 <= 2026
-      },
-      {
-        account_number: '2124',
-        cohort_year: 2024,
-        balance: 60_000,
-        opening_balance: 60_000,
-        must_return_this_year: false,
-      },
-      {
-        account_number: '2135',
-        cohort_year: 2025,
-        balance: 40_000,
-        opening_balance: 40_000,
-        must_return_this_year: false,
-      },
-      {
-        account_number: '2110',
-        cohort_year: null,
-        balance: 200_000,
-        opening_balance: 200_000,
-        must_return_this_year: false,
-      },
+    expect(result.map((fond) => [fond.account_number, fond.cohort_year, fond.must_return_this_year])).toEqual([
+      ['2130', 2020, true], // 2020 + 6 = 2026 <= 2026
+      ['2124', 2024, false],
+      ['2135', 2025, false],
+      ['2110', null, false],
     ])
   })
 
-  it('puts the opening balance of 211x and 213x fonder in the schablonintäkt base', async () => {
-    mockFetchEntryLines.mockResolvedValue([
-      {
-        account_number: '2110', debit_amount: 0, credit_amount: 200_000,
-        journal_entries: { entry_date: '2022-12-31' },
-      },
-      {
-        account_number: '2133', debit_amount: 0, credit_amount: 100_000,
-        journal_entries: { entry_date: '2023-12-31' },
-      },
-      {
-        account_number: '2124', debit_amount: 0, credit_amount: 100_000,
-        journal_entries: { entry_date: '2024-12-31' },
-      },
-    ])
-
-    const fonder = await listExistingPeriodiseringsfonder(
-      supabase, 'company-1', '2025-12-31', '2025-01-01',
+  it('puts the opening balance of 211x and 213x fonder in the schablonintäkt base', () => {
+    const fonder = existingFonderFromTrialBalance(
+      [tbRow('2110', 200_000, 200_000), tbRow('2133', 100_000, 100_000), tbRow('2124', 100_000, 100_000)],
+      '2025-12-31',
     )
     const state = { fiscalYear: 2025, periodStart: '2025-01-01', periodEnd: '2025-12-31', existingFonder: fonder }
 
@@ -580,83 +524,14 @@ describe('listExistingPeriodiseringsfonder', () => {
     expect(proposeAteforing(fonder).proposals).toEqual([])
   })
 
-  it('consults the SLR table when the only opening fond is on 2110', async () => {
-    mockFetchEntryLines.mockResolvedValue([
-      {
-        account_number: '2110', debit_amount: 0, credit_amount: 200_000,
-        journal_entries: { entry_date: '2022-12-31' },
-      },
-    ])
-
-    const fonder = await listExistingPeriodiseringsfonder(
-      supabase, 'company-1', '2025-12-31', '2025-01-01',
-    )
+  it('consults the SLR table when the only opening fond is on 2110', () => {
+    const fonder = existingFonderFromTrialBalance([tbRow('2110', 200_000, 200_000)], '2025-12-31')
 
     expect(resolveSchablonintaktRate(2025, fonder)).toBe(0.0196)
   })
 
-  it('does not double-count a fond carried via an opening-balance entry', async () => {
-    // Year-end closing of the previous period books an OB entry (dated at
-    // period_start) that carries the accumulated 21xx balances. Summing the
-    // OB entry together with the pre-period history would double the fond.
-    mockFetchEntryLines.mockResolvedValue([
-      // Prior-period avsättning: already carried inside the OB entry
-      {
-        account_number: '2124', debit_amount: 0, credit_amount: 60_000,
-        journal_entry_id: 'prior-1',
-        journal_entries: { entry_date: '2024-12-31' },
-      },
-      // The OB entry itself, dated exactly at period_start
-      {
-        account_number: '2124', debit_amount: 0, credit_amount: 60_000,
-        journal_entry_id: 'ob-1',
-        journal_entries: { entry_date: '2025-01-01' },
-      },
-      // Current-period partial återföring
-      {
-        account_number: '2124', debit_amount: 10_000, credit_amount: 0,
-        journal_entry_id: 'cur-1',
-        journal_entries: { entry_date: '2025-12-31' },
-      },
-    ])
-
-    const result = await listExistingPeriodiseringsfonder(
-      supabase, 'company-1', '2025-12-31', '2025-01-01', 'ob-1',
-    )
-
-    expect(result).toEqual([
-      {
-        account_number: '2124',
-        cohort_year: 2024,
-        balance: 50_000,        // 60_000 carried - 10_000 returned, NOT 110_000
-        opening_balance: 60_000, // the OB entry, despite being dated at period_start
-        must_return_this_year: false,
-      },
-    ])
-  })
-
-  it('rejects a well-shaped but impossible period start date', async () => {
-    await expect(
-      listExistingPeriodiseringsfonder(supabase, 'company-1', '2025-12-31', '2025-02-31'),
-    ).rejects.toThrow('Invalid period start: 2025-02-31')
-    expect(mockFetchEntryLines).not.toHaveBeenCalled()
-  })
-
-  it('keeps a fond fully återförd during the period (closing 0, opening > 0)', async () => {
-    mockFetchEntryLines.mockResolvedValue([
-      {
-        account_number: '2121', debit_amount: 0, credit_amount: 40_000,
-        journal_entries: { entry_date: '2021-12-31' },
-      },
-      {
-        account_number: '2121', debit_amount: 40_000, credit_amount: 0,
-        journal_entries: { entry_date: '2026-12-31' },
-      },
-    ])
-
-    const result = await listExistingPeriodiseringsfonder(
-      supabase, 'company-1', '2026-12-31', '2026-01-01',
-    )
+  it('keeps a fond fully återförd during the year (closing 0, opening > 0)', () => {
+    const result = existingFonderFromTrialBalance([tbRow('2121', 40_000, 0)], '2026-12-31')
 
     expect(result).toEqual([
       {
@@ -669,39 +544,13 @@ describe('listExistingPeriodiseringsfonder', () => {
     ])
   })
 
-  it('drops near-zero balances below the 0.005 threshold', async () => {
-    mockFetchEntryLines.mockResolvedValue([
-      { account_number: '2123', debit_amount: 1_000, credit_amount: 1_000.004 },
-      { account_number: '2124', debit_amount: 0, credit_amount: 30_000 },
-    ])
+  it('drops a fond account whose balances are both below the 0.005 threshold', () => {
+    const result = existingFonderFromTrialBalance([tbRow('2123', 0.004, 0.004), tbRow('2124', 0, 30_000)], '2026-12-31')
 
-    const result = await listExistingPeriodiseringsfonder(
-      supabase, 'company-1', '2026-12-31', '2026-01-01',
-    )
-
-    expect(result).toHaveLength(1)
-    expect(result[0].account_number).toBe('2124')
+    expect(result.map((fond) => fond.account_number)).toEqual(['2124'])
   })
 
-  it('wraps helper failures in the periodiseringsfond error contract', async () => {
-    mockFetchEntryLines.mockRejectedValue(new Error('boom'))
-
-    await expect(
-      listExistingPeriodiseringsfonder(supabase, 'company-1', '2025-12-31', '2025-01-01'),
-    ).rejects.toThrow('Failed to fetch periodiseringsfond balances: boom')
-  })
-
-  it('rejects an unparseable closing date before querying', async () => {
-    await expect(
-      listExistingPeriodiseringsfonder(supabase, 'company-1', 'not-a-date', '2025-01-01'),
-    ).rejects.toThrow('Invalid closing date: not-a-date')
-    expect(mockFetchEntryLines).not.toHaveBeenCalled()
-  })
-
-  it('rejects an unparseable period start before querying', async () => {
-    await expect(
-      listExistingPeriodiseringsfonder(supabase, 'company-1', '2025-12-31', 'not-a-date'),
-    ).rejects.toThrow('Invalid period start: not-a-date')
-    expect(mockFetchEntryLines).not.toHaveBeenCalled()
+  it('rejects an unparseable closing date', () => {
+    expect(() => existingFonderFromTrialBalance([], 'not-a-date')).toThrow('Invalid closing date: not-a-date')
   })
 })
