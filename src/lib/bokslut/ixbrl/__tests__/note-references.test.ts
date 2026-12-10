@@ -42,7 +42,7 @@ function ixFacts(xhtml: string): Fact[] {
     attrs: ['unitRef', 'decimals', 'scale', 'format', 'sign', 'tupleRef', 'order', 'continuedAt']
       .map((name) => `${name}=${attr(attrs, name)}`)
       .join(';'),
-    value: inner.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim(),
+    value: inner.split(/<[^>]*>/).join('').replace(/\s+/g, ' ').trim(),
   })
   let match: RegExpExecArray | null
   while ((match = token.exec(xhtml))) {
