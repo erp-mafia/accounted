@@ -540,10 +540,10 @@ export async function createPayslipLine(
     vacation_saved_year: input.vacation_saved_year ?? null,
     ...(settles ? { settles_variable_vacation_pay: true as const } : {}),
     // Written only when named, so a line without one names no column that
-    // is absent until migration 20261209170000 is applied.
+    // is absent until migration 20261210220100 is applied.
     ...(input.pay_type_id ? { pay_type_id: input.pay_type_id } : {}),
     // Likewise only when the line has dimensions of its own (migration
-    // 20261210180000); without, the line books on the employee's bag.
+    // 20261210220400); without, the line books on the employee's bag.
     ...(ownDimensions.data ? { dimensions: ownDimensions.data } : {}),
   }
 
@@ -741,7 +741,7 @@ export async function updatePayslipLine(
   // A line retyped by hand is no longer its pay type's: the type and the pay
   // type it names never disagree. Cleared only on a line that names one, read
   // with every column, so a retype names no column that is absent until
-  // migration 20261209170000 is applied.
+  // migration 20261210220100 is applied.
   if (
     updates.item_type !== undefined &&
     updates.item_type !== loaded.data.line.item_type &&
@@ -752,7 +752,7 @@ export async function updatePayslipLine(
     if (stored.data) updates.pay_type_id = null
   }
   // Dimensions only when the patch names them (the column is absent until
-  // migration 20261210180000): normalized, and {} returns the line to the
+  // migration 20261210220400): normalized, and {} returns the line to the
   // employee's bag.
   if ('dimensions' in updates) {
     const ownDimensions = lineDimensionsInput(text, patch.dimensions)

@@ -105,7 +105,7 @@ export interface SalaryRunEmployee {
     benefit_type?: string | null
     /**
      * The line's own dimensions (salary_line_items.dimensions, migration
-     * 20261210180000), merged OVER the employee's default_dimensions, the
+     * 20261210220400), merged OVER the employee's default_dimensions, the
      * line winning per key (mergeDimensionBags, as invoice rows over their
      * invoice). Absent when the line has none: it books on the employee's bag.
      */
@@ -263,7 +263,7 @@ export function salaryRunDataFromRows(run: SalaryRunRow, roster: SalaryRosterRow
           is_gross_deduction: li.is_gross_deduction as boolean,
           ...(li.benefit_type ? { benefit_type: li.benefit_type as string } : {}),
           // Read only when present, so a roster from before migration
-          // 20261210180000 (no column) books exactly as it did.
+          // 20261210220400 (no column) books exactly as it did.
           ...lineOwnDimensions(li.dimensions),
         })),
       }
@@ -936,7 +936,7 @@ function buildSalaryLines(
 /**
  * A stored line's own dimensions as the booking reads them: present only
  * when the line has a non-empty bag (salary_line_items.dimensions defaults
- * to '{}', and the column is absent before migration 20261210180000).
+ * to '{}', and the column is absent before migration 20261210220400).
  */
 function lineOwnDimensions(raw: unknown): { dimensions?: LineDimensions } {
   const own = coerceDimensionsBag(raw)

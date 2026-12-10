@@ -1,5 +1,5 @@
 -- Validate the salary_line_items.dimensions CHECK added NOT VALID in
--- 20261210180000. Separate transaction: the scan runs under SHARE UPDATE
+-- 20261210220400. Separate transaction: the scan runs under SHARE UPDATE
 -- EXCLUSIVE, not under the ACCESS EXCLUSIVE lock of the column add.
 -- VALIDATE CONSTRAINT only reads the rows; nothing is rewritten.
 -- pg-test: covered-by: a constraint validation, no trigger, RPC, RLS or

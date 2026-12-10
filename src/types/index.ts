@@ -5779,7 +5779,7 @@ export interface SalaryLineItem {
    *  with the salary under a central kollektivavtal (migration 20261125180000,
    *  lib/salary/variable-vacation-pay.ts); absent before the migration. */
   settles_variable_vacation_pay?: boolean
-  /** The company pay type the line was made from (migration 20261209170000,
+  /** The company pay type the line was made from (migration 20261210220100,
    *  lib/salary/pay-types.ts); null or absent on a line made from a type alone. */
   pay_type_id?: string | null
   created_at: string
@@ -5787,7 +5787,7 @@ export interface SalaryLineItem {
 }
 
 /**
- * A company pay type (löneartsregister, migration 20261209170000): a code and
+ * A company pay type (löneartsregister, migration 20261210220100): a code and
  * a name over one payslip line type, with an optional account and default
  * price. Tax, avgifter, AGI field and vacation basis follow item_type.
  */

@@ -4,7 +4,7 @@ import type { SalaryLineItemType } from '@/types'
  * The payslip line types a company pay type (lib/salary/pay-types.ts) can be
  * built on: every type a person or another system can send, never the
  * derived öresavrundning or a text row. The database keeps its own copy in
- * salary_pay_types_item_type_check (migration 20261209170000). Client-safe:
+ * salary_pay_types_item_type_check (migration 20261210220100). Client-safe:
  * the settings dialog lists them.
  */
 export const PAY_TYPE_ITEM_TYPES = [
