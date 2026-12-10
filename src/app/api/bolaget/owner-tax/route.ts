@@ -3,7 +3,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { bolagetGateResponse, callerIsCompanyAdmin, operationContext } from '@/lib/bolaget/session'
 import { loadK10Year } from '@/lib/bolaget/owner-tax/k10'
-import { loadKu20Status } from '@/lib/bolaget/owner-tax/ku20'
+import { ku20StatusForMember, loadKu20Status } from '@/lib/bolaget/owner-tax/ku20'
 import { loadBoardLoansNote, loadOwnerLoansView, specialList } from '@/lib/bolaget/owner-tax/loans-view'
 import { readIncomeYear } from './year'
 
@@ -28,7 +28,8 @@ async function fiscalYearEndingIn(ctx: Parameters<typeof operationContext>[0], y
  * register (reconciled today), the 21:10 special list and the ÅRL 5:18
  * note of the year, the KU20 status, and whether the caller may download
  * KU20 (an owner or admin: the file carries personnummer). Names and masked
- * identities only.
+ * identities only; where a KU20 recipient lives goes to an owner or admin
+ * only (ku20StatusForMember), like the address in the share register.
  */
 export const GET = withRouteContext('bolaget.owner_tax_get', async (request, ctx) => {
   const gate = await bolagetGateResponse(ctx)
@@ -45,6 +46,6 @@ export const GET = withRouteContext('bolaget.owner_tax_get', async (request, ctx
     callerIsCompanyAdmin(ctx.supabase, ctx.user.id, ctx.companyId),
   ])
   return NextResponse.json({
-    data: { year, k10, loans, special_list: specialList(loans, year), ku20, board_note: boardNote, can_download_ku20: isAdmin },
+    data: { year, k10, loans, special_list: specialList(loans, year), ku20: isAdmin ? ku20 : ku20StatusForMember(ku20), board_note: boardNote, can_download_ku20: isAdmin },
   })
 })

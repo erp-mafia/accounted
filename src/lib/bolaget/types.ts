@@ -221,6 +221,13 @@ export interface RegisterParty {
   birth_date: string | null
   address: PartyAddress | null
   email: string | null
+  /**
+   * The foreign tax identification number (TIN), masked like the
+   * personnummer, and the country that issued it (KU fields 252 and 076).
+   * Absent where the reader does not load them.
+   */
+  tin_masked?: string | null
+  tin_country?: string | null
 }
 
 export interface PartyAddress {

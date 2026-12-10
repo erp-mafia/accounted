@@ -14,9 +14,10 @@ import { readAsOf } from '../as-of'
  * flags) and every person and company the registers name, with masked
  * identity. Never a full personnummer.
  *
- * The postal address, e-mail and birth date of the people go to an owner or
- * admin only: they fill in the form that keeps them. A member or viewer reads
- * who holds what, which needs none of the three.
+ * The postal address, e-mail, birth date and foreign tax identification
+ * number (masked, with its country) of the people go to an owner or admin
+ * only: they fill in the form that keeps them. A member or viewer reads who
+ * holds what, which needs none of them.
  */
 export const GET = withRouteContext('bolaget.share_register', async (request, ctx) => {
   const gate = await bolagetGateResponse(ctx, 'registers')
@@ -36,7 +37,7 @@ export const GET = withRouteContext('bolaget.share_register', async (request, ct
       events: shareEventsView(data),
       roles: rolesView(roles),
       people: [...people.values()]
-        .map((person) => (isAdmin ? person : { ...person, address: null, email: null, birth_date: null }))
+        .map((person) => (isAdmin ? person : { ...person, address: null, email: null, birth_date: null, tin_masked: null, tin_country: null }))
         .sort((a, b) => a.name.localeCompare(b.name, 'sv')),
       can_print_full_identity: isAdmin,
     },

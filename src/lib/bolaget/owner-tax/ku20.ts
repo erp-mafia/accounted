@@ -21,11 +21,12 @@ import { sumOre, roundOre, truncateToWholeKronor } from '@/lib/money'
 import { getKontrolluppgifterLastDay } from '@/lib/tax/deadline-config'
 import { requireCompanyAdmin } from '@/lib/operations/access'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
-import { carriedRecipients, companyIdentity, KU31_PROGRAM_NAME, kuRecipientIdentity, loadKu31Settings, stockholmTimestamp, unreadablePersonnummer, unreadableWithdrawal } from '../capital/ku31'
+import { carriedRecipients, companyIdentity, KU31_PROGRAM_NAME, kuNameAndAddress, kuRecipientIdentity, loadKu31Settings, stockholmTimestamp, unreadablePersonnummer, unreadableWithdrawal } from '../capital/ku31'
 import { loadKuBorttag, loadKuWithdrawals, recordKuFile, type KuWithdrawal } from '../capital/ku-file-identifiers'
-import { loadFullPersonnummer, loadRegisterParties } from '../people'
+import { loadForeignTaxIds, loadFullPersonnummer, loadRegisterParties, loadSavedCountries } from '../people'
 import { loadInsiderTimeline } from './insiders'
-import { buildKu20Xml, KU20_INCOME_YEAR, validateKu20File, type Ku20FileInput, type Ku20Recipient } from './ku20-xml'
+import { isKuLandskod } from '../capital/ku-landskod'
+import { buildKu20Xml, KU20_INCOME_YEAR, kuNameAndAddressComplete, livesAbroad, validateKu20File, type Ku20FileInput, type Ku20Recipient } from './ku20-xml'
 import { famansForYear, loadLoanInterest, loadOwnerLoans, OWNER_INTEREST_WITHHOLDING } from './loans'
 
 export interface Ku20RecipientView {
@@ -87,7 +88,12 @@ export async function loadKu20Status(ctx: OperationContext, year: number): Promi
     t.related = t.related || loan.relation === 'related_person'
     totals.set(loan.party_id, t)
   }
-  const parties = await loadRegisterParties(ctx.companyId, [...totals.keys()])
+  const [parties, countries] = await Promise.all([
+    loadRegisterParties(ctx.companyId, [...totals.keys()]),
+    // The saved country decides where a lender lives, also with no street,
+    // postnummer or postort saved (the address then reads as none).
+    loadSavedCountries(ctx.companyId, [...totals.keys()]),
+  ])
   const start = timeline(`${year}-01-01`)
   const end = timeline(`${year}-12-31`)
 
@@ -129,6 +135,35 @@ export async function loadKu20Status(ctx: OperationContext, year: number): Promi
   for (const r of recipients) {
     if (r.reason === 'personnummer_missing') {
       blockers.push({ code: 'KU20_PERSONNUMMER_MISSING', party_id: r.party_id, message_sv: `${r.name || 'En mottagare'} saknar personnummer. Lägg till det under Bolaget, Aktiebok (personens uppgifter).` })
+    }
+    // The same checks the file makes (validateKu20File), so the status is
+    // never ready for a file that would be refused.
+    const p = parties.get(r.party_id)
+    // The postal address is outside Sweden: the KU states the name, the
+    // address with its country (221) and the foreign TIN with its country
+    // (252, 076).
+    if (livesAbroad(countries.get(r.party_id))) {
+      // Skatteverket: for everyone living abroad the KU states name, address
+      // and its country (216-221), and "Du ska alltid fylla i TIN för den som
+      // är obegränsat skattskyldig i Sverige och som bor i ett annat land".
+      // The name and address as the file states them, checked as the file checks them.
+      const complete = kuNameAndAddressComplete(kuNameAndAddress(r.name, p))
+      if (!complete.name) {
+        blockers.push({ code: 'KU20_NAME_ABROAD_MISSING', party_id: r.party_id, message_sv: `${r.name || 'En mottagare'} bor utomlands: kontrolluppgiften ska ange för- och efternamn. Skriv hela namnet under Bolaget, Aktiebok.` })
+      }
+      if (!complete.address) {
+        blockers.push({ code: 'KU20_ADDRESS_ABROAD_MISSING', party_id: r.party_id, message_sv: `${r.name || 'En mottagare'} bor utomlands: kontrolluppgiften ska ange gatuadress och postort (högst 50 tecken var), postnummer (högst 9 tecken) och land. Fyll i adressen under Bolaget, Aktiebok (personens uppgifter).` })
+      }
+      if (!isKuLandskod(countries.get(r.party_id))) {
+        blockers.push({ code: 'KU20_COUNTRY_INVALID', party_id: r.party_id, message_sv: `${r.name || 'En mottagare'}: landet i adressen finns inte bland Skatteverkets landskoder. Välj landet under Bolaget, Aktiebok (personens uppgifter).` })
+      }
+      if (!p?.tin_masked) {
+        blockers.push({ code: 'KU20_TIN_MISSING', party_id: r.party_id, message_sv: `${r.name || 'En mottagare'} bor utomlands: kontrolluppgiften ska ange det utländska skatteregistreringsnumret (TIN) och landet som utfärdat det. Fyll i dem under Bolaget, Aktiebok (personens uppgifter).` })
+      }
+    }
+    // A TIN goes in the file with the country that issued it (controls 045, 066).
+    if (p?.tin_masked && !isKuLandskod(p.tin_country)) {
+      blockers.push({ code: 'KU20_TIN_COUNTRY_MISSING', party_id: r.party_id, message_sv: `${r.name || 'En mottagare'} har ett utländskt skatteregistreringsnummer (TIN) utan landet som utfärdat det. Välj landet under Bolaget, Aktiebok (personens uppgifter).` })
     }
     if (r.tax_withheld !== r.expected_tax) {
       warnings.push({ code: 'KU20_WITHHOLDING_EXPECTED', party_id: r.party_id, message_sv: `${r.name}: bolaget gör skatteavdrag med 30 % på ränta till en fysisk person (${r.expected_tax} kr, 10 kap. 15 § SFL), registrerat är ${r.tax_withheld} kr. Inget avdrag görs för den som är begränsat skattskyldig.` })
@@ -199,6 +234,34 @@ export interface Ku20File {
   total_reported: number
 }
 
+/** The blockers that say where a recipient lives (their address, country or foreign TIN). */
+const RESIDENCE_BLOCKERS = new Set(['KU20_NAME_ABROAD_MISSING', 'KU20_ADDRESS_ABROAD_MISSING', 'KU20_COUNTRY_INVALID', 'KU20_TIN_MISSING', 'KU20_TIN_COUNTRY_MISSING'])
+
+/**
+ * The KU20 status as a member or viewer may read it. Where a recipient lives
+ * goes to an owner or admin only, like the address in the share register:
+ * the blockers that name the address, its country or a foreign TIN become
+ * one per recipient that says the person's particulars need completing,
+ * which only an owner or admin can do. The status stays as ready or not as
+ * it is.
+ */
+export function ku20StatusForMember(status: Ku20Status): Ku20Status {
+  const blockers: Ku20Blocker[] = []
+  const completing = new Set<string>()
+  for (const b of status.blockers) {
+    if (!RESIDENCE_BLOCKERS.has(b.code)) {
+      blockers.push(b)
+      continue
+    }
+    const key = b.party_id ?? ''
+    if (completing.has(key)) continue
+    completing.add(key)
+    const name = status.recipients.find((r) => r.party_id === b.party_id)?.name
+    blockers.push({ code: 'KU20_PERSON_DETAILS_MISSING', party_id: b.party_id, message_sv: `${name || 'En mottagare'}: personens uppgifter under Bolaget, Aktiebok behöver kompletteras innan filen kan skapas. Det gör en ägare eller administratör.` })
+  }
+  return { ...status, blockers }
+}
+
 /** The KU20 file for a year, for an owner or administrator only (it carries full personnummer). */
 export async function generateKu20File(ctx: OperationContext, year: number): Promise<OperationOutcome<Ku20File>> {
   const forbidden = await requireCompanyAdmin(ctx, 'Bara ägare och administratörer kan hämta KU20-filen: den innehåller personnummer.')
@@ -208,17 +271,31 @@ export async function generateKu20File(ctx: OperationContext, year: number): Pro
     return { ok: false, code: 'KU20_NOT_READY', details: { blockers: status.blockers }, messageSv: status.blockers.map((b) => b.message_sv).join(' ') }
   }
   const ids = status.recipients.map((r) => r.party_id)
-  const [company, specs, personnummer, parties] = await Promise.all([
+  const [company, specs, personnummer, parties, tins, countries] = await Promise.all([
     companyIdentity(ctx),
     specificationNumbers(ctx, year, ids),
     loadFullPersonnummer(ctx.companyId, ids),
     loadRegisterParties(ctx.companyId, ids),
+    loadForeignTaxIds(ctx.companyId, ids),
+    loadSavedCountries(ctx.companyId, ids),
   ])
   const recipients: Ku20Recipient[] = []
   for (const r of status.recipients) {
     const who = kuRecipientIdentity(r.party_id, r.name, personnummer, parties)
     if (!who) return unreadablePersonnummer('KU20', r)
-    recipients.push({ specification_number: specs.get(r.party_id)!, ...who, interest: r.reported_interest, tax_withheld: r.reported_tax, delagare: r.delagare })
+    // A recipient abroad: the address with its country (221) and the TIN (252, 076).
+    const tin = tins.get(r.party_id)
+    recipients.push({
+      specification_number: specs.get(r.party_id)!,
+      ...who,
+      country: countries.get(r.party_id) ?? null,
+      tin: tin?.tin ?? null,
+      // A country saved without a TIN is not written: 076 goes only with 252.
+      tin_country: tin?.tin ? tin.tin_country : null,
+      interest: r.reported_interest,
+      tax_withheld: r.reported_tax,
+      delagare: r.delagare,
+    })
   }
   const carried = carriedRecipients(status.recipients, specs)
   const borttag = await loadKuBorttag(ctx.companyId, 'KU20', year, carried)
