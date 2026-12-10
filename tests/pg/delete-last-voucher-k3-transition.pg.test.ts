@@ -22,7 +22,8 @@ import { insertFiscalPeriod, seedCompany } from '@/tests/pg/fixtures'
  *   2. the way back the refusal names holds: a storno of the verifikat opens
  *      the transition again, its split is changed, undone and made again, and
  *      the transition is booked again with a new verifikat, which the delete
- *      refuses in turn;
+ *      refuses in turn; booked again right after the storno, it keeps the
+ *      same split and components;
  *   3. it deletes as before an ordinary last verifikat of a company whose
  *      transition is booked, and the storno of the transition's verifikat
  *      (the transition reads as booked again, its split kept);
@@ -254,6 +255,37 @@ describe("delete_last_voucher and the K3 transition's verifikat (pg-real)", () =
       message: REFUSAL,
       detail: second,
     })
+  })
+
+  it('books the transition again right after the storno, on the split as it stood: the same split and components', async () => {
+    const w = await company()
+    const assetId = await building(w)
+    await getPool().query(`INSERT INTO public.k3_transitions (company_id, fiscal_period_id) VALUES ($1, $2)`, [
+      w.companyId,
+      w.fiscalPeriodId,
+    ])
+    await split(w, assetId)
+    const splitRows = `SELECT s.transition_id, s.created_at,
+                              (SELECT array_agg(c.id ORDER BY c.sort_order) FROM public.asset_components c WHERE c.asset_id = s.asset_id) AS components
+                         FROM public.asset_transition_splits s WHERE s.asset_id = $1`
+    const { rows: before } = await getPool().query(splitRows, [assetId])
+    const first = await bookTransition(w)
+    await storno(w, first)
+
+    // commit_k3_transition names the new verifikat on the same transition;
+    // the split hangs on the transition, not on a verifikat, so it stays.
+    const second = await bookTransition(w)
+    expect((await getPool().query(splitRows, [assetId])).rows).toEqual(before)
+    expect(await transitionOf(w, assetId)).toEqual({
+      transition: { journal_entry_id: second, committed: true },
+      splits: 1,
+      components: [
+        { name: 'Stomme', useful_life_months: 1200 },
+        { name: 'Tak', useful_life_months: 480 },
+        { name: 'Mark', useful_life_months: null },
+      ],
+    })
+    expect(await statusOf(first)).toBe('reversed')
   })
 
   it('deletes as before an ordinary last verifikat of a company whose transition is booked', async () => {
