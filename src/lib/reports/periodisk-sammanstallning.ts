@@ -69,6 +69,15 @@ export interface PsRow {
   services: number             // typ 3 (account 3308), hela kronor
   goods: number                // typ 1 (account 3108)
   triangulation: number        // typ 2 (account 3107)
+  /**
+   * The columns with sales or credits for this buyer in the period. The file
+   * writes such a column even when it nets to 0 kr ("Om det sammanlagda
+   * beloppet blir 0 kronor anger du 0") and leaves the others empty ("Om du
+   * inte har haft någon försäljning ska du markera med ett semikolon i
+   * kolumnen"), Skatteverket, "Lämna periodisk sammanställning med
+   * filöverföring".
+   */
+  booked: { services: boolean; goods: boolean; triangulation: boolean }
   customerId: string | null
   customerName: string | null
   hasBlockingIssue: boolean
@@ -81,7 +90,6 @@ export type PsWarningCode =
   | 'COUNTRY_PREFIX_MISMATCH'
   | 'NON_EU_COUNTRY_ON_EU_ACCOUNT'
   | 'CUSTOMER_NOT_FOUND'
-  | 'ZERO_NET_EXCLUDED'
   | 'GOODS_SOLD_WITH_QUARTERLY_PERIOD'
   /** One verifikat linked to invoices of different customers: cannot be split per customer. */
   | 'MIXED_CUSTOMER_SETTLEMENT'
@@ -815,8 +823,8 @@ interface Accumulator {
   goods: number
   triangulation: number
   blocking: boolean
-  /** True once we've seen any non-zero posting, even if it later nets to zero. */
-  sawActivity: boolean
+  /** Per column: a non-zero posting seen, even if the column later nets to zero. */
+  booked: PsRow['booked']
 }
 
 export async function generatePeriodiskSammanstallning(
@@ -1086,38 +1094,37 @@ export async function generatePeriodiskSammanstallning(
     })
   }
 
-  // Round, drop zero rows, sort.
+  // Round and sort. A buyer whose sales in the period net to 0 kr (a sale and
+  // its credit) keeps its row, with 0 in the columns that had sales: "Om det
+  // sammanlagda beloppet blir 0 kronor anger du 0" (Skatteverket, "Lämna
+  // periodisk sammanställning med filöverföring"). Only a buyer without a
+  // non-zero posting has no row. A zero row gives way to another row with
+  // the same VAT number, which already reports that buyer: "Varje VAT-nummer
+  // får bara förekomma en gång i den periodiska sammanställningen".
   const rows: PsRow[] = []
+  const zeroRows: PsRow[] = []
   for (const acc of accumulators.values()) {
-    const services = round(acc.services)
-    const goods = round(acc.goods)
-    const triangulation = round(acc.triangulation)
-    if (services === 0 && goods === 0 && triangulation === 0) {
-      // Emit a warning only if there was actual rörelse (a credit note nets
-      // services back to zero: final values are 0 but we saw activity).
-      if (acc.sawActivity) {
-        warnings.push({
-          level: 'warning',
-          code: 'ZERO_NET_EXCLUDED',
-          message:
-            `Kund "${acc.customerName ?? acc.vatNumber}" nettar till 0 kr för perioden ` +
-            '(kreditfaktura eller makulering tar ut originalet). Exkluderad från filen.',
-          customerId: acc.customerId ?? undefined,
-          customerName: acc.customerName ?? undefined,
-        })
-      }
-      continue
-    }
-    rows.push({
+    if (!acc.booked.services && !acc.booked.goods && !acc.booked.triangulation) continue
+    const row: PsRow = {
       country: acc.country,
       vatNumber: acc.vatNumber,
-      services,
-      goods,
-      triangulation,
+      services: round(acc.services),
+      goods: round(acc.goods),
+      triangulation: round(acc.triangulation),
+      booked: acc.booked,
       customerId: acc.customerId,
       customerName: acc.customerName,
       hasBlockingIssue: acc.blocking,
-    })
+    }
+    if (row.services === 0 && row.goods === 0 && row.triangulation === 0) zeroRows.push(row)
+    else rows.push(row)
+  }
+  const listed = new Set(rows.map((row) => `${row.country}${row.vatNumber}`))
+  for (const row of zeroRows) {
+    const vat = `${row.country}${row.vatNumber}`
+    if (listed.has(vat)) continue
+    listed.add(vat)
+    rows.push(row)
   }
 
   rows.sort((a, b) => {
@@ -1178,12 +1185,12 @@ function bucketRow(
       goods: 0,
       triangulation: 0,
       blocking: false,
-      sawActivity: false,
+      booked: { services: false, goods: false, triangulation: false },
     }
     map.set(key, acc)
   }
   acc[bucket] += amount
-  if (amount !== 0) acc.sawActivity = true
+  if (amount !== 0) acc.booked[bucket] = true
   if (blocking) acc.blocking = true
 }
 

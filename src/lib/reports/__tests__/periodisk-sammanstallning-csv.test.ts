@@ -18,13 +18,23 @@ function mkReport(partial: Partial<PeriodiskSammanstallningReport> = {}): Period
   }
 }
 
-function row(country: string, vatNumber: string, amounts: Partial<Pick<PsRow, 'goods' | 'triangulation' | 'services'>>): PsRow {
+/** A row; a column counts as booked when it has an amount, unless `booked` says otherwise. */
+function row(
+  country: string,
+  vatNumber: string,
+  amounts: Partial<Pick<PsRow, 'goods' | 'triangulation' | 'services'>>,
+  booked: Partial<PsRow['booked']> = {},
+): PsRow {
+  const goods = amounts.goods ?? 0
+  const triangulation = amounts.triangulation ?? 0
+  const services = amounts.services ?? 0
   return {
     country,
     vatNumber,
-    goods: amounts.goods ?? 0,
-    triangulation: amounts.triangulation ?? 0,
-    services: amounts.services ?? 0,
+    goods,
+    triangulation,
+    services,
+    booked: { goods: goods !== 0, triangulation: triangulation !== 0, services: services !== 0, ...booked },
     customerId: null,
     customerName: null,
     hasBlockingIssue: false,
@@ -141,22 +151,45 @@ describe('buildPeriodiskSammanstallningCsv', () => {
     expect(() => buildPeriodiskSammanstallningCsv(report, FILER)).toThrow(PsCsvBuildError)
   })
 
-  it('skips rows that round to zero in all buckets', () => {
+  it('writes 0 in a column whose sales net to 0 kr and keeps the buyer, the other columns empty', () => {
+    // "Om det sammanlagda beloppet blir 0 kronor anger du 0." A sale and its
+    // credit in the same period: the buyer is reported, with 0 in the column
+    // the sale was in.
+    const report = mkReport({
+      rows: [
+        row('DE', '123456789', {}, { services: true }),
+        row('DK', '31283523', { goods: 5000 }, { services: true }),
+      ],
+    })
+    const [, , de, dk] = lines(buildPeriodiskSammanstallningCsv(report, FILER).content)
+    expect(de).toBe('DE123456789;;;0;')
+    expect(dk).toBe('DK31283523;5000;;0;')
+  })
+
+  it('skips a row with no sales in any column', () => {
     const report = mkReport({ rows: [row('DE', '111111111', { services: 100 }), row('FR', '22222222222', {})] })
     const text = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('latin1')
     expect(text).toContain('DE111111111')
     expect(text).not.toContain('FR22222222222')
   })
 
-  it('filename carries the momsregistreringsnummer digits and YYMM for monthly', () => {
-    expect(buildPeriodiskSammanstallningCsv(mkReport(), FILER).filename).toBe('Periodisk_sammanstallning_556000016701_2505.csv')
+  const QUARTER_2 = { type: 'quarterly', year: 2025, period: 2, start: '2025-04-01', end: '2025-06-30', label: 'Kvartal 2 2025' } as const
+
+  it("names the file with the letters and digits Skatteverket's rule for the file name allows", () => {
+    // "Filnamnet är valfritt, men kan bara innehålla bokstäverna A-Z, a-z och
+    // siffrorna 0-9", with "ändelsen .txt eller .csv".
+    for (const report of [mkReport(), mkReport({ period: QUARTER_2 })]) {
+      expect(buildPeriodiskSammanstallningCsv(report, FILER).filename).toMatch(/^[A-Za-z0-9]+\.csv$/)
+    }
   })
 
-  it('filename uses YYQQ for quarterly', () => {
-    const report = mkReport({
-      period: { type: 'quarterly', year: 2025, period: 2, start: '2025-04-01', end: '2025-06-30', label: 'Kvartal 2 2025' },
-    })
-    expect(buildPeriodiskSammanstallningCsv(report, FILER).filename).toBe('Periodisk_sammanstallning_556000016701_25Q2.csv')
+  it('filename carries YYMM for monthly and the momsregistreringsnummer', () => {
+    expect(buildPeriodiskSammanstallningCsv(mkReport(), FILER).filename).toBe('PeriodiskSammanstallning2505SE556000016701.csv')
+  })
+
+  it('filename carries YYQn for quarterly', () => {
+    const report = mkReport({ period: QUARTER_2 })
+    expect(buildPeriodiskSammanstallningCsv(report, FILER).filename).toBe('PeriodiskSammanstallning25Q2SE556000016701.csv')
   })
 })
 

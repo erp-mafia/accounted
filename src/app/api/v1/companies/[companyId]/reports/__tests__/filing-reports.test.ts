@@ -385,7 +385,7 @@ describe('GET /reports/ne-bilaga and /reports/ne-bilaga/sru', () => {
 describe('GET /reports/periodisk-sammanstallning and /csv', () => {
   const report = {
     period: { type: 'quarterly', year: 2026, period: 1, start: '2026-01-01', end: '2026-03-31', label: 'Kvartal 1 2026' },
-    rows: [{ country: 'DE', vatNumber: '123456789', services: 42000, goods: 0, triangulation: 0, customerId: null, customerName: 'Beispiel GmbH', hasBlockingIssue: false }],
+    rows: [{ country: 'DE', vatNumber: '123456789', services: 42000, goods: 0, triangulation: 0, booked: { services: true, goods: false, triangulation: false }, customerId: null, customerName: 'Beispiel GmbH', hasBlockingIssue: false }],
     warnings: [],
     totals: { services: 42000, goods: 0, triangulation: 0, grand: 42000, rowCount: 1 },
   }
@@ -435,6 +435,8 @@ describe('GET /reports/periodisk-sammanstallning and /csv', () => {
     const res = await get(getPsCsv, '/reports/periodisk-sammanstallning/csv?period_type=quarterly&year=2026&period=1')
     expect(res.status).toBe(200)
     expect(res.headers.get('Content-Disposition')).toContain('attachment')
+    // Letters and digits only, as Skatteverket's rule for the file name allows.
+    expect(res.headers.get('Content-Disposition')).toContain('filename="PeriodiskSammanstallning26Q1SE556677889901.csv"')
     const text = await res.text()
     expect(text.startsWith('SKV574008;')).toBe(true)
     expect(text).toContain('DE123456789')

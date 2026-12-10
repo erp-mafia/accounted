@@ -379,7 +379,9 @@ describe('generatePeriodiskSammanstallning', () => {
     expect(report.rows[0].services).toBe(7000)
   })
 
-  it('credit fully cancels → row excluded with ZERO_NET_EXCLUDED warning', async () => {
+  it('credit fully cancels → the buyer keeps its row, with 0 in the file', async () => {
+    // Skatteverket, "Lämna periodisk sammanställning med filöverföring": "Om
+    // det sammanlagda beloppet blir 0 kronor anger du 0."
     results = [
       {
         data: [
@@ -393,8 +395,43 @@ describe('generatePeriodiskSammanstallning', () => {
 
     const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
 
-    expect(report.rows).toHaveLength(0)
-    expect(report.warnings.some(w => w.code === 'ZERO_NET_EXCLUDED')).toBe(true)
+    expect(report.rows).toEqual([
+      expect.objectContaining({
+        country: 'DE',
+        vatNumber: '123456789',
+        services: 0,
+        goods: 0,
+        triangulation: 0,
+        booked: { services: true, goods: false, triangulation: false },
+        customerId: 'cust-de',
+      }),
+    ])
+    expect(report.warnings).toEqual([])
+    const text = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('latin1')
+    expect(text.split('\r\n')[2]).toBe('DE123456789;;;0;')
+  })
+
+  it("a zero row gives way to another card's row with the same VAT number", async () => {
+    // Two customer cards for one buyer: invoiced and credited on one, invoiced
+    // again on the other. "Varje VAT-nummer får bara förekomma en gång", and
+    // the second card's row already reports the buyer.
+    results = [
+      {
+        data: [
+          entryEU('inv-a', [lineEU('3308', 10000)]),
+          entryCredit('cn-a', [lineCredit('3308', 10000)]),
+          entryEU('inv-b', [lineEU('3308', 5000)]),
+        ],
+        error: null,
+      },
+      { data: [invDE('inv-a', 'cust-a'), invDE('cn-a', 'cust-a'), invDE('inv-b', 'cust-b')], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    expect(report.rows).toEqual([expect.objectContaining({ vatNumber: '123456789', services: 5000, customerId: 'cust-b' })])
+    const text = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('latin1')
+    expect(text.split('\r\n').filter((line) => line.startsWith('DE123456789'))).toEqual(['DE123456789;;;5000;'])
   })
 
   it('customer missing country → MISSING_COUNTRY error and row blocked', async () => {
@@ -905,7 +942,7 @@ describe('storno and rättelse chains (#2351)', () => {
   /** Table of every `.from()` call, in order: pins which lookups ran. */
   const fromTables = () => (supabase.from as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => c[0])
 
-  it('a reversed EU invoice voucher and its storno in the same period net to ZERO_NET_EXCLUDED', async () => {
+  it('a reversed EU invoice voucher and its storno in the same period net to 0 under the invoice', async () => {
     // The reported case: the registration voucher was stornoed with
     // reverseEntry(). status 'reversed' keeps the original in the fetch; the
     // storno (source_id copied, reverses_id set) must be filed under the same
@@ -925,10 +962,10 @@ describe('storno and rättelse chains (#2351)', () => {
 
     const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
 
-    expect(report.rows).toEqual([])
+    // One buyer at 0, the way ruta 39 nets the pair.
+    expect(report.rows).toEqual([expect.objectContaining({ vatNumber: '123456789', services: 0, customerId: 'cust-de' })])
     expect(report.totals.grand).toBe(0)
-    expect(report.warnings.map((w) => w.code)).toEqual(['ZERO_NET_EXCLUDED'])
-    expect(report.warnings[0].message).toContain('makulering')
+    expect(report.warnings).toEqual([])
     // The original is in the batch: no parent fetch.
     expect(fromTables()).toEqual(['journal_entries', 'invoices', 'invoice_payments', 'invoices'])
   })
@@ -1069,8 +1106,8 @@ describe('storno and rättelse chains (#2351)', () => {
 
     const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
 
-    expect(report.rows).toEqual([])
-    expect(report.warnings.map((w) => w.code)).toEqual(['ZERO_NET_EXCLUDED'])
+    expect(report.rows).toEqual([expect.objectContaining({ vatNumber: '123456789', services: 0, customerId: 'cust-de' })])
+    expect(report.warnings).toEqual([])
   })
 
   it('a storno of an engine entry whose invoice is gone is reported, never silenced', async () => {
@@ -1470,7 +1507,8 @@ describe('the period\'s verifikat through get_entries_with_account_lines', () =>
         { data: [invDE()], error: null },
       ]
     }, () => generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5))
-    expect(report.warnings.map((w) => w.code)).toEqual(['ZERO_NET_EXCLUDED'])
+    expect(report.rows.map((r) => [r.country, r.services, r.booked.services])).toEqual([['DE', 0, true]])
+    expect(report.warnings).toEqual([])
   })
 
   it('reads the company\'s own EU goods account and the close check\'s findings the same way', async () => {
