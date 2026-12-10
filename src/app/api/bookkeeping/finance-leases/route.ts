@@ -39,7 +39,9 @@ export const GET = withRouteContext('bookkeeping.finance-leases.list', async (_r
 
 /**
  * POST /api/bookkeeping/finance-leases: register a finansiellt leasingavtal.
- * Refused for an account a momsruta reads (FINANCE_LEASE_ACCOUNT_VAT).
+ * Refused, by name, for a lease the register could never book (begun before
+ * the first K3 year, or in a year it has booked) and for an account a
+ * momsruta reads (FINANCE_LEASE_ACCOUNT_VAT).
  */
 export const POST = withRouteContext(
   'bookkeeping.finance-leases.create',
@@ -55,7 +57,12 @@ export const POST = withRouteContext(
       return NextResponse.json({ data: row }, { status: 201 })
     } catch (err) {
       if (err instanceof FinanceLeaseError) {
-        return errorResponseFromCode(err.code, ctx.log, { requestId: ctx.requestId, details: err.details })
+        return errorResponseFromCode(err.code, ctx.log, {
+          requestId: ctx.requestId,
+          details: err.details,
+          messageSv: err.messages?.sv,
+          messageEn: err.messages?.en,
+        })
       }
       throw err
     }

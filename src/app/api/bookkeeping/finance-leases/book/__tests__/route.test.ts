@@ -71,7 +71,25 @@ describe('POST /api/bookkeeping/finance-leases/book', () => {
     expect((await res.json()).error.code).toBe('FINANCE_LEASE_START_NOT_BOOKED')
   })
 
-  it.each(['FINANCE_LEASE_NOT_K3', 'FINANCE_LEASE_ACCOUNT_VAT', 'FINANCE_LEASE_STALE'] as const)(
+  it('answers with the sentence that names the lease, in both languages', async () => {
+    vi.mocked(bookFinanceLeaseYear).mockRejectedValueOnce(
+      new FinanceLeaseError(
+        'FINANCE_LEASE_STARTED_BEFORE_K3',
+        { leases: ['Grävmaskin'] },
+        { sv: 'Leasingavtalet Grävmaskin började före det första räkenskapsåret enligt K3.', en: 'The lease Grävmaskin began before the first year under K3.' },
+      ),
+    )
+    const res = await post({ fiscal_period_id: PERIOD })
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toMatchObject({
+      code: 'FINANCE_LEASE_STARTED_BEFORE_K3',
+      message: 'Leasingavtalet Grävmaskin började före det första räkenskapsåret enligt K3.',
+      message_en: 'The lease Grävmaskin began before the first year under K3.',
+      details: { leases: ['Grävmaskin'] },
+    })
+  })
+
+  it.each(['FINANCE_LEASE_NOT_K3', 'FINANCE_LEASE_ACCOUNT_VAT', 'FINANCE_LEASE_STALE', 'FINANCE_LEASE_STARTED_BEFORE_K3', 'FINANCE_LEASE_START_YEAR_BOOKED'] as const)(
     'maps %s to 409',
     async (code) => {
       vi.mocked(bookFinanceLeaseYear).mockRejectedValueOnce(new FinanceLeaseError(code))

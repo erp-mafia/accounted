@@ -19,6 +19,9 @@
 --      session could clear it on a booked lease and then delete the lease
 --      (the delete policy reads the link), or set it on a lease whose start
 --      was never booked.
+--   3. finance_lease_postings is written by that function alone. A session
+--      could insert a year's row by hand, and the year was then refused as
+--      booked forever with nothing posted.
 --
 -- No posted entry is touched; numbering stays commit_journal_entry's.
 --
@@ -334,5 +337,14 @@ CREATE TRIGGER guard_finance_lease_initial_entry_update
 
 COMMENT ON COLUMN public.finance_leases.initial_entry_id IS
   'The lease''s booked start (K3 20.5), written by commit_finance_lease_year in the transaction that numbers it; a session cannot set, move or clear it (guard_finance_lease_initial_entry). Cleared by the foreign key only when the verifikat is removed.';
+
+-- =============================================================================
+-- 3. finance_lease_postings: the year's record is the booking's own
+-- =============================================================================
+-- commit_finance_lease_year (the owner) writes it; no session does since the
+-- register books through that function. Reading stays: the register reads
+-- whether a year is booked, and the archive export reads the table.
+REVOKE INSERT ON TABLE public.finance_lease_postings FROM authenticated;
+DROP POLICY "insert own-company finance_lease_postings" ON public.finance_lease_postings;
 
 NOTIFY pgrst, 'reload schema';

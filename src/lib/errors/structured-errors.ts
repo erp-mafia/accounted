@@ -12508,10 +12508,39 @@ const ASSETS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Leasingavtalen är redan bokförda för det här räkenskapsåret.',
     message_en: 'The leases are already booked for this financial year.',
   },
+  // The refusals below name the lease (or the account) in a sentence written
+  // where the register refuses; message_sv is the fallback without one.
   FINANCE_LEASE_START_NOT_BOOKED: {
     httpStatus: 409,
-    message_sv: 'Ett leasingavtal började ett tidigare räkenskapsår och dess start är inte bokförd. Bokför det året först.',
-    message_en: 'A lease began in an earlier financial year and its start is not booked. Book that year first.',
+    message_sv:
+      'Ett leasingavtal började ett tidigare räkenskapsår och dess start är inte bokförd. Bokför det året först, eller ta bort avtalet ur registret om det inte ska bokföras här.',
+    message_en:
+      'A lease began in an earlier financial year and its start is not booked. Book that year first, or delete the lease from the register if it is not to be booked here.',
+    thrown_message_sv: true,
+  },
+  // A lease running at the transition to K3 is taken up in the
+  // ingångsbalansräkning (BFNAR 2012:1 punkt 35.9 a, 35.28), not booked by
+  // the register on its start date.
+  FINANCE_LEASE_STARTED_BEFORE_K3: {
+    httpStatus: 409,
+    message_sv:
+      'Leasingavtalet började före det första räkenskapsåret enligt K3 i bokföringen och bokförs inte av leasingregistret. Ett finansiellt leasingavtal som löper vid övergången till K3 tas upp i ingångsbalansräkningen (BFNAR 2012:1 punkt 35.9 a och 35.28).',
+    message_en:
+      'The lease began before the first financial year under K3 in the books and is not booked by the lease register. A finance lease running at the transition to K3 is taken up in the opening balance sheet (BFNAR 2012:1 paragraphs 35.9 a and 35.28).',
+    thrown_message_sv: true,
+  },
+  FINANCE_LEASE_START_YEAR_BOOKED: {
+    httpStatus: 409,
+    message_sv:
+      'Leasingavtalet började under ett räkenskapsår som redan är bokfört i leasingregistret, och registret bokför inte i efterhand ett avtal i ett bokfört år.',
+    message_en:
+      'The lease began in a financial year the lease register has already booked, and the register does not add a lease to a booked year afterwards.',
+    thrown_message_sv: true,
+  },
+  FINANCE_LEASE_BOOKED: {
+    httpStatus: 409,
+    message_sv: 'Leasingavtalets start är bokförd, så avtalet är en del av bokföringen och kan inte tas bort.',
+    message_en: "The lease's start is booked, so the lease is part of the books and cannot be deleted.",
   },
   // K2 reports every lease as operational (BFNAR 2016:10 punkt 7.10 and 9.4,
   // kommentarerna); the register books K3 20.5.
@@ -12525,9 +12554,10 @@ const ASSETS: Record<string, StructuredErrorEntry> = {
   FINANCE_LEASE_ACCOUNT_VAT: {
     httpStatus: 409,
     message_sv:
-      'Ett av leasingavtalets konton läses av momsdeklarationen, till exempel ett kostnadskonto med momskod för omvänd betalningsskyldighet eller import. Avtalets bokningar flyttar bara belopp mellan kontona och får inte ändra någon ruta, så välj ett konto som ingen ruta läser.',
+      'Ett konto som leasingavtalets verifikat bokför på läses av momsdeklarationen. Registrets verifikat flyttar bara belopp mellan avtalets konton och får inte ändra deklarationen.',
     message_en:
-      "One of the lease's accounts is read by the VAT return, for example a cost account with a reverse charge or import VAT code. The lease's bookings only move amounts between accounts and must not change any box, so choose an account no box reads.",
+      "An account the lease's vouchers book on is read by the VAT return. The register's vouchers only move amounts between the lease's accounts and must not change the return.",
+    thrown_message_sv: true,
   },
   FINANCE_LEASE_STALE: {
     httpStatus: 409,

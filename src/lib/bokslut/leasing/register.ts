@@ -9,16 +9,17 @@ import { cancelDraftEntry } from '@/lib/bookkeeping/engine'
 import { FinanceLeaseRefusedError } from '@/lib/bookkeeping/errors'
 import { accountRutaFor } from '@/lib/bookkeeping/import-vat-base'
 import { fetchDynamicVatAccounts } from '@/lib/reports/vat-revenue-accounts'
-import type { JournalEntry } from '@/types'
+import type { AccountingFramework, JournalEntry } from '@/types'
 import {
   accruedInterestAt,
   initialRecognitionLines,
   leaseSchedule,
   type FinanceLease,
   type LeaseAccounts,
+  type LeaseLine,
   type LeaseSchedule,
 } from './finance-lease'
-import { draftFinanceLeasesYearEnd } from './posting'
+import { draftFinanceLeasesYearEnd, financeLeaseYearEndLines } from './posting'
 
 /**
  * The lessee's register of finansiella leasingavtal (finance_leases) and the
@@ -33,6 +34,13 @@ import { draftFinanceLeasesYearEnd } from './posting'
  * punkt 7.10 and 9.4, kommentarerna). The year's verifikat are drafted here
  * and numbered by commit_finance_lease_year, which records the year first,
  * all in one transaction, so a retry or a double click books nothing twice.
+ *
+ * A lease the register can never book is refused by name, at registration
+ * and at the booking of a later year: one that began before the first K3
+ * year (it is taken up at the transition to K3, BFNAR 2012:1 punkt 35.9 a
+ * and 35.28, which this register does not book) and one that began in a year
+ * the register booked without it. A lease whose start is not booked is in no
+ * verifikat and can be deleted, so it never blocks the others.
  */
 
 export interface FinanceLeaseRow {
@@ -64,6 +72,12 @@ export interface FinanceLeaseRow {
 
 export type FinanceLeaseInput = Omit<FinanceLeaseRow, 'id' | 'company_id' | 'initial_entry_id' | 'created_at'>
 
+/** A sentence written for this refusal, naming the lease or the account; the route answers with it. */
+export interface FinanceLeaseMessages {
+  sv: string
+  en: string
+}
+
 export class FinanceLeaseError extends Error {
   constructor(
     readonly code:
@@ -72,10 +86,14 @@ export class FinanceLeaseError extends Error {
       | 'FINANCE_LEASE_NO_PERIOD'
       | 'FINANCE_LEASE_YEAR_ALREADY_POSTED'
       | 'FINANCE_LEASE_START_NOT_BOOKED'
+      | 'FINANCE_LEASE_STARTED_BEFORE_K3'
+      | 'FINANCE_LEASE_START_YEAR_BOOKED'
+      | 'FINANCE_LEASE_BOOKED'
       | 'FINANCE_LEASE_NOT_K3'
       | 'FINANCE_LEASE_ACCOUNT_VAT'
       | 'FINANCE_LEASE_STALE',
     readonly details?: Record<string, unknown>,
+    readonly messages?: FinanceLeaseMessages,
   ) {
     super(code)
     this.name = 'FinanceLeaseError'
@@ -139,52 +157,197 @@ export async function getFinanceLease(
   return { row, schedule: leaseSchedule(leaseFromRow(row)) }
 }
 
-type LeaseAccountColumns = Pick<
-  FinanceLeaseRow,
-  | 'name'
-  | 'asset_account'
-  | 'accumulated_depreciation_account'
-  | 'liability_account'
-  | 'lease_cost_account'
-  | 'interest_account'
-  | 'accrued_interest_account'
-  | 'depreciation_account'
-  | 'direct_cost_account'
->
+const SV_LIST = new Intl.ListFormat('sv', { type: 'conjunction' })
+const EN_LIST = new Intl.ListFormat('en', { type: 'conjunction' })
+
+/** "Leasingavtalet X" or "Leasingavtalen X och Y", with the words that refer back to it. */
+function namedLeases(names: readonly string[]) {
+  const one = names.length === 1
+  return {
+    sv: one ? `Leasingavtalet ${names[0]}` : `Leasingavtalen ${SV_LIST.format(names)}`,
+    en: one ? `The lease ${names[0]}` : `The leases ${EN_LIST.format(names)}`,
+    svIt: one ? 'avtalet' : 'avtalen',
+    enIt: one ? 'it' : 'them',
+    enIs: one ? 'is' : 'are',
+  }
+}
+
+const deleteToGoOn = (named: ReturnType<typeof namedLeases>): FinanceLeaseMessages => ({
+  sv: ` Ta bort ${named.svIt} ur registret, så kan övriga avtal bokföras.`,
+  en: ` Delete ${named.enIt} from the register, so the other leases can be booked.`,
+})
 
 /**
- * The lease's verifikat only move amounts between its own accounts, at the
- * start and on balansdagen: none of them is a purchase. The momsdeklaration
- * reports transactions, taxed on their ersättning (ML 2023:200 5 kap. 2 §,
- * 8 kap. 2 §), rutor 20-24 and 50 the value of the purchases and imports the
- * buyer reports VAT on. An account a ruta reads would carry the register's
- * lines into the declaration: the year-end credit of the year's payments on
- * a lease cost account with a reverse-charge or import momskod would cut
- * ruta 21, 22 or 50 of the period that holds balansdagen. Such an account is
- * refused, as the declaration resolves the company's rutor today.
+ * K3 is applied from the transition: a lease running then is taken up in the
+ * ingångsbalansräkning (BFNAR 2012:1 punkt 35.9 a), and one reported as
+ * operational before may be valued there at its remaining value under the
+ * agreement (punkt 35.28). The register books a lease's start on its start
+ * date in a K3 year, so it never books such a lease.
  */
-async function assertLeaseAccountsOutsideVat(
-  supabase: SupabaseClient,
-  companyId: string,
-  leases: readonly LeaseAccountColumns[],
-): Promise<void> {
-  const rutaOf = accountRutaFor(await fetchDynamicVatAccounts(supabase, companyId))
-  for (const lease of leases) {
-    const accounts = [
-      lease.asset_account,
-      lease.accumulated_depreciation_account,
-      lease.liability_account,
-      lease.lease_cost_account,
-      lease.interest_account,
-      lease.accrued_interest_account,
-      lease.depreciation_account,
-      ...(lease.direct_cost_account ? [lease.direct_cost_account] : []),
-    ]
-    for (const account of accounts) {
-      const ruta = rutaOf(account)
-      if (ruta) throw new FinanceLeaseError('FINANCE_LEASE_ACCOUNT_VAT', { lease: lease.name, account, ruta })
+function startedBeforeK3Messages(names: readonly string[], when: 'register' | 'book'): FinanceLeaseMessages {
+  const named = namedLeases(names)
+  const next = when === 'book' ? deleteToGoOn(named) : { sv: '', en: '' }
+  return {
+    sv:
+      `${named.sv} började före det första räkenskapsåret enligt K3 i bokföringen och bokförs inte av leasingregistret. ` +
+      'Ett finansiellt leasingavtal som löper vid övergången till K3 tas upp i ingångsbalansräkningen (BFNAR 2012:1 punkt 35.9 a och 35.28).' +
+      next.sv,
+    en:
+      `${named.en} began before the first financial year under K3 in the books and ${named.enIs} not booked by the lease register. ` +
+      'A finance lease running at the transition to K3 is taken up in the opening balance sheet (BFNAR 2012:1 paragraphs 35.9 a and 35.28).' +
+      next.en,
+  }
+}
+
+function startYearBookedMessages(names: readonly string[], when: 'register' | 'book'): FinanceLeaseMessages {
+  const named = namedLeases(names)
+  if (when === 'register') {
+    return {
+      sv: `${named.sv} börjar under ett räkenskapsår som redan är bokfört i leasingregistret, och registret bokför inte i efterhand ett avtal i ett bokfört år.`,
+      en: `${named.en} begins in a financial year the lease register has already booked, and the register does not add a lease to a booked year afterwards.`,
     }
   }
+  const next = deleteToGoOn(named)
+  return {
+    sv: `${named.sv} började under ett räkenskapsår som redan är bokfört i leasingregistret utan ${named.svIt}, och registret bokför inte i efterhand ett avtal i ett bokfört år.${next.sv}`,
+    en: `${named.en} began in a financial year the lease register booked without ${named.enIt}, and the register does not add a lease to a booked year afterwards.${next.en}`,
+  }
+}
+
+function startNotBookedMessages(names: readonly string[]): FinanceLeaseMessages {
+  const named = namedLeases(names)
+  return {
+    sv: `${named.sv} började ett tidigare räkenskapsår som inte är bokfört i leasingregistret. Bokför det året först, eller ta bort ${named.svIt} ur registret om ${names.length === 1 ? 'det' : 'de'} inte ska bokföras här.`,
+    en: `${named.en} began in an earlier financial year the lease register has not booked. Book that year first, or delete ${named.enIt} from the register if ${named.enIt === 'it' ? 'it is' : 'they are'} not to be booked here.`,
+  }
+}
+
+function accountVatMessages(args: {
+  lease: string
+  account: string
+  ruta: string
+  when: 'register' | 'book'
+  startBooked: boolean
+}): FinanceLeaseMessages {
+  const box = args.ruta.replace(/^ruta/, '')
+  if (args.when === 'register') {
+    return {
+      sv: `Konto ${args.account} läses av momsdeklarationen i ruta ${box}. Leasingregistrets verifikat flyttar bara belopp mellan avtalets konton och får inte ändra deklarationen, så välj ett konto som ingen ruta läser.`,
+      en: `Account ${args.account} is read by the VAT return in box ${box}. The lease register's vouchers only move amounts between the lease's accounts and must not change the return, so choose an account no box reads.`,
+    }
+  }
+  const lead = {
+    sv: `Leasingavtalet ${args.lease} bokför i år på konto ${args.account}, som momsdeklarationen läser i ruta ${box}. Registrets verifikat flyttar bara belopp mellan avtalets konton och får inte ändra deklarationen.`,
+    en: `The lease ${args.lease} books this year on account ${args.account}, which the VAT return reads in box ${box}. The register's vouchers only move amounts between the lease's accounts and must not change the return.`,
+  }
+  return args.startBooked
+    ? {
+        sv: `${lead.sv} Avtalets konton kan inte bytas när dess start är bokförd, så året kan bokföras först när ingen ruta läser kontot. Vilken ruta som läser ett konto styrs av kontots momskod i kontoplanen.`,
+        en: `${lead.en} The lease's accounts cannot be changed once its start is booked, so the year can be booked only when no box reads the account. Which box reads an account is set by its VAT code in the chart of accounts.`,
+      }
+    : {
+        sv: `${lead.sv} Ta bort avtalet ur registret och lägg upp det igen med ett konto som ingen ruta läser.`,
+        en: `${lead.en} Delete the lease from the register and add it again with an account no box reads.`,
+      }
+}
+
+/**
+ * The register's verifikat only move amounts between a lease's own accounts,
+ * at the start and on balansdagen: none of them is a purchase. The
+ * momsdeklaration reports transactions, taxed on their ersättning (ML
+ * 2023:200 5 kap. 2 §, 8 kap. 2 §), and the declaration reads every line on
+ * an account a ruta reads: the year-end credit of the year's payments on a
+ * lease cost account with a reverse-charge or import momskod would cut ruta
+ * 21, 22 or 50 of the period that holds balansdagen. Each account a verifikat
+ * books on is checked against the rutor as the declaration resolves them
+ * today, and the first one a ruta reads is refused, by lease and account.
+ */
+async function assertOutsideVat(
+  supabase: SupabaseClient,
+  companyId: string,
+  booked: ReadonlyArray<{ lease: string; accounts: readonly string[]; startBooked: boolean }>,
+  when: 'register' | 'book',
+): Promise<void> {
+  if (booked.every((entry) => entry.accounts.length === 0)) return
+  const rutaOf = accountRutaFor(await fetchDynamicVatAccounts(supabase, companyId))
+  for (const entry of booked) {
+    for (const account of entry.accounts) {
+      const ruta = rutaOf(account)
+      if (!ruta) continue
+      throw new FinanceLeaseError(
+        'FINANCE_LEASE_ACCOUNT_VAT',
+        { lease: entry.lease, account, ruta },
+        accountVatMessages({ lease: entry.lease, account, ruta, when, startBooked: entry.startBooked }),
+      )
+    }
+  }
+}
+
+/** The accounts a lease's verifikat book on over its life: every account it names, the direct cost account when it has direct costs. */
+function leaseAccountsOf(lease: FinanceLeaseInput): string[] {
+  return [
+    lease.asset_account,
+    lease.accumulated_depreciation_account,
+    lease.liability_account,
+    lease.lease_cost_account,
+    lease.interest_account,
+    lease.accrued_interest_account,
+    lease.depreciation_account,
+    ...(Number(lease.direct_costs) > 0 && lease.direct_cost_account ? [lease.direct_cost_account] : []),
+  ]
+}
+
+/** The distinct accounts of a verifikat's lines. */
+function accountsOf(lines: readonly LeaseLine[]): string[] {
+  return [...new Set(lines.map((line) => line.account_number))]
+}
+
+/** Where a lease's start date falls, as the register can book a start there. */
+type StartYear = 'before_k3' | 'booked' | 'open' | 'later'
+
+/**
+ * The fiscal year of each start date, as the register sees it: a year
+ * reported under K3 that it has booked ('booked') or not ('open'); a date in
+ * a year not reported under K3, or before every year in the books
+ * ('before_k3'); or after every year in the books ('later', its year is not
+ * set up yet).
+ */
+async function startYearsOf(
+  supabase: SupabaseClient,
+  companyId: string,
+  dates: readonly string[],
+): Promise<Map<string, StartYear>> {
+  const { data: periods, error } = await supabase
+    .from('fiscal_periods')
+    .select('id, period_start, period_end')
+    .eq('company_id', companyId)
+    .order('period_start', { ascending: true })
+  if (error) throw error
+  const { data: postings, error: postingsError } = await supabase
+    .from('finance_lease_postings')
+    .select('fiscal_period_id')
+    .eq('company_id', companyId)
+  if (postingsError) throw postingsError
+
+  const years = (periods ?? []) as Array<{ id: string; period_start: string; period_end: string }>
+  const booked = new Set(((postings ?? []) as Array<{ fiscal_period_id: string }>).map((p) => p.fiscal_period_id))
+  const lastDay = years.length > 0 ? years[years.length - 1].period_end : null
+  const frameworks = new Map<string, AccountingFramework>()
+  const result = new Map<string, StartYear>()
+  for (const date of new Set(dates)) {
+    const year = years.find((p) => p.period_start <= date && date <= p.period_end)
+    if (!year) {
+      result.set(date, lastDay === null || date > lastDay ? 'later' : 'before_k3')
+      continue
+    }
+    let framework = frameworks.get(year.id)
+    if (!framework) {
+      framework = await frameworkForYear(supabase, companyId, year.id)
+      frameworks.set(year.id, framework)
+    }
+    result.set(date, framework !== 'k3' ? 'before_k3' : booked.has(year.id) ? 'booked' : 'open')
+  }
+  return result
 }
 
 export async function createFinanceLease(
@@ -193,7 +356,25 @@ export async function createFinanceLease(
   userId: string,
   input: FinanceLeaseInput,
 ): Promise<FinanceLeaseRow> {
-  await assertLeaseAccountsOutsideVat(supabase, companyId, [input])
+  // A lease the register could never book is not taken in, so it cannot
+  // stop a later year.
+  const startYear = (await startYearsOf(supabase, companyId, [input.start_date])).get(input.start_date)
+  if (startYear === 'before_k3') {
+    throw new FinanceLeaseError(
+      'FINANCE_LEASE_STARTED_BEFORE_K3',
+      { leases: [input.name] },
+      startedBeforeK3Messages([input.name], 'register'),
+    )
+  }
+  if (startYear === 'booked') {
+    throw new FinanceLeaseError(
+      'FINANCE_LEASE_START_YEAR_BOOKED',
+      { leases: [input.name] },
+      startYearBookedMessages([input.name], 'register'),
+    )
+  }
+  await assertOutsideVat(supabase, companyId, [{ lease: input.name, accounts: leaseAccountsOf(input), startBooked: false }], 'register')
+
   const { data, error } = await supabase
     .from('finance_leases')
     .insert({
@@ -224,6 +405,37 @@ export async function createFinanceLease(
     .single()
   if (error) throw error
   return data as unknown as FinanceLeaseRow
+}
+
+/**
+ * Removes a lease whose start is not booked: the way out for a lease the
+ * register cannot book, or one registered by mistake. Such a lease is in no
+ * verifikat: commit_finance_lease_year books a year only when every lease
+ * begun by its balansdag has its start booked, and only that function writes
+ * the link (guard_finance_lease_initial_entry). A lease whose start is booked
+ * is part of the books and stays; the delete policy reads the same link, so
+ * a booking that links the lease first leaves nothing to delete here.
+ */
+export async function deleteFinanceLease(supabase: SupabaseClient, companyId: string, id: string): Promise<void> {
+  const { data: row, error } = await supabase
+    .from('finance_leases')
+    .select('id, name, initial_entry_id')
+    .eq('company_id', companyId)
+    .eq('id', id)
+    .maybeSingle()
+  if (error) throw error
+  if (!row) throw new FinanceLeaseError('FINANCE_LEASE_NOT_FOUND')
+  if (row.initial_entry_id) throw new FinanceLeaseError('FINANCE_LEASE_BOOKED', { lease: row.name })
+
+  const { data: deleted, error: deleteError } = await supabase
+    .from('finance_leases')
+    .delete()
+    .eq('company_id', companyId)
+    .eq('id', id)
+    .is('initial_entry_id', null)
+    .select('id')
+  if (deleteError) throw deleteError
+  if ((deleted ?? []).length === 0) throw new FinanceLeaseError('FINANCE_LEASE_BOOKED', { lease: row.name })
 }
 
 /** Whether the company capitalises finansiella leasingavtal (20.5) instead of the 20.29 relief. */
@@ -257,13 +469,38 @@ export interface BookFinanceLeaseYearResult {
 }
 
 /**
+ * A lease that began before the year without its start booked stops the
+ * year, by name, with what to do: book that earlier year first, or, when the
+ * register can never book the start (before the first K3 year, or in a year
+ * it booked without the lease), delete the lease.
+ */
+async function refuseEarlierStarts(
+  supabase: SupabaseClient,
+  companyId: string,
+  leases: readonly FinanceLeaseRow[],
+): Promise<never> {
+  const years = await startYearsOf(supabase, companyId, leases.map((row) => row.start_date))
+  const named = (kind: StartYear) => leases.filter((row) => years.get(row.start_date) === kind).map((row) => row.name)
+  const beforeK3 = named('before_k3')
+  if (beforeK3.length > 0) {
+    throw new FinanceLeaseError('FINANCE_LEASE_STARTED_BEFORE_K3', { leases: beforeK3 }, startedBeforeK3Messages(beforeK3, 'book'))
+  }
+  const inBookedYear = named('booked')
+  if (inBookedYear.length > 0) {
+    throw new FinanceLeaseError('FINANCE_LEASE_START_YEAR_BOOKED', { leases: inBookedYear }, startYearBookedMessages(inBookedYear, 'book'))
+  }
+  const names = leases.map((row) => row.name)
+  throw new FinanceLeaseError('FINANCE_LEASE_START_NOT_BOOKED', { leases: names }, startNotBookedMessages(names))
+}
+
+/**
  * Books one financial year: the start of every lease that begins in it,
  * then the year-end adjustment for every lease running in it. Refused while
  * the company has not chosen capitalisation, in a year not reported under
  * K3, for a year already booked, for a lease that began before the year
- * without its start booked (its earlier year comes first), and for a lease
- * whose accounts a momsruta reads. The verifikat are drafted here and
- * committed together by commit_finance_lease_year.
+ * without its start booked, and for a verifikat line on an account a
+ * momsruta reads. The verifikat are drafted here and committed together by
+ * commit_finance_lease_year.
  */
 export async function bookFinanceLeaseYear(
   supabase: SupabaseClient,
@@ -298,21 +535,51 @@ export async function bookFinanceLeaseYear(
   if (posted) throw new FinanceLeaseError('FINANCE_LEASE_YEAR_ALREADY_POSTED')
 
   const rows = (await listFinanceLeases(supabase, companyId)).filter((row) => row.start_date <= period.period_end)
-  const unbooked = rows.filter((row) => !row.initial_entry_id && row.start_date < period.period_start)
-  if (unbooked.length > 0) {
-    throw new FinanceLeaseError('FINANCE_LEASE_START_NOT_BOOKED', { leases: unbooked.map((row) => row.name) })
-  }
-  await assertLeaseAccountsOutsideVat(supabase, companyId, rows)
+  const earlier = rows.filter((row) => !row.initial_entry_id && row.start_date < period.period_start)
+  if (earlier.length > 0) await refuseEarlierStarts(supabase, companyId, earlier)
+
+  // What the year books, per lease: the start of each new one, and each
+  // one's share of the year-end adjustment (none for a lease that has ended).
+  const starts = rows
+    .filter((row) => !row.initial_entry_id)
+    .map((row) => {
+      const lease = leaseFromRow(row)
+      const schedule = leaseSchedule(lease)
+      const lines = initialRecognitionLines(lease, schedule, accountsFromRow(row), row.direct_cost_account ?? accountsFromRow(row).leaseCost)
+      return { row, schedule, lines }
+    })
+  const yearEndLeases = rows.map((row) => {
+    const lease = leaseFromRow(row)
+    return {
+      row,
+      input: {
+        lease,
+        accounts: accountsFromRow(row),
+        openingAccruedInterest: accruedInterestAt(lease, leaseSchedule(lease), period.period_start),
+      },
+    }
+  })
+  await assertOutsideVat(
+    supabase,
+    companyId,
+    [
+      ...starts.map(({ row, lines }) => ({ lease: row.name, accounts: accountsOf(lines), startBooked: false })),
+      ...yearEndLeases.map(({ row, input }) => ({
+        lease: row.name,
+        accounts: accountsOf(financeLeaseYearEndLines({ periodStart: period.period_start, periodEnd: period.period_end, leases: [input] })),
+        startBooked: Boolean(row.initial_entry_id),
+      })),
+    ],
+    'book',
+  )
 
   // The drafts hold no number until commit_finance_lease_year numbers them.
   // A failure on the way leaves none behind: a stray start or year-end draft
   // committed on its own later would post the lease or the year twice.
-  const starts: Array<{ leaseId: string; draft: JournalEntry }> = []
+  const drafts: Array<{ leaseId: string; draft: JournalEntry }> = []
   let yearEnd: JournalEntry | null = null
   try {
-    for (const row of rows.filter((r) => !r.initial_entry_id)) {
-      const lease = leaseFromRow(row)
-      const schedule = leaseSchedule(lease)
+    for (const { row, schedule, lines } of starts) {
       const draft = await postingPort.draftJournalEntry({
         supabase,
         companyId,
@@ -324,10 +591,10 @@ export async function bookFinanceLeaseYear(
           description: `Finansiellt leasingavtal ${row.name}: tillgång och skuld`,
           source_type: 'system',
           voucher_series: 'A',
-          lines: initialRecognitionLines(lease, schedule, accountsFromRow(row), row.direct_cost_account ?? accountsFromRow(row).leaseCost),
+          lines,
         },
       })
-      starts.push({ leaseId: row.id, draft })
+      drafts.push({ leaseId: row.id, draft })
     }
 
     yearEnd = await draftFinanceLeasesYearEnd({
@@ -337,14 +604,7 @@ export async function bookFinanceLeaseYear(
       fiscalPeriodId,
       periodStart: period.period_start,
       periodEnd: period.period_end,
-      leases: rows.map((row) => {
-        const lease = leaseFromRow(row)
-        return {
-          lease,
-          accounts: accountsFromRow(row),
-          openingAccruedInterest: accruedInterestAt(lease, leaseSchedule(lease), period.period_start),
-        }
-      }),
+      leases: yearEndLeases.map(({ input }) => input),
     })
 
     // The year, the starts and their links, and the year-end verifikat in one
@@ -355,11 +615,11 @@ export async function bookFinanceLeaseYear(
       companyId,
       userId,
       fn: 'commit_finance_lease_year',
-      args: [{ fiscalPeriodId, starts, yearEnd }],
+      args: [{ fiscalPeriodId, starts: drafts, yearEnd }],
     })
     return { initialEntries: committed.starts, yearEndEntry: committed.yearEnd }
   } catch (err) {
-    for (const draft of [...starts.map((start) => start.draft), ...(yearEnd ? [yearEnd] : [])]) {
+    for (const draft of [...drafts.map((start) => start.draft), ...(yearEnd ? [yearEnd] : [])]) {
       await cancelDraftEntry(supabase, companyId, userId, draft.id).catch(() => {
         // Safe to ignore: cancelDraftEntry cancels a draft only (a posted
         // verifikat is refused, never touched) and logs its own database

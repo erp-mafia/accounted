@@ -19,7 +19,13 @@ import { cancelDraftEntry } from '@/lib/bookkeeping/engine'
 import { frameworkForYear } from '@/lib/bokslut/framework-for-year'
 import { fetchDynamicVatAccounts } from '@/lib/reports/vat-revenue-accounts'
 import { FinanceLeaseRefusedError } from '@/lib/bookkeeping/errors'
-import { FinanceLeaseError, bookFinanceLeaseYear, createFinanceLease, type FinanceLeaseRow } from '../register'
+import {
+  FinanceLeaseError,
+  bookFinanceLeaseYear,
+  createFinanceLease,
+  deleteFinanceLease,
+  type FinanceLeaseRow,
+} from '../register'
 
 const lease = (overrides: Partial<FinanceLeaseRow> = {}): FinanceLeaseRow => ({
   id: 'lease-1',
@@ -49,6 +55,9 @@ const lease = (overrides: Partial<FinanceLeaseRow> = {}): FinanceLeaseRow => ({
 })
 
 const PERIOD = { id: 'period-1', period_start: '2026-01-01', period_end: '2026-12-31' }
+const PERIOD_2027 = { id: 'period-2', period_start: '2027-01-01', period_end: '2027-12-31' }
+/** The company's fiscal years in the books: 2025, 2026 and 2027. */
+const YEARS = [{ id: 'period-0', period_start: '2025-01-01', period_end: '2025-12-31' }, PERIOD, PERIOD_2027]
 
 /** The company's VAT classification: `own` maps an account to the ruta its momskod reports to. */
 const vatAccounts = (own: Record<string, string> = {}) =>
@@ -56,6 +65,10 @@ const vatAccounts = (own: Record<string, string> = {}) =>
     mappingByAccount: new Map(Object.entries(own).map(([account, box]) => [account, { box }])),
     explicitAccounts: new Set<string>(),
   }) as never
+
+/** 2025 reported under K2, every later year under K3. */
+const k2Until2025 = () =>
+  vi.mocked(frameworkForYear).mockImplementation(async (_supabase, _company, periodId) => (periodId === 'period-0' ? 'k2' : 'k3'))
 
 let mock: ReturnType<typeof createQueuedMockSupabase>
 
@@ -77,6 +90,24 @@ beforeEach(() => {
 })
 
 const book = () => bookFinanceLeaseYear(mock.supabase as never, 'company-1', 'user-1', 'period-1')
+const book2027 = () => bookFinanceLeaseYear(mock.supabase as never, 'company-1', 'user-1', 'period-2')
+
+/** What a booking reads before it drafts: the choice, the year, whether it is booked, the leases. */
+function bookingOf(period: typeof PERIOD, rows: FinanceLeaseRow[]) {
+  mock.enqueueMany([{ data: { finance_lease_capitalisation: true } }, { data: period }, { data: null }, { data: rows }])
+}
+
+/** The same for 2027, then the years and the booked years read for the leases that began before it unbooked. */
+function booking2027WithEarlier(rows: FinanceLeaseRow[], bookedYears: string[] = []) {
+  bookingOf(PERIOD_2027, rows)
+  mock.enqueueMany([{ data: YEARS }, { data: bookedYears.map((id) => ({ fiscal_period_id: id })) }])
+}
+
+async function refusal(promise: Promise<unknown>): Promise<FinanceLeaseError> {
+  const error = await promise.catch((e: unknown) => e)
+  expect(error).toBeInstanceOf(FinanceLeaseError)
+  return error as FinanceLeaseError
+}
 
 /** Every year_end verifikat that reached the ledger, however it was posted. */
 async function postedYearEnds(): Promise<number> {
@@ -126,41 +157,8 @@ describe('bookFinanceLeaseYear', () => {
     expectNothingDrafted()
   })
 
-  it('refuses a lease that began in an earlier year whose start is not booked', async () => {
-    mock.enqueueMany([
-      { data: { finance_lease_capitalisation: true } },
-      { data: { ...PERIOD, period_start: '2027-01-01', period_end: '2027-12-31' } },
-      { data: null },
-      { data: [lease()] },
-    ])
-    const error = await book().catch((e: unknown) => e)
-    expect(error).toBeInstanceOf(FinanceLeaseError)
-    expect(error).toMatchObject({ code: 'FINANCE_LEASE_START_NOT_BOOKED', details: { leases: ['Grävmaskin'] } })
-    expectNothingDrafted()
-  })
-
-  it('refuses a lease whose cost account a momsruta reads, before any verifikat', async () => {
-    vi.mocked(fetchDynamicVatAccounts).mockResolvedValue(vatAccounts({ '5220': 'ruta21' }))
-    mock.enqueueMany([
-      { data: { finance_lease_capitalisation: true } },
-      { data: PERIOD },
-      { data: null },
-      { data: [lease()] },
-    ])
-    await expect(book()).rejects.toMatchObject({
-      code: 'FINANCE_LEASE_ACCOUNT_VAT',
-      details: { lease: 'Grävmaskin', account: '5220', ruta: 'ruta21' },
-    })
-    expectNothingDrafted()
-  })
-
   it('drafts the start of a new lease and the year-end adjustment, and commits them with the year in one call', async () => {
-    mock.enqueueMany([
-      { data: { finance_lease_capitalisation: true } },
-      { data: PERIOD },
-      { data: null },
-      { data: [lease(), lease({ id: 'lease-2', name: 'Senare', start_date: '2027-03-01' })] },
-    ])
+    bookingOf(PERIOD, [lease(), lease({ id: 'lease-2', name: 'Senare', start_date: '2027-03-01' })])
     const result = await book()
     expect(result.initialEntries).toEqual([{ id: 'draft-1', status: 'posted' }])
     expect(result.yearEndEntry).toEqual({ id: 'draft-2', status: 'posted' })
@@ -196,18 +194,13 @@ describe('bookFinanceLeaseYear', () => {
   })
 
   it('skips the start of a lease already booked', async () => {
-    mock.enqueueMany([
-      { data: { finance_lease_capitalisation: true } },
-      { data: { ...PERIOD, period_start: '2027-01-01', period_end: '2027-12-31' } },
-      { data: null },
-      { data: [lease({ initial_entry_id: 'entry-0' })] },
-    ])
-    const result = await book()
+    bookingOf(PERIOD_2027, [lease({ initial_entry_id: 'entry-0' })])
+    const result = await book2027()
     expect(result.initialEntries).toEqual([])
     expect(postingPort.draftJournalEntry).toHaveBeenCalledTimes(1)
     expect(vi.mocked(postingPort.draftJournalEntry).mock.calls[0][0].input.source_type).toBe('year_end')
     expect(vi.mocked(postingPort.commitSqlPosting).mock.calls[0][0].args).toEqual([
-      { fiscalPeriodId: 'period-1', starts: [], yearEnd: { id: 'draft-1' } },
+      { fiscalPeriodId: 'period-2', starts: [], yearEnd: { id: 'draft-1' } },
     ])
   })
 
@@ -215,14 +208,8 @@ describe('bookFinanceLeaseYear', () => {
     'answers the database refusing the year (%s) with that code',
     async (reason) => {
       vi.mocked(postingPort.commitSqlPosting).mockRejectedValueOnce(new FinanceLeaseRefusedError(reason))
-      mock.enqueueMany([
-        { data: { finance_lease_capitalisation: true } },
-        { data: PERIOD },
-        { data: null },
-        { data: [lease()] },
-      ])
-      const error = await book().catch((e: unknown) => e)
-      expect(error).toBeInstanceOf(FinanceLeaseError)
+      bookingOf(PERIOD, [lease()])
+      const error = await refusal(book())
       expect(error).toMatchObject({ code: reason })
     },
   )
@@ -230,26 +217,146 @@ describe('bookFinanceLeaseYear', () => {
   it('posts the year-end verifikat once when the year is booked again after a failure', async () => {
     // The first attempt fails where the year is recorded; the second is the retry.
     vi.mocked(postingPort.commitSqlPosting).mockRejectedValueOnce(new Error('connection reset'))
-    mock.enqueueMany([
-      { data: { finance_lease_capitalisation: true } },
-      { data: PERIOD },
-      { data: null },
-      { data: [lease()] },
-    ])
+    bookingOf(PERIOD, [lease()])
     await expect(book()).rejects.toThrow('connection reset')
     // Its drafts are cancelled: none is left to be committed on its own later.
     expect(vi.mocked(cancelDraftEntry).mock.calls.map((call) => call[3])).toEqual(['draft-1', 'draft-2'])
 
     // Nothing of the failed attempt stands: the lease's start is still unbooked.
     mock.reset()
-    mock.enqueueMany([
-      { data: { finance_lease_capitalisation: true } },
-      { data: PERIOD },
-      { data: null },
-      { data: [lease()] },
-    ])
+    bookingOf(PERIOD, [lease()])
     await book()
     expect(await postedYearEnds()).toBe(1)
+  })
+})
+
+describe('bookFinanceLeaseYear and a lease that began before the year without its start booked', () => {
+  it.each([
+    ['in a year reported under K2', '2025-06-01'],
+    ['before every year in the books', '2024-03-01'],
+  ])('refuses one that began before the first K3 year (%s), by name, and says where it is taken up', async (_where, startDate) => {
+    k2Until2025()
+    booking2027WithEarlier([lease({ start_date: startDate })])
+    const error = await refusal(book2027())
+    expect(error).toMatchObject({ code: 'FINANCE_LEASE_STARTED_BEFORE_K3', details: { leases: ['Grävmaskin'] } })
+    expect(error.messages?.sv).toBe(
+      'Leasingavtalet Grävmaskin började före det första räkenskapsåret enligt K3 i bokföringen och bokförs inte av leasingregistret. ' +
+        'Ett finansiellt leasingavtal som löper vid övergången till K3 tas upp i ingångsbalansräkningen (BFNAR 2012:1 punkt 35.9 a och 35.28). ' +
+        'Ta bort avtalet ur registret, så kan övriga avtal bokföras.',
+    )
+    expect(error.messages?.en).toBe(
+      'The lease Grävmaskin began before the first financial year under K3 in the books and is not booked by the lease register. ' +
+        'A finance lease running at the transition to K3 is taken up in the opening balance sheet (BFNAR 2012:1 paragraphs 35.9 a and 35.28). ' +
+        'Delete it from the register, so the other leases can be booked.',
+    )
+    expectNothingDrafted()
+  })
+
+  it('refuses one that began in a year booked without it, by name, with the way on', async () => {
+    booking2027WithEarlier([lease({ start_date: '2026-06-01' })], ['period-1'])
+    const error = await refusal(book2027())
+    expect(error).toMatchObject({ code: 'FINANCE_LEASE_START_YEAR_BOOKED', details: { leases: ['Grävmaskin'] } })
+    expect(error.messages?.sv).toBe(
+      'Leasingavtalet Grävmaskin började under ett räkenskapsår som redan är bokfört i leasingregistret utan avtalet, ' +
+        'och registret bokför inte i efterhand ett avtal i ett bokfört år. Ta bort avtalet ur registret, så kan övriga avtal bokföras.',
+    )
+    expectNothingDrafted()
+  })
+
+  it('refuses one whose year is not booked yet: book that year first, or delete it', async () => {
+    booking2027WithEarlier([lease()])
+    const error = await refusal(book2027())
+    expect(error).toMatchObject({ code: 'FINANCE_LEASE_START_NOT_BOOKED', details: { leases: ['Grävmaskin'] } })
+    expect(error.messages?.sv).toBe(
+      'Leasingavtalet Grävmaskin började ett tidigare räkenskapsår som inte är bokfört i leasingregistret. ' +
+        'Bokför det året först, eller ta bort avtalet ur registret om det inte ska bokföras här.',
+    )
+    expect(error.messages?.en).toBe(
+      'The lease Grävmaskin began in an earlier financial year the lease register has not booked. ' +
+        'Book that year first, or delete it from the register if it is not to be booked here.',
+    )
+    expectNothingDrafted()
+  })
+
+  it('names every lease it can never book, those before K3 first', async () => {
+    k2Until2025()
+    booking2027WithEarlier([
+      lease({ id: 'a', name: 'Bil', start_date: '2025-02-01' }),
+      lease({ id: 'b', name: 'Truck', start_date: '2025-09-01' }),
+      lease({ id: 'c', name: 'Grävmaskin', start_date: '2026-01-01' }),
+    ])
+    const error = await refusal(book2027())
+    expect(error).toMatchObject({ code: 'FINANCE_LEASE_STARTED_BEFORE_K3', details: { leases: ['Bil', 'Truck'] } })
+    expect(error.messages?.sv).toMatch(/^Leasingavtalen Bil och Truck började före /)
+    expect(error.messages?.sv).toMatch(/Ta bort avtalen ur registret, så kan övriga avtal bokföras\.$/)
+    expect(error.messages?.en).toMatch(/^The leases Bil and Truck began before .* and are not booked /)
+    // One read of each year's framework, however many leases began in it.
+    expect(vi.mocked(frameworkForYear).mock.calls.map((call) => call[2])).toEqual(['period-2', 'period-0', 'period-1'])
+  })
+})
+
+describe('bookFinanceLeaseYear and the momsdeklaration', () => {
+  it('refuses a line on an account a momsruta reads, naming the lease and the account: a new lease is added again', async () => {
+    vi.mocked(fetchDynamicVatAccounts).mockResolvedValue(vatAccounts({ '5220': 'ruta21' }))
+    // Paid in advance, so the year-end moves the first payment off 5220 in 2026.
+    bookingOf(PERIOD, [lease({ payments_in_advance: true })])
+    const error = await refusal(book())
+    expect(error).toMatchObject({
+      code: 'FINANCE_LEASE_ACCOUNT_VAT',
+      details: { lease: 'Grävmaskin', account: '5220', ruta: 'ruta21' },
+    })
+    expect(error.messages?.sv).toBe(
+      'Leasingavtalet Grävmaskin bokför i år på konto 5220, som momsdeklarationen läser i ruta 21. ' +
+        'Registrets verifikat flyttar bara belopp mellan avtalets konton och får inte ändra deklarationen. ' +
+        'Ta bort avtalet ur registret och lägg upp det igen med ett konto som ingen ruta läser.',
+    )
+    expectNothingDrafted()
+  })
+
+  it('tells how a lease whose start is booked goes on: its accounts stay, the momskod decides', async () => {
+    vi.mocked(fetchDynamicVatAccounts).mockResolvedValue(vatAccounts({ '5220': 'ruta21' }))
+    bookingOf(PERIOD_2027, [lease({ initial_entry_id: 'entry-0' })])
+    const error = await refusal(book2027())
+    expect(error).toMatchObject({ code: 'FINANCE_LEASE_ACCOUNT_VAT', details: { lease: 'Grävmaskin', account: '5220' } })
+    expect(error.messages?.sv).toBe(
+      'Leasingavtalet Grävmaskin bokför i år på konto 5220, som momsdeklarationen läser i ruta 21. ' +
+        'Registrets verifikat flyttar bara belopp mellan avtalets konton och får inte ändra deklarationen. ' +
+        'Avtalets konton kan inte bytas när dess start är bokförd, så året kan bokföras först när ingen ruta läser kontot. ' +
+        'Vilken ruta som läser ett konto styrs av kontots momskod i kontoplanen.',
+    )
+    expectNothingDrafted()
+  })
+
+  it('checks only the accounts the year books on: a lease with no payment in the year stops nothing', async () => {
+    // Paid in arrears from 2026-01-01: the first payment falls in 2027.
+    vi.mocked(fetchDynamicVatAccounts).mockResolvedValue(vatAccounts({ '5220': 'ruta21' }))
+    bookingOf(PERIOD, [lease()])
+    await expect(book()).resolves.toMatchObject({ initialEntries: [{ id: 'draft-1' }] })
+    const accounts = vi
+      .mocked(postingPort.draftJournalEntry)
+      .mock.calls.flatMap(([request]) => request.input.lines.map((line) => line.account_number))
+    expect(accounts).not.toContain('5220')
+  })
+
+  it('checks only the accounts the year books on: an ended lease stops nothing', async () => {
+    // Three yearly payments from 2020 and written off over the same three
+    // years: nothing of it is booked in 2026.
+    vi.mocked(fetchDynamicVatAccounts).mockResolvedValue(vatAccounts({ '5221': 'ruta21' }))
+    bookingOf(PERIOD, [
+      lease({ id: 'old', name: 'Gammal', start_date: '2020-01-01', lease_cost_account: '5221', initial_entry_id: 'entry-0' }),
+      lease(),
+    ])
+    const result = await book()
+    expect(result.initialEntries).toEqual([{ id: 'draft-1', status: 'posted' }])
+    const accounts = vi
+      .mocked(postingPort.draftJournalEntry)
+      .mock.calls.flatMap(([request]) => request.input.lines.map((line) => line.account_number))
+    expect(accounts).not.toContain('5221')
+  })
+
+  it('reads no account for direct costs the lease does not have', async () => {
+    bookingOf(PERIOD, [lease({ direct_costs: '0', direct_cost_account: '4535' })])
+    await expect(book()).resolves.toMatchObject({ initialEntries: [{ id: 'draft-1' }] })
   })
 })
 
@@ -258,12 +365,7 @@ describe('bookFinanceLeaseYear when drafting fails', () => {
     vi.mocked(postingPort.draftJournalEntry)
       .mockResolvedValueOnce({ id: 'draft-1' } as never)
       .mockRejectedValueOnce(new Error('insert failed'))
-    mock.enqueueMany([
-      { data: { finance_lease_capitalisation: true } },
-      { data: PERIOD },
-      { data: null },
-      { data: [lease()] },
-    ])
+    bookingOf(PERIOD, [lease()])
     await expect(book()).rejects.toThrow('insert failed')
     expect(cancelDraftEntry).toHaveBeenCalledTimes(1)
     expect(cancelDraftEntry).toHaveBeenCalledWith(mock.supabase, 'company-1', 'user-1', 'draft-1')
@@ -275,12 +377,7 @@ describe('bookFinanceLeaseYear when drafting fails', () => {
     vi.mocked(postingPort.draftJournalEntry)
       .mockResolvedValueOnce({ id: 'draft-1' } as never)
       .mockRejectedValueOnce(new Error('insert failed'))
-    mock.enqueueMany([
-      { data: { finance_lease_capitalisation: true } },
-      { data: PERIOD },
-      { data: null },
-      { data: [lease()] },
-    ])
+    bookingOf(PERIOD, [lease()])
     await expect(book()).rejects.toThrow('insert failed')
   })
 })
@@ -290,29 +387,108 @@ describe('createFinanceLease', () => {
     const { id: _id, company_id: _company, initial_entry_id: _entry, created_at: _created, ...rest } = lease()
     return rest
   }
+  const create = (overrides: Partial<ReturnType<typeof input>> = {}) =>
+    createFinanceLease(mock.supabase as never, 'company-1', 'user-1', { ...input(), ...overrides })
+
+  /** The company's years and the years the register booked, read before the lease is taken in. */
+  const startYears = (booked: string[] = []) =>
+    mock.enqueueMany([{ data: YEARS }, { data: booked.map((id) => ({ fiscal_period_id: id })) }])
+
+  it('refuses a lease that began before the first K3 year, by name, before it is saved', async () => {
+    k2Until2025()
+    startYears()
+    const error = await refusal(create({ start_date: '2025-06-01' }))
+    expect(error).toMatchObject({ code: 'FINANCE_LEASE_STARTED_BEFORE_K3', details: { leases: ['Grävmaskin'] } })
+    expect(error.messages?.sv).toBe(
+      'Leasingavtalet Grävmaskin började före det första räkenskapsåret enligt K3 i bokföringen och bokförs inte av leasingregistret. ' +
+        'Ett finansiellt leasingavtal som löper vid övergången till K3 tas upp i ingångsbalansräkningen (BFNAR 2012:1 punkt 35.9 a och 35.28).',
+    )
+    expect(mock.findCall('finance_leases', 'insert')).toBeUndefined()
+  })
+
+  it('refuses a lease that begins in a year the register has booked', async () => {
+    startYears(['period-1'])
+    const error = await refusal(create({ start_date: '2026-06-01' }))
+    expect(error).toMatchObject({ code: 'FINANCE_LEASE_START_YEAR_BOOKED', details: { leases: ['Grävmaskin'] } })
+    expect(error.messages?.sv).toBe(
+      'Leasingavtalet Grävmaskin börjar under ett räkenskapsår som redan är bokfört i leasingregistret, ' +
+        'och registret bokför inte i efterhand ett avtal i ett bokfört år.',
+    )
+    expect(mock.findCall('finance_leases', 'insert')).toBeUndefined()
+  })
 
   it('refuses an account the momsdeklaration reads, before the lease is saved', async () => {
     vi.mocked(fetchDynamicVatAccounts).mockResolvedValue(vatAccounts({ '5220': 'ruta22' }))
-    await expect(createFinanceLease(mock.supabase as never, 'company-1', 'user-1', input())).rejects.toMatchObject({
+    startYears()
+    const error = await refusal(create())
+    expect(error).toMatchObject({
       code: 'FINANCE_LEASE_ACCOUNT_VAT',
       details: { lease: 'Grävmaskin', account: '5220', ruta: 'ruta22' },
     })
+    expect(error.messages?.sv).toBe(
+      'Konto 5220 läses av momsdeklarationen i ruta 22. Leasingregistrets verifikat flyttar bara belopp mellan avtalets konton ' +
+        'och får inte ändra deklarationen, så välj ett konto som ingen ruta läser.',
+    )
     expect(mock.findCall('finance_leases', 'insert')).toBeUndefined()
   })
 
   it('refuses a BAS basis account of the declaration (4535, ruta 21) as the direct cost account', async () => {
-    await expect(
-      createFinanceLease(mock.supabase as never, 'company-1', 'user-1', { ...input(), direct_costs: '500', direct_cost_account: '4535' }),
-    ).rejects.toMatchObject({ code: 'FINANCE_LEASE_ACCOUNT_VAT', details: { account: '4535', ruta: 'ruta21' } })
+    startYears()
+    await expect(create({ direct_costs: '500', direct_cost_account: '4535' })).rejects.toMatchObject({
+      code: 'FINANCE_LEASE_ACCOUNT_VAT',
+      details: { account: '4535', ruta: 'ruta21' },
+    })
   })
 
-  it('saves a lease whose accounts no ruta reads', async () => {
+  it('reads no direct cost account for a lease without direct costs', async () => {
+    startYears()
     mock.enqueue({ data: lease() })
-    await expect(createFinanceLease(mock.supabase as never, 'company-1', 'user-1', input())).resolves.toMatchObject({
-      id: 'lease-1',
-    })
+    await expect(create({ direct_costs: '0', direct_cost_account: '4535' })).resolves.toMatchObject({ id: 'lease-1' })
+  })
+
+  it.each([
+    ['in a K3 year not booked yet', '2026-06-01'],
+    ['after every year in the books', '2028-02-01'],
+  ])('saves a lease that begins %s on accounts no ruta reads', async (_where, startDate) => {
+    startYears(['period-0'])
+    mock.enqueue({ data: lease() })
+    await expect(create({ start_date: startDate })).resolves.toMatchObject({ id: 'lease-1' })
     expect(mock.findCall('finance_leases', 'insert')).toEqual([
-      expect.objectContaining({ company_id: 'company-1', lease_cost_account: '5220' }),
+      expect.objectContaining({ company_id: 'company-1', lease_cost_account: '5220', start_date: startDate }),
     ])
+  })
+})
+
+describe('deleteFinanceLease', () => {
+  const remove = () => deleteFinanceLease(mock.supabase as never, 'company-1', 'lease-1')
+
+  it('removes a lease whose start is not booked, and only while it is not', async () => {
+    mock.enqueueMany([{ data: { id: 'lease-1', name: 'Grävmaskin', initial_entry_id: null } }, { data: [{ id: 'lease-1' }] }])
+    await expect(remove()).resolves.toBeUndefined()
+    const deleteAt = mock.calls.findIndex((call) => call.table === 'finance_leases' && call.method === 'delete')
+    expect(deleteAt).toBeGreaterThan(-1)
+    expect(mock.calls.slice(deleteAt + 1).map((call) => [call.method, ...call.args])).toEqual([
+      ['eq', 'company_id', 'company-1'],
+      ['eq', 'id', 'lease-1'],
+      ['is', 'initial_entry_id', null],
+      ['select', 'id'],
+    ])
+  })
+
+  it('keeps a lease whose start is booked: it is part of the books', async () => {
+    mock.enqueue({ data: { id: 'lease-1', name: 'Grävmaskin', initial_entry_id: 'entry-1' } })
+    await expect(remove()).rejects.toMatchObject({ code: 'FINANCE_LEASE_BOOKED', details: { lease: 'Grävmaskin' } })
+    expect(mock.findCall('finance_leases', 'delete')).toBeUndefined()
+  })
+
+  it('keeps a lease whose start a booking linked in the meantime', async () => {
+    mock.enqueueMany([{ data: { id: 'lease-1', name: 'Grävmaskin', initial_entry_id: null } }, { data: [] }])
+    await expect(remove()).rejects.toMatchObject({ code: 'FINANCE_LEASE_BOOKED' })
+  })
+
+  it('answers a lease outside the company as not found', async () => {
+    mock.enqueue({ data: null })
+    await expect(remove()).rejects.toMatchObject({ code: 'FINANCE_LEASE_NOT_FOUND' })
+    expect(mock.findCall('finance_leases', 'delete')).toBeUndefined()
   })
 })

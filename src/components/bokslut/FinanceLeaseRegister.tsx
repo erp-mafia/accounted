@@ -140,6 +140,7 @@ export function FinanceLeaseRegister() {
   const [schedule, setSchedule] = useState<ScheduleRow[] | null>(null)
   const [confirmOptIn, setConfirmOptIn] = useState(false)
   const [confirmBook, setConfirmBook] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const [creating, setCreating] = useState(false)
   const [form, setForm] = useState<FormState>(EMPTY_FORM)
   const [saving, setSaving] = useState(false)
@@ -216,6 +217,19 @@ export function FinanceLeaseRegister() {
     toast({
       title: vouchers.length > 0 ? t('book_done', { vouchers: vouchers.map((v) => formatVoucher(v)).join(', ') }) : t('book_nothing'),
     })
+    await load()
+  }
+
+  // A lease whose start is not booked is in no verifikat: removing it is the
+  // way out for one the register cannot book (begun before the first K3 year,
+  // or in a year booked without it), so it never stops the other leases.
+  async function deleteSelected() {
+    if (!selected) return
+    const res = await fetch(`/api/bookkeeping/finance-leases/${selected.id}`, { method: 'DELETE' })
+    const body = await res.json().catch(() => ({}))
+    if (!res.ok) return fail(t('delete_failed'), body)
+    toast({ title: t('deleted') })
+    setSelected(null)
     await load()
   }
 
@@ -349,9 +363,16 @@ export function FinanceLeaseRegister() {
             <h2 className="text-sm font-medium text-muted-foreground" data-ph-mask="">
               {t('schedule_heading', { name: selected.name })}
             </h2>
-            <button type="button" className={QUIET_LINK_CLASS} onClick={() => setSelected(null)}>
-              {t('schedule_close')}
-            </button>
+            <div className="flex items-center gap-4">
+              {canWrite && !selected.initial_entry_id && (
+                <button type="button" className={QUIET_LINK_CLASS} onClick={() => setConfirmDelete(true)}>
+                  {t('delete')}
+                </button>
+              )}
+              <button type="button" className={QUIET_LINK_CLASS} onClick={() => setSelected(null)}>
+                {t('schedule_close')}
+              </button>
+            </div>
           </div>
           {scheduleError ? (
             <LoadError
@@ -408,6 +429,16 @@ export function FinanceLeaseRegister() {
         description={t('book_confirm_description', { date: period?.period_end ?? '' })}
         confirmLabel={t('book')}
         onConfirm={bookYear}
+      />
+
+      <ConfirmDialog
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title={t('delete_confirm_title', { name: selected?.name ?? '' })}
+        description={t('delete_confirm_description')}
+        confirmLabel={t('delete')}
+        onConfirm={deleteSelected}
+        destructive
       />
 
       <Dialog open={creating} onOpenChange={setCreating}>

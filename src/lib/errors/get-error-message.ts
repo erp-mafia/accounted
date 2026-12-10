@@ -339,6 +339,14 @@ function isDatabaseAuthoredCode(code: string): boolean {
  * server's own sentence or the fallback chain, never the raw text, and this
  * starts the load, so the next error has them. Always false on the server.
  */
+/** The finance lease register's refusals, each written where it is refused with the lease or the account named. */
+const FINANCE_LEASE_NAMED_REFUSALS: ReadonlySet<string> = new Set([
+  'FINANCE_LEASE_START_NOT_BOOKED',
+  'FINANCE_LEASE_STARTED_BEFORE_K3',
+  'FINANCE_LEASE_START_YEAR_BOOKED',
+  'FINANCE_LEASE_ACCOUNT_VAT',
+])
+
 function awaitingRegistryText(code: unknown): code is string {
   if (typeof code !== 'string' || !hasErrorEntry(code) || getErrorEntry(code)) return false
   void loadErrorTexts()
@@ -845,11 +853,13 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // its own sentence it carries the registry's. So is a mailbox send
       // refused while sending is off, waits for the provider or was declined,
       // an underlag file the import kept off a verifikat because its bytes
-      // are already underlag on another (it names both), and an invoice
-      // issued on a date no fiscal year covers (it names the date).
+      // are already underlag on another (it names both), an invoice
+      // issued on a date no fiscal year covers (it names the date), and a
+      // finance lease the register refuses (it names the lease or the account).
       if (
         locale === 'en' &&
-        (structured.code === 'SALARY_RUN_VACATION_PAY_UNDETERMINED' ||
+        (FINANCE_LEASE_NAMED_REFUSALS.has(structured.code as string) ||
+          structured.code === 'SALARY_RUN_VACATION_PAY_UNDETERMINED' ||
           structured.code === 'SALARY_RUN_PAYMENT_FILE_MISSING_BANK_DETAILS' ||
           structured.code === 'DIGITAL_MAILBOX_SENDING_NOT_ACTIVE' ||
           structured.code === 'UNDERLAG_ALREADY_ELSEWHERE' ||

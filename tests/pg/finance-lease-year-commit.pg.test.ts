@@ -15,13 +15,24 @@
  *     account outside the leases; a viewer cannot call it;
  *   - a session cannot clear, set or move a lease's start link, so a booked
  *     lease cannot be made deletable; the foreign key still clears the link
- *     when its verifikat is removed.
+ *     when its verifikat is removed;
+ *   - a lease the register can never book (begun before the first K3 year,
+ *     or in a year booked without it) stops each later year until a writer
+ *     deletes it, which its unbooked start allows;
+ *   - a session cannot record a year by hand.
  */
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import { describe, it, expect } from 'vitest'
 import { getPool, withUserContext } from './setup'
-import { insertAuthUser, insertCompanyMember, insertPostedJournalEntry, seedCompany, setActiveCompany } from './fixtures'
+import {
+  insertAuthUser,
+  insertCompanyMember,
+  insertFiscalPeriod,
+  insertPostedJournalEntry,
+  seedCompany,
+  setActiveCompany,
+} from './fixtures'
 
 type Company = { userId: string; companyId: string; fiscalPeriodId: string }
 type Line = [account: string, debit: number, credit: number]
@@ -103,6 +114,45 @@ function commit(
     JSON.stringify(starts),
     yearEndId,
   ])
+}
+
+/** Another fiscal year of the company, reported under `framework`. */
+async function addYear(company: Company, year: number, framework: 'k2' | 'k3'): Promise<string> {
+  const id = await insertFiscalPeriod({
+    userId: company.userId,
+    companyId: company.companyId,
+    name: String(year),
+    periodStart: `${year}-01-01`,
+    periodEnd: `${year}-12-31`,
+  })
+  await getPool().query(`UPDATE public.fiscal_period_frameworks SET framework = $2 WHERE fiscal_period_id = $1`, [
+    id,
+    framework,
+  ])
+  return id
+}
+
+/** A year with no adjustment and no new lease, booked for another fiscal year than the seeded one. */
+function commitEmptyYear(company: Company, fiscalPeriodId: string) {
+  return getPool().query(COMMIT_SQL, [company.companyId, fiscalPeriodId, '[]', null])
+}
+
+/**
+ * A writer deletes the lease (through the delete policy) and books the year
+ * in the same session, which withUserContext rolls back afterwards: what was
+ * deleted, and the year's record the booking wrote.
+ */
+async function deleteThenBook(company: Company, leaseId: string, fiscalPeriodId: string) {
+  await setActiveCompany(company.userId, company.companyId)
+  return withUserContext(company.userId, async (client) => {
+    const deleted = (await client.query(`DELETE FROM public.finance_leases WHERE id = $1`, [leaseId])).rowCount
+    await client.query(COMMIT_SQL, [company.companyId, fiscalPeriodId, '[]', null])
+    const { rows } = await client.query(
+      `SELECT journal_entry_id FROM public.finance_lease_postings WHERE company_id = $1 AND fiscal_period_id = $2`,
+      [company.companyId, fiscalPeriodId],
+    )
+    return { deleted, record: rows[0] ?? null }
+  })
 }
 
 async function statuses(ids: string[]): Promise<string[]> {
@@ -374,5 +424,49 @@ describe('the start link of a finance lease', () => {
         .initial_entry_id
     })
     expect(link).toBeNull()
+  })
+})
+
+describe('a lease the register can never book', () => {
+  it('began before the first K3 year: it stops the K3 year until a writer deletes it', async () => {
+    const company = await k3Company()
+    await addYear(company, 2025, 'k2')
+    const leaseId = await insertLease(company, { startDate: '2025-06-01' })
+
+    await expect(commit(company, [], null)).rejects.toMatchObject({ code: 'PT409', message: 'FINANCE_LEASE_STALE' })
+    expect(await claimOf(company)).toBeNull()
+
+    expect(await deleteThenBook(company, leaseId, company.fiscalPeriodId)).toEqual({
+      deleted: 1,
+      record: { journal_entry_id: null },
+    })
+  })
+
+  it('began in a year booked without it: it stops the next year until a writer deletes it', async () => {
+    const company = await k3Company()
+    await commit(company, [], null)
+    const next = await addYear(company, 2027, 'k3')
+    const leaseId = await insertLease(company, { startDate: '2026-06-01' })
+
+    await expect(commitEmptyYear(company, next)).rejects.toMatchObject({ code: 'PT409', message: 'FINANCE_LEASE_STALE' })
+
+    expect(await deleteThenBook(company, leaseId, next)).toEqual({ deleted: 1, record: { journal_entry_id: null } })
+  })
+})
+
+describe('the record of a booked year', () => {
+  it('is written by commit_finance_lease_year alone: a writer cannot insert it by hand', async () => {
+    const company = await k3Company()
+    await expect(withUserContext(company.userId, (client) => client.query(
+      `INSERT INTO public.finance_lease_postings (company_id, fiscal_period_id) VALUES ($1, $2)`,
+      [company.companyId, company.fiscalPeriodId],
+    ))).rejects.toMatchObject({ code: '42501' })
+    expect(await claimOf(company)).toBeNull()
+
+    // The year still books, and the writer still reads that it is booked.
+    await commit(company, [], null)
+    const seen = await withUserContext(company.userId, async (client) =>
+      (await client.query(`SELECT id FROM public.finance_lease_postings WHERE company_id = $1`, [company.companyId])).rowCount)
+    expect(seen).toBe(1)
   })
 })

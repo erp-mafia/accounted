@@ -36,7 +36,12 @@ export const POST = withRouteContext(
       })
     } catch (err) {
       if (err instanceof FinanceLeaseError) {
-        return errorResponseFromCode(err.code, ctx.log, { requestId: ctx.requestId, details: err.details })
+        return errorResponseFromCode(err.code, ctx.log, {
+          requestId: ctx.requestId,
+          details: err.details,
+          messageSv: err.messages?.sv,
+          messageEn: err.messages?.en,
+        })
       }
       throw err
     }
