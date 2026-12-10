@@ -17,7 +17,7 @@ import { periodColumnLabel, unbroken, type Ctx } from './layout'
 import { renderDepreciationPrinciples } from './depreciation-principles'
 import { renderFixedAssetTables } from './fixed-asset-note'
 import { renderConceptTexts, textConceptContext } from './note-concepts'
-import { paginate, printBlock, type PrintBlock, type PrintPage } from './print-model'
+import { paginate, printBlock, textBlocks, type PrintBlock, type PrintPage, type PrintText } from './print-model'
 import { renderRevisorspateckning } from './revisorspateckning-section'
 import { el, escapeText, formatSekAbs, paragraphList, paragraphs } from './xml'
 
@@ -290,9 +290,20 @@ export function renderFlerarsoversikt(
  * Overkursfond are repeated from the BR in the same balans0 context, so the
  * values MUST be byte-identical (TA §2.7.3): fri överkursfond gets its own
  * row tagged with its own concept instead of being folded into balanserat
- * resultat.
+ * resultat. The heading, the table and the board's comment.
  */
 export function renderResultatdisposition(writer: FactWriter, rd: Resultatdisposition): string[] {
+  const parts = resultatdispositionTable(writer, rd)
+  if (rd.kommentar && rd.kommentar.trim().length > 0) {
+    parts.push(
+      writer.textHtml('DispositionerVinstForlustKommentar', 'balans0', paragraphs(rd.kommentar)),
+    )
+  }
+  return parts
+}
+
+/** The resultatdisposition's heading and table, without the comment (renderResultatdisposition). */
+export function resultatdispositionTable(writer: FactWriter, rd: Resultatdisposition): string[] {
   const rdRows: string[] = [
     el(
       'tr',
@@ -369,13 +380,7 @@ export function renderResultatdisposition(writer: FactWriter, rd: Resultatdispos
         el('td', { class: 'num' }, writer.money('ForslagDisposition', 'balans0', rd.summa)),
     ),
   )
-  const parts = [el('h3', {}, 'Resultatdisposition'), el('table', {}, rdRows.join(''))]
-  if (rd.kommentar && rd.kommentar.trim().length > 0) {
-    parts.push(
-      writer.textHtml('DispositionerVinstForlustKommentar', 'balans0', paragraphs(rd.kommentar)),
-    )
-  }
-  return parts
+  return [el('h3', {}, 'Resultatdisposition'), el('table', {}, rdRows.join(''))]
 }
 
 /**
@@ -389,7 +394,9 @@ export function renderResultatdisposition(writer: FactWriter, rd: Resultatdispos
  * the first piece of its body, and the section's heading with the first
  * note; a note is divided only between pieces that stand on their own: the
  * tables of two balance sheet posts, two paragraphs of an untagged text. A
- * tagged text is one fact and one piece, however long.
+ * tagged text is one fact and one piece, however long; with `continueTexts`
+ * (the K3 document) a tagged text of paragraphs is divided between them too,
+ * and goes on in a continuation on the next page (print-model.ts).
  */
 export function renderNotes(
   writer: FactWriter,
@@ -397,8 +404,14 @@ export function renderNotes(
   input: IxbrlArsredovisningInput,
   ctx: Ctx,
   warnings: string[],
+  opts: { continueTexts?: boolean } = {},
 ): PrintPage[] {
   const has = (concept: string) => getConcept(registry, concept) !== null
+  // A tagged text of paragraphs: one piece, or one the page model may divide.
+  const taggedText = (concept: string, context: string, body: string): string | PrintText =>
+    opts.continueTexts ? writer.continuedText(concept, context, body) : writer.textHtml(concept, context, paragraphs(body))
+  const blocksOf = (before: string, part: string | PrintText): PrintBlock[] =>
+    typeof part === 'string' ? [printBlock(before + part)] : textBlocks(before, part)
   const blocks: PrintBlock[] = []
   let sectionHeading = el('h2', {}, 'Noter') + '\n'
   for (const note of input.noter) {
@@ -408,7 +421,7 @@ export function renderNotes(
       `Not ${note.number} ${escapeText(note.title)}`,
     )
     // The pieces of the note's body, each printed on one sheet.
-    const parts: string[] = []
+    const parts: Array<string | PrintText> = []
     const isPrinciples = /redovisnings.*principer/i.test(note.title)
     const isMedelantal = /medelantal.*anst/i.test(note.title)
     const isLongTermDebt = /långfristiga skulder/i.test(note.title)
@@ -431,10 +444,10 @@ export function renderNotes(
       parts.push(...renderDepreciationPrinciples(writer, registry, note.body, note.depreciationPrinciples))
     } else if (conceptTexts) {
       // K3 note 1: each principle a fact of its own concept.
-      parts.push(...renderConceptTexts(writer, registry, conceptTexts))
+      parts.push(...renderConceptTexts(writer, registry, conceptTexts, opts))
     } else if (note.concept && conceptContext) {
       // K3: a note of the disclosure matrix, tagged with the matrix's concept.
-      parts.push(writer.textHtml(note.concept, conceptContext, paragraphs(note.body)))
+      parts.push(taggedText(note.concept, conceptContext, note.body))
     } else if (isAktiekapital && aktiekapitalNot) {
       // Same sentence as the PDF note (build-data.ts), with the registered
       // amount tagged: it repeats the BR fact Aktiekapital@balans0, and
@@ -464,9 +477,7 @@ export function renderNotes(
         ),
       )
     } else if (isPrinciples && has('RedovisningsVarderingsprinciper')) {
-      parts.push(
-        writer.textHtml('RedovisningsVarderingsprinciper', 'period0', paragraphs(note.body)),
-      )
+      parts.push(taggedText('RedovisningsVarderingsprinciper', 'period0', note.body))
     } else if (isMedelantal) {
       // Render the FTE figure as tagged facts (TA §2.14) for both years.
       const medel = input.medelantalAnstallda
@@ -545,16 +556,14 @@ export function renderNotes(
     } else if (isManagementLoans && has('NotLanSakerheterAtagandenFormanLedandeBefattningshavare')) {
       // ÅRL 5 kap. 18 §: the note is the company's own text, one fact
       // that keeps its paragraphs.
-      parts.push(
-        writer.textHtml('NotLanSakerheterAtagandenFormanLedandeBefattningshavare', 'period0', paragraphs(note.body)),
-      )
+      parts.push(taggedText('NotLanSakerheterAtagandenFormanLedandeBefattningshavare', 'period0', note.body))
     } else {
       parts.push(...paragraphList(note.body))
     }
     const [first = '', ...rest] = parts
-    blocks.push(printBlock(sectionHeading + heading + '\n' + first))
+    blocks.push(...blocksOf(sectionHeading + heading + '\n', first))
     sectionHeading = ''
-    for (const part of rest) blocks.push(printBlock(part))
+    for (const part of rest) blocks.push(...blocksOf('', part))
   }
   if (sectionHeading) blocks.push(printBlock(el('h2', {}, 'Noter')))
   return paginate(blocks)
@@ -570,6 +579,20 @@ export function renderSignatures(
   registry: TaxonomyRegistry,
   input: IxbrlArsredovisningInput,
 ): string {
+  const { opening, signers, pateckning } = signatureParts(writer, registry, input)
+  return [opening, signers.join('\n'), ...(pateckning ? [pateckning] : [])].join('\n')
+}
+
+/**
+ * The signature page in its parts: the heading, ort and datering and the
+ * declarations of the signers' tuples; one div per signer; the revisor's
+ * påteckning ('' without one). renderSignatures puts them together.
+ */
+export function signatureParts(
+  writer: FactWriter,
+  registry: TaxonomyRegistry,
+  input: IxbrlArsredovisningInput,
+): { opening: string; signers: string[]; pateckning: string } {
   const u = input.underskrifter
   const parts: string[] = [el('h2', {}, 'Underskrifter')]
   const ortFact = getConcept(registry, 'UndertecknandeArsredovisningOrt')
@@ -635,9 +658,8 @@ export function renderSignatures(
     }
     signerDivs.push(el('div', { class: 'ar-sign-name' }, inner.join('')))
   })
-  parts.push(tupleDecls.join('\n'), signerDivs.join('\n'))
+  parts.push(tupleDecls.join('\n'))
   // The revisor's hänvisning to the revisionsberättelse (ABL 9 kap. 28 §).
   const pateckning = renderRevisorspateckning(writer, registry, input.revisorspateckning, 'period0')
-  if (pateckning) parts.push(pateckning)
-  return parts.join('\n')
+  return { opening: parts.join('\n'), signers: signerDivs, pateckning }
 }

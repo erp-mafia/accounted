@@ -7,12 +7,15 @@
 import { describe, expect, it } from 'vitest'
 import { CSS } from '../document/layout'
 import {
+  divideTable,
   measureMarkup,
   pageHeight,
   paginate,
   printBlock,
   SHEET_HEIGHT,
+  textBlocks,
   type PrintBlock,
+  type PrintText,
 } from '../document/print-model'
 import { el } from '../document/xml'
 
@@ -39,6 +42,11 @@ describe('the style sheet the model is measured against', () => {
     'tr.subtotal th, tr.subtotal td { border-top: 1px solid #000; font-weight: bold; }',
     'tr.total th, tr.total td { border-top: 1px solid #000; border-bottom: 3px double #000; font-weight: bold; }',
     'tr.section th { font-weight: bold; padding-top: 0.8em; }',
+    'table.ar-equity th.num { white-space: normal; }',
+    'table.ar-cols-m th, table.ar-cols-m td { font-size: 80%; }',
+    'table.ar-cols-l th, table.ar-cols-l td { font-size: 65%; }',
+    'table.ar-cols-xl th, table.ar-cols-xl td { font-size: 55%; }',
+    '.ar-sign-name { margin-top: 2.2em; }',
     '.ar-page-hdr .ar-page-id { float: left; }',
     '.ar-page-hdr .ar-page-no { float: right; }',
     '@media print { .ar-page { border: none; margin: 0; padding-bottom: 0; } }',
@@ -122,6 +130,54 @@ describe('measureMarkup', () => {
     const label = 'Återförda nedskrivningar på försäljningar respektive utrangeringar av maskiner och andra tekniska anläggningar'
     const one = total(measureMarkup(table([row('Inköp', '150 000')])))
     expect(total(measureMarkup(table([row(label, '150 000')])))).toBeGreaterThan(one * 1.5)
+  })
+
+  it('puts the margin of a signature above its first line', () => {
+    const [signer] = measureMarkup(
+      el('div', { class: 'ar-sign-name' }, el('span', { class: 'sig' }, 'Anna Andersson') + '<br/>Styrelseledamot'),
+    )
+    // 2.2em of 12 pt above two lines of the body's type.
+    expect(signer.top).toBeCloseTo(26.4, 2)
+    expect(signer.height).toBeCloseTo(2 * 12 * 1.149, 2)
+    expect(measureMarkup(el('div', {}, 'Anna Andersson'))[0].top).toBe(0)
+  })
+
+  it('prints the cells of an equity table in the type its number of columns calls for', () => {
+    const height = (cls: string): number => total(measureMarkup(el('table', { class: cls }, row('Belopp vid årets utgång', '25 000'))))
+    // One line of the cells' type and the padding above and below it.
+    expect(height('ar-equity')).toBeCloseTo(0.95 * 12 * 1.449, 2)
+    expect(height('ar-equity ar-cols-m')).toBeCloseTo(0.8 * 12 * 1.449, 2)
+    expect(height('ar-equity ar-cols-l')).toBeCloseTo(0.65 * 12 * 1.449, 2)
+    expect(height('ar-equity ar-cols-xl')).toBeCloseTo(0.55 * 12 * 1.449, 2)
+  })
+
+  it('wraps the column headings of an equity table in columns no wider than the line', () => {
+    const posts = [
+      'Aktiekapital',
+      'Ej registrerat aktiekapital',
+      'Bunden överkursfond',
+      'Uppskrivningsfond',
+      'Reservfond',
+      'Fond för utvecklingsutgifter',
+      'Fri överkursfond',
+      'Fond för verkligt värde',
+      'Balanserat resultat',
+      'Årets resultat',
+    ]
+    const equityTable = (labels: string[], cls: string): string =>
+      el(
+        'table',
+        { class: cls },
+        el('tr', {}, el('th', {}, 'Förändringar i eget kapital') + [...labels, 'Totalt'].map((label) => el('th', { class: 'num' }, label)).join('')) +
+          el('tr', {}, el('th', {}, 'Belopp vid årets ingång') + [...labels, ''].map(() => el('td', { class: 'num' }, '1 234 567')).join('')),
+      )
+    const lines = (count: number, font: number): number => count * font * 1.149 + 0.3 * font
+    // Two posts leave every heading its line.
+    expect(total(measureMarkup(equityTable(posts.slice(0, 2), 'ar-equity')))).toBeCloseTo(2 * lines(1, 11.4), 2)
+    // Ten posts in 55 % type: the headings wrap, the figures do not.
+    const ten = total(measureMarkup(equityTable(posts, 'ar-equity ar-cols-xl')))
+    expect(ten).toBeGreaterThan(lines(3, 6.6) + lines(1, 6.6) - 0.01)
+    expect(ten).toBeLessThan(lines(5, 6.6) + lines(1, 6.6))
   })
 })
 
@@ -215,5 +271,129 @@ describe('paginate', () => {
 
   it('gives no page for no blocks', () => {
     expect(paginate([])).toEqual([])
+  })
+})
+
+/** A tagged text as FactWriter.continuedText makes one. */
+function taggedText(name: string, paragraphs: string[]): PrintText {
+  let count = 0
+  return {
+    paragraphs,
+    fact: (inner, continuedAt) => el('ix:nonNumeric', { name: `se-gen-base:${name}`, continuedAt }, inner),
+    continuation: (id, inner, continuedAt) => el('ix:continuation', { id, continuedAt }, inner),
+    continuationId: () => {
+      count += 1
+      return `${name}_forts${count === 1 ? '' : count}`
+    },
+  }
+}
+
+/** What a fact and its continuations hold, read along the chain (Inline XBRL 1.1, 4.1). */
+function chainOf(markup: string, name: string): string {
+  const fact = new RegExp(`<ix:nonNumeric name="se-gen-base:${name}"(?: continuedAt="([^"]+)")?>([\\s\\S]*?)</ix:nonNumeric>`).exec(markup)
+  if (!fact) throw new Error(`No fact ${name}`)
+  let next = fact[1]
+  let content = fact[2]
+  while (next) {
+    const part = new RegExp(`<ix:continuation id="${next}"(?: continuedAt="([^"]+)")?>([\\s\\S]*?)</ix:continuation>`).exec(markup)
+    if (!part) throw new Error(`No continuation ${next}`)
+    next = part[1]
+    content += part[2]
+  }
+  return content
+}
+
+describe('textBlocks', () => {
+  const sentence = 'Bolaget tillämpar samma redovisningsprinciper som föregående räkenskapsår om inte annat anges i noten. '
+  const paragraphs = (count: number, label = 'Stycke'): string[] =>
+    Array.from({ length: count }, (_, index) => el('p', {}, `${label} ${index + 1}. ${sentence.repeat(2)}`))
+  const heading = el('h3', {}, 'Not 1 Redovisnings- och värderingsprinciper') + '\n'
+
+  it('keeps a tagged text that fits its page one fact, as it was', () => {
+    const text = paragraphs(3)
+    expect(paginate(textBlocks(heading, taggedText('X', text)))).toEqual([
+      { html: heading + el('ix:nonNumeric', { name: 'se-gen-base:X' }, text.join('\n')), sheets: 1 },
+    ])
+  })
+
+  it('keeps a heading with the first paragraph of its text', () => {
+    const [first, second] = textBlocks(heading, taggedText('X', paragraphs(2)))
+    expect(first.html).toBe(heading + paragraphs(1)[0])
+    expect(second.html).toBe(paragraphs(2)[1])
+  })
+
+  it('gives a text without paragraphs its empty fact', () => {
+    expect(paginate(textBlocks(heading, taggedText('X', [])))).toEqual([
+      { html: heading + el('ix:nonNumeric', { name: 'se-gen-base:X' }, ''), sheets: 1 },
+    ])
+  })
+
+  it('continues a text taller than a sheet on the pages after it, each page one sheet', () => {
+    const text = paragraphs(60)
+    const pages = paginate([printBlock(el('h2', {}, 'Noter')), ...textBlocks(heading, taggedText('X', text))])
+    expect(pages.length).toBeGreaterThan(2)
+    for (const page of pages) {
+      expect(page.sheets).toBe(1)
+      expect(pageHeight([printBlock(page.html)])).toBeLessThanOrEqual(SHEET_HEIGHT - 16)
+    }
+    // The fact on the first page is continued at the continuation that opens
+    // the next, and so on; the last is continued nowhere.
+    expect(pages[0].html).toContain('<ix:nonNumeric name="se-gen-base:X" continuedAt="X_forts"><p>Stycke 1.')
+    expect(pages[1].html).toMatch(/^<ix:continuation id="X_forts" continuedAt="X_forts2">\n<p>/)
+    expect(pages[pages.length - 1].html).toMatch(new RegExp(`^<ix:continuation id="X_forts${pages.length - 1}">\n<p>`))
+    // The white space between two paragraphs opens the continuation, so the
+    // chain holds what the fact held undivided.
+    expect(chainOf(pages.map((page) => page.html).join('\n'), 'X')).toBe(text.join('\n'))
+  })
+
+  it('continues two texts on shared pages, each along its own chain', () => {
+    const first = paragraphs(40, 'Första')
+    const second = paragraphs(40, 'Andra')
+    const pages = paginate([
+      ...textBlocks(heading, taggedText('X', first)),
+      ...textBlocks(el('h3', {}, 'Not 2 Övrigt') + '\n', taggedText('Y', second)),
+    ])
+    const markup = pages.map((page) => page.html).join('\n')
+    expect(pages.some((page) => page.html.includes('Första') && page.html.includes('Andra'))).toBe(true)
+    expect(chainOf(markup, 'X')).toBe(first.join('\n'))
+    expect(chainOf(markup, 'Y')).toBe(second.join('\n'))
+    for (const page of pages) expect(pageHeight([printBlock(page.html)])).toBeLessThanOrEqual(SHEET_HEIGHT - 16)
+  })
+})
+
+describe('divideTable', () => {
+  const heading = el('h2', {}, 'Resultaträkning')
+  const head = el('tr', {}, el('th', {}, 'Resultaträkning (kr)') + el('th', { class: 'num' }, '2025') + el('th', { class: 'num' }, '2024'))
+  const top = heading + '<table>' + head
+  const section = (label: string): string => el('tr', { class: 'section' }, el('th', { colspan: '3' }, label))
+  const posts = (count: number, from = 1): string[] =>
+    Array.from({ length: count }, (_, index) => row(`Post ${from + index}`, '1 000'))
+  const rowsOf = (html: string): string => html.slice(top.length, -'</table>'.length)
+
+  it('keeps a statement that fits a sheet one page, as it was', () => {
+    const rows = [section('Rörelseintäkter'), ...posts(20)]
+    expect(divideTable(heading, head, rows)).toEqual([{ html: heading + table([head, ...rows]), sheets: 1 }])
+  })
+
+  it('divides a longer statement between its rows, every page with the heading and the head row', () => {
+    const rows = Array.from({ length: 10 }, (_, index) => [section(`Avsnitt ${index + 1}`), ...posts(9, 9 * index + 1)]).flat()
+    const pages = divideTable(heading, head, rows)
+    expect(pages.length).toBeGreaterThan(1)
+    for (const page of pages) {
+      expect(page.sheets).toBe(1)
+      expect(page.html.startsWith(top)).toBe(true)
+      expect(pageHeight([printBlock(page.html)])).toBeLessThanOrEqual(SHEET_HEIGHT - 16)
+    }
+    // Every row once, in order.
+    expect(pages.map((page) => rowsOf(page.html)).join('')).toBe(rows.join(''))
+  })
+
+  it('keeps the row that opens a section with the row under it', () => {
+    const fit = rowsOf(divideTable(heading, head, posts(100))[0].html).split('<tr>').length - 1
+    const rows = [...posts(fit - 1), section('Finansiella poster'), ...posts(10, fit)]
+    const pages = divideTable(heading, head, rows)
+    expect(pages).toHaveLength(2)
+    expect(rowsOf(pages[0].html)).toBe(posts(fit - 1).join(''))
+    expect(rowsOf(pages[1].html).startsWith(section('Finansiella poster') + row(`Post ${fit}`, '1 000'))).toBe(true)
   })
 })

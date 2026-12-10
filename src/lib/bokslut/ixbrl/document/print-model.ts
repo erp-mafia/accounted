@@ -6,14 +6,22 @@
  * page headers, which are ordinary elements at the top of every .ar-page: a
  * page taller than a sheet runs on to a sheet without a header, and every
  * header after it counts one sheet too few. A section that grows with the
- * company (the notes) is therefore divided into pages that each fit a sheet,
- * by measuring its markup the way the converter lays it out.
+ * company (the notes; in the K3 document every page after the title page)
+ * is therefore divided into pages that each fit a sheet, by measuring its
+ * markup the way the converter lays it out.
  *
- * What cannot be divided is a single piece taller than a sheet (a tagged
- * text is one fact). It keeps a page of its own, still runs on to sheets
- * without a header, and its page counts the sheets it is likely to fill:
- * an estimate, since how the converter fills the sheets of one long piece
- * is not exact.
+ * In the K3 document a tagged text is divided too, between its paragraphs
+ * (textBlocks): the fact holds the paragraphs of its first page and an
+ * ix:continuation those of each page after it, so the fact's value, the
+ * text of its whole chain, is the same (Inline XBRL 1.1, sections 4.1 and
+ * 11.1). A statement, a table on pages of its own, is divided between its
+ * rows (divideTable).
+ *
+ * What cannot be divided is a single piece taller than a sheet (in the K2
+ * document a tagged text is one piece). It keeps a page of its own, still
+ * runs on to sheets without a header, and its page counts the sheets it is
+ * likely to fill: an estimate, since how the converter fills the sheets of
+ * one long piece is not exact.
  *
  * The measures are the converter's own, read off the PDFs Bolagsverket's
  * testbänk made of this document on 2026-11-24 (wkhtmltopdf 0.12.6 on A4
@@ -22,6 +30,8 @@
  * Every height below follows from the CSS in layout.ts (a test holds the two
  * together); where a text wraps follows from the widths of its letters.
  */
+
+import { el } from './xml'
 
 /** A printed box: its height and the margins that collapse with its neighbours', in points. */
 export interface PrintBox {
@@ -34,6 +44,29 @@ export interface PrintBox {
 export interface PrintBlock {
   html: string
   boxes: PrintBox[]
+  /**
+   * When the block is a paragraph of a tagged text (textBlocks): the text,
+   * the markup before the paragraph (a heading, on the first) and the
+   * paragraph. `html` is the two together.
+   */
+  text?: { of: PrintText; before: string; paragraph: string }
+}
+
+/**
+ * A tagged text that may be divided between pages at its paragraphs. The
+ * fact holds the paragraphs of its first page; an ix:continuation holds
+ * those of each page after it, at the id the part before it is continued
+ * at (Inline XBRL 1.1, 4.1).
+ */
+export interface PrintText {
+  /** The text's paragraphs, each a <p> element, in order. */
+  paragraphs: readonly string[]
+  /** The fact around the paragraphs of its first page, continued at `continuedAt` when the text runs on. */
+  fact(inner: string, continuedAt: string | null): string
+  /** A continuation around the paragraphs of a later page. */
+  continuation(id: string, inner: string, continuedAt: string | null): string
+  /** A new id for a continuation of this text, unique in the document. */
+  continuationId(): string
 }
 
 /** One .ar-page and the number of sheets it prints on (1 unless a single block is taller than a sheet). */
@@ -121,6 +154,20 @@ const HEADINGS = new Map<string, { font: number; top: number; bottom: number }>(
   ['h2', { font: FONT.h2, top: 1.5, bottom: 0.5 }],
   ['h3', { font: FONT.h3, top: 1.2, bottom: 0.4 }],
   ['h4', { font: FONT.h4, top: 1, bottom: 0.3 }],
+])
+
+/** The top margin of a div by its class, in em: `.ar-sign-name { margin-top: 2.2em; }`, a signature. */
+const DIV_TOP = new Map<string, number>([['ar-sign-name', 2.2]])
+
+/**
+ * The type size of a table's cells where the table's class sets one: the
+ * equity table shrinks with its columns (`table.ar-cols-m th, table.ar-cols-m
+ * td { font-size: 80%; }` and on), as a share of the body's.
+ */
+const TABLE_FONT = new Map<string, number>([
+  ['ar-cols-m', 0.8],
+  ['ar-cols-l', 0.65],
+  ['ar-cols-xl', 0.55],
 ])
 
 // ---- reading the generated markup -------------------------------------------
@@ -215,6 +262,108 @@ function wrappedLines(nodes: readonly Node[], width: number, fontSize: number): 
   return lines
 }
 
+/**
+ * Lines per row of a table whose figures and column headings never wrap
+ * (`th.num, td.num` are nowrap): each figure column is as wide as its widest
+ * figure, counted bold, and the padding to its right. A label wraps in what
+ * the figure columns leave of the table's width.
+ */
+function linesWithWrappingLabels(rows: readonly Element[][], font: number, lineWidth: number): number[] {
+  const figureColumns: number[] = []
+  for (const cells of rows) {
+    cells
+      .filter((cell) => hasClass(cell, 'num'))
+      .forEach((cell, column) => {
+        const widest = Math.max(...forcedLines(cell.children).map((line) => textWidth(line, font) * BOLD))
+        figureColumns[column] = Math.max(figureColumns[column] ?? 0, widest + 0.4 * font)
+      })
+  }
+  const labelWidth = Math.max(
+    lineWidth / 4,
+    lineWidth - figureColumns.reduce((sum, width) => sum + width, 0) - 0.4 * font,
+  )
+  return rows.map((cells) =>
+    Math.max(
+      1,
+      ...cells
+        .filter((cell) => !hasClass(cell, 'num'))
+        .map((cell) => wrappedLines(cell.children, labelWidth / BOLD, font)),
+    ),
+  )
+}
+
+/**
+ * Lines per row of a table whose column headings wrap (the equity table):
+ * how wide each column prints follows the auto table layout of the
+ * converter's WebKit (AutoTableLayout). A column is at least as wide as its
+ * widest figure (a figure never wraps) or its longest word. When the line
+ * holds more, each column in turn, from the first, takes the share of what is
+ * left that its content's width on one line is of the remaining columns', and
+ * never less than its least; what that gives beyond the line is then taken
+ * back from the last column first, from each in proportion to what it has
+ * beyond its least. Every width is counted bold, with the padding to the
+ * cell's right.
+ */
+function linesWithWrappingHeadings(rows: readonly Element[][], font: number, lineWidth: number): number[] {
+  const pad = 0.4 * font
+  const figure = (cell: Element): boolean => cell.tag === 'td' && hasClass(cell, 'num')
+  // The label column first, then one per figure column.
+  const columnsOf = (cells: readonly Element[]): number[] => {
+    let column = 0
+    return cells.map((cell) => (hasClass(cell, 'num') ? (column += 1) : 0))
+  }
+  const least: number[] = []
+  const full: number[] = []
+  for (const cells of rows) {
+    const columns = columnsOf(cells)
+    cells.forEach((cell, index) => {
+      const lines = forcedLines(cell.children)
+      const whole = Math.max(0, ...lines.map((line) => textWidth(line, font) * BOLD))
+      const words = lines.flatMap((line) => line.split(' '))
+      const narrowest = figure(cell) ? whole : Math.max(0, ...words.map((word) => textWidth(word, font) * BOLD))
+      const column = columns[index]
+      least[column] = Math.max(least[column] ?? 0, narrowest + pad)
+      full[column] = Math.max(full[column] ?? 0, whole + pad)
+    })
+  }
+  const count = Math.max(least.length, full.length)
+  const leastOf = (column: number): number => least[column] ?? 0
+  const fullOf = (column: number): number => full[column] ?? 0
+  const widths = Array.from({ length: count }, (_, column) => leastOf(column))
+  let available = lineWidth - widths.reduce((sum, width) => sum + width, 0)
+  if (available > 0) {
+    available = lineWidth
+    let fullLeft = Array.from({ length: count }, (_, column) => fullOf(column)).reduce((sum, width) => sum + width, 0)
+    for (let column = 0; column < count; column += 1) {
+      const share = fullLeft > 0 ? (available * fullOf(column)) / fullLeft : 0
+      widths[column] = Math.max(leastOf(column), share)
+      available -= widths[column]
+      fullLeft -= fullOf(column)
+    }
+    if (available < 0) {
+      let beyond = widths.reduce((sum, width, column) => sum + width - leastOf(column), 0)
+      for (let column = count - 1; column >= 0 && beyond > 0 && available < 0; column -= 1) {
+        const above = widths[column] - leastOf(column)
+        const reduce = (available * above) / beyond
+        widths[column] += reduce
+        available -= reduce
+        beyond -= above
+      }
+    }
+  }
+  return rows.map((cells) => {
+    const columns = columnsOf(cells)
+    return Math.max(
+      1,
+      ...cells.map((cell, index) =>
+        figure(cell)
+          ? forcedLines(cell.children).length
+          : wrappedLines(cell.children, (widths[columns[index]] - pad) / BOLD, font),
+      ),
+    )
+  })
+}
+
 function tableBox(table: Element, lineWidth: number): PrintBox {
   const rows: Element[] = []
   const collect = (node: Node): void => {
@@ -226,31 +375,15 @@ function tableBox(table: Element, lineWidth: number): PrintBox {
 
   const cellsOf = (row: Element): Element[] =>
     row.children.filter((cell): cell is Element => isElement(cell) && (cell.tag === 'th' || cell.tag === 'td'))
-  const font = FONT.cell * EM
-  // Figures never wrap (td.num is nowrap): each figure column is as wide as
-  // its widest figure, counted bold, and the padding to its right. A label
-  // wraps in what the figure columns leave of the table's width.
-  const figureColumns: number[] = []
-  for (const row of rows) {
-    cellsOf(row)
-      .filter((cell) => hasClass(cell, 'num'))
-      .forEach((cell, column) => {
-        const widest = Math.max(...forcedLines(cell.children).map((line) => textWidth(line, font) * BOLD))
-        figureColumns[column] = Math.max(figureColumns[column] ?? 0, widest + 0.4 * font)
-      })
-  }
-  const labelWidth = Math.max(
-    lineWidth / 4,
-    lineWidth - figureColumns.reduce((sum, width) => sum + width, 0) - 0.4 * font,
-  )
+  const font = ([...TABLE_FONT].find(([name]) => hasClass(table, name))?.[1] ?? FONT.cell) * EM
+  const cells = rows.map(cellsOf)
+  // `table.ar-equity th.num { white-space: normal; }`: there a column heading wraps too.
+  const rowLines = hasClass(table, 'ar-equity')
+    ? linesWithWrappingHeadings(cells, font, lineWidth)
+    : linesWithWrappingLabels(cells, font, lineWidth)
   let height = 0
-  for (const row of rows) {
-    const lines = Math.max(
-      1,
-      ...cellsOf(row)
-        .filter((cell) => !hasClass(cell, 'num'))
-        .map((cell) => wrappedLines(cell.children, labelWidth / BOLD, font)),
-    )
+  for (const [index, row] of rows.entries()) {
+    const lines = rowLines[index]
     height += lines * font * NORMAL_LINE + 2 * 0.15 * font
     if (hasClass(row, 'subtotal')) height += PX
     if (hasClass(row, 'total')) height += 4 * PX
@@ -293,8 +426,14 @@ export function measureMarkup(markup: string, lineWidth: number = CAREFUL_WIDTH)
       } else if (element.tag === 'table') {
         boxes.push(tableBox(element, lineWidth))
       } else {
+        const first = boxes.length
         visit(element.children)
         closeInline()
+        // A div's top margin collapses with its first box's.
+        const top = [...DIV_TOP].find(([name]) => element.tag === 'div' && hasClass(element, name))?.[1]
+        if (top !== undefined && boxes.length > first) {
+          boxes[first] = { ...boxes[first], top: Math.max(boxes[first].top, top * EM) }
+        }
       }
     }
   }
@@ -324,31 +463,148 @@ export function pageHeight(blocks: readonly PrintBlock[]): number {
  * a sheet gets a page of its own, and that page counts the sheets it is
  * likely to fill, so that the pages after it carry their own sheet's
  * number. That count is taken from the block's likeliest height (lines at
- * their full width), not from the careful one a page is filled by.
+ * their full width), not from the careful one a page is filled by. The
+ * paragraphs of a tagged text are blocks of their own (textBlocks): the text
+ * is divided between them and goes on in a continuation on the next page.
  */
 export function paginate(blocks: readonly PrintBlock[]): PrintPage[] {
-  const pages: PrintPage[] = []
+  const pages: PrintBlock[][] = []
   let current: PrintBlock[] = []
-  const close = (): void => {
-    if (current.length === 0) return
-    const html = current.map((block) => block.html).join('\n')
-    let sheets = 1
-    if (pageHeight(current) > SHEET_HEIGHT) {
-      const likely = PAGE_PADDING + stackedHeight([PAGE_HEADER, ...measureMarkup(html, TEXT_WIDTH)])
-      sheets = Math.max(1, Math.ceil(likely / SHEET_HEIGHT))
-    }
-    pages.push({ html, sheets })
-    current = []
-  }
   for (const block of blocks) {
-    if (current.length > 0 && pageHeight([...current, block]) > SHEET_HEIGHT - SPARE) close()
+    if (current.length > 0 && pageHeight([...current, block]) > SHEET_HEIGHT - SPARE) {
+      pages.push(current)
+      current = []
+    }
     current.push(block)
   }
-  close()
-  return pages
+  if (current.length > 0) pages.push(current)
+  const markup = pagesMarkup(pages)
+  return pages.map((page, index) => ({ html: markup[index], sheets: sheetsOf(page, markup[index]) }))
+}
+
+/** The sheets a page prints on: one, unless its blocks pass the foot of a sheet; then what its likeliest height fills. */
+function sheetsOf(blocks: readonly PrintBlock[], html: string): number {
+  if (pageHeight(blocks) <= SHEET_HEIGHT) return 1
+  const likely = PAGE_PADDING + stackedHeight([PAGE_HEADER, ...measureMarkup(html, TEXT_WIDTH)])
+  return Math.max(1, Math.ceil(likely / SHEET_HEIGHT))
+}
+
+/**
+ * The markup of each page: its blocks one after the other, the paragraphs
+ * a tagged text has on the page inside its fact (on its first page) or a
+ * continuation (on each page after it). The white space between two
+ * paragraphs opens the continuation, so the text of the chain, the fact's
+ * value (Inline XBRL 1.1, 11.1), is the text of the fact undivided.
+ */
+function pagesMarkup(pages: readonly PrintBlock[][]): string[] {
+  interface Part {
+    text: PrintText
+    before: string
+    paragraphs: string[]
+  }
+  const partsOf = new Map<PrintText, Part[]>()
+  const laidOut = pages.map((page) => {
+    const pieces: Array<string | Part> = []
+    for (const block of page) {
+      if (!block.text) {
+        pieces.push(block.html)
+        continue
+      }
+      const last = pieces[pieces.length - 1]
+      if (typeof last === 'object' && last.text === block.text.of && block.text.before === '') {
+        last.paragraphs.push(block.text.paragraph)
+        continue
+      }
+      const part: Part = { text: block.text.of, before: block.text.before, paragraphs: [block.text.paragraph] }
+      pieces.push(part)
+      partsOf.set(part.text, [...(partsOf.get(part.text) ?? []), part])
+    }
+    return pieces
+  })
+  // Every part after a text's first is a continuation with an id of its own,
+  // which the part before it is continued at.
+  const ids = new Map<Part, string>()
+  const continuedAt = new Map<Part, string | null>()
+  for (const parts of partsOf.values()) {
+    parts.slice(1).forEach((part) => ids.set(part, part.text.continuationId()))
+    parts.forEach((part, index) => {
+      const following = parts[index + 1]
+      continuedAt.set(part, following ? (ids.get(following) ?? null) : null)
+    })
+  }
+  return laidOut.map((pieces) =>
+    pieces
+      .map((piece) => {
+        if (typeof piece === 'string') return piece
+        const inner = piece.paragraphs.join('\n')
+        const next = continuedAt.get(piece) ?? null
+        const id = ids.get(piece)
+        return piece.before + (id === undefined ? piece.text.fact(inner, next) : piece.text.continuation(id, '\n' + inner, next))
+      })
+      .join('\n'),
+  )
 }
 
 /** A block from markup, measured. */
 export function printBlock(html: string): PrintBlock {
   return { html, boxes: measureMarkup(html) }
+}
+
+/**
+ * The blocks of a tagged text, one per paragraph, the first with the markup
+ * before it (its heading), so a heading is never the last thing on a page.
+ * Laid out by paginate, the text is one fact while it fits its page and goes
+ * on in a continuation on the next. A text without paragraphs is its empty
+ * fact, as before.
+ */
+export function textBlocks(before: string, text: PrintText): PrintBlock[] {
+  if (text.paragraphs.length === 0) return [printBlock(before + text.fact('', null))]
+  return text.paragraphs.map((paragraph, index) => {
+    const lead = index === 0 ? before : ''
+    return { ...printBlock(lead + paragraph), text: { of: text, before: lead, paragraph } }
+  })
+}
+
+/** A row that opens a section of a statement (tr.section, tr.subsection): it stays with the row under it. */
+function opensSection(row: string): boolean {
+  return parse(row).some(
+    (node) => isElement(node) && node.tag === 'tr' && (hasClass(node, 'section') || hasClass(node, 'subsection')),
+  )
+}
+
+/**
+ * A heading and a table on pages of their own (a statement), divided
+ * between its rows when it passes the foot of a sheet. Every page repeats
+ * the heading and the table's head row, so a sheet that goes on with the
+ * table still says what it holds and which year each column is, as the
+ * balance sheet's two pages already do. A row is never divided
+ * (`tr { page-break-inside: avoid; }`), and a row that opens a section stays
+ * with the row under it. A table that fits a sheet is the heading and the
+ * table as one page.
+ */
+export function divideTable(heading: string, head: string, rows: readonly string[]): PrintPage[] {
+  const markup = (body: readonly string[]): string => heading + el('table', {}, [head, ...body].join(''))
+  const groups: string[][] = []
+  let group: string[] = []
+  for (const row of rows) {
+    group.push(row)
+    if (opensSection(row)) continue
+    groups.push(group)
+    group = []
+  }
+  if (group.length > 0) groups.push(group)
+  const pages: string[][] = []
+  let current: string[] = []
+  for (const next of groups) {
+    if (current.length > 0 && pageHeight([printBlock(markup([...current, ...next]))]) > SHEET_HEIGHT - SPARE) {
+      pages.push(current)
+      current = []
+    }
+    current.push(...next)
+  }
+  pages.push(current)
+  return pages.map((body) => {
+    const html = markup(body)
+    return { html, sheets: sheetsOf([printBlock(html)], html) }
+  })
 }
