@@ -18,6 +18,7 @@
  * withdrawn by the next file with a borttag (capital/ku-file-identifiers.ts).
  */
 import { sumOre, roundOre, truncateToWholeKronor } from '@/lib/money'
+import { getKontrolluppgifterLastDay } from '@/lib/tax/deadline-config'
 import { requireCompanyAdmin } from '@/lib/operations/access'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { carriedRecipients, companyIdentity, KU31_PROGRAM_NAME, kuRecipientIdentity, loadKu31Settings, stockholmTimestamp, unreadablePersonnummer, unreadableWithdrawal } from '../capital/ku31'
@@ -146,7 +147,7 @@ export async function loadKu20Status(ctx: OperationContext, year: number): Promi
 
   return {
     income_year: year,
-    deadline: `${year + 1}-01-31`,
+    deadline: getKontrolluppgifterLastDay(year),
     file_supported: fileSupported,
     famansforetag: { value: famans.famansforetag, confirmed: famans.confirmed },
     recipients,

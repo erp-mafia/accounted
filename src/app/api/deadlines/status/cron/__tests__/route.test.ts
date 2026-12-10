@@ -17,7 +17,7 @@ describe('GET /api/deadlines/status/cron', () => {
     vi.stubEnv('CRON_SECRET', 'cron-secret')
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://localhost:54321')
     vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'service-role')
-    vi.mocked(raiseLedgerKu31Deadlines).mockResolvedValue({ year: 2026, raised: 2, failed: 0 })
+    vi.mocked(raiseLedgerKu31Deadlines).mockResolvedValue({ year: 2026, raised: 2, moved: 1, failed: 0 })
   })
 
   it('returns 401 without the cron secret', async () => {
@@ -33,7 +33,7 @@ describe('GET /api/deadlines/status/cron', () => {
 
     const response = await GET(createCronRequest(PATH, 'Bearer cron-secret'))
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ success: true, updated: 3, newlyOverdue: 1, newlyActionNeeded: 2, ku31_reminders: { year: 2026, raised: 2, failed: 0 } })
+    expect(await response.json()).toEqual({ success: true, updated: 3, newlyOverdue: 1, newlyActionNeeded: 2, ku31_reminders: { year: 2026, raised: 2, moved: 1, failed: 0 } })
   })
 
   it('updates the statuses when the KU31 reminder step fails, and answers it as null', async () => {

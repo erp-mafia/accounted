@@ -670,7 +670,9 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
       'The company\'s capital events wired to the books: dividends from the stämma decision to the payout with the split per holder and KU31, shareholder contributions, and issues and reductions of share capital.',
     dependsOn: ['corporate', 'year-end'],
     layer: 'composite',
-    uses: ['parties'],
+    // deadlines: the KU31 and KU20 last day is the deadline calendar's
+    // kontrolluppgifter date (tax/deadline-config.ts).
+    uses: ['deadlines', 'parties'],
     // bolaget/owner-tax: what the owners need from the company (the K10
     // underlag, loans with owners, board and VD under ABL 21 kap., KU20).
     libFolders: ['bolaget/capital', 'bolaget/owner-tax'],

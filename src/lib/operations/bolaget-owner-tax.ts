@@ -335,7 +335,7 @@ export const ku20StatusGet = defineOperation({
     useWhen: 'Before 31 January, to see whether KU20 for last year can be filed.',
     doNotUseFor: 'Getting the file: there is no machine door for it. KU31 (GET /ku31/{year}) for dividends.',
     pitfalls: ['KU20_NO_RECIPIENTS: enter the year\'s interest per loan first (POST /owner-loans/{id}/interest).'],
-    example: { response: { data: { income_year: 2026, deadline: '2027-01-31', ready: false, blockers: [{ code: 'KU20_CONTACT_MISSING', message_sv: 'Ange kontaktperson…' }] }, meta: META } },
+    example: { response: { data: { income_year: 2026, deadline: '2027-02-01', ready: false, blockers: [{ code: 'KU20_CONTACT_MISSING', message_sv: 'Ange kontaktperson…' }] }, meta: META } },
   },
   input: z.object({ income_year: YEAR.describe('The inkomstår, e.g. 2026.') }),
   output: Ku20StatusOut,

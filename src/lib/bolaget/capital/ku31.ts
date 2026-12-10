@@ -35,6 +35,7 @@
  * were all cancelled still gets a file, of borttag only.
  */
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { getKontrolluppgifterLastDay } from '@/lib/tax/deadline-config'
 import { roundOre, sumOre, truncateToWholeKronor } from '@/lib/money'
 import { readCompanyOrgNumber } from '@/lib/company/org-number'
 import { normalizeOrgNumber } from '@/lib/invariants/org-number'
@@ -222,7 +223,7 @@ export async function loadKu31Status(ctx: OperationContext, year: number): Promi
 
   return {
     income_year: year,
-    deadline: `${year + 1}-01-31`,
+    deadline: getKontrolluppgifterLastDay(year),
     schema_version: KU31_SCHEMA_VERSION,
     file_supported: fileSupported,
     dividends: ofYear.map((d) => ({
