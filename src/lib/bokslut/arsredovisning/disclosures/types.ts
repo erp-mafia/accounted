@@ -121,7 +121,9 @@ export interface DisclosureRequirement {
   renderNone?: string | null
   /**
    * Not supported yet: when this holds the requirement blocks the version
-   * with this code, whatever the answer (fail closed).
+   * with this code, whatever the answer (fail closed). The code ends in
+   * -UNSUPPORTED, which is how the nine steps know no answer settles it
+   * (flow/issues.ts, isOutsideSupportCode).
    */
   unsupported?: {
     code: string

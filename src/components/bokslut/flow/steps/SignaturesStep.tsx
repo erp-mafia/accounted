@@ -25,7 +25,7 @@ import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/components/ui/use-toast'
 import type { AnnualReportComplianceIssue, AnnualReportVersionSummary } from '@/lib/bokslut/arsredovisning/compliance-types'
-import { flowStepForIssue } from '@/lib/bokslut/arsredovisning/flow/issues'
+import { flowIssueKind, flowStepForIssue, isK3DraftOnly } from '@/lib/bokslut/arsredovisning/flow/issues'
 import { contentApproved, flowStepSettled } from '@/lib/bokslut/arsredovisning/flow/state'
 import { carryAssignments, rosterToLock } from '@/lib/bokslut/arsredovisning/flow/roster'
 import { isApprovableStepKey } from '@/lib/bokslut/arsredovisning/flow/steps'
@@ -36,7 +36,6 @@ import {
   expiredBlockingRequests,
 } from '@/lib/bokslut/arsredovisning/signing-track'
 import { isAuditorRole } from '@/lib/bokslut/arsredovisning/workflow-schemas'
-import { K3_DRAFT_ONLY_CODE } from '@/lib/bokslut/arsredovisning/workflow-steps'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { useFormat } from '@/lib/hooks/use-format'
 import type { CreatedSigningRequest } from '@/lib/signing/requests'
@@ -374,7 +373,7 @@ export function SignaturesStep() {
   const unsettledSteps = states.filter((state) => isApprovableStepKey(state.key) && !flowStepSettled(state))
   // A granskningsutkast is never locked (AR-K3-DRAFT-ONLY, completeness.ts): Skicka waits and
   // says so, instead of recording the roster confirmation for a lock that is refused.
-  const k3DraftOnly = compliance.validation.issues.some((issue) => issue.code === K3_DRAFT_ONLY_CODE)
+  const k3DraftOnly = isK3DraftOnly(compliance.validation.issues)
   const readyToSend = contentApproved(states) && rosterBoard.length > 0 && !k3DraftOnly
 
   /**
@@ -452,18 +451,22 @@ export function SignaturesStep() {
   }
 
   /**
-   * Issues that stop a lock, each with what to do and the step that answers
-   * it; one this step holds itself links nowhere, the step is already here.
+   * Issues that stop a lock, each with the step that answers it; one this
+   * step holds itself links nowhere, the step is already here. A deviation
+   * says what to do about it, as the step showing it does (FlowStepIssues). A
+   * question or an approval is settled on its step, with that step's own
+   * controls: its text names the one-page view's, so it is not repeated here.
    */
   const issueLines = (list: readonly AnnualReportComplianceIssue[]) =>
     list.map((issue, i) => {
       const step = flowStepForIssue(issue)
+      const remediation = flowIssueKind(issue) === 'deviation' ? issue.remediation : undefined
       return (
         <AttnLine
           key={`${issue.code}-${i}`}
           action={step === 'signatures' ? undefined : { label: t(`steps.${step}`), onClick: () => goTo(step) }}
         >
-          {issue.remediation ? `${issue.message} ${issue.remediation}` : issue.message}
+          {remediation ? `${issue.message} ${remediation}` : issue.message}
         </AttnLine>
       )
     })
@@ -477,8 +480,6 @@ export function SignaturesStep() {
 
   const onePageSignatures = `${onePageHref(periodId)}#${annualReportStepAnchor('signatures')}`
   const questions = issues.signatures.questions.filter((issue) => !ANSWERED_HERE.has(issue.code))
-  // The granskningsutkast is said at the top of every step (AnnualReportFlow), not here again.
-  const deviations = issues.signatures.deviations.filter((issue) => issue.code !== K3_DRAFT_ONLY_CODE)
   const failureLine =
     sendError != null && refusal.length === 0 ? (
       <AttnLine>{getErrorMessage(sendError, { locale, fallback: t('signatures.send_failed') })}</AttnLine>
@@ -524,7 +525,7 @@ export function SignaturesStep() {
     return (
       <div className="space-y-6">
         <FlowStepHead step="signatures" lead={lead} />
-        <FlowStepIssues issues={deviations} />
+        <FlowStepIssues issues={issues.signatures.deviations} />
         <FlowStepQuestions step="signatures" issues={questions} />
         {readLine}
 
@@ -762,7 +763,7 @@ export function SignaturesStep() {
   return (
     <div className="space-y-6">
       <FlowStepHead step="signatures" lead={lead} />
-      <FlowStepIssues issues={deviations} />
+      <FlowStepIssues issues={issues.signatures.deviations} />
       <FlowStepQuestions step="signatures" issues={questions} />
       {readLine}
 

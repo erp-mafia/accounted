@@ -23,7 +23,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { useCompany } from '@/contexts/CompanyContext'
 import type { AnnualReportVersionSummary } from '@/lib/bokslut/arsredovisning/compliance-types'
-import { approvalConfirmations, issuesByFlowStep } from '@/lib/bokslut/arsredovisning/flow/issues'
+import { approvalConfirmations, isK3DraftOnly, issuesByFlowStep } from '@/lib/bokslut/arsredovisning/flow/issues'
 import {
   deriveFlowSteps,
   firstOpenFlowStep,
@@ -47,7 +47,6 @@ import {
 } from '@/lib/bokslut/arsredovisning/registered-office-fill'
 import type { StepApprovalView } from '@/lib/bokslut/arsredovisning/step-approvals'
 import type { ArsredovisningData } from '@/lib/bokslut/arsredovisning/types'
-import { K3_DRAFT_ONLY_CODE } from '@/lib/bokslut/arsredovisning/workflow-steps'
 import { isAgmHeld } from '@/lib/bokslut/arsredovisning/agm-date-checks'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
@@ -525,7 +524,7 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
   // AR-K3-DRAFT-ONLY): said from steg 1 and on every step, as the one-page view
   // says it at its top, with what can be done with it instead. Its PDF link is
   // the live draft (pdfBase), never a version locked while K3 was released.
-  const k3DraftOnly = contextValue.compliance.validation.issues.some((issue) => issue.code === K3_DRAFT_ONLY_CODE)
+  const k3DraftOnly = isK3DraftOnly(contextValue.compliance.validation.issues)
 
   const railSteps: StepRailStep[] = contextValue.states.map((state, i) => {
     const settled = state.status === 'approved' || state.status === 'done'

@@ -18,6 +18,7 @@
  */
 import type { AnnualReportComplianceIssue } from '../compliance-types'
 import { K3_EDITOR_CODES } from '../disclosures'
+import { K3_DRAFT_ONLY_CODE } from '../workflow-steps'
 import type { AnnualReportFlowStepKey } from './steps'
 
 export type FlowIssueKind = 'question' | 'approval' | 'deviation'
@@ -70,24 +71,23 @@ export function flowIssueKind(issue: Pick<AnnualReportComplianceIssue, 'code'>):
 }
 
 /**
- * A year outside what Accounted's K3 document covers (eligibility.ts): a
- * larger company, the first K3 year after K2, deferred tax on other
- * temporary differences, a moderföretag with koncernredovisning. No answer
- * in the nine steps settles it, so it holds Företaget, where it is shown:
- * the step is not approved, and the person is not led through the rest of
- * a year Accounted cannot finish. Code names only: a code eligibility.ts
- * does not raise holds nothing.
+ * A year outside what Accounted's K3 document covers. Every K3 check that
+ * finds one names its code AR-K3-...-UNSUPPORTED: the scope checks
+ * (eligibility.ts: a larger company, the first K3 year after K2, deferred
+ * tax on other temporary differences, a moderföretag with
+ * koncernredovisning) and the K3 disclosure matrix (disclosures/, a
+ * requirement's `unsupported`: no going concern, fair value). No answer in
+ * the nine steps settles one, so it holds the step that shows it (Företaget
+ * for the scope, Noter or Förvaltningsberättelse for a disclosure): the step
+ * is not approved, and the person is not led through the rest of a year
+ * Accounted cannot finish. The suffix is the one definition, so a new check
+ * named that way holds with no list to keep in step; no K2 code has it.
  */
-const OUTSIDE_SUPPORT_CODES: ReadonlySet<string> = new Set([
-  'AR-K3-STORRE-UNSUPPORTED',
-  'AR-K3-FIRST-YEAR-UNSUPPORTED',
-  'AR-K3-TEMPORARY-DIFFERENCES-UNSUPPORTED',
-  'AR-K3-CONSOLIDATION-UNSUPPORTED',
-])
+const OUTSIDE_SUPPORT_CODE = /^AR-K3-.+-UNSUPPORTED$/
 
 /** Whether an issue says the year is outside what Accounted's K3 document covers. */
 export function isOutsideSupportCode(code: string): boolean {
-  return OUTSIDE_SUPPORT_CODES.has(code)
+  return OUTSIDE_SUPPORT_CODE.test(code)
 }
 
 /** A step's deviations that hold its approval: the year is outside what Accounted supports. */
@@ -176,9 +176,20 @@ export interface FlowStepIssues {
 }
 
 /**
+ * Whether the K3 document is a granskningsutkast (completeness.ts,
+ * AR-K3-DRAFT-ONLY). The nine steps say so above every step
+ * (AnnualReportFlow), so no step lists or counts it as its own finding, and
+ * nothing leads to the signing a draft never gets.
+ */
+export function isK3DraftOnly(issues: readonly Pick<AnnualReportComplianceIssue, 'code'>[]): boolean {
+  return issues.some((issue) => issue.code === K3_DRAFT_ONLY_CODE)
+}
+
+/**
  * The issues each step shows, questions apart from deviations, and apart
  * from both what the step's approval confirms. Info-level issues are notes,
- * not findings, and are not listed.
+ * not findings, and are not listed; nor is the granskningsutkast, said above
+ * every step (isK3DraftOnly).
  */
 export function issuesByFlowStep(
   issues: readonly AnnualReportComplianceIssue[],
@@ -196,7 +207,7 @@ export function issuesByFlowStep(
     filing: empty(),
   }
   for (const issue of issues) {
-    if (issue.severity === 'info') continue
+    if (issue.severity === 'info' || issue.code === K3_DRAFT_ONLY_CODE) continue
     const kind = flowIssueKind(issue)
     const step = result[flowStepForIssue(issue)]
     if (kind === 'approval') step.confirmations.push(issue)

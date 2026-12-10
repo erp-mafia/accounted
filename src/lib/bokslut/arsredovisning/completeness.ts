@@ -34,6 +34,17 @@ function push(
   issues.push({ code, severity, section, message, remediation })
 }
 
+/**
+ * What to do about figures that come out wrong: they are the books', and
+ * every read of the årsredovisning builds it again from the books (model.ts,
+ * buildCanonicalAnnualReport; a locked version keeps what it froze). So the
+ * correction is made in the books and shows on the next page load: there is
+ * no action that builds the report again to point at.
+ */
+function correctInTheBooks(correction: string): string {
+  return `${correction} och ladda sedan om sidan: årsredovisningen byggs om ur bokföringen varje gång den läses in.`
+}
+
 function statementRowsEqual(
   left: ArsredovisningData['resultatrakning'],
   right: ArsredovisningData['resultatrakning'],
@@ -85,7 +96,7 @@ function equitySpecificationIntegrity(report: ArsredovisningData): AnnualReportC
     'error',
     'statements',
     `Specifikationen av förändringar i eget kapital stämmer inte med balansräkningen: ${problems.join(' ')}`,
-    'Kontrollera bokföringen av eget kapital och skapa om årsredovisningen.',
+    correctInTheBooks('Kontrollera bokföringen av eget kapital'),
   )
   return issues
 }
@@ -194,7 +205,10 @@ export function validateStatementIntegrity(
         'error',
         'statements',
         'Beloppen i PDF-underlaget och iXBRL-underlaget stämmer inte överens.',
-        'Skapa om årsredovisningen från ett oförändrat bokslut.',
+        // Both are drawn from one build of the books (model.ts passes the
+        // report to buildIxbrlInput): a difference comes from how Accounted
+        // renders them, so the fix is Accounted's, not the books'.
+        'Båda underlagen byggs ur samma bokföring, så skillnaden är ett fel i Accounted. Kontakta supporten.',
       )
     }
   }
@@ -266,7 +280,7 @@ function openYearIssues(
     `Räkenskapsåret är inte avslutat i bokföringen: årets resultat (${kr(pending.result)}) står kvar på resultatkontona. Balansräkningen visar det som Årets resultat, så att den går ihop. Siffrorna är preliminära: bokslutstransaktioner som inte är bokförda än (till exempel avskrivningar, periodiseringar, bokslutsdispositioner och skatt) och bokslutets omräkning av poster i utländsk valuta på balansdagen ändrar dem.${carriedIn}`,
     stage === 'draft'
       ? 'Inget att rätta i årsredovisningen. Boka bokslutstransaktionerna och genomför bokslutet innan årsredovisningen låses för underskrift.'
-      : 'Boka bokslutstransaktionerna, genomför bokslutet för räkenskapsåret och skapa sedan om årsredovisningen.',
+      : correctInTheBooks('Boka bokslutstransaktionerna, genomför bokslutet för räkenskapsåret'),
   )
   return issues
 }
