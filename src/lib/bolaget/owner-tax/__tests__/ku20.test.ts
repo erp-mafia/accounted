@@ -32,7 +32,7 @@ const { loadInsiderTimeline } = await import('../insiders')
 const { loadRegisterParties, loadFullPersonnummer, loadForeignTaxIds, loadSavedCountries } = await import('@/lib/bolaget/people')
 const { loadKuWithdrawals, loadKuBorttag, recordKuFile } = await import('@/lib/bolaget/capital/ku-file-identifiers')
 const { loadKu31Settings, companyIdentity } = await import('@/lib/bolaget/capital/ku31')
-const { loadKu20Status, generateKu20File, ku20StatusForMember } = await import('../ku20')
+const { loadKu20Status, generateKu20File, generateKu20Statements, ku20StatusForMember } = await import('../ku20')
 
 function withCheck(nine: string): string {
   for (let d = 0; d <= 9; d += 1) if (luhnValid(`${nine}${d}`)) return `${nine}${d}`
@@ -194,6 +194,18 @@ describe('KU20 for a lender living abroad', () => {
     setup(8_000)
     const status = await loadKu20Status(ctx, 2026)
     expect(status.blockers).toEqual([])
+  })
+
+  it('refuses a member the recipient statements without saying where the lender lives', async () => {
+    setup(8_000)
+    lenderAbroad({ ...OSLO, line1: null }, { tin_masked: null, tin_country: null })
+    vi.mocked(requireCompanyAdmin).mockResolvedValueOnce({ ok: false, code: 'FORBIDDEN', messageSv: '' })
+    const outcome = await generateKu20Statements(ctx, 2026)
+    expect(outcome).toMatchObject({ ok: false, code: 'KU20_NOT_READY' })
+    expect(JSON.stringify(outcome)).not.toMatch(/utomlands|TIN/)
+    // An owner or admin is told what is missing.
+    const forAdmin = await generateKu20Statements(ctx, 2026)
+    expect(JSON.stringify(forAdmin)).toContain('utomlands')
   })
 
   it('tells a member or viewer that the particulars need completing, not where the lender lives', async () => {

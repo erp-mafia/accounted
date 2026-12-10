@@ -23,6 +23,8 @@ import { requireCompanyAdmin } from '@/lib/operations/access'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { carriedRecipients, companyIdentity, KU31_PROGRAM_NAME, kuNameAndAddress, kuRecipientIdentity, loadKu31Settings, stockholmTimestamp, unreadablePersonnummer, unreadableWithdrawal } from '../capital/ku31'
 import { loadKuBorttag, loadKuWithdrawals, recordKuFile, type KuWithdrawal } from '../capital/ku-file-identifiers'
+import { ku20Statements, type KuStatementsPdfData } from '../capital/ku-statements'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { loadForeignTaxIds, loadFullPersonnummer, loadRegisterParties, loadSavedCountries } from '../people'
 import { loadInsiderTimeline } from './insiders'
 import { isKuLandskod } from '../capital/ku-landskod'
@@ -260,6 +262,29 @@ export function ku20StatusForMember(status: Ku20Status): Ku20Status {
     blockers.push({ code: 'KU20_PERSON_DETAILS_MISSING', party_id: b.party_id, message_sv: `${name || 'En mottagare'}: personens uppgifter under Bolaget, Aktiebok behöver kompletteras innan filen kan skapas. Det gör en ägare eller administratör.` })
   }
   return { ...status, blockers }
+}
+
+/**
+ * The page each KU20 recipient is given (SFL 34 kap. 3 §: by 31 January, the
+ * uppgifter the kontrolluppgift states): what the file reports for them, so
+ * only once the file can be made. Masked identities only.
+ */
+export async function generateKu20Statements(ctx: OperationContext, year: number): Promise<OperationOutcome<KuStatementsPdfData>> {
+  const status = await loadKu20Status(ctx, year)
+  if (!status.ready) {
+    // Where a recipient lives is the owner's and admin's to read (ku20StatusForMember).
+    const shown = (await requireCompanyAdmin(ctx, '')) ? ku20StatusForMember(status) : status
+    return { ok: false, code: 'KU20_NOT_READY', details: { blockers: shown.blockers }, messageSv: shown.blockers.map((b) => b.message_sv).join(' ') }
+  }
+  const company = await companyIdentity(ctx)
+  return {
+    ok: true,
+    data: {
+      company: { name: company.name, org_number: company.org_number },
+      statements: ku20Statements({ income_year: year, recipients: status.recipients }),
+      generated_at: todayIsoStockholm(),
+    },
+  }
 }
 
 /** The KU20 file for a year, for an owner or administrator only (it carries full personnummer). */

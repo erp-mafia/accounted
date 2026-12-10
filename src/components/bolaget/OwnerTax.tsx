@@ -702,6 +702,12 @@ export function OwnerTax() {
             <a href={`/api/bolaget/owner-tax/ku20/${ku20.income_year}/file`}>{t('ku20_download')}</a>
           </Button>
         ) : null}
+        {/* SFL 34 kap. 3 §: each recipient is told by 31 January what the kontrolluppgift states. */}
+        {ku20.ready ? (
+          <Button variant="outline" asChild>
+            <a href={`/api/bolaget/owner-tax/ku20/${ku20.income_year}/statements`}>{t('ku20_statements_download')}</a>
+          </Button>
+        ) : null}
       </section>
 
       {/* One owner's K10 underlag. */}
