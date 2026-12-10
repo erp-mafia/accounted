@@ -825,6 +825,43 @@ describe('employee absence logins (pg)', () => {
     expect(unparsed).toBe('written')
   })
 
+  it("a write of the claim holds the request until it ends, and the claim covers only the request's own employee and company", async () => {
+    const id = await freshRequest()
+    const claimed = await runAsServiceRole((client) => decide(client, { request: id, actor: seed.member, action: 'claim' }))
+    const header = JSON.stringify({ 'x-accounted-absence-claim': `${id} ${claimed.decided_at}` })
+    const insertDay = `INSERT INTO public.salary_absence_days (company_id, employee_id, absence_date, absence_type, hours)
+                       VALUES ($1, $2, '2026-11-03', 'sick', 8)`
+
+    // The approval's write is under way, its transaction still open: a step a
+    // colleague takes on the request meanwhile waits for it (here until its
+    // lock timeout), so a reject can never miss a day that write registers.
+    const waited = await withUserContext(seed.member, async (client) => {
+      await client.query(`SELECT set_config('request.headers', $1, true)`, [header])
+      await client.query(insertDay, [seed.companyId, seed.employeeId])
+      return runAsServiceRole(async (colleague) => {
+        await colleague.query(`SET LOCAL lock_timeout = '200ms'`)
+        return expectRefused(colleague, `SELECT public.decide_employee_absence_request($1, $2, $3, 'reject')`, [
+          seed.companyId,
+          id,
+          seed.owner,
+        ])
+      })
+    })
+    expect(waited).toMatch(/lock timeout/)
+
+    // The claim names one employee's days in one company: the same day of
+    // another employee, or in another company, is refused.
+    const refused = await runAsServiceRole(async (client) => {
+      await client.query(`SELECT set_config('request.headers', $1, true)`, [header])
+      return {
+        colleague: await expectRefused(client, insertDay, [seed.companyId, seed.colleagueId]),
+        otherCompany: await expectRefused(client, insertDay, [seed.otherCompanyId, seed.employeeId]),
+      }
+    })
+    expect(refused.colleague).toMatch(/EMPLOYEE_ABSENCE_REQUEST_CLAIM_LOST/)
+    expect(refused.otherCompany).toMatch(/EMPLOYEE_ABSENCE_REQUEST_CLAIM_LOST/)
+  })
+
   it('an employee made inactive loses the login: the link is revoked and caller_has_employee_login says no', async () => {
     const leaverUser = await insertAuthUser()
     const leaverId = await insertEmployee(seed.companyId, seed.owner, 'Eva')
