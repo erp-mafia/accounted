@@ -119,6 +119,48 @@ describe('the 24-hour cap on a day (pg)', () => {
     expect(outcome.day).toEqual({ worked: 16, sick: 8 })
   })
 
+  it('the UPDATE leg of an upsert checks the replaced day as it is finally written', async () => {
+    // An ON CONFLICT that adds to the stored hours: the INSERT leg sees only
+    // the hours sent, so the UPDATE leg is the one that must hold the cap.
+    const addWorked = (hours: number): [string, unknown[]] => [
+      `INSERT INTO public.salary_worked_days (company_id, employee_id, work_date, hours)
+       VALUES ($1, $2, '2026-11-09', $3)
+       ON CONFLICT (employee_id, work_date) DO UPDATE SET hours = salary_worked_days.hours + EXCLUDED.hours`,
+      [companyId, employeeId, hours],
+    ]
+    const outcome = await onSession(async (attempt, client) => ({
+      worked: await attempt(...upsertWorked('2026-11-09', 8)),
+      sick: await attempt(...upsertAbsence('2026-11-09', 'sick', 8)),
+      add9: await attempt(...addWorked(9)),
+      add8: await attempt(...addWorked(8)),
+      day: await dayHours(client, '2026-11-09'),
+    }))
+    expect(outcome).toMatchObject({ worked: 'written', sick: 'written', add8: 'written' })
+    expect(outcome.add9).toMatch(/Total tid/)
+    expect(outcome.day).toEqual({ worked: 16, sick: 8 })
+  })
+
+  it('a multi-row upsert counts the rows it wrote before on the same date', async () => {
+    const both = (sick: number, vab: number): [string, unknown[]] => [
+      `INSERT INTO public.salary_absence_days (company_id, employee_id, absence_date, absence_type, hours)
+       VALUES ($1, $2, '2026-11-10', 'sick', $3), ($1, $2, '2026-11-10', 'vab', $4)
+       ON CONFLICT (employee_id, absence_date, absence_type) DO UPDATE SET hours = EXCLUDED.hours`,
+      [companyId, employeeId, sick, vab],
+    ]
+    const outcome = await onSession(async (attempt, client) => ({
+      worked: await attempt(...upsertWorked('2026-11-10', 10)),
+      over: await attempt(...both(8, 7)),
+      within: await attempt(...both(8, 6)),
+      replacedOver: await attempt(...both(9, 6)),
+      replacedWithin: await attempt(...both(4, 10)),
+      day: await dayHours(client, '2026-11-10'),
+    }))
+    expect(outcome).toMatchObject({ worked: 'written', within: 'written', replacedWithin: 'written' })
+    expect(outcome.over).toMatch(/Total tid/)
+    expect(outcome.replacedOver).toMatch(/Total tid/)
+    expect(outcome.day).toEqual({ worked: 10, sick: 4, vab: 10 })
+  })
+
   it('a new day, a new absence type and a plain update are counted as before', async () => {
     const outcome = await onSession(async (attempt, client) => ({
       sick: await attempt(...upsertAbsence('2026-11-05', 'sick', 8)),
