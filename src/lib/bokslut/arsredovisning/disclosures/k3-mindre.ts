@@ -21,6 +21,13 @@ import type { K3TransitionForYear } from '@/lib/bokslut/k3-transition/transition
 import { k3TransitionIssue } from '../eligibility'
 import type { DisclosureContext, DisclosureRequirement } from './types'
 
+/**
+ * Where an answer on departures given by mistake is changed in the one-page
+ * view: its K3 editor, which saves with its own button. The nine steps ask
+ * it in Noter and name that place instead (flow/issues.ts, inFlowTerms).
+ */
+export const DEPARTURES_CHANGED_ON_ONE_PAGE = 'Har svaret getts av misstag, ändra det under K3-upplysningar och spara.'
+
 const K3 = ['k3'] as const
 const ALL_SIZES = ['smaller', 'larger'] as const
 
@@ -507,8 +514,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     // the answer: changed to the other deviation or to none, it is gone.
     unsupported: {
       code: 'AR-K3-NOTE-DEPARTURES-UNSUPPORTED',
-      message:
-        'En årsredovisning som avviker från K3:s allmänna råd får inte ange att den är upprättad enligt K3 (K3 punkt 1.4 och 1.6), och Accounteds K3-dokument anger alltid det. Upprätta årsredovisningen med redovisningskonsult eller revisor och lämna utkastet som PDF eller SIE-exporten av bokföringen som underlag. Har svaret getts av misstag, ändra det under K3-upplysningar och spara.',
+      message: `En årsredovisning som avviker från K3:s allmänna råd får inte ange att den är upprättad enligt K3 (K3 punkt 1.4 och 1.6), och Accounteds K3-dokument anger alltid det. Upprätta årsredovisningen med redovisningskonsult eller revisor och lämna utkastet som PDF eller SIE-exporten av bokföringen som underlag. ${DEPARTURES_CHANGED_ON_ONE_PAGE}`,
       when: (_ctx, answer) => answer.applies === true && answer.choice === 'allmant_rad',
     },
     render: (_ctx, answer) => text(answer),

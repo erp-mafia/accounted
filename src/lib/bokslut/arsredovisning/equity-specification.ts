@@ -46,6 +46,7 @@ import type { TrialBalanceRow } from '@/types'
 import type { EgetKapitalForandring } from '@/lib/bokslut/ixbrl/types'
 import { formatCurrency } from '@/lib/utils'
 import {
+  PREVIOUS_YEAR_EQUITY_STATED_ON_ONE_PAGE,
   PREVIOUS_YEAR_EQUITY_UNSTATED_CODE,
   PREVIOUS_YEAR_EQUITY_UNTIED_CODE,
   statedEquityRowsSum,
@@ -1363,7 +1364,7 @@ export interface BalanceFileEquityIssue {
 export function balanceFileEquityIssues(spec: EquitySpecification | null | undefined): BalanceFileEquityIssue[] {
   const year = spec?.previous
   if (spec?.placement !== 'separate_statement' || !year?.balance_file) return []
-  const where = 'under K3-upplysningarna: Jämförelseårets förändringar i eget kapital'
+  const where = PREVIOUS_YEAR_EQUITY_STATED_ON_ONE_PAGE
   return year.balance_file.posts.flatMap((post): BalanceFileEquityIssue[] => {
     if (post.stated && !post.stated.ties) {
       return [

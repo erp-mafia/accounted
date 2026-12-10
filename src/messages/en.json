@@ -16777,8 +16777,6 @@
       "saving": "Saving…",
       "not_saved": "Something is not saved. Correct the marked field.",
       "not_saved_retry": "Something is not saved. Click outside the field to try again.",
-      "k3_unsaved": "Save the answers to the K3 questions before you approve.",
-      "previous_equity_action": "State the changes",
       "save_failed": "Could not save."
     },
     "directors_report": {
@@ -16824,19 +16822,34 @@
       "equity": {
         "title": "Changes in equity",
         "total": "Total",
-        "separate": "Printed as a statement of its own with both years, not in the directors' report."
+        "separate": "Printed as a statement of its own with both years, not in the directors' report.",
+        "separate_switch": "Separate statement",
+        "separate_label": "Show the changes in equity as a statement of its own instead of in the management report",
+        "previous_action": "State the changes",
+        "previous_blocked": "The comparison year’s changes in equity are not saved: the rows of a post must add up to what the file does not show."
       },
       "disposition": {
         "title": "Appropriation of profit",
         "change": "Change in step 5"
       },
       "k3": {
-        "title": "K3 disclosures",
-        "change": "Change in step 6",
-        "open": "{count, plural, one {# K3 question for the directors’ report is unanswered. It is answered in step 6.} other {# K3 questions for the directors’ report are unanswered. They are answered in step 6.}}"
+        "title": "K3 disclosures"
       },
       "saving": "Saving…",
       "not_saved": "The text is not saved. Click outside the field to try again."
+    },
+    "k3_questions": {
+      "write_text": "Write the text the annual report should say.",
+      "prints": "Prints as “{text}”",
+      "confirm_missing": "Tick the box before you approve the step.",
+      "to_question": "Go to the question",
+      "leasing_hint": "The leasing paragraph follows the books. Finance leases are kept in the lease register.",
+      "source": {
+        "contract_revenue": "Open work in progress",
+        "development_model": "Open bookkeeping settings",
+        "asset_register": "Open the fixed asset register",
+        "leasing": "Open the lease register"
+      }
     },
     "signatures": {
       "lead": "The board signs with BankID or on paper. Whoever signs must be an ordinary board member or the managing director.",
