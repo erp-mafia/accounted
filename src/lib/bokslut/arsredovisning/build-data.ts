@@ -8,7 +8,6 @@ import { listAssets } from '@/lib/bokslut/assets/asset-service'
 import { registerWriteDownsByAccount, writeDownMovement } from '@/lib/bokslut/assets/value-adjustments'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { LATENT_TAX_DEFAULT_RATE } from '@/lib/bokslut/tax-provision/latent-tax-calculator'
-import type { DeferredTaxMovement } from '@/lib/bokslut/tax-provision/deferred-tax-service'
 import { roundOre } from '@/lib/money'
 import { pickPreviousFiscalPeriod } from '@/lib/core/bookkeeping/period-service'
 import {
@@ -41,10 +40,10 @@ import {
 import { applyNoteOverrides, normalizeNoteOverrides } from './note-overrides'
 import {
   buildK3RedovisningsPrinciper,
-  buildUppskjutenSkattNot,
   depreciatesPerComponent,
   depreciationPrincipleAssets,
 } from './k3-noter-builder'
+import { loadK3DeferredTaxState, type K3DeferredTaxState } from './k3-deferred-tax'
 import {
   buildRollforward,
   depreciationPrincipleLines,
@@ -89,7 +88,7 @@ import {
   noteAsset,
 } from './asset-note-figures'
 import { k2EquityPosts, loadEquityEntries, loadEquitySpecification } from './equity-specification'
-import { K3_SPLITS, k3BrPostForAccount, k3EquityPosts, toK3Presentation } from './k3-presentation'
+import { k3BrPostForAccount, k3EquityPosts, toK3Presentation } from './k3-presentation'
 import { inYearOpeningWarnings, moveInYearOpenings, type InYearOpeningOutcome } from './in-year-opening'
 import { EQUITY_REQUIREMENT_ID, USER_CLASSIFIABLE_KINDS, type EquityMovementKind } from './equity-kinds'
 import {
@@ -182,8 +181,9 @@ export interface ShareCapital {
 /**
  * What a K3 report hands the model for the steps that need the size class
  * and the compliance profile (model.ts): the facts of the books for the
- * disclosure matrix, the user's answers, and what Accounted knows about the
- * previous year's framework (the first-K3-year check).
+ * disclosure matrix, the user's answers, what Accounted knows about the
+ * previous year's framework (the first-K3-year check), and the deferred tax
+ * the K3 scope checks hold against the balance sheet (k3-deferred-tax.ts).
  */
 export interface K3BuildContext {
   facts: Omit<DisclosureFacts, 'publicCompany'>
@@ -191,6 +191,7 @@ export interface K3BuildContext {
   previousYear: PreviousYearFramework
   /** The previous year holds no bookkeeping or only its ingående balans, or its figures could not be read: the size class cannot rest on them. */
   previousYearGap?: PreviousYearGap | null
+  deferredTax: K3DeferredTaxState
 }
 
 export interface ArsredovisningBuild {
@@ -658,12 +659,11 @@ export async function buildArsredovisningReport(
         shareCapitalRow !== null && equityRow !== null && shareCapitalRow > 0 && equityRow * 2 < shareCapitalRow,
       publicCompany: null,
     })
-    k3 = {
-      facts,
-      answers: k3DisclosureAnswers(narrative),
-      previousYear: await previousYearFrameworkOf(supabase, companyId, prevPeriodRow?.id ?? null),
-      previousYearGap,
-    }
+    const [previousYear, deferredTax] = await Promise.all([
+      previousYearFrameworkOf(supabase, companyId, prevPeriodRow?.id ?? null),
+      loadK3DeferredTaxState(supabase, companyId, period, tbFull.rows, k3Assets),
+    ])
+    k3 = { facts, answers: k3DisclosureAnswers(narrative), previousYear, previousYearGap, deferredTax }
   }
   const balansrakning = {
     assets: brRows.assets,
@@ -1832,84 +1832,6 @@ function managementLoansNote(
   return { note: { title: requirement.title, body }, error: null }
 }
 
-interface LatentTaxMovement {
-  /** Uppskjuten skatteskuld (the K3 post on 2240-2249), credit-positive. */
-  liability: DeferredTaxMovement
-  /** Uppskjuten skattefordran (the K3 post on 1370-1379), debit-positive. */
-  asset: DeferredTaxMovement
-  /** The year's uppskjuten skatt in the resultaträkning (8940-8949), a cost positive. */
-  expense: number
-}
-
-/** The balansräkning carries the post at the start or the end of the year. */
-function holdsBalance(post: DeferredTaxMovement): boolean {
-  return post.opening !== 0 || post.closing !== 0
-}
-
-const DEFERRED_TAX_EXPENSE_RANGE = { start: '8940', end: '8949' } as const
-
-/** The BAS ranges of a K3 balance sheet post (k3-presentation.ts K3_SPLITS). */
-function k3PostRanges(concept: string): ReadonlyArray<{ start: string; end: string }> {
-  const split = K3_SPLITS.find((row) => row.concept === concept)
-  if (!split) throw new Error(`Unknown K3 post ${concept}`)
-  return split.ranges
-}
-
-/**
- * Derive the uppskjuten-skatt movement from the current-period full trial
- * balance, on the same BAS ranges as the K3 balance sheet's own posts: the
- * uppskjuten skatteskuld (2240), the uppskjuten skattefordran (1370, a
- * deductible temporary difference or a recognised loss carried forward, K3
- * 29.19 and 29.29) and the year's uppskjuten skatt in the resultaträkning
- * (8940). Each post's change is its own closing less its opening, so the note
- * ties to the balansräkning whichever side the year's deferred tax moved.
- *
- * Returns `movement: null` when the company has no such activity at all,
- * which is the normal case: a balance only appears when the K3 deferred tax
- * was posted (commit_deferred_tax books 8940 against 2240 and 1370), or from
- * legacy postings and imported history. Both the redovisningsprinciper
- * paragraph and the "Uppskjutna skatter" note are driven by this one result,
- * so they can never disagree about whether deferred tax is recognised.
- *
- * `ok: false` means the figures could not be read at all; the caller warns
- * rather than blocking the document.
- */
-function deriveLatentTaxMovement(
-  tbFullRows: TrialBalanceRow[],
-): { ok: true; movement: LatentTaxMovement | null } | { ok: false } {
-  try {
-    const sum = (
-      ranges: ReadonlyArray<{ start: string; end: string }>,
-      pick: (row: TrialBalanceRow) => number,
-    ) =>
-      roundOre(
-        tbFullRows
-          .filter((row) => ranges.some((range) => row.account_number >= range.start && row.account_number <= range.end))
-          .reduce((total, row) => total + pick(row), 0),
-      )
-    const balance = (ranges: ReadonlyArray<{ start: string; end: string }>, side: 'debit' | 'credit'): DeferredTaxMovement => {
-      const sign = side === 'debit' ? 1 : -1
-      const opening = sum(ranges, (row) => sign * ((row.opening_debit || 0) - (row.opening_credit || 0)))
-      const closing = sum(ranges, (row) => sign * ((row.closing_debit || 0) - (row.closing_credit || 0)))
-      return { opening, change: roundOre(closing - opening), closing }
-    }
-    const liability = balance(k3PostRanges('UppskjutenSkatteskuld'), 'credit')
-    const asset = balance(k3PostRanges('UppskjutenSkattefordran'), 'debit')
-    const expense = sum([DEFERRED_TAX_EXPENSE_RANGE], (row) => (row.period_debit || 0) - (row.period_credit || 0))
-    if (!holdsBalance(liability) && !holdsBalance(asset) && expense === 0) {
-      return { ok: true, movement: null }
-    }
-    return { ok: true, movement: { liability, asset, expense } }
-  } catch {
-    return { ok: false }
-  }
-}
-
-/** Which deferred tax posts the balansräkning carries: none when only 8940 moved. */
-function latentTaxSides(movement: LatentTaxMovement): { liability: boolean; asset: boolean } {
-  return { liability: holdsBalance(movement.liability), asset: holdsBalance(movement.asset) }
-}
-
 /**
  * True when the balansräkning carries an anläggningstillgång that the
  * company's OWN chart of accounts names as leased.
@@ -1954,7 +1876,6 @@ function hasCapitalizedLeaseAsset(tbFullRows: TrialBalanceRow[]): boolean {
 /**
  * Build the K3 note set (BFNAR 2012:1). Differs from K2 in:
  *   - Verbose redovisningsprinciper covering all K3 measurement principles
- *   - A separate "Uppskjutna skatter" note showing 2240 movement
  *   - The Avskrivningar note gives a component asset's useful lives per
  *     component (K3 17.4), and the anläggningstillgångar note has
  *     balanserade utgifter för utvecklingsarbeten as a post of its own
@@ -1965,12 +1886,8 @@ function hasCapitalizedLeaseAsset(tbFullRows: TrialBalanceRow[]): boolean {
  * mandates the share-capital disclosure for AB.
  *
  * tbFullRows MUST be the FULL current-period trial balance (tbFull.rows:
- * opening balances included, year-end closing entries NOT excluded). The
- * uppskjutna-skatter note derives its BFNAR 2012:1 ch.29 opening balance,
- * movement, and closing balance for 2240/8940 from these rows; passing
- * tbPreClosing.rows would zero the opening balance and misstate the note.
- * The K3 multiyear snapshot test pins a non-zero 2240 opening balance to
- * guard this contract.
+ * opening balances included, year-end closing entries NOT excluded): the
+ * notes read balances at the balansdag from these rows.
  */
 async function buildK3Noter(
   supabase: SupabaseClient,
@@ -2017,33 +1934,13 @@ async function buildK3Noter(
   // read as the Avskrivningar note below reads the register.
   const assets = assetsResult as Asset[]
   const hasComponents = depreciatesPerComponent(assets, periodStartIso, periodEndIso)
-  // The deferred-tax figures are derived BEFORE note 1 is built, even though
-  // the "Uppskjutna skatter" note is emitted further down as note 4: the
-  // redovisningsprinciper paragraph has to describe the same reality that
-  // note discloses. One derivation feeds both, so no code path can produce a
-  // policy paragraph denying a split the following note then discloses.
-  const latentTax = deriveLatentTaxMovement(tbFullRows)
-  if (!latentTax.ok) {
-    warnings.push(
-      'Uppskjutna skatter-noten kunde inte beräknas automatiskt. Kontrollera kontona 2240, 1370 och 8940 och kör om bokslutet.',
-    )
-  }
-  const latentTaxMovement = latentTax.ok ? latentTax.movement : null
   // Leased assets on the balance sheet contradict the blanket "all leases are
-  // operational" simplification, so the same trial balance that decides the
-  // deferred-tax wording also decides the leasing wording.
+  // operational" simplification, so the trial balance decides the leasing
+  // wording.
   const hasCapitalizedLease = hasCapitalizedLeaseAsset(tbFullRows)
   notes.push(
     buildK3RedovisningsPrinciper({
       hasComponents,
-      // A read failure may not print an affirmative denial: it degrades to
-      // the going-forward policy, and the warning above tells the user.
-      deferredTax: !latentTax.ok
-        ? 'unknown'
-        : latentTaxMovement !== null
-          ? 'recognized'
-          : 'none',
-      deferredTaxSides: latentTaxMovement ? latentTaxSides(latentTaxMovement) : undefined,
       hasCapitalizedLease,
       holdsLand: assets.some((a) => !a.disposed_at && a.category === 'land'),
     }),
@@ -2145,23 +2042,10 @@ async function buildK3Noter(
   const financialNote = buildFinancialFixedAssetsNote(tbFullRows, notes.length + 1)
   if (financialNote) notes.push(financialNote)
 
-  // 4. Uppskjutna skatter. K3 ch.29: the opening, movement and closing of
-  // the uppskjuten skatteskuld and the uppskjuten skattefordran, and the
-  // year's uppskjuten skatt. The figures were derived above
-  // (deriveLatentTaxMovement) so that note 1 and this note tell the same
-  // story; a null movement means no 2240, 1370 or 8940 activity exists and
-  // the note is omitted.
-  if (latentTaxMovement) {
-    const sides = latentTaxSides(latentTaxMovement)
-    notes.push(
-      buildUppskjutenSkattNot({
-        noteNumber: notes.length + 1,
-        liability: sides.liability ? latentTaxMovement.liability : null,
-        asset: sides.asset ? latentTaxMovement.asset : null,
-        expense: latentTaxMovement.expense,
-      }),
-    )
-  }
+  // 4. Uppskjuten skatt has no note: the amounts, their changes and the
+  // differences behind them are disclosures of a större företag only (ÅRL
+  // 5 kap. 36 §, K3 29.34-29.36; k3-deferred-tax.ts). The balance sheet
+  // carries the posts and note 1 the principle.
 
   // 5. Medelantal anställda: FTE-weighted average per ÅRL 5:20 §, or the
   // manual figure on arsredovisning_narratives when set. The note is

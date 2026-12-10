@@ -17,6 +17,9 @@ import {
   buildingTaxAdjustment,
   deductedBeforePlanOf,
   isTaxRealProperty,
+  realPropertyOnTaxPlan,
+  realPropertyWithLaterTaxPlan,
+  realPropertyWithoutTaxPlan,
   takesTaxPlan,
   taxPlanForYear,
   taxValueAt,
@@ -143,23 +146,23 @@ export interface BuildingTemporaryDifference {
  * tax plan, for the K3 deferred tax: the carrying amount at the balansdag
  * (carryingAmountAt: per component for a component asset) against the tax
  * value (mark at cost, the rest on its tax plan). Assets without a tax plan
- * are left out: their tax value is not known.
+ * for the year are left out: with no plan stated their tax value is not
+ * known (realPropertyWithoutTaxPlan names them), and a plan stated after the
+ * year was closed does not reach it (taxPlanForYear).
  */
 export async function loadBuildingTemporaryDifferences(
   supabase: SupabaseClient,
   companyId: string,
   period: Pick<FiscalPeriod, 'id' | 'period_start' | 'period_end'>,
-  /** The first day of the fiscal year the figures belong to, for which plans reach it (default period_start). */
-  options: { yearStart?: string } = {},
+  options: {
+    /** The first day of the fiscal year the figures belong to, for which plans reach it (default period_start). */
+    yearStart?: string
+    /** The register as the caller already read it (listAssets); read here when absent. */
+    assets?: readonly Asset[]
+  } = {},
 ): Promise<BuildingTemporaryDifference[]> {
   const yearStart = options.yearStart ?? period.period_start
-  const assets = (await listAssets(supabase, companyId)).filter(
-    (asset) =>
-      isTaxRealProperty(asset) &&
-      asset.acquisition_date <= period.period_end &&
-      !(asset.disposed_at && asset.disposed_at <= period.period_end) &&
-      taxPlanForYear(asset, yearStart) !== null,
-  )
+  const assets = realPropertyOnTaxPlan(options.assets ?? (await listAssets(supabase, companyId)), period, yearStart)
   if (assets.length === 0) return []
   const [carrying, bookBeforePlans] = await Promise.all([
     loadCarryingAmountsAt(supabase, companyId, assets, period.period_end),
@@ -234,6 +237,64 @@ async function taxPlanReachesFrom(supabase: SupabaseClient, companyId: string): 
     .sort()
   const last = done[done.length - 1]
   return last ? addDaysIso(last, 1) : null
+}
+
+/**
+ * A plan stated now reaches the fiscal year (taxPlanReachesFrom): neither
+ * the year nor a later one is closed, locked or behind the company lock
+ * date. Such a year still takes the year-end's inputs and postings too.
+ */
+export async function taxPlanReachesYear(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: Pick<FiscalPeriod, 'period_start'>,
+): Promise<boolean> {
+  const from = await taxPlanReachesFrom(supabase, companyId)
+  return from === null || from <= period.period_start
+}
+
+/**
+ * The real property the K3 deferred tax waits on a tax plan for: held on
+ * the balansdag with no plan stated at all (realPropertyWithoutTaxPlan), in
+ * a year a plan stated now reaches. The one definition for the year-end's
+ * warning (buildDeferredTaxProposal) and the K3 årsredovisning
+ * (k3-deferred-tax.ts). A year no plan can reach any more keeps the
+ * declaration it was filed with: without a plan it had no INK2S 4.9
+ * adjustment for the asset (loadBuildingTaxAdjustment), so the book
+ * depreciation stood as the deduction and there is no plan left to wait
+ * for. A plan stated after that does not reach the year either, also once
+ * it is opened again (taxPlanForYear), so the asset waits on nothing there.
+ */
+export async function realPropertyAwaitingTaxPlan<A extends Asset>(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: Pick<FiscalPeriod, 'period_start' | 'period_end'>,
+  assets: readonly A[],
+): Promise<A[]> {
+  const planless = realPropertyWithoutTaxPlan(assets, period)
+  if (planless.length === 0) return []
+  return (await taxPlanReachesYear(supabase, companyId, period)) ? planless : []
+}
+
+/**
+ * The real property whose stated tax plan applies from a later year
+ * (realPropertyWithLaterTaxPlan), in a year a plan stated now reaches: the
+ * one definition for the year-end's warning (buildDeferredTaxProposal) and
+ * the K3 årsredovisning's (k3-deferred-tax.ts), both laterTaxPlanWarning.
+ * The year was out of the plan's reach (closed, locked or behind the lock
+ * date) when the plan was stated and is within reach again, so a plan meant
+ * for it can be removed and stated again. A year still out of reach keeps
+ * the declaration it was filed with, and nothing is said.
+ */
+export async function reachableRealPropertyWithLaterTaxPlan<A extends Asset>(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: Pick<FiscalPeriod, 'period_start' | 'period_end'>,
+  assets: readonly A[],
+): Promise<A[]> {
+  const later = realPropertyWithLaterTaxPlan(assets, period)
+  if (later.length === 0) return []
+  return (await taxPlanReachesYear(supabase, companyId, period)) ? later : []
 }
 
 /**

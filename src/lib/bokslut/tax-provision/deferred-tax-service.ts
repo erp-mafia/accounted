@@ -1,8 +1,10 @@
 /**
  * Uppskjuten skatt for one K3 fiscal year (BFNAR 2012:1 kap. 29): the
  * user's inputs, the proposal the year-end wizard shows, the posting, and the
- * movements the K3 note on uppskjuten skatt reads. The arithmetic is in
- * deferred-tax.ts.
+ * posted items per kind. The K3 årsredovisning holds the balance sheet
+ * against the closing the step computes for the year now
+ * (computeDeferredTaxItems; arsredovisning/k3-deferred-tax.ts). The
+ * arithmetic is in deferred-tax.ts.
  *
  * The temporary differences:
  *   - a tax loss carried forward (the year's closing underskott from the
@@ -26,6 +28,7 @@ import { postingPort } from '@/lib/posting/port'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { codedRefusal } from '@/lib/errors/refusal'
 import { roundOre } from '@/lib/money'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { ProposedDisposition } from '../types'
 import { BOLAGSSKATT_RATE } from './bolagsskatt-calculator'
 import {
@@ -40,8 +43,15 @@ import {
   type DeferredTaxKind,
   type TemporaryDifferenceInput,
 } from './deferred-tax'
-import { loadBuildingTemporaryDifferences } from '@/lib/bokslut/assets/building-tax-service'
-import type { JournalEntry } from '@/types'
+import { deferredTaxPostingYears } from './deferred-tax-postings'
+import { listAssets } from '@/lib/bokslut/assets/asset-service'
+import {
+  loadBuildingTemporaryDifferences,
+  reachableRealPropertyWithLaterTaxPlan,
+  realPropertyAwaitingTaxPlan,
+} from '@/lib/bokslut/assets/building-tax-service'
+import type { MissingClosingRate } from '@/lib/bookkeeping/currency-revaluation'
+import type { Asset, FiscalPeriod, JournalEntry } from '@/types'
 
 export const ManualDifferenceSchema = z.object({
   label: z.string().trim().min(1).max(200),
@@ -93,8 +103,52 @@ export class DeferredTaxNotApplicableError extends Error {
   }
 }
 
+/**
+ * The deferred tax refused while a closing rate the close needs is missing
+ * (requireClosingRatesForDeferredTax), before anything is posted. The
+ * Swedish names each currency and the balansdag; messageEn is the English.
+ */
+export class DeferredTaxClosingRateMissingError extends Error {
+  readonly code = 'DEFERRED_TAX_CLOSING_RATE_MISSING'
+  readonly messageEn: string
+  constructor(readonly missingRates: readonly MissingClosingRate[]) {
+    super(closingRateMissingSv(missingRates))
+    this.messageEn = closingRateMissingEn(missingRates)
+    this.name = 'DeferredTaxClosingRateMissingError'
+  }
+}
+
+/**
+ * Said in the dispositions proposal while a closing rate is missing
+ * (closingRatesMissingForDeferredTax): the deferred tax shown leaves out the
+ * revaluation of that currency, and the step posts it once the rate is
+ * published (DeferredTaxClosingRateMissingError).
+ */
+export function deferredTaxClosingRateWarning(missing: readonly MissingClosingRate[]): string {
+  const currencies = missing.map((rate) => rate.currency).join(', ')
+  const one = missing.length === 1
+  return `Ingen valutakurs från Riksbanken finns för ${missingRatesSv(missing)}, så den uppskjutna skatten i förslaget räknas utan omräkningen av poster i ${currencies} (K3 30.3). Den kan bokföras först när ${one ? 'kursen är publicerad' : 'kurserna är publicerade'}.`
+}
+
+/** Each missing closing rate as "EUR per 2025-12-31". */
+function missingRatesSv(missing: readonly MissingClosingRate[]): string {
+  return missing.map((rate) => `${rate.currency} per ${rate.date}`).join(', ')
+}
+
+function closingRateMissingSv(missing: readonly MissingClosingRate[]): string {
+  const rates = missingRatesSv(missing)
+  const one = missing.length === 1
+  return `Ingen valutakurs från Riksbanken finns för ${rates}. Bokslutet räknar om poster i utländsk valuta till ${one ? 'den kursen' : 'de kurserna'} (K3 30.3) och kan inte göras utan ${one ? 'den' : 'dem'}, och den uppskjutna skatten räknas med det underskott som bokslutet lämnar. Ingenting har bokförts: försök igen när ${one ? 'kursen är publicerad' : 'kurserna är publicerade'}.`
+}
+
+function closingRateMissingEn(missing: readonly MissingClosingRate[]): string {
+  const rates = missing.map((rate) => `${rate.currency} on ${rate.date}`).join(', ')
+  const one = missing.length === 1
+  return `No Riksbanken exchange rate is available for ${rates}. The year-end close revalues items in foreign currency at ${one ? 'that rate' : 'those rates'} (K3 30.3) and cannot run without ${one ? 'it' : 'them'}, and the deferred tax is computed with the tax loss the close leaves. Nothing was posted: try again once Riksbanken has published ${one ? 'it' : 'them'}.`
+}
+
 /** The year's inputs, and whether the user has saved any for the year. */
-async function readAssessment(
+export async function readDeferredTaxAssessment(
   supabase: SupabaseClient,
   companyId: string,
   fiscalPeriodId: string,
@@ -124,7 +178,7 @@ export async function loadDeferredTaxAssessment(
   companyId: string,
   fiscalPeriodId: string,
 ): Promise<DeferredTaxAssessment> {
-  return (await readAssessment(supabase, companyId, fiscalPeriodId)).assessment
+  return (await readDeferredTaxAssessment(supabase, companyId, fiscalPeriodId)).assessment
 }
 
 export async function saveDeferredTaxAssessment(
@@ -194,7 +248,7 @@ export async function deferredTaxBalances(
 /** What the year's deferred tax is computed from, for the wizard. */
 export interface DeferredTaxSnapshot {
   rate: number
-  /** The year's closing underskott from the bolagsskatt computation. */
+  /** The year's closing underskott from the bolagsskatt computation, as the close leaves it (closingDeficitAfterClose). */
   closingDeficit: number
   assessment: DeferredTaxAssessment
   items: DeferredTaxItem[]
@@ -210,16 +264,44 @@ export interface DeferredTaxSnapshot {
    * booked by hand, last year's loss) back through 8940 unasked.
    */
   needsInputs: boolean
+  /**
+   * The register's buildings, förbättringsutgifter på annans fastighet and
+   * markanläggningar held on the balansdag with no tax plan stated, in a
+   * year a plan stated now reaches, by name: left out of the items, since
+   * their tax value is not known (realPropertyAwaitingTaxPlan). The K3
+   * årsredovisning refuses the year while any is (eligibility.ts).
+   */
+  withoutTaxPlan: string[]
+  /**
+   * The same kinds of asset whose stated tax plan starts after the year, in
+   * a year a plan stated now reaches (reachableRealPropertyWithLaterTaxPlan),
+   * by name: the year is computed without the plan. A warning only, in the
+   * year-end and in the K3 årsredovisning (laterTaxPlanWarning).
+   */
+  laterTaxPlan: string[]
 }
 
 /**
  * The year's closing underskott from the bolagsskatt computation: a negative
  * taxable result after the deficit brought forward (INK2S 4.14 a) rolls into
- * the next year (IL 40 kap.).
+ * the next year (IL 40 kap.). The deferred tax reads it as the close leaves
+ * it, through closingDeficitAfterClose.
  */
 export function closingDeficitOf(bolagsskatt: ProposedDisposition | null | undefined): number {
   const taxable = Number((bolagsskatt?.computation as { taxableResult?: unknown } | undefined)?.taxableResult)
   return Number.isFinite(taxable) && taxable < 0 ? roundOre(-taxable) : 0
+}
+
+/**
+ * The year-end's word, before anything is booked, on the assets the deferred
+ * tax leaves out for want of a tax plan (DeferredTaxSnapshot.withoutTaxPlan):
+ * the K3 årsredovisning refuses the year while any waits on one. A plan
+ * stated once the year is closed, locked or behind the lock date reaches
+ * only a later year, and the year is declared without it.
+ */
+export function deferredTaxWithoutTaxPlanWarning(names: readonly string[]): string {
+  const them = names.length === 1 ? 'tillgången' : 'tillgångarna'
+  return `Skattemässig avskrivningsplan saknas för ${names.join(', ')}, så ${them} ingår inte i den uppskjutna skatten: utan planen är det skattemässiga värdet okänt (K3 29.15 och 29.17), och med det den temporära skillnaden (29.14). Ange planen på tillgången under Anläggningstillgångar innan dispositionerna bokförs. En plan som anges efter att räkenskapsåret har stängts, låsts eller hamnat bakom låsdatumet gäller först från ett senare räkenskapsår.`
 }
 
 /** The temporary differences of the year (see the module comment). */
@@ -252,6 +334,40 @@ export function deferredTaxItems(
 }
 
 /**
+ * The year's deferred tax items as the step computes them, before the
+ * ledger: the register's real property on its tax plan, a recognised loss
+ * and the differences entered by hand (deferredTaxItems), and their net
+ * closing. buildDeferredTaxProposal measures the change against the ledger;
+ * the K3 årsredovisning holds the balance sheet against the closing
+ * (arsredovisning/k3-deferred-tax.ts). Without the year, the register adds
+ * nothing.
+ */
+export async function computeDeferredTaxItems(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: Pick<FiscalPeriod, 'id' | 'period_start' | 'period_end'> | null,
+  input: { assessment: DeferredTaxAssessment; closingDeficit: number; assets: readonly Asset[] },
+): Promise<{ closingDeficit: number; items: DeferredTaxItem[]; closing: number }> {
+  const buildings = period
+    ? await loadBuildingTemporaryDifferences(supabase, companyId, period, { assets: input.assets })
+    : []
+  const closingDeficit = roundOre(Math.max(0, input.closingDeficit))
+  const items = deferredTaxItems(
+    input.assessment,
+    closingDeficit,
+    BOLAGSSKATT_RATE,
+    buildings.map((building) => ({
+      kind: 'building' as const,
+      label: building.name,
+      nature: 'asset' as const,
+      carryingAmount: building.carryingAmount,
+      taxValue: building.taxValue,
+    })),
+  )
+  return { closingDeficit, items, closing: closingDeferredTax(items) }
+}
+
+/**
  * The deferred tax disposition for the year, or null in a K2 year. The
  * proposal carries the snapshot so the wizard can show the items; a zero
  * change still answers the snapshot (nothing to post).
@@ -265,11 +381,12 @@ export async function buildDeferredTaxProposal(
   supabase: SupabaseClient,
   companyId: string,
   fiscalPeriodId: string,
-  options: { closingDeficit: number },
+  /** closingDeficit: the year's closing underskott as the close leaves it (closingDeficitAfterClose), read for a K3 year only. */
+  options: { closingDeficit: () => Promise<number> },
 ): Promise<{ proposal: ProposedDisposition | null; snapshot: DeferredTaxSnapshot } | null> {
   if ((await frameworkForYear(supabase, companyId, fiscalPeriodId)) !== 'k3') return null
-  const [{ assessment, saved }, balances, period] = await Promise.all([
-    readAssessment(supabase, companyId, fiscalPeriodId),
+  const [{ assessment, saved }, balances, period, yearDeficit] = await Promise.all([
+    readDeferredTaxAssessment(supabase, companyId, fiscalPeriodId),
     deferredTaxBalances(supabase, companyId, fiscalPeriodId),
     supabase
       .from('fiscal_periods')
@@ -281,22 +398,14 @@ export async function buildDeferredTaxProposal(
         if (error) throw new Error(`Kunde inte läsa räkenskapsåret: ${error.message}`)
         return data as { id: string; period_start: string; period_end: string } | null
       }),
+    options.closingDeficit(),
   ])
-  const buildings = period ? await loadBuildingTemporaryDifferences(supabase, companyId, period) : []
-  const closingDeficit = roundOre(Math.max(0, options.closingDeficit))
-  const items = deferredTaxItems(
-    assessment,
-    closingDeficit,
-    BOLAGSSKATT_RATE,
-    buildings.map((building) => ({
-      kind: 'building' as const,
-      label: building.name,
-      nature: 'asset' as const,
-      carryingAmount: building.carryingAmount,
-      taxValue: building.taxValue,
-    })),
-  )
-  const closing = closingDeferredTax(items)
+  const assets = period ? await listAssets(supabase, companyId) : []
+  const [{ closingDeficit, items, closing }, awaitingPlan, laterPlan] = await Promise.all([
+    computeDeferredTaxItems(supabase, companyId, period, { assessment, closingDeficit: yearDeficit, assets }),
+    period ? realPropertyAwaitingTaxPlan(supabase, companyId, period, assets) : Promise.resolve([]),
+    period ? reachableRealPropertyWithLaterTaxPlan(supabase, companyId, period, assets) : Promise.resolve([]),
+  ])
   const posting = deferredTaxPosting(balances, closing)
   const ledgerHolds = Math.abs(balances.liability) >= 0.005 || Math.abs(balances.asset) >= 0.005
   const snapshot: DeferredTaxSnapshot = {
@@ -308,6 +417,8 @@ export async function buildDeferredTaxProposal(
     closing: posting.closing,
     change: posting.change,
     needsInputs: !saved && ledgerHolds,
+    withoutTaxPlan: awaitingPlan.map((asset) => asset.name),
+    laterTaxPlan: laterPlan.map((asset) => asset.name),
   }
   if (snapshot.needsInputs || posting.lines.length === 0) return { proposal: null, snapshot }
   return {
@@ -344,7 +455,7 @@ export async function postDeferredTax(
   companyId: string,
   userId: string,
   period: { id: string; period_end: string },
-  options: { closingDeficit: number },
+  options: { closingDeficit: () => Promise<number> },
 ): Promise<JournalEntry | null> {
   const built = await buildDeferredTaxProposal(supabase, companyId, period.id, options)
   if (!built) throw new DeferredTaxNotApplicableError()
@@ -387,11 +498,13 @@ export interface DeferredTaxMovement {
   closing: number
 }
 
+/** The deferred tax per kind the posted items hold at the start and at the end of a year. */
+export type DeferredTaxByKind = Array<{ kind: DeferredTaxKind; opening: number; closing: number }>
+
 /**
- * The year's movements in deferred tax for the K3 note (ÅRL 5:36 for
- * större företag, K3 29.34-29.35): 2240 and 1370 from the ledger, and per
- * kind from the posted items of this year and the latest earlier year. The
- * seam the K3 årsredovisning reads (K3 plan phase 1).
+ * The year's movements in deferred tax: 2240 and 1370 from the ledger, and
+ * per kind from the posted items (postedDeferredTaxByKind). The amounts and
+ * changes a större företag discloses (ÅRL 5 kap. 36 §, K3 29.34-29.35).
  */
 export async function deferredTaxMovements(
   supabase: SupabaseClient,
@@ -400,7 +513,7 @@ export async function deferredTaxMovements(
 ): Promise<{
   liability: DeferredTaxMovement
   asset: DeferredTaxMovement
-  byKind: Array<{ kind: DeferredTaxKind; opening: number; closing: number }>
+  byKind: DeferredTaxByKind
 }> {
   const balances = await deferredTaxBalances(supabase, companyId, fiscalPeriodId)
   const { data: period, error: periodError } = await supabase
@@ -411,31 +524,6 @@ export async function deferredTaxMovements(
     .maybeSingle()
   if (periodError) throw new Error(`Kunde inte läsa räkenskapsåret: ${periodError.message}`)
   const periodStart = (period as { period_start: string } | null)?.period_start ?? ''
-
-  const { data: rows, error } = await supabase
-    .from('deferred_tax_items')
-    .select('kind, deferred_tax, fiscal_period_id, fiscal_period:fiscal_periods!deferred_tax_items_fiscal_period_id_fkey(period_end), journal_entry:journal_entries!deferred_tax_items_journal_entry_id_fkey(status)')
-    .eq('company_id', companyId)
-  if (error) throw new Error(`Kunde inte läsa posterna för uppskjuten skatt: ${error.message}`)
-  type Row = {
-    kind: DeferredTaxKind
-    deferred_tax: number | string
-    fiscal_period_id: string
-    fiscal_period: { period_end: string } | { period_end: string }[] | null
-    journal_entry: { status: string } | { status: string }[] | null
-  }
-  const one = <T,>(value: T | T[] | null): T | null => (Array.isArray(value) ? value[0] ?? null : value)
-  const posted = ((rows ?? []) as Row[]).filter((row) => one(row.journal_entry)?.status === 'posted')
-  const thisYear = posted.filter((row) => row.fiscal_period_id === fiscalPeriodId)
-  const earlierEnds = posted
-    .map((row) => one(row.fiscal_period)?.period_end ?? '')
-    .filter((end) => end !== '' && end < periodStart)
-    .sort()
-  const latestEarlierEnd = earlierEnds[earlierEnds.length - 1]
-  const earlier = posted.filter((row) => latestEarlierEnd && one(row.fiscal_period)?.period_end === latestEarlierEnd)
-  const sumBy = (list: Row[], kind: DeferredTaxKind) =>
-    roundOre(list.filter((row) => row.kind === kind).reduce((sum, row) => sum + (Number(row.deferred_tax) || 0), 0))
-  const kinds: DeferredTaxKind[] = ['loss_carryforward', 'building', 'manual']
   const movement = (opening: number, closing: number): DeferredTaxMovement => ({
     opening,
     change: roundOre(closing - opening),
@@ -444,13 +532,62 @@ export async function deferredTaxMovements(
   return {
     liability: movement(balances.openingLiability, balances.liability),
     asset: movement(balances.openingAsset, balances.asset),
-    byKind: kinds
-      .map((kind) => ({
-        kind,
-        opening: sumBy(earlier, kind),
-        // A year with nothing posted keeps the latest earlier year's items.
-        closing: thisYear.length > 0 ? sumBy(thisYear, kind) : sumBy(earlier, kind),
-      }))
-      .filter((row) => row.opening !== 0 || row.closing !== 0),
+    byKind: await postedDeferredTaxByKind(supabase, companyId, { id: fiscalPeriodId, period_start: periodStart }),
   }
+}
+
+/**
+ * The deferred tax per kind the posted deferred tax vouchers carry
+ * (deferred_tax_items, written with the voucher by commit_deferred_tax): at
+ * the start of the year the items of the latest earlier year with a
+ * posting (deferredTaxPostingYears); at the end this year's when it has
+ * one, else those same earlier ones (the deferred tax did not move). A
+ * posting with no items closed the deferred tax at zero. A kind with nothing
+ * at either end is left out. Positive is a liability, negative an asset.
+ */
+export async function postedDeferredTaxByKind(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: { id: string; period_start: string },
+): Promise<DeferredTaxByKind> {
+  type Row = {
+    kind: DeferredTaxKind
+    deferred_tax: number | string
+    fiscal_period_id: string
+    fiscal_period: { period_end: string } | { period_end: string }[] | null
+    journal_entry: { status: string } | { status: string }[] | null
+  }
+  const [rows, postingYears] = await Promise.all([
+    fetchAllRows<Row>(({ from, to }) =>
+      supabase
+        .from('deferred_tax_items')
+        .select('kind, deferred_tax, fiscal_period_id, fiscal_period:fiscal_periods!deferred_tax_items_fiscal_period_id_fkey(period_end), journal_entry:journal_entries!deferred_tax_items_journal_entry_id_fkey(status)')
+        .eq('company_id', companyId)
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
+    deferredTaxPostingYears(supabase, companyId),
+  ])
+  const one = <T,>(value: T | T[] | null): T | null => (Array.isArray(value) ? value[0] ?? null : value)
+  const posted = rows.filter((row) => one(row.journal_entry)?.status === 'posted')
+  // A posted item is a posting of its year too, whatever its voucher looks like.
+  for (const row of posted) {
+    const end = one(row.fiscal_period)?.period_end
+    if (end && !postingYears.has(row.fiscal_period_id)) postingYears.set(row.fiscal_period_id, end)
+  }
+  const earlier = [...postingYears]
+    .filter(([, end]) => end < period.period_start)
+    .sort(([, a], [, b]) => (a < b ? -1 : a > b ? 1 : 0))
+  const openingYear = earlier.length > 0 ? earlier[earlier.length - 1][0] : null
+  const closingYear = postingYears.has(period.id) ? period.id : openingYear
+  const sumBy = (year: string | null, kind: DeferredTaxKind) =>
+    roundOre(
+      posted
+        .filter((row) => year !== null && row.fiscal_period_id === year && row.kind === kind)
+        .reduce((sum, row) => sum + (Number(row.deferred_tax) || 0), 0),
+    )
+  const kinds: DeferredTaxKind[] = ['loss_carryforward', 'building', 'manual']
+  return kinds
+    .map((kind) => ({ kind, opening: sumBy(openingYear, kind), closing: sumBy(closingYear, kind) }))
+    .filter((row) => row.opening !== 0 || row.closing !== 0)
 }

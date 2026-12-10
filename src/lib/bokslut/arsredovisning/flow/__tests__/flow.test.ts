@@ -9,6 +9,7 @@ import {
 import { PREVIOUS_YEAR_EQUITY_UNSTATED_CODE, PREVIOUS_YEAR_EQUITY_UNTIED_CODE } from '../../balance-file-equity'
 import { DISCLOSURE_REQUIREMENTS, disclosureIssues, type DisclosureEvaluation, type K3FirstYearStatus } from '../../disclosures'
 import { evaluateAnnualReportEligibility, type EvaluateAnnualReportEligibilityInput } from '../../eligibility'
+import type { K3DeferredTaxState } from '../../k3-deferred-tax'
 import { canonicalJson, fingerprintOf } from '../fingerprint'
 import {
   approvalConfirmations,
@@ -217,8 +218,9 @@ describe('issues on the nine steps', () => {
     const byStep = issuesByFlowStep([
       issue('AR-K3-STORRE-UNSUPPORTED', 'scope', 'error'),
       issue('AR-K3-FIRST-YEAR-UNSUPPORTED', 'scope', 'error'),
-      issue('AR-K3-TEMPORARY-DIFFERENCES-UNSUPPORTED', 'scope', 'error'),
       issue('AR-K3-CONSOLIDATION-UNSUPPORTED', 'scope', 'error'),
+      // Deferred tax the year-end has a way back for: no hold of this kind.
+      issue('AR-K3-DEFERRED-TAX-MISMATCH', 'scope', 'error'),
       issue('AR-K3-GOING-CONCERN-UNSUPPORTED', 'management_report', 'error'),
       issue('AR-K3-FAIR-VALUE-UNSUPPORTED', 'notes', 'error'),
       issue('AR-K2-LARGE-GROUP', 'scope', 'error'),
@@ -229,7 +231,6 @@ describe('issues on the nine steps', () => {
     expect(outsideSupport(byStep.company).map((open) => open.code)).toEqual([
       'AR-K3-STORRE-UNSUPPORTED',
       'AR-K3-FIRST-YEAR-UNSUPPORTED',
-      'AR-K3-TEMPORARY-DIFFERENCES-UNSUPPORTED',
       'AR-K3-CONSOLIDATION-UNSUPPORTED',
     ])
     expect(outsideSupport(byStep.directors_report).map((open) => open.code)).toEqual(['AR-K3-GOING-CONCERN-UNSUPPORTED'])
@@ -324,19 +325,32 @@ describe('a K3 check that finds the year outside what the K3 document covers', (
         }
       }
     }
-    const year = (profile: AnnualReportProfile, metrics: AnnualReportSizeMetrics, firstYear: K3FirstYearStatus, booked: string[]): EvaluateAnnualReportEligibilityInput => ({
+    // The deferred tax as the year-end left it: nothing, a balance it
+    // computed nothing for, a posting the computation has moved away from in
+    // a closed year, and real property waiting on a tax plan or with one that
+    // applies from a later year. Each has a way back in Accounted.
+    const noDeferredTax: K3DeferredTaxState = {
+      balanceSheet: { liability: 0, asset: 0 }, basis: 'inputs', computed: 0, access: { lockedThrough: null, year: null }, withoutTaxPlan: [], laterTaxPlan: [],
+    }
+    const deferredTaxStates: K3DeferredTaxState[] = [
+      noDeferredTax,
+      { ...noDeferredTax, basis: 'none', balanceSheet: { liability: 70_600, asset: 0 } },
+      { ...noDeferredTax, basis: 'posted', balanceSheet: { liability: 70_600, asset: 0 }, access: { lockedThrough: null, year: 'closed' } },
+      { ...noDeferredTax, withoutTaxPlan: ['Kontorshuset'], laterTaxPlan: ['Lagerhuset'] },
+    ]
+    const year = (profile: AnnualReportProfile, metrics: AnnualReportSizeMetrics, firstYear: K3FirstYearStatus, deferredTax: K3DeferredTaxState): EvaluateAnnualReportEligibilityInput => ({
       entityType: 'aktiebolag',
       framework: 'k3',
       periodStart: '2026-01-01',
       periodEnd: '2026-12-31',
       profile,
       metrics,
-      k3: { firstYear, deferredTaxBooked: booked, temporaryDifferenceHints: [] },
+      k3: { firstYear, temporaryDifferenceHints: [], deferredTax },
     })
-    const inputs = profiles.map((profile) => year(profile, sizes[0], 'not_first', []))
+    const inputs = profiles.map((profile) => year(profile, sizes[0], 'not_first', noDeferredTax))
     for (const metrics of sizes) {
       for (const firstYear of firstYears) {
-        for (const booked of [[], ['2240 Avsättningar för uppskjutna skatter']]) inputs.push(year(inScope, metrics, firstYear, booked))
+        for (const deferredTax of deferredTaxStates) inputs.push(year(inScope, metrics, firstYear, deferredTax))
       }
     }
 

@@ -39,7 +39,11 @@ function eligibility(framework: 'k2' | 'k3', year: typeof YEAR_2025, metrics: An
     ...year,
     profile,
     metrics,
-    k3: { firstYear: profile.previous_year_framework === null ? 'unknown' : 'not_first', deferredTaxBooked: [], temporaryDifferenceHints: [] },
+    k3: {
+      firstYear: profile.previous_year_framework === null ? 'unknown' : 'not_first',
+      temporaryDifferenceHints: [],
+      deferredTax: { balanceSheet: { liability: 0, asset: 0 }, basis: 'inputs' as const, computed: 0, access: { lockedThrough: null, year: null }, withoutTaxPlan: [], laterTaxPlan: [] },
+    },
   })
 }
 
@@ -129,7 +133,7 @@ describe("the size of a K3 year without the previous year's figures", () => {
       ...YEAR_2026,
       profile: emptyAnnualReportProfile('c', 'p'),
       metrics,
-      k3: { firstYear, deferredTaxBooked: [], temporaryDifferenceHints: [], previousYearGap },
+      k3: { firstYear, temporaryDifferenceHints: [], previousYearGap, deferredTax: { balanceSheet: { liability: 0, asset: 0 }, basis: 'inputs' as const, computed: 0, access: { lockedThrough: null, year: null }, withoutTaxPlan: [], laterTaxPlan: [] } },
     }).issues.filter((issue) => issue.code === 'AR-K3-SIZE-UNKNOWN' || issue.code === 'AR-K3-FIRST-YEAR-UNKNOWN')
   }
 

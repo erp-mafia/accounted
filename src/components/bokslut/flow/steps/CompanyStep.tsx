@@ -7,7 +7,11 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import type { AnnualReportComplianceIssue, AnnualReportProfile } from '@/lib/bokslut/arsredovisning/compliance-types'
+import type {
+  AnnualReportComplianceIssue,
+  AnnualReportIssueWayOut,
+  AnnualReportProfile,
+} from '@/lib/bokslut/arsredovisning/compliance-types'
 import {
   companyFactsAnswer,
   companyQuestionCodes,
@@ -33,6 +37,7 @@ import { useFlowSave } from '../use-flow-save'
 const COMPANY_SETTINGS = '/settings/company'
 const FISCAL_YEAR_SETTINGS = '/settings/fiscal-years'
 const BOOKKEEPING_SETTINGS = '/settings/bookkeeping'
+const ASSET_REGISTER = '/assets'
 
 /** An ISO date written out ("1 januari 2026"), read as the calendar date it names. */
 function longDate(iso: string, locale: string): string {
@@ -88,13 +93,13 @@ function CompanyDeviations({
   actionFor,
 }: {
   issues: readonly AnnualReportComplianceIssue[]
-  actionFor: (code: string) => SettingsAction | undefined
+  actionFor: (issue: AnnualReportComplianceIssue) => SettingsAction | undefined
 }) {
   if (issues.length === 0) return null
   return (
     <div className="space-y-2">
       {issues.map((issue, i) => (
-        <AttnLine key={`${issue.code}-${i}`} action={actionFor(issue.code)}>
+        <AttnLine key={`${issue.code}-${i}`} action={actionFor(issue)}>
           {issue.remediation ? `${issue.message} ${issue.remediation}` : issue.message}
         </AttnLine>
       ))}
@@ -114,7 +119,7 @@ export function CompanyStep() {
   const t = useTranslations('annualReportFlow.company')
   const tStudio = useTranslations('annualReportStudio')
   const locale = useLocale()
-  const { report, compliance, issues, tried, canWrite, lockedTitle } = useAnnualReportFlow()
+  const { report, compliance, issues, tried, canWrite, lockedTitle, periodId } = useAnnualReportFlow()
   const { saving, inFlight, saveCompliance } = useFlowSave({ failedTitle: t('save_failed') })
   const [factsOpened, setFactsOpened] = React.useState(false)
 
@@ -174,7 +179,25 @@ export function CompanyStep() {
   const groupSize =
     profile.parent_group_size === 'small' || profile.parent_group_size === 'large' ? profile.parent_group_size : null
 
-  const deviationAction = (code: string): SettingsAction | undefined => {
+  // The first step of a remediation that starts outside the årsredovisning:
+  // the year-end computes and posts the deferred tax, and in a year that
+  // cannot take it now, the lock date is moved or the year unlocked or
+  // opened again first, as the finding says.
+  const wayOutAction = (wayOut: AnnualReportIssueWayOut): SettingsAction => {
+    switch (wayOut) {
+      case 'lock_date':
+        return { label: t('action_lock_date'), href: BOOKKEEPING_SETTINGS }
+      case 'unlock_year':
+        return { label: t('action_unlock_year'), href: FISCAL_YEAR_SETTINGS }
+      case 'reopen_year':
+        return { label: t('action_reopen_year'), href: FISCAL_YEAR_SETTINGS }
+      case 'bokslut':
+        return { label: t('action_bokslut'), href: `/bookkeeping/year-end?period=${encodeURIComponent(periodId)}` }
+    }
+  }
+
+  const deviationAction = ({ code, way_out }: AnnualReportComplianceIssue): SettingsAction | undefined => {
+    if (way_out) return wayOutAction(way_out)
     if (code === 'AR-COMPANY-NAME' || code === 'AR-COMPANY-ORGNR') return { label: t('action_company'), href: COMPANY_SETTINGS }
     // A year outside what Accounted's K3 document covers is prepared by a redovisningskonsult
     // or revisor, as the finding says: from the SIE file.
@@ -187,6 +210,8 @@ export function CompanyStep() {
     if (code.startsWith('AR-FISCAL-PERIOD-')) return { label: t('action_fiscal_year'), href: FISCAL_YEAR_SETTINGS }
     // Every other K2 finding on this step is a reason the company may not use K2.
     if (code.startsWith('AR-K2-')) return { label: t('action_framework'), href: BOOKKEEPING_SETTINGS }
+    // The register holds the tax plans.
+    if (code === 'AR-K3-TAX-PLAN-MISSING' || code === 'AR-K3-TAX-PLAN-LATER-YEAR') return { label: t('action_assets'), href: ASSET_REGISTER }
     return undefined
   }
 

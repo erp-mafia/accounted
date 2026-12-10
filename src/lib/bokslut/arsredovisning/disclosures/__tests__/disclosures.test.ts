@@ -23,7 +23,6 @@ function facts(overrides: Partial<DisclosureFacts> = {}): DisclosureFacts {
     contractsInProgress: 0,
     shareholderLoans: 0,
     ownShares: false,
-    deferredTaxInBooks: { asset: 0, liability: 0, expense: 0 },
     buildingAssets: false,
     componentAssets: false,
     financialFixedAssets: false,
@@ -410,16 +409,12 @@ describe('collectDisclosureFacts', () => {
     expect(f.ownShares).toBe(true)
     expect(f.financialFixedAssets).toBe(true)
     expect(f.buildingAssets).toBe(true)
-    expect(f.deferredTaxInBooks.asset).toBe(400)
   })
 
-  it('splits booked deferred tax from the hints for the profile question', () => {
-    const signals = temporaryDifferenceSignals(
-      facts({ deferredTaxInBooks: { asset: 0, liability: 12000, expense: 1 }, buildingAssets: true }),
-    )
-    expect(signals.booked).toHaveLength(2)
-    expect(signals.booked[0]).toMatch(/2240/)
-    expect(signals.hints).toEqual(['företaget har byggnader eller markanläggningar'])
-    expect(temporaryDifferenceSignals(facts())).toEqual({ booked: [], hints: [] })
+  it('names the assets that often carry temporary differences, for the profile question', () => {
+    expect(temporaryDifferenceSignals(facts({ buildingAssets: true }))).toEqual({
+      hints: ['företaget har byggnader eller markanläggningar'],
+    })
+    expect(temporaryDifferenceSignals(facts())).toEqual({ hints: [] })
   })
 })

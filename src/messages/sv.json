@@ -16339,7 +16339,7 @@
     "previous_year_k3": "K3 (BFNAR 2012:1)",
     "previous_year_k2": "K2 (BFNAR 2016:10) eller äldre regelverk",
     "previous_year_none": "Ingen, det här är bolagets första årsredovisning",
-    "other_temporary_differences": "Har bolaget temporära skillnader utöver obeskattade reserver, till exempel mellan bokförda och skattemässiga värden på byggnader eller outnyttjade underskottsavdrag?"
+    "other_temporary_differences": "Har bolaget temporära skillnader utöver obeskattade reserver, till exempel mellan bokförda och skattemässiga värden på byggnader, eller ett skattemässigt underskott som sannolikt kan utnyttjas mot framtida skattepliktiga överskott (K3 29.19 c och 29.29)?"
   },
   "yearEndResult": {
     "open_ink2": "Inkomstdeklaration (INK2)",
@@ -16604,12 +16604,17 @@
       "previous_none_held": "Accounted har ett räkenskapsår före det här, så svaret ”Ingen, första året” passar inte. Ange vilket regelverk förra årsredovisningen följde.",
       "previous_size_open": "Accounted har inget räkenskapsår före det här, så det går inte att avgöra om bolaget är ett större företag. Är det här bolagets första räkenskapsår, välj ”Ingen, första året”. Annars bokför eller SIE-importera föregående räkenskapsår i Accounted, så att jämförelsetalen och storleken kan tas fram.",
       "temporary_differences": "Har bolaget temporära skillnader utöver obeskattade reserver?",
-      "temporary_differences_help": "Till exempel mellan bokförda och skattemässiga värden på byggnader, eller outnyttjade underskottsavdrag.",
+      "temporary_differences_help": "Till exempel mellan bokförda och skattemässiga värden på byggnader. Räkna också med ett skattemässigt underskott, men bara om det sannolikt kan utnyttjas mot framtida skattepliktiga överskott (K3 29.19 c och 29.29).",
       "action_framework": "Byt regelverk",
       "action_sie": "Exportera SIE",
       "action_sie_import": "Importera SIE4 med verifikationer",
       "action_company": "Ändra i Företagsuppgifter",
       "action_fiscal_year": "Ändra räkenskapsåret",
+      "action_bokslut": "Öppna bokslutet",
+      "action_assets": "Öppna Anläggningstillgångar",
+      "action_reopen_year": "Öppna året igen",
+      "action_unlock_year": "Lås upp året",
+      "action_lock_date": "Flytta låsdatumet",
       "saves_itself": "Svaren sparas direkt",
       "save_failed": "Svaret kunde inte sparas"
     },

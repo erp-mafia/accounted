@@ -1,25 +1,22 @@
 import { describe, it, expect } from 'vitest'
 import {
   buildK3RedovisningsPrinciper,
-  buildUppskjutenSkattNot,
   depreciatesPerComponent,
   depreciationPrincipleAssets,
+  K3_DEFERRED_TAX_PRINCIPLE,
 } from '../k3-noter-builder'
 import { depreciationPrinciples } from '../anlaggningstillgangar-note'
 import type { Asset, AssetComponent } from '@/types'
 
-/** Default: no komponentavskrivning, no legacy 2240 balance. */
+/** Default: no komponentavskrivning, no leased assets. */
 function principles(
   overrides: Partial<{
     hasComponents: boolean
-    deferredTax: 'none' | 'recognized' | 'unknown'
-    deferredTaxSides: { liability: boolean; asset: boolean }
     hasCapitalizedLease: boolean
   }> = {},
 ) {
   return buildK3RedovisningsPrinciper({
     hasComponents: false,
-    deferredTax: 'none',
     hasCapitalizedLease: false,
     ...overrides,
   })
@@ -37,41 +34,42 @@ describe('buildK3RedovisningsPrinciper', () => {
     expect(note.body).toContain('Finansiella instrument')
   })
 
-  it('describes uppskjuten skatt per K3 29.37: not separately recognised in juridisk person', () => {
+  it('states the K3 chapter 29 principle for uppskjuten skatt, in K3\'s own terms', () => {
     const note = principles()
-    // The engine books NO deferred tax on obeskattade reserver (K3 29.37:
-    // gross in juridisk person; the split belongs to koncernredovisning).
-    // The note states that policy and must not claim balansrakningsmetoden
-    // or any recognised uppskjuten skatteskuld on the reserves.
-    expect(note.body).toContain('särredovisas inte i juridisk person')
-    expect(note.body).toContain('inklusive uppskjuten skatteskuld')
+    expect(note.body.split('\n\n')).toContain(K3_DEFERRED_TAX_PRINCIPLE)
+    // 29.14: a temporary difference is the carrying amount against the tax value.
+    expect(note.body).toContain('skillnader mellan redovisat och skattemässigt värde på tillgångar och skulder')
+    // 29.19 a, b and c.
+    expect(note.body).toContain('En uppskjuten skatteskuld redovisas för skattepliktiga temporära skillnader')
+    expect(note.body).toContain('en uppskjuten skattefordran för avdragsgilla temporära skillnader')
+    expect(note.body).toContain('möjligheten att i framtiden använda skattemässiga underskottsavdrag')
+    // 29.29: the fordran at most what will probably be recovered.
+    expect(note.body).toContain('högst det belopp som sannolikt kommer att återvinnas')
+    // 29.25: decided rates, not discounted.
+    expect(note.body).toContain('beslutade före balansdagen och nuvärdeberäknas inte')
+    // 29.22: changes through the resultaträkning unless they belong in equity.
+    expect(note.body).toContain('redovisas i resultaträkningen om de inte är hänförliga till en post som redovisas i eget kapital')
+    // 29.37: the reserves gross in juridisk person.
+    expect(note.body).toContain('obeskattade reserver redovisas med bruttobeloppet i balansräkningen')
+  })
+
+  it('states the method, not the books: no account, no note on uppskjuten skatt, no name K3 does not use', () => {
+    const note = principles()
+    // A mindre företag gives no note on uppskjuten skatt (ÅRL 5 kap. 36 §
+    // and K3 29.34-29.36 are for större företag), so nothing points at one.
+    expect(note.body).not.toMatch(/Uppskjutna skatter/)
+    expect(note.body).not.toMatch(/framgår av noten/)
+    // The document names the posts, never the accounts behind them.
+    expect(note.body).not.toMatch(/2240|1370|8940|konto/)
+    // K3 describes the method without naming it.
     expect(note.body).not.toMatch(/balansräkningsmetoden/)
-    expect(note.body).not.toMatch(/temporära skillnader mellan redovisade och skattemässiga värden/)
-    // With no 2240 balance the note must not reference one.
-    expect(note.body).not.toMatch(/2240/)
   })
 
-  it('discloses the recognised 2240 liability instead when the books carry one', () => {
-    const note = principles({ deferredTax: 'recognized' })
-    expect(note.body).toContain('konto 2240')
-    expect(note.body).toContain('Uppskjutna skatter')
-    // The gross-reserve claim is the OTHER branch: keeping it here would
-    // deny the liability disclosed two notes down.
-    expect(note.body).not.toContain('särredovisas inte')
-    // The builder cannot know how an imported or legacy provision was
-    // measured, so the paragraph asserts no rate and no origin.
-    expect(note.body).not.toMatch(/20,6/)
-    expect(note.body).not.toMatch(/beräknad/)
-  })
-
-  it('does not attribute the recognised 2240 balance to obeskattade reserver', () => {
-    // deriveLatentTaxMovement reads the 2240 and 8940 balances and nothing
-    // else. Under K3 that account carries deferred tax on ALL temporary
-    // differences (k2-vs-k3.md:11-13), so where the balance came from is
-    // exactly what this builder cannot establish.
-    const note = principles({ deferredTax: 'recognized' })
-    expect(note.body).toContain('Uppskjuten skatteskuld redovisas på konto 2240')
-    expect(note.body).not.toContain('hänförlig till obeskattade reserver')
+  it('puts the deferred tax paragraph between the asset principles and Intäktsredovisning', () => {
+    const paragraphs = principles({ hasComponents: true }).body.split('\n\n')
+    const at = (prefix: string) => paragraphs.findIndex((paragraph) => paragraph.startsWith(prefix))
+    expect(at('Komponentavskrivning:')).toBeLessThan(at('Uppskjuten skatt:'))
+    expect(at('Uppskjuten skatt:')).toBeLessThan(at('Intäktsredovisning:'))
   })
 
   it('describes leasing as expensed operational leases under the K3 20.29 juridisk-person exemption', () => {
@@ -103,27 +101,9 @@ describe('buildK3RedovisningsPrinciper', () => {
     expect(note.body).toContain('kostnadsförs linjärt')
   })
 
-  it('prints NO deferred-tax paragraph when the figures could not be read', () => {
-    const note = principles({ deferredTax: 'unknown' })
-    // Every available wording is a statement about how THIS document reports
-    // the reserves, and on the read-failure path there are no figures to state
-    // it from: the gross wording is the denial phrased positively, not a
-    // weaker claim. So the paragraph is omitted entirely; build-data has
-    // already pushed a warning that the note could not be computed.
-    expect(note.body).not.toMatch(/Uppskjuten skatt/)
-    expect(note.body).not.toMatch(/29\.37/)
-    expect(note.body).not.toMatch(/uppskjuten skatteskuld/)
-    expect(note.body).not.toMatch(/2240/)
-    // The rest of the policy note is unaffected.
-    expect(note.body).toContain('BFNAR 2012:1')
-    expect(note.body).toContain('Intäktsredovisning')
-    expect(note.body).toContain('Leasing')
-    expect(note.body).toContain('Finansiella instrument')
-  })
-
   it('says mark is not depreciated when the books hold mark, and only then', () => {
     expect(principles().body).not.toContain('Mark skrivs inte av.')
-    expect(buildK3RedovisningsPrinciper({ hasComponents: false, deferredTax: 'none', hasCapitalizedLease: false, holdsLand: true }).body).toContain(
+    expect(buildK3RedovisningsPrinciper({ hasComponents: false, hasCapitalizedLease: false, holdsLand: true }).body).toContain(
       'Avskrivning sker linjärt över tillgångens bedömda nyttjandeperiod. Mark skrivs inte av.',
     )
   })
@@ -155,7 +135,7 @@ describe('buildK3RedovisningsPrinciper', () => {
   })
 
   it('tags the framework and the general valuation sentence as the general principles and the depreciation of materiella anläggningstillgångar with its own concept, as K3 example 3 does', () => {
-    const note = buildK3RedovisningsPrinciper({ hasComponents: false, deferredTax: 'none', hasCapitalizedLease: false, holdsLand: true })
+    const note = buildK3RedovisningsPrinciper({ hasComponents: false, hasCapitalizedLease: false, holdsLand: true })
     const textsOf = (concept: string) =>
       note.conceptTexts?.filter((part) => part.concept === concept).map((part) => part.text)
     expect(textsOf('RedovisningsVarderingsprinciper')).toEqual([
@@ -167,175 +147,12 @@ describe('buildK3RedovisningsPrinciper', () => {
     ])
   })
 
-  it('carries no Skatter part when the deferred-tax paragraph is left out', () => {
-    const note = principles({ deferredTax: 'unknown' })
-    expect(note.conceptTexts?.map((part) => part.concept)).not.toContain('RedovisningsprinciperSkatter')
+  it('carries the deferred tax principle as its one Skatter part, whatever the books hold', () => {
+    const note = principles({ hasCapitalizedLease: true })
+    expect(note.conceptTexts?.filter((part) => part.concept === 'RedovisningsprinciperSkatter').map((part) => part.text)).toEqual([
+      K3_DEFERRED_TAX_PRINCIPLE,
+    ])
     expect(note.body).toBe(note.conceptTexts?.map((part) => part.text).join('\n\n'))
-  })
-})
-
-describe('K3 noter: the two deferred-tax notes never contradict each other', () => {
-  it('company WITH a 1370 fordran: the policy names the posts the books carry', () => {
-    const both = principles({ deferredTax: 'recognized', deferredTaxSides: { liability: true, asset: true } })
-    expect(both.body).toContain('Uppskjuten skatteskuld redovisas på konto 2240 och uppskjuten skattefordran på konto 1370.')
-    const assetOnly = principles({ deferredTax: 'recognized', deferredTaxSides: { liability: false, asset: true } })
-    expect(assetOnly.body).toContain('Uppskjuten skattefordran redovisas på konto 1370.')
-    expect(assetOnly.body).not.toContain('2240')
-    expect(assetOnly.body).not.toContain('särredovisas inte')
-  })
-
-  it('company WITHOUT a legacy 2240 balance: policy denies the split and no movement note exists', () => {
-    // build-data omits buildUppskjutenSkattNot entirely when the trial
-    // balance has no 2240/8940 activity, so the only deferred-tax statement
-    // in the document is the policy paragraph.
-    const note = principles({ deferredTax: 'none' })
-    expect(note.body).toContain(
-      'Uppskjuten skatt hänförlig till obeskattade reserver särredovisas inte i juridisk person',
-    )
-    expect(note.body).not.toMatch(/2240/)
-    expect(note.body).not.toMatch(/8940/)
-  })
-
-  it('company WITH a 2240 balance: policy paragraph and movement note tell one story', () => {
-    const policy = principles({ deferredTax: 'recognized' })
-    const movement = buildUppskjutenSkattNot({
-      noteNumber: 4,
-      liability: { opening: 50_000, change: 20_600, closing: 70_600 },
-      asset: null,
-      expense: 20_600,
-    })
-    // Both notes recognise the same liability on the same account, and
-    // neither says where the balance came from: the caller sees 2240/8940
-    // only, and K3 puts every temporary difference on 2240.
-    expect(policy.body).toContain('konto 2240')
-    expect(movement.body).toContain('konto 2240')
-    expect(policy.body).not.toContain('hänförlig till obeskattade reserver')
-    expect(movement.body).not.toContain('hänförlig till obeskattade reserver')
-    // The policy paragraph must NOT carry the denial while the movement note
-    // discloses exactly that split: that is the contradiction this pins.
-    expect(policy.body).not.toContain('särredovisas inte')
-    expect(policy.body).not.toContain(
-      'obeskattade reserver redovisas inklusive uppskjuten skatteskuld',
-    )
-    // Neither note asserts a measurement rate for a balance whose origin
-    // (K3 disposition, legacy posting, SIE import) the builder cannot see.
-    expect(policy.body).not.toMatch(/20,6/)
-    expect(movement.body).not.toMatch(/20,6/)
-  })
-})
-
-describe('buildUppskjutenSkattNot', () => {
-  it('renders opening + change + closing line in the body', () => {
-    const note = buildUppskjutenSkattNot({
-      noteNumber: 4,
-      liability: { opening: 50_000, change: 20_600, closing: 70_600 },
-      asset: null,
-      expense: 20_600,
-    })
-    expect(note.number).toBe(4)
-    expect(note.title).toBe('Uppskjutna skatter')
-    // sv-SE thousand separator uses non-breaking space (\u00A0)
-    expect(note.body).toMatch(/Ingående saldo.*50/)
-    expect(note.body).toMatch(/Årets förändring.*20/)
-    expect(note.body).toMatch(/Utgående saldo.*70/)
-  })
-
-  it('handles zero values without producing NaN strings', () => {
-    const note = buildUppskjutenSkattNot({
-      noteNumber: 2,
-      liability: { opening: 0, change: 0, closing: 0 },
-      asset: null,
-      expense: 0,
-    })
-    expect(note.body).not.toMatch(/NaN/)
-    expect(note.body).toMatch(/0 kr/)
-  })
-
-  it('handles a negative change (återföring)', () => {
-    const note = buildUppskjutenSkattNot({
-      noteNumber: 3,
-      liability: { opening: 70_600, change: -10_000, closing: 60_600 },
-      asset: null,
-      expense: -10_000,
-    })
-    // Swedish locale formats negative numbers with the Unicode minus sign
-    // (U+2212), not the ASCII hyphen-minus: match either to be robust.
-    expect(note.body).toMatch(/[-−]10/)
-    expect(note.body).toMatch(/Ingående saldo.*70/)
-    expect(note.body).toMatch(/Utgående saldo.*60/)
-  })
-
-  it('discloses an uppskjuten skattefordran on 1370 next to the skuld, each tying opening + change to closing', () => {
-    const note = buildUppskjutenSkattNot({
-      noteNumber: 4,
-      liability: { opening: 50_000, change: 10_000, closing: 60_000 },
-      asset: { opening: 0, change: 30_900, closing: 30_900 },
-      // 8940: the skuld grew 10 000 (a cost), the fordran 30 900 (income).
-      expense: -20_900,
-    })
-    expect(note.body).toContain('konto 2240')
-    expect(note.body).toContain('konto 1370')
-    expect(note.body).toMatch(/Uppskjuten skattefordran\nIngående saldo \(1370\): 0 kr\nÅrets förändring: 30\s900 kr\nUtgående saldo \(1370\): 30\s900 kr/)
-    expect(note.body).toMatch(/Uppskjuten skatteskuld\nIngående saldo \(2240\): 50\s000 kr\nÅrets förändring: 10\s000 kr\nUtgående saldo \(2240\): 60\s000 kr/)
-    expect(note.body).toMatch(/\(8940\): \u221220\s900 kr/)
-  })
-
-  it('shows what moved the posts outside the resultaträkning, such as the K3 transition voucher', () => {
-    // First K3 year: the transition voucher books a 30 900 fordran against
-    // equity on the first day; the year's 8940 then adds 5 000 to it.
-    const note = buildUppskjutenSkattNot({
-      noteNumber: 4,
-      liability: null,
-      asset: { opening: 0, change: 35_900, closing: 35_900 },
-      expense: -5_000,
-    })
-    expect(note.body).toMatch(/\(8940\): \u22125\s000 kr/)
-    expect(note.body).toMatch(/inte redovisats i resultaträkningen \(till exempel mot eget kapital vid övergången till K3\): \u221230\s900 kr/)
-  })
-
-  it('names no post when only 8940 moved within the year', () => {
-    const note = buildUppskjutenSkattNot({
-      noteNumber: 4,
-      liability: null,
-      asset: null,
-      expense: 0,
-    })
-    expect(note.body).toContain('Balansräkningen har ingen uppskjuten skatteskuld eller skattefordran')
-    expect(note.body).not.toContain('2240')
-    expect(note.body).not.toContain('inte redovisats i resultaträkningen')
-    const policy = principles({ deferredTax: 'recognized', deferredTaxSides: { liability: false, asset: false } })
-    expect(policy.body).toContain('Årets uppskjutna skatt redovisas i resultaträkningen')
-    expect(policy.body).not.toContain('2240')
-  })
-
-  it('discloses a fordran alone without inventing a skuld', () => {
-    const note = buildUppskjutenSkattNot({
-      noteNumber: 4,
-      liability: null,
-      asset: { opening: 10_000, change: -2_000, closing: 8_000 },
-      expense: 2_000,
-    })
-    expect(note.body).toContain('Posten avser uppskjuten skattefordran redovisad på konto 1370.')
-    expect(note.body).not.toContain('2240')
-    expect(note.body).not.toContain('skatteskuld')
-  })
-
-  it('reports the balance without claiming a rate or an origin it cannot verify', () => {
-    const note = buildUppskjutenSkattNot({
-      noteNumber: 1,
-      liability: { opening: 50_000, change: 0, closing: 50_000 },
-      asset: null,
-      expense: 0,
-    })
-    expect(note.body).toContain('konto 2240')
-    // A balance can come from the K3 disposition, a legacy posting or an SIE
-    // import measured at 22 or 21,4 percent: asserting 20,6 percent would be
-    // a claim about numbers this builder did not produce.
-    expect(note.body).not.toMatch(/20,6/)
-    expect(note.body).not.toMatch(/skattesats/)
-    // Same for provenance: 2240 is K3's account for every temporary
-    // difference (k2-vs-k3.md:11-13), and the caller reads only the balance.
-    expect(note.body).not.toContain('obeskattade reserver')
   })
 })
 

@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   buildingTaxAdjustment,
   isTaxRealProperty,
+  realPropertyOnTaxPlan,
+  realPropertyWithLaterTaxPlan,
+  realPropertyWithoutTaxPlan,
   takesTaxPlan,
   taxDepreciationForYear,
   taxPlanForYear,
@@ -111,6 +114,59 @@ describe('the tax plan', () => {
   it('gives the tax value at a balansdag', () => {
     // 2020-2026: seven years at 2 %.
     expect(taxValueAt(taxPlanOf(building())!, '2026-12-31')).toBe(860_000)
+  })
+})
+
+describe('the real property the K3 deferred tax is computed on (K3 29.14)', () => {
+  const onPlan = building({ id: 'on-plan', name: 'Kontorshus' })
+  const noRate = building({ id: 'no-rate', name: 'Lagerhus', tax_depreciation_rate: null })
+  const lateDeclared = building({ id: 'late', name: 'Verkstad', tax_plan_applies_from: '2027-01-01' })
+  const leasehold = building({ id: 'lease', name: 'Ombyggnad', category: 'leasehold_improvement', tax_depreciation_rate: null })
+  const mark = building({ id: 'mark', name: 'Tomt', category: 'land', tax_depreciation_rate: null })
+  const sold = building({ id: 'sold', name: 'Sålt hus', tax_depreciation_rate: null, disposed_at: '2026-06-30' })
+  const bought = building({ id: 'bought', name: 'Nytt hus', tax_depreciation_rate: null, acquisition_date: '2027-02-01' })
+  const machine = building({ id: 'machine', name: 'Svarv', category: 'machinery', tax_depreciation_rate: null })
+  const register = [onPlan, noRate, lateDeclared, leasehold, mark, sold, bought, machine]
+
+  it('splits what is held on the balansdag into a plan that reaches the year and no plan stated at all', () => {
+    expect(realPropertyOnTaxPlan(register, Y2026).map((asset) => asset.id)).toEqual(['on-plan'])
+    // Mark takes no plan and is never missing one; what was sold or not yet
+    // bought on the balansdag, and an inventarie, are not asked about. A plan
+    // stated after the year was closed is neither: the year was declared
+    // without it.
+    expect(realPropertyWithoutTaxPlan(register, Y2026).map((asset) => asset.name)).toEqual(['Lagerhus', 'Ombyggnad'])
+  })
+
+  it('reads a plan stated after a closed year as reaching only the years after it', () => {
+    const Y2027 = { period_start: '2027-01-01', period_end: '2027-12-31' }
+    expect(realPropertyOnTaxPlan([lateDeclared], Y2027).map((asset) => asset.id)).toEqual(['late'])
+    expect(realPropertyWithoutTaxPlan([lateDeclared], Y2027)).toEqual([])
+    expect(realPropertyWithLaterTaxPlan([lateDeclared], Y2027)).toEqual([])
+  })
+
+  it('names, apart from both, what is held with a plan stated that applies from a later year', () => {
+    // Held on the balansdag with a plan that does not reach the year: only
+    // the late one. Mark, a sold or unbought building and an inventarie are
+    // never named, nor one with no plan or a plan that reaches the year.
+    const soldLate = building({ id: 'sold-late', name: 'Sålt hus', tax_plan_applies_from: '2027-01-01', disposed_at: '2026-06-30' })
+    expect(realPropertyWithLaterTaxPlan([...register, soldLate], Y2026).map((asset) => asset.name)).toEqual(['Verkstad'])
+  })
+
+  // Close 2025, state the plan (the database sets it to apply from 2026),
+  // open 2025 again: the plan still does not reach 2025, which was declared
+  // with the book depreciation as its deduction.
+  it('leaves the year declared before the plan was stated as it was declared, also once it is opened again', () => {
+    const Y2025 = { period_start: '2025-01-01', period_end: '2025-12-31' }
+    const stated = building({ id: 'stated', name: 'Verkstad', tax_plan_applies_from: '2026-01-01' })
+    expect(taxPlanForYear(stated, Y2025.period_start)).toBeNull()
+    expect(realPropertyOnTaxPlan([stated], Y2025)).toEqual([])
+    expect(realPropertyWithoutTaxPlan([stated], Y2025)).toEqual([])
+    const declared = buildingTaxAdjustment([{ asset: stated, book: 30_000 }], Y2025)
+    expect(declared.net).toBe(0)
+    expect(declared.lines).toEqual([{ assetId: 'stated', name: 'Verkstad', book: 30_000, tax: null }])
+    // The next year takes the plan.
+    expect(realPropertyOnTaxPlan([stated], Y2026).map((asset) => asset.id)).toEqual(['stated'])
+    expect(buildingTaxAdjustment([{ asset: stated, book: 30_000 }], Y2026).net).toBe(10_000)
   })
 })
 

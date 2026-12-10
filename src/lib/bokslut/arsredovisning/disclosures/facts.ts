@@ -34,8 +34,6 @@ export interface DisclosureFacts {
   shareholderLoans: number
   /** Egna aktier (2094) held or moved during the year. */
   ownShares: boolean
-  /** Deferred tax in the books: 1370-1379, 2240-2249, 8940-8949 (any balance or activity). */
-  deferredTaxInBooks: { asset: number; liability: number; expense: number }
   /** Buildings or land improvements: 1110-1119, 1150-1159, or register categories building / land_improvement. */
   buildingAssets: boolean
   /** A register asset split into K3 components. */
@@ -115,11 +113,6 @@ export function collectDisclosureFacts(input: CollectDisclosureFactsInput): Disc
       Math.abs(closingNet(rows, [r('1470', '1479')])) + Math.abs(closingNet(rows, [r('2430', '2439')])),
     shareholderLoans: closingNet(rows, [r('1360', '1369'), r('1685', '1685')]),
     ownShares: anyActivity(rows, [r('2094', '2094')]),
-    deferredTaxInBooks: {
-      asset: closingNet(rows, [r('1370', '1379')]),
-      liability: -closingNet(rows, [r('2240', '2249')]),
-      expense: anyActivity(rows, [r('8940', '8949')]) ? 1 : 0,
-    },
     buildingAssets:
       anyActivity(rows, [r('1110', '1119'), r('1150', '1159')])
       || liveAssets.some((asset) => asset.category === 'building' || asset.category === 'land_improvement'),
@@ -144,24 +137,17 @@ export function collectDisclosureFacts(input: CollectDisclosureFactsInput): Disc
 
 /**
  * Signals in the books of temporary differences beyond obeskattade reserver
- * (K3 29), which the K3 document does not account for yet. Swedish, one per
- * signal:
- *   - booked: deferred tax is recorded (1370, 2240, 8940): the document
- *     cannot carry it, so the report fails closed
- *     (AR-K3-TEMPORARY-DIFFERENCES-UNSUPPORTED);
- *   - hints: assets that often carry temporary differences (buildings,
- *     component depreciation), shown with the profile question the user
- *     answers (has_other_temporary_differences).
+ * (K3 29.14): assets that often carry them (buildings, component
+ * depreciation), shown with the profile question the user answers
+ * (has_other_temporary_differences). Swedish, one per signal. The deferred
+ * tax the books carry is held against the year-end's own computation
+ * instead (k3-deferred-tax.ts).
  */
 export function temporaryDifferenceSignals(
-  facts: Pick<DisclosureFacts, 'deferredTaxInBooks' | 'buildingAssets' | 'componentAssets'>,
-): { booked: string[]; hints: string[] } {
-  const booked: string[] = []
-  if (facts.deferredTaxInBooks.asset !== 0) booked.push('uppskjuten skattefordran är bokförd (konto 1370)')
-  if (facts.deferredTaxInBooks.liability !== 0) booked.push('uppskjuten skatteskuld är bokförd (konto 2240)')
-  if (facts.deferredTaxInBooks.expense !== 0) booked.push('uppskjuten skatt är bokförd i resultaträkningen (konto 8940)')
+  facts: Pick<DisclosureFacts, 'buildingAssets' | 'componentAssets'>,
+): { hints: string[] } {
   const hints: string[] = []
   if (facts.buildingAssets) hints.push('företaget har byggnader eller markanläggningar')
   if (facts.componentAssets) hints.push('anläggningsregistret har tillgångar med komponentavskrivning')
-  return { booked, hints }
+  return { hints }
 }

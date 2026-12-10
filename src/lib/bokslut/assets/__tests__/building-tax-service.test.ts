@@ -8,9 +8,15 @@ vi.mock('../asset-chart-accounts', () => ({
   unusableAssetAccounts: vi.fn(async () => []),
 }))
 
-const { AssetTaxPlanLockedError, loadBuildingTaxAdjustment, loadBuildingTemporaryDifferences, setAssetTaxPlan } = await import(
-  '../building-tax-service'
-)
+const {
+  AssetTaxPlanLockedError,
+  loadBuildingTaxAdjustment,
+  loadBuildingTemporaryDifferences,
+  reachableRealPropertyWithLaterTaxPlan,
+  realPropertyAwaitingTaxPlan,
+  setAssetTaxPlan,
+  taxPlanReachesYear,
+} = await import('../building-tax-service')
 
 /**
  * F6: INK2 is computed afresh, never stored, so a tax plan stated or changed
@@ -211,5 +217,81 @@ describe('a plan stated after closed years', () => {
     const { supabase } = ledger(lease)
     const [difference] = await loadBuildingTemporaryDifferences(supabase as never, 'co', Y2026)
     expect(difference).toMatchObject({ carryingAmount: 40_000, taxValue: 55_000 })
+  })
+
+  it('takes the register as the caller read it, and leaves out what has no plan for the year', async () => {
+    const { supabase, tables } = ledger(lease)
+    const unplanned = { ...lease, id: 'l-3', name: 'Utan plan', tax_depreciation_rate: null }
+    const differences = await loadBuildingTemporaryDifferences(supabase as never, 'co', Y2026, { assets: [lease, unplanned] })
+    expect(differences.map((difference) => difference.name)).toEqual(['Ombyggnad'])
+    // The register is not read a second time.
+    expect(tables()).not.toContain('assets')
+  })
+})
+
+/**
+ * The K3 deferred tax waits on a tax plan only for real property with no
+ * plan stated, in a year a plan stated now still reaches: a year closed,
+ * locked or behind the lock date keeps the declaration it was filed with,
+ * its book depreciation the deduction.
+ */
+describe('a tax plan the year can still take', () => {
+  const Y2026 = { id: 'fy-2026', period_start: '2026-01-01', period_end: '2026-12-31' }
+  const years = (rows: unknown[], lockedThrough: string | null = null) =>
+    createTableMockSupabase({
+      fiscal_periods: { data: rows },
+      company_settings: { data: { bookkeeping_locked_through: lockedThrough } },
+    })
+
+  it('reaches the first year still open, and no year before it', async () => {
+    const { supabase } = years(CLOSED_2025)
+    expect(await taxPlanReachesYear(supabase as never, 'co', Y2026)).toBe(true)
+    expect(await taxPlanReachesYear(supabase as never, 'co', { period_start: '2025-01-01' })).toBe(false)
+  })
+
+  it('reaches no year that is closed, locked, behind the lock date or followed by a closed one', async () => {
+    const closed = years([{ ...CLOSED_2025[1], is_closed: true, closing_entry_id: 'je-close' }])
+    expect(await taxPlanReachesYear(closed.supabase as never, 'co', Y2026)).toBe(false)
+    const locked = years([{ ...CLOSED_2025[1], locked_at: '2027-02-01T00:00:00Z' }])
+    expect(await taxPlanReachesYear(locked.supabase as never, 'co', Y2026)).toBe(false)
+    const lockDate = years(CLOSED_2025, '2026-12-31')
+    expect(await taxPlanReachesYear(lockDate.supabase as never, 'co', Y2026)).toBe(false)
+    const later = years([...CLOSED_2025.slice(0, 1), CLOSED_2025[1], { period_end: '2027-12-31', is_closed: true, locked_at: null, closing_entry_id: null }])
+    expect(await taxPlanReachesYear(later.supabase as never, 'co', Y2026)).toBe(false)
+  })
+
+  it('names real property without a plan only while a plan can still reach the year', async () => {
+    const unplanned = building({ id: 'b-2', name: 'Lagerhus' })
+    const planned = building({ tax_depreciation_rate: 2 })
+    const open = years(CLOSED_2025)
+    const awaiting = await realPropertyAwaitingTaxPlan(open.supabase as never, 'co', Y2026, [planned, unplanned])
+    expect(awaiting.map((asset) => asset.name)).toEqual(['Lagerhus'])
+    const closed = years([{ ...CLOSED_2025[1], is_closed: true }])
+    expect(await realPropertyAwaitingTaxPlan(closed.supabase as never, 'co', Y2026, [planned, unplanned])).toEqual([])
+    // Every one on its plan: the years are not read.
+    const none = years(CLOSED_2025)
+    expect(await realPropertyAwaitingTaxPlan(none.supabase as never, 'co', Y2026, [planned])).toEqual([])
+    expect(none.tables()).toEqual([])
+  })
+
+  it('waits on no plan that was stated after the year was closed, also once the year is open again', async () => {
+    // Stated while 2026 was closed, so it applies from 2027: 2026 was
+    // declared without it, with the book depreciation as the deduction.
+    const stated = building({ id: 'b-3', name: 'Verkstad', tax_depreciation_rate: 2, tax_plan_applies_from: '2027-01-01' })
+    const reopened = years(CLOSED_2025)
+    expect(await realPropertyAwaitingTaxPlan(reopened.supabase as never, 'co', Y2026, [stated])).toEqual([])
+  })
+
+  it('names a plan that applies from a later year only while a plan stated now reaches the year', async () => {
+    // Stated while 2026 was behind the lock date, so it applies from 2027.
+    const stated = building({ id: 'b-3', name: 'Verkstad', tax_depreciation_rate: 2, tax_plan_applies_from: '2027-01-01' })
+    const movedBack = years(CLOSED_2025, '2025-12-31')
+    expect((await reachableRealPropertyWithLaterTaxPlan(movedBack.supabase as never, 'co', Y2026, [stated])).map((asset) => asset.name)).toEqual(['Verkstad'])
+    const stillBehind = years(CLOSED_2025, '2027-02-28')
+    expect(await reachableRealPropertyWithLaterTaxPlan(stillBehind.supabase as never, 'co', Y2026, [stated])).toEqual([])
+    // A plan that reaches the year: the years are not read.
+    const reaching = years(CLOSED_2025)
+    expect(await reachableRealPropertyWithLaterTaxPlan(reaching.supabase as never, 'co', Y2026, [building({ tax_depreciation_rate: 2, tax_plan_applies_from: '2026-01-01' })])).toEqual([])
+    expect(reaching.tables()).toEqual([])
   })
 })

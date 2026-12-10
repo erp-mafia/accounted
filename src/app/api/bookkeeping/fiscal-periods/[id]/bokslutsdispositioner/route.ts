@@ -19,12 +19,14 @@ import {
   ateforingDispositions,
   avsattningDisposition,
   bolagsskattDisposition,
+  closingDeficitOnLedger,
   fondUppraekning,
   buildDispositionsProposal,
   loadDispositionState,
+  requireClosingRatesForDeferredTax,
 } from '@/lib/bokslut/dispositions-proposal-builder'
 import { TAX_BASE_CHOICE_KINDS, type ProposedDisposition } from '@/lib/bokslut/types'
-import { closingDeficitOf, postDeferredTax } from '@/lib/bokslut/tax-provision/deferred-tax-service'
+import { DeferredTaxClosingRateMissingError, postDeferredTax } from '@/lib/bokslut/tax-provision/deferred-tax-service'
 import { buildDevelopmentFundProposal } from '@/lib/bokslut/development-fund'
 import type { JournalEntry } from '@/types'
 
@@ -274,6 +276,12 @@ export const POST = withRouteContext(
         (a, b) => DISPOSITION_ORDER[a.kind] - DISPOSITION_ORDER[b.kind],
       )
 
+      // The deferred tax waits for the closing rates the close needs, and is
+      // refused before anything here posts, not after the items ahead of it.
+      if (sortedItems.some((item) => item.kind === 'uppskjuten_skatt_kap29')) {
+        await requireClosingRatesForDeferredTax(supabase, companyId, period)
+      }
+
       // KNOWN LIMITATION (SOC 2 PI1.3): the loop is not wrapped in a database
       // transaction: each item posts its own journal entry via the engine.
       // A failure midway leaves earlier items committed and later ones not.
@@ -284,15 +292,11 @@ export const POST = withRouteContext(
       for (const item of sortedItems) {
         if (item.kind === 'uppskjuten_skatt_kap29') {
           // Its own posting function: the voucher and the items it was
-          // computed from in one transaction (commit_deferred_tax).
-          const state = await loadDispositionState(supabase, companyId, period)
-          const bolagsskatt = bolagsskattDisposition(state, {
-            pendingResultEffect: 0,
-            schablonintaktAmount: ateforingDispositions(state).schablonintaktAmount,
-            uppraekningAmount: fondUppraekning(state).amount,
-          })
+          // computed from in one transaction (commit_deferred_tax). The
+          // underskott is the one the close leaves, its balansdag
+          // revaluation in it, as the K3 årsredovisning reads it after.
           const entry = await postDeferredTax(supabase, companyId, user.id, period, {
-            closingDeficit: closingDeficitOf(bolagsskatt),
+            closingDeficit: () => closingDeficitOnLedger(supabase, companyId, period.id),
           })
           if (entry) created.push({ kind: item.kind, entry })
           continue
@@ -329,6 +333,14 @@ export const POST = withRouteContext(
 
       return NextResponse.json({ data: { created } })
     } catch (err) {
+      if (err instanceof DeferredTaxClosingRateMissingError) {
+        return errorResponseFromCode(err.code, opLog, {
+          requestId,
+          messageSv: err.message,
+          messageEn: err.messageEn,
+          details: { missingRates: err.missingRates },
+        })
+      }
       if (err instanceof OveravskrivningarConflictError) {
         return errorResponseFromCode('CONFLICT', opLog, {
           requestId,

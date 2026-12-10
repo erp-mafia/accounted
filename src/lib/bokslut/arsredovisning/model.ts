@@ -337,7 +337,7 @@ export async function buildCanonicalAnnualReport(
     profile,
     metrics,
     ...(k3 && firstYear && signals
-      ? { k3: { firstYear, deferredTaxBooked: signals.booked, temporaryDifferenceHints: signals.hints, previousYearGap: k3.previousYearGap ?? null } }
+      ? { k3: { firstYear, temporaryDifferenceHints: signals.hints, previousYearGap: k3.previousYearGap ?? null, deferredTax: k3.deferredTax } }
       : {}),
   })
   applyCashFlowOmission(report, eligibility, metrics, profile)
