@@ -82,7 +82,7 @@ export function FilingStep() {
   const agmDeadline = deadlineAfterYearEnd(periodEnd, ANNUAL_MEETING_MONTHS)
   const bolagsverketDeadline = deadlineAfterYearEnd(periodEnd, BOLAGSVERKET_FILING_MONTHS)
   const declarationHref = `/reports/ink2-declaration?from_date=${periodEnd}&to_date=${periodEnd}`
-  const digitalOffered = digitalFilingOffered(compliance.capabilities)
+  const digitalOffered = digitalFilingOffered(compliance)
   // Why a K3 report is not filed digitally yet: said in the Bolagsverket row in the check's
   // own words (eligibility.ts), never in a copy of them here.
   const frameworkNotDigital = digitalFrameworkIssue(compliance.eligibility.digital_issues)
