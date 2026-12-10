@@ -346,8 +346,8 @@ describe('INK3 on the 2025P4 edition', () => {
       { account_number: '2124', cohort_year: 2024, balance: 100_000, opening_balance: 100_000, must_return_this_year: false },
     ]
     // A räkenskapsår ending in 2025 (2025P4): SLR 2024-11-30 = 1,96 %.
-    expect(field(run({ table: table2025P4, inputs, fonder, closingYear: 2025 }), '8688').value).toBe(1_960)
+    expect(field(run({ table: table2025P4, inputs, fonder, periodStart: '2025-01-01', periodEnd: '2025-12-31' }), '8688').value).toBe(1_960)
     // One ending in 2026 before September (2026P1-2026P3): 2,55 %.
-    expect(field(run({ table: table2025P4, inputs, fonder, closingYear: 2026 }), '8688').value).toBe(2_550)
+    expect(field(run({ table: table2025P4, inputs, fonder, periodStart: '2025-07-01', periodEnd: '2026-06-30' }), '8688').value).toBe(2_550)
   })
 })
