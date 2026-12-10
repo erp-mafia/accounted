@@ -15,6 +15,7 @@ import {
   EfDeclarationNotApplicableError,
   R29_FROM_BOOKED_RESULT,
 } from '../enskild-firma/ef-declaration-preview'
+import { PENSIONSSPARANDE_BOOKED_AS_COST } from '../enskild-firma/pensionssparande-calculator'
 
 // The real NE engine runs on top of a mocked trial balance, so the preview
 // base is whatever NE R11 says for these rows.
@@ -490,6 +491,27 @@ describe('computeEfDeclarationPreview: NE sida 2 from R29 to R43 (SKV 2161)', ()
     expect(preview.items.map((i) => i.ne_ruta)).toEqual(['R34', 'R38', 'R43'])
   })
 
+  // Skatteverket on R13: "Om du har bokfört pensionsförsäkringspremier ska
+  // beloppet skrivas in här. Den som betalat premien drar av det belopp som
+  // får dras av i R38." The books cannot say whether the owner's premium was
+  // booked as a cost, so every claimed R38 carries the text: a premium left
+  // in the booked result and taken again in R38 is deducted twice.
+  it('quotes the R13 text with every R38 claim, and says nothing without one', async () => {
+    useRows(() => [row('3001', 'credit', 400_000)])
+    const { supabase } = makeSupabase('enskild_firma')
+
+    const preview = await computeEfDeclarationPreview(supabase, 'co-1', 'fp-1', { pensionPremiums: 50_000 })
+    const card = preview.items.find((item) => item.kind === 'pensionssparande')
+    expect(card!.warnings).toContain(PENSIONSSPARANDE_BOOKED_AS_COST)
+    expect(PENSIONSSPARANDE_BOOKED_AS_COST).toContain(
+      '"Om du har bokfört pensionsförsäkringspremier ska beloppet skrivas in här. Den som betalat premien drar av det belopp som får dras av i R38."',
+    )
+
+    const without = await computeEfDeclarationPreview(supabase, 'co-1', 'fp-1')
+    expect(without.items.some((item) => item.kind === 'pensionssparande')).toBe(false)
+    expect(JSON.stringify(without)).not.toContain('Skatteverket om R13')
+  })
+
   it('allows no pension avdrag for passive näringsverksamhet', async () => {
     useRows(() => [row('3001', 'credit', 400_000)])
     const { supabase } = makeSupabase('enskild_firma')
@@ -503,6 +525,8 @@ describe('computeEfDeclarationPreview: NE sida 2 from R29 to R43 (SKV 2161)', ()
     const card = preview.items.find((item) => item.kind === 'pensionssparande')
     expect(card?.amount).toBe(0)
     expect(card?.warnings[0]).toContain('passiv näringsverksamhet')
+    // No avdrag at all, so a premium booked as a cost goes back in R13 too.
+    expect(card?.warnings).toContain(PENSIONSSPARANDE_BOOKED_AS_COST)
   })
 
   it('tells the owner that R13-R28 are not included', async () => {

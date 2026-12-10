@@ -300,6 +300,15 @@ describe('getSuggestedTemplates: rules that matched vs templates used lately', (
     expect(out[0]?.debit_account).toBe('6212')
   })
 
+  // The owner's own pension template books 2013 too (eget uttag, NE R38); a
+  // rule that names only 2013 still reads as the plain owner withdrawal.
+  it('reads a rule on 2013 as the owner withdrawal, not as the pension template that books there too', async () => {
+    const out = await getSuggestedTemplates(tx, 'enskild_firma', [
+      { ...base, merchant_pattern: '^telia', debit_account: '2013' },
+    ] as never)
+    expect(out[0]).toMatchObject({ source: 'rule', template_id: 'private_withdrawal_ef' })
+  })
+
   it('offers a template a rule points at but did not match as recent, below a keyword match', async () => {
     const out = await getSuggestedTemplates(tx, 'aktiebolag', [
       { ...base, description_pattern: 'spotify', template_id: 'representation_external' },
