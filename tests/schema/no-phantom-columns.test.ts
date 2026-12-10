@@ -345,7 +345,13 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 // NOT_STRUCTURED_MIME_FILTER, the shared .or() that every other Arkiv read
 // (list, search, map, graph) already carries, so all of them count the same
 // documents. Its columns (mime_type) are literals in that one definition.
-const UNRESOLVED_CEILING = 463
+// 464 (2026-12-10): +1 for the webshop order's buyer card
+// (lib/invoices/create-from-webshop-order.ts), moved out of the Orders page's
+// route so v1 serves it too: the card is built once and either inserted or,
+// on a dry run, used as the draft's customer, so the preview and the write
+// read the same columns. The route inserted the same columns as a literal;
+// the invoice and its rows keep the payloads they had there.
+const UNRESOLVED_CEILING = 464
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change
