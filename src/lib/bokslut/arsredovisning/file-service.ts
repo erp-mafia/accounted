@@ -9,7 +9,7 @@
  *     overlaid). K3 documents render with the K3 template.
  *   - iXBRL (XHTML): the inline XBRL document of the version's entry point
  *     (K2 AB risbs, or K3 AB risbs while the K3 document is switched on),
- *     live or from a version.
+ *     the live draft's from the canonical model too, or from a version.
  *   - validate: layer-1 pre-flight (the local mirror of Bolagsverket's
  *     kontrollera rules) plus a generation dry run, so a document that cannot
  *     be generated is an issue, not an error.
@@ -27,8 +27,8 @@ import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import type { ReportFile } from '@/lib/reports/filing-report-service'
 import { withSIEPeriodRead } from '@/lib/import/sie-period-read'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
-import { buildIxbrlInput } from '@/lib/bokslut/ixbrl/build-input'
 import { generateIxbrlDocument } from '@/lib/bokslut/ixbrl/document/generate'
+import { K3_IXBRL_DISABLED_MESSAGE } from '@/lib/bokslut/ixbrl/taxonomy/entry-points'
 import { runPreflightChecks, type PreflightIssue } from '@/lib/bokslut/ixbrl/validate/rules'
 import type { IxbrlArsredovisningInput } from '@/lib/bokslut/ixbrl/types'
 import { buildCanonicalAnnualReport } from './model'
@@ -240,16 +240,29 @@ export async function getArsredovisningPdfFile(
   }
 }
 
+/**
+ * The iXBRL input of a frozen version, as it was stored, or of the live
+ * draft. The live draft's is the canonical model's (model.ts), the input a
+ * version locked now would freeze: built from the report after the steps
+ * that need the size class (the kassaflödesanalys a mindre K3 företag leaves
+ * out, the K3 disclosure matrix), which an input built from the bare report
+ * skips. The model builds none for a K3 year whose K3 document is not
+ * switched on; the refusal says why, as it did before.
+ */
 async function loadIxbrlInput(
   ctx: OperationContext,
   query: ArsredovisningFileQuery,
 ): Promise<IxbrlArsredovisningInput | null> {
+  if (query.version_id) {
+    return getVersionIxbrlInput(ctx.supabase, ctx.companyId, query.fiscal_period_id, query.version_id)
+  }
   const dividend = query.proposed_dividend
-  return query.version_id
-    ? getVersionIxbrlInput(ctx.supabase, ctx.companyId, query.fiscal_period_id, query.version_id)
-    : buildIxbrlInput(ctx.supabase, ctx.companyId, query.fiscal_period_id, {
-        proposedDividend: dividend !== undefined && Number.isFinite(dividend) ? dividend : undefined,
-      })
+  const model = await buildCanonicalAnnualReport(ctx.supabase, ctx.companyId, query.fiscal_period_id, {
+    stage: 'draft',
+    proposedDividend: dividend !== undefined && Number.isFinite(dividend) ? dividend : undefined,
+  })
+  if (!model.ixbrl) throw new Error(K3_IXBRL_DISABLED_MESSAGE)
+  return model.ixbrl
 }
 
 export async function getArsredovisningIxbrlFile(

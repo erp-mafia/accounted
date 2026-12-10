@@ -36,7 +36,7 @@ describe.each(['aktiebolag', 'enskild_firma'] as const)('annual report over a le
     expect(model).toMatchSnapshot()
   })
 
-  it('builds the iXBRL input on its own (the file and preflight path) unchanged', async () => {
+  it('builds the iXBRL input on its own unchanged', async () => {
     const db = ledger(form)
     const input = await buildIxbrlInput(db.supabase as never, BOOKS_COMPANY_ID, 'fp-2025', {
       todayIso: OPTIONS.todayIso,

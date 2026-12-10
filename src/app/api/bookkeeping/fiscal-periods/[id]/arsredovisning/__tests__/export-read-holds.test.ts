@@ -17,7 +17,6 @@ vi.mock('@react-pdf/renderer', () => ({ renderToBuffer: vi.fn() }))
 vi.mock('@/lib/bokslut/arsredovisning/arsredovisning-pdf', () => ({ ArsredovisningPDF: vi.fn() }))
 vi.mock('@/lib/bokslut/arsredovisning/arsredovisning-k3-pdf', () => ({ ArsredovisningK3PDF: vi.fn() }))
 vi.mock('@/lib/bokslut/arsredovisning/model', () => ({ buildCanonicalAnnualReport: vi.fn() }))
-vi.mock('@/lib/bokslut/ixbrl/build-input', () => ({ buildIxbrlInput: vi.fn() }))
 vi.mock('@/lib/bokslut/ixbrl/document/generate', () => ({ generateIxbrlDocument: vi.fn() }))
 vi.mock('@/lib/bokslut/arsredovisning/version-ixbrl', () => ({ getVersionIxbrlInput: vi.fn() }))
 vi.mock('@/lib/bokslut/arsredovisning/version-service', () => ({
@@ -30,7 +29,6 @@ vi.mock('@/lib/bokslut/arsredovisning/version-service', () => ({
 import { renderToBuffer } from '@react-pdf/renderer'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { buildCanonicalAnnualReport } from '@/lib/bokslut/arsredovisning/model'
-import { buildIxbrlInput } from '@/lib/bokslut/ixbrl/build-input'
 import { generateIxbrlDocument } from '@/lib/bokslut/ixbrl/document/generate'
 import { getVersionIxbrlInput } from '@/lib/bokslut/arsredovisning/version-ixbrl'
 import { createAnnualReportVersion, getAnnualReportVersion } from '@/lib/bokslut/arsredovisning/version-service'
@@ -40,12 +38,14 @@ import { POST as createVersion } from '../versions/route'
 
 const params = { params: Promise.resolve({ id: PERIOD_1 }) }
 const report = { accounting_framework: 'k2', fiscal_period: { period_end: '2025-12-31' } }
+const input = { period: { end: '2025-12-31' } }
+// The live iXBRL files read the canonical model's iXBRL input (file-service.ts).
 const model = {
   report,
   validation: { ok: true },
   profile: { auditor_report_required: false, auditor_firm_name: null, auditor_opinion: null },
+  ixbrl: input,
 }
-const input = { period: { end: '2025-12-31' } }
 const version = { id: VERSION_1, summary: { status: 'signed' }, report_data: report }
 
 function request(path: string, action?: string) {
@@ -77,7 +77,6 @@ function setup(held = false) {
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(buildCanonicalAnnualReport).mockResolvedValue(model as never)
-  vi.mocked(buildIxbrlInput).mockResolvedValue(input as never)
   vi.mocked(renderToBuffer).mockResolvedValue(Buffer.from('annual PDF'))
   vi.mocked(generateIxbrlDocument).mockReturnValue({ xhtml: '<html>annual report</html>', warnings: [] })
   vi.mocked(getAnnualReportVersion).mockResolvedValue(version as never)
@@ -94,7 +93,6 @@ describe('annual report import holds', () => {
     expect(response.status).toBe(409)
     expect(mock.events).toEqual(['acquire'])
     expect(buildCanonicalAnnualReport).not.toHaveBeenCalled()
-    expect(buildIxbrlInput).not.toHaveBeenCalled()
     expect(renderToBuffer).not.toHaveBeenCalled()
     expect(generateIxbrlDocument).not.toHaveBeenCalled()
   })
@@ -106,11 +104,6 @@ describe('annual report import holds', () => {
         expect(mock.isActive()).toBe(true)
         mock.events.push('build')
         return model as never
-      })
-      vi.mocked(buildIxbrlInput).mockImplementation(async () => {
-        expect(mock.isActive()).toBe(true)
-        mock.events.push('build')
-        return input as never
       })
       vi.mocked(renderToBuffer).mockImplementation(async () => {
         expect(mock.isActive()).toBe(true)
@@ -140,7 +133,6 @@ describe('annual report import holds', () => {
       expect(response.headers.get('X-Annual-Report-Version')).toBe(VERSION_1)
       expect(mock.supabase.rpc).not.toHaveBeenCalled()
       expect(buildCanonicalAnnualReport).not.toHaveBeenCalled()
-      expect(buildIxbrlInput).not.toHaveBeenCalled()
     },
   )
 
