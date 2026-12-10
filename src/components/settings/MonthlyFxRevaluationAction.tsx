@@ -19,7 +19,7 @@ function recentMonthEnds(today: string): string[] {
 
 /**
  * "Omvärdera per månadsskifte": books the month-end currency revaluation and
- * its storno on the next day (#523) through
+ * its återföring on the next day (#523) through
  * POST /api/bookkeeping/currency-revaluation/monthly. Shown on the bookkeeping
  * settings beside the choice of monthly revaluation, only once the company
  * has chosen it. The balansdag stays with the year-end close.

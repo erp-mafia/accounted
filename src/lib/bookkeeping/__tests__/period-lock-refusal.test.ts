@@ -97,6 +97,7 @@ describe('a lock refusal raised by an engine posting function', () => {
     ['commit_contract_revenue', 'Cannot post contract revenue in a locked or closed fiscal period'],
     ['commit_k3_transition', 'Cannot book the K3 transition in a locked or closed fiscal period'],
     ['commit_finance_lease_year', 'Cannot book finance leases in a locked or closed fiscal period'],
+    ['commit_monthly_currency_revaluation', 'Cannot post a currency revaluation in a locked or closed fiscal period'],
   ] as const
   const ENGINE_LOCK_DATE = 'Bookkeeping is locked through 2025-12-31'
 

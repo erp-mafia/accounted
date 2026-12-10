@@ -46,6 +46,10 @@ import {
   MandatoryDimensionMissingError,
   MeaninglessCorrectionError,
   MigratedDeductionHeldByRequestError,
+  MonthlyRevaluationCorrectionRefusedError,
+  MonthlyRevaluationPostedInPairError,
+  MonthlyRevaluationHalfStandsError,
+  MonthlyRevaluationStornoRefusedError,
   NoOpenPeriodForDateError,
   OpeningBalanceCorrectionOwnFlowError,
   PaidExpenseClaimStornoError,
@@ -128,6 +132,20 @@ export const REFUSAL_SAMPLES: RefusalSample[] = [
   { error: new UnattendedCommitLimitExceededError(5000, 1000), details: { attempted: 5000, limit: 1000 } },
   { error: new BookingReviewRequiredError('entry-1'), details: { journal_entry_id: 'entry-1' } },
   { error: new AccrualDraftPostedByScheduleError('entry-1'), details: { journal_entry_id: 'entry-1' } },
+  { error: new MonthlyRevaluationPostedInPairError('entry-1'), details: { journal_entry_id: 'entry-1' } },
+  { error: new MonthlyRevaluationCorrectionRefusedError('entry-1'), details: { journal_entry_id: 'entry-1' } },
+  {
+    error: new MonthlyRevaluationStornoRefusedError('entry-1', 'own_date_only', '2026-06-30', '2026-07-15'),
+    details: { journal_entry_id: 'entry-1', reason: 'own_date_only', entry_date: '2026-06-30', storno_date: '2026-07-15' },
+  },
+  {
+    error: new MonthlyRevaluationStornoRefusedError('entry-2', 'month_end_locked', '2026-07-01', '2026-06-30'),
+    details: { journal_entry_id: 'entry-2', reason: 'month_end_locked', entry_date: '2026-07-01', month_end: '2026-06-30' },
+  },
+  {
+    error: new MonthlyRevaluationHalfStandsError('entry-3', '2026-07-01', '2026-06-30', '2026-09-30'),
+    details: { journal_entry_id: 'entry-3', entry_date: '2026-07-01', month_end: '2026-06-30', closing_date: '2026-09-30' },
+  },
   { error: new BookingReviewLimitError(5000, 1000), details: { amount_sek: 5000, limit_sek: 1000 } },
   { error: new BookkeepingDatabaseError('commit_entry', 'connection reset'), details: { operation: 'commit_entry' } },
   {

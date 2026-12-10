@@ -16,10 +16,11 @@ const BodySchema = z.object({ month_end: isoDateSchema })
 /**
  * POST /api/bookkeeping/currency-revaluation/monthly: revalue the open
  * foreign-currency receivables and payables at a month end inside the
- * financial year and reverse it on the next day (#523). Needs
- * NEXT_PUBLIC_FX_MONTHLY_REVALUATION_ENABLED and the company's own choice
- * (company_settings.fx_revaluation_monthly). Answers the revaluation and its
- * storno, or null data when nothing in foreign currency is open.
+ * financial year and turn it back on the next day (#523), both verifikat in
+ * one transaction. Needs NEXT_PUBLIC_FX_MONTHLY_REVALUATION_ENABLED and the
+ * company's own choice (company_settings.fx_revaluation_monthly). Answers the
+ * revaluation and its återföring, or null data when nothing in foreign
+ * currency is open.
  */
 export const POST = withRouteContext(
   'bookkeeping.currency-revaluation.monthly',

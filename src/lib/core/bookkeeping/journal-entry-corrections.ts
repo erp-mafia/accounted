@@ -44,12 +44,14 @@ import { rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
 import { refuseCorrectedImportVatWithoutBase, type ImportVatShapeLine } from '@/lib/bookkeeping/import-vat-base'
 import { isBankLedgerAccount } from '@/lib/core/bookkeeping/correction-bank-leg'
 import { assertNoOwnCorrectionFlow, salaryRunOwnFlowRefusal } from '@/lib/core/bookkeeping/own-correction-flow'
+import { hasMonthEndRevaluationPartner, hasMonthEndRevaluationShape } from '@/lib/bookkeeping/month-end-revaluation-shape'
 import {
   AccountsNotInChartError,
   CannotCorrectNonPostedError,
   CorrectionChainTooDeepError,
   JournalEntryNotFoundError,
   MeaninglessCorrectionError,
+  MonthlyRevaluationCorrectionRefusedError,
   NoOpenPeriodForDateError,
   SalaryRunCorrectionOwnFlowError,
   TargetPeriodClosedError,
@@ -75,11 +77,19 @@ function voucherLabel(entry: { voucher_series?: string | null; voucher_number?: 
 }
 
 /**
+ * The HINT correct_entry_lines_inline, and correct_entry_metadata for a date
+ * change, raise with when they refuse half of a month end's currency
+ * revaluation pair (migration 20261210021600), the verifikat's id as DETAIL.
+ */
+const MONTH_END_PAIR_HINT = 'fx_monthly_revaluation_pair'
+
+/**
  * The RPCs report every rule violation as a plain RAISE EXCEPTION (P0001)
  * with a Swedish sentence, and the tenant guard as 42501. Map them to the
  * registry: the sentence rides along as messageSv so every door shows the
- * rule the database named. The one P0001 with a HINT of ours, a booked salary
- * run's verifikat, answers as the error correctEntry throws for it.
+ * rule the database named. The two P0001 with a HINT of ours, a booked salary
+ * run's verifikat and half of a month end's currency revaluation pair, answer
+ * as the errors correctEntry throws for them.
  */
 function rpcFailure(
   ctx: OperationContext,
@@ -90,6 +100,10 @@ function rpcFailure(
   if (error.code === 'P0001') {
     const salaryRun = salaryRunOwnFlowRefusal(error)
     if (salaryRun) return { ok: false, code: salaryRun.code, error: salaryRun }
+    if (error.hint === MONTH_END_PAIR_HINT) {
+      const pair = new MonthlyRevaluationCorrectionRefusedError(error.details || entryId)
+      return { ok: false, code: pair.code, error: pair }
+    }
     const messageSv = getErrorMessage(error)
     // The RPC's own not-found (wrong company or no such entry): a 404, not a
     // refused rule, so an API caller can tell a typo from a legal refusal.
@@ -306,10 +320,13 @@ async function previewMetadataCorrection(
   }
 
   // A booked salary run's verifikat keeps its date, as correct_entry_metadata
-  // refuses it (migration 20261128170000); its text alone is corrected.
+  // refuses it (migration 20261128170000); its text alone is corrected. So
+  // does half of a month end's currency revaluation pair (20261210021600).
   if (dateMoves) {
     const salaryRun = await salaryRunRefusal(ctx, entry)
     if (salaryRun) return salaryRun
+    const pair = await monthEndPairRefusal(ctx, entry, period)
+    if (pair) return pair
   }
 
   const changed = newDescription !== entry.description || dateMoves
@@ -505,6 +522,8 @@ async function previewLineRattelse(
 
   const salaryRun = await salaryRunRefusal(ctx, entry)
   if (salaryRun) return salaryRun
+  const pair = await monthEndPairRefusal(ctx, entry, open.period)
+  if (pair) return pair
 
   if (isOpeningBalance) {
     if (open.period.opening_balance_entry_id !== entry.id) {
@@ -726,6 +745,31 @@ async function salaryRunRefusal(ctx: OperationContext, entry: PostedEntryRow): P
     ctx.log.error('failed to read the salary run for rättelse preview', toError(err), { entryId: entry.id })
     return { ok: false, code: 'JOURNAL_RATTELSE_FAILED' }
   }
+}
+
+/**
+ * Half of a month end's currency revaluation pair (month-end-revaluation-shape.ts):
+ * its lines and its date are never corrected inline, as correct_entry_lines_inline
+ * and correct_entry_metadata refuse them at commit (migration 20261210021600):
+ * the pair is undone only whole, by a storno of the half on its own date and
+ * the month end revalued again. The shape is read from the verifikat and the
+ * year already loaded; a verifikat of the shape is a half only while the
+ * other half is linked to it in the same company and year
+ * (hasMonthEndRevaluationPartner). Fails closed when that cannot be read.
+ */
+async function monthEndPairRefusal(ctx: OperationContext, entry: PostedEntryRow, period: PeriodRow): Promise<Failure | null> {
+  if (entry.source_type !== 'currency_revaluation' || !hasMonthEndRevaluationShape(entry, period)) return null
+  try {
+    const paired = await hasMonthEndRevaluationPartner(
+      ctx.supabase, ctx.companyId, entry, 'load_month_end_revaluation_pair',
+    )
+    if (!paired) return null
+  } catch (err) {
+    ctx.log.error('failed to read the month end revaluation pair for rättelse preview', toError(err), { entryId: entry.id })
+    return { ok: false, code: 'JOURNAL_RATTELSE_FAILED' }
+  }
+  const pair = new MonthlyRevaluationCorrectionRefusedError(entry.id)
+  return { ok: false, code: pair.code, error: pair }
 }
 
 async function loadAnchors(

@@ -132,6 +132,29 @@ describe('POST /api/bookkeeping/journal-entries/[id]/strike-lines', () => {
     expect(body.error.message).toMatch(/Korrigera lönekörning/)
   })
 
+  it("answers half of a month end's currency revaluation pair as 409 FX_MONTHLY_REVALUATION_CORRECTION_REFUSED", async () => {
+    rpcMock.mockResolvedValue({
+      data: null,
+      error: {
+        code: 'P0001',
+        message: 'Valutaomvärderingen per månadsskifte och dess återföring rättas inte var för sig.',
+        hint: 'fx_monthly_revaluation_pair',
+        details: 'entry-1',
+      },
+    })
+
+    const response = await POST(makeRequest({ strike_line_ids: [LINE_ID] }), params())
+    const { body } = await parseJsonResponse<{
+      error: { code: string; message: string; details?: { journal_entry_id?: string } }
+    }>(response)
+
+    expect(response.status).toBe(409)
+    expect(body.error.code).toBe('FX_MONTHLY_REVALUATION_CORRECTION_REFUSED')
+    expect(body.error.details).toEqual({ journal_entry_id: 'entry-1' })
+    expect(body.error.message).toMatch(/Makulera verifikatet på sitt eget datum/)
+    expect(meetBankRowsMock).not.toHaveBeenCalled()
+  })
+
   it('maps the tenant guard (42501) to 403', async () => {
     rpcMock.mockResolvedValue({
       data: null,

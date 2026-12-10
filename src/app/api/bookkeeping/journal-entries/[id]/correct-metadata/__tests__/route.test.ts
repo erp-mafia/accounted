@@ -4,8 +4,9 @@
  *
  * Covers: 401, validation 400 (empty body / blank description / bad date),
  * rule-violation 409 passthrough (Swedish RPC messages verbatim), a booked
- * salary run's verifikat as SALARY_RUN_CORRECTION_OWN_FLOW, tenant guard 403,
- * unexpected RPC failure 500, and the happy path.
+ * salary run's verifikat as SALARY_RUN_CORRECTION_OWN_FLOW, half of a month
+ * end's currency revaluation pair as FX_MONTHLY_REVALUATION_CORRECTION_REFUSED,
+ * tenant guard 403, unexpected RPC failure 500, and the happy path.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextResponse } from 'next/server'
@@ -119,6 +120,30 @@ describe('POST /api/bookkeeping/journal-entries/[id]/correct-metadata', () => {
     expect(body.error.code).toBe('SALARY_RUN_CORRECTION_OWN_FLOW')
     expect(body.error.details).toEqual({ salaryRunId: 'run-1' })
     expect(body.error.message).toMatch(/Korrigera lönekörning/)
+  })
+
+  // A new date on half of a month end's currency revaluation pair:
+  // correct_entry_metadata refuses it (migration 20261210021600).
+  it("answers a date change of half of a month end's currency revaluation pair as 409 FX_MONTHLY_REVALUATION_CORRECTION_REFUSED", async () => {
+    rpcMock.mockResolvedValue({
+      data: null,
+      error: {
+        code: 'P0001',
+        message: 'Valutaomvärderingen per månadsskifte och dess återföring rättas inte var för sig.',
+        hint: 'fx_monthly_revaluation_pair',
+        details: 'entry-1',
+      },
+    })
+
+    const response = await POST(makeRequest({ entry_date: '2026-07-02' }), params())
+    const { body } = await parseJsonResponse<{
+      error: { code: string; message: string; details?: { journal_entry_id?: string } }
+    }>(response)
+
+    expect(response.status).toBe(409)
+    expect(body.error.code).toBe('FX_MONTHLY_REVALUATION_CORRECTION_REFUSED')
+    expect(body.error.details).toEqual({ journal_entry_id: 'entry-1' })
+    expect(body.error.message).toMatch(/omvärdera per månadsskiftet igen/)
   })
 
   it('maps the tenant guard (42501) to 403', async () => {

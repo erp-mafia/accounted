@@ -53,14 +53,14 @@ vi.mock('@/lib/bookkeeping/engine', () => ({
       return entry
     },
   ),
-  reverseEntry: vi.fn(async (_sb: unknown, companyId: string, _userId: string, entryId: string) => {
+  reverseEntry: vi.fn(async (_sb: unknown, companyId: string, _userId: string, entryId: string, reversalDate?: string) => {
     const original = entries().find((e) => e.id === entryId)!
     original.status = 'reversed'
     const storno: Entry = {
       id: `je-${++store.seq}`,
       company_id: companyId,
       fiscal_period_id: original.fiscal_period_id,
-      entry_date: original.entry_date,
+      entry_date: reversalDate ?? original.entry_date,
       source_type: 'storno',
       source_id: original.source_id,
       reverses_id: original.id,
@@ -80,16 +80,26 @@ const { fetchExchangeRate } = await import('@/lib/currency/riksbanken')
 const { reverseEntry } = await import('@/lib/bookkeeping/engine')
 const {
   executeCurrencyRevaluation,
+  hasPostedBalansdagRevaluation,
+  monthEndHalvesLeftStanding,
+  monthEndRevaluationStands,
+  pendingBalansdagRevaluation,
+  readYearRevaluations,
   revaluationReversalLines,
+  revaluationsTurnedBackInYear,
+  stornoMonthEndHalvesLeftStanding,
   syncCurrencyRevaluationReversals,
 } = await import('../currency-revaluation')
+const { CannotReverseNonPostedError } = await import('@/lib/bookkeeping/errors')
 
 /**
  * The PostgREST surface the revaluation and the återföring read, evaluated
  * against the in-memory tables: filters, a head count, paging and the
- * thenable terminal. journal_entries rows carry their lines inline.
+ * thenable terminal. journal_entries rows carry their lines inline. With
+ * `cap`, a request answers at most that many rows, as PostgREST's max-rows
+ * does; `inColumns` collects the columns of every in() filter sent.
  */
-function fakeSupabase() {
+function fakeSupabase(options: { cap?: number; inColumns?: string[] } = {}) {
   return {
     from(table: string) {
       const filters: Array<(r: Row) => boolean> = []
@@ -99,7 +109,9 @@ function fakeSupabase() {
       const resolve = () => {
         const all = matching()
         if (countOnly) return { data: null, count: all.length, error: null }
-        return { data: page ? all.slice(page[0], page[1] + 1) : all, error: null }
+        const [from, to] = page ?? [0, all.length - 1]
+        const last = options.cap === undefined ? to : Math.min(to, from + options.cap - 1)
+        return { data: all.slice(from, last + 1), error: null }
       }
       const builder: Record<string, unknown> = {
         select: (_cols?: string, opts?: { head?: boolean }) => {
@@ -108,8 +120,12 @@ function fakeSupabase() {
         },
         eq: (col: string, val: unknown) => (filters.push((r) => r[col] === val), builder),
         neq: (col: string, val: unknown) => (filters.push((r) => r[col] !== val), builder),
-        in: (col: string, vals: unknown[]) => (filters.push((r) => vals.includes(r[col])), builder),
+        in: (col: string, vals: unknown[]) => (options.inColumns?.push(col), filters.push((r) => vals.includes(r[col])), builder),
         is: (col: string, val: unknown) => (filters.push((r) => (r[col] ?? null) === val), builder),
+        not: (col: string, op: string, val: unknown) => {
+          if (op !== 'is') throw new Error(`fakeSupabase: not.${op} is not modelled`)
+          return (filters.push((r) => (r[col] ?? null) !== val), builder)
+        },
         lte: (col: string, val: string) => (filters.push((r) => r[col] != null && String(r[col]) <= val), builder),
         order: () => builder,
         range: (from: number, to: number) => ((page = [from, to]), builder),
@@ -156,6 +172,12 @@ function seed() {
     supplier_invoices: [],
     invoice_payments: [],
     supplier_invoice_payments: [],
+    // Each year's balansdag: a half standing alone is stornoed off its own date only there.
+    fiscal_periods: [FY_2025, FY_2026, FY_2027].map((fy) => ({
+      ...fy,
+      company_id: COMPANY,
+      period_end: `${fy.period_start.slice(0, 4)}-12-31`,
+    })),
     // The invoice as issue booked it: 1510 at the original rate.
     journal_entries: [
       {
@@ -283,6 +305,278 @@ describe('two balansdagar on one open receivable (accounted#58)', () => {
   })
 })
 
+/**
+ * A month end's revaluation of `gain` on 1510/3960 and its återföring of the
+ * next day, both posted in FY_2025, as commit_monthly_currency_revaluation
+ * posts them (currency-revaluation-monthly.ts).
+ */
+function monthEndPair(id: string, monthEnd: string, gain: number): { revaluation: Entry; reversal: Entry } {
+  const nextDay = new Date(`${monthEnd}T00:00:00Z`)
+  nextDay.setUTCDate(nextDay.getUTCDate() + 1)
+  const revaluation: Entry = {
+    id,
+    company_id: COMPANY,
+    fiscal_period_id: FY_2025.id,
+    entry_date: monthEnd,
+    source_type: 'currency_revaluation',
+    source_id: null,
+    status: 'posted',
+    lines: [
+      { account_number: '1510', debit_amount: gain, credit_amount: 0 },
+      { account_number: '3960', debit_amount: 0, credit_amount: gain },
+    ],
+  }
+  const reversal: Entry = {
+    id: `${id}-reversal`,
+    company_id: COMPANY,
+    fiscal_period_id: FY_2025.id,
+    entry_date: nextDay.toISOString().slice(0, 10),
+    source_type: 'currency_revaluation',
+    source_id: id,
+    status: 'posted',
+    lines: [
+      { account_number: '1510', debit_amount: 0, credit_amount: gain },
+      { account_number: '3960', debit_amount: gain, credit_amount: 0 },
+    ],
+  }
+  entries().push(revaluation, reversal)
+  return { revaluation, reversal }
+}
+
+describe('a month end\'s revaluation and its återföring in the same year', () => {
+  it('leave the balansdag to the year-end close, which values it from the original rate', async () => {
+    const sb = fakeSupabase() as never
+    monthEndPair('june', '2025-06-30', 200)
+
+    const balansdag = await executeCurrencyRevaluation(sb, COMPANY, '2025-12-31', FY_2025.id, USER)
+
+    expect(balansdag).not.toBeNull()
+    expect(balansdag!.preview.items[0]).toMatchObject({ original_rate: ORIGINAL_RATE, closing_rate: 11.5, difference_sek: 500 })
+    // The month's pair nets to nothing: the year books the balansdag's difference once.
+    expect(fxResult(FY_2025.id)).toBe(500)
+    expect(balance('1510', FY_2025.id)).toBe(sek(AMOUNT_EUR * RATES['2025-12-31']))
+  })
+
+  it('a revaluation stornoed by hand: the close stornoes its återföring on the balansdag and values the balansdag once', async () => {
+    const sb = fakeSupabase() as never
+    const june = monthEndPair('june', '2025-06-30', 200)
+    // The person stornoes June's revaluation; its återföring of 1 July stays.
+    await reverseEntry(sb, COMPANY, USER, june.revaluation.id)
+    expect(balance('1510', FY_2025.id)).toBe(sek(AMOUNT_EUR * ORIGINAL_RATE) - 200)
+
+    // The close's steps 2 and 2a.
+    const balansdag = await executeCurrencyRevaluation(sb, COMPANY, '2025-12-31', FY_2025.id, USER)
+    const reversals = await syncCurrencyRevaluationReversals(sb, COMPANY, USER, FY_2025.id, nextOf(FY_2026))
+
+    expect(balansdag!.preview.netEffect).toBe(500)
+    expect(june.reversal.status).toBe('reversed')
+    const storno = entries().find((e) => e.reverses_id === june.reversal.id)!
+    expect(storno).toMatchObject({ fiscal_period_id: FY_2025.id, entry_date: '2025-12-31', source_type: 'storno' })
+    // The balansdag value is the valuation's alone: 1000 EUR at 11.5.
+    expect(balance('1510', FY_2025.id)).toBe(sek(AMOUNT_EUR * RATES['2025-12-31']))
+    expect(fxResult(FY_2025.id)).toBe(500)
+    // Only the balansdag revaluation is turned back in the next year.
+    expect(reversals.posted).toHaveLength(1)
+    expect(reversals.posted[0]).toMatchObject({ source_id: balansdag!.entry.id, entry_date: '2026-01-01' })
+    expect(balance('1510')).toBe(sek(AMOUNT_EUR * ORIGINAL_RATE))
+  })
+
+  it('an återföring stornoed by hand: the revaluation is not the year\'s own; the close stornoes it on the balansdag', async () => {
+    const sb = fakeSupabase() as never
+    const june = monthEndPair('june', '2025-06-30', 200)
+    await reverseEntry(sb, COMPANY, USER, june.reversal.id)
+    expect(balance('1510', FY_2025.id)).toBe(sek(AMOUNT_EUR * ORIGINAL_RATE) + 200)
+
+    const balansdag = await executeCurrencyRevaluation(sb, COMPANY, '2025-12-31', FY_2025.id, USER)
+    const reversals = await syncCurrencyRevaluationReversals(sb, COMPANY, USER, FY_2025.id, nextOf(FY_2026))
+
+    expect(balansdag!.preview.netEffect).toBe(500)
+    expect(june.revaluation.status).toBe('reversed')
+    expect(entries().find((e) => e.reverses_id === june.revaluation.id)).toMatchObject({ entry_date: '2025-12-31' })
+    expect(balance('1510', FY_2025.id)).toBe(sek(AMOUNT_EUR * RATES['2025-12-31']))
+    expect(fxResult(FY_2025.id)).toBe(500)
+    // June's revaluation is the month's, never turned back in the next year.
+    expect(reversals.posted.map((e) => e.source_id)).toEqual([balansdag!.entry.id])
+  })
+
+  it('a second valuation of the year stornoes nothing more: the month\'s pair is stornoed whole', async () => {
+    const sb = fakeSupabase() as never
+    const june = monthEndPair('june', '2025-06-30', 200)
+    await reverseEntry(sb, COMPANY, USER, june.revaluation.id)
+    const first = await executeCurrencyRevaluation(sb, COMPANY, '2025-12-31', FY_2025.id, USER)
+    // The year reopened: its balansdag revaluation stornoed.
+    await reverseEntry(sb, COMPANY, USER, first!.entry.id)
+    vi.mocked(reverseEntry).mockClear()
+
+    await executeCurrencyRevaluation(sb, COMPANY, '2025-12-31', FY_2025.id, USER)
+
+    expect(vi.mocked(reverseEntry)).not.toHaveBeenCalled()
+    expect(fxResult(FY_2025.id)).toBe(500)
+    expect(balance('1510', FY_2025.id)).toBe(sek(AMOUNT_EUR * RATES['2025-12-31']))
+  })
+
+  it('revaluationsTurnedBackInYear names the revaluations an återföring of the same rows turns back', () => {
+    expect(
+      revaluationsTurnedBackInYear([
+        { id: 'reversal-of-last-year', source_id: 'last-year' },
+        { id: 'june', source_id: null },
+        { id: 'june-reversal', source_id: 'june' },
+        { id: 'balansdag', source_id: null },
+      ]),
+    ).toEqual(new Set(['june']))
+    expect(revaluationsTurnedBackInYear([])).toEqual(new Set())
+  })
+
+  const row = (id: string, source_id: string | null, status: string, entry_date: string) => ({ id, source_id, status, entry_date })
+
+  it('monthEndHalvesLeftStanding names the half of a pair whose other half is stornoed, and nothing else', () => {
+    const rows = [
+      // The previous year's balansdag revaluation turned back on this year's first day.
+      row('reversal-of-last-year', 'last-year', 'posted', '2025-01-01'),
+      // A pair in step, and a pair stornoed whole.
+      row('may', null, 'posted', '2025-05-31'),
+      row('may-reversal', 'may', 'posted', '2025-06-01'),
+      row('april', null, 'reversed', '2025-04-30'),
+      row('april-reversal', 'april', 'reversed', '2025-05-01'),
+      // June's revaluation stornoed; July's återföring stornoed.
+      row('june', null, 'reversed', '2025-06-30'),
+      row('june-reversal', 'june', 'posted', '2025-07-01'),
+      row('july', null, 'posted', '2025-07-31'),
+      row('july-reversal', 'july', 'reversed', '2025-08-01'),
+      // The shape from before the återföring was its own verifikat, and the balansdag's own.
+      row('march', null, 'reversed', '2025-03-31'),
+      row('balansdag', null, 'posted', '2025-12-31'),
+    ]
+
+    expect(monthEndHalvesLeftStanding(rows)).toEqual([
+      { monthEnd: '2025-06-30', entry: rows[6] },
+      { monthEnd: '2025-07-31', entry: rows[7] },
+    ])
+    expect(monthEndHalvesLeftStanding([])).toEqual([])
+  })
+
+  it('monthEndRevaluationStands: a month end is booked while any half of its pair stands', () => {
+    const pair = (status: string, reversalStatus: string | null) => [
+      row('june', null, status, '2025-06-30'),
+      ...(reversalStatus ? [row('june-reversal', 'june', reversalStatus, '2025-07-01')] : []),
+    ]
+    expect(monthEndRevaluationStands(pair('posted', 'posted'), '2025-06-30')).toBe(true)
+    expect(monthEndRevaluationStands(pair('reversed', 'posted'), '2025-06-30')).toBe(true)
+    expect(monthEndRevaluationStands(pair('posted', 'reversed'), '2025-06-30')).toBe(true)
+    // The storno that was the återföring before it was its own verifikat.
+    expect(monthEndRevaluationStands(pair('reversed', null), '2025-06-30')).toBe(true)
+    // Stornoed whole: the month end can be booked again.
+    expect(monthEndRevaluationStands(pair('reversed', 'reversed'), '2025-06-30')).toBe(false)
+    expect(monthEndRevaluationStands(pair('posted', 'posted'), '2025-07-31')).toBe(false)
+    expect(monthEndRevaluationStands([], '2025-06-30')).toBe(false)
+  })
+
+  it('stornoMonthEndHalvesLeftStanding: its own date without `on`, one month end with `monthEnd`, a half after `on` left', async () => {
+    const sb = fakeSupabase() as never
+    const june = monthEndPair('june', '2025-06-30', 200)
+    const july = monthEndPair('july', '2025-07-31', 300)
+    await reverseEntry(sb, COMPANY, USER, june.revaluation.id)
+    await reverseEntry(sb, COMPANY, USER, july.revaluation.id)
+    vi.mocked(reverseEntry).mockClear()
+
+    // Valued on 2025-07-15: July's återföring of 1 August lies after it and is left.
+    const onJuly15 = await stornoMonthEndHalvesLeftStanding(
+      sb, COMPANY, USER, await readYearRevaluations(sb, COMPANY, FY_2025.id), { on: '2025-07-15' },
+    )
+    expect(onJuly15).toEqual([june.reversal.id])
+    // The one storno of a half off its own date: the engine's monthEndPairRepair.
+    expect(vi.mocked(reverseEntry)).toHaveBeenCalledWith(sb, COMPANY, USER, june.reversal.id, '2025-07-15', {
+      monthEndPairRepair: true,
+    })
+
+    // A month end booked again: July's pair only, its storno on its own date.
+    vi.mocked(reverseEntry).mockClear()
+    const july31 = await stornoMonthEndHalvesLeftStanding(
+      sb, COMPANY, USER, await readYearRevaluations(sb, COMPANY, FY_2025.id), { monthEnd: '2025-07-31' },
+    )
+    expect(july31).toEqual([july.reversal.id])
+    expect(vi.mocked(reverseEntry)).toHaveBeenCalledWith(sb, COMPANY, USER, july.reversal.id)
+    expect(entries().find((e) => e.reverses_id === july.reversal.id)).toMatchObject({ entry_date: '2025-08-01' })
+  })
+
+  it('stornoMonthEndHalvesLeftStanding takes a storno another request made first as done', async () => {
+    const sb = fakeSupabase() as never
+    const june = monthEndPair('june', '2025-06-30', 200)
+    await reverseEntry(sb, COMPANY, USER, june.revaluation.id)
+    const rows = await readYearRevaluations(sb, COMPANY, FY_2025.id)
+    vi.mocked(reverseEntry).mockRejectedValueOnce(new CannotReverseNonPostedError('reversed'))
+
+    expect(await stornoMonthEndHalvesLeftStanding(sb, COMPANY, USER, rows)).toEqual([])
+  })
+})
+
+describe('readYearRevaluations', () => {
+  /**
+   * A client that answers at most 1 000 rows a request, as PostgREST does,
+   * from `rows` in the range asked for; `orders` keeps the order columns.
+   */
+  function capped(rows: Array<Record<string, unknown>>, error: { message: string; code: string } | null = null) {
+    const orders: string[] = []
+    const client = {
+      from: () => {
+        let page: [number, number] = [0, 999]
+        const builder: Record<string, unknown> = {
+          select: () => builder,
+          eq: () => builder,
+          in: () => builder,
+          order: (column: string) => (orders.push(column), builder),
+          range: (from: number, to: number) => ((page = [from, Math.min(to, from + 999)]), builder),
+          then: (done: (v: unknown) => void, fail?: (e: unknown) => void) =>
+            Promise.resolve(error ? { data: null, error } : { data: rows.slice(page[0], page[1] + 1), error: null }).then(done, fail),
+        }
+        return builder
+      },
+    }
+    return { client, orders }
+  }
+
+  it("reads every page past PostgREST's row cap, in date and then id order", async () => {
+    const rows = Array.from({ length: 1205 }, (_, i) => ({
+      id: `entry-${String(i).padStart(4, '0')}`,
+      source_id: null,
+      status: 'posted',
+      entry_date: '2025-06-30',
+    }))
+    const { client, orders } = capped(rows)
+
+    const read = await readYearRevaluations(client as never, COMPANY, FY_2025.id)
+    expect(read).toHaveLength(1205)
+    expect(new Set(read.map((row) => row.id)).size).toBe(1205)
+    expect(orders.slice(0, 2)).toEqual(['entry_date', 'id'])
+  })
+
+  it('throws BookkeepingDatabaseError with the SQLSTATE when a page cannot be read', async () => {
+    const { client } = capped([], { message: 'canceling statement due to statement timeout', code: '57014' })
+    await expect(readYearRevaluations(client as never, COMPANY, FY_2025.id)).rejects.toMatchObject({
+      name: 'BookkeepingDatabaseError',
+      operation: 'check_existing_revaluation',
+      pgCode: '57014',
+    })
+  })
+})
+
+describe('hasPostedBalansdagRevaluation', () => {
+  it("takes no month end's revaluation for the year's own, so the close's revaluation stays pending until it is posted", async () => {
+    const sb = fakeSupabase() as never
+    const fy2025 = { id: FY_2025.id, period_end: '2025-12-31' }
+    monthEndPair('june', '2025-06-30', 200)
+
+    expect(await hasPostedBalansdagRevaluation(sb, COMPANY, FY_2025.id)).toBe(false)
+    const pending = await pendingBalansdagRevaluation(sb, COMPANY, fy2025)
+    expect(pending?.items[0]).toMatchObject({ original_rate: ORIGINAL_RATE, closing_rate: 11.5, difference_sek: 500 })
+
+    await executeCurrencyRevaluation(sb, COMPANY, '2025-12-31', FY_2025.id, USER)
+
+    expect(await hasPostedBalansdagRevaluation(sb, COMPANY, FY_2025.id)).toBe(true)
+    expect(await pendingBalansdagRevaluation(sb, COMPANY, fy2025)).toBeNull()
+  })
+})
+
 describe('syncCurrencyRevaluationReversals', () => {
   it('posts nothing a second time', async () => {
     const sb = fakeSupabase() as never
@@ -293,6 +587,27 @@ describe('syncCurrencyRevaluationReversals', () => {
 
     expect(again).toEqual({ posted: [], stornoed: [] })
     expect(entries().filter((e) => e.fiscal_period_id === FY_2026.id)).toHaveLength(1)
+  })
+
+  it("reads every page past PostgREST's row cap: the balansdag revaluation is turned back once, and no month end", async () => {
+    // A thousand month ends booked before the close: more revaluations, and
+    // more återföringar, than one request answers.
+    for (let i = 0; i < 1000; i++) monthEndPair(`month-${String(i).padStart(4, '0')}`, '2025-06-30', 1)
+    await executeCurrencyRevaluation(fakeSupabase() as never, COMPANY, '2025-12-31', FY_2025.id, USER)
+    const inColumns: string[] = []
+    const sb = fakeSupabase({ cap: 1000, inColumns }) as never
+
+    const first = await syncCurrencyRevaluationReversals(sb, COMPANY, USER, FY_2025.id, nextOf(FY_2026))
+    const again = await syncCurrencyRevaluationReversals(sb, COMPANY, USER, FY_2025.id, nextOf(FY_2026))
+
+    expect(first.stornoed).toEqual([])
+    expect(first.posted).toHaveLength(1)
+    expect(first.posted[0]).toMatchObject({ fiscal_period_id: FY_2026.id, entry_date: '2026-01-01' })
+    expect(again).toEqual({ posted: [], stornoed: [] })
+    expect(entries().filter((e) => e.fiscal_period_id === FY_2026.id)).toHaveLength(1)
+    // The återföringar are read by year and kept in code: no list of ids
+    // goes in the request, however many revaluations the year holds.
+    expect(inColumns).not.toContain('source_id')
   })
 
   it('reads one query and resolves no next year when the year holds no revaluation', async () => {
@@ -316,6 +631,36 @@ describe('syncCurrencyRevaluationReversals', () => {
     expect(result).toEqual({ posted: [], stornoed: [posted[0]!.id] })
     expect(vi.mocked(reverseEntry)).toHaveBeenCalledWith(sb, COMPANY, USER, posted[0]!.id)
     expect(balance('1510', FY_2026.id)).toBe(0)
+  })
+
+  it('turns back no month end\'s revaluation in the next year: the year\'s revaluation kept the months in step', async () => {
+    const sb = fakeSupabase() as never
+    const june = monthEndPair('june', '2025-06-30', 200)
+    const july = monthEndPair('july', '2025-07-31', 300)
+    // July's revaluation stornoed by hand since, and August's återföring.
+    await reverseEntry(sb, COMPANY, USER, july.revaluation.id)
+    const august = monthEndPair('august', '2025-08-31', 400)
+    await reverseEntry(sb, COMPANY, USER, august.reversal.id)
+    vi.mocked(reverseEntry).mockClear()
+
+    // Step 2 stornoes July's återföring and August's revaluation on the balansdag.
+    await executeCurrencyRevaluation(sb, COMPANY, '2025-12-31', FY_2025.id, USER)
+    expect(vi.mocked(reverseEntry).mock.calls.map((call) => [call[3], call[4]])).toEqual([
+      [july.reversal.id, '2025-12-31'],
+      [august.revaluation.id, '2025-12-31'],
+    ])
+    vi.mocked(reverseEntry).mockClear()
+
+    const result = await syncCurrencyRevaluationReversals(sb, COMPANY, USER, FY_2025.id, nextOf(FY_2026))
+
+    // The balansdag revaluation's återföring, and nothing for the months.
+    expect(result.stornoed).toEqual([])
+    expect(result.posted).toHaveLength(1)
+    expect(result.posted[0]).toMatchObject({ fiscal_period_id: FY_2026.id, entry_date: '2026-01-01' })
+    expect([june, july, august].map((m) => m.revaluation.id)).not.toContain(result.posted[0]!.source_id)
+    expect(vi.mocked(reverseEntry)).not.toHaveBeenCalled()
+    expect(entries().filter((e) => e.fiscal_period_id === FY_2026.id)).toHaveLength(1)
+    expect(balance('1510', FY_2025.id)).toBe(sek(AMOUNT_EUR * RATES['2025-12-31']))
   })
 
   it('every line of the återföring stands on the opposite side and the verifikat balances', () => {

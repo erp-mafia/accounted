@@ -55,12 +55,14 @@ import {
   JournalEntryNotBalancedError,
   JournalEntryNotFoundError,
   MeaninglessCorrectionError,
+  MonthlyRevaluationCorrectionRefusedError,
   NoOpenPeriodForDateError,
   TargetPeriodClosedError,
   TargetPeriodLockedError,
   UnattendedCommitLimitExceededError,
   stornoCompareAndSetRefusal,
 } from '@/lib/bookkeeping/errors'
+import { isMonthEndRevaluationHalf } from '@/lib/bookkeeping/month-end-revaluation-shape'
 
 /**
  * True when every account's (debit − credit) sum across the proposed lines is
@@ -269,6 +271,27 @@ async function linkCorrectionDraft(
 type OriginalWithLines = JournalEntry & { lines?: JournalEntryLine[] | null }
 
 /**
+ * Half of a month end's currency revaluation pair (month-end-revaluation-shape.ts)
+ * is never corrected on its own, as a kundförlust or kvittning voucher is
+ * not: the two halves turn each other back across the month end, so the pair
+ * is undone only whole, by a storno of the half on its own date and the
+ * month end revalued again (MonthlyRevaluationCorrectionRefusedError). A
+ * corrected verifikat would be half of no pair, and past a lock its storno
+ * would be moved while the half stayed posted. Reads only for a
+ * currency_revaluation: its year, and for a verifikat of the shape the other
+ * half linked to it (hasMonthEndRevaluationPartner).
+ */
+async function refuseMonthEndRevaluationHalf(
+  supabase: SupabaseClient,
+  companyId: string,
+  original: Pick<JournalEntry, 'id' | 'source_type' | 'source_id' | 'entry_date' | 'fiscal_period_id'>,
+): Promise<void> {
+  if (await isMonthEndRevaluationHalf(supabase, companyId, original, 'load_month_end_revaluation_pair')) {
+    throw new MonthlyRevaluationCorrectionRefusedError(original.id)
+  }
+}
+
+/**
  * The fiscal period a corrected verifikat dated `date` lands in, classified
  * with the same two layers the DB triggers enforce (company lock date, then
  * the covering period's is_closed/locked_at), so a closed, locked or
@@ -428,6 +451,7 @@ export async function correctEntry(
   if (original.source_type === 'counterparty_setoff') {
     throw new SetoffVoucherLockedError()
   }
+  await refuseMonthEndRevaluationHalf(supabase, companyId, original)
 
   // A kontantmetod year-end carry (#3440) is never corrected in place: it is
   // stornoed on its own date and the cut-off is run again, which rebuilds it
@@ -1001,6 +1025,7 @@ export async function recordateEntry(
   if (original.source_type === 'counterparty_setoff') {
     throw new SetoffVoucherLockedError()
   }
+  await refuseMonthEndRevaluationHalf(supabase, companyId, original as JournalEntry)
   if (newDate === original.entry_date) {
     throw new MeaninglessCorrectionError('no_date_change')
   }
