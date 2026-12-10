@@ -33,6 +33,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { invalidateRunCalculation } from './invalidate-calculation'
 import { checkRegisterRangeDelete, planRegisterUpsert } from './register-locks'
+import { namingReportClaim, type ReportClaim } from './report-claim'
 import { defaultDayHours } from './work-schedule'
 
 export type AbsenceResult<T> =
@@ -106,6 +107,14 @@ export function expandDateRange(
   return dates
 }
 
+/**
+ * The request header an approval of an employee's absence report names its
+ * claim in (./report-claim.ts). The trigger
+ * salary_absence_days_request_claim_held lets the write through only while
+ * that claim is still the report's.
+ */
+export const ABSENCE_CLAIM_HEADER = 'x-accounted-absence-claim'
+
 function mapInsertError(error: { code?: string; message?: string }): {
   code: string
   details?: Record<string, unknown>
@@ -121,6 +130,11 @@ function mapInsertError(error: { code?: string; message?: string }): {
   // worked + absence hours exceed 24h for the same date.
   if (error.message?.includes('Total tid')) {
     return { code: 'ABSENCE_HOURS_CONFLICT', details: { message: error.message } }
+  }
+  // A write that named an absence report's approval claim (reportClaim)
+  // after the claim stopped being the report's.
+  if (error.message?.includes('EMPLOYEE_ABSENCE_REQUEST_CLAIM_LOST')) {
+    return { code: 'ABSENCE_CLAIM_LOST', details: { message: error.message } }
   }
   // Any other CHECK violation (hours range, absence_type enum) is invalid
   // input, not an hours conflict.
@@ -247,6 +261,13 @@ export async function upsertAbsenceRange(
     carriedToRunId?: string | null
     /** Validate + expand only; return the would-be days without writing. */
     dryRun?: boolean
+    /**
+     * The approval claim on an employee's absence report this write
+     * registers the days of. The upsert names it in ABSENCE_CLAIM_HEADER,
+     * and the database refuses the write (ABSENCE_CLAIM_LOST) once the claim
+     * is no longer the report's, however late the write arrives.
+     */
+    reportClaim?: ReportClaim
   },
 ): Promise<
   AbsenceResult<{
@@ -328,10 +349,11 @@ export async function upsertAbsenceRange(
   // type). One statement: a retry converges on the same end state, and a
   // rejected write (e.g. the 24h cap on one day) rolls back the whole range
   // without dropping the previously stored rows.
-  const { data, error } = await supabase
+  const write = supabase
     .from('salary_absence_days')
     .upsert(rows, { onConflict: 'employee_id,absence_date,absence_type' })
     .select('id, absence_date, absence_type, hours, notes, salary_run_employee_id, carried_to_run_id, created_at, updated_at')
+  const { data, error } = await namingReportClaim(write, ABSENCE_CLAIM_HEADER, args.reportClaim)
 
   if (error) {
     const mapped = mapInsertError(error)

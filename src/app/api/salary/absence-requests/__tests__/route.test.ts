@@ -45,29 +45,41 @@ describe('GET /api/salary/absence-requests', () => {
     expect(response.status).toBe(400)
   })
 
-  it('lists the waiting requests with each employee named', async () => {
+  it("lists the waiting requests with each employee named, and marks the reader's own", async () => {
+    const request = {
+      employee_id: 'emp-1',
+      date_from: '2026-12-07',
+      date_to: '2026-12-07',
+      absence_type: 'vab',
+      hours_per_day: null,
+      note: null,
+      status: 'pending',
+      decided_at: null,
+      decision_note: null,
+      created_at: '2026-12-07T07:00:00Z',
+    }
     enqueue({
       data: [
-        {
-          id: 'req-1',
-          employee_id: 'emp-1',
-          date_from: '2026-12-07',
-          date_to: '2026-12-07',
-          absence_type: 'vab',
-          hours_per_day: null,
-          note: null,
-          status: 'pending',
-          decided_at: null,
-          decision_note: null,
-          created_at: '2026-12-07T07:00:00Z',
-        },
+        { ...request, id: 'req-1', requested_by: 'employee-user' },
+        { ...request, id: 'req-2', employee_id: 'emp-2', requested_by: 'user-1' },
       ],
     })
-    enqueue({ data: [{ id: 'emp-1', first_name: 'Anna', last_name: 'Andersson' }] })
-    const { status, body } = await parseJsonResponse<{ data: Array<{ id: string; employee_name: string }> }>(
+    enqueue({
+      data: [
+        { id: 'emp-1', first_name: 'Anna', last_name: 'Andersson' },
+        { id: 'emp-2', first_name: 'Mia', last_name: 'Medlem' },
+      ],
+    })
+    const { status, body } = await parseJsonResponse<{ data: Array<Record<string, unknown>> }>(
       await GET(createMockRequest('/api/salary/absence-requests'), {} as never),
     )
     expect(status).toBe(200)
-    expect(body.data).toEqual([expect.objectContaining({ id: 'req-1', employee_name: 'Anna Andersson' })])
+    expect(body.data).toEqual([
+      expect.objectContaining({ id: 'req-1', employee_name: 'Anna Andersson', own: false }),
+      // The reader's own request, made through an employee login of their own: someone else decides it.
+      expect.objectContaining({ id: 'req-2', employee_name: 'Mia Medlem', own: true }),
+    ])
+    // Who reported stays on the server: the list says only whether it was the reader.
+    for (const row of body.data) expect(row).not.toHaveProperty('requested_by')
   })
 })

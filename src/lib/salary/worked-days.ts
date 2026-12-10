@@ -33,6 +33,7 @@ import { z } from 'zod'
 import { invalidateRunCalculation } from './invalidate-calculation'
 import { CarriedToRunIdSchema } from './late-days'
 import { checkRegisterRangeDelete, planRegisterUpsert } from './register-locks'
+import { namingReportClaim, type ReportClaim } from './report-claim'
 import { defaultDayHours } from './work-schedule'
 
 export type WorkedDaysResult<T> =
@@ -249,9 +250,9 @@ function toRow(input: WorkedDayInput, companyId: string, employeeId: string, car
 }
 
 /**
- * The request header an approval of a reported day names its claim in: the
- * report id and the claim's time. The trigger salary_worked_days_report_claim_held
- * lets the write through only while that claim is still the report's.
+ * The request header an approval of a reported day names its claim in
+ * (./report-claim.ts). The trigger salary_worked_days_report_claim_held lets
+ * the write through only while that claim is still the report's.
  */
 export const WORKED_HOURS_CLAIM_HEADER = 'x-accounted-worked-hours-claim'
 
@@ -424,7 +425,7 @@ export async function upsertWorkedDays(
      * and the database refuses the write (WORKED_DAYS_CLAIM_LOST) once the
      * claim is no longer the report's, however late the write arrives.
      */
-    reportClaim?: { reportId: string; claimedAt: string }
+    reportClaim?: ReportClaim
   },
 ): Promise<WorkedDaysResult<{ count: number; days: WorkedDayRow[] | WorkedDayPreview[] }>> {
   const emp = await assertWorkedDaysEmployee(supabase, args.companyId, args.employeeId)
@@ -527,9 +528,7 @@ export async function upsertWorkedDays(
       { onConflict: 'employee_id,work_date' },
     )
     .select('id, work_date, hours, start_time, end_time, notes, salary_run_employee_id, carried_to_run_id, created_at, updated_at')
-  const { data, error } = await (args.reportClaim
-    ? write.setHeader(WORKED_HOURS_CLAIM_HEADER, `${args.reportClaim.reportId} ${args.reportClaim.claimedAt}`)
-    : write)
+  const { data, error } = await namingReportClaim(write, WORKED_HOURS_CLAIM_HEADER, args.reportClaim)
 
   if (error) {
     return { ok: false, ...mapWorkedDaysWriteError(error) }

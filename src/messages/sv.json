@@ -25367,7 +25367,8 @@
     "requests_approve": "Godkänn",
     "requests_reject": "Avslå",
     "requests_reject_confirm_title": "Avslå frånvaroanmälan?",
-    "requests_reject_confirm_body": "Ingen frånvaro registreras. Anmälan sparas som avslagen och den anställda ser beslutet."
+    "requests_reject_confirm_body": "Ingen frånvaro registreras. Anmälan sparas som avslagen och den anställda ser beslutet.",
+    "requests_own": "Din egen frånvaroanmälan: någon annan godkänner den"
   },
   "employee_worked_hours": {
     "form_date": "Datum",

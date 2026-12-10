@@ -25367,7 +25367,8 @@
     "requests_approve": "Approve",
     "requests_reject": "Reject",
     "requests_reject_confirm_title": "Reject the absence report?",
-    "requests_reject_confirm_body": "No absence is registered. The report is kept as rejected and the employee sees the decision."
+    "requests_reject_confirm_body": "No absence is registered. The report is kept as rejected and the employee sees the decision.",
+    "requests_own": "Your own absence report: someone else approves it"
   },
   "employee_worked_hours": {
     "form_date": "Date",

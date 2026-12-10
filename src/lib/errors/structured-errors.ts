@@ -9215,6 +9215,13 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_sv: 'Perioden innehåller inga vardagar.',
     message_en: 'The period has no weekdays.',
   },
+  EMPLOYEE_ABSENCE_REQUEST_OWN: {
+    httpStatus: 403,
+    message_sv:
+      'Du kan inte godkänna eller avslå din egen frånvaroanmälan. Be någon annan som sköter lönen, eller för in frånvaron direkt i kalendern.',
+    message_en:
+      'You cannot approve or reject your own absence report. Ask someone else who runs payroll, or enter the absence directly in the calendar.',
+  },
   // Hours an employee reports through their own login
   // (lib/salary/worked-hours-reports.ts).
   EMPLOYEE_WORKED_HOURS_CLOSED: {

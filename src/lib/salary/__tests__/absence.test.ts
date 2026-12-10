@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
+  ABSENCE_CLAIM_HEADER,
   ABSENCE_RANGE_MAX_DAYS,
   deleteAbsenceRange,
   expandDateRange,
@@ -365,6 +366,59 @@ describe('upsertAbsenceRange', () => {
 
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.code).toBe('INTERNAL_ERROR')
+  })
+
+  describe('reportClaim: the write names the approval claim it belongs to', () => {
+    const write = (reportClaim?: { reportId: string; claimedAt: string }) =>
+      upsertAbsenceRange(supabase, {
+        companyId: COMPANY_ID,
+        employeeId: EMPLOYEE_ID,
+        from: '2026-03-02',
+        to: '2026-03-02',
+        absenceType: 'sick',
+        hoursPerDay: 8,
+        reportClaim,
+      })
+
+    it('sends the request id and the claim time in the claim header', async () => {
+      mock.enqueue({ data: { id: EMPLOYEE_ID } })
+      enqueueNoLockingRuns()
+      mock.enqueue({ data: [] })
+
+      const result = await write({ reportId: 'request-1', claimedAt: '2026-03-02T10:00:00.123456+00:00' })
+
+      expect(result.ok).toBe(true)
+      expect(mock.findCall('salary_absence_days', 'setHeader')).toEqual([
+        ABSENCE_CLAIM_HEADER,
+        'request-1 2026-03-02T10:00:00.123456+00:00',
+      ])
+    })
+
+    it('names no claim on an ordinary write', async () => {
+      mock.enqueue({ data: { id: EMPLOYEE_ID } })
+      enqueueNoLockingRuns()
+      mock.enqueue({ data: [] })
+
+      await write()
+
+      expect(mock.findCall('salary_absence_days', 'setHeader')).toBeUndefined()
+    })
+
+    it('maps the refusal of a write whose claim is gone to ABSENCE_CLAIM_LOST', async () => {
+      mock.enqueue({ data: { id: EMPLOYEE_ID } })
+      enqueueNoLockingRuns()
+      mock.enqueue({
+        data: null,
+        error: {
+          code: '55P03',
+          message: "EMPLOYEE_ABSENCE_REQUEST_CLAIM_LOST: the approval's claim on the request is no longer held",
+        },
+      })
+
+      const result = await write({ reportId: 'request-1', claimedAt: '2026-03-02T10:00:00.123456+00:00' })
+
+      expect(result).toMatchObject({ ok: false, code: 'ABSENCE_CLAIM_LOST' })
+    })
   })
 })
 
