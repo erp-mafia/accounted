@@ -1294,8 +1294,27 @@ describe('payslip lines naming a company pay type', () => {
 
   it('applies the rules of the pay type\'s line type: a derived type stays refused on an ordinary run', async () => {
     mock.enqueue({ data: { ...PAY_TYPE, item_type: 'ob_weekday_evening' } })
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
     const result = await create({ pay_type_code: 'JOUR', amount: 100 })
     expect(result).toMatchObject({ ok: false, code: 'SALARY_LINE_CALCULATED' })
+    expect(mock.findCall('salary_line_items', 'insert')).toBeUndefined()
+  })
+
+  it('accepts a pay type built on a derived type on a run whose pay lines are given', async () => {
+    mock.enqueue({ data: { ...PAY_TYPE, item_type: 'ob_weekday_evening', account_number: null } })
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft', external_pay_lines: true } })
+    mock.enqueue({ data: { id: SRE_ID, employee_id: EMPLOYEE_ID } })
+    mock.enqueue({ data: { ...EXISTING_LINE, item_type: 'ob_weekday_evening', amount: 1800 } })
+
+    const result = await create({ pay_type_code: 'JOUR', quantity: 12 })
+
+    expect(result.ok).toBe(true)
+    expect(mock.findCall('salary_line_items', 'insert')?.[0]).toMatchObject({
+      item_type: 'ob_weekday_evening',
+      quantity: 12,
+      amount: 1800,
+      pay_type_id: PAY_TYPE_ID,
+    })
   })
 
   it('needs item_type and description when the line names no pay type', async () => {
