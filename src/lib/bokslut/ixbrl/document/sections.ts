@@ -7,6 +7,11 @@
  * caller says so (a missing concept fails generation in the FactWriter).
  */
 
+import {
+  FLERARSOVERSIKT_FIGURE_LABELS,
+  flerarsoversiktFigures,
+  type FlerarsoversiktFigure,
+} from '@/lib/bokslut/arsredovisning/flerarsoversikt-table'
 import { currentConceptTexts } from '@/lib/bokslut/arsredovisning/note-concept-texts'
 import { roundOre } from '@/lib/money'
 import { certificateRole } from '../certificate-role'
@@ -214,8 +219,11 @@ export function renderCoverPage(
 }
 
 /**
- * Flerårsöversikt: column per year. Whole kronor by default, which keeps the
- * facts it repeats from the resultaträkning identical to them. With
+ * Flerårsöversikt: one row per key figure, in the order and under the
+ * headings of flerarsoversiktFigures (flerarsoversikt-table.ts, which lays
+ * out the PDFs' table too), and one column per year, newest first: rows[n]
+ * is tagged in period<n> and balans<n>. Whole kronor by default, which keeps
+ * the facts it repeats from the resultaträkning identical to them. With
  * `tkr` (the year's choice) nettoomsättning and resultat efter finansiella
  * poster are stated in thousands of kronor at scale 3 (TA §2.10.3), as in
  * Bolagsverket's K2 example 1: the same concept may appear at another scale
@@ -247,56 +255,40 @@ export function renderFlerarsoversikt(
     const id = `${kind}${index}`
     return writer.hasContext(id) ? id : null
   }
-  const rowFor = (
-    label: string,
-    emit: (ctxId: string, index: number) => string,
-    kind: 'period' | 'balans',
-  ): string =>
+  const fact = (figure: FlerarsoversiktFigure, row: FlerarsRow, ctxId: string): string => {
+    switch (figure) {
+      case 'net_revenue':
+        return amount('Nettoomsattning', ctxId, row.nettoomsattning)
+      case 'result_after_financial':
+        return amount('ResultatEfterFinansiellaPoster', ctxId, row.resultatEfterFinansiellaPoster)
+      case 'balance_sheet_total':
+        return row.balansomslutning === undefined ? '' : amount('Tillgangar', ctxId, row.balansomslutning)
+      case 'soliditet':
+        return row.soliditetPct === null ? '' : writer.percent('Soliditet', ctxId, row.soliditetPct)
+    }
+  }
+  const rowFor = (figure: FlerarsoversiktFigure): string =>
     el(
       'tr',
       {},
-      el('th', {}, escapeText(label)) +
+      el('th', {}, escapeText(FLERARSOVERSIKT_FIGURE_LABELS[figure])) +
         rows
-          .map((_, index) => {
-            const ctxId = factCtx(index, kind)
-            return el('td', { class: 'num' }, ctxId ? emit(ctxId, index) : '')
+          .map((row, index) => {
+            const ctxId = factCtx(index, FIGURE_CONTEXT[figure])
+            return el('td', { class: 'num' }, ctxId ? fact(figure, row, ctxId) : '')
           })
           .join(''),
     )
-  return el(
-    'table',
-    {},
-    header +
-      rowFor(
-        'Nettoomsättning',
-        (ctxId, index) => amount('Nettoomsattning', ctxId, rows[index].nettoomsattning),
-        'period',
-      ) +
-      rowFor(
-        'Resultat efter finansiella poster',
-        (ctxId, index) =>
-          amount('ResultatEfterFinansiellaPoster', ctxId, rows[index].resultatEfterFinansiellaPoster),
-        'period',
-      ) +
-      (rows.some((row) => row.balansomslutning !== undefined)
-        ? rowFor(
-            'Balansomslutning',
-            (ctxId, index) => {
-              const value = rows[index].balansomslutning
-              return value === undefined ? '' : amount('Tillgangar', ctxId, value)
-            },
-            'balans',
-          )
-        : '') +
-      rowFor(
-        'Soliditet (%)',
-        (ctxId, index) => {
-          const value = rows[index].soliditetPct
-          return value === null ? '' : writer.percent('Soliditet', ctxId, value)
-        },
-        'balans',
-      ),
-  )
+  const figures = flerarsoversiktFigures(rows.some((row) => row.balansomslutning !== undefined))
+  return el('table', {}, header + figures.map(rowFor).join(''))
+}
+
+/** Where a flerårsöversikt figure is tagged: a result over the year (period<n>), a balance at its end (balans<n>). */
+const FIGURE_CONTEXT: Readonly<Record<FlerarsoversiktFigure, 'period' | 'balans'>> = {
+  net_revenue: 'period',
+  result_after_financial: 'period',
+  balance_sheet_total: 'balans',
+  soliditet: 'balans',
 }
 
 /**

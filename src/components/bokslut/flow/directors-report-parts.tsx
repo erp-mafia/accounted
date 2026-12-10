@@ -4,6 +4,7 @@ import { useTranslations } from 'next-intl'
 import { StatusGlyph } from '@/components/ui/status-glyph'
 import type { EquitySpecification } from '@/lib/bokslut/arsredovisning/equity-specification'
 import { equityTableOnScreen } from '@/lib/bokslut/arsredovisning/flow/directors-report-equity'
+import { flerarsoversiktTable, type FlerarsoversiktFigure } from '@/lib/bokslut/arsredovisning/flerarsoversikt-table'
 import type { EgenKapitalRow, FlerarsoversiktRow } from '@/lib/bokslut/arsredovisning/types'
 import { roundThousands } from '@/lib/bokslut/ixbrl/thousand-kronor'
 import { cn, formatRowAmount } from '@/lib/utils'
@@ -28,34 +29,29 @@ export function DirectorsReportMust({ done, title, children }: { done: boolean; 
   )
 }
 
+/** Each key figure's row heading on screen, in the user's language. */
+const OVERVIEW_FIGURE_LABEL_KEY: Readonly<Record<FlerarsoversiktFigure, string>> = {
+  net_revenue: 'overview.revenue',
+  result_after_financial: 'overview.result',
+  balance_sheet_total: 'overview.balance_sheet_total',
+  soliditet: 'overview.solidity',
+}
+
 /**
- * The flerårsöversikt as the report states it, newest year first: the three
- * key figures K2 requires, and a K3 year's balansomslutning, in kronor or,
- * when the year states it so, in thousands rounded the way the PDF and the
- * iXBRL file round them.
+ * The flerårsöversikt laid out as the PDF prints it (flerarsoversiktTable):
+ * one row per key figure (the three K2 requires, and a K3 year's
+ * balansomslutning), one column per year, the newest year first; in kronor
+ * or, when the year states it so, in thousands rounded the way the PDF and
+ * the iXBRL file round them.
  */
 export function OverviewTable({ rows, thousands }: { rows: readonly FlerarsoversiktRow[]; thousands: boolean }) {
   const t = useTranslations('annualReportFlow.directors_report')
-  const years = [...rows].reverse()
-  const amount = (kronor: number) => formatRowAmount(thousands ? roundThousands(kronor) : kronor)
-  const lines: Array<{ key: string; label: string; cell: (row: FlerarsoversiktRow) => string }> = [
-    { key: 'revenue', label: t('overview.revenue'), cell: (row) => amount(row.net_revenue) },
-    { key: 'result', label: t('overview.result'), cell: (row) => amount(row.result_after_financial) },
-    ...(rows.some((row) => row.balance_sheet_total !== undefined)
-      ? [
-          {
-            key: 'balance_sheet_total',
-            label: t('overview.balance_sheet_total'),
-            cell: (row: FlerarsoversiktRow) => (row.balance_sheet_total === undefined ? '-' : amount(row.balance_sheet_total)),
-          },
-        ]
-      : []),
-    {
-      key: 'solidity',
-      label: t('overview.solidity'),
-      cell: (row) => (row.soliditet_pct === null ? '-' : SOLIDITY.format(row.soliditet_pct)),
-    },
-  ]
+  const table = flerarsoversiktTable(rows)
+  const cell = (value: number | null, percent: boolean): string => {
+    if (value === null) return '-'
+    if (percent) return SOLIDITY.format(value)
+    return formatRowAmount(thousands ? roundThousands(value) : value)
+  }
   return (
     <div className="overflow-x-auto">
       <table className="w-full border-collapse text-[13px]">
@@ -64,23 +60,23 @@ export function OverviewTable({ rows, thousands }: { rows: readonly Flerarsovers
             <th scope="col" className={cn(HEAD_CELL, 'text-left')}>
               {thousands ? t('overview.unit_thousands') : t('overview.unit_kronor')}
             </th>
-            {years.map((row) => (
-              <th key={row.year} scope="col" className={cn(HEAD_CELL, 'w-[104px] text-right')}>
-                {row.year}
+            {table.years.map((year) => (
+              <th key={year} scope="col" className={cn(HEAD_CELL, 'w-[104px] text-right')}>
+                {year}
               </th>
             ))}
           </tr>
         </thead>
         <tbody data-ph-mask="">
-          {lines.map((line) => (
-            <tr key={line.key} className="border-b-hairline">
-              <td className="px-3 py-2">{line.label}</td>
-              {years.map((row, i) => (
+          {table.rows.map((row) => (
+            <tr key={row.figure} className="border-b-hairline">
+              <td className="px-3 py-2">{t(OVERVIEW_FIGURE_LABEL_KEY[row.figure])}</td>
+              {row.values.map((value, i) => (
                 <td
-                  key={row.year}
+                  key={table.years[i]}
                   className={cn('whitespace-nowrap px-3 py-2 text-right tabular-nums', i > 0 && 'text-muted-foreground')}
                 >
-                  {line.cell(row)}
+                  {cell(value, row.percent)}
                 </td>
               ))}
             </tr>

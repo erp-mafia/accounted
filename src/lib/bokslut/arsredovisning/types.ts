@@ -236,6 +236,9 @@ export interface ArsredovisningData {
     important_events: string
     /** Har kontrollbalansräkning upprättats? */
     kontrollbalans_required: boolean
+    /** One entry per year, oldest first. Printed with flerarsoversiktTable
+     *  (flerarsoversikt-table.ts): a row per key figure, a column per year,
+     *  the newest year first. */
     flerarsoversikt: FlerarsoversiktRow[]
     /** The year states the flerårsöversikt's amounts in thousands of kronor
      *  (arsredovisning_narratives.flerarsoversikt_tkr). The rows above stay
