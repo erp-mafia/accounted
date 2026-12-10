@@ -60,12 +60,11 @@ function contentGiven(requirement: DisclosureRequirement, answer: DisclosureAnsw
 export function evaluateRequirement(requirement: DisclosureRequirement, ctx: DisclosureContext): DisclosureEvaluation {
   const answer = ctx.answers[requirement.id] ?? EMPTY
   const applicability = requirement.applicability(ctx)
-  const chosen = requirement.choices?.find((c) => c.value === answer.choice)
   const base = {
     id: requirement.id,
     code: requirement.code,
     title: requirement.title,
-    concept: chosen?.concept ?? requirement.concept ?? null,
+    concept: requirement.concept ?? null,
     sources: requirement.sources,
     placement: requirement.placement,
     producer: requirement.producer,

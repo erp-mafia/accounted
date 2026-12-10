@@ -435,43 +435,47 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'not.avvikelser',
     code: 'AR-K3-NOTE-DEPARTURES',
     title: 'Avvikelser från redovisningsprinciper',
+    concept: 'RedovisningsprinciperAvvikelserGrundlaggandePrinciper',
     // ÅRL 2 kap. 3 § has two stycken; the second is the deviation from
     // allmänna råd or rekommendationer (riksdagen's consolidated text; K3
     // chapter 3 quotes it as "andra stycket").
-    sources: ['ÅRL 2 kap. 3 § andra stycket', 'ÅRL 2 kap. 4 § andra stycket', 'ÅRL 5 kap. 5 §'],
+    sources: ['ÅRL 2 kap. 3 § andra stycket', 'ÅRL 2 kap. 4 § andra stycket', 'ÅRL 5 kap. 5 §', 'K3 1.4', 'K3 1.6'],
     frameworks: K3,
     sizes: ALL_SIZES,
     placement: 'note',
     producer: 'typed',
     question:
-      'Har företaget avvikit från en grundläggande redovisningsprincip (ÅRL 2 kap. 4 §) eller från ett allmänt råd eller en rekommendation (ÅRL 2 kap. 3 §)?',
-    textLabel: 'Ange skälen för avvikelsen och en bedömning av effekten på ställning och resultat.',
-    // The two deviations are two disclosures, each with its own concept in
-    // the K3 element list (rev 2026-08-31, sheet Noter): a deviation from a
-    // grundläggande princip (ÅRL 2 kap. 4 § andra stycket) is disclosed under
-    // ÅRL 5 kap. 5 § (RedovisningsprinciperAvvikelserGrundlaggandePrinciper),
-    // one from allmänna råd or rekommendationer under ÅRL 2 kap. 3 § andra
-    // stycket (RedovisningsprinciperAvvikelseAllmannaRadRekommendationer). The
-    // choice says which one the text is. An answer stored before the choices
-    // existed names none and is asked again.
+      'Har företaget avvikit från en grundläggande redovisningsprincip (ÅRL 2 kap. 4 §), till exempel genom kvittning, eller från ett allmänt råd eller en rekommendation (ÅRL 2 kap. 3 § andra stycket)?',
+    // ÅRL 5 kap. 5 §: the reasons for the deviation and an assessment of its
+    // effect on ställning and resultat, and when the deviation is netting,
+    // the gross amounts netted against each other.
+    textLabel:
+      'Ange skälen för avvikelsen och en bedömning av effekten på företagets ställning och resultat. Består avvikelsen i kvittning, ange även de bruttobelopp som har kvittats mot varandra.',
+    // A deviation from a grundläggande princip (ÅRL 2 kap. 4 § andra stycket)
+    // is this note, tagged with the ÅRL 5 kap. 5 § concept of the K3 element
+    // list (rev 2026-08-31, sheet Noter). One from allmänna råd or
+    // rekommendationer (ÅRL 2 kap. 3 § andra stycket) has no place in this
+    // document: K3 punkt 1.4 says the allmänna råd are applied in full, and
+    // punkt 1.6 that a report that does not apply them in full may not say it
+    // is prepared under K3, which Accounted's K3 document always says (the
+    // banner and note 1). An answer stored before the choices existed names
+    // none and is asked again.
     choices: [
-      {
-        value: 'grundlaggande_princip',
-        label: 'Från en grundläggande redovisningsprincip (ÅRL 2 kap. 4 §)',
-        text: null,
-        concept: 'RedovisningsprinciperAvvikelserGrundlaggandePrinciper',
-      },
-      {
-        value: 'allmant_rad',
-        label: 'Från ett allmänt råd eller en rekommendation (ÅRL 2 kap. 3 §)',
-        text: null,
-        concept: 'RedovisningsprinciperAvvikelseAllmannaRadRekommendationer',
-      },
+      { value: 'grundlaggande_princip', label: 'Från en grundläggande redovisningsprincip (ÅRL 2 kap. 4 §)', text: null },
+      { value: 'allmant_rad', label: 'Från ett allmänt råd eller en rekommendation (ÅRL 2 kap. 3 § andra stycket)', text: '' },
     ],
     applicability: () => 'ask',
+    // Stops the document, as the going-concern answer does. The block follows
+    // the answer: changed to the other deviation or to none, it is gone.
+    unsupported: {
+      code: 'AR-K3-NOTE-DEPARTURES-UNSUPPORTED',
+      message:
+        'En årsredovisning som avviker från K3:s allmänna råd får inte ange att den är upprättad enligt K3 (K3 punkt 1.4 och 1.6), och Accounteds K3-dokument anger alltid det. Upprätta årsredovisningen med redovisningskonsult eller revisor och lämna utkastet som PDF eller SIE-exporten av bokföringen som underlag. Har svaret getts av misstag, ändra det under K3-upplysningar och spara.',
+      when: (_ctx, answer) => answer.applies === true && answer.choice === 'allmant_rad',
+    },
     render: (_ctx, answer) => text(answer),
     missingMessage:
-      'Ange om företaget har avvikit från en grundläggande redovisningsprincip (ÅRL 5 kap. 5 §) eller från ett allmänt råd eller en rekommendation (ÅRL 2 kap. 3 §).',
+      'Ange om företaget har avvikit från en grundläggande redovisningsprincip (ÅRL 2 kap. 4 §) eller från ett allmänt råd eller en rekommendation (ÅRL 2 kap. 3 § andra stycket). Vid en avvikelse från en grundläggande redovisningsprincip ska noten ange skälen, en bedömning av effekten på ställning och resultat och, om avvikelsen består i kvittning, de bruttobelopp som har kvittats (ÅRL 5 kap. 5 §).',
   },
   {
     id: 'not.principbyte',

@@ -8,6 +8,7 @@ import {
   normalizeDisclosureAnswers,
   requirementsFor,
   temporaryDifferenceSignals,
+  type DisclosureAnswer,
   type DisclosureContext,
   type DisclosureFacts,
 } from '..'
@@ -201,6 +202,41 @@ describe('the K3 disclosure matrix', () => {
     )
     expect(unclassified.status).toBe('unsupported')
     expect(unclassified.code).toBe('AR-K3-EQUITY-UNCLASSIFIED')
+  })
+
+  it('stops the document on a deviation from allmänna råd (K3 1.4, 1.6), until the answer is changed', () => {
+    const evaluate = (answer: DisclosureAnswer) =>
+      evaluateRequirement(requirement('not.avvikelser'), ctx({ answers: { 'not.avvikelser': answer } }))
+    const blocked = evaluate({ applies: true, choice: 'allmant_rad', text: 'Skälen.' })
+    expect(blocked.status).toBe('unsupported')
+    expect(blocked.code).toBe('AR-K3-NOTE-DEPARTURES-UNSUPPORTED')
+    expect(blocked.content).toBeNull()
+    expect(blocked.message).toMatch(/inte ange att den är upprättad enligt K3 \(K3 punkt 1\.4 och 1\.6\)/)
+    expect(blocked.message).toMatch(/redovisningskonsult eller revisor/)
+    expect(blocked.message).toMatch(/utkastet som PDF eller SIE-exporten/)
+    expect(disclosureIssues([blocked])).toEqual([
+      expect.objectContaining({ code: 'AR-K3-NOTE-DEPARTURES-UNSUPPORTED', severity: 'error' }),
+    ])
+    // Given by mistake: changed to the other deviation, or to none, the block is gone.
+    const principle = evaluate({ applies: true, choice: 'grundlaggande_princip', text: 'Skälen.' })
+    expect(principle.status).toBe('met')
+    expect(principle.code).toBe('AR-K3-NOTE-DEPARTURES')
+    expect(principle.content).toBe('Skälen.')
+    const none = evaluate({ applies: false, choice: 'allmant_rad', text: 'Skälen.' })
+    expect(none.status).toBe('met')
+    expect(none.content).toBeNull()
+    expect(disclosureIssues([principle, none])).toEqual([])
+  })
+
+  it('asks for the reasons, the effect and, for netting, the gross amounts of a deviation (ÅRL 5 kap. 5 §)', () => {
+    const e = evaluateRequirement(requirement('not.avvikelser'), ctx())
+    expect(e.question).toMatch(/till exempel genom kvittning/)
+    for (const prompt of [e.text_label, e.message]) {
+      expect(prompt).toMatch(/skälen/)
+      expect(prompt).toMatch(/bedömning av effekten på (företagets )?ställning och resultat/)
+      expect(prompt).toMatch(/kvittning/)
+      expect(prompt).toMatch(/bruttobelopp/)
+    }
   })
 
   it('blocks fixed assets in the ledger that the register cannot roll forward (ÅRL 5:8)', () => {

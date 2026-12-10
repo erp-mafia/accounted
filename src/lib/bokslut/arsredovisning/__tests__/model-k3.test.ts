@@ -148,7 +148,7 @@ describe('applyK3Disclosures', () => {
     expect(handelser.concept).toBe('NotVasentligaHandelserRakenskapsaretsSlut')
   })
 
-  it('tags a deviation with the concept of the provision the company deviated from', () => {
+  it('prints a deviation from a grundläggande princip with its concept, and no note for one from allmänna råd', () => {
     const deviation = (choice: string | undefined) => {
       const value = report()
       const evaluations = applyK3Disclosures(
@@ -167,15 +167,16 @@ describe('applyK3Disclosures', () => {
       }
     }
     // ÅRL 5 kap. 5 §: a deviation from a grundläggande princip (ÅRL 2 kap. 4 § andra stycket).
-    expect(deviation('grundlaggande_princip').note?.concept).toBe('RedovisningsprinciperAvvikelserGrundlaggandePrinciper')
-    // ÅRL 2 kap. 3 § andra stycket: a deviation from allmänna råd or rekommendationer.
+    const principle = deviation('grundlaggande_princip')
+    expect(principle.note?.concept).toBe('RedovisningsprinciperAvvikelserGrundlaggandePrinciper')
+    expect(principle.note?.body).toBe('Skälen för avvikelsen.')
+    // K3 punkt 1.4 and 1.6: a deviation from allmänna råd stops the document and prints nothing.
     const fromGuidance = deviation('allmant_rad')
-    expect(fromGuidance.note?.concept).toBe('RedovisningsprinciperAvvikelseAllmannaRadRekommendationer')
-    expect(fromGuidance.note?.body).toBe('Skälen för avvikelsen.')
-    // Without the choice nothing says which disclosure the text is: the note waits for it.
+    expect(fromGuidance.evaluation?.status).toBe('unsupported')
+    expect(fromGuidance.note).toBeUndefined()
+    // Without the choice nothing says which deviation the text is: the note waits for it.
     const unsaid = deviation(undefined)
     expect(unsaid.evaluation?.status).toBe('missing')
-    expect(unsaid.evaluation?.concept).toBeNull()
     expect(unsaid.note).toBeUndefined()
   })
 
