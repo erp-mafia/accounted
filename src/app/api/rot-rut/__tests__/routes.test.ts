@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   createMockRequest,
   createMockRouteParams,
@@ -196,6 +196,16 @@ describe('GET /api/rot-rut/eligible', () => {
 describe('POST /api/rot-rut/payout-file', () => {
   const validBody = { deduction_type: 'rot', invoice_ids: [INVOICE_ID] }
 
+  // The file the route makes depends on the day (begaranRequiresAnswers):
+  // these cases are a begäran made in 2026, a V6 file without the answers.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-07-02T10:00:00Z'))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('returns 401 when not authenticated', async () => {
     mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } })
     const response = await payoutFilePOST(
@@ -314,6 +324,85 @@ describe('POST /api/rot-rut/payout-file', () => {
 
     expect(status).toBe(409)
     expect(body.error.code).toBe('ROT_RUT_INVOICE_CONFLICT')
+  })
+
+  const NO_PARAMS = { params: Promise.resolve({} as Record<string, never>) }
+
+  it('returns 400 when an answer names an invoice that is not in invoice_ids', async () => {
+    const response = await payoutFilePOST(
+      createMockRequest('/api/rot-rut/payout-file', {
+        method: 'POST',
+        body: {
+          ...validBody,
+          answers: [
+            { invoice_id: '33333333-3333-4333-8333-333333333333', underentreprenor: false, bemanningsforetag: false },
+          ],
+        },
+      }),
+      NO_PARAMS,
+    )
+    expect(response.status).toBe(400)
+  })
+
+  it('returns 400 for an answer that is not true or false', async () => {
+    const response = await payoutFilePOST(
+      createMockRequest('/api/rot-rut/payout-file', {
+        method: 'POST',
+        body: { ...validBody, answers: [{ invoice_id: INVOICE_ID, underentreprenor: 'nej', bemanningsforetag: false }] },
+      }),
+      NO_PARAMS,
+    )
+    expect(response.status).toBe(400)
+  })
+
+  // From 2027-01-01 (lag 2009:194 9 § 6 as worded by SFS 2026:1905) the
+  // begäran is Begaran.xsd V1.1 and carries both answers for every invoice.
+  describe('a begäran made from 2027-01-01', () => {
+    beforeEach(() => {
+      vi.setSystemTime(new Date('2027-01-04T10:00:00Z'))
+    })
+
+    it('refuses the invoice without the two answers and records nothing', async () => {
+      enqueue({ data: [makePaidRotInvoice()] }) // invoices fetch
+      enqueue({ data: { org_number: '556677-8899', entity_type: 'aktiebolag' } }) // company_settings (Utforare)
+
+      const response = await payoutFilePOST(
+        createMockRequest('/api/rot-rut/payout-file', { method: 'POST', body: validBody }),
+        NO_PARAMS,
+      )
+      const { status, body } = await parseJsonResponse<{
+        error: { code: string; details?: { blockers: Array<{ code: string }> } }
+      }>(response)
+
+      expect(status).toBe(400)
+      expect(body.error.details?.blockers).toEqual([expect.objectContaining({ code: 'MISSING_ANSWERS' })])
+      expect(mockUploadDocument).not.toHaveBeenCalled()
+    })
+
+    it('writes the V1.1 file with the answers and keeps them on the request item', async () => {
+      enqueue({ data: [makePaidRotInvoice()] }) // invoices fetch
+      enqueue({ data: { org_number: '556677-8899', entity_type: 'aktiebolag' } }) // company_settings (Utforare)
+      enqueue({ data: makePayoutRequestRow() }) // request insert
+      enqueue({ data: null }) // items insert
+      enqueue({ data: null }) // file_document_id update
+
+      const response = await payoutFilePOST(
+        createMockRequest('/api/rot-rut/payout-file', {
+          method: 'POST',
+          body: { ...validBody, answers: [{ invoice_id: INVOICE_ID, underentreprenor: true, bemanningsforetag: false }] },
+        }),
+        NO_PARAMS,
+      )
+      const { status, body } = await parseJsonResponse<{
+        data: { xml: string; arenden: Array<{ answers: unknown }> }
+      }>(response)
+
+      expect(status).toBe(200)
+      expect(body.data.xml).toContain('xmlns="http://xmls.skatteverket.se/se/skatteverket/skattered/begaran/1.1"')
+      expect(body.data.xml).toContain('<Underentreprenor>true</Underentreprenor>')
+      expect(body.data.xml).toContain('<Bemanningsforetag>false</Bemanningsforetag>')
+      expect(body.data.arenden[0].answers).toEqual({ underentreprenor: true, bemanningsforetag: false })
+    })
   })
 })
 

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   createMockRequest,
   parseJsonResponse,
@@ -158,6 +158,16 @@ describe('GET /api/rot-rut/eligible?type=gron_teknik', () => {
 describe('POST /api/rot-rut/payout-file with grön teknik', () => {
   const post = (body: Record<string, unknown>) =>
     payoutFilePOST(createMockRequest('/api/rot-rut/payout-file', { method: 'POST', body }), NO_PARAMS)
+
+  // The file depends on the day (begaranRequiresAnswers): these cases are a
+  // begäran made in 2026, a V1 file without the two answers.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-23T10:00:00Z'))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
 
   it('returns 401 when not authenticated', async () => {
     mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } })

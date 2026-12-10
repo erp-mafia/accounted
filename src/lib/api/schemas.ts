@@ -1143,13 +1143,42 @@ export type InvoicePreviewInput = z.infer<typeof InvoicePreviewSchema>
 // Rot/rut begäran om utbetalning (Skatteverkets husavdragstjänst)
 // ============================================================
 
-export const RotRutPayoutFileSchema = z.object({
-  // rot and rut make the HUS file, gron_teknik the grön teknik Begaran file.
-  deduction_type: z.enum(DEDUCTION_TYPES),
-  invoice_ids: z.array(uuid).min(1).max(500),
-  // NamnPaBegaran: the XSD caps it at 16 chars; omitted → generated.
-  name: z.string().min(1).max(16).optional(),
+/**
+ * The two answers for one invoice of a begäran: whether underentreprenörer
+ * and bemanningsföretag have or have not been used for the work. Both are
+ * required in an entry, with no default: they are given on heder och samvete
+ * (lag 2009:194 9 § 6, lag 2020:1066 9 § 7, from 2027-01-01).
+ */
+export const RotRutBegaranAnswerSchema = z.object({
+  invoice_id: uuid,
+  underentreprenor: z.boolean(),
+  bemanningsforetag: z.boolean(),
 })
+
+export const RotRutPayoutFileSchema = z
+  .object({
+    // rot and rut make the HUS file, gron_teknik the grön teknik Begaran file.
+    deduction_type: z.enum(DEDUCTION_TYPES),
+    invoice_ids: z.array(uuid).min(1).max(500),
+    // NamnPaBegaran: the XSD caps it at 16 chars; omitted → generated.
+    name: z.string().min(1).max(16).optional(),
+    // From 2027-01-01 every invoice needs its answers (the file builder
+    // refuses one without them); a begäran made before that day states none.
+    answers: z.array(RotRutBegaranAnswerSchema).max(500).optional(),
+  })
+  .superRefine((value, ctx) => {
+    const selected = new Set(value.invoice_ids)
+    const seen = new Set<string>()
+    value.answers?.forEach((entry, index) => {
+      if (!selected.has(entry.invoice_id)) {
+        ctx.addIssue({ code: 'custom', path: ['answers', index, 'invoice_id'], message: 'Not one of invoice_ids' })
+      }
+      if (seen.has(entry.invoice_id)) {
+        ctx.addIssue({ code: 'custom', path: ['answers', index, 'invoice_id'], message: 'Answered twice' })
+      }
+      seen.add(entry.invoice_id)
+    })
+  })
 
 export const RotRutRequestPatchSchema = z.object({
   status: z.enum(['submitted', 'paid', 'partially_paid', 'rejected', 'cancelled']),

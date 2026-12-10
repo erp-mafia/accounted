@@ -25555,26 +25555,23 @@ export const tools: McpTool[] = [
     keywords: ['rotavdrag', 'rutavdrag', 'husarbete', 'utbetalningsfil'],
     title: 'Generate Rot/Rut Payout File',
     description:
-      'Begäran om utbetalning for rot, rut or grön teknik from paid deduction invoices. Call list_only=true first for eligible invoices and blockers. Generating records an active begäran per invoice and returns app_url for the user.',
+      'Begäran om utbetalning (rot, rut, grön teknik) from paid invoices. Call list_only=true first for eligible invoices and blockers. Generating records an active begäran per invoice and returns app_url for the user.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       properties: {
         deduction_type: { type: 'string', enum: ['rot', 'rut', 'gron_teknik'] },
-        list_only: {
+        list_only: { type: 'boolean', description: 'List eligible and blocked only' },
+        invoice_ids: { type: 'array', items: { type: 'string' }, description: 'Omitted = all eligible' },
+        name: { type: 'string', maxLength: 16, description: 'NamnPaBegaran; omitted = generated' },
+        // The two answers a begäran states from 2027-01-01 (lag 2009:194 and
+        // 2020:1066, 9 §), for every invoice of this call.
+        underentreprenor: {
           type: 'boolean',
-          description: 'Only list eligible + blocked invoices, generate nothing (default false)',
+          description:
+            'From 2027-01-01 required, with bemanningsforetag: were underentreprenörer/bemanningsföretag used, for all invoices here. Ask the user (heder och samvete); differing answers: separate calls.',
         },
-        invoice_ids: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'Invoices to include. Omitted = all currently eligible.',
-        },
-        name: {
-          type: 'string',
-          maxLength: 16,
-          description: 'NamnPaBegaran shown in Skatteverkets e-tjänst (max 16 chars). Omitted = generated.',
-        },
+        bemanningsforetag: { type: 'boolean' },
       },
       required: ['deduction_type'],
     },
@@ -25583,18 +25580,14 @@ export const tools: McpTool[] = [
       properties: {
         deduction_type: { type: 'string' },
         eligible: { type: 'array', items: { type: 'object' } },
-        blocked: {
-          type: 'array',
-          items: { type: 'object' },
-          description: 'Invoices excluded from begäran with per-invoice blocker code + Swedish message',
-        },
+        blocked: { type: 'array', items: { type: 'object' } },
         generated: { type: 'boolean' },
         request_id: { type: ['string', 'null'] },
         file_name: { type: ['string', 'null'] },
         file_document_id: { type: ['string', 'null'] },
         download_url: { type: ['string', 'null'] },
         requested_total: { type: 'number' },
-        other_type_counts: { type: 'object', description: 'Invoices of the other kind, counted not listed' },
+        other_type_counts: { type: 'object' },
         arenden: { type: 'array', items: { type: 'object' } },
         warnings: { type: 'array', items: { type: 'string' } },
         upload_url: { type: 'string' },
@@ -25609,6 +25602,12 @@ export const tools: McpTool[] = [
       const type = args.deduction_type as 'rot' | 'rut' | 'gron_teknik'
       if (type !== 'rot' && type !== 'rut' && type !== 'gron_teknik') {
         throw badArgument('deduction_type', 'deduction_type must be rot, rut or gron_teknik')
+      }
+      // Both answers or neither, each a real true or false: they are given on
+      // heder och samvete, so nothing here stands in for a missing one.
+      const answerGiven = args.underentreprenor !== undefined || args.bemanningsforetag !== undefined
+      if (answerGiven && (typeof args.underentreprenor !== 'boolean' || typeof args.bemanningsforetag !== 'boolean')) {
+        throw badArgument('bemanningsforetag', 'underentreprenor and bemanningsforetag are given together, each true or false')
       }
       const uploadUrl = type === 'gron_teknik' ? GRON_TEKNIK_SERVICE_URL : 'https://www7.skatteverket.se/portal/rotrut/begar-utbetalning/fil'
 
@@ -25663,6 +25662,13 @@ export const tools: McpTool[] = [
         type,
         invoiceIds: requestedIds,
         name: typeof args.name === 'string' ? args.name : undefined,
+        answers: answerGiven
+          ? requestedIds.map((invoiceId) => ({
+              invoice_id: invoiceId,
+              underentreprenor: args.underentreprenor as boolean,
+              bemanningsforetag: args.bemanningsforetag as boolean,
+            }))
+          : undefined,
       })
 
       if (!result.ok) {

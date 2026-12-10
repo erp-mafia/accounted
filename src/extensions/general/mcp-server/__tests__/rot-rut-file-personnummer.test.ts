@@ -258,3 +258,51 @@ describe('gnubok_generate_rot_rut_file: the file reaches the user, not the model
     expect(properties).toHaveProperty('file_document_id')
   })
 })
+
+/**
+ * From 2027-01-01 a begäran states, per invoice, whether underentreprenörer
+ * and bemanningsföretag were used, on heder och samvete (lag 2009:194 and
+ * 2020:1066, 9 §). The tool takes the two answers for every invoice of the
+ * call, both or neither, and never supplies one itself.
+ */
+describe('gnubok_generate_rot_rut_file: the two answers', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockListCandidates.mockResolvedValue(candidates())
+    mockCreateRequest.mockResolvedValue({ ok: false, code: 'ROT_RUT_INVOICES_BLOCKED', blockers: [] })
+  })
+
+  it('passes the answers on for every invoice of the call', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    await expect(
+      tool.execute(
+        { deduction_type: 'rut', invoice_ids: ['inv-1', 'inv-2'], underentreprenor: false, bemanningsforetag: true },
+        COMPANY,
+        USER,
+        supabase as never,
+      ),
+    ).rejects.toThrow()
+    expect(mockCreateRequest).toHaveBeenCalledWith(supabase, COMPANY, USER, expect.objectContaining({
+      answers: [
+        { invoice_id: 'inv-1', underentreprenor: false, bemanningsforetag: true },
+        { invoice_id: 'inv-2', underentreprenor: false, bemanningsforetag: true },
+      ],
+    }))
+  })
+
+  it('passes no answers when none are given', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    await expect(
+      tool.execute({ deduction_type: 'rut', invoice_ids: ['inv-1'] }, COMPANY, USER, supabase as never),
+    ).rejects.toThrow()
+    expect(mockCreateRequest).toHaveBeenCalledWith(supabase, COMPANY, USER, expect.objectContaining({ answers: undefined }))
+  })
+
+  it('refuses one answer without the other, before anything is created', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    await expect(
+      tool.execute({ deduction_type: 'rut', invoice_ids: ['inv-1'], underentreprenor: true }, COMPANY, USER, supabase as never),
+    ).rejects.toThrow(/underentreprenor and bemanningsforetag/)
+    expect(mockCreateRequest).not.toHaveBeenCalled()
+  })
+})

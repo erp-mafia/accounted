@@ -389,3 +389,99 @@ describe('createRotRutPayoutRequest', () => {
     expect(result.file.xml).toMatch(/<ns2:Bygg>\s*<ns2:AntalTimmar>25<\/ns2:AntalTimmar>\s*<ns2:Materialkostnad>2500<\/ns2:Materialkostnad>/)
   })
 })
+
+/**
+ * From 2027-01-01 a begäran is Begaran.xsd V1.1: it names the company as
+ * Utforare and states, per invoice, whether underentreprenörer and
+ * bemanningsföretag were used (lag 2009:194 9 § 6, SFS 2026:1905). The
+ * request item keeps what the file stated.
+ */
+describe('createRotRutPayoutRequest from 2027-01-01', () => {
+  const V11_DAY = '2027-01-04'
+
+  it('names the company as Utforare and keeps the two answers on the request item', async () => {
+    const invoice = makeRotRow()
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: [invoice] }, // invoices
+      { data: { org_number: '556677-8899', entity_type: 'aktiebolag' } }, // company_settings (Utforare)
+      { data: { id: 'request-1' } }, // request insert
+      { data: null }, // items insert
+    ])
+    const result = await createRotRutPayoutRequest(supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+      type: 'rot',
+      invoiceIds: [invoice.id],
+      today: V11_DAY,
+      answers: [{ invoice_id: invoice.id, underentreprenor: false, bemanningsforetag: true }],
+    })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.file.xml).toContain('<Utforare>165566778899</Utforare>')
+    expect(result.file.xml).toContain('<Underentreprenor>false</Underentreprenor>\n\t\t<Bemanningsforetag>true</Bemanningsforetag>')
+    expect(findCalls('rot_rut_payout_request_items', 'insert')[0][0]).toEqual([
+      { request_id: 'request-1', invoice_id: invoice.id, requested_amount: 3000, underentreprenor: false, bemanningsforetag: true },
+    ])
+  })
+
+  it('keeps the items without the answers while the migration is not in prod (PGRST204)', async () => {
+    const invoice = makeRotRow()
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: [invoice] },
+      { data: { org_number: '556677-8899', entity_type: 'aktiebolag' } },
+      { data: { id: 'request-1' } },
+      { data: null, error: { code: 'PGRST204', message: "Could not find the 'bemanningsforetag' column" } },
+      { data: null }, // the retry without the answer columns
+    ])
+    const result = await createRotRutPayoutRequest(supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+      type: 'rot',
+      invoiceIds: [invoice.id],
+      today: V11_DAY,
+      answers: [{ invoice_id: invoice.id, underentreprenor: true, bemanningsforetag: true }],
+    })
+
+    expect(result.ok).toBe(true)
+    const inserts = findCalls('rot_rut_payout_request_items', 'insert')
+    expect(inserts).toHaveLength(2)
+    expect(inserts[1][0]).toEqual([{ request_id: 'request-1', invoice_id: invoice.id, requested_amount: 3000 }])
+  })
+
+  it('refuses an invoice without the answers and records no begäran', async () => {
+    const invoice = makeRotRow()
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: [invoice] },
+      { data: { org_number: '556677-8899', entity_type: 'aktiebolag' } },
+    ])
+    const result = await createRotRutPayoutRequest(supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+      type: 'rot',
+      invoiceIds: [invoice.id],
+      today: V11_DAY,
+    })
+
+    expect(result).toMatchObject({ ok: false, code: 'ROT_RUT_NO_ELIGIBLE_INVOICES' })
+    if (result.ok) return
+    expect(result.blockers).toEqual([expect.objectContaining({ code: 'MISSING_ANSWERS' })])
+    expect(findCalls('rot_rut_payout_requests', 'insert')).toHaveLength(0)
+  })
+
+  it('still makes a V6 file without the Utforare read before 2027-01-01', async () => {
+    const invoice = makeRotRow()
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([{ data: [invoice] }, { data: { id: 'request-1' } }, { data: null }])
+    const result = await createRotRutPayoutRequest(supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+      type: 'rot',
+      invoiceIds: [invoice.id],
+      today: '2026-12-31',
+    })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.file.xml).toContain('<ns2:RotBegaran>')
+    expect(findCalls('company_settings', 'select')).toHaveLength(0)
+    expect(findCalls('rot_rut_payout_request_items', 'insert')[0][0]).toEqual([
+      { request_id: 'request-1', invoice_id: invoice.id, requested_amount: 3000 },
+    ])
+  })
+})

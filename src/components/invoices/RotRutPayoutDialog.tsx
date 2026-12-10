@@ -35,7 +35,8 @@ import {
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
 import { DEDUCTION_TYPE_LABEL_KEYS, GRON_TEKNIK_SERVICE_URL, type DeductionType } from '@/lib/bookkeeping/rot-rut-rules'
-import { stockholmYearMonth } from '@/lib/dates/iso'
+import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
+import { begaranRequiresAnswers } from '@/lib/invoices/begaran-version'
 
 type RequestStatus =
   | 'generated'
@@ -110,6 +111,57 @@ interface RotRutPayoutDialogProps {
 }
 
 const MAX_CASES_PER_FILE = 100
+
+/** The two answers for one invoice, as far as the user has given them. */
+interface BegaranAnswerDraft {
+  underentreprenor?: boolean
+  bemanningsforetag?: boolean
+}
+
+const ANSWER_QUESTIONS = ['underentreprenor', 'bemanningsforetag'] as const
+
+function isAnswered(answer: BegaranAnswerDraft | undefined): answer is Required<BegaranAnswerDraft> {
+  return typeof answer?.underentreprenor === 'boolean' && typeof answer?.bemanningsforetag === 'boolean'
+}
+
+/** A ja/nej answer with no default: neither is chosen until the user picks. */
+function YesNo({
+  label,
+  value,
+  yes,
+  no,
+  disabled,
+  onChange,
+}: {
+  label: string
+  value: boolean | undefined
+  yes: string
+  no: string
+  disabled?: boolean
+  onChange: (value: boolean) => void
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className="min-w-0 flex-1 text-xs">{label}</span>
+      <div role="radiogroup" aria-label={label} className="inline-flex gap-1">
+        {[true, false].map((option) => (
+          <Button
+            key={String(option)}
+            type="button"
+            role="radio"
+            aria-checked={value === option}
+            variant={value === option ? 'default' : 'outline'}
+            disabled={disabled}
+            onClick={() => onChange(option)}
+          >
+            {option ? yes : no}
+          </Button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 const SKATTEVERKET_SERVICE_URL =
   'https://www.skatteverket.se/foretag/etjansterochblanketter/allaetjanster/tjanster/rotochrutforetag.4.361dc8c15312eff6fdfca4.html'
 
@@ -152,6 +204,11 @@ export default function RotRutPayoutDialog({
   const [generating, setGenerating] = useState(false)
   const [updatingId, setUpdatingId] = useState<string | null>(null)
   const [downloadingId, setDownloadingId] = useState<string | null>(null)
+  // From 2027-01-01 every invoice in a begäran states whether
+  // underentreprenörer and bemanningsföretag were used. The user answers per
+  // invoice and nothing is preset: the answers are given on heder och samvete.
+  const answersRequired = begaranRequiresAnswers(todayIsoStockholm())
+  const [answers, setAnswers] = useState<Record<string, BegaranAnswerDraft>>({})
 
   const load = useCallback(
     async (nextType: DeductionType) => {
@@ -321,8 +378,52 @@ export default function RotRutPayoutDialog({
     setSelectedIds(allSelected ? new Set() : new Set(firstFileIds))
   }
 
+  function setAnswer(invoiceIds: string[], question: keyof BegaranAnswerDraft, value: boolean) {
+    setAnswers((current) => {
+      const next = { ...current }
+      for (const id of invoiceIds) next[id] = { ...next[id], [question]: value }
+      return next
+    })
+  }
+
+  const selectedList = Array.from(selectedIds)
+  const missingAnswers = answersRequired
+    ? selectedList.filter((id) => !isAnswered(answers[id])).length
+    : 0
+
+  /** The answers the file states, one entry per selected invoice (from 2027-01-01). */
+  function answersBody() {
+    if (!answersRequired) return undefined
+    return selectedList.flatMap((invoiceId) => {
+      const answer = answers[invoiceId]
+      return isAnswered(answer)
+        ? [{ invoice_id: invoiceId, underentreprenor: answer.underentreprenor, bemanningsforetag: answer.bemanningsforetag }]
+        : []
+    })
+  }
+
+  /** Under a selected invoice: its two answers, when the begäran states them. */
+  function answerRows(invoiceId: string) {
+    if (!answersRequired || !selectedIds.has(invoiceId)) return null
+    return (
+      <div className="space-y-2 px-3 pb-2.5 pl-10">
+        {ANSWER_QUESTIONS.map((question) => (
+          <YesNo
+            key={question}
+            label={t(`begaran_${question}_question`)}
+            value={answers[invoiceId]?.[question]}
+            yes={t('begaran_answer_yes')}
+            no={t('begaran_answer_no')}
+            disabled={generating || !canWrite}
+            onChange={(value) => setAnswer([invoiceId], question, value)}
+          />
+        ))}
+      </div>
+    )
+  }
+
   async function generateFile() {
-    if (!canWrite || generating || selectedIds.size === 0) return
+    if (!canWrite || generating || selectedIds.size === 0 || missingAnswers > 0) return
     setGenerating(true)
     try {
       const response = await fetch('/api/rot-rut/payout-file', {
@@ -330,7 +431,8 @@ export default function RotRutPayoutDialog({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           deduction_type: type,
-          invoice_ids: Array.from(selectedIds),
+          invoice_ids: selectedList,
+          answers: answersBody(),
         }),
       })
       if (!response.ok) {
@@ -559,12 +661,22 @@ export default function RotRutPayoutDialog({
                         </span>
                       </label>
                     )
-                    if (!isGronTeknik) return row
+                    const answerBlock = answerRows(candidate.invoice_id)
+                    if (!isGronTeknik) {
+                      if (!answerBlock) return row
+                      return (
+                        <div key={candidate.invoice_id}>
+                          {row}
+                          {answerBlock}
+                        </div>
+                      )
+                    }
                     // Grön teknik: the row, then what its ärenden in the
                     // file say, one line per installation type.
                     return (
                       <div key={candidate.invoice_id} ref={focused ? scrollFocusedRow : undefined}>
                         {row}
+                        {answerBlock}
                         <details className="group px-3 pb-2.5 pl-10" open={focused || undefined}>
                           <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 text-xs text-muted-foreground">
                             <ChevronRightIcon
@@ -618,14 +730,42 @@ export default function RotRutPayoutDialog({
                 </div>
               )}
 
+              {/* The same two answers for every selected invoice in one go:
+                  a choice the user makes, shown only while they all agree. */}
+              {answersRequired && selectedList.length > 1 && (
+                <div className="space-y-2 rounded-lg p-3 bg-control shadow-raised">
+                  <p className="text-xs text-muted-foreground">{t('begaran_answers_all_hint')}</p>
+                  {ANSWER_QUESTIONS.map((question) => {
+                    const values = new Set(selectedList.map((id) => answers[id]?.[question]))
+                    const shared = values.size === 1 ? [...values][0] : undefined
+                    return (
+                      <YesNo
+                        key={question}
+                        label={t(`begaran_${question}_question`)}
+                        value={shared}
+                        yes={t('begaran_answer_yes')}
+                        no={t('begaran_answer_no')}
+                        disabled={generating || !canWrite}
+                        onChange={(value) => setAnswer(selectedList, question, value)}
+                      />
+                    )
+                  })}
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-end gap-3">
                 {isGronTeknik && (
                   <p className="min-w-0 flex-1 text-xs text-muted-foreground">{t('gron_teknik_file_note')}</p>
                 )}
+                {missingAnswers > 0 && (
+                  <p className="min-w-0 flex-1 text-xs text-attn" role="status">
+                    {t('begaran_answers_missing', { count: missingAnswers })}
+                  </p>
+                )}
                 <Button
                   type="button"
                   onClick={generateFile}
-                  disabled={!canWrite || selectedIds.size === 0}
+                  disabled={!canWrite || selectedIds.size === 0 || missingAnswers > 0}
                   loading={generating}
                   title={!canWrite ? t('viewer_disabled_tooltip') : undefined}
                 >

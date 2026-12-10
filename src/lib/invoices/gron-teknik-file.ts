@@ -1,7 +1,16 @@
 import { escapeXml } from '@/lib/xml/escape'
 import type { Invoice } from '@/types'
 import { evaluateGronTeknikClaim } from './gron-teknik-claim'
-import { fileFakturaNr, readClaimBuyer, type RotRutBlocker } from './rot-rut-file'
+import { begaranRequiresAnswers } from './begaran-version'
+import {
+  BEGARAN_V11_NS,
+  fileFakturaNr,
+  readBegaranAnswers,
+  readClaimBuyer,
+  type BegaranAnswers,
+  type BegaranItemInput,
+  type RotRutBlocker,
+} from './rot-rut-file'
 
 /**
  * Begäran om utbetalning: grön teknik (Skatteverkets e-tjänst "Grön teknik:
@@ -37,10 +46,11 @@ import { fileFakturaNr, readClaimBuyer, type RotRutBlocker } from './rot-rut-fil
  *     every Skatteverket file carries (companyRedovisare, as in Skatteverket's
  *     example, which states Utforare in 12 digits).
  *
- * Version 1.1 (from 1 January 2027, prop. 2025/26:282) adds the mandatory
- * Underentreprenor and Bemanningsforetag. Skatteverket accepts older versions
- * with those answered by hand in the e-tjänst, so V1 is emitted until
- * Accounted knows the two answers.
+ * Version 1.1 (effectiveFrom 2027-01-01, lag 2020:1066 9 § 7 as worded by
+ * SFS 2026:1906) adds the mandatory Underentreprenor and Bemanningsforetag,
+ * last in each Arende, under its own namespace. From that day the user
+ * answers both per invoice (begaranRequiresAnswers), and the file is V1.1
+ * with the invoice's answers on each of its ärenden; before it, V1.
  *
  * The figures are evaluateGronTeknikClaim's, the same the eligible list
  * shows: what the list approves, the file emits. Pure and deterministic:
@@ -63,6 +73,8 @@ export interface GronTeknikFileArende {
   kostnad: number
   betalt_belopp: number
   begart_belopp: number
+  /** The invoice's two answers, stated on each of its ärenden; null before 2027-01-01. */
+  answers: BegaranAnswers | null
 }
 
 export interface BuildGronTeknikFileResult {
@@ -90,8 +102,11 @@ export function buildGronTeknikFile(params: {
   invoices: Invoice[]
   /** YYYY-MM-DD, injected for determinism. */
   today: string
+  /** The user's answers per invoice: required for every invoice from 2027-01-01. */
+  answers?: readonly BegaranItemInput[]
 }): BuildGronTeknikFileResult {
   const { invoices, today } = params
+  const answersByInvoice = new Map((params.answers ?? []).map((given) => [given.invoice_id, given]))
   const accepted: InvoiceArenden[] = []
   const blockers: RotRutBlocker[] = []
   const warnings: string[] = []
@@ -112,6 +127,11 @@ export function buildGronTeknikFile(params: {
     const buyer = readClaimBuyer(invoice)
     if (!buyer.ok) {
       block(buyer.code, buyer.message)
+      continue
+    }
+    const answers = readBegaranAnswers(answersByInvoice.get(invoice.id), today)
+    if (!answers.ok) {
+      block(answers.code, answers.message)
       continue
     }
 
@@ -149,6 +169,7 @@ export function buildGronTeknikFile(params: {
         kostnad: installation.kostnad,
         betalt_belopp: installation.betalt_belopp,
         begart_belopp: installation.begart_belopp,
+        answers: answers.value,
       })
       xml.push('\t<Arende>')
       if (fakturaNr) xml.push(`\t\t<FakturaNr>${escapeXml(fakturaNr)}</FakturaNr>`)
@@ -172,6 +193,11 @@ export function buildGronTeknikFile(params: {
       xml.push(`\t\t<Betalningsdatum>${claim.betalnings_datum}</Betalningsdatum>`)
       xml.push(`\t\t<BetaltBelopp>${installation.betalt_belopp}</BetaltBelopp>`)
       xml.push(`\t\t<BegartBelopp>${installation.begart_belopp}</BegartBelopp>`)
+      // V1.1: the invoice's two answers, last in each of its ärenden.
+      if (answers.value) {
+        xml.push(`\t\t<Underentreprenor>${answers.value.underentreprenor}</Underentreprenor>`)
+        xml.push(`\t\t<Bemanningsforetag>${answers.value.bemanningsforetag}</Bemanningsforetag>`)
+      }
       xml.push('\t</Arende>')
     })
     accepted.push({ arenden, xml })
@@ -185,7 +211,7 @@ export function buildGronTeknikFile(params: {
 
   const lines = [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    `<Begaran xmlns="${NAMESPACE}">`,
+    `<Begaran xmlns="${begaranRequiresAnswers(today) ? BEGARAN_V11_NS : NAMESPACE}">`,
     `\t<NamnPaBegaran>${escapeXml(params.name.slice(0, 16))}</NamnPaBegaran>`,
     '\t<TypAvBegaran>GRON_TEKNIK</TypAvBegaran>',
     `\t<Utforare>${params.utforare}</Utforare>`,
