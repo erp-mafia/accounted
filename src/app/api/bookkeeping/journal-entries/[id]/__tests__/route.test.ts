@@ -163,6 +163,24 @@ describe('DELETE /api/bookkeeping/journal-entries/[id]', () => {
     expect(reanchorOrphanedSupplierInvoiceDocuments).not.toHaveBeenCalled()
   })
 
+  // Half of a month end's currency revaluation pair is undone only by a storno
+  // of each half on its own date: the RPC refuses the delete
+  // (is_month_end_revaluation_half, migration 20261210021600) with a sentence
+  // that names the pair and the way out, which must reach the user as written.
+  it("answers 400 with the RPC refusal verbatim for half of a month end's currency revaluation pair", async () => {
+    const refusal =
+      'Verifikatet är ena halvan av valutaomvärderingen per månadsskifte och dess återföring, som tar ut varandra över månadsskiftet, och raderas inte ensamt. Makulera båda verifikaten, vart och ett på sitt eget datum.'
+    enqueue({ data: { id: 'je-1', source_type: 'currency_revaluation', source_id: 'je-0' } })
+    enqueue({ data: [] })
+    enqueue({ error: { message: refusal, code: 'P0001', hint: 'fx_monthly_revaluation_pair', details: 'je-1' } })
+
+    const { status, body } = await parseJsonResponse<{ error: string }>(await run())
+
+    expect(status).toBe(400)
+    expect(body.error).toBe(refusal)
+    expect(reanchorOrphanedSupplierInvoiceDocuments).not.toHaveBeenCalled()
+  })
+
   // The payment row and bank rows are linked by ON DELETE SET NULL FKs, so the
   // route must read them while the entry exists and hand them to the sync:
   // looked up after the RPC they are gone, and the payment row stayed in the

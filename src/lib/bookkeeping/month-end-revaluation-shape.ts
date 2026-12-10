@@ -8,8 +8,9 @@ import { BookkeepingDatabaseError, type BookkeepingOperation } from '@/lib/bookk
  * year. A leaf: engine.ts reads it to keep the pair's drafts out of the
  * generic commit and a half's storno on its own date, the storno service to
  * refuse a rättelse of a half, and the monthly revaluation, which imports the
- * engine, reads it too. The inline rättelse functions read the same shape in
- * SQL (migration 20261210021600).
+ * engine, reads it too. In SQL the inline rättelse functions and
+ * delete_last_voucher read is_month_end_revaluation_half, the same rule
+ * (migration 20261210021600).
  */
 
 /** Whether `iso` is the last day of its month. */

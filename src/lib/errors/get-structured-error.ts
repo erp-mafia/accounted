@@ -40,6 +40,7 @@ import {
   AccruedIncomePeriodLockedError,
   DeferralPeriodPastError,
   deferralPeriodPastDetails,
+  monthlyRevaluationHalfStandsDetails,
   monthlyRevaluationStornoRefusedDetails,
   BookkeepingDatabaseError,
   CannotCancelNonDraftError,
@@ -86,6 +87,7 @@ import {
   AccrualDraftPostedByScheduleError,
   MonthlyRevaluationCorrectionRefusedError,
   MonthlyRevaluationPostedInPairError,
+  MonthlyRevaluationHalfStandsError,
   MonthlyRevaluationStornoRefusedError,
   BookingReviewRequiredError,
   BookingReviewLimitError,
@@ -816,6 +818,9 @@ export function extractBookkeepingDetails(err: unknown): { code: string; details
   }
   if (err instanceof MonthlyRevaluationStornoRefusedError) {
     return { code: err.code, details: monthlyRevaluationStornoRefusedDetails(err) }
+  }
+  if (err instanceof MonthlyRevaluationHalfStandsError) {
+    return { code: err.code, details: monthlyRevaluationHalfStandsDetails(err) }
   }
   if (err instanceof BookingReviewLimitError) {
     return { code: err.code, details: { amount_sek: err.amountSek, limit_sek: err.limitSek } }

@@ -27,6 +27,7 @@ import {
   CannotReverseNonPostedError,
   CurrencyRevaluationAlreadyExistsError,
   EntryAlreadyReversedError,
+  MonthlyRevaluationHalfStandsError,
 } from '@/lib/bookkeeping/errors'
 import { voucherStornoBusinessEvent } from '@/lib/bookkeeping/ledger-business-events'
 import type {
@@ -754,11 +755,12 @@ export function monthEndRevaluationStands(rows: YearRevaluationRow[], monthEnd: 
  * year and series (BFL 5 kap. 5 §; BFNAR 2013:2 punkt 2.17-2.18).
  *
  * `on` dates every storno: the balansdag, when the year's revaluation runs
- * (executeCurrencyRevaluation). The close posts on that day itself, so a lock
- * over the month does not stop it, and the leftover is gone from the
- * balansdag the valuation is made on. A half dated after `on` is outside that
- * valuation and is left. Only this storno of a half leaves the half's own
- * date (the engine's monthEndPairRepair): every other storno of one keeps it.
+ * on it (executeCurrencyRevaluation, which refuses another day while a half
+ * stands alone). The close posts on that day itself, so a lock over the
+ * month does not stop it, and the leftover is gone from the balansdag the
+ * valuation is made on. A half dated after `on` is outside that valuation
+ * and is left. Only this storno of a half leaves the half's own date (the
+ * engine's monthEndPairRepair): every other storno of one keeps it.
  * Without `on` each storno is dated its own verifikat's date, the engine's
  * default (a month end booked again). `monthEnd` keeps it to that month
  * end's pair.
@@ -855,7 +857,10 @@ export async function pendingBalansdagRevaluation(
  * other half was stornoed by hand is stornoed on `closingDate`, so the
  * balansdag value is the valuation's alone: monetary items at the balansdag
  * rate (ÅRL 4 kap. 13 §; BFNAR 2012:1 punkt 30.3; BFNAR 2016:10 punkt 13.5
- * and 17.8).
+ * and 17.8). Only on the balansdag, the fiscal year's last day: on another
+ * day (v1 as_of_date, MCP closing_date) a half standing alone on or before it
+ * refuses the run before any write (MonthlyRevaluationHalfStandsError), and
+ * the way out is its storno on its own date.
  *
  * Returns null if no foreign-currency items exist.
  * Throws if a revaluation entry already exists for this period (idempotency).
@@ -880,6 +885,27 @@ export async function executeCurrencyRevaluation(
     throw new CurrencyRevaluationAlreadyExistsError()
   }
 
+  // A half of a month end's pair left standing alone on or before the day
+  // valued is stornoed off its own date only on the balansdag of its fiscal
+  // year, below. On another day the run would value the items beside the
+  // month end's valuation or its opposite, so it is refused before any write.
+  const halvesInReach = monthEndHalvesLeftStanding(rows).filter(({ entry }) => entry.entry_date <= closingDate)
+  if (halvesInReach.length > 0) {
+    const { data: period, error: periodError } = await supabase
+      .from('fiscal_periods')
+      .select('period_end')
+      .eq('id', fiscalPeriodId)
+      .eq('company_id', companyId)
+      .maybeSingle()
+    if (periodError) {
+      throw new BookkeepingDatabaseError('load_month_end_revaluation_pair', periodError.message, periodError.code)
+    }
+    if ((period as { period_end: string } | null)?.period_end !== closingDate) {
+      const { entry, monthEnd } = halvesInReach[0]!
+      throw new MonthlyRevaluationHalfStandsError(entry.id, entry.entry_date, monthEnd, closingDate)
+    }
+  }
+
   const scope = await requireFxExposureScope(supabase, companyId)
   const preview = await previewCurrencyRevaluation(supabase, companyId, closingDate, { scope })
 
@@ -894,9 +920,9 @@ export async function executeCurrencyRevaluation(
   }
 
   // A month end's pair with one half stornoed by hand: the other half is
-  // stornoed on this balansdag, also when nothing is left to value, since it
-  // stays on 1510/2440 after the items are paid. A refused storno stops the
-  // valuation before it is posted.
+  // stornoed on this balansdag (another day was refused above), also when
+  // nothing is left to value, since it stays on 1510/2440 after the items
+  // are paid. A refused storno stops the valuation before it is posted.
   await stornoMonthEndHalvesLeftStanding(supabase, companyId, userId ?? companyId, rows, { on: closingDate })
 
   if (preview.items.length === 0 || preview.lines.length === 0) {

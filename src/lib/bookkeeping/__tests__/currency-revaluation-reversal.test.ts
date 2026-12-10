@@ -162,6 +162,12 @@ function seed() {
     supplier_invoices: [],
     invoice_payments: [],
     supplier_invoice_payments: [],
+    // Each year's balansdag: a half standing alone is stornoed off its own date only there.
+    fiscal_periods: [FY_2025, FY_2026, FY_2027].map((fy) => ({
+      ...fy,
+      company_id: COMPANY,
+      period_end: `${fy.period_start.slice(0, 4)}-12-31`,
+    })),
     // The invoice as issue booked it: 1510 at the original rate.
     journal_entries: [
       {

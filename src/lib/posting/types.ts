@@ -194,7 +194,7 @@ export interface ReverseJournalEntryRequest {
    * lib/collections/rebook.ts only; salaryRunCorrection:
    * lib/salary/correct-run.ts only; expenseClaimRemoval: deleteExpenseClaim
    * in lib/expenses/expense-claims-service.ts only; monthEndPairRepair: the
-   * year-end close's stornoMonthEndHalvesLeftStanding only).
+   * balansdag revaluation's stornoMonthEndHalvesLeftStanding only).
    */
   options?: {
     allowDeepChain?: boolean

@@ -75,6 +75,7 @@ export const ACCRUAL_DRAFT_POSTED_BY_SCHEDULE = 'ACCRUAL_DRAFT_POSTED_BY_SCHEDUL
 export const FX_MONTHLY_REVALUATION_POSTED_IN_PAIR = 'FX_MONTHLY_REVALUATION_POSTED_IN_PAIR' as const
 export const FX_MONTHLY_REVALUATION_CORRECTION_REFUSED = 'FX_MONTHLY_REVALUATION_CORRECTION_REFUSED' as const
 export const FX_MONTHLY_REVALUATION_STORNO_REFUSED = 'FX_MONTHLY_REVALUATION_STORNO_REFUSED' as const
+export const FX_MONTHLY_REVALUATION_HALF_STANDS = 'FX_MONTHLY_REVALUATION_HALF_STANDS' as const
 export const BOOKING_REVIEW_LIMIT = 'BOOKING_REVIEW_LIMIT' as const
 
 // ============================================================================
@@ -1239,9 +1240,10 @@ export class MonthlyRevaluationCorrectionRefusedError extends Error {
  * pair would stay broken: dated another day than the half's own
  * (`own_date_only`), or of the återföring while its revaluation stands on a
  * month end that takes no write (`month_end_locked`). Behind a lock the pair
- * stands whole and nets to zero across the month end. Only the year-end close
- * stornoes a half left alone on another day, the balansdag (reverseEntry's
- * monthEndPairRepair). Nothing is written.
+ * stands whole and nets to zero across the month end. Only the revaluation on
+ * the balansdag, as the year-end close runs it, stornoes a half left alone on
+ * another day, the balansdag (reverseEntry's monthEndPairRepair). Nothing is
+ * written.
  */
 export class MonthlyRevaluationStornoRefusedError extends Error {
   readonly code = FX_MONTHLY_REVALUATION_STORNO_REFUSED
@@ -1269,6 +1271,42 @@ export function monthlyRevaluationStornoRefusedDetails(err: MonthlyRevaluationSt
     reason: err.reason,
     entry_date: err.entryDate,
     ...(err.reason === 'own_date_only' ? { storno_date: err.date } : { month_end: err.date }),
+  }
+}
+
+/**
+ * The year's currency revaluation run on a day that is not its balansdag
+ * (v1 as_of_date, MCP closing_date) while half of a month end's pair stands
+ * alone on or before that day: the other half was stornoed by hand. A half
+ * is stornoed off its own date only on the balansdag of its fiscal year
+ * (executeCurrencyRevaluation, the engine's monthEndPairRepair), so the run
+ * would value the items beside a month end's valuation or its opposite.
+ * Refused before any write. The way out is a storno of the half on its own
+ * date; the revaluation on the balansdag stornoes it itself.
+ */
+export class MonthlyRevaluationHalfStandsError extends Error {
+  readonly code = FX_MONTHLY_REVALUATION_HALF_STANDS
+  constructor(
+    public readonly journalEntryId: string,
+    public readonly entryDate: string,
+    public readonly monthEnd: string,
+    public readonly closingDate: string,
+  ) {
+    // No å, ä or ö (see MonthlyRevaluationPostedInPairError).
+    super(
+      `The entry dated ${entryDate}, half of the month end currency revaluation pair of ${monthEnd}, stands alone: reverse it on its own date before revaluing on ${closingDate}`,
+    )
+    this.name = 'MonthlyRevaluationHalfStandsError'
+  }
+}
+
+/** The details a MonthlyRevaluationHalfStandsError answers with, in every envelope. */
+export function monthlyRevaluationHalfStandsDetails(err: MonthlyRevaluationHalfStandsError) {
+  return {
+    journal_entry_id: err.journalEntryId,
+    entry_date: err.entryDate,
+    month_end: err.monthEnd,
+    closing_date: err.closingDate,
   }
 }
 
@@ -1564,6 +1602,7 @@ export function isBookkeepingError(err: unknown): boolean {
     err instanceof MonthlyRevaluationPostedInPairError ||
     err instanceof MonthlyRevaluationCorrectionRefusedError ||
     err instanceof MonthlyRevaluationStornoRefusedError ||
+    err instanceof MonthlyRevaluationHalfStandsError ||
     err instanceof BookingReviewLimitError ||
     err instanceof BookkeepingDatabaseError ||
     err instanceof MeaninglessCorrectionError ||
@@ -1933,6 +1972,13 @@ export function bookkeepingErrorResponse(err: unknown): NextResponse | null {
   if (err instanceof MonthlyRevaluationStornoRefusedError) {
     return NextResponse.json(
       { error: { code: err.code, message: err.message, details: monthlyRevaluationStornoRefusedDetails(err) } },
+      { status: 409 }
+    )
+  }
+
+  if (err instanceof MonthlyRevaluationHalfStandsError) {
+    return NextResponse.json(
+      { error: { code: err.code, message: err.message, details: monthlyRevaluationHalfStandsDetails(err) } },
       { status: 409 }
     )
   }

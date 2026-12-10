@@ -3265,11 +3265,12 @@ export async function reverseEntry(
      */
     expenseClaimRemoval?: boolean
     /**
-     * The year-end close only (stornoMonthEndHalvesLeftStanding from
-     * executeCurrencyRevaluation, lib/bookkeeping/currency-revaluation.ts):
-     * lets the storno of half of a month end's currency revaluation pair that
-     * a storno by hand left alone be dated the balansdag, before the
-     * balansdag is valued. Every other caller leaves it unset, so a storno of
+     * The year's revaluation on its balansdag only, as the year-end close
+     * runs it (stornoMonthEndHalvesLeftStanding from
+     * executeCurrencyRevaluation, lib/bookkeeping/currency-revaluation.ts,
+     * which refuses any other day while such a half stands): lets the storno
+     * of half of a month end's currency revaluation pair that a storno by
+     * hand left alone be dated the balansdag, before the balansdag is valued. Every other caller leaves it unset, so a storno of
      * such a half stays on its own date (MonthlyRevaluationStornoRefusedError).
      */
     monthEndPairRepair?: boolean
@@ -3414,7 +3415,8 @@ export async function reverseEntry(
   // a month end that takes no write: the month cannot be booked again there,
   // and the pair stands whole and nets to zero across the month end. The
   // half's own date is judged by assertStornoTarget below. Reads only for a
-  // currency_revaluation; the year-end close passes monthEndPairRepair.
+  // currency_revaluation; the revaluation on the balansdag passes
+  // monthEndPairRepair.
   if (original.source_type === 'currency_revaluation' && options?.monthEndPairRepair !== true) {
     await refuseMonthEndHalfStorno(supabase, companyId, original as JournalEntry, reversalDate)
   }

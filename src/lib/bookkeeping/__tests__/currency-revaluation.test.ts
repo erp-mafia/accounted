@@ -109,6 +109,8 @@ function buildFromMap(config: MockTablesConfig): Record<string, unknown[]> {
     company_settings: [config.settings ?? { company_id: 'company-1', accounting_method: 'accrual' }],
     invoice_payments: config.invoicePayments || [],
     supplier_invoice_payments: config.supplierInvoicePayments || [],
+    // The year the tests value: its balansdag is 2024-12-31.
+    fiscal_periods: [{ id: 'period-1', company_id: 'company-1', period_start: '2024-01-01', period_end: '2024-12-31' }],
   }
 }
 
@@ -1056,6 +1058,53 @@ describe('currency-revaluation', () => {
           monthEndPairRepair: true,
         })
         expect(mockedCreateEntry).not.toHaveBeenCalled()
+      })
+
+      // A half is stornoed off its own date only on the balansdag of its year:
+      // the year's revaluation on another day (v1 as_of_date, MCP closing_date)
+      // is refused before any write while a half stands alone on or before it.
+      it.each([
+        ['its återföring, the revaluation stornoed', 'reversed', 'posted', 'june-reversal', '2024-07-01'],
+        ['the revaluation, its återföring stornoed', 'posted', 'reversed', 'june', '2024-06-30'],
+      ])('on a day that is not the balansdag, %s, refuses the run before any write, naming the half', async (_label, revaluationStatus, reversalStatus, standing, standingDate) => {
+        mockRates({ EUR: 11.5 })
+        const supabase = createFullMockSupabase({
+          invoices: [eurInvoice()],
+          yearRevaluations: [
+            { id: 'june', source_id: null, status: revaluationStatus, entry_date: '2024-06-30' },
+            { id: 'june-reversal', source_id: 'june', status: reversalStatus, entry_date: '2024-07-01' },
+          ],
+        })
+
+        const refused = await executeCurrencyRevaluation(supabase, 'company-1', '2024-09-30', 'period-1').catch((e: unknown) => e)
+
+        expect(refused).toMatchObject({
+          name: 'MonthlyRevaluationHalfStandsError',
+          code: 'FX_MONTHLY_REVALUATION_HALF_STANDS',
+          journalEntryId: standing,
+          entryDate: standingDate,
+          monthEnd: '2024-06-30',
+          closingDate: '2024-09-30',
+        })
+        expect(mockedReverseEntry).not.toHaveBeenCalled()
+        expect(mockedCreateEntry).not.toHaveBeenCalled()
+      })
+
+      it('a half standing alone after the day valued is outside the run: it values that day and stornoes nothing', async () => {
+        mockRates({ EUR: 11.5 })
+        const supabase = createFullMockSupabase({
+          invoices: [eurInvoice()],
+          yearRevaluations: [
+            { id: 'october', source_id: null, status: 'reversed', entry_date: '2024-10-31' },
+            { id: 'october-reversal', source_id: 'october', status: 'posted', entry_date: '2024-11-01' },
+          ],
+        })
+
+        const result = await executeCurrencyRevaluation(supabase, 'company-1', '2024-09-30', 'period-1')
+
+        expect(result?.preview.netEffect).toBe(500)
+        expect(mockedReverseEntry).not.toHaveBeenCalled()
+        expect(mockedCreateEntry).toHaveBeenCalledOnce()
       })
 
       it('a refusal stornoes nothing: the year already holds its revaluation', async () => {

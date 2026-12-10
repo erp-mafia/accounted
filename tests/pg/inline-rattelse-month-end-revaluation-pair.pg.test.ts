@@ -3,7 +3,9 @@ import { getPool, withUserContext } from '@/tests/pg/setup'
 import { insertFiscalPeriod, insertPostedJournalEntry, seedCompany } from '@/tests/pg/fixtures'
 
 /**
- * Covers 20261210021600_inline_rattelse_refuses_month_end_revaluation_pair.
+ * Covers correct_entry_lines_inline and correct_entry_metadata in
+ * 20261210021600_rattelse_and_delete_refuse_month_end_revaluation_half
+ * (delete_last_voucher: delete-last-voucher-month-end-revaluation-pair.pg.test.ts).
  *
  * A month end's currency revaluation and its återföring of the next day turn
  * each other back across the month end, so the pair is undone only whole: a
