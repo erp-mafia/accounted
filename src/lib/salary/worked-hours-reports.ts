@@ -353,9 +353,6 @@ export async function decideWorkedHoursReport(
       })))
   if (!written.ok) {
     const refusal = { ok: false as const, code: workedDaysRefusalCode(written.code), details: written.details }
-    // The database refused the write because this claim is no longer the
-    // report's: nothing was written, and no step of this claim can succeed.
-    if (written.code === 'WORKED_DAYS_CLAIM_LOST') return refusal
     if (!report.took_over) {
       // A refusal wrote no day (the upsert is one statement): the report
       // waits again. A failure without a refusal may have written it, an
@@ -363,7 +360,8 @@ export async function decideWorkedHoursReport(
       // when its day is in the calendar as reported, so a report that waits
       // again (and can be rejected) never has its day there. Should the
       // release itself fail, the claim lapses on its own.
-      const mayHaveWritten = written.code === 'INTERNAL_ERROR'
+      // Only a failed upsert may have written: a failed read before it never sent one.
+      const mayHaveWritten = stored.ok && totalSet === null && written.code === 'INTERNAL_ERROR'
       if (!mayHaveWritten || (await registeredReportDay(supabase, args.companyId, report)) !== 'registered') {
         const released = await decisionStep(service, { ...step, action: 'release', claimedAt: report.decided_at })
         // The database releases no claim whose day is in the calendar as
@@ -372,6 +370,10 @@ export async function decideWorkedHoursReport(
         if (released.ok || released.code !== 'EMPLOYEE_WORKED_HOURS_REPORT_DAY_REGISTERED') return refusal
       }
     } else {
+      // The database refused the write because this takeover's claim is no
+      // longer the report's: nothing was written by it, and the report is
+      // someone else's to finish (a lapsed own claim is not released either).
+      if (written.code === 'WORKED_DAYS_CLAIM_LOST') return refusal
       // A takeover: the lapsed claim's day may be in the calendar, so the
       // report is never released. Approved when the day is there as reported;
       // otherwise it stays approving and the person sees the refusal, or that

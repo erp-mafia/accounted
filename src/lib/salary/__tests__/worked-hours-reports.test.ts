@@ -366,10 +366,14 @@ describe('decideWorkedHoursReport', () => {
       code: 'WORKED_DAYS_CLAIM_LOST',
       details: { message: 'EMPLOYEE_WORKED_HOURS_REPORT_CLAIM_LOST: x', pg_code: '55P03' },
     })
+    service.enqueue({ data: null, error: { message: 'EMPLOYEE_WORKED_HOURS_REPORT_IN_PROGRESS: the claim is no longer this one' } })
     const result = await decideWorkedHoursReport(client, serviceClient, args('approve'))
     expect(result).toMatchObject({ ok: false, code: 'EMPLOYEE_WORKED_HOURS_REPORT_IN_PROGRESS' })
-    // Nothing was written and no step of this claim can succeed: no release, no calendar read, no approve.
-    expect(service.supabase.rpc).toHaveBeenCalledTimes(1)
+    // Nothing was written: no calendar read and no approve. The release is
+    // still sent: when the claim only lapsed, nobody else's, it lets the
+    // report wait again; when it is gone, the database refuses it.
+    expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('release', { p_claimed_at: CLAIMED_AT }))
+    expect(service.supabase.rpc).toHaveBeenCalledTimes(2)
   })
 
   it('a takeover whose write the database refused for a lost claim says so, not that a day was kept', async () => {
@@ -399,6 +403,8 @@ describe('decideWorkedHoursReport', () => {
     const result = await decideWorkedHoursReport(client, serviceClient, args('approve'))
     expect(result).toMatchObject({ ok: false })
     expect(upsertWorkedDays).not.toHaveBeenCalled()
+    // No write was sent, so the calendar is not read again to recover one.
+    expect(mock.supabase.from).toHaveBeenCalledTimes(1)
     expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('release', { p_claimed_at: CLAIMED_AT }))
   })
 
