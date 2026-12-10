@@ -180,4 +180,27 @@ describe('gnubok_link_invoice_to_voucher: a stated share', () => {
     expect(error!.remediation).toMatchObject({ tool: 'gnubok_link_invoice_to_voucher' })
     expect(findCall('pending_operations', 'insert')).toBeUndefined()
   })
+
+  it('tells the agent to leave out amount on a kronor-only verifikat (whole_remainder)', async () => {
+    const description = (link.inputSchema as { properties: Record<string, { description: string }> }).properties
+      .amount.description
+    expect(description).toContain('whole_remainder')
+
+    const { supabase, findCall } = mockDb()
+    mockValidate.mockResolvedValue({
+      ok: false,
+      code: 'LINK_VOUCHER_CURRENCY_MISMATCH',
+      details: { invoice_currency: 'EUR', line_currency: 'SEK', reason: 'amount_needs_invoice_currency' },
+    })
+
+    const error = await run(supabase, { amount: 500 }).then(
+      () => null,
+      (err: unknown) => toToolError(err, { toolName: link.name }).error,
+    )
+
+    expect(error).toMatchObject({ code: 'LINK_VOUCHER_CURRENCY_MISMATCH', retryable: false })
+    expect(error!.message_en).toContain('call again without amount')
+    expect(error!.message_en).toContain('whole remainder')
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
 })

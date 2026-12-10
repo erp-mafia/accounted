@@ -10680,7 +10680,8 @@ const LINK_INVOICE_VOUCHER: Record<string, StructuredErrorEntry> = {
     httpStatus: 400,
     message_sv:
       'Verifikationens valuta matchar inte fakturans. Endast verifikationer i fakturans valuta kan länkas.',
-    message_en: 'The voucher\'s currency does not match the invoice currency.',
+    message_en:
+      'The voucher\'s currency does not match the invoice currency. When details.reason is amount_needs_invoice_currency, the voucher\'s settlement side is booked in kronor only: call again without amount, and the link settles the invoice\'s whole remainder (the candidate shows whole_remainder: true).',
   },
   LINK_VOUCHER_INVOICE_FULLY_PAID: {
     httpStatus: 409,
@@ -11001,7 +11002,8 @@ const LINK_SI_VOUCHER: Record<string, StructuredErrorEntry> = {
     httpStatus: 400,
     message_sv:
       'Verifikationens valuta matchar inte leverantörsfakturans. Endast verifikationer i fakturans valuta kan länkas.',
-    message_en: 'The voucher\'s currency does not match the supplier invoice currency.',
+    message_en:
+      'The voucher\'s currency does not match the supplier invoice currency. When details.reason is amount_needs_invoice_currency, the voucher\'s settlement side is booked in kronor only: call again without amount, and the link settles the invoice\'s whole remainder (the candidate shows whole_remainder: true).',
   },
   LINK_SI_VOUCHER_INVOICE_FULLY_PAID: {
     httpStatus: 409,

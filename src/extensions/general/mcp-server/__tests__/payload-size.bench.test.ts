@@ -832,6 +832,11 @@ describe('tools/list payload size guard', () => {
     //     paid for on the same tool: "Read-only" (the annotations say it),
     //     a shorter category note and periodiseringsfond note. Measured
     //     67 556 (main 67 555). Ceiling unchanged.
+    //   * 2026-12-10: the amount of both link-to-voucher tools says to leave
+    //     it out on a whole_remainder candidate, paid for on the same two
+    //     tools: shorter journal_entry_id and notes descriptions and the
+    //     invoice tool's opening clause. Measured 67 552 (main 67 556).
+    //     Ceiling unchanged.
     expect(approxTokens).toBeLessThan(FULL_CATALOG_CEILING)
   })
 
@@ -1096,6 +1101,9 @@ describe('tools/list payload size guard', () => {
     // 2026-12-10: pension_premiums on gnubok_preview_ef_declaration, paid
     // for on the same tool (see the full catalog case). Measured 63 148
     // (main 63 146). Ceiling unchanged.
+    // 2026-12-10: leave out amount on a whole_remainder candidate, on both
+    // link-to-voucher tools, paid for on the same tools (see the full
+    // catalog case). Measured 63 143 (main 63 148). Ceiling unchanged.
     expect(simple).toBeLessThan(SIMPLE_CATALOG_CEILING)
   })
 
