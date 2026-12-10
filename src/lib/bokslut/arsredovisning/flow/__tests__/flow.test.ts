@@ -326,7 +326,8 @@ describe('a K3 check that finds the year outside what the K3 document covers', (
       if (sentElsewhere) {
         expect(outsideSupport(issuesByFlowStep([found]).company).map((open) => open.code)).toEqual([found.code])
       } else if (found.code.endsWith('-UNKNOWN')) {
-        expect(flowIssueKind(found), found.code).toBe('question')
+        // The size is a question only while Accounted holds no earlier year (company-questions.test.ts).
+        expect(flowIssueKind(found, { k3_previous_year: { held: false, recorded_framework: null } }), found.code).toBe('question')
       }
     }
   })

@@ -12,6 +12,7 @@ import {
   companyFactsAnswer,
   companyQuestionCodes,
   companyQuestionOpen,
+  firstYearAnswersSize,
   companyQuestions,
   noFactApplies,
   type CompanyFactKey,
@@ -163,6 +164,14 @@ export function CompanyStep() {
   const recordedPrevious = previousYear?.recorded_framework ?? null
   const noneContradicted = previousYear?.held === true && profile.previous_year_framework === 'none'
   const previousAnswer = noneContradicted ? null : profile.previous_year_framework
+  // While Accounted holds no earlier year the first-year question answers the year's size too
+  // (company-questions.ts). An answer other than "Ingen, första året" leaves it open, so the
+  // question then says what does settle it.
+  const sizeOpen = firstYearAnswersSize(stepQuestions)
+  // A group size of 'none' is no size for a moderföretag (eligibility.ts): none is chosen, and
+  // the question is open.
+  const groupSize =
+    profile.parent_group_size === 'small' || profile.parent_group_size === 'large' ? profile.parent_group_size : null
 
   const deviationAction = (code: string): SettingsAction | undefined => {
     if (code === 'AR-COMPANY-NAME' || code === 'AR-COMPANY-ORGNR') return { label: t('action_company'), href: COMPANY_SETTINGS }
@@ -358,14 +367,10 @@ export function CompanyStep() {
                       <FlowQuestion
                         className="pl-8"
                         question={t('group_size')}
-                        unanswered={missing('parent_group_size', profile.parent_group_size)}
+                        unanswered={missing('parent_group_size', groupSize)}
                         answer={
                           <AnswerChoice
-                            value={
-                              profile.parent_group_size === 'small' || profile.parent_group_size === 'large'
-                                ? profile.parent_group_size
-                                : null
-                            }
+                            value={groupSize}
                             options={[
                               { value: 'small', label: t('group_small') },
                               { value: 'large', label: t('group_large') },
@@ -442,7 +447,13 @@ export function CompanyStep() {
             ) : (
               <FlowQuestion
                 question={t('previous_framework')}
-                help={noneContradicted ? t('previous_none_held') : undefined}
+                help={
+                  noneContradicted ? (
+                    t('previous_none_held')
+                  ) : sizeOpen ? (
+                    <span className={previousAnswer === null ? undefined : 'text-attn'}>{t('previous_size_open')}</span>
+                  ) : undefined
+                }
                 unanswered={missing('previous_year_framework', previousAnswer)}
                 answer={
                   <AnswerChoice

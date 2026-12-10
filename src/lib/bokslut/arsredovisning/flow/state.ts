@@ -11,7 +11,7 @@
 import type { AnnualReportComplianceIssue, AnnualReportProfile, AnnualReportVersionSummary } from '../compliance-types'
 import type { ArsredovisningData } from '../types'
 import { fingerprintOf } from './fingerprint'
-import { issuesByFlowStep, outsideSupport, requiredQuestions } from './issues'
+import { issuesByFlowStep, outsideSupport, requiredQuestions, type FlowIssueReport } from './issues'
 import {
   ANNUAL_REPORT_APPROVABLE_STEP_KEYS,
   ANNUAL_REPORT_FLOW_STEP_KEYS,
@@ -169,6 +169,8 @@ export interface FlowFacts {
   fingerprints: Readonly<Record<ApprovableStepKey, string | null>>
   /** The draft's completeness issues. */
   issues: readonly AnnualReportComplianceIssue[]
+  /** The report they are of, as an issue's kind reads it (flowIssueKind). */
+  report?: FlowIssueReport
   /** A version froze the content (lockingVersion). */
   locked: boolean
   signatures: FlowSignaturesState
@@ -201,7 +203,7 @@ export interface FlowStepState {
 }
 
 export function deriveFlowSteps(facts: FlowFacts): FlowStepState[] {
-  const byStep = issuesByFlowStep(facts.issues)
+  const byStep = issuesByFlowStep(facts.issues, facts.report)
   return ANNUAL_REPORT_FLOW_STEP_KEYS.map((key) => {
     const stepIssues = byStep[key]
     const { questions, deviations } = stepIssues

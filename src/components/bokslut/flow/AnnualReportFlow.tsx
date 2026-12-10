@@ -348,7 +348,10 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
         : null,
     [ready],
   )
-  const issues = useMemo(() => (ready ? issuesByFlowStep(ready.compliance.validation.issues) : null), [ready])
+  const issues = useMemo(
+    () => (ready ? issuesByFlowStep(ready.compliance.validation.issues, ready.report) : null),
+    [ready],
+  )
   const states = useMemo(() => {
     if (!ready || !fingerprints) return null
     // Out for signature until every signer has signed; signed, filed or registered after.
@@ -365,6 +368,7 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
       ),
       fingerprints,
       issues: ready.compliance.validation.issues,
+      report: ready.report,
       locked: Boolean(lockingVersion),
       signatures,
       filing,

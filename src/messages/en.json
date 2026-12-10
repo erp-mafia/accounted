@@ -16586,6 +16586,7 @@
       "previous_none": "None, first year",
       "previous_framework_recorded": "Registered in Accounted for the previous financial year.",
       "previous_none_held": "Accounted holds a financial year before this one, so the answer “None, first year” does not fit. Say which framework the previous annual report followed.",
+      "previous_size_open": "Accounted holds no financial year before this one, so whether the company is a larger company cannot be decided. If this is the company’s first financial year, choose “None, first year”. Otherwise book or SIE-import the previous financial year in Accounted, so that the comparative figures and the size can be worked out.",
       "temporary_differences": "Does the company have temporary differences other than untaxed reserves?",
       "temporary_differences_help": "For example between the book and tax values of buildings, or unused tax losses.",
       "action_framework": "Change the framework",

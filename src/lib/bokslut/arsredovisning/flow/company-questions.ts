@@ -44,7 +44,9 @@ const QUESTION_CODES: Readonly<Record<CompanyQuestionKey, readonly string[]>> = 
   parent_group_size: ['AR-K2-GROUP-SIZE-UNKNOWN', 'AR-K3-GROUP-SIZE-UNKNOWN'],
   prepares_consolidated_accounts: ['AR-K2-CONSOLIDATION-UNKNOWN', 'AR-K3-CONSOLIDATION-UNKNOWN'],
   building_revenue_share_pct: ['AR-K2-PROPERTY-UNKNOWN'],
-  previous_year_framework: ['AR-K3-FIRST-YEAR-UNKNOWN'],
+  // The size is among the step's questions only while Accounted holds no year
+  // before this one (flowIssueKind): then the first-year answer settles it.
+  previous_year_framework: ['AR-K3-FIRST-YEAR-UNKNOWN', 'AR-K3-SIZE-UNKNOWN'],
   has_other_temporary_differences: ['AR-K3-TEMPORARY-DIFFERENCES-UNKNOWN'],
   registered_office: ['AR-COMPANY-REGISTERED-OFFICE'],
 }
@@ -109,8 +111,8 @@ export function noFactApplies(facts: readonly CompanyFactKey[]): Partial<Record<
 
 /**
  * The open questions Steg 1 answers in place for these questions. A question
- * routed to the step that is not among them (the size classification when a
- * comparative figure is missing) is listed as it is.
+ * routed to the step that is not among them (a K2 year's size classification
+ * when a comparative figure is missing) is listed as it is.
  */
 export function companyQuestionCodes(questions: CompanyQuestions): ReadonlySet<string> {
   const keys: CompanyQuestionKey[] = [
@@ -122,6 +124,17 @@ export function companyQuestionCodes(questions: CompanyQuestions): ReadonlySet<s
   if (questions.buildingRevenueShare) keys.push('building_revenue_share_pct')
   if (questions.k3) keys.push('previous_year_framework', 'has_other_temporary_differences')
   return new Set(keys.flatMap((key) => QUESTION_CODES[key]))
+}
+
+/**
+ * Whether the first-year question still has the K3 year's size to answer
+ * (AR-K3-SIZE-UNKNOWN among the step's questions, which it is only while
+ * Accounted holds no year before this one). It stays open after an answer
+ * other than "Ingen, första året": the previous year is then to be brought
+ * into Accounted, which the question says.
+ */
+export function firstYearAnswersSize(questions: readonly Pick<AnnualReportComplianceIssue, 'code'>[]): boolean {
+  return questions.some((issue) => issue.code === 'AR-K3-SIZE-UNKNOWN')
 }
 
 /** Whether the step's open questions still include this one. */

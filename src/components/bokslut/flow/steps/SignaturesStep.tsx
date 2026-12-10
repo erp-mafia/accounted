@@ -122,6 +122,7 @@ export function SignaturesStep() {
   const { formatDateLong } = useFormat()
   const {
     periodId,
+    report,
     compliance,
     issues,
     states,
@@ -460,7 +461,7 @@ export function SignaturesStep() {
   const issueLines = (list: readonly AnnualReportComplianceIssue[]) =>
     list.map((issue, i) => {
       const step = flowStepForIssue(issue)
-      const remediation = flowIssueKind(issue) === 'deviation' ? issue.remediation : undefined
+      const remediation = flowIssueKind(issue, report) === 'deviation' ? issue.remediation : undefined
       return (
         <AttnLine
           key={`${issue.code}-${i}`}

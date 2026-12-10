@@ -520,7 +520,8 @@ describe('the K3 scope checks (fail closed)', () => {
       expect(codes(result)).toEqual(['AR-K3-SIZE-UNKNOWN'])
       expect(result.issues[0].message).toMatch(/^Föregående räkenskapsår finns inte i Accounted/)
       expect(result.issues[0].remediation).toContain('första räkenskapsår')
-      const step = issuesByFlowStep(result.issues).company
+      // With no earlier year in Accounted, step 1's first-year question answers it (flow/issues.ts).
+      const step = issuesByFlowStep(result.issues, { k3_previous_year: { held: false, recorded_framework: null } }).company
       expect(requiredQuestions(step).map((issue) => issue.code)).toEqual(['AR-K3-SIZE-UNKNOWN'])
     })
 
@@ -552,9 +553,10 @@ describe('the K3 scope checks (fail closed)', () => {
       expect(codes(empty)).toEqual(['AR-K3-SIZE-UNKNOWN'])
       expect(empty.issues[0].message).toMatch(/^Föregående räkenskapsår saknar bokföring i Accounted/)
       expect(empty.issues[0].remediation).not.toContain('första räkenskapsår')
-      expect(requiredQuestions(issuesByFlowStep(empty.issues).company).map((issue) => issue.code)).toEqual([
-        'AR-K3-SIZE-UNKNOWN',
-      ])
+      // No answer reaches it: step 1 shows it as a deviation, with what to do (flow/issues.ts).
+      const step = issuesByFlowStep(empty.issues, { k3_previous_year: { held: true, recorded_framework: null } }).company
+      expect(requiredQuestions(step)).toEqual([])
+      expect(step.deviations.map((issue) => issue.code)).toEqual(['AR-K3-SIZE-UNKNOWN'])
       // "No earlier årsredovisning" against a year Accounted holds is not a first year (k3FirstYearStatus).
       expect(
         codes(evaluate({ metrics: { current: large, previous: zero }, k3: { ...k3, firstYear: 'unknown', previousYearGap: 'empty' } })),
