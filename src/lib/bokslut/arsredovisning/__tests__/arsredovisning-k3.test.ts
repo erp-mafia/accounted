@@ -2239,6 +2239,149 @@ describe('buildArsredovisningData: an opening amount dated inside the year', () 
   })
 })
 
+// K3 35.18: "Materiella anläggningstillgångar, som enligt punkt 17.4 ska
+// delas upp på komponenter, får inte räknas om retroaktivt. Det redovisade
+// värdet för dessa tillgångar ska, per tidpunkten för övergång, delas upp på
+// betydande komponenter." The first K3 year after K2 opens a split asset at
+// what the split carried into its components, not at a recomputation of them.
+describe('buildArsredovisningData: a component asset split at the transition to K3 (K3 35.18)', () => {
+  const PERIODS = [
+    { id: 'fp1', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+    { id: 'fp0', name: '2024', period_start: '2024-01-01', period_end: '2024-12-31' },
+    { id: 'fpm1', name: '2023', period_start: '2023-01-01', period_end: '2023-12-31' },
+  ]
+  const component = (id: string, name: string, cost: number, opening: number, months: number, sortOrder: number) => ({
+    id,
+    asset_id: 'press-1',
+    name,
+    cost,
+    useful_life_months: months,
+    salvage_value: 0,
+    acquisition_date: '2023-01-01',
+    depreciation_start_date: '2023-01-01',
+    opening_accumulated_depreciation: opening,
+    opening_depreciation_date: '2024-12-31',
+    replaces_component_id: null,
+    derecognised_at: null,
+    derecognition_journal_entry_id: null,
+    derecognition_depreciation: 0,
+    sort_order: sortOrder,
+    created_at: '2025-01-01T00:00:00Z',
+  })
+  // Bought 2023-01-01 for 146 000 kr, 29 200 kr a year booked under K2 in
+  // 2023 and 2024. Split on 2025-01-01: the 87 600 kr carrying amount on a
+  // frame of 70 080 kr and a motor of 17 520 kr, the 58 400 kr depreciated
+  // carried into their openings; the register holds their sum.
+  const press = {
+    id: 'press-1',
+    name: 'Press',
+    category: 'machinery',
+    acquisition_date: '2023-01-01',
+    acquisition_cost: 146_000,
+    salvage_value: 0,
+    useful_life_months: 60,
+    depreciation_method: 'linear',
+    bas_asset_account: '1210',
+    bas_accumulated_account: '1219',
+    bas_expense_account: '7831',
+    disposed_at: null,
+    k3_components: null,
+    value_adjustments: [],
+    opening_accumulated_depreciation: 58_400,
+    opening_depreciation_date: '2024-12-31',
+    components: [component('c1', 'Stomme', 116_800, 46_720, 120, 0), component('c2', 'Motor', 29_200, 11_680, 36, 1)],
+  }
+  const split = {
+    asset_id: 'press-1',
+    split_date: '2025-01-01',
+    original_cost: '146000.00',
+    original_opening: '0.00',
+    original_opening_date: null,
+    original_salvage: '0.00',
+  }
+  const posted = (fiscalPeriodId: string, amount: number) => ({
+    asset_id: 'press-1',
+    fiscal_period_id: fiscalPeriodId,
+    planned_depreciation: amount,
+    journal_entry_id: `je-${fiscalPeriodId}`,
+  })
+  const ledgerRow = (account: string, opening: number, debit = 0, credit = 0) => {
+    const closing = opening + debit - credit
+    return {
+      account_number: account,
+      account_name: account,
+      account_class: 1,
+      opening_debit: Math.max(opening, 0),
+      opening_credit: Math.max(-opening, 0),
+      period_debit: debit,
+      period_credit: credit,
+      closing_debit: Math.max(closing, 0),
+      closing_credit: Math.max(-closing, 0),
+    }
+  }
+  /** The paginated reads by the table each reads: the years, the posted schedules, the splits. */
+  function plant(tables: Record<string, unknown[]>) {
+    mockFetchAllRows.mockImplementation(async (page: unknown) => {
+      const source = String(page)
+      return Object.entries(tables).find(([table]) => source.includes(`'${table}'`) || source.includes(`"${table}"`))?.[1] ?? []
+    })
+    mockedListAssets.mockResolvedValue([press] as never)
+    // 2025: the components' 8 760 + 17 520 kr on what is left of their lives (96 and 12 months).
+    mockedTrialBalance.mockResolvedValue({
+      rows: [ledgerRow('1210', 146_000), ledgerRow('1219', -58_400, 0, 26_280)],
+      totalDebit: 0,
+      totalCredit: 0,
+      isBalanced: true,
+    } as never)
+  }
+  const schedules = [posted('fpm1', 29_200), posted('fp0', 29_200), posted('fp1', 26_280)]
+  const build = () =>
+    buildArsredovisningData(
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      makeSupabase({ accountingFramework: 'k3', previousPeriodId: 'fp0', frameworkByPeriod: { fp0: 'k2', fp1: 'k3' } }),
+      'co1',
+      'fp1',
+    )
+  const rowsOf = (data: Awaited<ReturnType<typeof build>>) => {
+    const table = data.noter.find((n) => n.title === 'Anläggningstillgångar')?.fixedAssets?.find(
+      (t) => t.post === 'MaskinerAndraTekniskaAnlaggningar',
+    )
+    return {
+      rows: Object.fromEntries((table?.blocks ?? []).flatMap((block) => block.rows.map((row) => [row.key, row.amount]))),
+      carrying: table?.carrying,
+    }
+  }
+
+  it('opens the first K3 year at the split: the cost unchanged and the depreciation carried into the components', async () => {
+    plant({ fiscal_periods: PERIODS, depreciation_schedules: schedules, asset_transition_splits: [split] })
+    const data = await build()
+
+    expect(rowsOf(data)).toEqual({
+      rows: {
+        'cost.opening': 146_000,
+        'cost.closing': 146_000,
+        'depreciation.opening': 58_400,
+        'depreciation.arets': 26_280,
+        'depreciation.closing': 84_680,
+      },
+      carrying: 61_320,
+    })
+    // Tied to the books of the post at both ends.
+    expect(data.warnings.filter((w) => w.startsWith('Anläggningsnot'))).toEqual([])
+    expect(data.errors).toBeUndefined()
+    // The grund for the year's avskrivningar: the components' useful lives (K3 17.13, 17.23).
+    expect(data.noter.find((n) => n.title === 'Avskrivningar')?.depreciationPrinciples).toEqual([
+      expect.objectContaining({ period: '3-10 år', post: 'MaskinerAndraTekniskaAnlaggningar' }),
+    ])
+  })
+
+  it('reads the K2 depreciation once: without the split the posted K2 years would count on top of the carried opening', async () => {
+    plant({ fiscal_periods: PERIODS, depreciation_schedules: schedules, asset_transition_splits: [] })
+    const { rows } = rowsOf(await build())
+    expect(rows['depreciation.opening']).toBe(116_800)
+  })
+})
+
 // The merge of Phases 1 and 2: each nedskrivning has one source. Posted
 // through the register, it is in the roll-forward; the ledger's write-down
 // accounts beyond that (booked by hand, or before Accounted) are in the
