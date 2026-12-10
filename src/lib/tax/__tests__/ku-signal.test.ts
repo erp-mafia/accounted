@@ -29,7 +29,7 @@ describe('kuSignalTriggers', () => {
     expect(kuSignalTriggers([line('a', '8410', 5000, 0)])).toEqual([])
   })
 
-  it('sums per calendar year and needs 100 kr in a year (SFL 17 kap. 4 § 2)', () => {
+  it('sums per calendar year, newest first', () => {
     expect(kuSignalTriggers([
       line('a', '8410', 60, 0, '2025-06-30'), line('a', '2393', 0, 60, '2025-06-30'),
       line('b', '8410', 39.99, 0, '2025-12-31'), line('b', '2393', 0, 39.99, '2025-12-31'),
@@ -37,7 +37,21 @@ describe('kuSignalTriggers', () => {
       line('d', '8410', 50, 0, '2026-12-31'), line('d', '2393', 0, 50, '2026-12-31'),
     ])).toEqual([
       { kind: 'owner_loan_interest', year: 2026, amount: 100, interest_accounts: ['8410'], loan_accounts: ['2393'] },
+      { kind: 'owner_loan_interest', year: 2025, amount: 99.99, interest_accounts: ['8410'], loan_accounts: ['2393'] },
     ])
+  })
+
+  it('interest under 100 kr on an owner loan is still a trigger: SFL 17 kap. 4 § 2 exempts interest on konton only', () => {
+    expect(kuSignalTriggers([line('a', '8410', 12, 0), line('a', '2393', 0, 12)])).toEqual([
+      { kind: 'owner_loan_interest', year: 2026, amount: 12, interest_accounts: ['8410'], loan_accounts: ['2393'] },
+    ])
+  })
+
+  it('a year whose interest nets to nothing is no trigger', () => {
+    expect(kuSignalTriggers([
+      line('a', '8410', 300, 0), line('a', '2393', 0, 300),
+      line('b', '8410', 0, 300, '2026-07-01'), line('b', '2393', 300, 0, '2026-07-01'),
+    ])).toEqual([])
   })
 
   it('leaves tax interest and supplier late interest out even beside a loan line', () => {
