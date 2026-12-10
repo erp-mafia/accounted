@@ -5,8 +5,10 @@ import {
   adjustmentErrors,
   appliedReliefRules,
   DEFERRED_TAX_RELIEF_RULE,
+  isK3TransitionVoucher,
   K3_RELIEF_RULE_CODES,
   K3_RELIEF_RULES,
+  TRANSITION_DESCRIPTION,
   transitionLines,
 } from '../transition'
 
@@ -57,6 +59,26 @@ describe('appliedReliefRules', () => {
   it('lists nothing when no relief rule was applied, and only the rules it knows', () => {
     expect(appliedReliefRules({ relief_rules: [], deferred_tax_relief: false })).toEqual([])
     expect(appliedReliefRules({ relief_rules: ['35.16', '35.27'], deferred_tax_relief: false })).toEqual([])
+  })
+})
+
+describe('isK3TransitionVoucher', () => {
+  const transition = { journal_entry_id: 'je-k3-again' }
+  const voucher = (id: string, source_type: string, description: string | null) => ({ id, source_type, description })
+
+  it('reads every voucher the transition booked: the one it records, and one booked before it and reversed since', () => {
+    // Committed again after a storno, the transition records only the new voucher.
+    expect(isK3TransitionVoucher(voucher('je-k3-again', 'system', TRANSITION_DESCRIPTION), transition)).toBe(true)
+    expect(isK3TransitionVoucher(voucher('je-k3-first', 'system', TRANSITION_DESCRIPTION), transition)).toBe(true)
+    // The recorded one also after an inline rättelse of its description.
+    expect(isK3TransitionVoucher(voucher('je-k3-again', 'system', 'Övergång till K3, rättad'), transition)).toBe(true)
+  })
+
+  it('reads no other voucher: not another system voucher, not one written by hand, not the storno itself', () => {
+    expect(isK3TransitionVoucher(voucher('je-split', 'system', 'Komponentuppdelning'), transition)).toBe(false)
+    expect(isK3TransitionVoucher(voucher('je-manual', 'manual', TRANSITION_DESCRIPTION), transition)).toBe(false)
+    // The storno takes the kind of what it reverses (equity-specification.ts).
+    expect(isK3TransitionVoucher(voucher('je-storno', 'storno', `Storno: ${TRANSITION_DESCRIPTION}`), transition)).toBe(false)
   })
 })
 

@@ -1642,8 +1642,8 @@ export async function loadEquitySpecification(
     balanceSheet: EquityBalanceSheet
     currentYearDerived?: boolean
     overrides?: EquityMovementOverrides
-    /** The kinds the books record, by journal entry id (EquityEntry.recorded_kind). */
-    recordedKinds?: EquityMovementOverrides
+    /** The kind the books record for a verifikat, if any (EquityEntry.recorded_kind). */
+    recordedKind?: (entry: EquityEntry) => EquityMovementKind | undefined
     placement?: EquitySpecification['placement']
     rowLabels?: EquitySpecification['row_labels']
     comment?: string | null
@@ -1681,7 +1681,7 @@ export async function loadEquitySpecification(
     period_end: year.period.period_end,
     tbRows: year.tbRows,
     entries: entries.map((entry) => {
-      const recorded = input.recordedKinds?.[entry.id]
+      const recorded = input.recordedKind?.(entry)
       return recorded ? { ...entry, recorded_kind: recorded } : entry
     }),
     ...(year.balanceFile ? { balanceFile: year.balanceFile } : {}),

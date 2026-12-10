@@ -108,6 +108,27 @@ export interface TransitionAdjustment {
 
 export const TRANSITION_DESCRIPTION = 'Övergång till K3 (BFNAR 2012:1 kap. 35)'
 
+/**
+ * Whether a verifikat is one the transition booked (commitK3TransitionPosting):
+ * the one the transition records (k3_transitions.journal_entry_id), or one
+ * booked before it and reversed since. A storno of the transition voucher
+ * opens the transition again, and committing it again records the new
+ * voucher in place of the old one (commit_k3_transition), so the old voucher
+ * is known only by what the transition writes on every voucher it books: the
+ * source type 'system', which the other vouchers the system books share, and
+ * TRANSITION_DESCRIPTION. A storno takes the kind of the verifikat it
+ * reverses (equity-specification.ts), so the pair nets to nothing. A
+ * description changed since by an inline rättelse is not recognised: that
+ * voucher is left for the person to classify (AR-K3-EQUITY-UNCLASSIFIED).
+ */
+export function isK3TransitionVoucher(
+  entry: { id: string; source_type: string | null; description: string | null },
+  transition: { journal_entry_id: string | null },
+): boolean {
+  return entry.id === transition.journal_entry_id
+    || (entry.source_type === 'system' && entry.description === TRANSITION_DESCRIPTION)
+}
+
 /** Why an adjustment cannot be booked, one Swedish sentence each. */
 export function adjustmentErrors(adjustments: readonly TransitionAdjustment[]): string[] {
   const errors: string[] = []

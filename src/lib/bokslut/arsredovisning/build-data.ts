@@ -91,6 +91,7 @@ import {
 } from './asset-note-figures'
 import { k2EquityPosts, loadEquityEntries, loadEquitySpecification } from './equity-specification'
 import { loadK3TransitionForYear } from '@/lib/bokslut/k3-transition/transition-service'
+import { isK3TransitionVoucher } from '@/lib/bokslut/k3-transition/transition'
 import { k3BrPostForAccount, k3EquityPosts, toK3Presentation, type K3MappingResult } from './k3-presentation'
 import { inYearOpeningWarnings, moveInYearOpenings, type InYearOpeningOutcome } from './in-year-opening'
 import { EQUITY_REQUIREMENT_ID, K3_TRANSITION_KIND, USER_CLASSIFIABLE_KINDS, type EquityMovementKind } from './equity-kinds'
@@ -502,8 +503,9 @@ export async function buildArsredovisningReport(
     : {}
   // K3: the company's transition to K3 (K3 kapitel 35), read by the
   // first-year check and its note (facts.transition) and, below, by the
-  // equity specification: its voucher, in this year or the comparison year,
-  // is the effect of the change of principle (K3_TRANSITION_KIND).
+  // equity specification: every voucher it booked (isK3TransitionVoucher),
+  // in this year or the comparison year, is the effect of the change of
+  // principle (K3_TRANSITION_KIND).
   const k3Transition = accountingFramework === 'k3' ? await loadK3TransitionForYear(supabase, companyId, period) : null
   // ÅRL 6 kap. 2 § andra stycket, K3 6.3: the changes in equity from the
   // year's verifikat, tied to the balance sheet below. One builder for K2
@@ -523,7 +525,9 @@ export async function buildArsredovisningReport(
     balanceSheet: balanceSheetMapping,
     currentYearDerived: Boolean(mapping.currentYearDerived),
     overrides: equityMovementOverridesFrom(narrative?.equity_movement_overrides),
-    recordedKinds: k3Transition?.journal_entry_id ? { [k3Transition.journal_entry_id]: K3_TRANSITION_KIND } : undefined,
+    recordedKind: k3Transition
+      ? (entry) => (isK3TransitionVoucher(entry, k3Transition) ? K3_TRANSITION_KIND : undefined)
+      : undefined,
     placement: k3Presentation && narrative?.equity_statement_separate ? 'separate_statement' : 'management_report',
     // A report names the rows as its regelverk's taxonomy does, as its iXBRL
     // document must (build-input.ts), and a K3 report shows the rows K3's

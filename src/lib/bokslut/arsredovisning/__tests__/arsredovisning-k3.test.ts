@@ -53,6 +53,7 @@ import { cashFlowYear } from '@/lib/bokslut/ixbrl/__tests__/cash-flow-fixtures'
 import { CashFlowTaxAllocationError } from '@/lib/reports/cash-flow-tax'
 import { listAssets } from '@/lib/bokslut/assets/asset-service'
 import { k3NoteOrder } from '../k3-note-order'
+import { TRANSITION_DESCRIPTION } from '@/lib/bokslut/k3-transition/transition'
 import type { TrialBalanceRowLike } from '@/lib/bokslut/ixbrl/k2-mapper'
 import { CURRENT, PREVIOUS } from '@/lib/bokslut/ixbrl/__tests__/fixtures'
 import type { TrialBalanceRow } from '@/types'
@@ -3463,6 +3464,63 @@ describe('buildArsredovisningData: comparison year never closed in the books (cr
     const k2 = await build(row, 'k2')
     expect(k2.k3 ?? null).toBeNull()
     expect(k2.data.equity_specification!.current.posts.some((post) => 'andrad_redovisningsprincip' in post.movements)).toBe(false)
+  })
+
+  it('K3: reads a transition reversed and booked again as one change of principle, its first voucher and that storno netting to nothing (K3 35.11)', async () => {
+    // Booked, reversed with storno (which opens the transition again) and
+    // booked again: the transition records only the second voucher
+    // (commit_k3_transition); the first carries the marks every transition
+    // voucher carries, and its storno takes its kind.
+    const voucher = (id: string, fields: Record<string, unknown>, lines: Array<[string, number, number]>) => ({
+      id,
+      voucher_series: 'A',
+      voucher_number: null,
+      entry_date: '2025-01-01',
+      description: TRANSITION_DESCRIPTION,
+      status: 'posted',
+      source_type: 'system',
+      source_id: null,
+      reverses_id: null,
+      correction_of_id: null,
+      lines: lines.map(([account_number, debit_amount, credit_amount], index) => ({
+        id: `${id}-${index}`,
+        account_number,
+        debit_amount,
+        credit_amount,
+      })),
+      ...fields,
+    })
+    const first = voucher('je-k3-first', { voucher_number: 2, status: 'reversed' }, [['1790', 10_000, 0], ['2091', 0, 10_000]])
+    const storno = voucher(
+      'je-k3-first-storno',
+      { voucher_number: 3, entry_date: '2025-02-01', source_type: 'storno', description: `Storno: ${TRANSITION_DESCRIPTION}`, reverses_id: 'je-k3-first' },
+      [['1790', 0, 10_000], ['2091', 10_000, 0]],
+    )
+    const again = voucher('je-k3', { voucher_number: 4 }, [['1790', 12_500, 0], ['2091', 0, 9_925], ['2240', 0, 2_575]])
+    const row = {
+      id: 'transition-1',
+      fiscal_period_id: 'fp1',
+      deferred_tax_relief: false,
+      relief_rules: [],
+      changed_principles: 'Byggnader skrivs av per komponent.',
+      journal_entry_id: 'je-k3',
+      opening_deferred_tax: 2_575,
+      deferred_tax_items: [{ kind: 'manual', label: 'Pågående arbeten', carrying_amount: 12_500, tax_value: 0, temporary_difference: 12_500, tax_rate: 0.206, deferred_tax: 2_575 }],
+      committed_at: '2025-03-01T00:00:00Z',
+      journal_entry: { status: 'posted' },
+    }
+    const report = await buildArsredovisningReport(
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      makeSupabase({ accountingFramework: 'k3', previousPeriodId: 'fp0', equityEntries: [...EQUITY_ENTRIES, first, storno, again], k3Transition: row }),
+      'co1',
+      'fp1',
+    )
+    const spec = report.data.equity_specification!
+    expect(spec.current.unclassified).toEqual([])
+    expect(report.k3?.facts.equityUnclassified).toEqual([])
+    expect(spec.current.posts.find((post) => post.concept === 'BalanseratResultat')?.movements).toMatchObject({
+      andrad_redovisningsprincip: 9_925,
+    })
   })
 
   it('K3: the equity specification opens on the derived equity and reads the year from its verifikat', async () => {
