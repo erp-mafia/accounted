@@ -87,6 +87,16 @@ function addMonths(iso: string, months: number): string {
   return `${year}-${String(month).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`
 }
 
+/**
+ * The first day after the lease term: the term runs from the start for the
+ * number of payments, each covering 12 / periodsPerYear months, the months
+ * leaseSchedule spreads the payments over. The lease runs on a day d when
+ * startDate <= d < leaseEndDate.
+ */
+export function leaseEndDate(lease: Pick<FinanceLease, 'startDate' | 'numberOfPayments' | 'periodsPerYear'>): string {
+  return addMonths(lease.startDate, lease.numberOfPayments * (12 / lease.periodsPerYear))
+}
+
 function monthsBetween(from: string, to: string): number {
   const [fy, fm] = from.split('-').map(Number)
   const [ty, tm] = to.split('-').map(Number)

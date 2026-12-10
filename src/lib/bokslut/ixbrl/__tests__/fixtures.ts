@@ -45,6 +45,14 @@ import {
 import type { IxbrlArsredovisningInput, K3EquityPost } from '../types'
 import { K3_EQUITY_POSTS, k3CashFlowFromStatement, k3EquityFromSpecification } from '../k3-adapters'
 import { noteBodyOf } from '@/lib/bokslut/arsredovisning/note-concept-texts'
+import { contractRevenueNotes } from '@/lib/bokslut/arsredovisning/k3-contract-revenue-notes'
+import { orderK3Notes } from '@/lib/bokslut/arsredovisning/k3-note-order'
+import {
+  DISCLOSURE_REQUIREMENTS,
+  evaluateRequirement,
+  type DisclosureAnswers,
+  type DisclosureFacts,
+} from '@/lib/bokslut/arsredovisning/disclosures'
 
 const row = (
   account: string,
@@ -654,6 +662,95 @@ export function makeK3FixedAssetNoteInput(): IxbrlArsredovisningInput {
       fixedAssets: tables,
     },
   ]
+  return input
+}
+
+// ---- the K3 notes of the registers --------------------------------------------
+
+/**
+ * makeK3Input with the notes the registers give a K3 year: pågående arbeten
+ * under successiv vinstavräkning, three uppdrag netted on 1620 (230 000 kr)
+ * and 2450 (60 000 kr) (k3-contract-revenue-notes.ts), and the voluntary
+ * notes on operationella leasingavtal (amounts stated) and on finansiella
+ * leasingavtal (a machine from the register) of the disclosure matrix
+ * (disclosures/k3-leasing.ts), all in K3's note order.
+ */
+export function makeK3RegisterNotesInput(): IxbrlArsredovisningInput {
+  const input = makeK3Input({
+    current: [
+      row('1210', 'Maskiner och andra tekniska anläggningar', 66_316, 0),
+      row('1620', 'Upparbetad men ej fakturerad intäkt', 230_000, 0),
+      row('2450', 'Fakturerad men ej upparbetad intäkt', 0, 60_000),
+      row('2990', 'Övriga upplupna kostnader och förutbetalda intäkter', 0, 236_316),
+    ],
+  })
+  const uppdrag: Array<[string, number, number]> = [
+    ['A', 500_000, 300_000],
+    ['B', 100_000, 160_000],
+    ['C', 80_000, 50_000],
+  ]
+  const contracts = contractRevenueNotes({
+    booked: {
+      method: 'successiv',
+      balansdag: '2025-12-31',
+      contracts: uppdrag.map(([id, , fakturerat]) => ({
+        id,
+        name: `Uppdrag ${id}`,
+        kind: 'fast_pris' as const,
+        uppdragsinkomst: 1_000_000,
+        beraknade_totala_utgifter: 800_000,
+        nedlagda_utgifter: 400_000,
+        fakturerat,
+        innehallna_belopp: 0,
+        tillforlitligt_utfall: true,
+        fardigstallandegrad_metod: 'utgifter' as const,
+        angiven_fardigstallandegrad: null,
+        ersattningsbara_utgifter: null,
+        upparbetat_lopande: null,
+        vasentligen_fullgjort: false,
+      })),
+      positions: uppdrag.map(([id, upparbetad, fakturerat]) => ({
+        id,
+        name: `Uppdrag ${id}`,
+        fardigstallandegrad_procent: 50,
+        upparbetad_intakt: upparbetad,
+        netto: upparbetad - fakturerat,
+        befarad_forlust: 0,
+        balanserade_utgifter: 0,
+        fakturerat_skuld: 0,
+      })),
+    },
+    current: null,
+    onBooks: (post) => ({ UpparbetadEjFaktureradIntakt: 230_000, FaktureradEjUpparbetadIntakt: -60_000 })[post] ?? 0,
+    printed: (post) => input.br[post]?.current,
+  })
+  const answers: DisclosureAnswers = {
+    'not.operationella_leasingavtal': {
+      applies: true,
+      text: 'Bolaget hyr sina lokaler och två bilar.',
+      amounts: { kostnadsforda: 95_000, inom_ett_ar: 100_000, mellan_ett_och_fem_ar: 250_000, senare_an_fem_ar: 0 },
+    },
+    'not.finansiella_leasingavtal': { applies: true },
+  }
+  // The leasing requirements read only the register's capitalised leases.
+  const facts = {
+    financeLeases: {
+      yearsBooked: true,
+      posts: [{ post: 'MaskinerAndraTekniskaAnlaggningar', label: 'Maskiner och andra tekniska anläggningar', amount: 66_316.05 }],
+    },
+  } as unknown as DisclosureFacts
+  const leasing = ['not.operationella_leasingavtal', 'not.finansiella_leasingavtal'].map((id) => {
+    const evaluation = evaluateRequirement(DISCLOSURE_REQUIREMENTS.find((r) => r.id === id)!, {
+      framework: 'k3',
+      size: 'smaller',
+      facts,
+      answers,
+      firstYear: 'not_first',
+    })
+    // As model.ts prints a note of the matrix.
+    return { number: 0, title: evaluation.title, body: evaluation.content as string, concept: evaluation.concept!, figures: evaluation.figures }
+  })
+  input.noter = orderK3Notes([...input.noter, ...contracts.notes, ...leasing])
   return input
 }
 

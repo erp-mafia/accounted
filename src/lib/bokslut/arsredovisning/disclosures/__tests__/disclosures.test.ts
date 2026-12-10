@@ -755,7 +755,7 @@ describe('the K3 principles built from the books and the answers', () => {
       vasentligen_fullgjort: false,
       ...overrides,
     })
-    // As contractRevenueOnBalansdag reads the register.
+    // As build-data reads the register: the year the notes on it give.
     const fromRegister = (method: ContractRevenueMethod, contracts: ContractInput[]) => {
       const result = computeContractRevenue(method, contracts, { ...DEFAULT_CONTRACT_REVENUE_ACCOUNTS, revenueAdjustment: '3010' }, {})
       const facts = collectDisclosureFacts({

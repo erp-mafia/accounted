@@ -155,4 +155,26 @@ describe('contractRevenueDisclosures (K3 23.29-23.30)', () => {
       befarade_forluster: 0,
     })
   })
+
+  it('takes the gross amounts behind 1620 and 2450 from every position booked there, a finished uppdrag included', () => {
+    const finished: ContractInput = { ...contract, id: 'c2', name: 'Fasad Storgatan 1', fakturerat: 900_000, vasentligen_fullgjort: true }
+    const position = (id: string, upparbetad_intakt: number, netto: number) => ({
+      id,
+      name: id,
+      fardigstallandegrad_procent: null,
+      upparbetad_intakt,
+      netto,
+      befarad_forlust: 0,
+      balanserade_utgifter: 0,
+      fakturerat_skuld: 0,
+    })
+    const disclosures = contractRevenueDisclosures(
+      { method: 'successiv', positions: [position('c1', 500_000, 200_000), position('c2', 1_000_000, 100_000)] },
+      [contract, finished],
+    )
+    // 1 500 000 less 1 200 000 is the 300 000 the two positions put on 1620.
+    expect(disclosures.nettedGross.assets).toEqual({ upparbetat: 1_500_000, fakturerat: 1_200_000 })
+    // 23.30 counts the uppdrag in progress only.
+    expect(disclosures.inProgress.upparbetade_intakter).toBe(500_000)
+  })
 })

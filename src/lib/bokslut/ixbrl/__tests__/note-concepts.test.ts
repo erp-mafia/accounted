@@ -48,7 +48,7 @@ describe('renderConceptTexts', () => {
 })
 
 describe('the concepts the K3 notes carry', () => {
-  const note1 = buildK3RedovisningsPrinciper({ hasComponents: true, hasCapitalizedLease: false })
+  const note1 = buildK3RedovisningsPrinciper({ hasComponents: true })
   const note1Concepts = new Set((note1.conceptTexts ?? []).map((part) => part.concept))
   const matrixConcepts = DISCLOSURE_REQUIREMENTS.filter((entry) => entry.placement !== 'management_report' && entry.concept).map(
     (entry) => entry.concept as string,

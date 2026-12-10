@@ -84,6 +84,8 @@ export interface IxbrlNote {
   concept?: string
   /** K3 note 1: its parts and the concept each is tagged with (NoteEntry.conceptTexts). */
   conceptTexts?: import('@/lib/bokslut/arsredovisning/types').NoteConceptText[]
+  /** K3: a note of figures, each row and the comment tagged with its concept (NoteEntry.figures). */
+  figures?: import('@/lib/bokslut/arsredovisning/note-figures').NoteFigures
 }
 
 export interface IxbrlSigner {

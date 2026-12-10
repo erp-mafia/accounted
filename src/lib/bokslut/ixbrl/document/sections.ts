@@ -17,6 +17,7 @@ import { periodColumnLabel, unbroken, type Ctx } from './layout'
 import { renderDepreciationPrinciples } from './depreciation-principles'
 import { renderFixedAssetTables } from './fixed-asset-note'
 import { renderConceptTexts, textConceptContext } from './note-concepts'
+import { renderNoteFigures } from './note-figures'
 import { paginate, printBlock, textBlocks, type PrintBlock, type PrintPage, type PrintText } from './print-model'
 import { renderRevisorspateckning } from './revisorspateckning-section'
 import { el, escapeText, formatSekAbs, paragraphList, paragraphs } from './xml'
@@ -448,7 +449,11 @@ export function renderNotes(
     // K3: the concepts the note carries (note-concepts.ts); a K2 note has none.
     const conceptTexts = currentConceptTexts(note)
     const conceptContext = note.concept ? textConceptContext(registry, note.concept) : null
-    if (note.fixedAssets && note.fixedAssets.length > 0) {
+    if (note.figures) {
+      // K3: a note of figures, each row and the comment tagged with its
+      // concept (note-figures.ts); the body is the same as text.
+      parts.push(...renderNoteFigures(writer, registry, input, note.title, note.figures, warnings, opts))
+    } else if (note.fixedAssets && note.fixedAssets.length > 0) {
       // The K2 note on anläggningstillgångar: tagged tables per balance
       // sheet post instead of the text body (fixed-asset-note.ts).
       parts.push(...renderFixedAssetTables(writer, registry, input, note.fixedAssets, warnings))

@@ -423,6 +423,7 @@ export async function buildIxbrlInput(
         : {}),
       ...(note.concept ? { concept: note.concept } : {}),
       ...(note.conceptTexts && note.conceptTexts.length > 0 ? { conceptTexts: note.conceptTexts } : {}),
+      ...(note.figures ? { figures: note.figures } : {}),
     })),
     disclosures: {
       longTermDebtOverFiveYears:

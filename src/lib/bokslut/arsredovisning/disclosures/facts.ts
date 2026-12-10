@@ -27,6 +27,51 @@ interface Range {
   end: string
 }
 
+/**
+ * The finansiella leasingavtal the register holds capitalised on the
+ * balansdag (leasing/register.ts, capitalisedFinanceLeases): the carrying
+ * amount of the leased assets per balance sheet post.
+ */
+export interface FinanceLeaseFact {
+  /**
+   * The register booked the year and every year before it since the leases
+   * began (finance_lease_postings), so the carrying amounts are the books' own.
+   */
+  yearsBooked: boolean
+  /** Per balance sheet post of the leased assets, in K3's order of the posts; post null when the account maps to none. */
+  posts: ReadonlyArray<{ post: string | null; label: string; amount: number }>
+}
+
+/**
+ * The leased assets of the year as the K3 principle on leasing reads them
+ * (leasing/register.ts): whether the books or the register hold a
+ * capitalised finansiellt leasingavtal, what the BAS leased-asset accounts
+ * hold that the register did not book, and the company's choice of
+ * capitalisation.
+ */
+export interface LeasedAssetsFact {
+  /**
+   * The register capitalised a lease that ran in the year
+   * (capitalisedInYear), or a BAS leased-asset account holds assets the
+   * register did not book (leasedAssetsOutsideRegister).
+   */
+  capitalised: boolean
+  /**
+   * The balance sheet holds leased assets on the balansdag: a lease the
+   * register capitalises then (capitalisedFinanceLeases) or an amount
+   * outside the register. Absent, read as capitalised.
+   */
+  onBalansdag?: boolean
+  /** Per BAS leased-asset account (1217, 1227), the amount on the books the register did not book. */
+  outsideRegister: ReadonlyArray<{ account: string; amount: number }>
+  /**
+   * The company chose to take up its finansiella leasingavtal as tillgång
+   * and skuld (company_settings.finance_lease_capitalisation), against the
+   * relief of K3 20.29.
+   */
+  capitalisationChosen: boolean
+}
+
 export interface DisclosureFacts {
   /** 1070-1079 at year end (debit-positive, kronor). */
   goodwill: number
@@ -34,7 +79,13 @@ export interface DisclosureFacts {
   capitalizedDevelopment: number
   /** 1400-1469 and 1490-1499 at year end. */
   inventory: number
-  /** Pågående arbeten: 1470-1479 (asset) and 2430-2439 (liability), absolute sum. */
+  /**
+   * Pågående arbeten för annans räkning, read as zero or not: the absolute
+   * closing amounts on 1470-1479 (asset) and 2430-2439 (liability), plus
+   * the number of uppdrag in the pågående arbeten register's year that its
+   * notes give (contractRevenueOfYear), whose successiv positions are on
+   * 1620 and 2450.
+   */
   contractsInProgress: number
   /** 1360-1369 and 1685 at year end: loans to owners or närstående. */
   shareholderLoans: number
@@ -73,6 +124,10 @@ export interface DisclosureFacts {
   developmentModel?: 'aktiveringsmodellen' | 'kostnadsforingsmodellen'
   /** The company's transition to K3 (K3 kapitel 35) as this year reads it; null when none is started. */
   transition?: K3TransitionForYear | null
+  /** K3 20.12 a: the register's capitalised finansiella leasingavtal; absent or null when it holds none. */
+  financeLeases?: FinanceLeaseFact | null
+  /** K3 20.5 and 20.29: the leased assets in the books and the register; absent when not read. */
+  leasedAssets?: LeasedAssetsFact
   /** The asset register carries the company's own development in the year (developmentAssetsOfYear). */
   ownDevelopment?: boolean
   /** Nettoomsättning (3000-3799) booked in the year, before the resultatavslut. */
@@ -156,6 +211,12 @@ export interface CollectDisclosureFactsInput {
   fixedAssetNoteFromRegister: boolean
   /** K3: the transition to K3 as the year reads it (loadK3TransitionForYear); absent when not read. */
   transition?: K3TransitionForYear | null
+  /** The register's capitalised finansiella leasingavtal on the balansdag; absent or null when it holds none. */
+  financeLeases?: FinanceLeaseFact | null
+  /** The leased assets in the books and the register on the balansdag; absent when not read. */
+  leasedAssets?: LeasedAssetsFact
+  /** The uppdrag of the pågående arbeten register's year, as the notes on 1620 and 2450 read it; absent when not read. */
+  contractRevenueUppdrag?: number
   /** The model recorded on the company (companies.development_expenditure_model); absent when not read. */
   developmentExpenditureModel?: DevelopmentModel | null
   /** The register carries own development in the year (developmentAssetsOfYear); absent when not read. */
@@ -177,7 +238,7 @@ export interface CollectDisclosureFactsInput {
    * the client bundle this module is part of; absent, publicGrants is not read.
    */
   publicGrantAccounts?: ReadonlyArray<{ readonly start: string; readonly end: string }>
-  /** The pågående arbeten register for the balansdag (contractRevenueOnBalansdag); absent when not read. */
+  /** The pågående arbeten register's year as the notes on it read it (contractRevenueNotes); absent when not read. */
   contractRegister?: {
     contracts: ReadonlyArray<Pick<ContractInput, 'kind' | 'tillforlitligt_utfall'>>
     disclosures: Pick<ContractRevenueDisclosures, 'principle' | 'completionMethods' | 'befarade_forluster'>
@@ -253,7 +314,9 @@ export function collectDisclosureFacts(input: CollectDisclosureFactsInput): Disc
     capitalizedDevelopment: closingNet(rows, [r('1010', '1019')]),
     inventory: closingNet(rows, [r('1400', '1469'), r('1490', '1499')]),
     contractsInProgress:
-      Math.abs(closingNet(rows, [r('1470', '1479')])) + Math.abs(closingNet(rows, [r('2430', '2439')])),
+      Math.abs(closingNet(rows, [r('1470', '1479')]))
+      + Math.abs(closingNet(rows, [r('2430', '2439')]))
+      + (input.contractRevenueUppdrag ?? 0),
     shareholderLoans: closingNet(rows, [r('1360', '1369'), r('1685', '1685')]),
     ownShares: anyActivity(rows, [r('2094', '2094')]),
     buildingAssets:
@@ -284,6 +347,8 @@ export function collectDisclosureFacts(input: CollectDisclosureFactsInput): Disc
     equityBelowHalfShareCapital: input.equityBelowHalfShareCapital,
     publicCompany: input.publicCompany,
     ...(input.transition !== undefined ? { transition: input.transition } : {}),
+    ...(input.financeLeases ? { financeLeases: input.financeLeases } : {}),
+    ...(input.leasedAssets ? { leasedAssets: input.leasedAssets } : {}),
     ...(recordedModel ? { developmentModel: DEVELOPMENT_MODEL_NAMES[recordedModel] } : {}),
     ...(input.ownDevelopment !== undefined ? { ownDevelopment: input.ownDevelopment } : {}),
     netRevenue: bookedInYear(booked, NETTOOMSATTNING_RANGES),

@@ -39,6 +39,11 @@ import {
 } from './register-disclosures'
 import { applyNoteOverrides, normalizeNoteOverrides } from './note-overrides'
 import { orderK3Notes } from './k3-note-order'
+import { contractRevenueNotes } from './k3-contract-revenue-notes'
+import { financeLeaseFact } from './disclosures/k3-leasing'
+import { capitalisedFinanceLeasesOfYear } from '@/lib/bokslut/leasing/register'
+import { contractRevenueOfYear, type ContractRevenueYearFigures } from '@/lib/bokslut/pagaende-arbeten/register'
+import { contractRevenueDisclosures } from '@/lib/bokslut/pagaende-arbeten/disclosures'
 import {
   buildK3RedovisningsPrinciper,
   depreciatesPerComponent,
@@ -48,7 +53,6 @@ import {
 import { loadK3DeferredTaxState, type K3DeferredTaxState } from './k3-deferred-tax'
 import { readDevelopmentModel } from '@/lib/bokslut/assets/development-model'
 import { developmentAssetsOfYear } from '@/lib/bokslut/development-fund'
-import { contractRevenueOnBalansdag } from '@/lib/bokslut/pagaende-arbeten/register'
 import { isReceivedDividendAccount } from '@/lib/reports/kassaflodesanalys-statement'
 import { PUBLIC_GRANT_ACCOUNT_RANGE } from '@/lib/bookkeeping/bas-data/forening-gift-and-grant-accounts'
 import {
@@ -107,6 +111,8 @@ import {
   normalizeDisclosureAnswers,
   type DisclosureAnswers,
   type DisclosureFacts,
+  type FinanceLeaseFact,
+  type LeasedAssetsFact,
 } from './disclosures'
 import {
   buildFinancialFixedAssetsNote,
@@ -597,6 +603,9 @@ export async function buildArsredovisningReport(
   let shareCapital: ShareCapital | null = null
   let k3Assets: Asset[] = []
   let k3FixedAssetNoteFromRegister = false
+  let k3FinanceLeases: FinanceLeaseFact | null = null
+  let k3LeasedAssets: LeasedAssetsFact | undefined
+  let k3ContractRevenueYear: ContractRevenueYearFigures | null = null
   let kassaflodesanalys: ArsredovisningKassaflodesanalys | undefined
   if (accountingFramework === 'k3') {
     const [noterResult, cashFlowSettled] = await Promise.all([
@@ -628,6 +637,9 @@ export async function buildArsredovisningReport(
     shareCapital = noterResult.shareCapital
     k3Assets = noterResult.assets
     k3FixedAssetNoteFromRegister = noterResult.fixedAssetNoteFromRegister
+    k3FinanceLeases = noterResult.financeLeases
+    k3LeasedAssets = noterResult.leasedAssets
+    k3ContractRevenueYear = noterResult.contractRevenueYear
     if (cashFlowSettled.ok) {
       const { cashFlow } = cashFlowSettled
       // A comparison year only beside the report's jämförelseår: when that
@@ -687,12 +699,11 @@ export async function buildArsredovisningReport(
     // The principles' facts read beside the books: the company's recorded
     // model for own development (K3 18.7), the register's own development
     // in the year as the fond för utvecklingsutgifter reads it, and the
-    // pågående arbeten register's uppdrag for the balansdag (K3 23.29).
-    const [previousYear, deferredTax, developmentExpenditureModel, contractRegister] = await Promise.all([
+    // pågående arbeten register's year as its notes read it (K3 23.29).
+    const [previousYear, deferredTax, developmentExpenditureModel] = await Promise.all([
       previousYearFrameworkOf(supabase, companyId, prevPeriodRow?.id ?? null),
       loadK3DeferredTaxState(supabase, companyId, period, tbFull.rows, k3Assets),
       readDevelopmentModel(supabase, companyId),
-      contractRevenueOnBalansdag(supabase, companyId, period.period_end),
     ])
     const { publicCompany: _publicCompany, ...facts } = collectDisclosureFacts({
       tbFullRows: tbFull.rows,
@@ -700,6 +711,9 @@ export async function buildArsredovisningReport(
       assets: k3Assets,
       equitySpecification: equity_specification,
       fixedAssetNoteFromRegister: k3FixedAssetNoteFromRegister,
+      financeLeases: k3FinanceLeases,
+      leasedAssets: k3LeasedAssets,
+      contractRevenueUppdrag: k3ContractRevenueYear?.contracts.length ?? 0,
       equityBelowHalfShareCapital:
         shareCapitalRow !== null && equityRow !== null && shareCapitalRow > 0 && equityRow * 2 < shareCapitalRow,
       publicCompany: null,
@@ -710,7 +724,15 @@ export async function buildArsredovisningReport(
       shareImpairments: holdsShareImpairments(tbFull.rows),
       publicGrantAccounts: [PUBLIC_GRANT_ACCOUNT_RANGE],
       isDividendAccount: isReceivedDividendAccount,
-      contractRegister,
+      // One reading of the register's year: the one the notes on 1620 and
+      // 2450 give (contractRevenueNotes), so the principle and the notes
+      // name the same uppdrag and method.
+      contractRegister: k3ContractRevenueYear
+        ? {
+            contracts: k3ContractRevenueYear.contracts,
+            disclosures: contractRevenueDisclosures(k3ContractRevenueYear, k3ContractRevenueYear.contracts),
+          }
+        : null,
     })
     k3 = { facts, answers: k3DisclosureAnswers(narrative), previousYear, previousYearGap, deferredTax }
   }
@@ -1894,47 +1916,6 @@ function managementLoansNote(
 }
 
 /**
- * True when the balansräkning carries an anläggningstillgång that the
- * company's OWN chart of accounts names as leased.
- *
- * The previous rule tested for account 1260 or 1269, which was wrong in both
- * directions. It missed every other account a finance-leased asset can land
- * on (the K2 mapper folds 1220-1279 into one BR post, and the shipped BAS
- * chart carries 1217 Finansiellt leasade maskiner and 1227 Finansiellt
- * leasade inventarier), and on that same chart 1260 is "(Fritt konto för
- * Inventarier, verktyg och installationer)" and 1269 is "Ack. avskrivningar
- * på datorer": an owned laptop would have been reported as a leased asset.
- *
- * Numbers cannot separate an owned 1220 inventarie from a leased one, so ask
- * the names instead. A kontogrupp-12 account (BAS keeps capitalized leases
- * there: .claude/skills/swedish-asset-accounting/references/
- * leasing-and-disposal.md:28) whose name contains "leas" is a leased asset or
- * its accumulated depreciation; "Inventarier, verktyg och installationer"
- * never matches. Names are the right source because they travel with the
- * balance: the asset register cannot even reach 1260-1279 (its per-category
- * ranges stop at 1259 and resume at 1280), so such a balance always arrives
- * by SIE import or a manual voucher, carrying the originating chart's name.
- *
- * The scan stops at 1299 on purpose: 1720 Förutbetalda leasingavgifter is
- * part of the OPERATIONAL treatment (leasing-and-disposal.md:14) and must not
- * flip the paragraph.
- */
-function hasCapitalizedLeaseAsset(tbFullRows: TrialBalanceRow[]): boolean {
-  return tbFullRows.some(
-    (r) =>
-      r.account_number >= '1200' &&
-      r.account_number < '1300' &&
-      /leas/i.test(r.account_name ?? '') &&
-      // closing_debit/closing_credit are cumulative per-side totals, not a
-      // net balance, so a leased asset acquired earlier and disposed this
-      // year has both sides non-zero while the balansrakning carries
-      // nothing. Compare the NET balance so a disposed lease stops
-      // triggering the paragraph.
-      Math.abs((r.closing_debit || 0) - (r.closing_credit || 0)) > 0.005,
-  )
-}
-
-/**
  * Build the K3 note set (BFNAR 2012:1). Differs from K2 in:
  *   - Verbose redovisningsprinciper covering all K3 measurement principles
  *   - The Avskrivningar note gives a component asset's useful lives per
@@ -1970,6 +1951,12 @@ async function buildK3Noter(
   assets: Asset[]
   fixedAssetNoteFromRegister: boolean
   shareCapital: ShareCapital | null
+  /** The register's capitalised finansiella leasingavtal per post, for the disclosure matrix; null when it holds none. */
+  financeLeases: FinanceLeaseFact | null
+  /** The leased assets in the books and the register, for the matrix's principle on leasing. */
+  leasedAssets: LeasedAssetsFact
+  /** The pågående arbeten register's year the notes give (contractRevenueNotes); null when none, for the matrix's principle on them. */
+  contractRevenueYear: ContractRevenueYearFigures | null
 }> {
   const notes: NoteEntry[] = []
   const warnings: string[] = []
@@ -1979,11 +1966,12 @@ async function buildK3Noter(
   const isAb = entityType === 'aktiebolag'
   const maybeAb = isAb || entityType === 'unknown'
 
-  // The three reads feeding the notes below (asset register, aktiekapital
-  // settings, employee windows) are independent, so they share one parallel
-  // round trip instead of three sequential ones. Note bodies, push order,
-  // and numbering (notes.length + 1) are unchanged.
-  const [assetsResult, settingsResult, employeesResult] = await Promise.all([
+  // The reads feeding the notes below (asset register, aktiekapital
+  // settings, employee windows, the registers of finansiella leasingavtal and
+  // of pågående arbeten) are independent, so they share one parallel round
+  // trip. Note bodies, push order, and numbering (notes.length + 1) are
+  // unchanged.
+  const [assetsResult, settingsResult, employeesResult, financeLeases, contractRevenue] = await Promise.all([
     listAssets(supabase, companyId),
     maybeAb
       ? supabase
@@ -1996,6 +1984,8 @@ async function buildK3Noter(
       .from('employees')
       .select('employment_start, employment_end, employment_degree')
       .eq('company_id', companyId),
+    capitalisedFinanceLeasesOfYear(supabase, companyId, { id: fiscalPeriodId, start: periodStartIso, end: periodEndIso }, tbFullRows),
+    contractRevenueOfYear(supabase, companyId, { id: fiscalPeriodId, end: periodEndIso }),
   ])
 
   // 1. Redovisningsprinciper. The paragraph on komponentavskrivning is there
@@ -2003,10 +1993,9 @@ async function buildK3Noter(
   // read as the Avskrivningar note below reads the register.
   const assets = assetsResult as Asset[]
   const hasComponents = depreciatesPerComponent(assets, periodStartIso, periodEndIso)
-  // Leased assets on the balance sheet contradict the blanket "all leases are
-  // operational" simplification, so the trial balance decides the leasing
-  // wording.
-  const hasCapitalizedLease = hasCapitalizedLeaseAsset(tbFullRows)
+  // The principle on leasing is the disclosure matrix's
+  // (disclosures/k3-leasing.ts): the leased assets in the books and the
+  // register's capitalised leases decide it, or the company's answer.
   // The K3 balance sheet post an account is presented in: the principles'
   // finansiella instrument and the Avskrivningar note below read the same.
   const legalForm = k2LegalFormOf(entityType)
@@ -2014,7 +2003,6 @@ async function buildK3Noter(
   notes.push(
     buildK3RedovisningsPrinciper({
       hasComponents,
-      hasCapitalizedLease,
       holdsLand: assets.some((a) => !a.disposed_at && a.category === 'land'),
       financialInstruments: financialInstrumentHoldings(tbFullRows, {
         postOfAccount,
@@ -2120,6 +2108,21 @@ async function buildK3Noter(
   const financialNote = buildFinancialFixedAssetsNote(tbFullRows, notes.length + 1)
   if (financialNote) notes.push(financialNote)
 
+  // 3c. Pågående arbeten under successiv vinstavräkning: the gross amounts
+  // netted per uppdrag on 1620 and 2450 (ÅRL 5 kap. 5 §, K3 23.27), from the
+  // register's year, tied to the posts' books (k3-contract-revenue-notes.ts).
+  const contractNotes = contractRevenueNotes({
+    booked: contractRevenue.booked,
+    current: contractRevenue.current,
+    onBooks: (post) =>
+      tbFullRows
+        .filter((row) => postOfAccount(row.account_number) === post)
+        .reduce((sum, row) => sum + (row.closing_debit || 0) - (row.closing_credit || 0), 0),
+    printed: (post) => balanceSheet?.[post]?.current,
+  })
+  notes.push(...contractNotes.notes)
+  errors.push(...contractNotes.errors)
+
   // 4. Uppskjuten skatt has no note: the amounts, their changes and the
   // differences behind them are disclosures of a större företag only (ÅRL
   // 5 kap. 36 §, K3 29.34-29.36; k3-deferred-tax.ts). The balance sheet
@@ -2201,6 +2204,29 @@ async function buildK3Noter(
   // disclosure the user answers: the disclosure matrix prints it
   // (disclosures/k3-mindre.ts, applied in model.ts), never a default "Inga".
 
-  return { notes, warnings, errors, assets, fixedAssetNoteFromRegister: fixedAssetNote.fromRegister, shareCapital }
+  // The register's capitalised finansiella leasingavtal per post: the
+  // disclosure matrix's note on them (disclosures/k3-leasing.ts) reads it.
+  const financeLeaseNote = financeLeaseFact(financeLeases.leases, financeLeases.yearsBooked, {
+    of: postOfAccount,
+    label: labelOfPost,
+    order: statementConcepts(K3_BALANSRAKNING_TILLGANGAR),
+  })
+
+  return {
+    notes,
+    warnings,
+    errors,
+    assets,
+    fixedAssetNoteFromRegister: fixedAssetNote.fromRegister,
+    shareCapital,
+    financeLeases: financeLeaseNote,
+    leasedAssets: {
+      capitalised: financeLeases.inYear || financeLeases.outsideRegister.length > 0,
+      onBalansdag: financeLeases.leases.length > 0 || financeLeases.outsideRegister.length > 0,
+      outsideRegister: financeLeases.outsideRegister,
+      capitalisationChosen: financeLeases.capitalisationChosen,
+    },
+    contractRevenueYear: contractNotes.year,
+  }
 }
 

@@ -217,6 +217,8 @@ export function applyK3Disclosures(
     title: e.title,
     body: e.content as string,
     ...(e.concept ? { concept: e.concept } : {}),
+    // A note of figures: its table and comment, each tagged with its concept (note-figures.ts).
+    ...(e.figures ? { figures: e.figures } : {}),
   }))
   report.noter = orderK3Notes([...notes, ...matrixNotes])
   return evaluations

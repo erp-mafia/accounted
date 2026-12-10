@@ -9,11 +9,12 @@ import { noteBodyOf } from './note-concept-texts'
  *
  * K3 requires a richer note set than K2:
  *   - Verbose redovisningsprinciper covering komponentavskrivning (when used),
- *     aktuell and uppskjuten skatt, leasing and the finansiella instrument
- *     the books hold. The principles the books or the person decide
- *     (intäkter, pågående uppdrag, ersättningar till anställda, offentliga
- *     bidrag, nedskrivningar, ...) are the disclosure matrix's
- *     (disclosures/k3-mindre.ts), appended to this note (applyK3Disclosures).
+ *     aktuell and uppskjuten skatt and the finansiella instrument the books
+ *     hold. The principles the books, a register or the person decide
+ *     (leasing, intäkter, pågående uppdrag, ersättningar till anställda,
+ *     offentliga bidrag, nedskrivningar, ...) are the disclosure matrix's
+ *     (disclosures/k3-leasing.ts, disclosures/k3-mindre.ts), appended to
+ *     this note (applyK3Disclosures).
  *   - (Förändring av eget kapital is no longer built here: the one
  *     specification for K2 and K3 is equity-specification.ts.)
  *   - The "Avskrivningar" note reads a component asset as its components,
@@ -193,29 +194,22 @@ function financialInstrumentsPrinciple(held: FinancialInstrumentHoldings | undef
  * K3 redovisningsprinciper note body. More verbose than K2: K3 punkt 2.6 +
  * ch.3 require disclosure of each accounting policy that affects the
  * reporting, including measurement bases for fixed assets, depreciation
- * approach, deferred tax treatment, revenue recognition, leasing och
- * financial instruments.
+ * approach, deferred tax treatment, revenue recognition and financial
+ * instruments; leasing is the disclosure matrix's (disclosures/k3-leasing.ts).
  *
  * @param hasComponents: when true, includes the komponentavskrivning
  *   paragraph. K3 ch.17.4 makes component depreciation mandatory when the
  *   components have meaningfully different useful lives; otherwise the
  *   paragraph would be misleading and is omitted.
- * @param hasCapitalizedLease: true when the balance sheet carries an
- *   anlaggningskonto the company's own chart names as leased (build-data
- *   decides; see hasCapitalizedLeaseAsset there). The blanket operational
- *   treatment is then contradicted by the company's own balansrakning, so the
- *   paragraph describes what is booked instead of asserting the 20.29
- *   simplification.
  */
 export function buildK3RedovisningsPrinciper(params: {
   hasComponents: boolean
-  hasCapitalizedLease: boolean
   /** Mark is on the books: it has no useful life and is not depreciated. */
   holdsLand?: boolean
   /** The finansiella instrument the books hold (financialInstrumentHoldings); absent, none is named. */
   financialInstruments?: FinancialInstrumentHoldings
 }): NoteEntry {
-  const { hasComponents, hasCapitalizedLease, holdsLand = false, financialInstruments } = params
+  const { hasComponents, holdsLand = false, financialInstruments } = params
   // Every paragraph carries the most detailed concept the K3 taxonomy has
   // for what it says (Tillämpningsanvisning iXBRL §2.3.2), read off the
   // concepts' documentation in the K3 element list (rev 2026-08-31, sheet
@@ -244,26 +238,11 @@ export function buildK3RedovisningsPrinciper(params: {
     ...general.map((text) => ({ concept: 'RedovisningsVarderingsprinciper', text })),
     ...depreciation.map((text) => ({ concept: 'RedovisningsprinciperAvskrivningMateriellaAnlaggningstillgangar', text })),
   ]
-  // The leasing paragraph below describes what the BOOKS show, never a
-  // policy the document cannot back up. No code capitalizes leases, so every
-  // lease is expensed as operational under the K3 20.29 exemption available
-  // to a juridisk person. Do not restore a finance-lease capitalization claim
-  // unless the engine actually implements it: a signed AR must not assert
-  // policies the books do not follow, nor a simplification the balansrakning
-  // contradicts. The 20.29 wording states the basis for the treatment without
-  // claiming anything about the entity's group obligations, which this
-  // builder cannot know (build-data emits a Koncernforhallanden note whenever
-  // a parent company is declared).
-  // Source: .claude/skills/swedish-asset-accounting/references/leasing-and-disposal.md:32.
-  const leasingParagraph = hasCapitalizedLease
-    ? 'Leasing: Leasingavgifter för operationella leasingavtal kostnadsförs linjärt i resultaträkningen över leasingperioden. Balansräkningen innehåller leasade tillgångar som redovisas som anläggningstillgång med tillhörande avskrivningar.'
-    : 'Leasing: Samtliga leasingavtal redovisas som operationella leasingavtal med stöd av undantaget i K3 punkt 20.29, som medger att även finansiella leasingavtal redovisas som operationella i juridisk person. Leasingavgifterna kostnadsförs linjärt i resultaträkningen över leasingperioden.'
   // Intäkter are the matrix's (pr.intakter): the books cannot tell what the
   // nettoomsättning is, so the paragraph is built from the person's answer.
   paragraphs.push(
     { concept: 'RedovisningsprinciperSkatter', text: K3_CURRENT_TAX_PRINCIPLE },
     { concept: 'RedovisningsprinciperSkatter', text: K3_DEFERRED_TAX_PRINCIPLE },
-    { concept: 'RedovisningsprinciperLeasing', text: leasingParagraph },
     { concept: 'RedovisningsprinciperFinansiellaInstrument', text: financialInstrumentsPrinciple(financialInstruments) },
   )
   return {

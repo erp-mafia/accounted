@@ -95,6 +95,58 @@ export function takesText(evaluation: DisclosureEvaluation, answer: DisclosureAn
   return choice !== undefined && choice.text === null
 }
 
+/**
+ * An amount field of a requirement (its `amounts`) as the editor shows it:
+ * the text being typed while there is one, else the stated amount, '' for
+ * none.
+ */
+export function amountFieldText(answer: DisclosureAnswer | undefined, key: string, typed: string | undefined): string {
+  if (typed !== undefined) return typed
+  const amount = answer?.amounts?.[key]
+  return typeof amount === 'number' ? String(amount) : ''
+}
+
+/**
+ * The answer with one amount set from what the person typed: a blank field
+ * removes it. Null while the text is not one amount of zero or more (the
+ * answer keeps what it had).
+ */
+export function withAmountText(answer: DisclosureAnswer | undefined, key: string, text: string): DisclosureAnswer | null {
+  const amounts: Record<string, number> = { ...(answer?.amounts ?? {}) }
+  if (text.trim() === '') {
+    delete amounts[key]
+  } else {
+    const amount = parseAmountInput(text)
+    if (amount === null || amount < 0) return null
+    amounts[key] = amount
+  }
+  const { amounts: _previous, ...rest } = answer ?? {}
+  return Object.keys(amounts).length > 0 ? { ...rest, amounts } : rest
+}
+
+/**
+ * The amount texts still shown as typed once the answers are read again
+ * (keyed `${requirement id}|${amount key}`): a text that does not read as an
+ * amount is the person's unfinished edit and stays; one that reads as the
+ * amount the answer now holds stays; one the read replaced (an amount stored
+ * elsewhere, adopted by answersAfterRead) goes, so the field shows the
+ * amount the report uses.
+ */
+export function typedAmountsAfterRead(
+  typed: Readonly<Record<string, string>>,
+  draft: Readonly<Record<string, DisclosureAnswer | undefined>>,
+): Record<string, string> {
+  const kept: Record<string, string> = {}
+  for (const [field, text] of Object.entries(typed)) {
+    const split = field.lastIndexOf('|')
+    const id = field.slice(0, split)
+    const key = field.slice(split + 1)
+    const read = withAmountText(draft[id], key, text)
+    if (read === null || read.amounts?.[key] === draft[id]?.amounts?.[key]) kept[field] = text
+  }
+  return kept
+}
+
 function cleanAnswer(answer: DisclosureAnswer | undefined): DisclosureAnswer | null {
   if (!answer) return null
   const out: DisclosureAnswer = {}
@@ -102,6 +154,9 @@ function cleanAnswer(answer: DisclosureAnswer | undefined): DisclosureAnswer | n
   if (answer.text?.trim()) out.text = answer.text
   if (answer.choice) out.choice = answer.choice
   if (answer.confirmed === true) out.confirmed = true
+  // In one key order, so an amount cleared and typed again compares as the same answer.
+  const amounts = Object.entries(answer.amounts ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  if (amounts.length > 0) out.amounts = Object.fromEntries(amounts)
   return Object.keys(out).length > 0 ? out : null
 }
 

@@ -189,12 +189,17 @@ export const narrativeShape = {
           text: sanitizedText(8000).nullable().optional(),
           choice: z.string().max(64).nullable().optional(),
           confirmed: z.boolean().optional(),
+          // Kronor by the key of the requirement's amount field (disclosures/k3-leasing.ts).
+          amounts: z
+            .record(z.string().regex(/^[a-z_]{1,64}$/), z.number().finite().min(0).max(1e12))
+            .nullable()
+            .optional(),
         })
         .strict()
         .nullable(),
     )
     .optional()
-    .describe('K3 disclosure answers by requirement id ({applies, text, choice, confirmed}); merged, null removes one.'),
+    .describe('K3 disclosure answers by requirement id ({applies, text, choice, confirmed, amounts}); merged, null removes one.'),
   // The kind of an equity verifikat the ledger cannot classify, or on a K3
   // year täckning av förlust for a loss-cover transfer, keyed by journal
   // entry id. Merged like the answers; null removes one.
