@@ -827,6 +827,11 @@ describe('tools/list payload size guard', () => {
     //     below zero settles on the 244x credit), paid for in the
     //     description of gnubok_link_supplier_invoice_to_voucher. Measured
     //     67 555 (main 67 556). Ceiling unchanged.
+    //   * 2026-12-10: pension_premiums (NE R38) on
+    //     gnubok_preview_ef_declaration, bare and named in the description,
+    //     paid for on the same tool: "Read-only" (the annotations say it),
+    //     a shorter category note and periodiseringsfond note. Measured
+    //     67 556 (main 67 555). Ceiling unchanged.
     expect(approxTokens).toBeLessThan(FULL_CATALOG_CEILING)
   })
 
@@ -1088,6 +1093,9 @@ describe('tools/list payload size guard', () => {
     // 2026-12-10: ap_credit in a settlement_side enum, paid for in the
     // description of gnubok_link_supplier_invoice_to_voucher (see the full
     // catalog case). Measured 63 146 (main 63 147). Ceiling unchanged.
+    // 2026-12-10: pension_premiums on gnubok_preview_ef_declaration, paid
+    // for on the same tool (see the full catalog case). Measured 63 148
+    // (main 63 146). Ceiling unchanged.
     expect(simple).toBeLessThan(SIMPLE_CATALOG_CEILING)
   })
 

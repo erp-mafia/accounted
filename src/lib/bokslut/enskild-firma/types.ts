@@ -80,7 +80,7 @@ export const EF_NE_BOOKED_ROWS: ReadonlyArray<{ ruta: 'R12' | 'R13' | 'R14'; lab
 
 /** R38 and R39 as the form names them (SKV 2161), Swedish in every locale. */
 export const EF_NE_PENSION_ROWS: ReadonlyArray<{ ruta: 'R38' | 'R39'; label: string }> = [
-  { ruta: 'R38', label: 'Egna pensionspremier eller inbetalning på pensionssparkonto i näringsverksamheten' },
+  { ruta: 'R38', label: 'Egna pensionspremier eller inbetalning på pensionssparkonto som dras av i näringsverksamheten' },
   { ruta: 'R39', label: 'Särskild löneskatt på pensionssparavdrag i R38' },
 ]
 
