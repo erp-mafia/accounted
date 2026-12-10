@@ -335,6 +335,9 @@ interface RawInvoice {
   customer: RawCustomer | null
 }
 
+/** Whitespace, dots, and hyphens in any of their forms: every dash (Pd), the minus sign and the soft hyphen. */
+const VAT_NUMBER_SEPARATORS = /[\s.\p{Pd}\u2212\u00AD]/gu
+
 /**
  * Strip the optional leading country prefix, and the hyphens, dots and
  * whitespace a person types between digit groups; uppercase the rest. The
@@ -342,7 +345,9 @@ interface RawInvoice {
  * består av landskoden med två bokstäver, följd av upp till tolv tecken.
  * Giltiga tecken är siffrorna 0-9 och bokstäverna A-Z. Du ska inte ta med
  * eventuella bindestreck, punkter eller mellanslag." (Skatteverket,
- * "Periodisk sammanställning för varor och tjänster").
+ * "Periodisk sammanställning för varor och tjänster"). A hyphen pasted as
+ * another dash character (a dash, a minus sign or a soft hyphen) is one
+ * too; the Latin-1 file would turn it into a control byte.
  *
  * Examples:
  *   "SE556677889901" → "556677889901"
@@ -352,7 +357,7 @@ interface RawInvoice {
  */
 export function normalizeVatNumber(raw: string | null | undefined): string {
   if (!raw) return ''
-  const stripped = raw.replace(/[\s.-]/g, '').toUpperCase()
+  const stripped = raw.replace(VAT_NUMBER_SEPARATORS, '').toUpperCase()
   // Skatteverket prefixes are two letters; EL is intentionally treated the same.
   if (/^[A-Z]{2}/.test(stripped)) return stripped.slice(2)
   return stripped

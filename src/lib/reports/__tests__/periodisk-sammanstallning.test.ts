@@ -180,6 +180,11 @@ describe('normalizeVatNumber', () => {
     expect(normalizeVatNumber('nl-123456782-b01')).toBe('123456782B01')
     expect(normalizeVatNumber('DE-')).toBe('')
   })
+  it('reads a hyphen pasted as another dash, a minus sign or a soft hyphen as a hyphen, and a no-break space as a space', () => {
+    expect(normalizeVatNumber('DE 262\u2013875\u2013793')).toBe('262875793')
+    expect(normalizeVatNumber('DE\u2011262\u2212875\u00AD793')).toBe('262875793')
+    expect(normalizeVatNumber('FI\u00A00140\u00A09350')).toBe('01409350')
+  })
 })
 
 // ============================================================
@@ -629,6 +634,18 @@ describe('generatePeriodiskSammanstallning', () => {
       ['NL', '123456782B01'],
     ])
     expect(report.warnings).toEqual([])
+  })
+
+  it('a hyphen pasted as a dash never reaches the Latin-1 file as a control byte', async () => {
+    results = [
+      { data: [entryEU('inv-a', [lineEU('3308', 1000)])], error: null },
+      { data: [invDE('inv-a', 'cust-a', 'Card A', 'DE 262\u2013875\u2013793')], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    const text = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('latin1')
+    expect(text.split('\r\n')[2]).toBe('DE262875793;;;1000;')
   })
 
   it('cards without a VAT number keep a row each: there is no number to sum them under', async () => {
