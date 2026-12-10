@@ -40,7 +40,7 @@ vi.mock('@/lib/commitments/disclosures', () => ({
 }))
 
 import {
-  buildArsredovisningData, resolveMedelantalNote,
+  buildArsredovisningData, buildArsredovisningReport, resolveMedelantalNote,
   K3_CASH_FLOW_FAILED_WARNING, K3_CASH_FLOW_TAX_ALLOCATION_WARNING,
 } from '../build-data'
 import { generateIncomeStatement } from '@/lib/reports/income-statement'
@@ -2410,6 +2410,19 @@ describe('buildArsredovisningData: comparison year from an SIE balance file', ()
     expect(data.warnings).toContain(
       'Räkenskapsåret 2024 har bara ingående balanser i Accounted, så dess belopp visar årets ingående balanser och ett resultat på 0 kr. Den importerade SIE-filen (saldo-2024.se, saldo-2024.se) kan inte användas i stället: flera importer ligger kvar för året. Bokför året eller importera det med verifikationer innan årsredovisningen lämnas in.',
     )
+  })
+
+  it("tells K3's size class (eligibility.ts) when the year's figures are not its own", async () => {
+    const gap = async (sieImports: unknown[], sieFiles?: Record<string, string>) => {
+      const supabase = makeSupabase({ accountingFramework: 'k3', previousPeriodId: 'fp0', sieImports, sieFiles })
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      return (await buildArsredovisningReport(supabase, 'co1', 'fp1')).k3?.previousYearGap
+    }
+    // The file cannot be used: the year reads as it began, with a result of 0 kr.
+    expect(await gap([IMPORT, { ...IMPORT, id: 'imp1' }])).toBe('opening_balances')
+    expect(await gap([IMPORT])).toBe('unreadable')
+    // The file gives the year's figures.
+    expect(await gap([IMPORT], { [PATH]: FILE })).toBeNull()
   })
 })
 

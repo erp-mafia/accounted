@@ -56,10 +56,20 @@ function exceededCount(
   ].filter(Boolean).length
 }
 
+/**
+ * ÅRL 1 kap. 3 § första stycket 4 and 5: by size, a större företag exceeded
+ * more than one of the limits in each of the two latest räkenskapsår, and
+ * every other company is a mindre företag (listed securities are read from
+ * the profile). Without the previous year's figures the two years cannot be
+ * read from the books: a company in its first räkenskapsår (`firstYear`) has
+ * no earlier year, so it cannot have exceeded the limits in two years and is
+ * a mindre företag; any other year is unknown.
+ */
 function sizeClassification(
   metrics: AnnualReportSizeMetrics,
+  firstYear: boolean,
 ): AnnualReportEligibilityResult['size_classification'] {
-  if (!metrics.previous) return 'smaller'
+  if (!metrics.previous) return firstYear ? 'smaller' : 'unknown'
   const current = exceededCount(metrics.current, LARGE_COMPANY_THRESHOLDS)
   const previous = exceededCount(metrics.previous, LARGE_COMPANY_THRESHOLDS)
   if (current === null || previous === null) return 'unknown'
@@ -76,6 +86,8 @@ function reliefClassification(
   return current <= 1 || previous <= 1 ? 'eligible' : 'not_eligible'
 }
 
+const ANSWER_IN_SCOPE = 'Besvara frågan i avsnittet Omfattning och regelverk.'
+
 function requireAnswer(
   issues: AnnualReportComplianceIssue[],
   value: boolean | null,
@@ -87,9 +99,32 @@ function requireAnswer(
       issue(
         code,
         `${label} är inte besvarad.`,
-        'Besvara frågan i avsnittet Omfattning och regelverk.',
+        ANSWER_IN_SCOPE,
       ),
     )
+  }
+}
+
+const GROUP_SIZE_OPEN = 'Koncernens storlek är inte angiven.'
+const CONSOLIDATION_OPEN = 'Det är inte angivet om koncernredovisning upprättas.'
+
+/**
+ * The moderföretag answers, read once for K2 and K3: whether the company is
+ * a moderföretag (ÅRL 1 kap. 4 §), whether its group is a större koncern
+ * (ÅRL 1 kap. 3 § första stycket 6 and 7) and whether it prepares
+ * koncernredovisning (ÅRL 7 kap.). The group's answers are read only for a
+ * moderföretag, and one not given is open, never a no. A group size of
+ * 'none' is no size for a moderföretag: no form offers it, and step 1 shows
+ * it with no size chosen (CompanyStep). K3 asks again; K2 reads it as given.
+ */
+function parentCompanyAnswers(profile: AnnualReportProfile) {
+  const parent = profile.is_parent_company === true
+  return {
+    groupSizeOpen: parent && profile.parent_group_size === null,
+    groupSizeNone: parent && profile.parent_group_size === 'none',
+    consolidationOpen: parent && profile.prepares_consolidated_accounts === null,
+    largerGroup: parent && profile.parent_group_size === 'large',
+    consolidates: parent && profile.prepares_consolidated_accounts === true,
   }
 }
 
@@ -98,6 +133,16 @@ function usesNewK2Restrictions(periodStart: string, periodEnd: string): boolean 
   return periodStart > '2025-06-30' && periodEnd >= '2026-12-31'
 }
 
+/**
+ * Why a previous year that Accounted holds gives no figures of its own
+ * (build-data.ts finds each): 'empty' when it holds no bookkeeping, so its
+ * figures read 0 kr; 'opening_balances' when it holds only its ingående
+ * balans from an SIE balance file that cannot be used, so it reads as the
+ * year began with a result of 0 kr; 'unreadable' when its figures, or its
+ * SIE balance file, could not be read.
+ */
+export type PreviousYearGap = 'empty' | 'opening_balances' | 'unreadable'
+
 /** What the K3 scope checks read from the books and the framework records (model.ts). */
 export interface K3ScopeInput {
   firstYear: K3FirstYearStatus
@@ -105,6 +150,8 @@ export interface K3ScopeInput {
   deferredTaxBooked: readonly string[]
   /** Assets that often carry temporary differences (temporaryDifferenceSignals().hints). */
   temporaryDifferenceHints: readonly string[]
+  /** Null or absent when the previous year's figures are read, or there is no previous year. */
+  previousYearGap?: PreviousYearGap | null
 }
 
 export interface EvaluateAnnualReportEligibilityInput {
@@ -116,6 +163,35 @@ export interface EvaluateAnnualReportEligibilityInput {
   metrics: AnnualReportSizeMetrics
   /** K3 only; absent means nothing is known, so the K3 checks fail closed. */
   k3?: K3ScopeInput
+}
+
+/**
+ * AR-K3-SIZE-UNKNOWN for a year whose previous year gives no figures, worded
+ * for the reason. Only a year with no previous year in Accounted can be the
+ * company's first (model.ts k3FirstYearStatus), so only 'missing' offers that
+ * answer: a previous year without figures of its own does not clear the
+ * question, and figures that could not be read are read again.
+ */
+const PREVIOUS_YEAR_WITHOUT_FIGURES: Record<'missing' | PreviousYearGap, { reason: string; remediation: string }> = {
+  missing: {
+    reason: 'Föregående räkenskapsår finns inte i Accounted',
+    remediation:
+      'Är det här bolagets första räkenskapsår, ange i avsnittet Omfattning och regelverk att bolaget inte har upprättat någon tidigare årsredovisning. Annars bokför eller SIE-importera föregående räkenskapsår i Accounted, så att jämförelsetalen och storleken kan tas fram.',
+  },
+  empty: {
+    reason: 'Föregående räkenskapsår saknar bokföring i Accounted',
+    remediation:
+      'Bokför eller SIE-importera föregående räkenskapsår i Accounted, så att jämförelsetalen och storleken kan tas fram; ett klarmarkerat år öppnas igen under Inställningar > Bokföring > Räkenskapsår.',
+  },
+  opening_balances: {
+    reason: 'Föregående räkenskapsår har bara ingående balanser i Accounted',
+    remediation:
+      'Bokför föregående räkenskapsår eller importera det med verifikationer i Accounted, så att jämförelsetalen och storleken kan tas fram.',
+  },
+  unreadable: {
+    reason: 'Föregående räkenskapsårs siffror kunde inte läsas',
+    remediation: 'Försök igen, och kontakta supporten om felet kvarstår.',
+  },
 }
 
 /**
@@ -131,6 +207,7 @@ function k3ScopeIssues(
   profile: AnnualReportProfile,
   size: AnnualReportEligibilityResult['size_classification'],
   k3: K3ScopeInput | undefined,
+  previousYearWithoutFigures: 'missing' | PreviousYearGap | null,
 ): void {
   requireAnswer(
     issues,
@@ -149,11 +226,42 @@ function k3ScopeIssues(
       ),
     )
   } else if (size === 'unknown') {
+    const without = previousYearWithoutFigures ? PREVIOUS_YEAR_WITHOUT_FIGURES[previousYearWithoutFigures] : null
+    issues.push(
+      without
+        ? issue(
+            'AR-K3-SIZE-UNKNOWN',
+            `${without.reason}, så det går inte att avgöra om bolaget är ett större företag: gränsvärdena i ÅRL 1 kap. 3 § gäller vart och ett av de två senaste räkenskapsåren. Accounteds K3-dokument omfattar bara mindre företag.`,
+            without.remediation,
+          )
+        : issue(
+            'AR-K3-SIZE-UNKNOWN',
+            'Storleksklassificeringen kan inte avgöras eftersom ett eller flera jämförelsetal saknas, och Accounteds K3-dokument omfattar bara mindre företag.',
+            'Kontrollera jämförelseårets balansomslutning, nettoomsättning och medelantal anställda.',
+          ),
+    )
+  }
+
+  // A moderföretag prepares koncernredovisning (ÅRL 7 kap. 1 §) unless its
+  // group is a mindre koncern (7 kap. 3 §) or 7 kap. 2 or 3 a § exempts it.
+  // The K3 package is the årsredovisning alone, so a moderföretag in a
+  // större koncern, or one that prepares koncernredovisning by choice (K3
+  // 9.1), fails closed; a moderföretag in a mindre koncern that prepares
+  // none is in scope.
+  requireAnswer(issues, profile.is_parent_company, 'AR-K3-PARENT-UNKNOWN', 'Om bolaget är moderföretag')
+  const group = parentCompanyAnswers(profile)
+  if (group.groupSizeOpen || group.groupSizeNone) {
+    issues.push(issue('AR-K3-GROUP-SIZE-UNKNOWN', GROUP_SIZE_OPEN, ANSWER_IN_SCOPE))
+  }
+  if (group.consolidationOpen) issues.push(issue('AR-K3-CONSOLIDATION-UNKNOWN', CONSOLIDATION_OPEN, ANSWER_IN_SCOPE))
+  if (group.largerGroup || group.consolidates) {
     issues.push(
       issue(
-        'AR-K3-SIZE-UNKNOWN',
-        'Storleksklassificeringen kan inte avgöras eftersom ett eller flera jämförelsetal saknas, och Accounteds K3-dokument omfattar bara mindre företag.',
-        'Kontrollera jämförelseårets balansomslutning, nettoomsättning och medelantal anställda.',
+        'AR-K3-CONSOLIDATION-UNSUPPORTED',
+        group.largerGroup
+          ? 'Bolaget är moderföretag i en större koncern och ska därför upprätta koncernredovisning (ÅRL 7 kap. 1 och 3 §§), om det inte omfattas av undantagen i 7 kap. 2 eller 3 a §. Accounteds K3-paket omfattar bara årsredovisningen: det tar varken fram koncernredovisningen eller den not som undantaget i 7 kap. 2 § kräver.'
+          : 'Bolaget upprättar koncernredovisning, och Accounteds K3-paket omfattar bara årsredovisningen: koncernredovisningen (ÅRL 7 kap.) tas inte fram.',
+        'Upprätta årsredovisningen med redovisningskonsult eller revisor.',
       ),
     )
   }
@@ -211,7 +319,16 @@ export function evaluateAnnualReportEligibility(
 ): AnnualReportEligibilityResult {
   const issues: AnnualReportComplianceIssue[] = []
   const profile = input.profile
-  const size = sizeClassification(input.metrics)
+  // K3 reads a previous year that holds no bookkeeping (its figures read
+  // 0 kr) or whose figures could not be read as a year without figures; K2
+  // reads the figures as they come.
+  const previousYearGap = input.framework === 'k3' ? (input.k3?.previousYearGap ?? null) : null
+  const sizeMetrics = previousYearGap ? { current: input.metrics.current, previous: null } : input.metrics
+  // K3 asks whether a year with no previous year in Accounted is the
+  // company's first (the answer on the previous årsredovisning, model.ts
+  // k3FirstYearStatus: new_company); K2 does not ask, and reads every such
+  // year as a first year.
+  const size = sizeClassification(sizeMetrics, input.framework === 'k2' || input.k3?.firstYear === 'new_company')
   const relief = reliefClassification(input.metrics)
 
   // The form's profile says whether the product prepares an årsredovisning
@@ -310,25 +427,24 @@ export function evaluateAnnualReportEligibility(
         ),
       )
     }
-    if (profile.is_parent_company) {
-      if (profile.parent_group_size === null) {
-        issues.push(issue('AR-K2-GROUP-SIZE-UNKNOWN', 'Koncernens storlek är inte angiven.'))
-      }
-      if (profile.prepares_consolidated_accounts === null) {
-        issues.push(issue('AR-K2-CONSOLIDATION-UNKNOWN', 'Det är inte angivet om koncernredovisning upprättas.'))
-      }
-      if (profile.parent_group_size === 'large') {
-        issues.push(issue('AR-K2-LARGE-GROUP', 'Moderföretag i en större koncern får inte tillämpa K2.', 'Välj K3.'))
-      }
-      if (profile.prepares_consolidated_accounts) {
-        issues.push(
-          issue(
-            'AR-K2-CONSOLIDATED',
-            'Ett moderföretag som upprättar koncernredovisning får inte upprätta årsredovisningen enligt K2.',
-            'Välj K3.',
-          ),
-        )
-      }
+    const group = parentCompanyAnswers(profile)
+    if (group.groupSizeOpen) {
+      issues.push(issue('AR-K2-GROUP-SIZE-UNKNOWN', GROUP_SIZE_OPEN))
+    }
+    if (group.consolidationOpen) {
+      issues.push(issue('AR-K2-CONSOLIDATION-UNKNOWN', CONSOLIDATION_OPEN))
+    }
+    if (group.largerGroup) {
+      issues.push(issue('AR-K2-LARGE-GROUP', 'Moderföretag i en större koncern får inte tillämpa K2.', 'Välj K3.'))
+    }
+    if (group.consolidates) {
+      issues.push(
+        issue(
+          'AR-K2-CONSOLIDATED',
+          'Ett moderföretag som upprättar koncernredovisning får inte upprätta årsredovisningen enligt K2.',
+          'Välj K3.',
+        ),
+      )
     }
 
     if (usesNewK2Restrictions(input.periodStart, input.periodEnd)) {
@@ -412,7 +528,9 @@ export function evaluateAnnualReportEligibility(
     }
   }
 
-  if (input.framework === 'k3') k3ScopeIssues(issues, profile, size, input.k3)
+  if (input.framework === 'k3') {
+    k3ScopeIssues(issues, profile, size, input.k3, previousYearGap ?? (input.metrics.previous === null ? 'missing' : null))
+  }
 
   if (profile.reporting_currency !== 'SEK') {
     issues.push(
