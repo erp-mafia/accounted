@@ -3,7 +3,6 @@ import type { Asset } from '@/types'
 import { componentsOf } from '@/lib/bokslut/assets/component-depreciation'
 import { MARK_NOT_DEPRECIATED } from './anlaggningstillgangar-note'
 import { noteBodyOf } from './note-concept-texts'
-import { formatNoteKronor } from './pdf-format'
 
 /**
  * K3 noter builder (BFNAR 2012:1).
