@@ -132,7 +132,7 @@ beforeEach(() => {
     year: 2025,
     total: 1_500_000,
     runs: 12,
-    payments: [], opening_balances: [], opening_balance_amount: 0,
+    payments: [], opening_balances: [], opening_balance_amount: 0, board_fees: [],
     employees: [
       { employee_id: 'emp-bo', name: 'Bo Ek', amount: 800_000 },
       { employee_id: 'emp-anna', name: 'Anna  ek', amount: 700_000 },
@@ -178,7 +178,7 @@ describe('loadK10Year', () => {
   })
 
   it('warns when the owner is not on the payroll by name, and when a gift leaves the cost basis open', async () => {
-    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 800_000, runs: 12, payments: [], opening_balances: [], opening_balance_amount: 0, employees: [{ employee_id: 'emp-bo', name: 'Bo Ek', amount: 800_000 }] })
+    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 800_000, runs: 12, payments: [], opening_balances: [], opening_balance_amount: 0, board_fees: [], employees: [{ employee_id: 'emp-bo', name: 'Bo Ek', amount: 800_000 }] })
     vi.mocked(loadShareRegisterData).mockResolvedValue({
       ...registerAtStart(),
       events: [EVENTS[0], { ...EVENTS[1], transfer_reason: 'gava', price_total: null, to_party_id: HOLDING }, ev({ event_number: 3, event_date: '2025-02-01', kind: 'overlatelse', from_party_id: ANNA, to_party_id: ANNA, range_start: 1, range_end: 600, transfer_reason: 'arv', price_total: null })],
@@ -201,7 +201,7 @@ describe('loadK10Year', () => {
         ],
       },
     } as never)
-    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 1_500_000, runs: 12, payments: [], opening_balances: [], opening_balance_amount: 0, employees: [{ employee_id: 'emp-anna', name: 'Anna Ek', amount: 1_500_000 }] })
+    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 1_500_000, runs: 12, payments: [], opening_balances: [], opening_balance_amount: 0, board_fees: [], employees: [{ employee_id: 'emp-anna', name: 'Anna Ek', amount: 1_500_000 }] })
     mock.setTable('k10_owner_inputs', { data: [{ party_id: ANNA, saved_dividend_space: 0, cost_basis_override: null, payroll_base_override: null, own_pay_override: null, uses_basic_amount: true, spouse_party_id: BO, note: null, updated_at: '2026-10-01' }] })
     const view = await loadK10Year(ctx, 2026)
     const anna = view.owners.find((o) => o.party_id === ANNA)!
@@ -217,7 +217,7 @@ describe('loadK10Year', () => {
   it('counts only the pay paid while a share was held in the year before (57:16 a)', async () => {
     // Audit case D: every share bought 2025-07-01, payroll 1 200 000 paid evenly.
     const monthly = Array.from({ length: 12 }, (_, i) => ({ date: `2025-${String(i + 1).padStart(2, '0')}-25`, amount: 100_000 }))
-    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 1_200_000, runs: 12, opening_balance_amount: 0, payments: monthly, opening_balances: [], employees: [{ employee_id: 'emp-anna', name: 'Anna Ek', amount: 1_200_000 }] })
+    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 1_200_000, runs: 12, opening_balance_amount: 0, payments: monthly, opening_balances: [], board_fees: [], employees: [{ employee_id: 'emp-anna', name: 'Anna Ek', amount: 1_200_000 }] })
     const holders = (ranges: Array<[number, number]>) => ({
       total_shares: 1_000,
       total_votes: 1_000,
@@ -297,8 +297,36 @@ describe('loadK10Year', () => {
     expect(mock.payloads('k10_owner_inputs', 'upsert')[0]).toMatchObject({ qualified: true, saved_dividend_space: 50_000 })
   })
 
+  it('styrelsearvode through the payroll is neither löneunderlag nor own pay: an owner paid only board fees is told so', async () => {
+    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 800_000, runs: 12, payments: [], opening_balances: [], opening_balance_amount: 0, board_fees: [{ employee_id: 'emp-anna', name: 'Anna Ek', amount: 60_000 }], employees: [{ employee_id: 'emp-bo', name: 'Bo Ek', amount: 800_000 }] })
+    const anna = (await loadK10Year(ctx, 2026)).owners[0]!
+    const codes = anna.warnings.map((w) => w.code)
+    expect(codes).toContain('K10_OWN_PAY_BOARD_FEE')
+    expect(codes).not.toContain('K10_OWN_PAY_UNMATCHED')
+    expect(anna.warnings.find((w) => w.code === 'K10_OWN_PAY_BOARD_FEE')!.message_sv).toContain('60 000 kr')
+    expect(anna.own_pay_employees).toEqual([])
+    expect(anna.result!.lines.find((l) => l.key === 'payroll_base')).toMatchObject({ amount: 800_000, detail_sv: expect.stringContaining('utan styrelsearvode till styrelseledamöter (60 000 kr)') })
+  })
+
+  it('warns that pay covered by lönebidrag is no löneunderlag when 3988 has grants in the year before, until the löneunderlag is entered', async () => {
+    vi.mocked(accountRangeMovement).mockResolvedValue(-150_000)
+    const anna = (await loadK10Year(ctx, 2026)).owners[0]!
+    expect(vi.mocked(accountRangeMovement).mock.calls[0]!.slice(2)).toEqual([{ first: '3988', last: '3988' }, { from: '2025-01-01', to: '2025-12-31' }])
+    const warning = anna.warnings.find((w) => w.code === 'K10_PAYROLL_GRANTS')
+    expect(warning?.message_sv).toContain('150 000 kr')
+    expect(warning?.message_sv).toContain('57 kap. 18 § IL')
+
+    mock.setTable('k10_owner_inputs', { data: [{ party_id: ANNA, saved_dividend_space: 0, cost_basis_override: null, payroll_base_override: 1_350_000, own_pay_override: null, uses_basic_amount: true, note: null, updated_at: null }] })
+    expect((await loadK10Year(ctx, 2026)).owners[0]!.warnings.map((w) => w.code)).not.toContain('K10_PAYROLL_GRANTS')
+
+    // Grants given back (a debit on 3988) are no grant.
+    mock.setTable('k10_owner_inputs', { data: [] })
+    vi.mocked(accountRangeMovement).mockResolvedValue(20_000)
+    expect((await loadK10Year(ctx, 2026)).owners[0]!.warnings.map((w) => w.code)).not.toContain('K10_PAYROLL_GRANTS')
+  })
+
   it('asks for the löneunderlag by hand when the ledger has salary costs but no payroll runs, or the company has subsidiaries', async () => {
-    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 0, runs: 0, opening_balance_amount: 0, payments: [], opening_balances: [], employees: [] })
+    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 0, runs: 0, opening_balance_amount: 0, payments: [], opening_balances: [], board_fees: [], employees: [] })
     vi.mocked(accountRangeMovement).mockResolvedValue(720_000)
     vi.mocked(accountRangeBalance).mockResolvedValue(100_000)
     const view = await loadK10Year(ctx, 2026)
@@ -317,9 +345,9 @@ describe('loadK10Year', () => {
     expect(entered.result!.lines.find((l) => l.key === 'payroll_base')).toMatchObject({ amount: 900_000, source: 'owner', detail_sv: expect.stringContaining('för hand') })
   })
 
-  it('reads no salary costs when the payroll here has runs', async () => {
+  it('reads no salary costs when the payroll here has runs, only the grants for personnel', async () => {
     await loadK10Year(ctx, 2026)
-    expect(accountRangeMovement).not.toHaveBeenCalled()
+    expect(vi.mocked(accountRangeMovement).mock.calls.map((c) => c[2])).toEqual([{ first: '3988', last: '3988' }])
   })
 
   it('has no underlag before the 2026 rules', async () => {

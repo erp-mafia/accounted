@@ -9,7 +9,14 @@
  * its pay is authorised (approved, paid or booked, as the payslip's
  * year-to-date) and its betalningsdag is in the year; a corrected run is
  * replaced by its correction. Left out: payees with F-skatt (not
- * employees) and payslips taken out of the AGI. A cutover opening balance
+ * employees), board members, and payslips taken out of the AGI. A board
+ * member's pay is styrelsearvode (the payroll books it on 7240), which is no
+ * löneunderlag (Skatteverket, Beräkna ditt gränsbelopp, Löneunderlaget: "Du
+ * får däremot inte räkna med till exempel: förmåner, skattefri
+ * bilersättning, skattefri kostnadsersättning, styrelsearvode, pension,
+ * ersättningar som täcks av statligt bidrag") and so no own cash pay for the
+ * 50 times cap either (IL 57:16 third paragraph counts the pay of 17 § first
+ * paragraph); it is kept apart in `board_fees`. A cutover opening balance
  * (pay from an earlier program) dated in the year adds its year-to-date
  * gross.
  *
@@ -48,6 +55,8 @@ export interface PayrollYear {
   /** Year-to-date gross from cutover opening balances dated in the year. */
   opening_balance_amount: number
   employees: PayrollEmployeePay[]
+  /** Pay to board members through the payroll: styrelsearvode, left out of everything above. */
+  board_fees: PayrollEmployeePay[]
   /** The counted pay per run, by betalningsdag. */
   payments: PayrollPayment[]
   /** The counted year-to-date gross of each cutover opening balance, by its cutover date. */
@@ -110,22 +119,28 @@ export async function loadPayrollCashPay(supabase: SupabaseClient, companyId: st
   }
 
   const ids = [...byEmployee.keys()]
-  const people = new Map<string, { first_name: string; last_name: string; f_skatt_status: string | null }>()
+  type Person = { first_name: string; last_name: string; f_skatt_status: string | null; employment_type: string | null }
+  const people = new Map<string, Person>()
   if (ids.length > 0) {
-    const { data, error } = await supabase.from('employees').select('id, first_name, last_name, f_skatt_status').eq('company_id', companyId).in('id', ids)
+    const { data, error } = await supabase.from('employees').select('id, first_name, last_name, f_skatt_status, employment_type').eq('company_id', companyId).in('id', ids)
     if (error) throw new Error(`employees read failed: ${error.message}`)
-    for (const e of (data ?? []) as Array<{ id: string; first_name: string; last_name: string; f_skatt_status: string | null }>) people.set(e.id, e)
+    for (const e of (data ?? []) as Array<Person & { id: string }>) people.set(e.id, e)
   }
 
   const employees: PayrollEmployeePay[] = []
+  const boardFees: PayrollEmployeePay[] = []
   for (const [employeeId, amount] of byEmployee) {
     const person = people.get(employeeId)
     // A payee with F-skatt is no employee: the pay is not löneunderlag.
     if (person?.f_skatt_status === 'f_skatt') continue
     if (amount <= 0) continue
-    employees.push({ employee_id: employeeId, name: person ? `${person.first_name} ${person.last_name}`.trim() : '', amount })
+    const pay = { employee_id: employeeId, name: person ? `${person.first_name} ${person.last_name}`.trim() : '', amount }
+    if (person?.employment_type === 'board_member') boardFees.push(pay)
+    else employees.push(pay)
   }
-  employees.sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name, 'sv'))
+  const byPay = (a: PayrollEmployeePay, b: PayrollEmployeePay) => b.amount - a.amount || a.name.localeCompare(b.name, 'sv')
+  employees.sort(byPay)
+  boardFees.sort(byPay)
   const counted = new Set(employees.map((e) => e.employee_id))
   const perDay = (rows: ReadonlyArray<{ date: string; employee_id: string; amount: number }>): PayrollPayment[] => {
     const byDay = new Map<string, number>()
@@ -138,6 +153,7 @@ export async function loadPayrollCashPay(supabase: SupabaseClient, companyId: st
     runs: runs.length,
     opening_balance_amount: openingAmount,
     employees,
+    board_fees: boardFees,
     payments: perDay(slipsByRun),
     opening_balances: perDay(openingRows),
   }
@@ -180,4 +196,10 @@ export function ownPayFromPayroll(payroll: PayrollYear, personName: string): { a
   const key = nameKey(personName)
   const matched = key ? payroll.employees.filter((e) => nameKey(e.name) === key) : []
   return { amount: roundOre(matched.reduce((n, e) => n + e.amount, 0)), employees: matched }
+}
+
+/** The styrelsearvode paid through the payroll to the board members whose name is the person's. */
+export function boardFeesFromPayroll(payroll: Pick<PayrollYear, 'board_fees'>, personName: string): number {
+  const key = nameKey(personName)
+  return key ? roundOre(payroll.board_fees.filter((e) => nameKey(e.name) === key).reduce((n, e) => n + e.amount, 0)) : 0
 }

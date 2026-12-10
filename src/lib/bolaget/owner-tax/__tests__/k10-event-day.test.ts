@@ -84,7 +84,7 @@ beforeEach(() => {
   vi.mocked(accountRangeMovement).mockResolvedValue(0)
   vi.mocked(accountRangeBalance).mockResolvedValue(0)
   vi.mocked(loadRegisterParties).mockImplementation(async (_c, ids) => new Map(ids.filter((id) => PARTIES.has(id)).map((id) => [id, PARTIES.get(id)!])) as never)
-  vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 0, runs: 0, payments: [], opening_balances: [], opening_balance_amount: 0, employees: [] })
+  vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 0, runs: 0, payments: [], opening_balances: [], opening_balance_amount: 0, board_fees: [], employees: [] })
 })
 
 describe('loadK10Year: the shares at the start of the year are those owned on that day', () => {
@@ -112,7 +112,7 @@ describe('loadK10Year: the shares at the start of the year are those owned on th
       ev({ event_number: 2, kind: 'overlatelse', event_date: '2026-02-10', occurred_on: '2025-07-01', from_party_id: OWNER, to_party_id: BUYER, transfer_reason: 'kop', price_total: 90_000 }),
     ])
     const monthly = Array.from({ length: 12 }, (_, i) => ({ date: `2025-${String(i + 1).padStart(2, '0')}-25`, amount: 100_000 }))
-    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 1_200_000, runs: 12, opening_balance_amount: 0, payments: monthly, opening_balances: [], employees: [{ employee_id: 'emp-bo', name: 'Bo Ek', amount: 1_200_000 }] })
+    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 1_200_000, runs: 12, opening_balance_amount: 0, payments: monthly, opening_balances: [], board_fees: [], employees: [{ employee_id: 'emp-bo', name: 'Bo Ek', amount: 1_200_000 }] })
     const bo = (await loadK10Year(ctx, 2026)).owners[0]!
     // July to December 2025: 600 000 of the year's 1 200 000.
     expect(bo.result!.lines.find((l) => l.key === 'payroll_owner_share')!.amount).toBe(600_000)
