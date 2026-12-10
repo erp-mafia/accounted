@@ -52,6 +52,7 @@ import { generateKassaflodesanalysWithStatement } from '@/lib/reports/kassaflode
 import { cashFlowYear } from '@/lib/bokslut/ixbrl/__tests__/cash-flow-fixtures'
 import { CashFlowTaxAllocationError } from '@/lib/reports/cash-flow-tax'
 import { listAssets } from '@/lib/bokslut/assets/asset-service'
+import { k3NoteOrder } from '../k3-note-order'
 import type { TrialBalanceRowLike } from '@/lib/bokslut/ixbrl/k2-mapper'
 import { CURRENT, PREVIOUS } from '@/lib/bokslut/ixbrl/__tests__/fixtures'
 import type { TrialBalanceRow } from '@/types'
@@ -1008,6 +1009,40 @@ describe('buildArsredovisningData: K3', () => {
     const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
     expect(data.noter.find((n) => n.title === 'Aktiekapital')).toBeUndefined()
     expect(data.warnings.find((w) => w.startsWith('Aktiekapitalnoten utelämnas'))).toBeDefined()
+  })
+
+  it.each(['k2', 'k3'] as const)('%s: hands over the share capital behind the Aktiekapital note, for the iXBRL document to tag', async (framework) => {
+    const supabase = makeSupabase({ accountingFramework: framework, aktiekapital: 25_000 })
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    const build = await buildArsredovisningReport(supabase, 'co1', 'fp1')
+    expect(build.shareCapital).toEqual({ aktiekapital: 25_000, antalAktier: 500 })
+    const partial = makeSupabase({ accountingFramework: framework, aktiekapital: 25_000, antalAktier: null })
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    expect((await buildArsredovisningReport(partial, 'co1', 'fp1')).shareCapital).toBeNull()
+  })
+
+  it('puts the notes in K3\'s order, numbered from 1 (ÅRL 5 kap. 3 §, K3 8.2)', async () => {
+    mockRegisterNoteTexts.mockResolvedValue({
+      securities_pledged: 'Företagsinteckningar 500 000 kr.',
+      contingent_liabilities: 'Borgensförbindelser 300 000 kr.',
+      parent_company: { name: 'Moderbolaget AB', org_number: '559000-0000', city: 'Sundsvall' },
+    })
+    const supabase = makeSupabase({ accountingFramework: 'k3', aktiekapital: 25_000 })
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+    const titles = data.noter.map((n) => n.title)
+    expect(data.noter.map((n) => n.number)).toEqual(titles.map((_title, index) => index + 1))
+    // Every note the builder wrote has its place, and they stand in it.
+    expect(titles).toEqual(k3NoteOrder().filter((title) => titles.includes(title)))
+    const at = (title: string) => titles.indexOf(title)
+    expect(at('Redovisnings- och värderingsprinciper')).toBe(0)
+    // Medelantalet anställda is the resultaträkning's (the note Personal), before the notes on the balansräkning.
+    expect(at('Medelantal anställda')).toBeLessThan(at('Aktiekapital'))
+    expect(at('Aktiekapital')).toBeLessThan(at('Långfristiga skulder'))
+    // ÅRL 5 kap. 14 and 15 §§, in the order of the law and of the element list.
+    expect(at('Långfristiga skulder')).toBeLessThan(at('Ställda säkerheter'))
+    expect(at('Ställda säkerheter')).toBeLessThan(at('Eventualförpliktelser'))
+    expect(at('Koncernförhållanden')).toBe(titles.length - 1)
   })
 
   it('never queries depreciation_schedules when the asset register is empty', async () => {

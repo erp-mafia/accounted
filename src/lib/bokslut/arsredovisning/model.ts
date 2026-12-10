@@ -18,6 +18,7 @@ import {
   type K3FirstYearStatus,
 } from './disclosures'
 import { k3ArsredovisningReleasedFor } from './k3-release'
+import { orderK3Notes } from './k3-note-order'
 import { currentConceptTexts, noteBodyOf } from './note-concept-texts'
 import type { K3PreviousYear, NoteEntry } from './types'
 import type { PreviousYearFramework } from '@/lib/company/accounting-framework'
@@ -199,22 +200,14 @@ export function k3FirstYearStatus(input: {
   return 'unknown'
 }
 
-/** The order matrix notes take among the notes: right after the principles, or last. */
-const NOTES_AFTER_PRINCIPLES = new Set([
-  'not.avvikelser',
-  'not.principbyte',
-  'not.rattelse',
-  'not.jamforelsetal',
-  'not.forsta_k3_aret',
-])
-
 /**
  * The K3 disclosure matrix, applied once the size class is known: the
  * evaluation the completeness check and the editor read, the
  * förvaltningsberättelse sections, the principle paragraphs (appended to
  * note 1, also after a user's own text for the note: the matrix answer is
- * where they are edited) and the notes. Notes are renumbered in document
- * order; nothing references a note by number. The kassaflödesanalys's
+ * where they are edited) and the notes. The matrix's notes take their place
+ * in K3's note order and every note is renumbered (k3-note-order.ts); nothing
+ * references a note by number. The kassaflödesanalys's
  * paragraph comes first among the principle paragraphs, when the document
  * keeps the statement (applyCashFlowOmission runs before): it follows the
  * statement, not an answer. flow/notes-questions.ts principleParagraphs
@@ -262,15 +255,13 @@ export function applyK3Disclosures(
     principlesNote.conceptTexts = [...own, ...principles]
     principlesNote.body = noteBodyOf(principlesNote.conceptTexts)
   }
-  const matrixNotes = printed('note').map((e) => ({
-    id: e.id,
-    note: { number: 0, title: e.title, body: e.content as string, ...(e.concept ? { concept: e.concept } : {}) },
+  const matrixNotes: NoteEntry[] = printed('note').map((e) => ({
+    number: 0,
+    title: e.title,
+    body: e.content as string,
+    ...(e.concept ? { concept: e.concept } : {}),
   }))
-  const early = matrixNotes.filter((n) => NOTES_AFTER_PRINCIPLES.has(n.id)).map((n) => n.note)
-  const late = matrixNotes.filter((n) => !NOTES_AFTER_PRINCIPLES.has(n.id)).map((n) => n.note)
-  const principlesIndex = principlesNote ? notes.indexOf(principlesNote) + 1 : 0
-  const ordered: NoteEntry[] = [...notes.slice(0, principlesIndex), ...early, ...notes.slice(principlesIndex), ...late]
-  report.noter = ordered.map((note, index) => ({ ...note, number: index + 1 }))
+  report.noter = orderK3Notes([...notes, ...matrixNotes])
   return evaluations
 }
 

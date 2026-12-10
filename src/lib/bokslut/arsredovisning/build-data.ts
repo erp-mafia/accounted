@@ -38,6 +38,7 @@ import {
   type RegisterDisclosureTexts,
 } from './register-disclosures'
 import { applyNoteOverrides, normalizeNoteOverrides } from './note-overrides'
+import { orderK3Notes } from './k3-note-order'
 import {
   buildK3RedovisningsPrinciper,
   depreciatesPerComponent,
@@ -588,10 +589,12 @@ export async function buildArsredovisningReport(
       ),
     ])
     // User-edited note texts (K3 only: the K2 notes feed the iXBRL filing,
-    // which this override path does not cover).
-    noter = applyNoteOverrides(noterResult.notes, normalizeNoteOverrides(narrative?.note_overrides))
+    // which this override path does not cover), in K3's note order
+    // (k3-note-order.ts, ÅRL 5 kap. 3 §, K3 8.2).
+    noter = orderK3Notes(applyNoteOverrides(noterResult.notes, normalizeNoteOverrides(narrative?.note_overrides)))
     noterWarnings = noterResult.warnings
     noterErrors = noterResult.errors
+    shareCapital = noterResult.shareCapital
     k3Assets = noterResult.assets
     k3FixedAssetNoteFromRegister = noterResult.fixedAssetNoteFromRegister
     if (cashFlowSettled.ok) {
@@ -1902,10 +1905,18 @@ async function buildK3Noter(
   registerTexts: RegisterDisclosureTexts | null = null,
   /** The K3 balance sheet posts as the document prints them (the K3 presentation's br): the notes repeat them. */
   balanceSheet: K2MappingResult['br'] | null = null,
-): Promise<{ notes: NoteEntry[]; warnings: string[]; errors: string[]; assets: Asset[]; fixedAssetNoteFromRegister: boolean }> {
+): Promise<{
+  notes: NoteEntry[]
+  warnings: string[]
+  errors: string[]
+  assets: Asset[]
+  fixedAssetNoteFromRegister: boolean
+  shareCapital: ShareCapital | null
+}> {
   const notes: NoteEntry[] = []
   const warnings: string[] = []
   const errors: string[] = []
+  let shareCapital: ShareCapital | null = null
 
   const isAb = entityType === 'aktiebolag'
   const maybeAb = isAb || entityType === 'unknown'
@@ -1957,11 +1968,14 @@ async function buildK3Noter(
     const aktiekapital = ak?.aktiekapital ?? null
     const antalAktier = ak?.antal_aktier ?? null
     // Kvotvärde is defined (ABL 1 kap 6 §) as aktiekapital / antal aktier;
-    // deriving it here keeps the filed note internally consistent. ÅRL
-    // 5 kap 14 § requires BOTH the registered amount and the number of
-    // shares, so a partial pair is treated as missing (warn, no note).
+    // deriving it here keeps the filed note internally consistent. The note
+    // is voluntary for a mindre företag; ÅRL 5 kap. 34 § requires the number
+    // of shares and the kvotvärde of a större företag, so a partial pair is
+    // treated as missing (warn, no note). The figures go with the report as
+    // under K2, so the iXBRL document tags the note's amount.
     if (aktiekapital && antalAktier) {
       const kvotvarde = roundOre(aktiekapital / antalAktier)
+      shareCapital = { aktiekapital, antalAktier }
       notes.push({
         number: notes.length + 1,
         title: 'Aktiekapital',
@@ -2123,6 +2137,6 @@ async function buildK3Noter(
   // disclosure the user answers: the disclosure matrix prints it
   // (disclosures/k3-mindre.ts, applied in model.ts), never a default "Inga".
 
-  return { notes, warnings, errors, assets, fixedAssetNoteFromRegister: fixedAssetNote.fromRegister }
+  return { notes, warnings, errors, assets, fixedAssetNoteFromRegister: fixedAssetNote.fromRegister, shareCapital }
 }
 
