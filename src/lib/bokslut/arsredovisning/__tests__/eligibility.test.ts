@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getAnnualReportCapabilities } from '../capabilities'
 import { emptyAnnualReportProfile, type AnnualReportProfile } from '../compliance-types'
-import { evaluateAnnualReportEligibility } from '../eligibility'
+import { evaluateAnnualReportEligibility, k3TransitionIssue } from '../eligibility'
 import { issuesByFlowStep, requiredQuestions } from '../flow/issues'
 import type { K3DeferredTaxState } from '../k3-deferred-tax'
 import { laterTaxPlanWarning } from '@/lib/bokslut/assets/building-tax'
@@ -707,6 +707,20 @@ describe('the K3 scope checks (fail closed)', () => {
       expect(codes(result)).toEqual(['AR-K3-FIRST-YEAR-UNSUPPORTED'])
       expect(result.issues[0].message).toContain('redan räkenskapsåret 2023')
       expect(result.issues[0].remediation).toMatch(/redovisningskonsult eller revisor/)
+    })
+
+    it('is one decision: what the year-end pre-check reads is what the year is judged by (k3TransitionIssue)', () => {
+      const transitions = [
+        null,
+        committedHere,
+        { ...committedHere, committed: false },
+        { this_year: false, earlier: false, year_name: '2027', committed: true },
+        { this_year: false, earlier: true, year_name: '2023', committed: true },
+      ]
+      for (const transition of transitions) {
+        const issue = k3TransitionIssue(transition)
+        expect(afterK2(transition).issues).toEqual(issue ? [issue] : [])
+      }
     })
   })
 

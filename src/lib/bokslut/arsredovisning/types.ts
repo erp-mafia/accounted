@@ -18,7 +18,7 @@ export interface K3ForvaltningsberattelseItem {
   text: string
 }
 
-/** What Accounted holds about the year before a K3 year (model.ts, k3PreviousYear). */
+/** What Accounted holds about the year before a K3 year (k3-first-year.ts, k3PreviousYear). */
 export interface K3PreviousYear {
   /** Accounted holds the fiscal year before this one, so this is not the company's first årsredovisning. */
   held: boolean
@@ -317,7 +317,7 @@ export interface ArsredovisningData {
   /** K3 only: whether this is the company's first K3 year (K3 35.3). */
   k3_first_year?: K3FirstYearStatus
   /** K3 only: what decides the first-year status besides the profile
-   *  answer (model.ts, k3PreviousYear). Absent on reports built before it. */
+   *  answer (k3-first-year.ts, k3PreviousYear). Absent on reports built before it. */
   k3_previous_year?: K3PreviousYear
   /** Underskrifter: names of board members + VD, and the revisor's slots
    *  (revisor roles, the revisorspåteckning). Filled by signature flow. */

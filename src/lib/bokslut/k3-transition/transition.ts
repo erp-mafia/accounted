@@ -87,6 +87,18 @@ export function appliedReliefRules(transition: {
     .map((rule) => rule.label)
 }
 
+/** The transition card's anchor on the year-end page (K3TransitionCard). */
+export const K3_TRANSITION_ANCHOR = 'k3-overgang'
+
+/**
+ * Where the transition is made: the year's bokslut, step Kontroll, at the
+ * transition card. Where the årsredovisning's AR-K3-TRANSITION-MISSING and
+ * the bokslut's reminder of it both lead.
+ */
+export function k3TransitionHref(fiscalPeriodId: string): string {
+  return `/bookkeeping/year-end?period=${encodeURIComponent(fiscalPeriodId)}#${K3_TRANSITION_ANCHOR}`
+}
+
 /** An adjustment of the opening balance: a balance sheet account, + debit / - credit. */
 export interface TransitionAdjustment {
   account_number: string

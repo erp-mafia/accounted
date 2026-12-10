@@ -4,6 +4,7 @@ import { listReconciliationAccounts } from '@/lib/reconciliation/service'
 import type { ReconciliationAccount } from '@/lib/reconciliation/schemas'
 import { validateYearEndReadiness } from '@/lib/core/bookkeeping/year-end-service'
 import { frameworkForYear } from '@/lib/bokslut/framework-for-year'
+import { loadK3FirstYearTransition } from '@/lib/bokslut/arsredovisning/k3-first-year'
 import type { AccountingFramework } from '@/types'
 import { stockCountEnabledFor } from '@/lib/env/stock-count-switch'
 
@@ -250,7 +251,12 @@ export async function buildBokslutChecklist(
     log.warn('framework unavailable for checklist', { companyId, fiscalPeriodId, error: String(err) })
   }
 
-  const checklist = assembleChecklist(period, computeAutoStates(accounts, readiness, period.period_end, framework), rows)
+  const autoStates = computeAutoStates(accounts, readiness, period.period_end, framework)
+  if (framework === 'k3') {
+    const transition = await k3TransitionState(supabase, companyId, period)
+    if (transition) autoStates.set('k3_transition', transition)
+  }
+  const checklist = assembleChecklist(period, autoStates, rows)
   // Where the stock count is on, the inventory step leads to it; signing a
   // count marks the step done (lib/bokslut/stock-count/signing.ts).
   if (stockCountEnabledFor(companyId)) {
@@ -259,6 +265,24 @@ export async function buildBokslutChecklist(
     )
   }
   return checklist
+}
+
+/**
+ * The transition step of a K3 year, from the decision the årsredovisning
+ * reads (k3-first-year.ts): done once the transition to K3 is booked for a
+ * first K3 year after K2, open until then, and not applicable in a later K3
+ * year or a new company's first, which have no K2 balance to restate. Left
+ * to the owner (null) when the first year cannot be told or the read fails.
+ */
+async function k3TransitionState(supabase: SupabaseClient, companyId: string, period: PeriodRow): Promise<ChecklistState | null> {
+  try {
+    const { firstYear, issue } = await loadK3FirstYearTransition(supabase, companyId, period)
+    if (firstYear === 'after_k2') return issue ? 'open' : 'done'
+    return firstYear === 'unknown' ? null : 'not_applicable'
+  } catch (err) {
+    log.warn('K3 transition unavailable for checklist', { companyId, fiscalPeriodId: period.id, error: String(err) })
+    return null
+  }
 }
 
 /** The stock count page under bokslut. */

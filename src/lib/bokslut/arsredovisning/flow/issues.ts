@@ -27,7 +27,7 @@ export type FlowIssueKind = 'question' | 'approval' | 'deviation'
 
 /**
  * What an issue's kind reads from the report besides the issue: for K3,
- * whether Accounted holds a year before this one (model.ts, k3PreviousYear).
+ * whether Accounted holds a year before this one (k3-first-year.ts, k3PreviousYear).
  * Without it every issue is read by its code alone.
  */
 export type FlowIssueReport = Pick<ArsredovisningData, 'k3_previous_year'>

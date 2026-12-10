@@ -187,7 +187,7 @@ export interface EvaluateAnnualReportEligibilityInput {
 /**
  * AR-K3-SIZE-UNKNOWN for a year whose previous year gives no figures, worded
  * for the reason. Only a year with no previous year in Accounted can be the
- * company's first (model.ts k3FirstYearStatus), so only 'missing' offers that
+ * company's first (k3-first-year.ts k3FirstYearStatus), so only 'missing' offers that
  * answer: a previous year without figures of its own does not clear the
  * question, and figures that could not be read are read again.
  */
@@ -226,39 +226,35 @@ const PREVIOUS_YEAR_WITHOUT_FIGURES: Record<'missing' | PreviousYearGap, { reaso
  * A transition committed on an earlier year means the company went back to
  * K2 and now applies K3 again (35.1 andra stycket), which Accounted does not
  * support: the transition is made once per company (k3_transitions).
+ *
+ * Null when the transition is booked for the year. The one decision behind
+ * both codes: the årsredovisning blocks on it (k3ScopeIssues) and the
+ * bokslut warns on it before the close (k3-first-year.ts).
  */
-function k3TransitionIssues(issues: AnnualReportComplianceIssue[], transition: K3ScopeInput['transition']): void {
-  if (transition?.this_year && transition.committed) return
+export function k3TransitionIssue(transition: K3ScopeInput['transition']): AnnualReportComplianceIssue | null {
+  if (transition?.this_year && transition.committed) return null
   const otherYear = transition?.year_name ? `räkenskapsåret ${transition.year_name}` : 'ett annat räkenskapsår'
   if (transition && !transition.this_year && transition.earlier && transition.committed) {
-    issues.push(
-      issue(
-        'AR-K3-FIRST-YEAR-UNSUPPORTED',
-        `Föregående räkenskapsår upprättades enligt K2, men bolaget gick över till K3 redan ${otherYear}. Att tillämpa K3 på nytt efter K2 (K3 punkt 35.1 andra stycket) stöder Accounted inte: övergången till K3 görs en gång per bolag.`,
-        'Upprätta årsredovisningen med redovisningskonsult eller revisor.',
-      ),
+    return issue(
+      'AR-K3-FIRST-YEAR-UNSUPPORTED',
+      `Föregående räkenskapsår upprättades enligt K2, men bolaget gick över till K3 redan ${otherYear}. Att tillämpa K3 på nytt efter K2 (K3 punkt 35.1 andra stycket) stöder Accounted inte: övergången till K3 görs en gång per bolag.`,
+      'Upprätta årsredovisningen med redovisningskonsult eller revisor.',
     )
-    return
   }
   const firstYear = 'Föregående räkenskapsår upprättades enligt K2, så det här är första året bolaget tillämpar K3.'
   if (transition && !transition.this_year) {
-    issues.push(
-      issue(
-        'AR-K3-TRANSITION-MISSING',
-        `${firstYear} Övergången till K3 (K3 kapitel 35) är registrerad för ${otherYear}, inte för det här.`,
-        'Övergången görs för det första året bolaget tillämpar K3. Ta bort den i det årets bokslut, steg Kontroll (en bokförd övergång återförs först), och gör den sedan för det här räkenskapsåret.',
-      ),
-    )
-    return
-  }
-  issues.push(
-    issue(
+    return issue(
       'AR-K3-TRANSITION-MISSING',
-      transition
-        ? `${firstYear} Övergången till K3 (K3 kapitel 35) är påbörjad men inte bokförd.`
-        : `${firstYear} Övergången till K3 (K3 kapitel 35) är inte gjord för året.`,
-      'Gör övergången i bokslutet, steg Kontroll, och bokför den. Ett räkenskapsår som redan är stängt öppnas först under Inställningar > Bokföring > Räkenskapsår.',
-    ),
+      `${firstYear} Övergången till K3 (K3 kapitel 35) är registrerad för ${otherYear}, inte för det här.`,
+      'Övergången görs för det första året bolaget tillämpar K3. Ta bort den i det årets bokslut, steg Kontroll (en bokförd övergång återförs först), och gör den sedan för det här räkenskapsåret.',
+    )
+  }
+  return issue(
+    'AR-K3-TRANSITION-MISSING',
+    transition
+      ? `${firstYear} Övergången till K3 (K3 kapitel 35) är påbörjad men inte bokförd.`
+      : `${firstYear} Övergången till K3 (K3 kapitel 35) är inte gjord för året.`,
+    'Gör övergången i bokslutet, steg Kontroll, och bokför den. Ett räkenskapsår som redan är stängt öppnas först under Inställningar > Bokföring > Räkenskapsår.',
   )
 }
 
@@ -338,7 +334,8 @@ function k3ScopeIssues(
 
   const firstYear = k3?.firstYear ?? 'unknown'
   if (firstYear === 'after_k2') {
-    k3TransitionIssues(issues, k3?.transition ?? null)
+    const transitionIssue = k3TransitionIssue(k3?.transition ?? null)
+    if (transitionIssue) issues.push(transitionIssue)
   } else if (firstYear === 'unknown') {
     issues.push(
       issue(
@@ -568,7 +565,7 @@ export function evaluateAnnualReportEligibility(
   const previousYearGap = input.framework === 'k3' ? (input.k3?.previousYearGap ?? null) : null
   const sizeMetrics = previousYearGap ? { current: input.metrics.current, previous: null } : input.metrics
   // K3 asks whether a year with no previous year in Accounted is the
-  // company's first (the answer on the previous årsredovisning, model.ts
+  // company's first (the answer on the previous årsredovisning, k3-first-year.ts
   // k3FirstYearStatus: new_company); K2 does not ask, and reads every such
   // year as a first year.
   const size = sizeClassification(sizeMetrics, input.framework === 'k2' || input.k3?.firstYear === 'new_company')

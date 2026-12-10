@@ -20,7 +20,7 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
 import { parseAmountInput, roundOre } from '@/lib/money'
 import { formatRowAmount } from '@/lib/utils'
-import { K3_RELIEF_RULES, type K3ReliefRule } from '@/lib/bokslut/k3-transition/transition'
+import { K3_RELIEF_RULES, K3_TRANSITION_ANCHOR, type K3ReliefRule } from '@/lib/bokslut/k3-transition/transition'
 import type {
   K3TransitionPreview,
   K3TransitionState,
@@ -213,7 +213,7 @@ export function K3TransitionCard({ periodId }: { periodId: string }) {
   if (state.committed) {
     if (transition?.fiscal_period_id !== periodId) return null
     return (
-      <Card>
+      <Card id={K3_TRANSITION_ANCHOR} className="scroll-mt-24">
         {header}
         <CardContent className="space-y-6">
           <p className="text-sm text-muted-foreground">{t('committed')}</p>
@@ -224,12 +224,12 @@ export function K3TransitionCard({ periodId }: { periodId: string }) {
     )
   }
   if (transition && transition.fiscal_period_id !== periodId) {
-    return <p className="px-1 text-xs text-muted-foreground">{t('started_other', { name: state.period?.name ?? '' })}</p>
+    return <p id={K3_TRANSITION_ANCHOR} className="scroll-mt-24 px-1 text-xs text-muted-foreground">{t('started_other', { name: state.period?.name ?? '' })}</p>
   }
 
   if (!transition) {
     return (
-      <Card>
+      <Card id={K3_TRANSITION_ANCHOR} className="scroll-mt-24">
         {header}
         <CardContent className="space-y-3">
           <p className="text-sm text-muted-foreground">{t('intro')}</p>
@@ -263,7 +263,7 @@ export function K3TransitionCard({ periodId }: { periodId: string }) {
     setAdjustments((rows) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row)))
 
   return (
-    <Card>
+    <Card id={K3_TRANSITION_ANCHOR} className="scroll-mt-24">
       {header}
       <CardContent className="space-y-8">
         <section className="space-y-2">

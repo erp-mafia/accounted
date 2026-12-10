@@ -18,6 +18,7 @@ import type { ContractRevenueMethod } from '@/lib/bokslut/pagaende-arbeten/calcu
 import { CONTRACT_REVENUE_METHOD_NAMES, contractRevenueMethodInText } from '@/lib/bokslut/pagaende-arbeten/methods'
 import { appliedReliefRules } from '@/lib/bokslut/k3-transition/transition'
 import type { K3TransitionForYear } from '@/lib/bokslut/k3-transition/transition-service'
+import { k3TransitionIssue } from '../eligibility'
 import type { DisclosureContext, DisclosureRequirement } from './types'
 
 const K3 = ['k3'] as const
@@ -26,10 +27,14 @@ const ALL_SIZES = ['smaller', 'larger'] as const
 const text = (answer: { text?: string | null }) => answer.text?.trim() || null
 const has = (ctx: DisclosureContext, kind: string) => ctx.facts.equityKinds.includes(kind as never)
 
-/** The first K3 year after K2 with its transition to K3 committed on it: the facts its note states. */
+/**
+ * The first K3 year after K2 with its transition to K3 booked on it, as the
+ * year's scope check judges it (eligibility.ts, k3TransitionIssue): the facts
+ * its note states.
+ */
 function committedTransition(ctx: DisclosureContext): K3TransitionForYear | null {
   const transition = ctx.facts.transition
-  return ctx.firstYear === 'after_k2' && transition?.this_year && transition.committed ? transition : null
+  return ctx.firstYear === 'after_k2' && transition && !k3TransitionIssue(transition) ? transition : null
 }
 
 const NEW_COMPANY_FIRST_YEAR_NOTE =

@@ -9,6 +9,12 @@ vi.mock('@/lib/reconciliation/service', () => ({
 vi.mock('@/lib/core/bookkeeping/year-end-service', () => ({
   validateYearEndReadiness: (...args: unknown[]) => readinessMock(...args),
 }))
+// The first-K3-year decision the årsredovisning reads (covered in
+// arsredovisning/__tests__/k3-first-year.test.ts).
+const k3FirstYearMock = vi.fn()
+vi.mock('@/lib/bokslut/arsredovisning/k3-first-year', () => ({
+  loadK3FirstYearTransition: (...args: unknown[]) => k3FirstYearMock(...args),
+}))
 
 import {
   BOKSLUT_CHECKLIST,
@@ -18,6 +24,7 @@ import {
   setChecklistItem,
   type ChecklistRow,
 } from '../checklist'
+import { k3TransitionIssue } from '@/lib/bokslut/arsredovisning/eligibility'
 
 const COMPANY = 'company-1'
 const USER = 'user-1'
@@ -43,6 +50,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   listAccountsMock.mockReset()
   readinessMock.mockReset()
+  k3FirstYearMock.mockReset()
+  k3FirstYearMock.mockResolvedValue({ firstYear: 'unknown', transition: null, issue: null })
 })
 
 describe('catalogue', () => {
@@ -127,6 +136,34 @@ describe('K3 steps', () => {
     const byKey = Object.fromEntries(list!.items.map((i) => [i.key, i]))
     expect(byKey.component_review.effective_state).toBe('not_applicable')
     expect(byKey.deferred_tax.effective_state).toBe('not_applicable')
+    expect(byKey.k3_transition.effective_state).toBe('not_applicable')
+    expect(k3FirstYearMock).not.toHaveBeenCalled()
+  })
+
+  // The transition step reads the decision behind the årsredovisning's
+  // AR-K3-TRANSITION-MISSING (k3-first-year.ts), not a copy of it.
+  it('reads the transition step from the first-K3-year decision in a K3 year', async () => {
+    const build = async (decision: unknown) => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: PERIOD })
+      enqueue({ data: [] })
+      enqueue({ data: { fiscal_period_id: 'fy-2026', framework: 'k3', source: 'election' } })
+      listAccountsMock.mockResolvedValue([])
+      if (decision instanceof Error) k3FirstYearMock.mockRejectedValueOnce(decision)
+      else k3FirstYearMock.mockResolvedValueOnce(decision)
+      const list = await buildBokslutChecklist(supabase as never, COMPANY, USER, 'fy-2026', { readiness: null })
+      return list!.items.find((i) => i.key === 'k3_transition')!
+    }
+    const booked = { this_year: true, earlier: false, year_name: null, committed: true, journal_entry_id: 'je-1', deferred_tax_relief: false, relief_rules: [], changed_principles: '' }
+
+    expect(await build({ firstYear: 'after_k2', transition: null, issue: k3TransitionIssue(null) })).toMatchObject({ auto_state: 'open', effective_state: 'open' })
+    expect(await build({ firstYear: 'after_k2', transition: booked, issue: k3TransitionIssue(booked) })).toMatchObject({ auto_state: 'done', effective_state: 'done' })
+    expect(await build({ firstYear: 'not_first', transition: null, issue: null })).toMatchObject({ auto_state: 'not_applicable' })
+    expect(await build({ firstYear: 'new_company', transition: null, issue: null })).toMatchObject({ auto_state: 'not_applicable' })
+    // Not decidable, or not read: the owner's to tick.
+    expect(await build({ firstYear: 'unknown', transition: null, issue: null })).toMatchObject({ auto_state: null, effective_state: 'open' })
+    expect(await build(new Error('down'))).toMatchObject({ auto_state: null, effective_state: 'open' })
+    expect(k3FirstYearMock).toHaveBeenCalledWith(expect.anything(), COMPANY, expect.objectContaining({ id: 'fy-2026', period_start: '2026-01-01' }))
   })
 })
 

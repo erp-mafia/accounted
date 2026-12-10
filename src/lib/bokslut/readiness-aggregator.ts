@@ -18,6 +18,9 @@ import { describeFiscalYearGap, findFiscalYearGaps, type PeriodLike } from '@/li
 import { listReconciliationAccounts } from '@/lib/reconciliation/service'
 import type { YearEndBlocker, YearEndValidation } from '@/types'
 import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { frameworkForYear } from '@/lib/bokslut/framework-for-year'
+import { loadK3FirstYearTransition } from '@/lib/bokslut/arsredovisning/k3-first-year'
+import { k3TransitionHref } from '@/lib/bokslut/k3-transition/transition'
 
 const log = createLogger('bokslut-readiness')
 
@@ -287,7 +290,35 @@ async function startPeriodChecks(
     }
   })()
 
-  return { period, entityType, reconciliationRead, tieOutsRead, bilagorReminderRead, efPreviewRead, gapWarningsRead, assetRegisterReminderRead, bankRowsBookedTwiceReminderRead }
+  // A first K3 year after K2 is reported on its transition to K3 (K3
+  // kapitel 35), booked on the year's first day from this step, and the
+  // årsredovisning refuses the year without it (AR-K3-TRANSITION-MISSING).
+  // The same decision (k3-first-year.ts), read while the year is open, so
+  // the year is not closed without it. A warning, never a blocker: a failed
+  // read costs only this reminder.
+  const k3TransitionReminderRead = (async (): Promise<BokslutReminder | null> => {
+    if (period.is_closed || period.locked_at) return null
+    try {
+      if ((await frameworkForYear(supabase, companyId, fiscalPeriodId)) !== 'k3') return null
+      const { transition, issue } = await loadK3FirstYearTransition(supabase, companyId, period)
+      if (issue?.code !== 'AR-K3-TRANSITION-MISSING') return null
+      // Made on another year: how to move it is the årsredovisning's remediation.
+      const moveIt = transition && !transition.this_year ? issue.remediation : null
+      return {
+        code: 'k3_transition_missing',
+        severity: 'warning',
+        message: [issue.message, moveIt, 'Bokför övergången innan räkenskapsåret stängs: årsredovisningen enligt K3 kräver den.']
+          .filter(Boolean)
+          .join(' '),
+        href: k3TransitionHref(fiscalPeriodId),
+      }
+    } catch (err) {
+      log.warn('K3 transition reminder failed', { companyId, fiscalPeriodId, error: err instanceof Error ? err.message : String(err) })
+      return null
+    }
+  })()
+
+  return { period, entityType, reconciliationRead, tieOutsRead, bilagorReminderRead, efPreviewRead, gapWarningsRead, assetRegisterReminderRead, bankRowsBookedTwiceReminderRead, k3TransitionReminderRead }
 }
 
 /**
@@ -392,11 +423,15 @@ export async function buildBokslutReadinessReport(
   if (!periodResult.data || !checks) {
     throw codedRefusal('PERIOD_NOT_FOUND', 'Fiscal period not found')
   }
-  const { period, entityType, reconciliationRead, tieOutsRead, bilagorReminderRead, efPreviewRead, gapWarningsRead, assetRegisterReminderRead, bankRowsBookedTwiceReminderRead } =
+  const { period, entityType, reconciliationRead, tieOutsRead, bilagorReminderRead, efPreviewRead, gapWarningsRead, assetRegisterReminderRead, bankRowsBookedTwiceReminderRead, k3TransitionReminderRead } =
     checks
 
   const reconciliation = await reconciliationRead
   const reminders: BokslutReminder[] = []
+
+  // The transition is the year's opening balance, so it comes first.
+  const k3TransitionReminder = await k3TransitionReminderRead
+  if (k3TransitionReminder) reminders.push(k3TransitionReminder)
 
   if (reconciliation && !reconciliation.is_reconciled) {
     reminders.push({
