@@ -44,7 +44,7 @@ registerEndpoint({
   pitfalls: [
     'Idempotency-Key is mandatory.',
     'next_period_id must reference the SAME company and must NOT already have an IB: the period\'s linked IB or any posted source_type=opening_balance verifikat. Otherwise 409 CONFLICT with details.reason opening_balance_already_posted and details.existing_entry_id; nothing is posted. A reversed (stornoed) IB does not count.',
-    'Only class 1 (assets) and 2 (equity/liabilities) flow into the IB; class 3-8 are zeroed by the closing entry.',
+    'Only class 1 (assets) and 2 (equity/liabilities) flow into the IB; class 3-8 net to zero through 8999 Årets resultat in the closing entry.',
   ],
   example: {
     request: { next_period_id: '7b3a…' },

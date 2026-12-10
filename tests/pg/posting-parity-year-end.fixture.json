@@ -296,55 +296,11 @@
               "currency": "SEK",
               "tax_code": null,
               "dimensions": {},
-              "debit_amount": "111000",
+              "debit_amount": "48735",
               "credit_amount": "0",
               "exchange_rate": null,
-              "account_number": "3001",
-              "line_description": "Closing: Försäljning inom Sverige, 25 % moms",
-              "amount_in_currency": null
-            },
-            {
-              "currency": "SEK",
-              "tax_code": null,
-              "dimensions": {},
-              "debit_amount": "500",
-              "credit_amount": "0",
-              "exchange_rate": null,
-              "account_number": "3960",
-              "line_description": "Closing: Valutakursvinster på fordringar och skulder av rörelsekaraktär",
-              "amount_in_currency": null
-            },
-            {
-              "currency": "SEK",
-              "tax_code": null,
-              "dimensions": {},
-              "debit_amount": "0",
-              "credit_amount": "30000",
-              "exchange_rate": null,
-              "account_number": "5010",
-              "line_description": "Closing: Lokalhyra",
-              "amount_in_currency": null
-            },
-            {
-              "currency": "SEK",
-              "tax_code": null,
-              "dimensions": {},
-              "debit_amount": "0",
-              "credit_amount": "20250",
-              "exchange_rate": null,
-              "account_number": "8811",
-              "line_description": "Closing: Avsättning till periodiseringsfond",
-              "amount_in_currency": null
-            },
-            {
-              "currency": "SEK",
-              "tax_code": null,
-              "dimensions": {},
-              "debit_amount": "0",
-              "credit_amount": "12515",
-              "exchange_rate": null,
-              "account_number": "8910",
-              "line_description": "Closing: Skatt som belastar årets resultat",
+              "account_number": "8999",
+              "line_description": "Årets resultat",
               "amount_in_currency": null
             }
           ]
@@ -548,22 +504,11 @@
               "currency": "SEK",
               "tax_code": null,
               "dimensions": {},
-              "debit_amount": "18000",
+              "debit_amount": "12000",
               "credit_amount": "0",
               "exchange_rate": null,
-              "account_number": "3001",
-              "line_description": "Closing: Försäljning inom Sverige, 25 % moms",
-              "amount_in_currency": null
-            },
-            {
-              "currency": "SEK",
-              "tax_code": null,
-              "dimensions": {},
-              "debit_amount": "0",
-              "credit_amount": "6000",
-              "exchange_rate": null,
-              "account_number": "4010",
-              "line_description": "Closing: Inköp av handelsvaror i Sverige",
+              "account_number": "8999",
+              "line_description": "Årets resultat",
               "amount_in_currency": null
             }
           ]

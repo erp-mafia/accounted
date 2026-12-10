@@ -80,6 +80,19 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/year-end', () => {
     expect(body.error.code).toBe('YEAR_END_NO_ACTIVITY')
   })
 
+  it('returns a specific 409 when the result accounts net to zero', async () => {
+    vi.mocked(executeYearEndClosing).mockRejectedValue(
+      new Error('Result is zero: nothing to carry into equity'),
+    )
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
+      await POST(request(), params),
+    )
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('YEAR_END_RESULT_ZERO')
+  })
+
   it('returns 404 when the fiscal period is missing', async () => {
     vi.mocked(executeYearEndClosing).mockRejectedValue(new Error('Fiscal period not found'))
 

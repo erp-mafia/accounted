@@ -5122,6 +5122,14 @@ const YEAR_END: Record<string, StructuredErrorEntry> = {
       'The fiscal period has no posted activity, so no year-end voucher can be created. Post or import the period activity before running year-end closing.',
     retryable: false,
   },
+  YEAR_END_RESULT_ZERO: {
+    httpStatus: 409,
+    message_sv:
+      'Årets resultat är 0 kr, så bokslutet har inget resultat att föra över till eget kapital. Har resultatet redan bokförts mot 8999 för hand: återför (storno) det verifikatet och kör bokslutet igen, så bokförs årets resultat i bokslutsverifikationen.',
+    message_en:
+      'The year\'s result is 0 kr, so the year-end has no result to carry into equity. If the result was already booked against 8999 by hand, reverse (storno) that voucher and run the year-end again, so the year-end voucher books it.',
+    retryable: false,
+  },
   // Interim block (#3442), lifted when the per-invoice cut-off (årsomföring,
   // #3440) shipped: nothing raises it any more. The code stays registered:
   // agents pattern-match on codes, and a cut-off operation staged while it

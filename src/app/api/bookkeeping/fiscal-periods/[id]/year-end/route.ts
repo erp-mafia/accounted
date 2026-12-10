@@ -80,6 +80,12 @@ export const POST = withRouteContext(
           reason: 'year-end blocked because the period has no posted result activity',
         })
       }
+      if (/Result is zero: nothing to carry into equity/i.test(message)) {
+        return errorResponseFromCode('YEAR_END_RESULT_ZERO', opLog, {
+          requestId,
+          reason: 'year-end blocked because the result accounts net to zero',
+        })
+      }
       if (/prior.*open/i.test(message)) {
         return errorResponseFromCode('YEAR_END_PRIOR_PERIOD_OPEN', opLog, { requestId })
       }

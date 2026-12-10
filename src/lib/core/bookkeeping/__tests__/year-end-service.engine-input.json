@@ -15,16 +15,10 @@
           "source_type": "year_end",
           "lines": [
             {
-              "account_number": "3001",
-              "debit_amount": 111000,
+              "account_number": "8999",
+              "debit_amount": 81000,
               "credit_amount": 0,
-              "line_description": "Closing: Försäljning tjänster 25 %"
-            },
-            {
-              "account_number": "5010",
-              "debit_amount": 0,
-              "credit_amount": 30000,
-              "line_description": "Closing: Lokalhyra"
+              "line_description": "Årets resultat"
             },
             {
               "account_number": "2099",
@@ -130,16 +124,10 @@
           "source_type": "year_end",
           "lines": [
             {
-              "account_number": "3001",
-              "debit_amount": 111000,
+              "account_number": "8999",
+              "debit_amount": 81000,
               "credit_amount": 0,
-              "line_description": "Closing: Försäljning tjänster 25 %"
-            },
-            {
-              "account_number": "5010",
-              "debit_amount": 0,
-              "credit_amount": 30000,
-              "line_description": "Closing: Lokalhyra"
+              "line_description": "Årets resultat"
             },
             {
               "account_number": "2010",
@@ -236,16 +224,10 @@
           "source_type": "year_end",
           "lines": [
             {
-              "account_number": "3001",
-              "debit_amount": 111000,
+              "account_number": "8999",
+              "debit_amount": 81000,
               "credit_amount": 0,
-              "line_description": "Closing: Försäljning tjänster 25 %"
-            },
-            {
-              "account_number": "5010",
-              "debit_amount": 0,
-              "credit_amount": 30000,
-              "line_description": "Closing: Lokalhyra"
+              "line_description": "Årets resultat"
             },
             {
               "account_number": "2099",
@@ -414,16 +396,10 @@
           "source_type": "year_end",
           "lines": [
             {
-              "account_number": "3001",
-              "debit_amount": 111000,
+              "account_number": "8999",
+              "debit_amount": 81000,
               "credit_amount": 0,
-              "line_description": "Closing: Försäljning tjänster 25 %"
-            },
-            {
-              "account_number": "5010",
-              "debit_amount": 0,
-              "credit_amount": 30000,
-              "line_description": "Closing: Lokalhyra"
+              "line_description": "Årets resultat"
             },
             {
               "account_number": "2099",
@@ -460,16 +436,10 @@
           "source_type": "year_end",
           "lines": [
             {
-              "account_number": "3001",
-              "debit_amount": 111000,
+              "account_number": "8999",
+              "debit_amount": 81000,
               "credit_amount": 0,
-              "line_description": "Closing: Försäljning tjänster 25 %"
-            },
-            {
-              "account_number": "5010",
-              "debit_amount": 0,
-              "credit_amount": 30000,
-              "line_description": "Closing: Lokalhyra"
+              "line_description": "Årets resultat"
             },
             {
               "account_number": "2099",
