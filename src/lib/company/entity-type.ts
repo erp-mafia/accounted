@@ -179,7 +179,9 @@ export function resultClosingAccounts(entityType: EntityType): ResultClosingAcco
  * ever holds the current year's result, booked there by the year-end's
  * closing entry and moved to the carry at the next year start
  * (core/bookkeeping/prior-result-guard.ts). An enskild firma closes straight
- * into its equity account (2010) and has none.
+ * into its equity account (2010) and has none. Not the class-8 accounts of
+ * the same name, 8990-8999 (isAretsResultatAccount in
+ * bookkeeping/bas-data/result-accounts.ts), which a closing debits.
  */
 export const ARETS_RESULTAT_ACCOUNTS: ReadonlySet<string> = new Set(
   ENTITY_TYPES.flatMap((form) => {
