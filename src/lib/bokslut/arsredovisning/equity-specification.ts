@@ -173,6 +173,12 @@ export interface EquityEntry {
   source_type: string | null
   reverses_id: string | null
   lines: Array<{ account_number: string; debit: number; credit: number }>
+  /**
+   * The kind the books record for the verifikat (the K3 transition,
+   * K3_TRANSITION_KIND): it is read as that kind, and no user choice
+   * replaces it.
+   */
+  recorded_kind?: EquityMovementKind
 }
 
 export interface EquityYearInput {
@@ -763,7 +769,9 @@ export function computeEquitySpecificationYear(
     const analysis = analyse(entry, posts)
     if (!analysis) continue
     const chosen = overrides[entry.id]
-    let userKind = chosen && (k3 || !K3_ONLY_KINDS.has(chosen)) ? chosen : undefined
+    // A kind the books record is the verifikat's, whatever the user chose.
+    const recorded = entry.recorded_kind
+    let userKind = !recorded && chosen && (k3 || !K3_ONLY_KINDS.has(chosen)) ? chosen : undefined
     // K3: a storno that undoes its verifikat exactly takes its movements,
     // negated, kind by kind (a year-end transfer can be two of the matrix's rows).
     const reversed = entry.reverses_id ? partsByEntry.get(entry.reverses_id) : undefined
@@ -771,7 +779,7 @@ export function computeEquitySpecificationYear(
       k3 && !kind && reversed && mirrors(analysis, reversed)
         ? reversed.map((part) => ({ ...part, amount: roundOre(-part.amount) }))
         : classifyEntry(analysis, kind ?? (entry.reverses_id ? kindByEntry.get(entry.reverses_id) ?? null : null), k3)
-    let parts = partsAs(userKind)
+    let parts = partsAs(recorded ?? userKind)
     const storno = Boolean(entry.reverses_id)
     const lossCover = k3 && !storno && isLossCoverTransfer(analysis)
     // K3: a choice the matrix cannot show is refused where it is applied,
@@ -1608,6 +1616,8 @@ export async function loadEquitySpecification(
     balanceSheet: EquityBalanceSheet
     currentYearDerived?: boolean
     overrides?: EquityMovementOverrides
+    /** The kinds the books record, by journal entry id (EquityEntry.recorded_kind). */
+    recordedKinds?: EquityMovementOverrides
     placement?: EquitySpecification['placement']
     rowLabels?: EquitySpecification['row_labels']
     comment?: string | null
@@ -1644,7 +1654,10 @@ export async function loadEquitySpecification(
     period_start: year.period.period_start,
     period_end: year.period.period_end,
     tbRows: year.tbRows,
-    entries,
+    entries: entries.map((entry) => {
+      const recorded = input.recordedKinds?.[entry.id]
+      return recorded ? { ...entry, recorded_kind: recorded } : entry
+    }),
     ...(year.balanceFile ? { balanceFile: year.balanceFile } : {}),
   })
   return buildEquitySpecification({

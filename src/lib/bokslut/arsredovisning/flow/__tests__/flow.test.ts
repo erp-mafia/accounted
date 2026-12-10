@@ -338,19 +338,36 @@ describe('a K3 check that finds the year outside what the K3 document covers', (
       { ...noDeferredTax, basis: 'posted', balanceSheet: { liability: 70_600, asset: 0 }, access: { lockedThrough: null, year: 'closed' } },
       { ...noDeferredTax, withoutTaxPlan: ['Kontorshuset'], laterTaxPlan: ['Lagerhuset'] },
     ]
-    const year = (profile: AnnualReportProfile, metrics: AnnualReportSizeMetrics, firstYear: K3FirstYearStatus, deferredTax: K3DeferredTaxState): EvaluateAnnualReportEligibilityInput => ({
+    type Transition = NonNullable<EvaluateAnnualReportEligibilityInput['k3']>['transition']
+    const year = (
+      profile: AnnualReportProfile,
+      metrics: AnnualReportSizeMetrics,
+      firstYear: K3FirstYearStatus,
+      deferredTax: K3DeferredTaxState,
+      transition: Transition = null,
+    ): EvaluateAnnualReportEligibilityInput => ({
       entityType: 'aktiebolag',
       framework: 'k3',
       periodStart: '2026-01-01',
       periodEnd: '2026-12-31',
       profile,
       metrics,
-      k3: { firstYear, temporaryDifferenceHints: [], deferredTax },
+      k3: { firstYear, temporaryDifferenceHints: [], deferredTax, transition },
     })
+    // The transition to K3 as the year reads it: none, started, committed on
+    // the year, and committed on an earlier year (a return to K3 after K2).
+    const transitions: Transition[] = [
+      null,
+      { this_year: true, earlier: false, year_name: null, committed: false },
+      { this_year: true, earlier: false, year_name: null, committed: true },
+      { this_year: false, earlier: true, year_name: '2023', committed: true },
+    ]
     const inputs = profiles.map((profile) => year(profile, sizes[0], 'not_first', noDeferredTax))
     for (const metrics of sizes) {
       for (const firstYear of firstYears) {
-        for (const deferredTax of deferredTaxStates) inputs.push(year(inScope, metrics, firstYear, deferredTax))
+        for (const deferredTax of deferredTaxStates) {
+          for (const transition of transitions) inputs.push(year(inScope, metrics, firstYear, deferredTax, transition))
+        }
       }
     }
 
@@ -362,6 +379,12 @@ describe('a K3 check that finds the year outside what the K3 document covers', (
     }
     const elsewhere = [...raised.values()].filter((found) => SENT_ELSEWHERE.test(`${found.message} ${found.remediation ?? ''}`))
     expect(elsewhere.map((found) => found.code)).toEqual(expect.arrayContaining(['AR-K3-STORRE-UNSUPPORTED', 'AR-K3-FIRST-YEAR-UNSUPPORTED']))
+    // The first K3 year after K2 without its transition is finished in
+    // Accounted: a deviation on Företaget, whose action leads to the transition.
+    const missing = raised.get('AR-K3-TRANSITION-MISSING')
+    expect(missing).toBeDefined()
+    expect(flowIssueKind(missing!)).toBe('deviation')
+    expect(flowStepForIssue(missing!)).toBe('company')
     for (const found of raised.values()) {
       const sentElsewhere = elsewhere.includes(found)
       expect(isOutsideSupportCode(found.code), found.code).toBe(sentElsewhere)

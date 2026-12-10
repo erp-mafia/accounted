@@ -482,8 +482,7 @@ describe('the K3 scope checks (fail closed)', () => {
     )
   })
 
-  it('blocks the first K3 year after K2 and an unknown history', () => {
-    expect(codes(evaluate({ k3: { ...k3, firstYear: 'after_k2' } }))).toContain('AR-K3-FIRST-YEAR-UNSUPPORTED')
+  it('blocks an unknown history', () => {
     expect(codes(evaluate({ k3: { ...k3, firstYear: 'unknown' } }))).toContain('AR-K3-FIRST-YEAR-UNKNOWN')
     expect(codes(evaluate({ k3: undefined }))).toContain('AR-K3-FIRST-YEAR-UNKNOWN')
     expect(codes(evaluate({ k3: { ...k3, firstYear: 'new_company' } }))).not.toContain('AR-K3-FIRST-YEAR-UNKNOWN')
@@ -669,6 +668,48 @@ describe('the K3 scope checks (fail closed)', () => {
     )
   })
 
+  describe('the first K3 year after K2 (K3 kapitel 35)', () => {
+    const afterK2 = (transition?: NonNullable<Parameters<typeof evaluateAnnualReportEligibility>[0]['k3']>['transition']) =>
+      evaluate({ k3: { ...k3, firstYear: 'after_k2', ...(transition !== undefined ? { transition } : {}) } })
+    const committedHere = { this_year: true, earlier: false, year_name: null, committed: true }
+
+    it('is prepared on the transition committed on the year', () => {
+      expect(afterK2(committedHere).issues).toEqual([])
+    })
+
+    it('waits for a transition not made, not booked or made on another year, and says where it is made', () => {
+      const none = afterK2(null)
+      expect(codes(none)).toEqual(['AR-K3-TRANSITION-MISSING'])
+      expect(none.issues[0]).toMatchObject({ severity: 'error', section: 'scope' })
+      expect(none.issues[0].message).toContain('inte gjord')
+      expect(none.issues[0].remediation).toContain('steg Kontroll')
+      // Absent reads as none: the year fails closed.
+      expect(codes(afterK2())).toEqual(['AR-K3-TRANSITION-MISSING'])
+      // Started, or booked and reversed since (a storno opens it again).
+      const started = afterK2({ ...committedHere, committed: false })
+      expect(codes(started)).toEqual(['AR-K3-TRANSITION-MISSING'])
+      expect(started.issues[0].message).toContain('inte bokförd')
+      const later = afterK2({ this_year: false, earlier: false, year_name: '2027', committed: false })
+      expect(codes(later)).toEqual(['AR-K3-TRANSITION-MISSING'])
+      expect(later.issues[0].message).toContain('räkenskapsåret 2027')
+      // Started on an earlier year and never booked: still this year's to make.
+      expect(codes(afterK2({ this_year: false, earlier: true, year_name: '2024', committed: false }))).toEqual([
+        'AR-K3-TRANSITION-MISSING',
+      ])
+      // None of them sends the year elsewhere: the year is finished in Accounted.
+      for (const result of [none, started, later]) {
+        expect(`${result.issues[0].message} ${result.issues[0].remediation}`).not.toMatch(/redovisningskonsult eller revisor/)
+      }
+    })
+
+    it('sends a return to K3 after K2 elsewhere: the transition is made once per company (K3 35.1 andra stycket)', () => {
+      const result = afterK2({ this_year: false, earlier: true, year_name: '2023', committed: true })
+      expect(codes(result)).toEqual(['AR-K3-FIRST-YEAR-UNSUPPORTED'])
+      expect(result.issues[0].message).toContain('redan räkenskapsåret 2023')
+      expect(result.issues[0].remediation).toMatch(/redovisningskonsult eller revisor/)
+    })
+  })
+
   it('asks the question when unanswered, with the hints to check', () => {
     const unanswered = evaluate({
       profile: { ...k3Profile(), has_other_temporary_differences: null },
@@ -772,7 +813,7 @@ describe('the K3 scope checks (fail closed)', () => {
       )
       expect(codes(evaluate({ metrics: noPrevious, k3: { ...k3, firstYear: 'after_k2' } }))).toEqual([
         'AR-K3-SIZE-UNKNOWN',
-        'AR-K3-FIRST-YEAR-UNSUPPORTED',
+        'AR-K3-TRANSITION-MISSING',
       ])
     })
 

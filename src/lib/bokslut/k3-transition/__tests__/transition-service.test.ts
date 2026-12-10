@@ -32,7 +32,7 @@ import { listAssets } from '@/lib/bokslut/assets/asset-service'
 import { loadBuildingTemporaryDifferences } from '@/lib/bokslut/assets/building-tax-service'
 import { listTransitionSplitCandidates } from '@/lib/bokslut/assets/transition-split-service'
 import { deferredTaxBalances } from '@/lib/bokslut/tax-provision/deferred-tax-service'
-import { k3TransitionYear, previewK3Transition } from '../transition-service'
+import { k3TransitionYear, loadK3TransitionForYear, previewK3Transition } from '../transition-service'
 import type { Asset } from '@/types'
 
 /**
@@ -169,6 +169,75 @@ describe('k3TransitionYear: where the year\'s framework comes from', () => {
       framework: 'k3',
       framework_source: 'election',
       framework_confirmed: true,
+    })
+  })
+})
+
+describe('loadK3TransitionForYear: the transition as a year\'s årsredovisning reads it', () => {
+  const YEAR = { id: PERIOD.id, period_start: PERIOD.period_start }
+
+  it('is null before the transition is started', async () => {
+    enqueueMany([{ data: null }])
+    expect(await loadK3TransitionForYear(supabase as never, 'company-1', YEAR)).toBeNull()
+  })
+
+  it('reads one committed on the year with its voucher and the facts its note states', async () => {
+    enqueueMany([
+      {
+        data: transitionRow({
+          committed_at: '2026-02-01T00:00:00Z',
+          journal_entry_id: 'je-k3',
+          journal_entry: { status: 'posted' },
+          deferred_tax_relief: true,
+          relief_rules: ['35.22'],
+          changed_principles: 'Byggnader skrivs av per komponent.',
+        }),
+      },
+    ])
+    expect(await loadK3TransitionForYear(supabase as never, 'company-1', YEAR)).toEqual({
+      this_year: true,
+      earlier: false,
+      year_name: null,
+      committed: true,
+      journal_entry_id: 'je-k3',
+      deferred_tax_relief: true,
+      relief_rules: ['35.22'],
+      changed_principles: 'Byggnader skrivs av per komponent.',
+    })
+  })
+
+  it('reads a storno of its voucher as not committed, and keeps the voucher', async () => {
+    enqueueMany([
+      { data: transitionRow({ committed_at: '2026-02-01T00:00:00Z', journal_entry_id: 'je-k3', journal_entry: { status: 'reversed' } }) },
+    ])
+    expect(await loadK3TransitionForYear(supabase as never, 'company-1', YEAR)).toMatchObject({
+      this_year: true,
+      committed: false,
+      journal_entry_id: 'je-k3',
+    })
+  })
+
+  it('names the year of one made on another year, and whether that year is earlier', async () => {
+    const earlier = { ...PERIOD, id: 'period-2024', name: '2024', period_start: '2024-01-01', period_end: '2024-12-31' }
+    enqueueMany([
+      { data: transitionRow({ fiscal_period_id: earlier.id, committed_at: '2024-03-01T00:00:00Z' }) },
+      { data: earlier },
+    ])
+    expect(await loadK3TransitionForYear(supabase as never, 'company-1', YEAR)).toMatchObject({
+      this_year: false,
+      earlier: true,
+      year_name: '2024',
+      committed: true,
+      journal_entry_id: null,
+    })
+    reset()
+    const later = { ...PERIOD, id: 'period-2027', name: '2027', period_start: '2027-01-01', period_end: '2027-12-31' }
+    enqueueMany([{ data: transitionRow({ fiscal_period_id: later.id }) }, { data: later }])
+    expect(await loadK3TransitionForYear(supabase as never, 'company-1', YEAR)).toMatchObject({
+      this_year: false,
+      earlier: false,
+      year_name: '2027',
+      committed: false,
     })
   })
 })

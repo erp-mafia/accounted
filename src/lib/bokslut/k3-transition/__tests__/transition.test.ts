@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { deferredTaxPosting } from '@/lib/bokslut/tax-provision/deferred-tax'
 import { validateBalance } from '@/lib/bookkeeping/engine'
-import { adjustmentErrors, K3_RELIEF_RULE_CODES, K3_RELIEF_RULES, transitionLines } from '../transition'
+import {
+  adjustmentErrors,
+  appliedReliefRules,
+  DEFERRED_TAX_RELIEF_RULE,
+  K3_RELIEF_RULE_CODES,
+  K3_RELIEF_RULES,
+  transitionLines,
+} from '../transition'
 
 /**
  * The transition voucher (K3 35.11): every adjustment and the opening
@@ -33,6 +40,23 @@ describe('adjustmentErrors', () => {
       expect(errors[0]).toMatch(/35\.16/)
     }
     expect(adjustmentErrors([{ account_number: '1090', amount: 30_000, description: 'Förvärvad licens' }])).toEqual([])
+  })
+})
+
+describe('appliedReliefRules', () => {
+  const label = (code: string) => K3_RELIEF_RULES.find((rule) => rule.code === code)!.label
+  it('words the rules chosen and the 35.27 choice for the 35.31 note, in the order of the points', () => {
+    expect(appliedReliefRules({ relief_rules: ['35.34', '35.22'], deferred_tax_relief: true })).toEqual([
+      label('35.22'),
+      DEFERRED_TAX_RELIEF_RULE.label,
+      label('35.34'),
+    ])
+    expect(DEFERRED_TAX_RELIEF_RULE.label).toMatch(/\(punkt 35\.27\)\.$/)
+  })
+
+  it('lists nothing when no relief rule was applied, and only the rules it knows', () => {
+    expect(appliedReliefRules({ relief_rules: [], deferred_tax_relief: false })).toEqual([])
+    expect(appliedReliefRules({ relief_rules: ['35.16', '35.27'], deferred_tax_relief: false })).toEqual([])
   })
 })
 

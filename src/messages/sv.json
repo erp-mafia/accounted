@@ -16615,6 +16615,7 @@
       "action_reopen_year": "Öppna året igen",
       "action_unlock_year": "Lås upp året",
       "action_lock_date": "Flytta låsdatumet",
+      "action_k3_transition": "Gör övergången till K3",
       "saves_itself": "Svaren sparas direkt",
       "save_failed": "Svaret kunde inte sparas"
     },

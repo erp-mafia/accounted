@@ -103,8 +103,17 @@ function makeSupabase(opts: {
   narrativeFields?: Record<string, unknown>
   /** Posted year_end vouchers with their lines, as deferredTaxPostingYears reads them; none unless planted. */
   deferredTaxVouchers?: unknown[]
+  /** The company's k3_transitions row, as loadK3TransitionForYear reads it; none unless planted. */
+  k3Transition?: Record<string, unknown> | null
 }): ChainableMock {
   const from = vi.fn((table: string) => {
+    if (table === 'k3_transitions') {
+      return {
+        select: () => ({
+          eq: () => ({ maybeSingle: () => Promise.resolve({ data: opts.k3Transition ?? null, error: null }) }),
+        }),
+      }
+    }
     if (table === 'sie_imports') {
       // whereSieImportInPlace(select().eq(company_id)).in(fiscal_period_id)
       const query = {
@@ -3221,6 +3230,73 @@ describe('buildArsredovisningData: comparison year never closed in the books (cr
     // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
     const k2Data = await buildArsredovisningData(k2, 'co1', 'fp1')
     expect(k2Data.forvaltningsberattelse.flerarsoversikt.every((row) => !('balance_sheet_total' in row))).toBe(true)
+  })
+
+  it('K3: reads the transition voucher as the effect of a change of principle, and hands the transition to the checks (K3 35.11)', async () => {
+    const transitionVoucher = {
+      id: 'je-k3',
+      voucher_series: 'A',
+      voucher_number: 2,
+      entry_date: '2025-01-01',
+      description: 'Övergång till K3',
+      status: 'posted',
+      source_type: 'system',
+      source_id: null,
+      reverses_id: null,
+      correction_of_id: null,
+      lines: [
+        { id: 'l5', account_number: '1790', debit_amount: 12_500, credit_amount: 0 },
+        { id: 'l6', account_number: '2091', debit_amount: 0, credit_amount: 12_500 },
+      ],
+    }
+    const equityEntries = [...EQUITY_ENTRIES, transitionVoucher]
+    const row = {
+      id: 'transition-1',
+      fiscal_period_id: 'fp1',
+      deferred_tax_relief: true,
+      relief_rules: ['35.22'],
+      changed_principles: 'Byggnader skrivs av per komponent.',
+      journal_entry_id: 'je-k3',
+      opening_deferred_tax: 0,
+      deferred_tax_items: [],
+      committed_at: '2025-02-01T00:00:00Z',
+      journal_entry: { status: 'posted' },
+    }
+    const build = (k3Transition: Record<string, unknown> | null, accountingFramework: 'k2' | 'k3' = 'k3') =>
+      buildArsredovisningReport(
+        // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+        makeSupabase({ accountingFramework, previousPeriodId: 'fp0', equityEntries, k3Transition }),
+        'co1',
+        'fp1',
+      )
+
+    // Not a transition the books record: the person classifies it.
+    const unread = await build(null)
+    expect(unread.data.equity_specification!.current.unclassified.map((entry) => entry.journal_entry_id)).toEqual(['je-k3'])
+    expect(unread.k3?.facts.transition).toBeNull()
+
+    const read = await build(row)
+    const spec = read.data.equity_specification!
+    expect(spec.current.unclassified).toEqual([])
+    expect(spec.current.posts.find((post) => post.concept === 'BalanseratResultat')?.movements).toMatchObject({
+      andrad_redovisningsprincip: 12_500,
+    })
+    expect(read.k3?.facts.equityKinds).toContain('andrad_redovisningsprincip')
+    expect(read.k3?.facts.transition).toEqual({
+      this_year: true,
+      earlier: false,
+      year_name: null,
+      committed: true,
+      journal_entry_id: 'je-k3',
+      deferred_tax_relief: true,
+      relief_rules: ['35.22'],
+      changed_principles: 'Byggnader skrivs av per komponent.',
+    })
+
+    // A K2 report reads no transition: the verifikat reads as it did.
+    const k2 = await build(row, 'k2')
+    expect(k2.k3 ?? null).toBeNull()
+    expect(k2.data.equity_specification!.current.posts.some((post) => 'andrad_redovisningsprincip' in post.movements)).toBe(false)
   })
 
   it('K3: the equity specification opens on the derived equity and reads the year from its verifikat', async () => {

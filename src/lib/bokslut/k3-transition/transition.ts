@@ -56,6 +56,37 @@ export type K3ReliefRule = (typeof K3_RELIEF_RULES)[number]['code']
 
 export const K3_RELIEF_RULE_CODES = K3_RELIEF_RULES.map((rule) => rule.code) as [K3ReliefRule, ...K3ReliefRule[]]
 
+/**
+ * The 35.27 relief, the transition's own choice (deferred_tax_relief), with
+ * the wording the 35.31 note uses. K3 35.27: "En uppskjuten skatteskuld
+ * eller en uppskjuten skattefordran som hänför sig till temporära skillnader
+ * mellan skattemässigt värde och redovisat värde på tillgångar respektive
+ * skulder behöver inte redovisas i ingångsbalansräkningen, om uppgifterna
+ * inte kan tas fram utan oskälig kostnad."
+ */
+export const DEFERRED_TAX_RELIEF_RULE = {
+  code: '35.27',
+  label:
+    'Uppskjuten skatteskuld och uppskjuten skattefordran som hänför sig till temporära skillnader mellan skattemässiga och redovisade värden på tillgångar och skulder har inte redovisats i ingångsbalansräkningen (punkt 35.27).',
+} as const
+
+/**
+ * The relief rules a transition applied, in the wording of the 35.31 note
+ * and in the order of the points: the rules chosen (K3_RELIEF_RULES) and
+ * 35.27 when the opening balance holds no deferred tax.
+ */
+export function appliedReliefRules(transition: {
+  relief_rules: readonly string[]
+  deferred_tax_relief: boolean
+}): string[] {
+  return [...K3_RELIEF_RULES, DEFERRED_TAX_RELIEF_RULE]
+    .filter((rule) =>
+      rule.code === DEFERRED_TAX_RELIEF_RULE.code ? transition.deferred_tax_relief : transition.relief_rules.includes(rule.code),
+    )
+    .sort((a, b) => a.code.localeCompare(b.code))
+    .map((rule) => rule.label)
+}
+
 /** An adjustment of the opening balance: a balance sheet account, + debit / - credit. */
 export interface TransitionAdjustment {
   account_number: string

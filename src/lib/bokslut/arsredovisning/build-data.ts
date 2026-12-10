@@ -89,9 +89,10 @@ import {
   noteAsset,
 } from './asset-note-figures'
 import { k2EquityPosts, loadEquityEntries, loadEquitySpecification } from './equity-specification'
+import { loadK3TransitionForYear } from '@/lib/bokslut/k3-transition/transition-service'
 import { k3BrPostForAccount, k3EquityPosts, toK3Presentation, type K3MappingResult } from './k3-presentation'
 import { inYearOpeningWarnings, moveInYearOpenings, type InYearOpeningOutcome } from './in-year-opening'
-import { EQUITY_REQUIREMENT_ID, USER_CLASSIFIABLE_KINDS, type EquityMovementKind } from './equity-kinds'
+import { EQUITY_REQUIREMENT_ID, K3_TRANSITION_KIND, USER_CLASSIFIABLE_KINDS, type EquityMovementKind } from './equity-kinds'
 import {
   collectDisclosureFacts,
   DISCLOSURE_REQUIREMENTS,
@@ -498,6 +499,11 @@ export async function buildArsredovisningReport(
   const previousYearMovements = k3Presentation
     ? normalizePreviousYearEquityMovements(narrative?.previous_year_equity_movements)
     : {}
+  // K3: the company's transition to K3 (K3 kapitel 35), read by the
+  // first-year check and its note (facts.transition) and, below, by the
+  // equity specification: its voucher, in this year or the comparison year,
+  // is the effect of the change of principle (K3_TRANSITION_KIND).
+  const k3Transition = accountingFramework === 'k3' ? await loadK3TransitionForYear(supabase, companyId, period) : null
   // ÅRL 6 kap. 2 § andra stycket, K3 6.3: the changes in equity from the
   // year's verifikat, tied to the balance sheet below. One builder for K2
   // and K3 (equity-specification.ts); the K2 iXBRL equity table reads it too.
@@ -516,6 +522,7 @@ export async function buildArsredovisningReport(
     balanceSheet: balanceSheetMapping,
     currentYearDerived: Boolean(mapping.currentYearDerived),
     overrides: equityMovementOverridesFrom(narrative?.equity_movement_overrides),
+    recordedKinds: k3Transition?.journal_entry_id ? { [k3Transition.journal_entry_id]: K3_TRANSITION_KIND } : undefined,
     placement: k3Presentation && narrative?.equity_statement_separate ? 'separate_statement' : 'management_report',
     // A report names the rows as its regelverk's taxonomy does, as its iXBRL
     // document must (build-input.ts), and a K3 report shows the rows K3's
@@ -672,6 +679,7 @@ export async function buildArsredovisningReport(
       equityBelowHalfShareCapital:
         shareCapitalRow !== null && equityRow !== null && shareCapitalRow > 0 && equityRow * 2 < shareCapitalRow,
       publicCompany: null,
+      transition: k3Transition,
     })
     const [previousYear, deferredTax] = await Promise.all([
       previousYearFrameworkOf(supabase, companyId, prevPeriodRow?.id ?? null),

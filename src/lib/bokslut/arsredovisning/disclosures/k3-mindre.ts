@@ -16,6 +16,8 @@
  */
 import type { ContractRevenueMethod } from '@/lib/bokslut/pagaende-arbeten/calculator'
 import { CONTRACT_REVENUE_METHOD_NAMES, contractRevenueMethodInText } from '@/lib/bokslut/pagaende-arbeten/methods'
+import { appliedReliefRules } from '@/lib/bokslut/k3-transition/transition'
+import type { K3TransitionForYear } from '@/lib/bokslut/k3-transition/transition-service'
 import type { DisclosureContext, DisclosureRequirement } from './types'
 
 const K3 = ['k3'] as const
@@ -23,6 +25,36 @@ const ALL_SIZES = ['smaller', 'larger'] as const
 
 const text = (answer: { text?: string | null }) => answer.text?.trim() || null
 const has = (ctx: DisclosureContext, kind: string) => ctx.facts.equityKinds.includes(kind as never)
+
+/** The first K3 year after K2 with its transition to K3 committed on it: the facts its note states. */
+function committedTransition(ctx: DisclosureContext): K3TransitionForYear | null {
+  const transition = ctx.facts.transition
+  return ctx.firstYear === 'after_k2' && transition?.this_year && transition.committed ? transition : null
+}
+
+const NEW_COMPANY_FIRST_YEAR_NOTE =
+  'Detta är företagets första årsredovisning och första gången Bokföringsnämndens allmänna råd BFNAR 2012:1 Årsredovisning och koncernredovisning (K3) tillämpas. Inga lättnadsregler enligt punkterna 35.21-35.30 har tillämpats och inga redovisningsprinciper har ändrats vid övergången, eftersom det inte finns någon tidigare finansiell rapport.'
+
+/**
+ * The note of the first K3 year after K2, from the transition's facts: K3
+ * 35.31 (the first application and the relief rules applied), 35.33 (the
+ * principles changed, as stated) and the comparatives, which a mindre
+ * företag on this route does not restate (35.7 andra stycket, ÅRL 3 kap.
+ * 5 § fjärde stycket), with the lack of comparability that law asks for.
+ */
+function firstYearAfterK2Note(
+  transition: Pick<K3TransitionForYear, 'relief_rules' | 'deferred_tax_relief' | 'changed_principles'>,
+): string {
+  const relief = appliedReliefRules(transition)
+  return [
+    'Detta är första gången företaget tillämpar Bokföringsnämndens allmänna råd BFNAR 2012:1 Årsredovisning och koncernredovisning (K3). Föregående årsredovisning upprättades enligt Bokföringsnämndens allmänna råd BFNAR 2016:10 Årsredovisning i mindre företag (K2).',
+    `Redovisningsprinciper som har ändrats vid övergången till K3:\n${transition.changed_principles.trim()}`,
+    relief.length > 0
+      ? `Följande lättnadsregler har tillämpats vid övergången:\n${relief.join('\n')}`
+      : 'Inga lättnadsregler enligt punkterna 35.21-35.30 har tillämpats vid övergången.',
+    'Jämförelsetalen för föregående räkenskapsår har inte räknats om utan bygger på de redovisningsprinciper som tillämpades enligt K2. De är därför inte jämförbara med räkenskapsårets belopp i de poster som påverkas av de ändrade redovisningsprinciperna.',
+  ].join('\n\n')
+}
 
 export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
   // ── Förvaltningsberättelse ─────────────────────────────────────────────
@@ -491,7 +523,16 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     question: 'Har företaget bytt redovisningsprincip under året?',
     textLabel:
       'Beskriv bytet, justeringsbeloppen för varje påverkad post (eller varför de inte kan beräknas), varför den nya principen ger mer tillförlitlig och relevant information vid ett frivilligt byte, och den bristande jämförbarheten om jämförelsetalen inte räknats om.',
-    applicability: (ctx) => (has(ctx, 'andrad_redovisningsprincip') ? 'applies' : 'ask'),
+    // The first K3 year after K2 changes its principles under kapitel 35,
+    // not kapitel 10: K3 35.1 "Detta kapitel ska endast tillämpas första
+    // gången en finansiell rapport upprättas enligt detta allmänna råd", and
+    // only a company that applies K3 again after another framework "ska
+    // tillämpa reglerna om byte av redovisningsprincip (se kapitel 10)"
+    // (kommentar). Its changed principles are the 35.33 note
+    // (not.forsta_k3_aret), and its transition verifikat is the year's
+    // andrad_redovisningsprincip (K3_TRANSITION_KIND).
+    applicability: (ctx) =>
+      ctx.firstYear === 'after_k2' ? 'not_applicable' : has(ctx, 'andrad_redovisningsprincip') ? 'applies' : 'ask',
     hint: (ctx) =>
       has(ctx, 'andrad_redovisningsprincip')
         ? 'Eget kapital har justerats för en ändrad redovisningsprincip under året.'
@@ -774,24 +815,60 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     missingMessage: 'Uppgiften om moderföretag är inte bekräftad.',
   },
   {
-    // A new company's first financial report is its first K3 year (K3
-    // 35.3): nothing to restate, no relief rule applied, no principle
-    // changed, so the note is generated. A first K3 year after K2 is
-    // blocked in eligibility.ts (AR-K3-FIRST-YEAR-UNSUPPORTED) and an
-    // unknown history there too (AR-K3-FIRST-YEAR-UNKNOWN).
+    // The first year the company applies K3 (K3 35.3: "En
+    // förstagångstillämpare är ett företag som första gången tillämpar detta
+    // allmänna råd vid upprättandet av en finansiell rapport"), generated:
+    //   - a new company's first financial report: nothing to restate, no
+    //     relief rule applied, no principle changed;
+    //   - the first K3 year after K2: what the transition to K3 committed on
+    //     the year records (facts.transition, kept in the bokslut's Kontroll
+    //     step). K3 35.31: "En förstagångstillämpare ska lämna upplysning om
+    //     att det är första gången detta allmänna råd tillämpas. Upplysning
+    //     ska även lämnas om vilka lättnadsregler enligt punkterna
+    //     35.21-35.30 som har tillämpats." 35.33: "En förstagångstillämpare
+    //     ska i not upplysa om vilka redovisningsprinciper som har ändrats.":
+    //     the person's text, without which the note is missing. The
+    //     transition date is the year's first day because a mindre företag
+    //     on this route does not restate the comparatives (35.7 andra
+    //     stycket), which ÅRL 3 kap. 5 § fjärde stycket allows "under
+    //     förutsättning att upplysningar om den bristande jämförbarheten
+    //     lämnas i noterna": the note says so. 35.30 is not among the rules a
+    //     transition records (k3_transitions.relief_rules): on this route the
+    //     ingångsbalansräkning is already at "ingången av räkenskapsåret",
+    //     where 35.30 moves a restatement, so there are no items left
+    //     unrestated to name.
+    // A first K3 year after K2 without its transition committed is blocked
+    // in eligibility.ts (AR-K3-TRANSITION-MISSING), and an unknown history
+    // there too (AR-K3-FIRST-YEAR-UNKNOWN): the note has nothing to state.
+    // The concept's taxonomy references are ÅRL 3 kap. 5 § andra stycket and
+    // K3 35.31-35.33.
     id: 'not.forsta_k3_aret',
     code: 'AR-K3-NOTE-FIRST-YEAR',
     title: 'Första gången K3 tillämpas',
     concept: 'RedovisningsprinciperUpplysningForstaTillampningK3',
-    sources: ['K3 35.3', 'K3 35.31', 'K3 35.33', 'BFNAR 2012:4 punkt 3'],
+    sources: [
+      'K3 35.3',
+      'K3 35.7 andra stycket',
+      'K3 35.31',
+      'K3 35.33',
+      'ÅRL 3 kap. 5 § fjärde stycket',
+      'BFNAR 2012:4 punkt 3',
+    ],
     frameworks: K3,
     sizes: ALL_SIZES,
     placement: 'note',
     producer: 'generated',
-    applicability: (ctx) => (ctx.firstYear === 'new_company' ? 'applies' : 'not_applicable'),
-    render: () =>
-      'Detta är företagets första årsredovisning och första gången Bokföringsnämndens allmänna råd BFNAR 2012:1 Årsredovisning och koncernredovisning (K3) tillämpas. Inga lättnadsregler enligt punkterna 35.21-35.30 har tillämpats och inga redovisningsprinciper har ändrats vid övergången, eftersom det inte finns någon tidigare finansiell rapport.',
-    missingMessage: 'Upplysningen om att K3 tillämpas för första gången saknas (K3 35.31).',
+    applicability: (ctx) =>
+      ctx.firstYear === 'new_company' || committedTransition(ctx) ? 'applies' : 'not_applicable',
+    satisfiedByFacts: (ctx) => ctx.firstYear !== 'after_k2' || Boolean(committedTransition(ctx)?.changed_principles.trim()),
+    render: (ctx) => {
+      const transition = committedTransition(ctx)
+      return transition ? firstYearAfterK2Note(transition) : NEW_COMPANY_FIRST_YEAR_NOTE
+    },
+    // Only the first K3 year after K2 can miss it: the principles changed
+    // at the transition are not stated.
+    missingMessage:
+      'Noten om första gången K3 tillämpas ska ange vilka redovisningsprinciper som har ändrats vid övergången till K3 (K3 punkt 35.33). Beskriv dem i bokslutet, steg Kontroll, under Upplysningar om övergången och klicka på Spara upplysningarna.',
   },
   {
     id: 'not.mtf_prospekt',

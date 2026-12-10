@@ -143,6 +143,54 @@ export async function getK3Transition(supabase: SupabaseClient, companyId: strin
 }
 
 /**
+ * The transition as a K3 year's årsredovisning reads it (build-data.ts):
+ * the first-year check (eligibility.ts), the note of 35.31-35.33
+ * (disclosures/k3-mindre.ts) and the equity specification, where its
+ * voucher is the effect of the change of principle.
+ */
+export interface K3TransitionForYear {
+  /** It is made on the year read: its first K3 year. */
+  this_year: boolean
+  /** It is made on an earlier year: the company went over to K3 before. */
+  earlier: boolean
+  /** The name of its year when that is another year, for the messages. */
+  year_name: string | null
+  /** Its voucher is posted, or it was committed with nothing to book. */
+  committed: boolean
+  /** Its voucher, posted or reversed since (null: none booked). */
+  journal_entry_id: string | null
+  /** The 35.27 relief: no deferred tax in the opening balance. */
+  deferred_tax_relief: boolean
+  /** The other relief rules applied (35.31). */
+  relief_rules: K3ReliefRule[]
+  /** The accounting principles changed at the transition (35.33), as stated. */
+  changed_principles: string
+}
+
+/** The company's transition as the year's årsredovisning reads it; null when none is started. */
+export async function loadK3TransitionForYear(
+  supabase: SupabaseClient,
+  companyId: string,
+  year: { id: string; period_start: string },
+): Promise<K3TransitionForYear | null> {
+  const loaded = await loadRow(supabase, companyId)
+  if (!loaded) return null
+  const { row, committed } = loaded
+  const thisYear = row.fiscal_period_id === year.id
+  const period = thisYear ? null : await loadPeriod(supabase, companyId, row.fiscal_period_id)
+  return {
+    this_year: thisYear,
+    earlier: period !== null && period.period_start < year.period_start,
+    year_name: period?.name ?? null,
+    committed,
+    journal_entry_id: row.journal_entry_id,
+    deferred_tax_relief: row.deferred_tax_relief,
+    relief_rules: row.relief_rules,
+    changed_principles: row.changed_principles,
+  }
+}
+
+/**
  * A fiscal year as the transition sees it: its framework, where that comes
  * from and whether it is a choice made for the year (a company default is
  * not: which framework applies is then still the owner's to decide), and

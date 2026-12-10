@@ -207,6 +207,14 @@ export function CompanyStep() {
     if (code === 'AR-K3-SIZE-UNKNOWN' && sieImportSettlesSize(previousYear)) {
       return { label: t('action_sie_import'), href: SIE_IMPORT_HREF }
     }
+    // The first K3 year after K2 waits for its transition to K3, made in the year's bokslut
+    // (Kontroll, the transition card).
+    if (code === 'AR-K3-TRANSITION-MISSING') {
+      return {
+        label: t('action_k3_transition'),
+        href: `/bookkeeping/year-end?period=${encodeURIComponent(report.fiscal_period.id)}`,
+      }
+    }
     if (code.startsWith('AR-FISCAL-PERIOD-')) return { label: t('action_fiscal_year'), href: FISCAL_YEAR_SETTINGS }
     // Every other K2 finding on this step is a reason the company may not use K2.
     if (code.startsWith('AR-K2-')) return { label: t('action_framework'), href: BOOKKEEPING_SETTINGS }

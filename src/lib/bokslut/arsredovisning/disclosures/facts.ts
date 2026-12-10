@@ -9,10 +9,11 @@
  * known from the books" and asks the user instead. Planned:
  *   - P2: `developmentModel` (the recorded aktiverings- or
  *     kostnadsföringsmodell, K3 18.7), `deferredTax` (temporary differences,
- *     1370 included, K3 29), `components` and `impairments` figures,
- *     `transition` (first K3 year, K3 35).
+ *     1370 included, K3 29), `components` and `impairments` figures.
+ * `transition` (the first K3 year after K2, K3 kapitel 35) is fed.
  */
 import type { TrialBalanceRow } from '@/types'
+import type { K3TransitionForYear } from '@/lib/bokslut/k3-transition/transition-service'
 import type { EquityMovementKind } from '../equity-kinds'
 import type { EquitySpecification, UnclassifiedEquityEntry } from '../equity-specification'
 
@@ -60,6 +61,8 @@ export interface DisclosureFacts {
   // ── Fed by later phases (absent until then) ──────────────────────────
   /** K3 18.7: the model the company chose for internally generated intangibles (P2). */
   developmentModel?: 'aktiveringsmodellen' | 'kostnadsforingsmodellen'
+  /** The company's transition to K3 (K3 kapitel 35) as this year reads it; null when none is started. */
+  transition?: K3TransitionForYear | null
 }
 
 function inRanges(account: string, ranges: readonly Range[]): boolean {
@@ -95,6 +98,8 @@ export interface CollectDisclosureFactsInput {
   publicCompany: boolean | null
   /** The roll-forward note on immateriella and materiella anläggningstillgångar was printed. */
   fixedAssetNoteFromRegister: boolean
+  /** K3: the transition to K3 as the year reads it (loadK3TransitionForYear); absent when not read. */
+  transition?: K3TransitionForYear | null
 }
 
 const r = (start: string, end: string): Range => ({ start, end })
@@ -128,10 +133,19 @@ export function collectDisclosureFacts(input: CollectDisclosureFactsInput): Disc
     fixedAssetNoteFromRegister: input.fixedAssetNoteFromRegister,
     fairValueReserve: anyActivity(rows, [r('2096', '2096')]),
     revaluationReserveChanged: Boolean(revaluation) && revaluation!.opening !== revaluation!.closing,
-    equityKinds: spec?.kinds ?? [],
+    // The year's own movements, not the comparison year's: a change of
+    // principle there was disclosed in that year's report (K3 10.6-10.7
+    // kommentar: "De finansiella rapporterna för kommande år behöver inte
+    // innehålla upplysningar enligt punkterna 10.6 och 10.7"), and the year
+    // after the first K3 year shows the transition verifikat in its
+    // comparison column (K3_TRANSITION_KIND).
+    equityKinds: spec
+      ? spec.kinds.filter((kind) => spec.current.posts.some((post) => Object.hasOwn(post.movements, kind)))
+      : [],
     equityUnclassified: spec?.current.unclassified ?? [],
     equityBelowHalfShareCapital: input.equityBelowHalfShareCapital,
     publicCompany: input.publicCompany,
+    ...(input.transition !== undefined ? { transition: input.transition } : {}),
   }
 }
 

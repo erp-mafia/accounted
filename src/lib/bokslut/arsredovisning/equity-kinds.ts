@@ -150,6 +150,21 @@ export const K3_ONLY_KINDS: ReadonlySet<EquityMovementKind> = new Set<EquityMove
 export const EQUITY_REQUIREMENT_ID = 'fb.eget_kapital'
 
 /**
+ * The kind of the transition verifikat of the first K3 year after K2 (K3
+ * kapitel 35, k3_transitions.journal_entry_id): the books say what it is, so
+ * no user choice replaces it. K3 35.11: the differences between the
+ * principles applied before and K3's "redovisas direkt mot eget kapital i
+ * ingångsbalansräkningen", whose items K3 35.8 asks "med retroaktiv
+ * tillämpning av redovisningsprinciper och värderingsregler i detta allmänna
+ * råd" (kommentar: "som om denna princip alltid hade tillämpats (se kapitel
+ * 10)"). K3 6.3 b asks the specification for "Effekterna av retroaktiv
+ * tillämpning", which K3's eget kapital matrix shows under Justering av
+ * ingående balans as Effekt av byte av redovisningsprincip
+ * (ForandringEgetKapital<Post>EffektByteRedovisningsprincip).
+ */
+export const K3_TRANSITION_KIND: EquityMovementKind = 'andrad_redovisningsprincip'
+
+/**
  * Kinds the user may assign to an equity verifikat
  * (equity_movement_overrides): any of them to one the ledger cannot
  * classify, and on a K3 year täckning av förlust to a transfer the

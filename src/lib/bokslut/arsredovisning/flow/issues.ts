@@ -95,7 +95,7 @@ export function flowIssueKind(issue: Pick<AnnualReportComplianceIssue, 'code'>, 
 /**
  * A year outside what Accounted's K3 document covers. Every K3 check that
  * finds one names its code AR-K3-...-UNSUPPORTED: the scope checks
- * (eligibility.ts: a larger company, the first K3 year after K2, a
+ * (eligibility.ts: a larger company, a return to K3 after K2, a
  * moderföretag with koncernredovisning) and the K3 disclosure matrix
  * (disclosures/, a requirement's `unsupported`: no going concern, fair
  * value). Deferred tax is not one: the year-end computes it, and its

@@ -16,6 +16,7 @@ import type {
   AnnualReportProfile,
   AnnualReportSizeMetrics,
 } from './compliance-types'
+import type { K3TransitionForYear } from '@/lib/bokslut/k3-transition/transition-service'
 import type { K3FirstYearStatus } from './disclosures/types'
 import type { K3DeferredTaxState, K3DeferredTaxStepAccess } from './k3-deferred-tax'
 import {
@@ -164,6 +165,12 @@ export interface K3ScopeInput {
   previousYearGap?: PreviousYearGap | null
   /** The deferred tax in the balance sheet against the year-end's own computation. */
   deferredTax: K3DeferredTaxState
+  /**
+   * The company's transition to K3 (K3 kapitel 35) as this year reads it
+   * (facts.ts transition); null when none is started. Absent reads as none,
+   * so a first K3 year after K2 fails closed.
+   */
+  transition?: Pick<K3TransitionForYear, 'this_year' | 'earlier' | 'year_name' | 'committed'> | null
 }
 
 export interface EvaluateAnnualReportEligibilityInput {
@@ -208,9 +215,57 @@ const PREVIOUS_YEAR_WITHOUT_FIGURES: Record<'missing' | PreviousYearGap, { reaso
 }
 
 /**
+ * A first K3 year after K2 (K3 35.3) is prepared on the company's transition
+ * to K3 committed on it (K3 kapitel 35): the voucher on the year's first day
+ * that makes the opening balance a K3 balance sheet (35.5-35.11, the
+ * transition date of a mindre företag that does not restate its
+ * comparatives being that day, 35.7 andra stycket), and the facts its note
+ * states (35.31, 35.33). Not started, not booked (a storno of its voucher
+ * opens it again) or made on another year, the year waits for it
+ * (AR-K3-TRANSITION-MISSING); it is made in the bokslut's Kontroll step.
+ * A transition committed on an earlier year means the company went back to
+ * K2 and now applies K3 again (35.1 andra stycket), which Accounted does not
+ * support: the transition is made once per company (k3_transitions).
+ */
+function k3TransitionIssues(issues: AnnualReportComplianceIssue[], transition: K3ScopeInput['transition']): void {
+  if (transition?.this_year && transition.committed) return
+  const otherYear = transition?.year_name ? `räkenskapsåret ${transition.year_name}` : 'ett annat räkenskapsår'
+  if (transition && !transition.this_year && transition.earlier && transition.committed) {
+    issues.push(
+      issue(
+        'AR-K3-FIRST-YEAR-UNSUPPORTED',
+        `Föregående räkenskapsår upprättades enligt K2, men bolaget gick över till K3 redan ${otherYear}. Att tillämpa K3 på nytt efter K2 (K3 punkt 35.1 andra stycket) stöder Accounted inte: övergången till K3 görs en gång per bolag.`,
+        'Upprätta årsredovisningen med redovisningskonsult eller revisor.',
+      ),
+    )
+    return
+  }
+  const firstYear = 'Föregående räkenskapsår upprättades enligt K2, så det här är första året bolaget tillämpar K3.'
+  if (transition && !transition.this_year) {
+    issues.push(
+      issue(
+        'AR-K3-TRANSITION-MISSING',
+        `${firstYear} Övergången till K3 (K3 kapitel 35) är registrerad för ${otherYear}, inte för det här.`,
+        'Övergången görs för det första året bolaget tillämpar K3. Ta bort den i det årets bokslut, steg Kontroll (en bokförd övergång återförs först), och gör den sedan för det här räkenskapsåret.',
+      ),
+    )
+    return
+  }
+  issues.push(
+    issue(
+      'AR-K3-TRANSITION-MISSING',
+      transition
+        ? `${firstYear} Övergången till K3 (K3 kapitel 35) är påbörjad men inte bokförd.`
+        : `${firstYear} Övergången till K3 (K3 kapitel 35) är inte gjord för året.`,
+      'Gör övergången i bokslutet, steg Kontroll, och bokför den. Ett räkenskapsår som redan är stängt öppnas först under Inställningar > Bokföring > Räkenskapsår.',
+    ),
+  )
+}
+
+/**
  * The scope Accounted's K3 document covers: a mindre aktiebolag (K3 for
- * större företag is not built), a year that is not the first K3 year after
- * K2 (K3 kapitel 35: the transition is not built), and uppskjuten skatt the
+ * större företag is not built), a first K3 year after K2 only with its
+ * transition to K3 committed on it (K3 kapitel 35), and uppskjuten skatt the
  * year-end computed on the temporary differences and underskottsavdrag (K3
  * 29.14, 29.19), which is what the document's principle states
  * (k3-noter-builder.ts K3_DEFERRED_TAX_PRINCIPLE). Everything outside it
@@ -283,13 +338,7 @@ function k3ScopeIssues(
 
   const firstYear = k3?.firstYear ?? 'unknown'
   if (firstYear === 'after_k2') {
-    issues.push(
-      issue(
-        'AR-K3-FIRST-YEAR-UNSUPPORTED',
-        'Föregående räkenskapsår upprättades enligt K2, så det här är första året bolaget tillämpar K3. Övergången kräver omräkning av ingångsbalansen och jämförelsetalen och särskilda noter (K3 kapitel 35), som Accounted ännu inte stöder.',
-        'Upprätta årsredovisningen för övergångsåret med redovisningskonsult eller revisor.',
-      ),
-    )
+    k3TransitionIssues(issues, k3?.transition ?? null)
   } else if (firstYear === 'unknown') {
     issues.push(
       issue(
