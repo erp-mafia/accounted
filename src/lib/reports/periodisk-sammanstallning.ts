@@ -846,9 +846,13 @@ interface Accumulator {
   chainNets: Record<PsBucket, Map<string, number>>
 }
 
-/** Whether a column had a sale or a kreditfaktura: a chain of its that does not net to 0. */
+/**
+ * Whether a column had a sale or a kreditfaktura: a chain of its that does not
+ * net to 0 in the whole kronor the file is in, so a rättelse that moves a sale
+ * by öre is no sale either.
+ */
 function chainsBooked(nets: Map<string, number>): boolean {
-  for (const net of nets.values()) if (roundOre(net) !== 0) return true
+  for (const net of nets.values()) if (round(roundOre(net)) !== 0) return true
   return false
 }
 

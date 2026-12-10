@@ -1052,6 +1052,30 @@ describe('storno and rättelse chains (#2351)', () => {
     expect(report.warnings.map((w) => w.code)).toEqual(['ZERO_NET_EXCLUDED'])
   })
 
+  it('a rättelse in a later period that moves the sale by öre is no sale either: the file is in whole kronor', async () => {
+    results = [
+      {
+        data: [
+          entryStorno('je-storno', 'je-may', [lineCredit('3308', 10000)], { entry_date: '2025-06-03' }),
+          { ...entryCorrection('je-correction', 'je-may', [lineEU('3308', 10000.4)]), entry_date: '2025-06-03' },
+        ],
+        error: null,
+      },
+      { data: [], error: null }, // invoices by journal_entry_id
+      { data: [], error: null }, // invoice_payments
+      {
+        data: [{ id: 'je-may', source_type: 'invoice_created', source_id: 'inv-de', reverses_id: null, correction_of_id: null }],
+        error: null,
+      }, // journal_entries by id: the May original
+      { data: [invDE()], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 6)
+
+    expect(report.rows).toEqual([])
+    expect(report.warnings.map((w) => w.code)).toEqual(['ZERO_NET_EXCLUDED'])
+  })
+
   it('mirror: a manual 3308 posting no invoice points at and its storno net to nothing, in neither figure', async () => {
     results = [
       {
