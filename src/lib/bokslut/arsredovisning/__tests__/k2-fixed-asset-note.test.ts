@@ -1002,6 +1002,31 @@ describe('a K3 year reads what K2 years stated by their accounts', () => {
     expect(unplaced).toBeNull()
   })
 
+  it('gives what all K2 years stated on koncessioner and what the register placed of it; split rows replace that placement for every K2 year', () => {
+    const year = (cost: number, ...posts: string[]) => ({
+      rows: { [KONCESSIONER]: { 'cost.omrakningsdifferenser': cost } },
+      k2: { koncessionerAssetPosts: new Set(posts) },
+    })
+    const years = [year(3_000, DEVELOPMENT), year(5_000, DEVELOPMENT, KONCESSIONER)]
+    const byRegister = carriedIntoK3Year(years, null)
+    expect(byRegister.fromK2).toEqual({
+      stated: { cost: 8_000, depreciation: 0 },
+      placed: { [DEVELOPMENT]: { cost: 3_000, depreciation: 0 } },
+    })
+    expect(byRegister.unplaced).toEqual({ cost: 5_000, depreciation: 0 })
+    expect(entries(byRegister.carried)).toEqual({
+      [DEVELOPMENT]: { cost: 3_000, depreciation: 0 },
+      [KONCESSIONER]: { cost: 5_000, depreciation: 0 },
+    })
+    const bySplit = carriedIntoK3Year(years, { cost: 5_000, depreciation: 0 })
+    expect(entries(bySplit.carried)).toEqual({
+      [DEVELOPMENT]: { cost: 5_000, depreciation: 0 },
+      [KONCESSIONER]: { cost: 3_000, depreciation: 0 },
+    })
+    expect(bySplit.fromK2).toEqual({ stated: { cost: 8_000, depreciation: 0 }, placed: {} })
+    expect(bySplit.unplaced).toBeNull()
+  })
+
   it('reads a K3 year\'s rows, and a K2 year\'s on the posts K3 does not split, by their post', () => {
     const k3Year = { rows: onKoncessioner }
     const buildings = { rows: { ByggnaderMark: { 'cost.omrakningsdifferenser': 9_000 } }, k2: { koncessionerAssetPosts: new Set<string>() } }

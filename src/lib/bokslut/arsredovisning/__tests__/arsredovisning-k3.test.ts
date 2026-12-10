@@ -1642,8 +1642,9 @@ describe('buildArsredovisningData: write-downs in the anläggningar note (ÅRL 5
           )
         const unplaced = await build()
         expect(fixedAssetWarnings(unplaced)).toEqual([
-          expect.stringMatching(/^Anläggningsnoten: omräkningsdifferenser som angavs på posten Koncessioner.*\(anskaffningsvärden 5\s000 kr\).*k2\.cost\.omrakningsdifferenser/),
+          expect.stringMatching(/^Anläggningsnoten: de år som redovisades enligt K2 angavs omräkningsdifferenser på posten Koncessioner.*, sammanlagt anskaffningsvärden 5\s000 kr\..*För anskaffningsvärden 5\s000 kr visar anläggningsregistret inte.*k2\.cost\.omrakningsdifferenser/),
         ])
+        expect(fixedAssetWarnings(unplaced)[0]).not.toContain('Efter anläggningsregistret visas')
         // On koncessioner it does not tie: the document stays blocked until it is placed.
         expect(fixedAssetErrors(unplaced)).toEqual([
           expect.stringMatching(/^Anläggningsnoten för Koncessioner, patent, licenser, varumärken samt liknande rättigheter: redovisat värde \(45\s000 kr\)/),
@@ -1656,6 +1657,67 @@ describe('buildArsredovisningData: write-downs in the anläggningar note (ÅRL 5
         ])
         expect(fixedAssetErrors(placed)).toEqual([])
         expect(fixedAssetWarnings(placed)).toEqual([])
+      })
+
+      it('replaces the register\'s placement for every K2 year by the split rows, so the warning gives all K2 years\' amounts and following it ties', async () => {
+        // 2023 (K2) held only the program and stated 3 000 on koncessioner,
+        // which the register places on balanserade utgifter. 2024 (K2) held
+        // a licence on 1020 too and stated 5 000, 2 000 of it on 1012: the
+        // register cannot tell. The books hold 1012 at 105 000 and 1020 at
+        // 103 000.
+        const years = [
+          { id: 'fpa', name: '2023', period_start: '2023-01-01', period_end: '2023-12-31' },
+          { id: 'fpb', name: '2024', period_start: '2024-01-01', period_end: '2024-12-31' },
+          { id: 'fp1', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+        ]
+        const licenceOf2024 = { ...licence, id: 'lic-2', acquisition_date: '2024-01-01' }
+        plantLedger(
+          [...programBooks, ledgerRow('1020', 103_000), ledgerRow('1029', -10_000, 0, 10_000)],
+          [program, licenceOf2024],
+          years,
+        )
+        const build = (rows?: Record<string, Record<string, number>>) =>
+          buildArsredovisningData(
+            // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+            makeSupabase({
+              accountingFramework: 'k3',
+              frameworkByPeriod: { fpa: 'k2', fpb: 'k2', fp1: 'k3' },
+              fixedAssetNoteRowsByPeriod: {
+                fpa: { KoncessionerPatentLicenserVarumarkenLiknandeRattigheter: { 'cost.omrakningsdifferenser': 3_000 } },
+                fpb: { KoncessionerPatentLicenserVarumarkenLiknandeRattigheter: { 'cost.omrakningsdifferenser': 5_000 } },
+              },
+              ...(rows ? { fixedAssetNoteRows: rows } : {}),
+            }),
+            'co1',
+            'fp1',
+          )
+        const split = (cost: number) => ({ BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten: { 'k2.cost.omrakningsdifferenser': cost } })
+
+        const unplaced = await build()
+        const [warning] = fixedAssetWarnings(unplaced)
+        expect(warning).toMatch(/sammanlagt anskaffningsvärden 8\s000 kr\./)
+        expect(warning).toMatch(/Efter anläggningsregistret visas anskaffningsvärden 3\s000 kr på posten Balanserade utgifter för utvecklingsarbeten och liknande arbeten\./)
+        expect(warning).toMatch(/För anskaffningsvärden 5\s000 kr visar anläggningsregistret inte/)
+        expect(warning).toContain('Raderna ersätter placeringen efter anläggningsregistret för alla K2-år')
+        expect(fixedAssetErrors(unplaced)).not.toEqual([])
+
+        // Only the 2 000 of 2024 on balanserade utgifter: the 3 000 of 2023
+        // is no longer placed by the register, and neither post ties.
+        const yearOnly = await build(split(2_000))
+        expect(noteOf(yearOnly)?.fixedAssets?.map((table) => [table.post, table.carrying])).toEqual([
+          ['BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten', 72_000],
+          ['KoncessionerPatentLicenserVarumarkenLiknandeRattigheter', 86_000],
+        ])
+        expect(fixedAssetErrors(yearOnly)).toHaveLength(2)
+
+        // As the warning says: the 1010-1019 part of all K2 years, 3 000 and 2 000.
+        const followed = await build(split(5_000))
+        expect(noteOf(followed)?.fixedAssets?.map((table) => [table.post, table.carrying])).toEqual([
+          ['BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten', 75_000],
+          ['KoncessionerPatentLicenserVarumarkenLiknandeRattigheter', 83_000],
+        ])
+        expect(fixedAssetErrors(followed)).toEqual([])
+        expect(fixedAssetWarnings(followed)).toEqual([])
       })
 
       it('reads the split rows of an earlier K3 year in the years after it', async () => {

@@ -70,6 +70,7 @@ import {
   type EarlierYearRows,
   type FixedAssetNotePost,
   type FixedAssetNoteRows,
+  type StatedTranslation,
 } from './k2-fixed-asset-note'
 import {
   computeAssetNoteFigures,
@@ -1144,10 +1145,12 @@ function rollforwardTieOut(
  * post that K3 splits, and a K2 year's row lands on the K3 post of the
  * register's assets on koncessioner's accounts that year (those held at
  * some point in it). The split rows of this year or, failing that, of the
- * latest earlier year that states them place every such row instead. What
- * neither places stays on koncessioner, with a warning that says how to
- * place it: the tie of each post to its books (fixedAssetPostTieOut) blocks
- * the document while it is on the wrong post.
+ * latest earlier year that states them replace that placement for every K2
+ * year. What the register cannot place stays on koncessioner, with a
+ * warning that gives the whole of what the K2 years stated there, what the
+ * register placed of it and how to state the split: the tie of each post
+ * to its books (fixedAssetPostTieOut) blocks the document while an amount
+ * is on the wrong post.
  */
 async function carriedFromYearsBeforeK3Year(
   supabase: SupabaseClient,
@@ -1182,15 +1185,33 @@ async function carriedFromYearsBeforeK3Year(
     k2KoncessionerSplitOf(input.statedRows)
     ?? input.earlier.map(({ rows }) => k2KoncessionerSplitOf(rows)).filter((stated) => stated !== null).at(-1)
     ?? null
-  const { carried, unplaced } = carriedIntoK3Year(years, split)
+  const { carried, unplaced, fromK2 } = carriedIntoK3Year(years, split)
   const warnings: string[] = []
   if (unplaced) {
-    const amounts = [
-      unplaced.cost !== 0 ? `anskaffningsvärden ${formatPdfKronor(unplaced.cost)} kr` : null,
-      unplaced.depreciation !== 0 ? `avskrivningar ${formatPdfKronor(unplaced.depreciation)} kr` : null,
-    ].filter(Boolean).join(', ')
+    // One rule for every K2 year: stated split rows replace the register's
+    // placement for all of them, so the warning gives the whole of what the
+    // K2 years stated and what the register placed of it.
+    const amountsOf = (amounts: StatedTranslation) =>
+      [
+        amounts.cost !== 0 ? `anskaffningsvärden ${formatPdfKronor(amounts.cost)} kr` : null,
+        amounts.depreciation !== 0 ? `avskrivningar ${formatPdfKronor(amounts.depreciation)} kr` : null,
+      ]
+        .filter(Boolean)
+        .join(', ')
+    const labelOf = (post: FixedAssetNotePost) => k3AssetPostLabel(post) ?? post
+    const placed = [K2_KONCESSIONER_SPLIT_POST, K2_KONCESSIONER].flatMap((post) => {
+      const amounts = fromK2.placed[post]
+      return amounts ? [`${amountsOf(amounts)} på posten ${labelOf(post)}`] : []
+    })
     warnings.push(
-      `Anläggningsnoten: omräkningsdifferenser som angavs på posten Koncessioner, patent, licenser, varumärken samt liknande rättigheter ett år som redovisades enligt K2 (${amounts}) visas på den posten. Enligt K3 är konto 1010-1019 en egen post, Balanserade utgifter för utvecklingsarbeten och liknande arbeten, och anläggningsregistret visar inte vilken av de två posterna beloppen hör till. Ligger en del av dem på konto 1010-1019, ange den delen för året på posten Balanserade utgifter för utvecklingsarbeten och liknande arbeten med raderna k2.cost.omrakningsdifferenser och k2.depreciation.omrakningsdifferenser, med samma tecken som raderna angavs med.`,
+      [
+        `Anläggningsnoten: de år som redovisades enligt K2 angavs omräkningsdifferenser på posten ${labelOf(K2_KONCESSIONER)}, sammanlagt ${amountsOf(fromK2.stated)}.`,
+        `Enligt K3 är konto 1010-1019 en egen post, ${labelOf(K2_KONCESSIONER_SPLIT_POST)}.`,
+        ...(placed.length > 0 ? [`Efter anläggningsregistret visas ${placed.join(' och ')}.`] : []),
+        `För ${amountsOf(unplaced)} visar anläggningsregistret inte vilken av de två posterna beloppen hör till, och de visas på posten ${labelOf(K2_KONCESSIONER)}.`,
+        `Ange den del av samtliga K2-års belopp som ligger på konto 1010-1019 på posten ${labelOf(K2_KONCESSIONER_SPLIT_POST)}, med raderna k2.cost.omrakningsdifferenser och k2.depreciation.omrakningsdifferenser och samma tecken som raderna angavs med.`,
+        'Raderna ersätter placeringen efter anläggningsregistret för alla K2-år och ska därför innehålla hela den delen, även det som anläggningsregistret redan placerat.',
+      ].join(' '),
     )
   }
   return { carried, warnings }

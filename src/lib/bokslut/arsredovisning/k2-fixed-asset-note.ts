@@ -140,12 +140,13 @@ export const K2_KONCESSIONER_SPLIT_POST: FixedAssetNotePost = 'BalanseradeUtgift
 
 /**
  * K3 only, on K2_KONCESSIONER_SPLIT_POST: the part of the
- * omräkningsdifferenser stated on koncessioner in K2 years that is on
- * 1010-1019, with the sign of those rows. The register places such a row
- * when its assets on koncessioner's accounts were all on one of the two K3
- * posts that year; these rows place it when they were not
- * (carriedIntoK3Year). Stated in a K3 year, they hold for that year and the
- * years after it.
+ * omräkningsdifferenser stated on koncessioner in all K2 years together
+ * that is on 1010-1019, with the sign of those rows. The register places
+ * such a row when its assets on koncessioner's accounts were all on one of
+ * the two K3 posts that year; stated, these rows replace that placement for
+ * every K2 year (carriedIntoK3Year), so they include what the register
+ * placed. Stated in a K3 year, they hold for that year and the years after
+ * it.
  */
 export const K2_KONCESSIONER_SPLIT_ROWS = ['k2.cost.omrakningsdifferenser', 'k2.depreciation.omrakningsdifferenser'] as const
 
@@ -424,24 +425,44 @@ export interface StatedTranslation {
   depreciation: number
 }
 
+/** The K2 years' omräkningsdifferenser on koncessioner, as a K3 year reads them (carriedIntoK3Year). */
+export interface K2KoncessionerTranslation {
+  /** What all K2 years stated on koncessioner, together. */
+  stated: StatedTranslation
+  /** What the register placed of it, per K3 post; nothing when split rows are stated. */
+  placed: Partial<Record<FixedAssetNotePost, StatedTranslation>>
+}
+
 /**
  * What the stated rows of the years before a K3 year left in each post's
  * opening balances (carriedFromEarlierYears), a K2 year's rows read by
  * their accounts: a row on K2's koncessioner, which holds 1010-1019 too,
  * lands on the K3 post of the register's assets on its accounts that year,
- * when they were all on one of the two (the post its assets belong to). The
- * split rows (K2_KONCESSIONER_SPLIT_ROWS) place every K2 year's koncessioner
- * rows instead: that part on balanserade utgifter, the rest on koncessioner.
+ * when they were all on one of the two (the post its assets belong to).
  * Otherwise such a row stays on koncessioner, and `unplaced` says how much
- * did, so the user can state the split.
+ * did, so the user can state the split. The split rows
+ * (K2_KONCESSIONER_SPLIT_ROWS) replace the register's placement for every
+ * K2 year, one rule for all of them: that part of all K2 years' rows on
+ * koncessioner lands on balanserade utgifter, the rest on koncessioner.
+ * `fromK2` gives the total and what the register placed of it, which the
+ * split rows must account for too.
  */
 export function carriedIntoK3Year(
   earlierYears: readonly EarlierYearRows[],
   split: StatedTranslation | null,
-): { carried: Map<FixedAssetNotePost, CarriedOpening>; unplaced: StatedTranslation | null } {
+): {
+  carried: Map<FixedAssetNotePost, CarriedOpening>
+  unplaced: StatedTranslation | null
+  fromK2: K2KoncessionerTranslation
+} {
   const years: FixedAssetNoteRows[] = []
-  const fromK2: StatedTranslation = { cost: 0, depreciation: 0 }
+  const stated: StatedTranslation = { cost: 0, depreciation: 0 }
+  const placed: Partial<Record<FixedAssetNotePost, StatedTranslation>> = {}
   const unplaced: StatedTranslation = { cost: 0, depreciation: 0 }
+  const add = (sum: StatedTranslation, cost: number, depreciation: number) => {
+    sum.cost = roundOre(sum.cost + cost)
+    sum.depreciation = roundOre(sum.depreciation + depreciation)
+  }
   const translation = (cost: number, depreciation: number) => ({
     'cost.omrakningsdifferenser': cost,
     'depreciation.omrakningsdifferenser': depreciation,
@@ -455,28 +476,27 @@ export function carriedIntoK3Year(
     const cost = koncessioner['cost.omrakningsdifferenser'] ?? 0
     const depreciation = koncessioner['depreciation.omrakningsdifferenser'] ?? 0
     years.push({ ...year.rows, [K2_KONCESSIONER]: { ...koncessioner, ...translation(0, 0) } })
-    if (split) {
-      fromK2.cost = roundOre(fromK2.cost + cost)
-      fromK2.depreciation = roundOre(fromK2.depreciation + depreciation)
-      continue
-    }
+    add(stated, cost, depreciation)
+    if (split) continue
     const posts = year.k2.koncessionerAssetPosts
     const post = posts.size === 1 ? ([...posts][0] as FixedAssetNotePost) : null
     years.push({ [post ?? K2_KONCESSIONER]: translation(cost, depreciation) })
     if (post === null) {
-      unplaced.cost = roundOre(unplaced.cost + cost)
-      unplaced.depreciation = roundOre(unplaced.depreciation + depreciation)
+      add(unplaced, cost, depreciation)
+    } else if (cost !== 0 || depreciation !== 0) {
+      add((placed[post] ??= { cost: 0, depreciation: 0 }), cost, depreciation)
     }
   }
   if (split) {
     years.push({
       [K2_KONCESSIONER_SPLIT_POST]: translation(split.cost, split.depreciation),
-      [K2_KONCESSIONER]: translation(roundOre(fromK2.cost - split.cost), roundOre(fromK2.depreciation - split.depreciation)),
+      [K2_KONCESSIONER]: translation(roundOre(stated.cost - split.cost), roundOre(stated.depreciation - split.depreciation)),
     })
   }
   return {
     carried: carriedFromEarlierYears(years, K3_FIXED_ASSET_NOTE_POSTS),
     unplaced: unplaced.cost !== 0 || unplaced.depreciation !== 0 ? unplaced : null,
+    fromK2: { stated, placed },
   }
 }
 
