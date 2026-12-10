@@ -16,8 +16,9 @@
  *
  * Once bank payments are billed per unit (USAGE_BILLING_KINDS lists
  * bank_payment, lib/usage/kinds.ts), more than what is included is offered:
- * the signing still stops at the included amount until the company asks for
- * more and an operator opens the charge (lib/usage/consent.ts). After that,
+ * the signing still stops at the included amount until the charge is open
+ * (lib/usage/consent.ts), which a company with a payer does itself under
+ * Fler betalningar (allowance.ts, requestMoreBankPayments). After that,
  * payments above it cost the unit price, billed in arrears, and the hard stop
  * moves up to BANK_PAYMENTS_SAFETY_CEILING; packs are not sold.
  * Payment files (betalfil) never reach the provider and are not counted.
@@ -65,7 +66,7 @@ export interface BankPaymentsUsage {
   included_accounts: number
   /** The hard stop: included_payments, or BANK_PAYMENTS_SAFETY_CEILING once extra payments are accepted. */
   cap_payments: number
-  /** Whether payments above included_payments can be asked for at unit_price_ore (Begär fler; an operator opens the charge). */
+  /** Whether payments above included_payments are offered at unit_price_ore: the company has a payer, so Fler betalningar opens the charge. */
   extra_offered: boolean
   /** Whether the charge is open: payments above included_payments are then billed instead of refused. */
   billed_above_included: boolean
@@ -77,6 +78,13 @@ export interface BankPaymentsUsage {
   unit_price_ore: number
   /** Payments the company may still send this month (0 when the cap is reached). */
   remaining_payments: number
+  /**
+   * Payments approved and waiting for a BankID signature (Betalningar, Att
+   * signera), from any month: not sent, so not counted, but they take room
+   * when they are signed. A screen that prepares new payments subtracts them
+   * from remaining_payments; the signing of these very orders does not.
+   */
+  payments_waiting: number
   /** Beyond what is included: billed when billed_above_included, else two signings racing each other, or an allowance lowered mid-month. */
   extra_payments: number
   extra_accounts: number
@@ -224,8 +232,20 @@ export async function readBankPaymentsMonth(supabase: SupabaseClient, companyId:
   }
 }
 
+/** Orders approved and not yet sent to the bank: what waits under Betalningar, Att signera. */
+async function countWaitingBankPayments(supabase: SupabaseClient, companyId: string): Promise<number> {
+  const { count, error } = await supabase
+    .from('payment_orders')
+    .select('id', { count: 'exact', head: true })
+    .eq('company_id', companyId)
+    .eq('status', 'approved')
+    .is('provider_payment_id', null)
+  if (error) throw error
+  return count ?? 0
+}
+
 export async function getBankPaymentsUsage(supabase: SupabaseClient, companyId: string, period?: string): Promise<BankPaymentsUsage> {
-  const month = await readBankPaymentsMonth(supabase, companyId, period)
+  const [month, waiting] = await Promise.all([readBankPaymentsMonth(supabase, companyId, period), countWaitingBankPayments(supabase, companyId)])
   const paymentsSent = month.sent.length
   const accountsUsed = new Set(month.sent.map((r) => r.cash_account_id).filter((id): id is string => !!id)).size
   const included = month.included_payments
@@ -242,6 +262,7 @@ export async function getBankPaymentsUsage(supabase: SupabaseClient, companyId: 
     subscription_starting: month.subscription_starting,
     unit_price_ore: USAGE_PRICES.bank_payment.unitPriceOre ?? 0,
     remaining_payments: Math.max(0, month.cap_payments - paymentsSent),
+    payments_waiting: waiting,
     extra_payments: Math.max(0, paymentsSent - included),
     extra_accounts: Math.max(0, accountsUsed - BANK_ACCOUNTS_INCLUDED_PER_MONTH),
   }

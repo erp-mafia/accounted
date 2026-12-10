@@ -14898,11 +14898,11 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
   // remaining, requested } for the screen.
   BANK_PAYMENTS_ALLOWANCE_EXCEEDED: {
     httpStatus: 409,
-    message_sv: 'Månadens bankbetalningar som ingår är använda. Välj färre betalningar, eller begär fler under Inställningar, Kopplingar, Betalningar via banken.',
-    message_en: 'The bank payments included this month are used up. Choose fewer payments, or ask for more under Settings, Connections, Bank payments.',
+    message_sv: 'Månadens bankbetalningar som ingår är använda. Välj färre betalningar, eller öppna fler under Inställningar, Kopplingar, Betalningar via banken.',
+    message_en: 'The bank payments included this month are used up. Choose fewer payments, or open more under Settings, Connections, Bank payments.',
     remediation: {
       description:
-        'Sign at most details.remaining payments this month (details.used of details.included are used in details.period). When details.extra_offered is true and details.billed false, more cost details.unit_price_ore öre each once Accounted opens the charge: a person asks for more under Settings, Connections, Bank payments; an agent cannot open it. Otherwise ask for more there too. Payment files are not capped.',
+        'Sign at most details.remaining payments this month (details.used of details.included are used in details.period). When details.extra_offered is true and details.billed false, more cost details.unit_price_ore öre each once the charge is open: a person opens it under Settings, Connections, Bank payments (Fler betalningar), at the price stated there; an agent cannot open it. Otherwise a person asks for more there and Accounted answers. Payment files are not capped.',
     },
     thrown_message_sv: true,
   },

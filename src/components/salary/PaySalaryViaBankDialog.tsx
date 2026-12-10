@@ -325,7 +325,7 @@ export default function PaySalaryViaBankDialog({ open, onOpenChange, salaryRunId
       {preview && (
         <>
           <p className="text-xs text-muted-foreground">{t('sign_hint')}</p>
-          <BankPaymentsAllowanceLine usage={usage} count={count} canRequest onIncluded={bank.raiseIncluded} />
+          <BankPaymentsAllowanceLine usage={usage} count={count} canRequest onIncluded={bank.raiseIncluded} onOpened={bank.chargeOpened} />
         </>
       )}
     </BankPaymentDialogFrame>

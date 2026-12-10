@@ -7,18 +7,20 @@ import { requestMoreBankPayments } from '@/lib/payments/allowance'
 import { createServiceClient } from '@/lib/supabase/server'
 
 const RequestSchema = z.object({
-  /** Payments a month the company needs. */
-  monthly_payments_wanted: z.number().int().min(1).max(10000),
+  /** Payments a month the company needs: asked when the request waits for an operator, left out when the charge opens. */
+  monthly_payments_wanted: z.number().int().min(1).max(10000).nullish(),
   message: z.string().max(2000).nullish(),
 })
 
 /**
- * POST /api/payments/allowance-requests: Begär fler betalningar. Stores the
- * request and mails support with the company, the requester, this month's
- * usage and what is asked for; an operator raises the cap by hand
- * (company_bank_payment_allowances). 201 with the request id; 409
+ * POST /api/payments/allowance-requests: Fler betalningar. A company with a
+ * payer opens the charge for payments above what is included at once (the
+ * dialog stated the price; opened: true, with the month's usage after it).
+ * Otherwise the request is stored and support is mailed with the company,
+ * the requester, this month's usage and what is asked for, and an operator
+ * answers (opened: false). 201 with the request id; 409
  * BANK_PAYMENTS_ALLOWANCE_REQUEST_OPEN while an unanswered request from the
- * company is younger than a day.
+ * company is younger than a day. Cookie session only: no agent opens a charge.
  */
 export const POST = withRouteContext(
   'payments.allowance_request',
@@ -30,7 +32,7 @@ export const POST = withRouteContext(
     const outcome = await requestMoreBankPayments(
       createServiceClient(),
       { companyId, userId: user.id, email: user.email ?? null, log },
-      { monthlyPaymentsWanted: validation.data.monthly_payments_wanted, message },
+      { monthlyPaymentsWanted: validation.data.monthly_payments_wanted ?? null, message },
     )
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })

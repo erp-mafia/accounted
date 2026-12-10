@@ -15,6 +15,7 @@ import {
   PaymentsClientError,
   remainingBankPayments,
   requestMoreBankPayments,
+  roomForNewBankPayments,
   setPaymentPacks,
   type BankPaymentsAllowanceRefusal,
   type BankPaymentsUsage,
@@ -30,29 +31,51 @@ export function usageMonthName(period: string, locale: string): string {
 }
 
 /**
- * Begär fler betalningar: how many payments a month the company needs and an
- * optional message. The request is mailed to support and an operator raises
- * the cap by hand; the dialog then thanks the person and closes on their word.
+ * Fler betalningar. With `offer` (the company has a payer and the charge is
+ * not open): the dialog states what each payment above what is included
+ * costs, and the click opens the charge at once (the server checks the payer
+ * again); `onOpened` hears the month's usage after it. Without: how many
+ * payments a month the company needs and an optional message, mailed to
+ * support for an operator to answer; the dialog then thanks the person.
  */
-export function RequestMorePaymentsDialog({ included, onOpenChange }: { included?: number | null; onOpenChange: (open: boolean) => void }) {
+export function RequestMorePaymentsDialog({
+  included,
+  offer = null,
+  onOpenChange,
+  onOpened,
+}: {
+  included?: number | null
+  /** The price of a payment above what is included, when the company may open the charge itself. */
+  offer?: { unitPriceOre: number } | null
+  onOpenChange: (open: boolean) => void
+  onOpened?: (usage: BankPaymentsUsage | null) => void
+}) {
   const t = useTranslations('bank_payments_allowance')
   const locale = useLocale() as ErrorLocale
   const [wanted, setWanted] = useState('')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [sent, setSent] = useState(false)
+  const [done, setDone] = useState<'opened' | 'asked' | null>(null)
 
   const number = Number(wanted)
-  const valid = /^\d+$/.test(wanted.trim()) && number >= 1 && number <= 10000
+  const valid = offer !== null || (/^\d+$/.test(wanted.trim()) && number >= 1 && number <= 10000)
+  const price = offer ? formatCurrency(offer.unitPriceOre / 100) : null
 
   async function submit() {
     if (!valid) return
     setBusy(true)
     setError(null)
     try {
-      await requestMoreBankPayments({ monthlyPaymentsWanted: number, message: message.trim() || null })
-      setSent(true)
+      const result = await requestMoreBankPayments(
+        offer ? { monthlyPaymentsWanted: null, message: null } : { monthlyPaymentsWanted: number, message: message.trim() || null },
+      )
+      if (result.opened) {
+        setDone('opened')
+        onOpened?.(result.usage ?? null)
+      } else {
+        setDone('asked')
+      }
     } catch (err) {
       const body = err instanceof PaymentsClientError ? err.body : null
       setError(getErrorMessage(body, { locale, fallback: t('failed') }))
@@ -61,16 +84,22 @@ export function RequestMorePaymentsDialog({ included, onOpenChange }: { included
     }
   }
 
+  const description = offer
+    ? t('open_description', { included: included ?? 0, price: price ?? '' })
+    : typeof included === 'number'
+      ? t('description', { included })
+      : t('description_plain')
+
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent size="confirm">
         <DialogHeader>
-          <DialogTitle>{t('title')}</DialogTitle>
-          <DialogDescription>{typeof included === 'number' ? t('description', { included }) : t('description_plain')}</DialogDescription>
+          <DialogTitle>{offer ? t('open_title') : t('title')}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
-        {sent ? (
+        {done ? (
           <div className="space-y-4">
-            <p className="text-[13px] leading-relaxed">{t('thanks')}</p>
+            <p className="text-[13px] leading-relaxed">{done === 'opened' ? t('opened', { included: included ?? 0, price: price ?? '' }) : t('thanks')}</p>
             <DialogFooter>
               <Button onClick={() => onOpenChange(false)}>{t('close')}</Button>
             </DialogFooter>
@@ -83,29 +112,33 @@ export function RequestMorePaymentsDialog({ included, onOpenChange }: { included
               void submit()
             }}
           >
-            <label className="block space-y-2 text-[13px]">
-              <span className="text-muted-foreground">{t('wanted_label')}</span>
-              <Input
-                inputMode="numeric"
-                autoComplete="off"
-                value={wanted}
-                onChange={(e) => setWanted(e.target.value)}
-                placeholder={t('wanted_placeholder')}
-                className="w-[160px] tabular-nums"
-                aria-invalid={(wanted.trim() !== '' && !valid) || undefined}
-              />
-            </label>
-            <label className="block space-y-2 text-[13px]">
-              <span className="text-muted-foreground">{t('message_label')}</span>
-              <Textarea value={message} maxLength={MESSAGE_MAX} rows={3} onChange={(e) => setMessage(e.target.value)} placeholder={t('message_placeholder')} />
-            </label>
+            {!offer && (
+              <>
+                <label className="block space-y-2 text-[13px]">
+                  <span className="text-muted-foreground">{t('wanted_label')}</span>
+                  <Input
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={wanted}
+                    onChange={(e) => setWanted(e.target.value)}
+                    placeholder={t('wanted_placeholder')}
+                    className="w-[160px] tabular-nums"
+                    aria-invalid={(wanted.trim() !== '' && !valid) || undefined}
+                  />
+                </label>
+                <label className="block space-y-2 text-[13px]">
+                  <span className="text-muted-foreground">{t('message_label')}</span>
+                  <Textarea value={message} maxLength={MESSAGE_MAX} rows={3} onChange={(e) => setMessage(e.target.value)} placeholder={t('message_placeholder')} />
+                </label>
+              </>
+            )}
             {error && <AttnLine>{error}</AttnLine>}
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
                 {t('cancel')}
               </Button>
               <Button type="submit" loading={busy} disabled={busy || !valid}>
-                {t('send')}
+                {offer ? t('open_confirm', { price: price ?? '' }) : t('send')}
               </Button>
             </DialogFooter>
           </form>
@@ -301,6 +334,14 @@ interface BankPaymentsAllowanceLineProps {
   canRequest: boolean
   /** The cap an owner just raised by buying packs, for the dialog's own counter. */
   onIncluded?: (included: number) => void
+  /**
+   * The payments in `count` are new ones about to be prepared, not the ones
+   * waiting for a signature: the room is what remains less what already
+   * waits under Betalningar, Att signera.
+   */
+  forNewPayments?: boolean
+  /** The charge was opened from the line: the month's usage after it, when the server sent it. */
+  onOpened?: (usage: BankPaymentsUsage | null) => void
 }
 
 /**
@@ -309,13 +350,16 @@ interface BankPaymentsAllowanceLineProps {
  * than that or the server refused a signing at the cap, with Köp fler
  * betalningar for an owner who can buy packs and Begär fler for everyone else.
  */
-export function BankPaymentsAllowanceLine({ usage, count, refusal = null, canRequest, onIncluded }: BankPaymentsAllowanceLineProps) {
+export function BankPaymentsAllowanceLine({ usage, count, refusal = null, canRequest, onIncluded, forNewPayments = false, onOpened }: BankPaymentsAllowanceLineProps) {
   const t = useTranslations('bank_payments_allowance')
   const locale = useLocale()
   const [requesting, setRequesting] = useState(false)
   const [buying, setBuying] = useState(false)
 
-  const over = refusal !== null || (usage !== null && count > remainingBankPayments(usage))
+  // Payments already waiting for a signature take their room first, when these are new ones.
+  const waiting = forNewPayments && usage ? (usage.payments_waiting ?? 0) : 0
+  const room = usage ? (forNewPayments ? roomForNewBankPayments(usage) : remainingBankPayments(usage)) : 0
+  const over = refusal !== null || (usage !== null && count > room)
   // More than what is included is on offer and not open yet: the way on is to ask for it (Begär fler).
   const acceptable = (refusal ? refusal.extra_offered && !refusal.billed : usage?.extra_offered === true && !usage.billed_above_included)
   // More would be on offer with a subscription of its own: the way on is to start one.
@@ -330,7 +374,7 @@ export function BankPaymentsAllowanceLine({ usage, count, refusal = null, canReq
     !canRequest || startingSubscription
       ? undefined
       : acceptable
-        ? { label: t('request_more'), onClick: () => setRequesting(true) }
+        ? { label: t('open_more'), onClick: () => setRequesting(true) }
         : needsSubscription
           ? { label: t('start_subscription'), href: '/settings/billing' }
           : packs === null
@@ -348,8 +392,13 @@ export function BankPaymentsAllowanceLine({ usage, count, refusal = null, canReq
         }}
       />
     ) : requesting ? (
-    <RequestMorePaymentsDialog included={refusal?.included ?? usage?.included_payments ?? null} onOpenChange={setRequesting} />
-  ) : null
+      <RequestMorePaymentsDialog
+        included={refusal?.included ?? usage?.included_payments ?? null}
+        offer={acceptable ? { unitPriceOre } : null}
+        onOpenChange={setRequesting}
+        onOpened={onOpened}
+      />
+    ) : null
 
   if (refusal) {
     const month = usageMonthName(refusal.period, locale)
@@ -382,8 +431,19 @@ export function BankPaymentsAllowanceLine({ usage, count, refusal = null, canReq
   const remaining = remainingBankPayments(usage)
   const month = usageMonthName(usage.period, locale)
   const cap = usage.cap_payments ?? usage.included_payments
-  if (count > remaining) {
+  if (count > room) {
     const price = formatCurrency(unitPriceOre / 100)
+    // What is left goes to the payments waiting for a signature: say so, and where they are.
+    if (waiting > 0 && count <= remaining) {
+      return (
+        <>
+          <AttnLine action={acceptable && action ? action : canRequest ? { label: t('to_sign_link'), href: '/payments' } : undefined}>
+            {room > 0 ? t('waiting_room', { waiting, room, month }) : t('waiting_fills', { waiting, month })}
+          </AttnLine>
+          {dialog}
+        </>
+      )
+    }
     return (
       <>
         <AttnLine action={action}>
@@ -393,8 +453,8 @@ export function BankPaymentsAllowanceLine({ usage, count, refusal = null, canReq
             ? t('subscription_starting_none_left', { used: usage.payments_sent, included: usage.included_payments, month, price })
             : needsSubscription
             ? t('subscription_none_left', { used: usage.payments_sent, included: usage.included_payments, month, price })
-            : remaining > 0
-              ? t('too_many', { remaining, included: cap, month })
+            : room > 0
+              ? t('too_many', { remaining: room, included: cap, month })
               : t('none_left', { included: cap, month })}
         </AttnLine>
         {dialog}

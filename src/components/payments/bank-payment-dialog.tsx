@@ -112,7 +112,11 @@ export function useBankPaymentDialog(
   // Packs bought from the allowance line raise the cap now: the counter and
   // the over-the-cap gate follow without a second read.
   const raiseIncluded = useCallback((included: number) => setUsage((current) => withIncludedPayments(current, included)), [])
-  return { availability, usage, raiseIncluded, accountId, setAccountId, payableAccounts, account, primaryAccount, unsupportedBank, readiness, verificationLine, fail }
+  // The charge opened from the allowance line: the server's usage after it replaces the read one.
+  const chargeOpened = useCallback((next: BankPaymentsUsage | null) => {
+    if (next) setUsage(next)
+  }, [])
+  return { availability, usage, raiseIncluded, chargeOpened, accountId, setAccountId, payableAccounts, account, primaryAccount, unsupportedBank, readiness, verificationLine, fail }
 }
 
 /**

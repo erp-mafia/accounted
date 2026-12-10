@@ -10,8 +10,10 @@
  *   values ('<company>', '<kind>', <price in öre>, <included>, '<operator user id>');
  *
  * An open row covers the price it was given at or lower: a price raised
- * since needs a new row. No route writes it: neither the company nor an
- * agent opens a charge itself.
+ * since needs a new row. Bank payments are the exception to the operator:
+ * a company with a payer opens that charge itself under Fler betalningar,
+ * at the price the dialog states (lib/payments/allowance.ts). No route
+ * opens any other kind, and no agent opens one.
  *
  * Imports only the registry, so the payments cap (lib/payments/usage.ts) can
  * read it without a cycle.

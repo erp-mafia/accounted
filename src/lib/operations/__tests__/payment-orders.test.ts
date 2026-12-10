@@ -628,6 +628,7 @@ describe('payments.usage', () => {
       subscription_starting: false,
       unit_price_ore: 200,
       remaining_payments: 8,
+      payments_waiting: 0,
       extra_payments: 0,
       extra_accounts: 0,
     })

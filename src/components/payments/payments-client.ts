@@ -294,9 +294,9 @@ export interface BankPaymentsUsage {
   included_accounts: number
   /** The hard stop. Absent from servers before usage billing (then included_payments). */
   cap_payments?: number
-  /** Whether payments above included_payments can be accepted at unit_price_ore. */
+  /** Whether payments above included_payments are offered at unit_price_ore: the company has a payer, so Fler betalningar opens them. */
   extra_offered?: boolean
-  /** Whether an admin accepted them: payments above included_payments are billed instead of refused. */
+  /** Whether the charge is open: payments above included_payments are billed instead of refused. */
   billed_above_included?: boolean
   /** Whether more would be offered with a subscription of its own: the company has none. */
   subscription_required?: boolean
@@ -306,6 +306,8 @@ export interface BankPaymentsUsage {
   unit_price_ore?: number
   /** Payments the month still takes. Absent from servers before the cap. */
   remaining_payments?: number
+  /** Approved and waiting for a signature (Att signera). Absent from servers before it was counted: read as 0. */
+  payments_waiting?: number
   extra_payments: number
   extra_accounts: number
 }
@@ -317,6 +319,15 @@ export function fetchBankPaymentsUsage(period?: string): Promise<BankPaymentsUsa
 /** What the month still takes, from a usage answer of any server version. */
 export function remainingBankPayments(usage: BankPaymentsUsage): number {
   return usage.remaining_payments ?? Math.max(0, usage.included_payments - usage.payments_sent)
+}
+
+/**
+ * Room for NEW payments this month: what remains, less the payments already
+ * approved and waiting for a signature, which take their room when they are
+ * signed. The signing of those very payments reads remainingBankPayments.
+ */
+export function roomForNewBankPayments(usage: BankPaymentsUsage): number {
+  return Math.max(0, remainingBankPayments(usage) - (usage.payments_waiting ?? 0))
 }
 
 /** A usage read before packs were bought, with the cap they raised it to (null stays null). */
@@ -388,9 +399,22 @@ export function setPaymentPacks(packs: number): Promise<PaymentPacksSet> {
   return send<PaymentPacksSet>('/api/billing/payment-packs', { method: 'POST', body: JSON.stringify({ packs }) })
 }
 
-/** Begär fler betalningar (POST /api/payments/allowance-requests): support is mailed, an operator answers. */
-export function requestMoreBankPayments(input: { monthlyPaymentsWanted: number; message: string | null }): Promise<{ request_id: string; created_at: string }> {
-  return send<{ request_id: string; created_at: string }>('/api/payments/allowance-requests', {
+/** What Fler betalningar did: opened the charge at once (with the month's usage after it), or sent a request an operator answers. */
+export interface BankPaymentsMoreResult {
+  request_id: string
+  created_at: string
+  /** Absent from servers before the charge could open itself: read as a request. */
+  opened?: boolean
+  usage?: BankPaymentsUsage
+}
+
+/**
+ * Fler betalningar (POST /api/payments/allowance-requests): a company with a
+ * payer opens the charge at the price the dialog stated; any other company's
+ * request is mailed to support and an operator answers.
+ */
+export function requestMoreBankPayments(input: { monthlyPaymentsWanted: number | null; message: string | null }): Promise<BankPaymentsMoreResult> {
+  return send<BankPaymentsMoreResult>('/api/payments/allowance-requests', {
     method: 'POST',
     body: JSON.stringify({ monthly_payments_wanted: input.monthlyPaymentsWanted, message: input.message }),
   })

@@ -4,9 +4,11 @@
  * before anything is sent to the provider, and a person can ask for more.
  * Once payments above the allowance are offered at the unit price (usage.ts,
  * bankPaymentsBilled), the refusal at the allowance says so and points to
- * Begär fler; once an operator opens the charge for the company
+ * Fler betalningar; once the charge is open for the company
  * (lib/usage/consent.ts) the cap is the safety ceiling and the allowance is
- * what the month includes.
+ * what the month includes. A company with a payer opens the charge itself,
+ * at the price the dialog states (requestMoreBankPayments); a company
+ * without one asks, and an operator answers.
  *
  * The cap is read where the counter is (usage.ts): the orders that reached
  * the provider this Stockholm month against the company's allowance
@@ -21,7 +23,7 @@ import { getEmailService } from '@/lib/email/service'
 import { getSupportRecipientEmail } from '@/lib/support'
 import { getBranding } from '@/lib/branding/service'
 import { formatOre, USAGE_PRICES } from '@/lib/usage/kinds'
-import { currentUsagePeriod, getBankPaymentsUsage, readBankPaymentsMonth } from './usage'
+import { currentUsagePeriod, getBankPaymentsUsage, readBankPaymentsMonth, type BankPaymentsUsage } from './usage'
 
 type Refusal = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -75,8 +77,8 @@ export function allowanceExceededMessage(details: BankPaymentsAllowanceDetails):
   }
   if (details.extra_offered && !details.billed) {
     const head = `Ni har använt ${details.used} av ${details.included} betalningar som ingår i ${month}. Fler kostar ${formatOre(details.unit_price_ore)} st.`
-    const where = 'under Inställningar, Kopplingar, Betalningar via banken, så öppnar vi.'
-    return details.remaining <= 0 ? `${head} Begär fler ${where}` : `${head} Välj högst ${details.remaining} ${noun}, eller begär fler ${where}`
+    const where = 'under Inställningar, Kopplingar, Betalningar via banken.'
+    return details.remaining <= 0 ? `${head} Öppna fler ${where}` : `${head} Välj högst ${details.remaining} ${noun}, eller öppna fler ${where}`
   }
   const head = details.billed
     ? `Ni har skickat ${details.used} betalningar i ${month}, och taket är ${details.cap} i månaden.`
@@ -124,7 +126,7 @@ export async function bankPaymentsAllowanceRefusal(
   return { ok: false, code: 'BANK_PAYMENTS_ALLOWANCE_EXCEEDED', details: { ...details }, messageSv: allowanceExceededMessage(details) }
 }
 
-/** One open request per company per day: the operators answer by hand. */
+/** One open request per company per day: the operators answer the ones a company cannot open itself. */
 export const ALLOWANCE_REQUEST_WINDOW_MS = 24 * 60 * 60 * 1000
 
 export interface AllowanceRequestInput {
@@ -136,6 +138,14 @@ export interface AllowanceRequestInput {
 export interface AllowanceRequestCreated {
   request_id: string
   created_at: string
+  /**
+   * Whether the charge for payments above what is included opened at once:
+   * the company has a payer, so the person accepted the price the dialog
+   * stated. False when the request waits for an operator.
+   */
+  opened: boolean
+  /** The month's usage after the charge opened, for the screen that asked; absent when nothing opened. */
+  usage?: BankPaymentsUsage
 }
 
 function escapeHtml(value: string): string {
@@ -143,13 +153,19 @@ function escapeHtml(value: string): string {
 }
 
 /**
- * Begär fler betalningar: stores the request and mails support with what an
+ * Fler betalningar. A company with a payer (lib/usage/paying.ts) opens the
+ * charge for payments above what is included at once: the dialog stated the
+ * price, and the click is the acceptance (openBankPaymentsCharge). The
+ * request is still stored, handled, and support gets a notice. A company
+ * without a payer, or one whose charge is already open (it is at the safety
+ * ceiling), asks: the request is stored and support is mailed with what an
  * operator needs to decide (company, org number, who asked, this month's
- * usage, the number wanted and the message). Written as the service role:
- * a browser session cannot write the table. Refused while the company has
- * an open request younger than a day. When the mail cannot be sent the row
- * is removed again, so the person can try later instead of waiting on a
- * request nobody saw.
+ * usage, the number wanted and the message), refused while the company has
+ * an open request younger than a day. Written as the service role: a
+ * browser session cannot write either table. When the mail of a request
+ * cannot be sent the row is removed again, so the person can try later
+ * instead of waiting on a request nobody saw; the notice of an opened charge
+ * is best effort, since nothing waits on it.
  */
 export async function requestMoreBankPayments(
   service: SupabaseClient,
@@ -157,6 +173,9 @@ export async function requestMoreBankPayments(
   input: AllowanceRequestInput,
   now: Date = new Date(),
 ): Promise<OperationOutcome<AllowanceRequestCreated>> {
+  const usage = await getBankPaymentsUsage(service, actor.companyId)
+  if (usage.extra_offered && !usage.billed_above_included) return openBankPaymentsCharge(service, actor, input, usage, now)
+
   const since = new Date(now.getTime() - ALLOWANCE_REQUEST_WINDOW_MS).toISOString()
   const { data: open, error: openError } = await service
     .from('bank_payment_allowance_requests')
@@ -176,9 +195,7 @@ export async function requestMoreBankPayments(
     return { ok: false, code: 'BANK_PAYMENTS_ALLOWANCE_REQUEST_NOT_SENT' }
   }
 
-  const usage = await getBankPaymentsUsage(service, actor.companyId)
-  const { data: company } = await service.from('companies').select('name, org_number').eq('id', actor.companyId).maybeSingle()
-  const companyRow = (company ?? null) as { name: string | null; org_number: string | null } | null
+  const companyRow = await readCompanyLabel(service, actor.companyId)
 
   const { data: inserted, error: insertError } = await service
     .from('bank_payment_allowance_requests')
@@ -193,33 +210,9 @@ export async function requestMoreBankPayments(
   if (insertError) throw insertError
   const row = inserted as { id: string; created_at: string }
 
-  const lines: Array<[string, string]> = [
-    ['Företag', companyRow?.name ?? '(namn saknas)'],
-    ['Organisationsnummer', companyRow?.org_number ?? '(saknas)'],
-    ['Företags-id', actor.companyId],
-    ['Begärt av', actor.email ?? actor.userId],
-    [`Använt ${usage.period}`, `${usage.payments_sent} av ${usage.included_payments}`],
-    ['Önskat per månad', input.monthlyPaymentsWanted === null ? '(inte angivet)' : String(input.monthlyPaymentsWanted)],
-    ['Förfrågan', row.id],
-  ]
-  const message = input.message ?? ''
-  // While bank payments are billed per unit, the answer is to open the charge, not to raise the cap.
-  const footer = usage.extra_offered
-    ? 'Öppna styckavgiften för företaget och sätt handled_at på förfrågan: ' +
-      `insert into usage_consents (company_id, kind, unit_price_ore, included, accepted_by) values ('${actor.companyId}', 'bank_payment', ${usage.unit_price_ore}, ${usage.included_payments}, '<din user id>');`
-    : 'Höj taket i company_bank_payment_allowances och sätt handled_at på förfrågan.'
-  const text = `${lines.map(([label, value]) => `${label}: ${value}`).join('\n')}${message ? `\n\nMeddelande:\n${message}` : ''}\n\n${footer}`
-  const html = `${lines.map(([label, value]) => `<p><strong>${escapeHtml(label)}:</strong> ${escapeHtml(value)}</p>`).join('')}${
-    message ? `<hr /><p><strong>Meddelande:</strong></p><p>${escapeHtml(message).replace(/\n/g, '<br />')}</p>` : ''
-  }<hr /><p>${escapeHtml(footer)}</p>`
-
-  const result = await emailService.sendEmail({
-    to: getSupportRecipientEmail(),
-    subject: `[${getBranding().appName.toLowerCase()} bankbetalningar] Fler betalningar: ${companyRow?.name ?? actor.companyId}`,
-    html,
-    text,
-    replyTo: actor.email ?? undefined,
-  })
+  // Asked, not opened: no payer (a subscription is needed first), or the charge is open and the safety ceiling is reached.
+  const footer = 'Höj taket i company_bank_payment_allowances och sätt handled_at på förfrågan.'
+  const result = await emailService.sendEmail(allowanceMail(actor, companyRow, usage, input, row.id, footer, 'Fler betalningar'))
   if (!result.success) {
     actor.log.error('bank payment allowance request mail failed', new Error(result.error ?? 'unknown'), { requestId: row.id })
     const { error: removeError } = await service.from('bank_payment_allowance_requests').delete().eq('id', row.id).eq('company_id', actor.companyId)
@@ -227,5 +220,115 @@ export async function requestMoreBankPayments(
     return { ok: false, code: 'BANK_PAYMENTS_ALLOWANCE_REQUEST_NOT_SENT' }
   }
   actor.log.info('bank payment allowance request sent', { requestId: row.id, messageId: result.messageId })
-  return { ok: true, data: { request_id: row.id, created_at: row.created_at }, created: true }
+  return { ok: true, data: { request_id: row.id, created_at: row.created_at, opened: false }, created: true }
+}
+
+/**
+ * Opens the charge for a company with a payer: the company's usage_consents
+ * row at today's price and what the month includes, accepted by the person
+ * who clicked. An open row at an older, lower price (one that no longer
+ * covers today's) is closed first: one open row per company and kind. The
+ * request is stored as handled, together with any earlier one still open,
+ * and support gets a notice.
+ */
+async function openBankPaymentsCharge(
+  service: SupabaseClient,
+  actor: { companyId: string; userId: string; email: string | null; log: Logger },
+  input: AllowanceRequestInput,
+  usage: BankPaymentsUsage,
+  now: Date,
+): Promise<OperationOutcome<AllowanceRequestCreated>> {
+  const at = now.toISOString()
+  const { error: closeError } = await service
+    .from('usage_consents')
+    .update({ revoked_at: at, revoked_by: actor.userId })
+    .eq('company_id', actor.companyId)
+    .eq('kind', 'bank_payment')
+    .is('revoked_at', null)
+  if (closeError) throw closeError
+  const { error: consentError } = await service.from('usage_consents').insert({
+    company_id: actor.companyId,
+    kind: 'bank_payment',
+    unit_price_ore: usage.unit_price_ore,
+    included: usage.included_payments,
+    accepted_by: actor.userId,
+    accepted_at: at,
+  })
+  if (consentError) throw consentError
+
+  const { error: handledError } = await service
+    .from('bank_payment_allowance_requests')
+    .update({ handled_at: at })
+    .eq('company_id', actor.companyId)
+    .is('handled_at', null)
+  if (handledError) throw handledError
+  const { data: inserted, error: insertError } = await service
+    .from('bank_payment_allowance_requests')
+    .insert({
+      company_id: actor.companyId,
+      requested_by: actor.userId,
+      monthly_payments_wanted: input.monthlyPaymentsWanted,
+      message: input.message,
+      created_at: at,
+      handled_at: at,
+    })
+    .select('id, created_at')
+    .single()
+  if (insertError) throw insertError
+  const row = inserted as { id: string; created_at: string }
+  actor.log.info('bank payment charge opened', { requestId: row.id, unitPriceOre: usage.unit_price_ore, included: usage.included_payments })
+
+  // A notice, not a question: the charge is open whatever happens to the mail.
+  try {
+    const emailService = await getEmailService()
+    if (emailService.isConfigured()) {
+      const companyRow = await readCompanyLabel(service, actor.companyId)
+      const footer = `Avgiften öppnades direkt: ${formatOre(usage.unit_price_ore)} st över ${usage.included_payments} i månaden. Inget att göra.`
+      const result = await emailService.sendEmail(allowanceMail(actor, companyRow, usage, input, row.id, footer, 'Fler betalningar öppnade'))
+      if (!result.success) actor.log.warn('bank payment charge notice not sent', { requestId: row.id, error: result.error ?? 'unknown' })
+    }
+  } catch (error) {
+    actor.log.warn('bank payment charge notice not sent', { requestId: row.id, error: error instanceof Error ? error.message : String(error) })
+  }
+
+  const after = await getBankPaymentsUsage(service, actor.companyId)
+  return { ok: true, data: { request_id: row.id, created_at: row.created_at, opened: true, usage: after }, created: true }
+}
+
+async function readCompanyLabel(service: SupabaseClient, companyId: string): Promise<{ name: string | null; org_number: string | null } | null> {
+  const { data } = await service.from('companies').select('name, org_number').eq('id', companyId).maybeSingle()
+  return (data ?? null) as { name: string | null; org_number: string | null } | null
+}
+
+/** The mail to support about a request: who, which company, the month so far, what was asked, and what to do. */
+function allowanceMail(
+  actor: { companyId: string; userId: string; email: string | null },
+  companyRow: { name: string | null; org_number: string | null } | null,
+  usage: BankPaymentsUsage,
+  input: AllowanceRequestInput,
+  requestId: string,
+  footer: string,
+  what: string,
+) {
+  const lines: Array<[string, string]> = [
+    ['Företag', companyRow?.name ?? '(namn saknas)'],
+    ['Organisationsnummer', companyRow?.org_number ?? '(saknas)'],
+    ['Företags-id', actor.companyId],
+    ['Begärt av', actor.email ?? actor.userId],
+    [`Använt ${usage.period}`, `${usage.payments_sent} av ${usage.included_payments}`],
+    ['Önskat per månad', input.monthlyPaymentsWanted === null ? '(inte angivet)' : String(input.monthlyPaymentsWanted)],
+    ['Förfrågan', requestId],
+  ]
+  const message = input.message ?? ''
+  const text = `${lines.map(([label, value]) => `${label}: ${value}`).join('\n')}${message ? `\n\nMeddelande:\n${message}` : ''}\n\n${footer}`
+  const html = `${lines.map(([label, value]) => `<p><strong>${escapeHtml(label)}:</strong> ${escapeHtml(value)}</p>`).join('')}${
+    message ? `<hr /><p><strong>Meddelande:</strong></p><p>${escapeHtml(message).replace(/\n/g, '<br />')}</p>` : ''
+  }<hr /><p>${escapeHtml(footer)}</p>`
+  return {
+    to: getSupportRecipientEmail(),
+    subject: `[${getBranding().appName.toLowerCase()} bankbetalningar] ${what}: ${companyRow?.name ?? actor.companyId}`,
+    html,
+    text,
+    replyTo: actor.email ?? undefined,
+  }
 }

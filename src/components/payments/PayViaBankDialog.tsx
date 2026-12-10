@@ -32,7 +32,7 @@ import {
   type CreditorLookupResult,
   type PaymentOrder,
   type PreparedPreview,
-  remainingBankPayments,
+  roomForNewBankPayments,
 } from './payments-client'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 
@@ -118,7 +118,7 @@ function skippedFromError(error: unknown): Skipped | null {
 
 export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoiceLabelById, onDone, bankAppQr = null }: PayViaBankDialogProps) {
   const t = useTranslations('bank_payments')
-  const { availability, usage, raiseIncluded, accountId, setAccountId, payableAccounts, account, unsupportedBank, verificationLine, fail } =
+  const { availability, usage, raiseIncluded, chargeOpened, accountId, setAccountId, payableAccounts, account, unsupportedBank, verificationLine, fail } =
     useBankPaymentDialog(open)
 
   const [phase, setPhase] = useState<Phase>('preview')
@@ -168,9 +168,10 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
   }, [open, accountId, executionDate, invoiceKey, phase])
 
   const lines = preview?.lines ?? []
-  // More invoices than the month's cap still takes: nothing is prepared or
-  // approved that could not go to the bank this month.
-  const overCap = usage !== null && lines.length > remainingBankPayments(usage)
+  // More invoices than the month's cap still takes, after the payments
+  // already waiting for a signature: nothing is prepared or approved that
+  // could not go to the bank this month.
+  const overCap = usage !== null && lines.length > roomForNewBankPayments(usage)
   // Each line beside what its invoice document states (the dry run carries it).
   const payments = useMemo(
     () => (preview?.lines ?? []).map((line) => paymentFromPreviewLine(line, invoiceLabelById?.get(line.supplier_invoice_id))),
@@ -472,7 +473,7 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
                 <p className="text-xs text-muted-foreground">{t('replaces_drafts', { count: preview.replaces_drafts })}</p>
               )}
               {lines.length > 0 && <p className="text-xs text-muted-foreground">{t('sign_hint')}</p>}
-              {lines.length > 0 && <BankPaymentsAllowanceLine usage={usage} count={lines.length} canRequest onIncluded={raiseIncluded} />}
+              {lines.length > 0 && <BankPaymentsAllowanceLine usage={usage} count={lines.length} canRequest forNewPayments onIncluded={raiseIncluded} onOpened={chargeOpened} />}
             </BankPaymentAccountGate>
             <BankAppQrDisclosure qr={bankAppQr} />
             <DialogFooter>
