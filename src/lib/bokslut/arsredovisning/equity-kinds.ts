@@ -4,6 +4,8 @@
  * request schemas can name the kinds without loading the specification
  * builder (and the ledger reads behind it).
  */
+import { sumOre } from '@/lib/money'
+
 /**
  * Movement kinds, stable keys (P3 maps them to taxonomy concepts). The group
  * is the K3 6.3 letter the kind answers.
@@ -126,6 +128,42 @@ export function equityBalanceLabel(row: 'opening' | 'closing', rowLabels?: Equit
 }
 
 /**
+ * K3's eget kapital matrix (forandring-eget-kapital-k3-k3k-20211031-ab,
+ * sheet K3 ÅR) adjusts the opening balance before the year's changes: under
+ * Justering av ingående balans the Effekt av byte av redovisningsprincip and
+ * the Effekt av rättelse av fel, the effects K3 6.3 b asks the specification
+ * for ("Effekterna av retroaktiv tillämpning och effekten av rättelse av fel
+ * enligt kapitel 10"), then Justerad ingående balans. These are the kinds,
+ * in the matrix's order. The first K3 year after K2 has one, its transition
+ * verifikat (K3_TRANSITION_KIND): K3 35.11 books the differences "direkt
+ * mot eget kapital i ingångsbalansräkningen". A K2 table has no such rows
+ * and prints the kinds among the year's changes.
+ */
+export const K3_OPENING_ADJUSTMENT_KINDS: readonly EquityMovementKind[] = ['andrad_redovisningsprincip', 'rattelse_av_fel']
+
+/**
+ * The rows around them, as the K3 element list names them
+ * (k3-ab-arsredovisning-2021-10-31, Förändringar i eget kapital: the
+ * presentation concepts ForandringEgetKapital<Post>JusteringarIngaendeBalansAbstract
+ * and the facts ForandringEgetKapitalJusterad<Post>). The matrix sheet heads
+ * the first one in the plural.
+ */
+export const K3_OPENING_ADJUSTMENT_ROWS = {
+  heading: 'Justering av ingående balans',
+  adjusted: 'Justerad ingående balans',
+} as const
+
+/** The kinds a table with these row labels prints as opening adjustments: K3's, none otherwise. */
+export function equityOpeningAdjustmentKinds(rowLabels?: EquityRowLabels): readonly EquityMovementKind[] {
+  return rowLabels === 'k3' ? K3_OPENING_ADJUSTMENT_KINDS : []
+}
+
+/** Justerad ingående balans of a post or of the total: the opening balance plus the opening adjustments. */
+export function adjustedOpeningBalance(opening: number, movements: Partial<Record<string, number>>): number {
+  return sumOre([opening, ...K3_OPENING_ADJUSTMENT_KINDS.map((kind) => movements[kind] ?? 0)])
+}
+
+/**
  * Kinds only a K3 specification has (rowLabels 'k3'): the K2 taxonomy's
  * mapping has no row for them, so a K2 report keeps them in omföring and
  * övriga förändringar as it always has, and ignores a user's choice of one.
@@ -148,6 +186,21 @@ export const K3_ONLY_KINDS: ReadonlySet<EquityMovementKind> = new Set<EquityMove
  * Förändringar i eget kapital).
  */
 export const EQUITY_REQUIREMENT_ID = 'fb.eget_kapital'
+
+/**
+ * The kind of the transition verifikat of the first K3 year after K2 (K3
+ * kapitel 35, k3_transitions.journal_entry_id): the books say what it is, so
+ * no user choice replaces it. K3 35.11: the differences between the
+ * principles applied before and K3's "redovisas direkt mot eget kapital i
+ * ingångsbalansräkningen", whose items K3 35.8 asks "med retroaktiv
+ * tillämpning av redovisningsprinciper och värderingsregler i detta allmänna
+ * råd" (kommentar: "som om denna princip alltid hade tillämpats (se kapitel
+ * 10)"). K3 6.3 b asks the specification for "Effekterna av retroaktiv
+ * tillämpning", which K3's eget kapital matrix shows under Justering av
+ * ingående balans as Effekt av byte av redovisningsprincip
+ * (ForandringEgetKapital<Post>EffektByteRedovisningsprincip).
+ */
+export const K3_TRANSITION_KIND: EquityMovementKind = 'andrad_redovisningsprincip'
 
 /**
  * Kinds the user may assign to an equity verifikat

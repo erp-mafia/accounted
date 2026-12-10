@@ -140,12 +140,12 @@ export function EquityTable({
             return (
               <tr key={row.key} className={closing ? 'border-t-total font-medium text-strong' : 'border-b-hairline'}>
                 <td className="px-3 py-2">{row.label}</td>
-                {row.cells.map((cell, i) => (
-                  <td key={table.columns[i]?.concept ?? i} className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
-                    {formatRowAmount(cell)}
+                {table.columns.map((column, i) => (
+                  <td key={column.concept} className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                    {row.is_heading ? null : formatRowAmount(row.cells[i])}
                   </td>
                 ))}
-                <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{formatRowAmount(row.total)}</td>
+                <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{row.is_heading ? null : formatRowAmount(row.total)}</td>
               </tr>
             )
           })}

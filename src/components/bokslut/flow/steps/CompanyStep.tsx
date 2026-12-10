@@ -24,6 +24,7 @@ import {
   type CompanyQuestionKey,
 } from '@/lib/bokslut/arsredovisning/flow/company-questions'
 import { isOutsideSupportCode } from '@/lib/bokslut/arsredovisning/flow/issues'
+import { k3TransitionHref } from '@/lib/bokslut/k3-transition/transition'
 import { AUDITOR_OPINIONS } from '@/lib/bokslut/arsredovisning/workflow-schemas'
 import { parseDecimalInput } from '@/lib/money'
 import { cn } from '@/lib/utils'
@@ -162,7 +163,7 @@ export function CompanyStep() {
   const lockTitle = canWrite ? undefined : lockedTitle
   const company = report.company
   const office = company.registered_office?.trim() ?? ''
-  // K3: the previous year's framework as Accounted records it (model.ts, k3PreviousYear). A
+  // K3: the previous year's framework as Accounted records it (k3-first-year.ts, k3PreviousYear). A
   // record it relies on decides the first K3 year, so it is shown, not asked; "no earlier
   // report" is offered only while Accounted holds no earlier year, and an earlier answer of it
   // reads as unanswered then, since the check reads it as unknown (k3FirstYearStatus).
@@ -206,6 +207,11 @@ export function CompanyStep() {
     // year's SIE4 with them settles it (company-questions.ts). Unreadable figures have no action.
     if (code === 'AR-K3-SIZE-UNKNOWN' && sieImportSettlesSize(previousYear)) {
       return { label: t('action_sie_import'), href: SIE_IMPORT_HREF }
+    }
+    // The first K3 year after K2 waits for its transition to K3, made in the year's bokslut
+    // (Kontroll, the transition card).
+    if (code === 'AR-K3-TRANSITION-MISSING') {
+      return { label: t('action_k3_transition'), href: k3TransitionHref(report.fiscal_period.id) }
     }
     if (code.startsWith('AR-FISCAL-PERIOD-')) return { label: t('action_fiscal_year'), href: FISCAL_YEAR_SETTINGS }
     // Every other K2 finding on this step is a reason the company may not use K2.

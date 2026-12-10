@@ -43,6 +43,23 @@ vi.mock('@/lib/bokslut/bank-rows-booked-twice', () => ({
 vi.mock('@/lib/bokslut/enskild-firma/ef-declaration-preview', () => ({
   computeEfDeclarationPreview: vi.fn(),
 }))
+// The year's framework and the first-K3-year decision are read in the
+// database (covered in k3-first-year.test.ts); here every year is K2 unless a
+// test says otherwise.
+const frameworkMock = vi.fn()
+vi.mock('@/lib/bokslut/framework-for-year', () => ({
+  frameworkForYear: (...args: unknown[]) => frameworkMock(...args),
+}))
+const k3FirstYearMock = vi.fn()
+vi.mock('@/lib/bokslut/arsredovisning/k3-first-year', () => ({
+  loadK3FirstYearTransition: (...args: unknown[]) => k3FirstYearMock(...args),
+}))
+// What the K3 årsredovisning would refuse in the year's deferred tax, read
+// in the database (covered in k3-first-year-deferred-tax.test.ts).
+const k3DeferredTaxMock = vi.fn()
+vi.mock('@/lib/bokslut/arsredovisning/k3-deferred-tax', () => ({
+  loadK3DeferredTaxRefusals: (...args: unknown[]) => k3DeferredTaxMock(...args),
+}))
 
 import { buildBokslutReadinessReport } from '../readiness-aggregator'
 import { computeEfDeclarationPreview } from '@/lib/bokslut/enskild-firma/ef-declaration-preview'
@@ -50,6 +67,9 @@ import { validateYearEndReadiness } from '@/lib/core/bookkeeping/year-end-servic
 import { getReconciliationStatus } from '@/lib/reconciliation/bank-reconciliation'
 import { generateARReconciliation } from '@/lib/reports/ar-reconciliation'
 import { generateReconciliation as generateAPReconciliation } from '@/lib/reports/supplier-reconciliation'
+import { k3DeferredTaxIssues, k3TransitionIssue } from '@/lib/bokslut/arsredovisning/eligibility'
+import type { K3DeferredTaxState } from '@/lib/bokslut/arsredovisning/k3-deferred-tax'
+import type { K3TransitionForYear } from '@/lib/bokslut/k3-transition/transition-service'
 
 const CASH_ACCOUNT_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 
@@ -179,6 +199,9 @@ beforeEach(() => {
   // Default: clean tie-outs. Individual tests override to simulate mismatches.
   vi.mocked(generateARReconciliation).mockResolvedValue(AR_CLEAN)
   vi.mocked(generateAPReconciliation).mockResolvedValue(AP_CLEAN)
+  frameworkMock.mockResolvedValue('k2')
+  k3FirstYearMock.mockResolvedValue({ firstYear: 'not_first', transition: null, issue: null })
+  k3DeferredTaxMock.mockResolvedValue([])
 })
 
 describe('buildBokslutReadinessReport', () => {
@@ -751,5 +774,206 @@ describe('buildBokslutReadinessReport: bank rows booked twice', () => {
     expect(failed.reminders.find((r) => r.code === 'bank_row_booked_twice')).toBeUndefined()
     expect(failed.ready).toBe(none.ready)
     expect(failed.reconciliation).toEqual(none.reconciliation)
+  })
+})
+
+describe('buildBokslutReadinessReport: the transition to K3', () => {
+  const supabase = (period: typeof PERIOD = PERIOD) =>
+    makeSupabase({ period: { data: period, error: null }, settings: { data: { entity_type: 'aktiebolag' }, error: null } })
+  const transition = (overrides: Partial<K3TransitionForYear>): K3TransitionForYear => ({
+    this_year: true,
+    earlier: false,
+    year_name: null,
+    committed: false,
+    journal_entry_id: null,
+    voucher_date: null,
+    transition_date: '2026-01-01',
+    deferred_tax_relief: false,
+    relief_rules: [],
+    changed_principles: '',
+    ...overrides,
+  })
+  // The decision as the årsredovisning reads it (eligibility.ts).
+  const afterK2 = (made: K3TransitionForYear | null) => ({ firstYear: 'after_k2', transition: made, issue: k3TransitionIssue(made) })
+  const reminderOf = (report: Awaited<ReturnType<typeof buildBokslutReadinessReport>>) =>
+    report.reminders.find((r) => r.code === 'k3_transition_missing')
+
+  beforeEach(() => {
+    vi.mocked(validateYearEndReadiness).mockResolvedValue(baseValidation())
+    vi.mocked(getReconciliationStatus).mockResolvedValue(RECON_CLEAN as never)
+    listAccountsMock.mockResolvedValue([])
+    frameworkMock.mockResolvedValue('k3')
+  })
+
+  it('warns first, with the way to the transition card, when a first K3 year after K2 has no booked transition', async () => {
+    k3FirstYearMock.mockResolvedValueOnce(afterK2(null))
+
+    const report = await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1')
+
+    expect(report.reminders[0]).toEqual({
+      code: 'k3_transition_missing',
+      severity: 'warning',
+      message:
+        'Föregående räkenskapsår upprättades enligt K2, så det här är första året bolaget tillämpar K3. Övergången till K3 (K3 kapitel 35) är inte gjord för året. Bokför övergången innan räkenskapsåret stängs: årsredovisningen enligt K3 kräver den.',
+      href: '/bookkeeping/year-end?period=fp-1#k3-overgang',
+    })
+    expect(frameworkMock).toHaveBeenCalledWith(expect.anything(), 'company-1', 'fp-1')
+    expect(k3FirstYearMock).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      expect.objectContaining({ id: 'fp-1', period_start: PERIOD.period_start }),
+    )
+    // A warning, never a blocker.
+    expect(report.ready).toBe(true)
+    expect(report.blockers).toEqual([])
+  })
+
+  it('says so of a transition started but not booked, and how to move one made on another year', async () => {
+    k3FirstYearMock.mockResolvedValueOnce(afterK2(transition({})))
+    const started = reminderOf(await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1'))
+    expect(started?.message).toMatch(/är påbörjad men inte bokförd\. Bokför övergången innan räkenskapsåret stängs/)
+
+    k3FirstYearMock.mockResolvedValueOnce(afterK2(transition({ this_year: false, year_name: '2026', committed: true })))
+    const elsewhere = reminderOf(await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1'))
+    expect(elsewhere?.message).toMatch(/registrerad för räkenskapsåret 2026, inte för det här\. Övergången görs för det första året/)
+    expect(elsewhere?.message).toMatch(/Ta bort den i det årets bokslut/)
+    expect(elsewhere?.message?.endsWith('årsredovisningen enligt K3 kräver den.')).toBe(true)
+  })
+
+  it('says of a transition whose voucher is dated another day since that it is reversed and booked again', async () => {
+    k3FirstYearMock.mockResolvedValueOnce(afterK2(transition({ committed: true, journal_entry_id: 'je-k3', voucher_date: '2026-07-01' })))
+    const moved = reminderOf(await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1'))
+    expect(moved).toEqual({
+      code: 'k3_transition_missing',
+      severity: 'warning',
+      message:
+        'Föregående räkenskapsår upprättades enligt K2, så det här är första året bolaget tillämpar K3. Övergången till K3 (K3 kapitel 35) är bokförd med ett verifikat daterat 2026-07-01, men övergången görs per räkenskapsårets första dag, 2026-01-01 (K3 punkt 35.7 andra stycket). Ett verifikat med ett annat datum redovisas inte som en justering av ingående balans. Vänd verifikatet med storno och bokför sedan övergången på nytt i bokslutet, steg Kontroll. Bokför övergången innan räkenskapsåret stängs: årsredovisningen enligt K3 kräver den.',
+      href: '/bookkeeping/year-end?period=fp-1#k3-overgang',
+    })
+  })
+
+  it('stays silent once the transition is booked, outside a first year after K2, and on a return to K3', async () => {
+    k3FirstYearMock.mockResolvedValueOnce(afterK2(transition({ committed: true })))
+    expect(reminderOf(await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1'))).toBeUndefined()
+
+    k3FirstYearMock.mockResolvedValueOnce({ firstYear: 'not_first', transition: null, issue: null })
+    expect(reminderOf(await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1'))).toBeUndefined()
+
+    // Made on an earlier year: outside what Accounted supports, which the årsredovisning says.
+    k3FirstYearMock.mockResolvedValueOnce(afterK2(transition({ this_year: false, earlier: true, year_name: '2023', committed: true })))
+    expect(reminderOf(await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1'))).toBeUndefined()
+  })
+
+  it('reads nothing for a K2 year or a closed year, and a failed read costs only the reminder', async () => {
+    frameworkMock.mockResolvedValueOnce('k2')
+    expect(reminderOf(await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1'))).toBeUndefined()
+    expect(k3FirstYearMock).not.toHaveBeenCalled()
+
+    const closed = await buildBokslutReadinessReport(supabase({ ...PERIOD, is_closed: true }), 'company-1', 'user-1', 'fp-1')
+    expect(reminderOf(closed)).toBeUndefined()
+    expect(k3FirstYearMock).not.toHaveBeenCalled()
+
+    k3FirstYearMock.mockRejectedValueOnce(new Error('down'))
+    const failed = await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1')
+    expect(reminderOf(failed)).toBeUndefined()
+    expect(failed.ready).toBe(true)
+  })
+})
+
+describe('buildBokslutReadinessReport: the deferred tax of a K3 year', () => {
+  const supabase = (period: typeof PERIOD = PERIOD) =>
+    makeSupabase({ period: { data: period, error: null }, settings: { data: { entity_type: 'aktiebolag' }, error: null } })
+  // The decision as the årsredovisning reads it (eligibility.ts): the
+  // transition's 20 600 kr on 2240 and no inputs saved for the year.
+  const notComputed: K3DeferredTaxState = {
+    balanceSheet: { liability: 20_600, asset: 0 },
+    basis: 'none',
+    computed: 0,
+    access: { lockedThrough: null, year: null },
+    withoutTaxPlan: [],
+    laterTaxPlan: [],
+  }
+  const refusalsOf = (deferredTax: K3DeferredTaxState) =>
+    k3DeferredTaxIssues({ has_other_temporary_differences: false }, { deferredTax, temporaryDifferenceHints: [] })
+  const reminderOf = (report: Awaited<ReturnType<typeof buildBokslutReadinessReport>>) =>
+    report.reminders.find((r) => r.code === 'k3_deferred_tax')
+
+  beforeEach(() => {
+    vi.mocked(validateYearEndReadiness).mockResolvedValue(baseValidation())
+    vi.mocked(getReconciliationStatus).mockResolvedValue(RECON_CLEAN as never)
+    listAccountsMock.mockResolvedValue([])
+    frameworkMock.mockResolvedValue('k3')
+  })
+
+  it('warns after the transition with what the årsredovisning would refuse and how the step answers it, reading the framework once', async () => {
+    const [refusal] = refusalsOf(notComputed)
+    k3FirstYearMock.mockResolvedValueOnce({ firstYear: 'after_k2', transition: null, issue: k3TransitionIssue(null) })
+    k3DeferredTaxMock.mockResolvedValueOnce([refusal])
+
+    const report = await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1')
+
+    expect(report.reminders.map((r) => r.code).slice(0, 2)).toEqual(['k3_transition_missing', 'k3_deferred_tax'])
+    expect(reminderOf(report)).toEqual({
+      code: 'k3_deferred_tax',
+      severity: 'warning',
+      message: `${refusal.message} ${refusal.remediation} Gör det innan räkenskapsåret stängs: årsredovisningen enligt K3 kräver det.`,
+    })
+    expect(refusal.code).toBe('AR-K3-DEFERRED-TAX-NOT-COMPUTED')
+    expect(reminderOf(report)?.message).toMatch(/under Uppskjuten skatt i steget Dispositioner/)
+    expect(k3DeferredTaxMock).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      expect.objectContaining({ id: 'fp-1', period_start: PERIOD.period_start, period_end: PERIOD.period_end }),
+    )
+    expect(frameworkMock).toHaveBeenCalledTimes(1)
+    // A warning, never a blocker.
+    expect(report.ready).toBe(true)
+    expect(report.blockers).toEqual([])
+  })
+
+  it('says before the close posts it that a first K3 year under the 35.27 relief carrying deferred tax is outside what Accounted supports', async () => {
+    // Computed on the balansdag and not posted yet, a building without a tax
+    // plan besides: the year is not asked to compute or post its deferred tax.
+    const computedOnly: K3DeferredTaxState = {
+      ...notComputed, balanceSheet: { liability: 0, asset: 0 }, basis: 'inputs', computed: 18_540, withoutTaxPlan: ['Kontorshuset'],
+    }
+    const relief = {
+      this_year: true, earlier: false, year_name: null, committed: true, journal_entry_id: null, voucher_date: null, transition_date: '2026-01-01', deferred_tax_relief: true,
+    }
+    const refusals = k3DeferredTaxIssues({ has_other_temporary_differences: true }, { deferredTax: computedOnly, temporaryDifferenceHints: [], transition: relief })
+    expect(refusals.map((refusal) => refusal.code)).toEqual(['AR-K3-DEFERRED-TAX-RELIEF-UNSUPPORTED'])
+    const [outside] = refusals
+    k3DeferredTaxMock.mockResolvedValueOnce(refusals)
+
+    const report = await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1')
+
+    // Nothing in the bokslut answers it: the close is told what it would post, not asked to do it first.
+    expect(reminderOf(report)?.message).toBe(
+      `${outside.message} ${outside.remediation} Ta ställning till det innan räkenskapsåret stängs: bokslutet föreslår årets uppskjutna skatt i steget Dispositioner och bokför den över resultaträkningen.`,
+    )
+    expect(reminderOf(report)?.message).not.toMatch(/kräver det/)
+    expect(report.ready).toBe(true)
+    expect(report.blockers).toEqual([])
+  })
+
+  it('stays silent when nothing would be refused, reads nothing for a K2 year or a closed year, and a failed read costs only the reminder', async () => {
+    expect(reminderOf(await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1'))).toBeUndefined()
+
+    k3DeferredTaxMock.mockClear()
+    k3DeferredTaxMock.mockResolvedValue(refusalsOf(notComputed))
+    frameworkMock.mockResolvedValueOnce('k2')
+    expect(reminderOf(await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1'))).toBeUndefined()
+    expect(k3DeferredTaxMock).not.toHaveBeenCalled()
+
+    const closed = await buildBokslutReadinessReport(supabase({ ...PERIOD, is_closed: true }), 'company-1', 'user-1', 'fp-1')
+    expect(reminderOf(closed)).toBeUndefined()
+    const locked = await buildBokslutReadinessReport(supabase({ ...PERIOD, locked_at: '2026-03-01T00:00:00Z' } as never), 'company-1', 'user-1', 'fp-1')
+    expect(reminderOf(locked)).toBeUndefined()
+    expect(k3DeferredTaxMock).not.toHaveBeenCalled()
+
+    k3DeferredTaxMock.mockRejectedValueOnce(new Error('down'))
+    const failed = await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1')
+    expect(reminderOf(failed)).toBeUndefined()
+    expect(failed.ready).toBe(true)
   })
 })

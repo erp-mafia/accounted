@@ -6,7 +6,8 @@
 import { describe, expect, it } from 'vitest'
 import { cashFlowKronor } from '@/lib/bokslut/ixbrl/k3-cash-flow-kronor'
 import { cashFlowYear, makeFullCashFlowStatement } from '@/lib/bokslut/ixbrl/__tests__/cash-flow-fixtures'
-import { applyCashFlowOmission, applyK3Disclosures, k3FirstYearStatus, k3PreviousYear } from '../model'
+import { applyCashFlowOmission, applyK3Disclosures } from '../model'
+import { k3FirstYearStatus, k3PreviousYear } from '../k3-first-year'
 import type { buildArsredovisningData, K3BuildContext } from '../build-data'
 import { emptyAnnualReportProfile, type AnnualReportEligibilityResult } from '../compliance-types'
 import type { DisclosureFacts } from '../disclosures'
@@ -210,6 +211,50 @@ describe('applyK3Disclosures', () => {
       [14, 'Rättelse av fel'],
     ])
     expect(value.noter.find((note) => note.title === 'Rättelse av fel')?.body).toBe('Ett fel har rättats.')
+  })
+
+  it('prints the note on the first K3 year after K2 where the element list has it: after the jämförelsetal, before the avskrivningar', () => {
+    const value = report()
+    value.noter = [
+      { number: 1, title: 'Redovisnings- och värderingsprinciper', body: 'Årsredovisningen är upprättad enligt K3.', key: 'redovisningsprinciper' },
+      { number: 2, title: 'Avskrivningar', body: 'Byggnader skrivs av på 50 år.' },
+      { number: 3, title: 'Medelantal anställda', body: '2' },
+    ]
+    const transition = {
+      this_year: true,
+      earlier: false,
+      year_name: null,
+      committed: true,
+      journal_entry_id: 'je-k3',
+      voucher_date: '2026-01-01',
+      transition_date: '2026-01-01',
+      deferred_tax_relief: false,
+      relief_rules: [],
+      changed_principles: 'Byggnader skrivs av per komponent.',
+    }
+    applyK3Disclosures(
+      value,
+      {
+        facts: { ...facts, transition },
+        answers: {
+          'pr.varulager': { choice: 'fifo' },
+          'not.jamforelsetal': { applies: true, text: 'Jämförelsebeloppet har anpassats.' },
+        },
+        previousYear: { ...previousYear, framework: 'k2' },
+        deferredTax,
+      },
+      eligibility('smaller'),
+      profile,
+      'after_k2',
+    )
+    expect(value.noter.map((note) => [note.number, note.title])).toEqual([
+      [1, 'Redovisnings- och värderingsprinciper'],
+      [2, 'Jämförelsetal'],
+      [3, 'Första gången K3 tillämpas'],
+      [4, 'Avskrivningar'],
+      [5, 'Medelantal anställda'],
+    ])
+    expect(value.noter[2].concept).toBe('RedovisningsprinciperUpplysningForstaTillampningK3')
   })
 
   it('carries each principle and note with its taxonomy concept, the text unchanged', () => {

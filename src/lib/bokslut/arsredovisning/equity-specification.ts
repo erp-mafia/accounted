@@ -63,8 +63,11 @@ export {
 import {
   EQUITY_MOVEMENT_KINDS,
   K3_ONLY_KINDS,
+  K3_OPENING_ADJUSTMENT_ROWS,
+  adjustedOpeningBalance,
   equityBalanceLabel,
   equityMovementLabel,
+  equityOpeningAdjustmentKinds,
   k3MatrixRefuses,
   type EquityMovementKind,
   type EquityRowLabels,
@@ -173,6 +176,12 @@ export interface EquityEntry {
   source_type: string | null
   reverses_id: string | null
   lines: Array<{ account_number: string; debit: number; credit: number }>
+  /**
+   * The kind the books record for the verifikat (the K3 transition,
+   * K3_TRANSITION_KIND): it is read as that kind, and no user choice
+   * replaces it.
+   */
+  recorded_kind?: EquityMovementKind
 }
 
 export interface EquityYearInput {
@@ -759,19 +768,27 @@ export function computeEquitySpecificationYear(
   const ordered = [...input.entries].sort((a, b) =>
     a.reverses_id && !b.reverses_id ? 1 : !a.reverses_id && b.reverses_id ? -1 : a.entry_date.localeCompare(b.entry_date),
   )
+  const recordedEntries = new Set(input.entries.flatMap((entry) => (entry.recorded_kind ? [entry.id] : [])))
   for (const entry of ordered) {
     const analysis = analyse(entry, posts)
     if (!analysis) continue
     const chosen = overrides[entry.id]
-    let userKind = chosen && (k3 || !K3_ONLY_KINDS.has(chosen)) ? chosen : undefined
     // K3: a storno that undoes its verifikat exactly takes its movements,
     // negated, kind by kind (a year-end transfer can be two of the matrix's rows).
     const reversed = entry.reverses_id ? partsByEntry.get(entry.reverses_id) : undefined
+    // A kind the books record is the verifikat's, whatever the user chose, and
+    // so is the exact storno's of such a verifikat: a choice saved on the storno
+    // would leave the pair apart, one movement on each of two rows.
+    const recorded = entry.recorded_kind
+    const undoesRecorded = Boolean(
+      entry.reverses_id && recordedEntries.has(entry.reverses_id) && reversed && mirrors(analysis, reversed),
+    )
+    let userKind = !recorded && !undoesRecorded && chosen && (k3 || !K3_ONLY_KINDS.has(chosen)) ? chosen : undefined
     const partsAs = (kind: EquityMovementKind | undefined): EntryPart[] =>
       k3 && !kind && reversed && mirrors(analysis, reversed)
         ? reversed.map((part) => ({ ...part, amount: roundOre(-part.amount) }))
         : classifyEntry(analysis, kind ?? (entry.reverses_id ? kindByEntry.get(entry.reverses_id) ?? null : null), k3)
-    let parts = partsAs(userKind)
+    let parts = partsAs(recorded ?? userKind)
     const storno = Boolean(entry.reverses_id)
     const lossCover = k3 && !storno && isLossCoverTransfer(analysis)
     // K3: a choice the matrix cannot show is refused where it is applied,
@@ -1373,12 +1390,14 @@ export function balanceFileEquityIssues(spec: EquitySpecification | null | undef
 // ─── Presentation ──────────────────────────────────────────────────────────
 
 export interface EquityTableRow {
-  key: 'opening' | 'closing' | EquityMovementKind
+  key: 'opening' | 'opening_adjustments' | 'adjusted_opening' | 'closing' | EquityMovementKind
   label: string
-  /** One cell per column, then the total. */
+  /** One cell per column, then the total. None on a heading. */
   cells: number[]
   total: number
   is_total: boolean
+  /** A heading without figures: K3's Justering av ingående balans. */
+  is_heading?: true
 }
 
 export interface EquityTable {
@@ -1392,7 +1411,10 @@ export interface EquityTable {
  * the opening balance through each kind to the closing balance. Shared by
  * the K2 and K3 PDFs and the in-app preview so they cannot differ; the row
  * labels are the regelverk's (equityMovementLabel, equityBalanceLabel), the
- * general ones when the specification names none (row_labels).
+ * general ones when the specification names none (row_labels). A K3 year
+ * with an opening adjustment prints it under Justering av ingående balans,
+ * then Justerad ingående balans, before the year's changes
+ * (K3_OPENING_ADJUSTMENT_KINDS).
  */
 export function equitySpecificationTable(year: EquitySpecificationYear, rowLabels?: EquityRowLabels): EquityTable {
   const columns = year.posts.map((post) => ({ concept: post.concept, label: post.label }))
@@ -1405,11 +1427,29 @@ export function equitySpecificationTable(year: EquitySpecificationYear, rowLabel
       is_total: true,
     },
   ]
+  const movementRow = (kind: EquityMovementKind): EquityTableRow[] => {
+    const total = year.totals.movements[kind]
+    const cells = year.posts.map((post) => post.movements[kind] ?? 0)
+    if (total === undefined && cells.every((cell) => isZeroOre(cell))) return []
+    return [{ key: kind, label: equityMovementLabel(kind, rowLabels), cells, total: total ?? 0, is_total: false }]
+  }
+  const adjustmentKinds = equityOpeningAdjustmentKinds(rowLabels)
+  const adjustments = adjustmentKinds.flatMap(movementRow)
+  if (adjustments.length > 0) {
+    rows.push(
+      { key: 'opening_adjustments', label: K3_OPENING_ADJUSTMENT_ROWS.heading, cells: [], total: 0, is_total: false, is_heading: true },
+      ...adjustments,
+      {
+        key: 'adjusted_opening',
+        label: K3_OPENING_ADJUSTMENT_ROWS.adjusted,
+        cells: year.posts.map((post) => adjustedOpeningBalance(post.opening, post.movements)),
+        total: adjustedOpeningBalance(year.totals.opening, year.totals.movements),
+        is_total: true,
+      },
+    )
+  }
   for (const info of EQUITY_MOVEMENT_KINDS) {
-    const total = year.totals.movements[info.kind]
-    const cells = year.posts.map((post) => post.movements[info.kind] ?? 0)
-    if (total === undefined && cells.every((cell) => isZeroOre(cell))) continue
-    rows.push({ key: info.kind, label: equityMovementLabel(info.kind, rowLabels), cells, total: total ?? 0, is_total: false })
+    if (!adjustmentKinds.includes(info.kind)) rows.push(...movementRow(info.kind))
   }
   rows.push({
     key: 'closing',
@@ -1608,6 +1648,8 @@ export async function loadEquitySpecification(
     balanceSheet: EquityBalanceSheet
     currentYearDerived?: boolean
     overrides?: EquityMovementOverrides
+    /** The kind the books record for a verifikat, if any (EquityEntry.recorded_kind). */
+    recordedKind?: (entry: EquityEntry) => EquityMovementKind | undefined
     placement?: EquitySpecification['placement']
     rowLabels?: EquitySpecification['row_labels']
     comment?: string | null
@@ -1644,7 +1686,10 @@ export async function loadEquitySpecification(
     period_start: year.period.period_start,
     period_end: year.period.period_end,
     tbRows: year.tbRows,
-    entries,
+    entries: entries.map((entry) => {
+      const recorded = input.recordedKind?.(entry)
+      return recorded ? { ...entry, recorded_kind: recorded } : entry
+    }),
     ...(year.balanceFile ? { balanceFile: year.balanceFile } : {}),
   })
   return buildEquitySpecification({

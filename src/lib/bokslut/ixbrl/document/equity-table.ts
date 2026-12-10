@@ -7,9 +7,17 @@
  * the document decides which concepts exist, and a figure without a concept,
  * or one that moves the other way than its concept says (on a K3 table also
  * a decrease in a cell K3's matrix takes increases only in, k3MatrixRefuses),
- * prints untagged with a warning.
+ * prints untagged with a warning. A K3 table prints the year's opening
+ * adjustments first, under Justering av ingående balans, and tags the
+ * Justerad ingående balans that follows (K3_OPENING_ADJUSTMENT_KINDS).
  */
-import { equityBalanceLabel, k3MatrixRefuses } from '@/lib/bokslut/arsredovisning/equity-kinds'
+import {
+  K3_OPENING_ADJUSTMENT_ROWS,
+  adjustedOpeningBalance,
+  equityBalanceLabel,
+  equityOpeningAdjustmentKinds,
+  k3MatrixRefuses,
+} from '@/lib/bokslut/arsredovisning/equity-kinds'
 import { getConcept, type TaxonomyRegistry } from '../taxonomy/registry'
 import type { K3EquityInput } from '../types'
 import type { FactWriter } from './ix'
@@ -189,9 +197,9 @@ export function renderEquityTable(
   }
 
   const untagged = new Set<string>()
-  for (const { kind, label } of equity.kinds) {
+  const movementRow = (kind: string, label: string): string | null => {
     const amounts = posts.map((post) => post.movements[kind] ?? 0)
-    if (amounts.every((amount) => amount === 0)) continue
+    if (amounts.every((amount) => amount === 0)) return null
     const suffix = FSCIE_MOVEMENT[kind] ?? (k3 ? K3_FSCIE_MOVEMENT[kind] : undefined) ?? null
     const irregular = k3 ? K3_IRREGULAR_CONCEPTS[kind] : undefined
     const conceptOf = (postKey: string | undefined): string | null =>
@@ -216,7 +224,45 @@ export function renderEquityTable(
     const sum = amounts.reduce((a, b) => a + b, 0)
     const totalFact = tagged(irregular?.Totalt ?? (suffix ? `ForandringEgetKapitalTotalt${suffix}` : null), sum)
     if (totalFact === null) untagged.add(`${label} (totalt)`)
-    rows.push(el('tr', {}, el('th', {}, escapeText(label)) + cells.join('') + td(totalFact ?? signedSek(sum))))
+    return el('tr', {}, el('th', {}, escapeText(label)) + cells.join('') + td(totalFact ?? signedSek(sum)))
+  }
+
+  // K3: the opening adjustments under their heading (a presentation row of
+  // the taxonomy, ForandringEgetKapital<Post>JusteringarIngaendeBalansAbstract,
+  // with no facts), then Justerad ingående balans
+  // (ForandringEgetKapitalJusterad<Post>, an instant), both at the year's
+  // start as the adjustments are.
+  const adjustmentKinds: readonly string[] = equityOpeningAdjustmentKinds(equity.rowLabels)
+  const labels = new Map(equity.kinds.map(({ kind, label }) => [kind, label]))
+  const adjustments = adjustmentKinds.flatMap((kind) => {
+    const label = labels.get(kind)
+    const row = label === undefined ? null : movementRow(kind, label)
+    return row === null ? [] : [row]
+  })
+  if (adjustments.length > 0) {
+    const { heading, adjusted } = K3_OPENING_ADJUSTMENT_ROWS
+    const balanceFact = (concept: string | null, amount: number): string | null =>
+      concept && opening && getConcept(registry, concept) ? writer.money(concept, opening, amount) : null
+    const adjustedOf = (post: (typeof posts)[number]) => adjustedOpeningBalance(post.opening, post.movements)
+    const cells = posts.map((post) => {
+      const postKey = FSCIE_POST_KEY[post.concept]
+      const fact = balanceFact(postKey ? `ForandringEgetKapitalJusterad${postKey}` : null, adjustedOf(post))
+      if (fact === null) untagged.add(`${adjusted} (${post.label})`)
+      return td(fact ?? signedSek(adjustedOf(post)))
+    })
+    const sum = total(adjustedOf)
+    const totalFact = balanceFact('ForandringEgetKapitalJusteradTotalt', sum)
+    if (totalFact === null) untagged.add(`${adjusted} (totalt)`)
+    rows.push(
+      el('tr', {}, el('th', {}, escapeText(heading)) + posts.map(() => td('')).join('') + td('')),
+      ...adjustments,
+      el('tr', { class: 'subtotal' }, el('th', {}, escapeText(adjusted)) + cells.join('') + td(totalFact ?? signedSek(sum))),
+    )
+  }
+  for (const { kind, label } of equity.kinds) {
+    if (adjustmentKinds.includes(kind)) continue
+    const row = movementRow(kind, label)
+    if (row !== null) rows.push(row)
   }
   if (untagged.size > 0) {
     warnings.push(

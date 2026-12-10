@@ -20,11 +20,11 @@ import {
 import { k3ArsredovisningReleasedFor } from './k3-release'
 import { orderK3Notes } from './k3-note-order'
 import { currentConceptTexts, noteBodyOf } from './note-concept-texts'
-import type { K3PreviousYear, NoteEntry } from './types'
-import type { PreviousYearFramework } from '@/lib/company/accounting-framework'
+import type { NoteEntry } from './types'
 import { listSignatureRequests } from './signature-service'
 import { getAnnualReportProfile } from './profile-service'
-import { evaluateAnnualReportEligibility, type PreviousYearGap } from './eligibility'
+import { evaluateAnnualReportEligibility } from './eligibility'
+import { k3FirstYearStatus, k3PreviousYear } from './k3-first-year'
 import {
   validateAnnualReportCompleteness,
   validateStatementIntegrity,
@@ -158,49 +158,6 @@ export function applyCashFlowOmission(
 }
 
 /**
- * What Accounted holds about the year before a K3 year: whether it holds
- * that year at all, the framework its årsredovisning was prepared under
- * when the per-year record can be relied on (an election, or a year that
- * followed its own previous year), and why that year gives no figures of its
- * own when it does not (build-data.ts). Steg 1 asks the previous framework
- * only when the record does not decide, offers "no earlier report" only when
- * no earlier year is held, and offers the way out of a size that the
- * previous year's figures cannot give.
- */
-export function k3PreviousYear(
-  previousYear: PreviousYearFramework,
-  hasPreviousPeriod: boolean,
-  figuresGap: PreviousYearGap | null = null,
-): K3PreviousYear {
-  return {
-    held: Boolean(previousYear.fiscal_period_id) || hasPreviousPeriod,
-    recorded_framework:
-      previousYear.fiscal_period_id && previousYear.reliable && previousYear.framework ? previousYear.framework : null,
-    figures_gap: figuresGap,
-  }
-}
-
-/**
- * Whether this is the company's first K3 year (K3 35.3). The per-year
- * framework record wins when it can be relied on; otherwise the profile
- * answer decides, and a contradiction (no previous report although
- * Accounted holds a previous year) or no answer is unknown.
- */
-export function k3FirstYearStatus(input: {
-  previousYear: PreviousYearFramework
-  hasPreviousPeriod: boolean
-  profileAnswer: AnnualReportProfile['previous_year_framework']
-}): K3FirstYearStatus {
-  const { profileAnswer } = input
-  const { held, recorded_framework: recorded } = k3PreviousYear(input.previousYear, input.hasPreviousPeriod)
-  if (recorded) return recorded === 'k3' ? 'not_first' : 'after_k2'
-  if (profileAnswer === 'k3') return 'not_first'
-  if (profileAnswer === 'k2') return 'after_k2'
-  if (profileAnswer === 'none') return held ? 'unknown' : 'new_company'
-  return 'unknown'
-}
-
-/**
  * The K3 disclosure matrix, applied once the size class is known: the
  * evaluation the completeness check and the editor read, the
  * förvaltningsberättelse sections, the principle paragraphs (appended to
@@ -328,7 +285,15 @@ export async function buildCanonicalAnnualReport(
     profile,
     metrics,
     ...(k3 && firstYear && signals
-      ? { k3: { firstYear, temporaryDifferenceHints: signals.hints, previousYearGap: k3.previousYearGap ?? null, deferredTax: k3.deferredTax } }
+      ? {
+          k3: {
+            firstYear,
+            temporaryDifferenceHints: signals.hints,
+            previousYearGap: k3.previousYearGap ?? null,
+            deferredTax: k3.deferredTax,
+            transition: k3.facts.transition ?? null,
+          },
+        }
       : {}),
   })
   applyCashFlowOmission(report, eligibility, metrics, profile)

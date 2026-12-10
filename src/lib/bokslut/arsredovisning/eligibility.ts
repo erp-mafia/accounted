@@ -16,6 +16,7 @@ import type {
   AnnualReportProfile,
   AnnualReportSizeMetrics,
 } from './compliance-types'
+import type { K3TransitionForYear } from '@/lib/bokslut/k3-transition/transition-service'
 import type { K3FirstYearStatus } from './disclosures/types'
 import type { K3DeferredTaxState, K3DeferredTaxStepAccess } from './k3-deferred-tax'
 import {
@@ -164,6 +165,15 @@ export interface K3ScopeInput {
   previousYearGap?: PreviousYearGap | null
   /** The deferred tax in the balance sheet against the year-end's own computation. */
   deferredTax: K3DeferredTaxState
+  /**
+   * The company's transition to K3 (K3 kapitel 35) as this year reads it
+   * (facts.ts transition); null when none is started. Absent reads as none,
+   * so a first K3 year after K2 fails closed.
+   */
+  transition?: Pick<
+    K3TransitionForYear,
+    'this_year' | 'earlier' | 'year_name' | 'committed' | 'journal_entry_id' | 'voucher_date' | 'transition_date' | 'deferred_tax_relief'
+  > | null
 }
 
 export interface EvaluateAnnualReportEligibilityInput {
@@ -180,7 +190,7 @@ export interface EvaluateAnnualReportEligibilityInput {
 /**
  * AR-K3-SIZE-UNKNOWN for a year whose previous year gives no figures, worded
  * for the reason. Only a year with no previous year in Accounted can be the
- * company's first (model.ts k3FirstYearStatus), so only 'missing' offers that
+ * company's first (k3-first-year.ts k3FirstYearStatus), so only 'missing' offers that
  * answer: a previous year without figures of its own does not clear the
  * question, and figures that could not be read are read again.
  */
@@ -208,9 +218,72 @@ const PREVIOUS_YEAR_WITHOUT_FIGURES: Record<'missing' | PreviousYearGap, { reaso
 }
 
 /**
+ * A first K3 year after K2 (K3 35.3) is prepared on the company's transition
+ * to K3 committed on it (K3 kapitel 35): the voucher on the year's first day
+ * that makes the opening balance a K3 balance sheet (35.5-35.11, the
+ * transition date of a mindre företag that does not restate its
+ * comparatives being that day, 35.7 andra stycket), and the facts its note
+ * states (35.31, 35.33). Not started, not booked (a storno of its voucher
+ * opens it again) or made on another year, the year waits for it
+ * (AR-K3-TRANSITION-MISSING); it is made in the bokslut's Kontroll step.
+ * Booked, its voucher counts only on the transition date: one dated another
+ * day since (an inline rättelse of its date) is no adjustment of the
+ * opening balance (35.11), and the year waits for it to be reversed and the
+ * transition booked again. One committed with nothing to book has no
+ * voucher, and stands.
+ * A transition committed on an earlier year means the company went back to
+ * K2 and now applies K3 again (35.1 andra stycket), which Accounted does not
+ * support: the transition is made once per company (k3_transitions).
+ *
+ * Null when the transition is booked for the year. The one decision behind
+ * both codes: the årsredovisning blocks on it (k3ScopeIssues) and the
+ * bokslut warns on it before the close (k3-first-year.ts).
+ */
+export function k3TransitionIssue(
+  transition:
+    | Pick<K3TransitionForYear, 'this_year' | 'earlier' | 'year_name' | 'committed' | 'journal_entry_id' | 'voucher_date' | 'transition_date'>
+    | null
+    | undefined,
+): AnnualReportComplianceIssue | null {
+  const firstYear = 'Föregående räkenskapsår upprättades enligt K2, så det här är första året bolaget tillämpar K3.'
+  if (transition?.this_year && transition.committed) {
+    if (transition.journal_entry_id === null || transition.voucher_date === transition.transition_date) return null
+    const dated = transition.voucher_date ? ` daterat ${transition.voucher_date}` : ''
+    const firstDay = transition.transition_date ? `, ${transition.transition_date}` : ''
+    return issue(
+      'AR-K3-TRANSITION-MISSING',
+      `${firstYear} Övergången till K3 (K3 kapitel 35) är bokförd med ett verifikat${dated}, men övergången görs per räkenskapsårets första dag${firstDay} (K3 punkt 35.7 andra stycket). Ett verifikat med ett annat datum redovisas inte som en justering av ingående balans.`,
+      'Vänd verifikatet med storno och bokför sedan övergången på nytt i bokslutet, steg Kontroll.',
+    )
+  }
+  const otherYear = transition?.year_name ? `räkenskapsåret ${transition.year_name}` : 'ett annat räkenskapsår'
+  if (transition && !transition.this_year && transition.earlier && transition.committed) {
+    return issue(
+      'AR-K3-FIRST-YEAR-UNSUPPORTED',
+      `Föregående räkenskapsår upprättades enligt K2, men bolaget gick över till K3 redan ${otherYear}. Att tillämpa K3 på nytt efter K2 (K3 punkt 35.1 andra stycket) stöder Accounted inte: övergången till K3 görs en gång per bolag.`,
+      'Upprätta årsredovisningen med redovisningskonsult eller revisor.',
+    )
+  }
+  if (transition && !transition.this_year) {
+    return issue(
+      'AR-K3-TRANSITION-MISSING',
+      `${firstYear} Övergången till K3 (K3 kapitel 35) är registrerad för ${otherYear}, inte för det här.`,
+      'Övergången görs för det första året bolaget tillämpar K3. Ta bort den i det årets bokslut, steg Kontroll (en bokförd övergång återförs först), och gör den sedan för det här räkenskapsåret.',
+    )
+  }
+  return issue(
+    'AR-K3-TRANSITION-MISSING',
+    transition
+      ? `${firstYear} Övergången till K3 (K3 kapitel 35) är påbörjad men inte bokförd.`
+      : `${firstYear} Övergången till K3 (K3 kapitel 35) är inte gjord för året.`,
+    'Gör övergången i bokslutet, steg Kontroll, och bokför den. Ett räkenskapsår som redan är stängt öppnas först under Inställningar > Bokföring > Räkenskapsår.',
+  )
+}
+
+/**
  * The scope Accounted's K3 document covers: a mindre aktiebolag (K3 for
- * större företag is not built), a year that is not the first K3 year after
- * K2 (K3 kapitel 35: the transition is not built), and uppskjuten skatt the
+ * större företag is not built), a first K3 year after K2 only with its
+ * transition to K3 committed on it (K3 kapitel 35), and uppskjuten skatt the
  * year-end computed on the temporary differences and underskottsavdrag (K3
  * 29.14, 29.19), which is what the document's principle states
  * (k3-noter-builder.ts K3_DEFERRED_TAX_PRINCIPLE). Everything outside it
@@ -283,13 +356,8 @@ function k3ScopeIssues(
 
   const firstYear = k3?.firstYear ?? 'unknown'
   if (firstYear === 'after_k2') {
-    issues.push(
-      issue(
-        'AR-K3-FIRST-YEAR-UNSUPPORTED',
-        'Föregående räkenskapsår upprättades enligt K2, så det här är första året bolaget tillämpar K3. Övergången kräver omräkning av ingångsbalansen och jämförelsetalen och särskilda noter (K3 kapitel 35), som Accounted ännu inte stöder.',
-        'Upprätta årsredovisningen för övergångsåret med redovisningskonsult eller revisor.',
-      ),
-    )
+    const transitionIssue = k3TransitionIssue(k3?.transition ?? null)
+    if (transitionIssue) issues.push(transitionIssue)
   } else if (firstYear === 'unknown') {
     issues.push(
       issue(
@@ -413,25 +481,57 @@ function throughTheStep(
  *     reaches, has a temporary difference nobody computed: an error. A
  *     year no plan can reach any more was declared without one, its book
  *     depreciation the deduction, and is not held to it, also once it is
- *     opened again (realPropertyAwaitingTaxPlan).
+ *     opened again (realPropertyAwaitingTaxPlan);
+ *   - a first K3 year whose transition chose the relief in 35.27 ("En
+ *     uppskjuten skatteskuld eller en uppskjuten skattefordran ... behöver
+ *     inte redovisas i ingångsbalansräkningen, om uppgifterna inte kan tas
+ *     fram utan oskälig kostnad") and that carries deferred tax all the same,
+ *     on the balance sheet or in what the step computes: the year is outside
+ *     what Accounted supports, and is not asked to compute or post its
+ *     deferred tax. Whether that deferred tax goes through the
+ *     result on the first balansdag (29.22: "Förändringar i uppskjuten
+ *     skatteskuld eller uppskjuten skattefordran ska redovisas i
+ *     resultaträkningen om inte förändringen är hänförlig till en post som
+ *     redovisas i eget kapital") or against equity as a transition
+ *     difference (35.11) the text does not settle.
  * Inputs that compute to nothing pass with a yes: an underskott not judged
  * usable carries no skattefordran (29.29). In a year that does not take the
  * step now, the way out names each gate and who opens it. An unanswered
  * question stays a blocker, with the hints to check. Without the K3 inputs
  * only the profile is read: AR-K3-FIRST-YEAR-UNKNOWN already fails the year
- * closed.
+ * closed. A first K3 year after K2 is held the same way: its balance sheet
+ * carries the transition's opening deferred tax as well, which the step
+ * measures the year's change from (k3-deferred-tax.ts).
  */
 function deferredTaxIssues(
   issues: AnnualReportComplianceIssue[],
-  profile: AnnualReportProfile,
-  k3: K3ScopeInput | undefined,
+  profile: Pick<AnnualReportProfile, 'has_other_temporary_differences'>,
+  k3: Pick<K3ScopeInput, 'deferredTax' | 'temporaryDifferenceHints' | 'transition'> | undefined,
 ): void {
   const deferredTax = k3?.deferredTax
   const yes = profile.has_other_temporary_differences === true
   if (deferredTax) {
     // Either post counts on its own: the two can net to nothing.
     const holds = Math.abs(deferredTax.balanceSheet.liability) >= 0.005 || Math.abs(deferredTax.balanceSheet.asset) >= 0.005
-    if (deferredTax.basis === 'none' && (holds || yes)) {
+    const transition = k3?.transition
+    // Outside what Accounted supports, the year is not asked to compute or
+    // post its deferred tax: that posting is the reading the text leaves open.
+    const underRelief = Boolean(
+      transition?.this_year && transition.deferred_tax_relief && (holds || Math.abs(deferredTax.computed) >= 0.005),
+    )
+    if (underRelief) {
+      issues.push(
+        issue(
+          'AR-K3-DEFERRED-TAX-RELIEF-UNSUPPORTED',
+          `Vid övergången till K3 har lättnadsregeln i K3 punkt 35.27 valts, så ingen uppskjuten skatt redovisas i ingångsbalansräkningen. ${
+            holds
+              ? `Balansräkningen har ändå uppskjuten skatt (${balanceSheetDeferredTax(deferredTax.balanceSheet)}).`
+              : `Bokslutet beräknar ändå uppskjuten skatt för året (${netDeferredTax(deferredTax.computed)}).`
+          } K3 anger inte om den uppskjutna skatten på det första balansdagen då ska redovisas i resultaträkningen (punkt 29.22) eller direkt mot eget kapital (punkt 35.11), och ett sådant år stöder Accounted inte.`,
+          'Upprätta årsredovisningen med redovisningskonsult eller revisor.',
+        ),
+      )
+    } else if (deferredTax.basis === 'none' && (holds || yes)) {
       const { remediation, wayOut } = throughTheStep(
         deferredTax.access,
         `Ange underlaget ${DEFERRED_TAX_STEP} och spara det, även om det inte ger någon uppskjuten skatt, till exempel för att ett underskott inte bedöms kunna utnyttjas (K3 29.29). Föreslår bokslutet en förändring av den uppskjutna skatten bokför du den där.`,
@@ -467,7 +567,7 @@ function deferredTaxIssues(
         way_out: wayOut,
       })
     }
-    if (deferredTax.withoutTaxPlan.length > 0) {
+    if (!underRelief && deferredTax.withoutTaxPlan.length > 0) {
       issues.push(
         issue(
           'AR-K3-TAX-PLAN-MISSING',
@@ -481,7 +581,7 @@ function deferredTaxIssues(
     }
     // A plan stated that applies from a later year: the year is computed
     // without it, which may be what the company meant. Said, never a block.
-    if (deferredTax.laterTaxPlan.length > 0) {
+    if (!underRelief && deferredTax.laterTaxPlan.length > 0) {
       issues.push({
         code: 'AR-K3-TAX-PLAN-LATER-YEAR',
         severity: 'warning',
@@ -504,6 +604,21 @@ function deferredTaxIssues(
 }
 
 /**
+ * The K3 årsredovisning's findings on the year's uppskjuten skatt
+ * (deferredTaxIssues), as a list: the one decision behind them. The
+ * årsredovisning blocks on it (k3ScopeIssues) and the bokslut warns on it
+ * before the close (k3-deferred-tax.ts, loadK3DeferredTaxRefusals).
+ */
+export function k3DeferredTaxIssues(
+  profile: Pick<AnnualReportProfile, 'has_other_temporary_differences'>,
+  k3: Pick<K3ScopeInput, 'deferredTax' | 'temporaryDifferenceHints' | 'transition'>,
+): AnnualReportComplianceIssue[] {
+  const issues: AnnualReportComplianceIssue[] = []
+  deferredTaxIssues(issues, profile, k3)
+  return issues
+}
+
+/**
  * Evaluate framework and current Accounted filing support. The function is
  * deliberately conservative: missing legal facts produce blockers instead
  * of being treated as false.
@@ -519,7 +634,7 @@ export function evaluateAnnualReportEligibility(
   const previousYearGap = input.framework === 'k3' ? (input.k3?.previousYearGap ?? null) : null
   const sizeMetrics = previousYearGap ? { current: input.metrics.current, previous: null } : input.metrics
   // K3 asks whether a year with no previous year in Accounted is the
-  // company's first (the answer on the previous årsredovisning, model.ts
+  // company's first (the answer on the previous årsredovisning, k3-first-year.ts
   // k3FirstYearStatus: new_company); K2 does not ask, and reads every such
   // year as a first year.
   const size = sizeClassification(sizeMetrics, input.framework === 'k2' || input.k3?.firstYear === 'new_company')

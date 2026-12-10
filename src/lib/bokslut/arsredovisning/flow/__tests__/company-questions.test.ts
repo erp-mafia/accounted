@@ -115,7 +115,7 @@ describe('companyQuestions', () => {
 })
 
 describe("the size of a K3 year without the previous year's figures", () => {
-  // What the report says Accounted holds (model.ts, k3PreviousYear).
+  // What the report says Accounted holds (k3-first-year.ts, k3PreviousYear).
   const noEarlierYear: FlowIssueReport = { k3_previous_year: { held: false, recorded_framework: null } }
   const earlierYear: FlowIssueReport = { k3_previous_year: { held: true, recorded_framework: null } }
   const answeredHere = companyQuestionCodes(companyQuestions({ framework: 'k3', ...YEAR_2026, k2ReliefRule: 'unknown' }))

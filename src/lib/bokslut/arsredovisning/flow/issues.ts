@@ -27,7 +27,7 @@ export type FlowIssueKind = 'question' | 'approval' | 'deviation'
 
 /**
  * What an issue's kind reads from the report besides the issue: for K3,
- * whether Accounted holds a year before this one (model.ts, k3PreviousYear).
+ * whether Accounted holds a year before this one (k3-first-year.ts, k3PreviousYear).
  * Without it every issue is read by its code alone.
  */
 export type FlowIssueReport = Pick<ArsredovisningData, 'k3_previous_year'>
@@ -95,11 +95,12 @@ export function flowIssueKind(issue: Pick<AnnualReportComplianceIssue, 'code'>, 
 /**
  * A year outside what Accounted's K3 document covers. Every K3 check that
  * finds one names its code AR-K3-...-UNSUPPORTED: the scope checks
- * (eligibility.ts: a larger company, the first K3 year after K2, a
- * moderföretag with koncernredovisning) and the K3 disclosure matrix
+ * (eligibility.ts: a larger company, a return to K3 after K2, a
+ * moderföretag with koncernredovisning, a first K3 year that chose the 35.27
+ * relief and carries deferred tax) and the K3 disclosure matrix
  * (disclosures/, a requirement's `unsupported`: no going concern, fair
- * value). Deferred tax is not one: the year-end computes it, and its
- * findings lead back there (way_out). No answer in
+ * value). Deferred tax is otherwise not one: the year-end computes it, and
+ * its findings lead back there (way_out). No answer in
  * the nine steps settles one, so it holds the step that shows it (Företaget
  * for the scope, Noter or Förvaltningsberättelse for a disclosure): the step
  * is not approved, and the person is not led through the rest of a year

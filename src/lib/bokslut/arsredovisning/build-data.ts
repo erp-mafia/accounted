@@ -84,14 +84,17 @@ import {
 import {
   computeAssetNoteFigures,
   hasComponentRows,
+  loadComponentSplitScheduleIds,
   loadPostedSchedules,
   loadTransitionSplitOpenings,
   noteAsset,
 } from './asset-note-figures'
 import { k2EquityPosts, loadEquityEntries, loadEquitySpecification } from './equity-specification'
+import { loadK3TransitionForYear } from '@/lib/bokslut/k3-transition/transition-service'
+import { isK3TransitionVoucher } from '@/lib/bokslut/k3-transition/transition'
 import { k3BrPostForAccount, k3EquityPosts, toK3Presentation, type K3MappingResult } from './k3-presentation'
 import { inYearOpeningWarnings, moveInYearOpenings, type InYearOpeningOutcome } from './in-year-opening'
-import { EQUITY_REQUIREMENT_ID, USER_CLASSIFIABLE_KINDS, type EquityMovementKind } from './equity-kinds'
+import { EQUITY_REQUIREMENT_ID, K3_TRANSITION_KIND, USER_CLASSIFIABLE_KINDS, type EquityMovementKind } from './equity-kinds'
 import {
   collectDisclosureFacts,
   DISCLOSURE_REQUIREMENTS,
@@ -498,6 +501,12 @@ export async function buildArsredovisningReport(
   const previousYearMovements = k3Presentation
     ? normalizePreviousYearEquityMovements(narrative?.previous_year_equity_movements)
     : {}
+  // K3: the company's transition to K3 (K3 kapitel 35), read by the
+  // first-year check and its note (facts.transition) and, below, by the
+  // equity specification: every voucher it booked (isK3TransitionVoucher),
+  // in this year or the comparison year, is the effect of the change of
+  // principle (K3_TRANSITION_KIND).
+  const k3Transition = accountingFramework === 'k3' ? await loadK3TransitionForYear(supabase, companyId, period) : null
   // ÅRL 6 kap. 2 § andra stycket, K3 6.3: the changes in equity from the
   // year's verifikat, tied to the balance sheet below. One builder for K2
   // and K3 (equity-specification.ts); the K2 iXBRL equity table reads it too.
@@ -516,6 +525,9 @@ export async function buildArsredovisningReport(
     balanceSheet: balanceSheetMapping,
     currentYearDerived: Boolean(mapping.currentYearDerived),
     overrides: equityMovementOverridesFrom(narrative?.equity_movement_overrides),
+    recordedKind: k3Transition
+      ? (entry) => (isK3TransitionVoucher(entry, k3Transition) ? K3_TRANSITION_KIND : undefined)
+      : undefined,
     placement: k3Presentation && narrative?.equity_statement_separate ? 'separate_statement' : 'management_report',
     // A report names the rows as its regelverk's taxonomy does, as its iXBRL
     // document must (build-input.ts), and a K3 report shows the rows K3's
@@ -672,6 +684,7 @@ export async function buildArsredovisningReport(
       equityBelowHalfShareCapital:
         shareCapitalRow !== null && equityRow !== null && shareCapitalRow > 0 && equityRow * 2 < shareCapitalRow,
       publicCompany: null,
+      transition: k3Transition,
     })
     const [previousYear, deferredTax] = await Promise.all([
       previousYearFrameworkOf(supabase, companyId, prevPeriodRow?.id ?? null),
@@ -1112,6 +1125,8 @@ async function buildRollforwardAssets(
   fiscalPeriodId: string,
   /** The year's full trial balance and the balance sheet post of an account. */
   books: { rows: TrialBalanceRow[]; postOfAccount: (account: string) => string | null },
+  /** A K3 year (fixedAssetTablesNote's underK3). */
+  underK3: boolean,
 ): Promise<{ assets: AnlaggningAsset[]; inYearOpenings: InYearOpeningOutcome[] }> {
   if (assets.length === 0) return { assets: [], inYearOpenings: [] }
   // Only an asset with components can have been split at the transition to K3.
@@ -1125,6 +1140,10 @@ async function buildRollforwardAssets(
     fiscalPeriods: allPeriods,
     currentPeriodId: fiscalPeriodId,
     transitionSplits,
+    // A K3 year reads a component asset as the register does, a row posted
+    // on it as a whole being in its components' openings. A K2 report reads
+    // the rows as it always has.
+    componentSplitScheduleIds: underK3 ? await loadComponentSplitScheduleIds(supabase, companyId, assets, schedules) : undefined,
   })
   const period = allPeriods.find((row) => row.id === fiscalPeriodId)
   const splitByAsset = new Map(transitionSplits.map((split) => [split.asset_id, split]))
@@ -1387,6 +1406,7 @@ async function fixedAssetTablesNote(
     allPeriods,
     fiscalPeriodId,
     { rows: tbFullRows, postOfAccount },
+    Boolean(year.underK3),
   )
   // One table per balance sheet post (the taxonomy tags the note per post),
   // every figure from one source (k2-fixed-asset-note.ts): the register,

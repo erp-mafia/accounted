@@ -18,6 +18,11 @@ import { describeFiscalYearGap, findFiscalYearGaps, type PeriodLike } from '@/li
 import { listReconciliationAccounts } from '@/lib/reconciliation/service'
 import type { YearEndBlocker, YearEndValidation } from '@/types'
 import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { frameworkForYear } from '@/lib/bokslut/framework-for-year'
+import { loadK3FirstYearTransition } from '@/lib/bokslut/arsredovisning/k3-first-year'
+import { loadK3DeferredTaxRefusals } from '@/lib/bokslut/arsredovisning/k3-deferred-tax'
+import { isOutsideSupportCode } from '@/lib/bokslut/arsredovisning/flow/issues'
+import { k3TransitionHref } from '@/lib/bokslut/k3-transition/transition'
 
 const log = createLogger('bokslut-readiness')
 
@@ -287,7 +292,76 @@ async function startPeriodChecks(
     }
   })()
 
-  return { period, entityType, reconciliationRead, tieOutsRead, bilagorReminderRead, efPreviewRead, gapWarningsRead, assetRegisterReminderRead, bankRowsBookedTwiceReminderRead }
+  // A K3 year still open, read once for the two K3 reminders below. Once
+  // the year is closed or locked, the årsredovisning's own findings lead
+  // the way back.
+  const openK3YearRead: Promise<boolean> =
+    period.is_closed || period.locked_at
+      ? Promise.resolve(false)
+      : frameworkForYear(supabase, companyId, fiscalPeriodId).then((framework) => framework === 'k3')
+
+  // A first K3 year after K2 is reported on its transition to K3 (K3
+  // kapitel 35), booked on the year's first day from this step, and the
+  // årsredovisning refuses the year without it (AR-K3-TRANSITION-MISSING).
+  // The same decision (k3-first-year.ts), read while the year is open, so
+  // the year is not closed without it. A warning, never a blocker: a failed
+  // read costs only this reminder.
+  const k3TransitionReminderRead = (async (): Promise<BokslutReminder | null> => {
+    try {
+      if (!(await openK3YearRead)) return null
+      const { transition, issue } = await loadK3FirstYearTransition(supabase, companyId, period)
+      if (issue?.code !== 'AR-K3-TRANSITION-MISSING') return null
+      // Made on another year, or booked with a voucher dated another day than
+      // the transition date: how to put it right is the årsredovisning's remediation.
+      const moveIt = transition && (!transition.this_year || transition.committed) ? issue.remediation : null
+      return {
+        code: 'k3_transition_missing',
+        severity: 'warning',
+        message: [issue.message, moveIt, 'Bokför övergången innan räkenskapsåret stängs: årsredovisningen enligt K3 kräver den.']
+          .filter(Boolean)
+          .join(' '),
+        href: k3TransitionHref(fiscalPeriodId),
+      }
+    } catch (err) {
+      log.warn('K3 transition reminder failed', { companyId, fiscalPeriodId, error: err instanceof Error ? err.message : String(err) })
+      return null
+    }
+  })()
+
+  // A K3 year's uppskjuten skatt is held against what the year-end's own
+  // step computes for the year (Dispositioner), and the årsredovisning
+  // refuses the year otherwise (AR-K3-DEFERRED-TAX-NOT-COMPUTED,
+  // AR-K3-DEFERRED-TAX-MISMATCH, AR-K3-TAX-PLAN-MISSING), a first K3 year
+  // after K2 included, whose transition books the opening deferred tax
+  // unless the 35.27 relief is chosen, and which is outside what Accounted
+  // supports when it chose the relief and carries deferred tax
+  // (k3-deferred-tax.ts). The same decision, read while the year is open, so
+  // the year is not closed past it, nor its deferred tax posted unawares. A
+  // warning, never a blocker: a failed read costs only this reminder.
+  const k3DeferredTaxReminderRead = (async (): Promise<BokslutReminder | null> => {
+    try {
+      if (!(await openK3YearRead)) return null
+      const refusals = await loadK3DeferredTaxRefusals(supabase, companyId, period)
+      if (refusals.length === 0) return null
+      return {
+        code: 'k3_deferred_tax',
+        severity: 'warning',
+        message: [
+          ...refusals.flatMap((issue) => [issue.message, issue.remediation]),
+          refusals.every((issue) => isOutsideSupportCode(issue.code))
+            ? 'Ta ställning till det innan räkenskapsåret stängs: bokslutet föreslår årets uppskjutna skatt i steget Dispositioner och bokför den över resultaträkningen.'
+            : 'Gör det innan räkenskapsåret stängs: årsredovisningen enligt K3 kräver det.',
+        ]
+          .filter(Boolean)
+          .join(' '),
+      }
+    } catch (err) {
+      log.warn('K3 deferred tax reminder failed', { companyId, fiscalPeriodId, error: err instanceof Error ? err.message : String(err) })
+      return null
+    }
+  })()
+
+  return { period, entityType, reconciliationRead, tieOutsRead, bilagorReminderRead, efPreviewRead, gapWarningsRead, assetRegisterReminderRead, bankRowsBookedTwiceReminderRead, k3TransitionReminderRead, k3DeferredTaxReminderRead }
 }
 
 /**
@@ -392,11 +466,18 @@ export async function buildBokslutReadinessReport(
   if (!periodResult.data || !checks) {
     throw codedRefusal('PERIOD_NOT_FOUND', 'Fiscal period not found')
   }
-  const { period, entityType, reconciliationRead, tieOutsRead, bilagorReminderRead, efPreviewRead, gapWarningsRead, assetRegisterReminderRead, bankRowsBookedTwiceReminderRead } =
+  const { period, entityType, reconciliationRead, tieOutsRead, bilagorReminderRead, efPreviewRead, gapWarningsRead, assetRegisterReminderRead, bankRowsBookedTwiceReminderRead, k3TransitionReminderRead, k3DeferredTaxReminderRead } =
     checks
 
   const reconciliation = await reconciliationRead
   const reminders: BokslutReminder[] = []
+
+  // The transition is the year's opening balance, so it comes first, and
+  // the deferred tax it may book is held with the year's own after it.
+  const k3TransitionReminder = await k3TransitionReminderRead
+  if (k3TransitionReminder) reminders.push(k3TransitionReminder)
+  const k3DeferredTaxReminder = await k3DeferredTaxReminderRead
+  if (k3DeferredTaxReminder) reminders.push(k3DeferredTaxReminder)
 
   if (reconciliation && !reconciliation.is_reconciled) {
     reminders.push({

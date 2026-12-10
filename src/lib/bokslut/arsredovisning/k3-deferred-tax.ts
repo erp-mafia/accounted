@@ -29,17 +29,54 @@
  * A posting the computation has moved away from since (a tax plan stated,
  * the inputs saved again) no longer passes; the posting only decides the
  * way back.
+ *
+ * The first K3 year after K2 is held by the same rule. A mindre företag that
+ * does not restate its comparatives makes the transition on the first day
+ * of that year (K3 35.7 andra stycket: "tidpunkten för övergång i stället
+ * första dagen på det räkenskapsår som detta allmänna råd tillämpas"), and
+ * the transition books the opening deferred tax that day against equity
+ * (35.11: "Finns det skillnader mellan de redovisningsprinciper som ett
+ * företag tidigare har tillämpat och principerna enligt detta allmänna råd,
+ * ska de skillnadsbelopp som uppkommer redovisas direkt mot eget kapital i
+ * ingångsbalansräkningen"; k3-transition/transition-service.ts). The step
+ * measures the year's change from what the ledger holds (deferredTaxBalances,
+ * deferredTaxPosting), the transition included, so 8940 carries only the
+ * change after the transition (29.22: "Förändringar i uppskjuten
+ * skatteskuld eller uppskjuten skattefordran ska redovisas i
+ * resultaträkningen om inte förändringen är hänförlig till en post som
+ * redovisas i eget kapital"). Under the relief in 35.27 ("En uppskjuten
+ * skatteskuld eller en uppskjuten skattefordran som hänför sig till
+ * temporära skillnader mellan skattemässigt värde och redovisat värde på
+ * tillgångar respektive skulder behöver inte redovisas i
+ * ingångsbalansräkningen, om uppgifterna inte kan tas fram utan oskälig
+ * kostnad") the transition books none, and the step computes the balansdag
+ * under kapitel 29 all the same (the point's kommentar: "Enligt kapitel 29
+ * ska ett företag redovisa uppskjuten skatteskuld och uppskjuten
+ * skattefordran som hänför sig till temporära skillnader"), its change from
+ * nothing in the result. Whether that deferred tax goes through the result
+ * (29.22) or against equity as a transition difference (35.11) the text
+ * does not settle, so the årsredovisning refuses a first K3 year that chose
+ * the relief and carries deferred tax (eligibility.ts,
+ * AR-K3-DEFERRED-TAX-RELIEF-UNSUPPORTED), and the bokslut says so before
+ * the close. The note on the first K3 year says which was chosen (35.31;
+ * disclosures/k3-mindre.ts).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
+import { listAssets } from '@/lib/bokslut/assets/asset-service'
 import { reachableRealPropertyWithLaterTaxPlan, realPropertyAwaitingTaxPlan } from '@/lib/bokslut/assets/building-tax-service'
 import { periodLockVerdict } from '@/lib/core/bookkeeping/period-status'
 import { closingDeficitOnLedger } from '@/lib/bokslut/dispositions-proposal-builder'
 import { computeDeferredTaxItems, readDeferredTaxAssessment } from '@/lib/bokslut/tax-provision/deferred-tax-service'
 import type { DeferredTaxBalances } from '@/lib/bokslut/tax-provision/deferred-tax'
 import { deferredTaxPostingYears } from '@/lib/bokslut/tax-provision/deferred-tax-postings'
+import { generateTrialBalance } from '@/lib/reports/trial-balance'
+import { loadK3TransitionForYear } from '@/lib/bokslut/k3-transition/transition-service'
 import type { Asset, FiscalPeriod, TrialBalanceRow } from '@/types'
+import type { AnnualReportComplianceIssue } from './compliance-types'
+import { k3DeferredTaxIssues } from './eligibility'
 import { K3_SPLITS } from './k3-presentation'
+import { getAnnualReportProfile } from './profile-service'
 
 /**
  * What the year's deferred tax stands on in the year-end: its own deferred
@@ -203,4 +240,33 @@ export async function loadK3DeferredTaxState(
     withoutTaxPlan: awaitingPlan.map((asset) => asset.name),
     laterTaxPlan: laterPlan.map((asset) => asset.name),
   }
+}
+
+/**
+ * The findings on the year's uppskjuten skatt that would stop the K3
+ * årsredovisning, read the way it reads them (build-data.ts: the year's full
+ * trial balance and the register; the year's profile and its transition to
+ * K3) and decided by its own check (eligibility.ts k3DeferredTaxIssues),
+ * the refusal of a first K3 year under the 35.27 relief included. The
+ * bokslut reads it while
+ * the year is open (readiness-aggregator.ts), so it says before the close
+ * what the årsredovisning would refuse after it. Only what the bokslut
+ * answers: the question on other temporary differences is answered in the
+ * årsredovisning, and its warnings are said in the step itself.
+ */
+export async function loadK3DeferredTaxRefusals(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: Pick<FiscalPeriod, 'id' | 'period_start' | 'period_end'>,
+): Promise<AnnualReportComplianceIssue[]> {
+  const [trialBalance, assets, profile, transition] = await Promise.all([
+    generateTrialBalance(supabase, companyId, period.id, { closingEntry: 'include' }),
+    listAssets(supabase, companyId),
+    getAnnualReportProfile(supabase, companyId, period.id),
+    loadK3TransitionForYear(supabase, companyId, period),
+  ])
+  const deferredTax = await loadK3DeferredTaxState(supabase, companyId, period, trialBalance.rows, assets)
+  return k3DeferredTaxIssues(profile, { deferredTax, temporaryDifferenceHints: [], transition }).filter(
+    (issue) => issue.severity === 'error' && issue.code !== 'AR-K3-TEMPORARY-DIFFERENCES-UNKNOWN',
+  )
 }

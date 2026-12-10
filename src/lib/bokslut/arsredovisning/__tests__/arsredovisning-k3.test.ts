@@ -53,6 +53,8 @@ import { cashFlowYear } from '@/lib/bokslut/ixbrl/__tests__/cash-flow-fixtures'
 import { CashFlowTaxAllocationError } from '@/lib/reports/cash-flow-tax'
 import { listAssets } from '@/lib/bokslut/assets/asset-service'
 import { k3NoteOrder } from '../k3-note-order'
+import { TRANSITION_DESCRIPTION } from '@/lib/bokslut/k3-transition/transition'
+import { k3TransitionIssue } from '../eligibility'
 import type { TrialBalanceRowLike } from '@/lib/bokslut/ixbrl/k2-mapper'
 import { CURRENT, PREVIOUS } from '@/lib/bokslut/ixbrl/__tests__/fixtures'
 import type { TrialBalanceRow } from '@/types'
@@ -103,8 +105,17 @@ function makeSupabase(opts: {
   narrativeFields?: Record<string, unknown>
   /** Posted year_end vouchers with their lines, as deferredTaxPostingYears reads them; none unless planted. */
   deferredTaxVouchers?: unknown[]
+  /** The company's k3_transitions row, as loadK3TransitionForYear reads it; none unless planted. */
+  k3Transition?: Record<string, unknown> | null
 }): ChainableMock {
   const from = vi.fn((table: string) => {
+    if (table === 'k3_transitions') {
+      return {
+        select: () => ({
+          eq: () => ({ maybeSingle: () => Promise.resolve({ data: opts.k3Transition ?? null, error: null }) }),
+        }),
+      }
+    }
     if (table === 'sie_imports') {
       // whereSieImportInPlace(select().eq(company_id)).in(fiscal_period_id)
       const query = {
@@ -2230,6 +2241,196 @@ describe('buildArsredovisningData: an opening amount dated inside the year', () 
   })
 })
 
+// K3 35.18: "Materiella anläggningstillgångar, som enligt punkt 17.4 ska
+// delas upp på komponenter, får inte räknas om retroaktivt. Det redovisade
+// värdet för dessa tillgångar ska, per tidpunkten för övergång, delas upp på
+// betydande komponenter." The first K3 year after K2 opens a split asset at
+// what the split carried into its components, not at a recomputation of them.
+describe('buildArsredovisningData: a component asset split at the transition to K3 (K3 35.18)', () => {
+  const PERIODS = [
+    { id: 'fp1', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+    { id: 'fp0', name: '2024', period_start: '2024-01-01', period_end: '2024-12-31' },
+    { id: 'fpm1', name: '2023', period_start: '2023-01-01', period_end: '2023-12-31' },
+  ]
+  const component = (id: string, name: string, cost: number, opening: number, months: number, sortOrder: number) => ({
+    id,
+    asset_id: 'press-1',
+    name,
+    cost,
+    useful_life_months: months,
+    salvage_value: 0,
+    acquisition_date: '2023-01-01',
+    depreciation_start_date: '2023-01-01',
+    opening_accumulated_depreciation: opening,
+    opening_depreciation_date: '2024-12-31',
+    replaces_component_id: null,
+    derecognised_at: null,
+    derecognition_journal_entry_id: null,
+    derecognition_depreciation: 0,
+    sort_order: sortOrder,
+    created_at: '2025-01-01T00:00:00Z',
+  })
+  // Bought 2023-01-01 for 146 000 kr, 29 200 kr a year booked under K2 in
+  // 2023 and 2024. Split on 2025-01-01: the 87 600 kr carrying amount on a
+  // frame of 70 080 kr and a motor of 17 520 kr, the 58 400 kr depreciated
+  // carried into their openings; the register holds their sum.
+  const press = {
+    id: 'press-1',
+    name: 'Press',
+    category: 'machinery',
+    acquisition_date: '2023-01-01',
+    acquisition_cost: 146_000,
+    salvage_value: 0,
+    useful_life_months: 60,
+    depreciation_method: 'linear',
+    bas_asset_account: '1210',
+    bas_accumulated_account: '1219',
+    bas_expense_account: '7831',
+    disposed_at: null,
+    k3_components: null,
+    value_adjustments: [],
+    opening_accumulated_depreciation: 58_400,
+    opening_depreciation_date: '2024-12-31',
+    components: [component('c1', 'Stomme', 116_800, 46_720, 120, 0), component('c2', 'Motor', 29_200, 11_680, 36, 1)],
+  }
+  const split = {
+    asset_id: 'press-1',
+    split_date: '2025-01-01',
+    original_cost: '146000.00',
+    original_opening: '0.00',
+    original_opening_date: null,
+    original_salvage: '0.00',
+  }
+  const posted = (fiscalPeriodId: string, amount: number) => ({
+    id: `schedule-${fiscalPeriodId}`,
+    asset_id: 'press-1',
+    fiscal_period_id: fiscalPeriodId,
+    planned_depreciation: amount,
+    journal_entry_id: `je-${fiscalPeriodId}`,
+  })
+  const ledgerRow = (account: string, opening: number, debit = 0, credit = 0) => {
+    const closing = opening + debit - credit
+    return {
+      account_number: account,
+      account_name: account,
+      account_class: 1,
+      opening_debit: Math.max(opening, 0),
+      opening_credit: Math.max(-opening, 0),
+      period_debit: debit,
+      period_credit: credit,
+      closing_debit: Math.max(closing, 0),
+      closing_credit: Math.max(-closing, 0),
+    }
+  }
+  /** The paginated reads by the table each reads: the years, the posted schedules, the splits per component and at the transition. */
+  function plant(tables: Record<string, unknown[]>) {
+    mockFetchAllRows.mockImplementation(async (page: unknown) => {
+      const source = String(page)
+      return Object.entries(tables).find(([table]) => source.includes(`'${table}'`) || source.includes(`"${table}"`))?.[1] ?? []
+    })
+    mockedListAssets.mockResolvedValue([press] as never)
+    // 2025: the components' 8 760 + 17 520 kr on what is left of their lives (96 and 12 months).
+    mockedTrialBalance.mockResolvedValue({
+      rows: [ledgerRow('1210', 146_000), ledgerRow('1219', -58_400, 0, 26_280)],
+      totalDebit: 0,
+      totalCredit: 0,
+      isBalanced: true,
+    } as never)
+  }
+  const schedules = [posted('fpm1', 29_200), posted('fp0', 29_200), posted('fp1', 26_280)]
+  // Posted under K2 on the asset as a whole; 2025 per component.
+  const componentSplits = [
+    { schedule_id: 'schedule-fp1', component_id: 'c1', amount: 8_760 },
+    { schedule_id: 'schedule-fp1', component_id: 'c2', amount: 17_520 },
+  ]
+  const build = () =>
+    buildArsredovisningData(
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      makeSupabase({ accountingFramework: 'k3', previousPeriodId: 'fp0', frameworkByPeriod: { fp0: 'k2', fp1: 'k3' } }),
+      'co1',
+      'fp1',
+    )
+  const rowsOf = (data: Awaited<ReturnType<typeof build>>) => {
+    const table = data.noter.find((n) => n.title === 'Anläggningstillgångar')?.fixedAssets?.find(
+      (t) => t.post === 'MaskinerAndraTekniskaAnlaggningar',
+    )
+    return {
+      rows: Object.fromEntries((table?.blocks ?? []).flatMap((block) => block.rows.map((row) => [row.key, row.amount]))),
+      carrying: table?.carrying,
+    }
+  }
+
+  it('opens the first K3 year at the split: the cost unchanged and the depreciation carried into the components', async () => {
+    plant({
+      fiscal_periods: PERIODS,
+      depreciation_schedules: schedules,
+      depreciation_schedule_components: componentSplits,
+      asset_transition_splits: [split],
+    })
+    const data = await build()
+
+    expect(rowsOf(data)).toEqual({
+      rows: {
+        'cost.opening': 146_000,
+        'cost.closing': 146_000,
+        'depreciation.opening': 58_400,
+        'depreciation.arets': 26_280,
+        'depreciation.closing': 84_680,
+      },
+      carrying: 61_320,
+    })
+    // Tied to the books of the post at both ends.
+    expect(data.warnings.filter((w) => w.startsWith('Anläggningsnot'))).toEqual([])
+    expect(data.errors).toBeUndefined()
+    // The grund for the year's avskrivningar: the components' useful lives (K3 17.13, 17.23).
+    expect(data.noter.find((n) => n.title === 'Avskrivningar')?.depreciationPrinciples).toEqual([
+      expect.objectContaining({ period: '3-10 år', post: 'MaskinerAndraTekniskaAnlaggningar' }),
+    ])
+  })
+
+  it('reads the K2 depreciation once when the record of the split is gone', async () => {
+    // Deleting the transition voucher deletes the transition and its split
+    // row and leaves the components: the rows posted on the asset as a whole
+    // are still in their openings.
+    plant({
+      fiscal_periods: PERIODS,
+      depreciation_schedules: schedules,
+      depreciation_schedule_components: componentSplits,
+      asset_transition_splits: [],
+    })
+    const data = await build()
+    expect(rowsOf(data).rows).toMatchObject({ 'depreciation.opening': 58_400, 'depreciation.arets': 26_280 })
+    expect(data.warnings.filter((w) => w.startsWith('Anläggningsnot'))).toEqual([])
+  })
+
+  it('K2: the K2 year before the transition reads the asset as K2 reports always have, also when the record of the split is gone', async () => {
+    // The same state: the split row gone, the components kept. A K2 report
+    // passes no split ids, so 2024 reads the registered asset, its opening
+    // (the 58 400 kr the split set) and the 2023 row on top of it. That
+    // counts 2023's depreciation twice; the K2 report keeps that reading here,
+    // and only deleting the transition voucher leads to it.
+    plant({
+      fiscal_periods: PERIODS,
+      depreciation_schedules: schedules,
+      depreciation_schedule_components: componentSplits,
+      asset_transition_splits: [],
+    })
+    mockedTrialBalance.mockResolvedValue({
+      rows: [ledgerRow('1210', 146_000), ledgerRow('1219', -29_200, 0, 29_200)],
+      totalDebit: 0,
+      totalCredit: 0,
+      isBalanced: true,
+    } as never)
+    const data = await buildArsredovisningData(
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      makeSupabase({ accountingFramework: 'k2', previousPeriodId: 'fpm1', frameworkByPeriod: { fpm1: 'k2', fp0: 'k2' } }),
+      'co1',
+      'fp0',
+    )
+    expect(rowsOf(data).rows).toMatchObject({ 'depreciation.opening': 87_600, 'depreciation.arets': 29_200 })
+  })
+})
+
 // The merge of Phases 1 and 2: each nedskrivning has one source. Posted
 // through the register, it is in the roll-forward; the ledger's write-down
 // accounts beyond that (booked by hand, or before Accounted) are in the
@@ -3221,6 +3422,160 @@ describe('buildArsredovisningData: comparison year never closed in the books (cr
     // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
     const k2Data = await buildArsredovisningData(k2, 'co1', 'fp1')
     expect(k2Data.forvaltningsberattelse.flerarsoversikt.every((row) => !('balance_sheet_total' in row))).toBe(true)
+  })
+
+  it('K3: reads the transition voucher as the effect of a change of principle, and hands the transition to the checks (K3 35.11)', async () => {
+    const transitionVoucher = {
+      id: 'je-k3',
+      voucher_series: 'A',
+      voucher_number: 2,
+      entry_date: '2025-01-01',
+      description: 'Övergång till K3',
+      status: 'posted',
+      source_type: 'system',
+      source_id: null,
+      reverses_id: null,
+      correction_of_id: null,
+      // An adjustment of 12 500 kr with its opening deferred tax on 2240
+      // (20,6 %, 2 575 kr), so 9 925 kr reaches equity (K3 35.11).
+      lines: [
+        { id: 'l5', account_number: '1790', debit_amount: 12_500, credit_amount: 0 },
+        { id: 'l6', account_number: '2091', debit_amount: 0, credit_amount: 9_925 },
+        { id: 'l7', account_number: '2240', debit_amount: 0, credit_amount: 2_575 },
+      ],
+    }
+    const equityEntries = [...EQUITY_ENTRIES, transitionVoucher]
+    const row = {
+      id: 'transition-1',
+      fiscal_period_id: 'fp1',
+      deferred_tax_relief: false,
+      relief_rules: ['35.22'],
+      changed_principles: 'Byggnader skrivs av per komponent.',
+      journal_entry_id: 'je-k3',
+      opening_deferred_tax: 2_575,
+      deferred_tax_items: [{ kind: 'manual', label: 'Pågående arbeten', carrying_amount: 12_500, tax_value: 0, temporary_difference: 12_500, tax_rate: 0.206, deferred_tax: 2_575 }],
+      committed_at: '2025-02-01T00:00:00Z',
+      journal_entry: { status: 'posted', entry_date: '2025-01-01' },
+    }
+    const build = (k3Transition: Record<string, unknown> | null, accountingFramework: 'k2' | 'k3' = 'k3') =>
+      buildArsredovisningReport(
+        // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+        makeSupabase({ accountingFramework, previousPeriodId: 'fp0', equityEntries, k3Transition }),
+        'co1',
+        'fp1',
+      )
+
+    // Not a transition the books record: the person classifies it.
+    const unread = await build(null)
+    expect(unread.data.equity_specification!.current.unclassified.map((entry) => entry.journal_entry_id)).toEqual(['je-k3'])
+    expect(unread.k3?.facts.transition).toBeNull()
+
+    const read = await build(row)
+    const spec = read.data.equity_specification!
+    expect(spec.current.unclassified).toEqual([])
+    expect(spec.current.posts.find((post) => post.concept === 'BalanseratResultat')?.movements).toMatchObject({
+      andrad_redovisningsprincip: 9_925,
+    })
+    expect(read.k3?.facts.equityKinds).toContain('andrad_redovisningsprincip')
+    expect(read.k3?.facts.transition).toEqual({
+      this_year: true,
+      earlier: false,
+      year_name: null,
+      committed: true,
+      journal_entry_id: 'je-k3',
+      voucher_date: '2025-01-01',
+      transition_date: '2025-01-01',
+      deferred_tax_relief: false,
+      relief_rules: ['35.22'],
+      changed_principles: 'Byggnader skrivs av per komponent.',
+    })
+    expect(k3TransitionIssue(read.k3!.facts.transition)).toBeNull()
+
+    // A K2 report reads no transition: the verifikat reads as it did.
+    const k2 = await build(row, 'k2')
+    expect(k2.k3 ?? null).toBeNull()
+    expect(k2.data.equity_specification!.current.posts.some((post) => 'andrad_redovisningsprincip' in post.movements)).toBe(false)
+
+    // Its voucher moved to 1 July by an inline rättelse of its date: no
+    // adjustment of the opening balance, and the year waits for a storno and
+    // the transition booked again (K3 35.7 andra stycket, 35.11).
+    const movedVoucher = { ...transitionVoucher, entry_date: '2025-07-01' }
+    const moved = await buildArsredovisningReport(
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      makeSupabase({
+        accountingFramework: 'k3',
+        previousPeriodId: 'fp0',
+        equityEntries: [...EQUITY_ENTRIES, movedVoucher],
+        k3Transition: { ...row, journal_entry: { status: 'posted', entry_date: '2025-07-01' } },
+      }),
+      'co1',
+      'fp1',
+    )
+    const movedSpec = moved.data.equity_specification!
+    expect(movedSpec.current.unclassified.map((entry) => entry.journal_entry_id)).toEqual(['je-k3'])
+    expect(movedSpec.current.posts.some((post) => 'andrad_redovisningsprincip' in post.movements)).toBe(false)
+    expect(moved.k3?.facts.transition).toMatchObject({ committed: true, voucher_date: '2025-07-01', transition_date: '2025-01-01' })
+    const waits = k3TransitionIssue(moved.k3!.facts.transition)
+    expect(waits).toMatchObject({ code: 'AR-K3-TRANSITION-MISSING', severity: 'error', section: 'scope' })
+    expect(waits?.message).toMatch(/verifikat daterat 2025-07-01, men övergången görs per räkenskapsårets första dag, 2025-01-01 \(K3 punkt 35\.7 andra stycket\)/)
+    expect(waits?.remediation).toBe('Vänd verifikatet med storno och bokför sedan övergången på nytt i bokslutet, steg Kontroll.')
+  })
+
+  it('K3: reads a transition reversed and booked again as one change of principle, its first voucher and that storno netting to nothing (K3 35.11)', async () => {
+    // Booked, reversed with storno (which opens the transition again) and
+    // booked again: the transition records only the second voucher
+    // (commit_k3_transition); the first carries the marks every transition
+    // voucher carries, and its storno takes its kind.
+    const voucher = (id: string, fields: Record<string, unknown>, lines: Array<[string, number, number]>) => ({
+      id,
+      voucher_series: 'A',
+      voucher_number: null,
+      entry_date: '2025-01-01',
+      description: TRANSITION_DESCRIPTION,
+      status: 'posted',
+      source_type: 'system',
+      source_id: null,
+      reverses_id: null,
+      correction_of_id: null,
+      lines: lines.map(([account_number, debit_amount, credit_amount], index) => ({
+        id: `${id}-${index}`,
+        account_number,
+        debit_amount,
+        credit_amount,
+      })),
+      ...fields,
+    })
+    const first = voucher('je-k3-first', { voucher_number: 2, status: 'reversed' }, [['1790', 10_000, 0], ['2091', 0, 10_000]])
+    const storno = voucher(
+      'je-k3-first-storno',
+      { voucher_number: 3, entry_date: '2025-02-01', source_type: 'storno', description: `Storno: ${TRANSITION_DESCRIPTION}`, reverses_id: 'je-k3-first' },
+      [['1790', 0, 10_000], ['2091', 10_000, 0]],
+    )
+    const again = voucher('je-k3', { voucher_number: 4 }, [['1790', 12_500, 0], ['2091', 0, 9_925], ['2240', 0, 2_575]])
+    const row = {
+      id: 'transition-1',
+      fiscal_period_id: 'fp1',
+      deferred_tax_relief: false,
+      relief_rules: [],
+      changed_principles: 'Byggnader skrivs av per komponent.',
+      journal_entry_id: 'je-k3',
+      opening_deferred_tax: 2_575,
+      deferred_tax_items: [{ kind: 'manual', label: 'Pågående arbeten', carrying_amount: 12_500, tax_value: 0, temporary_difference: 12_500, tax_rate: 0.206, deferred_tax: 2_575 }],
+      committed_at: '2025-03-01T00:00:00Z',
+      journal_entry: { status: 'posted', entry_date: '2025-01-01' },
+    }
+    const report = await buildArsredovisningReport(
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      makeSupabase({ accountingFramework: 'k3', previousPeriodId: 'fp0', equityEntries: [...EQUITY_ENTRIES, first, storno, again], k3Transition: row }),
+      'co1',
+      'fp1',
+    )
+    const spec = report.data.equity_specification!
+    expect(spec.current.unclassified).toEqual([])
+    expect(report.k3?.facts.equityUnclassified).toEqual([])
+    expect(spec.current.posts.find((post) => post.concept === 'BalanseratResultat')?.movements).toMatchObject({
+      andrad_redovisningsprincip: 9_925,
+    })
   })
 
   it('K3: the equity specification opens on the derived equity and reads the year from its verifikat', async () => {

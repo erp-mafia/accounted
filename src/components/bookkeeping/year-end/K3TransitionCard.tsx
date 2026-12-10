@@ -20,7 +20,7 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
 import { parseAmountInput, roundOre } from '@/lib/money'
 import { formatRowAmount } from '@/lib/utils'
-import { K3_RELIEF_RULES, type K3ReliefRule } from '@/lib/bokslut/k3-transition/transition'
+import { K3_RELIEF_RULES, K3_TRANSITION_ANCHOR, type K3ReliefRule } from '@/lib/bokslut/k3-transition/transition'
 import type {
   K3TransitionPreview,
   K3TransitionState,
@@ -153,15 +153,6 @@ export function K3TransitionCard({ periodId }: { periodId: string }) {
   if (!state?.year || state.year.framework !== 'k3') return null
 
   const transition = state.transition
-  if (state.committed) {
-    return transition?.fiscal_period_id === periodId ? (
-      <p className="px-1 text-xs text-muted-foreground">{t('committed')}</p>
-    ) : null
-  }
-  if (transition && transition.fiscal_period_id !== periodId) {
-    return <p className="px-1 text-xs text-muted-foreground">{t('started_other', { name: state.period?.name ?? '' })}</p>
-  }
-
   const header = (
     <CardHeader>
       <div className="flex items-center gap-2">
@@ -170,10 +161,75 @@ export function K3TransitionCard({ periodId }: { periodId: string }) {
       </div>
     </CardHeader>
   )
+  // The facts the årsredovisning's note on the first K3 year states (35.31,
+  // 35.33): editable before and after the posting, as the service allows.
+  const notesSection = (
+    <section className="space-y-3">
+      <p className="text-sm font-medium">{t('notes_title')}</p>
+      <div className="space-y-2">
+        <p className="text-xs text-muted-foreground">{t('relief_rules')}</p>
+        {K3_RELIEF_RULES.map((rule) => (
+          <label key={rule.code} className="flex items-start gap-2 text-sm">
+            <Checkbox
+              checked={reliefRules.includes(rule.code)}
+              onCheckedChange={(checked) =>
+                setReliefRules((current) =>
+                  checked === true ? [...current, rule.code] : current.filter((code) => code !== rule.code),
+                )
+              }
+            />
+            <span>{rule.label}</span>
+          </label>
+        ))}
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor="k3t-principles" className="text-xs text-muted-foreground">{t('principles')}</Label>
+        <Textarea
+          id="k3t-principles"
+          rows={3}
+          value={principles}
+          placeholder={t('principles_placeholder')}
+          onChange={(e) => setPrinciples(e.target.value)}
+        />
+      </div>
+      <Button
+        variant="outline"
+        loading={busy}
+        disabled={!canWrite}
+        title={lockedTitle}
+        onClick={async () => {
+          const saved = await call('/api/bookkeeping/k3-transition', 'PATCH', {
+            relief_rules: reliefRules,
+            changed_principles: principles,
+          })
+          if (saved) toast({ title: t('notes_saved') })
+        }}
+      >
+        {t('save_notes')}
+      </Button>
+    </section>
+  )
+
+  if (state.committed) {
+    if (transition?.fiscal_period_id !== periodId) return null
+    return (
+      <Card id={K3_TRANSITION_ANCHOR} className="scroll-mt-24">
+        {header}
+        <CardContent className="space-y-6">
+          <p className="text-sm text-muted-foreground">{t('committed')}</p>
+          {notesSection}
+          {error && <p className="text-sm text-destructive">{error}</p>}
+        </CardContent>
+      </Card>
+    )
+  }
+  if (transition && transition.fiscal_period_id !== periodId) {
+    return <p id={K3_TRANSITION_ANCHOR} className="scroll-mt-24 px-1 text-xs text-muted-foreground">{t('started_other', { name: state.period?.name ?? '' })}</p>
+  }
 
   if (!transition) {
     return (
-      <Card>
+      <Card id={K3_TRANSITION_ANCHOR} className="scroll-mt-24">
         {header}
         <CardContent className="space-y-3">
           <p className="text-sm text-muted-foreground">{t('intro')}</p>
@@ -207,7 +263,7 @@ export function K3TransitionCard({ periodId }: { periodId: string }) {
     setAdjustments((rows) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row)))
 
   return (
-    <Card>
+    <Card id={K3_TRANSITION_ANCHOR} className="scroll-mt-24">
       {header}
       <CardContent className="space-y-8">
         <section className="space-y-2">
@@ -345,50 +401,7 @@ export function K3TransitionCard({ periodId }: { periodId: string }) {
           </Button>
         </section>
 
-        <section className="space-y-3">
-          <p className="text-sm font-medium">{t('notes_title')}</p>
-          <div className="space-y-2">
-            <p className="text-xs text-muted-foreground">{t('relief_rules')}</p>
-            {K3_RELIEF_RULES.map((rule) => (
-              <label key={rule.code} className="flex items-start gap-2 text-sm">
-                <Checkbox
-                  checked={reliefRules.includes(rule.code)}
-                  onCheckedChange={(checked) =>
-                    setReliefRules((current) =>
-                      checked === true ? [...current, rule.code] : current.filter((code) => code !== rule.code),
-                    )
-                  }
-                />
-                <span>{rule.label}</span>
-              </label>
-            ))}
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="k3t-principles" className="text-xs text-muted-foreground">{t('principles')}</Label>
-            <Textarea
-              id="k3t-principles"
-              rows={3}
-              value={principles}
-              placeholder={t('principles_placeholder')}
-              onChange={(e) => setPrinciples(e.target.value)}
-            />
-          </div>
-          <Button
-            variant="outline"
-            loading={busy}
-            disabled={!canWrite}
-            title={lockedTitle}
-            onClick={async () => {
-              const saved = await call('/api/bookkeeping/k3-transition', 'PATCH', {
-                relief_rules: reliefRules,
-                changed_principles: principles,
-              })
-              if (saved) toast({ title: t('notes_saved') })
-            }}
-          >
-            {t('save_notes')}
-          </Button>
-        </section>
+        {notesSection}
 
         {preview && (
           <section className="space-y-2">

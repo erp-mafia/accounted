@@ -63,8 +63,9 @@ export interface DisclosureChoice {
  *   - not_first: the previous year was prepared under K3;
  *   - new_company: the company's first financial report (no earlier year
  *     under any framework);
- *   - after_k2: the previous year was prepared under K2 (not supported yet:
- *     AR-K3-FIRST-YEAR-UNSUPPORTED);
+ *   - after_k2: the previous year was prepared under K2: the year needs the
+ *     transition to K3 committed on it (eligibility.ts,
+ *     AR-K3-TRANSITION-MISSING), whose facts its note states;
  *   - unknown: neither the records nor the profile say.
  */
 export type K3FirstYearStatus = 'not_first' | 'new_company' | 'after_k2' | 'unknown'
