@@ -166,20 +166,38 @@ export async function createSalaryPayType(
     return { ok: false, code: 'PAY_TYPE_CODE_TAKEN', details: { code, pay_type_id: taken.row.id } }
   }
 
-  const row = {
-    company_id: ctx.companyId,
-    code,
-    name: input.name.trim(),
-    item_type: input.item_type as SalaryLineItemType,
-    account_number: accountNumber,
-    default_unit_price: normalizePrice(input.default_unit_price),
-    is_active: input.is_active ?? true,
-  }
+  const name = input.name.trim()
+  const item_type = input.item_type as SalaryLineItemType
+  const default_unit_price = normalizePrice(input.default_unit_price)
+  const is_active = input.is_active ?? true
   if (options.dryRun) {
-    return { ok: true, dryRun: true, preview: { pay_type: { ...row, id: null } satisfies SalaryPayTypePreview } }
+    const preview: SalaryPayTypePreview = {
+      id: null,
+      company_id: ctx.companyId,
+      code,
+      name,
+      item_type,
+      account_number: accountNumber,
+      default_unit_price,
+      is_active,
+    }
+    return { ok: true, dryRun: true, preview: { pay_type: preview } }
   }
 
-  const { data, error } = await ctx.supabase.from('salary_pay_types').insert(row).select(COLUMNS).single()
+  // An object literal, so the schema guard checks the columns it writes.
+  const { data, error } = await ctx.supabase
+    .from('salary_pay_types')
+    .insert({
+      company_id: ctx.companyId,
+      code,
+      name,
+      item_type,
+      account_number: accountNumber,
+      default_unit_price,
+      is_active,
+    })
+    .select(COLUMNS)
+    .single()
   if (error) {
     // A concurrent create of the same code: the unique index decided.
     if ((error as { code?: string }).code === '23505') {

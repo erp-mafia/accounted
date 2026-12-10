@@ -356,7 +356,11 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 // (lib/salary/correct-run.ts): a conditional spread beside the run_number
 // and notes ones there, so a run without the mark names no column the
 // code can meet before migration 20261210220000 is applied.
-const UNRESOLVED_CEILING = 466
+// 467 (2026-12-10): +1 for the pay type update (lib/salary/pay-types.ts),
+// whose payload holds only the fields the patch names, so an untouched
+// column keeps its value. The pay type insert is an object literal and is
+// checked.
+const UNRESOLVED_CEILING = 467
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change
