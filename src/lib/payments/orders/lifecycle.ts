@@ -10,6 +10,7 @@
  */
 
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import { roundOre } from '@/lib/money'
 import {
   getPaymentInitiationProvider,
   PAYMENT_NOT_FOUND,
@@ -200,6 +201,46 @@ export function bankDayFor(requested: string | null | undefined, today: string):
   return executionDateFor(requested, today)
 }
 
+/**
+ * Whether an agent may approve an order without a person: only an order to an
+ * account paid before (payee_check 'known'). A skattekonto order is known from
+ * the start (create_skattekonto_payment_order: Skatteverket's own bankgiro).
+ * Every other order waits for a person: a new or changed account, and an
+ * employee's account no salary has been paid to yet ('unchecked'), since an
+ * agent may stage a change of the employee card.
+ * payment_order_payee_check (migration 20261010090000) reads an approved order
+ * as a person's word that the account is right. An agent's approval sets
+ * approved_by too, despite that migration's comment, but only on an order to
+ * an account already known, so it never makes known an account nobody checked.
+ */
+export function agentMayApprove(order: Pick<PaymentOrderRow, 'payee_check'>): boolean {
+  return order.payee_check === 'known'
+}
+
+/** A payment as the approver of a staged approval saw it: payment-orders.attest pins it at staging. */
+export interface StagedOrderPin {
+  payment_order_id: string
+  amount: number
+  currency: string
+  cash_account_id: string | null
+  requested_execution_date: string | null
+}
+
+/** The orders their pin no longer describes: another amount, currency, paying account or day, or no pin. */
+function changedSinceStaged(orders: PaymentOrderRow[], pins: ReadonlyArray<StagedOrderPin>): PaymentOrderRow[] {
+  const byId = new Map(pins.map((pin) => [pin.payment_order_id, pin]))
+  return orders.filter((o) => {
+    const pin = byId.get(o.id)
+    return (
+      !pin ||
+      roundOre(Number(o.amount)) !== roundOre(pin.amount) ||
+      o.currency !== pin.currency ||
+      (o.cash_account_id ?? null) !== pin.cash_account_id ||
+      (o.requested_execution_date ?? null) !== pin.requested_execution_date
+    )
+  })
+}
+
 export async function approvePaymentOrders(
   ctx: OperationContext,
   input: {
@@ -210,6 +251,18 @@ export async function approvePaymentOrders(
     today?: string
     /** Whose approval in the caller's own system this relays (approval-note.ts); kept in each order's history. */
     approvalNote?: string
+    /**
+     * An agent's approval (gnubok_approve_payment_orders): only orders
+     * agentMayApprove passes, and no account is confirmed.
+     */
+    byAgent?: boolean
+    /**
+     * Each order as the approver of a staged proposal saw it: an order whose
+     * amount, currency, paying account or day changed since (a skattekonto
+     * order grows in place when another due amount joins its day) is refused
+     * before anything is written.
+     */
+    expected?: ReadonlyArray<StagedOrderPin>
   },
 ): Promise<OperationOutcome<{ approved: string[] }>> {
   const ids = [...new Set(input.orderIds)]
@@ -220,8 +273,36 @@ export async function approvePaymentOrders(
   if (notDraft.length > 0) {
     return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS', details: { orders: notDraft.map((o) => ({ id: o.id, status: o.status })) } }
   }
-  const confirmed = new Set(input.confirmedPayeeInvoiceIds ?? [])
-  const confirmedOrders = new Set(input.confirmedPayeeOrderIds ?? [])
+  if (input.expected) {
+    const changed = changedSinceStaged(orders, input.expected)
+    if (changed.length > 0) {
+      return {
+        ok: false,
+        code: 'PAYMENT_ORDERS_CHANGED_SINCE_STAGED',
+        details: {
+          orders: changed.map((o) => ({
+            id: o.id,
+            amount: Number(o.amount),
+            currency: o.currency,
+            cash_account_id: o.cash_account_id,
+            requested_execution_date: o.requested_execution_date,
+          })),
+        },
+      }
+    }
+  }
+  if (input.byAgent) {
+    const waiting = orders.filter((o) => !agentMayApprove(o))
+    if (waiting.length > 0) {
+      return {
+        ok: false,
+        code: 'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED',
+        details: { orders: waiting.map((o) => ({ id: o.id, supplier_invoice_id: o.supplier_invoice_id, payee_check: o.payee_check })) },
+      }
+    }
+  }
+  const confirmed = new Set(input.byAgent ? [] : (input.confirmedPayeeInvoiceIds ?? []))
+  const confirmedOrders = new Set(input.byAgent ? [] : (input.confirmedPayeeOrderIds ?? []))
   const needsConfirmation = orders.filter((o) => o.payee_check === 'changed' || o.payee_check === 'new')
   const unconfirmed = needsConfirmation.filter((o) =>
     o.supplier_invoice_id ? !confirmed.has(o.supplier_invoice_id) : !confirmedOrders.has(o.id),
@@ -286,6 +367,9 @@ export async function approvePaymentOrders(
         ...(needsConfirmation.some((o) => o.id === id) ? { confirmed_payee: needsConfirmation.find((o) => o.id === id)?.payee_check } : {}),
         ...(movedDates.has(id) ? { date_moved_from: movedDates.get(id)!.from, date_moved_to: movedDates.get(id)!.to } : {}),
         ...(input.approvalNote ? { [APPROVAL_NOTE_DETAIL_KEY]: input.approvalNote } : {}),
+        // The approval of a staged proposal (an agent's gnubok_approve_payment_orders):
+        // the proposal records who approved it and through which door.
+        ...(ctx.pendingOperationId ? { pending_operation_id: ctx.pendingOperationId } : {}),
       },
     })),
     ctx.log,

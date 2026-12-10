@@ -1490,6 +1490,16 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   },
   // A draft the bank does not have: cancelled here, so the preview asks no bank.
   gnubok_cancel_payment_order: { rows: { payment_orders: { status: 'draft', provider_payment_id: null, outcome_unknown_at: null } } },
+  // An agent's approval: a draft to a supplier's account paid before; the
+  // preview writes nothing and asks no bank.
+  gnubok_approve_payment_orders: {
+    rows: {
+      payment_orders: {
+        status: 'draft', payee_check: 'known', payee_source: 'supplier', payee_type: 'bankgiro', payee_bankgiro: '50501055',
+        payee_name: 'Derome Bygg AB', amount: 737.5, currency: 'SEK', requested_execution_date: '2099-10-20', cash_account_id: SOME_UUID,
+      },
+    },
+  },
   // The payment signing link: approved orders from one account, an owner
   // asking, no open link over them; the preview mints nothing and asks no bank.
   gnubok_request_payment_signature: {

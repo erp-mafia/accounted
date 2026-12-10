@@ -152,6 +152,7 @@ import {
 } from './supplier-payment-batches'
 import {
   paymentOrdersApprove,
+  paymentOrdersAttest,
   paymentOrdersCancel,
   paymentOrdersGet,
   paymentOrdersList,
@@ -478,11 +479,13 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   supplierPaymentBatchesGet,
   supplierPaymentBatchesFile,
   supplierPaymentBatchesCancel,
-  // payment-orders (bank payments; approve is v1 only, signing is a person's act: no door starts a BankID signing)
+  // payment-orders (bank payments; signing is a person's act: no door starts a BankID signing)
   paymentOrdersList,
   paymentOrdersGet,
   paymentOrdersPrepare,
   paymentOrdersApprove,
+  // MCP only, staged: an agent approves drafts to accounts paid before (v1 keeps payment-orders.approve)
+  paymentOrdersAttest,
   paymentOrdersUnapprove,
   paymentOrdersCancel,
   // Bankgiro Lookup (premium, behind OPENPAYMENTS_BANKGIRO_LOOKUP): reads only.

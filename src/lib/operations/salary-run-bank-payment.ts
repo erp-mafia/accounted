@@ -147,8 +147,9 @@ export const salaryRunsPrepareBankPayment = defineOperation({
       extras: (_input, preview) => ({
         next: {
           description:
-            'After approval the payments wait as drafts on Betalningar: a person approves them and signs with BankID (gnubok_get_payments_signing_link).',
-          tool: 'gnubok_get_payments_signing_link',
+            'After approval the payments wait as drafts on Betalningar: stage gnubok_approve_payment_orders for the payments to accounts ' +
+            'paid salary before (a person approves the rest there), then a person signs with BankID (gnubok_request_payment_signature).',
+          tool: 'gnubok_approve_payment_orders',
         },
         // Shown to the person on the proposal (compliance_warning), in
         // Swedish as every note there, and to the agent in the staging answer.

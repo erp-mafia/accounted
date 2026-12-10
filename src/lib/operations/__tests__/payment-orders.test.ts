@@ -21,6 +21,7 @@ vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => mock.supaba
 
 import {
   paymentOrdersApprove,
+  paymentOrdersAttest,
   paymentOrdersCancel,
   paymentOrdersGet,
   paymentOrdersList,
@@ -444,6 +445,131 @@ describe('payment-orders.approve / unapprove', () => {
     if (!result.ok || result.dryRun) throw new Error('unexpected')
     expect(result.data.unapproved_payment_order_ids).toEqual([ORDER_A])
     expect(db.findCall('payment_orders', 'update')).toEqual([expect.objectContaining({ status: 'draft' })])
+  })
+})
+
+/** ORDER_A as orderRow states it, pinned as the approver of a staged approval saw it. */
+const PIN_A = { payment_order_id: ORDER_A, amount: 737.5, currency: 'SEK', cash_account_id: ACCOUNT, requested_execution_date: '2026-10-20' }
+
+describe('payment-orders.attest (an agent\'s approval, MCP only)', () => {
+  it('is staged over MCP only, as approve_payment_orders, at high risk', () => {
+    expect(paymentOrdersAttest.http).toBeUndefined()
+    expect(paymentOrdersAttest.mcp?.name).toBe('gnubok_approve_payment_orders')
+    expect(paymentOrdersAttest.mcp?.stage?.pendingType).toBe('approve_payment_orders')
+    expect(paymentOrdersAttest.risk).toBe('high')
+    // The agent's door never confirms an account.
+    expect(Object.keys((paymentOrdersAttest.input as unknown as { shape: Record<string, unknown> }).shape).sort()).toEqual([
+      'approval_note',
+      'expected_orders',
+      'payment_order_ids',
+    ])
+  })
+
+  it('dry run previews each payment, its payee and the total, and writes nothing', async () => {
+    db.setTable('payment_orders', {
+      data: [orderRow(ORDER_A), orderRow(ORDER_B, { supplier_invoice_id: null, payee_source: 'skatteverket', payee_check: 'known', payee_name: 'Skatteverket', amount: '1200.25', supplier_invoice: null })],
+    })
+    const result = await run(paymentOrdersAttest, { payment_order_ids: [ORDER_A, ORDER_B], approval_note: 'Anna Berg i vår app' }, true)
+    if (!result.ok || !result.dryRun) throw new Error('expected a preview')
+    expect(result.preview).toMatchObject({
+      order_count: 2,
+      total_amount: 1937.75,
+      currency: 'SEK',
+      approval_note: 'Anna Berg i vår app',
+      payment_orders: [
+        { payment_order_id: ORDER_A, invoice_number: 'CD3014794407', payee: { name: 'Derome Bygg AB', label: 'BG 5050-1055', check: 'known' }, amount: 737.5 },
+        { payment_order_id: ORDER_B, invoice_number: null, payee: { name: 'Skatteverket', source: 'skatteverket', check: 'known' }, amount: 1200.25 },
+      ],
+    })
+    expect(db.calls.filter((c) => c.method === 'update' || c.method === 'insert')).toEqual([])
+  })
+
+  it('pins each payment as the approver saw it, in params that are themselves a valid input', async () => {
+    db.setTable('payment_orders', { data: [orderRow(ORDER_A)] })
+    const input = { payment_order_ids: [ORDER_A], approval_note: 'Anna Berg i vår app' }
+    const result = await run(paymentOrdersAttest, input, true)
+    if (!result.ok || !result.dryRun) throw new Error('expected a preview')
+    const pinned = paymentOrdersAttest.mcp!.stage!.pinParams!(input, result.preview as Record<string, unknown>)
+    expect(pinned).toEqual({ ...input, expected_orders: [PIN_A] })
+    expect(paymentOrdersAttest.input.safeParse(pinned).success).toBe(true)
+  })
+
+  it('refuses on staging any payment whose account no person has confirmed, naming each and where a person approves it', async () => {
+    for (const unchecked of [
+      { payee_check: 'new' },
+      { payee_check: 'changed', payee_source: 'invoice' },
+      { payee_check: 'unchecked', payee_source: 'employee', supplier_invoice_id: null },
+    ]) {
+      db.setTable('payment_orders', { data: [orderRow(ORDER_A), orderRow(ORDER_B, unchecked)] })
+      const result = await run(paymentOrdersAttest, { payment_order_ids: [ORDER_A, ORDER_B] }, true)
+      expect(result).toMatchObject({
+        ok: false,
+        code: 'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED',
+        details: { orders: [{ payment_order_id: ORDER_B, payee_check: unchecked.payee_check }] },
+      })
+      if (result.ok) throw new Error('unexpected')
+      expect(result.details?.approve_in_app).toContain(`/payments?orders=${ORDER_B}`)
+      expect(result.messageSv).toContain('Betalningar')
+      expect(result.messageEn).toContain('accounts paid before')
+    }
+    expect(db.calls.filter((c) => c.method === 'update' || c.method === 'insert')).toEqual([])
+  })
+
+  it('refuses on staging an order that is gone or no longer a draft', async () => {
+    db.setTable('payment_orders', { data: [orderRow(ORDER_A)] })
+    expect(await run(paymentOrdersAttest, { payment_order_ids: [ORDER_A, ORDER_B] }, true)).toMatchObject({
+      ok: false,
+      code: 'PAYMENT_ORDER_NOT_FOUND',
+      details: { missing: [ORDER_B] },
+    })
+    db.setTable('payment_orders', { data: [orderRow(ORDER_A, { status: 'approved' })] })
+    expect(await run(paymentOrdersAttest, { payment_order_ids: [ORDER_A] }, true)).toMatchObject({
+      ok: false,
+      code: 'PAYMENT_ORDERS_WRONG_STATUS',
+      details: { orders: [{ id: ORDER_A, status: 'approved' }] },
+    })
+  })
+
+  it('the approval approves as the connection\'s person, keeps the note and the proposal in the history, and confirms no account', async () => {
+    db.setTable('payment_orders', [{ data: [orderRow(ORDER_A)] }, { data: [{ id: ORDER_A }] }])
+    const result = await paymentOrdersAttest.run(
+      { ...ctx, pendingOperationId: 'pending-1' },
+      { payment_order_ids: [ORDER_A], approval_note: 'Anna Berg i vår app', expected_orders: [PIN_A] },
+      { dryRun: false },
+    )
+    if (!result.ok || result.dryRun) throw new Error('unexpected')
+    expect(result.data).toEqual({ approved_payment_order_ids: [ORDER_A], sign_in_app: paymentsPageUrl([ORDER_A]) })
+    expect(db.findCall('payment_orders', 'update')).toEqual([expect.objectContaining({ status: 'approved', approved_by: 'user-1' })])
+    const [events] = db.findCall('payment_order_events', 'insert') as [Array<Record<string, unknown>>]
+    expect(events[0]).toMatchObject({ event_type: 'approved', detail: { approval_note: 'Anna Berg i vår app', pending_operation_id: 'pending-1' } })
+    expect(events[0].detail).not.toHaveProperty('confirmed_payee')
+  })
+
+  it('the approval refuses a payment that changed after staging, such as a skattekonto payment another due amount joined, and writes nothing', async () => {
+    const skattekonto = { supplier_invoice_id: null, payee_source: 'skatteverket', payee_name: 'Skatteverket', purpose: 'skattekonto', supplier_invoice: null }
+    for (const change of [
+      { ...skattekonto, amount: '52000.00' },
+      { currency: 'EUR' },
+      { cash_account_id: 'ac000000-0000-4000-8000-000000000002' },
+      { requested_execution_date: '2026-10-21' },
+    ]) {
+      db.setTable('payment_orders', { data: [orderRow(ORDER_A, change)] })
+      const result = await run(paymentOrdersAttest, { payment_order_ids: [ORDER_A], expected_orders: [PIN_A] })
+      expect(result).toMatchObject({ ok: false, code: 'PAYMENT_ORDERS_CHANGED_SINCE_STAGED', details: { orders: [{ id: ORDER_A }] } })
+    }
+    expect(db.findCalls('payment_orders', 'update')).toEqual([])
+    expect(db.findCalls('payment_order_events', 'insert')).toEqual([])
+  })
+
+  it('the approval refuses an order whose account changed to one nobody confirmed after staging, with the agent\'s sentence', async () => {
+    db.setTable('payment_orders', { data: [orderRow(ORDER_A, { payee_check: 'changed' })] })
+    const result = await run(paymentOrdersAttest, { payment_order_ids: [ORDER_A] })
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED',
+      details: { orders: [{ payment_order_id: ORDER_A, supplier_invoice_id: INVOICE_A, payee_check: 'changed' }] },
+    })
+    expect(db.findCalls('payment_orders', 'update')).toEqual([])
   })
 })
 

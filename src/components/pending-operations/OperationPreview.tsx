@@ -28,7 +28,7 @@ import { ReadySupplierPaymentsPreview } from './ReadySupplierPaymentsPreview'
 import { ReconciliationMatchPreview, hasReconciliationMatchDetails } from './ReconciliationMatchPreview'
 import { PurchaseCategoryPreview } from './PurchaseCategoryPreview'
 import { SalaryPayeeList, stagedSalaryPayees } from '@/components/salary/SalaryPayeeList'
-import { SupplierPayeeList, stagedSupplierPayees } from '@/components/payments/SupplierPayeeList'
+import { SupplierPayeeList, stagedOrderPayees, stagedSupplierPayees } from '@/components/payments/SupplierPayeeList'
 import { ProposalDocument } from './ProposalDocument'
 import { proposalDocumentRef } from './proposal-document'
 import { DocumentViewButton } from '@/components/bookkeeping/DocumentViewButton'
@@ -1394,6 +1394,12 @@ export function OperationPreview({
         // states no lines and keeps the plain review.
         const supplier = stagedSupplierPayees(op.preview_data)
         return supplier ? <SupplierPayeeList payees={supplier.payees} total={supplier.total} /> : <GenericPreview data={op.preview_data} detail={detail} />
+      }
+      case 'approve_payment_orders': {
+        // An agent's approval of drafts: each payment as the dry run of
+        // gnubok_approve_payment_orders states it, payee, account and amount.
+        const orders = stagedOrderPayees(op.preview_data)
+        return orders ? <SupplierPayeeList payees={orders.payees} total={orders.total} /> : <GenericPreview data={op.preview_data} detail={detail} />
       }
       default:
         return <GenericPreview data={op.preview_data} detail={detail} />

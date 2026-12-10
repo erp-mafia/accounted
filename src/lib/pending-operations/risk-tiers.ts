@@ -243,6 +243,10 @@ const RISK_TIERS = {
   // drafts only, a person approves and signs them with BankID, as for supplier payments.
   prepare_salary_payment_orders: 'medium',
   cancel_payment_order: 'medium',
+  // An agent's approval of drafts (gnubok_approve_payment_orders): only accounts
+  // paid before and the skattekonto, nothing reaches the bank until a person
+  // signs with BankID; high like the approval it stands in for (payment-orders.approve).
+  approve_payment_orders: 'high',
   // The signatory link mints a 7-day credential URL (and may mail it); the
   // consent itself is still signed by the firmatecknare with BankID.
   bank_feed_invite: 'medium',

@@ -68,6 +68,9 @@ const EXEMPT: Record<string, Record<string, string>> = {
     'expected_payees[].payee_fingerprint': 'a lock: refuses the batch when a payee changed after the dry run',
   },
   gnubok_prepare_payments: { skattekonto: "pays Skatteverket's bankgiro with the company's own OCR number; neither is an input" },
+  gnubok_approve_payment_orders: {
+    'expected_orders[].cash_account_id': 'a lock: refuses the approval when an order\'s paying account changed after staging',
+  },
   gnubok_bank_feed_connect_link: {
     bic: 'the bank whose transactions are read',
     bank_name: 'the bank as named in the mail',
