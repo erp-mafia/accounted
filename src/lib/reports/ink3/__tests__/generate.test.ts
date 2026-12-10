@@ -134,6 +134,9 @@ describe('Ink3UnderlagPDF', () => {
     const text = pdfTextStrings(Buffer.from(pdf)).join(' ')
     expect(text).toContain('Inkomstdeklaration 3, underlag')
     expect(text).toContain('Detta är inte en inlämnad')
+    // Who may sign (Skatteverket, Deklarera och betala skatt i en ideell förening): ensam firmatecknare in the e-tjänst, paper otherwise.
+    expect(text).toContain('SKV 4801')
+    expect(text).toContain('FE 8000')
     expect(text).toContain('Som ska tas upp/dras av')
     expect(text).toContain('8673')
     expect(text).toContain('15 000')

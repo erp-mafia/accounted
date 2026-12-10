@@ -745,7 +745,7 @@ describe('ekonomisk förening: juridisk person deadlines with the association wo
     expect(forening.titleTemplate).toContain('Inkomstdeklaration 2')
   })
 
-  it('sends årsredovisning and revisionsberättelse to Bolagsverket seven months after year end (ÅRL 8 kap. 3 §)', () => {
+  it('sends årsredovisning and revisionsberättelse to Bolagsverket seven months after year end (ÅRL 8 kap. 3 and 6 §§)', () => {
     const ab = getConfig('arsredovisning')
     const forening = getConfig('arsredovisning_ekonomisk_forening')
     expect(ab.condition(ekf())).toBe(false)
@@ -755,7 +755,9 @@ describe('ekonomisk förening: juridisk person deadlines with the association wo
       ab.generateDates(2027, makeSettings({ entity_type: 'aktiebolag', fiscal_year_start_month: 7 })),
     )
     expect(forening.titleTemplate).toContain('revisionsberättelse')
-    expect(forening.description).toContain('ÅRL 8 kap. 3 §')
+    // The month after the stämma is 8 kap. 3 §; the seven months is the förseningsavgift of 8 kap. 6 §.
+    expect(forening.description).toContain('senast en månad efter att föreningsstämman fastställt balans- och resultaträkningen')
+    expect(forening.description).toContain('(ÅRL 8 kap. 3 och 6 §§)')
   })
 
   it('starts the Bolagsverket filing duty with fiscal years beginning 1 January 2025', () => {

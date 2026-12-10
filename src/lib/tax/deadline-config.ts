@@ -698,9 +698,11 @@ const ink3FilingDates = ink2DigitalFilingDates
 
 /**
  * Seven months after the fiscal year end: the Bolagsverket filing deadline
- * for an aktiebolag (ÅRL 8 kap. 3 § first paragraph) and, for financial
- * years beginning 1 January 2025 or later, for every ekonomisk förening
- * (ÅRL 8 kap. 3 §, årsredovisning together with revisionsberättelse).
+ * for an aktiebolag and, for financial years beginning 1 January 2025 or
+ * later, for every ekonomisk förening (årsredovisning together with
+ * revisionsberättelse). ÅRL 8 kap. 3 § asks for the copies within a month of
+ * the stämma that adopted the accounts; 8 kap. 6 § charges a
+ * förseningsavgift when they are not in within seven months.
  */
 function bolagsverketFilingDates(year: number, settings: CompanySettingsForDeadlines): DeadlineInstance[] {
   return monthsAfterFiscalYearEnd(BOLAGSVERKET_FILING_MONTHS, year, fiscalYearsEndingIn([year - 1, year], settings))
@@ -1302,8 +1304,9 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
     generateDates: ink3FilingDates,
   },
 
-  // Årsredovisning och revisionsberättelse (ekonomisk förening): within seven
-  // months of the fiscal year end (ÅRL 8 kap. 3 §; mandatory for every
+  // Årsredovisning och revisionsberättelse (ekonomisk förening): within a
+  // month of the föreningsstämma and seven months of the fiscal year end
+  // (ÅRL 8 kap. 3 and 6 §§; mandatory for every
   // ekonomisk förening for financial years beginning 1 January 2025 or
   // later). The revisionsberättelse is always part of the filing because the
   // association must have a revisor (EFL 8 kap. 1 §). A bostadsrättsförening
@@ -1312,7 +1315,7 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
     type: 'arsredovisning_ekonomisk_forening',
     titleTemplate: 'Årsredovisning och revisionsberättelse till Bolagsverket {periodLabel}',
     description:
-      'Ekonomisk förening: årsredovisning och revisionsberättelse ska ha kommit in till Bolagsverket senast sju månader efter räkenskapsårets utgång (ÅRL 8 kap. 3 §)',
+      'Ekonomisk förening: årsredovisning och revisionsberättelse ska ha kommit in till Bolagsverket senast en månad efter att föreningsstämman fastställt balans- och resultaträkningen, och senast sju månader efter räkenskapsårets utgång (ÅRL 8 kap. 3 och 6 §§)',
     condition: underEkonomiskForeningLaw,
     priority: 'critical',
     linkedReportType: null,

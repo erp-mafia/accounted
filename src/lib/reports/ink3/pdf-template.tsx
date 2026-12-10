@@ -145,7 +145,11 @@ export function Ink3UnderlagPDF({ underlag, generatedAt }: { underlag: Ink3Under
         <View style={styles.note}>
           <Text style={styles.noteText}>
             Underlag för Skatteverkets e-tjänst Inkomstdeklaration 2, 3 och 4. Detta är inte en inlämnad
-            deklaration: skriv in beloppen i e-tjänsten och skriv under deklarationens första sida där.
+            deklaration: skriv in beloppen i e-tjänsten. Där kan bara den som är registrerad som ensam
+            firmatecknare hos Skatteverket eller Bolagsverket skriva under (anmälan på SKV 4801); ett
+            deklarationsombud får inte skriva under den särskilda uppgiften. På papper (SKV 2003, till
+            Inläsningscentralen, Inkomstdeklaration 3, FE 8000, 107 75 Stockholm) skriver behörig
+            firmatecknare under första sidan.
             Belopp i hela kronor. Allmännyttig enligt föreningens egen bedömning: {allmannyttig}.
             {waiting > 0 ? ` ${waiting} rutor markerade med * väntar på föreningens bedömning.` : ''}
           </Text>
