@@ -21,6 +21,14 @@ FAILED = core.Verdict(
 )
 
 
+MUST_PASS = {document: must_pass for document, must_pass in selftest.samples().values()}
+
+
+def as_each_sample_must(document, filename):
+    """A validator that gives each built-in sample the verdict it must get."""
+    return PASSED if MUST_PASS[document] else FAILED
+
+
 def post(payload, *, headers=None, env=None, validate=None, raw=None):
     body = raw if raw is not None else json.dumps(payload).encode("utf-8")
     all_headers = {"Content-Length": str(len(body)), **(AUTH if headers is None else headers)}
@@ -189,7 +197,6 @@ class OnlyAValidationIsAVerdict(unittest.TestCase):
 
     def test_the_instances_own_checks_never_read_as_a_pass(self):
         """A redirect can name them. Their 200 is not a verdict, and must not read as one."""
-        good = selftest.samples()["good"][0]
         for target, headers in (("/api/validate?health=1", {}), ("/api/validate?deep=1", AUTH)):
             with mock.patch.object(core, "missing_parts", return_value=[]), contextlib.redirect_stderr(io.StringIO()):
                 status, answer = service.handle(
@@ -198,7 +205,7 @@ class OnlyAValidationIsAVerdict(unittest.TestCase):
                     headers,
                     io.BytesIO(b"").read,
                     env=ENV,
-                    validate=lambda document, filename: PASSED if document == good else FAILED,
+                    validate=as_each_sample_must,
                 )
             self.assertEqual(status, 200, target)
             self.assertEqual(read_as_the_application_does(status, answer), "failed", target)
@@ -237,18 +244,48 @@ class Health(unittest.TestCase):
         validate.assert_not_called()
 
     def test_the_instance_check_passes_when_every_sample_gets_its_verdict(self):
-        samples = selftest.samples()
-        good = samples["good"][0]
-
-        def validate(document, filename):
-            return PASSED if document == good else FAILED
-
-        status, answer = self.get("/api/validate?deep=1", headers=AUTH, validate=validate)
+        status, answer = self.get("/api/validate?deep=1", headers=AUTH, validate=as_each_sample_must)
         self.assertEqual(status, 200)
         self.assertEqual(
             answer["samples"],
-            {"good": "passed", "bad-concept": "failed", "wrong-sum": "failed", "duplicate-mismatch": "failed"},
+            {
+                "good": "passed",
+                "bad-concept": "failed",
+                "wrong-sum": "failed",
+                "duplicate-mismatch": "failed",
+                "k3-good": "passed",
+                "k3-wrong-period-type": "failed",
+                "audit-report-good": "passed",
+                "audit-report-bad-concept": "failed",
+            },
         )
+
+    def test_the_instance_check_catches_a_k3_package_that_does_not_load(self):
+        """The K2 samples never reach the K3 package: without the K3 pair this instance would pass."""
+
+        def validate(document, filename):
+            if core.package_for(document).name == core.K3_PACKAGE:
+                raise core.ValidatorUnavailable("TAXONOMY-NOT-LOADED", f"Arelle could not load {core.K3_PACKAGE}.")
+            return as_each_sample_must(document, filename)
+
+        status, answer = self.get("/api/validate?deep=1", headers=AUTH, validate=validate)
+        self.assertEqual(status, 503)
+        self.assertEqual(answer["samples"]["good"], "passed")
+        self.assertEqual(answer["samples"]["k3-good"], "unavailable:TAXONOMY-NOT-LOADED")
+
+    def test_the_instance_check_catches_an_audit_report_taxonomy_that_is_not_there(self):
+        """An audit report gets K2's package, but none of the K2 samples reaches its taxonomy."""
+
+        def validate(document, filename):
+            # What Arelle makes of a document whose schemaRef it cannot find: an ERROR.
+            if b"/se/fr/ar/" in document:
+                return FAILED
+            return as_each_sample_must(document, filename)
+
+        status, answer = self.get("/api/validate?deep=1", headers=AUTH, validate=validate)
+        self.assertEqual(status, 503)
+        self.assertEqual(answer["samples"]["good"], "passed")
+        self.assertEqual(answer["samples"]["audit-report-good"], "failed")
 
     def test_the_instance_check_catches_a_validator_that_passes_everything(self):
         status, answer = self.get("/api/validate?deep=1", headers=AUTH, validate=lambda d, f: PASSED)
@@ -274,6 +311,23 @@ class Health(unittest.TestCase):
         )
         for constant in selftest.RULE_OF.values():
             self.assertTrue(hasattr(core, constant), constant)
+
+    def test_the_instance_check_has_a_pair_for_each_other_taxonomy(self):
+        samples = selftest.samples()
+        for good, broken in selftest.OTHER_TAXONOMIES.items():
+            self.assertEqual((samples[good][1], samples[broken][1]), (True, False), good)
+            self.assertIn(good, selftest.INSTANCE_CHECK)
+            self.assertIn(broken, selftest.INSTANCE_CHECK)
+        # Each good document names its taxonomy's entry point and gets the package that holds it.
+        entry_points = {
+            "good": ("se/fr/gaap/k2-all/ab/risbs/2024-09-12/se-k2-ab-risbs-2024-09-12.xsd", core.K2_PACKAGE),
+            "k3-good": ("se/fr/gaap/k3/risbs/2021-10-31/se-k3-risbs-2021-10-31.xsd", core.K3_PACKAGE),
+            "audit-report-good": ("se/fr/ar/rar/2020-12-01/se-ar-rar-2020-12-01.xsd", core.K2_PACKAGE),
+        }
+        for name, (entry_point, package) in entry_points.items():
+            document = samples[name][0]
+            self.assertIn(f'xlink:href="http://xbrl.taxonomier.se/{entry_point}"'.encode(), document, name)
+            self.assertEqual(core.package_for(document).name, package, name)
 
 
 if __name__ == "__main__":

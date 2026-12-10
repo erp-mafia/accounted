@@ -76,8 +76,9 @@ class EverySample(unittest.TestCase):
         for name, (_, must_pass) in self.samples.items():
             self.assertIs(self.verdicts[name].ok, must_pass, f"{name}: {self.verdicts[name].issues}")
 
-    def test_the_good_sample_has_nothing_to_remark_on(self):
-        self.assertEqual(self.verdicts["good"].issues, [])
+    def test_the_good_samples_have_nothing_to_remark_on(self):
+        for name in ("good", *selftest.OTHER_TAXONOMIES):
+            self.assertEqual(self.verdicts[name].issues, [], name)
 
     def blocking_codes(self, name):
         return [issue.code for issue in self.verdicts[name].issues if issue.severity == "error"]
@@ -87,6 +88,9 @@ class EverySample(unittest.TestCase):
         self.assertEqual(self.blocking_codes("duplicate-mismatch"), ["arelle:duplicateFacts"])
         for name in ("wrong-sum", "bad-concept", "not-xml", "truncated"):
             self.assertTrue(self.blocking_codes(name), name)
+        # The other taxonomies' broken copies: one error each, that only the taxonomy could raise.
+        self.assertEqual(self.blocking_codes("k3-wrong-period-type"), ["xbrl.4.7.2:contextPeriodType"])
+        self.assertEqual(self.blocking_codes("audit-report-bad-concept"), ["ix11.12.1.2:missingReferences"])
 
     def test_each_rule_has_a_sample_that_only_it_stops(self):
         """With its rule taken away the sample passes: so the sample tests that rule and no other."""
@@ -100,6 +104,14 @@ class EverySample(unittest.TestCase):
         version = self.verdicts["good"].validator_version
         self.assertIn(f"arelle {core.arelle_version()}", version)
         self.assertIn(core.K2_PACKAGE, version)
+        # Each other taxonomy's pair is held to the package that has it: K3's own, K2's for an audit report.
+        for name, package in (
+            ("k3-good", core.K3_PACKAGE),
+            ("k3-wrong-period-type", core.K3_PACKAGE),
+            ("audit-report-good", core.K2_PACKAGE),
+            ("audit-report-bad-concept", core.K2_PACKAGE),
+        ):
+            self.assertIn(package, self.verdicts[name].validator_version, name)
 
     def test_messages_name_the_document_but_no_folder(self):
         for name, verdict in self.verdicts.items():
@@ -126,8 +138,8 @@ class EverySample(unittest.TestCase):
 
 
 class TheOtherPackage(unittest.TestCase):
-    """The samples are K2 documents. A K3 document validates against the other taxonomy package:
-    this is what shows that package loads too, offline, and that a K3 document is held to it."""
+    """The official K3 example, beside the K3 sample Accounted generated: a K3 document made
+    elsewhere is held to the other taxonomy package too, offline, by the service and the script."""
 
     CONCEPT = 'name="se-gen-base:Nettoomsattning"'
 
@@ -272,7 +284,16 @@ class OverHttp(unittest.TestCase):
         self.assertEqual(status, 200, body)
         self.assertEqual(
             body["samples"],
-            {"good": "passed", "bad-concept": "failed", "wrong-sum": "failed", "duplicate-mismatch": "failed"},
+            {
+                "good": "passed",
+                "bad-concept": "failed",
+                "wrong-sum": "failed",
+                "duplicate-mismatch": "failed",
+                "k3-good": "passed",
+                "k3-wrong-period-type": "failed",
+                "audit-report-good": "passed",
+                "audit-report-bad-concept": "failed",
+            },
         )
 
     def test_no_token_no_validation(self):
