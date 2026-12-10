@@ -738,6 +738,29 @@ describe('generatePeriodiskSammanstallning', () => {
     expect(report.rows).toHaveLength(1)
   })
 
+  it('checks the prefix the separators hid against the country, as the file reads the number', async () => {
+    // Read as filed, "F.R.123456789" is FR123456789: the file writes
+    // DE123456789 under the card's country, so the FR prefix is named.
+    results = [
+      { data: [entryEU('inv1', [lineEU('3308', 5000)])], error: null },
+      {
+        data: [{
+          id: 'inv1',
+          customer: { id: 'c1', name: 'Mixed', country: 'DE', vat_number: 'F.R.123456789', vat_number_validated: true, vat_number_validated_at: RECENT },
+        }],
+        error: null,
+      },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    expect(report.rows.map((row) => [row.country, row.vatNumber])).toEqual([['DE', '123456789']])
+    expect(report.warnings).toEqual([
+      expect.objectContaining({ code: 'COUNTRY_PREFIX_MISMATCH', level: 'warning' }),
+    ])
+    expect(report.warnings[0].message).toContain('prefix FR')
+  })
+
   it('non-EU country on EU account → NON_EU_COUNTRY_ON_EU_ACCOUNT and excluded from CSV', async () => {
     results = [
       { data: [entryEU('inv1', [lineEU('3308', 5000)])], error: null },
@@ -1354,16 +1377,18 @@ describe('storno and rättelse chains (#2351)', () => {
       { data: [], error: null }, // invoices by journal_entry_id: both
       { data: [], error: null }, // invoice_payments: both
     ]
+    rpcResults = [{ data: [sourceLine('je-man'), sourceLine('je-storno')], error: null }]
 
     const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
 
     expect(report.rows).toEqual([])
     expect(report.warnings).toEqual([])
     // The original is in the batch and unexplained: no parent fetch, no
-    // invoice load, one read for a named buyer; the chain nets to zero, so
-    // the declaration is not asked.
+    // invoice load, one read for a named buyer. The declaration is asked
+    // which of the two it counts (a member it leaves out must not cancel
+    // one it counts); it counts both, and the chain nets to zero.
     expect(fromTables()).toEqual(['journal_entries', 'invoices', 'invoice_payments', 'journal_entry_eu_buyers'])
-    expect(sourceLineCalls()).toHaveLength(0)
+    expect(sourceLineCalls()).toHaveLength(1)
   })
 
   it('a rättelse chain of a manual EU sale is one UNATTRIBUTED_EU_SALE at the corrected amount, on the correction (crm#1336)', async () => {
@@ -1482,6 +1507,20 @@ describe('storno and rättelse chains (#2351)', () => {
     const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 6)
 
     expect(report.warnings).toEqual([])
+  })
+
+  it("a later month's rättelse the declaration does not count never cancels the storno it counts", async () => {
+    // A rättelse booked against 2650 is shaped like a momsredovisning, and the
+    // declaration leaves it out while it counts the storno: ruta 35 holds
+    // -5 000 kr for June, and the finding says so.
+    laterMonthCorrection([lineCredit('3108', 5000)], [lineEU('3108', 5000)])
+    rpcResults = [{ data: [sourceLine('je-storno')], error: null }]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 6)
+
+    expect(report.warnings).toEqual([
+      expect.objectContaining({ code: 'UNATTRIBUTED_EU_SALE', level: 'error', journalEntryId: 'je-storno', amount: -5000 }),
+    ])
   })
 
   it('a storno of a linked import nets it: the link lives on the original', async () => {
