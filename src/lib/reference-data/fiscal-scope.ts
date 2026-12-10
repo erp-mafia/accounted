@@ -31,6 +31,18 @@ export function closableFiscalPeriods(periods: FiscalPeriod[], today = todayIsoS
     .sort((a, b) => a.period_start.localeCompare(b.period_start))
 }
 
+/**
+ * The periods whose bokslut is done, the ones closableFiscalPeriods leaves
+ * out for that reason: closed (here, or klarmarkerad as closed in a previous
+ * program) or holding a closing entry. Newest first: the year a company
+ * reaches for is usually the last one it closed.
+ */
+export function closedFiscalPeriods(periods: readonly FiscalPeriod[]): FiscalPeriod[] {
+  return periods
+    .filter((p) => p.is_closed || Boolean(p.closing_entry_id))
+    .sort((a, b) => b.period_start.localeCompare(a.period_start))
+}
+
 export interface FiscalScopeOptions {
   /** Whether "all years" (null) is a valid selection on this surface. */
   includeAllOption: boolean
