@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
+import { hasEnded, todayIsoStockholm } from '@/lib/dates/iso'
+import { useFormat } from '@/lib/hooks/use-format'
 import {
   ArrowDownOnSquareIcon,
   CheckCircleIcon,
@@ -178,6 +180,10 @@ export function AnnualReportStudio({
   const tSteps = useTranslations('annualReportSteps')
   const tCommon = useTranslations('common')
   const { appName } = useBranding()
+  const { formatDateLong } = useFormat()
+  // A year still running is not locked: its bokslut is not booked yet (the flow's step 8 holds the same).
+  const [today] = useState(() => todayIsoStockholm())
+  const yearEnded = hasEnded(periodEnd, today)
   const { toast } = useToast()
   const { canWrite, lockedTitle } = useViewerLock()
   const [compliance, setCompliance] = useState<ComplianceResponse | null>(null)
@@ -784,11 +790,13 @@ export function AnnualReportStudio({
                 <div className="max-w-2xl">
                   <p className="text-sm font-medium">{tSteps('lock_title')}</p>
                   <p className="mt-1 text-xs leading-5 text-muted-foreground">{tSteps('lock_body')}</p>
-                  {(blockingIssues.length > 0 || hasUnsavedNarrative) && (
+                  {(!yearEnded || blockingIssues.length > 0 || hasUnsavedNarrative) && (
                     <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                      {hasUnsavedNarrative
-                        ? t('lock_hint_unsaved')
-                        : t('lock_hint_blocked', { count: blockingIssues.length })}
+                      {!yearEnded
+                        ? t('lock_hint_year_not_ended', { date: formatDateLong(periodEnd) })
+                        : hasUnsavedNarrative
+                          ? t('lock_hint_unsaved')
+                          : t('lock_hint_blocked', { count: blockingIssues.length })}
                     </p>
                   )}
                 </div>
@@ -796,7 +804,7 @@ export function AnnualReportStudio({
                   variant={variantFor('lock_version')}
                   className="w-full shrink-0 sm:w-auto"
                   onClick={() => void createVersion('finalize')}
-                  disabled={!canWrite || creatingVersion !== null || blockingIssues.length > 0 || hasUnsavedNarrative}
+                  disabled={!canWrite || creatingVersion !== null || !yearEnded || blockingIssues.length > 0 || hasUnsavedNarrative}
                   title={lockedTitle}
                   loading={creatingVersion === 'finalize'}
                 >
