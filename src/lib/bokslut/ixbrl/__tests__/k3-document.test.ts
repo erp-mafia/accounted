@@ -226,6 +226,60 @@ describe('generateK3IxbrlDocument', () => {
       expect(generateK3IxbrlDocument(input).xhtml).not.toContain('ForandringEgetKapitalKommentar')
     })
 
+    it('opens the first K3 year after K2 with its transition: Justering av ingående balans, then Justerad ingående balans at the year\'s start', () => {
+      // The transition verifikat books an accrual K2 left out, 10 000 kr, against balanserat resultat (K3 35.11).
+      const input = makeK3Input({
+        current: [
+          { account_number: '2091', account_name: 'Balanserad vinst', closing_debit: 10_000, closing_credit: 0 },
+          { account_number: '2990', account_name: 'Övriga upplupna kostnader', closing_debit: 0, closing_credit: 10_000 },
+        ],
+      })
+      input.k3!.equity = k3EquityFromSpecification(
+        {
+          kinds: ['andrad_redovisningsprincip', 'resultatdisposition', 'arets_resultat'],
+          row_labels: 'k3',
+          current: {
+            posts: [
+              { concept: 'Aktiekapital', label: 'Aktiekapital', bound: true, opening: 25_000, closing: 25_000, movements: {} },
+              { concept: 'BalanseratResultat', label: 'Balanserat resultat', bound: false, opening: 60_000, closing: 90_000, movements: { andrad_redovisningsprincip: -10_000, resultatdisposition: 40_000 } },
+              { concept: 'AretsResultatEgetKapital', label: 'Årets resultat', bound: false, opening: 40_000, closing: 120_000, movements: { resultatdisposition: -40_000, arets_resultat: 120_000 } },
+            ],
+          },
+        },
+        input.br,
+      )
+      const { xhtml: first, warnings: firstWarnings } = generateK3IxbrlDocument(input)
+      expect(XMLValidator.validate(first)).toBe(true)
+      expect(firstWarnings.filter((w) => w.startsWith('Förändringar i eget kapital'))).toEqual([])
+      const start = first.indexOf('<h3>Förändringar i eget kapital</h3>')
+      const table = first.slice(start, first.indexOf('</table>', start))
+      expect([...table.matchAll(/<tr[^>]*><th>([^<]*)<\/th>/g)].map((match) => match[1])).toEqual([
+        'Förändringar i eget kapital',
+        'Ingående balans',
+        'Justering av ingående balans',
+        'Effekt av byte av redovisningsprincip',
+        'Justerad ingående balans',
+        'Balanseras i ny räkning',
+        'Årets resultat',
+        'Utgående balans',
+      ])
+      expect(facts(first, 'ForandringEgetKapitalBalanseratResultatEffektByteRedovisningsprincip')).toEqual({ balans1: '-10000' })
+      expect(facts(first, 'ForandringEgetKapitalTotaltEffektByteRedovisningsprincip')).toEqual({ balans1: '-10000' })
+      expect(facts(first, 'ForandringEgetKapitalJusteradAktiekapital')).toEqual({ balans1: '25000' })
+      expect(facts(first, 'ForandringEgetKapitalJusteradBalanseratResultat')).toEqual({ balans1: '50000' })
+      expect(facts(first, 'ForandringEgetKapitalJusteradAretsResultat')).toEqual({ balans1: '40000' })
+      expect(facts(first, 'ForandringEgetKapitalJusteradTotalt')).toEqual({ balans1: '115000' })
+      // The opening is last year's balance sheet, the closing this year's.
+      expect(facts(first, 'EgetKapital')).toEqual({ balans0: '235000', balans1: '125000' })
+
+      // As a statement of its own: the jämförelseår, K2's last year, has nothing to adjust.
+      input.k3!.equity = { ...input.k3!.equity, placement: 'separate_statement', previous: K3_EQUITY_PREVIOUS_YEAR.posts }
+      const separate = generateK3IxbrlDocument(input).xhtml
+      expect(XMLValidator.validate(separate)).toBe(true)
+      expect(separate.split('<th>Justerad ingående balans</th>')).toHaveLength(2)
+      expect(facts(separate, 'ForandringEgetKapitalJusteradTotalt')).toEqual({ balans1: '115000' })
+    })
+
     it('shows the fallback built from closing balances the same way', () => {
       const input = makeK3Input()
       input.k3!.equity = k3EquityFromClosingBalances(input.br)

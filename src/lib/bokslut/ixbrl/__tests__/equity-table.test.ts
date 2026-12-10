@@ -336,3 +336,74 @@ describe('the equity table: the rows K3\'s eget kapital matrix has of its own', 
     ])
   })
 })
+
+describe('the equity table: a K3 year\'s opening adjustments (the transition of the first K3 year after K2)', () => {
+  const K3 = 'k3-ab-risbs-2021-10-31'
+  // The year's kinds in the specification's order: the correction before the change of principle.
+  const kinds = [
+    { kind: 'rattelse_av_fel', label: 'Effekt av rättelse av fel' },
+    { kind: 'andrad_redovisningsprincip', label: 'Effekt av byte av redovisningsprincip' },
+    { kind: 'resultatdisposition', label: 'Balanseras i ny räkning' },
+    { kind: 'arets_resultat', label: 'Årets resultat' },
+  ]
+  const posts = [
+    post('Aktiekapital', 'Aktiekapital', 25_000, {}),
+    post('BalanseratResultat', 'Balanserat resultat', 200_000, { rattelse_av_fel: -4_000, andrad_redovisningsprincip: -50_000, resultatdisposition: 40_000 }),
+    post('AretsResultatEgetKapital', 'Årets resultat', 40_000, { resultatdisposition: -40_000, arets_resultat: 60_000 }),
+  ]
+  const rowLabels = (table: string): string[] => [...table.matchAll(/<tr[^>]*><th>([^<]*)<\/th>/g)].map((match) => match[1])
+
+  it('prints them under Justering av ingående balans in the matrix\'s order, then Justerad ingående balans, tagged at the year\'s start', () => {
+    const { table, warnings } = render(K3, kinds, posts, 'k3')
+    expect(warnings).toEqual([])
+    expect(rowLabels(table)).toEqual([
+      'Förändringar i eget kapital',
+      'Ingående balans',
+      'Justering av ingående balans',
+      'Effekt av byte av redovisningsprincip',
+      'Effekt av rättelse av fel',
+      'Justerad ingående balans',
+      'Balanseras i ny räkning',
+      'Årets resultat',
+      'Utgående balans',
+    ])
+    expect(printedRow(table, 'Justering av ingående balans')).toEqual([null, null, null, null])
+    expect(printedRow(table, 'Justerad ingående balans')).toEqual([25_000, 146_000, 40_000, 211_000])
+    expect(facts(table, 'ForandringEgetKapitalJusteradAktiekapital')).toEqual({ balans1: '25000' })
+    expect(facts(table, 'ForandringEgetKapitalJusteradBalanseratResultat')).toEqual({ balans1: '146000' })
+    expect(facts(table, 'ForandringEgetKapitalJusteradAretsResultat')).toEqual({ balans1: '40000' })
+    expect(facts(table, 'ForandringEgetKapitalJusteradTotalt')).toEqual({ balans1: '211000' })
+    expect(facts(table, 'ForandringEgetKapitalBalanseratResultatEffektByteRedovisningsprincip')).toEqual({ balans1: '-50000' })
+    expect(facts(table, 'ForandringEgetKapitalTotaltEffektByteRedovisningsprincip')).toEqual({ balans1: '-50000' })
+    expect(facts(table, 'ForandringEgetKapitalBalanseratResultatEffektRattelseFel')).toEqual({ balans1: '-4000' })
+  })
+
+  it('tags a negative adjusted balance with sign="-"', () => {
+    const { table, warnings } = render(
+      K3,
+      [{ kind: 'andrad_redovisningsprincip', label: 'Effekt av byte av redovisningsprincip' }],
+      [post('BalanseratResultat', 'Balanserat resultat', -30_000, { andrad_redovisningsprincip: -10_000 })],
+      'k3',
+    )
+    expect(warnings).toEqual([])
+    expect(facts(table, 'ForandringEgetKapitalJusteradBalanseratResultat')).toEqual({ balans1: '-40000' })
+    expect(printedRow(table, 'Justerad ingående balans')).toEqual([-40_000, -40_000])
+  })
+
+  it('leaves a table without the K3 rows as it was: the kinds among the year\'s changes, no heading, no adjusted balance', () => {
+    for (const entryPointId of [K3, 'k2-ab-risbs-2024-09-12']) {
+      const { table } = render(entryPointId, kinds, posts)
+      expect(rowLabels(table)).toEqual([
+        'Förändringar i eget kapital',
+        'Belopp vid årets ingång',
+        'Effekt av rättelse av fel',
+        'Effekt av byte av redovisningsprincip',
+        'Balanseras i ny räkning',
+        'Årets resultat',
+        'Belopp vid årets utgång',
+      ])
+      expect(table).not.toContain('Justerad')
+      expect(table).not.toContain('Justering av ingående balans')
+    }
+  })
+})

@@ -79,12 +79,12 @@ export function EquitySpecificationTable({
       {table.rows.map((row) => (
         <View key={row.key} style={row.is_total ? styles.totalRow : styles.row}>
           <Text style={styles.label}>{row.label}</Text>
-          {row.cells.map((cell, index) => (
-            <Text key={table.columns[index].concept} style={styles.amount}>
-              {formatPdfKronor(cell)}
+          {table.columns.map((column, index) => (
+            <Text key={column.concept} style={styles.amount}>
+              {row.is_heading ? '' : formatPdfKronor(row.cells[index])}
             </Text>
           ))}
-          <Text style={styles.amount}>{formatPdfKronor(row.total)}</Text>
+          <Text style={styles.amount}>{row.is_heading ? '' : formatPdfKronor(row.total)}</Text>
         </View>
       ))}
     </View>

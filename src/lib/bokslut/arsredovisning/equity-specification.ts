@@ -63,8 +63,11 @@ export {
 import {
   EQUITY_MOVEMENT_KINDS,
   K3_ONLY_KINDS,
+  K3_OPENING_ADJUSTMENT_ROWS,
+  adjustedOpeningBalance,
   equityBalanceLabel,
   equityMovementLabel,
+  equityOpeningAdjustmentKinds,
   k3MatrixRefuses,
   type EquityMovementKind,
   type EquityRowLabels,
@@ -1381,12 +1384,14 @@ export function balanceFileEquityIssues(spec: EquitySpecification | null | undef
 // ─── Presentation ──────────────────────────────────────────────────────────
 
 export interface EquityTableRow {
-  key: 'opening' | 'closing' | EquityMovementKind
+  key: 'opening' | 'opening_adjustments' | 'adjusted_opening' | 'closing' | EquityMovementKind
   label: string
-  /** One cell per column, then the total. */
+  /** One cell per column, then the total. None on a heading. */
   cells: number[]
   total: number
   is_total: boolean
+  /** A heading without figures: K3's Justering av ingående balans. */
+  is_heading?: true
 }
 
 export interface EquityTable {
@@ -1400,7 +1405,10 @@ export interface EquityTable {
  * the opening balance through each kind to the closing balance. Shared by
  * the K2 and K3 PDFs and the in-app preview so they cannot differ; the row
  * labels are the regelverk's (equityMovementLabel, equityBalanceLabel), the
- * general ones when the specification names none (row_labels).
+ * general ones when the specification names none (row_labels). A K3 year
+ * with an opening adjustment prints it under Justering av ingående balans,
+ * then Justerad ingående balans, before the year's changes
+ * (K3_OPENING_ADJUSTMENT_KINDS).
  */
 export function equitySpecificationTable(year: EquitySpecificationYear, rowLabels?: EquityRowLabels): EquityTable {
   const columns = year.posts.map((post) => ({ concept: post.concept, label: post.label }))
@@ -1413,11 +1421,29 @@ export function equitySpecificationTable(year: EquitySpecificationYear, rowLabel
       is_total: true,
     },
   ]
+  const movementRow = (kind: EquityMovementKind): EquityTableRow[] => {
+    const total = year.totals.movements[kind]
+    const cells = year.posts.map((post) => post.movements[kind] ?? 0)
+    if (total === undefined && cells.every((cell) => isZeroOre(cell))) return []
+    return [{ key: kind, label: equityMovementLabel(kind, rowLabels), cells, total: total ?? 0, is_total: false }]
+  }
+  const adjustmentKinds = equityOpeningAdjustmentKinds(rowLabels)
+  const adjustments = adjustmentKinds.flatMap(movementRow)
+  if (adjustments.length > 0) {
+    rows.push(
+      { key: 'opening_adjustments', label: K3_OPENING_ADJUSTMENT_ROWS.heading, cells: [], total: 0, is_total: false, is_heading: true },
+      ...adjustments,
+      {
+        key: 'adjusted_opening',
+        label: K3_OPENING_ADJUSTMENT_ROWS.adjusted,
+        cells: year.posts.map((post) => adjustedOpeningBalance(post.opening, post.movements)),
+        total: adjustedOpeningBalance(year.totals.opening, year.totals.movements),
+        is_total: true,
+      },
+    )
+  }
   for (const info of EQUITY_MOVEMENT_KINDS) {
-    const total = year.totals.movements[info.kind]
-    const cells = year.posts.map((post) => post.movements[info.kind] ?? 0)
-    if (total === undefined && cells.every((cell) => isZeroOre(cell))) continue
-    rows.push({ key: info.kind, label: equityMovementLabel(info.kind, rowLabels), cells, total: total ?? 0, is_total: false })
+    if (!adjustmentKinds.includes(info.kind)) rows.push(...movementRow(info.kind))
   }
   rows.push({
     key: 'closing',

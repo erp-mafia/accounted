@@ -68,6 +68,41 @@ describe('the equity table on the Förvaltningsberättelse step', () => {
     expect(table.rows.find((row) => row.key === 'omforing')?.total).toBe(0)
   })
 
+  it('prints a K3 year\'s opening adjustment under its heading, then the adjusted opening balance; a K2 year as before', () => {
+    const transition = year({
+      posts: year().posts.map((post) =>
+        post.concept === 'BalanseratResultat'
+          ? { ...post, movements: { andrad_redovisningsprincip: -50000, ...post.movements }, closing: 315327 }
+          : post,
+      ),
+      totals: { ...year().totals, movements: { andrad_redovisningsprincip: -50000, ...year().totals.movements }, closing: 728001.5 },
+    })
+    for (const framework of ['k2', 'k3', undefined] as const) {
+      expect(equityTableOnScreen(transition, framework)).toEqual(equitySpecificationTable(transition, framework))
+    }
+    const k3 = equitySpecificationTable(transition, 'k3')
+    expect(k3.rows.map((row) => row.label)).toEqual([
+      'Ingående balans',
+      'Justering av ingående balans',
+      'Effekt av byte av redovisningsprincip',
+      'Justerad ingående balans',
+      'Balanseras i ny räkning',
+      'Utdelning',
+      'Årets resultat',
+      'Utgående balans',
+    ])
+    expect(k3.rows[1]).toMatchObject({ key: 'opening_adjustments', is_heading: true, cells: [] })
+    expect(k3.rows[3]).toMatchObject({ key: 'adjusted_opening', cells: [25000, 41927, 333400], total: 400327, is_total: true })
+    expect(equitySpecificationTable(transition, 'k2').rows.map((row) => row.key)).toEqual([
+      'opening',
+      'andrad_redovisningsprincip',
+      'resultatdisposition',
+      'utdelning',
+      'arets_resultat',
+      'closing',
+    ])
+  })
+
   it('keeps a kind whose stated total is zero, as the PDF does', () => {
     const stated = year({ totals: { ...year().totals, movements: { ...year().totals.movements, nyemission: 0 } } })
     expect(equityTableOnScreen(stated)).toEqual(equitySpecificationTable(stated))

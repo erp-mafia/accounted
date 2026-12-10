@@ -1035,6 +1035,20 @@ describe('K3 years: the rows K3\'s eget kapital matrix has of its own', () => {
       expect(built.kinds).toEqual(['andrad_redovisningsprincip'])
       expect(built.integrity_issues).toEqual([])
       expect(equitySpecificationIssues(built, balanceSheet({ Aktiekapital: 25_000, BalanseratResultat: 150_000 }, null))).toEqual([])
+      const table = equitySpecificationTable(built.current, 'k3')
+      expect(table.rows.map((row) => row.label)).toEqual([
+        'Ingående balans',
+        'Justering av ingående balans',
+        'Effekt av byte av redovisningsprincip',
+        'Justerad ingående balans',
+        'Utgående balans',
+      ])
+      const adjusted = table.rows.find((row) => row.key === 'adjusted_opening')
+      expect(Object.fromEntries(table.columns.map((column, index) => [column.concept, adjusted?.cells[index]]))).toEqual({
+        Aktiekapital: 25_000,
+        BalanseratResultat: 150_000,
+      })
+      expect(adjusted?.total).toBe(175_000)
     })
   })
 
