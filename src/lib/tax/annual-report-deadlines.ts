@@ -1,9 +1,10 @@
 /**
  * The two statutory limits after a räkenskapsår ends: the årsstämma (or
  * ordinarie föreningsstämma) within six months (ABL 7 kap. 10 §, EFL 6 kap.
- * 9 §) and the årsredovisning at Bolagsverket within seven months (ÅRL 8 kap.
- * 3 §). A leaf module, so a client component can show the dates; the deadline
- * calendar (deadline-config) generates its rows from the same counts.
+ * 9 §) and the årsredovisning at Bolagsverket within seven months, after which
+ * a förseningsavgift falls due (ÅRL 8 kap. 6 §). A leaf module, so a client
+ * component can show the dates; the deadline calendar (deadline-config)
+ * generates its rows from the same counts.
  */
 
 export const ANNUAL_MEETING_MONTHS = 6

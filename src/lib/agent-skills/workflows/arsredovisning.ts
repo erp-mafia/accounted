@@ -15,7 +15,7 @@ The whole årsredovisning of an aktiebolag, from a closed räkenskapsår to "reg
 3. **Status.** \`gnubok_get_arsredovisning_status\`. If the year is not closed (\`next.action\` close_year), load \`year-end-close\` first and come back.
 4. **K2 or K3.** \`gnubok_preview_arsredovisning\` returns \`report.accounting_framework\`; when \`framework_confirmed\` is false it is only the company default: ask the user which framework the year is prepared under. If their answer differs, stop: the year was closed under the stored framework, and a closed year's framework cannot change (ACCOUNTING_FRAMEWORK_PERIOD_CLOSED). Tell the user that changing it is a person's decision in Accounted, outside this flow, and go on only once the preview shows the framework they named. When the status says \`k3_draft_only\`, Accounted cannot lock this K3 document yet: tell the user that signing and filing happen outside Accounted, and stop there.
 
-Then tell the user in two lines what you found and the deadlines: the årsstämma within six months of balansdagen, and the årsredovisning at Bolagsverket within seven months (ÅRL 8 kap. 3 §). Late filing costs förseningsavgift.
+Then tell the user in two lines what you found and the deadlines: the årsstämma within six months of balansdagen, and the årsredovisning at Bolagsverket within a month after the stämma (ÅRL 8 kap. 3 §); one that has not arrived seven months after balansdagen costs a förseningsavgift (ÅRL 8 kap. 6 §).
 
 ## Step 1: Scope and company details
 

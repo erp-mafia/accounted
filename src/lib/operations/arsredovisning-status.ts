@@ -108,7 +108,7 @@ const StatusOut = z.object({
     due_by: z.string().describe('Six months after the year end: the last day for the årsstämma (ABL 7 kap. 10 § for an aktiebolag).'),
   }),
   filing: z.object({
-    due_by: z.string().describe('Seven months after the year end (ÅRL 8 kap. 3 §).'),
+    due_by: z.string().describe('Seven months after the year end: an årsredovisning that has not reached Bolagsverket by then costs a förseningsavgift (ÅRL 8 kap. 6 §).'),
     digital_filing_eligible: z.boolean(),
     connected_filing: z
       .object({ enabled: z.boolean(), reason: z.string().nullable() })

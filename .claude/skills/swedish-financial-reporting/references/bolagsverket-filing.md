@@ -32,7 +32,7 @@ Filed with **Länsstyrelsen** (not Bolagsverket) within **6 months**.
 
 ## 2. Filing deadlines
 
-Core rule (ÅRL 8:3 §): årsredovisning must reach Bolagsverket **within 7 months** from räkenskapsårets slut. Bolagsverket has **no legal authority to grant extensions**.
+Core rule: for an aktiebolag, bestyrkta kopior of the årsredovisning, with the fastställelseintyg, and of the revisionsberättelse when there is one, must reach Bolagsverket within one month after the årsstämma adopted the balans- and resultaträkning (ÅRL 8 kap. 3 §). If they have not arrived **within 7 months** from räkenskapsårets slut, a förseningsavgift is charged (ÅRL 8 kap. 6 §). Bolagsverket has **no legal authority to grant extensions**.
 
 ### Calendar year AB (Dec 31 FY end)
 Deadline: **July 31** of following year.
