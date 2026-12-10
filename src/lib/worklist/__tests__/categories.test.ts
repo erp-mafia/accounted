@@ -1432,7 +1432,7 @@ describe('listSkattekontoPaymentDue', () => {
       ['approved', 'submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted', 'executed'],
     ])
     expect(findCall('payment_orders', 'select')).toEqual([
-      'amount, status, executed_at, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at)',
+      'amount, status, executed_at, provider_payment_id, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at)',
     ])
   })
 
@@ -1447,6 +1447,37 @@ describe('listSkattekontoPaymentDue', () => {
     enqueue({ data: null })
     const due = await listSkattekontoPaymentDue(supabase, COMPANY, TODAY)
     expect(due).toMatchObject({ charge: 1000, balance: 250, amount: 750 })
+  })
+
+  it('asks again for the whole shortfall when its payment is one a stopped signing kept at the bank unsigned: it never pays', async () => {
+    // A payment made for exactly the shortfall of the next charge. Its BankID
+    // ended unsigned and the bank did not confirm the cancel the stop asked
+    // for, so the order stays submitted with its payment id in a failed
+    // signing (isKeptInStoppedSigning), and Skatteverket still draws on the 12th.
+    enqueue({
+      data: [
+        { transaktionsdatum: '2026-09-12', forfallodatum: '2026-09-12', belopp_skatteverket: -18000 },
+        { transaktionsdatum: '2026-09-12', forfallodatum: '2026-09-12', belopp_skatteverket: -9500 },
+      ],
+    })
+    enqueue(snapshot(20000))
+    enqueue({
+      data: [
+        {
+          amount: '7500.00',
+          status: 'submitted',
+          executed_at: null,
+          provider_payment_id: 'pay-1',
+          outcome_unknown_at: null,
+          batch_id: 'signing-1',
+          signing: { status: 'failed', signing_started_at: '2026-08-31T08:00:00Z' },
+        },
+      ],
+    })
+    enqueue({ data: company })
+    enqueue({ data: null })
+    const due = await listSkattekontoPaymentDue(supabase, COMPANY, TODAY)
+    expect(due).toMatchObject({ due: '2026-09-12', charge: 27500, balance: 20000, amount: 7500 })
   })
 
   it('never asks again for a charge a bank payment on its way covers', async () => {
