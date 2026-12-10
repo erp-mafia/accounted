@@ -104,3 +104,43 @@ describe('commitPendingOperation: web-only approvals', () => {
     expect(result.code).not.toBe('COLLECTION_ATTESTATION_WEB_ONLY')
   })
 })
+
+describe('commitPendingOperation: a person\'s approval of payments to an account nobody confirmed', () => {
+  // Staged by gnubok_request_payment_approval; approving confirms the account.
+  const personApproval = () =>
+    op({
+      operation_type: 'approve_payment_orders_new_payee',
+      title: 'Godkänn betalning till obekräftat konto: Leverantören AB',
+      params: { payment_order_ids: ['order-1'], expected_orders: [] },
+      actor_type: 'mcp_oauth',
+    })
+
+  it('refuses an agent, an API key and a bulk approval before the claim, leaving it pending', async () => {
+    for (const opts of [
+      { commitMethod: 'agent' as const, actor: { type: 'mcp_oauth' as const } },
+      { commitMethod: 'api_key' as const, actor: { type: 'api_key' as const } },
+      { commitMethod: 'bulk_accept' as const, actor: { type: 'user' as const } },
+      { commitMethod: 'user_accept' as const, actor: { type: 'api_key' as const } },
+    ]) {
+      const { supabase, findCall } = createQueuedMockSupabase()
+      const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', personApproval(), opts)
+      expect(result).toMatchObject({ status: 'failed', http_status: 403, code: 'COLLECTION_ATTESTATION_WEB_ONLY', operation_status: 'pending' })
+      expect(findCall('pending_operations', 'update')).toBeUndefined()
+    }
+    const { supabase } = createQueuedMockSupabase()
+    expect(await commitPendingOperation(supabase as never, 'user-1', 'company-1', personApproval())).toMatchObject({
+      code: 'COLLECTION_ATTESTATION_WEB_ONLY',
+    })
+  })
+
+  it('passes a person\'s own approval on to the claim', async () => {
+    const { supabase, findCall } = createQueuedMockSupabase()
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', personApproval(), {
+      commitMethod: 'user_accept',
+      actor: { type: 'user', label: 'ada@test.se' },
+    })
+    // Past the gate the commit claims the proposal; the empty queue answers that someone else holds it.
+    expect(result).toEqual({ status: 'failed', error: 'Operation already claimed or resolved by another caller', http_status: 409 })
+    expect(findCall('pending_operations', 'update')).toEqual([{ status: 'committing' }])
+  })
+})

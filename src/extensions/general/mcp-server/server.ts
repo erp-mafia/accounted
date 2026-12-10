@@ -228,7 +228,7 @@ import {
 import { oldestStagedFirst } from '@/lib/pending-operations/commit-order'
 import { rejectPendingOperations } from '@/lib/pending-operations/reject'
 import { withdrawPendingOperation, WITHDRAW_REASON_MAX_LENGTH } from '@/lib/pending-operations/withdraw'
-import { bankIdApprovalLinks, ensureBankIdLink, servesBankIdLink, type BankIdApprovalLink } from '@/lib/pending-operations/bankid-link/links'
+import { bankIdApprovalLinks, bankIdLinkStagingTool, ensureBankIdLink, servesBankIdLink, type BankIdApprovalLink } from '@/lib/pending-operations/bankid-link/links'
 import {
   canApproveSupplierInvoice,
   companyAttestsSupplierInvoices,
@@ -31006,12 +31006,19 @@ export const tools: McpTool[] = [
       // A pending proposal only a person decides carries a BankID link
       // (lib/pending-operations/bankid-link), so a partner's app can show one
       // whenever it reads the proposal. Made without a write; data only, like
-      // proposed_by. Only for a key with the scope of its staging tool, which
-      // bounds who is handed links (a link decides nothing without the BankID
-      // of someone who may approve): a key without it, or one whose scopes
-      // are unknown, lists the proposal without a link.
-      const handsOutLinks = keyScopes !== undefined && hasScope(keyScopes, TOOL_SCOPE_MAP.gnubok_confirm_supplier_payee)
-      const bankIdLinks = handsOutLinks ? await listedBankIdLinks(listedRows) : new Map<string, BankIdApprovalLink>()
+      // proposed_by. Only for a key with the scope of the proposal's staging
+      // tool (bankIdLinkStagingTool), which bounds who is handed links (a link
+      // decides nothing without the BankID of someone who may approve): a key
+      // without it, or one whose scopes are unknown, lists the proposal
+      // without a link.
+      const linkable = keyScopes === undefined
+        ? []
+        : listedRows.filter((row) => {
+            const stagingTool = bankIdLinkStagingTool(row.operation_type as string)
+            const scope = stagingTool ? TOOL_SCOPE_MAP[stagingTool] : undefined
+            return scope !== undefined && hasScope(keyScopes, scope)
+          })
+      const bankIdLinks = linkable.length > 0 ? await listedBankIdLinks(linkable) : new Map<string, BankIdApprovalLink>()
       const linkedRows = bankIdLinks.size > 0
         ? rows.map((row) => {
             const link = bankIdLinks.get(String(row.id))

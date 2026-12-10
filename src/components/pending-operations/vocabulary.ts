@@ -157,6 +157,7 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
   prepare_payment_orders: 'warning_prepare_payment_orders',
   prepare_salary_payment_orders: 'warning_prepare_salary_payment_orders',
   approve_payment_orders: 'warning_approve_payment_orders',
+  approve_payment_orders_new_payee: 'warning_approve_payment_orders_new_payee',
   cancel_payment_order: 'warning_cancel_payment_order',
   confirm_supplier_payee: 'warning_confirm_supplier_payee',
   bank_feed_invite: 'warning_bank_feed_invite',

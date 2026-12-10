@@ -28,6 +28,9 @@ export const MONEY_DESTINATION_FIELDS: Readonly<Record<string, readonly string[]
   // Approves the account an invoice states over the card's, and by default
   // makes it the card's.
   gnubok_confirm_supplier_payee: ['supplier_invoice_id', 'update_supplier_card'],
+  // Approves payments to an account nobody confirmed: the person who approves
+  // confirms each order's account, which is then paid and known.
+  gnubok_request_payment_approval: ['payment_order_ids'],
   // An invoice's own reading: the account it states becomes the invoice's
   // payee and fills a supplier card that has none when the invoice is registered.
   gnubok_set_inbox_extracted_data: ['extracted_data'],

@@ -609,6 +609,9 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_cancel_payment_order: 'suppliers:write',
   // An agent's approval of drafts to accounts paid before (lib/operations/payment-orders.ts).
   gnubok_approve_payment_orders: 'suppliers:write',
+  // A person's approval of drafts to an account nobody confirmed: stages it for
+  // a person (web UI or BankID link only), like gnubok_confirm_supplier_payee.
+  gnubok_request_payment_approval: 'suppliers:write',
   gnubok_get_payments_signing_link: 'suppliers:read',
   gnubok_request_payment_signature: 'suppliers:write',
   // BankID document signing (lib/operations/signing-requests.ts).

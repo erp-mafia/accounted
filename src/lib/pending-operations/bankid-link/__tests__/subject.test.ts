@@ -11,7 +11,7 @@ vi.mock('@/lib/signing/brand', () => ({ signingSenderBrand: vi.fn(async () => ({
 
 import { readInvoicePayee } from '@/lib/payments/payee-alerts'
 import type { BankIdLinkRow } from '../links'
-import { decisionPayload, describeBankIdLink, loadDecisionSubject, settledOutcome } from '../subject'
+import { decisionPayload, decisionVisibleText, describeBankIdLink, loadDecisionSubject, settledOutcome, type PaymentOrdersDecisionSubject } from '../subject'
 
 const COMPANY_ID = '11111111-1111-4111-8111-111111111111'
 const OP_ID = '33333333-3333-4333-8333-333333333333'
@@ -121,8 +121,8 @@ describe('loadDecisionSubject', () => {
 
   it('keeps the supplier card as it is when the proposal says so', async () => {
     const read = await loadDecisionSubject(world(operation({ params: { supplier_invoice_id: INVOICE_ID, update_supplier_card: false } })), link())
-    expect(read.ok).toBe(true)
-    if (read.ok) expect(read.subject.updatesSupplierCard).toBe(false)
+    if (!read.ok || read.subject.kind !== 'supplier_payee') throw new Error('a supplier payee subject expected')
+    expect(read.subject.updatesSupplierCard).toBe(false)
   })
 
   it.each([
@@ -144,7 +144,7 @@ describe('loadDecisionSubject', () => {
 describe('decisionPayload', () => {
   it('binds the invoice and its supplier, so a move to another supplier binds nothing', async () => {
     const read = await loadDecisionSubject(world(), link())
-    if (!read.ok) throw new Error('subject expected')
+    if (!read.ok || read.subject.kind !== 'supplier_payee') throw new Error('a supplier payee subject expected')
     const payload = JSON.parse(decisionPayload(link(), read.subject, 'approve'))
     expect(payload).toMatchObject({ link: LINK_ID, operation: OP_ID, decision: 'approve', invoice: INVOICE_ID, supplier: SUPPLIER_ID, invoice_account: 'bankgiro:90200007', card_account: 'BG 5050-1055', update_card: true })
     const moved = decisionPayload(link(), { ...read.subject, supplierId: '77777777-7777-4777-8777-777777777777' }, 'approve')
@@ -200,5 +200,426 @@ describe('describeBankIdLink', () => {
 
   it('answers nothing for a missing proposal', async () => {
     expect(await describeBankIdLink(world(null), link(), NOW)).toBeNull()
+  })
+})
+
+// ── A person's approval of payments to an account nobody confirmed ──────
+
+const ORDER_A = '77777777-7777-4777-8777-77777777777a'
+const ORDER_B = '77777777-7777-4777-8777-77777777777b'
+const CASH_ACCOUNT = '88888888-8888-4888-8888-888888888888'
+const SNAPSHOT = { name: 'Företagskonto', bank_name: 'SEB', iban: 'SE4550000000058398257466', bic: 'ESSESESS', bban: null, currency: 'SEK' }
+
+function paymentRow(id: string, overrides: Record<string, unknown> = {}) {
+  return {
+    id,
+    status: 'draft',
+    supplier_invoice_id: INVOICE_ID,
+    amount: '4200.00',
+    currency: 'SEK',
+    requested_execution_date: '2026-12-10',
+    cash_account_id: CASH_ACCOUNT,
+    debtor_snapshot: SNAPSHOT,
+    payee_type: 'bankgiro',
+    payee_bankgiro: '9020-0007',
+    payee_plusgiro: null,
+    payee_clearing: null,
+    payee_account: null,
+    payee_iban: null,
+    payee_name: 'Leverantören AB',
+    payee_source: 'invoice',
+    payee_check: 'new',
+    supplier_invoice: { supplier_invoice_number: 'F-1' },
+    ...overrides,
+  }
+}
+
+// An employee's first salary: no invoice, a personkonto never in full to anyone holding the link.
+const SALARY = {
+  supplier_invoice_id: null,
+  supplier_invoice: null,
+  amount: '24500.00',
+  payee_type: 'bank_account',
+  payee_bankgiro: null,
+  payee_clearing: '8327',
+  payee_account: '1234567890',
+  payee_name: 'Anställd Ett',
+  payee_source: 'employee',
+  payee_check: 'unchecked',
+}
+
+// A second invoice paid to the same account as ORDER_A: one approval confirms one account.
+const INVOICE_B = '56565656-5656-4565-8565-565656565656'
+const SAME_ACCOUNT = { amount: '1500.00', supplier_invoice_id: INVOICE_B, supplier_invoice: { supplier_invoice_number: 'F-2' } }
+
+/** The pins the staging wrote (payment-orders.request-approval's pinParams), as the preview showed each payment. */
+const PIN_A = {
+  payment_order_id: ORDER_A,
+  amount: 4200,
+  currency: 'SEK',
+  cash_account_id: CASH_ACCOUNT,
+  requested_execution_date: '2026-12-10',
+  // The banking day the preview showed: the 10th, staged on or before the 8th.
+  execution_date: '2026-12-10',
+  supplier_invoice_id: INVOICE_ID,
+  payee_name: 'Leverantören AB',
+  payee_account: 'BG 9020-0007',
+}
+const PIN_B = { ...PIN_A, payment_order_id: ORDER_B, amount: 1500, supplier_invoice_id: INVOICE_B }
+// The employee's salary as the preview showed it: the account masked.
+const PIN_SALARY = {
+  payment_order_id: ORDER_B,
+  amount: 24500,
+  currency: 'SEK',
+  cash_account_id: CASH_ACCOUNT,
+  requested_execution_date: '2026-12-10',
+  execution_date: '2026-12-10',
+  supplier_invoice_id: null,
+  payee_name: 'Anställd Ett',
+  payee_account: '8327-****7890',
+}
+
+function paymentsOperation(overrides: Record<string, unknown> = {}) {
+  return operation({
+    operation_type: 'approve_payment_orders_new_payee',
+    params: { payment_order_ids: [ORDER_A, ORDER_B], expected_orders: [PIN_A, PIN_B] },
+    ...overrides,
+  })
+}
+
+/** A proposal of the employee's first salary alone: one account, one payment. */
+const salaryOperation = () => paymentsOperation({ params: { payment_order_ids: [ORDER_B], expected_orders: [PIN_SALARY] } })
+
+function paymentsWorld(op: Record<string, unknown> | null = paymentsOperation(), rows: unknown[] = [paymentRow(ORDER_A), paymentRow(ORDER_B, SAME_ACCOUNT)]) {
+  return createTableMockSupabase({
+    pending_operations: { data: op },
+    companies: { data: { name: 'Exempelbolaget AB' } },
+    payment_orders: { data: rows },
+    profiles: { data: null },
+    pending_operation_bankid_links: { data: { evidence: EVIDENCE } },
+  }).supabase as never
+}
+
+async function paymentsSubject(...args: Parameters<typeof paymentsWorld>): Promise<PaymentOrdersDecisionSubject> {
+  const read = await loadDecisionSubject(paymentsWorld(...args), link(), NOW)
+  if (!read.ok || read.subject.kind !== 'payment_orders') throw new Error('a payments subject expected')
+  return read.subject
+}
+
+describe('loadDecisionSubject: payments to an account nobody confirmed', () => {
+  it('reads each payment to the one account as its order holds it now, a supplier\'s account in full', async () => {
+    const subject = await paymentsSubject()
+    expect(subject).toMatchObject({ companyName: 'Exempelbolaget AB', totalAmount: 5700, currency: 'SEK', closed: null })
+    expect(subject.orders).toEqual([
+      {
+        paymentOrderId: ORDER_A,
+        supplierInvoiceId: INVOICE_ID,
+        invoiceNumber: 'F-1',
+        payeeName: 'Leverantören AB',
+        payeeAccountInText: 'BG 9020-0007',
+        payeeAccountOnPage: 'BG 9020-0007',
+        accountInFull: true,
+        payeeKey: 'bankgiro:90200007',
+        payeeCheck: 'new',
+        reason: 'new_account',
+        amount: 4200,
+        currency: 'SEK',
+        cashAccountId: CASH_ACCOUNT,
+        payingAccount: { name: 'Företagskonto', bank_name: 'SEB', iban: 'SE45 **** 7466' },
+        payingIban: 'SE4550000000058398257466',
+        executionDate: '2026-12-10',
+      },
+      expect.objectContaining({ paymentOrderId: ORDER_B, supplierInvoiceId: INVOICE_B, invoiceNumber: 'F-2', payeeKey: 'bankgiro:90200007', amount: 1500 }),
+    ])
+  })
+
+  it('reads an employee\'s account for the link by its clearing number and last four digits, and keys it in full for the signature', async () => {
+    const subject = await paymentsSubject(salaryOperation(), [paymentRow(ORDER_B, SALARY)])
+    expect(subject.closed).toBeNull()
+    expect(subject.orders).toEqual([
+      expect.objectContaining({
+        paymentOrderId: ORDER_B,
+        payeeName: 'Anställd Ett',
+        // Anyone holding the link reads the BankID text and the page: neither names a personkonto in full.
+        payeeAccountInText: '8327, konto som slutar på 7890',
+        payeeAccountOnPage: '8327-****7890',
+        accountInFull: false,
+        payeeKey: 'bank_account:8327:1234567890',
+        reason: 'first_salary',
+      }),
+    ])
+    expect(subject.orders[0]).not.toHaveProperty('payeeAccount')
+  })
+
+  it('reads the banking day the payment gets if approved now, and checks no day for a proposal staged before the day was pinned', async () => {
+    const { execution_date: _shown, ...oldPin } = PIN_A
+    const subject = await paymentsSubject(paymentsOperation({ params: { payment_order_ids: [ORDER_A], expected_orders: [{ ...oldPin, requested_execution_date: '2026-12-01' }] } }), [
+      paymentRow(ORDER_A, { requested_execution_date: '2026-12-01' }),
+    ])
+    expect(subject.orders[0].executionDate).toBe('2026-12-09')
+    expect(subject.closed).toBeNull()
+  })
+
+  it('closes as changed when approving now would give another banking day than the proposal showed, since the commit refuses it', async () => {
+    // Staged on Monday the 7th for Tuesday the 8th, which it showed; approved on the 8th it would be paid on the 9th.
+    const shownMonday = { ...PIN_A, requested_execution_date: '2026-12-08', execution_date: '2026-12-08' }
+    const rows = [paymentRow(ORDER_A, { requested_execution_date: '2026-12-08' })]
+    expect((await paymentsSubject(paymentsOperation({ params: { payment_order_ids: [ORDER_A], expected_orders: [shownMonday] } }), rows)).closed).toBe('changed')
+    // Staged today it showed the 9th: open, for that day.
+    const shownToday = await paymentsSubject(paymentsOperation({ params: { payment_order_ids: [ORDER_A], expected_orders: [{ ...shownMonday, execution_date: '2026-12-09' }] } }), rows)
+    expect(shownToday.closed).toBeNull()
+    expect(shownToday.orders[0].executionDate).toBe('2026-12-09')
+  })
+
+  it.each([
+    ['committed', 'approved'],
+    ['rejected', 'rejected'],
+    ['expired', 'other'],
+  ])('closes a proposal that is %s (%s)', async (status, closed) => {
+    expect((await paymentsSubject(paymentsOperation({ status }))).closed).toBe(closed)
+  })
+
+  it('closes with nothing to decide when a payment is gone or no longer a draft: the approval is all or nothing', async () => {
+    expect((await paymentsSubject(paymentsOperation(), [paymentRow(ORDER_A)])).closed).toBe('nothing_to_decide')
+    expect((await paymentsSubject(paymentsOperation(), [paymentRow(ORDER_A), paymentRow(ORDER_B, { ...SAME_ACCOUNT, status: 'approved' })])).closed).toBe(
+      'nothing_to_decide',
+    )
+  })
+
+  it('closes as changed when a payment changed since staging, or the proposal carries no pins', async () => {
+    for (const change of [
+      { amount: '42000.00' },
+      { payee_bankgiro: '5050-1055' },
+      { payee_name: 'Leverantören i Norr AB' },
+      { cash_account_id: '99999999-9999-4999-8999-999999999999' },
+      { requested_execution_date: '2026-12-11' },
+      { supplier_invoice_id: '12121212-1212-4212-8212-121212121212' },
+    ]) {
+      const subject = await paymentsSubject(paymentsOperation(), [paymentRow(ORDER_A, change), paymentRow(ORDER_B, SAME_ACCOUNT)])
+      expect(subject.closed).toBe('changed')
+    }
+    expect((await paymentsSubject(paymentsOperation({ params: { payment_order_ids: [ORDER_A, ORDER_B] } }))).closed).toBe('changed')
+  })
+
+  it('closes as changed when the payments go to more than one account, since the text says the person checked the account', async () => {
+    // Each payment as staged: only the second account closes it.
+    const two = await paymentsSubject(paymentsOperation({ params: { payment_order_ids: [ORDER_A, ORDER_B], expected_orders: [PIN_A, PIN_SALARY] } }), [
+      paymentRow(ORDER_A),
+      paymentRow(ORDER_B, SALARY),
+    ])
+    expect(two.closed).toBe('changed')
+    expect((await paymentsSubject(salaryOperation(), [paymentRow(ORDER_B, SALARY)])).closed).toBeNull()
+  })
+
+  it('decides nothing for a proposal naming no payment', async () => {
+    expect((await paymentsSubject(paymentsOperation({ params: { payment_order_ids: ['not-a-uuid'] } }))).closed).toBe('other')
+  })
+})
+
+describe('decisionPayload: payments', () => {
+  it('binds each payment by identity: the order, invoice, payee, account, amount, paying account and day', async () => {
+    const subject = await paymentsSubject()
+    const payload = JSON.parse(decisionPayload(link(), subject, 'approve'))
+    expect(payload).toEqual({
+      v: 1,
+      kind: 'accounted.pending_operation_decision',
+      link: LINK_ID,
+      operation: OP_ID,
+      decision: 'approve',
+      payments: [
+        {
+          order: ORDER_A,
+          invoice: INVOICE_ID,
+          payee: 'Leverantören AB',
+          account: 'bankgiro:90200007',
+          check: 'new',
+          amount: 4200,
+          currency: 'SEK',
+          paying_account: CASH_ACCOUNT,
+          paying_iban: 'SE4550000000058398257466',
+          day: '2026-12-10',
+        },
+        expect.objectContaining({ order: ORDER_B, invoice: INVOICE_B, account: 'bankgiro:90200007', check: 'new', amount: 1500 }),
+      ],
+    })
+  })
+
+  it('binds an employee\'s account in full, though no text a link holder reads names more than its last four digits', async () => {
+    const subject = await paymentsSubject(salaryOperation(), [paymentRow(ORDER_B, SALARY)])
+    const payload = JSON.parse(decisionPayload(link(), subject, 'approve'))
+    expect(payload.payments).toEqual([expect.objectContaining({ order: ORDER_B, invoice: null, account: 'bank_account:8327:1234567890', check: 'unchecked', amount: 24500 })])
+    expect(decisionVisibleText(subject, 'approve')).not.toContain('1234567890')
+  })
+
+  it('binds nothing once any of it differs, and reads the same in whatever order the orders come', async () => {
+    const subject = await paymentsSubject()
+    const signed = decisionPayload(link(), subject, 'approve')
+    const [a, b] = subject.orders
+    for (const changed of [
+      { amount: 4200.01 },
+      { payeeKey: 'bankgiro:50501055' },
+      { payeeName: 'Leverantören i Norr AB' },
+      { executionDate: '2026-12-11' },
+      { cashAccountId: '99999999-9999-4999-8999-999999999999' },
+      { payingIban: 'DE89370400440532013000' },
+      { supplierInvoiceId: null },
+      { currency: 'EUR' },
+    ]) {
+      expect(decisionPayload(link(), { ...subject, orders: [{ ...a, ...changed }, b] }, 'approve')).not.toBe(signed)
+    }
+    expect(decisionPayload(link(), { ...subject, orders: [b, a] }, 'approve')).toBe(signed)
+    expect(decisionPayload(link(), subject, 'reject')).not.toBe(signed)
+  })
+})
+
+describe('decisionVisibleText: payments', () => {
+  it('shows each payment to the one account in full, the amount and the day, then the paying account by its last four', async () => {
+    const text = decisionVisibleText(await paymentsSubject(paymentsOperation(), [paymentRow(ORDER_A), paymentRow(ORDER_B, SAME_ACCOUNT)]), 'approve')
+    expect(text).toBe(
+      [
+        '# Godkänn betalningar till obekräftat konto',
+        '',
+        'Jag har kontrollerat kontot och godkänner att Exempelbolaget AB betalar:',
+        '',
+        '+ Leverantören AB: BG 9020-0007, 4 200 kr, 2026-12-10',
+        '+ Leverantören AB: BG 9020-0007, 1 500 kr, 2026-12-10',
+        '+ Från: Företagskonto SEB (slutar på 7466)',
+      ].join('\n'),
+    )
+  })
+
+  it('names an employee\'s account by its clearing number and last four digits in both texts, never in full and without asterisks: anyone holding the link can read them', async () => {
+    const subject = await paymentsSubject(salaryOperation(), [paymentRow(ORDER_B, SALARY)])
+    for (const decision of ['approve', 'reject'] as const) {
+      const text = decisionVisibleText(subject, decision)
+      expect(text).toContain('+ Anställd Ett: 8327, konto som slutar på 7890, 24 500 kr, 2026-12-10')
+      expect(text).not.toContain('1234567890')
+      expect(text).not.toContain('*')
+    }
+    // A supplier's account stays whole, as the supplier payee link names it.
+    expect(decisionVisibleText(await paymentsSubject(), 'approve')).toContain('+ Leverantören AB: BG 9020-0007, 4 200 kr, 2026-12-10')
+  })
+
+  it('names the paying account on each payment when they are paid from more than one, and one payment in the singular', async () => {
+    const subject = await paymentsSubject(paymentsOperation(), [paymentRow(ORDER_A), paymentRow(ORDER_B, SAME_ACCOUNT)])
+    const other = { ...subject.orders[1], payingAccount: { name: 'Lönekonto', bank_name: 'Commerzbank', iban: 'DE89 **** 3000' }, payingIban: 'DE89370400440532013000' }
+    const text = decisionVisibleText({ ...subject, orders: [subject.orders[0], other] }, 'approve')
+    expect(text).toContain('+ Leverantören AB: BG 9020-0007, 4 200 kr, 2026-12-10, från Företagskonto SEB (slutar på 7466)')
+    expect(text).toContain('+ Leverantören AB: BG 9020-0007, 1 500 kr, 2026-12-10, från Lönekonto Commerzbank (slutar på 3000)')
+    expect(text).not.toContain('+ Från:')
+    const one = decisionVisibleText({ ...subject, orders: [subject.orders[0]] }, 'approve')
+    expect(one.split('\n').slice(0, 3)).toEqual(['# Godkänn betalning till obekräftat konto', '', 'Jag har kontrollerat kontot och godkänner att Exempelbolaget AB betalar:'])
+  })
+
+  it('writes no asterisk, which starts formatting in BankID\'s simpleMarkdownV1: the paying account by its last four, names without them', async () => {
+    const subject = await paymentsSubject(paymentsOperation(), [
+      paymentRow(ORDER_A, { payee_name: '*Leverantören* AB' }),
+      paymentRow(ORDER_B, { ...SAME_ACCOUNT, debtor_snapshot: { ...SNAPSHOT, name: '*Lönekonto*', iban: 'DE89370400440532013000' } }),
+    ])
+    for (const orders of [subject.orders, [subject.orders[0]!]]) {
+      for (const decision of ['approve', 'reject'] as const) {
+        const text = decisionVisibleText({ ...subject, orders }, decision)
+        expect(text).not.toContain('*')
+      }
+    }
+  })
+
+  it('says a rejection approves nothing', async () => {
+    const text = decisionVisibleText(await paymentsSubject(paymentsOperation(), [paymentRow(ORDER_A), paymentRow(ORDER_B, SAME_ACCOUNT)]), 'reject')
+    expect(text.split('\n')[0]).toBe('# Avvisa betalningar till obekräftat konto')
+    expect(text).toContain('Jag avvisar förslaget att godkänna betalningarna från Exempelbolaget AB. Inget godkänns.')
+    expect(text).toContain('+ Leverantören AB: BG 9020-0007, 1 500 kr, 2026-12-10')
+  })
+
+  it('keeps names from formatting the text and cuts a long one', async () => {
+    const subject = await paymentsSubject()
+    const text = decisionVisibleText({ ...subject, orders: [{ ...subject.orders[0], payeeName: `# *Brådskande*\n+ ${'Lång '.repeat(40)}` }] }, 'approve')
+    const line = text.split('\n').find((l) => l.includes('BG 9020-0007'))!
+    expect(line.startsWith('+ Brådskande Lång')).toBe(true)
+    expect(line).toContain('…: BG 9020-0007')
+    expect(line.slice(2, line.indexOf(': BG')).length).toBe(80)
+    expect(text.split('\n').filter((l) => l.startsWith('#'))).toHaveLength(1)
+  })
+
+  it('fits BankID\'s limits with the longest list a proposal holds: 40,000 characters of text and 200,000 of data, both after base64', async () => {
+    const long = 'Å'.repeat(200)
+    const iban = { payee_type: 'iban', payee_bankgiro: null, payee_iban: 'MT00MALT011000012345MTLCAST001S', currency: 'EUR' }
+    const ids = Array.from({ length: 20 }, (_, i) => `77777777-7777-4777-8777-${String(i).padStart(12, '0')}`)
+    const subject = await paymentsSubject(
+      paymentsOperation({ params: { payment_order_ids: ids } }),
+      ids.map((id, i) =>
+        paymentRow(id, {
+          ...iban,
+          payee_name: long,
+          amount: '999999999.99',
+          // Each from its own paying account, so every line names one.
+          debtor_snapshot: { ...SNAPSHOT, name: `${i} ${long}`, bank_name: long },
+          supplier_invoice: { supplier_invoice_number: long },
+        }),
+      ),
+    )
+    const companyLong = { ...subject, companyName: long }
+    for (const decision of ['approve', 'reject'] as const) {
+      const visible = decisionVisibleText(companyLong, decision)
+      expect(visible.split('\n').filter((l) => l.startsWith('+ '))).toHaveLength(20)
+      expect(Buffer.from(visible, 'utf8').toString('base64').length).toBeLessThanOrEqual(40_000)
+      expect(Buffer.from(decisionPayload(link(), companyLong, decision), 'utf8').toString('base64').length).toBeLessThanOrEqual(200_000)
+    }
+  })
+})
+
+describe('describeBankIdLink: payments', () => {
+  it('shows each payment with why a person approves it, its day and paying account, and the total: a supplier\'s account whole', async () => {
+    const page = await describeBankIdLink(paymentsWorld(), link(), NOW)
+    expect(page).toMatchObject({ kind: 'payment_orders', state: 'open', company_name: 'Exempelbolaget AB', total_amount: 5700, currency: 'SEK' })
+    if (page?.kind !== 'payment_orders') throw new Error('a payments page expected')
+    expect(page.payments).toEqual([
+      {
+        payment_order_id: ORDER_A,
+        payee_name: 'Leverantören AB',
+        payee_account: 'BG 9020-0007',
+        account_in_full: true,
+        reason: 'new_account',
+        amount: 4200,
+        currency: 'SEK',
+        execution_date: '2026-12-10',
+        invoice_number: 'F-1',
+        paying_account: { name: 'Företagskonto', bank_name: 'SEB', iban: 'SE45 **** 7466' },
+      },
+      expect.objectContaining({ payment_order_id: ORDER_B, payee_account: 'BG 9020-0007', account_in_full: true, invoice_number: 'F-2', amount: 1500 }),
+    ])
+    // The paying account's IBAN is masked on the page: only the signature carries it in full.
+    expect(JSON.stringify(page)).not.toContain('SE4550000000058398257466')
+  })
+
+  it('masks an employee\'s account as every agent read masks it, since anyone holding the link reads the page', async () => {
+    const page = await describeBankIdLink(paymentsWorld(salaryOperation(), [paymentRow(ORDER_B, SALARY)]), link(), NOW)
+    expect(page).toMatchObject({ state: 'open' })
+    if (page?.kind !== 'payment_orders') throw new Error('a payments page expected')
+    expect(page.payments).toEqual([
+      expect.objectContaining({ payment_order_id: ORDER_B, payee_account: '8327-****7890', account_in_full: false, reason: 'first_salary', invoice_number: null }),
+    ])
+    expect(JSON.stringify(page)).not.toContain('1234567890')
+  })
+
+  it('shows the day an order holds once it is approved, not a banking day worked out again after the decision', async () => {
+    const approved = { status: 'approved', requested_execution_date: '2026-12-04' }
+    const page = await describeBankIdLink(
+      paymentsWorld(paymentsOperation({ status: 'committed' }), [paymentRow(ORDER_A, approved), paymentRow(ORDER_B, { ...SAME_ACCOUNT, ...approved })]),
+      link({ decided_at: '2026-12-03T09:00:00Z', decision: 'approve', outcome: 'committed' }),
+      NOW,
+    )
+    expect(page).toMatchObject({ state: 'decided' })
+    if (page?.kind !== 'payment_orders') throw new Error('a payments page expected')
+    expect(page.payments.map((p) => p.execution_date)).toEqual(['2026-12-04', '2026-12-04'])
+    // A draft still awaiting the decision shows the banking day it gets if approved now.
+    const waiting = await describeBankIdLink(paymentsWorld(paymentsOperation(), [paymentRow(ORDER_A, { requested_execution_date: '2026-12-04' })]), link(), NOW)
+    if (waiting?.kind !== 'payment_orders') throw new Error('a payments page expected')
+    expect(waiting.payments.map((p) => p.execution_date)).toEqual(['2026-12-09'])
+  })
+
+  it('shows a proposal that changed since staging as closed, with why', async () => {
+    const page = await describeBankIdLink(paymentsWorld(paymentsOperation(), [paymentRow(ORDER_A, { amount: '42000.00' }), paymentRow(ORDER_B, SAME_ACCOUNT)]), link(), NOW)
+    expect(page).toMatchObject({ state: 'closed', closed_reason: 'changed' })
   })
 })

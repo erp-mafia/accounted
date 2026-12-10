@@ -8,8 +8,10 @@
  * No door here starts or polls a BankID signing: the account holder signs
  * money out in person (session-route-parity PAYMENT_SIGNING). An agent
  * prepares, may stage the approval of drafts to accounts paid before
- * (gnubok_approve_payment_orders, paymentOrdersAttest), and follows up; a
- * person confirms a new or changed account and signs. The rules live in
+ * (gnubok_approve_payment_orders, paymentOrdersAttest), may stage a person's
+ * approval of the others (gnubok_request_payment_approval,
+ * paymentOrdersRequestApproval), and follows up; a person confirms a new or
+ * changed account and signs. The rules live in
  * lib/payments/orders (prepare.ts, prepare-skattekonto.ts, lifecycle.ts,
  * availability.ts); the dashboard routes under /api/payments call the same
  * functions.
@@ -27,7 +29,18 @@ import {
 } from '@/lib/payments/orders/availability'
 import { PAYMENTS_PAGE_PATH } from '@/lib/payments/orders/page-path'
 import { VERIFICATION_STATES } from '@/lib/payments/orders/verification-state'
-import { agentMayApprove, approvePaymentOrders, cancelPaymentOrder, unapprovePaymentOrders } from '@/lib/payments/orders/lifecycle'
+import { agentMayApprove, approvePaymentOrders, bankDayFor, cancelPaymentOrder, unapprovePaymentOrders } from '@/lib/payments/orders/lifecycle'
+import {
+  invoiceNumberOf,
+  payeeAccountShown,
+  payingAccountOf,
+  payeeAccountGroups,
+  PERSON_PAYMENT_APPROVAL_MAX_ORDERS,
+  personApprovalReason,
+  readPersonApprovalOrders,
+  type PayeeAccountGroup,
+  type PersonApprovalOrderRow,
+} from '@/lib/payments/orders/person-approval'
 import { APPROVAL_NOTE_MAX_LENGTH, ApprovalNoteSchema } from '@/lib/payments/orders/approval-note'
 import { preparePaymentOrders } from '@/lib/payments/orders/prepare'
 import { prepareSkattekontoPaymentOrder } from '@/lib/payments/orders/prepare-skattekonto'
@@ -805,7 +818,8 @@ export const paymentOrdersPrepare = defineOperation({
         next: {
           description:
             'Once this proposal is approved the drafts exist: stage gnubok_approve_payment_orders with their payment_order_ids ' +
-            '(gnubok_list_payment_orders, status draft). A payment to a new or changed account is approved by a person on Betalningar.',
+            '(gnubok_list_payment_orders, status draft). A payment to a new or changed account: stage gnubok_request_payment_approval, ' +
+            'one proposal per account, which only a person approves (with their own BankID through its link, or on Betalningar).',
           tool: 'gnubok_approve_payment_orders',
         },
       }),
@@ -900,7 +914,7 @@ export const paymentOrdersApprove = defineOperation({
       'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED: details.invoices lists the invoices whose account must be confirmed; resend with them in confirmed_payee_invoice_ids after checking the account.',
       'PAYMENT_ORDERS_WRONG_STATUS: an order is no longer a draft (details.orders); reload and select again.',
       'SKATTEKONTO_PAYMENT_DAY_TAKEN: a skattekonto draft whose day passed would move onto a day that already has an open skattekonto payment; cancel it and prepare it again (the amount is added to that day\'s payment).',
-      'Over MCP, gnubok_approve_payment_orders stages the same approval for orders to an account paid before (payee.check known) or in to the skattekonto; it never confirms an account.',
+      'Over MCP, gnubok_approve_payment_orders stages the same approval for orders to an account paid before (payee.check known) or in to the skattekonto; it never confirms an account. gnubok_request_payment_approval stages the approval of the others, one account per proposal, which only a person gives, with their own BankID or in Accounted.',
     ],
     example: {
       request: { payment_order_ids: [EXAMPLE_ORDER_ID], approval_note: 'Approved in our client portal by Anna Berg' },
@@ -948,27 +962,46 @@ export const paymentOrdersApprove = defineOperation({
 
 /**
  * The agent's refusal of a payment whose account a person has not confirmed:
- * the orders, the page where a person approves them, and what an agent may
- * approve instead.
+ * the orders and the accounts they go to, the proposals that ask a person
+ * (gnubok_request_payment_approval, the next step: one per account, the
+ * first one's payments handed over), the page where a person approves them,
+ * and what an agent may approve instead.
  */
-function personConfirmsPayee(orders: Array<{ id: string; supplier_invoice_id: string | null; payee_check: string }>): OperationOutcome<never> {
+function personConfirmsPayee(
+  orders: Array<{ id: string; supplier_invoice_id: string | null; payee_check: string }>,
+  accounts: PayeeAccountGroup[],
+): OperationOutcome<never> {
   const count = orders.length
+  const ids = orders.map((o) => o.id)
+  const first = (accounts[0]?.payment_order_ids ?? ids).slice(0, PERSON_PAYMENT_APPROVAL_MAX_ORDERS)
   return {
     ok: false,
     code: 'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED',
     details: {
       orders: orders.map((o) => ({ payment_order_id: o.id, supplier_invoice_id: o.supplier_invoice_id, payee_check: o.payee_check })),
-      approve_in_app: paymentsPageUrl(orders.map((o) => o.id)),
+      accounts,
+      approve_in_app: paymentsPageUrl(ids),
     },
     messageSv:
       `Ingen person har bekräftat kontot för ${count === 1 ? 'en betalning' : `${count} betalningar`}: det är nytt, ändrat eller ett ` +
-      'anställdskonto som ingen lön har betalats till än. En person kontrollerar kontot och godkänner dem i Accounted under ' +
-      'Betalningar. En agent godkänner bara betalningar till konton som har betalats förut och till skattekontot.',
+      'anställdskonto som ingen lön har betalats till än. En person kontrollerar kontot och godkänner betalningarna dit med sitt ' +
+      'BankID via en länk, ett konto i taget, eller i Accounted under Betalningar. En agent godkänner bara betalningar till konton ' +
+      'som har betalats förut och till skattekontot.',
     messageEn:
       `No person has confirmed the account of ${count === 1 ? 'one payment' : `${count} payments`} (details.orders): it is new, ` +
-      'changed, or an employee account no salary was paid to yet. A person checks the account and approves them in Accounted on ' +
-      'Betalningar (details.approve_in_app). An agent approves payments to accounts paid before and to the skattekonto only: stage ' +
-      'the others without these.',
+      'changed, or an employee account no salary was paid to yet. Stage gnubok_request_payment_approval for them, one proposal per ' +
+      'account (details.accounts): a person checks the account and approves with their own BankID through the link in its answer, ' +
+      'or in Accounted on Betalningar (details.approve_in_app). An agent approves payments to accounts paid before and to the ' +
+      'skattekonto only: stage the others without these.',
+    remediation: {
+      description:
+        'Stage gnubok_request_payment_approval once per account in details.accounts, each with that account\'s payment_order_ids: ' +
+        `one approval confirms one account. A proposal holds at most ${PERSON_PAYMENT_APPROVAL_MAX_ORDERS} payments, so an account ` +
+        'with more takes further proposals. Only a person approves each, with their own BankID through the answer\'s ' +
+        'bankid_approval.url, or in Accounted. Stage gnubok_approve_payment_orders again without these for the other payments.',
+      tool: 'gnubok_request_payment_approval',
+      args: { payment_order_ids: first },
+    },
   }
 }
 
@@ -982,9 +1015,11 @@ function personConfirmsPayee(orders: Array<{ id: string; supplier_invoice_id: st
  * It never confirms an account: only an order agentMayApprove passes (an
  * account paid before) is approved, checked on staging and again at the
  * commit, which passes no confirmation. And only as the approver saw it:
- * staging pins each order's amount, currency, paying account and day
- * (pinParams), and the commit refuses an order that changed since, such as a
- * skattekonto order another due amount was added to. Nothing reaches the bank:
+ * staging pins each order's amount, currency, paying account and day, and the
+ * banking day the preview showed (pinParams), and the commit refuses an order
+ * that changed since, such as a skattekonto order another due amount was
+ * added to, or one approved a banking day later than staged, which would pay
+ * on another day than the one shown. Nothing reaches the bank:
  * a person still signs with BankID, on Betalningar or through
  * gnubok_request_payment_signature.
  */
@@ -994,6 +1029,8 @@ const PinnedOrder = z.object({
   currency: z.string(),
   cash_account_id: z.string().uuid().nullable(),
   requested_execution_date: z.string().nullable(),
+  // The banking day the preview showed (StagedOrderPin.execution_date); a proposal staged before it was pinned has none.
+  execution_date: z.string().nullable().optional(),
 })
 
 export const paymentOrdersAttest = defineOperation({
@@ -1007,19 +1044,22 @@ export const paymentOrdersAttest = defineOperation({
     description:
       'Stages moving draft orders to approved, the attestation that they are to be paid, from this account, to these payees, ' +
       'so a person can sign them with BankID. Only orders to an account paid before (payee.check known) and payments in to the ' +
-      'skattekonto. A new or changed account, or an employee account no salary was paid to yet, is refused: a person checks the ' +
-      'account and approves the payment in Accounted on Betalningar. Approving the proposal checks each payment again: one that is no ' +
-      'longer a draft, or whose amount, currency, paying account or day changed after staging, is refused. ' +
+      'skattekonto. A new or changed account, or an employee account no salary was paid to yet, is refused: stage ' +
+      'gnubok_request_payment_approval for those, one proposal per account, which only a person approves, with their own BankID or in Accounted. Approving the ' +
+      'proposal checks each payment again: one that is no ' +
+      'longer a draft, whose amount, currency, paying account or day changed after staging, or that would get another banking ' +
+      'day than the preview\'s execution_date (approved a banking day later than staged) is refused. ' +
       'Approved, the orders wait for a BankID signing; a person takes an approval back on Betalningar. ' +
       'When the approval relays one made in your own system, name that person in approval_note: it is kept in each payment\'s history.',
     useWhen:
       'Drafts from gnubok_prepare_payments or gnubok_prepare_salary_payments are checked and should be signed: approve them, then ' +
       'stage gnubok_request_payment_signature for the firmatecknare, or hand out the Betalningar link.',
-    doNotUseFor: 'Confirming an account (a person, in Accounted), signing (a person, with BankID) or preparing (gnubok_prepare_payments).',
+    doNotUseFor:
+      'Confirming an account (gnubok_request_payment_approval: a person approves it), signing (a person, with BankID) or preparing (gnubok_prepare_payments).',
     pitfalls: [
-      'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED: details.orders lists the payments to an account no person has confirmed; a person approves those on Betalningar (details.approve_in_app). Stage the rest without them.',
+      'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED: details.orders lists the payments to an account no person has confirmed and details.accounts groups them by account; stage gnubok_request_payment_approval once per account (a person approves each with BankID, or on Betalningar: details.approve_in_app) and the rest here without them.',
       'PAYMENT_ORDERS_WRONG_STATUS: an order is no longer a draft (details.orders); read the orders again.',
-      'PAYMENT_ORDERS_CHANGED_SINCE_STAGED: a payment changed after staging, such as a skattekonto payment another due amount was added to (details.orders shows each as it is now); read the orders again and stage a new approval.',
+      'PAYMENT_ORDERS_CHANGED_SINCE_STAGED: a payment changed after staging, such as a skattekonto payment another due amount was added to, or approving it now would give it another banking day than the preview showed (details.orders shows each as it is now, its execution_date now and the staged_execution_date shown); read the orders again and stage a new approval.',
       'SKATTEKONTO_PAYMENT_DAY_TAKEN: a skattekonto draft whose day passed would move onto a day that already has an open skattekonto payment; cancel it and prepare it again.',
     ],
     example: {
@@ -1056,7 +1096,7 @@ export const paymentOrdersAttest = defineOperation({
     title: 'Approve Bank Payments',
     description:
       'Stage approving (attesting) draft bank payments to accounts paid before, or in to the skattekonto, so a person signs them ' +
-      'with BankID (gnubok_request_payment_signature). A payment to an account nobody confirmed is refused: a person approves it on Betalningar.',
+      'with BankID (gnubok_request_payment_signature). A payment to an account nobody confirmed is refused: stage gnubok_request_payment_approval per account.',
     keywords: ['attestera betalning', 'attestera', 'godkänn betalning', 'godkänn bankbetalning', 'attest bankbetalning', 'betalningsorder', 'utkast betalning'],
     stage: {
       pendingType: 'approve_payment_orders',
@@ -1068,7 +1108,7 @@ export const paymentOrdersAttest = defineOperation({
       },
       // The commit holds to what the approver saw: each payment's amount,
       // currency, paying account and day (a skattekonto draft grows in place
-      // when another due amount joins its day).
+      // when another due amount joins its day), and the banking day shown.
       pinParams: (input, preview) => ({
         ...input,
         expected_orders: Array.isArray(preview.payment_orders)
@@ -1078,6 +1118,7 @@ export const paymentOrdersAttest = defineOperation({
               currency: o.currency,
               cash_account_id: o.cash_account_id,
               requested_execution_date: o.requested_execution_date,
+              execution_date: o.execution_date,
             }))
           : undefined,
       }),
@@ -1109,9 +1150,10 @@ export const paymentOrdersAttest = defineOperation({
         return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS', details: { orders: notDraft.map((o) => ({ id: o.id, status: o.status })) } }
       }
       const waiting = rows.filter((row) => !agentMayApprove(row))
-      if (waiting.length > 0) return personConfirmsPayee(waiting)
+      if (waiting.length > 0) return personConfirmsPayee(waiting, payeeAccountGroups(waiting))
       const orders = rows.map(toOrderOut)
       const currencies = new Set(orders.map((o) => o.currency))
+      const today = todayIsoStockholm()
       return {
         ok: true,
         dryRun: true,
@@ -1124,6 +1166,8 @@ export const paymentOrdersAttest = defineOperation({
             amount: o.amount,
             currency: o.currency,
             requested_execution_date: o.requested_execution_date,
+            // The banking day the payment gets when approved today (approvePaymentOrders moves the day it carries there).
+            execution_date: bankDayFor(o.requested_execution_date, today),
             cash_account_id: o.cash_account_id,
           })),
           order_count: orders.length,
@@ -1142,8 +1186,276 @@ export const paymentOrdersAttest = defineOperation({
     })
     if (!outcome.ok && outcome.code === 'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED') {
       const orders = (outcome.details?.orders ?? []) as Array<{ id: string; supplier_invoice_id: string | null; payee_check: string }>
-      return personConfirmsPayee(orders)
+      return personConfirmsPayee(orders, (outcome.details?.accounts ?? []) as PayeeAccountGroup[])
     }
+    if (!outcome.ok || outcome.dryRun) return outcome
+    return {
+      ok: true,
+      data: { approved_payment_order_ids: outcome.data.approved, sign_in_app: paymentsPageUrl(outcome.data.approved) },
+    }
+  },
+})
+
+// ─────────────────────────────────────────────────────────────────
+// request-approval: a person's approval of drafts to an account nobody confirmed
+// ─────────────────────────────────────────────────────────────────
+
+/**
+ * A person's approval (attestation) of draft bank payments to an account no
+ * person has confirmed: a new or changed account, or an employee account no
+ * salary has gone to yet, the orders agentMayApprove refuses. Staged by
+ * gnubok_request_payment_approval as approve_payment_orders_new_payee, which
+ * no agent approves (WEB_ONLY_APPROVAL_TYPES): a person who may approve
+ * proposals in the company approves it in Accounted, or with their own
+ * BankID through the proposal's link (lib/pending-operations/bankid-link),
+ * without signing in. MCP only, like payment-orders.attest.
+ *
+ * A tool of its own rather than a branch of gnubok_approve_payment_orders:
+ * that one stages a proposal an agent may approve, this one a proposal only a
+ * person decides, and one tool staging either by what the orders hold would
+ * answer an approve call or a BankID link depending on data the agent has not
+ * read.
+ *
+ * One proposal confirms one account (ordersByPayeeAccount): the payments to
+ * that account may share it, payments to another go in a proposal of their
+ * own, so a changed account never hides among ordinary ones. Checked on
+ * staging (PAYMENT_ORDERS_ONE_ACCOUNT_PER_APPROVAL) and again at the commit.
+ *
+ * The approval runs approvePaymentOrders as that person (approved_by),
+ * confirming the account of exactly the staged orders: confirmedPayeeInvoiceIds
+ * for an order with an invoice, confirmedPayeeOrderIds for one without. And
+ * only as the person saw them: staging pins each order's amount, currency,
+ * paying account, day and the banking day shown, invoice, payee name and
+ * account, and the commit refuses an order that changed since. Nothing
+ * reaches the bank: a person still signs with BankID.
+ */
+const PersonPinnedOrder = PinnedOrder.extend({
+  supplier_invoice_id: z.string().uuid().nullable(),
+  payee_name: z.string().nullable(),
+  payee_account: z.string().nullable(),
+})
+
+/** A payment as the person approving it is shown it: what they confirm, the account as the machine doors show it. */
+function personApprovalLine(row: PersonApprovalOrderRow, today: string) {
+  return {
+    payment_order_id: row.id,
+    supplier_invoice_id: row.supplier_invoice_id,
+    invoice_number: invoiceNumberOf(row),
+    payee_name: row.payee_name,
+    payee_account: payeeAccountShown(row),
+    reason: personApprovalReason(row),
+    amount: Number(row.amount),
+    currency: row.currency,
+    requested_execution_date: row.requested_execution_date,
+    // The banking day the payment gets when approved today (approvePaymentOrders moves the day it carries there).
+    execution_date: bankDayFor(row.requested_execution_date, today),
+    cash_account_id: row.cash_account_id,
+    paying_account: payingAccountOf(row.debtor_snapshot),
+  }
+}
+
+/** The refusal of an order an agent may approve itself: no person needs to confirm its account. */
+function noPersonNeeded(orders: Array<{ id: string; supplier_invoice_id: string | null }>): OperationOutcome<never> {
+  return {
+    ok: false,
+    code: 'PAYMENT_ORDERS_NO_PERSON_NEEDED',
+    details: { orders: orders.map((o) => ({ payment_order_id: o.id, supplier_invoice_id: o.supplier_invoice_id })) },
+    remediation: {
+      description:
+        'These payments go to an account paid before or in to the skattekonto: stage gnubok_approve_payment_orders for them, and this ' +
+        'proposal again without them.',
+      tool: 'gnubok_approve_payment_orders',
+      args: { payment_order_ids: orders.map((o) => o.id) },
+    },
+  }
+}
+
+/** The refusal of a proposal whose payments go to more than one account: one person's approval confirms one. */
+function oneAccountPerApproval(accounts: PayeeAccountGroup[]): OperationOutcome<never> {
+  return {
+    ok: false,
+    code: 'PAYMENT_ORDERS_ONE_ACCOUNT_PER_APPROVAL',
+    details: { accounts },
+    remediation: {
+      description:
+        'One approval confirms one account, so a changed account never hides among ordinary ones: stage this tool once per account ' +
+        'in details.accounts, each with that account\'s payment_order_ids.',
+      tool: 'gnubok_request_payment_approval',
+      args: { payment_order_ids: accounts[0]!.payment_order_ids },
+    },
+  }
+}
+
+export const paymentOrdersRequestApproval = defineOperation({
+  id: 'payment-orders.request-approval',
+  kind: 'write',
+  scope: 'suppliers:write',
+  risk: 'high',
+  reversible: true,
+  docs: {
+    summary: 'Stage a person\'s approval (attestation) of draft bank payments to one account no person has confirmed.',
+    description:
+      'Stages moving draft orders to approved for payments gnubok_approve_payment_orders refuses: to an account that is new for the ' +
+      'payee, that differs from the supplier card, or an employee account no salary was paid to yet. One proposal confirms one ' +
+      'account: the payments to that account may share it, a payment to another account goes in a proposal of its own. Only a ' +
+      'person approves the proposal, never an agent: someone who may approve proposals in the company, with their own BankID ' +
+      'through the answer\'s bankid_approval.url (no Accounted login needed), or in Accounted. They see each payment with the ' +
+      'payee, the account, the amount, the day and the paying account before they approve, and approving confirms the account. ' +
+      'An employee\'s account shows in full only in Accounted, to someone who may approve; the link shows its clearing number ' +
+      'and last four digits, as Betalningar does. A payment that is no longer a draft, that changed after staging, or that ' +
+      'would get another banking day than the preview\'s execution_date (approved a banking day later than staged) is ' +
+      'refused. Approved, the payments wait for a BankID signing.',
+    useWhen:
+      'gnubok_approve_payment_orders answered PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED for drafts the user wants paid: stage this ' +
+      'once per account in its details.accounts and hand the person who approves payments each bankid_approval.url, for example in ' +
+      'your own app.',
+    doNotUseFor:
+      'Payments to an account paid before or in to the skattekonto (gnubok_approve_payment_orders), signing (a person, with BankID: ' +
+      'gnubok_request_payment_signature), or new bank details on a supplier invoice not being paid yet (gnubok_confirm_supplier_payee).',
+    pitfalls: [
+      'Only a person approves it: gnubok_approve_pending_operation refuses this type. Hand the person bankid_approval.url from the staging answer or gnubok_list_pending_operations, or send them to Att göra in Accounted.',
+      'PAYMENT_ORDERS_ONE_ACCOUNT_PER_APPROVAL: the payments go to more than one account (details.accounts groups them); stage one proposal per account. The first payment to each new account, and a first salary to each employee, is one BankID approval per account; once that payment has reached the bank, later payments to the account an agent approves with gnubok_approve_payment_orders.',
+      `At most ${PERSON_PAYMENT_APPROVAL_MAX_ORDERS} payments to the account per proposal, so the BankID app shows every payment the person signs for; stage another proposal for more.`,
+      'PAYMENT_ORDERS_NO_PERSON_NEEDED: an order goes to an account paid before or in to the skattekonto (details.orders); stage those with gnubok_approve_payment_orders.',
+      'PAYMENT_ORDERS_WRONG_STATUS: an order is no longer a draft (details.orders); read the orders again.',
+      'PAYMENT_ORDERS_CHANGED_SINCE_STAGED: a payment changed after staging, or approving it now would give it another banking day than the preview showed (details.orders shows each as it is now, its execution_date now and the staged_execution_date shown); read the orders again and stage a new proposal.',
+      'A new or changed account is how invoice fraud gets paid: the person checks each account with the payee on a channel they already know, never through the invoice or the e-mail it came with.',
+    ],
+    example: {
+      request: { payment_order_ids: [EXAMPLE_ORDER_ID] },
+      response: { data: { approved_payment_order_ids: [EXAMPLE_ORDER_ID], sign_in_app: 'https://app.accounted.se/payments' }, meta: META },
+    },
+  },
+  input: z.object({
+    payment_order_ids: z
+      .array(z.string().uuid())
+      .min(1)
+      .max(PERSON_PAYMENT_APPROVAL_MAX_ORDERS)
+      .describe(
+        `Payment order ids (payment_order_id) of drafts to one account no person has confirmed, 1-${PERSON_PAYMENT_APPROVAL_MAX_ORDERS}.`,
+      ),
+    expected_orders: z
+      .array(PersonPinnedOrder)
+      .max(PERSON_PAYMENT_APPROVAL_MAX_ORDERS)
+      .optional()
+      .describe('Pinned at staging: each payment as the approver saw it. Leave it out.'),
+  }),
+  output: z.object({
+    approved_payment_order_ids: z.array(z.string().uuid()),
+    sign_in_app: z.string().describe('The Betalningar page where a person signs the approved orders with BankID.'),
+  }),
+  errorCodes: [
+    'PAYMENT_ORDERS_EMPTY_SELECTION',
+    'PAYMENT_ORDER_NOT_FOUND',
+    'PAYMENT_ORDERS_WRONG_STATUS',
+    'PAYMENT_ORDERS_NO_PERSON_NEEDED',
+    'PAYMENT_ORDERS_ONE_ACCOUNT_PER_APPROVAL',
+    'PAYMENT_ORDERS_CHANGED_SINCE_STAGED',
+  ],
+  mcp: {
+    name: 'gnubok_request_payment_approval',
+    title: 'Request Bank Payment Approval',
+    description:
+      'Stage a person\'s approval of draft bank payments to one account nobody confirmed (new, changed, an employee\'s first ' +
+      'salary): one proposal per account. Only a person approves it, with their own BankID through the answer\'s ' +
+      'bankid_approval.url or in Accounted.',
+    keywords: [
+      'attestera betalning',
+      'godkänn betalning',
+      'nytt konto',
+      'ändrat konto',
+      'nya bankuppgifter',
+      'bekräfta konto',
+      'första lönen',
+      'godkänn med bankid',
+      'betalningsmottagare',
+    ],
+    stage: {
+      pendingType: 'approve_payment_orders_new_payee',
+      title: (input, preview) => {
+        const orders = Array.isArray(preview?.payment_orders) ? (preview.payment_orders as Array<Record<string, unknown>>) : []
+        const count = Array.isArray(input.payment_order_ids) ? input.payment_order_ids.length : 0
+        const name = count === 1 && typeof orders[0]?.payee_name === 'string' && orders[0].payee_name ? orders[0].payee_name : null
+        return name
+          ? stagedTitle('approve_payment_orders_new_payee_one')`Godkänn betalning till obekräftat konto: ${name}`
+          : stagedTitle('approve_payment_orders_new_payee')`Godkänn betalningar till obekräftat konto: ${count} betalningar`
+      },
+      // The commit holds to what the person saw, and confirms the account of
+      // exactly these orders: each one's amount, currency, paying account,
+      // day and banking day, invoice, payee name and account as the preview
+      // shows it.
+      pinParams: (input, preview) => ({
+        ...input,
+        expected_orders: Array.isArray(preview.payment_orders)
+          ? (preview.payment_orders as Array<Record<string, unknown>>).map((o) => ({
+              payment_order_id: o.payment_order_id,
+              amount: o.amount,
+              currency: o.currency,
+              cash_account_id: o.cash_account_id,
+              requested_execution_date: o.requested_execution_date,
+              execution_date: o.execution_date,
+              supplier_invoice_id: o.supplier_invoice_id,
+              payee_name: o.payee_name,
+              payee_account: o.payee_account,
+            }))
+          : undefined,
+      }),
+      extras: (input) => ({
+        next: {
+          description:
+            'Only a person approves this proposal: hand them bankid_approval.url, or they approve it in Accounted. Once it is approved ' +
+            'the payments wait for a BankID signing: stage gnubok_request_payment_signature for the person who signs, or hand out the ' +
+            'Betalningar link (gnubok_get_payments_signing_link).',
+          tool: 'gnubok_request_payment_signature',
+          args: { payment_order_ids: input.payment_order_ids },
+        },
+      }),
+    },
+  },
+  run: async (ctx, input, { dryRun }) => {
+    const ids = [...new Set(input.payment_order_ids)]
+    if (dryRun) {
+      const { rows, error } = await readPersonApprovalOrders(ctx.supabase, ctx.companyId, ids)
+      if (error) return { ok: false, code: 'INTERNAL_ERROR', error }
+      const byId = new Map(rows.map((row) => [row.id, row]))
+      const missing = ids.filter((id) => !byId.has(id))
+      if (missing.length > 0) return { ok: false, code: 'PAYMENT_ORDER_NOT_FOUND', details: { missing } }
+      const notDraft = rows.filter((row) => row.status !== 'draft')
+      if (notDraft.length > 0) {
+        return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS', details: { orders: notDraft.map((o) => ({ id: o.id, status: o.status })) } }
+      }
+      const known = rows.filter((row) => agentMayApprove(row))
+      if (known.length > 0) return noPersonNeeded(known)
+      const accounts = payeeAccountGroups(ids.map((id) => byId.get(id)!))
+      if (accounts.length > 1) return oneAccountPerApproval(accounts)
+      const today = todayIsoStockholm()
+      const lines = ids.map((id) => personApprovalLine(byId.get(id)!, today))
+      const currencies = new Set(lines.map((line) => line.currency))
+      return {
+        ok: true,
+        dryRun: true,
+        preview: {
+          payment_orders: lines,
+          order_count: lines.length,
+          // A total only where the payments share one currency.
+          total_amount: currencies.size === 1 ? roundOre(lines.reduce((sum, line) => sum + line.amount, 0)) : null,
+          currency: currencies.size === 1 ? lines[0].currency : null,
+        },
+      }
+    }
+    // The pins say what the person saw and whose accounts they confirm. A
+    // proposal is always staged with them (pinParams): without them nothing
+    // says what was approved, so nothing is.
+    const pins = input.expected_orders
+    if (!pins) return { ok: false, code: 'PAYMENT_ORDERS_CHANGED_SINCE_STAGED' }
+    const staged = pins.filter((pin) => ids.includes(pin.payment_order_id))
+    const outcome = await approvePaymentOrders(ctx, {
+      orderIds: ids,
+      confirmedPayeeInvoiceIds: staged.flatMap((pin) => (pin.supplier_invoice_id ? [pin.supplier_invoice_id] : [])),
+      confirmedPayeeOrderIds: staged.flatMap((pin) => (pin.supplier_invoice_id ? [] : [pin.payment_order_id])),
+      expected: staged,
+      onePayeeAccount: true,
+    })
     if (!outcome.ok || outcome.dryRun) return outcome
     return {
       ok: true,

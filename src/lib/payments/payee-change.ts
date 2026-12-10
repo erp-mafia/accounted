@@ -107,6 +107,37 @@ export function statedPayeeKey(invoice: StatedPayeeSource): string | null {
   )
 }
 
+/** The account fields of a payment order (payment_orders.payee_*). */
+export interface PaymentOrderPayeeSource {
+  payee_type: string
+  payee_bankgiro?: string | null
+  payee_plusgiro?: string | null
+  payee_clearing?: string | null
+  payee_account?: string | null
+  payee_iban?: string | null
+}
+
+/**
+ * The account a payment order pays, as a key: payment_order_payee_key
+ * (migration 20261010090000) over the order's own type, so the key is the
+ * one the database compares when it asks whether an account was paid before.
+ * Null when the order names no account of its type.
+ */
+export function paymentOrderPayeeKey(order: PaymentOrderPayeeSource): string | null {
+  switch (order.payee_type) {
+    case 'bankgiro':
+      return giroKey('bankgiro', order.payee_bankgiro)
+    case 'plusgiro':
+      return giroKey('plusgiro', order.payee_plusgiro)
+    case 'bank_account':
+      return bankAccountKey(order.payee_clearing, order.payee_account)
+    case 'iban':
+      return ibanKey(order.payee_iban)
+    default:
+      return null
+  }
+}
+
 /** Every account the supplier card holds, in payment priority (the first is the one a payment uses). */
 export function cardPayeeKeys(card: CardPayeeSource): string[] {
   const free = FREE_TEXT_BANK_ACCOUNT.exec((card.bank_account ?? '').trim())

@@ -4,6 +4,9 @@ import { validateQuery } from '@/lib/api/validate'
 import { PendingOperationsQuerySchema } from '@/lib/api/schemas'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { withPeriodLocks } from '@/lib/pending-operations/period-lock'
+import { waitsForPersonApproval, withPayeeAccountsInFull } from '@/lib/payments/orders/person-approval'
+import { getCompanyRole } from '@/lib/auth/require-write'
+import { isBookkeepingWriterRole } from '@/lib/auth/invoicer-role'
 import { resolveHandledProposals } from '@/lib/pending-operations/resolve-handled'
 import type { PendingOperation } from '@/types'
 
@@ -15,7 +18,7 @@ import type { PendingOperation } from '@/types'
  */
 export const GET = withRouteContext(
   'pending_operation.list',
-  async (request, { supabase, companyId }) => {
+  async (request, { supabase, companyId, user, role }) => {
     const result = validateQuery(request, PendingOperationsQuerySchema)
     if (!result.success) return result.response
     const { status, limit, offset, order } = result.data
@@ -96,7 +99,19 @@ export const GET = withRouteContext(
     // click (preview_data.period_status), read here and never stored: the
     // lock may come or go while the proposal waits (crm#1923).
     const rows = (data ?? []) as PendingOperation[]
-    const listed = status === 'pending' ? await withPeriodLocks(supabase, companyId, rows) : rows
+    const locked = status === 'pending' ? await withPeriodLocks(supabase, companyId, rows) : rows
+    // A person's approval of payments to an account nobody confirmed shows
+    // each account in full to whoever may decide it: owner, admin and member,
+    // the roles the approval's own route lets through. Everyone else sees the
+    // staged preview, which masks an employee's account. Read here and never
+    // stored, like the period lock.
+    const mayDecide = async () => {
+      const resolved = await getCompanyRole(supabase, user.id, { companyId, role })
+      return resolved.ok && isBookkeepingWriterRole(resolved.role)
+    }
+    const listed = locked.some(waitsForPersonApproval) && (await mayDecide())
+      ? await withPayeeAccountsInFull(supabase, companyId, locked)
+      : locked
 
     return NextResponse.json({ data: listed, count, counts })
   },

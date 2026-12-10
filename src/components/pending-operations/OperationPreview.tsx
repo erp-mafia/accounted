@@ -29,6 +29,7 @@ import { ReconciliationMatchPreview, hasReconciliationMatchDetails } from './Rec
 import { PurchaseCategoryPreview } from './PurchaseCategoryPreview'
 import { SalaryPayeeList, stagedSalaryPayees } from '@/components/salary/SalaryPayeeList'
 import { SupplierPayeeList, stagedOrderPayees, stagedSupplierPayees } from '@/components/payments/SupplierPayeeList'
+import { PersonApprovalPayeeList, stagedPersonApproval } from '@/components/payments/PersonApprovalPayeeList'
 import { ProposalDocument } from './ProposalDocument'
 import { proposalDocumentRef } from './proposal-document'
 import { DocumentViewButton } from '@/components/bookkeeping/DocumentViewButton'
@@ -1400,6 +1401,14 @@ export function OperationPreview({
         // gnubok_approve_payment_orders states it, payee, account and amount.
         const orders = stagedOrderPayees(op.preview_data)
         return orders ? <SupplierPayeeList payees={orders.payees} total={orders.total} /> : <GenericPreview data={op.preview_data} detail={detail} />
+      }
+      case 'approve_payment_orders_new_payee': {
+        // A person's approval of drafts to an account nobody confirmed: each
+        // payment with the account they confirm (in full on Att göra, read by
+        // GET /api/pending-operations), why a person approves it, the day and
+        // the account paid from.
+        const staged = stagedPersonApproval(op.preview_data)
+        return staged ? <PersonApprovalPayeeList payments={staged.payments} total={staged.total} /> : <GenericPreview data={op.preview_data} detail={detail} />
       }
       default:
         return <GenericPreview data={op.preview_data} detail={detail} />

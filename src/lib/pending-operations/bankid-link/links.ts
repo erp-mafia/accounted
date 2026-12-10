@@ -8,10 +8,11 @@
  * the same link all day). Handing a link out writes nothing (./token.ts): its
  * row is made the first time the person opens it. The person opens
  * /godkann/<token> without an Accounted login and approves or rejects the
- * proposal with BankID (./decide.ts). One proposal type is served today: a
- * supplier's new bank details (confirm_supplier_payee), web-only for every
- * machine door (WEB_ONLY_APPROVAL_TYPES), so a partner's app no longer has to
- * send its customer into Accounted for that one step.
+ * proposal with BankID (./decide.ts). Two proposal types are served, both
+ * web-only for every machine door (WEB_ONLY_APPROVAL_TYPES): a supplier's new
+ * bank details (confirm_supplier_payee), and draft bank payments to an
+ * account nobody confirmed (approve_payment_orders_new_payee), so a partner's
+ * app no longer has to send its customer into Accounted for those steps.
  *
  * Every read and write here is the service role's: no browser session reaches
  * the table.
@@ -20,11 +21,23 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { getBaseUrlForCompany } from '@/lib/email/brand-sender'
 import { bankIdLinkExpiry, bankIdLinkToken, bankIdLinkUrl, readBankIdLinkToken } from './token'
 
-/** The proposal types a person may decide through a BankID link. */
-const BANKID_LINK_OPERATION_TYPES: ReadonlySet<string> = new Set(['confirm_supplier_payee'])
+/**
+ * The proposal types a person may decide through a BankID link, each with
+ * the tool that stages it: a key is handed the links of the proposals it may
+ * stage (the MCP list of pending proposals checks the tool's scope).
+ */
+const BANKID_LINK_OPERATION_TYPES: ReadonlyMap<string, string> = new Map([
+  ['confirm_supplier_payee', 'gnubok_confirm_supplier_payee'],
+  ['approve_payment_orders_new_payee', 'gnubok_request_payment_approval'],
+])
 
 export function servesBankIdLink(operationType: string | null | undefined): boolean {
   return typeof operationType === 'string' && BANKID_LINK_OPERATION_TYPES.has(operationType)
+}
+
+/** The tool that stages a proposal type a BankID link serves; null for every other type. */
+export function bankIdLinkStagingTool(operationType: string | null | undefined): string | null {
+  return typeof operationType === 'string' ? (BANKID_LINK_OPERATION_TYPES.get(operationType) ?? null) : null
 }
 
 export type BankIdLinkDecision = 'approve' | 'reject'
@@ -88,9 +101,11 @@ export async function ensureBankIdLink(
 /**
  * The links of the proposals an agent lists, by proposal id: one for each
  * still pending of a type a link serves, so a partner's app can show it
- * whenever it reads the proposal. Writes nothing. A link reads nothing the
- * agent could not read already and decides nothing without the BankID of
- * someone who may approve.
+ * whenever it reads the proposal. Writes nothing. A link decides nothing
+ * without the BankID of someone who may approve. Its page shows what that
+ * person confirms, each account in full: for a payment to an employee that is
+ * more than the payment order reads answer an agent (they mask it), as on the
+ * payment signing link's page (/betala).
  */
 export async function bankIdApprovalLinks(
   operations: ReadonlyArray<{ id?: unknown; company_id?: unknown; operation_type?: unknown; status?: unknown }>,

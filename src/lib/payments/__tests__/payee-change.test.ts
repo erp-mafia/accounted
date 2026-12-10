@@ -7,6 +7,7 @@ import {
   payeeHoldFor,
   payeeKeyGiro,
   payeeKeyLabel,
+  paymentOrderPayeeKey,
   statedPayeeKey,
 } from '../payee-change'
 
@@ -41,6 +42,35 @@ describe('statedPayeeKey and cardPayeeKeys: the database key format, normalised'
     ])
     expect(cardPayeeKeys({ bank_account: '83279123456789' })).toEqual([])
     expect(cardPayeeKeys({})).toEqual([])
+  })
+})
+
+describe('paymentOrderPayeeKey: payment_order_payee_key over the order\'s own type', () => {
+  const order = (fields: Record<string, string | null>) => ({
+    payee_type: 'bank_account',
+    payee_bankgiro: null,
+    payee_plusgiro: null,
+    payee_clearing: null,
+    payee_account: null,
+    payee_iban: null,
+    ...fields,
+  })
+
+  it('keys the account the order pays, by its type only, in the database format', () => {
+    expect(paymentOrderPayeeKey(order({ payee_type: 'bankgiro', payee_bankgiro: '5050-1055' }))).toBe('bankgiro:50501055')
+    expect(paymentOrderPayeeKey(order({ payee_type: 'plusgiro', payee_plusgiro: '1234 56-6' }))).toBe('plusgiro:1234566')
+    expect(paymentOrderPayeeKey(order({ payee_clearing: '8327-9', payee_account: '123 456 789' }))).toBe('bank_account:83279:123456789')
+    expect(paymentOrderPayeeKey(order({ payee_type: 'iban', payee_iban: 'de89 3704 0044 0532 0130 00' }))).toBe('iban:DE89370400440532013000')
+    // Another column filled in is not the account this order pays.
+    expect(paymentOrderPayeeKey(order({ payee_type: 'bankgiro', payee_bankgiro: '5050-1055', payee_clearing: '3300', payee_account: '1234567' }))).toBe(
+      'bankgiro:50501055',
+    )
+  })
+
+  it('keys nothing for an order whose account is incomplete or of no known type', () => {
+    expect(paymentOrderPayeeKey(order({ payee_clearing: '8327', payee_account: null }))).toBeNull()
+    expect(paymentOrderPayeeKey(order({ payee_type: 'bankgiro', payee_bankgiro: ' - ' }))).toBeNull()
+    expect(paymentOrderPayeeKey(order({ payee_type: 'swish', payee_bankgiro: '5050-1055' }))).toBeNull()
   })
 })
 
