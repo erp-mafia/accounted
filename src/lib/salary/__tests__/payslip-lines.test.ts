@@ -1386,3 +1386,84 @@ describe('payslip lines naming a company pay type', () => {
     expect(mock.findCall('salary_line_items', 'update')?.[0]).not.toHaveProperty('pay_type_id')
   })
 })
+
+describe('payslip lines with dimensions of their own', () => {
+  it('stores a normalized bag on create and answers with it', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: { id: SRE_ID, employee_id: EMPLOYEE_ID } })
+    mock.enqueue({ data: { ...EXISTING_LINE, item_type: 'bonus' } })
+
+    const result = await createPayslipLine(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      target: { employeeId: EMPLOYEE_ID },
+      input: { item_type: 'bonus', description: 'Projektbonus', amount: 5000, sort_order: 0, dimensions: { '6': ' P001 ' } } as never,
+    })
+
+    expect(result.ok).toBe(true)
+    expect(mock.findCall('salary_line_items', 'insert')?.[0]).toMatchObject({ dimensions: { '6': 'P001' } })
+    if (result.ok) expect(result.data.dimensions).toEqual({ '6': 'P001' })
+  })
+
+  it('writes no dimensions column for a line without a bag', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: { id: SRE_ID, employee_id: EMPLOYEE_ID } })
+    mock.enqueue({ data: { ...EXISTING_LINE, item_type: 'bonus' } })
+
+    await createPayslipLine(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      target: { employeeId: EMPLOYEE_ID },
+      input: { item_type: 'bonus', description: 'Bonus', amount: 5000, sort_order: 0, dimensions: {} } as never,
+    })
+
+    expect(mock.findCall('salary_line_items', 'insert')?.[0]).not.toHaveProperty('dimensions')
+  })
+
+  it('refuses dimensions on a text row', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: { id: SRE_ID, employee_id: EMPLOYEE_ID } })
+
+    const result = await createPayslipLine(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      target: { employeeId: EMPLOYEE_ID },
+      input: { item_type: 'text', description: 'Hej', sort_order: 0, dimensions: { '6': 'P001' } } as never,
+    })
+
+    expect(result).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { field: 'dimensions' } })
+    expect(mock.findCall('salary_line_items', 'insert')).toBeUndefined()
+  })
+
+  it('refuses a malformed bag instead of reading it as none', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: EXISTING_LINE })
+
+    const result = await updatePayslipLine(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      lineId: LINE_ID,
+      patch: { dimensions: { project: 'P001' } } as never,
+    })
+
+    expect(result).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { field: 'dimensions' } })
+    expect(mock.findCall('salary_line_items', 'update')).toBeUndefined()
+  })
+
+  it('clears the bag on an update with {}, and writes nothing about it when the patch names none', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: EXISTING_LINE })
+    mock.enqueue({ data: EXISTING_LINE })
+
+    await updatePayslipLine(supabase, { companyId: COMPANY_ID, salaryRunId: RUN_ID, lineId: LINE_ID, patch: { dimensions: {} } })
+    expect(mock.findCall('salary_line_items', 'update')?.[0]).toMatchObject({ dimensions: {} })
+
+    mock = createQueuedMockSupabase()
+    supabase = mock.supabase as unknown as SupabaseClient
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: EXISTING_LINE })
+    mock.enqueue({ data: { ...EXISTING_LINE, amount: 6000 } })
+    await updatePayslipLine(supabase, { companyId: COMPANY_ID, salaryRunId: RUN_ID, lineId: LINE_ID, patch: { amount: 6000 } })
+    expect(mock.findCall('salary_line_items', 'update')?.[0]).not.toHaveProperty('dimensions')
+  })
+})

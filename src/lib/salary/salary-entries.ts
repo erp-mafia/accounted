@@ -6,6 +6,7 @@ import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/accou
 import {
   coerceDimensionsBag,
   dimensionsBagKey,
+  mergeDimensionBags,
   normalizeLineDimensions,
   type DimensionAliasInput,
   type LineDimensions,
@@ -102,6 +103,13 @@ export interface SalaryRunEmployee {
     is_gross_deduction: boolean
     /** On a benefit payment: the benefit it pays for (its default account follows it). */
     benefit_type?: string | null
+    /**
+     * The line's own dimensions (salary_line_items.dimensions, migration
+     * 20261210180000), merged OVER the employee's default_dimensions, the
+     * line winning per key (mergeDimensionBags, as invoice rows over their
+     * invoice). Absent when the line has none: it books on the employee's bag.
+     */
+    dimensions?: LineDimensions
   }>
   // Löneväxling pension (if applicable)
   pension_contribution?: number
@@ -254,6 +262,9 @@ export function salaryRunDataFromRows(run: SalaryRunRow, roster: SalaryRosterRow
           is_net_deduction: li.is_net_deduction as boolean,
           is_gross_deduction: li.is_gross_deduction as boolean,
           ...(li.benefit_type ? { benefit_type: li.benefit_type as string } : {}),
+          // Read only when present, so a roster from before migration
+          // 20261210180000 (no column) books exactly as it did.
+          ...lineOwnDimensions(li.dimensions),
         })),
       }
     }),
@@ -780,6 +791,9 @@ function buildSalaryLines(
     const ctx = employeeAccountContext(emp)
     const salaryAccount = lineItemAccount('monthly_salary', ctx)
     const dimensions = coerceDimensionsBag(emp.default_dimensions)
+    // A line with dimensions of its own books on its bag merged over the
+    // employee's; every other line, and the remainder, on the employee's.
+    const bagOf = (li: { dimensions?: LineDimensions }) => lineBag(dimensions, li)
 
     // Add salary line items that are cash expenses
     // Förmånsvärden (benefits) are excluded: they affect the tax base and the
@@ -821,14 +835,26 @@ function buildSalaryLines(
         if (li.item_type === 'expense_reimbursement') {
           netDeductionBuckets.set(account, (netDeductionBuckets.get(account) ?? 0) + li.amount)
         } else {
-          addExpense(account, dimensions, li.amount)
+          addExpense(account, bagOf(li), li.amount)
         }
         continue
       }
-      if (li.is_gross_deduction) continue
+      if (li.is_gross_deduction) {
+        // A frånvaro row or bruttolöneavdrag reaches the books through the
+        // remainder below, on the employee's base salary account. One with
+        // dimensions of its own books there itself, on its bag, with the
+        // signed amount gross_salary counts it at (calculation-engine.ts:
+        // gross is the signed sum of these rows), so the remainder and the
+        // total stay what they were.
+        if (li.dimensions) {
+          addExpense(salaryAccount, bagOf(li), li.amount)
+          lineItemTotal += li.amount
+        }
+        continue
+      }
       if (isBenefitItemType(li.item_type)) continue // No cash flow for förmånsvärden
       const account = li.account_number || lineItemAccount(li.item_type as MoneyLineItemType, ctx)
-      addExpense(account, dimensions, li.amount)
+      addExpense(account, bagOf(li), li.amount)
       lineItemTotal += li.amount
     }
 
@@ -908,14 +934,95 @@ function buildSalaryLines(
 }
 
 /**
- * Bucket a per-employee amount by the employee's dimensions bag, dimensions
- * PR8. Used for the P&L cost side of the avgifter/vacation/pension entries:
- * one debit line per distinct bag, while the liability credit stays a single
- * aggregated line. Zero amounts are skipped; each bucket is rounded and the
- * caller credits the SUM OF ROUNDED buckets so the entry balances by
- * construction regardless of how the total partitions. `accountOf` splits
- * the buckets per cost account as well (the vacation accrual's 7090/7290);
- * without it every bucket carries the empty account.
+ * A stored line's own dimensions as the booking reads them: present only
+ * when the line has a non-empty bag (salary_line_items.dimensions defaults
+ * to '{}', and the column is absent before migration 20261210180000).
+ */
+function lineOwnDimensions(raw: unknown): { dimensions?: LineDimensions } {
+  const own = coerceDimensionsBag(raw)
+  return own ? { dimensions: own } : {}
+}
+
+/** The bag a line books on: its own merged over the employee's, or the employee's. */
+function lineBag(employeeBag: LineDimensions | undefined, li: { dimensions?: LineDimensions }): LineDimensions | undefined {
+  return li.dimensions ? mergeDimensionBags(employeeBag, li.dimensions) : employeeBag
+}
+
+/**
+ * How an employee's wage cost splits over dimension bags, as the salary
+ * voucher books it (buildSalaryLines): each line with dimensions of its own
+ * that is part of gross_salary counts on its merged bag, and the rest of
+ * gross_salary (lines without their own dimensions and the remainder) on the
+ * employee's bag. The avgifter, the vacation accrual and its avgifter, the
+ * pension premium and the SLP follow this split, the same distribution as
+ * the wages (swedish-project-accounting implementation-patterns.md §7).
+ *
+ * One bag (no line has dimensions of its own, every company today) returns
+ * the employee's bag alone, so those runs book exactly as before. A split
+ * that cannot be a distribution (a bag's wage cost at or below 0, or gross at
+ * or below 0) falls back to the employee's bag rather than invent one.
+ */
+function employeeWageSplit(emp: SalaryRunEmployee): Array<{ dimensions?: LineDimensions; weight: number }> {
+  const employeeBag = coerceDimensionsBag(emp.default_dimensions)
+  const fallback = [{ dimensions: employeeBag, weight: 1 }]
+  const own = emp.line_items.filter(
+    (li) =>
+      li.dimensions &&
+      !isTextRow(li) &&
+      li.item_type !== 'oresavrundning' &&
+      !li.is_net_deduction &&
+      !isTaxFreeReimbursementType(li.item_type) &&
+      !isBenefitItemType(li.item_type),
+  )
+  if (own.length === 0) return fallback
+  const weights = new Map<string, { dimensions?: LineDimensions; weight: number }>()
+  const add = (dimensions: LineDimensions | undefined, amount: number) => {
+    const key = dimensionsBagKey(dimensions)
+    const entry = weights.get(key) ?? { dimensions, weight: 0 }
+    entry.weight += amount
+    weights.set(key, entry)
+  }
+  let ownTotal = 0
+  for (const li of own) {
+    add(lineBag(employeeBag, li), li.amount)
+    ownTotal += li.amount
+  }
+  add(employeeBag, roundOre(emp.gross_salary - ownTotal))
+  const split = [...weights.values()]
+    .map((w) => ({ ...w, weight: roundOre(w.weight) }))
+    .filter((w) => w.weight !== 0)
+  if (roundOre(emp.gross_salary) <= 0 || split.length === 0 || split.some((w) => w.weight < 0)) return fallback
+  return split
+}
+
+/**
+ * An employee's amount over the bags of their wage split, exact to the öre:
+ * every bag but the heaviest gets its rounded share, the heaviest the rest,
+ * so the parts always sum to the amount.
+ */
+function splitOverWageBags(
+  amount: number,
+  split: Array<{ dimensions?: LineDimensions; weight: number }>,
+): Array<{ dimensions?: LineDimensions; amount: number }> {
+  if (split.length === 1) return [{ dimensions: split[0].dimensions, amount }]
+  const total = split.reduce((sum, w) => sum + w.weight, 0)
+  const heaviest = split.reduce((best, w, i) => (w.weight > split[best].weight ? i : best), 0)
+  const parts = split.map((w, i) => ({ dimensions: w.dimensions, amount: i === heaviest ? 0 : roundOre((amount * w.weight) / total) }))
+  parts[heaviest].amount = roundOre(amount - parts.reduce((sum, p) => sum + p.amount, 0))
+  return parts
+}
+
+/**
+ * Bucket a per-employee amount by dimensions bag, dimensions PR8. Used for
+ * the P&L cost side of the avgifter/vacation/pension entries: one debit line
+ * per distinct bag, while the liability credit stays a single aggregated
+ * line. Each employee's amount follows their wage split (employeeWageSplit):
+ * the employee's own bag unless lines carry dimensions of their own. Zero
+ * amounts are skipped; each bucket is rounded and the caller credits the SUM
+ * OF ROUNDED buckets so the entry balances by construction regardless of how
+ * the total partitions. `accountOf` splits the buckets per cost account as
+ * well (the vacation accrual's 7090/7290); without it every bucket carries
+ * the empty account.
  */
 function bucketByEmployeeDimensions(
   employees: SalaryRunEmployee[],
@@ -927,11 +1034,12 @@ function bucketByEmployeeDimensions(
     const amount = amountOf(emp)
     if (!amount) continue
     const account = accountOf(emp)
-    const dimensions = coerceDimensionsBag(emp.default_dimensions)
-    const key = `${account}\u0000${dimensionsBagKey(dimensions)}`
-    const bucket = buckets.get(key) ?? { account, dimensions, amount: 0 }
-    bucket.amount += amount
-    buckets.set(key, bucket)
+    for (const part of splitOverWageBags(amount, employeeWageSplit(emp))) {
+      const key = `${account}\u0000${dimensionsBagKey(part.dimensions)}`
+      const bucket = buckets.get(key) ?? { account, dimensions: part.dimensions, amount: 0 }
+      bucket.amount += part.amount
+      buckets.set(key, bucket)
+    }
   }
   return [...buckets.values()]
     .map((b) => ({ ...b, amount: roundOre(b.amount) }))

@@ -15371,6 +15371,8 @@
     "add_line_vacation_category_saved": "Sparade dagar",
     "add_line_vacation_category_unpaid": "Obetalda dagar",
     "add_line_vacation_category_advance": "Förskottsdagar",
+    "add_line_dimensions": "Dimensioner för raden",
+    "add_line_dimensions_hint": "Raden bokförs på de här dimensionerna, och de som lämnas tomma tas från den anställde. Arbetsgivaravgifter, semester och pension fördelas som lönen.",
     "add_line_save": "Lägg till",
     "add_line_cancel": "Avbryt",
     "line_added": "Raden är tillagd",

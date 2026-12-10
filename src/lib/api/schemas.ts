@@ -6415,6 +6415,12 @@ export const CreateSalaryLineItemSchema = z.object({
   // the salary (Semesterlagen 2 a § andra stycket), recorded in audit_log.
   // The calculation then counts the row as already paid.
   settles_variable_vacation_pay: z.boolean().optional(),
+  // The line's own dimensions ({sie_dim_no: code}, e.g. {"6": "P001"} for a
+  // project, {"1": "KS01"} for a kostnadsställe), merged over the employee's
+  // default_dimensions when the run is booked, the line winning per key
+  // (lib/salary/salary-entries.ts). The employee's avgifter, vacation accrual,
+  // pension and SLP follow the same split as the wages. A text row carries none.
+  dimensions: DimensionsBagSchema.optional(),
 })
 
 // account_number is an override only (lib/salary/account-mapping.ts): null

@@ -64,6 +64,7 @@ import { validateOneOffTaxLine } from '@/lib/salary/one-off-tax'
 import { applyPayTypeToLine, resolvePayTypeReference } from '@/lib/salary/pay-types'
 import { validateVacationCategoryLine } from '@/lib/salary/vacation-category'
 import { roundOre } from '@/lib/money'
+import { coerceDimensionsBag, DimensionsBagSchema } from '@/lib/bookkeeping/dimension-resolver'
 import { isCalculatedLine, isCalculatedLineType } from '@/lib/salary/calculated-line-items'
 import { invalidateRunCalculation } from '@/lib/salary/invalidate-calculation'
 import { isBaseSalaryDisplayLine, isBaseSalaryLineType, isDeductionLineType, payslipLineFlags } from '@/lib/salary/line-item-roles'
@@ -108,6 +109,8 @@ export interface SalaryLineItemRow {
   settles_variable_vacation_pay?: true
   /** The company pay type the row was made from (lib/salary/pay-types.ts); present only when one was named. */
   pay_type_id?: string | null
+  /** The line's own dimensions (salary-entries.ts merges them over the employee's); present only when it has some. */
+  dimensions?: Record<string, string>
   created_at: string
   updated_at: string
 }
@@ -515,6 +518,9 @@ export async function createPayslipLine(
   }
   const markedId = settles ? randomUUID() : null
 
+  const ownDimensions = lineDimensionsInput(text, input.dimensions)
+  if (!ownDimensions.ok) return ownDimensions
+
   const row = {
     ...(markedId ? { id: markedId } : {}),
     salary_run_employee_id: sre.data.id,
@@ -536,6 +542,9 @@ export async function createPayslipLine(
     // Written only when named, so a line without one names no column that
     // is absent until migration 20261209170000 is applied.
     ...(input.pay_type_id ? { pay_type_id: input.pay_type_id } : {}),
+    // Likewise only when the line has dimensions of its own (migration
+    // 20261210180000); without, the line books on the employee's bag.
+    ...(ownDimensions.data ? { dimensions: ownDimensions.data } : {}),
   }
 
   if (args.dryRun) {
@@ -571,7 +580,40 @@ export async function createPayslipLine(
   }
   const line = created as unknown as SalaryLineItemRow
   const withPayType = input.pay_type_id ? { ...line, pay_type_id: input.pay_type_id } : line
-  return { ok: true, data: markedId ? { ...withPayType, settles_variable_vacation_pay: true } : withPayType }
+  const withDimensions = ownDimensions.data ? { ...withPayType, dimensions: ownDimensions.data } : withPayType
+  return { ok: true, data: markedId ? { ...withDimensions, settles_variable_vacation_pay: true } : withDimensions }
+}
+
+/**
+ * A line's own dimensions as given (salary_line_items.dimensions), normalized:
+ * undefined when none or empty, so the line books on the employee's bag. A
+ * text row is words only and carries none.
+ */
+function lineDimensionsInput(
+  text: boolean,
+  raw: Record<string, string> | undefined,
+): PayslipLineResult<Record<string, string> | undefined> {
+  // Every door but the staged MCP edit parses the bag with the schema first;
+  // a malformed one is refused here too, never read as "no dimensions".
+  if (raw !== undefined && !DimensionsBagSchema.safeParse(raw).success) {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      details: {
+        field: 'dimensions',
+        message: 'Dimensioner anges som {SIE-dimensionsnummer: kod}, till exempel {"6": "P001"} för ett projekt.',
+      },
+    }
+  }
+  const bag = coerceDimensionsBag(raw)
+  if (bag && text) {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      details: { field: 'dimensions', message: 'En textrad är bara ord och har inga dimensioner.' },
+    }
+  }
+  return { ok: true, data: bag }
 }
 
 /**
@@ -709,6 +751,14 @@ export async function updatePayslipLine(
     if (!stored.ok) return stored
     if (stored.data) updates.pay_type_id = null
   }
+  // Dimensions only when the patch names them (the column is absent until
+  // migration 20261210180000): normalized, and {} returns the line to the
+  // employee's bag.
+  if ('dimensions' in updates) {
+    const ownDimensions = lineDimensionsInput(text, patch.dimensions)
+    if (!ownDimensions.ok) return ownDimensions
+    updates.dimensions = ownDimensions.data ?? {}
+  }
   if (typeof updates.amount === 'number') {
     updates.amount = roundOre(updates.amount)
   }
@@ -780,12 +830,12 @@ export async function updatePayslipLine(
     return { ok: false, code: 'SALARY_LINE_NOT_FOUND' }
   }
   const line = updated as unknown as SalaryLineItemRow
-  // The pay type is not among the columns read back (absent until migration
-  // 20261209170000): the answer carries what the patch wrote.
-  return {
-    ok: true,
-    data: withMark('pay_type_id' in updates ? { ...line, pay_type_id: updates.pay_type_id as string | null } : line),
-  }
+  // The pay type and the dimensions are not among the columns read back
+  // (absent until their migrations): the answer carries what the patch wrote.
+  const withPayType = 'pay_type_id' in updates ? { ...line, pay_type_id: updates.pay_type_id as string | null } : line
+  const written = updates.dimensions as Record<string, string> | undefined
+  const withDimensions = written && Object.keys(written).length > 0 ? { ...withPayType, dimensions: written } : withPayType
+  return { ok: true, data: withMark(withDimensions) }
 }
 
 export async function deletePayslipLine(

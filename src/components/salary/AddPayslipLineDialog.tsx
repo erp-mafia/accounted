@@ -48,6 +48,8 @@ import { isBenefitItemType } from '@/lib/salary/benefit-payments'
 import { isDeductionLineType, payslipLineFlags } from '@/lib/salary/line-item-roles'
 import { isAllowedOverrideAccount, lineAccountOverride } from '@/lib/salary/line-account-override'
 import { LineAccountField } from '@/components/salary/LineAccountField'
+import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
+import { useCompanySettings } from '@/lib/reference-data/hooks'
 import type { SalaryPayType } from '@/types'
 
 const DEFAULT_TYPE: ManualPayslipLineType = 'mileage_taxfree'
@@ -121,6 +123,11 @@ export function AddPayslipLineDialog({
   const [country, setCountry] = useState('')
   const [normalbelopp, setNormalbelopp] = useState('')
   const [kollektivavtalConfirmed, setKollektivavtalConfirmed] = useState(false)
+  // The line's own dimensions, merged over the employee's at booking
+  // (salary-entries.ts). Shown under the same gate as the employee's.
+  const { settings: companySettings } = useCompanySettings()
+  const dimensionsEnabled = companySettings?.dimensions_enabled === true
+  const [lineDimensions, setLineDimensions] = useState<Record<string, string>>({})
   // The company's active pay types (lib/salary/pay-types.ts) and the one
   // picked, if any: it fills the line and the server stores which one.
   const [payTypes, setPayTypes] = useState<SalaryPayType[]>([])
@@ -208,6 +215,7 @@ export function AddPayslipLineDialog({
     setCountry('')
     setNormalbelopp('')
     setKollektivavtalConfirmed(false)
+    setLineDimensions({})
     onOpenChange(false)
   }
 
@@ -239,6 +247,7 @@ export function AddPayslipLineDialog({
           ...preview,
           ...(accountNumber ? { account_number: accountNumber } : {}),
           ...(payTypeId ? { pay_type_id: payTypeId } : {}),
+          ...(!isText && Object.keys(lineDimensions).length > 0 ? { dimensions: lineDimensions } : {}),
         }),
       })
       if (res.ok) {
@@ -550,6 +559,25 @@ export function AddPayslipLineDialog({
             onChange={(next) => { setAccount(next); setAccountInvalid(false) }}
             invalid={accountInvalid}
           />
+
+          {dimensionsEnabled && !isText && (
+            <div className="space-y-2">
+              <Label>{t('add_line_dimensions')}</Label>
+              <LineDimensionFields
+                dimensions={lineDimensions}
+                onChange={(dimNo, code) =>
+                  setLineDimensions((prev) => {
+                    const next = { ...prev }
+                    const value = code?.trim()
+                    if (value) next[dimNo] = value
+                    else delete next[dimNo]
+                    return next
+                  })
+                }
+              />
+              <p className="text-xs text-muted-foreground">{t('add_line_dimensions_hint')}</p>
+            </div>
+          )}
         </div>
 
         <DialogFooter>

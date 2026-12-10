@@ -15371,6 +15371,8 @@
     "add_line_vacation_category_saved": "Saved days",
     "add_line_vacation_category_unpaid": "Unpaid days",
     "add_line_vacation_category_advance": "Advance days",
+    "add_line_dimensions": "Dimensions for the line",
+    "add_line_dimensions_hint": "The line books on these dimensions, and any left empty come from the employee. Employer contributions, vacation and pension are split like the wages.",
     "add_line_save": "Add",
     "add_line_cancel": "Cancel",
     "line_added": "Line added",
