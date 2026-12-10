@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 
 const mocks = vi.hoisted(() => ({
   door: vi.fn(),
@@ -199,6 +200,28 @@ describe('startBankFeedConsent', () => {
     })
     expect(await startBankFeedConsent({ ...ctx, supabase }, { bic: 'SWEDSESS', method: 'qr', signer, replaceConnectionId: null, now: NOW })).toEqual({ ok: false, code: 'CONNECTOR_COMPANY_LIMIT' })
     // Not the per-company quota: nothing is freed and nothing asked again.
+    expect(connect.createConsent).toHaveBeenCalledTimes(1)
+    expect(connect.revokeConsent).not.toHaveBeenCalled()
+  })
+
+  // A connector key acts only for the companies on its list, and Connect
+  // says which rule refused. Each reaches the screen under its own code (its
+  // sentence is in lib/errors/structured-errors.ts), never as the bank's refusal.
+  it.each([
+    ['CONNECTOR_COMPANY_NOT_LISTED', 403],
+    ['CONNECTOR_COMPANY_MISMATCH', 403],
+    ['CONNECTOR_COMPANY_DAILY_LIMIT', 429],
+    ['CONNECTOR_PERIOD_ENDED', 403],
+  ])('answers Connect\'s refusal %s under its own code, and asks nothing again', async (code, status) => {
+    const connect = fakeConnect({ createConsent: vi.fn().mockRejectedValue(new BankFeedRefusedError('refused', { code, status })) })
+    mocks.door.mockResolvedValue({ ok: true, connect })
+    const { supabase } = stub({
+      ...orgAnswers(),
+      companies: [{ data: { entity_type: 'aktiebolag' }, error: null }],
+      bank_connections: [{ data: [], error: null }],
+    })
+    expect(await startBankFeedConsent({ ...ctx, supabase }, { bic: 'SWEDSESS', method: 'qr', signer, replaceConnectionId: null, now: NOW })).toEqual({ ok: false, code })
+    expect(getErrorEntry(code)?.message_sv, code).toBeTruthy()
     expect(connect.createConsent).toHaveBeenCalledTimes(1)
     expect(connect.revokeConsent).not.toHaveBeenCalled()
   })

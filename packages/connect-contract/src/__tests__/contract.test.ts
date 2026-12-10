@@ -50,6 +50,12 @@ describe('contract constants', () => {
     expect(new Set(CONNECTOR_ERROR_CODES).size).toBe(CONNECTOR_ERROR_CODES.length)
   })
 
+  it('names the refusals of a key that is held to a company list', () => {
+    for (const code of ['CONNECTOR_COMPANY_NOT_LISTED', 'CONNECTOR_COMPANY_MISMATCH', 'CONNECTOR_ORG_NUMBER_REQUIRED', 'CONNECTOR_COMPANY_DAILY_LIMIT', 'CONNECTOR_PERIOD_ENDED']) {
+      expect(CONNECTOR_ERROR_CODES, code).toContain(code)
+    }
+  })
+
   it('names the unreadable upstream answer and the duplicate invoice number', () => {
     expect(CONNECTOR_ERROR_CODES).toContain('CONNECTOR_UPSTREAM_SHAPE')
     expect(CONNECTOR_ERROR_CODES).toContain('PEPPOL_DUPLICATE_INVOICE_NUMBER')
@@ -69,6 +75,15 @@ describe('entitlements and errors', () => {
       }).success,
     ).toBe(true)
     expect(connectorEntitlementsSchema.safeParse({ status: 'gone', scopes: [] }).success).toBe(false)
+    // The key's company list: a list, null (a key that is held to none), or left out (not told).
+    const entitlements = { status: 'active', scopes: ['bank_sync'], current_period_end: null, org_number: '5561234567', instance_url: null, server_time: '2026-12-10T12:00:00Z' }
+    const listed = connectorEntitlementsSchema.safeParse({ ...entitlements, company_org_numbers: ['5561234567', '7001011234'] })
+    expect(listed.success && listed.data.company_org_numbers).toEqual(['5561234567', '7001011234'])
+    const trusted = connectorEntitlementsSchema.safeParse({ ...entitlements, company_org_numbers: null })
+    expect(trusted.success && trusted.data.company_org_numbers).toBeNull()
+    const untold = connectorEntitlementsSchema.safeParse(entitlements)
+    expect(untold.success && 'company_org_numbers' in untold.data).toBe(false)
+    expect(connectorEntitlementsSchema.safeParse({ ...entitlements, company_org_numbers: 'all' }).success).toBe(false)
     expect(connectorSyncReportSchema.safeParse({ active_company_count: 3 }).success).toBe(true)
     expect(connectorSyncReportSchema.safeParse({ active_company_count: -1 }).success).toBe(false)
   })

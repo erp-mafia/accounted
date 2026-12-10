@@ -282,6 +282,8 @@ describe('registerCompanyForPeppolReceiving', () => {
     'CONNECTOR_PEPPOL_PARTICIPANT_PUBLISHED_ELSEWHERE',
     'CONNECTOR_QUOTA_EXCEEDED',
     'CONNECTOR_COMPANY_LIMIT',
+    'CONNECTOR_COMPANY_NOT_LISTED',
+    'CONNECTOR_PERIOD_ENDED',
   ])('maps the permanent hosted code %s to REJECTED even when the envelope says retryable', async (code) => {
     const transport = makeTransport({
       registerRecipient: vi.fn().mockRejectedValue(transportFailure(code, true)),

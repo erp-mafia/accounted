@@ -279,6 +279,21 @@ const CONNECTOR_QUOTA_EXCEEDED = 'CONNECTOR_QUOTA_EXCEEDED'
 /** Connect's refusal when the connector key already serves all the companies it covers. */
 const CONNECTOR_COMPANY_LIMIT = 'CONNECTOR_COMPANY_LIMIT'
 
+/**
+ * Connect's refusals about the connector key itself and its company list
+ * (the company is not on the list, the connection was made for another
+ * organisationsnummer, the company's day is used up, the key's paid period
+ * is over). Not the bank's refusal: each is answered under its own code,
+ * which lib/errors/structured-errors.ts has a sentence for.
+ */
+const CONNECTOR_KEY_REFUSALS: ReadonlySet<string> = new Set([
+  CONNECTOR_COMPANY_LIMIT,
+  'CONNECTOR_COMPANY_NOT_LISTED',
+  'CONNECTOR_COMPANY_MISMATCH',
+  'CONNECTOR_COMPANY_DAILY_LIMIT',
+  'CONNECTOR_PERIOD_ENDED',
+])
+
 function isQuotaRefusal(error: unknown): boolean {
   return error instanceof BankFeedError && error.code === CONNECTOR_QUOTA_EXCEEDED
 }
@@ -290,9 +305,10 @@ function providerFailure(error: unknown, log?: Pick<OperationContext['log'], 'wa
     // One bank connection per company: another connection, or an attempt
     // still in progress, holds the place. Not the bank's refusal.
     if (error.code === CONNECTOR_QUOTA_EXCEEDED) return { ok: false, code: 'BANK_CONNECTION_IN_PROGRESS' }
-    // The connector key covers no more companies: Accounted adds the company
-    // to the key. Not the bank's refusal either.
-    if (error.code === CONNECTOR_COMPANY_LIMIT) return { ok: false, code: CONNECTOR_COMPANY_LIMIT }
+    // The connector key does not cover the company (it covers no more, or
+    // the company is not on its list), or the company's day or the key's
+    // period is over. Not the bank's refusal either.
+    if (CONNECTOR_KEY_REFUSALS.has(error.code)) return { ok: false, code: error.code }
     // The bank's own code reaches the log: the response names it only in
     // details, and the route logs the generic refusal.
     log?.warn('bank provider refused', { code: error.code, provider_code: error.providerCode, status: error.status, retryable: error.retryable })

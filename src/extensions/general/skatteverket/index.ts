@@ -14,7 +14,7 @@ import { isMembershipActive } from '@/lib/entitlements/multi-user'
 import { isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { isUuid } from '@/lib/invariants/uuid'
 import { buildAuthorizeUrl, exchangeCodeForTokens, generatePkcePair } from './lib/oauth'
-import { ConnectorAuthorizationRefusedError, skatteverketConnectorMode, startConnectorAuthorization } from './lib/connector-mode'
+import { actionableAuthorizationRefusal, skatteverketConnectorMode, startConnectorAuthorization } from './lib/connector-mode'
 import { isConnectorState, verifyConnectorState } from '@/lib/connect/hosted/state'
 import {
   requireFlowInitiator,
@@ -74,7 +74,8 @@ import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { currentSkvEnvironment, hasOmbudReadAccess, isSystemReadActive, resolveReadAuth } from './lib/resolve-auth'
 import { probeCompanyGrants } from './lib/grant-probe'
 import { formatRedovisare } from '@/lib/skatteverket/format'
-import { FilingIdentityError, sameOrgNumber } from '@/lib/invariants/org-number'
+import { FilingIdentityError, orgNumberKey, sameOrgNumber } from '@/lib/invariants/org-number'
+import { readCompanyOrgNumber } from '@/lib/company/org-number'
 import { isSkvSessionRefreshable } from '@/lib/skatteverket/session-lifetime'
 import { ombudAppointment } from '@/lib/skatteverket/ombud-appointment'
 import { ombudVerifyRetryAfterSeconds } from '@/lib/skatteverket/ombud-verify-retry'
@@ -709,9 +710,17 @@ export const skatteverketExtension: Extension = {
         let authorizeUrl: string
         let connectorState: string | null = null
         if (connector) {
+          // The company the login is for, as its ten-digit key: a key held to
+          // a company list gets a login for that company only. A company
+          // with no number sends none, and the service says so
+          // (CONNECTOR_ORG_NUMBER_REQUIRED). Read outside the try below: a
+          // failed read is a fault of its own, never "the company has no
+          // number" and never a connector fault.
+          const orgNumber = orgNumberKey(await readCompanyOrgNumber(ctx.supabase, companyId))
           try {
             const started = await startConnectorAuthorization(connector, {
               companyRef: companyId,
+              orgNumber,
               returnUrl: redirectUri,
               state,
               codeChallenge: pkce.challenge,
@@ -720,18 +729,21 @@ export const skatteverketExtension: Extension = {
             connectorState = started.connectorState
             authorizeUrl = started.authorizeUrl
           } catch (err) {
-            // The connector key covers no more companies: a reason the person
-            // can act on, not a fault here, so it is said where they came from.
-            // The connect panels open this route in a new tab and wait for the
-            // tab's message, which the callback's error page also sends; a
-            // page that navigated here itself gets the reason as skv_error.
-            if (err instanceof ConnectorAuthorizationRefusedError && err.code === 'CONNECTOR_COMPANY_LIMIT') {
-              const message = getErrorEntry('CONNECTOR_COMPANY_LIMIT')?.message_sv
+            // The key does not cover the company (it covers no more, or the
+            // company is not on its list), or the company's day or the key's
+            // period is over: a reason the person can act on, not a fault
+            // here, so it is said where they came from. The connect panels
+            // open this route in a new tab and wait for the tab's message,
+            // which the callback's error page also sends; a page that
+            // navigated here itself gets the reason as skv_error.
+            const refusal = actionableAuthorizationRefusal(err)
+            if (refusal) {
+              const message = getErrorEntry(refusal)?.message_sv
               if (returnTo && message) {
-                log.warn('connector key covers no more companies', { companyId })
+                log.warn('connector refused the Skatteverket login', { companyId, code: refusal })
                 return oauthErrorPage(request, message, origin, `${origin}${withQueryParam(returnTo, 'skv_error', message)}`)
               }
-              return errorResponseFromCode('CONNECTOR_COMPANY_LIMIT', log)
+              return errorResponseFromCode(refusal, log)
             }
             log.error('connector authorize-url failed', err as Error, { companyId })
             return NextResponse.json(

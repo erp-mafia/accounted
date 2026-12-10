@@ -117,8 +117,9 @@ export function parseConnectorCode(body: string): string | null {
 /**
  * The broker refused to start a consent. `code` is its connector code when
  * the body carries one (CONNECTOR_COMPANY_LIMIT: the key covers no more
- * companies), so the caller can tell a reason the person can act on from a
- * fault; the message keeps the body for the server log.
+ * companies; CONNECTOR_COMPANY_NOT_LISTED: the company is not on the key's
+ * company list), so the caller can tell a reason the person can act on from
+ * a fault; the message keeps the body for the server log.
  */
 export class ConnectorAuthorizationRefusedError extends Error {
   readonly code: string | null
@@ -131,6 +132,31 @@ export class ConnectorAuthorizationRefusedError extends Error {
     this.name = 'ConnectorAuthorizationRefusedError'
     this.code = parseConnectorCode(body)
   }
+}
+
+/**
+ * The broker's refusals to start a consent that someone at the installation
+ * can act on, each with its own text in lib/errors/structured-errors.ts: the
+ * key covers no more companies, the company is not on the key's company
+ * list, the company has no organisation number to name, the company has used
+ * its requests for the day, or the key's paid period is over. Anything else
+ * is a fault in the wiring and is answered as one.
+ */
+export const CONNECTOR_AUTHORIZATION_REFUSAL_CODES = [
+  'CONNECTOR_COMPANY_LIMIT',
+  'CONNECTOR_COMPANY_NOT_LISTED',
+  'CONNECTOR_ORG_NUMBER_REQUIRED',
+  'CONNECTOR_COMPANY_DAILY_LIMIT',
+  'CONNECTOR_PERIOD_ENDED',
+] as const
+export type ConnectorAuthorizationRefusalCode = (typeof CONNECTOR_AUTHORIZATION_REFUSAL_CODES)[number]
+
+/** The refusal's code when it is one the person can act on, else null. */
+export function actionableAuthorizationRefusal(error: unknown): ConnectorAuthorizationRefusalCode | null {
+  if (!(error instanceof ConnectorAuthorizationRefusedError)) return null
+  return (CONNECTOR_AUTHORIZATION_REFUSAL_CODES as readonly string[]).includes(error.code ?? '')
+    ? (error.code as ConnectorAuthorizationRefusalCode)
+    : null
 }
 
 export interface ConnectorAuthorizationStart {
@@ -146,11 +172,18 @@ export interface ConnectorAuthorizationStart {
  * connector state carrying returnUrl, so the hosted SKV callback bounces the
  * browser back to this instance with the code; the instance keeps its own
  * PKCE verifier and later exchanges through the broker.
+ *
+ * `orgNumber` is the company the login is for, as this installation files
+ * for it (the twelve-digit redovisare, or any spelling of the number). A key
+ * that is held to a company list needs it: the service opens the login for
+ * that company only, and later takes only calls that name it. A service
+ * that predates the list ignores the field.
  */
 export async function startConnectorAuthorization(
   connector: ConnectorUpstream,
   args: {
     companyRef: string
+    orgNumber?: string | null
     returnUrl: string
     state: string
     codeChallenge: string
@@ -170,6 +203,7 @@ export async function startConnectorAuthorization(
       redirect: 'error',
       body: JSON.stringify({
         company_ref: args.companyRef,
+        ...(args.orgNumber ? { org_number: args.orgNumber } : {}),
         return_url: args.returnUrl,
         state: args.state,
         code_challenge: args.codeChallenge,

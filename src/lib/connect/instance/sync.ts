@@ -1,7 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { effectiveOrgNumber } from '@/lib/company/org-number'
 import { CONNECTOR_CAPABILITIES } from '@/lib/entitlements/keys'
+import { orgNumberKey } from '@/lib/invariants/org-number'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
+import { chunk as inSlices } from '@/lib/utils'
 import {
   CONNECTOR_ENTITLEMENTS_PATH,
   type ConnectorEntitlements,
@@ -33,6 +37,12 @@ export type ConnectorSyncOutcome =
 export interface ConnectorSyncResult {
   outcome: ConnectorSyncOutcome
   companies: number
+  /**
+   * How many of them are on the key's company list, when the service told
+   * one: only those hold the connector grants. Absent when the key is not
+   * held to a list or the service did not say.
+   */
+  listedCompanies?: number
   grantsUpserted: number
   grantsDeleted: number
   status?: string
@@ -57,6 +67,44 @@ export function connectorGrantExpiry(now: Date, currentPeriodEnd: string | null)
   return new Date(Math.min(ttl, periodGrace)).toISOString()
 }
 
+/**
+ * Drop the connector grants of companies the key does not cover. The service
+ * refuses their requests whatever this installation holds, so a grant here
+ * would only offer a connection that cannot be made.
+ */
+async function deleteConnectorGrantsOf(supabase: SupabaseClient, companyIds: string[]): Promise<number> {
+  let deleted = 0
+  // The ids ride in the request's query string: a slice of ID_READ_CHUNK
+  // stays under what a self-hosted gateway takes (lib/supabase/read-in-slices.ts).
+  for (const slice of inSlices(companyIds, ID_READ_CHUNK)) {
+    const { error, count } = await supabase
+      .from('capability_grants')
+      .delete({ count: 'exact' })
+      .eq('source', 'connector')
+      .in('company_id', slice)
+    if (error) throw new Error(`Failed to delete connector grants: ${error.message}`)
+    deleted += count ?? 0
+  }
+  return deleted
+}
+
+/**
+ * Each company's organisation number as the ten-digit key the service lists
+ * companies by; null when the company holds none that reads as one. The
+ * settings copy leads, the company row stands in (effectiveOrgNumber).
+ */
+async function companyOrgKeys(supabase: SupabaseClient, companies: Array<{ id: string; org_number?: string | null }>): Promise<Map<string, string | null>> {
+  const settings = await fetchAllRows<{ company_id: string; org_number: string | null }>(({ from, to }) =>
+    supabase
+      .from('company_settings')
+      .select('company_id, org_number')
+      .order('company_id', { ascending: true })
+      .range(from, to),
+  )
+  const bySettings = new Map(settings.map((row) => [row.company_id, row.org_number]))
+  return new Map(companies.map((company) => [company.id, orgNumberKey(effectiveOrgNumber(bySettings.get(company.id), company.org_number))]))
+}
+
 async function deleteConnectorGrants(supabase: SupabaseClient, keepKeys: string[] | null): Promise<number> {
   let query = supabase.from('capability_grants').delete({ count: 'exact' }).eq('source', 'connector')
   if (keepKeys && keepKeys.length > 0) {
@@ -74,6 +122,12 @@ async function deleteConnectorGrants(supabase: SupabaseClient, keepKeys: string[
  *
  *   200 active        -> upsert grants for scopes, drop grants for scopes no
  *                        longer covered                                   (synced)
+ *                        A key that is held to a company list
+ *                        (`company_org_numbers` in the answer) grants only
+ *                        the companies on it, by organisation number, and
+ *                        drops the grants of the rest. The service checks
+ *                        every request against that list itself; the grants
+ *                        only keep the screens from offering what it refuses.
  *   200 non-active    -> delete all connector grants (freeze-and-retain)  (revoked)
  *   401 / 403         -> delete all connector grants                      (revoked)
  *   network error,
@@ -89,10 +143,10 @@ export async function syncConnectorEntitlements(
   const now = options.now ?? new Date()
   const fetchImpl = options.fetchImpl ?? fetch
 
-  const companies = await fetchAllRows<{ id: string }>(({ from, to }) =>
+  const companies = await fetchAllRows<{ id: string; org_number?: string | null }>(({ from, to }) =>
     supabase
       .from('companies')
-      .select('id')
+      .select('id, org_number')
       .is('archived_at', null)
       .order('id', { ascending: true })
       .range(from, to),
@@ -176,6 +230,16 @@ export async function syncConnectorEntitlements(
         body.data.current_period_end === undefined ||
         (typeof body.data.current_period_end === 'string' &&
           Number.isFinite(new Date(body.data.current_period_end).getTime()))
+      ) ||
+      // The company list: left out, null, or organisation numbers, every
+      // one of which reads as one. Anything else is not a list this sync may
+      // act on: an entry it cannot read would silently drop the grants of
+      // the company it was meant for.
+      !(
+        body.data.company_org_numbers === undefined ||
+        body.data.company_org_numbers === null ||
+        (Array.isArray(body.data.company_org_numbers) &&
+          body.data.company_org_numbers.every((n) => typeof n === 'string' && orgNumberKey(n) !== null))
       )
     ) {
       throw new Error('unexpected entitlements payload')
@@ -196,9 +260,27 @@ export async function syncConnectorEntitlements(
   const scopes = entitlements.scopes.filter((s) => (CONNECTOR_CAPABILITIES as readonly string[]).includes(s))
   const expiresAt = connectorGrantExpiry(now, entitlements.current_period_end)
 
+  // The key's company list, when the service told one: only those companies
+  // hold the grants. The numbers are compared as the ten-digit key, so a
+  // hyphen or a century here or there changes nothing.
+  let grantedIds = companyIds
+  let unlistedIds: string[] = []
+  const listed = Array.isArray(entitlements.company_org_numbers)
+    ? new Set(entitlements.company_org_numbers.map((n) => orgNumberKey(n)).filter((n): n is string => n !== null))
+    : null
+  if (listed) {
+    const keys = await companyOrgKeys(supabase, companies)
+    grantedIds = companyIds.filter((id) => {
+      const key = keys.get(id)
+      return key !== null && key !== undefined && listed.has(key)
+    })
+    const granted = new Set(grantedIds)
+    unlistedIds = companyIds.filter((id) => !granted.has(id))
+  }
+
   let grantsUpserted = 0
-  if (scopes.length > 0 && companyIds.length > 0) {
-    const rows = companyIds.flatMap((companyId) =>
+  if (scopes.length > 0 && grantedIds.length > 0) {
+    const rows = grantedIds.flatMap((companyId) =>
       scopes.map((capabilityKey) => ({
         company_id: companyId,
         team_id: null,
@@ -217,12 +299,22 @@ export async function syncConnectorEntitlements(
     }
   }
   // Scopes the subscription no longer covers (or none at all): drop them.
-  const grantsDeleted = await deleteConnectorGrants(supabase, scopes.length > 0 ? scopes : null)
+  let grantsDeleted = await deleteConnectorGrants(supabase, scopes.length > 0 ? scopes : null)
+  // Companies the key does not cover (never listed, or taken off the list).
+  if (unlistedIds.length > 0) grantsDeleted += await deleteConnectorGrantsOf(supabase, unlistedIds)
 
-  log.info('connector sync complete', { companies: companyIds.length, scopes, grantsUpserted, grantsDeleted, expiresAt })
+  log.info('connector sync complete', {
+    companies: companyIds.length,
+    ...(listed ? { listedCompanies: grantedIds.length } : {}),
+    scopes,
+    grantsUpserted,
+    grantsDeleted,
+    expiresAt,
+  })
   return {
     outcome: 'synced',
     companies: companyIds.length,
+    ...(listed ? { listedCompanies: grantedIds.length } : {}),
     grantsUpserted,
     grantsDeleted,
     status: entitlements.status,

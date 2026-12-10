@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
+  actionableAuthorizationRefusal,
   baseUrlToService,
+  CONNECTOR_AUTHORIZATION_REFUSAL_CODES,
   ConnectorAuthorizationRefusedError,
   parseConnectorCode,
   startConnectorAuthorization,
@@ -125,6 +127,28 @@ describe('startConnectorAuthorization', () => {
       state: 'inst-state',
       code_challenge: 'challenge-1234567890',
     })
+  })
+
+  it('names the company the login is for when it is given one, and sends no field without it', async () => {
+    const data = { authorize_url: 'https://skv.example/authorize', redirect_uri: 'https://app.hosted.example/cb', connector_state: 'signed-cs' }
+    const args = { companyRef: 'company-1', returnUrl: 'https://i.example/cb', state: 's', codeChallenge: 'challenge-1234567890' }
+    let fetchMock = mockFetchJson(200, { data })
+    await startConnectorAuthorization(CONNECTOR, { ...args, orgNumber: '165560000167' })
+    expect(JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string)).toMatchObject({ company_ref: 'company-1', org_number: '165560000167' })
+    for (const orgNumber of [null, undefined, '']) {
+      fetchMock = mockFetchJson(200, { data })
+      await startConnectorAuthorization(CONNECTOR, { ...args, orgNumber })
+      expect(JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string)).not.toHaveProperty('org_number')
+    }
+  })
+
+  it('tells a refusal the person can act on from a fault in the wiring', () => {
+    const refusal = (code: string) => new ConnectorAuthorizationRefusedError(403, JSON.stringify({ error: 'x', code }))
+    for (const code of CONNECTOR_AUTHORIZATION_REFUSAL_CODES) expect(actionableAuthorizationRefusal(refusal(code))).toBe(code)
+    expect(CONNECTOR_AUTHORIZATION_REFUSAL_CODES).toEqual(['CONNECTOR_COMPANY_LIMIT', 'CONNECTOR_COMPANY_NOT_LISTED', 'CONNECTOR_ORG_NUMBER_REQUIRED', 'CONNECTOR_COMPANY_DAILY_LIMIT', 'CONNECTOR_PERIOD_ENDED'])
+    expect(actionableAuthorizationRefusal(refusal('CONNECTOR_QUOTA_EXCEEDED'))).toBeNull()
+    expect(actionableAuthorizationRefusal(new ConnectorAuthorizationRefusedError(502, 'bad gateway'))).toBeNull()
+    expect(actionableAuthorizationRefusal(new Error('CONNECTOR_COMPANY_NOT_LISTED'))).toBeNull()
   })
 
   it('throws with status + body on a broker refusal (quota, key)', async () => {

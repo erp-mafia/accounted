@@ -33,6 +33,41 @@ describe('bankFeedPilot', () => {
     expect([...(listed as Set<string>)]).toEqual(['co-2', 'co-1', 'co-3'])
   })
 
+  it('stays off by default on a self-hosted installation that runs Enable Banking on its own credentials: its feed is never moved aside by a default', () => {
+    for (const name of ['ENABLE_BANKING_APP_ID', 'ENABLE_BANKING_PRIVATE_KEY', 'ENABLE_BANKING_APP_ID_PRODUCTION', 'ENABLE_BANKING_PRIVATE_KEY_PRODUCTION']) {
+      expect(bankFeedPilot({ NEXT_PUBLIC_SELF_HOSTED: 'true', [name]: 'x' }), name).toBeNull()
+      expect(bankFeedPilotAdmits(COMPANY, { NEXT_PUBLIC_SELF_HOSTED: 'true', [name]: 'x' }), name).toBe('no')
+    }
+    // Its operator can still open the door.
+    expect(bankFeedPilot({ NEXT_PUBLIC_SELF_HOSTED: 'true', ENABLE_BANKING_APP_ID: 'x', OPENPAYMENTS_READING_COMPANY_IDS: '*' })).toBe('all')
+    // The process environment follows the same rule.
+    vi.stubEnv('OPENPAYMENTS_READING_COMPANY_IDS', '')
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'true')
+    vi.stubEnv('ENABLE_BANKING_APP_ID', 'app-id')
+    expect(bankFeedPilot()).toBeNull()
+    vi.stubEnv('ENABLE_BANKING_APP_ID', '')
+    expect(bankFeedPilot()).toBe('all')
+  })
+
+  it('is on for every company on a self-hosted installation when unset: its connector key has no other bank feed; a list still narrows it', () => {
+    const selfHosted = { NEXT_PUBLIC_SELF_HOSTED: 'true' }
+    expect(bankFeedPilot(selfHosted)).toBe('all')
+    expect(bankFeedPilot({ ...selfHosted, OPENPAYMENTS_READING_COMPANY_IDS: ' ' })).toBe('all')
+    expect([...(bankFeedPilot({ ...selfHosted, OPENPAYMENTS_READING_COMPANY_IDS: 'co-1' }) as Set<string>)]).toEqual(['co-1'])
+    // Hosted (the flag unset or anything but true) keeps the switch off until an operator opens it.
+    expect(bankFeedPilot({ NEXT_PUBLIC_SELF_HOSTED: 'false' })).toBeNull()
+    expect(bankFeedPilot({ NEXT_PUBLIC_SELF_HOSTED: '__NEXT_PUBLIC_SELF_HOSTED__' })).toBeNull()
+    // The cron's answer follows: with the capability, which the key's grants decide.
+    expect(bankFeedPilotAdmits(COMPANY, selfHosted)).toBe('with_capability')
+    // And the process environment is read through the same flag.
+    vi.stubEnv('OPENPAYMENTS_READING_COMPANY_IDS', '')
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'true')
+    for (const name of ['ENABLE_BANKING_APP_ID', 'ENABLE_BANKING_PRIVATE_KEY', 'ENABLE_BANKING_APP_ID_PRODUCTION', 'ENABLE_BANKING_PRIVATE_KEY_PRODUCTION']) vi.stubEnv(name, '')
+    expect(bankFeedPilot()).toBe('all')
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', '')
+    expect(bankFeedPilot()).toBeNull()
+  })
+
   it('counts the seeded trial only when OPENPAYMENTS_READING_TRIALS is exactly true', () => {
     expect(startingGrants({})).toEqual({ excludeTrial: true })
     expect(startingGrants({ OPENPAYMENTS_READING_TRIALS: 'false' })).toEqual({ excludeTrial: true })

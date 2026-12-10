@@ -61,6 +61,44 @@ const GENERIC: Record<string, StructuredErrorEntry> = {
     message_sv: 'Connector-nyckeln räcker inte till fler bolag. Hör av er till support@accounted.se så lägger vi till bolaget.',
     message_en: 'The connector key covers no more companies. Contact support@accounted.se and we will add the company.',
   },
+  // A connector key acts only for the companies Accounted holds on its list,
+  // by organisationsnummer, and Accounted Connect checks every request
+  // against it. Raised from the bank, Skatteverket, Peppol and bank payments
+  // alike; Accounted adds the company to the key.
+  CONNECTOR_COMPANY_NOT_LISTED: {
+    httpStatus: 403,
+    message_sv: 'Bolaget finns inte på connector-nyckelns bolagslista. Hör av er till support@accounted.se så lägger vi till bolaget.',
+    message_en: "The company is not on the connector key's company list. Contact support@accounted.se and we will add the company.",
+  },
+  // The login or consent the request used was opened for another company
+  // than the one it names (the company's organisationsnummer was changed
+  // after it connected). Connecting again binds it to the right company.
+  CONNECTOR_COMPANY_MISMATCH: {
+    httpStatus: 403,
+    message_sv: 'Anslutningen gäller ett annat organisationsnummer än bolagets. Anslut på nytt.',
+    message_en: "The connection was made for another organisation number than the company's. Connect again.",
+  },
+  // The connector needs the company's organisationsnummer to know which
+  // company a connection is for, and the company has none.
+  CONNECTOR_ORG_NUMBER_REQUIRED: {
+    httpStatus: 400,
+    message_sv: 'Bolaget saknar organisationsnummer. Organisationsnumret fylls i under Inställningar → Företagsuppgifter. Försök sedan igen.',
+    message_en: 'The company has no organisation number. The organisation number is filled in under Settings → Company details. Then try again.',
+  },
+  // Each company on a connector key has a number of requests per day and
+  // service. A new day (Stockholm time) starts a new count.
+  CONNECTOR_COMPANY_DAILY_LIMIT: {
+    httpStatus: 429,
+    message_sv: 'Bolaget har använt dagens anrop för den här tjänsten. Försök igen i morgon, eller hör av er till support@accounted.se om ni behöver fler.',
+    message_en: 'The company has used its requests for this service today. Try again tomorrow, or contact support@accounted.se if you need more.',
+    retryable: true,
+  },
+  // The connector key's paid period ended more than three days ago.
+  CONNECTOR_PERIOD_ENDED: {
+    httpStatus: 403,
+    message_sv: 'Connector-nyckelns betalda period har gått ut. Hör av er till support@accounted.se för att förlänga den.',
+    message_en: "The connector key's paid period has ended. Contact support@accounted.se to extend it.",
+  },
   // An opt-in extension this request needs is not enabled on the deployment
   // (extensions.config.json, or its env flag). Raised for several features
   // (bank sync, the Inkorg, Skatteverket), so the copy names none: details

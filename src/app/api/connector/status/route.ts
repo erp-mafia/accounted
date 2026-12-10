@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { isSelfHosted } from '@/lib/env/public-flags'
 import { getConnectorConfig } from '@/lib/connect/instance/config'
-import { bankConnectorMode, skatteverketConnectorMode } from '@/lib/connect/instance/upstreams'
+import { hasOwnEnableBankingCredentials, skatteverketConnectorMode } from '@/lib/connect/instance/upstreams'
 import { CONNECTOR_CAPABILITIES } from '@/lib/entitlements/keys'
 import { getCompanyIdsWithCapability } from '@/lib/entitlements/has-capability'
 
@@ -26,7 +26,10 @@ export const GET = withRouteContext('connector.status', async (_request, { supab
     return NextResponse.json({ data: { self_hosted: false } }, NO_STORE)
   }
   const cfg = getConnectorConfig()
-  const bank = bankConnectorMode()
+  // A self-hosted installation reads its banks through the connector's
+  // account information family (lib/bank-feed) whenever it has a key; its own
+  // Enable Banking credentials, when set, run the Enable Banking feed beside it.
+  const ownBank = hasOwnEnableBankingCredentials()
   const skv = skatteverketConnectorMode()
 
   const grants = companyId
@@ -40,7 +43,7 @@ export const GET = withRouteContext('connector.status', async (_request, { supab
       connect_url: cfg?.baseUrl ?? null,
       key_prefix: cfg ? cfg.key.slice(0, 13) : null,
       upstreams: {
-        bank: cfg ? (bank ? 'connector' : 'own_credentials') : 'unconfigured',
+        bank: ownBank ? 'own_credentials' : cfg ? 'connector' : 'unconfigured',
         skatteverket: cfg ? (skv ? 'connector' : 'own_credentials') : 'unconfigured',
       },
       granted_capabilities: grants,
