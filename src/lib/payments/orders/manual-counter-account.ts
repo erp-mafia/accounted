@@ -15,7 +15,12 @@
  *     paid through the skattekonto;
  *   - the skattekonto and the tax liabilities it clears: a payment to
  *     Skatteverket has its own payment type, and a bank line never clears
- *     those itself (lib/transactions/skattekonto-tax-accounts.ts).
+ *     those itself (lib/transactions/skattekonto-tax-accounts.ts);
+ *   - the årets resultat accounts (2099, 2069): they hold only the year's
+ *     result, which the year-end closing books there (ARETS_RESULTAT_ACCOUNTS),
+ *     and a payment on one leaves the booked result short of the
+ *     resultaträkning, which stops the INK2 file. A decided dividend is paid
+ *     from 2898.
  *
  * create_manual_payment_order (migration 20261208210000) checks the
  * balance-sheet class, the chart and the bank accounts again; the rest is
@@ -23,6 +28,7 @@
  */
 
 import { PINNED_JURISDICTION, resolveAccountRole, type AccountRole } from '@/lib/bookkeeping/account-roles'
+import { ARETS_RESULTAT_ACCOUNTS } from '@/lib/company/entity-type'
 import { SKATTEKONTO_LEDGER_ACCOUNT_SET, SKATTEKONTO_TAX_ACCOUNTS } from '@/lib/transactions/skattekonto-tax-accounts'
 import { isVatBoxAccount } from '@/lib/vat/account-vat-box'
 
@@ -36,6 +42,7 @@ const OTHER_FLOW_ACCOUNTS: ReadonlySet<string> = new Set([
   ...OTHER_FLOW_ROLES.map((role) => resolveAccountRole(PINNED_JURISDICTION, role)),
   ...SKATTEKONTO_LEDGER_ACCOUNT_SET,
   ...SKATTEKONTO_TAX_ACCOUNTS,
+  ...ARETS_RESULTAT_ACCOUNTS,
 ])
 
 export interface ManualCounterAccountCandidate {
