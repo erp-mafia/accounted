@@ -2,7 +2,7 @@ import { roundOre } from '@/lib/money'
 
 /**
  * A salary run whose pay lines come finished from another system
- * (salary_runs.external_pay_lines, migration 20261208090000).
+ * (salary_runs.external_pay_lines, migration 20261210220000).
  *
  * A company that keeps its time reporting, kollektivavtal and pay rules in a
  * system of its own calculates every payslip row there. On an ordinary run

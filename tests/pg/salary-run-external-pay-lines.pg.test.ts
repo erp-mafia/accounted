@@ -1,6 +1,6 @@
 /**
  * pg-real tests for salary_runs.external_pay_lines in
- * 20261208090000_salary_run_external_pay_lines.sql.
+ * 20261210220000_salary_run_external_pay_lines.sql.
  *
  * Verifies:
  *   - a run is created with or without the mark, and a run created without

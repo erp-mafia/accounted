@@ -65,7 +65,7 @@ async function assertRunDraftForRoster(
   const { data: run, error } = await supabase
     .from('salary_runs')
     // Every column, so the gate needs no column that may not exist yet
-    // (external_pay_lines is absent until migration 20261208090000 is applied).
+    // (external_pay_lines is absent until migration 20261210220000 is applied).
     .select('*')
     .eq('id', salaryRunId)
     .eq('company_id', companyId)

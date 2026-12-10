@@ -123,7 +123,7 @@ const LINE_COLUMNS =
  * Verify the run exists in this company and is still a draft.
  * Exported so surfaces that only need the gate (dry-run previews) can reuse it.
  * Read with every column, so it needs no column that may not exist yet
- * (external_pay_lines is absent until migration 20261208090000 is applied:
+ * (external_pay_lines is absent until migration 20261210220000 is applied:
  * a run whose pay lines are not given).
  */
 export async function assertRunDraft(

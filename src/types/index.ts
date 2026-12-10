@@ -5676,7 +5676,7 @@ export interface SalaryRun {
   corrects_run_id: string | null
   /** The run's number in its period: 1 for the ordinary run, 2 and up for an extra run (migration 20261128090000). */
   run_number?: number
-  /** The payslip lines come finished from another system (migration 20261208090000, lib/salary/external-pay-lines.ts). */
+  /** The payslip lines come finished from another system (migration 20261210220000, lib/salary/external-pay-lines.ts). */
   external_pay_lines?: boolean
   // Payslip sections the employee copy was issued with (migration
   // 20260930200000). All null until the payslips first go to employees;

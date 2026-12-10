@@ -100,7 +100,7 @@ export interface CorrectableSalaryRunRow extends Record<string, unknown> {
   avgifter_entry_id: string | null
   vacation_entry_id: string | null
   pension_entry_id: string | null
-  /** Given pay lines (external-pay-lines.ts); absent before migration 20261208090000. */
+  /** Given pay lines (external-pay-lines.ts); absent before migration 20261210220000. */
   external_pay_lines?: boolean
 }
 
