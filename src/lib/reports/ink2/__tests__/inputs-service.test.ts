@@ -1,0 +1,122 @@
+/**
+ * The INK2 inputs service against a queued Supabase mock: the period is the
+ * company's, the company files INK2, each entry is one a user may enter, the
+ * pairs hold on the result, and the write is a patch that is conditional on
+ * the row it read (no stale copy overwrites a write that landed in between).
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createQueuedMockSupabase } from '@/tests/helpers'
+import type { OperationContext } from '@/lib/operations/types'
+import { patchInk2DeclarationInputs } from '../inputs-service'
+
+const PERIOD = { id: 'period-1', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31', is_closed: true }
+const { supabase, enqueue, reset, findCall, findCalls } = createQueuedMockSupabase()
+const log = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }
+const ctx = { supabase, companyId: 'company-1', userId: 'user-1', log } as unknown as OperationContext
+
+function periodAndForm(entityType = 'aktiebolag') {
+  enqueue({ data: PERIOD }) // fiscal_periods
+  enqueue({ data: { entity_type: entityType } }) // companies
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  reset()
+})
+
+describe('patchInk2DeclarationInputs', () => {
+  it("refuses a period that is not the company's", async () => {
+    enqueue({ data: null })
+    expect(await patchInk2DeclarationInputs(ctx, 'period-x', { field_values: { '8040': true } })).toMatchObject({
+      ok: false,
+      code: 'FISCAL_PERIOD_NOT_FOUND',
+    })
+  })
+
+  it('refuses a company that does not file INK2', async () => {
+    periodAndForm('enskild_firma')
+    expect(await patchInk2DeclarationInputs(ctx, PERIOD.id, { field_values: { '8040': true } })).toMatchObject({
+      ok: false,
+      code: 'TAX_DECL_INK2_WRONG_LEGAL_FORM',
+    })
+  })
+
+  it('refuses a code a user may not enter before reading or writing the inputs', async () => {
+    periodAndForm()
+    const outcome = await patchInk2DeclarationInputs(ctx, PERIOD.id, { field_values: { '7650': 100 } })
+    expect(outcome).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', messageSv: 'Fältkod 7650 fylls inte i här.' })
+    expect(findCall('ink2_declaration_inputs', 'select')).toBeUndefined()
+  })
+
+  it('refuses a result with both boxes of a pair, the saved one included', async () => {
+    periodAndForm()
+    enqueue({ data: { field_values: { '8041': true }, updated_at: 't1' } })
+    const outcome = await patchInk2DeclarationInputs(ctx, PERIOD.id, { field_values: { '8040': true } })
+    expect(outcome).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', messageSv: 'Fältkod 8040 och 8041 kan inte båda vara ikryssade.' })
+    expect(findCall('ink2_declaration_inputs', 'update')).toBeUndefined()
+  })
+
+  it("creates the row in the caller's name when nothing is saved", async () => {
+    periodAndForm()
+    enqueue({ data: null }) // read: no row
+    enqueue({ data: { field_values: { '8040': true } } }) // insert
+    const outcome = await patchInk2DeclarationInputs(ctx, PERIOD.id, { field_values: { '8040': true, '8041': null } })
+    expect(outcome).toEqual({ ok: true, data: { fieldValues: { '8040': true } } })
+    expect(findCall('ink2_declaration_inputs', 'insert')?.[0]).toEqual({
+      company_id: 'company-1',
+      fiscal_period_id: PERIOD.id,
+      field_values: { '8040': true },
+      updated_by: 'user-1',
+    })
+  })
+
+  it('keeps the codes it was not given and writes only over the row it read', async () => {
+    periodAndForm()
+    // 9999 stands for a code a newer version wrote: kept in the row, not returned.
+    enqueue({ data: { field_values: { '8041': true, '8045': true, '9999': 7 }, updated_at: 't1' } })
+    enqueue({ data: [{ field_values: { '8040': true, '8045': true, '9999': 7 } }] })
+    const outcome = await patchInk2DeclarationInputs(ctx, PERIOD.id, { field_values: { '8040': true, '8041': null } })
+    expect(outcome).toEqual({ ok: true, data: { fieldValues: { '8040': true, '8045': true } } })
+    expect(findCall('ink2_declaration_inputs', 'update')?.[0]).toEqual({
+      field_values: { '8045': true, '9999': 7, '8040': true },
+      updated_by: 'user-1',
+    })
+    expect(findCalls('ink2_declaration_inputs', 'eq')).toContainEqual(['updated_at', 't1'])
+  })
+
+  it('reads again and reapplies the patch when another write landed in between', async () => {
+    periodAndForm()
+    enqueue({ data: { field_values: { '8041': true }, updated_at: 't1' } })
+    enqueue({ data: [] }) // the row changed since t1
+    enqueue({ data: { field_values: { '8040': true }, updated_at: 't2' } })
+    enqueue({ data: [{ field_values: { '8040': true, '8045': true } }] })
+    const outcome = await patchInk2DeclarationInputs(ctx, PERIOD.id, { field_values: { '8045': true } })
+    expect(outcome).toEqual({ ok: true, data: { fieldValues: { '8040': true, '8045': true } } })
+    expect(findCalls('ink2_declaration_inputs', 'update')[1]?.[0]).toEqual({
+      field_values: { '8040': true, '8045': true },
+      updated_by: 'user-1',
+    })
+  })
+
+  it('reads the row another write created first instead of failing on the duplicate', async () => {
+    periodAndForm()
+    enqueue({ data: null })
+    enqueue({ error: { code: '23505', message: 'duplicate key value violates unique constraint' } })
+    enqueue({ data: { field_values: { '8045': true }, updated_at: 't1' } })
+    enqueue({ data: [{ field_values: { '8045': true, '8040': true } }] })
+    const outcome = await patchInk2DeclarationInputs(ctx, PERIOD.id, { field_values: { '8040': true } })
+    expect(outcome).toEqual({ ok: true, data: { fieldValues: { '8045': true, '8040': true } } })
+  })
+
+  it('answers CONFLICT when other writes keep landing', async () => {
+    periodAndForm()
+    for (let attempt = 0; attempt < 3; attempt++) {
+      enqueue({ data: { field_values: {}, updated_at: `t${attempt}` } })
+      enqueue({ data: [] })
+    }
+    expect(await patchInk2DeclarationInputs(ctx, PERIOD.id, { field_values: { '8040': true } })).toMatchObject({
+      ok: false,
+      code: 'CONFLICT',
+    })
+  })
+})

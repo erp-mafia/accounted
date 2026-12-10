@@ -1,3 +1,4 @@
+import type { ArsredovisningUpplysningar } from './arsredovisning-upplysningar'
 import type { EntityType } from '@/types'
 
 /**
@@ -288,6 +289,12 @@ export interface INK2Declaration {
     aretsResultat: number
   }
   companyInfo: INK2CompanyInfo
+  /**
+   * Upplysningar om årsredovisningen (SFL 31 kap. 9 §), INK2S 8040/8041
+   * (prepared with an uppdragstagare) and 8044/8045 (föremål för revision);
+   * null when not known, and then neither box of the pair is filed.
+   */
+  arsredovisningUpplysningar: ArsredovisningUpplysningar
   /** The SKV269 edition whose field table the file follows, e.g. '2026P4' (field-table.ts). */
   fieldTableEdition: string
   warnings: string[]

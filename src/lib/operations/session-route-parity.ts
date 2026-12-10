@@ -831,6 +831,10 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'DELETE /api/reports/vat-declaration/check-reviews': uiOnly('taking back a VAT warning review is the reviewer\'s own act in the momsdeklaration view'),
   'POST /api/reports/vat-declaration/not-momsredovisning': covered(['gnubok_mark_not_momsredovisning'], 'staged; a person approves the agent\'s mark'),
   'DELETE /api/reports/vat-declaration/not-momsredovisning': covered(['gnubok_withdraw_not_momsredovisning'], 'staged; a person approves the agent\'s withdrawal'),
+  'PATCH /api/reports/ink2/inputs': gap(
+    'P2',
+    'what a company states for its INK2 that the books cannot show (8040/8041 uppdragstagare, 8044/8045 revision); v1 and MCP read the declaration only in this step',
+  ),
   'PUT /api/reports/ink3/inputs': gap(
     'P2',
     'INK3 account treatments, the allmännyttig statement and ruta overrides; v1 and MCP read the underlag only in this step (product decision on #47)',
@@ -1294,5 +1298,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 163 -> 164: approving hours an employee reported through their own
  * login (POST /api/salary/worked-hours-reports/:id/decision); the day
  * itself is registered through PUT .../employees/:id/worked-days.
+ * 164 -> 165: the answers and confirmed figures of an INK2 that the books
+ * cannot show (PATCH /api/reports/ink2/inputs), dashboard-only like INK3's.
  */
-export const GAP_CEILING = 164
+export const GAP_CEILING = 165

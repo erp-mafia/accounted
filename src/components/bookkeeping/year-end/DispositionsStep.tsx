@@ -20,6 +20,7 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { DepreciationPanel } from './DepreciationPanel'
 import { EfDeclarationSection } from './EfDeclarationSection'
 import { DeferredTaxCard } from './DeferredTaxCard'
+import { UppdragstagareCard } from './UppdragstagareCard'
 import { LossCarryforwardRegister, LossRegisterDeficitHint } from './LossCarryforwardRegister'
 import type {
   BolagsskattBasis,
@@ -384,6 +385,9 @@ export function DispositionsStep({
           onSave={() => void handleSaveAdjustments()}
         />
       )}
+
+      {/* INK2S 8040/8041: the one upplysning om årsredovisningen the books cannot show. */}
+      {filesIncomeReturn(proposal.entityType) === 'INK2' && <UppdragstagareCard periodId={periodId} />}
 
       {/* The underskottsregister (IL 40 kap.) next to the 4.14 a it
           prefills: present only while BOLAGET_COMPANY_IDS opens it. */}
