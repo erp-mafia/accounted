@@ -1,4 +1,5 @@
 import { isAccountNumber } from '@/lib/invariants/account-number'
+import { FORENING_GIFT_AND_GRANT_ACCOUNT_RANGES } from '@/lib/bookkeeping/bas-data/forening-gift-and-grant-accounts'
 import type { K1Post } from './bilaga2'
 
 /**
@@ -23,7 +24,9 @@ import type { K1Post } from './bilaga2'
  *     övriga verksamhetsintäkter (course, training and service fees, BFN
  *     commentary to 7.5), so a förening that wants the post creates one there.
  *   - 3980-3989 (offentliga bidrag, BFNAR 2010:1 2.1) and 3993 (donationer och
- *     gåvor, 2.3) are Gåvor och bidrag; the rest of 38xx-39xx is Övriga intäkter.
+ *     gåvor, 2.3) are Gåvor och bidrag, as on INK3R 6.3 (one definition:
+ *     lib/bookkeeping/bas-data/forening-gift-and-grant-accounts.ts); the rest of
+ *     38xx-39xx is Övriga intäkter.
  *   - 4xxx (varuinköp and lagerförändring) is Försäljningskostnader, as in BFN
  *     example 7-10; 67xx (särskilt för ideella föreningar) is
  *     Verksamhetskostnader, as the stipendier in BFN example 5-2.
@@ -116,9 +119,9 @@ export const K1_ACCOUNT_RANGES: readonly K1AccountRange[] = [
   post('3901', '3901', 'medlemsavgifter'),
   post('3902', '3909', 'ovrigaVerksamhetsintakter'),
   post('3910', '3979', 'ovrigaIntakter'),
-  post('3980', '3989', 'gavorOchBidrag'),
+  ...FORENING_GIFT_AND_GRANT_ACCOUNT_RANGES.map((range) => post(range.start, range.end, 'gavorOchBidrag')),
+  // Between and after the gåvor och bidrag ranges.
   post('3990', '3992', 'ovrigaIntakter'),
-  post('3993', '3993', 'gavorOchBidrag'),
   post('3994', '3999', 'ovrigaIntakter'),
 
   // Kostnader

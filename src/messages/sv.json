@@ -17787,6 +17787,7 @@
     "allmannyttig_note": "Bedömningen är föreningens egen. Accounted avgör inte om föreningen är allmännyttig. Svaret styr bara om särskild uppgift (INK3SUF) tas med.",
     "accounts_heading": "Intäkts- och kostnadskonton",
     "accounts_note": "Ange om kontot hör till den skattefria verksamheten, den skattepliktiga eller båda. Skattepliktiga konton räknas med i kolumnen Som ska tas upp/dras av. För ett delat konto anger du rutans belopp själv.",
+    "income_rows_note": "6.1 Medlemsavgifter, 6.2 Serviceavgifter och 6.3 Gåvor och bidrag har inga konton i BAS. Underlaget tar konto 3901 till 6.1 och 3980-3989 och 3993 till 6.3, utom 3988 (bidrag för personal), som ligger kvar i 6.5. Bokför föreningen sådana intäkter på ett annat konto, eller räknar den 3988 som bidrag, anger du fältkoden som SRU-kod på kontot under Kontoplan: 8650 för medlemsavgifter, 8651 för serviceavgifter och 8652 för gåvor och bidrag (8653 eller 8654 flyttar ett konto till 6.4 eller 6.5). Serviceavgifter är alltid skattepliktiga: ”Föreningen, stiftelsen eller trossamfundet ska alltid betala skatt på serviceavgifter.”",
     "accounts_empty": "Inga intäkts- eller kostnadskonton har saldo under året.",
     "col_account": "Konto",
     "col_ruta": "Ruta",

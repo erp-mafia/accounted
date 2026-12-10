@@ -1,3 +1,5 @@
+import { isInk3GiftOrGrantAccount } from '@/lib/bookkeeping/bas-data/forening-gift-and-grant-accounts'
+import { isAccountNumber } from '@/lib/invariants/account-number'
 import coupling from './bas-ink3r-coupling.json'
 import { INK3_FIELD_TABLES } from './field-table'
 
@@ -40,6 +42,40 @@ export const INK3_ACCOUNT_EXTENSIONS: Readonly<Record<string, string>> = {
   '3901': '8650',
 }
 
+/**
+ * INK3R 6.3 Gåvor och bidrag, "enligt redovisningen". Skatteverket: "Här
+ * fyller du i intäkter från gåvor och bidrag." The förening's gåvor och
+ * bidrag accounts (3980-3989, 3993) go here instead of BAS's 39xx row, all
+ * but 3988, which stays on 6.5 until it is settled whether a bidrag for
+ * personnel is one (INK3R_GIFT_AND_GRANT_EXCEPTIONS).
+ */
+export const INK3R_GIFTS_AND_GRANTS = '8652'
+
+/**
+ * INK3R 6.2 Serviceavgifter, "enligt redovisningen". BAS has no account for
+ * them: an account reaches 6.2 only through the company's own coupling (SRU
+ * code 8651). Skatteverket: "Föreningen, stiftelsen eller trossamfundet ska
+ * alltid betala skatt på serviceavgifter."
+ */
+export const INK3R_SERVICE_FEES = '8651'
+
+/**
+ * The income rows 6.1 Medlemsavgifter, 6.2 Serviceavgifter, 6.3 Gåvor och
+ * bidrag, 6.4 Nettoomsättning and 6.5 Övriga intäkter, "enligt
+ * redovisningen". BAS couples no account to 8650-8652 and tells the company
+ * to couple its own (note 1), so an income account whose SRU code in the
+ * chart names one of these rows goes to that row: a serviceavgift account
+ * with 8651, or 3988 moved to 6.3 with 8652.
+ */
+export const INK3R_COMPANY_COUPLED_INCOME_CODES: readonly string[] = ['8650', '8651', '8652', '8653', '8654']
+
+/** The row Accounted puts an account on although BAS leaves it to the company, or null. */
+export function ink3AccountExtension(accountNumber: string): string | null {
+  if (INK3_ACCOUNT_EXTENSIONS[accountNumber]) return INK3_ACCOUNT_EXTENSIONS[accountNumber]
+  if (isInk3GiftOrGrantAccount(accountNumber)) return INK3R_GIFTS_AND_GRANTS
+  return null
+}
+
 /** Where one account's balance lands on INK3R. */
 export type Ink3AccountTarget =
   /** One box. */
@@ -76,10 +112,8 @@ function fieldSign(code: string): string | null {
   return null
 }
 
-function resolveTarget(accountNumber: string): Ink3AccountTarget | null {
-  const extension = INK3_ACCOUNT_EXTENSIONS[accountNumber]
-  if (extension) return { kind: 'field', code: extension }
-
+/** BAS's own kopplingstabell alone: no extension of Accounted's, no coupling of the company's. */
+function resolveBasTarget(accountNumber: string): Ink3AccountTarget | null {
   const codes: string[] = []
   for (const post of POSTS) {
     if (!post.ranges.some((r) => accountNumber >= r.start && accountNumber <= r.end)) continue
@@ -96,11 +130,46 @@ function resolveTarget(accountNumber: string): Ink3AccountTarget | null {
   throw new Error(`Account ${accountNumber} sits on ${codes.join(', ')} in the INK3R coupling`)
 }
 
-const cache = new Map<string, Ink3AccountTarget | null>()
+function resolveTarget(accountNumber: string): Ink3AccountTarget | null {
+  const extension = ink3AccountExtension(accountNumber)
+  if (extension) return { kind: 'field', code: extension }
+  return resolveBasTarget(accountNumber)
+}
 
-/** The INK3R target of a four-digit account number, or null when the coupling has none. */
-export function ink3AccountTarget(accountNumber: string): Ink3AccountTarget | null {
+const cache = new Map<string, Ink3AccountTarget | null>()
+const basCache = new Map<string, Ink3AccountTarget | null>()
+
+/**
+ * The INK3R target BAS's own kopplingstabell gives the account, before
+ * Accounted's extensions (3901, the gåvor och bidrag accounts) and the
+ * company's coupling. The engine reads it to warn about a figure saved on that
+ * row, which may still count an account that now sits on another one.
+ */
+export function ink3BasAccountTarget(accountNumber: string): Ink3AccountTarget | null {
+  if (!isAccountNumber(accountNumber)) return null
+  if (!basCache.has(accountNumber)) basCache.set(accountNumber, resolveBasTarget(accountNumber))
+  return basCache.get(accountNumber) ?? null
+}
+
+/**
+ * The INK3R target of a four-digit account number, or null when the coupling
+ * has none. `sruCode` is the account's SRU code in the company's chart: when
+ * the account is an income account (6.1-6.5) and the code names another
+ * income row, the company's own coupling wins (INK3R_COMPANY_COUPLED_INCOME_CODES).
+ * Any other SRU code, such as the INK2R code BAS seeds, is ignored.
+ */
+export function ink3AccountTarget(accountNumber: string, sruCode?: string | null): Ink3AccountTarget | null {
   if (!/^\d{4}$/.test(accountNumber)) return null
   if (!cache.has(accountNumber)) cache.set(accountNumber, resolveTarget(accountNumber))
-  return cache.get(accountNumber) ?? null
+  const target = cache.get(accountNumber) ?? null
+  const coupled = sruCode?.trim()
+  if (
+    coupled
+    && target?.kind === 'field'
+    && INK3R_COMPANY_COUPLED_INCOME_CODES.includes(target.code)
+    && INK3R_COMPANY_COUPLED_INCOME_CODES.includes(coupled)
+  ) {
+    return { kind: 'field', code: coupled }
+  }
+  return target
 }
