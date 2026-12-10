@@ -20,7 +20,7 @@ import { roundOre } from '@/lib/money'
 import { isFiscalYear } from '@/lib/invariants/fiscal-year'
 import type { EgenavgiftCategory } from '@/lib/bokslut/enskild-firma/egenavgifter-calculator'
 import type { NeDeclarationInputs } from '@/lib/bokslut/enskild-firma/declaration-inputs'
-import { EF_NE_BOOKED_ROWS, type EfDeclarationItem, type EfNeRutor, type EfOvrigUppgift } from '@/lib/bokslut/enskild-firma/types'
+import { EF_NE_BOOKED_ROWS, EF_NE_PENSION_ROWS, type EfDeclarationItem, type EfNeRutor, type EfOvrigUppgift } from '@/lib/bokslut/enskild-firma/types'
 import type { EfFondState } from '@/lib/bokslut/enskild-firma/periodiseringsfond-ef'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 
@@ -45,6 +45,8 @@ interface EfOverrideInputs {
   pfondFonder: Array<{ year: string; balance: string }>
   expansionsfondBalance: string
   expansionsfondChange: string
+  /** NE R38, the owner's own pension savings. */
+  pensionPremiums: string
 }
 
 interface EfPreviewResponse {
@@ -75,6 +77,7 @@ const DEFAULT_OVERRIDES: EfOverrideInputs = {
   pfondFonder: [],
   expansionsfondBalance: '',
   expansionsfondChange: '',
+  pensionPremiums: '',
 }
 
 /**
@@ -195,6 +198,8 @@ export function EfDeclarationSection({
     if (Number.isFinite(eb)) params.set('expansionsfondExistingBalance', String(eb))
     const ec = parseFloat(overrides.expansionsfondChange)
     if (Number.isFinite(ec) && ec !== 0) params.set('expansionsfondDesiredChange', String(ec))
+    const pp = parseFloat(overrides.pensionPremiums)
+    if (Number.isFinite(pp) && pp > 0) params.set('pensionPremiums', String(pp))
     return params.toString()
   }, [overrides])
 
@@ -410,6 +415,19 @@ export function EfDeclarationSection({
                 className="tabular-nums h-9"
               />
             </div>
+            <div className="space-y-1">
+              <Label className="text-xs">{t('pension_premiums_label')}</Label>
+              <Input
+                type="number"
+                step="1"
+                min="0"
+                value={overrides.pensionPremiums}
+                onChange={(e) => update('pensionPremiums', e.target.value)}
+                placeholder="0"
+                className="tabular-nums h-9"
+              />
+              <p className="text-xs text-muted-foreground">{t('pension_premiums_help')}</p>
+            </div>
           </div>
           <div className="space-y-2">
             <Label className="text-xs">
@@ -593,6 +611,7 @@ const NE_RUTA_ROWS: Array<{ ruta: keyof EfNeRutor; label: string; sum?: boolean 
   { ruta: 'R35', label: 'Överskott/underskott före ökning av expansionsfond', sum: true },
   { ruta: 'R36', label: 'Ökning av expansionsfond' },
   { ruta: 'R37', label: 'Minskning av expansionsfond' },
+  ...EF_NE_PENSION_ROWS,
   { ruta: 'R40', label: 'Medgivna avdrag för egenavgifter föregående beskattningsår' },
   { ruta: 'R41', label: 'Påförda egenavgifter enligt slutskattebesked' },
   { ruta: 'R42', label: 'Överskott/underskott före årets avdrag för egenavgifter', sum: true },
@@ -620,6 +639,7 @@ function toInputs(o: EfOverrideInputs): NeDeclarationInputs {
     ['pfondDesiredAmount', typedNumber(o.pfondDesired)],
     ['expansionsfondExistingBalance', typedNumber(o.expansionsfondBalance)],
     ['expansionsfondDesiredChange', typedNumber(o.expansionsfondChange)],
+    ['pensionPremiums', typedNumber(o.pensionPremiums)],
   ]
   const inputs: NeDeclarationInputs = { category: o.category }
   for (const [key, value] of entries) {
@@ -647,6 +667,7 @@ function fromInputs(i: NeDeclarationInputs): EfOverrideInputs {
     pfondFonder: (i.pfondExistingFonder ?? []).map((f) => ({ year: String(f.cohort_year), balance: String(f.balance) })),
     expansionsfondBalance: text(i.expansionsfondExistingBalance),
     expansionsfondChange: text(i.expansionsfondDesiredChange),
+    pensionPremiums: text(i.pensionPremiums),
   }
 }
 

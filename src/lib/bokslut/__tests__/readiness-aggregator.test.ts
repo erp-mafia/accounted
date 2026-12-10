@@ -263,6 +263,8 @@ describe('buildBokslutReadinessReport', () => {
         R35: 80_000,
         R36: 0,
         R37: 0,
+        R38: 0,
+        R39: 0,
         R40: 0,
         R41: 0,
         R42: 80_000,

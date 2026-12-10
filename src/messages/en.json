@@ -16325,6 +16325,8 @@
     "open_ne": "NE appendix"
   },
   "efDeclaration": {
+    "pension_premiums_label": "Own pension premiums and pensionssparkonto payments (R38)",
+    "pension_premiums_help": "Booked as an eget uttag. Also goes to Inkomstdeklaration 1 point 10.6. Not for passive business.",
     "carried_from": "These figures come from the declaration for {year}. Check them and fill in this year's own figures, such as the egenavgifter on the slutskattebesked (R41) and the kapitalunderlag.",
     "save_failed": "The figures could not be saved. Your changes stay here; try again in a moment."
   },

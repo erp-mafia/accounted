@@ -422,6 +422,8 @@ describe('computeEfDeclarationPreview: NE sida 2 from R29 to R43 (SKV 2161)', ()
       R35: 329_280,
       R36: 200_000, // under both R35 and the 125,94 % room (403 760)
       R37: 0,
+      R38: 0,
+      R39: 0,
       R40: 30_000,
       R41: 25_000,
       R42: 134_280,
@@ -467,6 +469,40 @@ describe('computeEfDeclarationPreview: NE sida 2 from R29 to R43 (SKV 2161)', ()
     expect(preview.ovrigaUppgifter).toEqual([
       { faltkod: '8010', label: 'Kapitalunderlag för räntefördelning (negativt)', amount: 100_000 },
     ])
+  })
+
+  // Skatteverket, "Fylla i NE-bilagan, Skattemässiga justeringar": R38 is
+  // the owner's own pension savings, R39 "24,26 procent av beloppet i R38",
+  // and R42 sums "posterna från R12-R41", so both come off before R43.
+  it('takes own pension savings (R38) and their särskild löneskatt (R39) off R42 before the schablon', async () => {
+    useRows(() => [row('3001', 'credit', 400_000)])
+    const { supabase } = makeSupabase('enskild_firma')
+
+    const without = await computeEfDeclarationPreview(supabase, 'co-1', 'fp-1')
+    expect(without.rutor).toMatchObject({ R34: 120_000, R38: 0, R39: 0, R42: 280_000, R43: 70_000 })
+
+    const preview = await computeEfDeclarationPreview(supabase, 'co-1', 'fp-1', { pensionPremiums: 50_000 })
+    expect(preview.rutor).toMatchObject({ R35: 280_000, R38: 50_000, R39: 12_130, R42: 217_870, R43: 54_467 })
+    const card = preview.items.find((item) => item.kind === 'pensionssparande')
+    expect(card).toMatchObject({ ne_ruta: 'R38', amount: 50_000 })
+    expect(card!.description).toContain('punkt 10.6')
+    expect(card!.warnings[0]).toContain('högst 35 procent')
+    expect(preview.items.map((i) => i.ne_ruta)).toEqual(['R34', 'R38', 'R43'])
+  })
+
+  it('allows no pension avdrag for passive näringsverksamhet', async () => {
+    useRows(() => [row('3001', 'credit', 400_000)])
+    const { supabase } = makeSupabase('enskild_firma')
+
+    const preview = await computeEfDeclarationPreview(supabase, 'co-1', 'fp-1', {
+      category: 'passive',
+      pensionPremiums: 50_000,
+    })
+
+    expect(preview.rutor).toMatchObject({ R38: 0, R39: 0, R42: 280_000, R43: 56_000 })
+    const card = preview.items.find((item) => item.kind === 'pensionssparande')
+    expect(card?.amount).toBe(0)
+    expect(card?.warnings[0]).toContain('passiv näringsverksamhet')
   })
 
   it('tells the owner that R13-R28 are not included', async () => {

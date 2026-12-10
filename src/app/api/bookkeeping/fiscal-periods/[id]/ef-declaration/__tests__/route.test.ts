@@ -49,6 +49,8 @@ const PREVIEW: EfDeclarationPreview = {
     R35: 130_000,
     R36: 0,
     R37: 0,
+    R38: 0,
+    R39: 0,
     R40: 0,
     R41: 0,
     R42: 130_000,
@@ -95,6 +97,7 @@ describe('GET /api/bookkeeping/fiscal-periods/[id]/ef-declaration', () => {
     ['a negative sparat fördelningsbelopp', '?sparatFordelningsbelopp=-1'],
     ['earlier funds not written as år:belopp', '?pfondExistingFonder=2019-50000'],
     ['the same avsättningsår twice', '?pfondExistingFonder=2019:1000,2019:2000'],
+    ['negative own pension savings (R38)', '?pensionPremiums=-1'],
   ])('returns 400 for %s', async (_label, query) => {
     signedIn()
 
@@ -239,6 +242,20 @@ describe('GET /api/bookkeeping/fiscal-periods/[id]/ef-declaration', () => {
     expect(computeEfDeclarationPreview).toHaveBeenCalledWith(expect.anything(), 'company-1', 'period-1', {
       kapitalunderlag: 110_000,
       sparatFordelningsbelopp: 10_000,
+    })
+  })
+
+  it('passes own pension savings (R38) on', async () => {
+    const { enqueue } = signedIn()
+    enqueue({ data: { id: 'period-1' } })
+    enqueue({ count: 4 })
+    vi.mocked(computeEfDeclarationPreview).mockResolvedValue(PREVIEW)
+
+    const res = await GET(mkReq('?kapitalunderlag=0&pensionPremiums=50000'), mkParams())
+    expect(res.status).toBe(200)
+    expect(computeEfDeclarationPreview).toHaveBeenCalledWith(expect.anything(), 'company-1', 'period-1', {
+      kapitalunderlag: 0,
+      pensionPremiums: 50_000,
     })
   })
 

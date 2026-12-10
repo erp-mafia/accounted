@@ -30748,7 +30748,7 @@ export const tools: McpTool[] = [
     keywords: ['ne-bilaga', 'enskild firma', 'inkomstdeklaration'],
     title: 'Preview EF Declaration (NE-bilaga)',
     description:
-      'Read-only EF declaration preview: egenavgifter schablonavdrag, räntefördelning, periodiseringsfond, expansionsfond. All declaration-only, never booked.',
+      'Read-only EF declaration preview: egenavgifter schablonavdrag, räntefördelning, periodiseringsfond, expansionsfond, own pension savings (R38/R39). All declaration-only, never booked.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -30782,6 +30782,11 @@ export const tools: McpTool[] = [
         },
         expansionsfond_existing_balance: { type: 'number' },
         expansionsfond_desired_change: { type: 'number' },
+        pension_premiums: {
+          type: 'number',
+          minimum: 0,
+          description: 'NE R38: own pension premiums or pensionssparkonto payments (booked as eget uttag). R39 is 24.26 % of it; none for passive.',
+        },
       },
       required: ['fiscal_period_id'],
     },
@@ -30807,6 +30812,7 @@ export const tools: McpTool[] = [
           : undefined,
         expansionsfondExistingBalance: args.expansionsfond_existing_balance as number | undefined,
         expansionsfondDesiredChange: args.expansionsfond_desired_change as number | undefined,
+        pensionPremiums: args.pension_premiums as number | undefined,
       })
     },
   },
