@@ -77,3 +77,22 @@ describe('buildKu20Xml', () => {
     expect(() => buildKu20Xml(file({ recipients: [] }))).toThrow(Ku20ValidationError)
   })
 })
+
+describe('buildKu20Xml: borttag (field 205)', () => {
+  it('withdraws a filed kontrolluppgift first, with 203, 205, 570, 215 and 201 only', () => {
+    const xml = buildKu20Xml(file({ recipients: [recipient({ specification_number: 2, identity: PERSON_2 })], withdrawals: [{ identity: PERSON_1, specification_number: 1 }] }))
+    const [first, second] = blocks(xml)
+    expect(first).toContain('<ku:Borttag faltkod="205">1</ku:Borttag>')
+    expect(first).toContain(`<ku:Inkomsttagare faltkod="215">${PERSON_1}</ku:Inkomsttagare>`)
+    expect(first).toContain(`<ku:UppgiftslamnarId faltkod="201">${fileOrgNumber(ORG)}</ku:UppgiftslamnarId>`)
+    for (const absent of ['NamnUppgiftslamnare', 'Delagare', 'RanteinkomstEjKonto', 'AvdragenSkatt', 'Fornamn']) expect(first).not.toContain(absent)
+    expect(second).toContain('<ku:RanteinkomstEjKonto faltkod="503">8000</ku:RanteinkomstEjKonto>')
+  })
+
+  it('a file of borttag only is valid; one the file also reports is refused', () => {
+    expect(validateKu20File(file({ recipients: [], withdrawals: [{ identity: PERSON_1, specification_number: 1 }] }))).toEqual([])
+    expect(blocks(buildKu20Xml(file({ recipients: [], withdrawals: [{ identity: PERSON_1, specification_number: 1 }] })))).toHaveLength(1)
+    expect(validateKu20File(file({ withdrawals: [{ identity: PERSON_1, specification_number: 1 }] })).map((i) => i.code)).toEqual(['KU20_BORTTAG_DUPLICATE'])
+    expect(validateKu20File(file({ recipients: [], withdrawals: [] })).map((i) => i.code)).toContain('KU20_NO_RECIPIENTS')
+  })
+})

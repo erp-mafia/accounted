@@ -17,9 +17,12 @@ vi.mock('@/lib/bolaget/capital/ku31', () => ({
   companyIdentity: vi.fn(),
   kuRecipientIdentity: vi.fn(),
   unreadablePersonnummer: vi.fn(),
+  unreadableWithdrawal: vi.fn(),
+  carriedRecipients: () => [],
   stockholmTimestamp: () => '2027-01-10T09:30:00',
   KU31_PROGRAM_NAME: 'Accounted',
 }))
+vi.mock('@/lib/bolaget/capital/ku-file-identifiers', () => ({ loadKuWithdrawals: vi.fn(async () => []), loadKuBorttag: vi.fn(), recordKuFile: vi.fn() }))
 vi.mock('@/lib/bolaget/people', async (importOriginal) => ({
   checkPartyRef: (await importOriginal<typeof import('@/lib/bolaget/people')>()).checkPartyRef,
   PartyRefError: (await importOriginal<typeof import('@/lib/bolaget/people')>()).PartyRefError,

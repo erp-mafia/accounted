@@ -13,6 +13,10 @@
  *   loan), Specifikationsnummer 570, InkomsttagareKU20 (215, 216/217, and
  *   218-220 for a samordningsnummer), UppgiftslamnareKU20 (201, 202).
  *
+ * A kontrolluppgift an earlier file carried that no longer holds is
+ * withdrawn first, with a borttag blankett: 203, 205, 570, 215 and 201 only
+ * (kuBorttagBlankett, control 055).
+ *
  * Amounts are whole kronor with the öre dropped (SFF 2011:1261 22:1).
  * Control 070 (FK500 must exist without 205, 001, 503 and 504) holds because
  * 503 is always written; control 071 (502 never with 503) because 502 is
@@ -22,9 +26,12 @@ import {
   el,
   fileOrgNumber,
   KU31_INCOME_YEAR,
+  kuBorttagBlankett,
   kuFileOpening,
   personIdentityKind,
+  validateKuBorttag,
   validateKuCommon,
+  type KuBorttag,
   type Ku31Contact,
   type Ku31Issue,
 } from '../capital/ku31-xml'
@@ -59,6 +66,8 @@ export interface Ku20FileInput {
   created_at: string
   program_name: string
   recipients: Ku20Recipient[]
+  /** Kontrolluppgifter an earlier file carried that no longer hold. */
+  withdrawals?: KuBorttag[]
 }
 
 function textOk(value: string | null | undefined, max: number): value is string {
@@ -68,9 +77,11 @@ function textOk(value: string | null | undefined, max: number): value is string 
 export function validateKu20File(input: Ku20FileInput): Ku31Issue[] {
   const issues = validateKuCommon(input, 'KU20')
   const push = (code: string, field: string, message_sv: string, specification_number: number) => issues.push({ code, field, message_sv, specification_number })
-  if (input.recipients.length === 0) {
+  const withdrawals = input.withdrawals ?? []
+  if (input.recipients.length === 0 && withdrawals.length === 0) {
     issues.push({ code: 'KU20_NO_RECIPIENTS', field: 'Blankett', message_sv: 'Det finns ingen ränta till fysiska personer att lämna kontrolluppgift för.' })
   }
+  issues.push(...validateKuBorttag(withdrawals, input.recipients, 'KU20'))
   const specs = new Set<number>()
   for (const r of input.recipients) {
     const spec = r.specification_number
@@ -109,6 +120,10 @@ export function buildKu20Xml(input: Ku20FileInput): string {
   const payer = fileOrgNumber(input.payer_org_number)
   const year = String(input.income_year)
   const out = kuFileOpening(input)
+  // Withdrawals first: the wrong kontrolluppgift goes before the corrected one is sent.
+  for (const w of [...(input.withdrawals ?? [])].sort((a, b) => a.specification_number - b.specification_number)) {
+    out.push(...kuBorttagBlankett('KU20', KU20_BLANKETT_NUMBER, payer, year, w))
+  }
   for (const r of [...input.recipients].sort((a, b) => a.specification_number - b.specification_number)) {
     const kind = personIdentityKind(r.identity)
     const recipient = [el('Inkomsttagare', r.identity, '215')]

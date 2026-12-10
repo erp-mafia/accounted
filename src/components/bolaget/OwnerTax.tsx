@@ -29,6 +29,7 @@ import type { BoardLoansNote } from '@/lib/bolaget/owner-tax/arl-note'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { ownerTaxOpeningYear } from '@/lib/bolaget/capital/filing-year'
 import { filingGapList, filingGaps, KU20_ANSWERED_UNDER_KAPITAL, KU20_GAP_KEYS } from './filing-gaps'
+import { KuWithdrawals } from './KuWithdrawals'
 
 type FormState = Record<string, string>
 type Preview = Record<string, unknown>
@@ -688,6 +689,7 @@ export function OwnerTax() {
           </table>
 </div>
         )}
+        <KuWithdrawals withdrawals={ku20.withdrawals ?? []} canAdmin={data.can_download_ku20} onChanged={() => void load()} />
         {ku20.blockers.length > 0 || ku20.warnings.length > 0 ? (
           <AttnLine
             action={[...ku20.blockers, ...ku20.warnings].some((b) => KU20_ANSWERED_UNDER_KAPITAL.has(b.code)) ? { label: tNav('v3_capital'), href: '/bolaget/kapital' } : undefined}

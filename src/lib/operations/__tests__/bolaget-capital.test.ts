@@ -61,6 +61,7 @@ describe('Bolaget capital operations', () => {
       unbooked_dividends: 0,
       ledger_payouts: [{ journal_entry_id: 'je-1', voucher: 'A12', entry_date: '2026-04-30', description: 'Utdelning', amount: 50_000 }],
       recipients: [{ party_id: 'p1', name: 'Anna Ek', kind: 'person', identity: 'XXXXXXXX-1234', amount: 100.5, reported_amount: 100, reported: true, reason: null }],
+      withdrawals: [{ id: 'w1', specification_number: 2, identity: 'XXXXXXXX-5678', name: 'Bo Ek', party_id: null, last_in_file_at: '2027-01-10T09:00:00Z', withdrawn_in_file_at: null, never_filed: false }],
       famansforetag: true,
       famansforetag_derivation: { derived: true, top_four_votes_pct: 100, holders: 1 },
       contact: { name: 'Anna Ek', phone: '070', email: 'a@b.se' },

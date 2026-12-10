@@ -27,6 +27,12 @@
  * Personnummer: read from party_person_private and decrypted only in
  * generateKu31File, for an owner or administrator, straight into the file.
  * Never stored here, never in a status answer, never in audit_log.
+ *
+ * A kontrolluppgift an earlier downloaded file carried that the registers no
+ * longer give (a cancelled dividend, a recipient gone, a corrected
+ * personnummer) is withdrawn by the next file with a borttag
+ * (ku-file-identifiers.ts): the status lists it, and a year whose dividends
+ * were all cancelled still gets a file, of borttag only.
  */
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { roundOre, sumOre, truncateToWholeKronor } from '@/lib/money'
@@ -40,6 +46,7 @@ import type { RegisterParty } from '../types'
 import { loadDistributions, loadDividends, payoutsAwaitingRecipients, type DividendRow, type LedgerPayout } from './dividends'
 import { deriveFamansforetag, type FamansDerivation } from './famans'
 import { isForeignHolder } from './foreign-holders'
+import { loadKuBorttag, loadKuWithdrawals, recordKuFile, type KuCarried, type KuWithdrawal } from './ku-file-identifiers'
 import { buildKu31Xml, KU31_INCOME_YEAR, KU31_SCHEMA_VERSION, validateKu31File, type Ku31FileInput, type Ku31Recipient } from './ku31-xml'
 
 export const KU31_PROGRAM_NAME = 'Accounted'
@@ -86,6 +93,8 @@ export interface Ku31Status {
   /** Payouts in the ledger in the year without recipients in the register: they block the file (KU31_LEDGER_PAYOUT) until who received them is recorded. */
   ledger_payouts: LedgerPayout[]
   recipients: Ku31RecipientView[]
+  /** Kontrolluppgifter an earlier downloaded file carried that the next file withdraws (borttag), unless said never filed. */
+  withdrawals: KuWithdrawal[]
   famansforetag: boolean | null
   famansforetag_derivation: FamansDerivation
   contact: { name: string | null; phone: string | null; email: string | null }
@@ -167,6 +176,8 @@ export async function loadKu31Status(ctx: OperationContext, year: number): Promi
       }
     })
     .sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name, 'sv'))
+  const specs = await readSpecificationNumbers(ctx, year)
+  const withdrawals = await loadKuWithdrawals(ctx.companyId, 'KU31', year, carriedRecipients(recipients.filter((r) => r.reported), specs))
 
   const blockers: Ku31Blocker[] = []
   const fileSupported = year === KU31_INCOME_YEAR
@@ -188,7 +199,7 @@ export async function loadKu31Status(ctx: OperationContext, year: number): Promi
       code: 'KU31_LEDGER_PAYOUT',
       message_sv: `${one ? 'En utbetalning' : `${ledgerPayouts.length} utbetalningar`} på 2898 under ${year} saknar mottagare. Ange vem som fick ${one ? 'den' : 'dem'} under Bolaget, Kapital, innan filen skapas.`,
     })
-  } else if (!recipients.some((r) => r.reported)) {
+  } else if (!recipients.some((r) => r.reported) && !withdrawals.some((w) => !w.never_filed)) {
     blockers.push({ code: 'KU31_NO_RECIPIENTS', message_sv: `Ingen utdelning till fysiska personer är bokförd med betalningsdag ${year}.` })
   }
   for (const r of recipients.filter((x) => x.reason === 'personnummer_missing')) {
@@ -225,6 +236,7 @@ export async function loadKu31Status(ctx: OperationContext, year: number): Promi
     unbooked_dividends: unbooked,
     ledger_payouts: ledgerPayouts,
     recipients,
+    withdrawals,
     famansforetag: settings?.famansforetag ?? null,
     famansforetag_derivation: derivation,
     contact: { name: settings?.contact_name ?? null, phone: settings?.contact_phone ?? null, email: settings?.contact_email ?? null },
@@ -288,17 +300,28 @@ export async function saveKu31Settings(ctx: OperationContext, year: number, inpu
   return { ok: true, data: saved! }
 }
 
+/** Field 570 per recipient already numbered for the year. */
+async function readSpecificationNumbers(ctx: OperationContext, year: number): Promise<Map<string, number>> {
+  const { data, error } = await ctx.supabase
+    .from('ku31_specification_numbers')
+    .select('party_id, specification_number')
+    .eq('company_id', ctx.companyId)
+    .eq('income_year', year)
+  if (error) throw new Error(`ku31_specification_numbers read failed: ${error.message}`)
+  return new Map(((data ?? []) as Array<{ party_id: string; specification_number: number | string }>).map((r) => [r.party_id, Number(r.specification_number)]))
+}
+
+/** The recipients a file carries as kontrolluppgifter, by party and field 570: those already numbered. */
+export function carriedRecipients<T extends { party_id: string; name: string }>(recipients: readonly T[], specs: ReadonlyMap<string, number>): Array<KuCarried & { name: string }> {
+  return recipients.flatMap((r) => {
+    const spec = specs.get(r.party_id)
+    return spec === undefined ? [] : [{ party_id: r.party_id, specification_number: spec, name: r.name }]
+  })
+}
+
 /** Field 570 per recipient: kept per year, new recipients numbered after the highest. */
 async function specificationNumbers(ctx: OperationContext, year: number, partyIds: readonly string[]): Promise<Map<string, number>> {
-  const read = async () => {
-    const { data, error } = await ctx.supabase
-      .from('ku31_specification_numbers')
-      .select('party_id, specification_number')
-      .eq('company_id', ctx.companyId)
-      .eq('income_year', year)
-    if (error) throw new Error(`ku31_specification_numbers read failed: ${error.message}`)
-    return new Map(((data ?? []) as Array<{ party_id: string; specification_number: number | string }>).map((r) => [r.party_id, Number(r.specification_number)]))
-  }
+  const read = () => readSpecificationNumbers(ctx, year)
   const existing = await read()
   const missing = partyIds.filter((id) => !existing.has(id))
   if (missing.length > 0) {
@@ -362,6 +385,16 @@ export function unreadablePersonnummer(form: 'KU31' | 'KU20', r: { party_id: str
   }
 }
 
+/** The refusal when a withdrawn kontrolluppgift's personnummer does not read, so the file cannot carry its borttag (KU31 or KU20). */
+export function unreadableWithdrawal(form: 'KU31' | 'KU20'): Extract<OperationOutcome<never>, { ok: false }> {
+  return {
+    ok: false,
+    code: `${form}_NOT_READY`,
+    details: { blockers: [{ code: `${form}_BORTTAG_UNREADABLE` }] },
+    messageSv: `Personnumret på en ${form} som ska tas bort går inte att läsa, så filen kan inte ta bort den. Kontakta Accounted.`,
+  }
+}
+
 /** First and last name from a display name: the last word is the surname. Null when there is only one word. */
 export function splitName(name: string): { first: string | null; last: string | null } {
   const parts = name.trim().split(/\s+/).filter(Boolean)
@@ -389,6 +422,8 @@ export interface Ku31File {
   filename: string
   xml: string
   recipients: number
+  /** Borttag blanketter: kontrolluppgifter an earlier file carried, withdrawn. */
+  withdrawals: number
   total_reported: number
 }
 
@@ -418,6 +453,9 @@ export async function generateKu31File(ctx: OperationContext, year: number): Pro
     if (!who) return unreadablePersonnummer('KU31', r)
     recipients.push({ specification_number: specs.get(r.party_id)!, ...who, amount: r.reported_amount })
   }
+  const carried = carriedRecipients(reported, specs)
+  const borttag = await loadKuBorttag(ctx.companyId, 'KU31', year, carried)
+  if (!borttag) return unreadableWithdrawal('KU31')
   const input: Ku31FileInput = {
     income_year: year,
     payer_org_number: company.org_number ?? '',
@@ -428,6 +466,7 @@ export async function generateKu31File(ctx: OperationContext, year: number): Pro
     created_at: stockholmTimestamp(),
     program_name: KU31_PROGRAM_NAME,
     recipients,
+    withdrawals: borttag.map(({ identity, specification_number }) => ({ identity, specification_number })),
   }
   const issues = validateKu31File(input)
   if (issues.length > 0) {
@@ -435,6 +474,7 @@ export async function generateKu31File(ctx: OperationContext, year: number): Pro
     return { ok: false, code: 'KU31_NOT_READY', details: { blockers: issues.map(({ code, field, specification_number }) => ({ code, field, specification_number })) }, messageSv: issues.map((i) => i.message_sv).join(' ') }
   }
   const xml = buildKu31Xml(input)
+  await recordKuFile(ctx, 'KU31', year, carried, borttag.map((b) => b.id))
   const { error } = await ctx.supabase
     .from('ku31_filings')
     .update({ last_generated_at: new Date().toISOString(), last_generated_by: ctx.userId })
@@ -447,6 +487,7 @@ export async function generateKu31File(ctx: OperationContext, year: number): Pro
       filename: `KU31_${year}_${company.org_number}.xml`,
       xml,
       recipients: recipients.length,
+      withdrawals: borttag.length,
       total_reported: sumOre(recipients.map((r) => r.amount)),
     },
   }

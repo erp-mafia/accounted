@@ -259,3 +259,35 @@ describe('the contact email check (KU31 and KU20)', () => {
     }
   })
 })
+
+describe('buildKu31Xml: borttag (field 205)', () => {
+  it('withdraws a filed kontrolluppgift first, with 203, 205, 570, 215 and 201 only', () => {
+    const xml = buildKu31Xml(file({ recipients: [recipient({ specification_number: 2, identity: PERSON_2 })], withdrawals: [{ identity: PERSON_1, specification_number: 1 }] }))
+    expect(xml.match(/<ku:Blankett nummer="2322">/g)).toHaveLength(2)
+    // The first KU31 is the borttag: the identifiers as on the original and nothing else (control 055).
+    expect(ku31Children(xml, 0)).toEqual(['Inkomstar', 'Borttag', 'Specifikationsnummer', 'InkomsttagareKU31', 'UppgiftslamnareKU31'])
+    const first = xml.split('<ku:KU31>')[1]!.split('</ku:KU31>')[0]!
+    expect(first).toContain('<ku:Borttag faltkod="205">1</ku:Borttag>')
+    expect(first).toContain(`<ku:Inkomsttagare faltkod="215">${PERSON_1}</ku:Inkomsttagare>`)
+    expect(first).toContain(`<ku:UppgiftslamnarId faltkod="201">${fileOrgNumber(ORG)}</ku:UppgiftslamnarId>`)
+    for (const absent of ['NamnUppgiftslamnare', 'Delagare', 'VPNamn', 'UtbetaldUtdelning', 'Fornamn', 'Efternamn']) expect(first).not.toContain(absent)
+    // The reported one follows, whole.
+    expect(ku31Children(xml, 1)).toContain('UtbetaldUtdelning')
+  })
+
+  it('a file of borttag only is valid; a file with neither is not', () => {
+    expect(validateKu31File(file({ recipients: [], withdrawals: [{ identity: PERSON_1, specification_number: 1 }] }))).toEqual([])
+    const xml = buildKu31Xml(file({ recipients: [], withdrawals: [{ identity: PERSON_1, specification_number: 3 }, { identity: PERSON_2, specification_number: 1 }] }))
+    expect(field(xml, 'Specifikationsnummer')).toEqual(['570=1', '570=3'])
+    expect(validateKu31File(file({ recipients: [], withdrawals: [] })).map((i) => i.code)).toContain('KU31_NO_RECIPIENTS')
+  })
+
+  it('the same person under the same number cannot be both reported and withdrawn, nor withdrawn twice', () => {
+    const codes = (w: Ku31FileInput['withdrawals']) => validateKu31File(file({ withdrawals: w })).map((i) => i.code)
+    expect(codes([{ identity: PERSON_1, specification_number: 1 }])).toEqual(['KU31_BORTTAG_DUPLICATE'])
+    expect(codes([{ identity: PERSON_2, specification_number: 5 }, { identity: PERSON_2, specification_number: 5 }])).toEqual(['KU31_BORTTAG_DUPLICATE'])
+    // Another person under the reported number is another kontrolluppgift (FK215 differs).
+    expect(codes([{ identity: PERSON_2, specification_number: 1 }])).toEqual([])
+    expect(codes([{ identity: '198001011230', specification_number: 0 }]).sort()).toEqual(['KU31_BORTTAG_IDENTITY_INVALID', 'KU31_BORTTAG_SPECIFICATION_NUMBER'].sort())
+  })
+})

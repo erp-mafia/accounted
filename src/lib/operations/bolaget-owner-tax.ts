@@ -21,6 +21,7 @@ import { loadKu20Status } from '@/lib/bolaget/owner-tax/ku20'
 import { createOwnerLoan, setLoanInterest, updateOwnerLoan } from '@/lib/bolaget/owner-tax/loans'
 import { loadOwnerLoansView } from '@/lib/bolaget/owner-tax/loans-view'
 import { K10InputsBody, LoanInterestBody, OwnerLoanCreateBody, OwnerLoanUpdateBody } from '@/lib/bolaget/owner-tax/schemas'
+import { KuWithdrawalOut } from '@/lib/bolaget/capital/schemas'
 import { DEFAULT_LOAN_ACCOUNTS, LOAN_DIRECTIONS, LOAN_EXCEPTIONS, LOAN_KINDS, LOAN_RELATIONS, LOAN_STATUSES } from '@/lib/bolaget/owner-tax/types'
 import { defineOperation, type OperationContext, type OperationOutcome } from './types'
 import { stagedTitle, mapTitleText } from '@/lib/pending-operations/staged-title'
@@ -244,6 +245,9 @@ const Ku20StatusOut = z.object({
       reason: z.enum(['personnummer_missing']).nullable(),
     }),
   ),
+  withdrawals: z
+    .array(KuWithdrawalOut)
+    .describe('Kontrolluppgifter an earlier downloaded KU20 file carried that the register no longer gives: the next file withdraws each with a borttag (field 205), unless an owner or administrator said that file was never filed.'),
   legal_person_interest: z.number(),
   contact: z.object({ name: z.string().nullable(), phone: z.string().nullable(), email: z.string().nullable() }),
   blockers: z.array(z.object({ code: z.string(), message_sv: z.string(), party_id: z.string().optional() })),

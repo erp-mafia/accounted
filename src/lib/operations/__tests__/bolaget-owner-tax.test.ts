@@ -113,6 +113,7 @@ describe('Bolaget owner tax operations', () => {
       famansforetag: { value: true, confirmed: true },
       recipients: [{ party_id: PARTY, name: 'Anna Ek', identity: 'XXXXXXXX-1234', interest: 8_000, tax_withheld: 2_400, reported_interest: 8_000, reported_tax: 2_400, delagare: true, expected_tax: 2_400, reason: null }],
       legal_person_interest: 0,
+      withdrawals: [],
       contact: { name: null, phone: null, email: null },
       blockers: [{ code: 'KU20_CONTACT_MISSING', message_sv: 'x' }],
       warnings: [],

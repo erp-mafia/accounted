@@ -11,9 +11,9 @@
  * and are not kept in the repository. xmllint does the validation; it ships
  * with macOS, and on Debian or Ubuntu it is in libxml2-utils.
  *
- * A broken copy of the first sample (an amount with öre, which the schema's
- * whole-krona type refuses) must fail, so a schema that accepts everything
- * cannot pass for a valid file.
+ * Two broken copies must fail, so a schema that accepts everything cannot
+ * pass for a valid file: the first sample with öre in an amount (the
+ * whole-krona type refuses it) and a borttag whose field 205 is no yes/no.
  *
  * Run it when the schema version changes (KU31_SCHEMA_VERSION) or when the
  * builders in src/lib/bolaget/capital/ku31-xml.ts or
@@ -123,6 +123,25 @@ const KU31_SAMPLES: Record<string, Ku31FileInput> = {
       },
     ],
   },
+  // A kontrolluppgift filed earlier and no longer valid is withdrawn first (field 205), then the file reports the rest.
+  'ku31-borttag': {
+    ...COMMON,
+    share_name: 'Aktier i Exempel AB',
+    famansforetag: true,
+    recipients: [{ specification_number: 2, identity: PERSON_2, first_name: 'Bo', last_name: 'Ek', street: null, postal_code: null, city: null, amount: 50_000 }],
+    withdrawals: [{ identity: PERSON_1, specification_number: 1 }],
+  },
+  // Every dividend of the year cancelled after a file: borttag only.
+  'ku31-borttag-only': {
+    ...COMMON,
+    share_name: 'Aktier i Exempel AB',
+    famansforetag: true,
+    recipients: [],
+    withdrawals: [
+      { identity: PERSON_1, specification_number: 1 },
+      { identity: SAMORDNING, specification_number: 3 },
+    ],
+  },
 }
 
 const KU20_SAMPLES: Record<string, Ku20FileInput> = {
@@ -132,6 +151,11 @@ const KU20_SAMPLES: Record<string, Ku20FileInput> = {
       { specification_number: 1, identity: PERSON_1, first_name: 'Anna', last_name: 'Ek', street: null, postal_code: null, city: null, interest: 12_345, tax_withheld: 3_704, delagare: true },
       { specification_number: 2, identity: SAMORDNING, first_name: 'Åsa', last_name: 'Öberg', street: 'Storgatan 1', postal_code: '12345', city: 'Göteborg', interest: 500, tax_withheld: 0, delagare: false },
     ],
+  },
+  'ku20-borttag': {
+    ...COMMON,
+    recipients: [{ specification_number: 2, identity: PERSON_2, first_name: 'Bo', last_name: 'Ek', street: null, postal_code: null, city: null, interest: 1_000, tax_withheld: 300, delagare: true }],
+    withdrawals: [{ identity: PERSON_1, specification_number: 1 }],
   },
 }
 
@@ -166,16 +190,21 @@ async function main(): Promise<void> {
     }
   }
 
-  const broken = path.join(dir, 'broken-amount.xml')
-  const sample = buildKu31Xml(KU31_SAMPLES['ku31-famansforetag']!)
-  const brokenXml = sample.replace(/(faltkod="574">)(\d+)/, '$1$2.50')
-  if (brokenXml === sample) throw new Error('the broken copy did not change: field 574 was not found')
-  writeFileSync(broken, brokenXml)
-  if (validate(schema, broken).ok) {
-    console.log('INVALID check: the schema accepted an amount with öre, so it is not being enforced')
-    failed += 1
-  } else {
-    console.log('refused as expected: a copy with öre in the amount')
+  const brokenCopies: Array<{ name: string; sample: string; pattern: RegExp; replacement: string; what: string }> = [
+    { name: 'broken-amount.xml', sample: buildKu31Xml(KU31_SAMPLES['ku31-famansforetag']!), pattern: /(faltkod="574">)(\d+)/, replacement: '$1$2.50', what: 'a copy with öre in the amount' },
+    { name: 'broken-borttag.xml', sample: buildKu31Xml(KU31_SAMPLES['ku31-borttag']!), pattern: /(faltkod="205">)1/, replacement: '$12', what: 'a borttag whose field 205 is no yes/no' },
+  ]
+  for (const copy of brokenCopies) {
+    const brokenXml = copy.sample.replace(copy.pattern, copy.replacement)
+    if (brokenXml === copy.sample) throw new Error(`the broken copy ${copy.name} did not change: its field was not found`)
+    const broken = path.join(dir, copy.name)
+    writeFileSync(broken, brokenXml)
+    if (validate(schema, broken).ok) {
+      console.log(`INVALID check: the schema accepted ${copy.what}, so it is not being enforced`)
+      failed += 1
+    } else {
+      console.log(`refused as expected: ${copy.what}`)
+    }
   }
 
   process.exit(failed > 0 ? 1 : 0)
