@@ -386,7 +386,7 @@ describe('GET /reports/ne-bilaga and /reports/ne-bilaga/sru', () => {
 describe('GET /reports/periodisk-sammanstallning and /csv', () => {
   const report = {
     period: { type: 'quarterly', year: 2026, period: 1, start: '2026-01-01', end: '2026-03-31', label: 'Kvartal 1 2026' },
-    rows: [{ country: 'DE', vatNumber: '123456789', services: 42000, goods: 0, triangulation: 0, booked: { services: true, goods: false, triangulation: false }, customerId: null, customerName: 'Beispiel GmbH', hasBlockingIssue: false }],
+    rows: [{ country: 'DE', vatNumber: '123456789', services: 42000, goods: 0, triangulation: 0, booked: { services: true, goods: false, triangulation: false }, customerId: null, customerName: 'Beispiel GmbH', customers: [], hasBlockingIssue: false }],
     warnings: [],
     totals: { services: 42000, goods: 0, triangulation: 0, grand: 42000, rowCount: 1 },
   }

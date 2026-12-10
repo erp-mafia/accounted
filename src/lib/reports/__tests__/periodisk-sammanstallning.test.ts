@@ -430,10 +430,153 @@ describe('generatePeriodiskSammanstallning', () => {
     const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
 
     expect(report.rows).toEqual([
-      expect.objectContaining({ vatNumber: '123456789', goods: 0, services: 5000, customerId: 'cust-b' }),
+      expect.objectContaining({
+        vatNumber: '123456789',
+        goods: 0,
+        services: 5000,
+        customers: [{ id: 'cust-a', name: 'DE Customer' }, { id: 'cust-b', name: 'DE Customer' }],
+      }),
     ])
     const text = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('latin1')
     expect(text.split('\r\n').filter((line) => line.startsWith('DE123456789'))).toEqual(['DE123456789;0;;5000;'])
+  })
+
+  it("a card whose only sale its own storno takes out is not one of the row's customers", async () => {
+    // The makulerad sale is no sale: the row is the other card's, and no
+    // ZERO_NET_EXCLUDED either, since the VAT number has its row.
+    results = [
+      {
+        data: [
+          { ...entryEU('inv-a', [lineEU('3308', 8000)]), status: 'reversed' },
+          { ...entryOther('je-storno', 'storno', [lineCredit('3308', 8000)]), source_id: 'inv-a', reverses_id: je('inv-a'), correction_of_id: null },
+          entryEU('inv-b', [lineEU('3308', 5000)]),
+        ],
+        error: null,
+      },
+      { data: [], error: null }, // invoices by journal_entry_id: the storno
+      { data: [], error: null }, // invoice_payments: the storno
+      { data: [invDE('inv-a', 'cust-a', 'Card A'), invDE('inv-b', 'cust-b', 'Card B')], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    expect(report.warnings).toEqual([])
+    expect(report.rows).toEqual([
+      expect.objectContaining({ services: 5000, customerId: 'cust-b', customers: [{ id: 'cust-b', name: 'Card B' }] }),
+    ])
+  })
+
+  it('a VAT number whose every sale on two cards is makulerad has no row, and the warning names both cards', async () => {
+    const storno = (id: string, invoiceId: string, amount: number) => ({
+      ...entryOther(id, 'storno', [lineCredit('3308', amount)]),
+      source_id: invoiceId,
+      reverses_id: je(invoiceId),
+      correction_of_id: null,
+    })
+    results = [
+      {
+        data: [
+          { ...entryEU('inv-a', [lineEU('3308', 8000)]), status: 'reversed' },
+          storno('je-storno-a', 'inv-a', 8000),
+          { ...entryEU('inv-b', [lineEU('3308', 5000)]), status: 'reversed' },
+          storno('je-storno-b', 'inv-b', 5000),
+        ],
+        error: null,
+      },
+      { data: [], error: null }, // invoices by journal_entry_id: the stornos
+      { data: [], error: null }, // invoice_payments: the stornos
+      { data: [invDE('inv-a', 'cust-a', 'Card A'), invDE('inv-b', 'cust-b', 'Card B')], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    expect(report.rows).toEqual([])
+    expect(report.warnings).toEqual([
+      expect.objectContaining({ code: 'ZERO_NET_EXCLUDED', level: 'warning', customerId: 'cust-a' }),
+    ])
+    expect(report.warnings[0].message).toMatch(/^Kunderna "Card A" och "Card B" nettar till 0 kr/)
+  })
+
+  it('two customer cards with one VAT number are one line, each column the sum of both cards', async () => {
+    // Skatteverket, "Periodisk sammanställning för varor och tjänster": "Varje
+    // VAT-nummer får bara förekomma en gång i den periodiska
+    // sammanställningen. Du ska för varje köpare ange det sammanlagda värdet
+    // av varuleveranser, det sammanlagda värdet av trepartshandel och det
+    // sammanlagda värdet av tjänster." The second card holds the number as
+    // typed, with spaces; the file writes both as DE123456789. The combined
+    // value is rounded once: each card alone would round to 4001 and 6000.
+    results = [
+      {
+        data: [
+          entryEU('inv-a', [lineEU('3308', 4000.5)]),
+          entryEU('inv-b', [lineEU('3308', 5999.5)]),
+          entryEU('inv-c', [lineEU('3108', 2500)]),
+        ],
+        error: null,
+      },
+      {
+        data: [
+          invDE('inv-a', 'cust-a', 'Beispiel GmbH'),
+          invDE('inv-b', 'cust-b', 'Beispiel GmbH Berlin', 'de 123 456 789'),
+          invDE('inv-c', 'cust-b', 'Beispiel GmbH Berlin', 'de 123 456 789'),
+        ],
+        error: null,
+      },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    const text = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('latin1')
+    expect(text.split('\r\n').filter((line) => line.startsWith('DE'))).toEqual(['DE123456789;2500;;10000;'])
+    expect(report.rows).toEqual([
+      expect.objectContaining({
+        country: 'DE',
+        vatNumber: '123456789',
+        services: 10000,
+        goods: 2500,
+        triangulation: 0,
+        customerId: 'cust-a',
+        customers: [{ id: 'cust-a', name: 'Beispiel GmbH' }, { id: 'cust-b', name: 'Beispiel GmbH Berlin' }],
+      }),
+    ])
+    expect(report.totals).toMatchObject({ services: 10000, goods: 2500, grand: 12500, rowCount: 1 })
+    expect(report.warnings).toEqual([])
+  })
+
+  it('cards without a VAT number keep a row each: there is no number to sum them under', async () => {
+    const noVat = (invoiceId: string, customerId: string): InvoiceFx => ({
+      id: invoiceId,
+      customer: { id: customerId, name: `No VAT ${customerId}`, country: 'DE', vat_number: null, vat_number_validated: false, vat_number_validated_at: null },
+    })
+    results = [
+      { data: [entryEU('inv-a', [lineEU('3308', 1000)]), entryEU('inv-b', [lineEU('3308', 2000)])], error: null },
+      { data: [noVat('inv-a', 'cust-a'), noVat('inv-b', 'cust-b')], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    expect(report.rows.map((row) => [row.customerId, row.services, row.hasBlockingIssue])).toEqual([
+      ['cust-a', 1000, true],
+      ['cust-b', 2000, true],
+    ])
+    expect(report.warnings.filter((w) => w.code === 'MISSING_VAT_NUMBER').map((w) => w.customerId)).toEqual(['cust-a', 'cust-b'])
+  })
+
+  it('goods sold and credited in a quarter are still goods sold: the quarterly file would carry their 0', async () => {
+    results = [
+      {
+        data: [entryEU('inv-goods', [lineEU('3108', 8000)]), entryCredit('cn-goods', [lineCredit('3108', 8000)])],
+        error: null,
+      },
+      { data: [invDE('inv-goods'), invDE('cn-goods')], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'quarterly', 2025, 2)
+
+    expect(report.rows).toEqual([
+      expect.objectContaining({ goods: 0, booked: { services: false, goods: true, triangulation: false } }),
+    ])
+    expect(report.warnings.map((w) => w.code)).toEqual(['GOODS_SOLD_WITH_QUARTERLY_PERIOD'])
   })
 
   it('customer missing country → MISSING_COUNTRY error and row blocked', async () => {
@@ -1183,6 +1326,117 @@ describe('storno and rättelse chains (#2351)', () => {
 
     // One blocking error per posting, the same verdict the original gets.
     expect(report.warnings.filter((w) => w.code === 'CUSTOMER_NOT_FOUND' && w.level === 'error')).toHaveLength(2)
+  })
+
+  // A booking its own storno or rättelse takes out is no sale and leaves no
+  // row; the checks on what the file would carry follow the same rule, so
+  // such a booking cannot block the file.
+  const noVatInvoice = (id: string): InvoiceFx => ({
+    id,
+    customer: { id: 'cust-novat', name: 'No VAT', country: 'DE', vat_number: null, vat_number_validated: false, vat_number_validated_at: null },
+  })
+
+  it('a goods sale its own storno takes out in a quarter is no goods sale: no GOODS_SOLD_WITH_QUARTERLY_PERIOD', async () => {
+    // Skatteverket, "Periodisk sammanställning för varor och tjänster": a
+    // sammanställning for "varor: varje kalendermånad", "tjänster: varje
+    // kalenderkvartal". With the goods invoice makulerad, the quarter holds
+    // services only.
+    results = [
+      {
+        data: [
+          { ...entryEU('inv-goods', [lineEU('3108', 8000)]), status: 'reversed' },
+          entryStorno('je-storno', je('inv-goods'), [lineCredit('3108', 8000)], { source_id: 'inv-goods' }),
+          entryEU('inv-services', [lineEU('3308', 5000)]),
+        ],
+        error: null,
+      },
+      { data: [], error: null }, // invoices by journal_entry_id: the storno
+      { data: [], error: null }, // invoice_payments: the storno
+      { data: [invDE('inv-goods'), invDE('inv-services')], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'quarterly', 2025, 2)
+
+    expect(report.warnings).toEqual([])
+    expect(report.rows).toEqual([
+      expect.objectContaining({ services: 5000, goods: 0, booked: { services: true, goods: false, triangulation: false } }),
+    ])
+    const text = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('latin1')
+    expect(text.split('\r\n')[2]).toBe('DE123456789;;;5000;')
+  })
+
+  it('a sale its own storno takes out raises no MISSING_VAT_NUMBER: the card has no row to file', async () => {
+    results = [
+      {
+        data: [
+          { ...entryEU('inv-novat', [lineEU('3308', 7000)]), status: 'reversed' },
+          entryStorno('je-storno', je('inv-novat'), [lineCredit('3308', 7000)], { source_id: 'inv-novat' }),
+          entryEU('inv-de', [lineEU('3308', 5000)]),
+        ],
+        error: null,
+      },
+      { data: [], error: null },
+      { data: [], error: null },
+      { data: [noVatInvoice('inv-novat'), invDE('inv-de')], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    expect(report.warnings.map((w) => w.code)).toEqual(['ZERO_NET_EXCLUDED'])
+    expect(report.rows).toEqual([expect.objectContaining({ vatNumber: '123456789', services: 5000 })])
+    const text = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('latin1')
+    expect(text.split('\r\n')[2]).toBe('DE123456789;;;5000;')
+  })
+
+  it('a card without a VAT number is named for the sale that still counts, not for the makulerad one', async () => {
+    results = [
+      {
+        data: [
+          { ...entryEU('inv-1', [lineEU('3308', 7000)]), status: 'reversed' },
+          entryStorno('je-storno', je('inv-1'), [lineCredit('3308', 7000)], { source_id: 'inv-1' }),
+          entryEU('inv-2', [lineEU('3308', 3000)]),
+        ],
+        error: null,
+      },
+      { data: [], error: null },
+      { data: [], error: null },
+      { data: [noVatInvoice('inv-1'), noVatInvoice('inv-2')], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    expect(report.warnings).toEqual([
+      expect.objectContaining({ level: 'error', code: 'MISSING_VAT_NUMBER', customerId: 'cust-novat', invoiceId: 'inv-2', amount: 3000 }),
+    ])
+    expect(report.rows).toEqual([expect.objectContaining({ services: 3000, hasBlockingIssue: true })])
+  })
+
+  it("a later month's storno and rättelse of a sale to a card without a country raise nothing: no sale, no row", async () => {
+    const noCountry: InvoiceFx = {
+      id: 'inv-nocountry',
+      customer: { id: 'cust-nocountry', name: 'No Country', country: null, vat_number: 'DE123456789', vat_number_validated: true, vat_number_validated_at: RECENT },
+    }
+    results = [
+      {
+        data: [
+          entryStorno('je-storno', 'je-may', [lineCredit('3308', 10000)], { entry_date: '2025-06-03' }),
+          { ...entryCorrection('je-correction', 'je-may', [lineEU('3308', 10000)]), entry_date: '2025-06-03' },
+        ],
+        error: null,
+      },
+      { data: [], error: null }, // invoices by journal_entry_id
+      { data: [], error: null }, // invoice_payments
+      {
+        data: [{ id: 'je-may', source_type: 'invoice_created', source_id: 'inv-nocountry', reverses_id: null, correction_of_id: null }],
+        error: null,
+      }, // journal_entries by id: the May original
+      { data: [noCountry], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 6)
+
+    expect(report.rows).toEqual([])
+    expect(report.warnings.map((w) => w.code)).toEqual(['ZERO_NET_EXCLUDED'])
   })
 })
 

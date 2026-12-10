@@ -3315,6 +3315,12 @@ Example response `200`:
         },
         "customerId": "4f1a…",
         "customerName": "Beispiel GmbH",
+        "customers": [
+          {
+            "id": "4f1a…",
+            "name": "Beispiel GmbH"
+          }
+        ],
         "hasBlockingIssue": false
       }
     ],

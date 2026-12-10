@@ -37,6 +37,7 @@ function row(
     booked: { goods: goods !== 0, triangulation: triangulation !== 0, services: services !== 0, ...booked },
     customerId: null,
     customerName: null,
+    customers: [],
     hasBlockingIssue: false,
   }
 }
