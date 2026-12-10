@@ -125,7 +125,7 @@ describe.each(TEMPLATES)('flerårsöversikt in the %s PDF', (_name, framework, T
       'Flerårsöversikt (kr) 202520242023' +
         'Nettoomsättning2 650 5004000' +
         'Resultat efter finansiella poster-4 684400-1 500' +
-        'Soliditet (%)81.698.4100.0',
+        'Soliditet (%)81,698,4100,0',
     )
   }, RENDER_TIMEOUT)
 
@@ -142,7 +142,7 @@ describe.each(TEMPLATES)('flerårsöversikt in the %s PDF', (_name, framework, T
       'Flerårsöversikt (tkr) 202520242023' +
         'Nettoomsättning2 65100' +
         'Resultat efter finansiella poster-50-2' +
-        'Soliditet (%)81.698.4100.0',
+        'Soliditet (%)81,698,4100,0',
     )
     // The statements stay in whole kronor.
     expect(pdf).toContain('Resultaträkning (kr)')
@@ -159,7 +159,7 @@ describe.each(TEMPLATES)('flerårsöversikt in the %s PDF', (_name, framework, T
       'Flerårsöversikt (kr) 2025202420232022' +
         'Nettoomsättning2 650 50040001 000' +
         'Resultat efter finansiella poster-4 684400-1 500100' +
-        'Soliditet (%)81.698.4100.010.0',
+        'Soliditet (%)81,698,4100,010,0',
     )
   }, RENDER_TIMEOUT)
 })
@@ -171,7 +171,7 @@ describe('the flerårsöversikt PDF table', () => {
     expect(lines.map((cells) => cells.map(([text]) => text))).toEqual([
       ['Nettoomsättning', '2 650 500', '400', '0'],
       ['Resultat efter finansiella poster', '-4 684', '400', '-1 500'],
-      ['Soliditet (%)', '81.6', '98.4', '100.0'],
+      ['Soliditet (%)', '81,6', '98,4', '100,0'],
     ])
     // A year's cells are laid out as its heading is: right-aligned in the same width.
     for (const cells of lines) {
@@ -184,7 +184,7 @@ describe('the flerårsöversikt PDF table', () => {
     const rows = report('k2', undefined).forvaltningsberattelse.flerarsoversikt.map((row, index) =>
       index === 0 ? { ...row, soliditet_pct: null } : row,
     )
-    expect(overviewCells(rows).at(-1)?.map(([text]) => text)).toEqual(['Soliditet (%)', '81.6', '98.4', '-'])
+    expect(overviewCells(rows).at(-1)?.map(([text]) => text)).toEqual(['Soliditet (%)', '81,6', '98,4', '-'])
   })
 })
 
@@ -205,7 +205,7 @@ describe('balansomslutning in the K3 PDF', () => {
     const pdf = await text(ArsredovisningK3PDF({ data }))
     // Between resultat efter finansiella poster and soliditet, newest year first.
     expect(pdf).toContain(
-      'Resultat efter finansiella poster-4 684400-1 500' + 'Balansomslutning20 7160-' + 'Soliditet (%)81.698.4100.0',
+      'Resultat efter finansiella poster-4 684400-1 500' + 'Balansomslutning20 7160-' + 'Soliditet (%)81,698,4100,0',
     )
     const [, ...lines] = overviewCells(data.forvaltningsberattelse.flerarsoversikt)
     expect(lines.map((cells) => cells[0][0])).toEqual([
@@ -232,4 +232,14 @@ describe('balansomslutning in the K3 PDF', () => {
       'Soliditet (%)',
     ])
   }, RENDER_TIMEOUT)
+})
+
+describe('formatPdfPercent', () => {
+  it('prints one decimal with a decimal comma and an ASCII minus', async () => {
+    const { formatPdfPercent } = await import('../pdf-format')
+    expect(formatPdfPercent(42.14)).toBe('42,1')
+    expect(formatPdfPercent(-4.24)).toBe('-4,2')
+    expect(formatPdfPercent(100)).toBe('100,0')
+    expect(formatPdfPercent(-0.01)).toBe('0,0')
+  })
 })

@@ -100,7 +100,7 @@ describe('a year that states its flerårsöversikt in tkr', () => {
       `Flerårsöversikt (tkr) ${newestFirst.map((row) => row.year).join('')}` +
         `Nettoomsättning${newestFirst.map((row) => tkr(row.net_revenue)).join('')}` +
         `Resultat efter finansiella poster${newestFirst.map((row) => tkr(row.result_after_financial)).join('')}` +
-        `Soliditet (%)${newestFirst.map((row) => (row.soliditet_pct === null ? '-' : row.soliditet_pct.toFixed(1))).join('')}`,
+        `Soliditet (%)${newestFirst.map((row) => (row.soliditet_pct === null ? '-' : row.soliditet_pct.toFixed(1).replace('.', ','))).join('')}`,
     )
   }, RENDER_TIMEOUT)
 })

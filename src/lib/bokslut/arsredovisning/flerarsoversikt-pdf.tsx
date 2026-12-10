@@ -1,7 +1,7 @@
 import { Text, View, StyleSheet } from '@react-pdf/renderer'
 import { roundThousands } from '@/lib/bokslut/ixbrl/thousand-kronor'
 import { flerarsoversiktTable } from './flerarsoversikt-table'
-import { formatPdfKronor } from './pdf-format'
+import { formatPdfKronor, formatPdfPercent } from './pdf-format'
 import type { FlerarsoversiktRow } from './types'
 
 /**
@@ -43,7 +43,7 @@ export function FlerarsoversiktPdfTable({ rows, tkr }: { rows: readonly Flerarso
   const table = flerarsoversiktTable(rows)
   const cell = (value: number | null, percent: boolean): string => {
     if (value === null) return '-'
-    if (percent) return value.toFixed(1)
+    if (percent) return formatPdfPercent(value)
     return formatPdfKronor(tkr ? roundThousands(value) : value)
   }
   return (
