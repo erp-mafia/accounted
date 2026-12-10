@@ -109,7 +109,7 @@ describe('gnubok_create_voucher: an open date', () => {
 
     expect(result.staged).toBe(true)
     expect(result.period_status).toMatchObject({ status: 'open' })
-    expect(result.message).toMatch(/^Staged as pending_operation op-open-1 \(risk: high\)\. This is an irreversible posting/)
+    expect(result.message).toMatch(/^Staged as pending_operation op-open-1 \(risk: high\)\. This posts in the books\./)
     expect(result.message).not.toMatch(/PERIOD (LOCKED|CLOSED)/)
   })
 })

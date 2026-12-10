@@ -19,6 +19,7 @@ import {
   operationLabel,
   registerBookedInvoiceBulkLine,
   registerBookedSupplierInvoiceBulkLine,
+  approvesInReview,
   rowConsentSentence,
   SINGLE_ACTION_WARNING_KEYS,
   singleActionWarning,
@@ -450,13 +451,15 @@ describe('keyed consequence sentences (crm#1367)', () => {
       pending: Record<string, string>
     }
 
-  it("reads the set-off's sentence from the user's language, in the dialog and the row", () => {
+  it("reads the set-off's sentence from the user's language; a booking is approved on its row", () => {
     const en = messages('en').pending
     const t = (key: string) => en[key] ?? key
     const sentence = singleActionWarning('book_counterparty_setoff', {}, t)
     expect(sentence).toBe(en.warning_book_counterparty_setoff)
     expect(sentence).toMatch(/^By clicking approve/)
-    expect(rowConsentSentence({ operation_type: 'book_counterparty_setoff', status: 'pending', risk_level: 'high', params: {} }, t)).toBe(sentence)
+    // The set-off books a verifikat: its review states the sentence, and its
+    // row approves it without opening the review first.
+    expect(rowConsentSentence({ operation_type: 'book_counterparty_setoff', status: 'pending', risk_level: 'high', params: {} }, t)).toBe('')
   })
 
   it('has every keyed sentence in both languages', () => {
@@ -470,10 +473,12 @@ describe('keyed consequence sentences (crm#1367)', () => {
 })
 
 /**
- * A high-tier approval opens a dialog whose sentence is the consent: what the
+ * A high-tier approval states its consent sentence beside the button: what the
  * approval books, sends or files. Eight high types once had none, so the
- * dialog and the Granskning row showed nothing (accounted#22). The list comes
- * from the tier table, so a new high type fails here until it has one.
+ * review and the Granskning row showed nothing (accounted#22). The list comes
+ * from the tier table, so a new high type fails here until it has one. The
+ * row reads it before the approval only where the approval is made in the
+ * review (approvesInReview); a booking is approved on its row.
  */
 describe('a consent sentence for every high-tier operation (accounted#22)', () => {
   const messages = (lang: 'sv' | 'en') =>
@@ -486,16 +491,27 @@ describe('a consent sentence for every high-tier operation (accounted#22)', () =
   }
   const highTypes = PENDING_OPERATION_TYPES.filter((type) => OPERATION_RISK_TIERS[type] === 'high')
 
-  it('shows a sentence on the pending row and in the dialog of every high type, in both languages', () => {
+  it('has a sentence for every high type in both languages, read on the row where the review approves it', () => {
     expect(highTypes.length).toBeGreaterThan(50)
     for (const lang of ['sv', 'en'] as const) {
       const t = translator(lang)
-      const missing = highTypes.filter((type) => {
-        const row = rowConsentSentence({ operation_type: type, status: 'pending', risk_level: 'high', params: {} }, t)
-        return !row.trim() || singleActionWarning(type, {}, t) !== row
-      })
+      const missing = highTypes.filter((type) => !singleActionWarning(type, {}, t).trim())
       expect(missing, lang).toEqual([])
+      const wrongRow = highTypes.filter((type) => {
+        const row = rowConsentSentence({ operation_type: type, status: 'pending', risk_level: 'high', params: {} }, t)
+        const inReview = approvesInReview({ operation_type: type, risk_level: 'high' })
+        return row !== (inReview ? singleActionWarning(type, {}, t) : '')
+      })
+      expect(wrongRow, lang).toEqual([])
     }
+  })
+
+  it('approves a booking on its row and reviews first what cannot be taken back or changes a setting', () => {
+    expect(approvesInReview({ operation_type: 'create_voucher', risk_level: 'high' })).toBe(false)
+    expect(approvesInReview({ operation_type: 'bulk_book_transactions', risk_level: 'high' })).toBe(false)
+    expect(approvesInReview({ operation_type: 'send_invoice', risk_level: 'high' })).toBe(true)
+    expect(approvesInReview({ operation_type: 'update_company_tax_profile', risk_level: 'high' })).toBe(true)
+    expect(approvesInReview({ operation_type: 'categorize_transaction', risk_level: 'medium' })).toBe(false)
   })
 
   it('says what the filings and payroll approvals do, without dashes', () => {

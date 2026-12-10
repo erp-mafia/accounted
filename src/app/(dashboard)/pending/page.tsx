@@ -80,6 +80,7 @@ import {
   operationLabel,
   registerBookedInvoiceBulkLine,
   registerBookedSupplierInvoiceBulkLine,
+  approvesInReview,
   rowConsentSentence,
   singleActionWarning,
   REJECTION_CATEGORY_LABELS,
@@ -93,7 +94,7 @@ import {
   REVIEW_DRAWER_WIDE_CLASS,
   ReviewActionButtons,
   ReviewRejectChips,
-  ReviewRisk,
+  ReviewFinalChip,
   ReviewWalk,
   ReviewWalkLoading,
   drawerSetsUnderlagBeside,
@@ -127,6 +128,7 @@ import {
   type SharedAcknowledgmentGroup,
 } from '@/lib/pending-operations/shared-acknowledgment'
 import { oldestStagedFirst } from '@/lib/pending-operations/commit-order'
+import { cannotBeUndone } from '@/lib/pending-operations/risk-tiers'
 import {
   countBulkResults,
   runBulkCommit,
@@ -485,7 +487,7 @@ function splitRowTitle(title: string): { type: string | null; name: string; full
     : { type: null, name: title, full: title }
 }
 
-type SourceFilter = 'all' | 'agent' | 'high_risk'
+type SourceFilter = 'all' | 'agent' | 'final'
 
 // Concept scene 11: two views. Historik merges committed + rejected,
 // distinguished per row by a status chip.
@@ -1097,10 +1099,10 @@ export default function PendingOperationsPage() {
     }
   }
 
-  // Shared by the row's Godkänn, the slide-over and the high-risk
-  // confirmation dialog. The Granskning row already states source, title and
-  // risk and offers Detaljer, so for low/medium the click IS the deliberate
-  // approval; only high risk keeps the dialog, whose warning sentence carries
+  // Shared by the row's Godkänn and the slide-over. The Granskning row
+  // already states source, title and amount and offers Detaljer, so for a
+  // booking the click IS the deliberate approval; one approved in its review
+  // (approvesInReview) goes through the drawer, whose sentence carries
   // information the row does not. The row leaves the list now; the returned
   // promise settles when the server has answered.
   function queueApproval(
@@ -1461,8 +1463,8 @@ export default function PendingOperationsPage() {
           op.actor_type === 'agent_chat' ||
           op.actor_type === 'system'
         )
-      case 'high_risk':
-        return op.risk_level === 'high'
+      case 'final':
+        return cannotBeUndone(op.operation_type, op.risk_level)
       case 'all':
       default:
         return true
@@ -1601,7 +1603,8 @@ export default function PendingOperationsPage() {
   // What the review template needs of a proposal, in this page's words: who
   // staged it, the instructions the agent retrieved, and what its primary
   // does. The approval is the drawer's own: a daily batch opens its review
-  // dialog, high risk its confirmation, the rest are approved on the click.
+  // dialog, one that cannot be taken back asks for a second press, the rest
+  // are approved on the click.
   const retrievedOf = (op: PendingOperation) =>
     op.agent_metadata?.skills_loaded?.length ? retrievedNames(op.agent_metadata.skills_loaded) : null
   const consequenceOf = (op: PendingOperation | null) =>
@@ -1720,7 +1723,7 @@ export default function PendingOperationsPage() {
 
   // Proposals still waiting: the server's count less the approvals on their way.
   const waitingCount = Math.max(0, (pendingCount ?? 0) - approvingIds.size)
-  const sourceFilters: Record<SourceFilter, string> = { all: t('tab_all'), agent: t('tab_agent'), high_risk: t('tab_high_risk') }
+  const sourceFilters: Record<SourceFilter, string> = { all: t('tab_all'), agent: t('tab_agent'), final: t('tab_final') }
 
   return (
     <AccountNamesContext.Provider value={accountNames}>
@@ -1842,7 +1845,7 @@ export default function PendingOperationsPage() {
                     <p className="min-w-0 flex-1 break-words text-[13px] font-medium text-strong" data-ph-mask="">
                       {pendingDailyBatchTypeOf(op) ? dailyBatchRow(pendingDailyBatchTypeOf(op)!, op).title : proposalTitle(op)}
                     </p>
-                    {!pendingDailyBatchTypeOf(op) && <ReviewRisk op={op} quiet />}
+                    {!pendingDailyBatchTypeOf(op) && <ReviewFinalChip op={op} />}
                     <RowAmount op={op} />
                   </div>
                   <p className="mt-0.5 break-words text-xs text-muted-foreground">
@@ -2076,9 +2079,9 @@ export default function PendingOperationsPage() {
               const runType = pendingDailyBatchTypeOf(op)
               const isRun = runType !== null
               const runRow = runType ? dailyBatchRow(runType, op) : null
-              // High risk, and a registration of an already-booked invoice
-              // (it cannot be undone): the consent sentence the approval
-              // confirms in a dialog.
+              // A proposal approved in its review, and a registration of an
+              // already-booked invoice (it cannot be undone): the consent
+              // sentence its review shows beside the approval.
               const rowConsent = rowConsentSentence(op, t)
               const complianceWarning = complianceWarningOf(op)
 
@@ -2318,8 +2321,8 @@ export default function PendingOperationsPage() {
                       </span>
                     )}
                   </span>
-                  {/* Risk: only high risk is marked, in one fixed place. */}
-                  <span className="flex w-[4.5rem] shrink-0 justify-end max-sm:w-auto">{!isRun && <ReviewRisk op={op} quiet />}</span>
+                  {/* Only a proposal that cannot be taken back is marked, in one fixed place. */}
+                  <span className="flex w-[7rem] shrink-0 justify-end max-sm:w-auto">{!isRun && <ReviewFinalChip op={op} />}</span>
                   <RowAmount op={op} />
                   {/* The two decisions, in a fixed place: shown on row hover
                       and keyboard focus with a pointer, always on touch
@@ -2345,14 +2348,15 @@ export default function PendingOperationsPage() {
                           if (periodLocked || rowMissing.length > 0) return
                           if (batchType) {
                             setBatchReview({ id: op.id, type: batchType })
-                          } else if (op.risk_level === 'high' || rowConsent) {
-                            // High risk, and an approval that cannot be undone
-                            // (a registration of an already-booked invoice),
-                            // is approved in the drawer, whose footer carries
-                            // the consent sentence the row no longer shows.
+                          } else if (approvesInReview(op) || rowConsent) {
+                            // One that cannot be taken back or changes a
+                            // setting, and a registration of an already-booked
+                            // invoice, is approved in the drawer, whose footer
+                            // carries the consent sentence the row does not show.
                             openReview(op)
                           } else {
-                            // Low/medium: the row's button is the approval.
+                            // Everything else, a booking included: the row's
+                            // button is the approval.
                             void queueApproval(op)
                           }
                         }}

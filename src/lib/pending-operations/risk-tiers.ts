@@ -12,7 +12,11 @@
  *     categorization that can be uncategorized).
  *   - **high**: irreversible or compliance-critical. Sends external messages,
  *     locks/closes periods, or affects tax filings. Excluded from bulk
- *     approval, and the approval card asks for a typed confirmation.
+ *     approval, and approved with confirmed=true by an agent or a key.
+ *
+ * How a person approves a high-tier operation follows from what it does
+ * (approvalConsequence below), not from the tier: only one that cannot be
+ * taken back is approved on a second press and named "kan inte ångras".
  */
 
 import { WEB_ONLY_CASE_ACTIONS } from '@/lib/collections/stages'
@@ -725,6 +729,140 @@ export const OPERATION_RISK_TIERS: Readonly<Record<string, RiskLevel>> = RISK_TI
 
 /** Every pending operation type, in the table's order. */
 export const PENDING_OPERATION_TYPES = Object.keys(RISK_TIERS) as PendingOperationType[]
+
+/**
+ * What approving a high-tier operation does, which decides how a person
+ * approves it:
+ * - 'final': it cannot be taken back. It leaves the company (sent to a
+ *   customer, a provider or an authority), or it closes, deletes or strikes
+ *   for good. The only kind approved on a second press, and the only one
+ *   named "kan inte ångras".
+ * - 'books': it posts or corrects verifikat. A mistake is corrected in the
+ *   books afterwards (rättelse while the period is open, storno or an
+ *   ändringsverifikat after: lib/core/bookkeeping/correction-paths.ts), so it
+ *   is approved like any booking, on one press.
+ * - 'changes': it changes a setting, a register or an attestation that can be
+ *   changed again. One press, after the sentence that says what it changes.
+ * Keyed by every high type: a type made high does not compile until it is
+ * placed here.
+ */
+export type ApprovalConsequence = 'final' | 'books' | 'changes'
+
+type HighTierType = {
+  [K in PendingOperationType]: (typeof RISK_TIERS)[K] extends 'high' ? K : never
+}[PendingOperationType]
+
+const HIGH_TIER_CONSEQUENCES = {
+  // Sent, filed or published outside the company.
+  send_invoice: 'final',
+  bulk_send_invoices: 'final',
+  send_invoice_peppol: 'final',
+  register_peppol_participant: 'final',
+  file_arsredovisning: 'final',
+  submit_vat_declaration: 'final',
+  submit_agi: 'final',
+  open_collection_case: 'final',
+  collection_case_action: 'final',
+  collections_daily_batch: 'final',
+  reminder_daily_batch: 'final',
+  // Closed, deleted or struck for good.
+  close_period: 'final',
+  run_year_end: 'final',
+  vacation_year_close: 'final',
+  strike_document_link: 'final',
+  delete_draft_invoice: 'final',
+  delete_fiscal_period: 'final',
+  undo_bank_import: 'final',
+  undo_sie_import: 'final',
+  revoke_service_account: 'final',
+  cancel_dividend: 'final',
+
+  // Posts or corrects verifikat.
+  create_voucher: 'books',
+  correct_entry: 'books',
+  reverse_entry: 'books',
+  correct_entry_metadata: 'books',
+  correct_entry_lines_inline: 'books',
+  redate_entry: 'books',
+  bulk_book_transactions: 'books',
+  bulk_book_inbox_items: 'books',
+  match_batch_allocate: 'books',
+  book_invoice: 'books',
+  bulk_book_invoices: 'books',
+  book_supplier_invoice: 'books',
+  mark_invoice_paid: 'books',
+  mark_invoice_sent: 'books',
+  credit_invoice: 'books',
+  credit_supplier_invoice: 'books',
+  uncredit_supplier_invoice: 'books',
+  update_supplier_invoice_item_account: 'books',
+  create_self_billed_invoice: 'books',
+  book_pos_sales_day: 'books',
+  book_webshop_order: 'books',
+  book_webshop_day: 'books',
+  book_spend_item: 'books',
+  book_spend_items: 'books',
+  book_collected_payment: 'books',
+  book_collection_settlement: 'books',
+  book_counterparty_setoff: 'books',
+  record_customer_loss: 'books',
+  book_inventory_count: 'books',
+  book_vat_settlement: 'books',
+  book_salary_run: 'books',
+  correct_salary_run: 'books',
+  settle_rot_rut_payout: 'books',
+  post_asset_value_adjustment: 'books',
+  replace_asset_component: 'books',
+  commit_k3_transition: 'books',
+  set_opening_balances: 'books',
+  set_opening_balances_manual: 'books',
+  correct_opening_balances: 'books',
+  split_opening_balances_per_project: 'books',
+  post_kontantmetod_cutoff: 'books',
+  run_currency_revaluation: 'books',
+  import_sie: 'books',
+  book_dividend: 'books',
+  pay_dividend: 'books',
+  create_shareholder_contribution: 'books',
+  book_capital_change: 'books',
+
+  // Changes something that can be changed again.
+  lock_period: 'changes',
+  unlock_period: 'changes',
+  close_fiscal_period_external: 'changes',
+  reopen_fiscal_period_external: 'changes',
+  update_bookkeeping_lock: 'changes',
+  update_company_tax_profile: 'changes',
+  change_supplier_invoice_supplier: 'changes',
+  approve_supplier_invoice: 'changes',
+  create_supplier_payment_batch: 'changes',
+  approve_payment_orders: 'changes',
+  confirm_supplier_payee: 'changes',
+  create_grant: 'changes',
+  set_eu_sale_buyer: 'changes',
+  dispose_asset: 'changes',
+  generate_agi: 'changes',
+  create_arsredovisning_version: 'changes',
+} as const satisfies Record<HighTierType, ApprovalConsequence>
+
+/**
+ * What approving a high-risk operation does (ApprovalConsequence), read from
+ * the risk_level stamped on it; null below high. A high-risk operation whose
+ * type is not high in the table (a schedule that sends by its params, or a
+ * type moved since it was staged) is 'final'.
+ */
+export function approvalConsequence(
+  operationType: string,
+  riskLevel: string | null | undefined,
+): ApprovalConsequence | null {
+  if (riskLevel !== 'high') return null
+  return (HIGH_TIER_CONSEQUENCES as Record<string, ApprovalConsequence>)[operationType] ?? 'final'
+}
+
+/** Whether approving it cannot be taken back: the second press and "kan inte ångras" are for these only. */
+export function cannotBeUndone(operationType: string, riskLevel: string | null | undefined): boolean {
+  return approvalConsequence(operationType, riskLevel) === 'final'
+}
 
 /**
  * Op types whose tier depends on the staged params, not just the type.

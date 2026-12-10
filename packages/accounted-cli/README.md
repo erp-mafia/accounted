@@ -54,7 +54,7 @@ The result is JSON on stdout (indented in a terminal, one line in a pipe). Notes
 
 ### Writes and approval
 
-A write stages a pending operation and shows a preview. The CLI then prints the link to approve it in the browser (`/pending`) and, when the sign-in has the Approve permission, the exact command that approves it. Approve only when the user says so. A high-risk operation (a voucher, a correction, a year-end close) is irreversible once approved: show the user the preview, get an explicit acknowledgment, and only then add `"confirmed": true` to the approve arguments.
+A write stages a pending operation and shows a preview. The CLI then prints the link to approve it in the browser (`/pending`) and, when the sign-in has the Approve permission, the exact command that approves it. Approve only when the user says so. For a high-risk operation (a voucher, a correction, a year-end close) show the user the preview, get an explicit yes, and only then add `"confirmed": true` to the approve arguments. A posting is corrected afterwards with rättelse or storno; only a send, filing, close or delete cannot be taken back.
 
 ### Companies
 

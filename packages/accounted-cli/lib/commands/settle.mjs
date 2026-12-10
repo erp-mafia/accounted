@@ -35,8 +35,8 @@ export async function settle(ctx, result) {
 /**
  * The staged answer names the approve call; repeat it as a command. For a
  * high-risk operation the server leaves `confirmed` out on purpose: it is
- * added only after the user has acknowledged that the posting is
- * irreversible, so the CLI says that instead of adding it.
+ * added only after the user has said yes to what it does, so the CLI says
+ * that instead of adding it.
  *
  * @param {import('./context.mjs').Context} ctx
  * @param {Record<string, any>} data
@@ -52,7 +52,7 @@ function stagedNote(ctx, data) {
   }
   if (data.risk_level === 'high') {
     lines.push(
-      'High risk: irreversible once approved (BFL 5 kap 5 §). Show the user the preview, get an explicit acknowledgment, and only then add "confirmed": true to the approve arguments.'
+      'High risk: show the user the preview, get an explicit yes, and only then add "confirmed": true to the approve arguments. A posting is corrected afterwards with rättelse or storno; only a send, filing, close or delete cannot be taken back.'
     )
   }
   lines.push(`Or approve it in the browser: ${ctx.origin}/pending`)

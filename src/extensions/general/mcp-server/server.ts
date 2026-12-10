@@ -393,7 +393,7 @@ import {
   type McpToolNamespace,
 } from './tool-namespace'
 import { buildServerInstructions } from './server-instructions'
-import { getRiskLevel, requiresWebApproval, webOnlyRefusalCode } from '@/lib/pending-operations/risk-tiers'
+import { approvalConsequence, cannotBeUndone, getRiskLevel, requiresWebApproval, webOnlyRefusalCode } from '@/lib/pending-operations/risk-tiers'
 import {
   CARD_PAYEE_COLUMNS,
   loadPayeeHolds,
@@ -2770,6 +2770,7 @@ function pendingReviewLink(): string {
  */
 function buildApprovalGuidance(
   operationId: string,
+  operationType: string,
   riskLevel: 'low' | 'medium' | 'high',
   canApprove?: boolean,
 ): string {
@@ -2777,10 +2778,19 @@ function buildApprovalGuidance(
     return `This connection cannot approve: its key lacks the pending_operations:approve scope, so gnubok_approve_pending_operation is refused here and no bridge carries it. Tell the user the proposal is waiting for them at ${pendingReviewLink()} and that nothing is booked until they approve it there.`
   }
   const fallback = canApprove === undefined ? ` ${APPROVE_SCOPE_FALLBACK}` : ''
-  if (riskLevel === 'high') {
-    return `This is an irreversible posting under BFL 5 kap 5§: surface the irreversibility implications, and any compliance_warning in the preview, to the user and obtain an explicit acknowledgment before committing. Once the user has acknowledged, call gnubok_approve_pending_operation with operation_id="${operationId}" and confirmed=true.${fallback}`
+  const approveCall = `call gnubok_approve_pending_operation with operation_id="${operationId}" and confirmed=true.${fallback}`
+  // What the user is told follows what approving does (approvalConsequence):
+  // only what cannot be taken back is presented as irreversible.
+  switch (approvalConsequence(operationType, riskLevel)) {
+    case 'final':
+      return `This cannot be taken back once approved (it is sent, filed, closed or deleted): tell the user exactly what happens, with any compliance_warning in the preview, and get their explicit yes. Then ${approveCall}`
+    case 'books':
+      return `This posts in the books. Tell the user what it books, with any compliance_warning in the preview; do not present it as irreversible: a mistake is corrected afterwards with rättelse or storno. When the user says yes, ${approveCall}`
+    case 'changes':
+      return `Tell the user what it changes, with any compliance_warning in the preview. When the user says yes, ${approveCall}`
+    default:
+      return `When the user authorises, call gnubok_approve_pending_operation with operation_id="${operationId}".${fallback}`
   }
-  return `When the user authorises, call gnubok_approve_pending_operation with operation_id="${operationId}".${fallback}`
 }
 
 /** The approve hint of a staged answer: none for a key that cannot approve here. */
@@ -3076,7 +3086,7 @@ async function stagePendingOperation(
         risk_level: riskLevel,
         actor,
         message: cachedOpId
-          ? `Replayed cached response for idempotency_key "${options.idempotencyKey}": already staged as pending_operation ${cachedOpId}. No new side-effects. ${personDecides ? personApprovalGuidance(replayLink) : buildApprovalGuidance(cachedOpId, riskLevel, actor.canApprove)}`
+          ? `Replayed cached response for idempotency_key "${options.idempotencyKey}": already staged as pending_operation ${cachedOpId}. No new side-effects. ${personDecides ? personApprovalGuidance(replayLink) : buildApprovalGuidance(cachedOpId, operationType, riskLevel, actor.canApprove)}`
           : `Replayed cached response for idempotency_key "${options.idempotencyKey}". No new side-effects.`,
         ...(cachedOpId && !personDecides ? approveHint(cachedOpId, companyId, actor) : {}),
         ...(replayLink ? { bankid_approval: replayLink } : {}),
@@ -3100,7 +3110,7 @@ async function stagePendingOperation(
       ...operationNumberField(existing),
       risk_level: existingRisk,
       actor,
-      message: `Already staged: pending_operation ${existing.id} (staged ${existing.created_at}) holds exactly this proposal for these bank rows, so nothing new was staged. ${buildApprovalGuidance(existing.id, existingRisk, actor.canApprove)}`,
+      message: `Already staged: pending_operation ${existing.id} (staged ${existing.created_at}) holds exactly this proposal for these bank rows, so nothing new was staged. ${buildApprovalGuidance(existing.id, operationType, existingRisk, actor.canApprove)}`,
       ...approveHint(existing.id, companyId, actor),
       preview: periodStatus ? { ...existingPreview, period_status: periodStatus } : existingPreview,
       ...(periodStatus ? { period_status: periodStatus } : {}),
@@ -3184,7 +3194,7 @@ async function stagePendingOperation(
     ...operationNumberField(data),
     risk_level: riskLevel,
     actor,
-    message: `Staged as ${operationNumber ? `proposal ${operationNumber}, ` : ''}pending_operation ${data.id} (risk: ${riskLevel}).${periodLockNote ? ` ${periodLockNote}` : ''}${superseded.length > 0 ? ` It replaces your earlier proposal(s) ${superseded.join(', ')} for the same bank rows, now rejected as superseded.` : ''}${supersededTwins.length > 0 ? ` It replaces your identical earlier proposal(s) ${supersededTwins.join(', ')}, now rejected as superseded.` : ''} ${personDecides ? personApprovalGuidance(bankIdLink) : `${buildApprovalGuidance(data.id, riskLevel, actor.canApprove)}${actor.canApprove === false ? '' : ` The user can also approve at /pending in the ${branding} web app.`}`}${complianceNote ? ` WARNING: ${complianceNote}` : ''}`,
+    message: `Staged as ${operationNumber ? `proposal ${operationNumber}, ` : ''}pending_operation ${data.id} (risk: ${riskLevel}).${periodLockNote ? ` ${periodLockNote}` : ''}${superseded.length > 0 ? ` It replaces your earlier proposal(s) ${superseded.join(', ')} for the same bank rows, now rejected as superseded.` : ''}${supersededTwins.length > 0 ? ` It replaces your identical earlier proposal(s) ${supersededTwins.join(', ')}, now rejected as superseded.` : ''} ${personDecides ? personApprovalGuidance(bankIdLink) : `${buildApprovalGuidance(data.id, operationType, riskLevel, actor.canApprove)}${actor.canApprove === false ? '' : ` The user can also approve at /pending in the ${branding} web app.`}`}${complianceNote ? ` WARNING: ${complianceNote}` : ''}`,
     ...(superseded.length + supersededTwins.length > 0 ? { superseded_operation_ids: [...superseded, ...supersededTwins] } : {}),
     ...(personDecides ? {} : approveHint(data.id, companyId, actor)),
     ...(bankIdLink ? { bankid_approval: bankIdLink } : {}),
@@ -6219,8 +6229,8 @@ async function approveOneOperation(params: {
   if (!op) throw pendingOperationNotFound(operationId)
 
   // High-risk operations require explicit confirmation in addition to the
-  // standard pending_operations:approve scope. Mirrors the web-UI gate
-  // (BFL 5 kap 5§: irreversible postings require positive acknowledgment).
+  // standard pending_operations:approve scope: the user's yes to what it
+  // does, which the agent relays as confirmed=true.
   const operation = op as PendingOperation
   // Handing an invoice over to collection and escalating a case rest on
   // a person's own word, and accepting a rule for automatic booking hands
@@ -6237,10 +6247,11 @@ async function approveOneOperation(params: {
     )
   }
   if (operation.risk_level === 'high' && !confirmed) {
+    const final = cannotBeUndone(operation.operation_type, operation.risk_level)
     throw badArgument(
       'confirmed',
-      `Operation "${operation.operation_type}" is risk_level=high: pass confirmed=true to approve. The web UI requires the same positive acknowledgment per BFL 5 kap 5§ (irreversible postings).`,
-      'Åtgärden har hög risk: godkänn den med confirmed=true.',
+      `Operation "${operation.operation_type}" is risk_level=high: pass confirmed=true once the user has said yes to what it does.${final ? ' It cannot be taken back once approved.' : ' A posting is corrected afterwards with rättelse or storno: do not present it as irreversible.'}`,
+      'Godkänn med confirmed=true när användaren har sagt ja till vad åtgärden gör.',
     )
   }
 
@@ -30974,6 +30985,9 @@ export const tools: McpTool[] = [
           }),
           ...(approvedBy ? { approved_by: approvedBy } : {}),
           task_state: pendingOperationTaskState(row as unknown as TaskStateSource),
+          // Whether approving it cannot be taken back (sent, filed, closed or
+          // deleted): the widget's second click and its one chip.
+          cannot_be_undone: cannotBeUndone(String(row.operation_type), row.risk_level as string | null),
         }
       })
       // A pending proposal only a person decides carries a BankID link

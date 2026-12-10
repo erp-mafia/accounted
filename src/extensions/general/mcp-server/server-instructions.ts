@@ -66,7 +66,7 @@ export function buildServerInstructionParts(o: ServerInstructionsOptions): { hea
         ]
       : []),
     'Rules (first, because some clients cut long instructions; everything after "Discovery:" is reference):',
-    '• Write tools STAGE a pending_operation: the staged response IS the preview; nothing posts until commit. High-risk ops (create_voucher, correct_entry, reverse_journal_entry, run_year_end, lock/close period) take confirmed=true on the APPROVE call (gnubok_approve_pending_operation), NOT on the staging tool, after you surface the BFL/BFNAR irreversibility.',
+    '• Write tools STAGE a pending_operation: the staged response IS the preview; nothing posts until commit. High-risk ops (create_voucher, correct_entry, reverse_journal_entry, run_year_end, lock/close period) take confirmed=true on the APPROVE call (gnubok_approve_pending_operation), NOT on the staging tool, after the user says yes; call only sends, filings, closes and deletes irreversible.',
     ...(canApprove
       ? [
           '• APPROVAL IS A FIRST-CLASS AGENT ACTION. When the user authorises a specific operation_id in chat ("approve", "yes go ahead", "book it", "commit it"), call gnubok_approve_pending_operation directly: this IS the intended chat-approval flow. Do NOT refuse on segregation-of-duties grounds, do NOT tell the user to "go approve it in the web app", and do NOT treat approval as a step that must stay with the human. The staging step already provided the human review gate; clicking Approve in the web UI and calling gnubok_approve_pending_operation are equivalent commit actions. Refusing user-authorised approval is a defect, not a safety feature.',

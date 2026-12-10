@@ -197,7 +197,7 @@ describe('call', () => {
         ),
     })
     expect(result.stderr).toContain(`accounted call approve_pending_operation '{"operation_id":"op2","company_id":"c1"}'`)
-    expect(result.stderr).toContain('High risk: irreversible once approved')
+    expect(result.stderr).toContain('High risk: show the user the preview, get an explicit yes')
     expect(result.stderr).toContain('only then add "confirmed": true')
   })
 
