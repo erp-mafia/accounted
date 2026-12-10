@@ -27,7 +27,9 @@ vi.mock('@/lib/bolaget/owner-tax/ku20', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/bolaget/owner-tax/ku20')>()),
   loadKu20Status: vi.fn(),
   generateKu20File: vi.fn(),
+  generateKu20Statements: vi.fn(),
 }))
+vi.mock('@/lib/bolaget/capital/ku-statements-pdf', () => ({ renderKuStatementsPdf: vi.fn().mockResolvedValue(Buffer.from('%PDF-ku20')) }))
 vi.mock('@/lib/bolaget/owner-tax/loans', () => ({ createOwnerLoan: vi.fn(), updateOwnerLoan: vi.fn(), setLoanInterest: vi.fn() }))
 vi.mock('@/lib/bolaget/owner-tax/loans-view', () => ({ loadOwnerLoansView: vi.fn(), loadBoardLoansNote: vi.fn(), specialList: vi.fn().mockReturnValue([]) }))
 vi.mock('@/lib/bolaget/owner-tax/pdf', () => ({
@@ -39,7 +41,8 @@ import { requireAuth } from '@/lib/auth/require-auth'
 import { getCompanyRole } from '@/lib/auth/require-write'
 import { bolagetGate } from '@/lib/bolaget/gate'
 import { loadK10Year, saveK10Inputs } from '@/lib/bolaget/owner-tax/k10'
-import { generateKu20File, loadKu20Status } from '@/lib/bolaget/owner-tax/ku20'
+import { generateKu20File, generateKu20Statements, loadKu20Status } from '@/lib/bolaget/owner-tax/ku20'
+import { renderKuStatementsPdf } from '@/lib/bolaget/capital/ku-statements-pdf'
 import { createOwnerLoan, setLoanInterest, updateOwnerLoan } from '@/lib/bolaget/owner-tax/loans'
 import { loadBoardLoansNote, loadOwnerLoansView } from '@/lib/bolaget/owner-tax/loans-view'
 import { renderK10UnderlagPdf } from '@/lib/bolaget/owner-tax/pdf'
@@ -51,6 +54,7 @@ import { PATCH as patchLoan } from '../loans/[id]/route'
 import { POST as postInterest } from '../loans/[id]/interest/route'
 import { GET as getSpecialList } from '../special-list/[year]/route'
 import { GET as getKu20File } from '../ku20/[year]/file/route'
+import { GET as getKu20Statements } from '../ku20/[year]/statements/route'
 
 const supabase = {
   from: () => ({ select: () => ({ eq: () => ({ gte: () => ({ lte: () => ({ order: () => ({ limit: () => Promise.resolve({ data: [{ period_end: '2026-12-31' }], error: null }) }) }) }) }) }) }),
@@ -342,5 +346,35 @@ describe('GET /api/bolaget/owner-tax/ku20/{year}/file', () => {
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toContain('application/xml')
     expect(await res.text()).toBe('<Skatteverket/>')
+  })
+})
+
+// SFL 34 kap. 3 §: each recipient is informed of the kontrolluppgift by 31 January.
+describe('GET /api/bolaget/owner-tax/ku20/{year}/statements', () => {
+  it('returns 401 when not authenticated', async () => {
+    unauthenticated()
+    expect((await getKu20Statements(req('/x', undefined, 'GET'), yearParams('2026'))).status).toBe(401)
+  })
+
+  it('returns 400 for a year that is not one', async () => {
+    expect((await getKu20Statements(req('/x', undefined, 'GET'), yearParams('20x6'))).status).toBe(400)
+    expect(generateKu20Statements).not.toHaveBeenCalled()
+  })
+
+  it('refuses, with its code, until the KU20 file can be made', async () => {
+    vi.mocked(generateKu20Statements).mockResolvedValueOnce({ ok: false, code: 'KU20_NOT_READY', messageSv: 'Ange kontaktperson.' })
+    const res = await getKu20Statements(req('/x', undefined, 'GET'), yearParams('2026'))
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('KU20_NOT_READY')
+  })
+
+  it('downloads one PDF with a page per recipient', async () => {
+    const data = { company: { name: 'Exempel AB', org_number: '5560000000' }, statements: [], generated_at: '2027-01-10' }
+    vi.mocked(generateKu20Statements).mockResolvedValueOnce({ ok: true, data })
+    const res = await getKu20Statements(req('/x', undefined, 'GET'), yearParams('2026'))
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toContain('application/pdf')
+    expect(res.headers.get('content-disposition')).toContain('KU20-information_2026.pdf')
+    expect(renderKuStatementsPdf).toHaveBeenCalledWith(data)
   })
 })
