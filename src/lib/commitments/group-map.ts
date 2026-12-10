@@ -1,0 +1,427 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { createLogger } from '@/lib/logger'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { createServiceClient } from '@/lib/supabase/server'
+import { commitmentsEnabledFor } from '@/lib/env/commitments-switch'
+import { isBolagetRegistersEnabled } from '@/lib/env/bolaget-switch'
+import { isEntityType, keepsShareRegister } from '@/lib/company/entity-type'
+import { isLegalPersonOrgNumber, orgNumberKey } from '@/lib/invariants/org-number'
+import { loadShareRegisterData } from '@/lib/bolaget/share-register'
+import { todayIsoStockholm } from '@/lib/dates/iso'
+import type { OperationOutcome } from '@/lib/operations/types'
+import {
+  companyNodeKey,
+  loadOwnershipTrees,
+  personNodeKey,
+  refreshOwnershipTrees,
+  treesToFetch,
+  type RefreshResult,
+  type SavedOwnershipTree,
+  type TreeCandidate,
+} from './ownership-tree'
+
+const log = createLogger('commitments.group-map')
+
+/**
+ * The group map (Företaget > Koncern): the reader's companies, the people and
+ * companies that own them and what they own, merged from three sources.
+ *
+ * - The aktiebok of each company in Accounted: its own register, the record
+ *   of who holds its shares (ABL 5 kap).
+ * - company_group_links: what a person added that no register here holds (a
+ *   company outside Accounted, a foreign company, a share the registers do
+ *   not show).
+ * - The public ownership tree (ownership-tree.ts): what the public registers
+ *   say, fetched once per tree and kept for 30 days.
+ *
+ * A link shows the aktiebok's share first, then an added link's, then the
+ * public one; it is public_only when only the registers name it. Nothing is
+ * posted and nothing is eliminated: this is a map, not group accounts.
+ */
+
+/** The most companies one map reads: a person with more is a firm, whose map is the active company's own tree. */
+export const GROUP_MAP_MAX_COMPANIES = 40
+
+export type GroupMapSourceKind = 'aktiebok' | 'group_link' | 'public'
+
+export interface GroupMapSource {
+  kind: GroupMapSourceKind
+  capital_pct: number | null
+  votes_pct: number | null
+  shares: number | null
+  /** The public band of a beneficial owner, when that is all the register says. */
+  band: string | null
+  /** For a public source: what the provider read (a filing kind, a register), verbatim. */
+  label: string | null
+  as_of: string | null
+  /** The company whose aktiebok or group link holds it, or whose public tree named it. */
+  company_id: string
+  group_link_id: string | null
+}
+
+export interface GroupMapNode {
+  key: string
+  kind: 'company' | 'person'
+  name: string
+  /** A Swedish legal person's org number; never a personnummer. */
+  org_number: string | null
+  country: string | null
+  /** The company in Accounted, when the reader is a member of it. */
+  company_id: string | null
+  entity_type: string | null
+  active: boolean
+}
+
+export interface GroupMapEdge {
+  key: string
+  owner: string
+  owned: string
+  capital_pct: number | null
+  votes_pct: number | null
+  shares: number | null
+  band: string | null
+  /** No aktiebok entry and no added link: only the public registers name it. */
+  public_only: boolean
+  sources: GroupMapSource[]
+}
+
+export interface GroupMap {
+  nodes: GroupMapNode[]
+  edges: GroupMapEdge[]
+  /** When the oldest saved public tree in the map was fetched; null when none was. */
+  public_fetched_at: string | null
+  /** Companies whose public tree is missing or older than 30 days. */
+  trees_due: number
+}
+
+export interface MapCompany {
+  id: string
+  name: string
+  org_number: string | null
+  entity_type: string | null
+  provider_company_id: string | null
+}
+
+export interface MapHolder {
+  company_id: string
+  name: string
+  kind: 'person' | 'company'
+  org_number: string | null
+  capital_pct: number
+  votes_pct: number
+  shares: number
+}
+
+export interface MapGroupLink {
+  id: string
+  company_id: string
+  relation: 'parent' | 'subsidiary' | 'associate'
+  counterparty_name: string
+  counterparty_org_number: string | null
+  ownership_percent: number | null
+  voting_percent: number | null
+  valid_from: string | null
+}
+
+export interface MergeInput {
+  /** The companies the map is about, the active one among them. */
+  companies: readonly MapCompany[]
+  /** Every company the reader is a member of: a node that is one of them opens it. */
+  memberCompanies: readonly MapCompany[]
+  activeCompanyId: string
+  holders: readonly MapHolder[]
+  groupLinks: readonly MapGroupLink[]
+  trees: readonly SavedOwnershipTree[]
+  /** A firm's team: keep only what is linked to the active company. */
+  onlyActiveComponent: boolean
+}
+
+/** A Swedish legal person's 10-digit number, or null (a sole trader's number is a personnummer and never a key). */
+function legalOrg(raw: string | null | undefined): string | null {
+  const key = orgNumberKey(raw ?? null)
+  return key && isLegalPersonOrgNumber(key) ? key : null
+}
+
+function companyKey(c: Pick<MapCompany, 'id' | 'name' | 'org_number'>): string {
+  const org = legalOrg(c.org_number)
+  return org ? companyNodeKey(org, c.name) : `company:${c.id}`
+}
+
+function sourceRank(kind: GroupMapSourceKind): number {
+  return kind === 'aktiebok' ? 0 : kind === 'group_link' ? 1 : 2
+}
+
+/** The map from its sources. Pure: everything it needs is in `input`. */
+export function mergeGroupMap(input: MergeInput): Omit<GroupMap, 'trees_due'> {
+  const nodes = new Map<string, GroupMapNode>()
+  const edgeSources = new Map<string, { owner: string; owned: string; sources: GroupMapSource[] }>()
+  const memberByOrg = new Map<string, MapCompany>()
+  for (const c of input.memberCompanies) {
+    const org = legalOrg(c.org_number)
+    if (org) memberByOrg.set(org, c)
+  }
+
+  const addNode = (node: Omit<GroupMapNode, 'company_id' | 'entity_type' | 'active'> & Partial<GroupMapNode>): string => {
+    const member = node.org_number ? memberByOrg.get(node.org_number) : undefined
+    const existing = nodes.get(node.key)
+    const companyId = existing?.company_id ?? node.company_id ?? member?.id ?? null
+    nodes.set(node.key, {
+      key: node.key,
+      kind: node.kind,
+      // A company in Accounted keeps the name it has here.
+      name: existing?.company_id ? existing.name : member?.name ?? node.name ?? existing?.name,
+      org_number: existing?.org_number ?? node.org_number,
+      country: existing?.country ?? node.country,
+      company_id: companyId,
+      entity_type: existing?.entity_type ?? node.entity_type ?? member?.entity_type ?? null,
+      active: companyId === input.activeCompanyId,
+    })
+    return node.key
+  }
+  const addSource = (owner: string, owned: string, source: GroupMapSource) => {
+    if (owner === owned) return
+    const key = `${owner}>${owned}`
+    const entry = edgeSources.get(key) ?? { owner, owned, sources: [] }
+    // One public source per link: two trees that both reach it say the same.
+    if (source.kind === 'public' && entry.sources.some((s) => s.kind === 'public')) return
+    entry.sources.push(source)
+    edgeSources.set(key, entry)
+  }
+
+  for (const c of input.companies) {
+    addNode({ key: companyKey(c), kind: 'company', name: c.name, org_number: legalOrg(c.org_number), country: 'SE', company_id: c.id, entity_type: c.entity_type })
+  }
+  const keyOfCompanyId = new Map<string, string>()
+  for (const c of input.companies) keyOfCompanyId.set(c.id, companyKey(c))
+
+  for (const h of input.holders) {
+    const owned = keyOfCompanyId.get(h.company_id)
+    if (!owned) continue
+    const org = h.kind === 'company' ? legalOrg(h.org_number) : null
+    const owner = org
+      ? addNode({ key: companyNodeKey(org, h.name), kind: 'company', name: h.name, org_number: org, country: 'SE' })
+      : addNode({ key: personNodeKey(h.name), kind: 'person', name: h.name, org_number: null, country: null })
+    addSource(owner, owned, { kind: 'aktiebok', capital_pct: h.capital_pct, votes_pct: h.votes_pct, shares: h.shares, band: null, label: null, as_of: null, company_id: h.company_id, group_link_id: null })
+  }
+
+  for (const g of input.groupLinks) {
+    const self = keyOfCompanyId.get(g.company_id)
+    if (!self) continue
+    const org = legalOrg(g.counterparty_org_number)
+    const other = addNode({ key: companyNodeKey(org, g.counterparty_name), kind: 'company', name: g.counterparty_name, org_number: org, country: org ? 'SE' : null })
+    const [owner, owned] = g.relation === 'parent' ? [other, self] : [self, other]
+    addSource(owner, owned, {
+      kind: 'group_link',
+      capital_pct: g.ownership_percent,
+      votes_pct: g.voting_percent,
+      shares: null,
+      band: null,
+      label: null,
+      as_of: g.valid_from,
+      company_id: g.company_id,
+      group_link_id: g.id,
+    })
+  }
+
+  for (const t of input.trees) {
+    for (const n of t.tree.nodes) addNode({ key: n.key, kind: n.kind, name: n.name, org_number: n.org_number, country: n.country })
+    for (const e of t.tree.edges) {
+      addSource(e.owner, e.owned, { kind: 'public', capital_pct: e.capital_pct, votes_pct: null, shares: e.shares, band: e.band, label: e.source, as_of: e.as_of, company_id: t.company_id, group_link_id: null })
+    }
+  }
+
+  let edges: GroupMapEdge[] = [...edgeSources.entries()].map(([key, e]) => {
+    const sources = [...e.sources].sort((a, b) => sourceRank(a.kind) - sourceRank(b.kind))
+    const withPct = sources.find((s) => s.capital_pct !== null)
+    return {
+      key,
+      owner: e.owner,
+      owned: e.owned,
+      capital_pct: withPct?.capital_pct ?? null,
+      votes_pct: sources.find((s) => s.votes_pct !== null)?.votes_pct ?? null,
+      shares: withPct ? null : sources.find((s) => s.shares !== null)?.shares ?? null,
+      band: withPct || sources.some((s) => s.shares !== null) ? null : sources.find((s) => s.band)?.band ?? null,
+      public_only: sources.every((s) => s.kind === 'public'),
+      sources,
+    }
+  })
+
+  let kept = [...nodes.values()]
+  if (input.onlyActiveComponent) {
+    const start = keyOfCompanyId.get(input.activeCompanyId)
+    const reach = new Set<string>(start ? [start] : [])
+    let grew = true
+    while (grew) {
+      grew = false
+      for (const e of edges) {
+        if (reach.has(e.owner) !== reach.has(e.owned)) {
+          reach.add(e.owner)
+          reach.add(e.owned)
+          grew = true
+        }
+      }
+    }
+    kept = kept.filter((n) => reach.has(n.key))
+    edges = edges.filter((e) => reach.has(e.owner) && reach.has(e.owned))
+  }
+
+  const fetched = input.trees.map((t) => t.fetched_at).sort()
+  return { nodes: kept, edges, public_fetched_at: fetched[0] ?? null }
+}
+
+/** A company that can have a public ownership tree: a Swedish legal person whose form keeps an aktiebok. */
+export function treeCandidates(companies: readonly MapCompany[], activeCompanyId: string): TreeCandidate[] {
+  const out: TreeCandidate[] = []
+  for (const c of companies) {
+    const org = legalOrg(c.org_number)
+    if (!org || !isEntityType(c.entity_type) || !keepsShareRegister(c.entity_type)) continue
+    out.push({ company_id: c.id, org_number: org, provider_company_id: c.provider_company_id })
+  }
+  // The active company first: its tree usually covers the rest.
+  return out.sort((a, b) => Number(b.company_id === activeCompanyId) - Number(a.company_id === activeCompanyId))
+}
+
+interface MembershipCompany {
+  id: string
+  name: string | null
+  org_number: string | null
+  entity_type: string | null
+  team_id: string | null
+  archived_at: string | null
+  provider_company_id: string | number | null
+}
+
+/** PostgREST types a to-one embed as a list when the client has no schema types; one company either way. */
+interface MembershipRow {
+  company: MembershipCompany | MembershipCompany[] | null
+}
+
+interface Scope {
+  companies: MapCompany[]
+  memberCompanies: MapCompany[]
+  onlyActiveComponent: boolean
+}
+
+export interface GroupMapContext {
+  supabase: SupabaseClient
+  companyId: string
+  userId: string
+}
+
+/**
+ * The companies the map covers: every company of the active company's team
+ * the reader is a member of (one owner's companies), or, in a firm's team,
+ * the active company and what links to it. Without a team, the reader's
+ * companies.
+ */
+async function loadScope(ctx: GroupMapContext): Promise<Scope> {
+  const [memberships, team] = await Promise.all([
+    fetchAllRows<MembershipRow>((range) =>
+      ctx.supabase
+        .from('company_members')
+        .select('company:company_id ( id, name, org_number, entity_type, team_id, archived_at, provider_company_id:tic_snapshot->>companyId )')
+        .eq('user_id', ctx.userId)
+        .order('company_id', { ascending: true })
+        .range(range.from, range.to),
+    ),
+    ctx.supabase.from('companies').select('team_id, team:team_id ( kind )').eq('id', ctx.companyId).maybeSingle(),
+  ])
+  if (team.error) throw new Error(`companies read failed: ${team.error.message}`)
+  const teamRow = team.data as { team_id: string | null; team: { kind: string | null } | null } | null
+  const rows = memberships
+    .map((m) => (Array.isArray(m.company) ? m.company[0] ?? null : m.company))
+    .filter((c): c is MembershipCompany => Boolean(c) && !c!.archived_at)
+  const toCompany = (c: MembershipCompany): MapCompany => ({
+    id: c.id,
+    name: c.name ?? '',
+    org_number: c.org_number,
+    entity_type: c.entity_type,
+    provider_company_id: c.provider_company_id === null || c.provider_company_id === undefined ? null : String(c.provider_company_id),
+  })
+  const memberCompanies = rows.map(toCompany)
+  const teamId = teamRow?.team_id ?? null
+  const inScope = rows.filter((c) => c.id === ctx.companyId || (teamId !== null && c.team_id === teamId) || teamId === null)
+  const ordered = [...inScope].sort((a, b) => Number(b.id === ctx.companyId) - Number(a.id === ctx.companyId)).slice(0, GROUP_MAP_MAX_COMPANIES)
+  return { companies: ordered.map(toCompany), memberCompanies, onlyActiveComponent: teamRow?.team?.kind === 'byra' }
+}
+
+async function loadHolders(ctx: GroupMapContext, companies: readonly MapCompany[]): Promise<MapHolder[]> {
+  const readable = companies.filter((c) => isEntityType(c.entity_type) && keepsShareRegister(c.entity_type) && isBolagetRegistersEnabled(c.id))
+  const today = todayIsoStockholm(new Date())
+  const perCompany = await Promise.all(
+    readable.map(async (c) => {
+      const data = await loadShareRegisterData({ supabase: ctx.supabase, companyId: c.id, userId: ctx.userId, log }, today)
+      return data.summary.holders.flatMap((h): MapHolder[] => {
+        const party = data.parties.get(h.party_id)
+        if (!party) return []
+        return [{
+          company_id: c.id,
+          name: party.name,
+          kind: party.kind === 'person' ? 'person' : 'company',
+          org_number: party.org_number,
+          capital_pct: h.capital_pct,
+          votes_pct: h.votes_pct,
+          shares: h.shares,
+        }]
+      })
+    }),
+  )
+  return perCompany.flat()
+}
+
+async function loadGroupLinks(ctx: GroupMapContext, companies: readonly MapCompany[]): Promise<MapGroupLink[]> {
+  const ids = companies.filter((c) => commitmentsEnabledFor(c.id)).map((c) => c.id)
+  if (ids.length === 0) return []
+  const today = todayIsoStockholm()
+  const rows = await fetchAllRows<MapGroupLink & { valid_to: string | null; ownership_percent: number | string | null; voting_percent: number | string | null }>((range) =>
+    ctx.supabase
+      .from('company_group_links')
+      .select('id, company_id, relation, counterparty_name, counterparty_org_number, ownership_percent, voting_percent, valid_from, valid_to')
+      .in('company_id', ids)
+      .order('id', { ascending: true })
+      .range(range.from, range.to),
+  )
+  return rows
+    .filter((r) => !r.valid_to || r.valid_to >= today)
+    .map((r) => ({
+      ...r,
+      ownership_percent: r.ownership_percent === null ? null : Number(r.ownership_percent),
+      voting_percent: r.voting_percent === null ? null : Number(r.voting_percent),
+    }))
+}
+
+/** The group map for the reader, from the active company. */
+export async function loadGroupMap(ctx: GroupMapContext, now: Date = new Date()): Promise<OperationOutcome<GroupMap>> {
+  if (!commitmentsEnabledFor(ctx.companyId)) return { ok: false, code: 'COMMITMENTS_UNAVAILABLE' }
+  const scope = await loadScope(ctx)
+  const ids = scope.companies.map((c) => c.id)
+  const [holders, groupLinks, trees] = await Promise.all([
+    loadHolders(ctx, scope.companies),
+    loadGroupLinks(ctx, scope.companies),
+    loadOwnershipTrees(ctx.supabase, ids),
+  ])
+  const merged = mergeGroupMap({ ...scope, activeCompanyId: ctx.companyId, holders, groupLinks, trees })
+  const due = treesToFetch(treeCandidates(scope.companies, ctx.companyId), trees, now).length
+  return { ok: true, data: { ...merged, trees_due: due } }
+}
+
+/**
+ * Fetches the public trees the map is missing or holds for more than 30
+ * days, then answers the map. Each tree is one Lens call under the group_tree
+ * budget (lib/tic-budget); a fetched tree covers the companies in it.
+ */
+export async function refreshGroupMap(
+  ctx: GroupMapContext,
+  now: Date = new Date(),
+  options: { refresh?: typeof refreshOwnershipTrees } = {},
+): Promise<OperationOutcome<GroupMap & { refresh: RefreshResult }>> {
+  if (!commitmentsEnabledFor(ctx.companyId)) return { ok: false, code: 'COMMITMENTS_UNAVAILABLE' }
+  const scope = await loadScope(ctx)
+  const saved = await loadOwnershipTrees(ctx.supabase, scope.companies.map((c) => c.id))
+  const refresh = options.refresh ?? refreshOwnershipTrees
+  const result = await refresh(createServiceClient(), treeCandidates(scope.companies, ctx.companyId), saved, { now, subject: ctx.userId })
+  const map = await loadGroupMap(ctx, now)
+  if (!map.ok) return map
+  if (map.dryRun) throw new Error('group map read without data')
+  return { ok: true, data: { ...map.data, refresh: result } }
+}

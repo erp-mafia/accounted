@@ -140,7 +140,7 @@ export async function lookupCompanyByOrgNumber(
 }
 
 /** A TIC failure as the reason core names it (lib/company-lookup/types.ts). */
-function unavailableReason(code: string | undefined): RegistryUnavailableReason {
+export function unavailableReason(code: string | undefined): RegistryUnavailableReason {
   if (code === 'NOT_CONFIGURED') return 'not_configured'
   if (code === 'RATE_LIMIT_EXCEEDED') return 'rate_limited'
   if (code === 'TIMEOUT') return 'timeout'

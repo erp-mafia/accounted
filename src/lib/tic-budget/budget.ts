@@ -36,6 +36,7 @@ export const TIC_CALL_PURPOSES = [
   'refresh',
   'mcp_lookup',
   'profile',
+  'group_tree',
   'other',
 ] as const
 
@@ -70,10 +71,13 @@ const PRIORITY_PURPOSES: ReadonlySet<TicCallPurpose> = new Set(['onboarding_look
  * minus the onboarding reserve (2,500), so the reserve is never eaten.
  */
 const DEFAULT_PURPOSE_CAPS: Record<Exclude<TicCallPurpose, 'onboarding_lookup'>, number> = {
-  composer: 1200,
+  // No caller fetches for the composer any more; 400 of its share moved to group_tree.
+  composer: 800,
   refresh: 600,
   mcp_lookup: 300,
   profile: 200,
+  // The group map's ownership trees: one call per tree, kept 30 days (lib/commitments/ownership-tree.ts).
+  group_tree: 400,
   other: 200,
 }
 

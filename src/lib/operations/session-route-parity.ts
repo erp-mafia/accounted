@@ -733,6 +733,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'PATCH /api/commitments/securities/:id': covered([`PATCH ${V}/securities/:id`, 'gnubok_update_security']),
   'POST /api/commitments/group-links': covered([`POST ${V}/group-links`, 'gnubok_create_group_link']),
   'PATCH /api/commitments/group-links/:id': covered([`PATCH ${V}/group-links/:id`, 'gnubok_update_group_link']),
+  // The group map's refresh: fetches the public ownership trees the page shows, nothing a machine door records.
+  'POST /api/commitments/group-map/refresh': uiOnly('refreshes the public ownership trees behind the Koncern page; the trees are a cache of the public register, read by that page only'),
   'POST /api/signing-requests': covered([`POST ${V}/signing-requests`, 'gnubok_request_signature']),
   'POST /api/signing-requests/:id/cancel': covered([`POST ${V}/signing-requests/:id/cancel`]),
   'POST /api/signing-requests/:id/signers/:signerId/remind': covered([`POST ${V}/signing-requests/:id/signers/:signerId/remind`, 'gnubok_remind_signer']),

@@ -452,3 +452,45 @@ export class TICAPIError extends Error {
     this.name = 'TICAPIError'
   }
 }
+
+/** One share source on a link in Lens `/companies/{id}/ownership-tree`. */
+export interface TICOwnershipSource {
+  source?: string | null
+  percentage?: number | null
+  numberOfShares?: number | null
+  numberOfVotes?: number | null
+  shareClass?: string | null
+  asOfDate?: string | null
+  validFrom?: string | null
+  validTo?: string | null
+  isCurrent?: boolean | null
+}
+
+/**
+ * A beneficial owner on a tree node. The raw answer also carries the
+ * person's personalIdentityNumber: it is deliberately absent here, and the
+ * mapper (lib/ownership-tree.ts) reads only the fields below.
+ */
+export interface TICTreeBeneficialOwner {
+  name?: string | null
+  extentCode?: string | null
+  extentDescription?: string | null
+  intermediaryCompanyName?: string | null
+  isCurrent?: boolean | null
+  source?: string | null
+}
+
+/** A node of `/companies/{id}/ownership-tree`: parents are owners, children are holdings. */
+export interface TICOwnershipTreeNode {
+  companyId?: number | null
+  name?: string | null
+  registrationNumber?: string | null
+  countryCode?: string | null
+  isPlaceholder?: boolean | null
+  ownershipPercentage?: number | null
+  numberOfShares?: number | null
+  sources?: TICOwnershipSource[] | null
+  children?: TICOwnershipTreeNode[] | null
+  parents?: TICOwnershipTreeNode[] | null
+  beneficialOwners?: TICTreeBeneficialOwner[] | null
+}
