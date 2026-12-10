@@ -23422,9 +23422,8 @@ export const tools: McpTool[] = [
       // the ombud grant, not only the caller's own BankID connection, and the
       // räkenskapsår-aware redovisningsperiod. Failures keep their structured
       // code (SKATTEVERKET_NOT_CONNECTED, SKATTEVERKET_API_ERROR, ...).
-      const result = await fetchVatDeclarationStatus(supabase, userId, companyId, {
-        periodType, year, period, state: (args.state as SkvVatDeclarationState | undefined) ?? 'both',
-      })
+      const state = (args.state as SkvVatDeclarationState | undefined) ?? 'both'
+      const result = await fetchVatDeclarationStatus(supabase, userId, companyId, { periodType, year, period, state })
       if (!result.ok) {
         if (result.code === 'SKATTEVERKET_NOT_CONNECTED') {
           throw await skvReadRefusal(supabase, companyId, userId, { meanwhile: VAT_STATUS_WITHOUT_SKATTEVERKET })
@@ -23439,7 +23438,10 @@ export const tools: McpTool[] = [
       // Skatteverket lists every filing of the period, so a declaration locked
       // here for signing (a correction of a filed period) is filed only by one
       // made after the lock (lib/skatteverket/inlamnat.ts), as the kvittens
-      // cron and the Moms panel read it: until then the agent polls again.
+      // cron and the Moms panel read it: until then the agent polls again. A
+      // beslut alone (state decided) cannot say which filing it decided, so
+      // with a lock and no list the answer offers nothing.
+      if (lock && state === 'decided') return { redovisare, redovisningsperiod, submitted, decided }
       if (lock && !vatFilingAfterLock(readVatFilings(submitted), lock)) {
         return {
           redovisare, redovisningsperiod, submitted, decided,

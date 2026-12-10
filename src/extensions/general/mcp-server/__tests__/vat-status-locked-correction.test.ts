@@ -125,6 +125,17 @@ describe('gnubok_vat_declaration_status: a correction locked for signing over a 
     })
   })
 
+  it('with only the beslut asked for, offers nothing: a beslut cannot say which filing it decided', async () => {
+    stored.state = CORRECTION_LOCKED
+    mockSkvRequestWithAuth.mockResolvedValue({ ok: true, status: 200, json: async () => ({ beslut: 'FASTSTALLT' }), text: async () => '{}' })
+    const { supabase } = createQueuedMockSupabase()
+
+    const answer = (await vatStatus.execute({ ...OCTOBER, state: 'decided' }, 'company-1', 'user-1', supabase as never, { type: 'api_key' })) as StatusAnswer
+
+    expect(answer).toMatchObject({ submitted: null, decided: { beslut: 'FASTSTALLT' } })
+    expect(answer).not.toHaveProperty('next')
+  })
+
   it('a period with no declaration locked in the app is filed by what Skatteverket lists, as before', async () => {
     stored.state = null
     skatteverketLists([ORIGINAL])
