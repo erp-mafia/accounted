@@ -364,10 +364,18 @@ export function kuRecipientIdentity(
 ): KuRecipientIdentity | null {
   const pnr = personnummer.get(partyId)
   if (!pnr) return null
+  return { identity: pnr.replace('-', ''), ...kuNameAndAddress(name, parties.get(partyId)) }
+}
+
+/**
+ * The name split in two and the postal address as a Kontrolluppgifter file
+ * states them (fields 216-220), for kuRecipientIdentity and for a status
+ * that checks them before the file is made.
+ */
+export function kuNameAndAddress(name: string, party: RegisterParty | undefined): Omit<KuRecipientIdentity, 'identity'> {
   const split = splitName(name)
-  const address = parties.get(partyId)?.address ?? null
+  const address = party?.address ?? null
   return {
-    identity: pnr.replace('-', ''),
     first_name: split.first,
     last_name: split.last,
     street: address?.line1 ?? null,
