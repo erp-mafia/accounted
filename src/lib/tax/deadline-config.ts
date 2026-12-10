@@ -1134,8 +1134,11 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
       })),
   },
 
-  // Kontrolluppgifter (KU10/KU20/KU31): annual income statements to
-  // Skatteverket, due 31 January after the income year (SFL 24 kap. 1 §).
+  // Kontrolluppgifter: annual income statements to Skatteverket, due 31
+  // January after the income year (SFL 24 kap. 1 §). Accounted makes KU31
+  // and KU20 for an aktiebolag; the others a form may owe are named, with
+  // Skatteverket's sentence on when, by kontrolluppgifterOutsideAccounted
+  // (lib/tax/kontrolluppgifter-outside-accounted.ts).
   // KU31 (utdelning) is never covered by the monthly AGI, so a fåmansbolag
   // paying utdelning must file it separately even when all salaries are
   // AGI-reported. Opt-in: the user confirms the flag in tax settings, where
@@ -1143,7 +1146,7 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
   {
     type: 'kontrolluppgifter',
     titleTemplate: 'Kontrolluppgifter {periodLabel}',
-    description: 'Kontrolluppgifter (KU10/KU20/KU31) till Skatteverket',
+    description: 'Kontrolluppgifter till Skatteverket (KU31, KU20 och de övriga typer företaget kan vara skyldigt att lämna)',
     condition: (s) => s.kontrolluppgifter_enabled,
     priority: 'important',
     linkedReportType: null,
