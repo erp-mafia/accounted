@@ -336,6 +336,20 @@ describe('PATCH /api/salary/runs/[id]/employees/[employeeId]: hourly total hours
     expect(findCalls('salary_run_employees', 'update')).toHaveLength(0)
   })
 
+  it('refuses with 409 on a run whose pay lines are given, writing nothing', async () => {
+    const { enqueueMany, findCalls } = authed()
+    enqueueMany([{ data: { ...draftRun, external_pay_lines: true } }])
+
+    const response = await patch({ hours_worked: 30 })
+    const { status, body } = await parseJsonResponse<{ error: string; code: string }>(response)
+
+    expect(status).toBe(409)
+    expect(body.code).toBe('SALARY_RUN_PAY_LINES_GIVEN')
+    expect(body.error).toContain('annat system')
+    expect(findCalls('salary_run_employees', 'update')).toHaveLength(0)
+    expect(findCalls('salary_line_items', 'update')).toHaveLength(0)
+  })
+
   it('refuses hours for a monthly-paid employee by its own reason', async () => {
     const { enqueueMany } = authed()
     enqueueMany([

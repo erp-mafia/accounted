@@ -84,6 +84,16 @@ export interface SalaryCalculationInput {
   lineItems: CalculationLineItem[]
 
   /**
+   * The payslip's pay lines come finished from another system
+   * (lib/salary/external-pay-lines.ts). Step 1 is then the sum of the rows of
+   * the employee's own base type (Grundlön, or Timlön for hourly pay) instead
+   * of the monthly salary or timlön × hours, and Step 4b pays no
+   * semesterersättning of its own: a semesterersättning the employee is owed
+   * is a row among the lines. Omitted = false, the calculation as before.
+   */
+  payLinesAsGiven?: boolean
+
+  /**
    * Öresavrundning (company_settings.salary_net_rounding): round the net
    * payout UP to the nearest whole krona. Never down: rounding down would
    * underpay wages. The 0-99 öre difference is returned as netRounding and
@@ -460,7 +470,9 @@ export function calculateSalary(
   // The payslip's own Grundlön or Timlön row shows Step 1 and is never an
   // input: Step 1 prices the base from the pay type. A base-salary row of the
   // other type is pay on top (extra hours at timlön on a monthly payslip) and
-  // stays, a Step 2 addition (line-item-roles.ts, crm#1331).
+  // stays, a Step 2 addition (line-item-roles.ts, crm#1331). When the lines
+  // are given (payLinesAsGiven), those rows ARE Step 1: their sum is the base.
+  const ownBaseLines = given.lineItems.filter(li => isBaseSalaryDisplayLine(li.itemType, [given.salaryType]))
   const input: SalaryCalculationInput = {
     ...given,
     lineItems: given.lineItems.filter(li => !isBaseSalaryDisplayLine(li.itemType, [given.salaryType])),
@@ -469,7 +481,15 @@ export function calculateSalary(
 
   // ─── Step 1: Base salary ───
   let baseSalary: number
-  if (input.salaryType === 'monthly') {
+  if (input.payLinesAsGiven) {
+    baseSalary = roundOre(ownBaseLines.reduce((sum, li) => sum + li.amount, 0))
+    steps.push({
+      label: input.salaryType === 'monthly' ? 'Grundlön (lönerader)' : 'Grundlön (timavlönad, lönerader)',
+      formula: input.salaryType === 'monthly' ? 'summa rader Grundlön' : 'summa rader Timlön',
+      input: { count: ownBaseLines.length },
+      output: baseSalary,
+    })
+  } else if (input.salaryType === 'monthly') {
     const degreeAdjusted = degreeAdjustedMonthlySalary(input.monthlySalary, input.employmentDegree)
     const proration = prorateMonthlyBase(input)
     if (proration.prorated && input.periodStart && input.periodEnd) {
@@ -586,7 +606,9 @@ export function calculateSalary(
   const absenceBasisStep = absenceVacationBasisStep(input)
   const absenceBasis = absenceBasisStep?.output ?? 0
   let vacationCompensation = 0
-  if (input.vacationRule === 'semesterersattning') {
+  // Given lines carry the semesterersättning the employee is owed as a row of
+  // their own (a Step 2 addition): paying it here too would pay it twice.
+  if (input.vacationRule === 'semesterersattning' && !input.payLinesAsGiven) {
     const rate = resolveVacationPayRate(input.vacationDaysPerYear, input.vacationPayRate)
     if (absenceBasisStep) steps.push(absenceBasisStep)
     const compensationBasis = r(baseSalary + vacationBasisAdditions(input.lineItems) + absenceBasis)

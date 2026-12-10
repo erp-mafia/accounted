@@ -24,6 +24,7 @@ import { baseSalaryLineType, payslipLineFlags } from '@/lib/salary/line-item-rol
 import { lateDayReaderRunIds, lateDaysCarriedTo } from '@/lib/salary/late-days'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import { findRosterClashes, readSiblingRuns, rosterClashDetails } from '@/lib/salary/extra-runs'
+import { isExternalPayLinesRun } from '@/lib/salary/external-pay-lines'
 
 export type RunEmployeeResult<T> =
   | { ok: true; data: T }
@@ -53,6 +54,7 @@ interface DraftRunGate {
   deviation_period_start?: string | null
   deviation_period_end?: string | null
   corrects_run_id?: string | null
+  external_pay_lines?: boolean
 }
 
 async function assertRunDraftForRoster(
@@ -62,7 +64,9 @@ async function assertRunDraftForRoster(
 ): Promise<RunEmployeeResult<DraftRunGate>> {
   const { data: run, error } = await supabase
     .from('salary_runs')
-    .select('id, status, period_year, period_month, payment_date, deviation_period_start, deviation_period_end, corrects_run_id')
+    // Every column, so the gate needs no column that may not exist yet
+    // (external_pay_lines is absent until migration 20261210220000 is applied).
+    .select('*')
     .eq('id', salaryRunId)
     .eq('company_id', companyId)
     .maybeSingle()
@@ -192,6 +196,13 @@ export async function addEmployeeToRun(
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: sreError.message } }
   }
 
+  // A run whose pay lines are given (external-pay-lines.ts) gets no seeded
+  // line: the caller's rows are the whole payslip, and a seeded Grundlön would
+  // be paid on top of the one it sends.
+  if (isExternalPayLinesRun(gate.data)) {
+    return { ok: true, data: sre as unknown as SalaryRunEmployeeRow }
+  }
+
   // Seed the base salary line so the run displays a sensible gross before
   // the first :calculate.
   const baseSalaryType = baseSalaryLineType(emp.salary_type)
@@ -294,6 +305,12 @@ export async function setRunEmployeeSalary(
   }
   const gate = await assertRunDraftForRoster(supabase, args.companyId, args.salaryRunId)
   if (!gate.ok) return gate
+  // A run whose pay lines are given (external-pay-lines.ts) is paid from its
+  // Grundlön or Timlön rows, never from this figure, and the line rewrite
+  // below would overwrite the rows the other system sent.
+  if (isExternalPayLinesRun(gate.data)) {
+    return { ok: false, code: 'SALARY_RUN_PAY_LINES_GIVEN' }
+  }
 
   const { data: sre, error: sreError } = await supabase
     .from('salary_run_employees')
@@ -520,13 +537,17 @@ export async function followEmployeeSalaryInDraftRuns(
 
   const { data: drafts, error: draftError } = await supabase
     .from('salary_runs')
-    .select('id')
+    .select('*')
     .eq('company_id', args.companyId)
     .eq('status', 'draft')
   if (draftError) {
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: draftError.message } }
   }
-  const draftRunIds = ((drafts ?? []) as Array<{ id: string }>).map((r) => r.id)
+  // A run whose pay lines are given pays the Grundlön the other system sent:
+  // following the card would overwrite that row (external-pay-lines.ts).
+  const draftRunIds = ((drafts ?? []) as Array<{ id: string; external_pay_lines?: boolean }>)
+    .filter((r) => !isExternalPayLinesRun(r))
+    .map((r) => r.id)
   if (draftRunIds.length === 0) return none
 
   const { data: followed, error: followError } = await supabase

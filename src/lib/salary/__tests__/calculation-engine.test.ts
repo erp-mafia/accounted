@@ -286,6 +286,91 @@ describe('calculateSalary', () => {
     expect(result.taxWithheld).toBe(12000)
   })
 
+  describe('pay lines given (payLinesAsGiven, external-pay-lines.ts)', () => {
+    const row = (itemType: string, amount: number) => ({
+      itemType,
+      amount,
+      isTaxable: true,
+      isAvgiftBasis: true,
+      isVacationBasis: true,
+      isGrossDeduction: false,
+      isNetDeduction: false,
+    })
+
+    it('takes Step 1 from the own Grundlön rows, not from the monthly salary', () => {
+      const result = calculateSalary(
+        makeBasicInput({
+          payLinesAsGiven: true,
+          lineItems: [row('monthly_salary', 20000), row('monthly_salary', 11500.5), row('other', 1200)],
+        }),
+        config2026,
+        emptyTaxRates,
+      )
+
+      expect(result.grossSalary).toBe(32700.5)
+      expect(result.steps.find((step) => step.label === 'Grundlön (lönerader)')).toMatchObject({
+        input: { count: 2 },
+        output: 31500.5,
+      })
+      // Procentregeln accrues on what was paid.
+      expect(result.vacationAccrual).toBe(roundOre(32700.5 * 0.12))
+    })
+
+    it('takes Step 1 from the Timlön rows for hourly pay, whatever the rate and hours say', () => {
+      const result = calculateSalary(
+        makeBasicInput({
+          payLinesAsGiven: true,
+          salaryType: 'hourly',
+          monthlySalary: 0,
+          hourlyRate: 250,
+          hoursWorked: 160,
+          lineItems: [row('hourly_salary', 7400), row('monthly_salary', 500)],
+        }),
+        config2026,
+        emptyTaxRates,
+      )
+
+      // The Grundlön row on an hourly payslip is pay on top, a Step 2 addition.
+      expect(result.grossSalary).toBe(7900)
+      expect(result.steps.find((step) => step.label === 'Grundlön (timavlönad, lönerader)')).toMatchObject({
+        output: 7400,
+      })
+    })
+
+    it('pays a base of 0 when no own base row was sent', () => {
+      const result = calculateSalary(
+        makeBasicInput({ payLinesAsGiven: true, lineItems: [row('other', 900)] }),
+        config2026,
+        emptyTaxRates,
+      )
+      expect(result.grossSalary).toBe(900)
+    })
+
+    it('pays the sent semesterersättning row once and adds none of its own', () => {
+      const result = calculateSalary(
+        makeBasicInput({
+          payLinesAsGiven: true,
+          vacationRule: 'semesterersattning',
+          lineItems: [
+            row('monthly_salary', 40000),
+            { ...row('semesterersattning', 4800), isVacationBasis: false },
+          ],
+        }),
+        config2026,
+        emptyTaxRates,
+      )
+
+      expect(result.vacationCompensation).toBe(0)
+      expect(result.grossSalary).toBe(44800)
+      expect(result.vacationAccrual).toBe(0)
+    })
+
+    it('leaves the calculation as before when omitted', () => {
+      const plain = calculateSalary(makeBasicInput({ lineItems: [row('monthly_salary', 1)] }), config2026, emptyTaxRates)
+      expect(plain.grossSalary).toBe(40000)
+    })
+  })
+
   it('handles line item additions', () => {
     const result = calculateSalary(
       makeBasicInput({

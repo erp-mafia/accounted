@@ -19,6 +19,9 @@
  *   - A line the calculation owns is never added, edited or deleted by hand
  *     (SALARY_LINE_CALCULATED): the next calculation, which every run needs
  *     before booking, would silently undo it (#3185, calculated-line-items.ts).
+ *     On a run whose pay lines are taken as given (external-pay-lines.ts) the
+ *     calculation derives none of the calculated types and no base pay, so
+ *     those types and the payslip's own Grundlön or Timlön are accepted.
  *   - A text row carries words and no money; every other row needs a non-zero
  *     amount of a sign its type can mean, except a vacation row carrying days
  *     (text-rows.ts). A text row is forced to amount 0 and no account, and a
@@ -59,6 +62,7 @@ import { invalidateRunCalculation } from '@/lib/salary/invalidate-calculation'
 import { isBaseSalaryDisplayLine, isBaseSalaryLineType, payslipLineFlags } from '@/lib/salary/line-item-roles'
 import { RUN_COMPUTED_TAX_ACCOUNT_MESSAGE, isRunComputedTaxAccount } from '@/lib/salary/line-account-override'
 import { recordVariableVacationPayKollektivavtal } from '@/lib/salary/sammaloneregeln-kollektivavtal-record'
+import { GIVEN_VACATION_DEDUCTION_MESSAGE, isExternalPayLinesRun } from '@/lib/salary/external-pay-lines'
 import type { SalaryLineItemType } from '@/types'
 import {
   TEXT_ROW_RETYPE_MESSAGE,
@@ -118,15 +122,18 @@ const LINE_COLUMNS =
 /**
  * Verify the run exists in this company and is still a draft.
  * Exported so surfaces that only need the gate (dry-run previews) can reuse it.
+ * Read with every column, so it needs no column that may not exist yet
+ * (external_pay_lines is absent until migration 20261210220000 is applied:
+ * a run whose pay lines are not given).
  */
 export async function assertRunDraft(
   supabase: SupabaseClient,
   companyId: string,
   salaryRunId: string,
-): Promise<PayslipLineResult<{ id: string; status: string }>> {
-  const { data: run, error } = await supabase
+): Promise<PayslipLineResult<{ id: string; status: string; external_pay_lines?: boolean }>> {
+  const { data, error } = await supabase
     .from('salary_runs')
-    .select('id, status')
+    .select('*')
     .eq('id', salaryRunId)
     .eq('company_id', companyId)
     .maybeSingle()
@@ -134,17 +141,17 @@ export async function assertRunDraft(
   if (error) {
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   }
+  const run = data as { id: string; status: string; external_pay_lines?: boolean } | null
   if (!run) {
     return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
   }
-  if ((run as { status: string }).status !== 'draft') {
-    return {
-      ok: false,
-      code: 'SALARY_RUN_LINE_NOT_DRAFT',
-      details: { current_status: (run as { status: string }).status },
-    }
+  if (run.status !== 'draft') {
+    return { ok: false, code: 'SALARY_RUN_LINE_NOT_DRAFT', details: { current_status: run.status } }
   }
-  return { ok: true, data: run as { id: string; status: string } }
+  return {
+    ok: true,
+    data: { id: run.id, status: run.status, external_pay_lines: isExternalPayLinesRun(run) },
+  }
 }
 
 /** Resolve the salary_run_employees row for a target within a run. */
@@ -188,6 +195,7 @@ async function loadLineInRun(
   companyId: string,
   salaryRunId: string,
   lineId: string,
+  externalPayLines: boolean,
 ): Promise<PayslipLineResult<{ line: SalaryLineItemRow; calculated: boolean }>> {
   const { data, error } = await supabase
     .from('salary_line_items')
@@ -217,13 +225,35 @@ async function loadLineInRun(
     source_recurring_line_id,
     ...line
   } = row
-  const calculated = isCalculatedLine({
-    item_type: line.item_type,
-    calculation_source,
-    source_benefit_id,
-    source_recurring_line_id,
-  })
+  const calculated = isCalculatedLine(
+    {
+      item_type: line.item_type,
+      calculation_source,
+      source_benefit_id,
+      source_recurring_line_id,
+    },
+    { externalPayLines },
+  )
   return { ok: true, data: { line: line as SalaryLineItemRow, calculated } }
+}
+
+/**
+ * A negative vacation row on a run whose pay lines are given. The type is
+ * outside the semesterunderlag, so a semesterlöneavdrag or obetald semester
+ * sent this way would leave the procentregeln accrual as if the days were
+ * paid: a semesterlöneavdrag is sent as a negative monthly_salary row and
+ * a monthly employee's obetald semester as a negative unpaid_leave row
+ * (external-pay-lines.ts).
+ * Judged on the row
+ * as it will be stored.
+ */
+function givenVacationDeductionRefusal(
+  external: boolean,
+  row: { item_type?: unknown; amount?: unknown },
+): PayslipLineResult<never> | null {
+  if (!external || row.item_type !== 'vacation') return null
+  if (typeof row.amount !== 'number' || !(roundOre(row.amount) < 0)) return null
+  return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'amount', message: GIVEN_VACATION_DEDUCTION_MESSAGE } }
 }
 
 /** The refusal for a line the calculation owns. */
@@ -348,18 +378,21 @@ export async function createPayslipLine(
     dryRun?: boolean
   },
 ): Promise<PayslipLineResult<SalaryLineItemRow | (Omit<SalaryLineItemRow, 'id' | 'created_at' | 'updated_at'> & { id: null })>> {
-  if (isCalculatedLineType(args.input.item_type)) {
-    return calculatedLineRefusal({ item_type: args.input.item_type })
-  }
-
   const gate = await assertRunDraft(supabase, args.companyId, args.salaryRunId)
   if (!gate.ok) return gate
+  const external = isExternalPayLinesRun(gate.data)
+
+  if (!external && isCalculatedLineType(args.input.item_type)) {
+    return calculatedLineRefusal({ item_type: args.input.item_type })
+  }
 
   const sre = await resolveRunEmployee(supabase, args.companyId, args.salaryRunId, args.target)
   if (!sre.ok) return sre
 
-  const ownBase = await ownBaseSalaryLineRefusal(supabase, args.companyId, sre.data.id, args.input.item_type)
-  if (ownBase) return ownBase
+  if (!external) {
+    const ownBase = await ownBaseSalaryLineRefusal(supabase, args.companyId, sre.data.id, args.input.item_type)
+    if (ownBase) return ownBase
+  }
 
   const input = args.input
   const text = isTextRow(input)
@@ -374,6 +407,8 @@ export async function createPayslipLine(
   if (contentIssue) {
     return { ok: false, code: 'VALIDATION_ERROR', details: { field: contentIssue.field, message: contentIssue.message } }
   }
+  const vacationDeduction = givenVacationDeductionRefusal(external, input)
+  if (vacationDeduction) return vacationDeduction
   // Engångsskatt only on a positive taxable addition of an eligible type;
   // the same rule the DB CHECK enforces, answered here as a 400 with a
   // Swedish reason instead of a 23514.
@@ -492,14 +527,15 @@ export async function updatePayslipLine(
     dryRun?: boolean
   },
 ): Promise<PayslipLineResult<SalaryLineItemRow>> {
-  if (args.patch.item_type !== undefined && isCalculatedLineType(args.patch.item_type)) {
+  const gate = await assertRunDraft(supabase, args.companyId, args.salaryRunId)
+  if (!gate.ok) return gate
+  const external = isExternalPayLinesRun(gate.data)
+
+  if (!external && args.patch.item_type !== undefined && isCalculatedLineType(args.patch.item_type)) {
     return calculatedLineRefusal({ salary_line_item_id: args.lineId, item_type: args.patch.item_type })
   }
 
-  const gate = await assertRunDraft(supabase, args.companyId, args.salaryRunId)
-  if (!gate.ok) return gate
-
-  const loaded = await loadLineInRun(supabase, args.companyId, args.salaryRunId, args.lineId)
+  const loaded = await loadLineInRun(supabase, args.companyId, args.salaryRunId, args.lineId, external)
   if (!loaded.ok) return loaded
   if (loaded.data.calculated) {
     return calculatedLineRefusal({ salary_line_item_id: args.lineId, item_type: loaded.data.line.item_type })
@@ -507,7 +543,7 @@ export async function updatePayslipLine(
   const existing = { data: loaded.data.line }
   // Retyping a row into the payslip's own Grundlön/Timlön (an edit of that
   // row itself keeps its type and is not judged here).
-  if (args.patch.item_type !== undefined && args.patch.item_type !== existing.data.item_type) {
+  if (!external && args.patch.item_type !== undefined && args.patch.item_type !== existing.data.item_type) {
     const ownBase = await ownBaseSalaryLineRefusal(
       supabase,
       args.companyId,
@@ -583,6 +619,10 @@ export async function updatePayslipLine(
   if (contentIssue) {
     return { ok: false, code: 'VALIDATION_ERROR', details: { field: contentIssue.field, message: contentIssue.message } }
   }
+  // Only when the patch touches the type or the amount, like the content rule.
+  const vacationDeduction =
+    'amount' in updates || 'item_type' in updates ? givenVacationDeductionRefusal(external, merged) : null
+  if (vacationDeduction) return vacationDeduction
   const oneOffError = validateOneOffTaxLine(merged)
   if (oneOffError) {
     return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'one_off_tax_percent', message: oneOffError } }
@@ -636,7 +676,13 @@ export async function deletePayslipLine(
   const gate = await assertRunDraft(supabase, args.companyId, args.salaryRunId)
   if (!gate.ok) return gate
 
-  const existing = await loadLineInRun(supabase, args.companyId, args.salaryRunId, args.lineId)
+  const existing = await loadLineInRun(
+    supabase,
+    args.companyId,
+    args.salaryRunId,
+    args.lineId,
+    isExternalPayLinesRun(gate.data),
+  )
   if (!existing.ok) return existing
   if (existing.data.calculated) {
     return calculatedLineRefusal({ salary_line_item_id: args.lineId, item_type: existing.data.line.item_type })

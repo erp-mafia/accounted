@@ -5502,7 +5502,13 @@ export const SalaryLineItemTypeSchema = z.enum([
   'gross_deduction_pension', 'gross_deduction_other',
   'benefit_car', 'benefit_housing', 'benefit_meals', 'benefit_wellness', 'benefit_bike', 'benefit_other',
   'sick_karens', 'sick_day2_14', 'sick_day15_plus',
-  'vab', 'parental_leave', 'vacation', 'semesterersattning',
+  'vab', 'parental_leave',
+  // A tjänstledighet deduction. An ordinary run derives it from the absence
+  // register and refuses it by hand (calculated-line-items.ts); a run whose
+  // pay lines are given (external-pay-lines.ts) is sent it like the other
+  // absence types.
+  'unpaid_leave',
+  'vacation', 'semesterersattning',
   'traktamente_taxfree', 'traktamente_taxable',
   'mileage_taxfree', 'mileage_taxable',
   'expense_reimbursement',
@@ -6244,6 +6250,10 @@ export const CreateSalaryRunSchema = z.object({
   // (dashboard, v1, MCP) gets identical errors.
   deviation_period_start: isoDate.optional(),
   deviation_period_end: isoDate.optional(),
+  // The payslip lines come finished from another system (lib/salary/
+  // external-pay-lines.ts): no pay row is derived and every line is taken as
+  // given. Set at creation only; a correction run inherits it.
+  external_pay_lines: z.boolean().optional(),
 })
 
 // One-click variant for the dashboard route: all fields optional - the route

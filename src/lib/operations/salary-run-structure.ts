@@ -199,11 +199,11 @@ export const salaryRunsEmployeesAdd = defineOperation({
   docs: {
     summary: 'Add an employee to a draft salary run.',
     description:
-      'Attaches an active employee to a draft run: takes a snapshot of their pay configuration (salary type, monthly salary, sysselsättningsgrad, tax table and column) onto the run and seeds the base salary line (Grundlön, or Timlön from hours_worked for an hourly employee). Recalculate the run afterwards. Dry-runnable: the preview is the snapshot the run would take.',
+      'Attaches an active employee to a draft run: takes a snapshot of their pay configuration (salary type, monthly salary, sysselsättningsgrad, tax table and column) onto the run and seeds the base salary line (Grundlön, or Timlön from hours_worked for an hourly employee), except on a run created with external_pay_lines, whose base comes as lines. Recalculate the run afterwards. Dry-runnable: the preview is the snapshot the run would take.',
     useWhen:
       'The run lacks an employee: hired after the run was created, or removed by mistake. Creating a run (gnubok_create_salary_run) already adds every active employee.',
     doNotUseFor:
-      'Changing this month\'s pay for an employee already on the run (gnubok_set_run_salary) or the employee\'s standard pay (gnubok_update_employee).',
+      'Changing this month\'s pay for an employee already on the run (gnubok_set_run_salary; on a run created with external_pay_lines change the Grundlön or Timlön line with gnubok_update_payslip_line instead) or the employee\'s standard pay (gnubok_update_employee).',
     pitfalls: [
       'Draft runs only: SALARY_RUN_EMPLOYEES_NOT_DRAFT once the run has advanced; gnubok_revert_salary_run brings a run in review back to draft.',
       'An employee already on the run is refused with SALARY_RUN_EMPLOYEE_DUPLICATE (details.salary_run_employee_id).',
@@ -278,7 +278,7 @@ export const salaryRunsEmployeesAdd = defineOperation({
         dryRun: true,
         preview: {
           ...snapshot,
-          note: 'Seeds the Grundlön (or Timlön) line. Recalculate the run afterwards.',
+          note: 'Seeds the Grundlön (or Timlön) line, except on a run whose pay lines are given. Recalculate the run afterwards.',
         },
       }
     }
@@ -440,10 +440,10 @@ export const salaryRunsLinesCreate = defineOperation({
     useWhen:
       'A one-off pay component before calculating: a bonus or provision, övertid, traktamente or milersättning, a deduction or förskott, or vacation days taken. Words on this payslip without money (how the salary is built up): item_type text. A bonus or final-settlement semesterersättning that Skatteverket taxes as an engångsbelopp: send one_off_tax_percent with the percentage you verified for the employee.',
     doNotUseFor:
-      'This month\'s base salary (gnubok_set_run_salary: the calculation rebuilds the Grundlön line), absence (gnubok_register_absence: the calculation derives sick, VAB and parental lines), utlägg (gnubok_attach_salary_expense_claims links the claim so booking settles it) or changing a line (gnubok_update_payslip_line).',
+      'This month\'s base salary (gnubok_set_run_salary: the calculation rebuilds the Grundlön line), absence (gnubok_register_absence: the calculation derives sick, VAB and parental lines; on a run created with external_pay_lines both are sent as lines instead), utlägg (gnubok_attach_salary_expense_claims links the claim so booking settles it) or changing a line (gnubok_update_payslip_line).',
     pitfalls: [
       'Draft runs only: SALARY_RUN_LINE_NOT_DRAFT once the run has advanced; gnubok_revert_salary_run brings a run in review back to draft. The employee must be on the run, otherwise SALARY_RUN_EMPLOYEE_NOT_FOUND.',
-      'The calculation owns every sick_*, vab, parental_leave, unpaid_leave, overtime_50, overtime_100 and ob_* line (it rebuilds them from registered absence and from worked hours under the company\'s OB and övertid rules), so those types are refused with SALARY_LINE_CALCULATED. Put a one-off övertid amount on item_type overtime and a one-off OB amount on item_type other.',
+      'The calculation owns every sick_*, vab, parental_leave, unpaid_leave, overtime_50, overtime_100 and ob_* line (it rebuilds them from registered absence and from worked hours under the company\'s OB and övertid rules), so those types are refused with SALARY_LINE_CALCULATED. Put a one-off övertid amount on item_type overtime and a one-off OB amount on item_type other. On a run created with external_pay_lines (the payslip comes finished from another system) the calculation derives no line but the öresavrundning and, under sammalöneregeln, the semesterlön of the rörliga lönedelar paid after the semesterår, or with the final pay (a run whose period end is on or after the employee\'s employment_end: set it before calculating the final pay), which is not sent, so these types are accepted as sent, and so is the employee\'s own Grundlön or Timlön row, which is then the base the run pays. A semesterlöneavdrag (monthly pay under procentregeln) is sent as a negative monthly_salary line; hourly pay has none, since its Timlön lines carry the hours worked only. Obetald semester is sent as a vacation line with vacation_category unpaid and the days only, so the vacation ledger counts them, and for monthly pay also as a negative unpaid_leave line (hourly pay deducts nothing for it). A vacation line is outside the semesterunderlag, so a deduction on it would not lower the underlag and a negative one is refused with VALIDATION_ERROR (details.field amount). No vacation line is priced on such a run: a vacation line without an amount records the days taken only, so send the semesterlön or semestertillägg as its amount. A sent vab or parental_leave deduction (monthly pay; hourly pay on procentregeln sends none) is split by the calculation at the 120-day cap of Semesterlagen 17 a § (counted per intjänandeår as on any run; the law counts 120 days, 180 for a single parent, per intjänandeår for VAB and per child for föräldraledighet), in the share the registered absence lies past them, so register those days as well (:calculate warns about a sent sick, VAB or parental line with no registered day of the kind in the period). For hourly pay the Timlön rows carry the hours worked only: never pay absent hours as Timlön and deduct them (on procentregeln :calculate refuses for hourly pay any negative sick_day2_14, sick_day15_plus, vab or parental_leave line and negative sick_karens lines that together exceed the day 1-14 sjuklön; a positive one, a repaid karensavdrag, is not counted), send the sjuklön (sick_karens, sick_day2_14) for sick hours, the sjuklön on lost OB and overtime on sick_day2_14 lines too, never as an ob_* or overtime line; Accounted adds the registered semesterlönegrundande absence hours at the timlön to the procentregeln underlag itself. Under sammalöneregeln send every fixed monthly pay component (a personligt tillägg or branschvanetillägg included) as a monthly_salary row: other, overtime, OB, bonus and commission rows are rörlig lön, whose semesterlön Accounted accrues and pays after the semesterår or with the final pay. Förmåner and recurring lines registered on the employee are not applied: send them as lines (:calculate warns about a registered one with no sent line of its type). Under sammalöneregeln the semesterlön of the rörliga lönedelar is accrued and paid after the semesterår, or with the final pay, by the calculation as on any run: do not send it, unless a central kollektivavtal has it paid with the salary: then send it as a semesterersattning line with settles_variable_vacation_pay: true.',
       'The flags follow from item_type, so a row means the same whichever door wrote it: there are none to send, and the answer states them. Pay (bonus, commission, overtime, other, correction) is taxed, in the avgiftsunderlag and semestergrundande. Taxed but not semestergrundande: skattepliktig traktamente or milersättning, förmån, semesterersättning, vacation. Skattefri traktamente or milersättning reaches none of the three.',
       'A bruttolöneavdrag carries a negative amount, a positive one is refused with VALIDATION_ERROR: pay handed back is a correction line. A nettolöneavdrag withholds at a negative amount and repays the employee at a positive one, and the calculation warns about a repayment. A skattefri ersättning or a förmån is positive, a negative one is refused.',
       'A 0 kr line is refused with VALIDATION_ERROR (details.field amount), also when the amount rounds to 0 at whole öre: every line but a text row needs a non-zero amount, except a vacation line carrying its days in quantity. For words without money use item_type text.',
@@ -489,8 +489,8 @@ export const salaryRunsLinesCreate = defineOperation({
         'Travel: traktamente_taxfree or traktamente_taxable (quantity = days), mileage_taxfree or mileage_taxable (milersättning, quantity = mil). ' +
         'Deductions: gross_deduction_pension or gross_deduction_other (bruttolöneavdrag); net_deduction_advance (förskott), net_deduction_union, net_deduction_benefit_payment or net_deduction_other (nettolöneavdrag). ' +
         'vacation: semesterdagar taken (quantity = days). benefit_meals (kostförmån at the year\'s schablon per måltid or dag) or benefit_other: a förmån this month only (standing: gnubok_add_employee_benefit). ' +
-        'sick_*, vab, parental_leave, overtime_50, overtime_100 and ob_* are derived from absence and worked hours: ' +
-        'a one-off OB amount goes on other. Not for the base salary (gnubok_set_run_salary; the payslip\'s own Grundlön or Timlön type is refused), absence (gnubok_register_absence) ' +
+        'sick_*, vab, parental_leave, unpaid_leave, overtime_50, overtime_100 and ob_* are derived from absence and worked hours: ' +
+        'a one-off OB amount goes on other (on a run created with external_pay_lines they and the own Grundlön or Timlön type are sent as lines). Not for the base salary on an ordinary run (gnubok_set_run_salary; the payslip\'s own Grundlön or Timlön type is refused there), absence (gnubok_register_absence) ' +
         'or utlägg (gnubok_attach_salary_expense_claims).',
     ),
     description: LINE.description.describe(
@@ -600,14 +600,14 @@ export const salaryRunsLinesDelete = defineOperation({
   docs: {
     summary: 'Delete a payslip line from a draft salary run.',
     description:
-      'Removes one payslip line while the run is a draft. Lines the calculation derives (absence, OB and övertid from worked hours, registered benefits, recurring lines) come back at the next calculation: change their source instead. Dry-runnable.',
+      'Removes one payslip line while the run is a draft. On an ordinary run, lines the calculation derives (absence, OB and övertid from worked hours, registered benefits, recurring lines) are refused: change their source instead. Dry-runnable.',
     useWhen: 'A manual line (bonus, deduction, traktamente) was added by mistake and the run is still a draft.',
     doNotUseFor:
       'Changing a line (gnubok_update_payslip_line), removing an employee from the run (gnubok_remove_salary_run_employee), or suppressing a derived line (fix the absence, worked hours, benefit or recurring line behind it).',
     pitfalls: [
       'Draft runs only: SALARY_RUN_LINE_NOT_DRAFT once the run has advanced; gnubok_revert_salary_run brings a run in review back to draft.',
       'A salary_line_item_id from another run answers SALARY_LINE_NOT_FOUND. The ids are in gnubok_get_payslip (line_items[].salary_line_item_id).',
-      'A line the calculation derives (absence, Övertid 50/100 % and OB rows, förmån and recurring-line rows, the engine\'s semesterersättning and öresavrundning rows) answers SALARY_LINE_CALCULATED: the next calculation would bring it back. Change the source: gnubok_delete_absence, gnubok_set_worked_days, the förmån or the recurring line.',
+      'A line the calculation derives (absence, Övertid 50/100 % and OB rows, förmån and recurring-line rows, the engine\'s semesterersättning and öresavrundning rows) answers SALARY_LINE_CALCULATED: the next calculation would bring it back. Change the source: gnubok_delete_absence, gnubok_set_worked_days, the förmån or the recurring line. On a run created with external_pay_lines no förmån or recurring-line row is derived, so only the öresavrundning row and, under sammalöneregeln, the semesterlön for rörliga lönedelar paid after the semesterår or with the final pay are the calculation\'s; every other line was sent and is deleted like a manual one.',
       'Deleting an utlägg line that gnubok_attach_salary_expense_claims added leaves the claim open: attach it again or repay it another way.',
       'Recalculate the run afterwards (gnubok_calculate_salary_run).',
     ],
@@ -636,7 +636,7 @@ export const salaryRunsLinesDelete = defineOperation({
     name: 'gnubok_delete_payslip_line',
     title: 'Delete Payslip Line',
     description:
-      'Stage deleting one payslip line from a draft salary run (salary_line_item_id from gnubok_get_payslip). Lines the calculation derives (absence, OB, benefits, recurring lines) are refused: change their source. To change a line, use gnubok_update_payslip_line.',
+      'Stage deleting one payslip line from a draft salary run (salary_line_item_id from gnubok_get_payslip). On an ordinary run, lines the calculation derives (absence, OB, benefits, recurring lines) are refused: change their source. To change a line, use gnubok_update_payslip_line.',
     keywords: ['ta bort lönerad', 'radera lönebeskedsrad', 'ta bort bonus', 'ta bort avdrag', 'fel lönerad'],
     stage: {
       pendingType: 'delete_payslip_line',
@@ -659,7 +659,7 @@ export const salaryRunsLinesDelete = defineOperation({
           salary_run_id,
           salary_line_item_id,
           would_delete: true,
-          note: 'A line the calculation derives (absence, OB, benefit, recurring line) comes back at the next calculation.',
+          note: 'On an ordinary run, a line the calculation derives (absence, OB, benefit, recurring line) is refused: change its source.',
         },
       }
     }
@@ -768,7 +768,7 @@ export const salaryRunsCorrect = defineOperation({
     pitfalls: [
       'Only a booked run: any other status is refused with SALARY_RUN_CORRECT_NOT_BOOKED (details.current_status).',
       'Nothing is edited or deleted: each of the run\'s verifikat gets a storno verifikat in the same series on the original date, so a locked period stops the correction with PERIOD_LOCKED before anything is written.',
-      'The correction run is a draft with the roster and lines copied; this posts nothing for it. Edit it (gnubok_add_payslip_line, gnubok_update_payslip_line, gnubok_set_run_salary), then gnubok_calculate_salary_run and gnubok_book_salary_run.',
+      'The correction run is a draft with the roster and lines copied; this posts nothing for it. Edit it (gnubok_add_payslip_line, gnubok_update_payslip_line, gnubok_set_run_salary; a run whose pay lines were given, external_pay_lines, keeps that mark and changes its Grundlön or Timlön line with gnubok_update_payslip_line instead), then gnubok_calculate_salary_run and gnubok_book_salary_run.',
       'A run that is already corrected is refused with SALARY_RUN_ALREADY_CORRECTED and details.correction_run_id: continue in that run.',
       'The original\'s emailed payslip links stop working at once; send the correction run\'s payslips when it is approved.',
       'File the AGI for the period again after the correction run is booked (gnubok_generate_agi): Skatteverket gets the corrected figures, not a difference.',

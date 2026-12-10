@@ -51,3 +51,21 @@ describe('isCalculatedLine', () => {
     expect(isCalculatedLine({ item_type: 'semesterersattning', calculation_source: null })).toBe(false)
   })
 })
+
+describe('isCalculatedLine on a run whose pay lines are given (external-pay-lines.ts)', () => {
+  const given = { externalPayLines: true }
+
+  it('reads the derived types as given lines: such a run derives none of them', () => {
+    for (const type of [...DERIVED_ABSENCE_TYPES, ...DERIVED_PREMIUM_TYPES]) {
+      expect(isCalculatedLine({ item_type: type }, given), type).toBe(false)
+    }
+  })
+
+  it('still owns the rows with a provenance or back-link, and the öresavrundning', () => {
+    expect(isCalculatedLine({ item_type: 'benefit_car', source_benefit_id: 'b-1' }, given)).toBe(true)
+    expect(isCalculatedLine({ item_type: 'net_deduction_union', source_recurring_line_id: 'r-1' }, given)).toBe(true)
+    expect(isCalculatedLine({ item_type: 'semesterersattning', calculation_source: VACATION_COMPENSATION_SOURCE }, given)).toBe(true)
+    expect(isCalculatedLine({ item_type: 'vacation', calculation_source: VACATION_PAY_SOURCE }, given)).toBe(true)
+    expect(isCalculatedLine({ item_type: 'oresavrundning' }, given)).toBe(true)
+  })
+})

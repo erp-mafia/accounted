@@ -308,6 +308,44 @@ describe('runSalaryCalculation: late days carried to the run', () => {
     expect((clean.result as { warnings: string[] }).warnings.join(' ')).not.toContain('handskrivna avdragsraden')
   })
 
+  it('names no hand-typed deduction on a correction whose pay lines are given: the late days deduct nothing there', async () => {
+    const s = scenario({
+      calculate: 'run-2026-11-correction',
+      absences: carried(absence(C, 'emp-anna', LATE_PARENTAL), 'run-2026-11-correction'),
+      runs: [
+        draftRun(C, NOVEMBER, {
+          status: 'corrected',
+          period_year: 2026,
+          period_month: 11,
+          payment_date: '2026-11-25',
+          deviation_period_start: '2026-11-01',
+          deviation_period_end: '2026-11-30',
+          external_pay_lines: true,
+        }),
+        draftRun(C, 'run-2026-11-correction', {
+          period_year: 2026,
+          period_month: 11,
+          payment_date: '2026-11-25',
+          deviation_period_start: '2026-11-01',
+          deviation_period_end: '2026-11-30',
+          is_correction: true,
+          corrects_run_id: NOVEMBER,
+          external_pay_lines: true,
+        }),
+      ],
+    })
+    s.seed.salary_line_items.push(
+      line(C, s.sreId, 'li-hand', { item_type: 'gross_deduction_other', description: 'Löneavdrag föräldraledighet oktober', amount: -30000 }),
+    )
+    const { result, lines, sre } = await calculate(s)
+    expect(result.ok).toBe(true)
+    expect((result as { warnings: string[] }).warnings.join(' ')).not.toContain('handskrivna avdragsraden')
+    // The sent deduction is the only one: no parental_leave row is derived from the late days.
+    expect(lines.filter((li) => li.amount === -30000).map((li) => li.item_type)).toEqual(['gross_deduction_other'])
+    expect(lines.some((li) => li.item_type === 'parental_leave')).toBe(false)
+    expect(sre.gross_salary).toBe(12000)
+  })
+
   it('a correction of November still deducts the days carried to the run it corrects', async () => {
     const s = scenario({
       calculate: 'run-2026-11-correction',
