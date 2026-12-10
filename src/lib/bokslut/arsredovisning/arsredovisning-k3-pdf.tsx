@@ -14,6 +14,7 @@ import {
   PAPER_COPY_CERTIFICATION,
 } from './signature-pages'
 import { SignaturesPdf } from './signatures-pdf'
+import { KONTROLLBALANS_FIXED_SENTENCE, printsFixedKontrollbalansSentence } from './k3-kontrollbalans'
 
 /**
  * K3 årsredovisning PDF template (BFNAR 2012:1).
@@ -316,7 +317,8 @@ export function ArsredovisningK3PDF({
         <PageChrome data={data} pageLabel="Förvaltningsberättelse" />
         <Text style={styles.sectionTitle}>Förvaltningsberättelse</Text>
 
-        <Text style={styles.sectionTitle}>Verksamhet</Text>
+        {/* The taxonomy's heading (VerksamhetenAbstract), as the iXBRL document prints it. */}
+        <Text style={styles.sectionTitle}>Verksamheten</Text>
         <Text style={styles.paragraph}>{data.forvaltningsberattelse.description}</Text>
 
         <Text style={styles.sectionTitle}>Väsentliga händelser under räkenskapsåret</Text>
@@ -329,13 +331,13 @@ export function ArsredovisningK3PDF({
           </View>
         ))}
 
-        {data.forvaltningsberattelse.kontrollbalans_required
-          && !data.k3_forvaltningsberattelse?.some((item) => item.concept === 'Kontrollbalansrakning') && (
+        {printsFixedKontrollbalansSentence(
+          data.forvaltningsberattelse.kontrollbalans_required,
+          data.k3_forvaltningsberattelse,
+        ) && (
           <>
             <Text style={styles.sectionTitle}>Kontrollbalansräkning</Text>
-            <Text style={styles.paragraph}>
-              Kontrollbalansräkning har upprättats under räkenskapsåret enligt ABL 25 kap.
-            </Text>
+            <Text style={styles.paragraph}>{KONTROLLBALANS_FIXED_SENTENCE}</Text>
           </>
         )}
 

@@ -96,7 +96,7 @@ describe('applyK3Disclosures', () => {
       context({
         'pr.varulager': { choice: 'fifo' },
         'fb.externa_faktorer': { applies: true, text: 'Höjda räntor har ökat räntekostnaderna.' },
-        'not.avvikelser': { applies: true, text: 'Skälen för avvikelsen.' },
+        'not.avvikelser': { applies: true, choice: 'grundlaggande_princip', text: 'Skälen för avvikelsen.' },
         'not.handelser_efter_balansdagen': { applies: false },
       }),
       eligibility('smaller'),
@@ -120,6 +120,77 @@ describe('applyK3Disclosures', () => {
       [4, 'Väsentliga händelser efter balansdagen'],
     ])
     expect(value.noter[3].body).toBe('Inga väsentliga händelser har inträffat efter räkenskapsårets slut.')
+  })
+
+  it('carries each principle and note with its taxonomy concept, the text unchanged', () => {
+    const value = report()
+    value.noter[0].conceptTexts = [{ concept: 'RedovisningsVarderingsprinciper', text: 'Årsredovisningen är upprättad enligt K3.' }]
+    applyK3Disclosures(
+      value,
+      context({
+        'pr.varulager': { choice: 'fifo' },
+        'not.avvikelser': { applies: true, choice: 'grundlaggande_princip', text: 'Skälen för avvikelsen.' },
+        'not.handelser_efter_balansdagen': { applies: false },
+      }),
+      eligibility('smaller'),
+      profile,
+      'not_first',
+    )
+    const [principles, avvikelser, medelantal, handelser] = value.noter
+    expect(principles.conceptTexts).toEqual([
+      { concept: 'RedovisningsVarderingsprinciper', text: 'Årsredovisningen är upprättad enligt K3.' },
+      { concept: 'RedovisningsprinciperVarulager', text: expect.stringMatching(/^Varulager: Varulagret värderas/) },
+    ])
+    expect(principles.body).toBe(`Årsredovisningen är upprättad enligt K3.\n\n${principles.conceptTexts?.[1].text}`)
+    expect(avvikelser.concept).toBe('RedovisningsprinciperAvvikelserGrundlaggandePrinciper')
+    expect(avvikelser.body).toBe('Skälen för avvikelsen.')
+    expect(medelantal.concept).toBeUndefined()
+    expect(handelser.concept).toBe('NotVasentligaHandelserRakenskapsaretsSlut')
+  })
+
+  it('prints a deviation from a grundläggande princip with its concept, and no note for one from allmänna råd', () => {
+    const deviation = (choice: string | undefined) => {
+      const value = report()
+      const evaluations = applyK3Disclosures(
+        value,
+        context({
+          'pr.varulager': { choice: 'fifo' },
+          'not.avvikelser': { applies: true, ...(choice ? { choice } : {}), text: 'Skälen för avvikelsen.' },
+        }),
+        eligibility('smaller'),
+        profile,
+        'not_first',
+      )
+      return {
+        evaluation: evaluations.find((e) => e.id === 'not.avvikelser'),
+        note: value.noter.find((note) => note.title === 'Avvikelser från redovisningsprinciper'),
+      }
+    }
+    // ÅRL 5 kap. 5 §: a deviation from a grundläggande princip (ÅRL 2 kap. 4 § andra stycket).
+    const principle = deviation('grundlaggande_princip')
+    expect(principle.note?.concept).toBe('RedovisningsprinciperAvvikelserGrundlaggandePrinciper')
+    expect(principle.note?.body).toBe('Skälen för avvikelsen.')
+    // K3 punkt 1.4 and 1.6: a deviation from allmänna råd stops the document and prints nothing.
+    const fromGuidance = deviation('allmant_rad')
+    expect(fromGuidance.evaluation?.status).toBe('unsupported')
+    expect(fromGuidance.note).toBeUndefined()
+    // Without the choice nothing says which deviation the text is: the note waits for it.
+    const unsaid = deviation(undefined)
+    expect(unsaid.evaluation?.status).toBe('missing')
+    expect(unsaid.note).toBeUndefined()
+  })
+
+  it('takes a note 1 the user rewrote as one part of the general principles concept', () => {
+    const value = report()
+    // The builder's parts no longer make the body: the user's own text replaced it.
+    value.noter[0].conceptTexts = [{ concept: 'RedovisningsprinciperIntakter', text: 'Intäktsredovisning: den genererade texten.' }]
+    applyK3Disclosures(value, context({ 'pr.varulager': { choice: 'fifo' } }), eligibility('smaller'), profile, 'not_first')
+    const principles = value.noter[0]
+    expect(principles.conceptTexts).toEqual([
+      { concept: 'RedovisningsVarderingsprinciper', text: 'Årsredovisningen är upprättad enligt K3.' },
+      { concept: 'RedovisningsprinciperVarulager', text: expect.stringMatching(/^Varulager: /) },
+    ])
+    expect(principles.body).toMatch(/^Årsredovisningen är upprättad enligt K3\.\n\nVarulager: /)
   })
 
   it('evaluates the större list for a större företag and leaves open questions open', () => {

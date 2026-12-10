@@ -62,6 +62,25 @@ export interface NoteEntry {
    * iXBRL document tags the figures from these.
    */
   fixedAssets?: FixedAssetNoteTable[]
+  /**
+   * K3: the taxonomy concept the iXBRL document tags the note's text with,
+   * the disclosure matrix's (disclosures/k3-mindre.ts). Absent on K2 notes
+   * and on the notes the document tags by their kind.
+   */
+  concept?: string
+  /**
+   * K3 note 1: the body as its parts in order (the framework, then each
+   * principle), each with the concept the iXBRL document tags it with. The
+   * body is these texts joined by a blank line (note-concept-texts.ts); once
+   * it no longer is (the user replaced the text), the parts no longer apply.
+   */
+  conceptTexts?: NoteConceptText[]
+}
+
+/** A part of a note's text and the taxonomy concept it is tagged with (null: none, printed untagged). */
+export interface NoteConceptText {
+  concept: string | null
+  text: string
 }
 
 /** One row of the "Avskrivningar" note: a kind of asset and the period it is depreciated over. */

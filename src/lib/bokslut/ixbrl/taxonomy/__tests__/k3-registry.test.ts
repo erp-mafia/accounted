@@ -13,12 +13,23 @@ import { FactWriter } from '../../document/ix'
 describe('taxonomy registry (k3-ab-2021-10-31, rev 2026-08-31)', () => {
   const registry = getRegistry('k3-ab-2021-10-31')
 
-  it('loads with the expected shape and the risbs forms', () => {
+  it('loads with the expected shape, the risbs forms and the race form', () => {
     expect(registry._meta.taxonomy).toBe('k3-ab')
     expect(registry._meta.version).toBe('2021-10-31')
     expect(registry._meta.revision).toBe('2026-08-31')
-    expect(registry._meta.forms).toEqual(['fcd', 'fdr', 'fscie', 'fisbn', 'fbs', 'fcf', 'fdisc', 'fsign'])
+    expect(registry._meta.forms).toEqual(['fcd', 'fdr', 'fscie', 'fisbn', 'fbs', 'fcf', 'fdisc', 'fsign', 'misc-face'])
     expect(registry._meta.conceptCount).toBeGreaterThan(1500)
+  })
+
+  it('holds the tagging status of the race taxonomy (se-misc-base 2017-09-30)', () => {
+    expect(mustGetConcept(registry, 'ArsredovisningEjTaggadInformation')).toMatchObject({
+      ns: 'se-misc-base',
+      dataType: 'xbrli:booleanItemType',
+      periodType: 'duration',
+      kind: 'item',
+      abstract: false,
+      sections: ['misc-face'],
+    })
   })
 
   it('keeps the K2-only concepts out (the six renames)', () => {
@@ -116,10 +127,11 @@ describe('taxonomy registry (k3-ab-2021-10-31, rev 2026-08-31)', () => {
 })
 
 describe('the K3 AB risbs entry point', () => {
-  it('references the K3 risbs schema and the fastställelseintyg', () => {
+  it('references the K3 risbs schema, the race taxonomy and the fastställelseintyg, in the order of K3 example 1', () => {
     expect(getEntryPoint(K3_AB_RISBS_2021_10_31.id)).toBe(K3_AB_RISBS_2021_10_31)
     expect(K3_AB_RISBS_2021_10_31.schemaRefs).toEqual([
       'http://xbrl.taxonomier.se/se/fr/gaap/k3/risbs/2021-10-31/se-k3-risbs-2021-10-31.xsd',
+      'http://xbrl.taxonomier.se/se/fr/misc/race/2017-09-30/se-misc-race-2017-09-30.xsd',
       'http://xbrl.taxonomier.se/se/fr/gaap/coa/rplc/2020-12-01/se-coa-rplc-2020-12-01.xsd',
     ])
     expect(K3_AB_RISBS_2021_10_31.registryId).toBe('k3-ab-2021-10-31')
@@ -130,6 +142,7 @@ describe('the K3 AB risbs entry point', () => {
     const prefixes = new Set(Object.values(registry.concepts).map((concept) => concept.ns))
     for (const prefix of prefixes) expect(K3_AB_RISBS_2021_10_31.namespaces[prefix], prefix).toBeDefined()
     expect(K3_AB_RISBS_2021_10_31.namespaces['se-gaap-ext']).toBe('http://www.taxonomier.se/se/fr/gaap/gaap-ext/2021-10-31')
+    expect(K3_AB_RISBS_2021_10_31.namespaces['se-misc-base']).toBe('http://www.taxonomier.se/se/fr/misc-base/2017-09-30')
   })
 
   it('declares the unit of the entry point the writer was made for', () => {

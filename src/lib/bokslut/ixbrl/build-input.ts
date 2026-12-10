@@ -398,7 +398,8 @@ export async function buildIxbrlInput(
       kontrollbalansrakningUpprattad: pdfData.forvaltningsberattelse.kontrollbalans_required === true,
     },
     // fixedAssets is spread only when the note has it, so the content hash
-    // of a document without the tables does not move.
+    // of a document without the tables does not move. The same for the K3
+    // concepts: a K2 note never carries them.
     noter: pdfData.noter.map((note) => ({
       number: note.number,
       title: note.title,
@@ -407,6 +408,8 @@ export async function buildIxbrlInput(
       ...(note.depreciationPrinciples && note.depreciationPrinciples.length > 0
         ? { depreciationPrinciples: note.depreciationPrinciples }
         : {}),
+      ...(note.concept ? { concept: note.concept } : {}),
+      ...(note.conceptTexts && note.conceptTexts.length > 0 ? { conceptTexts: note.conceptTexts } : {}),
     })),
     disclosures: {
       longTermDebtOverFiveYears:

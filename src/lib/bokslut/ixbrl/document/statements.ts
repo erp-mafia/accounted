@@ -411,7 +411,9 @@ export const K3_BALANSRAKNING_EGET_KAPITAL_SKULDER: StatementNode[] = [
   group(
     'avsattningar',
     section('Avsättningar'),
-    post('Avsättningar för pensioner och liknande förpliktelser enligt lag', 'AvsattningarPensionerLiknandeForpliktelserEnligtLag'),
+    // The row heading of the K3 element list (rev 2026-08-31, sheet
+    // Balansräkning); the K3 PDF prints this list too (statement-rows.ts).
+    post('Avsättningar för pensioner och liknande förpliktelser enligt tryggandelagen', 'AvsattningarPensionerLiknandeForpliktelserEnligtLag'),
     post('Övriga avsättningar för pensioner och liknande förpliktelser', 'OvrigaAvsattningarPensionerLiknandeForpliktelser'),
     post('Avsättningar för uppskjutna skatter', 'UppskjutenSkatteskuld'),
     post('Avsättningar för övriga skatter', 'AvsattningarOvrigSkatt'),

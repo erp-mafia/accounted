@@ -6,6 +6,13 @@
  * Entries that apply to större företag too carry both sizes; the större-only
  * entries (ÅRL 5 kap. 25-48 §§, K3 3.12-3.13, 8.4-8.5, 2.2, ...) are P4's
  * list, added in index.ts with `sizes: ['larger']`.
+ *
+ * `concept` is the concept the iXBRL document tags the printed text with:
+ * the most detailed one the K3 taxonomy has for it (Tillämpningsanvisning
+ * iXBRL §2.3.2). For a principle or a note it is the concept of the K3
+ * element list (rev 2026-08-31, sheet Noter) whose documentation and
+ * references name the same disclosure as the entry's sources; an entry
+ * without one prints untagged.
  */
 import type { ContractRevenueMethod } from '@/lib/bokslut/pagaende-arbeten/calculator'
 import { CONTRACT_REVENUE_METHOD_NAMES, contractRevenueMethodInText } from '@/lib/bokslut/pagaende-arbeten/methods'
@@ -238,6 +245,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'pr.intakter_uppdrag',
     code: 'AR-K3-PRINCIPLES-CONTRACTS',
     title: 'Pågående uppdrag',
+    concept: 'RedovisningsprinciperIntakterTjansteEntreprenaduppdrag',
     sources: ['K3 23.29 b', 'K3 23.31'],
     frameworks: K3,
     sizes: ALL_SIZES,
@@ -277,6 +285,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'pr.varulager',
     code: 'AR-K3-PRINCIPLES-INVENTORY',
     title: 'Varulager',
+    concept: 'RedovisningsprinciperVarulager',
     sources: ['ÅRL 4 kap. 9 §', 'K3 13', 'K3 13.14', 'K3 8.3 andra stycket'],
     frameworks: K3,
     sizes: ALL_SIZES,
@@ -311,6 +320,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'pr.utveckling',
     code: 'AR-K3-PRINCIPLES-DEVELOPMENT',
     title: 'Internt upparbetade immateriella tillgångar',
+    concept: 'RedovisningsprinciperAktiveringInterntUpparbetadeImmateriellaAnlaggningstillgangar',
     sources: ['K3 18.7', 'K3 18.28 kommentar', 'ÅRL 4 kap. 2 §'],
     frameworks: K3,
     sizes: ALL_SIZES,
@@ -348,6 +358,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'pr.goodwill',
     code: 'AR-K3-PRINCIPLES-GOODWILL',
     title: 'Goodwill',
+    concept: 'RedovisningsprinciperAvskrivningImmateriellaAnlaggningstillgangar',
     sources: ['ÅRL 5 kap. 9 §', 'K3 18.20'],
     frameworks: K3,
     sizes: ALL_SIZES,
@@ -362,6 +373,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'pr.bidrag',
     code: 'AR-K3-PRINCIPLES-GRANTS',
     title: 'Offentliga bidrag',
+    concept: 'RedovisningsprinciperOffentligaBidrag',
     sources: ['K3 24.5', 'K3 24.8'],
     frameworks: K3,
     sizes: ALL_SIZES,
@@ -377,6 +389,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'pr.valuta',
     code: 'AR-K3-PRINCIPLES-FX',
     title: 'Fordringar och skulder i utländsk valuta',
+    concept: 'RedovisningsprinciperOmrakningRedovisningsvaluta',
     sources: ['K3 8.3A', 'K3 30.3', 'K3 30.7'],
     frameworks: K3,
     sizes: ALL_SIZES,
@@ -422,22 +435,53 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'not.avvikelser',
     code: 'AR-K3-NOTE-DEPARTURES',
     title: 'Avvikelser från redovisningsprinciper',
-    sources: ['ÅRL 2 kap. 3 § tredje stycket', 'ÅRL 2 kap. 4 § andra stycket', 'ÅRL 5 kap. 5 §'],
+    concept: 'RedovisningsprinciperAvvikelserGrundlaggandePrinciper',
+    // ÅRL 2 kap. 3 § has two stycken; the second is the deviation from
+    // allmänna råd or rekommendationer (riksdagen's consolidated text; K3
+    // chapter 3 quotes it as "andra stycket").
+    sources: ['ÅRL 2 kap. 3 § andra stycket', 'ÅRL 2 kap. 4 § andra stycket', 'ÅRL 5 kap. 5 §', 'K3 1.4', 'K3 1.6'],
     frameworks: K3,
     sizes: ALL_SIZES,
     placement: 'note',
     producer: 'typed',
     question:
-      'Har företaget avvikit från en grundläggande redovisningsprincip (ÅRL 2 kap. 4 §) eller från en bestämmelse för att ge en rättvisande bild?',
-    textLabel: 'Ange skälen för avvikelsen och en bedömning av effekten på ställning och resultat.',
+      'Har företaget avvikit från en grundläggande redovisningsprincip (ÅRL 2 kap. 4 §), till exempel genom kvittning, eller från ett allmänt råd eller en rekommendation (ÅRL 2 kap. 3 § andra stycket)?',
+    // ÅRL 5 kap. 5 §: the reasons for the deviation and an assessment of its
+    // effect on ställning and resultat, and when the deviation is netting,
+    // the gross amounts netted against each other.
+    textLabel:
+      'Ange skälen för avvikelsen och en bedömning av effekten på företagets ställning och resultat. Består avvikelsen i kvittning, ange även de bruttobelopp som har kvittats mot varandra.',
+    // A deviation from a grundläggande princip (ÅRL 2 kap. 4 § andra stycket)
+    // is this note, tagged with the ÅRL 5 kap. 5 § concept of the K3 element
+    // list (rev 2026-08-31, sheet Noter). One from allmänna råd or
+    // rekommendationer (ÅRL 2 kap. 3 § andra stycket) has no place in this
+    // document: K3 punkt 1.4 says the allmänna råd are applied in full, and
+    // punkt 1.6 that a report that does not apply them in full may not say it
+    // is prepared under K3, which Accounted's K3 document always says (the
+    // banner and note 1). An answer stored before the choices existed names
+    // none and is asked again.
+    choices: [
+      { value: 'grundlaggande_princip', label: 'Från en grundläggande redovisningsprincip (ÅRL 2 kap. 4 §)', text: null },
+      { value: 'allmant_rad', label: 'Från ett allmänt råd eller en rekommendation (ÅRL 2 kap. 3 § andra stycket)', text: '' },
+    ],
     applicability: () => 'ask',
+    // Stops the document, as the going-concern answer does. The block follows
+    // the answer: changed to the other deviation or to none, it is gone.
+    unsupported: {
+      code: 'AR-K3-NOTE-DEPARTURES-UNSUPPORTED',
+      message:
+        'En årsredovisning som avviker från K3:s allmänna råd får inte ange att den är upprättad enligt K3 (K3 punkt 1.4 och 1.6), och Accounteds K3-dokument anger alltid det. Upprätta årsredovisningen med redovisningskonsult eller revisor och lämna utkastet som PDF eller SIE-exporten av bokföringen som underlag. Har svaret getts av misstag, ändra det under K3-upplysningar och spara.',
+      when: (_ctx, answer) => answer.applies === true && answer.choice === 'allmant_rad',
+    },
     render: (_ctx, answer) => text(answer),
-    missingMessage: 'Ange om företaget har avvikit från en grundläggande redovisningsprincip (ÅRL 5 kap. 5 §).',
+    missingMessage:
+      'Ange om företaget har avvikit från en grundläggande redovisningsprincip (ÅRL 2 kap. 4 §) eller från ett allmänt råd eller en rekommendation (ÅRL 2 kap. 3 § andra stycket). Vid en avvikelse från en grundläggande redovisningsprincip ska noten ange skälen, en bedömning av effekten på ställning och resultat och, om avvikelsen består i kvittning, de bruttobelopp som har kvittats (ÅRL 5 kap. 5 §).',
   },
   {
     id: 'not.principbyte',
     code: 'AR-K3-NOTE-POLICY-CHANGE',
     title: 'Byte av redovisningsprincip',
+    concept: 'RedovisningsprinciperByteRedovisningsprincip',
     sources: ['K3 10.6', 'K3 10.7', 'ÅRL 3 kap. 5 §', 'ÅRL 5 kap. 7 §'],
     frameworks: K3,
     sizes: ALL_SIZES,
@@ -458,6 +502,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'not.rattelse',
     code: 'AR-K3-NOTE-ERROR-CORRECTION',
     title: 'Rättelse av fel',
+    concept: 'NotRattelseFel',
     sources: ['K3 10.12 tredje stycket', 'K3 10.14'],
     frameworks: K3,
     sizes: ALL_SIZES,
@@ -491,6 +536,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'not.exceptionella_poster',
     code: 'AR-K3-NOTE-EXCEPTIONAL',
     title: 'Exceptionella intäkter och kostnader',
+    concept: 'NotExceptionellaIntakterKostnader',
     sources: ['ÅRL 5 kap. 19 §'],
     frameworks: K3,
     sizes: ALL_SIZES,
@@ -507,6 +553,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'not.arrangemang',
     code: 'AR-K3-NOTE-OFF-BALANCE',
     title: 'Ekonomiska arrangemang som inte redovisas i balansräkningen',
+    concept: 'NotEkonomiskaArrangemangInteRedovisasBalansrakningen',
     sources: ['ÅRL 5 kap. 17 §'],
     frameworks: K3,
     sizes: ALL_SIZES,
@@ -607,6 +654,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'not.uppskrivningsfond',
     code: 'AR-K3-NOTE-REVALUATION-RESERVE',
     title: 'Uppskrivningsfond',
+    concept: 'NotUppskrivningsfond',
     sources: ['ÅRL 5 kap. 11 §', 'K3 6.3 kommentar'],
     frameworks: K3,
     sizes: ALL_SIZES,
@@ -642,6 +690,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'not.narstaende_publikt',
     code: 'AR-K3-NOTE-RELATED-PARTIES',
     title: 'Transaktioner med närstående',
+    concept: 'NotTransaktionerNarstaende',
     sources: ['ÅRL 5 kap. 23 § andra stycket', 'ÅRL 5 kap. 24 §'],
     frameworks: K3,
     sizes: ['smaller'],
@@ -732,6 +781,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'not.forsta_k3_aret',
     code: 'AR-K3-NOTE-FIRST-YEAR',
     title: 'Första gången K3 tillämpas',
+    concept: 'RedovisningsprinciperUpplysningForstaTillampningK3',
     sources: ['K3 35.3', 'K3 35.31', 'K3 35.33', 'BFNAR 2012:4 punkt 3'],
     frameworks: K3,
     sizes: ALL_SIZES,

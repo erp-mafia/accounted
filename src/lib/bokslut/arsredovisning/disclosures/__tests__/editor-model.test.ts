@@ -53,6 +53,25 @@ describe('editableDisclosures', () => {
   })
 })
 
+describe('a blocked answer', () => {
+  it('stays editable with its choices, so an answer given by mistake can be changed', () => {
+    const answer = { applies: true, choice: 'allmant_rad', text: 'Skälen.' }
+    const blocked = evaluateRequirement(DISCLOSURE_REQUIREMENTS.find((r) => r.id === 'not.avvikelser')!, {
+      framework: 'k3',
+      size: 'smaller',
+      facts,
+      answers: { 'not.avvikelser': answer },
+    })
+    expect(blocked.status).toBe('unsupported')
+    expect(editableDisclosures([blocked]).map((e) => e.id)).toEqual(['not.avvikelser'])
+    expect(contentApplies(blocked, answer)).toBe(true)
+    expect(blocked.choices.map((c) => c.value)).toEqual(['grundlaggande_princip', 'allmant_rad'])
+    // The blocked choice takes no text; the other one asks for it.
+    expect(takesText(blocked, answer)).toBe(false)
+    expect(takesText(blocked, { ...answer, choice: 'grundlaggande_princip' })).toBe(true)
+  })
+})
+
 describe('contentApplies and takesText', () => {
   it('opens the text once the user says yes, or straight away when it applies', () => {
     const asked = evaluate('not.handelser_efter_balansdagen')

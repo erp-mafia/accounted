@@ -85,7 +85,11 @@ export interface DisclosureRequirement {
   code: string
   /** The heading (förvaltningsberättelse), note title or principle label, as printed. */
   title: string
-  /** The K3 taxonomy (fdr) concept the printed text is tagged with in iXBRL, where one exists. */
+  /**
+   * The K3 taxonomy concept the printed text is tagged with in iXBRL, where
+   * one exists: the förvaltningsberättelse's (fdr), or the principles' and
+   * notes' (fdisc).
+   */
   concept?: string
   /** The law and the K3 points behind it. */
   sources: readonly string[]

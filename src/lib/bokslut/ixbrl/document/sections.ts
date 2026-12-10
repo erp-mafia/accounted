@@ -7,6 +7,7 @@
  * caller says so (a missing concept fails generation in the FactWriter).
  */
 
+import { currentConceptTexts } from '@/lib/bokslut/arsredovisning/note-concept-texts'
 import { roundOre } from '@/lib/money'
 import { certificateRole } from '../certificate-role'
 import { getConcept, type TaxonomyRegistry } from '../taxonomy/registry'
@@ -15,6 +16,7 @@ import type { FactWriter } from './ix'
 import { periodColumnLabel, unbroken, type Ctx } from './layout'
 import { renderDepreciationPrinciples } from './depreciation-principles'
 import { renderFixedAssetTables } from './fixed-asset-note'
+import { renderConceptTexts, textConceptContext } from './note-concepts'
 import { paginate, printBlock, type PrintBlock, type PrintPage } from './print-model'
 import { renderRevisorspateckning } from './revisorspateckning-section'
 import { el, escapeText, formatSekAbs, paragraphList, paragraphs } from './xml'
@@ -379,7 +381,7 @@ export function renderResultatdisposition(writer: FactWriter, rd: Resultatdispos
 /**
  * Notes. Only the facts the taxonomy defines are tagged (principles,
  * medelantal anställda, the ÅRL 5 kap. disclosures, aktiekapital, the K2
- * anläggningstillgångar tables); every other note body is rendered untagged. A concept the registry does not
+ * anläggningstillgångar tables, a K3 note's own concepts); every other note body is rendered untagged. A concept the registry does not
  * hold leaves its note untagged instead of failing the document.
  *
  * The notes are as long as the company makes them, so they are divided into
@@ -416,6 +418,9 @@ export function renderNotes(
     const isManagementLoans = /^lån till ledande befattningshavare$/i.test(note.title.trim())
     const isAktiekapital = /^aktiekapital$/i.test(note.title.trim())
     const aktiekapitalNot = input.disclosures.aktiekapitalNot ?? null
+    // K3: the concepts the note carries (note-concepts.ts); a K2 note has none.
+    const conceptTexts = currentConceptTexts(note)
+    const conceptContext = note.concept ? textConceptContext(registry, note.concept) : null
     if (note.fixedAssets && note.fixedAssets.length > 0) {
       // The K2 note on anläggningstillgångar: tagged tables per balance
       // sheet post instead of the text body (fixed-asset-note.ts).
@@ -424,6 +429,12 @@ export function renderNotes(
       // The K2 note on avskrivningar: each row a tuple of its post's table
       // of avskrivningsprinciper (depreciation-principles.ts).
       parts.push(...renderDepreciationPrinciples(writer, registry, note.body, note.depreciationPrinciples))
+    } else if (conceptTexts) {
+      // K3 note 1: each principle a fact of its own concept.
+      parts.push(...renderConceptTexts(writer, registry, conceptTexts))
+    } else if (note.concept && conceptContext) {
+      // K3: a note of the disclosure matrix, tagged with the matrix's concept.
+      parts.push(writer.textHtml(note.concept, conceptContext, paragraphs(note.body)))
     } else if (isAktiekapital && aktiekapitalNot) {
       // Same sentence as the PDF note (build-data.ts), with the registered
       // amount tagged: it repeats the BR fact Aktiekapital@balans0, and

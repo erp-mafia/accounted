@@ -125,21 +125,21 @@ const HEADINGS = new Map<string, { font: number; top: number; bottom: number }>(
 
 // ---- reading the generated markup -------------------------------------------
 
-interface Element {
+export interface Element {
   tag: string
   attrs: string
   children: Node[]
 }
-type Node = Element | string
+export type Node = Element | string
 
-const isElement = (node: Node): node is Element => typeof node !== 'string'
+export const isElement = (node: Node): node is Element => typeof node !== 'string'
 
 /**
  * The generator's own markup as a tree. It is well-formed by construction
  * (xml.ts): every attribute is double-quoted and `<`, `>` and `"` never
  * appear unescaped inside one, so tags can be read with one expression.
  */
-function parse(markup: string): Node[] {
+export function parse(markup: string): Node[] {
   const root: Element = { tag: '', attrs: '', children: [] }
   const open: Element[] = [root]
   const token = /<\/([\w:.-]+)\s*>|<([\w:.-]+)((?:\s+[\w:.-]+="[^"]*")*)\s*(\/?)>|([^<]+)/g

@@ -76,6 +76,10 @@ export interface IxbrlNote {
    * before it existed.
    */
   depreciationPrinciples?: import('@/lib/bokslut/arsredovisning/types').DepreciationPrinciple[]
+  /** K3: the concept the note's text is tagged with (NoteEntry.concept). */
+  concept?: string
+  /** K3 note 1: its parts and the concept each is tagged with (NoteEntry.conceptTexts). */
+  conceptTexts?: import('@/lib/bokslut/arsredovisning/types').NoteConceptText[]
 }
 
 export interface IxbrlSigner {

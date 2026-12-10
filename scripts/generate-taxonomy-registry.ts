@@ -33,6 +33,10 @@
  *       period type and abstract come from the concept schemas' element
  *       declarations, labels from their standard Swedish label linkbases,
  *       tuple member order from the tuples' content model.
+ *     - the form of the "race" taxonomy (se-misc-race 2017-09-30, utökad
+ *       information) the K3 document also references, as Bolagsverket's K3
+ *       examples 1 and 3 do: its se-misc-base concepts include the
+ *       tagging status ArsredovisningEjTaggadInformation.
  *     - the same package's se-comp-base-2020-12-01.xsd for the
  *       fastställelseintyg (COA) concepts.
  *
@@ -410,16 +414,23 @@ interface PackageRegistrySpec {
 const K3_FORM = (form: string): string =>
   `se/fr/gaap/k3/form/se-k3-${form}/2021-10-31/se-k3-${form}-2021-10-31-presentation.xml`
 
-/** The forms se-k3-risbs-2021-10-31.xsd imports, in its order. */
+/**
+ * The forms se-k3-risbs-2021-10-31.xsd imports, in its order, then the form
+ * se-misc-race-2017-09-30.xsd imports (se-misc-face): the K3 document
+ * references both entry points, as Bolagsverket's K3 example 1 does.
+ */
 const K3_AB_2021_10_31: PackageRegistrySpec = {
   taxonomy: 'k3-ab',
   version: '2021-10-31',
   revision: '2026-08-31',
   packageFile: 'taxonomi-paket-2026-08-31.zip',
   packageRoot: 'taxonomi-paket-2026-08-31/xbrl.taxonomier.se/',
-  forms: Object.fromEntries(
-    ['fcd', 'fdr', 'fscie', 'fisbn', 'fbs', 'fcf', 'fdisc', 'fsign'].map((form) => [form, K3_FORM(form)]),
-  ),
+  forms: {
+    ...Object.fromEntries(
+      ['fcd', 'fdr', 'fscie', 'fisbn', 'fbs', 'fcf', 'fdisc', 'fsign'].map((form) => [form, K3_FORM(form)]),
+    ),
+    'misc-face': 'se/fr/misc/form/se-misc-face/2017-09-30/se-misc-face-2017-09-30-presentation.xml',
+  },
   schemas: {
     'se-gen-base': {
       xsd: 'se/common/base/se-gen-base/2021-10-31/se-gen-base-2021-10-31.xsd',
@@ -436,6 +447,10 @@ const K3_AB_2021_10_31: PackageRegistrySpec = {
     'se-gaap-ext': {
       xsd: 'se/common/domain/gaap/shared/concept/se-gaap-ext/2021-10-31/se-gaap-ext-2021-10-31.xsd',
       labels: 'se/common/domain/gaap/shared/concept/se-gaap-ext/2021-10-31/se-gaap-ext-2021-10-31-label-std-sv.xml',
+    },
+    'se-misc-base': {
+      xsd: 'se/common/base/se-misc-base/2017-09-30/se-misc-base-2017-09-30.xsd',
+      labels: 'se/common/base/se-misc-base/2017-09-30/se-misc-base-2017-09-30-label-sv.xml',
     },
   },
   compBaseXsd: 'se/common/base/se-comp-base/2020-12-01/se-comp-base-2020-12-01.xsd',
