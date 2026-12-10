@@ -417,24 +417,31 @@ describe('commit_monthly_currency_revaluation: what it refuses to post', () => {
   it.each([
     { name: 'an återföring that names another revaluation', options: { reversalSourceId: randomUUID() }, code: '22023' },
     { name: 'an återföring dated two days after', options: { reversalDate: '2026-07-02' }, code: '22023' },
-    { name: 'a day that is no month end', options: { monthEnd: '2026-06-29' }, code: '22023' },
+    {
+      name: 'a day that is no month end',
+      options: { monthEnd: '2026-06-29' },
+      code: '22023',
+      message: 'FX_MONTHLY_REVALUATION_DATE_INVALID',
+    },
     // The next day lies in the next year, where the database keeps a draft
     // of this year from being dated; dated on the balansdag itself, the
-    // återföring reaches the function, which refuses the balansdag first.
+    // återföring reaches the function, which refuses the balansdag first:
+    // the message tells that refusal from the återföring's (also 22023).
     {
       name: 'the balansdag, which the year-end close values',
       options: { monthEnd: '2026-12-31', reversalDate: '2026-12-31' },
       code: '22023',
+      message: 'FX_MONTHLY_REVALUATION_DATE_INVALID',
     },
     { name: 'an återföring of another amount', options: { reversalAmount: 600 }, code: '23514' },
     { name: 'a revaluation without lines', options: { revaluationLines: false }, code: '23514' },
-  ] satisfies Array<{ name: string; options: PairOptions; code: string }>)(
+  ] satisfies Array<{ name: string; options: PairOptions; code: string; message?: string }>)(
     '$name: refused, both drafts left as they were and no number drawn',
-    async ({ options, code }) => {
+    async ({ options, code, message }) => {
       const seed = await seedCompany()
       const pair = await insertPair(seed, options)
 
-      await expect(commitPair(getPool(), seed, pair)).rejects.toMatchObject({ code })
+      await expect(commitPair(getPool(), seed, pair)).rejects.toMatchObject(message === undefined ? { code } : { code, message })
 
       expect(await pairState(pair)).toEqual(DRAFTS)
       expect(await lastVoucherNumber(seed)).toBe(0)
@@ -478,6 +485,104 @@ describe('commit_monthly_currency_revaluation: what it refuses to post', () => {
       code: '23514',
       message: `Bookkeeping is locked through ${MONTH_END}`,
     })
+    expect(await pairState(pair)).toEqual(DRAFTS)
+    expect(await lastVoucherNumber(seed)).toBe(0)
+  })
+})
+
+describe('commit_monthly_currency_revaluation: a lock date saved during the run', () => {
+  // No trigger reads the lock date when a draft is posted (its trigger fires
+  // on insert and redating only), so the function reads it under a share
+  // lock on the settings row, held until the pair is committed.
+  async function settingsWithoutLockDate(seed: Seed): Promise<void> {
+    await getPool().query(
+      `INSERT INTO public.company_settings (company_id, user_id, bookkeeping_locked_through)
+       VALUES ($1, $2, NULL)
+       ON CONFLICT (company_id) DO UPDATE SET bookkeeping_locked_through = NULL`,
+      [seed.companyId, seed.userId],
+    )
+  }
+
+  const SAVE_LOCK_DATE = `UPDATE public.company_settings SET bookkeeping_locked_through = $2 WHERE company_id = $1`
+
+  async function lockDate(seed: Seed): Promise<string | null> {
+    const { rows } = await getPool().query<{ lock_date: string | null }>(
+      `SELECT bookkeeping_locked_through::text AS lock_date FROM public.company_settings WHERE company_id = $1`,
+      [seed.companyId],
+    )
+    return rows[0]?.lock_date ?? null
+  }
+
+  const settle = <T>(promise: Promise<T>): Promise<T | Error> =>
+    promise.then(
+      (result) => result,
+      (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
+    )
+
+  it('a save between the read of the lock date and the posting waits until the pair is posted', async () => {
+    const seed = await seedCompany()
+    const pair = await insertPair(seed)
+    await settingsWithoutLockDate(seed)
+    const holder = await getClient()
+    const runner = await getClient()
+    const saver = await getClient()
+    try {
+      // The function locks the återföring draft after it has read the lock
+      // date: a hold on that row stops the run between its read and its writes.
+      await holder.query('BEGIN')
+      await holder.query(`SELECT 1 FROM public.journal_entries WHERE id = $1 FOR UPDATE`, [pair.reversal])
+      const runnerPid = await backendPid(runner)
+      const run = settle(commitPair(runner, seed, pair))
+      await waitUntilBlockedOnLock(runnerPid, run)
+
+      // A lock date over the month end, saved in that window, waits.
+      const saverPid = await backendPid(saver)
+      const save = settle(saver.query(SAVE_LOCK_DATE, [seed.companyId, MONTH_END]))
+      await waitUntilBlockedOnLock(saverPid, save)
+
+      await holder.query('ROLLBACK')
+      const outcome = await run
+      if (outcome instanceof Error) throw outcome
+      expect(outcome.rows).toEqual([{ revaluation_voucher_number: 1, reversal_voucher_number: 2 }])
+      const saved = await save
+      if (saved instanceof Error) throw saved
+      expect(saved.rowCount).toBe(1)
+    } finally {
+      await holder.query('ROLLBACK').catch(() => {})
+      holder.release()
+      runner.release()
+      saver.release()
+    }
+
+    // The pair was posted before the lock date took effect, which then stands.
+    expect(await pairState(pair)).toEqual([
+      { status: 'posted', voucher_number: 1 },
+      { status: 'posted', voucher_number: 2 },
+    ])
+    expect(await lockDate(seed)).toBe(MONTH_END)
+  })
+
+  it('a run that meets a save in flight waits for it, reads the saved date and is refused', async () => {
+    const seed = await seedCompany()
+    const pair = await insertPair(seed)
+    await settingsWithoutLockDate(seed)
+    const saver = await getClient()
+    const runner = await getClient()
+    try {
+      await saver.query('BEGIN')
+      await saver.query(SAVE_LOCK_DATE, [seed.companyId, MONTH_END])
+      const runnerPid = await backendPid(runner)
+      const run = settle(commitPair(runner, seed, pair))
+      await waitUntilBlockedOnLock(runnerPid, run)
+
+      await saver.query('COMMIT')
+      expect(await run).toMatchObject({ code: '23514', message: `Bookkeeping is locked through ${MONTH_END}` })
+    } finally {
+      await saver.query('ROLLBACK').catch(() => {})
+      saver.release()
+      runner.release()
+    }
+
     expect(await pairState(pair)).toEqual(DRAFTS)
     expect(await lastVoucherNumber(seed)).toBe(0)
   })

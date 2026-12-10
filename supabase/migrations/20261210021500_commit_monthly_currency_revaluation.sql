@@ -109,10 +109,16 @@ BEGIN
       USING ERRCODE = '23514';
   END IF;
 
+  -- Read under a share lock on the company's settings row, held until this
+  -- transaction ends: no trigger reads the date again when the drafts are
+  -- posted, so without it a lock date saved after this read and before the
+  -- commit would let the pair be posted behind it. A save waits for this
+  -- transaction instead; a save in flight is waited for, and its date read.
   SELECT cs.bookkeeping_locked_through
     INTO v_company_lock_date
     FROM public.company_settings cs
-   WHERE cs.company_id = p_company_id;
+   WHERE cs.company_id = p_company_id
+     FOR SHARE;
 
   IF v_company_lock_date IS NOT NULL AND v_month_end <= v_company_lock_date THEN
     RAISE EXCEPTION 'Bookkeeping is locked through %', v_company_lock_date

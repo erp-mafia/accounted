@@ -93,9 +93,11 @@ const { CannotReverseNonPostedError } = await import('@/lib/bookkeeping/errors')
 /**
  * The PostgREST surface the revaluation and the återföring read, evaluated
  * against the in-memory tables: filters, a head count, paging and the
- * thenable terminal. journal_entries rows carry their lines inline.
+ * thenable terminal. journal_entries rows carry their lines inline. With
+ * `cap`, a request answers at most that many rows, as PostgREST's max-rows
+ * does; `inColumns` collects the columns of every in() filter sent.
  */
-function fakeSupabase() {
+function fakeSupabase(options: { cap?: number; inColumns?: string[] } = {}) {
   return {
     from(table: string) {
       const filters: Array<(r: Row) => boolean> = []
@@ -105,7 +107,9 @@ function fakeSupabase() {
       const resolve = () => {
         const all = matching()
         if (countOnly) return { data: null, count: all.length, error: null }
-        return { data: page ? all.slice(page[0], page[1] + 1) : all, error: null }
+        const [from, to] = page ?? [0, all.length - 1]
+        const last = options.cap === undefined ? to : Math.min(to, from + options.cap - 1)
+        return { data: all.slice(from, last + 1), error: null }
       }
       const builder: Record<string, unknown> = {
         select: (_cols?: string, opts?: { head?: boolean }) => {
@@ -114,8 +118,12 @@ function fakeSupabase() {
         },
         eq: (col: string, val: unknown) => (filters.push((r) => r[col] === val), builder),
         neq: (col: string, val: unknown) => (filters.push((r) => r[col] !== val), builder),
-        in: (col: string, vals: unknown[]) => (filters.push((r) => vals.includes(r[col])), builder),
+        in: (col: string, vals: unknown[]) => (options.inColumns?.push(col), filters.push((r) => vals.includes(r[col])), builder),
         is: (col: string, val: unknown) => (filters.push((r) => (r[col] ?? null) === val), builder),
+        not: (col: string, op: string, val: unknown) => {
+          if (op !== 'is') throw new Error(`fakeSupabase: not.${op} is not modelled`)
+          return (filters.push((r) => (r[col] ?? null) !== val), builder)
+        },
         lte: (col: string, val: string) => (filters.push((r) => r[col] != null && String(r[col]) <= val), builder),
         order: () => builder,
         range: (from: number, to: number) => ((page = [from, to]), builder),
@@ -560,6 +568,27 @@ describe('syncCurrencyRevaluationReversals', () => {
 
     expect(again).toEqual({ posted: [], stornoed: [] })
     expect(entries().filter((e) => e.fiscal_period_id === FY_2026.id)).toHaveLength(1)
+  })
+
+  it("reads every page past PostgREST's row cap: the balansdag revaluation is turned back once, and no month end", async () => {
+    // A thousand month ends booked before the close: more revaluations, and
+    // more återföringar, than one request answers.
+    for (let i = 0; i < 1000; i++) monthEndPair(`month-${String(i).padStart(4, '0')}`, '2025-06-30', 1)
+    await executeCurrencyRevaluation(fakeSupabase() as never, COMPANY, '2025-12-31', FY_2025.id, USER)
+    const inColumns: string[] = []
+    const sb = fakeSupabase({ cap: 1000, inColumns }) as never
+
+    const first = await syncCurrencyRevaluationReversals(sb, COMPANY, USER, FY_2025.id, nextOf(FY_2026))
+    const again = await syncCurrencyRevaluationReversals(sb, COMPANY, USER, FY_2025.id, nextOf(FY_2026))
+
+    expect(first.stornoed).toEqual([])
+    expect(first.posted).toHaveLength(1)
+    expect(first.posted[0]).toMatchObject({ fiscal_period_id: FY_2026.id, entry_date: '2026-01-01' })
+    expect(again).toEqual({ posted: [], stornoed: [] })
+    expect(entries().filter((e) => e.fiscal_period_id === FY_2026.id)).toHaveLength(1)
+    // The återföringar are read by year and kept in code: no list of ids
+    // goes in the request, however many revaluations the year holds.
+    expect(inColumns).not.toContain('source_id')
   })
 
   it('reads one query and resolves no next year when the year holds no revaluation', async () => {

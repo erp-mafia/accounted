@@ -686,19 +686,31 @@ export async function readYearRevaluations(
   companyId: string,
   fiscalPeriodId: string,
 ): Promise<YearRevaluationRow[]> {
+  return readRevaluationPages<YearRevaluationRow>(({ from, to }) =>
+    supabase
+      .from('journal_entries')
+      .select('id, source_id, status, entry_date')
+      .eq('company_id', companyId)
+      .eq('fiscal_period_id', fiscalPeriodId)
+      .eq('source_type', 'currency_revaluation')
+      .in('status', ['posted', 'reversed'])
+      .order('entry_date', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to),
+  )
+}
+
+/**
+ * Every page of a read of currency_revaluation verifikat (fetchAllRows),
+ * each row once. The caller orders by date and then id, a total order, so no
+ * row is skipped or read twice across the pages. A page that cannot be read
+ * throws BookkeepingDatabaseError with the database's SQLSTATE.
+ */
+async function readRevaluationPages<T extends { id: string }>(
+  page: (range: { from: number; to: number }) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+): Promise<T[]> {
   try {
-    return await fetchAllRows<YearRevaluationRow>(({ from, to }) =>
-      supabase
-        .from('journal_entries')
-        .select('id, source_id, status, entry_date')
-        .eq('company_id', companyId)
-        .eq('fiscal_period_id', fiscalPeriodId)
-        .eq('source_type', 'currency_revaluation')
-        .in('status', ['posted', 'reversed'])
-        .order('entry_date', { ascending: true })
-        .order('id', { ascending: true })
-        .range(from, to),
-    { dedupeBy: (row) => row.id })
+    return await fetchAllRows<T>(page, { dedupeBy: (row) => row.id })
   } catch (err) {
     throw new BookkeepingDatabaseError(
       'check_existing_revaluation',
@@ -1058,18 +1070,22 @@ export async function syncCurrencyRevaluationReversals(
   nextPeriod: () => Promise<{ id: string; period_start: string }>,
   options: { linkBasis?: LinkBasisColumns } = {},
 ): Promise<CurrencyRevaluationReversals> {
-  const { data: revaluationData, error: revaluationError } = await supabase
-    .from('journal_entries')
-    .select('id, entry_date, status, lines:journal_entry_lines(account_number, debit_amount, credit_amount, line_description, currency, amount_in_currency)')
-    .eq('company_id', companyId)
-    .eq('fiscal_period_id', closedPeriodId)
-    .eq('source_type', 'currency_revaluation')
-    .is('source_id', null)
-    .in('status', ['posted', 'reversed'])
-  if (revaluationError) {
-    throw new BookkeepingDatabaseError('check_existing_revaluation', revaluationError.message, revaluationError.code)
-  }
-  const revaluations = (revaluationData ?? []) as RevaluationRow[]
+  // Every page of both reads (fetchAllRows), in date and then id order: a
+  // revaluation or an återföring cut off by PostgREST's row cap would leave a
+  // revaluation without its återföring, or post a second one.
+  const revaluations = await readRevaluationPages<RevaluationRow>(({ from, to }) =>
+    supabase
+      .from('journal_entries')
+      .select('id, entry_date, status, lines:journal_entry_lines(account_number, debit_amount, credit_amount, line_description, currency, amount_in_currency)')
+      .eq('company_id', companyId)
+      .eq('fiscal_period_id', closedPeriodId)
+      .eq('source_type', 'currency_revaluation')
+      .is('source_id', null)
+      .in('status', ['posted', 'reversed'])
+      .order('entry_date', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to),
+  )
   if (revaluations.length === 0) return { posted: [], stornoed: [] }
 
   const next = await nextPeriod()
@@ -1081,19 +1097,25 @@ export async function syncCurrencyRevaluationReversals(
   // periodbokslut and gets no other återföring. It is told apart by its
   // återföring of the same year, posted or stornoed: a half left alone is
   // stornoed by the year's revaluation before this runs
-  // (stornoMonthEndHalvesLeftStanding).
-  const { data: reversalData, error: reversalError } = await supabase
-    .from('journal_entries')
-    .select('id, source_id, fiscal_period_id, status')
-    .eq('company_id', companyId)
-    .in('fiscal_period_id', [closedPeriodId, next.id])
-    .eq('source_type', 'currency_revaluation')
-    .in('status', ['posted', 'reversed'])
-    .in('source_id', revaluations.map((r) => r.id))
-  if (reversalError) {
-    throw new BookkeepingDatabaseError('check_existing_revaluation', reversalError.message, reversalError.code)
-  }
-  const reversalRows = (reversalData ?? []) as Array<{ id: string; source_id: string; fiscal_period_id: string; status: string }>
+  // (stornoMonthEndHalvesLeftStanding). Read by the two years and kept here
+  // to the ones that name a revaluation of the year, so the request carries
+  // no list of ids, however many revaluations the year holds.
+  const revaluationIds = new Set(revaluations.map((r) => r.id))
+  const reversalRows = (
+    await readRevaluationPages<{ id: string; source_id: string; fiscal_period_id: string; status: string }>(({ from, to }) =>
+      supabase
+        .from('journal_entries')
+        .select('id, source_id, fiscal_period_id, status')
+        .eq('company_id', companyId)
+        .in('fiscal_period_id', [closedPeriodId, next.id])
+        .eq('source_type', 'currency_revaluation')
+        .in('status', ['posted', 'reversed'])
+        .not('source_id', 'is', null)
+        .order('entry_date', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to),
+    )
+  ).filter((row) => revaluationIds.has(row.source_id))
   const monthEnds = revaluationsTurnedBackInYear([
     ...revaluations.map((r) => ({ id: r.id, source_id: null })),
     ...reversalRows.filter((row) => row.fiscal_period_id === closedPeriodId),
