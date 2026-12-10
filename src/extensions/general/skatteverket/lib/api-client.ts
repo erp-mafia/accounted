@@ -876,6 +876,29 @@ async function sendSkvRequest(
           'SESSION_EXPIRED'
         )
       }
+      if (connectorCode === 'CONNECTOR_COMPANY_MISMATCH') {
+        // The login was opened for another company than this call names (the
+        // company's organisationsnummer changed after the login): a fresh
+        // BankID login from this company binds it to the right one.
+        throw new SkatteverketAuthError(
+          'Inloggningen hos Skatteverket gäller ett annat organisationsnummer än bolagets. Logga in med BankID igen.',
+          'SESSION_EXPIRED'
+        )
+      }
+      if (connectorCode === 'CONNECTOR_COMPANY_DAILY_LIMIT') {
+        throw new SkatteverketAuthError(
+          getErrorEntry('CONNECTOR_COMPANY_DAILY_LIMIT')?.message_sv ?? 'Bolaget har använt dagens anrop. Försök igen i morgon.',
+          'RATE_LIMITED'
+        )
+      }
+      if (connectorCode === 'CONNECTOR_COMPANY_NOT_LISTED' || connectorCode === 'CONNECTOR_PERIOD_ENDED') {
+        // The key does not cover the company, or its paid period is over:
+        // said as it is, not as a wiring fault to look for in the instance.
+        throw new SkatteverketAuthError(
+          getErrorEntry(connectorCode)?.message_sv ?? `Connectorn nekade anropet (${connectorCode}).`,
+          'ACCESS_DENIED'
+        )
+      }
       throw new SkatteverketAuthError(
         `Connectorn nekade anropet (${connectorCode}). Kontrollera instansens ` +
         'connector-nyckel (GNUBOK_CONNECTOR_KEY) och att abonnemanget omfattar ' +

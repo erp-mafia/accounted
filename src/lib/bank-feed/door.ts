@@ -20,6 +20,15 @@
  *      company_features (lib/company-features) admits a company the way a
  *      place on the list does.
  *      Read on every call so a redeploy with a new value needs no restart.
+ *      On a self-hosted installation without Enable Banking credentials of
+ *      its own, an unset switch means `*`: its connector key reads banks
+ *      through Open Payments only (the service does not offer the Enable
+ *      Banking proxy to it, lib/connect/instance/upstreams.ts), so there is
+ *      no other feed to wait for. The key's grants decide which companies
+ *      get in (the companies on the key); a list still narrows it. An
+ *      installation that runs Enable Banking on its own credentials keeps
+ *      the switch off until its operator sets it: own credentials are never
+ *      moved aside by a default.
  *
  * Polling, syncing on the cron and disconnecting a connection that already
  * exists never ask here: a consent a company signed must stay followable and
@@ -29,6 +38,8 @@
 
 import { companyFeatureInTable, companyFeatureOn, envCompanyRollout } from '@/lib/company-features/rollout'
 import { hasCapability, type CapabilityGrantOptions } from '@/lib/entitlements/has-capability'
+import { hasOwnEnableBankingCredentials } from '@/lib/entitlements/own-credentials'
+import { flagEnabled, isSelfHosted } from '@/lib/env/public-flags'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import type { OperationContext } from '@/lib/operations/types'
 import { getBankFeedConnect, type BankFeedConnect } from './connect'
@@ -49,7 +60,23 @@ export type BankFeedPilot = null | 'all' | ReadonlySet<string>
 export function bankFeedPilot(env: BankFeedEnv = process.env): BankFeedPilot {
   const rollout = envCompanyRollout('open_payments_reading', env)
   if (rollout === 'all') return 'all'
-  return rollout.length ? new Set(rollout) : null
+  if (rollout.length) return new Set(rollout)
+  // Unset: off on hosted (Enable Banking stays the feed until an operator
+  // opens the door) and on a self-hosted installation that runs Enable
+  // Banking on its own credentials (its feed is not moved aside by a
+  // default); on for a self-hosted installation without them, which has no
+  // other feed through its connector key.
+  return selfHostedWithoutOwnBankFeed(env) ? 'all' : null
+}
+
+/** The names own Enable Banking credentials go by (lib/entitlements/own-credentials.ts). */
+const OWN_ENABLE_BANKING_ENV = ['ENABLE_BANKING_PRIVATE_KEY_PRODUCTION', 'ENABLE_BANKING_PRIVATE_KEY', 'ENABLE_BANKING_APP_ID_PRODUCTION', 'ENABLE_BANKING_APP_ID'] as const
+
+function selfHostedWithoutOwnBankFeed(env: BankFeedEnv): boolean {
+  // The process environment is read through the two homes of these rules; a
+  // test's own map is read by the same names.
+  if (env === process.env) return isSelfHosted() && !hasOwnEnableBankingCredentials()
+  return flagEnabled(env.NEXT_PUBLIC_SELF_HOSTED) && !OWN_ENABLE_BANKING_ENV.some((name) => Boolean(env[name]))
 }
 
 /** Paid grants only: the seeded trial left out. */

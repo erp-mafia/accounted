@@ -1,5 +1,6 @@
 import { AIS_BASE_PATH, COLLECTIONS_BASE_PATH, DELIVERY_BASE_PATH, PAYMENTS_BASE_PATH } from '@accounted/connect-contract'
 import { getConnectorConfig } from './config'
+import { isSelfHosted } from '@/lib/env/public-flags'
 import {
   hasOwnEnableBankingCredentials,
   hasOwnPeppolCredentials,
@@ -17,8 +18,10 @@ import {
  * connector mode wherever it no longer holds the provider credentials itself
  * (the canary lists below move a few companies at a time before that). A
  * self-host that pastes GNUBOK_CONNECTOR_KEY and leaves
- * ENABLE_BANKING_PRIVATE_KEY / SKATTEVERKET_OAUTH2_CLIENT_ID unset gets routed
- * through Connect.
+ * SKATTEVERKET_OAUTH2_CLIENT_ID unset gets its Skatteverket traffic routed
+ * through Connect; its banks are read through the account information family
+ * (aisConnectorMode), never through the Enable Banking proxy
+ * (bankConnectorMode).
  *
  * Collections and delivery have no own-credentials form at all: the provider
  * code lives only in Connect, so a connector key is the only route
@@ -66,9 +69,21 @@ function isCanary(envName: CanaryEnv, companyId: string | undefined): boolean {
   return Boolean(companyId && canaryCompanies(envName).has(companyId))
 }
 
+/**
+ * Enable Banking through the connector's bank proxy. Hosted Accounted only:
+ * the service does not offer that proxy to a self-hosted installation's key.
+ * Such a key acts only for the companies on its list, and an Enable Banking
+ * session names no company, so nothing there could be held to the list. A
+ * self-hosted installation with a connector key reads its banks through the
+ * account information family instead (aisConnectorMode below,
+ * lib/bank-feed), where every request names the company's
+ * organisationsnummer; Enable Banking stays for an installation's own
+ * credentials (the direct path, when this answers null).
+ */
 export function bankConnectorMode(companyId?: string): ConnectorUpstream | null {
   const cfg = getConnectorConfig()
   if (!cfg) return null
+  if (isSelfHosted()) return null
   if (hasOwnEnableBankingCredentials() && !isCanary('CONNECT_BANK_CANARY_COMPANIES', companyId)) return null
   return { baseUrl: `${cfg.baseUrl}/api/connect/bank`, key: cfg.key }
 }

@@ -182,6 +182,25 @@ describe('skvRequestWithAuth: connector mode', () => {
     }
   })
 
+  // A connector key acts only for the companies on its list, and the broker
+  // says so in its own codes. Each is told as the reason it is: none of them
+  // is a wiring fault to look for in the instance's environment.
+  it.each([
+    ['CONNECTOR_COMPANY_NOT_LISTED', 403, 'ACCESS_DENIED', /bolagslista/],
+    ['CONNECTOR_PERIOD_ENDED', 403, 'ACCESS_DENIED', /betalda period/],
+    ['CONNECTOR_COMPANY_DAILY_LIMIT', 429, 'RATE_LIMITED', /dagens anrop/],
+    ['CONNECTOR_COMPANY_MISMATCH', 403, 'SESSION_EXPIRED', /BankID/],
+  ] as const)('classifies %s (%i) as %s with its own sentence', async (connectorCode, status, code, text) => {
+    mockFetchStatus(status, JSON.stringify({ error: 'refused', code: connectorCode, retryable: false }))
+    const thrown = await skvRequest(fakeSupabase, 'user-1', 'comp-1', 'GET', '/x', AUDIT).then(
+      () => null,
+      (e: unknown) => e,
+    )
+    expect((thrown as SkatteverketAuthError).code).toBe(code)
+    expect((thrown as SkatteverketAuthError).message).toMatch(text)
+    expect((thrown as SkatteverketAuthError).message).not.toMatch(/GNUBOK_CONNECTOR_KEY|SKATTEVERKET_APIGW_CLIENT_ID/)
+  })
+
   it('still maps an upstream SKV body passed through the proxy with the normal rules', async () => {
     // No CONNECTOR_* code → this is Skatteverket answering through the
     // proxy; the pre-connector classification must keep applying.

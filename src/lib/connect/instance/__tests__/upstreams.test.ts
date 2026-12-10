@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import {
+  aisConnectorMode,
   bankConnectorMode,
   paymentsConnectorMode,
   collectionsConnectorMode,
@@ -11,7 +12,7 @@ import {
   hasOwnSkatteverketCredentials,
 } from '../upstreams'
 
-const ENV = ['GNUBOK_CONNECTOR_KEY', 'GNUBOK_CONNECT_URL', 'ENABLE_BANKING_PRIVATE_KEY', 'ENABLE_BANKING_APP_ID', 'ENABLE_BANKING_PRIVATE_KEY_PRODUCTION', 'ENABLE_BANKING_APP_ID_PRODUCTION', 'SKATTEVERKET_OAUTH2_CLIENT_ID', 'SKATTEVERKET_APIGW_CLIENT_ID', 'QVALIA_API_KEY', 'QVALIA_PARTNER_REG_NO', 'CONNECT_BANK_CANARY_COMPANIES', 'CONNECT_SKV_CANARY_COMPANIES'] as const
+const ENV = ['GNUBOK_CONNECTOR_KEY', 'GNUBOK_CONNECT_URL', 'NEXT_PUBLIC_SELF_HOSTED', 'ENABLE_BANKING_PRIVATE_KEY', 'ENABLE_BANKING_APP_ID', 'ENABLE_BANKING_PRIVATE_KEY_PRODUCTION', 'ENABLE_BANKING_APP_ID_PRODUCTION', 'SKATTEVERKET_OAUTH2_CLIENT_ID', 'SKATTEVERKET_APIGW_CLIENT_ID', 'QVALIA_API_KEY', 'QVALIA_PARTNER_REG_NO', 'CONNECT_BANK_CANARY_COMPANIES', 'CONNECT_SKV_CANARY_COMPANIES'] as const
 
 afterEach(() => vi.unstubAllEnvs())
 function clear() {
@@ -44,6 +45,26 @@ describe('connector-mode detection', () => {
     vi.stubEnv('GNUBOK_CONNECTOR_KEY', 'gnubok_ck_x')
     expect(bankConnectorMode()).toEqual({ baseUrl: 'https://connect.accounted.se/api/connect/bank', key: 'gnubok_ck_x' })
     expect(skatteverketConnectorMode()).toEqual({ baseUrl: 'https://connect.accounted.se/api/connect/skv', key: 'gnubok_ck_x' })
+  })
+
+  // The service does not offer its Enable Banking proxy to a self-hosted
+  // installation's key (a session there names no company, so it cannot be
+  // held to the key's company list): such an installation reads banks
+  // through the account information family, and Enable Banking only on its
+  // own credentials.
+  it('never routes Enable Banking through the connector on a self-hosted installation', () => {
+    clear()
+    vi.stubEnv('GNUBOK_CONNECTOR_KEY', 'gnubok_ck_x')
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'true')
+    expect(bankConnectorMode()).toBeNull()
+    expect(bankConnectorMode('c-1')).toBeNull()
+    vi.stubEnv('CONNECT_BANK_CANARY_COMPANIES', 'c-1')
+    expect(bankConnectorMode('c-1')).toBeNull()
+    // Everything else it reaches through the key is unchanged.
+    expect(aisConnectorMode()).toEqual({ baseUrl: 'https://connect.accounted.se/api/connect/ais', key: 'gnubok_ck_x' })
+    expect(skatteverketConnectorMode()).toEqual({ baseUrl: 'https://connect.accounted.se/api/connect/skv', key: 'gnubok_ck_x' })
+    expect(paymentsConnectorMode()).not.toBeNull()
+    expect(peppolConnectorMode()).not.toBeNull()
   })
 
   it('honours GNUBOK_CONNECT_URL and strips a trailing slash', () => {
