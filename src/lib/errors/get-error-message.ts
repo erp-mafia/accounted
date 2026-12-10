@@ -332,13 +332,6 @@ function isDatabaseAuthoredCode(code: string): boolean {
   return code.startsWith('PGRST') || ['22', '23', '42'].includes(code.slice(0, 2))
 }
 
-/**
- * Whether `code` is registered but its entry is not in this runtime yet: in
- * the browser, a code outside FIRST_LOAD_ERROR_CODES in the moment before
- * the registry's sentences have arrived. The caller then answers with the
- * server's own sentence or the fallback chain, never the raw text, and this
- * starts the load, so the next error has them. Always false on the server.
- */
 /** The finance lease register's refusals, each written where it is refused with the lease or the account named. */
 const FINANCE_LEASE_NAMED_REFUSALS: ReadonlySet<string> = new Set([
   'FINANCE_LEASE_START_NOT_BOOKED',
@@ -347,6 +340,13 @@ const FINANCE_LEASE_NAMED_REFUSALS: ReadonlySet<string> = new Set([
   'FINANCE_LEASE_ACCOUNT_VAT',
 ])
 
+/**
+ * Whether `code` is registered but its entry is not in this runtime yet: in
+ * the browser, a code outside FIRST_LOAD_ERROR_CODES in the moment before
+ * the registry's sentences have arrived. The caller then answers with the
+ * server's own sentence or the fallback chain, never the raw text, and this
+ * starts the load, so the next error has them. Always false on the server.
+ */
 function awaitingRegistryText(code: unknown): code is string {
   if (typeof code !== 'string' || !hasErrorEntry(code) || getErrorEntry(code)) return false
   void loadErrorTexts()

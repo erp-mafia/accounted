@@ -1,12 +1,13 @@
 /**
- * pg-real tests for 20261210013127_finance_lease_year_commit.sql: a year of
+ * pg-real tests for 20261210022320_finance_lease_year_commit.sql: a year of
  * the lessee's finansiella leasingavtal is booked in one transaction, and the
  * link to a lease's booked start is the register's own.
  *
  * Pinned here:
  *   - commit_finance_lease_year numbers the start of each new lease and the
  *     year-end adjustment, links each start to its lease and records the
- *     year, all or none;
+ *     year, all or none; a call with nothing to post records no year, so a
+ *     lease added later can still be booked with it;
  *   - a second booking of the year, after the first or at the same time (a
  *     retry, a double click), is refused before any number is drawn;
  *   - it is refused in a year not reported under K3, without the company's
@@ -132,26 +133,38 @@ async function addYear(company: Company, year: number, framework: 'k2' | 'k3'): 
   return id
 }
 
-/** A year with no adjustment and no new lease, booked for another fiscal year than the seeded one. */
-function commitEmptyYear(company: Company, fiscalPeriodId: string) {
-  return getPool().query(COMMIT_SQL, [company.companyId, fiscalPeriodId, '[]', null])
+type Starts = Array<{ lease_id: string; entry_id: string }>
+
+/** A booking of another fiscal year than the seeded one. */
+function commitYear(company: Company, fiscalPeriodId: string, starts: Starts) {
+  return getPool().query(COMMIT_SQL, [company.companyId, fiscalPeriodId, JSON.stringify(starts), null])
+}
+
+/** A lease begun on `startDate` in the fiscal year `fiscalPeriodId`, with its start drafted on that day. */
+async function leaseWithStart(company: Company, fiscalPeriodId: string, startDate: string) {
+  const leaseId = await insertLease(company, { startDate })
+  const entryId = await startDraft({ ...company, fiscalPeriodId }, startDate)
+  return { lease_id: leaseId, entry_id: entryId }
 }
 
 /**
  * A writer deletes the lease (through the delete policy) and books the year
  * in the same session, which withUserContext rolls back afterwards: what was
- * deleted, and the year's record the booking wrote.
+ * deleted, the year's record the booking wrote and the starts it linked.
  */
-async function deleteThenBook(company: Company, leaseId: string, fiscalPeriodId: string) {
+async function deleteThenBook(company: Company, leaseId: string, fiscalPeriodId: string, starts: Starts) {
   await setActiveCompany(company.userId, company.companyId)
   return withUserContext(company.userId, async (client) => {
     const deleted = (await client.query(`DELETE FROM public.finance_leases WHERE id = $1`, [leaseId])).rowCount
-    await client.query(COMMIT_SQL, [company.companyId, fiscalPeriodId, '[]', null])
+    await client.query(COMMIT_SQL, [company.companyId, fiscalPeriodId, JSON.stringify(starts), null])
     const { rows } = await client.query(
       `SELECT journal_entry_id FROM public.finance_lease_postings WHERE company_id = $1 AND fiscal_period_id = $2`,
       [company.companyId, fiscalPeriodId],
     )
-    return { deleted, record: rows[0] ?? null }
+    const linked = await client.query(`SELECT initial_entry_id FROM public.finance_leases WHERE id = ANY($1::uuid[])`, [
+      starts.map((start) => start.lease_id),
+    ])
+    return { deleted, record: rows[0] ?? null, linked: linked.rows.map((row) => row.initial_entry_id) }
   })
 }
 
@@ -341,11 +354,16 @@ describe('commit_finance_lease_year', () => {
     expect(await claimOf(company)).toBeNull()
   })
 
-  it('records a year with no adjustment and no new lease', async () => {
+  it('records no year for a call with nothing to post, so a lease added later can be booked with the year', async () => {
     const company = await k3Company()
     const { rows } = await commit(company, [], null)
     expect(rows).toEqual([])
+    expect(await claimOf(company)).toBeNull()
+
+    const added = await leaseWithStart(company, company.fiscalPeriodId, '2026-06-01')
+    expect((await commit(company, [added], null)).rows).toEqual([{ entry_id: added.entry_id, voucher_number: 1 }])
     expect(await claimOf(company)).toEqual({ journal_entry_id: null })
+    expect(await startLinkOf(added.lease_id)).toBe(added.entry_id)
   })
 
   it('books for a writing member and refuses a viewer', async () => {
@@ -432,25 +450,32 @@ describe('a lease the register can never book', () => {
     const company = await k3Company()
     await addYear(company, 2025, 'k2')
     const leaseId = await insertLease(company, { startDate: '2025-06-01' })
+    const added = await leaseWithStart(company, company.fiscalPeriodId, '2026-01-01')
 
-    await expect(commit(company, [], null)).rejects.toMatchObject({ code: 'PT409', message: 'FINANCE_LEASE_STALE' })
+    await expect(commit(company, [added], null)).rejects.toMatchObject({ code: 'PT409', message: 'FINANCE_LEASE_STALE' })
     expect(await claimOf(company)).toBeNull()
 
-    expect(await deleteThenBook(company, leaseId, company.fiscalPeriodId)).toEqual({
+    expect(await deleteThenBook(company, leaseId, company.fiscalPeriodId, [added])).toEqual({
       deleted: 1,
       record: { journal_entry_id: null },
+      linked: [added.entry_id],
     })
   })
 
   it('began in a year booked without it: it stops the next year until a writer deletes it', async () => {
     const company = await k3Company()
-    await commit(company, [], null)
+    await commit(company, [await leaseWithStart(company, company.fiscalPeriodId, '2026-01-01')], null)
     const next = await addYear(company, 2027, 'k3')
     const leaseId = await insertLease(company, { startDate: '2026-06-01' })
+    const added = await leaseWithStart(company, next, '2027-01-01')
 
-    await expect(commitEmptyYear(company, next)).rejects.toMatchObject({ code: 'PT409', message: 'FINANCE_LEASE_STALE' })
+    await expect(commitYear(company, next, [added])).rejects.toMatchObject({ code: 'PT409', message: 'FINANCE_LEASE_STALE' })
 
-    expect(await deleteThenBook(company, leaseId, next)).toEqual({ deleted: 1, record: { journal_entry_id: null } })
+    expect(await deleteThenBook(company, leaseId, next, [added])).toEqual({
+      deleted: 1,
+      record: { journal_entry_id: null },
+      linked: [added.entry_id],
+    })
   })
 })
 
@@ -464,7 +489,7 @@ describe('the record of a booked year', () => {
     expect(await claimOf(company)).toBeNull()
 
     // The year still books, and the writer still reads that it is booked.
-    await commit(company, [], null)
+    await commit(company, [await leaseWithStart(company, company.fiscalPeriodId, '2026-01-01')], null)
     const seen = await withUserContext(company.userId, async (client) =>
       (await client.query(`SELECT id FROM public.finance_lease_postings WHERE company_id = $1`, [company.companyId])).rowCount)
     expect(seen).toBe(1)

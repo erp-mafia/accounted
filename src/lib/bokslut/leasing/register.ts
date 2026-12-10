@@ -36,11 +36,12 @@ import { draftFinanceLeasesYearEnd, financeLeaseYearEndLines } from './posting'
  * all in one transaction, so a retry or a double click books nothing twice.
  *
  * A lease the register can never book is refused by name, at registration
- * and at the booking of a later year: one that began before the first K3
- * year (it is taken up at the transition to K3, BFNAR 2012:1 punkt 35.9 a
- * and 35.28, which this register does not book) and one that began in a year
- * the register booked without it. A lease whose start is not booked is in no
- * verifikat and can be deleted, so it never blocks the others.
+ * and at the booking of a later year: one that began in a year not reported
+ * under K3, or before the books (it belongs to the change to K3, which this
+ * register does not book), and one that began in a year the register booked
+ * without it. A lease whose start is not booked is in no verifikat and can be
+ * deleted, so it never blocks the others. A booking with nothing to post
+ * records no year.
  */
 
 export interface FinanceLeaseRow {
@@ -178,24 +179,68 @@ const deleteToGoOn = (named: ReturnType<typeof namedLeases>): FinanceLeaseMessag
 })
 
 /**
- * K3 is applied from the transition: a lease running then is taken up in the
+ * A lease that began before the first K3 year in the books. The first time a
+ * company applies K3, a lease running at the transition is taken up in the
  * ingångsbalansräkning (BFNAR 2012:1 punkt 35.9 a), and one reported as
  * operational before may be valued there at its remaining value under the
- * agreement (punkt 35.28). The register books a lease's start on its start
- * date in a K3 year, so it never books such a lease.
+ * agreement (punkt 35.28).
  */
-function startedBeforeK3Messages(names: readonly string[], when: 'register' | 'book'): FinanceLeaseMessages {
+function firstTransitionMessages(names: readonly string[]): FinanceLeaseMessages {
   const named = namedLeases(names)
-  const next = when === 'book' ? deleteToGoOn(named) : { sv: '', en: '' }
   return {
     sv:
       `${named.sv} började före det första räkenskapsåret enligt K3 i bokföringen och bokförs inte av leasingregistret. ` +
-      'Ett finansiellt leasingavtal som löper vid övergången till K3 tas upp i ingångsbalansräkningen (BFNAR 2012:1 punkt 35.9 a och 35.28).' +
-      next.sv,
+      'Första gången ett företag tillämpar K3 tas ett finansiellt leasingavtal som löper vid övergången upp i ingångsbalansräkningen ' +
+      '(BFNAR 2012:1 punkt 35.9 a), och ett avtal som tidigare redovisats som operationellt får där värderas till det återstående värde ' +
+      'det har enligt avtalet vid övergången (punkt 35.28).',
     en:
       `${named.en} began before the first financial year under K3 in the books and ${named.enIs} not booked by the lease register. ` +
-      'A finance lease running at the transition to K3 is taken up in the opening balance sheet (BFNAR 2012:1 paragraphs 35.9 a and 35.28).' +
-      next.en,
+      'The first time a company applies K3, a finance lease running at the transition is taken up in the opening balance sheet ' +
+      '(BFNAR 2012:1 paragraph 35.9 a), and one reported as an operating lease before may be valued there at its remaining value ' +
+      'under the agreement at the transition (paragraph 35.28).',
+  }
+}
+
+/**
+ * A lease that began in a year not reported under K3, after a K3 year in the
+ * books. A company that applies K3 again after a period under another
+ * framework does not apply chapter 35 a second time (BFNAR 2012:1 punkt 35.1
+ * andra stycket); it applies the rules on byte av redovisningsprincip in
+ * chapter 10 (the kommentar to punkt 35.1).
+ */
+function returnToK3Messages(names: readonly string[]): FinanceLeaseMessages {
+  const named = namedLeases(names)
+  return {
+    sv:
+      `${named.sv} började under ett räkenskapsår som inte redovisas enligt K3, efter ett räkenskapsår enligt K3 i bokföringen, ` +
+      'och bokförs inte av leasingregistret. Ett företag som åter tillämpar K3 efter en period med annan normgivning tillämpar inte ' +
+      'kapitel 35 en gång till (BFNAR 2012:1 punkt 35.1 andra stycket) utan reglerna om byte av redovisningsprincip i kapitel 10 ' +
+      '(kommentaren till punkt 35.1).',
+    en:
+      `${named.en} began in a financial year not reported under K3, after a financial year under K3 in the books, ` +
+      `and ${named.enIs} not booked by the lease register. A company that applies K3 again after a period under another framework ` +
+      'does not apply chapter 35 a second time (BFNAR 2012:1 paragraph 35.1, second subparagraph) but the rules on changes in ' +
+      'accounting policies in chapter 10 (the comment on paragraph 35.1).',
+  }
+}
+
+/**
+ * The register books a lease's start on its start date in a K3 year, so it
+ * never books one that began outside the K3 years: that lease belongs to the
+ * change to K3, the first transition or a return, whichever the books show.
+ */
+function startedBeforeK3Messages(
+  leases: { first: readonly string[]; again: readonly string[] },
+  when: 'register' | 'book',
+): FinanceLeaseMessages {
+  const parts = [
+    ...(leases.first.length > 0 ? [firstTransitionMessages(leases.first)] : []),
+    ...(leases.again.length > 0 ? [returnToK3Messages(leases.again)] : []),
+  ]
+  const next = when === 'book' ? deleteToGoOn(namedLeases([...leases.first, ...leases.again])) : { sv: '', en: '' }
+  return {
+    sv: parts.map((part) => part.sv).join(' ') + next.sv,
+    en: parts.map((part) => part.en).join(' ') + next.en,
   }
 }
 
@@ -303,14 +348,16 @@ function accountsOf(lines: readonly LeaseLine[]): string[] {
 }
 
 /** Where a lease's start date falls, as the register can book a start there. */
-type StartYear = 'before_k3' | 'booked' | 'open' | 'later'
+type StartYear = 'before_first_k3' | 'before_k3_again' | 'booked' | 'open' | 'later'
 
 /**
  * The fiscal year of each start date, as the register sees it: a year
- * reported under K3 that it has booked ('booked') or not ('open'); a date in
- * a year not reported under K3, or before every year in the books
- * ('before_k3'); or after every year in the books ('later', its year is not
- * set up yet).
+ * reported under K3 that it has booked ('booked') or not ('open'); after
+ * every year in the books ('later', its year is not set up yet); or outside
+ * the K3 years, in a year not reported under K3 or before the books. There
+ * the books tell the two changes to K3 apart: no K3 year ended before the
+ * date ('before_first_k3', the first transition as far as the books show),
+ * or one did ('before_k3_again', a return to K3).
  */
 async function startYearsOf(
   supabase: SupabaseClient,
@@ -333,19 +380,32 @@ async function startYearsOf(
   const booked = new Set(((postings ?? []) as Array<{ fiscal_period_id: string }>).map((p) => p.fiscal_period_id))
   const lastDay = years.length > 0 ? years[years.length - 1].period_end : null
   const frameworks = new Map<string, AccountingFramework>()
+  const frameworkOf = async (yearId: string): Promise<AccountingFramework> => {
+    let framework = frameworks.get(yearId)
+    if (!framework) {
+      framework = await frameworkForYear(supabase, companyId, yearId)
+      frameworks.set(yearId, framework)
+    }
+    return framework
+  }
+  const outsideK3 = async (date: string): Promise<StartYear> => {
+    for (const year of years) {
+      if (year.period_end < date && (await frameworkOf(year.id)) === 'k3') return 'before_k3_again'
+    }
+    return 'before_first_k3'
+  }
   const result = new Map<string, StartYear>()
   for (const date of new Set(dates)) {
     const year = years.find((p) => p.period_start <= date && date <= p.period_end)
     if (!year) {
-      result.set(date, lastDay === null || date > lastDay ? 'later' : 'before_k3')
+      result.set(date, lastDay === null || date > lastDay ? 'later' : await outsideK3(date))
       continue
     }
-    let framework = frameworks.get(year.id)
-    if (!framework) {
-      framework = await frameworkForYear(supabase, companyId, year.id)
-      frameworks.set(year.id, framework)
+    if ((await frameworkOf(year.id)) !== 'k3') {
+      result.set(date, await outsideK3(date))
+      continue
     }
-    result.set(date, framework !== 'k3' ? 'before_k3' : booked.has(year.id) ? 'booked' : 'open')
+    result.set(date, booked.has(year.id) ? 'booked' : 'open')
   }
   return result
 }
@@ -359,11 +419,12 @@ export async function createFinanceLease(
   // A lease the register could never book is not taken in, so it cannot
   // stop a later year.
   const startYear = (await startYearsOf(supabase, companyId, [input.start_date])).get(input.start_date)
-  if (startYear === 'before_k3') {
+  if (startYear === 'before_first_k3' || startYear === 'before_k3_again') {
+    const leases = startYear === 'before_first_k3' ? { first: [input.name], again: [] } : { first: [], again: [input.name] }
     throw new FinanceLeaseError(
       'FINANCE_LEASE_STARTED_BEFORE_K3',
       { leases: [input.name] },
-      startedBeforeK3Messages([input.name], 'register'),
+      startedBeforeK3Messages(leases, 'register'),
     )
   }
   if (startYear === 'booked') {
@@ -471,8 +532,8 @@ export interface BookFinanceLeaseYearResult {
 /**
  * A lease that began before the year without its start booked stops the
  * year, by name, with what to do: book that earlier year first, or, when the
- * register can never book the start (before the first K3 year, or in a year
- * it booked without the lease), delete the lease.
+ * register can never book the start (outside the K3 years, or in a year it
+ * booked without the lease), delete the lease.
  */
 async function refuseEarlierStarts(
   supabase: SupabaseClient,
@@ -481,9 +542,13 @@ async function refuseEarlierStarts(
 ): Promise<never> {
   const years = await startYearsOf(supabase, companyId, leases.map((row) => row.start_date))
   const named = (kind: StartYear) => leases.filter((row) => years.get(row.start_date) === kind).map((row) => row.name)
-  const beforeK3 = named('before_k3')
-  if (beforeK3.length > 0) {
-    throw new FinanceLeaseError('FINANCE_LEASE_STARTED_BEFORE_K3', { leases: beforeK3 }, startedBeforeK3Messages(beforeK3, 'book'))
+  const outsideK3 = { first: named('before_first_k3'), again: named('before_k3_again') }
+  if (outsideK3.first.length + outsideK3.again.length > 0) {
+    throw new FinanceLeaseError(
+      'FINANCE_LEASE_STARTED_BEFORE_K3',
+      { leases: [...outsideK3.first, ...outsideK3.again] },
+      startedBeforeK3Messages(outsideK3, 'book'),
+    )
   }
   const inBookedYear = named('booked')
   if (inBookedYear.length > 0) {
@@ -500,7 +565,7 @@ async function refuseEarlierStarts(
  * K3, for a year already booked, for a lease that began before the year
  * without its start booked, and for a verifikat line on an account a
  * momsruta reads. The verifikat are drafted here and committed together by
- * commit_finance_lease_year.
+ * commit_finance_lease_year. A year with nothing to post is not recorded.
  */
 export async function bookFinanceLeaseYear(
   supabase: SupabaseClient,
@@ -606,6 +671,10 @@ export async function bookFinanceLeaseYear(
       periodEnd: period.period_end,
       leases: yearEndLeases.map(({ input }) => input),
     })
+
+    // Nothing to post records no year: the record stops a second posting,
+    // and an empty one would shut the year to a lease added later.
+    if (drafts.length === 0 && !yearEnd) return { initialEntries: [], yearEndEntry: null }
 
     // The year, the starts and their links, and the year-end verifikat in one
     // transaction: a second booking of the year (a retry, a double click) is

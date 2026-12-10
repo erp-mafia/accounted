@@ -214,9 +214,12 @@ export function FinanceLeaseRegister() {
     const body = await res.json().catch(() => ({}))
     if (!res.ok) return fail(t('book_failed'), body)
     const vouchers: Voucher[] = [...(body.data?.initial_entries ?? []), ...(body.data?.year_end_entry ? [body.data.year_end_entry] : [])]
-    toast({
-      title: vouchers.length > 0 ? t('book_done', { vouchers: vouchers.map((v) => formatVoucher(v)).join(', ') }) : t('book_nothing'),
-    })
+    // Nothing to book leaves the year unbooked, open to a lease added later.
+    toast(
+      vouchers.length > 0
+        ? { title: t('book_done', { vouchers: vouchers.map((v) => formatVoucher(v)).join(', ') }) }
+        : { title: t('book_nothing'), description: t('book_nothing_description') },
+    )
     await load()
   }
 

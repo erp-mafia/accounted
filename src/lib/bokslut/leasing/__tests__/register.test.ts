@@ -66,9 +66,26 @@ const vatAccounts = (own: Record<string, string> = {}) =>
     explicitAccounts: new Set<string>(),
   }) as never
 
-/** 2025 reported under K2, every later year under K3. */
-const k2Until2025 = () =>
+/** The same with 2024 before them, for a company back on K3 after a K2 year. */
+const YEARS_FROM_2024 = [{ id: 'period-a', period_start: '2024-01-01', period_end: '2024-12-31' }, ...YEARS]
+
+/** 2025 reported under K2, every other year under K3. */
+const k2In2025 = () =>
   vi.mocked(frameworkForYear).mockImplementation(async (_supabase, _company, periodId) => (periodId === 'period-0' ? 'k2' : 'k3'))
+
+/** The first transition to K3, as the register words it for a lease named Grävmaskin. */
+const FIRST_TRANSITION_SV =
+  'Leasingavtalet Grävmaskin började före det första räkenskapsåret enligt K3 i bokföringen och bokförs inte av leasingregistret. ' +
+  'Första gången ett företag tillämpar K3 tas ett finansiellt leasingavtal som löper vid övergången upp i ingångsbalansräkningen ' +
+  '(BFNAR 2012:1 punkt 35.9 a), och ett avtal som tidigare redovisats som operationellt får där värderas till det återstående värde ' +
+  'det har enligt avtalet vid övergången (punkt 35.28).'
+
+/** A return to K3 after a K2 year, as the register words it for a lease named Grävmaskin. */
+const RETURN_TO_K3_SV =
+  'Leasingavtalet Grävmaskin började under ett räkenskapsår som inte redovisas enligt K3, efter ett räkenskapsår enligt K3 i bokföringen, ' +
+  'och bokförs inte av leasingregistret. Ett företag som åter tillämpar K3 efter en period med annan normgivning tillämpar inte ' +
+  'kapitel 35 en gång till (BFNAR 2012:1 punkt 35.1 andra stycket) utan reglerna om byte av redovisningsprincip i kapitel 10 ' +
+  '(kommentaren till punkt 35.1).'
 
 let mock: ReturnType<typeof createQueuedMockSupabase>
 
@@ -98,9 +115,9 @@ function bookingOf(period: typeof PERIOD, rows: FinanceLeaseRow[]) {
 }
 
 /** The same for 2027, then the years and the booked years read for the leases that began before it unbooked. */
-function booking2027WithEarlier(rows: FinanceLeaseRow[], bookedYears: string[] = []) {
+function booking2027WithEarlier(rows: FinanceLeaseRow[], bookedYears: string[] = [], years = YEARS) {
   bookingOf(PERIOD_2027, rows)
-  mock.enqueueMany([{ data: YEARS }, { data: bookedYears.map((id) => ({ fiscal_period_id: id })) }])
+  mock.enqueueMany([{ data: years }, { data: bookedYears.map((id) => ({ fiscal_period_id: id })) }])
 }
 
 async function refusal(promise: Promise<unknown>): Promise<FinanceLeaseError> {
@@ -204,6 +221,15 @@ describe('bookFinanceLeaseYear', () => {
     ])
   })
 
+  it.each([
+    ['no lease begins by its end', [lease({ start_date: '2027-03-01' })]],
+    ['its only lease ended before it', [lease({ start_date: '2020-01-01', initial_entry_id: 'entry-0' })]],
+  ])('records no year when there is nothing to post (%s), so a lease added later can still be booked', async (_why, rows) => {
+    bookingOf(PERIOD, rows)
+    await expect(book()).resolves.toEqual({ initialEntries: [], yearEndEntry: null })
+    expectNothingDrafted()
+  })
+
   it.each(['FINANCE_LEASE_YEAR_ALREADY_POSTED', 'FINANCE_LEASE_NOT_K3', 'FINANCE_LEASE_NOT_ENABLED', 'FINANCE_LEASE_STALE'] as const)(
     'answers the database refusing the year (%s) with that code',
     async (reason) => {
@@ -234,22 +260,57 @@ describe('bookFinanceLeaseYear and a lease that began before the year without it
   it.each([
     ['in a year reported under K2', '2025-06-01'],
     ['before every year in the books', '2024-03-01'],
-  ])('refuses one that began before the first K3 year (%s), by name, and says where it is taken up', async (_where, startDate) => {
-    k2Until2025()
+  ])('refuses one that began before the first K3 year (%s), by name, with the first transition (35.9 a, 35.28)', async (_where, startDate) => {
+    k2In2025()
     booking2027WithEarlier([lease({ start_date: startDate })])
     const error = await refusal(book2027())
     expect(error).toMatchObject({ code: 'FINANCE_LEASE_STARTED_BEFORE_K3', details: { leases: ['Grävmaskin'] } })
-    expect(error.messages?.sv).toBe(
-      'Leasingavtalet Grävmaskin började före det första räkenskapsåret enligt K3 i bokföringen och bokförs inte av leasingregistret. ' +
-        'Ett finansiellt leasingavtal som löper vid övergången till K3 tas upp i ingångsbalansräkningen (BFNAR 2012:1 punkt 35.9 a och 35.28). ' +
-        'Ta bort avtalet ur registret, så kan övriga avtal bokföras.',
-    )
+    expect(error.messages?.sv).toBe(`${FIRST_TRANSITION_SV} Ta bort avtalet ur registret, så kan övriga avtal bokföras.`)
     expect(error.messages?.en).toBe(
       'The lease Grävmaskin began before the first financial year under K3 in the books and is not booked by the lease register. ' +
-        'A finance lease running at the transition to K3 is taken up in the opening balance sheet (BFNAR 2012:1 paragraphs 35.9 a and 35.28). ' +
-        'Delete it from the register, so the other leases can be booked.',
+        'The first time a company applies K3, a finance lease running at the transition is taken up in the opening balance sheet ' +
+        '(BFNAR 2012:1 paragraph 35.9 a), and one reported as an operating lease before may be valued there at its remaining value ' +
+        'under the agreement at the transition (paragraph 35.28). Delete it from the register, so the other leases can be booked.',
     )
+    expect(error.messages?.sv).not.toContain('35.1 ')
     expectNothingDrafted()
+  })
+
+  it('refuses one that began in a K2 year after a K3 year, by name, with the return to K3 (35.1, not chapter 35)', async () => {
+    k2In2025()
+    booking2027WithEarlier([lease({ start_date: '2025-06-01' })], [], YEARS_FROM_2024)
+    const error = await refusal(book2027())
+    expect(error).toMatchObject({ code: 'FINANCE_LEASE_STARTED_BEFORE_K3', details: { leases: ['Grävmaskin'] } })
+    expect(error.messages?.sv).toBe(`${RETURN_TO_K3_SV} Ta bort avtalet ur registret, så kan övriga avtal bokföras.`)
+    expect(error.messages?.en).toBe(
+      'The lease Grävmaskin began in a financial year not reported under K3, after a financial year under K3 in the books, ' +
+        'and is not booked by the lease register. A company that applies K3 again after a period under another framework ' +
+        'does not apply chapter 35 a second time (BFNAR 2012:1 paragraph 35.1, second subparagraph) but the rules on changes in ' +
+        'accounting policies in chapter 10 (the comment on paragraph 35.1). Delete it from the register, so the other leases can be booked.',
+    )
+    expect(error.messages?.sv).not.toMatch(/35\.9|35\.28|före det första/)
+    expectNothingDrafted()
+  })
+
+  it('names both kinds in one refusal: a lease from before the first K3 year and one from after a return', async () => {
+    // 2023 under K2, 2024 under K3, 2025 under K2, K3 again from 2026.
+    vi.mocked(frameworkForYear).mockImplementation(async (_supabase, _company, periodId) =>
+      periodId === 'period-z' || periodId === 'period-0' ? 'k2' : 'k3',
+    )
+    booking2027WithEarlier(
+      [
+        lease({ id: 'a', name: 'Bil', start_date: '2023-03-01' }),
+        lease({ id: 'b', name: 'Truck', start_date: '2025-09-01' }),
+      ],
+      [],
+      [{ id: 'period-z', period_start: '2023-01-01', period_end: '2023-12-31' }, ...YEARS_FROM_2024],
+    )
+    const error = await refusal(book2027())
+    expect(error).toMatchObject({ code: 'FINANCE_LEASE_STARTED_BEFORE_K3', details: { leases: ['Bil', 'Truck'] } })
+    expect(error.messages?.sv).toBe(
+      `${FIRST_TRANSITION_SV.replace('Grävmaskin', 'Bil')} ${RETURN_TO_K3_SV.replace('Grävmaskin', 'Truck')} ` +
+        'Ta bort avtalen ur registret, så kan övriga avtal bokföras.',
+    )
   })
 
   it('refuses one that began in a year booked without it, by name, with the way on', async () => {
@@ -278,8 +339,8 @@ describe('bookFinanceLeaseYear and a lease that began before the year without it
     expectNothingDrafted()
   })
 
-  it('names every lease it can never book, those before K3 first', async () => {
-    k2Until2025()
+  it('names every lease it can never book, those outside K3 first', async () => {
+    k2In2025()
     booking2027WithEarlier([
       lease({ id: 'a', name: 'Bil', start_date: '2025-02-01' }),
       lease({ id: 'b', name: 'Truck', start_date: '2025-09-01' }),
@@ -394,15 +455,15 @@ describe('createFinanceLease', () => {
   const startYears = (booked: string[] = []) =>
     mock.enqueueMany([{ data: YEARS }, { data: booked.map((id) => ({ fiscal_period_id: id })) }])
 
-  it('refuses a lease that began before the first K3 year, by name, before it is saved', async () => {
-    k2Until2025()
-    startYears()
+  it.each([
+    ['before the first K3 year: the first transition', YEARS, FIRST_TRANSITION_SV],
+    ['in a K2 year after a K3 year: the return to K3', YEARS_FROM_2024, RETURN_TO_K3_SV],
+  ])('refuses a lease that began %s, by name, before it is saved', async (_case, years, message) => {
+    k2In2025()
+    mock.enqueueMany([{ data: years }, { data: [] }])
     const error = await refusal(create({ start_date: '2025-06-01' }))
     expect(error).toMatchObject({ code: 'FINANCE_LEASE_STARTED_BEFORE_K3', details: { leases: ['Grävmaskin'] } })
-    expect(error.messages?.sv).toBe(
-      'Leasingavtalet Grävmaskin började före det första räkenskapsåret enligt K3 i bokföringen och bokförs inte av leasingregistret. ' +
-        'Ett finansiellt leasingavtal som löper vid övergången till K3 tas upp i ingångsbalansräkningen (BFNAR 2012:1 punkt 35.9 a och 35.28).',
-    )
+    expect(error.messages?.sv).toBe(message)
     expect(mock.findCall('finance_leases', 'insert')).toBeUndefined()
   })
 

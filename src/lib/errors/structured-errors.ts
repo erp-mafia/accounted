@@ -12518,15 +12518,16 @@ const ASSETS: Record<string, StructuredErrorEntry> = {
       'A lease began in an earlier financial year and its start is not booked. Book that year first, or delete the lease from the register if it is not to be booked here.',
     thrown_message_sv: true,
   },
-  // A lease running at the transition to K3 is taken up in the
-  // ingångsbalansräkning (BFNAR 2012:1 punkt 35.9 a, 35.28), not booked by
-  // the register on its start date.
+  // A lease that began outside the K3 years belongs to the change to K3 (a
+  // first transition, BFNAR 2012:1 punkt 35.9 a and 35.28, or a return,
+  // punkt 35.1 andra stycket), which the register does not book. The
+  // register's own sentence names the lease and the rule the books point to.
   FINANCE_LEASE_STARTED_BEFORE_K3: {
     httpStatus: 409,
     message_sv:
-      'Leasingavtalet började före det första räkenskapsåret enligt K3 i bokföringen och bokförs inte av leasingregistret. Ett finansiellt leasingavtal som löper vid övergången till K3 tas upp i ingångsbalansräkningen (BFNAR 2012:1 punkt 35.9 a och 35.28).',
+      'Leasingavtalet började under ett räkenskapsår som inte redovisas enligt K3, eller före bokföringen, och bokförs inte av leasingregistret.',
     message_en:
-      'The lease began before the first financial year under K3 in the books and is not booked by the lease register. A finance lease running at the transition to K3 is taken up in the opening balance sheet (BFNAR 2012:1 paragraphs 35.9 a and 35.28).',
+      'The lease began in a financial year not reported under K3, or before the books, and is not booked by the lease register.',
     thrown_message_sv: true,
   },
   FINANCE_LEASE_START_YEAR_BOOKED: {

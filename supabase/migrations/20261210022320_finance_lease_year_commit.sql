@@ -11,10 +11,11 @@
 --   1. commit_finance_lease_year: the year's drafts, made through the posting
 --      port, are numbered here after the year is recorded, in one transaction.
 --      A second booking of the year is refused before any number is drawn,
---      and a refused booking numbers nothing. K3 years only: K3 has the lessee
---      capitalise a finansiellt leasingavtal (BFNAR 2012:1 punkt 20.5); K2
---      reports every lease as operational (BFNAR 2016:10 punkt 7.10 and 9.4,
---      kommentarerna).
+--      and a refused booking numbers nothing. A booking with nothing to post
+--      records no year, so a lease added later can still be booked with it.
+--      K3 years only: K3 has the lessee capitalise a finansiellt leasingavtal
+--      (BFNAR 2012:1 punkt 20.5); K2 reports every lease as operational
+--      (BFNAR 2016:10 punkt 7.10 and 9.4, kommentarerna).
 --   2. finance_leases.initial_entry_id is written by that function alone. A
 --      session could clear it on a booked lease and then delete the lease
 --      (the delete policy reads the link), or set it on a lease whose start
@@ -34,7 +35,8 @@
 -- p_starts: [{ "lease_id": uuid, "entry_id": uuid }], each new lease's start
 -- draft (source_type 'system', dated the lease's start), numbered in the order
 -- given. p_year_end_entry_id: the year_end draft on balansdagen, or NULL when
--- the year has no adjustment. Returns each numbered verifikat.
+-- the year has no adjustment. Returns each numbered verifikat; with neither a
+-- start nor a year-end, nothing, and no year is recorded.
 CREATE FUNCTION public.commit_finance_lease_year(
   p_company_id uuid,
   p_fiscal_period_id uuid,
@@ -148,6 +150,13 @@ BEGIN
       RAISE EXCEPTION 'Valid finance lease year-end draft not found: %', p_year_end_entry_id
         USING ERRCODE = '22023';
     END IF;
+  END IF;
+
+  -- Nothing to post records no year. The record is what stops a second
+  -- posting of the year; one with nothing in it would shut the year, and a
+  -- lease added later that begins in it could never be booked.
+  IF jsonb_array_length(p_starts) = 0 AND p_year_end_entry_id IS NULL THEN
+    RETURN;
   END IF;
 
   -- The year is recorded before any number is drawn: a second booking of the
@@ -292,7 +301,7 @@ GRANT EXECUTE ON FUNCTION public.commit_finance_lease_year(uuid, uuid, jsonb, uu
   TO authenticated, service_role;
 
 COMMENT ON FUNCTION public.commit_finance_lease_year(uuid, uuid, jsonb, uuid, text, text) IS
-  'Atomically books a fiscal year of the lessee''s finansiella leasingavtal (K3 kapitel 20): records the year in finance_lease_postings first, then numbers each new lease''s start draft and links it (finance_leases.initial_entry_id), then the year-end draft. K3 years only; a second booking of the year is refused before any number is drawn. Voucher numbering is delegated to commit_journal_entry.';
+  'Atomically books a fiscal year of the lessee''s finansiella leasingavtal (K3 kapitel 20): records the year in finance_lease_postings first, then numbers each new lease''s start draft and links it (finance_leases.initial_entry_id), then the year-end draft. K3 years only; a second booking of the year is refused before any number is drawn, and a call with nothing to post records no year. Voucher numbering is delegated to commit_journal_entry.';
 
 -- =============================================================================
 -- 2. finance_leases.initial_entry_id: the booking's own
