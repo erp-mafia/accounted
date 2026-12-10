@@ -523,7 +523,8 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
   const pdfSrc = lockingVersion ? `${pdfBase}?version=${encodeURIComponent(lockingVersion.id)}` : pdfBase
   // The K3 document is a granskningsutkast until K3 is released (completeness.ts,
   // AR-K3-DRAFT-ONLY): said from steg 1 and on every step, as the one-page view
-  // says it at its top, with what can be done with it instead.
+  // says it at its top, with what can be done with it instead. Its PDF link is
+  // the live draft (pdfBase), never a version locked while K3 was released.
   const k3DraftOnly = contextValue.compliance.validation.issues.some((issue) => issue.code === K3_DRAFT_ONLY_CODE)
 
   const railSteps: StepRailStep[] = contextValue.states.map((state, i) => {
@@ -604,7 +605,7 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
             <AttnLine>
               {t.rich('k3_draft', {
                 pdf: (chunks) => (
-                  <a href={pdfSrc} download className={ATTN_ACTION_CLASS}>
+                  <a href={pdfBase} download className={ATTN_ACTION_CLASS}>
                     {chunks}
                   </a>
                 ),
