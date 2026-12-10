@@ -80,6 +80,8 @@ beforeEach(() => {
       { account_number: '2650', account_class: 2, is_active: true },
       { account_number: '1630', account_class: 1, is_active: true },
       { account_number: '2710', account_class: 2, is_active: true },
+      { account_number: '2099', account_class: 2, is_active: true },
+      { account_number: '2069', account_class: 2, is_active: true },
     ]),
     company_settings: { data: { is_sandbox: false } },
     'rpc:create_manual_payment_order': { data: { ok: true, order: CREATED } },
@@ -164,6 +166,9 @@ describe('prepareManualPaymentOrder', () => {
       ['2650', 'owned_by_another_flow'],
       ['1630', 'owned_by_another_flow'],
       ['2710', 'owned_by_another_flow'],
+      // Årets resultat holds only the year's result: the year-end closing writes it.
+      ['2099', 'owned_by_another_flow'],
+      ['2069', 'owned_by_another_flow'],
     ]
     for (const [counterAccount, reason] of cases) {
       const refused = await prepareManualPaymentOrder(ctx, { ...BASE, counterAccount })

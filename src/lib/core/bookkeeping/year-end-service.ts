@@ -47,7 +47,7 @@ import {
   type KontantmetodCutoffAssessment,
 } from './kontantmetod-cutoff'
 import {
-  ENTITY_TYPES,
+  ARETS_RESULTAT_ACCOUNTS,
   fiscalYearLockedToCalendar,
   resolveCompanyEntityType,
   resultClosingAccounts,
@@ -460,13 +460,7 @@ export async function validateYearEndReadiness(
   // pre-check on the trial balance keeps the form lookup off the common path:
   // only a leftover on one of the forms' result accounts, or one that shows
   // once this year's hand-closed result is taken off, is worth resolving.
-  const resultAccountCandidates = [
-    ...new Set(
-      ENTITY_TYPES.map((t) => resultClosingAccounts(t))
-        .filter((a) => a.priorYearCarry)
-        .map((a) => a.closing),
-    ),
-  ]
+  const resultAccountCandidates = [...ARETS_RESULTAT_ACCOUNTS]
   if (
     !period.closing_entry_id &&
     resultAccountCandidates.some(

@@ -14409,12 +14409,12 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
   MANUAL_PAYMENT_COUNTER_ACCOUNT_INVALID: {
     httpStatus: 400,
     message_sv:
-      'Motkontot går inte att använda. Välj ett aktivt konto i klass 1 eller 2 som betalningen reglerar, till exempel ett lån eller en skuld. Bankkonton, kund- och leverantörsreskontran, moms och skattekontot går inte.',
+      'Motkontot går inte att använda. Välj ett aktivt konto i klass 1 eller 2 som betalningen reglerar, till exempel ett lån eller en skuld. Bankkonton, kund- och leverantörsreskontran, moms, skattekontot och årets resultat går inte.',
     message_en:
-      'The counter account cannot be used. Choose an active account in class 1 or 2 that the payment settles, such as a loan or a debt. Bank accounts, the customer and supplier ledgers, VAT and the tax account cannot be used.',
+      'The counter account cannot be used. Choose an active account in class 1 or 2 that the payment settles, such as a loan or a debt. Bank accounts, the customer and supplier ledgers, VAT, the tax account and the year\'s result cannot be used.',
     remediation: {
       description:
-        'The counter account is what the payment settles in the books (a loan, a dividend owed, a debt to an employee): an active balance-sheet account (class 1 or 2) in the company\'s chart. details.reason is not_in_chart, not_balance_sheet, bank_account_ledger (a transfer between the company\'s own accounts) or owned_by_another_flow (the receivables or payables control account, a VAT account or the skattekonto and the taxes it clears, each paid through its own flow).',
+        'The counter account is what the payment settles in the books (a loan, a dividend owed, a debt to an employee): an active balance-sheet account (class 1 or 2) in the company\'s chart. details.reason is not_in_chart, not_balance_sheet, bank_account_ledger (a transfer between the company\'s own accounts) or owned_by_another_flow (the receivables or payables control account, a VAT account or the skattekonto and the taxes it clears, each paid through its own flow, or the årets resultat account 2099 or 2069, which only the year-end closing books; a decided dividend is paid from 2898).',
     },
   },
   MANUAL_PAYMENT_PAYEE_REJECTED: {

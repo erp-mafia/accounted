@@ -173,6 +173,24 @@ export function resultClosingAccounts(entityType: EntityType): ResultClosingAcco
 }
 
 /**
+ * The årets resultat accounts of the forms that keep the year's result on an
+ * account of its own (aktiebolag and the föreningar 2099, ideell förening
+ * 2069): the closing account of every form with a priorYearCarry. It only
+ * ever holds the current year's result, booked there by the year-end's
+ * closing entry and moved to the carry at the next year start
+ * (core/bookkeeping/prior-result-guard.ts). An enskild firma closes straight
+ * into its equity account (2010) and has none. Not the class-8 accounts of
+ * the same name, 8990-8999 (isAretsResultatAccount in
+ * bookkeeping/bas-data/result-accounts.ts), which a closing debits.
+ */
+export const ARETS_RESULTAT_ACCOUNTS: ReadonlySet<string> = new Set(
+  ENTITY_TYPES.flatMap((form) => {
+    const { closing, priorYearCarry } = LEGAL_FORMS[form].equity
+    return priorYearCarry ? [closing] : []
+  }),
+)
+
+/**
  * Account earlier years' results are balanced to after the annual meeting's
  * decision (balanserat resultat): AB 2091, förening 2067; an enskild firma
  * keeps them on 2010.
