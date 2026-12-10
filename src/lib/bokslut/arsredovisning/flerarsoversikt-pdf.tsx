@@ -2,6 +2,7 @@ import { Text, View, StyleSheet } from '@react-pdf/renderer'
 import { roundThousands } from '@/lib/bokslut/ixbrl/thousand-kronor'
 import { flerarsoversiktTable } from './flerarsoversikt-table'
 import { formatPdfKronor, formatPdfPercent } from './pdf-format'
+import { PDF_TABLE_HEADER, PDF_TABLE_ROW } from './pdf-table-styles'
 import type { FlerarsoversiktRow } from './types'
 
 /**
@@ -14,19 +15,8 @@ import type { FlerarsoversiktRow } from './types'
  * The heading with the unit is the template's.
  */
 const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    fontFamily: 'Helvetica-Bold',
-    fontSize: 9,
-    borderBottomWidth: 0.5,
-    borderBottomColor: '#888',
-    paddingBottom: 4,
-    marginBottom: 4,
-  },
-  row: {
-    flexDirection: 'row',
-    paddingVertical: 2,
-  },
+  header: PDF_TABLE_HEADER,
+  row: PDF_TABLE_ROW,
   label: {
     flex: 1,
     paddingRight: 8,
