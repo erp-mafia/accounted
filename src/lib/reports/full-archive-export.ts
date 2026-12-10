@@ -1363,6 +1363,9 @@ export const MASTER_DATA_DUMP_TABLES: MasterDataTableSpec[] = [
   // Absence an employee reported through their own login, with the
   // employer's decision: the underlag behind the approved days above.
   { name: 'employee_absence_requests', file: 'employee_absence_requests.json', orderBy: 'created_at' },
+  // Hours an employee reported through their own login, with the employer's
+  // decision: the underlag behind approved salary_worked_days rows.
+  { name: 'employee_worked_hours_reports', file: 'employee_worked_hours_reports.json', orderBy: 'created_at' },
   // Cutover state (payroll gap-closure 2.1): part of the payroll underlag a
   // switching company brings; belongs in the archive like the run data it
   // seeds.

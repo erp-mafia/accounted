@@ -31,19 +31,17 @@ interface PendingRequest {
   note: string | null
 }
 
-export function AbsenceRequestsPanel({
-  employeeId,
-  canWrite,
-  onDecided,
-  className,
-}: {
-  /** Only this employee's requests (the payslip's calendar); all of the company's when left out. */
+/** The props of the employer's lists of what employees reported: absence here, worked hours in WorkedHoursReportsPanel. */
+export interface EmployeeReportsPanelProps {
+  /** Only this employee's reports (the payslip's calendar); all of the company's when left out. */
   employeeId?: string
   canWrite: boolean
   /** After a decision, so the host can reload what the approval registered. */
   onDecided?: () => void
   className?: string
-}) {
+}
+
+export function AbsenceRequestsPanel({ employeeId, canWrite, onDecided, className }: EmployeeReportsPanelProps) {
   const t = useTranslations('employee_absence')
   const typeLabel = useAbsenceTypeLabel()
   const locale = useLocale() as ErrorLocale

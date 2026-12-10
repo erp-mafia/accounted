@@ -13,6 +13,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
   WORKED_DAYS_RANGE_MAX_DAYS,
+  WORKED_HOURS_CLAIM_HEADER,
   assertWorkedDaysEmployee,
   deleteWorkedDaysRange,
   listWorkedDays,
@@ -498,6 +499,177 @@ describe('upsertWorkedDays', () => {
 
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.code).toBe('INTERNAL_ERROR')
+  })
+
+  describe('keepOmitted: the merge with a stored day inside the one upsert', () => {
+    it('names only the fields the day gives, so the statement leaves the others as stored', async () => {
+      mock.enqueue({ data: { id: EMPLOYEE_ID } })
+      enqueueNoLockingRuns()
+      mock.enqueue({ data: [ROW] })
+
+      const result = await upsertWorkedDays(supabase, {
+        companyId: COMPANY_ID,
+        employeeId: EMPLOYEE_ID,
+        days: [{ work_date: '2026-03-02', hours: 7.5 }],
+        keepOmitted: true,
+      })
+
+      expect(result.ok).toBe(true)
+      const [rows, options] = mock.findCall('salary_worked_days', 'upsert') as [Array<Record<string, unknown>>, unknown]
+      expect(options).toEqual({ onConflict: 'employee_id,work_date' })
+      // No later run named: the carry is not named either, so a stored one stays.
+      expect(rows).toEqual([{ company_id: COMPANY_ID, employee_id: EMPLOYEE_ID, work_date: '2026-03-02', hours: 7.5 }])
+    })
+
+    it('names the carry when a later run is given to carry to', async () => {
+      mock.enqueue({ data: { id: EMPLOYEE_ID } })
+      enqueueNoLockingRuns()
+      mock.enqueue({ data: [ROW] })
+
+      await upsertWorkedDays(supabase, {
+        companyId: COMPANY_ID,
+        employeeId: EMPLOYEE_ID,
+        days: [{ work_date: '2026-03-02', hours: 7.5 }],
+        keepOmitted: true,
+        carriedToRunId: 'run-later',
+      })
+
+      const [rows] = mock.findCall('salary_worked_days', 'upsert') as [Array<Record<string, unknown>>]
+      expect(rows[0]).toHaveProperty('carried_to_run_id')
+    })
+
+    it('still writes what the day gives, null included', async () => {
+      mock.enqueue({ data: { id: EMPLOYEE_ID } })
+      enqueueNoLockingRuns()
+      mock.enqueue({ data: [ROW] })
+
+      await upsertWorkedDays(supabase, {
+        companyId: COMPANY_ID,
+        employeeId: EMPLOYEE_ID,
+        days: [{ work_date: '2026-03-02', hours: 8, start_time: '08:00', end_time: '16:00', notes: null }],
+        keepOmitted: true,
+      })
+
+      const [rows] = mock.findCall('salary_worked_days', 'upsert') as [Array<Record<string, unknown>>]
+      expect(rows).toEqual([
+        {
+          company_id: COMPANY_ID,
+          employee_id: EMPLOYEE_ID,
+          work_date: '2026-03-02',
+          hours: 8,
+          notes: null,
+          start_time: '08:00',
+          end_time: '16:00',
+        },
+      ])
+    })
+
+    it('refuses more than one day, whose rows would have to name the same columns', async () => {
+      mock.enqueue({ data: { id: EMPLOYEE_ID } })
+
+      const result = await upsertWorkedDays(supabase, {
+        companyId: COMPANY_ID,
+        employeeId: EMPLOYEE_ID,
+        days,
+        keepOmitted: true,
+      })
+
+      expect(result).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' })
+      expect(mock.findCall('salary_worked_days', 'upsert')).toBeUndefined()
+    })
+  })
+
+  describe('reportClaim: the write names the approval claim it belongs to', () => {
+    it('sends the report id and the claim time in the claim header', async () => {
+      mock.enqueue({ data: { id: EMPLOYEE_ID } })
+      enqueueNoLockingRuns()
+      mock.enqueue({ data: [ROW] })
+
+      const result = await upsertWorkedDays(supabase, {
+        companyId: COMPANY_ID,
+        employeeId: EMPLOYEE_ID,
+        days: [{ work_date: '2026-03-02', hours: 8 }],
+        reportClaim: { reportId: 'report-1', claimedAt: '2026-03-02T10:00:00.123456+00:00' },
+      })
+
+      expect(result.ok).toBe(true)
+      expect(mock.findCall('salary_worked_days', 'setHeader')).toEqual([
+        WORKED_HOURS_CLAIM_HEADER,
+        'report-1 2026-03-02T10:00:00.123456+00:00',
+      ])
+    })
+
+    it('names no claim on an ordinary write', async () => {
+      mock.enqueue({ data: { id: EMPLOYEE_ID } })
+      enqueueNoLockingRuns()
+      mock.enqueue({ data: [ROW] })
+
+      await upsertWorkedDays(supabase, { companyId: COMPANY_ID, employeeId: EMPLOYEE_ID, days: [{ work_date: '2026-03-02', hours: 8 }] })
+
+      expect(mock.findCall('salary_worked_days', 'setHeader')).toBeUndefined()
+    })
+
+    it('maps the refusal of a write whose claim is gone to WORKED_DAYS_CLAIM_LOST', () => {
+      expect(
+        mapWorkedDaysWriteError({
+          code: '55P03',
+          message: "EMPLOYEE_WORKED_HOURS_REPORT_CLAIM_LOST: the approval's claim on the report is no longer held",
+        }).code,
+      ).toBe('WORKED_DAYS_CLAIM_LOST')
+    })
+  })
+
+  describe('stillOnTime: asked right before each write', () => {
+    it('writes nothing, not even a run invalidation, once it answers false', async () => {
+      const { invalidateRunCalculation } = await import('@/lib/salary/invalidate-calculation')
+      mock.enqueue({ data: { id: EMPLOYEE_ID } })
+      enqueueNoLockingRuns()
+
+      const result = await upsertWorkedDays(supabase, {
+        companyId: COMPANY_ID,
+        employeeId: EMPLOYEE_ID,
+        days: [{ work_date: '2026-03-02', hours: 8 }],
+        stillOnTime: () => false,
+      })
+
+      expect(result).toEqual({ ok: false, code: 'WORKED_DAYS_WRITE_TOO_LATE' })
+      expect(invalidateRunCalculation).not.toHaveBeenCalled()
+      expect(mock.findCall('salary_worked_days', 'upsert')).toBeUndefined()
+    })
+
+    it('asks again after the run invalidation and stops the upsert when time ran out meanwhile', async () => {
+      const { invalidateRunCalculation } = await import('@/lib/salary/invalidate-calculation')
+      mock.enqueue({ data: { id: EMPLOYEE_ID } })
+      enqueueNoLockingRuns()
+      const answers = [true, false]
+
+      const result = await upsertWorkedDays(supabase, {
+        companyId: COMPANY_ID,
+        employeeId: EMPLOYEE_ID,
+        days: [{ work_date: '2026-03-02', hours: 8 }],
+        stillOnTime: () => answers.shift() ?? false,
+      })
+
+      expect(result).toEqual({ ok: false, code: 'WORKED_DAYS_WRITE_TOO_LATE' })
+      expect(invalidateRunCalculation).toHaveBeenCalled()
+      expect(mock.findCall('salary_worked_days', 'upsert')).toBeUndefined()
+    })
+
+    it('writes as usual while it answers true', async () => {
+      mock.enqueue({ data: { id: EMPLOYEE_ID } })
+      enqueueNoLockingRuns()
+      mock.enqueue({ data: [ROW] })
+
+      const result = await upsertWorkedDays(supabase, {
+        companyId: COMPANY_ID,
+        employeeId: EMPLOYEE_ID,
+        days: [{ work_date: '2026-03-02', hours: 8 }],
+        stillOnTime: () => true,
+      })
+
+      expect(result.ok).toBe(true)
+      expect(mock.findCall('salary_worked_days', 'upsert')).toBeDefined()
+    })
   })
 })
 

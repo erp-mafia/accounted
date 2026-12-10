@@ -6384,6 +6384,30 @@ export const EmployeeAbsenceRequestsQuerySchema = z.object({
   employee_id: uuid.optional(),
 })
 
+// ── Hours an employee reports through their own login ───────────────
+// (lib/salary/worked-hours-reports.ts): one day per report.
+
+export const CreateEmployeeWorkedHoursReportSchema = z
+  .object({
+    // A real calendar day: 2026-02-30 is a 400, not a failed insert.
+    work_date: saneIsoDate,
+    // The employee states the hours: no "a full scheduled day" default.
+    hours: z.number().positive().max(24),
+    // The shift, for the shift-premium rules: both or neither, as in the calendar.
+    start_time: clockTime.nullable().optional(),
+    end_time: clockTime.nullable().optional(),
+    note: z.string().trim().max(500).nullable().optional(),
+  })
+  .refine((data) => (data.start_time == null) === (data.end_time == null), {
+    message: 'Ange både start- och sluttid eller låt båda vara tomma',
+    path: ['start_time'],
+  })
+
+/** The same decision as an absence report's. */
+export const DecideEmployeeWorkedHoursReportSchema = DecideEmployeeAbsenceRequestSchema
+
+export const EmployeeWorkedHoursReportsQuerySchema = EmployeeAbsenceRequestsQuerySchema
+
 // ── Employee opening balances (payroll cutover) ─────────────────────
 //
 // Per-employee state a mid-year switcher brings from the previous payroll

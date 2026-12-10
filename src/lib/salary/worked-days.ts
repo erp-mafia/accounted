@@ -202,6 +202,9 @@ function dbDetails(error: { code?: string; message?: string }): Record<string, u
  *   shared with absence; the v1 route maps this to the structured
  *   ABSENCE_HOURS_CONFLICT code, the only hours-cap code in the registry.
  * - any other 23514 (hours range CHECK): invalid input (VALIDATION_ERROR).
+ * - 'EMPLOYEE_WORKED_HOURS_REPORT_CLAIM_LOST': a write that named a report's
+ *   approval claim (reportClaim) after the claim stopped being the report's
+ *   (WORKED_DAYS_CLAIM_LOST).
  * - everything else: INTERNAL_ERROR.
  *
  * `details` always carries the raw Postgres message and SQLSTATE so a caller
@@ -217,6 +220,9 @@ export function mapWorkedDaysWriteError(error: { code?: string; message?: string
   }
   if (error.message?.includes('Total tid')) {
     return { code: 'WORKED_HOURS_CONFLICT', details }
+  }
+  if (error.message?.includes('EMPLOYEE_WORKED_HOURS_REPORT_CLAIM_LOST')) {
+    return { code: 'WORKED_DAYS_CLAIM_LOST', details }
   }
   if (error.code === '23514') {
     return { code: 'VALIDATION_ERROR', details }
@@ -240,6 +246,38 @@ function toRow(input: WorkedDayInput, companyId: string, employeeId: string, car
     end_time: input.end_time ?? null,
     carried_to_run_id: carriedToRunId,
   }
+}
+
+/**
+ * The request header an approval of a reported day names its claim in: the
+ * report id and the claim's time. The trigger salary_worked_days_report_claim_held
+ * lets the write through only while that claim is still the report's.
+ */
+export const WORKED_HOURS_CLAIM_HEADER = 'x-accounted-worked-hours-claim'
+
+/** The fields an upsert with keepOmitted leaves out when the day leaves them undefined. */
+const KEPT_WHEN_OMITTED = ['notes', 'salary_run_employee_id', 'start_time', 'end_time'] as const
+
+/**
+ * The row an upsert sends. With keepOmitted a field the day leaves undefined
+ * is not named at all: the upsert updates only the columns it names, so a
+ * stored day keeps that field in the same statement, and a new day gets the
+ * column default (null). Without a later run to carry to, the carry is not
+ * named either: the plan only keeps a stored day's carry then (or none for a
+ * new day), so a carry a colleague registers during the write is kept.
+ */
+function upsertRow(
+  input: WorkedDayInput,
+  row: ReturnType<typeof toRow>,
+  keep: { omitted: boolean; carry: boolean },
+): Record<string, unknown> {
+  if (!keep.omitted) return row
+  const named: Record<string, unknown> = { ...row }
+  for (const field of KEPT_WHEN_OMITTED) {
+    if (input[field] === undefined) delete named[field]
+  }
+  if (keep.carry) delete named.carried_to_run_id
+  return named
 }
 
 export async function listWorkedDays(
@@ -351,8 +389,8 @@ export async function replaceWorkedDay(
  * retry converges on the same end state, and a rejected write (e.g. the 24h
  * cap on one day) rolls back every day in the call without dropping the
  * previously stored rows. Every field of each day is written: an omitted
- * optional field clears the stored value, it does not carry it forward. A
- * day carried to a later run keeps its carry.
+ * optional field clears the stored value, it does not carry it forward
+ * (unless keepOmitted). A day carried to a later run keeps its carry.
  */
 export async function upsertWorkedDays(
   supabase: SupabaseClient,
@@ -364,6 +402,29 @@ export async function upsertWorkedDays(
     carriedToRunId?: string | null
     /** Validate only; return the would-be rows without writing. */
     dryRun?: boolean
+    /**
+     * Keep a stored day's shift, note and run link where the day leaves them
+     * undefined (null still clears), and its carry when no later run is
+     * named: the upsert names only the fields given, so the merge with what
+     * the row holds happens inside the one statement, with no earlier read a
+     * colleague's edit could overtake. One day per call, since every row of
+     * one upsert names the same columns.
+     */
+    keepOmitted?: boolean
+    /**
+     * Asked right before each write is sent: false stops the call before it
+     * sends any, with WORKED_DAYS_WRITE_TOO_LATE. A write already sent is not
+     * called back. An approval of a reported day passes its claim's deadline
+     * (lib/salary/worked-hours-reports.ts).
+     */
+    stillOnTime?: () => boolean
+    /**
+     * The approval claim on an employee's worked-hours report this write
+     * registers the day of. The upsert names it in WORKED_HOURS_CLAIM_HEADER,
+     * and the database refuses the write (WORKED_DAYS_CLAIM_LOST) once the
+     * claim is no longer the report's, however late the write arrives.
+     */
+    reportClaim?: { reportId: string; claimedAt: string }
   },
 ): Promise<WorkedDaysResult<{ count: number; days: WorkedDayRow[] | WorkedDayPreview[] }>> {
   const emp = await assertWorkedDaysEmployee(supabase, args.companyId, args.employeeId)
@@ -395,6 +456,13 @@ export async function upsertWorkedDays(
         message: 'Each work_date may appear at most once per request.',
         duplicate_dates: Array.from(duplicates).sort(),
       },
+    }
+  }
+  if (args.keepOmitted && args.days.length > 1) {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      details: { field: 'days', message: 'keepOmitted writes one day per call.' },
     }
   }
 
@@ -434,6 +502,9 @@ export async function upsertWorkedDays(
     return { ok: true, data: { count: 0, days: [] } }
   }
 
+  const tooLate = { ok: false as const, code: 'WORKED_DAYS_WRITE_TOO_LATE' }
+  if (args.stillOnTime && !args.stillOnTime()) return tooLate
+
   const dates = args.days.map((day) => day.work_date).sort()
   const invalidated =
     (await invalidateRunCalculation(supabase, args.companyId, {
@@ -446,10 +517,19 @@ export async function upsertWorkedDays(
     }))
   if (invalidated) return invalidated
 
-  const { data, error } = await supabase
+  if (args.stillOnTime && !args.stillOnTime()) return tooLate
+  const write = supabase
     .from('salary_worked_days')
-    .upsert(rows, { onConflict: 'employee_id,work_date' })
+    .upsert(
+      rows.map((row, i) =>
+        upsertRow(args.days[i], row, { omitted: args.keepOmitted === true, carry: !args.carriedToRunId }),
+      ),
+      { onConflict: 'employee_id,work_date' },
+    )
     .select('id, work_date, hours, start_time, end_time, notes, salary_run_employee_id, carried_to_run_id, created_at, updated_at')
+  const { data, error } = await (args.reportClaim
+    ? write.setHeader(WORKED_HOURS_CLAIM_HEADER, `${args.reportClaim.reportId} ${args.reportClaim.claimedAt}`)
+    : write)
 
   if (error) {
     return { ok: false, ...mapWorkedDaysWriteError(error) }

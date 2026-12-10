@@ -612,6 +612,7 @@ const PAYROLL: PackageDoors = {
   ],
   continue: [
     'POST /api/salary/absence-requests/:id/decision',
+    'POST /api/salary/worked-hours-reports/:id/decision',
     'DELETE /api/salary/employees/:id/absence-login',
     'POST /api/salary/employees',
     'DELETE /api/salary/employees/:id',

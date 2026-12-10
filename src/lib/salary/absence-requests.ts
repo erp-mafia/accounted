@@ -23,6 +23,7 @@ import { packageStartRefusal } from '@/lib/modules/package-gate'
 import { expandDateRange, listAbsenceDays, upsertAbsenceRange } from './absence'
 import type { AbsenceType } from './absence-types'
 import type { ResolvedEmployment } from './employee-logins'
+import { withEmployeeNames } from './employee-names'
 
 export type AbsenceRequestResult<T> =
   | { ok: true; data: T }
@@ -171,22 +172,7 @@ export async function listPendingAbsenceRequests(
   if (args.employeeId) query = query.eq('employee_id', args.employeeId)
   const { data, error } = await query
   if (error) return { ok: false, code: 'INTERNAL_ERROR' }
-  const rows = (data ?? []) as AbsenceRequestRow[]
-  if (rows.length === 0) return { ok: true, data: [] }
-
-  const { data: employees, error: employeesError } = await supabase
-    .from('employees')
-    .select('id, first_name, last_name')
-    .eq('company_id', args.companyId)
-    .in('id', [...new Set(rows.map((r) => r.employee_id))])
-  if (employeesError) return { ok: false, code: 'INTERNAL_ERROR' }
-  const names = new Map(
-    ((employees ?? []) as Array<{ id: string; first_name: string; last_name: string }>).map((e) => [
-      e.id,
-      `${e.first_name} ${e.last_name}`.trim(),
-    ]),
-  )
-  return { ok: true, data: rows.map((r) => ({ ...r, employee_name: names.get(r.employee_id) ?? '' })) }
+  return withEmployeeNames(supabase, args.companyId, (data ?? []) as AbsenceRequestRow[])
 }
 
 /** What decide_employee_absence_request answers: the request after the step. */
