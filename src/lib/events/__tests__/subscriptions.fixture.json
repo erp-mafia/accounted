@@ -108,6 +108,7 @@
     "event-log"
   ],
   "invoice.created": [
+    "customer-invoice-retro-match",
     "event-log",
     "webhooks"
   ],
@@ -123,6 +124,7 @@
     "ext:stripe"
   ],
   "invoice.sent": [
+    "customer-invoice-retro-match",
     "event-log",
     "webhooks"
   ],
