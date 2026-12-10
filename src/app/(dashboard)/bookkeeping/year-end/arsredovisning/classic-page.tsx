@@ -19,7 +19,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
 import {
@@ -33,9 +32,9 @@ import {
 import { useToast } from '@/components/ui/use-toast'
 import { AttnLine } from '@/components/ui/attn-line'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-import { formatRowAmount } from '@/lib/utils'
 import { useFiscalScope, useUrlFiscalPeriod } from '@/components/providers/FiscalScopeProvider'
 import { onePageYearPath } from '@/components/bokslut/flow/links'
+import { OverviewTable } from '@/components/bokslut/flow/directors-report-parts'
 import {
   editedNoteTextsPatch,
   ownNoteText,
@@ -1591,34 +1590,8 @@ export default function ArsredovisningPage() {
                 <h3 className="font-sans text-xs font-medium text-muted-foreground">
                   Flerårsöversikt
                 </h3>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>År</TableHead>
-                      <TableHead className="text-right">Nettoomsättning</TableHead>
-                      <TableHead className="text-right">Resultat efter fin.</TableHead>
-                      <TableHead className="text-right">Soliditet</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {data.forvaltningsberattelse.flerarsoversikt.map((row) => (
-                      <TableRow key={row.year}>
-                        <TableCell>{row.year}</TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {formatRowAmount(row.net_revenue)}
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {formatRowAmount(row.result_after_financial)}
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {row.soliditet_pct === null
-                            ? '-'
-                            : `${row.soliditet_pct.toFixed(1)} %`}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                {/* As the PDF prints it: a row per key figure, a column per year, newest first. */}
+                <OverviewTable rows={data.forvaltningsberattelse.flerarsoversikt} thousands={overviewTkr} />
                 <label className="flex cursor-pointer items-center gap-3 text-sm">
                   <Checkbox
                     id="ar-overview-tkr"

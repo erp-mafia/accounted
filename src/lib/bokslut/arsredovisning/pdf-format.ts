@@ -25,6 +25,16 @@ export function formatPdfKronor(amount: number): string {
 }
 
 /**
+ * A percentage with one decimal and a decimal comma, as the iXBRL document
+ * and the screens print it ("42,1"), with an ASCII hyphen-minus for the same
+ * WinAnsi reason as formatPdfKronor.
+ */
+export function formatPdfPercent(value: number): string {
+  const text = Math.abs(value).toFixed(1).replace('.', ',')
+  return value < 0 && text !== '0,0' ? `-${text}` : text
+}
+
+/**
  * Whole kronor for the text of a note. A note body is printed twice: in the
  * PDF, and untagged in the iXBRL document, whose own number writer signs a
  * negative amount with U+2212 MINUS SIGN. The note writes that sign too, so

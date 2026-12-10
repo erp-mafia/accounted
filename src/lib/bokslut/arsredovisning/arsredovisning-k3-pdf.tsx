@@ -1,7 +1,7 @@
 import { Document, Page, Text, View, StyleSheet } from '@react-pdf/renderer'
 import type { ArsredovisningData, StatementRow } from './types'
 import { formatPdfKronor } from './pdf-format'
-import { roundThousands } from '@/lib/bokslut/ixbrl/thousand-kronor'
+import { FlerarsoversiktPdfTable } from './flerarsoversikt-pdf'
 import { cashFlowRowPrinted, k3CashFlowInput } from '@/lib/bokslut/ixbrl/k3-adapters'
 import type { K3CashFlowRow } from '@/lib/bokslut/ixbrl/types'
 import { KASSAFLODESANALYS_SECTION_HEADINGS } from '@/lib/reports/kassaflodesanalys-layout'
@@ -315,9 +315,6 @@ export function ArsredovisningK3PDF({
   // The year's choice to state the flerårsöversikt in thousands of kronor:
   // the figures the iXBRL document tags (roundThousands), so the two agree.
   const overviewTkr = data.forvaltningsberattelse.flerarsoversikt_tkr === true
-  const overviewAmount = (kronor: number) => fmt(overviewTkr ? roundThousands(kronor) : kronor)
-  // Balansomslutning, as the iXBRL document tags it (renderFlerarsoversikt).
-  const overviewTotals = data.forvaltningsberattelse.flerarsoversikt.some((row) => row.balance_sheet_total !== undefined)
   // The kassaflödesanalys as the iXBRL file has it: the chapter 7 statement,
   // or the summary a version stored before it carries.
   const cashFlow = k3CashFlowInput(data)
@@ -377,28 +374,8 @@ export function ArsredovisningK3PDF({
         )}
 
         <Text style={styles.sectionTitle}>Flerårsöversikt ({overviewTkr ? 'tkr' : 'kr'})</Text>
-        <View style={styles.tableHeader}>
-          <Text style={styles.colLabel}>År</Text>
-          <Text style={styles.colAmount}>Nettoomsättning</Text>
-          <Text style={styles.colAmount}>Resultat e.fin.poster</Text>
-          {overviewTotals && <Text style={styles.colAmount}>Balansomslutning</Text>}
-          <Text style={styles.colAmount}>Soliditet (%)</Text>
-        </View>
-        {data.forvaltningsberattelse.flerarsoversikt.map((row) => (
-          <View key={row.year} style={styles.tableRow}>
-            <Text style={styles.colLabel}>{row.year}</Text>
-            <Text style={styles.colAmount}>{overviewAmount(row.net_revenue)}</Text>
-            <Text style={styles.colAmount}>{overviewAmount(row.result_after_financial)}</Text>
-            {overviewTotals && (
-              <Text style={styles.colAmount}>
-                {row.balance_sheet_total === undefined ? '-' : overviewAmount(row.balance_sheet_total)}
-              </Text>
-            )}
-            <Text style={styles.colAmount}>
-              {row.soliditet_pct === null ? '-' : row.soliditet_pct.toFixed(1)}
-            </Text>
-          </View>
-        ))}
+        {/* With a K3 year's balansomslutning, as the iXBRL document tags it (renderFlerarsoversikt). */}
+        <FlerarsoversiktPdfTable rows={data.forvaltningsberattelse.flerarsoversikt} tkr={overviewTkr} />
 
         {data.equity_specification?.placement === 'management_report' && (
           <>

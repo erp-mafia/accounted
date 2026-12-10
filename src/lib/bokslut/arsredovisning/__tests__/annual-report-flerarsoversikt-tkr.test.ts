@@ -88,15 +88,20 @@ describe('a year that states its flerårsöversikt in tkr', () => {
     const pdf = pdfTextStrings(await renderToBuffer(ArsredovisningPDF({ data: model.report }))).join('\n')
     expect(pdf).toContain('Flerårsöversikt (tkr)')
 
-    // Newest first in the document (period0 is the year), oldest first in the PDF.
-    ;[...rows].reverse().forEach((row, index) => {
-      const netTkr = formatPdfKronor(roundThousands(row.net_revenue))
-      const resultTkr = formatPdfKronor(roundThousands(row.result_after_financial))
-      expect(net[`period${index}`]).toEqual([plain(netTkr), row.net_revenue === 0 ? '0' : '3'])
-      expect(result[`period${index}`]).toEqual([plain(resultTkr), row.result_after_financial === 0 ? '0' : '3'])
-      const soliditet = row.soliditet_pct === null ? '-' : row.soliditet_pct.toFixed(1)
-      expect(pdf).toContain(`${row.year}${plain(netTkr)}${plain(resultTkr)}${soliditet}`)
+    // Newest first in both: the document's column n is period<n> (period0 is
+    // the year), and the PDF prints its years left to right in that order.
+    const newestFirst = [...rows].reverse()
+    const tkr = (kronor: number) => plain(formatPdfKronor(roundThousands(kronor)))
+    newestFirst.forEach((row, index) => {
+      expect(net[`period${index}`]).toEqual([tkr(row.net_revenue), row.net_revenue === 0 ? '0' : '3'])
+      expect(result[`period${index}`]).toEqual([tkr(row.result_after_financial), row.result_after_financial === 0 ? '0' : '3'])
     })
+    expect(pdf).toContain(
+      `Flerårsöversikt (tkr) ${newestFirst.map((row) => row.year).join('')}` +
+        `Nettoomsättning${newestFirst.map((row) => tkr(row.net_revenue)).join('')}` +
+        `Resultat efter finansiella poster${newestFirst.map((row) => tkr(row.result_after_financial)).join('')}` +
+        `Soliditet (%)${newestFirst.map((row) => (row.soliditet_pct === null ? '-' : row.soliditet_pct.toFixed(1).replace('.', ','))).join('')}`,
+    )
   }, RENDER_TIMEOUT)
 })
 
