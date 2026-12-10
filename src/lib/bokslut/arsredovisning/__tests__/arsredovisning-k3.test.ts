@@ -1246,10 +1246,12 @@ describe('buildArsredovisningData: K3', () => {
       ['FaktureradEjUpparbetadIntaktUpparbetat', 100_000],
       ['FaktureradEjUpparbetadIntakt', 60_000],
     ])
-    // Each where the K3 element list puts it: after the notes on the assets, after Långfristiga skulder.
+    // Each where the K3 element list puts it: after the notes on the assets, and the other after the
+    // slot of Långfristiga skulder. The fixture has no långfristiga skulder, so that note is omitted.
     const titles = data.noter.map((note) => note.title)
-    expect(titles.indexOf('Upparbetad men ej fakturerad intäkt')).toBeLessThan(titles.indexOf('Långfristiga skulder'))
-    expect(titles.indexOf('Fakturerad men ej upparbetad intäkt')).toBe(titles.indexOf('Långfristiga skulder') + 1)
+    expect(titles).not.toContain('Långfristiga skulder')
+    expect(titles.indexOf('Upparbetad men ej fakturerad intäkt')).toBeGreaterThan(titles.indexOf('Anläggningstillgångar'))
+    expect(titles.indexOf('Fakturerad men ej upparbetad intäkt')).toBeGreaterThan(titles.indexOf('Upparbetad men ej fakturerad intäkt'))
     expect(data.noter.map((note) => note.number)).toEqual(data.noter.map((_, index) => index + 1))
   })
 
