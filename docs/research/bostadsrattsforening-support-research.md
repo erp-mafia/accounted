@@ -17,7 +17,7 @@ A bostadsrättsförening (BRF) is an ekonomisk förening whose purpose is to gra
 
 | Area | Rule | What it requires |
 |---|---|---|
-| Legal form | BRL (1991:614) 1 kap. 2 §, EFL (2018:672) applies subsidiarily | A BRF is an ekonomisk förening; must be registered with Bolagsverket |
+| Legal form | BRL (1991:614) 1 kap. 1 §, EFL (2018:672) applies subsidiarily | A BRF is an ekonomisk förening; must be registered with Bolagsverket |
 | Ekonomisk plan | BRL 3 kap.; Boverket allmänna råd 1995:6; from 2024-01-01 a teknisk underhållsplan for 50 years is attached | No upplåtelse before a plan intygad by two Boverket-approved intygsgivare is registered at Bolagsverket |
 | Fees | BRL 7 kap. 14 § | Insats, årsavgift; upplåtelseavgift, överlåtelseavgift, pantsättningsavgift and andrahandsupplåtelseavgift only if the stadgar allow; andrahandsupplåtelseavgift capped at 10 % of prisbasbeloppet per year |
 | Registers | BRL 9 kap. 8 § (medlemsförteckning), 9 to 10 §§ (lägenhetsförteckning: beteckning, belägenhet, rumsantal, plan registration date, bostadsrättshavare, insats; pantsättning noted at once; överlåtelseavtal attached), 11 § (public extract) | Statutory registers the association must keep and expose |

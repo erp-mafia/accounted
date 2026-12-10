@@ -136,6 +136,7 @@ describe('Ink3UnderlagPDF', () => {
     expect(text).toContain('Detta är inte en inlämnad')
     // Who may sign (Skatteverket, Deklarera och betala skatt i en ideell förening): ensam firmatecknare in the e-tjänst, paper otherwise.
     expect(text).toContain('SKV 4801')
+    expect(text).toContain('Mina sidor')
     expect(text).toContain('FE 8000')
     expect(text).toContain('Som ska tas upp/dras av')
     expect(text).toContain('8673')
