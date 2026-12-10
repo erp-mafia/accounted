@@ -542,9 +542,27 @@ describe('deleteFinanceLease', () => {
     expect(mock.findCall('finance_leases', 'delete')).toBeUndefined()
   })
 
-  it('keeps a lease whose start a booking linked in the meantime', async () => {
-    mock.enqueueMany([{ data: { id: 'lease-1', name: 'Grävmaskin', initial_entry_id: null } }, { data: [] }])
-    await expect(remove()).rejects.toMatchObject({ code: 'FINANCE_LEASE_BOOKED' })
+  it('keeps a lease whose start a booking linked in the meantime, read again after the delete removed nothing', async () => {
+    mock.enqueueMany([
+      { data: { id: 'lease-1', name: 'Grävmaskin', initial_entry_id: null } },
+      { data: [] },
+      { data: { id: 'lease-1', name: 'Grävmaskin', initial_entry_id: 'entry-1' } },
+    ])
+    await expect(remove()).rejects.toMatchObject({ code: 'FINANCE_LEASE_BOOKED', details: { lease: 'Grävmaskin' } })
+    expect(mock.calls.filter((call) => call.table === 'finance_leases' && call.method === 'maybeSingle')).toHaveLength(2)
+  })
+
+  it('answers a lease an earlier delete took in the meantime as not found, not as booked', async () => {
+    mock.enqueueMany([{ data: { id: 'lease-1', name: 'Grävmaskin', initial_entry_id: null } }, { data: [] }, { data: null }])
+    await expect(remove()).rejects.toMatchObject({ code: 'FINANCE_LEASE_NOT_FOUND' })
+  })
+
+  it('calls a lease neither gone nor booked when it is still there unbooked and the delete removed nothing', async () => {
+    const unbooked = { data: { id: 'lease-1', name: 'Grävmaskin', initial_entry_id: null } }
+    mock.enqueueMany([unbooked, { data: [] }, unbooked])
+    const error = await remove().catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(Error)
+    expect(error).not.toBeInstanceOf(FinanceLeaseError)
   })
 
   it('answers a lease outside the company as not found', async () => {

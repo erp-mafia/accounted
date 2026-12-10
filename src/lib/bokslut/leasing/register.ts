@@ -475,18 +475,23 @@ export async function createFinanceLease(
  * begun by its balansdag has its start booked, and only that function writes
  * the link (guard_finance_lease_initial_entry). A lease whose start is booked
  * is part of the books and stays; the delete policy reads the same link, so
- * a booking that links the lease first leaves nothing to delete here.
+ * a booking that links the lease first leaves nothing to delete here. When
+ * the delete removes nothing, the lease is read again to say why: gone (an
+ * earlier delete took it) is not found, linked (a booking took it) is booked.
  */
 export async function deleteFinanceLease(supabase: SupabaseClient, companyId: string, id: string): Promise<void> {
-  const { data: row, error } = await supabase
-    .from('finance_leases')
-    .select('id, name, initial_entry_id')
-    .eq('company_id', companyId)
-    .eq('id', id)
-    .maybeSingle()
-  if (error) throw error
-  if (!row) throw new FinanceLeaseError('FINANCE_LEASE_NOT_FOUND')
-  if (row.initial_entry_id) throw new FinanceLeaseError('FINANCE_LEASE_BOOKED', { lease: row.name })
+  const refuseUnlessDeletable = async () => {
+    const { data, error } = await supabase
+      .from('finance_leases')
+      .select('id, name, initial_entry_id')
+      .eq('company_id', companyId)
+      .eq('id', id)
+      .maybeSingle()
+    if (error) throw error
+    if (!data) throw new FinanceLeaseError('FINANCE_LEASE_NOT_FOUND')
+    if (data.initial_entry_id) throw new FinanceLeaseError('FINANCE_LEASE_BOOKED', { lease: data.name })
+  }
+  await refuseUnlessDeletable()
 
   const { data: deleted, error: deleteError } = await supabase
     .from('finance_leases')
@@ -496,7 +501,11 @@ export async function deleteFinanceLease(supabase: SupabaseClient, companyId: st
     .is('initial_entry_id', null)
     .select('id')
   if (deleteError) throw deleteError
-  if ((deleted ?? []).length === 0) throw new FinanceLeaseError('FINANCE_LEASE_BOOKED', { lease: row.name })
+  if ((deleted ?? []).length > 0) return
+
+  await refuseUnlessDeletable()
+  // Still there and unbooked, yet not deleted: neither answer above is true.
+  throw new Error(`finance lease ${id} was not deleted, and its start is not booked`)
 }
 
 /** Whether the company capitalises finansiella leasingavtal (20.5) instead of the 20.29 relief. */

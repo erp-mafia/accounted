@@ -228,7 +228,13 @@ export function FinanceLeaseRegister() {
   // or in a year booked without it), so it never stops the other leases.
   async function deleteSelected() {
     if (!selected) return
-    const res = await fetch(`/api/bookkeeping/finance-leases/${selected.id}`, { method: 'DELETE' })
+    let res: Response
+    try {
+      res = await fetch(`/api/bookkeeping/finance-leases/${selected.id}`, { method: 'DELETE' })
+    } catch (err) {
+      // No answer came back: say so, and keep the lease selected to try again.
+      return fail(t('delete_failed'), err)
+    }
     const body = await res.json().catch(() => ({}))
     if (!res.ok) return fail(t('delete_failed'), body)
     toast({ title: t('deleted') })
