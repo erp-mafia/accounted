@@ -747,7 +747,7 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     common: false,
   },
 
-  // --- INSURANCE (3) ---
+  // --- INSURANCE (2) ---
   {
     id: 'insurance_business',
     name_sv: 'Företagsförsäkring',
@@ -771,31 +771,6 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     fallback_category: 'expense_other',
     description_sv: 'Företags-, ansvars- och fordonsförsäkring (momsfritt)',
     common: true,
-  },
-  {
-    id: 'insurance_pension_ef',
-    name_sv: 'Pensionsförsäkring (EF)',
-    name_en: 'Pension insurance (EF)',
-    group: 'insurance',
-    direction: 'expense',
-    entity_applicability: 'enskild_firma',
-    debit_account: '6530',
-    credit_account: '1930',
-    vat_treatment: 'exempt',
-    vat_rate: 0,
-    deductibility: 'conditional',
-    deductibility_note_sv: 'Avdragsgill i NE-deklarationen, inte i bokföringen direkt',
-    special_rules_sv: 'EF: Pensionssparande dras av i NE-blanketten, inte som kostnad i rörelsen.',
-    mcc_codes: [],
-    keywords: ['pension', 'pensionsförsäkring', 'itp', 'avanza pension', 'spp'],
-    risk_level: 'MEDIUM',
-    requires_review: true,
-    impact_score: 4,
-    auto_match_confidence: 0.75,
-    default_private: false,
-    fallback_category: 'expense_other',
-    description_sv: 'Pensionssparande för enskild firma (granska avdragsregel)',
-    common: false,
   },
   {
     id: 'insurance_pension_ab',
@@ -1591,7 +1566,7 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     common: true,
   },
 
-  // --- PRIVATE TRANSFERS (5) ---
+  // --- PRIVATE TRANSFERS (6) ---
   {
     id: 'private_withdrawal_ef',
     name_sv: 'Eget uttag (EF)',
@@ -1708,6 +1683,41 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     default_private: true,
     fallback_category: 'private',
     description_sv: 'Privat kostnad betald från företagskonto',
+    common: false,
+  },
+  {
+    // The owner's own pension premium or pensionssparkonto payment is an
+    // eget uttag in the books, and its avdrag is made only in NE R38
+    // (Skatteverket, "Fylla i NE-bilagan, Skattemässiga justeringar":
+    // "Utgifter för eget pensionssparande ska du ha bokfört mot eget kapital,
+    // som eget uttag. Du gör avdraget genom att fylla i beloppet i R38.").
+    // Booked as a cost it was deducted twice: in the booked result and again
+    // in R38. The id stays so rules that name it keep working. Listed after
+    // the plain withdrawal so an account lookup on 2013 (templatesForAccount)
+    // still finds that first. No 'itp': ITP is an employee's tjänstepension,
+    // never the owner's own.
+    id: 'insurance_pension_ef',
+    name_sv: 'Eget pensionssparande (EF)',
+    name_en: 'Own pension savings (EF)',
+    group: 'private_transfers',
+    direction: 'expense',
+    entity_applicability: 'enskild_firma',
+    debit_account: '2013',
+    credit_account: '1930',
+    vat_treatment: null,
+    vat_rate: 0,
+    deductibility: 'conditional',
+    deductibility_note_sv: 'Avdraget görs i NE-bilagan, ruta R38, inte i bokföringen.',
+    special_rules_sv: 'Bokförs som eget uttag. Avdraget görs i NE-bilagan, ruta R38, inte i bokföringen. Beloppet förs även till Inkomstdeklaration 1 punkt 10.6. Inget avdrag vid passiv näringsverksamhet.',
+    mcc_codes: [],
+    keywords: ['pension', 'pensionsförsäkring', 'avanza pension', 'spp'],
+    risk_level: 'MEDIUM',
+    requires_review: true,
+    impact_score: 4,
+    auto_match_confidence: 0.75,
+    default_private: true,
+    fallback_category: 'private',
+    description_sv: 'Ägarens egen pensionsförsäkring eller pensionssparkonto (eget uttag, avdrag i NE R38)',
     common: false,
   },
 

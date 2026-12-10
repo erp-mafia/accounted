@@ -16350,7 +16350,7 @@
     "open_ne": "NE-bilaga"
   },
   "efDeclaration": {
-    "pension_premiums_label": "Egna pensionspremier och inbetalning på pensionssparkonto (R38)",
+    "pension_premiums_label": "Egna pensionspremier eller inbetalning på pensionssparkonto i näringsverksamheten (R38)",
     "pension_premiums_help": "Bokförs som eget uttag. Förs även till Inkomstdeklaration 1 punkt 10.6. Inte vid passiv näringsverksamhet.",
     "carried_from": "Uppgifterna är hämtade från deklarationen för {year}. Kontrollera dem och fyll i det som är årets eget, till exempel egenavgifterna på slutskattebeskedet (R41) och kapitalunderlaget.",
     "save_failed": "Uppgifterna kunde inte sparas. Ändringarna finns kvar här; försök igen om en stund."

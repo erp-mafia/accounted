@@ -707,6 +707,28 @@ describe('buildMappingResultFromTemplate', () => {
     expect(abResult.debit_account).toBe('2893')
   })
 
+  // Skatteverket, "Fylla i NE-bilagan, Skattemässiga justeringar", R38:
+  // "Utgifter för eget pensionssparande ska du ha bokfört mot eget kapital,
+  // som eget uttag. Du gör avdraget genom att fylla i beloppet i R38." On a
+  // cost account the premium lowered the booked result and R38 took it again.
+  it("books the owner's own pension premium as an eget uttag (2013), never as a cost", () => {
+    const template = getTemplate('insurance_pension_ef')
+    const result = buildMappingResultFromTemplate(template, makeTransaction({ amount: -2_000, description: 'AVANZA PENSION' }), 'enskild_firma')
+
+    expect(result.debit_account).toBe('2013')
+    expect(result.credit_account).toBe('1930')
+    expect(result.default_private).toBe(true)
+    expect(result.vat_lines).toEqual([])
+    expect(template.group).toBe('private_transfers')
+    expect(template.special_rules_sv).toContain('R38')
+  })
+
+  it("does not take an employee's ITP premium for the owner's own pension", () => {
+    const tx = makeTransaction({ amount: -3_000, description: 'ITP PREMIE', merchant_name: null, mcc_code: null })
+    const ids = findMatchingTemplates(tx, 'enskild_firma').map((m) => m.template.id)
+    expect(ids).not.toContain('insurance_pension_ef')
+  })
+
   it('books an ideell förening private expense to the member account 2890, never an owner account', () => {
     const tx = makeTransaction({ amount: -300 })
     const privat = buildMappingResultFromTemplate(getTemplate('private_expense'), tx, 'ideell_forening')
