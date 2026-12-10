@@ -854,7 +854,7 @@ Moves draft orders to approved: the attestation that these invoices are to be pa
 - PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED: details.invoices lists the invoices whose account must be confirmed; resend with them in confirmed_payee_invoice_ids after checking the account.
 - PAYMENT_ORDERS_WRONG_STATUS: an order is no longer a draft (details.orders); reload and select again.
 - SKATTEKONTO_PAYMENT_DAY_TAKEN: a skattekonto draft whose day passed would move onto a day that already has an open skattekonto payment; cancel it and prepare it again (the amount is added to that day's payment).
-- Over MCP, accounted_approve_payment_orders stages the same approval for orders to an account paid before (payee.check known) or in to the skattekonto; it never confirms an account.
+- Over MCP, accounted_approve_payment_orders stages the same approval for orders to an account paid before (payee.check known) or in to the skattekonto; it never confirms an account. accounted_request_payment_approval stages the approval of the others, one account per proposal, which only a person gives, with their own BankID or in Accounted.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

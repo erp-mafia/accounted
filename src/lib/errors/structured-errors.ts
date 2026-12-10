@@ -14840,6 +14840,24 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     message_sv: 'En eller flera betalningar har ändrats under tiden. Ladda om och försök igen.',
     message_en: 'One or more payments changed in the meantime. Reload and try again.',
   },
+  // A person's approval staged for a payment an agent may approve itself
+  // (gnubok_request_payment_approval for an account paid before).
+  PAYMENT_ORDERS_NO_PERSON_NEEDED: {
+    httpStatus: 409,
+    message_sv: 'Betalningen går till ett konto som har betalats förut, eller till skattekontot, så ingen person behöver bekräfta kontot. Godkänn den som vanligt.',
+    message_en: 'The payment goes to an account paid before, or in to the skattekonto, so no person needs to confirm the account. Approve it the usual way.',
+  },
+  // A person's approval (gnubok_request_payment_approval) confirms one
+  // account: payments to more than one are staged one account at a time.
+  PAYMENT_ORDERS_ONE_ACCOUNT_PER_APPROVAL: {
+    httpStatus: 409,
+    message_sv: 'Ett godkännande bekräftar ett konto, och betalningarna går till flera. Godkänn dem ett konto i taget.',
+    message_en: 'One approval confirms one account, and these payments go to more than one. Approve them one account at a time.',
+    remediation: {
+      description:
+        'Stage gnubok_request_payment_approval once per account in details.accounts, each with that account\'s payment_order_ids, so the person confirms one account per approval.',
+    },
+  },
   // A staged approval (gnubok_approve_payment_orders) whose payment changed after staging.
   PAYMENT_ORDERS_CHANGED_SINCE_STAGED: {
     httpStatus: 409,

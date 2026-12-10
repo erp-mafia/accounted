@@ -1502,6 +1502,17 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
       },
     },
   },
+  // A person's approval: a draft to an account nobody confirmed (new for the
+  // supplier); the preview writes nothing, asks no bank and mints the BankID
+  // link without a write.
+  gnubok_request_payment_approval: {
+    rows: {
+      payment_orders: {
+        status: 'draft', payee_check: 'new', payee_source: 'invoice', payee_type: 'bankgiro', payee_bankgiro: '90200007',
+        payee_name: 'Leverantören AB', amount: 737.5, currency: 'SEK', requested_execution_date: '2099-10-20', cash_account_id: SOME_UUID,
+      },
+    },
+  },
   // The payment signing link: approved orders from one account, an owner
   // asking, no open link over them; the preview mints nothing and asks no bank.
   gnubok_request_payment_signature: {
