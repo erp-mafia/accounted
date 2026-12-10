@@ -301,12 +301,12 @@ export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodI
             bokslutet eller i underskottsregistret, det hämtas inte från förra
             årets deklaration. Med underskottsregistret står hela underskottet
             på 4.14a och de spärrade delarna på 4.14b och 4.14c; 4.14c tas
-            också upp i punkt 1.2. Övriga
-            punkter på INK2S och upplysningarna om årsredovisningen (biträde av
-            uppdragstagare, revision) ingår inte i SRU-filen. Vid filöverföring
-            ska hela deklarationen finnas i filen: behöver deklarationen någon
-            av dem lämnar du den i stället i Skatteverkets e-tjänst
-            Inkomstdeklaration 2, 3 och 4.
+            också upp i punkt 1.2. Upplysningarna om årsredovisningen (biträde
+            av uppdragstagare, revision) tas med i SRU-filen när de är besvarade
+            i bokslutets skattesteg. Övriga punkter på INK2S ingår inte i
+            SRU-filen. Vid filöverföring ska hela deklarationen finnas i filen:
+            behöver deklarationen någon av dem lämnar du den i stället i
+            Skatteverkets e-tjänst Inkomstdeklaration 2, 3 och 4.
           </p>
           <Table>
             <TableHeader>

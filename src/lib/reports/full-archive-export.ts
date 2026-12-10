@@ -1524,6 +1524,7 @@ export const MASTER_DATA_DUMP_TABLES: MasterDataTableSpec[] = [
   // the allmännyttig statement, the exempt/taxable/shared treatment per
   // account and the ruta overrides. The bridge from the books to the return.
   { name: 'ink3_underlag_inputs', file: 'ink3_underlag_inputs.json', orderBy: 'created_at' },
+  { name: 'ink2_declaration_inputs', file: 'ink2_declaration_inputs.json', orderBy: 'created_at' },
   // What an enskild firma's owner entered for the NE-bilaga sida 2 per
   // räkenskapsår: egenavgift category, kapitalunderlag, earlier funds and the
   // figures last year's declaration handed on. The bridge from the books to

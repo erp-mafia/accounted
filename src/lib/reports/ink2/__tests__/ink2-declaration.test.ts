@@ -110,6 +110,9 @@ function makeSupabase(options?: {
   periodEnd?: string
   accountSruCodes?: Record<string, string | null>
   address?: { postal_code: string | null; city: string | null }
+  /** INK2 inputs saved for the period; by default both upplysningar answered nej. */
+  fieldValues?: Record<string, unknown> | null
+  entityType?: string
 }): SupabaseStub {
   const closingEntryId =
     options?.closingEntryId === undefined ? CLOSING_ENTRY_ID : options.closingEntryId
@@ -145,7 +148,7 @@ function makeSupabase(options?: {
                 data: {
                   company_name: 'Testbolaget AB',
                   org_number: '5560000000',
-                  entity_type: 'aktiebolag',
+                  entity_type: options?.entityType ?? 'aktiebolag',
                   address_line1: 'Testgatan 1',
                   postal_code: '11122',
                   city: 'Stockholm',
@@ -167,6 +170,18 @@ function makeSupabase(options?: {
             eq: () => ({
               order: () => ({
                 range: async () => ({ data, error: null }),
+              }),
+            }),
+          }),
+        }
+      }
+      if (table === 'ink2_declaration_inputs') {
+        const data = options?.fieldValues === null ? null : { field_values: options?.fieldValues ?? { '8041': true, '8045': true } }
+        return {
+          select: () => ({
+            eq: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({ data, error: null }),
               }),
             }),
           }),
@@ -533,7 +548,8 @@ describe('generateINK2Declaration: prior-year deficit (INK2S 4.14 a)', () => {
             ...(lossRegister ? { lossRegister } : {}),
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           } as any)
-          const declaration = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID, { priorYearCheck: false })
+          // No upplysningar answered: the file is the one from before they existed.
+          const declaration = await generateINK2Declaration(anySupabase(makeSupabase({ fieldValues: null })), COMPANY_ID, PERIOD_ID, { priorYearCheck: false })
           files.push(sruOf(declaration).blanketterSru)
         }
       }
@@ -1518,6 +1534,45 @@ describe('generateINK2Declaration: the SRU file is refused when the form does no
 
     expect(result.sruBlockers).toEqual([])
     expect(generateSRUSubmission(result).blanketterSru).toContain('#UPPGIFT 7104')
+  })
+})
+
+describe('generateINK2Declaration: upplysningar om årsredovisningen (INK2S 8040/8041, 8044/8045)', () => {
+  // SFL 31 kap. 9 §; SKV 294, "Upplysning om årsredovisning". Both are the
+  // company's answers: the file carries one box of each answered pair and
+  // nothing for an unanswered one.
+  it('files the answered boxes, one of each pair', async () => {
+    const result = await generateINK2Declaration(
+      anySupabase(makeSupabase({ fieldValues: { '8040': true, '8044': true } })),
+      COMPANY_ID,
+      PERIOD_ID,
+    )
+
+    expect(result.arsredovisningUpplysningar).toEqual({ uppdragstagare: true, revision: true })
+    const blanketter = generateSRUSubmission(result).blanketterSru
+    expect(blanketter).toContain('#UPPGIFT 8040 X')
+    expect(blanketter).toContain('#UPPGIFT 8044 X')
+    expect(blanketter).not.toMatch(/#UPPGIFT 804[15] /)
+  })
+
+  it('files neither box of an unanswered pair and says so, without refusing the file', async () => {
+    const result = await generateINK2Declaration(anySupabase(makeSupabase({ fieldValues: null })), COMPANY_ID, PERIOD_ID)
+
+    expect(result.arsredovisningUpplysningar).toEqual({ uppdragstagare: null, revision: null })
+    expect(result.warnings).toContainEqual(expect.stringContaining('Upplysningarna om årsredovisningen är inte besvarade'))
+    expect(result.sruBlockers).toEqual([])
+    expect(generateSRUSubmission(result).blanketterSru).not.toMatch(/#UPPGIFT 804[0145] /)
+  })
+
+  it('files no revision box for an ekonomisk förening that has not answered: the product decides no default', async () => {
+    const result = await generateINK2Declaration(
+      anySupabase(makeSupabase({ entityType: 'ekonomisk_forening', fieldValues: { '8041': true } })),
+      COMPANY_ID,
+      PERIOD_ID,
+    )
+
+    expect(result.arsredovisningUpplysningar.revision).toBeNull()
+    expect(generateSRUSubmission(result).blanketterSru).not.toMatch(/#UPPGIFT 804[45] /)
   })
 })
 
