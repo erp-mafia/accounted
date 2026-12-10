@@ -13,41 +13,15 @@
  * database, are PostgREST's answers; a mock cannot vouch for them.
  */
 import { randomUUID } from 'node:crypto'
-import type { SupabaseClient } from '@supabase/supabase-js'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { decideWorkedHoursReport } from '@/lib/salary/worked-hours-reports'
 import { insertAuthUser, seedCompany } from '@/tests/pg/fixtures'
-import { getPool, runAsServiceRole } from '@/tests/pg/setup'
+import { getPool } from '@/tests/pg/setup'
 import { createToolPgClient } from './client'
-
-/**
- * The decision's service client, its one function run on the pg harness's
- * service role: production's auth.role() reads the role PostgREST puts in
- * request.jwt.claims, while this image's reads only request.jwt.claim.role,
- * which PostgREST no longer sets, so a server-only function refuses every
- * call made over PostgREST here. The claim protocol has its own pg-real
- * suite; the day is read and written over PostgREST, on the member client.
- */
-const decisionService = {
-  rpc: async (fn: string, args: Record<string, unknown>) => {
-    if (fn !== 'decide_employee_worked_hours_report') throw new Error(`unexpected function ${fn}`)
-    try {
-      const data = await runAsServiceRole(async (pg) => {
-        const { rows } = await pg.query<{ result: unknown }>(
-          `SELECT public.decide_employee_worked_hours_report($1, $2, $3, $4, $5::timestamptz, $6) AS result`,
-          [args.p_company_id, args.p_report_id, args.p_actor, args.p_action, args.p_claimed_at, args.p_note],
-        )
-        return rows[0].result
-      })
-      return { data, error: null }
-    } catch (err) {
-      return { data: null, error: { message: (err as Error).message } }
-    }
-  },
-} as unknown as SupabaseClient
+import { serviceRpcOnPg } from './service-rpc'
 
 describe('approving a worked-hours report over a real PostgREST', () => {
-  const service = decisionService
+  const service = serviceRpcOnPg('decide_employee_worked_hours_report')
   let companyId: string
   let ownerId: string
   let employeeId: string

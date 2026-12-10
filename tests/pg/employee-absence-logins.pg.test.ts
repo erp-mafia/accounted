@@ -708,6 +708,123 @@ describe('employee absence logins (pg)', () => {
     ).rejects.toThrow(/FORBIDDEN/)
   })
 
+  it('a writer of the company who reported absence through their own employee login decides none of it', async () => {
+    const memberEmployeeId = await insertEmployee(seed.companyId, seed.owner, 'Mia')
+    const memberLoginId = await insertLogin({
+      companyId: seed.companyId,
+      employeeId: memberEmployeeId,
+      invitedBy: seed.owner,
+      userId: seed.member,
+    })
+    const own = await insertRequest({
+      companyId: seed.companyId,
+      employeeId: memberEmployeeId,
+      loginId: memberLoginId,
+      requestedBy: seed.member,
+    })
+    const refused = await runAsServiceRole(async (client) => ({
+      claim: await expectRefused(client, `SELECT public.decide_employee_absence_request($1, $2, $3, 'claim')`, [
+        seed.companyId,
+        own,
+        seed.member,
+      ]),
+      reject: await expectRefused(client, rejectSql, [seed.companyId, own, seed.member]),
+    }))
+    expect(refused.claim).toMatch(/EMPLOYEE_ABSENCE_REQUEST_OWN/)
+    expect(refused.reject).toMatch(/EMPLOYEE_ABSENCE_REQUEST_OWN/)
+    expect(await statusOf(own)).toMatchObject({ status: 'pending', decided_by: null })
+
+    // Another writer of the company decides it, and the reporter takes no
+    // step of that claim either.
+    const claimed = await runAsServiceRole((client) => decide(client, { request: own, actor: seed.owner, action: 'claim' }))
+    expect(claimed.status).toBe('approving')
+    const ownStep = await runAsServiceRole((client) =>
+      expectRefused(client, `SELECT public.decide_employee_absence_request($1, $2, $3, 'approve', $4::timestamptz)`, [
+        seed.companyId,
+        own,
+        seed.member,
+        claimed.decided_at,
+      ]),
+    )
+    expect(ownStep).toMatch(/EMPLOYEE_ABSENCE_REQUEST_OWN/)
+  })
+
+  it("the approval's write of the days goes through only while its claim is the request's", async () => {
+    const id = await freshRequest()
+    const claimTime = async () =>
+      (
+        await getPool().query<{ t: string }>(`SELECT decided_at::text AS t FROM public.employee_absence_requests WHERE id = $1`, [
+          id,
+        ])
+      ).rows[0].t
+    /**
+     * The member's own write of one day, as the approval sends it: on their
+     * session, with the claim header PostgREST hands over as request.headers.
+     * Rolled back either way.
+     */
+    const write = (claimedAt: string | null, day: { date?: string; type?: string } = {}) =>
+      withUserContext(seed.member, async (client) => {
+        if (claimedAt !== null) {
+          await client.query(`SELECT set_config('request.headers', $1, true)`, [
+            JSON.stringify({ 'x-accounted-absence-claim': `${id} ${claimedAt}` }),
+          ])
+        }
+        await client.query('SAVEPOINT w')
+        try {
+          await client.query(
+            `INSERT INTO public.salary_absence_days (company_id, employee_id, absence_date, absence_type, hours)
+             VALUES ($1, $2, $3, $4, 8)
+             ON CONFLICT (employee_id, absence_date, absence_type) DO UPDATE SET hours = EXCLUDED.hours`,
+            [seed.companyId, seed.employeeId, day.date ?? '2026-11-03', day.type ?? 'sick'],
+          )
+          return 'written'
+        } catch (err) {
+          await client.query('ROLLBACK TO SAVEPOINT w')
+          return (err as Error).message
+        }
+      })
+
+    await runAsServiceRole((client) => decide(client, { request: id, actor: seed.member, action: 'claim' }))
+    const first = await claimTime()
+    expect(await write(first)).toBe('written')
+    // A day outside the request's range, another type, or not a claim of the request: refused.
+    expect(await write(first, { date: '2026-11-04' })).toMatch(/EMPLOYEE_ABSENCE_REQUEST_CLAIM_LOST/)
+    expect(await write(first, { type: 'vab' })).toMatch(/EMPLOYEE_ABSENCE_REQUEST_CLAIM_LOST/)
+    expect(await write('2026-01-01 00:00:00+00')).toMatch(/EMPLOYEE_ABSENCE_REQUEST_CLAIM_LOST/)
+
+    // The claim lapses: its write, however late, is refused, and still after a colleague takes it over.
+    await lapseClaim(id)
+    const lapsed = await claimTime()
+    expect(await write(lapsed)).toMatch(/EMPLOYEE_ABSENCE_REQUEST_CLAIM_LOST/)
+    const retaken = await runAsServiceRole((client) => decide(client, { request: id, actor: seed.owner, action: 'claim' }))
+    expect(retaken.took_over).toBe(true)
+    expect(await write(lapsed)).toMatch(/EMPLOYEE_ABSENCE_REQUEST_CLAIM_LOST/)
+    const second = await claimTime()
+    expect(await write(second)).toBe('written')
+
+    // The takeover lapses too and the request is rejected (none of its days is
+    // in the calendar): no claim writes them any more.
+    await lapseClaim(id)
+    const lapsedAgain = await claimTime()
+    const rejected = await runAsServiceRole((client) => decide(client, { request: id, actor: seed.member, action: 'reject' }))
+    expect(rejected.status).toBe('rejected')
+    expect(await write(lapsedAgain)).toMatch(/EMPLOYEE_ABSENCE_REQUEST_CLAIM_LOST/)
+
+    // A write without the header, the calendar's own, is not touched, even
+    // when the request's headers do not parse.
+    expect(await write(null)).toBe('written')
+    const unparsed = await withUserContext(seed.member, async (client) => {
+      await client.query(`SELECT set_config('request.headers', 'not json', true)`)
+      await client.query(
+        `INSERT INTO public.salary_absence_days (company_id, employee_id, absence_date, absence_type, hours)
+         VALUES ($1, $2, '2026-11-05', 'sick', 4)`,
+        [seed.companyId, seed.employeeId],
+      )
+      return 'written'
+    })
+    expect(unparsed).toBe('written')
+  })
+
   it('an employee made inactive loses the login: the link is revoked and caller_has_employee_login says no', async () => {
     const leaverUser = await insertAuthUser()
     const leaverId = await insertEmployee(seed.companyId, seed.owner, 'Eva')

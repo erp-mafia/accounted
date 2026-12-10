@@ -80,6 +80,15 @@ describe('POST /api/salary/absence-requests/[id]/decision', () => {
     expect(body.error.code).toBe('EMPLOYEE_ABSENCE_REQUEST_NOT_FOUND')
   })
 
+  it('answers 403 to the person who reported the absence, owner, admin or member as they may be', async () => {
+    decideMock.mockResolvedValue({ ok: false, code: 'EMPLOYEE_ABSENCE_REQUEST_OWN' })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
+      await POST(post({ decision: 'approve' }), params),
+    )
+    expect(status).toBe(403)
+    expect(body.error.code).toBe('EMPLOYEE_ABSENCE_REQUEST_OWN')
+  })
+
   it('answers 409 while a colleague is approving the same request', async () => {
     decideMock.mockResolvedValue({ ok: false, code: 'EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS' })
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(

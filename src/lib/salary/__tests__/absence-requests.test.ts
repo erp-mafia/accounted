@@ -158,11 +158,18 @@ describe('withdrawAbsenceRequest', () => {
 
 describe('listPendingAbsenceRequests', () => {
   it('names the employee of each waiting request', async () => {
-    mock.enqueue({ data: [row] })
+    mock.enqueue({ data: [{ ...row, requested_by: USER_ID }] })
     mock.enqueue({ data: [{ id: EMPLOYEE_ID, first_name: 'Anna', last_name: 'Andersson' }] })
-    const result = await listPendingAbsenceRequests(client, { companyId: COMPANY_ID })
-    expect(result).toEqual({ ok: true, data: [{ ...row, employee_name: 'Anna Andersson' }] })
+    const result = await listPendingAbsenceRequests(client, { companyId: COMPANY_ID, userId: EMPLOYER_ID })
+    expect(result).toEqual({ ok: true, data: [{ ...row, employee_name: 'Anna Andersson', own: false }] })
     expect(mock.findCalls('employee_absence_requests', 'in')).toContainEqual(['status', ['pending', 'approving']])
+  })
+
+  it('marks a request the reader made through an employee login of their own, and keeps who reported to itself', async () => {
+    mock.enqueue({ data: [{ ...row, requested_by: EMPLOYER_ID }] })
+    mock.enqueue({ data: [{ id: EMPLOYEE_ID, first_name: 'Mia', last_name: 'Medlem' }] })
+    const result = await listPendingAbsenceRequests(client, { companyId: COMPANY_ID, userId: EMPLOYER_ID })
+    expect(result).toEqual({ ok: true, data: [{ ...row, employee_name: 'Mia Medlem', own: true }] })
   })
 })
 
@@ -221,8 +228,33 @@ describe('decideAbsenceRequest', () => {
       absenceType: 'sick',
       hoursPerDay: undefined,
       notes: 'Feber',
+      // The write names its claim: the database lets it through only while the claim is the request's.
+      reportClaim: { reportId: REQUEST_ID, claimedAt: CLAIMED_AT },
     })
     expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('approve', { p_claimed_at: CLAIMED_AT }))
+  })
+
+  it('a write the database refused because the claim is no longer this one releases it and answers IN_PROGRESS', async () => {
+    service.enqueue({ data: claimed })
+    vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: false, code: 'ABSENCE_CLAIM_LOST' })
+    service.enqueue({ data: null, error: { message: 'EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS: the claim is no longer this one' } })
+    const result = await decideAbsenceRequest(client, serviceClient, args('approve'))
+    expect(result).toEqual({ ok: false, code: 'EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS' })
+    // The release asks for this claim only; the database refuses it when the request is someone else's now.
+    expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('release', { p_claimed_at: CLAIMED_AT }))
+    expect(service.supabase.rpc).toHaveBeenCalledTimes(2)
+  })
+
+  it('answers EMPLOYEE_ABSENCE_REQUEST_OWN to the person who reported the absence, and writes no day', async () => {
+    service.enqueue({
+      data: null,
+      error: { message: 'EMPLOYEE_ABSENCE_REQUEST_OWN: the person who reported the absence does not decide it' },
+    })
+    expect(await decideAbsenceRequest(client, serviceClient, args('approve'))).toEqual({
+      ok: false,
+      code: 'EMPLOYEE_ABSENCE_REQUEST_OWN',
+    })
+    expect(upsertAbsenceRange).not.toHaveBeenCalled()
   })
 
   it('race: the employee withdrew first, so the claim is refused and no day is written', async () => {
@@ -300,6 +332,16 @@ describe('decideAbsenceRequest', () => {
       expect(service.supabase.rpc).toHaveBeenNthCalledWith(1, ...step('claim'))
     })
 
+    it('whose write the database refused because its claim is gone is left to whoever holds the request now', async () => {
+      service.enqueue({ data: takenOver })
+      vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: false, code: 'ABSENCE_CLAIM_LOST' })
+      const result = await decideAbsenceRequest(client, serviceClient, args('approve'))
+      expect(result).toEqual({ ok: false, code: 'EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS' })
+      // Neither released nor approved on the strength of days someone else may have written.
+      expect(service.supabase.rpc).toHaveBeenCalledTimes(1)
+      expect(mock.supabase.from).not.toHaveBeenCalled()
+    })
+
     it('registers the days and approves as any claim when its write goes through', async () => {
       service.enqueue({ data: takenOver })
       vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: true, data: { count: 2, hours_per_day: 8, days: [] } })
@@ -372,6 +414,7 @@ describe('decisionRefusalCode', () => {
     expect(decisionRefusalCode({ message: 'EMPLOYEE_ABSENCE_REQUEST_DAYS_REGISTERED: x' })).toBe(
       'EMPLOYEE_ABSENCE_REQUEST_DAYS_REGISTERED',
     )
+    expect(decisionRefusalCode({ message: 'EMPLOYEE_ABSENCE_REQUEST_OWN: x' })).toBe('EMPLOYEE_ABSENCE_REQUEST_OWN')
     expect(decisionRefusalCode({ message: 'connection reset' })).toBe('INTERNAL_ERROR')
     expect(decisionRefusalCode(null)).toBe('INTERNAL_ERROR')
   })
