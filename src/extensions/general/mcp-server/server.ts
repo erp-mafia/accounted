@@ -23955,15 +23955,21 @@ export const tools: McpTool[] = [
         description: { type: 'string', description: 'New line description' },
         quantity: { type: 'number', description: 'New quantity' },
         unit_price: { type: 'number', description: 'New unit price (SEK)' },
+        dimensions: {
+          type: 'object',
+          additionalProperties: { type: 'string' },
+          description: 'The line\'s own dimensions, {sie_dim_no: code} ({"6": "P001"} a project), merged over the employee\'s default_dimensions at booking; {} returns the line to the employee\'s bag.',
+        },
       },
       required: ['salary_run_id', 'salary_line_item_id'],
     },
     outputSchema: STAGED_OPERATION_SCHEMA,
     annotations: ANNOTATIONS_STAGED_WRITE,
     async execute(args, companyId, userId, supabase, actor) {
-      const { salary_run_id, salary_line_item_id, amount, description, quantity, unit_price } = args as {
+      const { salary_run_id, salary_line_item_id, amount, description, quantity, unit_price, dimensions } = args as {
         salary_run_id: string; salary_line_item_id: string
         amount?: number; description?: string; quantity?: number; unit_price?: number
+        dimensions?: Record<string, string>
       }
       if (!salary_run_id) throw badArgument('salary_run_id', 'salary_run_id is required')
       if (!salary_line_item_id) throw badArgument('salary_line_item_id', 'salary_line_item_id is required')
@@ -23972,8 +23978,9 @@ export const tools: McpTool[] = [
       if (description !== undefined) patch.description = description
       if (quantity !== undefined) patch.quantity = quantity
       if (unit_price !== undefined) patch.unit_price = unit_price
+      if (dimensions !== undefined) patch.dimensions = dimensions
       if (Object.keys(patch).length === 0) {
-        throw badArgument('arguments', 'At least one of amount, description, quantity, unit_price is required', 'Ange minst ett av amount, description, quantity eller unit_price.')
+        throw badArgument('arguments', 'At least one of amount, description, quantity, unit_price, dimensions is required', 'Ange minst ett av amount, description, quantity, unit_price eller dimensions.')
       }
 
       // Preflight via the shared service in dry-run: verifies draft status and

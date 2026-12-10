@@ -18,6 +18,7 @@ import {
 import { TaxTableStatus } from '@/components/salary/TaxTableStatus'
 import { VacationYearSettings } from '@/components/settings/sections/VacationYearSettings'
 import { ShiftPremiumRulesPanel } from '@/components/salary/premium-rules/ShiftPremiumRulesPanel'
+import { PayTypesPanel } from '@/components/salary/pay-types/PayTypesPanel'
 import { VacationLiabilitySettings } from '@/components/settings/sections/VacationLiabilitySettings'
 import { Switch } from '@/components/ui/switch'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
@@ -396,6 +397,10 @@ export function SalarySettingsContent() {
       {/* OB and overtime rules: their own list and editor dialog, outside
           the form so the dirty-form save bar never reacts to them. */}
       <ShiftPremiumRulesPanel />
+
+      {/* The company's own pay types (löneartsregister): their own list and
+          dialog, outside the form like the premium rules. */}
+      <PayTypesPanel />
       </>
       ) : null}
     </div>

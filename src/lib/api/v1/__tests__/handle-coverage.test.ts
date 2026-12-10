@@ -183,6 +183,7 @@ describe('path parameter typing', () => {
       'owner-loans/:id': null,
       'owners/:partyId': null,
       'packages/:packageId': null,
+      'pay-types/:id': null,
       'payment-orders/:id': 'payment_order',
       'payments/:paymentId': null,
       'payslips/:employeeId': 'employee',

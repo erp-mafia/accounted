@@ -219,6 +219,8 @@ describe('updatePayslipLine', () => {
   it('clears the stored account when the item type changes', async () => {
     mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
     mock.enqueue({ data: EXISTING_LINE })
+    // The retype reads whether the stored line names a pay type: it does not.
+    mock.enqueue({ data: EXISTING_LINE })
     mock.enqueue({ data: { ...EXISTING_LINE, item_type: 'net_deduction_union', account_number: null } })
 
     const result = await updatePayslipLine(supabase, {
@@ -237,6 +239,7 @@ describe('updatePayslipLine', () => {
 
   it('keeps an account the type-change patch names itself', async () => {
     mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: EXISTING_LINE })
     mock.enqueue({ data: EXISTING_LINE })
     mock.enqueue({ data: { ...EXISTING_LINE, item_type: 'commission', account_number: '7010' } })
 
@@ -1160,5 +1163,326 @@ describe('accounts the run books itself (2710-2739)', () => {
     mock.enqueue({ data: { ...NET_LINE, account_number: '2710' } })
     const result = await update({ description: 'Nettolöneavdrag' }, true)
     expect(result.ok).toBe(true)
+  })
+})
+
+// A line that names a company pay type (lib/salary/pay-types.ts): the pay
+// type is read first, then the run gate and the roster row as for any line.
+describe('payslip lines naming a company pay type', () => {
+  const PAY_TYPE_ID = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+  const PAY_TYPE = {
+    id: PAY_TYPE_ID,
+    company_id: COMPANY_ID,
+    code: 'JOUR',
+    name: 'Jourtillägg',
+    item_type: 'other',
+    account_number: '7290',
+    default_unit_price: 150,
+    is_active: true,
+    created_at: '2026-12-09T08:00:00Z',
+    updated_at: '2026-12-09T08:00:00Z',
+  }
+
+  function create(input: Record<string, unknown>, dryRun = false) {
+    return createPayslipLine(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      target: { employeeId: EMPLOYEE_ID },
+      input: { sort_order: 0, ...input } as never,
+      dryRun,
+    })
+  }
+
+  it('takes the type, name, account and price from the pay type and stores which one', async () => {
+    mock.enqueue({ data: PAY_TYPE })
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: { id: SRE_ID, employee_id: EMPLOYEE_ID } })
+    mock.enqueue({ data: { ...EXISTING_LINE, item_type: 'other', description: 'Jourtillägg', account_number: '7290', amount: 600 } })
+
+    const result = await create({ pay_type_code: 'jour', quantity: 4, amount: 600 })
+
+    expect(result.ok).toBe(true)
+    expect(mock.findCall('salary_line_items', 'insert')?.[0]).toMatchObject({
+      item_type: 'other',
+      description: 'Jourtillägg',
+      account_number: '7290',
+      unit_price: 150,
+      quantity: 4,
+      amount: 600,
+      pay_type_id: PAY_TYPE_ID,
+      ...payslipLineFlags('other'),
+    })
+    if (result.ok) expect(result.data.pay_type_id).toBe(PAY_TYPE_ID)
+  })
+
+  it('prices a code and a quantity without an amount at quantity x the pay type price', async () => {
+    mock.enqueue({ data: PAY_TYPE })
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: { id: SRE_ID, employee_id: EMPLOYEE_ID } })
+    mock.enqueue({ data: { ...EXISTING_LINE, item_type: 'other', amount: 487.5 } })
+
+    const result = await create({ pay_type_code: 'JOUR', quantity: 3.25 })
+
+    expect(result.ok).toBe(true)
+    expect(mock.findCall('salary_line_items', 'insert')?.[0]).toMatchObject({ quantity: 3.25, unit_price: 150, amount: 487.5 })
+  })
+
+  it('prices at the line own à-pris when it gives one, and rounds to whole öre', async () => {
+    mock.enqueue({ data: PAY_TYPE })
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: { id: SRE_ID, employee_id: EMPLOYEE_ID } })
+    mock.enqueue({ data: { ...EXISTING_LINE, item_type: 'other', amount: 3.35 } })
+
+    await create({ pay_type_code: 'JOUR', quantity: 1, unit_price: 3.345 })
+
+    expect(mock.findCall('salary_line_items', 'insert')?.[0]).toMatchObject({ unit_price: 3.345, amount: 3.35 })
+  })
+
+  it('stores a deduction pay type priced from a quantity as negative', async () => {
+    mock.enqueue({ data: { ...PAY_TYPE, code: 'FACK', name: 'Fackavgift', item_type: 'net_deduction_union', account_number: null, default_unit_price: 320 } })
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: { id: SRE_ID, employee_id: EMPLOYEE_ID } })
+    mock.enqueue({ data: { ...EXISTING_LINE, item_type: 'net_deduction_union', amount: -320 } })
+
+    await create({ pay_type_code: 'FACK', quantity: 1 })
+
+    expect(mock.findCall('salary_line_items', 'insert')?.[0]).toMatchObject({ item_type: 'net_deduction_union', amount: -320 })
+  })
+
+  it('keeps the description, account and price the line gives itself', async () => {
+    mock.enqueue({ data: PAY_TYPE })
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: { id: SRE_ID, employee_id: EMPLOYEE_ID } })
+
+    const result = await create(
+      { pay_type_id: PAY_TYPE_ID, description: 'Jour v.49', account_number: '7210', unit_price: 175, amount: 700 },
+      true,
+    )
+
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(result.data).toMatchObject({
+        id: null,
+        item_type: 'other',
+        description: 'Jour v.49',
+        account_number: '7210',
+        unit_price: 175,
+        pay_type_id: PAY_TYPE_ID,
+      })
+    }
+    expect(mock.findCall('salary_line_items', 'insert')).toBeUndefined()
+  })
+
+  it('refuses an item_type other than the pay type\'s before reading the run', async () => {
+    mock.enqueue({ data: PAY_TYPE })
+    const result = await create({ pay_type_code: 'JOUR', item_type: 'bonus', amount: 100 })
+    expect(result).toMatchObject({ ok: false, code: 'PAY_TYPE_ITEM_TYPE_MISMATCH' })
+    expect((mock.supabase.from as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual(['salary_pay_types'])
+  })
+
+  it('refuses a switched-off pay type', async () => {
+    mock.enqueue({ data: { ...PAY_TYPE, is_active: false } })
+    const result = await create({ pay_type_code: 'JOUR', amount: 100 })
+    expect(result).toMatchObject({ ok: false, code: 'PAY_TYPE_INACTIVE' })
+  })
+
+  it('refuses a code the company has no pay type for', async () => {
+    mock.enqueue({ data: null })
+    const result = await create({ pay_type_code: 'NOPE', amount: 100 })
+    expect(result).toMatchObject({ ok: false, code: 'PAY_TYPE_UNKNOWN', details: { pay_type_code: 'NOPE' } })
+  })
+
+  it('applies the rules of the pay type\'s line type: a derived type stays refused on an ordinary run', async () => {
+    mock.enqueue({ data: { ...PAY_TYPE, item_type: 'ob_weekday_evening' } })
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    const result = await create({ pay_type_code: 'JOUR', amount: 100 })
+    expect(result).toMatchObject({ ok: false, code: 'SALARY_LINE_CALCULATED' })
+    expect(mock.findCall('salary_line_items', 'insert')).toBeUndefined()
+  })
+
+  it('accepts a pay type built on a derived type on a run whose pay lines are given', async () => {
+    mock.enqueue({ data: { ...PAY_TYPE, item_type: 'ob_weekday_evening', account_number: null } })
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft', external_pay_lines: true } })
+    mock.enqueue({ data: { id: SRE_ID, employee_id: EMPLOYEE_ID } })
+    mock.enqueue({ data: { ...EXISTING_LINE, item_type: 'ob_weekday_evening', amount: 1800 } })
+
+    const result = await create({ pay_type_code: 'JOUR', quantity: 12 })
+
+    expect(result.ok).toBe(true)
+    expect(mock.findCall('salary_line_items', 'insert')?.[0]).toMatchObject({
+      item_type: 'ob_weekday_evening',
+      quantity: 12,
+      amount: 1800,
+      pay_type_id: PAY_TYPE_ID,
+    })
+  })
+
+  it('needs item_type and description when the line names no pay type', async () => {
+    expect(await create({ amount: 100, description: 'Bonus' })).toMatchObject({
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      details: { field: 'item_type' },
+    })
+    expect(await create({ amount: 100, item_type: 'bonus' })).toMatchObject({
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      details: { field: 'description' },
+    })
+    expect(mock.supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('retypes a line to a pay type, with its account', async () => {
+    mock.enqueue({ data: PAY_TYPE })
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: EXISTING_LINE })
+    mock.enqueue({ data: { ...EXISTING_LINE, item_type: 'other', account_number: '7290' } })
+
+    const result = await updatePayslipLine(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      lineId: LINE_ID,
+      patch: { pay_type_code: 'JOUR' },
+    })
+
+    expect(result.ok).toBe(true)
+    expect(mock.findCall('salary_line_items', 'update')?.[0]).toMatchObject({
+      item_type: 'other',
+      description: 'Jourtillägg',
+      account_number: '7290',
+      pay_type_id: PAY_TYPE_ID,
+    })
+    if (result.ok) expect(result.data.pay_type_id).toBe(PAY_TYPE_ID)
+  })
+
+  it('leaves the pay type behind on a retype by hand', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: EXISTING_LINE })
+    // The stored line names a pay type.
+    mock.enqueue({ data: { ...EXISTING_LINE, pay_type_id: PAY_TYPE_ID } })
+    mock.enqueue({ data: { ...EXISTING_LINE, item_type: 'commission' } })
+
+    const result = await updatePayslipLine(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      lineId: LINE_ID,
+      patch: { item_type: 'commission' },
+    })
+
+    expect(result.ok).toBe(true)
+    expect(mock.findCall('salary_line_items', 'update')?.[0]).toMatchObject({ item_type: 'commission', pay_type_id: null })
+  })
+
+  it('writes no pay type on a retype of a line that names none', async () => {
+    // Also the line as read before migration 20261210222100: no pay_type_id column.
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: EXISTING_LINE })
+    mock.enqueue({ data: EXISTING_LINE })
+    mock.enqueue({ data: { ...EXISTING_LINE, item_type: 'commission' } })
+
+    const result = await updatePayslipLine(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      lineId: LINE_ID,
+      patch: { item_type: 'commission' },
+    })
+
+    expect(result.ok).toBe(true)
+    expect(mock.findCall('salary_line_items', 'update')?.[0]).not.toHaveProperty('pay_type_id')
+  })
+
+  it('writes no pay type on an edit that keeps the type', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: EXISTING_LINE })
+    mock.enqueue({ data: { ...EXISTING_LINE, amount: 6000 } })
+
+    await updatePayslipLine(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      lineId: LINE_ID,
+      patch: { amount: 6000 },
+    })
+
+    expect(mock.findCall('salary_line_items', 'update')?.[0]).not.toHaveProperty('pay_type_id')
+  })
+})
+
+describe('payslip lines with dimensions of their own', () => {
+  it('stores a normalized bag on create and answers with it', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: { id: SRE_ID, employee_id: EMPLOYEE_ID } })
+    mock.enqueue({ data: { ...EXISTING_LINE, item_type: 'bonus' } })
+
+    const result = await createPayslipLine(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      target: { employeeId: EMPLOYEE_ID },
+      input: { item_type: 'bonus', description: 'Projektbonus', amount: 5000, sort_order: 0, dimensions: { '6': ' P001 ' } } as never,
+    })
+
+    expect(result.ok).toBe(true)
+    expect(mock.findCall('salary_line_items', 'insert')?.[0]).toMatchObject({ dimensions: { '6': 'P001' } })
+    if (result.ok) expect(result.data.dimensions).toEqual({ '6': 'P001' })
+  })
+
+  it('writes no dimensions column for a line without a bag', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: { id: SRE_ID, employee_id: EMPLOYEE_ID } })
+    mock.enqueue({ data: { ...EXISTING_LINE, item_type: 'bonus' } })
+
+    await createPayslipLine(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      target: { employeeId: EMPLOYEE_ID },
+      input: { item_type: 'bonus', description: 'Bonus', amount: 5000, sort_order: 0, dimensions: {} } as never,
+    })
+
+    expect(mock.findCall('salary_line_items', 'insert')?.[0]).not.toHaveProperty('dimensions')
+  })
+
+  it('refuses dimensions on a text row', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: { id: SRE_ID, employee_id: EMPLOYEE_ID } })
+
+    const result = await createPayslipLine(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      target: { employeeId: EMPLOYEE_ID },
+      input: { item_type: 'text', description: 'Hej', sort_order: 0, dimensions: { '6': 'P001' } } as never,
+    })
+
+    expect(result).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { field: 'dimensions' } })
+    expect(mock.findCall('salary_line_items', 'insert')).toBeUndefined()
+  })
+
+  it('refuses a malformed bag instead of reading it as none', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: EXISTING_LINE })
+
+    const result = await updatePayslipLine(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      lineId: LINE_ID,
+      patch: { dimensions: { project: 'P001' } } as never,
+    })
+
+    expect(result).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { field: 'dimensions' } })
+    expect(mock.findCall('salary_line_items', 'update')).toBeUndefined()
+  })
+
+  it('clears the bag on an update with {}, and writes nothing about it when the patch names none', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: EXISTING_LINE })
+    mock.enqueue({ data: EXISTING_LINE })
+
+    await updatePayslipLine(supabase, { companyId: COMPANY_ID, salaryRunId: RUN_ID, lineId: LINE_ID, patch: { dimensions: {} } })
+    expect(mock.findCall('salary_line_items', 'update')?.[0]).toMatchObject({ dimensions: {} })
+
+    mock = createQueuedMockSupabase()
+    supabase = mock.supabase as unknown as SupabaseClient
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: EXISTING_LINE })
+    mock.enqueue({ data: { ...EXISTING_LINE, amount: 6000 } })
+    await updatePayslipLine(supabase, { companyId: COMPANY_ID, salaryRunId: RUN_ID, lineId: LINE_ID, patch: { amount: 6000 } })
+    expect(mock.findCall('salary_line_items', 'update')?.[0]).not.toHaveProperty('dimensions')
   })
 })

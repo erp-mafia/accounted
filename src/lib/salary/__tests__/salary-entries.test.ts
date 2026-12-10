@@ -205,6 +205,7 @@ interface EmployeeOverrides {
     is_net_deduction: boolean
     is_gross_deduction: boolean
     benefit_type?: string | null
+    dimensions?: Record<string, string>
   }>
 }
 
@@ -2055,3 +2056,171 @@ describe('salary entries under the remeasure method (semesterlöneskuld at its c
   })
 })
 
+
+describe('salary entries: dimensions on payslip lines', () => {
+  const wage = (item_type: string, amount: number, dimensions?: Record<string, string>) => ({
+    item_type,
+    amount,
+    account_number: null,
+    is_net_deduction: false,
+    is_gross_deduction: false,
+    ...(dimensions ? { dimensions } : {}),
+  })
+
+  it('books a line with its own bag merged over the employee bag, the rest on the employee bag', async () => {
+    const run = makeRun([
+      makeEmployee({
+        employee_id: 'a',
+        gross_salary: 40000, net_salary: 33000,
+        avgifter_amount: 12568,
+        avgifter_basis: 40000,
+        default_dimensions: { '1': 'KS01', '6': 'P1' },
+        line_items: [wage('overtime', 10000, { '6': 'P2' })],
+      }),
+    ])
+    await createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', run)
+    const salary = entryByDescription('Lön 2026-06')
+
+    const overtime = linesOn(salary, '7210').concat(linesOn(salary, '7281')).filter((l) => l.dimensions?.['6'] === 'P2')
+    expect(overtime).toHaveLength(1)
+    expect(overtime[0].debit_amount).toBe(10000)
+    // The line's key wins; the employee's other keys stay.
+    expect(overtime[0].dimensions).toEqual({ '1': 'KS01', '6': 'P2' })
+    const base = linesOn(salary, '7210').find((l) => l.dimensions?.['6'] === 'P1')
+    expect(base?.debit_amount).toBe(30000)
+    assertBalanced(salary)
+  })
+
+  it('splits avgifter, the vacation accrual, pension and SLP like the wages, exact to the öre, liabilities unchanged', async () => {
+    const run = makeRun([
+      makeEmployee({
+        employee_id: 'a',
+        gross_salary: 30000,
+        avgifter_amount: 9426.01,
+        avgifter_basis: undefined,
+        vacation_accrual: 3600,
+        vacation_accrual_avgifter: 1131.12,
+        pension_contribution: 1000,
+        pension_slp: 242.6,
+        default_dimensions: { '6': 'P1' },
+        line_items: [wage('overtime', 10000, { '6': 'P2' })],
+      }),
+    ])
+    await createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', run)
+
+    const avgifter = entryByDescription('Arbetsgivaravgifter')
+    const byProject = (lines: CreateJournalEntryLineInput[]) =>
+      Object.fromEntries(lines.map((l) => [l.dimensions?.['6'], l.debit_amount]))
+    // A third of the wages is P2: 9 426,01 x 1/3 = 3 142,00, the heaviest bag takes the rest.
+    expect(byProject(linesOn(avgifter, '7510'))).toEqual({ P1: 6284.01, P2: 3142 })
+    expect(linesOn(avgifter, '2731')).toHaveLength(1)
+    expect(linesOn(avgifter, '2731')[0].credit_amount).toBe(9426.01)
+    assertBalanced(avgifter)
+
+    const vacation = entryByDescription('Semesteravsättning')
+    expect(byProject(linesOn(vacation, '7290'))).toEqual({ P1: 2400, P2: 1200 })
+    expect(byProject(linesOn(vacation, '7519'))).toEqual({ P1: 754.08, P2: 377.04 })
+    expect(linesOn(vacation, '2920')[0].credit_amount).toBe(3600)
+    expect(linesOn(vacation, '2940')[0].credit_amount).toBe(1131.12)
+    assertBalanced(vacation)
+
+    const pension = entryByDescription('Pensionsavsättning')
+    expect(byProject(linesOn(pension, '7410'))).toEqual({ P1: 666.67, P2: 333.33 })
+    expect(byProject(linesOn(pension, '7533'))).toEqual({ P1: 161.73, P2: 80.87 })
+    expect(linesOn(pension, '2740')[0].credit_amount).toBe(1000)
+    expect(linesOn(pension, '2514')[0].credit_amount).toBe(242.6)
+    assertBalanced(pension)
+  })
+
+  it('books a frånvaro row with its own bag on the base salary account in that bag', async () => {
+    const run = makeRun([
+      makeEmployee({
+        employee_id: 'a',
+        gross_salary: 28000, net_salary: 21000,
+        avgifter_amount: 8797.6,
+        avgifter_basis: undefined,
+        default_dimensions: { '6': 'P1' },
+        line_items: [
+          wage('monthly_salary', 20000),
+          wage('monthly_salary', 10000, { '6': 'P2' }),
+          { ...wage('sick_day2_14', -2000, { '6': 'P2' }), is_gross_deduction: true },
+        ],
+      }),
+    ])
+    await createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', run)
+    const salary = entryByDescription('Lön 2026-06')
+    const net = (project: string) =>
+      linesOn(salary, '7210')
+        .filter((l) => l.dimensions?.['6'] === project)
+        .reduce((s, l) => s + l.debit_amount - l.credit_amount, 0)
+    expect(net('P1')).toBe(20000)
+    expect(net('P2')).toBe(8000)
+    assertBalanced(salary)
+
+    // The employer side follows 20 000 / 8 000.
+    const avgifter = entryByDescription('Arbetsgivaravgifter')
+    const p2 = linesOn(avgifter, '7510').find((l) => l.dimensions?.['6'] === 'P2')
+    expect(p2?.debit_amount).toBe(roundOre((8797.6 * 8000) / 28000))
+    assertBalanced(avgifter)
+  })
+
+  it('keeps the employer side on the employee bag when a line bag has no positive wage cost', async () => {
+    const run = makeRun([
+      makeEmployee({
+        employee_id: 'a',
+        gross_salary: 29000, net_salary: 22000,
+        avgifter_amount: 9111.8,
+        avgifter_basis: undefined,
+        default_dimensions: { '6': 'P1' },
+        line_items: [wage('correction', -1000, { '6': 'P2' })],
+      }),
+    ])
+    await createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', run)
+    const salary = entryByDescription('Lön 2026-06')
+    // The salary voucher still books the line on its bag.
+    expect(salary.lines.some((l) => l.dimensions?.['6'] === 'P2')).toBe(true)
+    assertBalanced(salary)
+    const avgifter = entryByDescription('Arbetsgivaravgifter')
+    expect(linesOn(avgifter, '7510')).toHaveLength(1)
+    expect(linesOn(avgifter, '7510')[0].dimensions).toEqual({ '6': 'P1' })
+  })
+
+  it('reads a stored line bag only when it is not empty', () => {
+    const data = salaryRunDataFromRows(
+      {
+        id: 'run-1',
+        period_year: 2026,
+        period_month: 6,
+        payment_date: '2026-06-25',
+        voucher_series: 'L',
+        total_gross: 0,
+        total_tax: 0,
+        total_net: 0,
+        total_avgifter: 0,
+        total_vacation_accrual: 0,
+      } as never,
+      [
+        {
+          employee_id: 'a',
+          gross_salary: 0,
+          tax_withheld: 0,
+          net_salary: 0,
+          avgifter_amount: 0,
+          avgifter_rate: 0,
+          vacation_accrual: 0,
+          vacation_accrual_avgifter: 0,
+          employee: { employment_type: 'employee' },
+          line_items: [
+            { ...wage('bonus', 100), dimensions: {} },
+            { ...wage('bonus', 200), dimensions: { '6': 'P2' } },
+            wage('bonus', 300),
+          ],
+        },
+      ] as never,
+    )
+    const lines = data.employees[0].line_items
+    expect(lines[0]).not.toHaveProperty('dimensions')
+    expect(lines[1].dimensions).toEqual({ '6': 'P2' })
+    expect(lines[2]).not.toHaveProperty('dimensions')
+  })
+})

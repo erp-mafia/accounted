@@ -1,13 +1,22 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import {
   Dialog,
   DialogContent,
@@ -39,8 +48,14 @@ import { isBenefitItemType } from '@/lib/salary/benefit-payments'
 import { isDeductionLineType, payslipLineFlags } from '@/lib/salary/line-item-roles'
 import { isAllowedOverrideAccount, lineAccountOverride } from '@/lib/salary/line-account-override'
 import { LineAccountField } from '@/components/salary/LineAccountField'
+import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
+import { useCompanySettings } from '@/lib/reference-data/hooks'
+import type { SalaryPayType } from '@/types'
 
 const DEFAULT_TYPE: ManualPayslipLineType = 'mileage_taxfree'
+
+/** The picker value of a company pay type, beside the line types' own values. */
+const PAY_TYPE_VALUE_PREFIX = 'pay_type:'
 const DEFAULT_MEAL: MealBenefitKind = 'lunch_middag'
 
 // Quantity, unit price and amount keep what was typed; the line amount is
@@ -108,10 +123,38 @@ export function AddPayslipLineDialog({
   const [country, setCountry] = useState('')
   const [normalbelopp, setNormalbelopp] = useState('')
   const [kollektivavtalConfirmed, setKollektivavtalConfirmed] = useState(false)
+  // The line's own dimensions, merged over the employee's at booking
+  // (salary-entries.ts). Shown under the same gate as the employee's.
+  const { settings: companySettings } = useCompanySettings()
+  const dimensionsEnabled = companySettings?.dimensions_enabled === true
+  const [lineDimensions, setLineDimensions] = useState<Record<string, string>>({})
+  // The company's active pay types (lib/salary/pay-types.ts) and the one
+  // picked, if any: it fills the line and the server stores which one.
+  const [payTypes, setPayTypes] = useState<SalaryPayType[]>([])
+  const [payTypeId, setPayTypeId] = useState<string | null>(null)
+
+  // Read when the dialog opens; the state lands in the .then callback and a
+  // response after close is dropped. A failed read leaves the line types.
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    fetch('/api/salary/pay-types')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: { data?: SalaryPayType[] } | null) => {
+        if (!cancelled && body?.data) setPayTypes(body.data)
+      })
+      .catch(() => undefined) // The pay types are a shortcut: without them the line types are offered as before.
+    return () => {
+      cancelled = true
+    }
+  }, [open])
 
   const lineTypes = MANUAL_PAYSLIP_LINE_TYPES.filter(
     (k) => vacationRule === 'sammaloneregeln' || !MANUAL_PAYSLIP_LINE_SPECS[k].settlesVariableVacationPay,
   )
+  // Only pay types built on a line type this dialog adds by hand: a derived
+  // type (absence, OB) is the calculation's on an ordinary run.
+  const usablePayTypes = payTypes.filter((payType) => (lineTypes as string[]).includes(payType.item_type))
   const spec = MANUAL_PAYSLIP_LINE_SPECS[type]
   // Semesterlön rörliga lönedelar paid with the salary under a kollektivavtal.
   const isVariableVacationPay = spec.settlesVariableVacationPay === true
@@ -159,6 +202,7 @@ export function AddPayslipLineDialog({
 
   function reset() {
     setType(DEFAULT_TYPE)
+    setPayTypeId(null)
     setDescription('')
     setQuantity('')
     setUnitPrice('')
@@ -171,6 +215,7 @@ export function AddPayslipLineDialog({
     setCountry('')
     setNormalbelopp('')
     setKollektivavtalConfirmed(false)
+    setLineDimensions({})
     onOpenChange(false)
   }
 
@@ -201,6 +246,8 @@ export function AddPayslipLineDialog({
           salary_run_employee_id: salaryRunEmployeeId,
           ...preview,
           ...(accountNumber ? { account_number: accountNumber } : {}),
+          ...(payTypeId ? { pay_type_id: payTypeId } : {}),
+          ...(!isText && Object.keys(lineDimensions).length > 0 ? { dimensions: lineDimensions } : {}),
         }),
       })
       if (res.ok) {
@@ -251,15 +298,24 @@ export function AddPayslipLineDialog({
             <div className="space-y-2">
               <Label htmlFor="payslip_line_type">{t('add_line_type')}</Label>
               <Select
-                value={type}
+                value={payTypeId ? `${PAY_TYPE_VALUE_PREFIX}${payTypeId}` : type}
                 onValueChange={(v) => {
-                  setType(v as ManualPayslipLineType)
-                  if (v === 'benefit_meals') applyMealSchablon(mealKind)
+                  const payType = v.startsWith(PAY_TYPE_VALUE_PREFIX)
+                    ? usablePayTypes.find((p) => p.id === v.slice(PAY_TYPE_VALUE_PREFIX.length))
+                    : undefined
+                  const nextType = (payType ? payType.item_type : v) as ManualPayslipLineType
+                  setType(nextType)
+                  setPayTypeId(payType ? payType.id : null)
+                  if (nextType === 'benefit_meals' && !payType) applyMealSchablon(mealKind)
                   setInvalid(false)
                   // The confirmation is given for the row in front of the operator.
                   setKollektivavtalConfirmed(false)
-                  // An override picked for the old type need not fit the new one.
-                  setAccount('')
+                  // A pay type fills its name, price and account; a line type
+                  // starts empty, since an override picked for the old type
+                  // need not fit the new one.
+                  setDescription(payType ? payType.name : '')
+                  setUnitPrice(payType && payType.default_unit_price !== null ? String(payType.default_unit_price) : '')
+                  setAccount(payType?.account_number ?? '')
                   setAccountInvalid(false)
                 }}
               >
@@ -267,11 +323,27 @@ export function AddPayslipLineDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {lineTypes.map((k) => (
-                    <SelectItem key={k} value={k}>
-                      {t(`li_${k}`)}
-                    </SelectItem>
-                  ))}
+                  {usablePayTypes.length > 0 ? (
+                    <>
+                      <SelectGroup>
+                        <SelectLabel>{t('add_line_pay_types')}</SelectLabel>
+                        {usablePayTypes.map((payType) => (
+                          <SelectItem key={payType.id} value={`${PAY_TYPE_VALUE_PREFIX}${payType.id}`}>
+                            {`${payType.code} · ${payType.name}`}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                      <SelectSeparator />
+                    </>
+                  ) : null}
+                  <SelectGroup>
+                    {usablePayTypes.length > 0 ? <SelectLabel>{t('add_line_line_types')}</SelectLabel> : null}
+                    {lineTypes.map((k) => (
+                      <SelectItem key={k} value={k}>
+                        {t(`li_${k}`)}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
                 </SelectContent>
               </Select>
             </div>
@@ -487,6 +559,25 @@ export function AddPayslipLineDialog({
             onChange={(next) => { setAccount(next); setAccountInvalid(false) }}
             invalid={accountInvalid}
           />
+
+          {dimensionsEnabled && !isText && (
+            <div className="space-y-2">
+              <Label>{t('add_line_dimensions')}</Label>
+              <LineDimensionFields
+                dimensions={lineDimensions}
+                onChange={(dimNo, code) =>
+                  setLineDimensions((prev) => {
+                    const next = { ...prev }
+                    const value = code?.trim()
+                    if (value) next[dimNo] = value
+                    else delete next[dimNo]
+                    return next
+                  })
+                }
+              />
+              <p className="text-xs text-muted-foreground">{t('add_line_dimensions_hint')}</p>
+            </div>
+          )}
         </div>
 
         <DialogFooter>

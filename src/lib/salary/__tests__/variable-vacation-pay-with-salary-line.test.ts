@@ -262,6 +262,8 @@ describe('updatePayslipLine: a row paid with the salary', () => {
     mock.enqueue({ data: { ...STORED_LINE, salary_run_employee: { salary_run_id: RUN_ID } } })
     // Before the migration the column is absent: the row is unmarked.
     mock.enqueue({ data: STORED_LINE })
+    // The retype reads whether the line names a company pay type: it does not.
+    mock.enqueue({ data: STORED_LINE })
     mock.enqueue({ data: { ...STORED_LINE, item_type: 'bonus' } })
     const retyped = await updatePayslipLine(supabase, {
       companyId: COMPANY_ID,

@@ -152,6 +152,7 @@ import { amountOnlyIssueField, amountOnlyLineIssue, AMOUNT_ONLY_LINE_MESSAGES } 
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
 import { CUSTOMER_PEPPOL_ID_MESSAGES, parseCustomerPeppolId } from '@/lib/invoices/peppol-identifiers'
 import { VoucherWhoFilterSchema } from '@/lib/bookkeeping/voucher-actor'
+import { PAY_TYPE_ITEM_TYPES } from '@/lib/salary/pay-type-item-types'
 
 export const SIECreateAccountsSchema = z.object({
   accounts: z.array(z.object({ number: accountNumberSchema, name: z.string().max(500) })).min(1).max(10_000),
@@ -5549,6 +5550,50 @@ export const SalaryLineItemTypeSchema = z.enum([
   'text',
 ])
 
+// ── Company pay types (löneartsregister, lib/salary/pay-types.ts) ────
+//
+// A pay type is a company-named preset over one payslip line type: what the
+// line does to the pay follows that type, never the pay type. Every type a
+// person or another system can send, never the derived öresavrundning or a
+// text row (salary_pay_types_item_type_check).
+export const SalaryPayTypeItemTypeSchema = z.enum(PAY_TYPE_ITEM_TYPES)
+
+/** The code another system sends: 1 to 20 letters, digits, dot, underscore or hyphen, first a letter or digit (salary_pay_types_code_format). */
+export const SalaryPayTypeCodeSchema = z
+  .string()
+  .trim()
+  .regex(
+    /^[A-Za-z0-9][A-Za-z0-9._-]{0,19}$/,
+    'Koden är 1 till 20 tecken: bokstäver a-z, siffror, punkt, understreck eller bindestreck, och börjar med en bokstav eller siffra',
+  )
+
+export const CreateSalaryPayTypeSchema = z.object({
+  code: SalaryPayTypeCodeSchema.describe('The code a time or HR system sends, unique in the company whatever its case, e.g. "OB1". Cannot change later.'),
+  name: z.string().trim().min(1).max(80).describe('The name printed on the payslip, e.g. "OB kväll".'),
+  item_type: SalaryPayTypeItemTypeSchema.describe('The payslip line type it is built on; tax, avgifter, AGI field and vacation basis follow it.'),
+  account_number: accountNumber
+    .nullable()
+    .optional()
+    .describe('BAS account a line of this pay type books on, as a string; must be active in the chart. Null or omitted: the default of the line type.'),
+  default_unit_price: z
+    .number()
+    .nullable()
+    .optional()
+    .describe('SEK per unit filled in when a line names the pay type without a unit_price; null or omitted for none.'),
+  is_active: z.boolean().optional().describe('false creates it switched off. Default true.'),
+})
+
+// code is the key other systems send, so it never changes: a new code is a
+// new pay type. item_type changes only while no line uses the pay type
+// (lib/salary/pay-types.ts).
+export const UpdateSalaryPayTypeSchema = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  item_type: SalaryPayTypeItemTypeSchema.optional(),
+  account_number: accountNumber.nullable().optional(),
+  default_unit_price: z.number().nullable().optional(),
+  is_active: z.boolean().optional(),
+})
+
 // Base employee object (no refinements, safe for .partial())
 const EmployeeSchemaBase = z.object({
   first_name: z.string().min(1).max(200),
@@ -6326,8 +6371,19 @@ export const CreateSalaryLineItemSchema = z.object({
   // verifikat by exactly its amount (the DB balance trigger then rejects the
   // booking). Every other derived type is absorbed by the base remainder and
   // stays harmless to create by hand.
-  item_type: SalaryLineItemTypeSchema.exclude(['oresavrundning']),
-  description: z.string().min(1).max(500),
+  // Required unless the line names a company pay type (pay_type_id or
+  // pay_type_code), which gives the type, and then must match it. The shared
+  // line commands (lib/salary/payslip-lines.ts) answer 400 for a line with
+  // neither.
+  item_type: SalaryLineItemTypeSchema.exclude(['oresavrundning']).optional(),
+  // Required unless the line names a pay type: its name is the default.
+  description: z.string().min(1).max(500).optional(),
+  // A company pay type (lib/salary/pay-types.ts), by id (the app) or by its
+  // code (another system): it gives the item_type and defaults description,
+  // account_number and unit_price; with a quantity and no amount the line is
+  // priced at quantity x unit_price (payslip-lines.ts). Active pay types only.
+  pay_type_id: uuid.optional(),
+  pay_type_code: SalaryPayTypeCodeSchema.optional(),
   quantity: z.number().optional(),
   unit_price: z.number().optional(),
   // Required on every row but a text row (item_type 'text', words only),
@@ -6359,6 +6415,12 @@ export const CreateSalaryLineItemSchema = z.object({
   // the salary (Semesterlagen 2 a § andra stycket), recorded in audit_log.
   // The calculation then counts the row as already paid.
   settles_variable_vacation_pay: z.boolean().optional(),
+  // The line's own dimensions ({sie_dim_no: code}, e.g. {"6": "P001"} for a
+  // project, {"1": "KS01"} for a kostnadsställe), merged over the employee's
+  // default_dimensions when the run is booked, the line winning per key
+  // (lib/salary/salary-entries.ts). The employee's avgifter, vacation accrual,
+  // pension and SLP follow the same split as the wages. A text row carries none.
+  dimensions: DimensionsBagSchema.optional(),
 })
 
 // account_number is an override only (lib/salary/account-mapping.ts): null

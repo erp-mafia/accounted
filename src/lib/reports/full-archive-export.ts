@@ -1383,6 +1383,9 @@ export const MASTER_DATA_DUMP_TABLES: MasterDataTableSpec[] = [
   // to the bank: underlag for the salary payments, BFL 7 kap. 1 §.
   { name: 'salary_payment_files', file: 'salary_payment_files.json', orderBy: 'generated_at' },
   { name: 'shift_premium_rules', file: 'shift_premium_rules.json' },
+  // The company's pay types (löneartsregister): what a payslip line's
+  // pay_type_id names.
+  { name: 'salary_pay_types', file: 'salary_pay_types.json' },
   { name: 'agi_declarations', file: 'agi_declarations.json', orderBy: 'created_at' },
   // Every AGI kvittens as received, an original's beside its correction's:
   // the filing receipts, kept as received (BFL 7 kap. 1 §).

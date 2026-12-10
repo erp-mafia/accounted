@@ -873,8 +873,10 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // amount is optional in the schema (a text row has none) but a money row
   // needs one, so the synthesized arguments carry it (crm#1076). The first
   // type in the enum is Grundlön, which a payslip of unknown pay type refuses
-  // (crm#1331): a bonus is the ordinary one-off line.
-  gnubok_add_payslip_line: { args: { amount: 100, item_type: 'bonus' } },
+  // (crm#1331): a bonus is the ordinary one-off line. item_type and
+  // description are optional too (a company pay type gives them), so both
+  // are named here.
+  gnubok_add_payslip_line: { args: { amount: 100, item_type: 'bonus', description: 'Bonus' } },
   // Exactly one id: the outside row's (external_id), or, for verifikat
   // settled against each other, the settlement's (crm#1074). Neither is
   // required by the schema any more, so the synthesized arguments carry
@@ -1934,6 +1936,17 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     args: { item_type: 'net_deduction_union', description: 'Fackavgift', amount: -350, valid_from: '2026-01-01' },
   },
   gnubok_update_employee_recurring_line: { args: { description: 'Fackavgift Unionen' } },
+  // A company pay type: a code no pay type holds yet, and a stored one renamed.
+  gnubok_create_salary_pay_type: {
+    args: { code: 'OB1', name: 'OB kväll', item_type: 'other' },
+    empty: ['salary_pay_types'],
+  },
+  gnubok_update_salary_pay_type: {
+    args: { name: 'OB kväll Handels' },
+    rows: {
+      salary_pay_types: { code: 'OB1', name: 'OB kväll', item_type: 'other', account_number: null, default_unit_price: null, is_active: true },
+    },
+  },
   // A hand-entered bonus line on a draft run's payslip, given a new amount.
   gnubok_update_payslip_line: {
     args: { amount: 1500 },

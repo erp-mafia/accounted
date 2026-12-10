@@ -1168,6 +1168,7 @@ Creates a salary_line_items row (bonus, overtime, gross/net deduction, benefit, 
 
 **Pitfalls:**
 - Draft-only: returns 400 SALARY_RUN_LINE_NOT_DRAFT once the run has advanced.
+- pay_type_code (or pay_type_id) names an active company pay type (GET /salary/pay-types), whatever the case of the code: it gives item_type and fills description, account_number and unit_price where the body gives none, and the answer carries pay_type_id. A line that names a pay type and sends quantity but no amount is priced at quantity x unit_price (the default_unit_price of the pay type unless the body gives one), rounded to whole öre and stored negative for a deduction type. An unknown one returns 400 PAY_TYPE_UNKNOWN, a switched-off one 400 PAY_TYPE_INACTIVE, and an item_type other than the pay type's 400 PAY_TYPE_ITEM_TYPE_MISMATCH. Without a pay type, item_type and description are required (400 VALIDATION_ERROR). dimensions ({sie_dim_no: code}) tags the line: merged over the employee default_dimensions when the run is booked (the line wins per key), and the avgifter, vacation accrual, pension and SLP of the employee follow the same split as the wages; a text row carries none (400).
 - Line edits do not recompute tax or totals: call POST /salary-runs/{id}/calculate afterwards. Until then the calculation is stale, and approve and book refuse the run.
 - A bruttolöneavdrag carries a negative amount; a positive one returns 400 VALIDATION_ERROR (details.field amount): pay handed back is a correction line. A nettolöneavdrag withholds at a negative amount and repays the employee at a positive one. A skattefri ersättning or a förmån is positive; a negative one returns 400 VALIDATION_ERROR.
 - A 0 kr line is refused with 400 VALIDATION_ERROR (details.field amount), also when the amount rounds to 0 at whole öre, and so is a line without amount: every line but a text row needs a non-zero amount, except a vacation line carrying its days in quantity. For words without money use item_type text.
@@ -1190,8 +1191,10 @@ Creates a salary_line_items row (bonus, overtime, gross/net deduction, benefit, 
 Request body:
 ```ts
 {
-  item_type: "monthly_salary" | "hourly_salary" | "overtime" | "overtime_50" | "overtime_100" | "ob_weekday_evening" | "ob_weekend" | "ob_night" | "ob_holiday" | "bonus" | "commission" | "gross_deduction_pension" | "gross_deduction_other" | "benefit_car" | "benefit_housing" | "benefit_meals" | "benefit_wellness" | "benefit_bike" | "benefit_other" | "sick_karens" | "sick_day2_14" | "sick_day15_plus" | "vab" | "parental_leave" | "unpaid_leave" | "vacation" | "semesterersattning" | "traktamente_taxfree" | "traktamente_taxable" | "mileage_taxfree" | "mileage_taxable" | "expense_reimbursement" | "net_deduction_advance" | "net_deduction_union" | "net_deduction_benefit_payment" | "net_deduction_other" | "correction" | "other" | "text",
-  description: string,
+  item_type?: "monthly_salary" | "hourly_salary" | "overtime" | "overtime_50" | "overtime_100" | "ob_weekday_evening" | "ob_weekend" | "ob_night" | "ob_holiday" | "bonus" | "commission" | "gross_deduction_pension" | "gross_deduction_other" | "benefit_car" | "benefit_housing" | "benefit_meals" | "benefit_wellness" | "benefit_bike" | "benefit_other" | "sick_karens" | "sick_day2_14" | "sick_day15_plus" | "vab" | "parental_leave" | "unpaid_leave" | "vacation" | "semesterersattning" | "traktamente_taxfree" | "traktamente_taxable" | "mileage_taxfree" | "mileage_taxable" | "expense_reimbursement" | "net_deduction_advance" | "net_deduction_union" | "net_deduction_benefit_payment" | "net_deduction_other" | "correction" | "other" | "text",
+  description?: string,
+  pay_type_id?: string,
+  pay_type_code?: string,
   quantity?: number,
   unit_price?: number,
   amount?: number,
@@ -1200,7 +1203,8 @@ Request body:
   one_off_tax_percent?: number | null,
   vacation_category?: "paid" | "extra_paid" | "saved" | "unpaid" | "advance" | null,
   vacation_saved_year?: string | null,
-  settles_variable_vacation_pay?: boolean
+  settles_variable_vacation_pay?: boolean,
+  dimensions?: Record<string, string>
 }
 ```
 
@@ -1235,7 +1239,8 @@ Response `200`:
     one_off_tax_percent?: number | null,
     vacation_category?: string | null,
     vacation_saved_year?: string | null,
-    settles_variable_vacation_pay?: true
+    settles_variable_vacation_pay?: true,
+    pay_type_id?: string
   },
   meta: {
     request_id: string,
@@ -1362,6 +1367,7 @@ Updates fields on a salary_line_items row (amount, description, quantity, unit_p
 **Pitfalls:**
 - Draft-only: 400 SALARY_RUN_LINE_NOT_DRAFT once the run has advanced.
 - A lineId that belongs to a different run returns 404 SALARY_LINE_NOT_FOUND.
+- pay_type_code (or pay_type_id) retypes the line to that active company pay type and fills description, account_number and unit_price where the patch gives none (400 PAY_TYPE_UNKNOWN, PAY_TYPE_INACTIVE or PAY_TYPE_ITEM_TYPE_MISMATCH as on create). An item_type change without a pay type leaves the line's pay type behind (pay_type_id null).
 - Line edits do not recompute tax or totals: call POST /salary-runs/{id}/calculate afterwards. Until then the calculation is stale, and approve and book refuse the run.
 - A line the calculation owns (absence, Övertid 50/100 % and OB rows, förmån and recurring-line rows, the engine's semesterersättning and öresavrundning rows), or a patch changing item_type to such a type, returns 400 SALARY_LINE_CALCULATED: the next :calculate would overwrite the edit. Change the source (absence, worked hours, the förmån, the recurring line) instead. On a run created with external_pay_lines no förmån or recurring-line row is derived, so only the öresavrundning row and, under sammalöneregeln, the semesterlön for rörliga lönedelar paid after the semesterår or with the final pay are the calculation's: every other line, the employee's own Grundlön or Timlön included, was sent and is edited like a manual one.
 - The row is validated as it reads after the patch: changing item_type to one that cannot carry engångsskatt, or making the amount non-positive, on a line that carries one_off_tax_percent is refused with 400 VALIDATION_ERROR; clear the percentage (null) in the same call.
@@ -1381,6 +1387,8 @@ Request body:
 {
   item_type?: "monthly_salary" | "hourly_salary" | "overtime" | "overtime_50" | "overtime_100" | "ob_weekday_evening" | "ob_weekend" | "ob_night" | "ob_holiday" | "bonus" | "commission" | "gross_deduction_pension" | "gross_deduction_other" | "benefit_car" | "benefit_housing" | "benefit_meals" | "benefit_wellness" | "benefit_bike" | "benefit_other" | "sick_karens" | "sick_day2_14" | "sick_day15_plus" | "vab" | "parental_leave" | "unpaid_leave" | "vacation" | "semesterersattning" | "traktamente_taxfree" | "traktamente_taxable" | "mileage_taxfree" | "mileage_taxable" | "expense_reimbursement" | "net_deduction_advance" | "net_deduction_union" | "net_deduction_benefit_payment" | "net_deduction_other" | "correction" | "other" | "text",
   description?: string,
+  pay_type_id?: string,
+  pay_type_code?: string,
   quantity?: number,
   unit_price?: number,
   amount?: number,
@@ -1388,7 +1396,8 @@ Request body:
   sort_order?: number,
   one_off_tax_percent?: number | null,
   vacation_category?: "paid" | "extra_paid" | "saved" | "unpaid" | "advance" | null,
-  vacation_saved_year?: string | null
+  vacation_saved_year?: string | null,
+  dimensions?: Record<string, string>
 }
 ```
 
