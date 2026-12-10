@@ -26,6 +26,7 @@ import { roundOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { conflictCode } from '@/lib/errors/structured-errors'
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
 import { backfillStandardBASAccounts } from '@/lib/bookkeeping/account-backfill'
 import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
@@ -84,12 +85,22 @@ function voucherLabel(entry: { voucher_series?: string | null; voucher_number?: 
 const MONTH_END_PAIR_HINT = 'fx_monthly_revaluation_pair'
 
 /**
+ * The registered names correct_entry_lines_inline and correct_entry_metadata
+ * raise (SQLSTATE PT409, migration 20261210142317) for the verifikat a K3
+ * transition was booked with: any line rättelse of it, and a new date of it.
+ * Its way of correction is a storno, which opens the transition again.
+ */
+const K3_TRANSITION_LINES = 'JOURNAL_RATTELSE_K3_TRANSITION_LINES' satisfies ReturnType<typeof conflictCode>
+const K3_TRANSITION_DATE = 'JOURNAL_RATTELSE_K3_TRANSITION_DATE' satisfies ReturnType<typeof conflictCode>
+
+/**
  * The RPCs report every rule violation as a plain RAISE EXCEPTION (P0001)
  * with a Swedish sentence, and the tenant guard as 42501. Map them to the
  * registry: the sentence rides along as messageSv so every door shows the
  * rule the database named. The two P0001 with a HINT of ours, a booked salary
  * run's verifikat and half of a month end's currency revaluation pair, answer
- * as the errors correctEntry throws for them.
+ * as the errors correctEntry throws for them, and the K3 transition's
+ * verifikat (PT409) as its registered code, naming the verifikat.
  */
 function rpcFailure(
   ctx: OperationContext,
@@ -97,6 +108,12 @@ function rpcFailure(
   entryId: string,
   error: { code?: string; message?: string; hint?: string | null; details?: string | null },
 ): Failure {
+  if (error.code === 'PT409') {
+    const code = conflictCode(error.message)
+    if (code === K3_TRANSITION_LINES || code === K3_TRANSITION_DATE) {
+      return { ok: false, code, details: { journal_entry_id: error.details || entryId } }
+    }
+  }
   if (error.code === 'P0001') {
     const salaryRun = salaryRunOwnFlowRefusal(error)
     if (salaryRun) return { ok: false, code: salaryRun.code, error: salaryRun }
@@ -321,12 +338,15 @@ async function previewMetadataCorrection(
 
   // A booked salary run's verifikat keeps its date, as correct_entry_metadata
   // refuses it (migration 20261128170000); its text alone is corrected. So
-  // does half of a month end's currency revaluation pair (20261210021600).
+  // does half of a month end's currency revaluation pair (20261210021600),
+  // and the verifikat a K3 transition was booked with (20261210142317).
   if (dateMoves) {
     const salaryRun = await salaryRunRefusal(ctx, entry)
     if (salaryRun) return salaryRun
     const pair = await monthEndPairRefusal(ctx, entry, period)
     if (pair) return pair
+    const k3Transition = await k3TransitionRefusal(ctx, entry, K3_TRANSITION_DATE)
+    if (k3Transition) return k3Transition
   }
 
   const changed = newDescription !== entry.description || dateMoves
@@ -375,19 +395,27 @@ export async function strikeJournalEntryLines(
     .eq('id', entryId)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
+  let k3TransitionVoucher = false
   if (current) {
     const row = current as { source_type: string; lines: Array<{ id: string } & ImportVatShapeLine> | null }
     const struck = new Set(input.strike_line_ids)
     const resulting = [...(row.lines ?? []).filter((l) => !struck.has(l.id)), ...input.lines]
     const importVat = await importVatRefusal(ctx, row.source_type, resulting)
     if (importVat) return importVat
+    // The K3 transition's verifikat: the RPC refuses its line rättelse
+    // (20261210142317), after its own lock and status refusals, so it answers
+    // here; the chart is just not seeded for it, so a refusal leaves the
+    // chart as it was. A failed read fails closed.
+    const k3Transition = await k3TransitionRefusal(ctx, { id: entryId, source_type: row.source_type }, K3_TRANSITION_LINES)
+    if (k3Transition?.code === 'JOURNAL_RATTELSE_FAILED') return k3Transition
+    k3TransitionVoucher = k3Transition !== null
   }
 
   // Seed standard BAS accounts the replacement lines reference but the
   // company chart lacks (same courtesy as the engine/storno flow); unknown
   // numbers stay missing and fail the RPC's chart check with a clear error.
   const accountNumbers = [...new Set(input.lines.map((l) => l.account_number))]
-  if (accountNumbers.length > 0) {
+  if (accountNumbers.length > 0 && !k3TransitionVoucher) {
     await backfillStandardBASAccounts(ctx.supabase, ctx.companyId, ctx.userId, accountNumbers)
   }
 
@@ -524,6 +552,8 @@ async function previewLineRattelse(
   if (salaryRun) return salaryRun
   const pair = await monthEndPairRefusal(ctx, entry, open.period)
   if (pair) return pair
+  const k3Transition = await k3TransitionRefusal(ctx, entry, K3_TRANSITION_LINES)
+  if (k3Transition) return k3Transition
 
   if (isOpeningBalance) {
     if (open.period.opening_balance_entry_id !== entry.id) {
@@ -770,6 +800,33 @@ async function monthEndPairRefusal(ctx: OperationContext, entry: PostedEntryRow,
   }
   const pair = new MonthlyRevaluationCorrectionRefusedError(entry.id)
   return { ok: false, code: pair.code, error: pair }
+}
+
+/**
+ * The verifikat a K3 transition was booked with (k3_transitions names it):
+ * its lines and its date are never corrected inline, as
+ * correct_entry_lines_inline and correct_entry_metadata refuse them at commit
+ * (migration 20261210142317); a storno opens the transition again and it is
+ * booked again. Asked for source_type 'system' only, the one
+ * commit_k3_transition books. Fails closed when the transition cannot be read.
+ */
+async function k3TransitionRefusal(
+  ctx: OperationContext,
+  entry: Pick<PostedEntryRow, 'id' | 'source_type'>,
+  code: typeof K3_TRANSITION_LINES | typeof K3_TRANSITION_DATE,
+): Promise<Failure | null> {
+  if (entry.source_type !== 'system') return null
+  const { data, error } = await ctx.supabase
+    .from('k3_transitions')
+    .select('id')
+    .eq('company_id', ctx.companyId)
+    .eq('journal_entry_id', entry.id)
+    .maybeSingle()
+  if (error) {
+    ctx.log.error('failed to read the K3 transition for rättelse preview', new Error(error.message), { entryId: entry.id })
+    return { ok: false, code: 'JOURNAL_RATTELSE_FAILED' }
+  }
+  return data ? { ok: false, code, details: { journal_entry_id: entry.id } } : null
 }
 
 async function loadAnchors(

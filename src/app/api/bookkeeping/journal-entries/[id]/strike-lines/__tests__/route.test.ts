@@ -3,7 +3,8 @@
  * (inline line rättelse of a posted verifikat via the audited RPC).
  *
  * Covers: 401, validation 400 (empty rättelse / bad account / bad uuid),
- * rule-violation 409 passthrough (Swedish RPC messages verbatim), tenant
+ * rule-violation 409 passthrough (Swedish RPC messages verbatim), the K3
+ * transition's verifikat as JOURNAL_RATTELSE_K3_TRANSITION_LINES, tenant
  * guard 403, unexpected RPC failure 500, the happy path (incl. BAS account
  * backfill before the RPC) and the strike-only path.
  */
@@ -16,7 +17,7 @@ import {
   parseJsonResponse,
 } from '@/tests/helpers'
 
-const { supabase, reset } = createQueuedMockSupabase()
+const { supabase, reset, enqueueMany, findCall } = createQueuedMockSupabase()
 
 const rpcMock = vi.fn()
 ;(supabase as { rpc?: unknown }).rpc = rpcMock
@@ -153,6 +154,76 @@ describe('POST /api/bookkeeping/journal-entries/[id]/strike-lines', () => {
     expect(body.error.details).toEqual({ journal_entry_id: 'entry-1' })
     expect(body.error.message).toMatch(/Makulera verifikatet på sitt eget datum/)
     expect(meetBankRowsMock).not.toHaveBeenCalled()
+  })
+
+  // The verifikat a K3 transition was booked with: correct_entry_lines_inline
+  // refuses any line rättelse of it by its registered name (migration
+  // 20261210142317).
+  it("answers a line rättelse of the K3 transition's verifikat as 409 JOURNAL_RATTELSE_K3_TRANSITION_LINES", async () => {
+    rpcMock.mockResolvedValue({
+      data: null,
+      error: {
+        code: 'PT409',
+        message: 'JOURNAL_RATTELSE_K3_TRANSITION_LINES',
+        hint: 'The transition voucher keeps its lines: reverse it (storno), and the transition opens again and is booked again.',
+        details: 'entry-1',
+      },
+    })
+
+    const response = await POST(makeRequest({ strike_line_ids: [LINE_ID] }), params())
+    const { body } = await parseJsonResponse<{
+      error: { code: string; message: string; details?: { journal_entry_id?: string } }
+    }>(response)
+
+    expect(response.status).toBe(409)
+    expect(body.error.code).toBe('JOURNAL_RATTELSE_K3_TRANSITION_LINES')
+    expect(body.error.details).toEqual({ journal_entry_id: 'entry-1' })
+    expect(body.error.message).toMatch(/övergången till K3.*Återför det med storno/)
+    expect(meetBankRowsMock).not.toHaveBeenCalled()
+  })
+
+  // The same verifikat: the chart is not seeded for it, so the RPC's refusal
+  // leaves chart_of_accounts as it was; the RPC still answers, so its lock
+  // and status refusals keep coming first.
+  it("does not seed the chart for a line rättelse of the K3 transition's verifikat", async () => {
+    rpcMock.mockResolvedValue({
+      data: null,
+      error: { code: 'PT409', message: 'JOURNAL_RATTELSE_K3_TRANSITION_LINES', details: 'entry-1' },
+    })
+    enqueueMany([
+      // standingStornoOf: no storno stands against it
+      { data: [] },
+      // the verifikat as it stands: the one commit_k3_transition booked
+      {
+        data: {
+          source_type: 'system',
+          lines: [
+            { id: LINE_ID, account_number: '2091', debit_amount: 20600, credit_amount: 0 },
+            { id: '22222222-2222-4222-8222-222222222222', account_number: '2240', debit_amount: 0, credit_amount: 20600 },
+          ],
+        },
+      },
+      // k3_transitions names it
+      { data: { id: 'transition-1' } },
+    ])
+
+    const response = await POST(
+      makeRequest({
+        strike_line_ids: [LINE_ID],
+        lines: [{ account_number: '2099', debit_amount: 20600 }],
+      }),
+      params(),
+    )
+    const { body } = await parseJsonResponse<{
+      error: { code: string; details?: { journal_entry_id?: string } }
+    }>(response)
+
+    expect(response.status).toBe(409)
+    expect(body.error.code).toBe('JOURNAL_RATTELSE_K3_TRANSITION_LINES')
+    expect(body.error.details).toEqual({ journal_entry_id: 'entry-1' })
+    expect(findCall('k3_transitions', 'eq')).toEqual(['company_id', 'company-1'])
+    expect(backfillMock).not.toHaveBeenCalled()
+    expect(rpcMock).toHaveBeenCalledWith('correct_entry_lines_inline', expect.objectContaining({ p_entry_id: 'entry-1' }))
   })
 
   it('maps the tenant guard (42501) to 403', async () => {

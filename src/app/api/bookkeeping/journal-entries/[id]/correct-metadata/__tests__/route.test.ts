@@ -6,6 +6,7 @@
  * rule-violation 409 passthrough (Swedish RPC messages verbatim), a booked
  * salary run's verifikat as SALARY_RUN_CORRECTION_OWN_FLOW, half of a month
  * end's currency revaluation pair as FX_MONTHLY_REVALUATION_CORRECTION_REFUSED,
+ * the K3 transition's verifikat as JOURNAL_RATTELSE_K3_TRANSITION_DATE,
  * tenant guard 403, unexpected RPC failure 500, and the happy path.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -144,6 +145,31 @@ describe('POST /api/bookkeeping/journal-entries/[id]/correct-metadata', () => {
     expect(body.error.code).toBe('FX_MONTHLY_REVALUATION_CORRECTION_REFUSED')
     expect(body.error.details).toEqual({ journal_entry_id: 'entry-1' })
     expect(body.error.message).toMatch(/omvärdera per månadsskiftet igen/)
+  })
+
+  // A new date on the verifikat a K3 transition was booked with:
+  // correct_entry_metadata refuses it by its registered name (migration
+  // 20261210142317).
+  it("answers a date change of the K3 transition's verifikat as 409 JOURNAL_RATTELSE_K3_TRANSITION_DATE", async () => {
+    rpcMock.mockResolvedValue({
+      data: null,
+      error: {
+        code: 'PT409',
+        message: 'JOURNAL_RATTELSE_K3_TRANSITION_DATE',
+        hint: 'The transition voucher keeps the transition date: reverse it (storno), and the transition opens again and is booked again. Its text alone can be corrected.',
+        details: 'entry-1',
+      },
+    })
+
+    const response = await POST(makeRequest({ entry_date: '2026-06-30' }), params())
+    const { body } = await parseJsonResponse<{
+      error: { code: string; message: string; details?: { journal_entry_id?: string } }
+    }>(response)
+
+    expect(response.status).toBe(409)
+    expect(body.error.code).toBe('JOURNAL_RATTELSE_K3_TRANSITION_DATE')
+    expect(body.error.details).toEqual({ journal_entry_id: 'entry-1' })
+    expect(body.error.message).toMatch(/övergången till K3.*Återför verifikatet med storno/)
   })
 
   it('maps the tenant guard (42501) to 403', async () => {
