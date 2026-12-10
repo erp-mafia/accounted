@@ -12,6 +12,7 @@ const {
   AssetTaxPlanLockedError,
   loadBuildingTaxAdjustment,
   loadBuildingTemporaryDifferences,
+  reachableRealPropertyWithLaterTaxPlan,
   realPropertyAwaitingTaxPlan,
   setAssetTaxPlan,
   taxPlanReachesYear,
@@ -279,5 +280,18 @@ describe('a tax plan the year can still take', () => {
     const stated = building({ id: 'b-3', name: 'Verkstad', tax_depreciation_rate: 2, tax_plan_applies_from: '2027-01-01' })
     const reopened = years(CLOSED_2025)
     expect(await realPropertyAwaitingTaxPlan(reopened.supabase as never, 'co', Y2026, [stated])).toEqual([])
+  })
+
+  it('names a plan that applies from a later year only while a plan stated now reaches the year', async () => {
+    // Stated while 2026 was behind the lock date, so it applies from 2027.
+    const stated = building({ id: 'b-3', name: 'Verkstad', tax_depreciation_rate: 2, tax_plan_applies_from: '2027-01-01' })
+    const movedBack = years(CLOSED_2025, '2025-12-31')
+    expect((await reachableRealPropertyWithLaterTaxPlan(movedBack.supabase as never, 'co', Y2026, [stated])).map((asset) => asset.name)).toEqual(['Verkstad'])
+    const stillBehind = years(CLOSED_2025, '2027-02-28')
+    expect(await reachableRealPropertyWithLaterTaxPlan(stillBehind.supabase as never, 'co', Y2026, [stated])).toEqual([])
+    // A plan that reaches the year: the years are not read.
+    const reaching = years(CLOSED_2025)
+    expect(await reachableRealPropertyWithLaterTaxPlan(reaching.supabase as never, 'co', Y2026, [building({ tax_depreciation_rate: 2, tax_plan_applies_from: '2026-01-01' })])).toEqual([])
+    expect(reaching.tables()).toEqual([])
   })
 })

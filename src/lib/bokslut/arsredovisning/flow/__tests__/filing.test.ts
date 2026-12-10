@@ -168,7 +168,7 @@ describe('digitalFilingOffered', () => {
         current: { employees: 2, balance_sheet_total: 1_000_000, net_revenue: 2_000_000 },
         previous: { employees: 2, balance_sheet_total: 900_000, net_revenue: 1_800_000 },
       },
-      k3: { firstYear: 'not_first', deferredTaxBooked: [], temporaryDifferenceHints: [] },
+      k3: { firstYear: 'not_first', temporaryDifferenceHints: [], deferredTax: { balanceSheet: 0, basis: 'inputs' as const, computed: 0, access: { lockedThrough: null, year: null }, withoutTaxPlan: [], laterTaxPlan: [] } },
     })
     return { capabilities: getAnnualReportCapabilities(entityType, framework, eligibility, 'company-1'), eligibility }
   }

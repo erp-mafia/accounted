@@ -3,6 +3,7 @@ import {
   buildingTaxAdjustment,
   isTaxRealProperty,
   realPropertyOnTaxPlan,
+  realPropertyWithLaterTaxPlan,
   realPropertyWithoutTaxPlan,
   takesTaxPlan,
   taxDepreciationForYear,
@@ -140,6 +141,15 @@ describe('the real property the K3 deferred tax is computed on (K3 29.14)', () =
     const Y2027 = { period_start: '2027-01-01', period_end: '2027-12-31' }
     expect(realPropertyOnTaxPlan([lateDeclared], Y2027).map((asset) => asset.id)).toEqual(['late'])
     expect(realPropertyWithoutTaxPlan([lateDeclared], Y2027)).toEqual([])
+    expect(realPropertyWithLaterTaxPlan([lateDeclared], Y2027)).toEqual([])
+  })
+
+  it('names, apart from both, what is held with a plan stated that applies from a later year', () => {
+    // Held on the balansdag with a plan that does not reach the year: only
+    // the late one. Mark, a sold or unbought building and an inventarie are
+    // never named, nor one with no plan or a plan that reaches the year.
+    const soldLate = building({ id: 'sold-late', name: 'Sålt hus', tax_plan_applies_from: '2027-01-01', disposed_at: '2026-06-30' })
+    expect(realPropertyWithLaterTaxPlan([...register, soldLate], Y2026).map((asset) => asset.name)).toEqual(['Verkstad'])
   })
 
   // Close 2025, state the plan (the database sets it to apply from 2026),

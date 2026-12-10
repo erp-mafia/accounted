@@ -426,7 +426,7 @@ describe('evaluateAnnualReportEligibility', () => {
         periodEnd: '2026-12-31',
         profile: { ...completeProfile(), has_other_temporary_differences: false },
         metrics,
-        k3: { firstYear: 'not_first', deferredTaxBooked: [], temporaryDifferenceHints: [] },
+        k3: { firstYear: 'not_first', temporaryDifferenceHints: [], deferredTax: NO_DEFERRED_TAX },
       })
       const notice = result.digital_issues.find((item) => item.code === 'AR-DIGITAL-FRAMEWORK') ?? null
       expect(notice?.message ?? null).toBe(message)

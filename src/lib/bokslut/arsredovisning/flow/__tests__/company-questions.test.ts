@@ -133,7 +133,7 @@ describe("the size of a K3 year without the previous year's figures", () => {
       ...YEAR_2026,
       profile: emptyAnnualReportProfile('c', 'p'),
       metrics,
-      k3: { firstYear, deferredTaxBooked: [], temporaryDifferenceHints: [], previousYearGap },
+      k3: { firstYear, temporaryDifferenceHints: [], previousYearGap, deferredTax: { balanceSheet: 0, basis: 'inputs' as const, computed: 0, access: { lockedThrough: null, year: null }, withoutTaxPlan: [], laterTaxPlan: [] } },
     }).issues.filter((issue) => issue.code === 'AR-K3-SIZE-UNKNOWN' || issue.code === 'AR-K3-FIRST-YEAR-UNKNOWN')
   }
 
