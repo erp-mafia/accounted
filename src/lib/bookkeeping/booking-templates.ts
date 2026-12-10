@@ -17,6 +17,7 @@ import {
   type SkattekontoLedgerAccount,
 } from '@/lib/skatteverket/skattekonto-account'
 import { vatTreatmentForRegistration, type VatRegistration } from './vat-registration'
+import { FOOD_SIX_PERCENT_FROM, FOOD_SIX_PERCENT_UNTIL, foodVatRate } from './food-vat-rate'
 
 // ============================================================
 // Types
@@ -82,6 +83,12 @@ export interface BookingTemplate {
    * keywords: on their own they name nothing this template books ("moms").
    */
   supporting_keywords?: readonly string[]
+  /**
+   * Keywords that point at this template only on the dates \`on\` accepts,
+   * matched like keywords against the transaction's own date: the livsmedel
+   * words go to the 6 % or the 12 % sale by the date of the sale.
+   */
+  dated_keywords?: { readonly keywords: readonly string[]; readonly on: (date: string) => boolean }
   risk_level: RiskLevel
   requires_review: boolean
   impact_score: number
@@ -134,6 +141,13 @@ export interface TemplateMatch {
 const GIFT_WORDS: readonly string[] = [
   'gåva', 'gåvor', 'julklapp', 'presentkort', '=present', '=presenter', '=gift', '=gifts', 'gift card',
 ]
+
+/**
+ * Bank-text words for a sale of livsmedel. Both reduced-rate sale templates
+ * carry them as dated keywords, so a food sale is proposed at the rate of its
+ * own date (lib/bookkeeping/food-vat-rate.ts).
+ */
+const FOOD_SALE_KEYWORDS: readonly string[] = ['livsmedel', 'mat', 'food']
 
 export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
   // --- PREMISES (3) ---
@@ -1399,8 +1413,8 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
   },
   {
     id: 'revenue_reduced_12',
-    name_sv: 'Försäljning 12% moms (livsmedel/logi)',
-    name_en: 'Revenue 12% VAT (food/accommodation)',
+    name_sv: 'Försäljning 12% moms (restaurang/logi)',
+    name_en: 'Revenue 12% VAT (restaurant/accommodation)',
     group: 'revenue',
     direction: 'income',
     entity_applicability: 'all',
@@ -1410,20 +1424,21 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     vat_rate: 0.12,
     deductibility: 'full',
     mcc_codes: [],
-    keywords: ['livsmedel', 'mat', 'food', 'restaurang', 'logi'],
+    keywords: ['restaurang', 'catering', '=logi'],
+    dated_keywords: { keywords: FOOD_SALE_KEYWORDS, on: (date) => foodVatRate(date) === 0.12 },
     risk_level: 'NONE',
     requires_review: false,
     impact_score: 6,
     auto_match_confidence: 0.75,
     default_private: false,
     fallback_category: 'income_products',
-    description_sv: 'Intäkter från livsmedelsförsäljning eller logi med 12% moms',
+    description_sv: `Intäkter från restaurang, catering eller logi med 12% moms, och från livsmedel sålda före ${FOOD_SIX_PERCENT_FROM} eller efter ${FOOD_SIX_PERCENT_UNTIL}`,
     common: true,
   },
   {
     id: 'revenue_reduced_6',
-    name_sv: 'Försäljning 6% moms (böcker/kultur/transport)',
-    name_en: 'Revenue 6% VAT (books/culture/transport)',
+    name_sv: `Försäljning 6% moms (böcker/kultur/transport/livsmedel t.o.m. ${FOOD_SIX_PERCENT_UNTIL.slice(0, 4)})`,
+    name_en: `Revenue 6% VAT (books/culture/transport/food through ${FOOD_SIX_PERCENT_UNTIL.slice(0, 4)})`,
     group: 'revenue',
     direction: 'income',
     entity_applicability: 'all',
@@ -1440,13 +1455,17 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     // 'dans' or 'entré' would also match dance courses, artist fees and
     // generic entrance charges, which are not all reduced-rate. (#1483)
     keywords: ['bok', 'böcker', 'tidning', 'tidskrift', 'e-bok', 'persontransport', 'taxi', 'buss', 'tåg', 'kultur', 'konsert', 'teater', 'museum', 'bio', 'idrott', 'danstillställning', 'dansband', 'danskväll', 'books', 'culture', 'transport'],
+    dated_keywords: { keywords: FOOD_SALE_KEYWORDS, on: (date) => foodVatRate(date) === 0.06 },
+    // Restaurang- och cateringtjänster are 12 % on every date (ML 9 kap 5 §),
+    // also when the text names the food.
+    excluded_keywords: ['restaurang', 'catering'],
     risk_level: 'NONE',
     requires_review: false,
     impact_score: 5,
     auto_match_confidence: 0.75,
     default_private: false,
     fallback_category: 'income_services',
-    description_sv: 'Intäkter med 6% moms (böcker, persontransport, kultur, idrott, danstillställningar fr.o.m. 2026-07-01)',
+    description_sv: `Intäkter med 6% moms (böcker, persontransport, kultur, idrott, danstillställningar fr.o.m. 2026-07-01, livsmedel ${FOOD_SIX_PERCENT_FROM} till ${FOOD_SIX_PERCENT_UNTIL})`,
     common: true,
   },
   {
@@ -2647,16 +2666,25 @@ export function findMatchingTemplates(
     // Keyword matches in description + merchant: +0.3 (proportional).
     // Short keywords match whole words only: "el" inside "vercel" or
     // "hotel" made El & Uppvärmning the top proposal for a hosting bill.
-    if (t.keywords.length > 0) {
+    // The livsmedel words count only on the dates their rate applies. The
+    // bank row's date stands in for the sale's beskattningsgrundande
+    // händelse; a row without a date (a receipt being typed) counts none.
+    const keywords = transaction.date && t.dated_keywords?.on(transaction.date)
+      ? [...t.keywords, ...t.dated_keywords.keywords]
+      : t.keywords
+    // The divisor counts every keyword the template has, dated ones
+    // included, so a template scores the same on every date.
+    const keywordCount = t.keywords.length + (t.dated_keywords?.keywords.length ?? 0)
+    if (keywords.length > 0) {
       let matchedKeywords = 0
-      for (const kw of t.keywords) {
+      for (const kw of keywords) {
         if (inText(kw)) {
           matchedKeywords++
         }
       }
       if (matchedKeywords > 0) {
         matchedKeywords += (t.supporting_keywords ?? []).filter(inText).length
-        score += 0.3 * Math.min(matchedKeywords / Math.min(t.keywords.length, 3), 1)
+        score += 0.3 * Math.min(matchedKeywords / Math.min(keywordCount, 3), 1)
       }
     }
 

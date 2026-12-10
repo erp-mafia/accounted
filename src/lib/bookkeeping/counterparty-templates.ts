@@ -56,6 +56,7 @@ import type {
   VatTreatment,
 } from '@/types'
 import type { SIEVoucher } from '@/lib/import/types'
+import { FOOD_SIX_PERCENT_FROM } from './food-vat-rate'
 
 const log = createLogger('counterparty-templates')
 
@@ -417,7 +418,7 @@ export const UNKNOWN_VAT = 'unknown' as const satisfies TemplateVatTreatment
  * review-gated until a post-transition approval refreshes last_seen_date
  * (re-approval keeps 12%, a correction relearns 6%).
  */
-const REDUCED_12_TRANSITION_DATE = '2026-04-01'
+const REDUCED_12_TRANSITION_DATE = FOOD_SIX_PERCENT_FROM
 
 function isStaleReduced12Match(
   hasReduced12: boolean,

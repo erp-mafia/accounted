@@ -126,7 +126,7 @@ const ACCOUNT_DESCRIPTIONS: Record<string, AccountDescription> = {
     name: 'Utgående moms 12%',
     classLabel: 'Eget kapital och skulder',
     type: 'liability',
-    explanation: 'Moms du tar ut på försäljning med 12% momssats (t.ex. livsmedel, hotell).',
+    explanation: 'Moms du tar ut på försäljning med 12% momssats (t.ex. hotell, restaurang).',
   },
   '2631': {
     name: 'Utgående moms 6%',
@@ -182,7 +182,7 @@ const ACCOUNT_DESCRIPTIONS: Record<string, AccountDescription> = {
     name: 'Försäljning varor/tjänster 12%',
     classLabel: 'Intäkter',
     type: 'revenue',
-    explanation: 'Intäkter från försäljning med 12% moms (t.ex. livsmedel).',
+    explanation: 'Intäkter från försäljning med 12% moms (t.ex. hotell, restaurang).',
   },
   '3003': {
     name: 'Försäljning varor/tjänster 6%',

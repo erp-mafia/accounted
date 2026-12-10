@@ -30,7 +30,7 @@ export const CLASS_3_ACCOUNTS: BASReferenceAccount[] = [
     account_group: '30',
     account_type: 'revenue',
     normal_balance: 'credit',
-    description: 'Intäkter från försäljning med 12% moms, t.ex. livsmedel och restaurang.',
+    description: 'Intäkter från försäljning med 12% moms, t.ex. restaurang och hotell.',
     sru_code: '7410',
     k2_excluded: false,
   },
