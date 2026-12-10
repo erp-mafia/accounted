@@ -229,9 +229,10 @@ describe('a plan stated after closed years', () => {
 })
 
 /**
- * The K3 deferred tax waits on a tax plan only in a year a plan stated now
- * still reaches: a year closed, locked or behind the lock date keeps the
- * declaration it was filed with, its book depreciation the deduction.
+ * The K3 deferred tax waits on a tax plan only for real property with no
+ * plan stated, in a year a plan stated now still reaches: a year closed,
+ * locked or behind the lock date keeps the declaration it was filed with,
+ * its book depreciation the deduction.
  */
 describe('a tax plan the year can still take', () => {
   const Y2026 = { id: 'fy-2026', period_start: '2026-01-01', period_end: '2026-12-31' }
@@ -270,5 +271,13 @@ describe('a tax plan the year can still take', () => {
     const none = years(CLOSED_2025)
     expect(await realPropertyAwaitingTaxPlan(none.supabase as never, 'co', Y2026, [planned])).toEqual([])
     expect(none.tables()).toEqual([])
+  })
+
+  it('waits on no plan that was stated after the year was closed, also once the year is open again', async () => {
+    // Stated while 2026 was closed, so it applies from 2027: 2026 was
+    // declared without it, with the book depreciation as the deduction.
+    const stated = building({ id: 'b-3', name: 'Verkstad', tax_depreciation_rate: 2, tax_plan_applies_from: '2027-01-01' })
+    const reopened = years(CLOSED_2025)
+    expect(await realPropertyAwaitingTaxPlan(reopened.supabase as never, 'co', Y2026, [stated])).toEqual([])
   })
 })

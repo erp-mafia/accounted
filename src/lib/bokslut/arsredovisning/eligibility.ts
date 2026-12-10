@@ -8,15 +8,16 @@ import {
 import { k3IxbrlEnabledFor, k3IxbrlReleased } from '@/lib/bokslut/ixbrl/k3-release'
 import { k3ArsredovisningReleasedFor } from './k3-release'
 import { roundOre } from '@/lib/money'
-import { formatCurrency } from '@/lib/utils'
+import { formatCurrency, formatDate } from '@/lib/utils'
 import type {
   AnnualReportComplianceIssue,
   AnnualReportEligibilityResult,
+  AnnualReportIssueWayOut,
   AnnualReportProfile,
   AnnualReportSizeMetrics,
 } from './compliance-types'
 import type { K3FirstYearStatus } from './disclosures/types'
-import type { K3DeferredTaxState } from './k3-deferred-tax'
+import type { K3DeferredTaxState, K3DeferredTaxStepAccess } from './k3-deferred-tax'
 import { DEFERRED_TAX_ASSET_ACCOUNT, DEFERRED_TAX_LIABILITY_ACCOUNT } from '@/lib/bokslut/tax-provision/deferred-tax'
 
 const LARGE_COMPANY_THRESHOLDS = {
@@ -306,42 +307,85 @@ function netDeferredTax(amount: number): string {
 /** Where the year-end takes the year's deferred tax: the step, and its inputs. */
 const DEFERRED_TAX_STEP = 'under Uppskjuten skatt i steget Dispositioner i bokslutet för året'
 
+/** How the deferred tax of a balansdag is measured, in K3's terms. */
+const DEFERRED_TAX_MEASURE =
+  'Uppskjuten skatt redovisas på de temporära skillnaderna och underskottsavdragen på balansdagen (K3 29.14, 29.17-29.19), med de skattesatser som är beslutade före balansdagen (29.25)'
+
 /**
- * The way to the deferred tax step from a year that no longer takes it: the
- * year is opened again first (Räkenskapsår in the settings, where a gate
- * that stands in the way says what to do), and the bokslut is made again
- * after the step.
+ * The way to the deferred tax step from where the year stands, gate by gate
+ * in the order they open, each with who can open it, as the code lets them:
+ * the company lock date first (the settings route takes an owner or admin;
+ * the reopen of a year closed with a bokslut refuses while the lock date
+ * covers the year's end, fiscal_year_reopen_snapshot), then the year under
+ * Räkenskapsår (FiscalYearsManager.tsx: Öppna igen for a year closed with a
+ * bokslut, the owner only, reopen_closed_fiscal_year; Öppna igen for a year
+ * marked as closed in an earlier program and Lås upp for a locked year, an
+ * owner or admin), then the step, and after a reopen the bokslut again,
+ * since the reopen reverses it. The way out is the first of them.
  */
-function throughTheStep(yearOpen: boolean, step: string): string {
-  if (yearOpen) return step
-  return `Räkenskapsåret är stängt eller låst, så öppna det först igen under Räkenskapsår i inställningarna (Öppna igen, eller Lås upp för ett låst år). ${step} Gör sedan bokslutet för året.`
+function throughTheStep(
+  access: K3DeferredTaxStepAccess,
+  step: string,
+): { remediation: string; wayOut: AnnualReportIssueWayOut } {
+  const parts: string[] = []
+  if (access.lockedThrough) {
+    parts.push(
+      `Företagets bokföringslås (Bokföring låst t.o.m. ${formatDate(access.lockedThrough)}) täcker räkenskapsårets sista dag, så först flyttar en ägare eller administratör låsdatumet till före den dagen under Inställningar, Bokföring. Med automatisk låsning på kan låsdatumet flyttas fram igen nästa natt.`,
+    )
+  }
+  if (access.year === 'closed') {
+    parts.push('Bokslutet för räkenskapsåret är gjort, och bara företagets ägare kan öppna året igen, med Öppna igen under Inställningar, Räkenskapsår.')
+  } else if (access.year === 'marked_closed') {
+    parts.push('Räkenskapsåret är markerat som avslutat i ett tidigare program, och en ägare eller administratör öppnar det igen med Öppna igen under Inställningar, Räkenskapsår.')
+  } else if (access.year === 'locked') {
+    parts.push('Räkenskapsåret är låst, och en ägare eller administratör låser upp det med Lås upp under Inställningar, Räkenskapsår.')
+  }
+  parts.push(step)
+  if (access.year === 'closed') parts.push('Gör sedan bokslutet för året igen.')
+  return {
+    remediation: parts.join(' '),
+    wayOut: access.lockedThrough
+      ? 'lock_date'
+      : access.year === 'locked'
+        ? 'unlock_year'
+        : access.year !== null
+          ? 'reopen_year'
+          : 'bokslut',
+  }
 }
 
 /**
  * Uppskjuten skatt in a K3 year. The year-end computes it on the temporary
  * differences (K3 29.14: the carrying amount against the tax value of an
- * asset or a liability) and the underskottsavdrag (29.19 c, at most what
- * will probably be used, 29.29), for the balansdag (29.25; a skattefordran
- * is assessed again on every balansdag, 29.30). The document states that
- * principle and carries the posts the balance sheet holds (29.19 sista
- * stycket), so the balance sheet is held against this year's computation
- * (k3-deferred-tax.ts):
+ * asset or a liability, the tax value per the balansdag, 29.17 and 29.18)
+ * and the underskottsavdrag (29.19 c, at most what will probably be used,
+ * 29.29), at the tax rates decided before the balansdag (29.25), a
+ * skattefordran assessed again on every balansdag (29.30). The document
+ * states that principle and carries the posts the balance sheet holds
+ * (29.19 sista stycket), so the balance sheet is held against what the
+ * year-end's step computes for the year now (k3-deferred-tax.ts), whether
+ * or not the year has posted its deferred tax:
  *   - with neither the year's own posting nor inputs saved for the year,
  *     a balance (an SIE or manual opening balance, a voucher booked by
  *     hand, last year's posting) or a yes to other temporary differences
  *     has nothing computed behind it: an error (29.19 a: a skatteskuld for
  *     every taxable temporary difference; only the skattefordran is held to
  *     what is probable, 29.29);
- *   - a balance sheet that is not what the computation closes at: an error;
- *   - real property waiting on a tax plan the year can still take has a
- *     temporary difference nobody computed: an error. A year no plan can
- *     reach any more was declared without one, its book depreciation the
- *     deduction (realPropertyAwaitingTaxPlan), and is not held to it.
+ *   - a balance sheet that is not what the computation closes at: an error,
+ *     also when the year's posting was right when it was made and a tax
+ *     plan or the inputs changed after it. The posting only decides the way
+ *     back: storno and post again;
+ *   - real property with no tax plan stated, in a year a plan stated now
+ *     reaches, has a temporary difference nobody computed: an error. A
+ *     year no plan can reach any more was declared without one, its book
+ *     depreciation the deduction, and is not held to it, also once it is
+ *     opened again (realPropertyAwaitingTaxPlan).
  * Inputs that compute to nothing pass with a yes: an underskott not judged
- * usable carries no skattefordran (29.29). In a year that no longer takes
- * the step, the way out opens it again first. An unanswered question stays
- * a blocker, with the hints to check. Without the K3 inputs only the
- * profile is read: AR-K3-FIRST-YEAR-UNKNOWN already fails the year closed.
+ * usable carries no skattefordran (29.29). In a year that does not take the
+ * step now, the way out names each gate and who opens it. An unanswered
+ * question stays a blocker, with the hints to check. Without the K3 inputs
+ * only the profile is read: AR-K3-FIRST-YEAR-UNKNOWN already fails the year
+ * closed.
  */
 function deferredTaxIssues(
   issues: AnnualReportComplianceIssue[],
@@ -353,42 +397,46 @@ function deferredTaxIssues(
   if (deferredTax) {
     const holds = Math.abs(deferredTax.balanceSheet) >= 0.005
     if (deferredTax.basis === 'none' && (holds || yes)) {
-      issues.push(
-        issue(
-          'AR-K3-DEFERRED-TAX-NOT-COMPUTED',
-          (holds
-            ? `Balansräkningen har uppskjuten skatt (${netDeferredTax(deferredTax.balanceSheet)}), men bokslutet har inte beräknat årets uppskjutna skatt: året har varken en egen bokföring av uppskjuten skatt eller ett sparat underlag för uppskjuten skatt. Uppskjuten skatt redovisas på temporära skillnader och underskottsavdrag som de är på balansdagen, och en uppskjuten skattefordran prövas på nytt varje balansdag (K3 29.19, 29.25 och 29.30), så ett saldo från ett tidigare år, en import eller en verifikation räcker inte som underlag.`
-            : 'Bolaget har angett att det har temporära skillnader utöver obeskattade reserver, men bokslutet har inte beräknat årets uppskjutna skatt: året har varken en egen bokföring av uppskjuten skatt eller ett sparat underlag för uppskjuten skatt. En uppskjuten skatteskuld redovisas för alla skattepliktiga temporära skillnader (K3 29.19 a).'),
-          throughTheStep(
-            deferredTax.yearOpen,
-            `Ange underlaget ${DEFERRED_TAX_STEP} och spara det, även om det inte ger någon uppskjuten skatt, till exempel för att ett underskott inte bedöms kunna utnyttjas (K3 29.29). Föreslår bokslutet en förändring av den uppskjutna skatten bokför du den där.`,
-          ),
-        ),
+      const { remediation, wayOut } = throughTheStep(
+        deferredTax.access,
+        `Ange underlaget ${DEFERRED_TAX_STEP} och spara det, även om det inte ger någon uppskjuten skatt, till exempel för att ett underskott inte bedöms kunna utnyttjas (K3 29.29). Föreslår bokslutet en förändring av den uppskjutna skatten bokför du den där.`,
       )
+      issues.push({
+        ...issue(
+          'AR-K3-DEFERRED-TAX-NOT-COMPUTED',
+          holds
+            ? `Balansräkningen har uppskjuten skatt (${netDeferredTax(deferredTax.balanceSheet)}), men bokslutet har inte beräknat årets uppskjutna skatt: året har varken en egen bokföring av uppskjuten skatt eller ett sparat underlag för uppskjuten skatt. ${DEFERRED_TAX_MEASURE}, och en uppskjuten skattefordran omprövas varje balansdag (29.30), så ett saldo från ett tidigare år, en import eller en verifikation räcker inte som underlag.`
+            : 'Bolaget har angett att det har temporära skillnader utöver obeskattade reserver, men bokslutet har inte beräknat årets uppskjutna skatt: året har varken en egen bokföring av uppskjuten skatt eller ett sparat underlag för uppskjuten skatt. En uppskjuten skatteskuld redovisas för alla skattepliktiga temporära skillnader (K3 29.19 a).',
+          remediation,
+        ),
+        way_out: wayOut,
+      })
     } else if (Math.abs(roundOre(deferredTax.balanceSheet - deferredTax.computed)) >= 0.005) {
       const accounts = `Bokslutet bokför den uppskjutna skatten på konto ${DEFERRED_TAX_LIABILITY_ACCOUNT} och ${DEFERRED_TAX_ASSET_ACCOUNT}, så uppskjuten skatt på ett annat konto behöver först flyttas dit med en verifikation.`
-      issues.push(
-        issue(
-          'AR-K3-DEFERRED-TAX-MISMATCH',
-          `Den uppskjutna skatten i balansräkningen (${netDeferredTax(deferredTax.balanceSheet)}) stämmer inte med ${deferredTax.basis === 'posted' ? 'den som bokslutet har beräknat och bokfört för året' : 'den som bokslutet beräknar för året'} på de temporära skillnaderna och underskottsavdragen (${netDeferredTax(deferredTax.computed)}). Uppskjuten skatt redovisas på temporära skillnader och underskottsavdrag som de är på balansdagen (K3 29.19 och 29.25), så hela beloppet behöver ett underlag i bokslutet för året.`,
-          throughTheStep(
-            deferredTax.yearOpen,
-            deferredTax.basis === 'posted'
-              ? `Årets uppskjutna skatt är redan bokförd i bokslutet, och saldot har ändrats efter det. Rätta verifikationen som ändrade saldot, eller vänd bokslutets verifikation för uppskjuten skatt med storno och bokför årets uppskjutna skatt på nytt ${DEFERRED_TAX_STEP}. ${accounts}`
-              : `Kontrollera underlaget ${DEFERRED_TAX_STEP} och bokför årets uppskjutna skatt där. Uppskjuten skatt som har bokförts för hand eller kommit med en SIE-import ingår i saldot och behöver också ett underlag. ${accounts}`,
-          ),
-        ),
+      const { remediation, wayOut } = throughTheStep(
+        deferredTax.access,
+        deferredTax.basis === 'posted'
+          ? `Årets uppskjutna skatt är redan bokförd i bokslutet, men saldot eller det beräkningen bygger på har ändrats efter det. Vänd bokslutets verifikation för uppskjuten skatt med storno och bokför årets uppskjutna skatt på nytt ${DEFERRED_TAX_STEP}. ${accounts}`
+          : `Kontrollera underlaget ${DEFERRED_TAX_STEP} och bokför årets uppskjutna skatt där. Uppskjuten skatt som har bokförts för hand eller kommit med en SIE-import ingår i saldot och behöver också ett underlag. ${accounts}`,
       )
+      issues.push({
+        ...issue(
+          'AR-K3-DEFERRED-TAX-MISMATCH',
+          `Den uppskjutna skatten i balansräkningen (${netDeferredTax(deferredTax.balanceSheet)}) stämmer inte med den som bokslutet beräknar för året nu (${netDeferredTax(deferredTax.computed)}). ${DEFERRED_TAX_MEASURE}, så hela beloppet behöver ett underlag i bokslutet för året.`,
+          remediation,
+        ),
+        way_out: wayOut,
+      })
     }
     if (deferredTax.withoutTaxPlan.length > 0) {
       issues.push(
         issue(
           'AR-K3-TAX-PLAN-MISSING',
-          `Skattemässig avskrivningsplan saknas för räkenskapsåret för ${deferredTax.withoutTaxPlan.join(', ')}. Utan planen är det skattemässiga värdet okänt, så den uppskjutna skatten på skillnaden mot det redovisade värdet kan inte beräknas (K3 29.14 och 29.19).`,
+          `Skattemässig avskrivningsplan saknas för ${deferredTax.withoutTaxPlan.join(', ')}. Utan planen är det skattemässiga värdet okänt (K3 29.15 och 29.17), så den uppskjutna skatten på den temporära skillnaden mot det redovisade värdet kan inte beräknas (29.14 och 29.19).`,
           (deferredTax.basis === 'posted'
             ? `Ange planen på tillgången under Anläggningstillgångar. Årets uppskjutna skatt är redan bokförd utan tillgången, så vänd sedan bokslutets verifikation för uppskjuten skatt med storno och bokför årets uppskjutna skatt på nytt ${DEFERRED_TAX_STEP}.`
             : `Ange planen på tillgången under Anläggningstillgångar och bokför sedan årets uppskjutna skatt ${DEFERRED_TAX_STEP}.`)
-            + ' En plan som anges efter att räkenskapsåret har stängts eller låsts gäller först från ett senare räkenskapsår.',
+            + ' En plan som anges efter att räkenskapsåret har stängts, låsts eller hamnat bakom låsdatumet gäller först från ett senare räkenskapsår.',
         ),
       )
     }

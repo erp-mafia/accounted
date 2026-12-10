@@ -145,8 +145,9 @@ export interface BuildingTemporaryDifference {
  * tax plan, for the K3 deferred tax: the carrying amount at the balansdag
  * (carryingAmountAt: per component for a component asset) against the tax
  * value (mark at cost, the rest on its tax plan). Assets without a tax plan
- * are left out: their tax value is not known (realPropertyWithoutTaxPlan
- * names them).
+ * for the year are left out: with no plan stated their tax value is not
+ * known (realPropertyWithoutTaxPlan names them), and a plan stated after the
+ * year was closed does not reach it (taxPlanForYear).
  */
 export async function loadBuildingTemporaryDifferences(
   supabase: SupabaseClient,
@@ -253,12 +254,15 @@ export async function taxPlanReachesYear(
 
 /**
  * The real property the K3 deferred tax waits on a tax plan for: held on
- * the balansdag without a plan for the year (realPropertyWithoutTaxPlan),
- * in a year a plan stated now still reaches. A year no plan can reach any
- * more keeps the declaration it was filed with: without a plan it had no
- * INK2S 4.9 adjustment for the asset (loadBuildingTaxAdjustment), so the
- * book depreciation stood as the deduction and there is no plan left to
- * wait for.
+ * the balansdag with no plan stated at all (realPropertyWithoutTaxPlan), in
+ * a year a plan stated now reaches. The one definition for the year-end's
+ * warning (buildDeferredTaxProposal) and the K3 årsredovisning
+ * (k3-deferred-tax.ts). A year no plan can reach any more keeps the
+ * declaration it was filed with: without a plan it had no INK2S 4.9
+ * adjustment for the asset (loadBuildingTaxAdjustment), so the book
+ * depreciation stood as the deduction and there is no plan left to wait
+ * for. A plan stated after that does not reach the year either, also once
+ * it is opened again (taxPlanForYear), so the asset waits on nothing there.
  */
 export async function realPropertyAwaitingTaxPlan<A extends Asset>(
   supabase: SupabaseClient,

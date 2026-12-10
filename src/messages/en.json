@@ -16613,6 +16613,8 @@
       "action_bokslut": "Open the year-end closing",
       "action_assets": "Open Fixed assets",
       "action_reopen_year": "Reopen the year",
+      "action_unlock_year": "Unlock the year",
+      "action_lock_date": "Move the lock date",
       "saves_itself": "Answers are saved as you go",
       "save_failed": "The answer could not be saved"
     },

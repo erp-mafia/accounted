@@ -99,8 +99,8 @@ function makeSupabase(opts: {
   sieFiles?: Record<string, string>
   /** More columns of the year's narrative row (a narrative is read when set). */
   narrativeFields?: Record<string, unknown>
-  /** deferred_tax_items rows, as postedDeferredTax reads them; none unless planted. */
-  deferredTaxItems?: unknown[]
+  /** Posted year_end vouchers with their lines, as deferredTaxPostingYears reads them; none unless planted. */
+  deferredTaxVouchers?: unknown[]
 }): ChainableMock {
   const from = vi.fn((table: string) => {
     if (table === 'sie_imports') {
@@ -137,14 +137,14 @@ function makeSupabase(opts: {
         }),
       }
     }
-    if (table === 'deferred_tax_items') {
-      // postedDeferredTax: select().eq(company_id).order(id), paged
-      // (pageReadsThroughTheMock).
+    if (table === 'journal_entries') {
+      // deferredTaxPostingYears: select().eq(company_id).eq(source_type)
+      // .eq(status).order(id), paged (pageReadsThroughTheMock).
       const query = {
         select: () => query,
         eq: () => query,
         order: () => query,
-        range: () => Promise.resolve({ data: opts.deferredTaxItems ?? [], error: null }),
+        range: () => Promise.resolve({ data: opts.deferredTaxVouchers ?? [], error: null }),
       }
       return query
     }
@@ -179,21 +179,25 @@ function makeSupabase(opts: {
             // The equity specification reads the years' ingående balans
             // verifikat ids: none in these books.
             in: () => Promise.resolve({ data: [], error: null }),
-            eq: () => ({
-              single: () =>
-                Promise.resolve({
-                  data: {
-                    id: 'fp1',
-                    name: '2025',
-                    period_start: '2025-01-01',
-                    period_end: '2025-12-31',
-                    ...opts.period,
-                    previous_period_id: opts.previousPeriodId ?? null,
-                    closing_entry_id: null,
-                  },
-                  error: null,
-                }),
-            }),
+            eq: () => {
+              const year = {
+                id: 'fp1',
+                name: '2025',
+                period_start: '2025-01-01',
+                period_end: '2025-12-31',
+                ...opts.period,
+                previous_period_id: opts.previousPeriodId ?? null,
+                closing_entry_id: null,
+                // An open year: the K3 deferred tax step's way back reads these.
+                is_closed: false,
+                locked_at: null,
+                closed_externally: false,
+              }
+              return {
+                single: () => Promise.resolve({ data: year, error: null }),
+                maybeSingle: () => Promise.resolve({ data: year, error: null }),
+              }
+            },
           }),
         }),
       }
@@ -727,7 +731,7 @@ describe('buildArsredovisningData: K3', () => {
 
   /**
    * Runs every paged read (fetchAllRows) against the table mock: the posted
-   * deferred tax items answer, and any other paged read, which the mock does
+   * year_end vouchers answer, and any other paged read, which the mock does
    * not chain, answers nothing, as it does by default.
    */
   function pageReadsThroughTheMock() {
@@ -742,23 +746,32 @@ describe('buildArsredovisningData: K3', () => {
     )
   }
 
-  it("hands the K3 scope checks the deferred tax of the balance sheet and of the year's own posting", async () => {
+  it("hands the K3 scope checks the balance sheet's deferred tax against the year's computation now, the year's own posting only as its basis", async () => {
     pageReadsThroughTheMock()
     const supabase = makeSupabase({
       accountingFramework: 'k3',
-      deferredTaxItems: [
+      deferredTaxVouchers: [
         {
-          kind: 'building',
-          deferred_tax: 70_600,
+          id: 'je-dt',
           fiscal_period_id: 'fp1',
           fiscal_period: { period_end: '2025-12-31' },
-          journal_entry: { status: 'posted' },
+          lines: [{ account_number: '8940' }, { account_number: '2240' }],
         },
       ],
     })
     // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
     const build = await buildArsredovisningReport(supabase, 'co1', 'fp1')
-    expect(build.k3?.deferredTax).toEqual({ balanceSheet: 70_600, basis: 'posted', computed: 70_600, yearOpen: true, withoutTaxPlan: [] })
+    // Posted, but no inputs are saved and the register holds nothing: the
+    // step computes nothing for the year now, whatever the posting held.
+    expect(build.k3?.deferredTax).toEqual({
+      balanceSheet: 70_600,
+      basis: 'posted',
+      computed: 0,
+      access: { lockedThrough: null, year: null },
+      withoutTaxPlan: [],
+    })
+    // The posted items are not what the year is held against.
+    expect(supabase.from.mock.calls.map(([table]) => table)).not.toContain('deferred_tax_items')
   })
 
   it('reads a skattefordran with neither a posting nor inputs for the year as one nothing was computed for', async () => {
@@ -782,10 +795,16 @@ describe('buildArsredovisningData: K3', () => {
     })
     // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
     const build = await buildArsredovisningReport(makeSupabase({ accountingFramework: 'k3' }), 'co1', 'fp1')
-    expect(build.k3?.deferredTax).toEqual({ balanceSheet: -40_900, basis: 'none', computed: 0, yearOpen: true, withoutTaxPlan: [] })
+    expect(build.k3?.deferredTax).toEqual({
+      balanceSheet: -40_900,
+      basis: 'none',
+      computed: 0,
+      access: { lockedThrough: null, year: null },
+      withoutTaxPlan: [],
+    })
   })
 
-  it('names a building in the register whose tax plan does not reach the year', async () => {
+  it('names a building in the register with no tax plan stated', async () => {
     // The register's notes read the year list (fetchAllRows answers every paged read with it).
     mockFetchAllRows.mockResolvedValue([{ id: 'fp1', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' }])
     mockedListAssets.mockResolvedValue([
@@ -816,7 +835,9 @@ describe('buildArsredovisningData: K3', () => {
     // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
     const build = await buildArsredovisningReport(supabase, 'co1', 'fp1')
     expect(build.k3 ?? null).toBeNull()
-    expect(supabase.from.mock.calls.map(([table]) => table)).not.toContain('deferred_tax_items')
+    const tables = supabase.from.mock.calls.map(([table]) => table)
+    expect(tables).not.toContain('deferred_tax_items')
+    expect(tables).not.toContain('deferred_tax_assessments')
   })
 
   // ── Leasing paragraph: which balances contradict "all leases operational" ──

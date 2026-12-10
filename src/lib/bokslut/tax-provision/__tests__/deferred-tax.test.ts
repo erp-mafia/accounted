@@ -247,7 +247,7 @@ describe('buildDeferredTaxProposal', () => {
   })
 })
 
-describe('real property without a tax plan for the year (K3 29.14)', () => {
+describe('real property with no tax plan stated (K3 29.14, 29.15, 29.17)', () => {
   const asset = (name: string, category: string, rate: number | null) => ({
     id: name,
     company_id: 'co-1',
@@ -265,7 +265,10 @@ describe('real property without a tax plan for the year (K3 29.14)', () => {
     tax_plan_applies_from: null,
   })
 
-  const books = (year: { is_closed: boolean }) =>
+  const books = (
+    year: { is_closed: boolean },
+    assets: unknown[] = [asset('Lagerhus', 'building', null), asset('Tomt', 'land', null), asset('Svarv', 'machinery', null)],
+  ) =>
     createTableMockSupabase({
       companies: { data: { accounting_framework: 'k3' } },
       deferred_tax_assessments: { data: { loss_recognised: false, loss_reason: null, manual_items: [] } },
@@ -275,7 +278,7 @@ describe('real property without a tax plan for the year (K3 29.14)', () => {
           ? { data: { id: 'fy-2026', period_start: '2026-01-01', period_end: '2026-12-31' } }
           : { data: [{ period_end: '2026-12-31', is_closed: year.is_closed, locked_at: null, closing_entry_id: null }] },
       company_settings: { data: { bookkeeping_locked_through: null } },
-      assets: { data: [asset('Lagerhus', 'building', null), asset('Tomt', 'land', null), asset('Svarv', 'machinery', null)] },
+      assets: { data: assets },
     }).supabase
 
   it('names what the year-end leaves out of the deferred tax, and says so before anything is booked', async () => {
@@ -289,12 +292,21 @@ describe('real property without a tax plan for the year (K3 29.14)', () => {
     expect(built?.snapshot.withoutTaxPlan).toEqual([])
   })
 
+  it('names none whose plan was stated after the year was closed, also once the year is open again', async () => {
+    // Stated while 2026 was closed: the plan applies from 2027, and 2026 was
+    // declared without it.
+    const stated = { ...asset('Verkstad', 'building', 2), tax_plan_applies_from: '2027-01-01' }
+    const built = await buildDeferredTaxProposal(books({ is_closed: false }, [stated]) as never, 'co-1', 'fy-2026', { closingDeficit: 0 })
+    expect(built?.snapshot.withoutTaxPlan).toEqual([])
+    expect(built?.snapshot.items).toEqual([])
+  })
+
   it('words the warning for one asset and for several', () => {
     const one = deferredTaxWithoutTaxPlanWarning(['Lagerhus'])
     expect(one).toContain('saknas för Lagerhus, så tillgången ingår inte')
-    expect(one).toMatch(/K3 29\.14/)
+    expect(one).toMatch(/okänt \(K3 29\.15 och 29\.17\), och med det den temporära skillnaden \(29\.14\)/)
     expect(one).toContain('innan dispositionerna bokförs')
-    expect(one).toContain('En plan som anges efter att räkenskapsåret har stängts eller låsts gäller först från ett senare räkenskapsår.')
+    expect(one).toContain('En plan som anges efter att räkenskapsåret har stängts, låsts eller hamnat bakom låsdatumet gäller först från ett senare räkenskapsår.')
     expect(deferredTaxWithoutTaxPlanWarning(['Lagerhus', 'Ombyggnad'])).toContain('Lagerhus, Ombyggnad, så tillgångarna ingår inte')
   })
 })

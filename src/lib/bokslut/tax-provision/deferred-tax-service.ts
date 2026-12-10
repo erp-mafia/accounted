@@ -2,9 +2,9 @@
  * Uppskjuten skatt for one K3 fiscal year (BFNAR 2012:1 kap. 29): the
  * user's inputs, the proposal the year-end wizard shows, the posting, and the
  * posted items per kind. The K3 årsredovisning holds the balance sheet
- * against the year's posting, or else against the proposal's closing
- * (arsredovisning/k3-deferred-tax.ts). The arithmetic is in
- * deferred-tax.ts.
+ * against the closing the step computes for the year now
+ * (computeDeferredTaxItems; arsredovisning/k3-deferred-tax.ts). The
+ * arithmetic is in deferred-tax.ts.
  *
  * The temporary differences:
  *   - a tax loss carried forward (the year's closing underskott from the
@@ -217,10 +217,10 @@ export interface DeferredTaxSnapshot {
   needsInputs: boolean
   /**
    * The register's buildings, förbättringsutgifter på annans fastighet and
-   * markanläggningar held on the balansdag whose tax plan does not reach
-   * the year while a plan stated now would, by name: left out of the items,
-   * since their tax value is not known (realPropertyAwaitingTaxPlan). The
-   * K3 årsredovisning refuses the year while any is (eligibility.ts).
+   * markanläggningar held on the balansdag with no tax plan stated, in a
+   * year a plan stated now reaches, by name: left out of the items, since
+   * their tax value is not known (realPropertyAwaitingTaxPlan). The K3
+   * årsredovisning refuses the year while any is (eligibility.ts).
    */
   withoutTaxPlan: string[]
 }
@@ -239,11 +239,12 @@ export function closingDeficitOf(bolagsskatt: ProposedDisposition | null | undef
  * The year-end's word, before anything is booked, on the assets the deferred
  * tax leaves out for want of a tax plan (DeferredTaxSnapshot.withoutTaxPlan):
  * the K3 årsredovisning refuses the year while any waits on one. A plan
- * stated once the year is closed or locked reaches only a later year.
+ * stated once the year is closed, locked or behind the lock date reaches
+ * only a later year, and the year is declared without it.
  */
 export function deferredTaxWithoutTaxPlanWarning(names: readonly string[]): string {
   const them = names.length === 1 ? 'tillgången' : 'tillgångarna'
-  return `Skattemässig avskrivningsplan saknas för ${names.join(', ')}, så ${them} ingår inte i den uppskjutna skatten: utan planen är det skattemässiga värdet okänt (K3 29.14). Ange planen på tillgången under Anläggningstillgångar innan dispositionerna bokförs. En plan som anges efter att räkenskapsåret har stängts eller låsts gäller först från ett senare räkenskapsår.`
+  return `Skattemässig avskrivningsplan saknas för ${names.join(', ')}, så ${them} ingår inte i den uppskjutna skatten: utan planen är det skattemässiga värdet okänt (K3 29.15 och 29.17), och med det den temporära skillnaden (29.14). Ange planen på tillgången under Anläggningstillgångar innan dispositionerna bokförs. En plan som anges efter att räkenskapsåret har stängts, låsts eller hamnat bakom låsdatumet gäller först från ett senare räkenskapsår.`
 }
 
 /** The temporary differences of the year (see the module comment). */
@@ -474,30 +475,20 @@ export async function deferredTaxMovements(
   }
 }
 
-/** The deferred tax per kind the posted items hold (postedDeferredTax). */
+/**
+ * The deferred tax per kind the posted deferred tax vouchers carry
+ * (deferred_tax_items, written with the voucher by commit_deferred_tax): at
+ * the start of the year the items of the latest earlier year with a
+ * posting (deferredTaxPostingYears); at the end this year's when it has
+ * one, else those same earlier ones (the deferred tax did not move). A
+ * posting with no items closed the deferred tax at zero. A kind with nothing
+ * at either end is left out. Positive is a liability, negative an asset.
+ */
 export async function postedDeferredTaxByKind(
   supabase: SupabaseClient,
   companyId: string,
   period: { id: string; period_start: string },
 ): Promise<DeferredTaxByKind> {
-  return (await postedDeferredTax(supabase, companyId, period)).byKind
-}
-
-/**
- * Whether the year has its own deferred tax posting, and the deferred tax
- * per kind the posted deferred tax vouchers carry (deferred_tax_items,
- * written with the voucher by commit_deferred_tax): at the start of the
- * year the items of the latest earlier year with a posting
- * (deferredTaxPostingYears); at the end this year's when it has one, else
- * those same earlier ones (the deferred tax did not move). A posting with no
- * items closed the deferred tax at zero. A kind with nothing at either end
- * is left out. Positive is a liability, negative an asset.
- */
-export async function postedDeferredTax(
-  supabase: SupabaseClient,
-  companyId: string,
-  period: { id: string; period_start: string },
-): Promise<{ postedThisYear: boolean; byKind: DeferredTaxByKind }> {
   type Row = {
     kind: DeferredTaxKind
     deferred_tax: number | string
@@ -535,10 +526,7 @@ export async function postedDeferredTax(
         .reduce((sum, row) => sum + (Number(row.deferred_tax) || 0), 0),
     )
   const kinds: DeferredTaxKind[] = ['loss_carryforward', 'building', 'manual']
-  return {
-    postedThisYear: postingYears.has(period.id),
-    byKind: kinds
-      .map((kind) => ({ kind, opening: sumBy(openingYear, kind), closing: sumBy(closingYear, kind) }))
-      .filter((row) => row.opening !== 0 || row.closing !== 0),
-  }
+  return kinds
+    .map((kind) => ({ kind, opening: sumBy(openingYear, kind), closing: sumBy(closingYear, kind) }))
+    .filter((row) => row.opening !== 0 || row.closing !== 0)
 }

@@ -16613,6 +16613,8 @@
       "action_bokslut": "Öppna bokslutet",
       "action_assets": "Öppna Anläggningstillgångar",
       "action_reopen_year": "Öppna året igen",
+      "action_unlock_year": "Lås upp året",
+      "action_lock_date": "Flytta låsdatumet",
       "saves_itself": "Svaren sparas direkt",
       "save_failed": "Svaret kunde inte sparas"
     },

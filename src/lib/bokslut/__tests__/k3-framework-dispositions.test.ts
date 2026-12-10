@@ -314,9 +314,10 @@ describe('buildDispositionsProposal: K3 framework', () => {
     expect(result.deferredTax?.items.map((item) => item.kind)).toEqual(['loss_carryforward'])
   })
 
-  // C6: a building without a tax plan is left out of the deferred tax (its
-  // tax value is unknown, K3 29.14), so the year-end says so before anything
-  // is booked, while a plan stated now still reaches the year.
+  // A building with no tax plan stated is left out of the deferred tax (its
+  // tax value is unknown, K3 29.15 and 29.17, so its temporary difference
+  // is, 29.14), so the year-end says so before anything is booked, while a
+  // plan stated now still reaches the year.
   it('warns that real property without a tax plan is left out of the deferred tax, while a plan can still reach the year', async () => {
     const lagerhuset = {
       id: 'b-1',
@@ -343,7 +344,7 @@ describe('buildDispositionsProposal: K3 framework', () => {
     expect(open.deferredTax?.withoutTaxPlan).toEqual(['Lagerhuset'])
     expect(open.warnings).toContain(deferredTaxWithoutTaxPlanWarning(['Lagerhuset']))
     const warning = (open.warnings ?? []).find((text) => text.includes('Lagerhuset'))
-    expect(warning).toMatch(/K3 29\.14/)
+    expect(warning).toMatch(/okänt \(K3 29\.15 och 29\.17\), och med det den temporära skillnaden \(29\.14\)/)
     expect(warning).toMatch(/under Anläggningstillgångar innan dispositionerna bokförs/)
     // Behind the company lock date a plan stated now reaches only a later
     // year: the year keeps its declaration, and nothing waits on a plan.

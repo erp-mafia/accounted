@@ -147,19 +147,17 @@ export function realPropertyOnTaxPlan<A extends TaxPlanAsset>(
 }
 
 /**
- * The rest of it: the assets that take a tax plan of their own, held on the
- * balansdag, whose plan does not reach the year. Their tax value is not
- * known, so the temporary difference the deferred tax is computed on is not
- * either (K3 29.14, 29.19).
+ * The assets that take a tax plan of their own, held on the balansdag, with
+ * no plan stated at all (taxPlanOf). Their tax value is not known (K3 29.15,
+ * 29.17), so the temporary difference the deferred tax is computed on is
+ * not either (29.14, 29.19). A plan stated after a year was closed, locked or
+ * put behind the lock date does not reach that year (taxPlanForYear): the
+ * year was declared without it, with the book depreciation as the deduction
+ * and no INK2S 4.9 adjustment, so the asset has no temporary difference
+ * there and is not waiting on a plan, also once the year is opened again.
  */
-export function realPropertyWithoutTaxPlan<A extends TaxPlanAsset>(
-  assets: readonly A[],
-  period: Period,
-  yearStart: string = period.period_start,
-): A[] {
-  return assets.filter(
-    (asset) => takesTaxPlan(asset.category) && heldOn(asset, period.period_end) && taxPlanForYear(asset, yearStart) === null,
-  )
+export function realPropertyWithoutTaxPlan<A extends TaxPlanAsset>(assets: readonly A[], period: Period): A[] {
+  return assets.filter((asset) => takesTaxPlan(asset.category) && heldOn(asset, period.period_end) && taxPlanOf(asset) === null)
 }
 
 /** Months the plan runs within [start, endInclusive], as a share of 12 a year. */
