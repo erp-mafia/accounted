@@ -16349,6 +16349,10 @@
     "open_ink2": "Income tax return (INK2)",
     "open_ne": "NE appendix"
   },
+  "yearEndClosedYears": {
+    "title": "Closed fiscal years",
+    "dates": "{start} to {end}"
+  },
   "efDeclaration": {
     "pension_premiums_label": "Own pension premiums and pensionssparkonto payments (R38)",
     "pension_premiums_help": "Booked as an eget uttag. Also goes to Inkomstdeklaration 1 point 10.6. Not for passive business.",

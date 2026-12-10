@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   appFiscalChoiceSource,
   closableFiscalPeriods,
+  closedFiscalPeriods,
   effectiveFiscalScope,
   emptyYearOffer,
   prepareFiscalPeriods,
@@ -208,5 +209,31 @@ describe('closableFiscalPeriods (what a year-end flow may close)', () => {
   it('keeps a year open on its last day, and closable the day after (hasEnded)', () => {
     expect(closableFiscalPeriods([p2025], p2025.period_end)).toEqual([])
     expect(closableFiscalPeriods([p2025], '2026-01-01').map((p) => p.id)).toEqual([p2025.id])
+  })
+})
+
+describe('closedFiscalPeriods (the years whose bokslut is done)', () => {
+  const closed = { ...period('c', '2023-01-01', '2023-12-31'), is_closed: true, closing_entry_id: 'je-c' }
+  const marked = { ...period('m', '2021-01-01', '2021-12-31'), is_closed: true, closing_entry_id: null }
+  const withEntry = { ...period('e', '2022-01-01', '2022-12-31'), is_closed: false, closing_entry_id: 'je-e' }
+  const open = { ...p2025, is_closed: false, closing_entry_id: null }
+
+  it('keeps closed years, klarmarkerade ones and ones holding a closing entry, newest first', () => {
+    expect(closedFiscalPeriods([marked, open, closed, withEntry]).map((p) => p.id)).toEqual(['c', 'e', 'm'])
+  })
+
+  it('is what closableFiscalPeriods leaves out of the ended years for being done', () => {
+    const all = [marked, open, closed, withEntry]
+    const closable = closableFiscalPeriods(all, '2026-06-15').map((p) => p.id)
+    const done = closedFiscalPeriods(all).map((p) => p.id)
+    expect(closable).toEqual([open.id])
+    expect(done.filter((id) => closable.includes(id))).toEqual([])
+    expect([...closable, ...done].sort()).toEqual(all.map((p) => p.id).sort())
+  })
+
+  it('does not mutate the input', () => {
+    const input = [marked, closed]
+    closedFiscalPeriods(input)
+    expect(input.map((p) => p.id)).toEqual(['m', 'c'])
   })
 })

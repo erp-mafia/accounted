@@ -32,7 +32,9 @@ import { AccrualsStep } from '@/components/bookkeeping/year-end/AccrualsStep'
 import { PreviewStep } from '@/components/bookkeeping/year-end/PreviewStep'
 import { ExecuteStep } from '@/components/bookkeeping/year-end/ExecuteStep'
 import { ResultStep } from '@/components/bookkeeping/year-end/ResultStep'
+import { ClosedYears } from '@/components/bookkeeping/year-end/ClosedYears'
 import { StepRail } from '@/components/bokslut/StepRail'
+import { useCompanyOptional } from '@/contexts/CompanyContext'
 import {
   filesIncomeReturn,
   isEntityType,
@@ -108,6 +110,9 @@ export default function YearEndPage() {
     refresh: refreshPeriods,
   } = useFiscalPeriods()
   const periodsFailed = Boolean(periodsFetchError)
+  // The closed years' documents follow the legal form (ClosedYears).
+  const companyEntityType = useCompanyOptional()?.company?.entity_type
+  const entityType = isEntityType(companyEntityType) ? companyEntityType : undefined
   useEffect(() => {
     if (periodsLoading || periodsFailed) return
     const all: FiscalPeriod[] = allPeriods
@@ -371,11 +376,15 @@ export default function YearEndPage() {
 
       {periods !== null && periods.length === 0 && (
         hasAnyPeriods ? (
-          <EmptyState
-            icon={LockClosedIcon}
-            title="Inga perioder att stänga"
-            description="Det finns ingen öppen räkenskapsperiod vars slutdatum redan har passerat. Bokslut görs efter att periodens slutdatum är passerat."
-          />
+          <>
+            <EmptyState
+              icon={LockClosedIcon}
+              title="Inga perioder att stänga"
+              description="Det finns ingen öppen räkenskapsperiod vars slutdatum redan har passerat. Bokslut görs efter att periodens slutdatum är passerat."
+            />
+            {/* A closed year is not a dead end: its documents are one click away. */}
+            <ClosedYears periods={allPeriods} entityType={entityType} className="mx-auto w-full max-w-3xl" />
+          </>
         ) : (
           <EmptyState
             icon={CalendarIcon}
@@ -412,6 +421,11 @@ export default function YearEndPage() {
           onRetry={() => setReportAttempt((n) => n + 1)}
           onContinue={() => setStep('accruals')}
         /></div>
+      )}
+
+      {/* Below the first step only: the later steps are the closing itself. */}
+      {showWizard && step === 'preflight' && (
+        <ClosedYears periods={allPeriods} entityType={entityType} className="mx-auto w-full max-w-3xl" />
       )}
 
       {showWizard && step === 'accruals' && selectedPeriodId && (
