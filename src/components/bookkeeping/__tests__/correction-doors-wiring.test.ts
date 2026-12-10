@@ -13,6 +13,7 @@ const read = (rel: string) => fs.readFileSync(path.resolve(__dirname, rel), 'utf
 const PAGE = read('../../../app/(dashboard)/bookkeeping/[id]/page.tsx')
 const LIST = read('../JournalEntryList.tsx')
 const PAIRS = read('../../reconciliation/ReconciliationPairs.tsx')
+const METADATA_DIALOG = read('../CorrectMetadataDialog.tsx')
 
 describe('the verifikat page Rätta menu', () => {
   it('asks correctionPaths with the chain and the period verdict', () => {
@@ -26,6 +27,22 @@ describe('the verifikat page Rätta menu', () => {
     }
     expect(PAGE).not.toContain('disabled={!canWrite || yearClosed}')
     expect(PAGE).not.toContain('correctLinesBlocked')
+  })
+
+  // The verifikat a booked transition to K3 was posted with keeps its lines
+  // and its date and is never deleted: the chain route reads the pointer
+  // (k3TransitionRecordsVoucher), and the page offers its text and the
+  // storno, says why, and offers no Radera.
+  it("offers the K3 transition's verifikat no line rättelse, no new date and no Radera, and says why", () => {
+    expect(PAGE).toContain('setK3TransitionVoucher(data.k3_transition_voucher === true)')
+    expect(PAGE).toMatch(/correctionPaths\(\{[^}]*\n {4}k3TransitionVoucher,\n {2}\}\)/)
+    expect(PAGE).toContain("k3TransitionVoucher && paths.storno.includes('reverse')")
+    expect(PAGE).toContain("t('correct_menu_k3_transition')")
+    expect(PAGE).toContain('const showDelete = deleteOffered && !deleteBlock && !k3TransitionVoucher')
+    expect(PAGE).toContain("t('delete_blocked_k3_transition')")
+    expect(PAGE).toContain('k3TransitionVoucher={k3TransitionVoucher}')
+    expect(METADATA_DIALOG).toContain("includes(entry.source_type) || k3TransitionVoucher}")
+    expect(METADATA_DIALOG).toContain("t('correct_metadata_date_k3_transition')")
   })
 })
 

@@ -194,6 +194,11 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
   // does (an SIE-imported verifikat, or the storno of an undone SIE import):
   // no "Radera verifikat" then, only where to go instead (PH 212).
   const [deleteBlock, setDeleteBlock] = useState<SieDeleteBlock | null>(null)
+  // The verifikat a booked transition to K3 was posted with (the chain
+  // route reads k3TransitionRecordsVoucher): the database keeps its lines and
+  // its date and never deletes it, so neither is offered, only its text and
+  // the storno that opens the transition again.
+  const [k3TransitionVoucher, setK3TransitionVoucher] = useState(false)
   const [attachmentCount, setAttachmentCount] = useState(0)
   const [attachmentsRead, setAttachmentsRead] = useState(false)
   const onAttachmentsRead = useCallback(() => setAttachmentsRead(true), [])
@@ -261,6 +266,7 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
       setChain(data.chain)
       setIsLastInSeries(data.is_last_in_series ?? false)
       setDeleteBlock(data.delete_block ?? null)
+      setK3TransitionVoucher(data.k3_transition_voucher === true)
       // Period lock state for the entry's date, best-effort and not awaited
       // (the page paints without it): the endpoint fails closed (a lookup
       // failure reads as 'locked'), and a missing answer offers only the
@@ -529,6 +535,7 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
     source_type: entry.source_type,
     stornoed: stornoedInLaterPeriod,
     periodStatus,
+    k3TransitionVoucher,
   })
 
   // Struck lines (from the immutable rättelse log) render inline in the
@@ -667,7 +674,7 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
   const showActions = entry.status === 'posted' || entry.status === 'draft'
   const pdfOffered = entry.status !== 'draft' && !!entry.voucher_number
   const deleteOffered = showActions && (entry.status === 'draft' || isLastInSeries)
-  const showDelete = deleteOffered && !deleteBlock
+  const showDelete = deleteOffered && !deleteBlock && !k3TransitionVoucher
   // A year closed with a year-end closing takes no write (crm#1290): the
   // group says so and how to reopen it, beside the one path that still books.
   const yearClosed = periodStatus === 'closed'
@@ -832,6 +839,14 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
                           {t('correct_menu_period_filed', { period: filedVat.tax_period, date: formatDate(filedVat.filed_on) })}
                         </p>
                       )}
+                      {/* The K3 transition's verifikat: why Stryk rader is
+                          not here and the date stays, beside the Återför it
+                          points to. */}
+                      {k3TransitionVoucher && paths.storno.includes('reverse') && (
+                        <p className="max-w-64 px-2 pb-1.5 text-xs text-muted-foreground">
+                          {t('correct_menu_k3_transition')}
+                        </p>
+                      )}
                       {/* Inside the same verifikat first; the storno paths
                           after the line, past a lock only Rätta rader. */}
                       {paths.inline.includes('strike_lines') && (
@@ -874,6 +889,14 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
                         {deleteBlock === 'sie_batch_entry'
                           ? t('delete_blocked_sie_batch')
                           : t('delete_blocked_sie_undo_storno')}
+                      </p>
+                    </>
+                  )}
+                  {deleteOffered && k3TransitionVoucher && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <p className="max-w-64 px-2 py-1.5 text-xs text-muted-foreground">
+                        {t('delete_blocked_k3_transition')}
                       </p>
                     </>
                   )}
@@ -1312,6 +1335,7 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
           open={showCorrectMetadata}
           onOpenChange={setShowCorrectMetadata}
           filedVat={periodStatus === 'open' ? filedVat : null}
+          k3TransitionVoucher={k3TransitionVoucher}
           onCorrected={() => {
             setShowCorrectMetadata(false)
             fetchData()

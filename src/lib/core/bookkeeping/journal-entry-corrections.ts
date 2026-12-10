@@ -39,6 +39,7 @@ import { correctionChainDepth, CORRECTION_CHAIN_GUARD_DEPTH } from '@/lib/core/b
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { DATE_FIXED_SOURCE_TYPES } from '@/lib/core/bookkeeping/date-fixed-source-types'
 import { LINE_RATTELSE_EXCLUDED_SOURCES } from '@/lib/core/bookkeeping/correction-paths'
+import { k3TransitionRecordsVoucher } from '@/lib/core/bookkeeping/k3-transition-voucher'
 import { standingStornoOf } from '@/lib/core/bookkeeping/storno-target'
 import { resolveUserLabelsFromProfiles } from '@/lib/reports/behandlingshistorik'
 import { rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
@@ -807,26 +808,21 @@ async function monthEndPairRefusal(ctx: OperationContext, entry: PostedEntryRow,
  * its lines and its date are never corrected inline, as
  * correct_entry_lines_inline and correct_entry_metadata refuse them at commit
  * (migration 20261210142317); a storno opens the transition again and it is
- * booked again. Asked for source_type 'system' only, the one
- * commit_k3_transition books. Fails closed when the transition cannot be read.
+ * booked again. Read through k3TransitionRecordsVoucher, the pointer the
+ * verifikat page reads too. Fails closed when the transition cannot be read.
  */
 async function k3TransitionRefusal(
   ctx: OperationContext,
   entry: Pick<PostedEntryRow, 'id' | 'source_type'>,
   code: typeof K3_TRANSITION_LINES | typeof K3_TRANSITION_DATE,
 ): Promise<Failure | null> {
-  if (entry.source_type !== 'system') return null
-  const { data, error } = await ctx.supabase
-    .from('k3_transitions')
-    .select('id')
-    .eq('company_id', ctx.companyId)
-    .eq('journal_entry_id', entry.id)
-    .maybeSingle()
-  if (error) {
-    ctx.log.error('failed to read the K3 transition for rättelse preview', new Error(error.message), { entryId: entry.id })
+  try {
+    const recorded = await k3TransitionRecordsVoucher(ctx.supabase, ctx.companyId, entry)
+    return recorded ? { ok: false, code, details: { journal_entry_id: entry.id } } : null
+  } catch (err) {
+    ctx.log.error('failed to read the K3 transition for rättelse preview', toError(err), { entryId: entry.id })
     return { ok: false, code: 'JOURNAL_RATTELSE_FAILED' }
   }
-  return data ? { ok: false, code, details: { journal_entry_id: entry.id } } : null
 }
 
 async function loadAnchors(

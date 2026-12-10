@@ -84,6 +84,39 @@ describe('correctionPaths', () => {
     }
   })
 
+  // The verifikat a booked transition to K3 was posted with keeps its lines
+  // and its date (correct_entry_lines_inline and correct_entry_metadata,
+  // migration 20261210142317): inside it only the text, and the storno that
+  // opens the transition again.
+  it('offers the K3 transition voucher no line striking, but its text and every storno path', () => {
+    expect(correctionPaths(posted({ source_type: 'system', k3TransitionVoucher: true }))).toEqual({
+      inline: ['correct_metadata'],
+      storno: ['correct_lines', 'correct_date', 'reverse'],
+    })
+  })
+
+  it('offers the K3 transition voucher past a lock what any other verifikat gets there', () => {
+    for (const periodStatus of ['locked', 'closed', null] as const) {
+      expect(correctionPaths(posted({ source_type: 'system', k3TransitionVoucher: true, periodStatus }))).toEqual(
+        correctionPaths(posted({ source_type: 'system', periodStatus })),
+      )
+    }
+    expect(correctionPaths(posted({ source_type: 'system', k3TransitionVoucher: true, stornoed: true }))).toEqual({
+      inline: [],
+      storno: [],
+    })
+  })
+
+  it('leaves every other verifikat as it was, with the transition left out or not', () => {
+    for (const source_type of ['system', 'manual', 'correction', 'year_end', 'vat_settlement', 'opening_balance', 'storno']) {
+      for (const periodStatus of ['open', 'locked', 'closed', null] as const) {
+        const input = posted({ source_type, periodStatus })
+        expect(correctionPaths({ ...input, k3TransitionVoucher: false })).toEqual(correctionPaths(input))
+      }
+    }
+    expect(correctionPaths(posted({ source_type: 'system' })).inline).toEqual(['strike_lines', 'correct_metadata'])
+  })
+
   it('offers nothing past a lock for an entry whose date never moves', () => {
     for (const source_type of ['year_end', 'vat_settlement']) {
       for (const periodStatus of ['locked', 'closed'] as const) {
@@ -100,6 +133,9 @@ describe('leadingCorrectionPath', () => {
 
   it('leads with the text where lines are never struck', () => {
     expect(leadingCorrectionPath(correctionPaths(posted({ source_type: 'vat_settlement' })))).toBe('correct_metadata')
+    expect(leadingCorrectionPath(correctionPaths(posted({ source_type: 'system', k3TransitionVoucher: true })))).toBe(
+      'correct_metadata',
+    )
   })
 
   it('leads with the ändringsverifikat past a lock, and with nothing where nothing applies', () => {
