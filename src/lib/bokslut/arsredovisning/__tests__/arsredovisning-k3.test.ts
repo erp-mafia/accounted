@@ -23,7 +23,7 @@ vi.mock('@/lib/reports/trial-balance', () => ({
   fetchTrialBalanceChart: vi.fn(async () => []),
 }))
 vi.mock('@/lib/reports/kassaflodesanalys', () => ({
-  generateKassaflodesanalys: vi.fn(),
+  generateKassaflodesanalysWithStatement: vi.fn(),
 }))
 vi.mock('@/lib/bokslut/assets/asset-service', () => ({
   listAssets: vi.fn().mockResolvedValue([]),
@@ -46,7 +46,8 @@ import {
 import { generateIncomeStatement } from '@/lib/reports/income-statement'
 import { generateBalanceSheet } from '@/lib/reports/balance-sheet'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
-import { generateKassaflodesanalys } from '@/lib/reports/kassaflodesanalys'
+import { generateKassaflodesanalysWithStatement } from '@/lib/reports/kassaflodesanalys'
+import { cashFlowYear } from '@/lib/bokslut/ixbrl/__tests__/cash-flow-fixtures'
 import { CashFlowTaxAllocationError } from '@/lib/reports/cash-flow-tax'
 import { listAssets } from '@/lib/bokslut/assets/asset-service'
 import type { TrialBalanceRowLike } from '@/lib/bokslut/ixbrl/k2-mapper'
@@ -294,7 +295,7 @@ function makeSupabase(opts: {
 const mockedIncomeStatement = vi.mocked(generateIncomeStatement)
 const mockedBalanceSheet = vi.mocked(generateBalanceSheet)
 const mockedTrialBalance = vi.mocked(generateTrialBalance)
-const mockedKassaflode = vi.mocked(generateKassaflodesanalys)
+const mockedKassaflode = vi.mocked(generateKassaflodesanalysWithStatement)
 const mockedListAssets = vi.mocked(listAssets)
 
 function plantStandardReports() {
@@ -399,6 +400,7 @@ function plantStandardReports() {
       utdelningar: 0,
       nyemission: 0,
       erhallna_aktieagartillskott: 0,
+      koncernbidrag: 0,
       total: 0,
     },
     total_cash_flow: 300_000,
@@ -410,6 +412,14 @@ function plantStandardReports() {
       delta_calculated: 300_000,
       mismatch_amount: 0,
       is_reconciled: true,
+    },
+    // The K3 kapitel 7 statement the årsredovisning carries: rörelseresultat
+    // 300 000 kr, the whole change in likvida medel 1930.
+    statement: {
+      method: 'indirect',
+      current: cashFlowYear({ start: '2025-01-01', end: '2025-12-31', ib: 300_000, lines: { rorelseresultat: 300_000 } }),
+      previous: null,
+      previous_status: 'no_previous_period',
     },
   })
   mockedListAssets.mockResolvedValue([])
@@ -539,18 +549,87 @@ describe('buildArsredovisningData: K3', () => {
     // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
     const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
     expect(data.kassaflodesanalys).toBeDefined()
-    expect(data.kassaflodesanalys?.total_cash_flow).toBe(300_000)
-    expect(data.kassaflodesanalys?.reconciliation.is_reconciled).toBe(true)
+    expect(data.kassaflodesanalys?.statement.current.amounts.arets_kassaflode).toBe(300_000)
+    expect(data.kassaflodesanalys?.statement.current.reconciliation.is_reconciled).toBe(true)
+    // The previous year is asked for, to stand beside the year when there is one.
+    expect(mockedKassaflode).toHaveBeenCalledWith(supabase, 'co1', 'fp1', { includePreviousYear: true })
+  })
+
+  it('carries the statement in whole kronor, as the PDF and the iXBRL file print it', async () => {
+    const supabase = makeSupabase({ accountingFramework: 'k3' })
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+    // The planted trial balance has no result accounts, so the
+    // resultaträkning's 0 kr is no rounding of the statement's 300 000 kr:
+    // the statement keeps its own figure (k3-cash-flow-kronor.ts).
+    expect(data.kassaflodesanalys?.kronor.current).toMatchObject({
+      rorelseresultat: 300_000,
+      arets_kassaflode: 300_000,
+      likvida_medel_ib: 300_000,
+      likvida_medel_ub: 600_000,
+    })
+    expect(data.kassaflodesanalys?.kronor.previous).toBeNull()
   })
 
   it('preserves an unallocatable tax explanation instead of blaming bank balances', async () => {
-    vi.mocked(generateKassaflodesanalys).mockRejectedValueOnce(new CashFlowTaxAllocationError())
+    vi.mocked(generateKassaflodesanalysWithStatement).mockRejectedValueOnce(new CashFlowTaxAllocationError())
     const supabase = makeSupabase({ accountingFramework: 'k3' })
     // @ts-expect-error: chainable mock is not a complete SupabaseClient
     const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
     expect(data.kassaflodesanalys).toBeUndefined()
     expect(data.warnings).toContain(K3_CASH_FLOW_TAX_ALLOCATION_WARNING)
     expect(data.warnings).not.toContain(K3_CASH_FLOW_FAILED_WARNING)
+  })
+
+  describe('the comparison year of the kassaflödesanalys', () => {
+    const PERIODS = [
+      { id: 'fp1', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+      { id: 'fp0', name: '2024', period_start: '2024-01-01', period_end: '2024-12-31' },
+    ]
+
+    beforeEach(() => {
+      mockFetchAllRows.mockResolvedValue(PERIODS)
+      const standard = mockedKassaflode.getMockImplementation()!
+      mockedKassaflode.mockImplementation(async (...args) => {
+        const report = await standard(...args)
+        return {
+          ...report,
+          statement: {
+            ...report.statement,
+            previous: cashFlowYear({ start: '2024-01-01', end: '2024-12-31', ib: 200_000, lines: { rorelseresultat: 100_000 } }),
+            previous_status: 'included',
+          },
+        }
+      })
+    })
+
+    it('stays beside the year when both years are read', async () => {
+      const supabase = makeSupabase({ accountingFramework: 'k3', previousPeriodId: 'fp0', period: PERIODS[0] })
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+      expect(data.previous_period?.name).toBe('2024')
+      expect(data.kassaflodesanalys?.statement.previous_status).toBe('included')
+      expect(data.kassaflodesanalys?.statement.previous?.amounts.arets_kassaflode).toBe(100_000)
+      expect(data.kassaflodesanalys?.kronor.previous?.arets_kassaflode).toBe(100_000)
+    })
+
+    it('is left out with the report\'s own comparison year, when that year\'s trial balance cannot be read', async () => {
+      const standard = mockedTrialBalance.getMockImplementation()!
+      mockedTrialBalance.mockImplementation(async (client, companyId, periodId, opts) => {
+        if (periodId === 'fp0') throw new Error('read failed')
+        return standard(client, companyId, periodId, opts)
+      })
+      const supabase = makeSupabase({ accountingFramework: 'k3', previousPeriodId: 'fp0', period: PERIODS[0] })
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+      expect(data.previous_period).toBeNull()
+      expect(data.warnings.some((w) => w.startsWith('Jämförelsesiffror kunde inte hämtas'))).toBe(true)
+      // No column without its year: the PDF, the flow and the iXBRL file read the same statement.
+      expect(data.kassaflodesanalys?.statement.previous).toBeNull()
+      expect(data.kassaflodesanalys?.statement.previous_status).toBe('unavailable')
+      expect(data.kassaflodesanalys?.kronor.previous).toBeNull()
+      expect(data.kassaflodesanalys?.kronor.current.arets_kassaflode).toBe(300_000)
+    })
   })
 
   it('prints the equity specification in förvaltningsberättelsen by default, never the old residual statement', async () => {
@@ -1986,7 +2065,7 @@ describe('buildArsredovisningData: K2 byte-equivalence', () => {
     expect(shareCapitalWarnings[0]).not.toContain('kräver')
   })
 
-  it('does NOT call generateKassaflodesanalys for K2', async () => {
+  it('does NOT call generateKassaflodesanalysWithStatement for K2', async () => {
     const supabase = makeSupabase({ accountingFramework: 'k2' })
     // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
     await buildArsredovisningData(supabase, 'co1', 'fp1')

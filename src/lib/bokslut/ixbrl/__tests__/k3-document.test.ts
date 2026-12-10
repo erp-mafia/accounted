@@ -137,12 +137,40 @@ describe('generateK3IxbrlDocument', () => {
       const input = makeK3Input()
       input.forvaltningsberattelse.flerarsoversikt = input.forvaltningsberattelse.flerarsoversikt.slice(0, 2)
       input.forvaltningsberattelse.flerarsPerioder = input.forvaltningsberattelse.flerarsPerioder.slice(0, 2)
+      // The kassaflödesanalys's jämförelseår starts there too: without it, nothing asks for the date.
+      const cashFlow = input.k3!.cashFlow
+      input.k3!.cashFlow = null
       expect(generateK3IxbrlDocument(input).xhtml).not.toContain('<xbrli:context id="balans2">')
+      input.k3!.cashFlow = cashFlow
+      const fromCashFlow = generateK3IxbrlDocument(input).xhtml
+      expect(fromCashFlow).toMatch(/<xbrli:context id="balans2">[\s\S]*?<xbrli:instant>2023-12-31<\/xbrli:instant>/)
+      expect(facts(fromCashFlow, 'LikvidaMedel').balans2).toBe('110000')
+      input.k3!.cashFlow = null
       input.k3!.equity = { ...input.k3!.equity, placement: 'separate_statement', previous: K3_EQUITY_PREVIOUS_YEAR.posts }
       const separate = generateK3IxbrlDocument(input).xhtml
       expect(separate).toContain('<xbrli:context id="balans2">')
       expect(separate).toMatch(/<xbrli:context id="balans2">[\s\S]*?<xbrli:instant>2023-12-31<\/xbrli:instant>/)
       expect(facts(separate, 'EgetKapital').balans2).toBe('85000')
+    })
+
+    it('opens the jämförelseår on its own date when the flerårsöversikt\'s third column is an earlier year', () => {
+      // Räkenskapsår 2022, 2024 and 2025 in the books: the third column is
+      // 2022 and keeps balans2 (2022-12-31); the jämförelseår 2024 opens on
+      // 2023-12-31, in a context of its own.
+      const input = makeK3Input()
+      const fb = input.forvaltningsberattelse
+      fb.flerarsoversikt[2] = { ...fb.flerarsoversikt[2], year: '2022' }
+      fb.flerarsPerioder[2] = { start: '2022-01-01', end: '2022-12-31' }
+      input.k3!.equity = { ...input.k3!.equity, placement: 'separate_statement', previous: K3_EQUITY_PREVIOUS_YEAR.posts }
+      const gap = generateK3IxbrlDocument(input).xhtml
+      expect(XMLValidator.validate(gap)).toBe(true)
+      const instant = (id: string) =>
+        new RegExp(`<xbrli:context id="${id}">[\\s\\S]*?<xbrli:instant>([^<]+)</xbrli:instant>`).exec(gap)?.[1]
+      expect(instant('balans2')).toBe('2022-12-31')
+      expect(instant('balans3')).toBe('2023-12-31')
+      expect(facts(gap, 'Soliditet').balans2).toBe('41,0')
+      expect(facts(gap, 'LikvidaMedel')).toEqual({ balans3: '110000', balans1: '185000', balans0: '270000' })
+      expect(facts(gap, 'EgetKapital')).toEqual({ balans3: '85000', balans1: '125000', balans0: '245000' })
     })
 
     it('names the rows as K3\'s matrix does, tags its own rows and prints the user\'s comment under the table (exempel 1)', () => {
@@ -208,33 +236,44 @@ describe('generateK3IxbrlDocument', () => {
   })
 
   describe('kassaflödesanalys', () => {
-    it('tags the chapter 7 lines in the year’s context', () => {
-      expect(facts(xhtml, 'JusteringPosterSomInteIngarIKassaflodet')).toEqual({ period0: '20000' })
-      expect(facts(xhtml, 'KassaflodeLopandeVerksamhetenForeForandringarRorelsekapital')).toEqual({ period0: '170000' })
-      expect(facts(xhtml, 'ForandringKassaflodeRorelsefodringar')).toEqual({ period0: '-50000' })
-      expect(facts(xhtml, 'KassaflodeLopandeVerksamheten')).toEqual({ period0: '85000' })
-      expect(facts(xhtml, 'AretsKassaflode')).toEqual({ period0: '85000' })
+    it('tags the chapter 7 lines in the context of each year', () => {
+      expect(facts(xhtml, 'JusteringPosterSomInteIngarIKassaflodet')).toEqual({ period0: '20000', period1: '8000' })
+      expect(facts(xhtml, 'KassaflodeLopandeVerksamhetenForeForandringarRorelsekapital')).toEqual({
+        period0: '170000',
+        period1: '63000',
+      })
+      expect(facts(xhtml, 'ForandringKassaflodeRorelsefodringar')).toEqual({ period0: '-50000', period1: '0' })
+      expect(facts(xhtml, 'KassaflodeLopandeVerksamheten')).toEqual({ period0: '85000', period1: '75000' })
+      expect(facts(xhtml, 'AretsKassaflode')).toEqual({ period0: '85000', period1: '75000' })
     })
 
     it('tags "Minskning av kassaflöde …" concepts positive with a presentational minus', () => {
-      expect(facts(xhtml, 'ErlagdRanta')).toEqual({ period0: '4000' })
+      expect(facts(xhtml, 'ErlagdRanta')).toEqual({ period0: '4000', period1: '2000' })
       expect(precededByMinus(xhtml, 'ErlagdRanta', 'period0')).toBe(true)
-      expect(facts(xhtml, 'BetaldSkatt')).toEqual({ period0: '1340' })
-      expect(facts(xhtml, 'ErhallenRanta')).toEqual({ period0: '1000' })
+      expect(precededByMinus(xhtml, 'ErlagdRanta', 'period1')).toBe(true)
+      expect(facts(xhtml, 'BetaldSkatt')).toEqual({ period0: '1340', period1: '5000' })
+      expect(facts(xhtml, 'ErhallenRanta')).toEqual({ period0: '1000', period1: '0' })
       expect(precededByMinus(xhtml, 'ErhallenRanta', 'period0')).toBe(false)
     })
 
-    it('tags likvida medel as balances at the year’s start and end', () => {
-      expect(facts(xhtml, 'LikvidaMedel')).toEqual({ balans1: '185000', balans0: '270000' })
+    it('tags likvida medel as balances at the start and the end of each year', () => {
+      expect(facts(xhtml, 'LikvidaMedel')).toEqual({ balans2: '110000', balans1: '185000', balans0: '270000' })
+      // The jämförelseår's end is this year's start: the same fact twice, value-identical.
+      expect(xhtml.match(/contextRef="balans1" name="se-gen-base:LikvidaMedel"[^>]*>185 000</g)).toHaveLength(2)
     })
 
     it('repeats the RR figure on the result line, so the duplicate fact is value-identical', () => {
       expect(new Set(Object.values(facts(xhtml, 'Rorelseresultat')))).toEqual(new Set(['154340', '62000']))
-      expect(xhtml.match(/name="se-gen-base:Rorelseresultat"/g)).toHaveLength(3)
+      expect(xhtml.match(/name="se-gen-base:Rorelseresultat"/g)).toHaveLength(4)
     })
 
     it('leaves the comparative column empty when the statement has no comparative year', () => {
-      expect(facts(xhtml, 'KassaflodeLopandeVerksamheten').period1).toBeUndefined()
+      const input = makeK3Input()
+      const current = Object.fromEntries(input.k3!.cashFlow!.rows.map((row) => [row.key, row.current]))
+      input.k3!.cashFlow = k3CashFlowFromStatement({ current: { amounts: current, reconciliation: { is_reconciled: true } }, previous: null })
+      const single = generateK3IxbrlDocument(input).xhtml
+      expect(facts(single, 'KassaflodeLopandeVerksamheten')).toEqual({ period0: '85000' })
+      expect(facts(single, 'LikvidaMedel')).toEqual({ balans1: '185000', balans0: '270000' })
     })
 
     it('fills the comparative column and prints a zero decrease as 0, not −0', () => {

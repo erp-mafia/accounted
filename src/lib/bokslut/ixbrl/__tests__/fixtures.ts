@@ -277,7 +277,9 @@ export function makeInput(
  * post of its own (a 5 000 kr uppskjuten skattefordran carved out of the
  * kundfordringar, totals adjusted), the equity specification from the
  * ledger (last year's result carried forward, this year's result) and a
- * chapter 7 kassaflödesanalys that ties to likvida medel (185 000 → 270 000).
+ * chapter 7 kassaflödesanalys that ties to likvida medel (185 000 → 270 000),
+ * with the jämförelseår the resultaträkning and the balansräkning show
+ * (110 000 → 185 000, rörelseresultat 62 000 as in the resultaträkning).
  */
 export function makeK3Input(): IxbrlArsredovisningInput {
   const input = makeInput()
@@ -351,7 +353,18 @@ export function makeK3Input(): IxbrlArsredovisningInput {
     ),
     cashFlow: k3CashFlowFromStatement({
       current: { amounts, reconciliation: { is_reconciled: true } },
-      previous: null,
+      previous: {
+        amounts: {
+          rorelseresultat: 62_000,
+          justeringar_ej_kassaflode: 8_000,
+          erlagd_ranta: -2_000,
+          betald_inkomstskatt: -5_000,
+          forandring_rorelseskulder: 12_000,
+          likvida_medel_ib: 110_000,
+          likvida_medel_ub: 185_000,
+        },
+        reconciliation: { is_reconciled: true },
+      },
     }),
     balanceSheetSource: 'k3_presentation',
   }

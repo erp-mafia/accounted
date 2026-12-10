@@ -15,6 +15,8 @@ import { renderToBuffer } from '@react-pdf/renderer'
 import { ArsredovisningK3PDF } from '../arsredovisning-k3-pdf'
 import { ArsredovisningPDF } from '../arsredovisning-pdf'
 import type { ArsredovisningData } from '../types'
+import { cashFlowKronor } from '@/lib/bokslut/ixbrl/k3-cash-flow-kronor'
+import { cashFlowYear, makeFullCashFlowStatement } from '@/lib/bokslut/ixbrl/__tests__/cash-flow-fixtures'
 
 function makeMinimalK3Data(): ArsredovisningData {
   return {
@@ -116,34 +118,12 @@ function makeMinimalK3Data(): ArsredovisningData {
         body: 'Inga.',
       },
     ],
-    kassaflodesanalys: {
-      period_start: '2025-01-01',
-      period_end: '2025-12-31',
-      lopande: {
-        resultat_efter_finansiella_poster: 300_000,
-        avskrivningar: 0,
-        ovriga_ej_kassaflodesposter: 0,
-        delta_kortfristiga_fordringar: 0,
-        delta_varulager: 0,
-        delta_kortfristiga_skulder: 0,
-        skatt_betald: 0,
-        koncernbidrag: 0,
-        ovriga_poster: 0,
-        total: 300_000,
-      },
-      investerings: { forvarv_anlaggningar: 0, avyttring_anlaggningar: 0, kortfristiga_placeringar: 0, total: 0 },
-      finansierings: { delta_lan: 0, utdelningar: 0, nyemission: 0, erhallna_aktieagartillskott: 0, total: 0 },
-      total_cash_flow: 300_000,
-      unclassified_accounts: [],
-      reconciliation: {
-        opening_cash_1xxx: 300_000,
-        closing_cash_1xxx: 600_000,
-        delta_actual: 300_000,
-        delta_calculated: 300_000,
-        mismatch_amount: 0,
-        is_reconciled: true,
-      },
-    },
+    kassaflodesanalys: withStatement({
+      method: 'indirect',
+      current: cashFlowYear({ start: '2025-01-01', end: '2025-12-31', ib: 300_000, lines: { rorelseresultat: 300_000 } }),
+      previous: null,
+      previous_status: 'no_previous_period',
+    }),
     equity_changes_statement: {
       rows: [
         { label: 'Ingående aktiekapital', amount: 50_000 },
@@ -178,6 +158,38 @@ function makeMinimalK3Data(): ArsredovisningData {
       },
     },
   }
+}
+
+/** The report's kassaflödesanalys for a chapter 7 statement, with its whole kronor. */
+function withStatement(statement: Parameters<typeof cashFlowKronor>[0] & ReturnType<typeof makeFullCashFlowStatement>) {
+  return { period_start: statement.current.period_start, period_end: statement.current.period_end, statement, kronor: cashFlowKronor(statement) }
+}
+
+/** Every string a Text element on the page labelled `pageLabel` prints, in order, any space as a plain one. */
+function pageTexts(document: unknown, pageLabel: string): string[] {
+  const pages: unknown[] = []
+  const collectPages = (node: unknown): void => {
+    if (Array.isArray(node)) return node.forEach(collectPages)
+    if (!isReactElement(node)) return
+    if (node.type === 'PAGE' || (typeof node.type === 'string' && node.type.toUpperCase() === 'PAGE')) {
+      pages.push(node)
+      return
+    }
+    if (typeof node.type === 'function') return collectPages((node.type as (props: unknown) => unknown)(node.props))
+    collectPages(node.props.children)
+  }
+  collectPages(document)
+  const texts = (node: unknown, out: string[]): string[] => {
+    if (typeof node === 'string' || typeof node === 'number') out.push(String(node))
+    else if (Array.isArray(node)) node.forEach((child) => texts(child, out))
+    else if (isReactElement(node)) {
+      if (typeof node.type === 'function') texts((node.type as (props: unknown) => unknown)(node.props), out)
+      else texts(node.props.children, out)
+    }
+    return out
+  }
+  const page = pages.find((candidate) => texts(candidate, []).includes(pageLabel))
+  return page ? texts(page, []).map((text) => text.replace(/\s/g, ' ')) : []
 }
 
 interface WatermarkElement {
@@ -259,10 +271,53 @@ describe('ArsredovisningK3PDF', () => {
 
   it('renders with reconciled and unreconciled cash flow', async () => {
     const data = makeMinimalK3Data()
-    data.kassaflodesanalys!.reconciliation.is_reconciled = false
-    data.kassaflodesanalys!.reconciliation.mismatch_amount = 100
+    data.kassaflodesanalys = withStatement({
+      method: 'indirect',
+      current: cashFlowYear({ start: '2025-01-01', end: '2025-12-31', ib: 300_000, ub: 600_100, lines: { rorelseresultat: 300_000 } }),
+      previous: null,
+      previous_status: 'no_previous_period',
+    })
+    expect(data.kassaflodesanalys.statement.current.reconciliation.is_reconciled).toBe(false)
     const doc = ArsredovisningK3PDF({ data })
     const buffer = await renderToBuffer(doc)
+    expect(buffer.length).toBeGreaterThan(0)
+  })
+
+  it('prints the chapter 7 statement with both years and no account numbers', async () => {
+    const data = makeMinimalK3Data()
+    data.previous_period = { id: 'fp-2024', name: '2024', period_start: '2024-01-01', period_end: '2024-12-31' }
+    data.kassaflodesanalys = withStatement(makeFullCashFlowStatement())
+    const texts = pageTexts(ArsredovisningK3PDF({ data }), 'Kassaflödesanalys')
+    expect(texts).toContain('Kassaflödesanalys (kr)')
+    // Headed by the two years, as the resultaträkning.
+    expect(texts.slice(texts.indexOf('Post'), texts.indexOf('Post') + 3)).toEqual(['Post', '2025', '2024'])
+    const at = (label: string) => texts.slice(texts.indexOf(label), texts.indexOf(label) + 3)
+    expect(at('Upptagna lån')).toEqual(['Upptagna lån', '100 000', '0'])
+    expect(at('Amortering av lån')).toEqual(['Amortering av lån', '-25 000', '-20 000'])
+    expect(at('Erhållna koncernbidrag')).toEqual(['Erhållna koncernbidrag', '40 000', '25 000'])
+    expect(at('Likvida medel vid årets slut')).toEqual(['Likvida medel vid årets slut', '270 000', '185 000'])
+    expect(texts).toContain('Finansieringsverksamheten')
+    expect(texts.join(' ')).not.toMatch(/konto|19xx|\b19\d\d\b/)
+    const buffer = await renderToBuffer(ArsredovisningK3PDF({ data }))
+    expect(buffer.length).toBeGreaterThan(0)
+  })
+
+  it('still prints a version stored with the earlier summary', async () => {
+    const data = makeMinimalK3Data()
+    data.kassaflodesanalys = {
+      period_start: '2025-01-01',
+      period_end: '2025-12-31',
+      lopande: { resultat_efter_finansiella_poster: 300_000, ovriga_poster: 0, total: 300_000 },
+      investerings: { total: 0 },
+      finansierings: { total: 0 },
+      total_cash_flow: 300_000,
+      unclassified_accounts: [],
+      reconciliation: { opening_cash_1xxx: 300_000, closing_cash_1xxx: 600_000, is_reconciled: true },
+    } as never
+    const texts = pageTexts(ArsredovisningK3PDF({ data }), 'Kassaflödesanalys')
+    expect(texts).toContain('Resultat efter finansiella poster')
+    expect(texts).toContain('600 000')
+    const buffer = await renderToBuffer(ArsredovisningK3PDF({ data }))
     expect(buffer.length).toBeGreaterThan(0)
   })
 

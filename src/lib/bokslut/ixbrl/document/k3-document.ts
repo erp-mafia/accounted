@@ -27,7 +27,7 @@ import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
 import { getEntryPoint } from '../taxonomy/entry-points'
 import { getConcept, getRegistry, type TaxonomyRegistry } from '../taxonomy/registry'
 import type { IxbrlArsredovisningInput, K3CashFlowInput, K3EquityInput } from '../types'
-import { K3_CASH_FLOW_RESULT_LINES, k3ConceptAmounts } from '../k3-adapters'
+import { cashFlowRowPrinted, K3_CASH_FLOW_RESULT_LINES, k3ConceptAmounts } from '../k3-adapters'
 import { flowFact, renderEquityTable, signedSek } from './equity-table'
 import { FactWriter } from './ix'
 import { assembleXhtml, fmtRange, registerContexts, type Ctx, type GeneratedIxbrl } from './layout'
@@ -59,7 +59,7 @@ import {
  * The equity specification where the report places it: in the
  * förvaltningsberättelse the year only; as a statement of its own both
  * years, the jämförelseår first (as the PDF prints it), its opening at the
- * balance date before the jämförelseår (balans2).
+ * balance date before the jämförelseår (`opening`, previousYearOpening).
  */
 function renderEquity(
   writer: FactWriter,
@@ -67,6 +67,7 @@ function renderEquity(
   input: IxbrlArsredovisningInput,
   equity: K3EquityInput,
   ctx: Ctx,
+  opening: string | null,
   warnings: string[],
 ): string {
   const table = renderEquityTable(
@@ -92,7 +93,7 @@ function renderEquity(
       registry,
       equity,
       equity.previous,
-      { period: ctx.period1, opening: writer.hasContext('balans2') ? 'balans2' : null, closing: ctx.balans1 },
+      { period: ctx.period1, opening, closing: ctx.balans1 },
       warnings,
     )
     if (previous) parts.push(el('h3', {}, escapeText(fmtRange(input.previousPeriod.start, input.previousPeriod.end))), previous)
@@ -108,6 +109,22 @@ function dayBefore(iso: string): string {
   return date.toISOString().slice(0, 10)
 }
 
+/**
+ * The context of the balance date before the jämförelseår: balans2, the
+ * flerårsöversikt's third column, when that column is the year before the
+ * jämförelseår or the table has none. When the column is an earlier year (a
+ * year missing in between), balans2 keeps its date and the opening gets the
+ * next free balans context.
+ */
+function previousYearOpening(writer: FactWriter, previousPeriod: { start: string }): string {
+  const date = dayBefore(previousPeriod.start)
+  let index = 2
+  while (writer.hasContext(`balans${index}`) && writer.instantOf(`balans${index}`) !== date) index++
+  const id = `balans${index}`
+  if (!writer.hasContext(id)) writer.addInstantContext(id, date)
+  return id
+}
+
 /** Kassaflödesanalys (indirekt metod), K3 chapter 7 layout, fcf concepts. */
 function renderCashFlow(
   writer: FactWriter,
@@ -115,6 +132,7 @@ function renderCashFlow(
   input: IxbrlArsredovisningInput,
   cashFlow: K3CashFlowInput,
   ctx: Ctx,
+  opening: string | null,
 ): string {
   // The result lines repeat RR facts in the same contexts: they carry the
   // RR's figures, so the duplicates are value-identical (TA §2.7.3).
@@ -138,7 +156,7 @@ function renderCashFlow(
     // A statement without a comparative year leaves the column empty, the
     // result line included.
     const previous = row.previous === null ? null : rrTotal ? input.totals[rrTotal].previous : row.previous
-    if (!row.alwaysShow && current === 0 && (previous === null || previous === 0)) continue
+    if (!cashFlowRowPrinted({ alwaysShow: row.alwaysShow, current, previous })) continue
     if (row.section !== lastSection) {
       const title = SECTION_TITLES[row.section]
       if (title) rows.push(el('tr', { class: 'section' }, el('th', { colspan: '3' }, escapeText(title))))
@@ -146,7 +164,7 @@ function renderCashFlow(
     }
     const contexts =
       row.instant === 'start'
-        ? { current: ctx.balans1, previous: writer.hasContext('balans2') ? 'balans2' : null }
+        ? { current: ctx.balans1, previous: opening }
         : row.instant === 'end'
           ? { current: ctx.balans0, previous: ctx.balans1 }
           : { current: ctx.period0, previous: ctx.period1 }
@@ -185,12 +203,12 @@ export function generateK3IxbrlDocument(input: IxbrlArsredovisningInput): Genera
 
   const ctx = registerContexts(writer, input)
   // A separate equity statement shows the jämförelseår from its opening
-  // balance: the balance date before it, declared here when the
-  // flerårsöversikt did not (the kassaflödesanalys tags its likvida medel
-  // there too).
-  if (k3.equity.placement === 'separate_statement' && k3.equity.previous && input.previousPeriod && !writer.hasContext('balans2')) {
-    writer.addInstantContext('balans2', dayBefore(input.previousPeriod.start))
-  }
+  // balance, and the kassaflödesanalys its likvida medel at the jämförelseår's
+  // start: the balance date before it.
+  const equityFromOpening = k3.equity.placement === 'separate_statement' && Boolean(k3.equity.previous)
+  const cashFlowFromOpening = Boolean(k3.cashFlow?.rows.some((row) => row.instant === 'start' && row.previous !== null))
+  const opening =
+    (equityFromOpening || cashFlowFromOpening) && input.previousPeriod ? previousYearOpening(writer, input.previousPeriod) : null
   const yearCtx = { current: ctx.period0, previous: ctx.period1 }
   const balCtx = { current: ctx.balans0, previous: ctx.balans1 }
   const { rr, br } = k3ConceptAmounts(input.rr, input.br)
@@ -238,7 +256,7 @@ export function generateK3IxbrlDocument(input: IxbrlArsredovisningInput): Genera
     const flerars = renderFlerarsoversikt(writer, fb.flerarsoversikt, { tkr: fb.flerarsoversiktTkr })
     if (flerars) parts.push(flerars)
     if (k3.equity.placement === 'management_report') {
-      const equity = renderEquity(writer, registry, input, k3.equity, ctx, warnings)
+      const equity = renderEquity(writer, registry, input, k3.equity, ctx, opening, warnings)
       if (equity) parts.push(equity)
     }
     parts.push(...renderResultatdisposition(writer, fb.resultatdisposition))
@@ -275,11 +293,11 @@ export function generateK3IxbrlDocument(input: IxbrlArsredovisningInput): Genera
   }
 
   // ====== Kassaflödesanalys ======
-  if (k3.cashFlow) pages.push(renderCashFlow(writer, registry, input, k3.cashFlow, ctx))
+  if (k3.cashFlow) pages.push(renderCashFlow(writer, registry, input, k3.cashFlow, ctx, opening))
 
   // ====== Förändring av eget kapital, as a statement of its own ======
   if (k3.equity.placement === 'separate_statement') {
-    const equity = renderEquity(writer, registry, input, k3.equity, ctx, warnings)
+    const equity = renderEquity(writer, registry, input, k3.equity, ctx, opening, warnings)
     if (equity) pages.push(equity)
   }
 

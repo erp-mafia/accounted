@@ -11,6 +11,7 @@ import type {
   AnnualReportValidationStage,
 } from './compliance-types'
 import { cashFlowOmissionIssues } from './cash-flow-omission'
+import { cashFlowContentIssues } from './cash-flow-content'
 import { disclosureIssues } from './disclosures'
 import { k3ArsredovisningEnabled, k3DocumentCoversForm } from './k3-release'
 import { normalizeOrgNumber } from '@/lib/company-lookup/normalize-org-number'
@@ -530,6 +531,7 @@ export function validateAnnualReportCompleteness(
     }
   }
   issues.push(...cashFlowOmissionIssues(report.kassaflodesanalys_omission))
+  issues.push(...cashFlowContentIssues(report))
 
   if (stage !== 'draft') {
     if (report.signatures.length === 0) {

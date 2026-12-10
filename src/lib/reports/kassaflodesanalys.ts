@@ -13,11 +13,13 @@ import {
   hasPeriodActivity,
   likvidaMedelDefinition,
   needsVoucherEvidence,
+  unpaidKoncernbidrag,
   type CashFlowTaxBridge,
   type KassaflodesanalysPreviousStatus,
   type KassaflodesanalysStatement,
   type KassaflodesanalysYear,
   type LikvidaMedelDefinition,
+  type VoucherMovements,
 } from '@/lib/reports/kassaflodesanalys-statement'
 
 const log = createLogger('reports/kassaflodesanalys')
@@ -42,8 +44,9 @@ const log = createLogger('reports/kassaflodesanalys')
  * Buckets (BAS 2026):
  *   19xx                         cash, the reconciliation target
  *   3000-8799                    resultat efter finansiella poster
- *   8820-8839                    koncernbidrag (löpande: booked against 1660/2860,
- *                                which are working capital, until settled)
+ *   8820-8839                    koncernbidrag (finansiering, as the statement
+ *                                has them; one still owed at the end of the
+ *                                year leaves with its claim, unpaidKoncernbidrag)
  *   21xx and other 88xx,         non-cash on both sides: övriga ej
  *   22xx, 1370 and 894x          kassaflödespåverkande poster
  *   1640, 2510, 2512-2515,       the income-tax bridge (cash-flow-tax.ts); any
@@ -79,8 +82,8 @@ const log = createLogger('reports/kassaflodesanalys')
  *
  * Two layouts come out of the same rows:
  *   - the sections above (lopande / investerings / finansierings and their
- *     reconciliation against 19xx), the summary the K3 årsredovisning PDF
- *     prints today, kept field for field so its readers keep working;
+ *     reconciliation against 19xx), the summary the API returns, kept field
+ *     for field so its readers keep working;
  *   - `statement`, the K3 chapter 7 statement with the previous year
  *     (lib/reports/kassaflodesanalys-statement.ts). New readers use it.
  */
@@ -97,7 +100,10 @@ export type KassaflodesanalysReport = {
     delta_varulager: number
     delta_kortfristiga_skulder: number
     skatt_betald: number
-    /** Erhållna (+) and lämnade (-) koncernbidrag, 8820-8839. */
+    /**
+     * Always 0: koncernbidrag are in finansierings.koncernbidrag, as the
+     * statement has them. Kept for readers of the earlier shape.
+     */
     koncernbidrag: number
     /** Change on accounts outside every classified range, named in unclassified_accounts. */
     ovriga_poster: number
@@ -115,6 +121,8 @@ export type KassaflodesanalysReport = {
     utdelningar: number
     nyemission: number
     erhallna_aktieagartillskott: number
+    /** Erhållna (+) and lämnade (-) koncernbidrag paid in the year, 8820-8839. */
+    koncernbidrag: number
     total: number
   }
   total_cash_flow: number
@@ -292,16 +300,25 @@ async function loadCashFlowYear(
   return { rows, tax, scope }
 }
 
-async function buildStatementYear(
+/** The year's per-voucher movements, read only when the trial balance cannot give the flows alone. */
+async function loadVouchers(
   supabase: SupabaseClient,
   companyId: string,
   period: CashFlowPeriod,
   data: CashFlowYearData,
   definition: LikvidaMedelDefinition,
-): Promise<KassaflodesanalysYear> {
-  const vouchers = needsVoucherEvidence(data.rows, definition)
-    ? await fetchVoucherMovements(supabase, companyId, period.id, data.scope)
+): Promise<VoucherMovements[] | null> {
+  return needsVoucherEvidence(data.rows, definition)
+    ? fetchVoucherMovements(supabase, companyId, period.id, data.scope)
     : null
+}
+
+function buildStatementYear(
+  period: CashFlowPeriod,
+  data: CashFlowYearData,
+  definition: LikvidaMedelDefinition,
+  vouchers: readonly VoucherMovements[] | null,
+): KassaflodesanalysYear {
   return buildKassaflodesanalysYear({
     periodStart: period.period_start,
     periodEnd: period.period_end,
@@ -334,10 +351,8 @@ async function buildPreviousYear(
     if (!period) return { previous: null, status: 'no_previous_period' }
     const data = await loadCashFlowYear(supabase, companyId, period)
     if (!hasPeriodActivity(data.rows)) return { previous: null, status: 'no_activity' }
-    return {
-      previous: await buildStatementYear(supabase, companyId, period, data, definition),
-      status: 'included',
-    }
+    const vouchers = await loadVouchers(supabase, companyId, period, data, definition)
+    return { previous: buildStatementYear(period, data, definition, vouchers), status: 'included' }
   } catch (error) {
     // The comparative column is left out, the report still renders; the
     // status tells the reader, the log tells us.
@@ -351,8 +366,8 @@ async function buildPreviousYear(
 }
 
 /**
- * The summary sections only, the shape the K3 årsredovisning reads today.
- * Same computation as generateKassaflodesanalysWithStatement.
+ * The summary sections only. Same computation as
+ * generateKassaflodesanalysWithStatement.
  */
 export async function generateKassaflodesanalys(
   supabase: SupabaseClient,
@@ -382,15 +397,15 @@ export async function generateKassaflodesanalysWithStatement(
   const period: CashFlowPeriod = { ...periodRow, id: fiscalPeriodId }
 
   const data = await loadCashFlowYear(supabase, companyId, period)
-  const sections = buildSections(period, data.rows, data.tax)
-
   const definition = likvidaMedelDefinition(period.period_start, options.extraLikvidaMedelAccounts)
-  const [current, comparative] = await Promise.all([
-    buildStatementYear(supabase, companyId, period, data, definition),
+  const [vouchers, comparative] = await Promise.all([
+    loadVouchers(supabase, companyId, period, data, definition),
     options.includePreviousYear
       ? buildPreviousYear(supabase, companyId, period, definition)
       : Promise.resolve({ previous: null, status: 'not_requested' as const }),
   ])
+  const sections = buildSections(period, data.rows, data.tax, vouchers)
+  const current = buildStatementYear(period, data, definition, vouchers)
 
   return {
     ...sections,
@@ -403,12 +418,30 @@ export async function generateKassaflodesanalysWithStatement(
   }
 }
 
+/**
+ * Where a koncernbidrag not paid in its verifikat is booked instead, as the
+ * statement reads it: a claim on or a debt to the group, short or long term,
+ * a checkräkningskredit excepted (a koncernbidrag paid from it was paid).
+ */
+function isSummaryClaim(account: string): boolean {
+  if (startsWithAny(account, ['233', '248'])) return false
+  const bucket = classify(account)
+  return bucket === 'fordringar' || bucket === 'skulder' || bucket === 'lan' || account.startsWith('13')
+}
+
 /** The summary sections, reconciled against 19xx. */
 function buildSections(
   period: CashFlowPeriod,
   rows: readonly TrialBalanceRow[],
   tax: CashFlowTaxBridge,
+  vouchers: readonly VoucherMovements[] | null,
 ): KassaflodesanalysReport {
+  // A koncernbidrag still owed at the end of the year is not a cash flow:
+  // it leaves with its claim, as in the statement. Cash contributions per
+  // account.
+  const unpaid = vouchers
+    ? unpaidKoncernbidrag(vouchers, rows, (account) => classify(account) === 'cash', isSummaryClaim)
+    : new Map<string, number>()
   // Cash contribution per bucket: the negated debit-side change.
   const cashIn = new Map<Bucket, number>()
   let avskrivningar = 0
@@ -420,7 +453,7 @@ function buildSections(
 
   for (const row of rows) {
     const account = row.account_number
-    const delta = debitSideDelta(row)
+    const delta = debitSideDelta(row) - (unpaid.get(account) ?? 0)
     const bucket = classify(account)
     cashIn.set(bucket, (cashIn.get(bucket) ?? 0) - delta)
 
@@ -482,7 +515,6 @@ function buildSections(
   // The 'tax' bucket is not summed here: the bridge returns exactly its
   // accounts' change, split between this line and the working capital above.
   const skattBetald = tax.paidIncomeTax
-  const koncernbidrag = r2(sum('koncernbidrag'))
   const ovrigaPoster = r2(sum('ovrigt'))
 
   const totalLopande = r2(
@@ -493,7 +525,6 @@ function buildSections(
       deltaVarulager +
       deltaKortfristigaSkulder +
       skattBetald +
-      koncernbidrag +
       ovrigaPoster
   )
 
@@ -529,8 +560,11 @@ function buildSections(
   // shareholders booked straight to equity (issue #716).
   const erhallnaAktieagartillskott = r2(sum('tillskott'))
 
+  // Koncernbidrag paid in the year, financing as in the statement.
+  const koncernbidrag = r2(sum('koncernbidrag'))
+
   const totalFinansierings = r2(
-    deltaLan + utdelningar + nyemission + erhallnaAktieagartillskott
+    deltaLan + utdelningar + nyemission + erhallnaAktieagartillskott + koncernbidrag
   )
 
   // ─── Total cash flow ───────────────────────────────────────────────────
@@ -566,7 +600,7 @@ function buildSections(
       delta_varulager: deltaVarulager,
       delta_kortfristiga_skulder: deltaKortfristigaSkulder,
       skatt_betald: skattBetald,
-      koncernbidrag,
+      koncernbidrag: 0,
       ovriga_poster: ovrigaPoster,
       total: totalLopande,
     },
@@ -581,6 +615,7 @@ function buildSections(
       utdelningar,
       nyemission,
       erhallna_aktieagartillskott: erhallnaAktieagartillskott,
+      koncernbidrag,
       total: totalFinansierings,
     },
     total_cash_flow: totalCashFlow,

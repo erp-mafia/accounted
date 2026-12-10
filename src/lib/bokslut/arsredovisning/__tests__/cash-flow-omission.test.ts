@@ -4,6 +4,9 @@
  * företag; större företag defined in ÅRL 1 kap. 3 §).
  */
 import { describe, it, expect } from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
+import sv from '@/messages/sv.json'
 import {
   cashFlowOmissionIssues,
   cashFlowOmissionRule,
@@ -132,6 +135,37 @@ describe('cashFlowOmissionIssues', () => {
     expect(issues[0].message).not.toContain('större företag')
   })
 
+  it('names the controls in both views, under their labels', () => {
+    const cashFlow = sv.annualReportFlow.balance_sheet.cash_flow
+    const step = sv.annualReportFlow.steps.balance_sheet
+    const classicPage = fs.readFileSync(
+      path.resolve(__dirname, '../../../../app/(dashboard)/bookkeeping/year-end/arsredovisning/classic-page.tsx'),
+      'utf8',
+    )
+    // A choice the law does not allow is withdrawn: in the nine steps in the
+    // Kassaflödesanalys section of Balansräkning (CashFlowSection), in the
+    // one-page view by the checkbox it shows for a saved choice.
+    const [required] = cashFlowOmissionIssues(
+      resolveCashFlowOmission({ rule: 'forbidden', requested: true, confirmed: false }),
+    )
+    expect(required.remediation).toContain(`"${cashFlow.withdraw}" under ${cashFlow.title} i steget ${step}`)
+    expect(required.remediation).toContain(`"${sv.annualReportNotes.cashflow_omit}"`)
+    expect(classicPage).toContain("{tNotes('cashflow_omit')}")
+    // The size is confirmed: in the nine steps by the confirm question, which
+    // saves on its own, in the one-page view by its checkbox.
+    const [confirmation] = cashFlowOmissionIssues(
+      resolveCashFlowOmission({ rule: 'requires_confirmation', requested: true, confirmed: false }),
+    )
+    expect(confirmation.remediation).toContain(
+      `${sv.annualReportFlow.answer.yes} på "${cashFlow.confirm_question}" under ${cashFlow.title} i steget ${step}`,
+    )
+    expect(confirmation.remediation).toContain(`"${sv.annualReportNotes.cashflow_confirm}"`)
+    expect(classicPage).toContain("{tNotes('cashflow_confirm')}")
+    // The one-page view saves both with the texts.
+    for (const issue of [required, confirmation]) expect(issue.remediation).toContain('"Spara texten"')
+    expect(classicPage).toContain('Spara texten')
+  })
+
   it('warns when the confirmation is missing', () => {
     const issues = cashFlowOmissionIssues(
       resolveCashFlowOmission({ rule: 'requires_confirmation', requested: true, confirmed: false }),
@@ -197,17 +231,28 @@ describe('applyCashFlowOmission', () => {
     expect(report.warnings).toContain(k3ContentsNotice(true))
   })
 
-  it('withholds the statement from a mindre företag, chosen or not, until it meets K3 kapitel 7', () => {
+  it('keeps the statement of a mindre företag that does not choose to leave it out (ÅRL 2 kap. 1 §)', () => {
     const report = makeReport('k3', false, false)
     applyCashFlowOmission(report, eligibility('smaller'), oneYear, unlistedProfile)
-    expect(report.kassaflodesanalys).toBeUndefined()
-    expect(report.kassaflodesanalys_omission).toMatchObject({
+    expect(report.kassaflodesanalys).toBeDefined()
+    expect(report.kassaflodesanalys_omission).toEqual({
       rule: 'requires_confirmation',
       requested: false,
-      omitted: true,
-      withheld: true,
+      confirmed: false,
+      omitted: false,
     })
-    expect(report.warnings).toContain(k3ContentsNotice(false))
+    expect(report.warnings).toContain(k3ContentsNotice(true))
+  })
+
+  it('leaves it out once a mindre företag whose size is not known has confirmed it is not a större företag', () => {
+    const asked = makeReport('k3', true, false)
+    applyCashFlowOmission(asked, eligibility('smaller'), oneYear, unlistedProfile)
+    expect(asked.kassaflodesanalys).toBeDefined()
+    expect(asked.kassaflodesanalys_omission).toMatchObject({ rule: 'requires_confirmation', requested: true, omitted: false })
+    const confirmed = makeReport('k3', true, true)
+    applyCashFlowOmission(confirmed, eligibility('smaller'), oneYear, unlistedProfile)
+    expect(confirmed.kassaflodesanalys).toBeUndefined()
+    expect(confirmed.kassaflodesanalys_omission).toMatchObject({ rule: 'requires_confirmation', requested: true, omitted: true })
   })
 
   it('leaves K2 untouched', () => {

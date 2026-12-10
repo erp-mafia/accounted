@@ -127,8 +127,9 @@ function expectConsistent(year: KassaflodesanalysYear) {
   const sumOf = (...keys: KassaflodesanalysLineKey[]) => round(keys.reduce((sum, key) => sum + a[key], 0))
   expect(a.kassaflode_fore_rorelsekapital).toBe(sumOf(
     'rorelseresultat', 'justeringar_ej_kassaflode', 'erhallen_utdelning', 'erhallen_ranta', 'erlagd_ranta',
-    'ovriga_finansiella_poster', 'betald_inkomstskatt', 'koncernbidrag',
+    'ovriga_finansiella_poster', 'betald_inkomstskatt',
   ))
+  expect(a.koncernbidrag).toBe(0)
   expect(a.kassaflode_lopande).toBe(sumOf(
     'kassaflode_fore_rorelsekapital', 'forandring_varulager', 'forandring_rorelsefordringar',
     'forandring_rorelseskulder', 'ovriga_poster',
@@ -136,11 +137,11 @@ function expectConsistent(year: KassaflodesanalysYear) {
   expect(a.kassaflode_investering).toBe(sumOf(
     'investering_immateriella', 'forsaljning_immateriella', 'investering_materiella', 'forsaljning_materiella',
     'investering_finansiella', 'forsaljning_finansiella', 'forandring_kortfristiga_placeringar',
-    'forandring_sparrade_bankmedel',
   ))
+  expect(a.forandring_sparrade_bankmedel).toBe(0)
   expect(a.kassaflode_finansiering).toBe(sumOf(
     'upptagna_lan', 'amortering_lan', 'forandring_checkrakningskredit', 'nyemission',
-    'erhallna_aktieagartillskott', 'utbetald_utdelning',
+    'erhallna_aktieagartillskott', 'erhallna_koncernbidrag', 'lamnade_koncernbidrag', 'utbetald_utdelning',
   ))
   expect(a.arets_kassaflode).toBe(sumOf('kassaflode_lopande', 'kassaflode_investering', 'kassaflode_finansiering'))
   expect(a.likvida_medel_ub).toBe(sumOf('likvida_medel_ib', 'arets_kassaflode', 'kursdifferens_likvida_medel'))
@@ -272,6 +273,182 @@ describe('K3 chapter 7 statement', () => {
     expect(a.rorelseresultat).toBe(-5_000)
   })
 
+  it('shows koncernbidrag paid in the verifikat as financing, gross by direction', async () => {
+    const opening = lines(['1930', 100_000, 0], ['2091', 0, 100_000])
+    const result = await statement([
+      pair('1930', '8820', 40_000), // received from the parent, straight to the bank
+      pair('8830', '1930', 15_000), // given to a subsidiary, paid
+      pair('1930', '3001', 10_000),
+    ], opening)
+
+    const a = result.current.amounts
+    expectConsistent(result.current)
+    expect(a.erhallna_koncernbidrag).toBe(40_000)
+    expect(a.lamnade_koncernbidrag).toBe(-15_000)
+    expect(a.kassaflode_lopande).toBe(10_000)
+    expect(a.kassaflode_finansiering).toBe(25_000)
+  })
+
+  it('reads a koncernbidrag by the cash lines of its verifikat: a bank fee beside it does not make it unpaid', async () => {
+    const opening = lines(['1930', 100_000, 0], ['2091', 0, 100_000])
+    const result = await statement([
+      lines(['1930', 39_900, 0], ['6570', 100, 0], ['8820', 0, 40_000]),
+      lines(['8830', 15_000, 0], ['6570', 50, 0], ['1930', 0, 15_050]),
+    ], opening)
+
+    const a = result.current.amounts
+    expectConsistent(result.current)
+    expect(a.erhallna_koncernbidrag).toBe(40_000)
+    expect(a.lamnade_koncernbidrag).toBe(-15_000)
+    expect(a.rorelseresultat).toBe(-150)
+    expect(a.ovriga_poster).toBe(0)
+    expect(result.current.unclassified_accounts).toEqual([])
+  })
+
+  it('leaves out a koncernbidrag still owed at the end of the year, with its claim (kapitel 7 kommentar)', async () => {
+    const opening = lines(['1930', 100_000, 0], ['2091', 0, 100_000])
+    const result = await statement([
+      pair('1660', '8820', 50_000), // received, booked at year end, not paid
+      pair('8830', '2860', 20_000), // given, booked at year end, not paid
+    ], opening)
+
+    const a = result.current.amounts
+    expectConsistent(result.current)
+    expect(a.erhallna_koncernbidrag).toBe(0)
+    expect(a.lamnade_koncernbidrag).toBe(0)
+    expect(a.forandring_rorelsefordringar).toBe(0)
+    expect(a.forandring_rorelseskulder).toBe(0)
+    expect(a.arets_kassaflode).toBe(0)
+    expect(result.current.unclassified_accounts).toEqual([])
+  })
+
+  it('reads a koncernbidrag received and one given in the same verifikat apart: neither pays the other', async () => {
+    const opening = lines(['1930', 100_000, 0], ['2091', 0, 100_000])
+    const report = (entries: Entry[]) =>
+      generateKassaflodesanalysWithStatement(makeClient([{ ...CURRENT, opening, entries }]), 'company-1', CURRENT.id)
+    const together = await report([
+      lines(['1660', 50_000, 0], ['8820', 0, 50_000], ['8830', 50_000, 0], ['2860', 0, 50_000]),
+    ])
+    const apart = await report([pair('1660', '8820', 50_000), pair('8830', '2860', 50_000)])
+
+    const a = together.statement.current.amounts
+    expectConsistent(together.statement.current)
+    expect(a.erhallna_koncernbidrag).toBe(0)
+    expect(a.lamnade_koncernbidrag).toBe(0)
+    expect(a.arets_kassaflode).toBe(0)
+    expect(together.statement.current.amounts).toEqual(apart.statement.current.amounts)
+    expect(together.finansierings).toEqual(apart.finansierings)
+    expect(together.lopande).toEqual(apart.lopande)
+    expect(together.finansierings.koncernbidrag).toBe(0)
+  })
+
+  it('reads a group claim moved to another claim account without a payment as settled: it follows a claim on its own account', async () => {
+    // Deliberate, as with a claim account shared with other receivables:
+    // 1660 is back at zero at the end of the year, so the koncernbidrag
+    // reads as paid on it, and the claim on 1680 as a receivable that grew.
+    // Årets kassaflöde is the same either way.
+    const fixtures: PeriodFixture[] = [{
+      ...CURRENT,
+      opening: lines(['1930', 100_000, 0], ['2091', 0, 100_000]),
+      entries: [
+        pair('1660', '8820', 50_000), // koncernbidrag received, booked on the group claim
+        pair('1680', '1660', 50_000), // the claim moved to another account, no payment
+      ],
+    }]
+    const report = await generateKassaflodesanalysWithStatement(makeClient(fixtures), 'company-1', CURRENT.id)
+    const a = report.statement.current.amounts
+    expectConsistent(report.statement.current)
+    expect(a.erhallna_koncernbidrag).toBe(50_000)
+    expect(a.forandring_rorelsefordringar).toBe(-50_000)
+    expect(a.kassaflode_finansiering).toBe(50_000)
+    expect(a.kassaflode_lopande).toBe(-50_000)
+    expect(a.arets_kassaflode).toBe(0)
+    expect(report.finansierings.koncernbidrag).toBe(50_000)
+    expect(report.lopande.delta_kortfristiga_fordringar).toBe(-50_000)
+  })
+
+  it('counts a koncernbidrag paid in part in its verifikat, and the rest once its claim is settled within the year', async () => {
+    const opening = lines(['1930', 100_000, 0], ['2091', 0, 100_000])
+    const partly = await statement([lines(['1930', 20_000, 0], ['1660', 30_000, 0], ['8820', 0, 50_000])], opening)
+    expectConsistent(partly.current)
+    expect(partly.current.amounts.erhallna_koncernbidrag).toBe(20_000)
+    expect(partly.current.amounts.forandring_rorelsefordringar).toBe(0)
+    expect(partly.current.unclassified_accounts).toEqual([])
+
+    const settled = await statement([
+      lines(['1930', 20_000, 0], ['1660', 30_000, 0], ['8820', 0, 50_000]),
+      pair('1930', '1660', 30_000), // the rest, paid later in the year
+      pair('2360', '1930', 10_000), // a long-term group debt repaid: not a koncernbidrag
+    ], lines(['1930', 100_000, 0], ['2360', 0, 10_000], ['2091', 0, 90_000]))
+    expectConsistent(settled.current)
+    expect(settled.current.amounts.erhallna_koncernbidrag).toBe(50_000)
+    expect(settled.current.amounts.forandring_rorelsefordringar).toBe(0)
+    expect(settled.current.amounts.amortering_lan).toBe(-10_000)
+  })
+
+  it('shows a group claim settled in the year as koncernbidrag received, up to the year\'s koncernbidrag', async () => {
+    const opening = lines(['1930', 100_000, 0], ['1660', 30_000, 0], ['2091', 0, 130_000])
+    const result = await statement([
+      pair('1930', '1660', 30_000), // last year's koncernbidrag received
+      pair('1660', '8820', 50_000), // this year's, booked at year end, not paid
+    ], opening)
+
+    const a = result.current.amounts
+    expectConsistent(result.current)
+    // The claim grew by 20 000 over the year: that much of the 50 000 is
+    // still owed; the 30 000 that came in on it is shown as received.
+    expect(a.erhallna_koncernbidrag).toBe(30_000)
+    expect(a.forandring_rorelsefordringar).toBe(0)
+    expect(a.arets_kassaflode).toBe(30_000)
+  })
+
+  it('reads a payment on a claim account that also holds other receivables as settling those before the koncernbidrag', async () => {
+    // Deliberate: the books do not show which receivable a payment on a
+    // shared account settles, and chapter 7 does not place it. The claim
+    // grew by 100 000, so the whole koncernbidrag reads as still owed and
+    // the 50 000 that came in as paying the invoice. Read the other way the
+    // lines would be +50 000 in finansiering and -100 000 in
+    // rörelsefordringar; årets kassaflöde and the totals are the same.
+    const fixtures: PeriodFixture[] = [{
+      ...CURRENT,
+      opening: lines(['1930', 100_000, 0], ['2091', 0, 100_000]),
+      entries: [
+        pair('1660', '8820', 50_000), // koncernbidrag received, booked on the group claim
+        pair('1930', '1660', 50_000), // a payment on the claim
+        pair('1660', '3001', 100_000), // a group invoice on the same account, open at year end
+      ],
+    }]
+    const report = await generateKassaflodesanalysWithStatement(makeClient(fixtures), 'company-1', CURRENT.id)
+    const a = report.statement.current.amounts
+    expectConsistent(report.statement.current)
+    expect(a.erhallna_koncernbidrag).toBe(0)
+    expect(a.forandring_rorelsefordringar).toBe(-50_000)
+    expect(a.kassaflode_lopande).toBe(50_000)
+    expect(a.kassaflode_finansiering).toBe(0)
+    expect(a.arets_kassaflode).toBe(50_000)
+    expect(report.finansierings.koncernbidrag).toBe(0)
+    expect(report.lopande.delta_kortfristiga_fordringar).toBe(-50_000)
+  })
+
+  it('leaves out a koncernbidrag booked against a long-term group debt, and keeps it out of upptagna lån', async () => {
+    const opening = lines(['1930', 100_000, 0], ['2091', 0, 100_000])
+    const result = await statement([pair('8830', '2360', 60_000), pair('1930', '2350', 25_000)], opening)
+
+    const a = result.current.amounts
+    expectConsistent(result.current)
+    expect(a.lamnade_koncernbidrag).toBe(0)
+    expect(a.upptagna_lan).toBe(25_000)
+    expect(a.amortering_lan).toBe(0)
+  })
+
+  it('names the likvida medel accounts that hold a balance', async () => {
+    const opening = lines(['1930', 100_000, 0], ['1950', 20_000, 0], ['1974', 5_000, 0], ['2091', 0, 125_000])
+    const result = await statement([pair('1940', '1930', 10_000), pair('1930', '1950', 20_000)], opening)
+
+    expectConsistent(result.current)
+    expect(result.current.likvida_medel.accounts).toEqual(['1930', '1940', '1950'])
+  })
+
   it('reports the exchange difference on likvida medel outside the three categories (7.13)', async () => {
     const opening = lines(['1980', 100_000, 0], ['1930', 50_000, 0], ['2091', 0, 150_000])
     const result = await statement([
@@ -305,7 +482,8 @@ describe('K3 chapter 7 statement', () => {
     const from2026 = await statement(entries, opening)
     expectConsistent(from2026.current)
     expect(from2026.current.likvida_medel.definition.koncernkonto_included).toBe(true)
-    expect(from2026.current.amounts.forandring_sparrade_bankmedel).toBe(-25_000)
+    // Not disponibla (7.4 b): a placement outside likvida medel, investing (7.6).
+    expect(from2026.current.amounts.forandring_kortfristiga_placeringar).toBe(-25_000)
     expect(from2026.current.amounts.forandring_rorelsefordringar).toBe(0)
     expect(from2026.current.likvida_medel.ub).toEqual({
       kassamedel: 0, bank: 65_000, kortfristiga_placeringar: 0, koncernkonto: 50_000, total: 115_000,
@@ -358,6 +536,56 @@ describe('K3 chapter 7 statement', () => {
     expect(result.previous).toBeNull()
   })
 
+  it('maps the BAS financial items around the interest accounts to their resultaträkning post (K3 Exempel 1)', async () => {
+    const opening = lines(['1930', 100_000, 0], ['2350', 0, 50_000], ['2091', 0, 50_000])
+    const result = await statement([
+      pair('1930', '8390', 1_000), // övriga finansiella intäkter
+      pair('8255', '1930', 300), // avkastningsskatt: not an income tax (29.2 kommentar)
+      pair('8490', '1930', 200), // övriga skuldrelaterade poster
+      pair('2350', '8491', 5_000), // ackord on a bank loan: the debt falls without a payment
+    ], opening)
+
+    const a = result.current.amounts
+    expectConsistent(result.current)
+    expect(a.erhallen_ranta).toBe(700)
+    expect(a.erlagd_ranta).toBe(-200)
+    expect(a.betald_inkomstskatt).toBe(0)
+    expect(a.ovriga_finansiella_poster).toBe(0)
+    expect(a.amortering_lan).toBe(0)
+    expect(a.upptagna_lan).toBe(0)
+    expect(a.arets_kassaflode).toBe(500)
+    expect(result.current.unclassified_accounts).toEqual([])
+  })
+
+  it('puts a financial item outside every BAS range in övriga finansiella poster', async () => {
+    const opening = lines(['1930', 10_000, 0], ['2091', 0, 10_000])
+    const result = await statement([pair('1930', '8710', 400)], opening)
+
+    expectConsistent(result.current)
+    expect(result.current.amounts.ovriga_finansiella_poster).toBe(400)
+  })
+
+  it('agrees with the summary on koncernbidrag: financing, paid only', async () => {
+    const opening = lines(['1930', 100_000, 0], ['2091', 0, 100_000])
+    const fixtures: PeriodFixture[] = [{
+      ...CURRENT,
+      opening,
+      entries: [
+        lines(['1930', 39_900, 0], ['6570', 100, 0], ['8820', 0, 40_000]),
+        pair('8830', '2860', 20_000), // still owed at year end
+        pair('8830', '1930', 5_000),
+      ],
+    }]
+    const report = await generateKassaflodesanalysWithStatement(makeClient(fixtures), 'company-1', CURRENT.id)
+    const a = report.statement.current.amounts
+    expect(report.lopande.koncernbidrag).toBe(0)
+    expect(report.finansierings.koncernbidrag).toBe(35_000)
+    expect(round(a.erhallna_koncernbidrag + a.lamnade_koncernbidrag)).toBe(35_000)
+    expect(report.lopande.delta_kortfristiga_skulder).toBe(0)
+    expect(report.lopande.ovriga_poster).toBe(0)
+    expect(report.unclassified_accounts).toEqual([])
+  })
+
   it('adds up to the change in likvida medel for any balanced ledger', async () => {
     let seed = 20261026
     const random = () => {
@@ -372,8 +600,8 @@ describe('K3 chapter 7 statement', () => {
       '1980', '2081', '2091', '2093', '2098', '2099', '2126', '2220', '2240', '2330', '2350', '2417', '2440',
       '2480', '2510', '2512', '2611', '2641', '2841', '2862', '2898', '2960', '3001', '3960', '3973',
       '5010', '6996', '7010', '7732', '7832', '7960', '7973', '8012', '8016', '8020', '8222', '8255',
-      '8311', '8331', '8350', '8390', '8410', '8412', '8436', '8480', '8811', '8820', '8910', '8940', '8999',
-      '9999',
+      '8311', '8331', '8350', '8390', '8410', '8412', '8436', '8480', '8490', '8491', '8811', '8820', '8830',
+      '8910', '8940', '8999', '9999',
     ]
     const pick = () => POOL[Math.floor(random() * POOL.length)]
     const amount = () => Math.max(0.01, round(random() * 100_000))
@@ -402,7 +630,9 @@ describe('K3 chapter 7 statement', () => {
       }
       const result = await statement(entries, opening, iteration % 2 ? { period: PREVIOUS } : {})
       expectConsistent(result.current)
+      // Only an account outside every range; every BAS financial item has its line.
       for (const account of result.current.unclassified_accounts) expect(account).toBe('9999')
+      expect(result.current.amounts.ovriga_finansiella_poster).toBe(0)
     }
   })
 })

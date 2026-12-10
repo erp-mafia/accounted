@@ -64,7 +64,7 @@ function report(
       skatt_betald: 0, koncernbidrag: 0, ovriga_poster: 0, total: 0,
     },
     investerings: { forvarv_anlaggningar: 0, avyttring_anlaggningar: 0, kortfristiga_placeringar: 0, total: 0 },
-    finansierings: { delta_lan: 0, utdelningar: 0, nyemission: 0, erhallna_aktieagartillskott: 0, total: 0 },
+    finansierings: { delta_lan: 0, utdelningar: 0, nyemission: 0, erhallna_aktieagartillskott: 0, koncernbidrag: 0, total: 0 },
     total_cash_flow: 0,
     unclassified_accounts: [],
     reconciliation: {

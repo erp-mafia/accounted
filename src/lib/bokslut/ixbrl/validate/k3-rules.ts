@@ -37,6 +37,7 @@ import {
 import { getEntryPoint } from '../taxonomy/entry-points'
 import { getConcept, getRegistry } from '../taxonomy/registry'
 import type { IxbrlArsredovisningInput, K3CashFlowInput, K3CashFlowRow } from '../types'
+import { k3CashFlowContentIssues, k3CashFlowOpeningGap } from './k3-cash-flow-rules'
 import type { PreflightIssue } from './rules'
 
 const issue = (code: string, severity: 'error' | 'warn', message: string): PreflightIssue => ({ code, severity, message })
@@ -198,6 +199,7 @@ export function runK3PreflightChecks(input: IxbrlArsredovisningInput): Preflight
         issue('ACC-K3-KFA-TIE', 'error', 'Kassaflödesanalysens kassaflöde stämmer inte med förändringen av likvida medel.'),
       )
     }
+    issues.push(...k3CashFlowContentIssues(cashFlow))
     const byKey = new Map<string, K3CashFlowRow>(cashFlow.rows.map((row) => [row.key, row]))
     const amount = (key: string, field: 'current' | 'previous') => byKey.get(key)?.[field] ?? 0
     for (const field of ['current', 'previous'] as const) {
@@ -231,16 +233,8 @@ export function runK3PreflightChecks(input: IxbrlArsredovisningInput): Preflight
         }
       }
     }
-    const previousClosing = byKey.get('likvida_medel_ub')?.previous ?? null
-    if (previousClosing !== null && previousClosing !== amount('likvida_medel_ib', 'current')) {
-      issues.push(
-        issue(
-          'ACC-K3-KFA-TIE',
-          'error',
-          `Likvida medel vid jämförelseårets slut (${kr(previousClosing)}) skiljer sig från likvida medel vid årets början (${kr(amount('likvida_medel_ib', 'current'))}).`,
-        ),
-      )
-    }
+    const openingGap = k3CashFlowOpeningGap(cashFlow)
+    if (openingGap) issues.push(issue('ACC-K3-KFA-TIE', 'error', openingGap))
   }
 
   // ---- required notes ----

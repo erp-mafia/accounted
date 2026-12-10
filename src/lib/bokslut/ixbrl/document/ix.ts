@@ -78,6 +78,12 @@ export class FactWriter {
     return this.contexts.has(id)
   }
 
+  /** The date of a declared instant context, or null. */
+  instantOf(id: string): string | null {
+    const ctx = this.contexts.get(id)
+    return ctx?.kind === 'instant' ? (ctx.instant ?? null) : null
+  }
+
   private resolveContext(id: string, concept: TaxonomyConcept, name: string): void {
     const ctx = this.contexts.get(id)
     if (!ctx) throw new Error(`Fact ${name}: context "${id}" is not declared`)
