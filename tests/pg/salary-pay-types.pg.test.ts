@@ -3,8 +3,8 @@ import { describe, it, expect } from 'vitest'
 import { getPool, withUserContext } from './setup'
 import { seedCompany, insertAuthUser, insertCompanyMember } from './fixtures'
 
-// pg-real coverage for 20261210220100_salary_pay_types (and the key validated
-// in 20261210220300): RLS (members read, strangers see nothing, viewers and
+// pg-real coverage for 20261210222100_salary_pay_types (and the key validated
+// in 20261210222300): RLS (members read, strangers see nothing, viewers and
 // strangers write nothing, nobody deletes), the code CHECK and the one code
 // per company whatever its case, the line type CHECK, and the composite key
 // from salary_line_items.pay_type_id (a line never names another company's

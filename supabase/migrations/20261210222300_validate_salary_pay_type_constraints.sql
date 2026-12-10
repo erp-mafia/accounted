@@ -1,5 +1,5 @@
--- Validate the operation type CHECK re-added in 20261210220200 and the
--- salary_line_items pay type key added NOT VALID in 20261210220100.
+-- Validate the operation type CHECK re-added in 20261210222200 and the
+-- salary_line_items pay type key added NOT VALID in 20261210222100.
 -- Separate transaction: each scan runs under SHARE UPDATE EXCLUSIVE, not under
 -- the ACCESS EXCLUSIVE lock of the preceding migrations. VALIDATE CONSTRAINT
 -- only reads the rows; nothing is rewritten.

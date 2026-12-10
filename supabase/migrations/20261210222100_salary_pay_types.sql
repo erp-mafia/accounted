@@ -111,7 +111,7 @@ CREATE TRIGGER audit_salary_pay_types
 -- to both sides is checked at statement end, after both are gone (the
 -- source_recurring_line_id convention). The key is added NOT VALID, so this
 -- migration scans nothing: every existing row has a null pay_type_id, new
--- rows are checked at once, and 20261210220300 validates it in its own
+-- rows are checked at once, and 20261210222300 validates it in its own
 -- transaction. salary_line_items is written by every calculation: fail the
 -- migration job instead of queueing writes behind a long lock.
 DO $$

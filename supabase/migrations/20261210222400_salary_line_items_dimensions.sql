@@ -13,7 +13,7 @@
 -- ('{}', every existing row) books on the employee's bag exactly as before.
 --
 -- NOT NULL DEFAULT '{}' is metadata-only on PG11+. The CHECK is added NOT
--- VALID, so this migration scans nothing; 20261210220500 validates it in its
+-- VALID, so this migration scans nothing; 20261210222500 validates it in its
 -- own transaction. No index: the column is read with its run, never
 -- containment-queried; reports read journal_entry_lines.
 

@@ -1373,7 +1373,7 @@ describe('payslip lines naming a company pay type', () => {
   })
 
   it('writes no pay type on a retype of a line that names none', async () => {
-    // Also the line as read before migration 20261210220100: no pay_type_id column.
+    // Also the line as read before migration 20261210222100: no pay_type_id column.
     mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
     mock.enqueue({ data: EXISTING_LINE })
     mock.enqueue({ data: EXISTING_LINE })

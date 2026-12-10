@@ -1,5 +1,5 @@
 /**
- * The company's own pay types (löneartsregister, migration 20261210220100).
+ * The company's own pay types (löneartsregister, migration 20261210222100).
  *
  * A pay type is a company-named preset over ONE payslip line type: its own
  * code (what a time or HR system sends), a name for the payslip, and
