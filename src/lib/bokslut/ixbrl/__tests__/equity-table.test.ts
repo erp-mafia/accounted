@@ -10,7 +10,7 @@ import { renderEquityTable } from '../document/equity-table'
 import { FactWriter } from '../document/ix'
 import { CSS } from '../document/layout'
 import { getEntryPoint } from '../taxonomy/entry-points'
-import { getRegistry } from '../taxonomy/registry'
+import { getConcept, getRegistry } from '../taxonomy/registry'
 import type { K3EquityInput, K3EquityPost } from '../types'
 
 const post = (
@@ -307,6 +307,80 @@ describe('the equity table: the rows K3\'s eget kapital matrix has of its own', 
     expect(warnings).toEqual([
       'Förändringar i eget kapital: Skatteeffekt (Fri överkursfond) har inget eget begrepp i taxonomin och lämnas otaggade: granska raderna innan inlämning.',
     ])
+  })
+
+  describe('a decrease of aktiekapital, bunden överkursfond or the uppskrivningsfond to balanserat resultat (K3 ÅR rows 16, 18, 25)', () => {
+    const KINDS = [
+      { kind: 'minskning_aktiekapital', label: 'Minskning av aktiekapital' },
+      { kind: 'minskning_bunden_overkursfond', label: 'Minskning av bunden överkursfond' },
+      { kind: 'upplosning_uppskrivningsfond', label: 'Upplösning av uppskrivningsfond' },
+    ]
+    const POSTS = [
+      post('Aktiekapital', 'Aktiekapital', 50_000, { minskning_aktiekapital: -5_000 }),
+      post('OverkursfondBunden', 'Bunden överkursfond', 10_000, { minskning_bunden_overkursfond: -2_000 }),
+      post('Uppskrivningsfond', 'Uppskrivningsfond', 20_000, { upplosning_uppskrivningsfond: -1_000 }),
+      post('BalanseratResultat', 'Balanserat resultat', 30_000, {
+        minskning_aktiekapital: 5_000,
+        minskning_bunden_overkursfond: 2_000,
+        upplosning_uppskrivningsfond: 1_000,
+      }),
+    ]
+    /** Each cell's concept in k3-ab-arsredovisning-2021-10-31 rev 2026-08-31, with the figure it states. */
+    const TAGS: Record<string, string> = {
+      ForandringEgetKapitalAktiekapitalOverforingFrittEgetKapitalAterbetalningAktieagare: '5000',
+      ForandringEgetKapitalBalanseratResultatMinskningAktiekapital: '5000',
+      ForandringEgetKapitalTotaltMinskningAktiekapital: '0',
+      ForandringEgetKapitalBundenOverkursfondMinskningBundenOverskursfond: '2000',
+      ForandringEgetKapitalBalanseratResultatMinskningBundenOverskursfond: '2000',
+      ForandringEgetKapitalTotaltMinskningBundenOverkursfond: '0',
+      ForandringEgetKapitalUppskrivningsfondUpplosningUppskrivningsfond: '1000',
+      ForandringEgetKapitalBalanseratResultatUpplosningUppskrivningsfond: '1000',
+      ForandringEgetKapitalTotaltUpplosningUppskrivningsfond: '0',
+    }
+
+    it('tags each cell with the matrix\'s own concept, for the year: each is a duration', () => {
+      const { table, warnings } = render(K3, KINDS, POSTS, 'k3')
+      expect(warnings).toEqual([])
+      const registry = getRegistry(getEntryPoint(K3).registryId)
+      for (const [name, value] of Object.entries(TAGS)) {
+        expect(getConcept(registry, name)?.periodType).toBe('duration')
+        expect(facts(table, name)).toEqual({ period0: value })
+      }
+      // "Minskning av ..." states the decrease as a positive figure, printed with a minus.
+      expect(shownAsDecrease(table, 'ForandringEgetKapitalAktiekapitalOverforingFrittEgetKapitalAterbetalningAktieagare')).toBe(true)
+      expect(shownAsDecrease(table, 'ForandringEgetKapitalBundenOverkursfondMinskningBundenOverskursfond')).toBe(true)
+      expect(shownAsDecrease(table, 'ForandringEgetKapitalUppskrivningsfondUpplosningUppskrivningsfond')).toBe(true)
+      expect(shownAsDecrease(table, 'ForandringEgetKapitalBalanseratResultatMinskningAktiekapital')).toBe(false)
+      expect(printedRow(table, 'Minskning av aktiekapital')).toEqual([-5_000, null, null, 5_000, 0])
+      expect(printedRow(table, 'Minskning av bunden överkursfond')).toEqual([null, -2_000, null, 2_000, 0])
+      expect(printedRow(table, 'Upplösning av uppskrivningsfond')).toEqual([null, null, -1_000, 1_000, 0])
+    })
+
+    it('leaves an increase under those rows untagged, and every cell untagged without the K3 rows', () => {
+      // The renderer's own guard: the specification reads these rows only from
+      // a decrease of the fund, so an increase here comes from a hand-built input.
+      const undone = render(
+        K3,
+        kind('minskning_aktiekapital', 'Minskning av aktiekapital'),
+        [
+          post('Aktiekapital', 'Aktiekapital', 45_000, { minskning_aktiekapital: 5_000 }),
+          post('BalanseratResultat', 'Balanserat resultat', 38_000, { minskning_aktiekapital: -5_000 }),
+        ],
+        'k3',
+      )
+      expect(undone.table).not.toContain('ForandringEgetKapitalAktiekapitalOverforingFrittEgetKapitalAterbetalningAktieagare')
+      expect(undone.table).not.toContain('ForandringEgetKapitalBalanseratResultatMinskningAktiekapital')
+      expect(facts(undone.table, 'ForandringEgetKapitalTotaltMinskningAktiekapital')).toEqual({ period0: '0' })
+      expect(undone.warnings).toEqual([
+        'Förändringar i eget kapital: Minskning av aktiekapital (Aktiekapital), Minskning av aktiekapital (Balanserat resultat) har inget eget begrepp i taxonomin och lämnas otaggade: granska raderna innan inlämning.',
+      ])
+      // An input without the K3 rows (the K2 document's, a K3 version built before them).
+      for (const entryPointId of [K3, 'k2-ab-risbs-2024-09-12']) {
+        const plain = render(entryPointId, KINDS, POSTS)
+        for (const name of Object.keys(TAGS)) expect(plain.table).not.toContain(name)
+        expect(plain.warnings).toHaveLength(1)
+      }
+    })
   })
 
   it('prints the K3 opening and closing rows, and nothing of it without the K3 rows', () => {

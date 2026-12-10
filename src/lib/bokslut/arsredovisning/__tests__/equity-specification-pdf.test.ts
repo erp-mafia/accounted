@@ -12,6 +12,7 @@ import { renderToBuffer } from '@react-pdf/renderer'
 import { ArsredovisningPDF } from '../arsredovisning-pdf'
 import { ArsredovisningK3PDF } from '../arsredovisning-k3-pdf'
 import { buildEquitySpecification, k2EquityPosts } from '../equity-specification'
+import { k3EquityPosts } from '../k3-presentation'
 import type { ArsredovisningData } from '../types'
 import { pdfTextStrings } from '@/tests/pdf-text'
 
@@ -231,5 +232,50 @@ describe('equity specification in the PDFs', () => {
     const pdf = await text(ArsredovisningK3PDF({ data }))
     expect(pdf.match(/Förändring av eget kapital \(kr\)/g)).toHaveLength(1)
     expect(pdf).toContain('Belopp vid årets utgång')
+  }, RENDER_TIMEOUT)
+
+  it('K3: prints a decrease of aktiekapital, bunden överkursfond and the uppskrivningsfond on the matrix\'s own rows, in its order', async () => {
+    const transfer = (id: string, from: string, amount: number) => ({
+      id,
+      voucher: id,
+      entry_date: '2025-05-20',
+      description: null,
+      source_type: 'manual',
+      reverses_id: null,
+      lines: [
+        { account_number: from, debit: amount, credit: 0 },
+        { account_number: '2091', debit: 0, credit: amount },
+      ],
+    })
+    const data = report('k3', true)
+    data.equity_specification = buildEquitySpecification({
+      posts: k3EquityPosts('aktiebolag'),
+      current: {
+        fiscal_period_id: 'fp1',
+        name: '2025',
+        period_start: '2025-01-01',
+        period_end: '2025-12-31',
+        tbRows: [tb('2081', 50_000, 45_000), tb('2087', 10_000, 8_000), tb('2085', 20_000, 19_000), tb('2091', 30_000, 38_000)],
+        entries: [transfer('B1', '2081', 5_000), transfer('B2', '2087', 2_000), transfer('B3', '2085', 1_000)],
+      },
+      previous: null,
+      balanceSheet: {
+        br: {
+          Aktiekapital: { current: 45_000, previous: null },
+          OverkursfondBunden: { current: 8_000, previous: null },
+          Uppskrivningsfond: { current: 19_000, previous: null },
+          BalanseratResultat: { current: 38_000, previous: null },
+        },
+        totals: { egetKapital: { current: 110_000, previous: null } },
+      } as never,
+      rowLabels: 'k3',
+    })
+    const pdf = await text(ArsredovisningK3PDF({ data }))
+    const rows = ['Ingående balans', 'Minskning av aktiekapital', 'Minskning av bunden överkursfond', 'Upplösning av uppskrivningsfond', 'Utgående balans']
+    const at = rows.map((label) => pdf.indexOf(label))
+    expect(at.every((index) => index >= 0)).toBe(true)
+    expect([...at].sort((a, b) => a - b)).toEqual(at)
+    expect(pdf).not.toContain('Omföring mellan poster i eget kapital')
+    for (const figure of ['-5 000', '-2 000', '-1 000']) expect(pdf).toContain(figure)
   }, RENDER_TIMEOUT)
 })
