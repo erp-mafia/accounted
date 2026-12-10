@@ -112,20 +112,24 @@ export default function LinkVoucherPicker({
   // follows it. Until it arrives the intro describes nothing side-specific.
   const isSupplier = mode === 'supplier_invoice'
   const isCash = mode === 'customer_invoice' && accountingMethod === 'cash'
-  const [supplierSide, setSupplierSide] = useState<'ap_debit' | 'bank_credit' | null>(null)
+  const [supplierSide, setSupplierSide] = useState<'ap_debit' | 'ap_credit' | 'bank_credit' | null>(null)
   const introKey = isSupplier
     ? supplierSide === 'bank_credit'
       ? 'intro_supplier_cash'
-      : supplierSide === 'ap_debit'
-        ? 'intro_supplier'
-        : 'intro_supplier_pending'
+      : supplierSide === 'ap_credit'
+        ? 'intro_supplier_credit'
+        : supplierSide === 'ap_debit'
+          ? 'intro_supplier'
+          : 'intro_supplier_pending'
     : isCash
       ? 'intro_cash'
       : 'intro'
   const emptyDescriptionKey = isSupplier
     ? supplierSide === 'bank_credit'
       ? 'empty_description_supplier_cash'
-      : 'empty_description_supplier'
+      : supplierSide === 'ap_credit'
+        ? 'empty_description_supplier_credit'
+        : 'empty_description_supplier'
     : isCash
       ? 'empty_description_cash'
       : 'empty_description'
@@ -168,7 +172,7 @@ export default function LinkVoucherPicker({
         const body = await response.json()
         if (cancelled) return
         const side = body?.data?.settlement_side
-        setSupplierSide(side === 'bank_credit' || side === 'ap_debit' ? side : 'ap_debit')
+        setSupplierSide(side === 'bank_credit' || side === 'ap_credit' || side === 'ap_debit' ? side : 'ap_debit')
         setCandidates(body?.data?.candidates ?? [])
         setLoadFailed(false)
       } catch {

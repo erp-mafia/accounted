@@ -17767,7 +17767,7 @@ export const tools: McpTool[] = [
       properties: {
         supplier_invoice_id: { type: 'string' },
         invoice_status: { type: 'string' },
-        settlement_side: { type: 'string', enum: ['ap_debit', 'bank_credit'] },
+        settlement_side: { type: 'string', enum: ['ap_debit', 'ap_credit', 'bank_credit'] },
         candidates: { type: 'array', items: { type: 'object' } },
       },
       required: ['supplier_invoice_id', 'candidates'],
@@ -17820,7 +17820,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_link_supplier_invoice_to_voucher',
     keywords: ['koppla leverantörsfaktura', 'verifikat'],
     title: 'Link Supplier Invoice to Voucher',
-    description: 'Markera leverantörsfaktura som betald via länk till befintlig verifikation (debiterar 244x; obokförd kontantmetodfaktura: krediterar 19xx, eller 2018/2893 om ägaren betalat privat). Ingen ny verifikation. Kör gnubok_find_voucher_candidates_for_supplier_invoice först. Stages.',
+    description: 'Markera leverantörsfaktura betald via befintlig verifikation (244x debet, under noll kredit; obokförd kontantmetodfaktura: 19xx kredit, 2018/2893 om ägaren betalat). Ingen ny verifikation. Kör gnubok_find_voucher_candidates_for_supplier_invoice först. Stages.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -17891,7 +17891,7 @@ export const tools: McpTool[] = [
       // A stated share is named in the title: the approver is settling part
       // of a verifikat, not the whole of it.
       const shareNote =
-        amount != null ? stagedTitle('voucher_share')` (${validation.paymentAmount} ${invoice.currency} av verifikatet)` : ''
+        amount != null ? stagedTitle('voucher_share')` (${Math.abs(validation.paymentAmount)} ${invoice.currency} av verifikatet)` : ''
 
       return stage({
         supabase,

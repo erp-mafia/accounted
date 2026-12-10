@@ -9,14 +9,15 @@ import { linkSupplierInvoiceToVoucher } from '@/lib/invoices/supplier-voucher-ma
  * POST /api/supplier-invoices/[id]/link-to-voucher
  *
  * Marks a supplier invoice as paid (or partially paid) by linking an existing
- * posted verifikat that already carries its settlement: a 244x debit, or, for
- * a kontantmetod company's invoice with no registration verifikat, a 19xx
+ * posted verifikat that already carries its settlement: a 244x debit; a 244x
+ * credit for an invoice below zero (the money the supplier pays back); or,
+ * for a kontantmetod company's invoice with no registration verifikat, a 19xx
  * credit (the side is decided by supplier_invoice_settlement_side, inside the
  * RPC). Creates no payment journal entry: only a supplier_invoice_payments
  * row + invoice status advance.
  *
- * Rejects with LINK_SI_VOUCHER_NO_AP_DEBIT / LINK_SI_VOUCHER_NO_BANK_CREDIT
- * for a voucher without that side. A deferring company's unbooked invoice
+ * Rejects with LINK_SI_VOUCHER_NO_AP_DEBIT / LINK_SI_VOUCHER_NO_AP_CREDIT /
+ * LINK_SI_VOUCHER_NO_BANK_CREDIT for a voucher without that side. A deferring company's unbooked invoice
  * (defer_invoice_booking) is booked first by the Bokför step, which posts
  * its registration verifikat (lib/supplier-invoices/registration-first.ts).
  *

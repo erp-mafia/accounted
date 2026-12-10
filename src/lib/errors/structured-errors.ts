@@ -10779,6 +10779,15 @@ const LINK_SI_VOUCHER: Record<string, StructuredErrorEntry> = {
       tool: 'gnubok_correct_entry',
     },
   },
+  // An invoice below zero settles on the 244x credit (ap_credit,
+  // 20261210002000): the money the supplier pays back or a set-off.
+  LINK_SI_VOUCHER_NO_AP_CREDIT: {
+    httpStatus: 400,
+    message_sv:
+      'Fakturan är en kredit, och verifikationen krediterar inget leverantörsskuldskonto (244x). Välj verifikationen där leverantören betalade tillbaka (debet bank, kredit 2440) eller där krediten räknades av mot en annan betalning.',
+    message_en:
+      'The invoice is a credit, and the journal entry does not credit any accounts-payable account in the 244x range. Pick the entry where the supplier paid the money back (Dr bank / Cr 2440) or where the credit was set off against another payment.',
+  },
   // NO_BANK_CREDIT and CUTOFF_ALREADY_POSTED only arise on the kontantmetod
   // side (19xx credit): see supplier_invoice_settlement_side, migration
   // 20260921190300. FULLY_ALLOCATED arises on both sides since 20261011153000.

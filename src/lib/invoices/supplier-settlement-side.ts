@@ -11,6 +11,13 @@
  *
  *   ap_debit     the 244x debit. Faktureringsmetoden, and any invoice that
  *                carries a registration verifikat (its skuld sits on 244x).
+ *   ap_credit    the 244x credit. An invoice whose total is below zero (a
+ *                leverantörskreditfaktura keyed in as an invoice, registered
+ *                Dr 2440 / Cr cost): the money the supplier pays back
+ *                (Dr 1930 / Cr 2440) or a set-off inside a payment verifikat
+ *                settles it (20261210002000). Its remainder is read above
+ *                zero and what the link writes carries its sign
+ *                (settlementSign).
  *   bank_credit  the 19xx credit. A kontantmetod company's invoice with no
  *                registration verifikat: the voucher that moved the money,
  *                Dr cost, Dr 2641 / Cr 19xx, IS the whole booking. The owner
@@ -40,7 +47,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 const log = createLogger('supplier-settlement-side')
 
-export type SupplierSettlementSideName = 'ap_debit' | 'bank_credit'
+export type SupplierSettlementSideName = 'ap_debit' | 'ap_credit' | 'bank_credit'
 
 export interface SupplierSettlementSide {
   side: SupplierSettlementSideName
@@ -79,7 +86,9 @@ export async function resolveSupplierSettlementSide(
 
   const row = data as SettlementSideRow | null
   const known =
-    (row?.settlement_side === 'ap_debit' || row?.settlement_side === 'bank_credit') &&
+    (row?.settlement_side === 'ap_debit' ||
+      row?.settlement_side === 'ap_credit' ||
+      row?.settlement_side === 'bank_credit') &&
     typeof row.account_prefix === 'string' &&
     row.account_prefix.length > 0 &&
     (row.entry_side === 'debit' || row.entry_side === 'credit')
@@ -123,6 +132,18 @@ export const SUPPLIER_SETTLEMENT_ACCOUNTS_BEYOND_PREFIX: Readonly<
 > = {
   bank_credit: OWNER_PRIVATE_FUNDS_ACCOUNTS,
   ap_debit: [],
+  ap_credit: [],
+}
+
+/**
+ * The sign of what a link on this side writes: -1 on ap_credit, where the
+ * invoice is below zero and its payment rows, paid_amount and
+ * remaining_amount are too; 1 on the other sides. The guards and sums read
+ * magnitudes (sign * stored value). The twin of v_sign in
+ * link_supplier_invoice_to_voucher (20261210002000).
+ */
+export function settlementSign(side: SupplierSettlementSide): 1 | -1 {
+  return side.side === 'ap_credit' ? -1 : 1
 }
 
 /**

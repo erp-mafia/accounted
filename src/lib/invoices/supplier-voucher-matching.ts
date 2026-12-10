@@ -52,6 +52,7 @@ import {
 import {
   SUPPLIER_SETTLEMENT_ACCOUNTS_BEYOND_PREFIX,
   resolveSupplierSettlementSide,
+  settlementSign,
   settlesOnAccount,
   supplierInvoiceLinePostingAccounts,
   voucherBooksPurchase,
@@ -82,6 +83,74 @@ import {
 } from './voucher-matching-shared'
 import type { VoucherNumber } from './voucher-label'
 import { roundOre } from '@/lib/money'
+import { chunk } from '@/lib/utils'
+
+/**
+ * The invoice's amounts as a link on `side` reads them: on ap_credit (an
+ * invoice below zero) total, paid_amount and remaining_amount turned above
+ * zero, so every guard and sum is the one the other sides run; elsewhere the
+ * invoice itself. The twin of v_sign in link_supplier_invoice_to_voucher
+ * (20261210002000).
+ */
+function amountsOnSide<T extends { total: number; paid_amount?: number | null; remaining_amount?: number | null }>(
+  invoice: T,
+  side: SupplierSettlementSide,
+): T {
+  if (settlementSign(side) === 1) return invoice
+  return {
+    ...invoice,
+    total: -invoice.total,
+    paid_amount: typeof invoice.paid_amount === 'number' ? -invoice.paid_amount : invoice.paid_amount,
+    remaining_amount: typeof invoice.remaining_amount === 'number' ? -invoice.remaining_amount : invoice.remaining_amount,
+  }
+}
+
+/** What a payment row uses of `side`, as the RPC's capacity counts it: a row
+ *  of the other sign belongs to the other side of the voucher and uses none
+ *  of this one (20261210002000). */
+function rowUseOnSide(amount: number | string | null | undefined, side: SupplierSettlementSide): number {
+  const value = Number(amount) || 0
+  const sign = settlementSign(side)
+  return Math.sign(value) === sign ? sign * value : 0
+}
+
+/** The source type of a supplier invoice's registration verifikat. */
+const SUPPLIER_REGISTRATION_SOURCE_TYPE = 'supplier_invoice_registered'
+
+/**
+ * The vouchers among `entries` that are a supplier invoice's registration:
+ * their source type says so, or an invoice names them as its
+ * registration_journal_entry_id. On ap_credit such a verifikat settles no
+ * credit: it credits 244x for that invoice's own skuld (the RPC's same
+ * refusal, 20261210002000). Null when the read failed.
+ */
+async function registrationVerifikatIds(
+  supabase: SupabaseClient,
+  companyId: string,
+  entries: ReadonlyArray<{ id: string; source_type?: string | null }>,
+): Promise<Set<string> | null> {
+  const ids = new Set(entries.filter((e) => e.source_type === SUPPLIER_REGISTRATION_SOURCE_TYPE).map((e) => e.id))
+  const rest = entries.filter((e) => !ids.has(e.id)).map((e) => e.id)
+  for (const part of chunk(rest, 200)) {
+    const { data, error } = await supabase
+      .from('supplier_invoices')
+      .select('registration_journal_entry_id')
+      .eq('company_id', companyId)
+      .in('registration_journal_entry_id', part)
+    if (error) return null
+    for (const row of (data ?? []) as Array<{ registration_journal_entry_id: string | null }>) {
+      if (row.registration_journal_entry_id) ids.add(row.registration_journal_entry_id)
+    }
+  }
+  return ids
+}
+
+/** The refusal code for a verifikat with nothing on the invoice's side. */
+function noSideCodeFor(side: SupplierSettlementSide): SupplierVoucherLinkErrorCode {
+  if (side.side === 'bank_credit') return 'LINK_SI_VOUCHER_NO_BANK_CREDIT'
+  if (side.side === 'ap_credit') return 'LINK_SI_VOUCHER_NO_AP_CREDIT'
+  return 'LINK_SI_VOUCHER_NO_AP_DEBIT'
+}
 
 const log = createLogger('supplier-voucher-matching')
 
@@ -161,12 +230,20 @@ export async function findMatchingVouchersForSupplierInvoice(
   const limit = options.limit ?? 10
   const windowDays = options.dateWindowDays ?? DEFAULT_DATE_WINDOW_DAYS
 
-  const remainingAmount = storedRemaining(invoice)
-  if (remainingAmount <= AMOUNT_TOLERANCE) return []
+  // Nothing left either way: no side can settle it, so the side is not read.
+  const storedLeft =
+    typeof invoice.remaining_amount === 'number'
+      ? invoice.remaining_amount
+      : roundOre(invoice.total - (invoice.paid_amount ?? 0))
+  if (Math.abs(storedLeft) <= AMOUNT_TOLERANCE) return []
 
   const settlement =
     options.settlementSide ??
     (await resolveSupplierSettlementSide(supabase, companyId, invoice.id))
+  // An invoice below zero is searched for on its magnitudes (ap_credit).
+  const onSide = amountsOnSide(invoice, settlement)
+  const remainingAmount = storedRemaining(onSide)
+  if (remainingAmount <= AMOUNT_TOLERANCE) return []
   const invoiceCurrency = documentCurrency(invoice.currency)
   const logContext = { companyId, supplierInvoiceId: invoice.id }
 
@@ -179,7 +256,7 @@ export async function findMatchingVouchersForSupplierInvoice(
   const byEntry = await collectSettlementVouchers({
     supabase,
     companyId,
-    invoice,
+    invoice: onSide,
     remainingAmount,
     side: {
       accountPrefix: settlement.accountPrefix,
@@ -188,12 +265,30 @@ export async function findMatchingVouchersForSupplierInvoice(
       bankSide: settlement.side === 'bank_credit',
     },
     windowDays,
-    sekBookedAllowed: true,
+    // The RPC refuses the SEK-booked fallback on ap_credit: the kursdifferens
+    // verifikat is written for a skuld only.
+    sekBookedAllowed: settlement.side !== 'ap_credit',
     voucher: options.voucher,
     log,
     logContext,
   })
   if (byEntry.size === 0) return []
+
+  // On ap_credit another invoice's registration verifikat is no candidate:
+  // it credits 244x for that invoice's own skuld. A failed read offers none.
+  if (settlement.side === 'ap_credit') {
+    const registrations = await registrationVerifikatIds(
+      supabase,
+      companyId,
+      Array.from(byEntry.values()).map((v) => v.entry),
+    )
+    if (registrations === null) {
+      log.warn('registration read failed; no ap_credit voucher candidates', logContext)
+      return []
+    }
+    for (const entryId of registrations) byEntry.delete(entryId)
+    if (byEntry.size === 0) return []
+  }
 
   // A credit on the owner's private funds (2018, 2893) is a payment only on a
   // verifikat that books a purchase, as the validator and the RPC judge it
@@ -239,7 +334,7 @@ export async function findMatchingVouchersForSupplierInvoice(
   for (const [entryId, voucher] of byEntry) {
     const voucherRows = rows
       .filter((r) => r.journal_entry_id === entryId)
-      .map((r) => ({ invoiceId: r.supplier_invoice_id, amount: r.amount, currency: r.currency }))
+      .map((r) => ({ invoiceId: r.supplier_invoice_id, amount: rowUseOnSide(r.amount, settlement), currency: r.currency }))
     const capacity = voucherCapacity(voucher, voucherRows, invoice.id, invoiceCurrency)
     if (capacity === null) {
       byEntry.delete(entryId)
@@ -260,7 +355,7 @@ export async function findMatchingVouchersForSupplierInvoice(
   const scoreContext: VoucherScoreContext = {
     currency: invoice.currency,
     remainingAmount,
-    total: invoice.total,
+    total: onSide.total,
     dueDate: invoice.due_date,
     windowDays,
     // The ankomstnummer is Accounted's own sequence (1, 2, 3, ...): no bank or
@@ -305,6 +400,7 @@ export type SupplierVoucherLinkErrorCode =
   | 'LINK_SI_VOUCHER_VOUCHER_NOT_FOUND'
   | 'LINK_SI_VOUCHER_NOT_POSTED'
   | 'LINK_SI_VOUCHER_NO_AP_DEBIT'
+  | 'LINK_SI_VOUCHER_NO_AP_CREDIT'
   | 'LINK_SI_VOUCHER_NO_BANK_CREDIT'
   | 'LINK_SI_VOUCHER_FULLY_ALLOCATED'
   | 'LINK_SI_VOUCHER_CUTOFF_ALREADY_POSTED'
@@ -326,8 +422,11 @@ export type ValidateSupplierVoucherResult =
       settlementSide: SupplierSettlementSideName
       apLineCurrency: string | null
       voucher: VoucherRow
+      /** The invoice's remaining_amount after the link, with its sign:
+       *  below zero on ap_credit, as the RPC writes it. */
       remainingAfter: number
       isFullyPaid: boolean
+      /** The payment row's amount, with the invoice's sign. */
       paymentAmount: number
       /** What the voucher has left after this link, in the invoice's
        *  currency: for other invoices, or for a debt with no invoice here. */
@@ -363,7 +462,11 @@ export async function validateVoucherForSupplierInvoiceLink(
     return { ok: false, code: 'LINK_SI_VOUCHER_AMOUNT_INVALID', details: { amount } }
   }
 
-  const remainingAmount = storedRemaining(invoice)
+  // The side first, as the RPC reads it (20261210002000): on ap_credit the
+  // remainder is what the supplier still owes back, read above zero.
+  const settlement = await resolveSupplierSettlementSide(supabase, companyId, invoice.id)
+  const sign = settlementSign(settlement)
+  const remainingAmount = storedRemaining(amountsOnSide(invoice, settlement))
   if (remainingAmount <= AMOUNT_TOLERANCE) {
     return { ok: false, code: 'LINK_SI_VOUCHER_INVOICE_FULLY_PAID' }
   }
@@ -389,17 +492,30 @@ export async function validateVoucherForSupplierInvoiceLink(
     return { ok: false, code: 'LINK_SI_VOUCHER_NOT_POSTED', details: { status: v.status } }
   }
 
-  const settlement = await resolveSupplierSettlementSide(supabase, companyId, invoice.id)
   const onBankCredit = settlement.side === 'bank_credit'
-  const noSideCode: SupplierVoucherLinkErrorCode = onBankCredit
-    ? 'LINK_SI_VOUCHER_NO_BANK_CREDIT'
-    : 'LINK_SI_VOUCHER_NO_AP_DEBIT'
+  const noSideCode = noSideCodeFor(settlement)
 
   if (EXCLUDED_SOURCE_TYPES.includes(v.source_type ?? '')) {
     return {
       ok: false,
       code: noSideCode,
       details: { source_type: v.source_type },
+    }
+  }
+
+  // On ap_credit a supplier invoice's registration verifikat settles no
+  // credit, as in the RPC.
+  if (settlement.side === 'ap_credit') {
+    const registrations = await registrationVerifikatIds(supabase, companyId, [v])
+    if (registrations === null) {
+      return { ok: false, code: 'LINK_SI_VOUCHER_DB_ERROR', details: { reason: 'registration read failed' } }
+    }
+    if (registrations.has(v.id)) {
+      return {
+        ok: false,
+        code: noSideCode,
+        details: { source_type: v.source_type, reason: 'registration_verifikat' },
+      }
     }
   }
 
@@ -496,6 +612,20 @@ export async function validateVoucherForSupplierInvoiceLink(
       },
     }
   }
+  if (unconvertibleLineCurrency !== undefined && settlement.side === 'ap_credit') {
+    // An invoice below zero: a kronor-only 244x credit is not read as the
+    // return of its whole remainder (the kursdifferens verifikat is written
+    // for a skuld only), as in the RPC.
+    return {
+      ok: false,
+      code: 'LINK_SI_VOUCHER_CURRENCY_MISMATCH',
+      details: {
+        invoice_currency: invoice.currency,
+        line_currency: unconvertibleLineCurrency,
+        reason: 'credit_needs_invoice_currency',
+      },
+    }
+  }
   if (unconvertibleLineCurrency !== undefined) {
     // SEK-booked settlement fallback, mirroring the RPC gate byte-for-byte
     // (sekBookedSettlement). The RPC settles the FULL remaining; on ap_debit
@@ -551,7 +681,7 @@ export async function validateVoucherForSupplierInvoiceLink(
   // Capacity of the settlement side, on both sides as in the RPC: rows for
   // OTHER invoices have used part of it; this invoice's own row is the
   // already-linked guard's.
-  const sideKey = onBankCredit ? 'bank_credit' : 'ap_debit'
+  const sideKey: SupplierSettlementSideName = settlement.side
   const rows = (await fetchVoucherPaymentRows(supabase, companyId, [journalEntryId])).filter(
     (r) => r.supplier_invoice_id !== invoice.id,
   )
@@ -572,7 +702,7 @@ export async function validateVoucherForSupplierInvoiceLink(
       },
     }
   }
-  const used = roundOre(rows.reduce((sum, r) => sum + (Number(r.amount) || 0), 0))
+  const used = roundOre(rows.reduce((sum, r) => sum + rowUseOnSide(r.amount, settlement), 0))
   const sideTotal = apDebitTotal
   if (apDebitTotal - used <= AMOUNT_TOLERANCE) {
     return {
@@ -639,9 +769,11 @@ export async function validateVoucherForSupplierInvoiceLink(
     settlementSide: settlement.side,
     apLineCurrency: lineCurrency,
     voucher: v,
-    remainingAfter,
+    // With the invoice's sign, as the RPC answers them.
+    // (`|| 0`: no -0 on a settled credit.)
+    remainingAfter: roundOre(sign * remainingAfter) || 0,
     isFullyPaid,
-    paymentAmount,
+    paymentAmount: roundOre(sign * paymentAmount) || 0,
     voucherRemainingAfter: roundOre(apDebitTotal - paymentAmount),
   }
 }
