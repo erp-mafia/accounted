@@ -180,6 +180,13 @@ export interface PasteInvoice {
   id: string
   /** invoice_number (customer) or supplier_invoice_number (supplier). */
   number: string | null
+  /**
+   * A received self-billing invoice's number, the customer's
+   * (external_invoice_number): named by it as written or by its digits, read
+   * after every tier of our own numbers (tiersFor), never by an OCR, which we
+   * never printed for it.
+   */
+  externalNumber?: string | null
   /** The supplier's OCR or other payment reference; customer invoices derive theirs from the number. */
   paymentReference?: string | null
   state: PasteInvoiceState
@@ -206,6 +213,11 @@ interface Tier<T> {
  * a pasted 3164 is invoice 3164 and never invoice 316 by its OCR 3164.
  * Supplier invoice numbers are the supplier's own, so they have no derived
  * OCR; the supplier's payment reference is read instead.
+ *
+ * A received self-billing invoice's number is the customer's, chosen by its
+ * system: it is read last, as written and by its digits, after every tier of
+ * our own numbers and OCRs, so it can never take a pasted OCR or number of
+ * an invoice of ours.
  */
 function tiersFor<T extends PasteInvoice>(kind: PasteInvoiceKind): Tier<T>[] {
   const exact: Tier<T> = {
@@ -230,6 +242,11 @@ function tiersFor<T extends PasteInvoice>(kind: PasteInvoiceKind): Tier<T>[] {
         referenceKey: (text) => withoutLeadingZeros(digitsOf(text)),
       },
       { invoiceKeys: (inv) => keysOf(inv, 'ocr_length'), referenceKey: digitsOf },
+      {
+        invoiceKeys: (inv) => (inv.externalNumber ? [pastedReferenceKey(inv.externalNumber)] : []),
+        referenceKey: pastedReferenceKey,
+      },
+      { invoiceKeys: (inv) => [digitsOf(inv.externalNumber)], referenceKey: digitsOf },
     ]
   }
   return [
