@@ -559,6 +559,14 @@ describe('builtInCallbackNeedsNavigationPage', () => {
     expect(builtInCallbackNeedsNavigationPage('https://claude.ai/api/mcp/auth_callback')).toBe(false)
     expect(builtInCallbackNeedsNavigationPage('https://www.cursor.com/agents/mcp/oauth/callback')).toBe(false)
   })
+
+  it("holds for Copilot Studio's consent callbacks, whose onward hops Microsoft does not publish", async () => {
+    const { builtInCallbackNeedsNavigationPage } = await import('../oauth-allowlist')
+    expect(builtInCallbackNeedsNavigationPage('https://global.consent.azure-apim.net/redirect/cr7d9-5fmonday-20mcp')).toBe(true)
+    expect(builtInCallbackNeedsNavigationPage('https://global.consent.azure-apim.net/redirect')).toBe(true)
+    expect(builtInCallbackNeedsNavigationPage('https://global.consent.azure-apim.net/other')).toBe(false)
+    expect(builtInCallbackNeedsNavigationPage('https://evil.consent.azure-apim.net/redirect/abc')).toBe(false)
+  })
 })
 
 describe('builtInOnwardOrigins', () => {
