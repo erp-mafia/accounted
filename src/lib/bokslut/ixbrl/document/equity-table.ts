@@ -70,15 +70,32 @@ const K3_FSCIE_MOVEMENT: Record<string, string> = {
   tackning_forlust: 'TackningForlust',
   aktivering_utvecklingsutgifter: 'AktiveringUtvecklingsutgifter',
   upplosning_fond_utvecklingsutgifter: 'UpplosningFondUtvecklingsutgifter',
+  // Rows 16, 18 and 25 of the matrix, each cell its own concept rather than
+  // an omföring left untagged (TA v1.8 §2.3.2: the most detailed tag MÅSTE
+  // be used). The taxonomy spells the row "Overskursfond" in the names of
+  // the bunden överkursfond and balanserat resultat cells of Minskning av
+  // bunden överkursfond; the total of that row and the Aktiekapital cell of
+  // Minskning av aktiekapital are named outside the pattern
+  // (K3_IRREGULAR_CONCEPTS).
+  minskning_aktiekapital: 'MinskningAktiekapital',
+  minskning_bunden_overkursfond: 'MinskningBundenOverskursfond',
+  upplosning_uppskrivningsfond: 'UpplosningUppskrivningsfond',
 }
 
 /**
  * K3 movement concepts the taxonomy names outside the <Post><Movement>
  * pattern, by post key (Totalt for the total column): the matrix's Årets
- * resultat cell of Förändring av reservfond, and every cell of Skatteeffekt.
+ * resultat cell of Förändring av reservfond, every cell of Skatteeffekt,
+ * the Aktiekapital cell of Minskning av aktiekapital ("Minskning av
+ * aktiekapital vid överföring till fritt eget kapital eller återbetalning
+ * till aktieägarna") and the total of Minskning av bunden överkursfond
+ * (k3-ab-arsredovisning-2021-10-31 rev 2026-08-31, Förändringar i eget
+ * kapital).
  */
 const K3_IRREGULAR_CONCEPTS: Record<string, Record<string, string>> = {
   forandring_reservfond: { AretsResultat: 'ForandringEgetKapitalAretsResultatReservfond' },
+  minskning_aktiekapital: { Aktiekapital: 'ForandringEgetKapitalAktiekapitalOverforingFrittEgetKapitalAterbetalningAktieagare' },
+  minskning_bunden_overkursfond: { Totalt: 'ForandringEgetKapitalTotaltMinskningBundenOverkursfond' },
   skatteeffekt: {
     BundenOverkursfond: 'ForandringEgetKapitalBundenOverkursfondSkatteeffekt',
     Uppskrivningsfond: 'ForandringEgetKapitalUppskrivningsfondSkatteeffektUppskrivningsfond',

@@ -35,6 +35,9 @@ export type EquityMovementKind =
   | 'aktivering_utvecklingsutgifter'
   | 'upplosning_fond_utvecklingsutgifter'
   | 'skatteeffekt'
+  | 'minskning_aktiekapital'
+  | 'minskning_bunden_overkursfond'
+  | 'upplosning_uppskrivningsfond'
 
 export interface EquityMovementKindInfo {
   kind: EquityMovementKind
@@ -57,12 +60,21 @@ export const EQUITY_MOVEMENT_KINDS: readonly EquityMovementKindInfo[] = [
   { kind: 'insatser_aterbetalda', label: 'Återbetalda insatser', group: 'd' },
   { kind: 'andra_vardeoverforingar', label: 'Andra värdeöverföringar till ägare', group: 'd' },
   { kind: 'fondemission', label: 'Fondemission', group: 'e' },
+  // Minskning av aktiekapital and Minskning av bunden överkursfond: K3 only,
+  // in the matrix's order (sheet K3 ÅR rows 16-19). Each label is the row
+  // heading of the K3 element list (k3-ab-arsredovisning-2021-10-31 rev
+  // 2026-08-31, sheet Förändringar i eget kapital); the matrix sheet spells
+  // the bunden överkursfond row "överskursfond".
+  { kind: 'minskning_aktiekapital', label: 'Minskning av aktiekapital', group: 'e' },
   { kind: 'forandring_reservfond', label: 'Förändring av reservfond', group: 'e' },
+  { kind: 'minskning_bunden_overkursfond', label: 'Minskning av bunden överkursfond', group: 'e' },
   { kind: 'tackning_forlust', label: 'Täckning av förlust', group: 'e' },
   { kind: 'aktivering_utvecklingsutgifter', label: 'Aktivering av utvecklingsutgifter', group: 'e' },
   { kind: 'upplosning_fond_utvecklingsutgifter', label: 'Upplösning av fond för utvecklingsutgifter', group: 'e' },
   { kind: 'omforing', label: 'Omföring mellan poster i eget kapital', group: 'e' },
   { kind: 'uppskrivning', label: 'Uppskrivning av anläggningstillgångar', group: 'c' },
+  // K3 only: the matrix's row after Uppskrivning av anläggningstillgång (row 25).
+  { kind: 'upplosning_uppskrivningsfond', label: 'Upplösning av uppskrivningsfond', group: 'e' },
   { kind: 'verkligt_varde', label: 'Förändring av verkligt värde', group: 'c' },
   { kind: 'skatteeffekt', label: 'Skatteeffekt', group: 'c' },
   { kind: 'ovriga_direkt_mot_eget_kapital', label: 'Övriga poster redovisade direkt mot eget kapital', group: 'c' },
@@ -174,6 +186,9 @@ export const K3_ONLY_KINDS: ReadonlySet<EquityMovementKind> = new Set<EquityMove
   'aktivering_utvecklingsutgifter',
   'upplosning_fond_utvecklingsutgifter',
   'skatteeffekt',
+  'minskning_aktiekapital',
+  'minskning_bunden_overkursfond',
+  'upplosning_uppskrivningsfond',
 ])
 
 /**

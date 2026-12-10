@@ -20,8 +20,36 @@ describe('what a stated movement names', () => {
   it("offers every row but Årets resultat, which the file's #RES gives, and Övriga förändringar, which is what is left", () => {
     expect(STATED_EQUITY_KINDS).not.toContain('arets_resultat')
     expect(STATED_EQUITY_KINDS).not.toContain('ovrigt')
-    expect(STATED_EQUITY_KINDS).toHaveLength(EQUITY_MOVEMENT_KINDS.length - 2)
+    expect(STATED_EQUITY_KINDS).toHaveLength(EQUITY_MOVEMENT_KINDS.length - 5)
     expect(STATED_EQUITY_KINDS).toEqual(expect.arrayContaining(['utdelning', 'aktieagartillskott', 'nyemission', 'fondemission', 'resultatdisposition']))
+  })
+
+  it('leaves out the K3 rows read from verifikat alone, so the narrative save takes the rows it always took, K2 included', () => {
+    for (const kind of ['minskning_aktiekapital', 'minskning_bunden_overkursfond', 'upplosning_uppskrivningsfond']) {
+      expect(STATED_EQUITY_KINDS).not.toContain(kind)
+    }
+    expect(STATED_EQUITY_KINDS).toEqual([
+      'rattelse_av_fel',
+      'andrad_redovisningsprincip',
+      'resultatdisposition',
+      'utdelning',
+      'aktieagartillskott',
+      'aterbetalt_tillskott',
+      'nyemission',
+      'insatser_inbetalda',
+      'insatser_aterbetalda',
+      'andra_vardeoverforingar',
+      'fondemission',
+      'forandring_reservfond',
+      'tackning_forlust',
+      'aktivering_utvecklingsutgifter',
+      'upplosning_fond_utvecklingsutgifter',
+      'omforing',
+      'uppskrivning',
+      'verkligt_varde',
+      'skatteeffekt',
+      'ovriga_direkt_mot_eget_kapital',
+    ])
   })
 
   it('takes whole kronor only: the specification prints whole kronor', () => {

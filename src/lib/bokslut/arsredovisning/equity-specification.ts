@@ -407,6 +407,9 @@ const INTERNAL_KINDS: ReadonlySet<EquityMovementKind> = new Set<EquityMovementKi
   'tackning_forlust',
   'aktivering_utvecklingsutgifter',
   'upplosning_fond_utvecklingsutgifter',
+  'minskning_aktiekapital',
+  'minskning_bunden_overkursfond',
+  'upplosning_uppskrivningsfond',
 ])
 
 /** The kind of a purely internal transfer between equity posts. */
@@ -525,7 +528,24 @@ function k3TaxEffectParts(analysis: EntryAnalysis): EntryPart[] | null {
  *     (ÅRL 4 kap. 2 § andra stycket);
  *   - from the fund back to balanserat resultat: upplösning (ÅRL 4 kap. 8 §);
  *   - between reservfond and fritt eget kapital, either way: förändring av
- *     reservfond (fri överkursfond only as the source of an increase).
+ *     reservfond (fri överkursfond only as the source of an increase);
+ *   - from aktiekapital, bunden överkursfond or the uppskrivningsfond to
+ *     balanserat resultat: the matrix's rows Minskning av aktiekapital
+ *     ("Minskning av aktiekapital vid överföring till fritt eget kapital
+ *     eller återbetalning till aktieägarna"), Minskning av bunden
+ *     överkursfond and Upplösning av uppskrivningsfond ("Minskning av
+ *     uppskrivningsfond vid upplösning"), each against "Ökning av
+ *     balanserat resultat" and a total "Förändring inom (eller minskning
+ *     av) eget kapital" (forandring-eget-kapital-k3-k3k-20211031-ab_rev20260831,
+ *     sheet K3 ÅR rows 16, 18 and 25). None of the three rows has a cell for
+ *     fri överkursfond or årets resultat, so balanserat resultat is their
+ *     one counterpart. Täckning av förlust (row 19) takes the same transfer,
+ *     a decision the books do not show, which the user states
+ *     (LOSS_COVER_SOURCES); the matrix's rows for utgifter hänförliga till
+ *     emission (15) and skatteeffekt (32) can also move bunden överkursfond
+ *     against balanserat resultat, but the specification has no kind for
+ *     the first and reads the second only against deferred tax
+ *     (k3TaxEffectParts). A fondemission credits aktiekapital (internalKind).
  */
 const K3_TRANSFER_ROWS: ReadonlyArray<{
   fund: string
@@ -537,6 +557,9 @@ const K3_TRANSFER_ROWS: ReadonlyArray<{
   { fund: 'FondUtvecklingsutgifter', direction: -1, kind: 'upplosning_fond_utvecklingsutgifter', counterparts: [RETAINED_CONCEPT] },
   { fund: 'Reservfond', direction: 1, kind: 'forandring_reservfond', counterparts: [RETAINED_CONCEPT, RESULT_CONCEPT, 'Overkursfond'] },
   { fund: 'Reservfond', direction: -1, kind: 'forandring_reservfond', counterparts: [RETAINED_CONCEPT, RESULT_CONCEPT] },
+  { fund: 'Aktiekapital', direction: -1, kind: 'minskning_aktiekapital', counterparts: [RETAINED_CONCEPT] },
+  { fund: 'OverkursfondBunden', direction: -1, kind: 'minskning_bunden_overkursfond', counterparts: [RETAINED_CONCEPT] },
+  { fund: 'Uppskrivningsfond', direction: -1, kind: 'upplosning_uppskrivningsfond', counterparts: [RETAINED_CONCEPT] },
 ]
 
 /**

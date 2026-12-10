@@ -723,6 +723,16 @@ const movementsOf = (spec: { posts: Array<{ concept: string; movements: object }
 const developmentFundTransfer = (extra: Partial<EquityEntry> = {}) =>
   entry([['2091', 300_000, 0], ['2089', 0, 300_000], ['2089', 40_000, 0], ['2091', 0, 40_000]], { source_type: 'year_end', ...extra })
 
+/** Part of aktiekapital (2081), bunden överkursfond (2087) and the uppskrivningsfond (2085) moved to balanserat resultat (2091). */
+const boundDecreases = {
+  tbRows: [tb('2081', 50_000, 45_000), tb('2087', 10_000, 8_000), tb('2085', 20_000, 19_000), tb('2091', 30_000, 38_000)],
+  entries: () => [
+    entry([['2081', 5_000, 0], ['2091', 0, 5_000]], { id: 'je-aktiekapital' }),
+    entry([['2087', 2_000, 0], ['2091', 0, 2_000]], { id: 'je-overkursfond' }),
+    entry([['2085', 1_000, 0], ['2091', 0, 1_000]], { id: 'je-uppskrivningsfond' }),
+  ],
+}
+
 describe('K2 years read as before (pins: K2 output does not change)', () => {
   it('reads the development fund transfer as one omföring, net, on the reservfond K2 folds 2089 into', () => {
     const spec = computeEquitySpecificationYear(POSTS, year([tb('2089', 100_000, 360_000), tb('2091', 500_000, 240_000)], [developmentFundTransfer()]))
@@ -747,6 +757,17 @@ describe('K2 years read as before (pins: K2 output does not change)', () => {
     const fromReserve = entry([['2086', 4_000, 0], ['2091', 0, 4_000]])
     const spec = computeEquitySpecificationYear(POSTS, year([tb('2086', 20_000, 16_000), tb('2091', -40_000, -36_000)], [fromReserve]))
     expect(movementsOf(spec)).toEqual({ Reservfond: { omforing: -4_000 }, BalanseratResultat: { omforing: 4_000 } })
+    expect(spec).not.toHaveProperty('loss_cover_transfers')
+  })
+
+  it('reads a decrease of aktiekapital, bunden överkursfond or the uppskrivningsfond to balanserat resultat as an omföring', () => {
+    const spec = computeEquitySpecificationYear(POSTS, year(boundDecreases.tbRows, boundDecreases.entries()))
+    expect(movementsOf(spec)).toEqual({
+      Aktiekapital: { omforing: -5_000 },
+      OverkursfondBunden: { omforing: -2_000 },
+      Uppskrivningsfond: { omforing: -1_000 },
+      BalanseratResultat: { omforing: 8_000 },
+    })
     expect(spec).not.toHaveProperty('loss_cover_transfers')
   })
 
@@ -811,6 +832,42 @@ describe('K3 years: the rows K3\'s eget kapital matrix has of its own', () => {
     expect(covered.user_classified?.map((e) => e.kind)).toEqual(['tackning_forlust'])
   })
 
+  it('shows a decrease of aktiekapital, bunden överkursfond or the uppskrivningsfond to balanserat resultat on the matrix\'s own row (K3 ÅR rows 16, 18, 25)', () => {
+    const spec = k3Year(boundDecreases.tbRows, boundDecreases.entries())
+    expect(movementsOf(spec)).toEqual({
+      Aktiekapital: { minskning_aktiekapital: -5_000 },
+      OverkursfondBunden: { minskning_bunden_overkursfond: -2_000 },
+      Uppskrivningsfond: { upplosning_uppskrivningsfond: -1_000 },
+      BalanseratResultat: { minskning_aktiekapital: 5_000, minskning_bunden_overkursfond: 2_000, upplosning_uppskrivningsfond: 1_000 },
+    })
+    expect(spec.totals.movements).toEqual({})
+    expect(spec.unclassified).toEqual([])
+    // Row 19, Täckning av förlust, takes the same transfers: the user may state it.
+    expect(spec.loss_cover_transfers?.map((t) => [t.journal_entry_id, t.default_kinds])).toEqual([
+      ['je-aktiekapital', ['minskning_aktiekapital']],
+      ['je-overkursfond', ['minskning_bunden_overkursfond']],
+      ['je-uppskrivningsfond', ['upplosning_uppskrivningsfond']],
+    ])
+    const covered = k3Year(boundDecreases.tbRows, boundDecreases.entries(), { 'je-aktiekapital': 'tackning_forlust' })
+    expect(movementsOf(covered)).toMatchObject({
+      Aktiekapital: { tackning_forlust: -5_000 },
+      BalanseratResultat: { tackning_forlust: 5_000, minskning_bunden_overkursfond: 2_000, upplosning_uppskrivningsfond: 1_000 },
+    })
+  })
+
+  it('leaves a decrease of those posts as an omföring where the matrix\'s rows have no cell: to fri överkursfond or to Årets resultat', () => {
+    const spec = k3Year(
+      [tb('2081', 50_000, 45_000), tb('2087', 10_000, 8_000), tb('2097', 0, 2_000), tb('2099', 0, 5_000)],
+      [entry([['2087', 2_000, 0], ['2097', 0, 2_000]]), entry([['2081', 5_000, 0], ['2099', 0, 5_000]])],
+    )
+    expect(movementsOf(spec)).toEqual({
+      Aktiekapital: { omforing: -5_000 },
+      OverkursfondBunden: { omforing: -2_000 },
+      Overkursfond: { omforing: 2_000 },
+      AretsResultatEgetKapital: { omforing: 5_000 },
+    })
+  })
+
   describe('täckning av förlust, which the books cannot show (ÅRL 4 kap. 7 § första stycket 2, 8 §)', () => {
     const fromReserve = entry([['2086', 4_000, 0], ['2091', 0, 4_000]], { id: 'je-reservfond' })
     const fromFund = entry([['2089', 3_000, 0], ['2091', 0, 3_000]], { id: 'je-fond' })
@@ -839,7 +896,13 @@ describe('K3 years: the rows K3\'s eget kapital matrix has of its own', () => {
       expect(spec.loss_cover_transfers?.map((t) => [t.journal_entry_id, t.amount, t.concepts, t.default_kinds])).toEqual([
         ['je-reservfond', 4_000, ['Reservfond'], ['forandring_reservfond']],
         ['je-fond', 3_000, ['FondUtvecklingsutgifter'], ['upplosning_fond_utvecklingsutgifter']],
-        ['je-ovriga', 5_000, ['Aktiekapital', 'OverkursfondBunden', 'Uppskrivningsfond', 'Overkursfond'], ['omforing']],
+        [
+          'je-ovriga',
+          5_000,
+          ['Aktiekapital', 'OverkursfondBunden', 'Uppskrivningsfond', 'Overkursfond'],
+          // The matrix's own rows for the bound posts; fri överkursfond's part stays an omföring.
+          ['minskning_aktiekapital', 'minskning_bunden_overkursfond', 'upplosning_uppskrivningsfond', 'omforing'],
+        ],
       ])
       expect(spec.totals.movements).not.toHaveProperty('tackning_forlust')
       expect(ties(spec)).toBe(true)
@@ -868,7 +931,7 @@ describe('K3 years: the rows K3\'s eget kapital matrix has of its own', () => {
       expect(spec.loss_cover_transfers?.map((t) => t.default_kinds)).toEqual([
         ['forandring_reservfond'],
         ['upplosning_fond_utvecklingsutgifter'],
-        ['omforing'],
+        ['minskning_aktiekapital', 'minskning_bunden_overkursfond', 'upplosning_uppskrivningsfond', 'omforing'],
       ])
     })
 
@@ -913,9 +976,14 @@ describe('K3 years: the rows K3\'s eget kapital matrix has of its own', () => {
       expect(fact('ForandringEgetKapitalReservfondTackningForlust')).toBe('4000')
       expect(fact('ForandringEgetKapitalBalanseratResultatTackningForlust')).toBe('4000')
       expect(fact('ForandringEgetKapitalTotaltTackningForlust')).toBe('0')
-      // The omföring left of je-ovriga has no concept of its own, as before.
+      // je-ovriga: the bound posts' decreases on the matrix's own rows, tagged;
+      // what is left, fri överkursfond to balanserat resultat, is an omföring
+      // with no concept of its own, as before.
+      expect(fact('ForandringEgetKapitalAktiekapitalOverforingFrittEgetKapitalAterbetalningAktieagare')).toBe('1000')
+      expect(fact('ForandringEgetKapitalBundenOverkursfondMinskningBundenOverskursfond')).toBe('2000')
+      expect(fact('ForandringEgetKapitalUppskrivningsfondUpplosningUppskrivningsfond')).toBe('500')
       expect(warnings).toEqual([
-        'Förändringar i eget kapital: Omföring mellan poster i eget kapital (Aktiekapital), Omföring mellan poster i eget kapital (Bunden överkursfond), Omföring mellan poster i eget kapital (Uppskrivningsfond), Omföring mellan poster i eget kapital (Fri överkursfond), Omföring mellan poster i eget kapital (Balanserat resultat), Omföring mellan poster i eget kapital (totalt) har inget eget begrepp i taxonomin och lämnas otaggade: granska raderna innan inlämning.',
+        'Förändringar i eget kapital: Omföring mellan poster i eget kapital (Fri överkursfond), Omföring mellan poster i eget kapital (Balanserat resultat), Omföring mellan poster i eget kapital (totalt) har inget eget begrepp i taxonomin och lämnas otaggade: granska raderna innan inlämning.',
       ])
 
       // Back to as booked: the classification is removed and the transfer reads as booked again.
@@ -1156,6 +1224,31 @@ describe('K3 years: the rows K3\'s eget kapital matrix has of its own', () => {
       'Upplösning av fond för utvecklingsutgifter',
       'Årets resultat',
       'Utgående balans',
+    ])
+  })
+
+  it('prints a decrease of a bound post to balanserat resultat on the matrix\'s row, in its order, the transfer tying to 0', () => {
+    const spec = buildEquitySpecification({
+      posts: K3_POSTS,
+      current: year(
+        [...boundDecreases.tbRows.filter((row) => row.account_number !== '2091'), tb('2086', 0, 3_000), tb('2091', 30_000, 35_000)],
+        [...boundDecreases.entries(), entry([['2091', 3_000, 0], ['2086', 0, 3_000]])],
+      ),
+      previous: null,
+      balanceSheet: balanceSheet(
+        { Aktiekapital: 45_000, OverkursfondBunden: 8_000, Uppskrivningsfond: 19_000, Reservfond: 3_000, BalanseratResultat: 35_000 },
+        null,
+      ),
+      rowLabels: 'k3',
+    })
+    expect(spec.integrity_issues).toEqual([])
+    expect(equitySpecificationTable(spec.current, 'k3').rows.map((r) => [r.label, r.total])).toEqual([
+      ['Ingående balans', 110_000],
+      ['Minskning av aktiekapital', 0],
+      ['Förändring av reservfond', 0],
+      ['Minskning av bunden överkursfond', 0],
+      ['Upplösning av uppskrivningsfond', 0],
+      ['Utgående balans', 110_000],
     ])
   })
 })
