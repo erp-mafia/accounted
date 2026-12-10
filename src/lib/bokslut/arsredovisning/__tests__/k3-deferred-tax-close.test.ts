@@ -11,10 +11,12 @@ import { createRowsMockSupabase } from '@/tests/helpers'
 import { emptyAnnualReportProfile } from '../compliance-types'
 import { evaluateAnnualReportEligibility } from '../eligibility'
 import { loadK3DeferredTaxState } from '../k3-deferred-tax'
-import { closingDeficitOnLedger } from '@/lib/bokslut/dispositions-proposal-builder'
-import { buildDeferredTaxProposal } from '@/lib/bokslut/tax-provision/deferred-tax-service'
+import { closingDeficitOnLedger, requireClosingRatesForDeferredTax } from '@/lib/bokslut/dispositions-proposal-builder'
+import { buildDeferredTaxProposal, DeferredTaxClosingRateMissingError } from '@/lib/bokslut/tax-provision/deferred-tax-service'
 import { readYearResult } from '@/lib/bokslut/tax-provision/result-before-tax'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
+import { ClosingRateUnavailableError, executeCurrencyRevaluation } from '@/lib/bookkeeping/currency-revaluation'
+import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 
 // The year's result as the declaration reads it: what the ledger holds in
 // each phase below.
@@ -71,12 +73,12 @@ const revaluation = (id: string, status: string): Voucher => ({ id, source_type:
 /** The återföring of last year's revaluation on the year's first day: not the year's own, and it stands throughout. */
 const ATEFORING: Voucher = { id: 'je-ateforing', source_type: 'currency_revaluation', status: 'posted', source_id: 'je-reval-2024', accounts: ['1510', '3960'] }
 
-function books(input: { year: { is_closed: boolean; closing_entry_id: string | null }; vouchers: Voucher[] }) {
+function books(input: { year: { is_closed: boolean; closing_entry_id: string | null }; vouchers: Voucher[]; framework?: 'k2' | 'k3' }) {
   return createRowsMockSupabase({
     fiscal_periods: [{
       ...FY2025, company_id: CO, opening_balance_entry_id: null, locked_at: null, closed_externally: false, ...input.year,
     }],
-    fiscal_period_frameworks: [{ company_id: CO, fiscal_period_id: FY2025.id, framework: 'k3', source: 'election' }],
+    fiscal_period_frameworks: [{ company_id: CO, fiscal_period_id: FY2025.id, framework: input.framework ?? 'k3', source: 'election' }],
     companies: [{ id: CO, entity_type: 'aktiebolag', accounting_framework: 'k3' }],
     company_settings: [{ company_id: CO, accounting_method: 'accrual', defer_invoice_booking: false, bookkeeping_locked_through: null }],
     invoices: [RECEIVABLE],
@@ -138,6 +140,8 @@ async function reportIssues(supabase: ReturnType<typeof books>, fordran: number)
 }
 
 beforeEach(() => {
+  // Back to the EUR rate above after a test that takes it away.
+  vi.mocked(fetchExchangeRate).mockReset()
   vi.mocked(generateTrialBalance).mockReset()
   vi.mocked(generateTrialBalance).mockResolvedValue({ rows: [], totalDebit: 0, totalCredit: 0, isBalanced: true } as never)
 })
@@ -211,5 +215,36 @@ describe('the K3 deferred tax on a recognised loss across the close', () => {
     }).supabase
     ledgerResult(-100_000)
     expect(await closingDeficitOnLedger(supabase as never, CO, FY2025.id)).toBe(100_000)
+  })
+
+  it('is not posted while the close lacks a closing rate, as the close refuses to run then', async () => {
+    const open = books({ year: { is_closed: false, closing_entry_id: null }, vouchers: [ATEFORING] })
+    ledgerResult(-100_000)
+    // Riksbanken has no EUR rate for the balansdag yet.
+    vi.mocked(fetchExchangeRate).mockResolvedValue(null)
+
+    // The close's revaluation step refuses on these books, before it posts.
+    await expect(executeCurrencyRevaluation(open as never, CO, FY2025.period_end, FY2025.id)).rejects.toBeInstanceOf(
+      ClosingRateUnavailableError,
+    )
+    // The preview leaves EUR out: 100 000 kr, where the close will leave 105 000 kr.
+    expect(await closingDeficitOnLedger(open as never, CO, FY2025.id)).toBe(100_000)
+    // So the step refuses too, naming the currency and the balansdag.
+    const refusal = requireClosingRatesForDeferredTax(open as never, CO, FY2025)
+    await expect(refusal).rejects.toBeInstanceOf(DeferredTaxClosingRateMissingError)
+    await expect(refusal).rejects.toMatchObject({
+      code: 'DEFERRED_TAX_CLOSING_RATE_MISSING',
+      missingRates: [{ currency: 'EUR', date: '2025-12-31' }],
+      message: expect.stringContaining('Ingen valutakurs från Riksbanken finns för EUR per 2025-12-31.'),
+    })
+
+    // A K2 year has no deferred tax to hold back: the step refuses it on its own.
+    const k2 = books({ year: { is_closed: false, closing_entry_id: null }, vouchers: [ATEFORING], framework: 'k2' })
+    await expect(requireClosingRatesForDeferredTax(k2 as never, CO, FY2025)).resolves.toBeUndefined()
+
+    // Published: the step goes ahead, with the underskott the close leaves.
+    vi.mocked(fetchExchangeRate).mockResolvedValue({ currency: 'EUR', rate: 11, date: '2025-12-31' })
+    await expect(requireClosingRatesForDeferredTax(open as never, CO, FY2025)).resolves.toBeUndefined()
+    expect(await closingDeficitOnLedger(open as never, CO, FY2025.id)).toBe(105_000)
   })
 })

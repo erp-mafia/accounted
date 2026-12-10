@@ -12414,6 +12414,19 @@ const ASSETS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Uppskjuten skatt redovisas bara när räkenskapsåret upprättas enligt K3 (BFNAR 2012:1 kap. 29).',
     message_en: 'Deferred tax is recognised only when the fiscal year is reported under K3 (BFNAR 2012:1 chapter 29).',
   },
+  DEFERRED_TAX_CLOSING_RATE_MISSING: {
+    httpStatus: 409,
+    // DeferredTaxClosingRateMissingError names each currency and the balansdag in Swedish.
+    thrown_message_sv: true,
+    message_sv:
+      'Ingen valutakurs från Riksbanken finns för balansdagen. Bokslutet räknar om poster i utländsk valuta till den kursen (K3 30.3) och kan inte göras utan den, och den uppskjutna skatten räknas med det underskott som bokslutet lämnar. Ingenting har bokförts: försök igen när kursen är publicerad.',
+    message_en:
+      'No Riksbanken exchange rate is available for the closing date. The year-end close cannot run without it, and the deferred tax is computed with the tax loss the close leaves. Nothing was posted; details.missingRates lists each currency and date.',
+    remediation: {
+      description:
+        'Post the dispositions again once Riksbanken has published the closing-date rate. Do not replace the rate with an estimate.',
+    },
+  },
   DEVELOPMENT_MODEL_REFUSED: {
     httpStatus: 422,
     // DevelopmentModelRefusedError names the reason in Swedish.

@@ -50,6 +50,7 @@ import {
   reachableRealPropertyWithLaterTaxPlan,
   realPropertyAwaitingTaxPlan,
 } from '@/lib/bokslut/assets/building-tax-service'
+import type { MissingClosingRate } from '@/lib/bookkeeping/currency-revaluation'
 import type { Asset, FiscalPeriod, JournalEntry } from '@/types'
 
 export const ManualDifferenceSchema = z.object({
@@ -100,6 +101,33 @@ export class DeferredTaxNotApplicableError extends Error {
     super('DEFERRED_TAX_NOT_APPLICABLE')
     this.name = 'DeferredTaxNotApplicableError'
   }
+}
+
+/**
+ * The deferred tax refused while a closing rate the close needs is missing
+ * (requireClosingRatesForDeferredTax), before anything is posted. The
+ * Swedish names each currency and the balansdag; messageEn is the English.
+ */
+export class DeferredTaxClosingRateMissingError extends Error {
+  readonly code = 'DEFERRED_TAX_CLOSING_RATE_MISSING'
+  readonly messageEn: string
+  constructor(readonly missingRates: readonly MissingClosingRate[]) {
+    super(closingRateMissingSv(missingRates))
+    this.messageEn = closingRateMissingEn(missingRates)
+    this.name = 'DeferredTaxClosingRateMissingError'
+  }
+}
+
+function closingRateMissingSv(missing: readonly MissingClosingRate[]): string {
+  const rates = missing.map((rate) => `${rate.currency} per ${rate.date}`).join(', ')
+  const one = missing.length === 1
+  return `Ingen valutakurs från Riksbanken finns för ${rates}. Bokslutet räknar om poster i utländsk valuta till ${one ? 'den kursen' : 'de kurserna'} (K3 30.3) och kan inte göras utan ${one ? 'den' : 'dem'}, och den uppskjutna skatten räknas med det underskott som bokslutet lämnar. Ingenting har bokförts: försök igen när ${one ? 'kursen är publicerad' : 'kurserna är publicerade'}.`
+}
+
+function closingRateMissingEn(missing: readonly MissingClosingRate[]): string {
+  const rates = missing.map((rate) => `${rate.currency} on ${rate.date}`).join(', ')
+  const one = missing.length === 1
+  return `No Riksbanken exchange rate is available for ${rates}. The year-end close revalues items in foreign currency at ${one ? 'that rate' : 'those rates'} (K3 30.3) and cannot run without ${one ? 'it' : 'them'}, and the deferred tax is computed with the tax loss the close leaves. Nothing was posted: try again once Riksbanken has published ${one ? 'it' : 'them'}.`
 }
 
 /** The year's inputs, and whether the user has saved any for the year. */

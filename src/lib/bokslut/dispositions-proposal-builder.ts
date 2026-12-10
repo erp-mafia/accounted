@@ -18,10 +18,12 @@ import { calculateOveravskrivningar } from './reserves/overavskrivningar-calcula
 import {
   buildDeferredTaxProposal,
   closingDeficitOf,
+  DeferredTaxClosingRateMissingError,
   deferredTaxWithoutTaxPlanWarning,
 } from './tax-provision/deferred-tax-service'
 import { buildDevelopmentFundProposal } from './development-fund'
 import { pendingBalansdagRevaluation } from '@/lib/bookkeeping/currency-revaluation'
+import { frameworkForYear } from '@/lib/bokslut/framework-for-year'
 import { laterTaxPlanWarning } from '@/lib/bokslut/assets/building-tax'
 import { explainZeroedTax } from './zeroed-tax'
 import type {
@@ -297,7 +299,9 @@ export async function closingDeficitOnLedger(
  * underskott the deferred tax step proposes and posts is the one the K3
  * årsredovisning reads once the year is closed. After the close the ledger
  * holds the revaluation, and a reopen's storno makes it pending again: the
- * same figure throughout.
+ * same figure throughout. A currency without a closing rate is left out of
+ * the preview, so the deferred tax is not posted until it has one
+ * (requireClosingRatesForDeferredTax).
  */
 export async function closingDeficitAfterClose(
   supabase: SupabaseClient,
@@ -313,6 +317,29 @@ export async function closingDeficitAfterClose(
       pendingResultEffect: options.pendingResultEffect + (revaluation?.netEffect ?? 0),
     }),
   )
+}
+
+/**
+ * Refuse a K3 year's deferred tax while a closing rate is missing from the
+ * pending balansdag revaluation closingDeficitAfterClose reads. The close
+ * refuses to run then (executeCurrencyRevaluation): monetary items in
+ * foreign currency are valued at the balansdag rate (K3 30.3) and the
+ * difference is the year's result (K3 30.6), so the revaluation it posts
+ * once the rate is published moves the underskott, and a deferred tax posted
+ * before it would not match the computation the K3 årsredovisning holds it
+ * against after the close. The dispositions route asks before anything in
+ * its batch posts. A K2 year has no deferred tax: the step answers that
+ * itself (DeferredTaxNotApplicableError).
+ */
+export async function requireClosingRatesForDeferredTax(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: { id: string; period_end: string },
+): Promise<void> {
+  const revaluation = await pendingBalansdagRevaluation(supabase, companyId, period)
+  if (!revaluation || revaluation.missingClosingRates.length === 0) return
+  if ((await frameworkForYear(supabase, companyId, period.id)) !== 'k3') return
+  throw new DeferredTaxClosingRateMissingError(revaluation.missingClosingRates)
 }
 
 /** The schablonintäkt and the 4.6d uppräkning of the fonder as booked, nothing proposed. */

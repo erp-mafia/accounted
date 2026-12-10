@@ -23,9 +23,10 @@ import {
   fondUppraekning,
   buildDispositionsProposal,
   loadDispositionState,
+  requireClosingRatesForDeferredTax,
 } from '@/lib/bokslut/dispositions-proposal-builder'
 import { TAX_BASE_CHOICE_KINDS, type ProposedDisposition } from '@/lib/bokslut/types'
-import { postDeferredTax } from '@/lib/bokslut/tax-provision/deferred-tax-service'
+import { DeferredTaxClosingRateMissingError, postDeferredTax } from '@/lib/bokslut/tax-provision/deferred-tax-service'
 import { buildDevelopmentFundProposal } from '@/lib/bokslut/development-fund'
 import type { JournalEntry } from '@/types'
 
@@ -275,6 +276,12 @@ export const POST = withRouteContext(
         (a, b) => DISPOSITION_ORDER[a.kind] - DISPOSITION_ORDER[b.kind],
       )
 
+      // The deferred tax waits for the closing rates the close needs, and is
+      // refused before anything here posts, not after the items ahead of it.
+      if (sortedItems.some((item) => item.kind === 'uppskjuten_skatt_kap29')) {
+        await requireClosingRatesForDeferredTax(supabase, companyId, period)
+      }
+
       // KNOWN LIMITATION (SOC 2 PI1.3): the loop is not wrapped in a database
       // transaction: each item posts its own journal entry via the engine.
       // A failure midway leaves earlier items committed and later ones not.
@@ -326,6 +333,14 @@ export const POST = withRouteContext(
 
       return NextResponse.json({ data: { created } })
     } catch (err) {
+      if (err instanceof DeferredTaxClosingRateMissingError) {
+        return errorResponseFromCode(err.code, opLog, {
+          requestId,
+          messageSv: err.message,
+          messageEn: err.messageEn,
+          details: { missingRates: err.missingRates },
+        })
+      }
       if (err instanceof OveravskrivningarConflictError) {
         return errorResponseFromCode('CONFLICT', opLog, {
           requestId,
