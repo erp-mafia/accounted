@@ -28,8 +28,9 @@ export interface BolagsskattInput {
      *  deducted when the year's överskott is computed, IL 40 kap. 2 §. */
     deficitCarryforward?: number
     /** Schablonintäkt on periodiseringsfond opening balance (statslåneräntan
-     *  × ingående saldo). Computed by periodiseringsfond-service so callers
-     *  can pass it through. */
+     *  × ingående saldo, adjusted for a year that is not twelve months).
+     *  Computed by fondSchablonintakt (dispositions-proposal-builder) so
+     *  callers can pass it through. */
     schablonintaktPeriodiseringsfond?: number
     /** INK2S 4.6d: uppräkning on periodiseringsfonder återförda this year. */
     uppraekningPeriodiseringsfond?: number

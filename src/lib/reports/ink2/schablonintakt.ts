@@ -58,7 +58,7 @@ const PERIODISERINGSFOND_MAPPING = INK2R_ACCOUNT_MAPPINGS.find((m) => m.sruCode 
 const LEFT_OUT = `Räkna ut schablonintäkten själv: SRU-filen saknar punkt 4.6a, och punkt 4.15/4.16 och 1.1/1.2 här är utan den. ${fileInEtjanstInstead('schablonintäkten i punkt 4.6a')}`
 
 /** The current wording of IL 30 kap. 6 a § applies to years starting from here (SFS 2018:1206). */
-export const FIRST_START_OF_CURRENT_RULE = '2019-01-01'
+const FIRST_START_OF_CURRENT_RULE = '2019-01-01'
 
 /** BFL 3 kap. 3 §: a räkenskapsår is at most eighteen months. */
 const MAX_MONTHS = 18
@@ -86,13 +86,37 @@ export function wholeMonthsInTaxYear(periodStart: string, periodEnd: string): nu
 /**
  * base x rate x months / 12 in whole kronor, öre dropped. Integer math in öre
  * and basis points, so no float product can land just under a whole krona.
- * Shared with INK3S 7.5a (lib/reports/ink3), the same rule for a förening.
  */
-export function schablonintaktWholeKronor(base: number, rate: number, months: number): number {
+function schablonintaktWholeKronor(base: number, rate: number, months: number): number {
   const baseOre = Math.round(base * 100)
   const rateBasisPoints = Math.round(rate * 10_000)
   // öre x (basis points / 10 000) x (months / 12) / 100 öre per krona.
   return Math.floor((baseOre * rateBasisPoints * months) / 12_000_000)
+}
+
+/**
+ * The schablonintäkt for one beskattningsår, or why the rule does not settle
+ * it: the one computation behind INK2S 4.6a, INK3S 7.5a (lib/reports/ink3)
+ * and the bokslut's bolagsskatt (fondSchablonintakt in lib/bokslut/
+ * dispositions-proposal-builder). Each caller words the outcome for its own
+ * form. `base` is the fonder at beskattningsårets ingång; `rateOf` is asked
+ * only for a year the rule settles, so a year it does not settle never needs
+ * a rate.
+ */
+export type SchablonintaktForTaxYear =
+  | { settled: true; amount: number; months: number }
+  | { settled: false; reason: 'not_whole_months' | 'before_current_rule' }
+
+export function schablonintaktForTaxYear(
+  base: number,
+  periodStart: string,
+  periodEnd: string,
+  rateOf: () => number,
+): SchablonintaktForTaxYear {
+  const months = wholeMonthsInTaxYear(periodStart, periodEnd)
+  if (months === null) return { settled: false, reason: 'not_whole_months' }
+  if (periodStart < FIRST_START_OF_CURRENT_RULE) return { settled: false, reason: 'before_current_rule' }
+  return { settled: true, amount: schablonintaktWholeKronor(base, rateOf(), months), months }
 }
 
 export function computePeriodiseringsfondSchablonintakt(
@@ -135,35 +159,32 @@ export function computePeriodiseringsfondSchablonintakt(
     warnings: [`Periodiseringsfonderna var ${openingFonder} kr vid beskattningsårets ingång${reason} ${LEFT_OUT}`],
   })
 
-  const months = wholeMonthsInTaxYear(periodStart, periodEnd)
-  if (months === null) {
-    return notComputed(
-      '. Schablonintäkten räknas bara ut automatiskt när räkenskapsåret börjar den första dagen i en månad, slutar den sista dagen i en månad och är högst 18 månader.',
-    )
-  }
-  if (periodStart < FIRST_START_OF_CURRENT_RULE) {
-    return notComputed('. Schablonintäkten räknas inte ut automatiskt för räkenskapsår som börjat före 2019.')
-  }
-
   // The rate table is keyed by the calendar year the beskattningsår ends in
   // and holds statslåneräntan of 30 November the year before, already floored.
   const closingYear = parseInt(periodEnd.slice(0, 4), 10)
-  let rate: number
+  let year: SchablonintaktForTaxYear
   try {
-    rate = getSchablonintaktRate(closingYear)
+    year = schablonintaktForTaxYear(base, periodStart, periodEnd, () => getSchablonintaktRate(closingYear))
   } catch (err) {
     if (!(err instanceof SchablonintaktRateNotConfiguredError)) throw err
     return notComputed(
       `, men statslåneräntan den 30 november ${closingYear - 1}, som styr schablonintäkten för räkenskapsår som slutar ${closingYear}, är inte inlagd.`,
     )
   }
+  if (!year.settled) {
+    return notComputed(
+      year.reason === 'not_whole_months'
+        ? '. Schablonintäkten räknas bara ut automatiskt när räkenskapsåret börjar den första dagen i en månad, slutar den sista dagen i en månad och är högst 18 månader.'
+        : '. Schablonintäkten räknas inte ut automatiskt för räkenskapsår som börjat före 2019.',
+    )
+  }
 
   return {
-    amount: schablonintaktWholeKronor(base, rate, months),
+    amount: year.amount,
     openingFonder,
     // The months/12 adjustment is an inference, so a year it touched says so.
-    warnings: months === 12
+    warnings: year.months === 12
       ? []
-      : [`Schablonintäkten i punkt 4.6a är justerad för ett räkenskapsår på ${months} månader (${months}/12 av helårsbeloppet). Kontrollera beloppet.`],
+      : [`Schablonintäkten i punkt 4.6a är justerad för ett räkenskapsår på ${year.months} månader (${year.months}/12 av helårsbeloppet). Kontrollera beloppet.`],
   }
 }

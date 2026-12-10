@@ -26,10 +26,11 @@ import type {
   ProposedDisposition,
 } from './types'
 import { formatCurrency } from '@/lib/utils'
-import { roundOre } from '@/lib/money'
+import { roundOre, sumOre } from '@/lib/money'
 import type { EntityType } from '@/types'
 import { generateINK2Declaration } from '@/lib/reports/ink2/ink2-engine'
 import { priorYearDeficit, priorYearDeficitWarning } from '@/lib/reports/ink2/prior-year-deficit'
+import { schablonintaktForTaxYear } from '@/lib/reports/ink2/schablonintakt'
 import {
   computePeriodiseringsfondUppraekning,
   hasFondReversal,
@@ -57,6 +58,8 @@ export interface DispositionState {
   buildingTaxAdjustment: number
   /** First day of the fiscal year: the 4.6d uppräkning rule reads it. */
   periodStart: string
+  /** Last day of the fiscal year: with periodStart, the length the 4.6a schablonintäkt is adjusted for. */
+  periodEnd: string
   /** The company's räkenskapsår, read only when fonder were held at the year's start (4.6d). */
   taxYears: TaxYearSpan[]
 }
@@ -90,6 +93,7 @@ export async function loadDispositionState(
     existingFonder,
     buildingTaxAdjustment: Math.trunc(buildingTax.net),
     periodStart: period.period_start,
+    periodEnd: period.period_end,
     taxYears: heldFonder ? await loadTaxYearSpans(supabase, companyId) : [],
   }
 }
@@ -117,21 +121,61 @@ export function fondUppraekning(
   })
 }
 
-/** The återföringar (and the schablonintäkt on the fonder's opening balance). */
+/**
+ * INK2S 4.6a on the fonder held at the start of the year, computed as the
+ * declaration computes it (schablonintaktForTaxYear in lib/reports/ink2/
+ * schablonintakt): the closing year's rate times the fonder, adjusted for a
+ * räkenskapsår that is not twelve months (IL 30 kap. 6 a § andra stycket).
+ * A year whose length or start the rule does not settle gets none here
+ * either, with a warning; a rate missing from the table still stops the
+ * step. In the tax and in the 25 % cap base, like the uppräkning.
+ */
+export function fondSchablonintakt(
+  state: DispositionState,
+  rateOverride?: number,
+): { amount: number; warnings: string[] } {
+  // Without fonder at the start of the year the SLR table is never read; with
+  // them a rate missing from it still fails closed (resolveSchablonintaktRate).
+  const rate = resolveSchablonintaktRate(state.fiscalYear, state.existingFonder, rateOverride)
+  const base = sumOre(state.existingFonder.map((fond) => Math.max(0, fond.opening_balance)))
+  if (rate === 0 || base === 0) return { amount: 0, warnings: [] }
+  const year = schablonintaktForTaxYear(base, state.periodStart, state.periodEnd, () => rate)
+  if (!year.settled) {
+    return {
+      amount: 0,
+      warnings: [
+        year.reason === 'not_whole_months'
+          ? 'Schablonintäkten på periodiseringsfonder räknas bara ut när räkenskapsåret börjar den första dagen i en månad, slutar den sista dagen i en månad och är högst 18 månader. Bolagsskatten här är beräknad utan den.'
+          : 'Schablonintäkten på periodiseringsfonder räknas inte ut för räkenskapsår som började före 2019. Bolagsskatten här är beräknad utan den.',
+      ],
+    }
+  }
+  return {
+    amount: year.amount,
+    warnings: year.months === 12 || year.amount === 0
+      ? []
+      : [`Schablonintäkten på periodiseringsfonder är justerad för ett räkenskapsår på ${year.months} månader (${year.months}/12 av helårsbeloppet). Kontrollera beloppet.`],
+  }
+}
+
+/** The återföringar, and the schablonintäkt on the fonder's opening balance. */
 export function ateforingDispositions(
   state: DispositionState,
   options: { returns?: Record<string, number>; schablonintaktRate?: number } = {},
 ) {
-  const ateforing = proposeAteforing(state.existingFonder, {
-    returns: options.returns,
-    schablonintaktRate: resolveSchablonintaktRate(state.fiscalYear, state.existingFonder, options.schablonintaktRate),
-  })
+  const schablonintakt = fondSchablonintakt(state, options.schablonintaktRate)
+  const ateforing = proposeAteforing(state.existingFonder, { returns: options.returns })
   const pendingReturns = new Map<string, number>()
   for (const proposal of ateforing.proposals) {
     const fondLine = proposal.lines.find((line) => line.debit_amount > 0)
     if (fondLine) pendingReturns.set(fondLine.account_number, proposal.amount)
   }
-  return { ...ateforing, uppraekning: fondUppraekning(state, pendingReturns) }
+  return {
+    ...ateforing,
+    schablonintaktAmount: schablonintakt.amount,
+    schablonintaktWarnings: schablonintakt.warnings,
+    uppraekning: fondUppraekning(state, pendingReturns),
+  }
 }
 
 /** This year's avsättning already booked on its cohort account (it consumes the 25 % cap). */
@@ -343,6 +387,7 @@ export async function buildDispositionsProposal(
     )
   }
   const ateforingTotal = ateforing.proposals.reduce((sum, p) => sum + p.amount, 0)
+  warnings.push(...ateforing.schablonintaktWarnings)
   warnings.push(...ateforing.uppraekning.warnings)
 
   const overavskrivningar = await calculateOveravskrivningar({

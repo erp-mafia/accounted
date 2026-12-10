@@ -2,11 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { sumOre, truncateToWholeKronor } from '@/lib/money'
-import {
-  FIRST_START_OF_CURRENT_RULE,
-  schablonintaktWholeKronor,
-  wholeMonthsInTaxYear,
-} from '@/lib/reports/ink2/schablonintakt'
+import { schablonintaktForTaxYear } from '@/lib/reports/ink2/schablonintakt'
 import {
   SIGN_RECLASSIFICATION_RULES,
   selectReclassifiedAccounts,
@@ -357,30 +353,29 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
 
   // 7.5a: schablonintäkt on the fonder at the start of the year, "justeras i
   // motsvarande mån" for a year longer or shorter than twelve months (IL 30
-  // kap. 6 a § andra stycket). The rate, the whole-month count and the
-  // arithmetic are INK2S 4.6a's (lib/reports/ink2/schablonintakt.ts), with
+  // kap. 6 a § andra stycket). The rule is INK2S 4.6a's
+  // (schablonintaktForTaxYear in lib/reports/ink2/schablonintakt.ts), with
   // its fail-closed cases: the ruta waits for the user's figure instead.
   let schablon: number | null
   const closingYear = parseInt(input.periodEnd.slice(0, 4), 10)
   const base = sumOre(input.fonder.map((f) => Math.max(0, f.opening_balance)))
-  const months = wholeMonthsInTaxYear(input.periodStart, input.periodEnd)
   try {
     const rate = resolveSchablonintaktRate(closingYear, input.fonder)
-    if (rate === 0) {
+    const year = rate === 0 ? null : schablonintaktForTaxYear(base, input.periodStart, input.periodEnd, () => rate)
+    if (year === null) {
       schablon = 0
-    } else if (months === null) {
+    } else if (!year.settled) {
       schablon = null
       warnings.push(
-        'Schablonintäkten på periodiseringsfonder räknas bara ut när räkenskapsåret börjar den första dagen i en månad, slutar den sista dagen i en månad och är högst 18 månader. Ange beloppet i ruta 7.5a själv.',
+        year.reason === 'not_whole_months'
+          ? 'Schablonintäkten på periodiseringsfonder räknas bara ut när räkenskapsåret börjar den första dagen i en månad, slutar den sista dagen i en månad och är högst 18 månader. Ange beloppet i ruta 7.5a själv.'
+          : 'Schablonintäkten räknas inte ut för räkenskapsår som började före 2019. Ange beloppet i ruta 7.5a själv.',
       )
-    } else if (input.periodStart < FIRST_START_OF_CURRENT_RULE) {
-      schablon = null
-      warnings.push('Schablonintäkten räknas inte ut för räkenskapsår som började före 2019. Ange beloppet i ruta 7.5a själv.')
     } else {
-      schablon = schablonintaktWholeKronor(base, rate, months)
-      if (months !== 12 && schablon > 0) {
+      schablon = year.amount
+      if (year.months !== 12 && schablon > 0) {
         warnings.push(
-          `Schablonintäkten i ruta 7.5a är justerad för ett räkenskapsår på ${months} månader (${months}/12 av helårsbeloppet). Kontrollera beloppet.`,
+          `Schablonintäkten i ruta 7.5a är justerad för ett räkenskapsår på ${year.months} månader (${year.months}/12 av helårsbeloppet). Kontrollera beloppet.`,
         )
       }
     }
