@@ -6,7 +6,7 @@ import {
   lastDayMonthsAfterYearEnd,
 } from '../annual-report-deadlines'
 
-describe('annual report deadlines (ABL 7 kap. 10 §, ÅRL 8 kap. 3 §)', () => {
+describe('annual report deadlines (ABL 7 kap. 10 §, ÅRL 8 kap. 6 §)', () => {
   it('puts the stämma six months and Bolagsverket seven months after a calendar year', () => {
     expect(deadlineAfterYearEnd('2025-12-31', ANNUAL_MEETING_MONTHS)).toBe('2026-06-30')
     expect(deadlineAfterYearEnd('2025-12-31', BOLAGSVERKET_FILING_MONTHS)).toBe('2026-07-31')

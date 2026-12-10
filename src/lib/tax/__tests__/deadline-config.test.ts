@@ -673,7 +673,7 @@ describe('arsstamma: 6 months after FY end (ABL 7:10)', () => {
   })
 })
 
-describe('arsredovisning: 7 months after FY end (ÅRL 8:3)', () => {
+describe('arsredovisning: 7 months after FY end (ÅRL 8 kap. 6 §)', () => {
   const config = getConfig('arsredovisning')
 
   it('FY end Dec (calendar year) → Jul 31 next year', () => {

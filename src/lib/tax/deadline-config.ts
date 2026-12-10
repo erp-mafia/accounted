@@ -1214,7 +1214,7 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
     generateDates: ink2DigitalFilingDates,
   },
 
-  // Årsredovisning (AB): 7 months after fiscal year end per ÅRL 8:3
+  // Årsredovisning (AB): 7 months after fiscal year end, the förseningsavgift limit of ÅRL 8 kap. 6 §
   {
     type: 'arsredovisning',
     titleTemplate: 'Årsredovisning till Bolagsverket {periodLabel}',
