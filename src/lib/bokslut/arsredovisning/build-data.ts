@@ -1125,6 +1125,8 @@ async function buildRollforwardAssets(
   fiscalPeriodId: string,
   /** The year's full trial balance and the balance sheet post of an account. */
   books: { rows: TrialBalanceRow[]; postOfAccount: (account: string) => string | null },
+  /** A K3 year (fixedAssetTablesNote's underK3). */
+  underK3: boolean,
 ): Promise<{ assets: AnlaggningAsset[]; inYearOpenings: InYearOpeningOutcome[] }> {
   if (assets.length === 0) return { assets: [], inYearOpenings: [] }
   // Only an asset with components can have been split at the transition to K3.
@@ -1138,7 +1140,10 @@ async function buildRollforwardAssets(
     fiscalPeriods: allPeriods,
     currentPeriodId: fiscalPeriodId,
     transitionSplits,
-    componentSplitScheduleIds: await loadComponentSplitScheduleIds(supabase, companyId, assets, schedules),
+    // A K3 year reads a component asset as the register does, a row posted
+    // on it as a whole being in its components' openings. A K2 report reads
+    // the rows as it always has.
+    componentSplitScheduleIds: underK3 ? await loadComponentSplitScheduleIds(supabase, companyId, assets, schedules) : undefined,
   })
   const period = allPeriods.find((row) => row.id === fiscalPeriodId)
   const splitByAsset = new Map(transitionSplits.map((split) => [split.asset_id, split]))
@@ -1401,6 +1406,7 @@ async function fixedAssetTablesNote(
     allPeriods,
     fiscalPeriodId,
     { rows: tbFullRows, postOfAccount },
+    Boolean(year.underK3),
   )
   // One table per balance sheet post (the taxonomy tags the note per post),
   // every figure from one source (k2-fixed-asset-note.ts): the register,

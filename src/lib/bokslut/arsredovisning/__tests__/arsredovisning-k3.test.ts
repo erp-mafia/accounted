@@ -2401,6 +2401,33 @@ describe('buildArsredovisningData: a component asset split at the transition to 
     expect(rowsOf(data).rows).toMatchObject({ 'depreciation.opening': 58_400, 'depreciation.arets': 26_280 })
     expect(data.warnings.filter((w) => w.startsWith('Anläggningsnot'))).toEqual([])
   })
+
+  it('K2: the K2 year before the transition reads the asset as K2 reports always have, also when the record of the split is gone', async () => {
+    // The same state: the split row gone, the components kept. A K2 report
+    // passes no split ids, so 2024 reads the registered asset, its opening
+    // (the 58 400 kr the split set) and the 2023 row on top of it. That
+    // counts 2023's depreciation twice; the K2 report keeps that reading here,
+    // and only deleting the transition voucher leads to it.
+    plant({
+      fiscal_periods: PERIODS,
+      depreciation_schedules: schedules,
+      depreciation_schedule_components: componentSplits,
+      asset_transition_splits: [],
+    })
+    mockedTrialBalance.mockResolvedValue({
+      rows: [ledgerRow('1210', 146_000), ledgerRow('1219', -29_200, 0, 29_200)],
+      totalDebit: 0,
+      totalCredit: 0,
+      isBalanced: true,
+    } as never)
+    const data = await buildArsredovisningData(
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      makeSupabase({ accountingFramework: 'k2', previousPeriodId: 'fpm1', frameworkByPeriod: { fpm1: 'k2', fp0: 'k2' } }),
+      'co1',
+      'fp0',
+    )
+    expect(rowsOf(data).rows).toMatchObject({ 'depreciation.opening': 87_600, 'depreciation.arets': 29_200 })
+  })
 })
 
 // The merge of Phases 1 and 2: each nedskrivning has one source. Posted

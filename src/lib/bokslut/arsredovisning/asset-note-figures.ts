@@ -27,7 +27,9 @@
  * components' openings and what was posted per component. A row posted on it
  * as a whole, with no component split, predates its components and is in
  * their openings, so it is not counted again even when the record of the
- * split is gone (componentSplitScheduleIds).
+ * split is gone (componentSplitScheduleIds). A K3 year reads it so; a K2
+ * report passes no split ids and reads the rows as it always has
+ * (build-data.ts).
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
