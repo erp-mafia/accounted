@@ -538,7 +538,10 @@ describe('submitArsredovisning', () => {
     }
   })
 
-  it('does not file a K3 version for a company its own K3 switch names while the K3 flags are off', async () => {
+  it("does not file a K3 version for a company its own K3 switch names while the K3 flags are off: no call reaches Bolagsverket's production", async () => {
+    // The company that makes Bolagsverket's K3 test files is named by the
+    // switch: while the K3 flags are off it files nothing, not even through a
+    // client set for Bolagsverket's production.
     vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', '')
     vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', '')
     vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', submitParams.companyId)
@@ -557,7 +560,7 @@ describe('submitArsredovisning', () => {
         },
         error: null,
       })
-      const client = makeClientMock()
+      const client = makeClientMock({ environment: 'prod' })
       await expect(
         submitArsredovisning(
           { supabase: supabase as never, client, appUrl: 'https://app.test', log: makeLog() },
@@ -565,8 +568,9 @@ describe('submitArsredovisning', () => {
         ),
       ).rejects.toMatchObject({ code: 'BOLAGSVERKET_K3_FILING_CLOSED', details: { annual_report_version_id: 'version-k3' } })
       const mock = client as unknown as Record<string, ReturnType<typeof vi.fn>>
-      expect(mock.kontrollera).not.toHaveBeenCalled()
-      expect(mock.lamnaIn).not.toHaveBeenCalled()
+      for (const call of ['createInlamningToken', 'createChecksumToken', 'createChecksum', 'kontrollera', 'lamnaIn']) {
+        expect(mock[call]).not.toHaveBeenCalled()
+      }
     } finally {
       vi.unstubAllEnvs()
     }
