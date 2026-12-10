@@ -3,13 +3,13 @@ import https from 'node:https'
 import { requireHttpsUrl } from '@/lib/http/require-https'
 import {
   getSystemAuthMechanism,
-  getSystemCaPem,
   getSystemCertPem,
   getSystemClientId,
   getSystemClientSecret,
   getSystemKeyPassphrase,
   getSystemKeyPem,
   getSystemTokenUrl,
+  getSystemTrustedCas,
 } from './config'
 
 /**
@@ -108,7 +108,9 @@ export const mtlsTransport: SystemAuthTransport = {
             cert,
             key,
             passphrase: getSystemKeyPassphrase() ?? undefined,
-            ca: getSystemCaPem() ?? undefined,
+            // A configured CA joins Node's roots; on its own it would replace
+            // them and break on Skatteverket's G5 chain (getSystemTrustedCas).
+            ca: getSystemTrustedCas(),
             timeout: 15_000,
           },
           (res) => {

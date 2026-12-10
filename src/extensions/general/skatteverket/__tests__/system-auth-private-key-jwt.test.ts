@@ -11,7 +11,7 @@ const tokenUrl = vi.hoisted(() => ({ value: 'https://sysoauth.test.example/token
 
 vi.mock('../lib/system-auth/config', () => ({
   getSystemAuthMechanism: () => 'private_key_jwt',
-  getSystemCaPem: () => null,
+  getSystemTrustedCas: () => undefined,
   getSystemCertPem: () => null,
   getSystemClientId: () => 'system-client',
   getSystemKeyPassphrase: () => null,
