@@ -30,6 +30,7 @@ vi.mock('@/lib/bolaget/people', async (importOriginal) => ({
   ensureRegisterParty: vi.fn(),
   assertPartiesInCompany: vi.fn(),
   loadFullPersonnummer: vi.fn(),
+  loadSavedCountries: vi.fn(async () => new Map()),
 }))
 vi.mock('../payroll', async (importOriginal) => ({ ...(await importOriginal<typeof import('../payroll')>()), loadPayrollCashPay: vi.fn() }))
 vi.mock('../ledger', async (importOriginal) => ({

@@ -13,6 +13,17 @@
  *   loan), Specifikationsnummer 570, InkomsttagareKU20 (215, 216/217, and
  *   218-220 for a samordningsnummer), UppgiftslamnareKU20 (201, 202).
  *
+ * A recipient who lives abroad (a postal address outside Sweden) also gets
+ * the name and the postal address with its country, Landskod Postort 221,
+ * whatever the identity number: "För alla utomlands bosatta personer [...]
+ * ska Förnamn (FK216) och Efternamn (FK217), Gatuadress (FK218), Postnummer
+ * (FK219), Postort (FK220) och Landskod för postort (FK221) anges på KU"
+ * (Skatteverket). And the foreign tax identification number with the
+ * country that issued it, TIN 252 and Landskod TIN 076 (controls 045, 066):
+ * "Du ska alltid fylla i TIN för den som är obegränsat skattskyldig i
+ * Sverige och som bor i ett annat land, och för personer som är begränsat
+ * skattskyldiga i Sverige" (Skatteverket; SFF 11 c §).
+ *
  * A kontrolluppgift an earlier file carried that no longer holds is
  * withdrawn first, with a borttag blankett: 203, 205, 570, 215 and 201 only
  * (kuBorttagBlankett, control 055).
@@ -35,6 +46,7 @@ import {
   type Ku31Contact,
   type Ku31Issue,
 } from '../capital/ku31-xml'
+import { isKuLandskod } from '../capital/ku-landskod'
 
 export const KU20_BLANKETT_NUMBER = '2323'
 /** The inkomstår schema 12.0 is for (the same file as KU31). */
@@ -49,12 +61,27 @@ export interface Ku20Recipient {
   street: string | null
   postal_code: string | null
   city: string | null
+  /**
+   * The country of the postal address, two letters (field 221). A country
+   * other than SE means the recipient lives abroad (livesAbroad). Optional:
+   * unknown is Sweden.
+   */
+  country?: string | null
+  /** The foreign tax identification number and its country (fields 252 and 076). */
+  tin?: string | null
+  tin_country?: string | null
   /** Field 503, whole kronor. */
   interest: number
   /** Field 001, whole kronor (0 is not written). */
   tax_withheld: number
   /** Field 061. */
   delagare: boolean
+}
+
+/** Whether a recipient's postal address is outside Sweden, which the KU then states in full. */
+export function livesAbroad(country: string | null | undefined): boolean {
+  const code = country?.trim().toUpperCase()
+  return Boolean(code) && code !== 'SE'
 }
 
 export interface Ku20FileInput {
@@ -72,6 +99,24 @@ export interface Ku20FileInput {
 
 function textOk(value: string | null | undefined, max: number): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= max
+}
+
+/**
+ * Whether the name (216, 217) and the postal address (218-220) are what the
+ * file can state: both names and the street and city at most 50 characters,
+ * the postnummer at most 9. The file and the KU20 status read the same.
+ */
+export function kuNameAndAddressComplete(r: {
+  first_name: string | null
+  last_name: string | null
+  street: string | null
+  postal_code: string | null
+  city: string | null
+}): { name: boolean; address: boolean } {
+  return {
+    name: textOk(r.first_name, 50) && textOk(r.last_name, 50),
+    address: textOk(r.street, 50) && textOk(r.postal_code, 9) && textOk(r.city, 50),
+  }
 }
 
 export function validateKu20File(input: Ku20FileInput): Ku31Issue[] {
@@ -96,12 +141,31 @@ export function validateKu20File(input: Ku20FileInput): Ku31Issue[] {
     const hasFirst = textOk(r.first_name, 50)
     const hasLast = textOk(r.last_name, 50)
     if (hasFirst !== hasLast) push('KU20_NAME_INCOMPLETE', '216', 'Ange både förnamn och efternamn.', spec)
+    const complete = kuNameAndAddressComplete(r)
     if (kind === 'samordningsnummer') {
       if (!hasFirst || !hasLast) push('KU20_NAME_REQUIRED', '216', 'En mottagare med samordningsnummer behöver för- och efternamn.', spec)
-      if (!textOk(r.street, 50) || !textOk(r.postal_code, 9) || !textOk(r.city, 50)) {
+      if (!complete.address) {
         push('KU20_ADDRESS_REQUIRED', '218', 'En mottagare med samordningsnummer behöver gatuadress, postnummer och postort.', spec)
       }
     }
+    const abroad = livesAbroad(r.country)
+    if (abroad) {
+      if (!isKuLandskod(r.country)) push('KU20_COUNTRY_INVALID', '221', 'Landet i mottagarens adress finns inte bland Skatteverkets landskoder.', spec)
+      if (kind !== 'samordningsnummer') {
+        if (!hasFirst || !hasLast) push('KU20_NAME_REQUIRED', '216', 'En mottagare som bor utomlands behöver för- och efternamn.', spec)
+        if (!complete.address) {
+          push('KU20_ADDRESS_REQUIRED', '218', 'En mottagare som bor utomlands behöver gatuadress, postnummer och postort.', spec)
+        }
+      }
+    }
+    const tin = r.tin?.trim() ?? ''
+    const tinCountry = r.tin_country?.trim().toUpperCase() ?? ''
+    if (tin && tin.length > 20) push('KU20_TIN_INVALID', '252', 'Det utländska skatteregistreringsnumret (TIN) får vara högst 20 tecken.', spec)
+    // Controls 045 and 066: TIN and its country come together.
+    if (tin && !isKuLandskod(tinCountry)) push('KU20_TIN_COUNTRY_REQUIRED', '076', 'Ange landet som utfärdat det utländska skatteregistreringsnumret (TIN), en av Skatteverkets landskoder.', spec)
+    if (abroad && !tin) {
+      push('KU20_TIN_REQUIRED', '252', 'En mottagare som bor utomlands behöver sitt utländska skatteregistreringsnummer (TIN) och landet som utfärdat det.', spec)
+    } else if (!tin && tinCountry) push('KU20_TIN_REQUIRED', '252', 'Ett land för TIN är angivet men inget utländskt skatteregistreringsnummer.', spec)
   }
   return issues
 }
@@ -126,10 +190,15 @@ export function buildKu20Xml(input: Ku20FileInput): string {
   }
   for (const r of [...input.recipients].sort((a, b) => a.specification_number - b.specification_number)) {
     const kind = personIdentityKind(r.identity)
+    const abroad = livesAbroad(r.country)
     const recipient = [el('Inkomsttagare', r.identity, '215')]
     if (r.first_name && r.last_name) recipient.push(el('Fornamn', r.first_name.trim(), '216'), el('Efternamn', r.last_name.trim(), '217'))
-    if (kind === 'samordningsnummer') {
+    if (kind === 'samordningsnummer' || abroad) {
       recipient.push(el('Gatuadress', r.street!.trim(), '218'), el('Postnummer', r.postal_code!.trim(), '219'), el('Postort', r.city!.trim(), '220'))
+    }
+    if (abroad) recipient.push(el('LandskodPostort', r.country!.trim().toUpperCase(), '221'))
+    if (r.tin?.trim()) {
+      recipient.push(el('TIN', r.tin.trim(), '252'), el('LandskodTIN', r.tin_country!.trim().toUpperCase(), '076'))
     }
     const fields: string[] = []
     if (r.tax_withheld > 0) fields.push(el('AvdragenSkatt', r.tax_withheld, '001'))

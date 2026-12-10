@@ -61,6 +61,9 @@ interface Person {
   birth_date: string | null
   address: { line1: string | null; line2: string | null; postal_code: string | null; city: string | null; country: string | null } | null
   email: string | null
+  /** The foreign tax identification number, masked, and its country (KU fields 252 and 076). */
+  tin_masked?: string | null
+  tin_country?: string | null
 }
 
 interface PageData {
@@ -452,6 +455,10 @@ export function ShareRegister() {
       email: p?.email ?? '',
       masked: p?.personnummer_masked ?? '',
       foreign_masked: p?.foreign_id_masked ?? '',
+      tin: '',
+      tin_masked: p?.tin_masked ?? '',
+      tin_country: p?.tin_country ?? '',
+      tin_country_on_file: p?.tin_country ?? '',
     })
   }
 
@@ -479,6 +486,9 @@ export function ShareRegister() {
       if (person.personnummer.trim()) payload.personnummer = person.personnummer.trim()
       if (person.birth_date) payload.birth_date = person.birth_date
       if (person.foreign_id.trim()) payload.foreign_id = person.foreign_id.trim()
+      // The TIN is typed afresh like the personnummer; its country goes with it, or alone when changed.
+      if (person.tin.trim()) payload.tin = person.tin.trim()
+      if (person.tin.trim() || person.tin_country !== person.tin_country_on_file) payload.tin_country = person.tin_country || null
       const res = await fetch(`/api/bolaget/people/${person.party_id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
       const body = await res.json().catch(() => ({}))
       if (!res.ok) return refusal('person', body, t('person_failed'))
@@ -1527,6 +1537,39 @@ export function ShareRegister() {
                   ))}
                 </SettingsSelect>
               </div>
+              {/* A person living abroad: the kontrolluppgift states the foreign TIN and its country (fields 252 and 076). */}
+              {person.kind === 'person' && ((person.country && person.country !== 'SE') || person.tin_masked) && (
+                <>
+                  <div className="space-y-1">
+                    <Label htmlFor="sr-tin" optional>
+                      {t('field_tin')}
+                    </Label>
+                    <Input
+                      {...field(person, setPerson as (s: FormState) => void, 'tin')}
+                      placeholder={person.tin_masked}
+                      autoComplete="off"
+                      maxLength={20}
+                      className="tabular-nums"
+                      data-ph-mask=""
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="sr-tin_country">{t('field_tin_country')}</Label>
+                    <SettingsSelect {...field(person, setPerson as (s: FormState) => void, 'tin_country')}>
+                      <option value="">{t('country_none')}</option>
+                      {person.tin_country_on_file && !countryOptions.some((option) => option.code === person.tin_country_on_file) && (
+                        <option value={person.tin_country_on_file}>{person.tin_country_on_file}</option>
+                      )}
+                      {countryOptions.map((option) => (
+                        <option key={option.code} value={option.code}>
+                          {locale === 'en' ? option.nameEn : option.name}
+                        </option>
+                      ))}
+                    </SettingsSelect>
+                  </div>
+                  <p className="text-xs text-muted-foreground sm:col-span-2">{t('tin_hint')}</p>
+                </>
+              )}
               <div className="space-y-1">
                 <Label htmlFor="sr-email">{t('field_email')}</Label>
                 <Input {...field(person, setPerson as (s: FormState) => void, 'email')} type="email" maxLength={254} data-ph-mask="" />

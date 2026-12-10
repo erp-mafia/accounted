@@ -25,6 +25,10 @@ const PersonSchema = z
     country: z.string().trim().regex(/^[A-Za-z]{2}$/).nullish(),
     email: z.string().trim().email().max(254).nullish().or(z.literal('')),
     phone: text(40),
+    // A foreign tax identification number and the country that issued it:
+    // KU fields 252 (Text20B) and 076, for a recipient living abroad.
+    tin: text(20),
+    tin_country: z.string().trim().regex(/^[A-Za-z]{2}$/).nullish(),
   })
   .strict()
 

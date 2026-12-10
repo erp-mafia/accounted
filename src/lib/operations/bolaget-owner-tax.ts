@@ -17,7 +17,8 @@ import { saneIsoDateSchema } from '@/lib/invariants/zod'
 import { bolagetGate } from '@/lib/bolaget/gate'
 import { loadK10Year, saveK10Inputs, type K10OwnerInputs, type K10YearView } from '@/lib/bolaget/owner-tax/k10'
 import { K10_LINE_KEYS } from '@/lib/bolaget/owner-tax/k10-math'
-import { loadKu20Status } from '@/lib/bolaget/owner-tax/ku20'
+import { ku20StatusForMember, loadKu20Status } from '@/lib/bolaget/owner-tax/ku20'
+import { requireCompanyAdmin } from './access'
 import { createOwnerLoan, setLoanInterest, updateOwnerLoan } from '@/lib/bolaget/owner-tax/loans'
 import { loadOwnerLoansView } from '@/lib/bolaget/owner-tax/loans-view'
 import { K10InputsBody, LoanInterestBody, OwnerLoanCreateBody, OwnerLoanUpdateBody } from '@/lib/bolaget/owner-tax/schemas'
@@ -350,7 +351,9 @@ export const ku20StatusGet = defineOperation({
   },
   run: (ctx, input) =>
     gated(ctx, async () => {
-      const status = await loadKu20Status(ctx, input.income_year)
+      const full = await loadKu20Status(ctx, input.income_year)
+      // Where a recipient lives goes to an owner or admin only, as on the page.
+      const status = (await requireCompanyAdmin(ctx, '')) ? ku20StatusForMember(full) : full
       return { ok: true, data: { ...status, withdrawals: kuWithdrawalsForApi(status.withdrawals) } }
     }),
 })
