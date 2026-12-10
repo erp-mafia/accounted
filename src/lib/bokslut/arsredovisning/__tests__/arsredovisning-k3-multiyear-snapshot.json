@@ -69,16 +69,11 @@
     },
     {
       "number": 3,
-      "title": "Långfristiga skulder",
-      "body": "Inga skulder förfaller till betalning senare än fem år efter balansdagen."
-    },
-    {
-      "number": 4,
       "title": "Ställda säkerheter",
       "body": "Inga."
     },
     {
-      "number": 5,
+      "number": 4,
       "title": "Eventualförpliktelser",
       "body": "Inga."
     }

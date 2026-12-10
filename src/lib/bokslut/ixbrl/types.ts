@@ -164,6 +164,15 @@ export interface IxbrlArsredovisningInput {
   }
 
   noter: IxbrlNote[]
+  /**
+   * The note references of the statements: for each line a note is about,
+   * keyed by the line's concept, the numbers of its notes, printed in the
+   * statements' Not column as links to the notes (note-references.ts, the
+   * same numbers the PDF prints). Presentation only: no fact is tagged from
+   * it. Absent when no line has a note, and on versions locked before the
+   * column existed, which print without it.
+   */
+  noteReferences?: import('@/lib/bokslut/arsredovisning/note-references').NoteReferences
   disclosures: {
     longTermDebtOverFiveYears: number
     securitiesPledged: string

@@ -312,28 +312,35 @@ export function generateK2IxbrlDocument(input: IxbrlArsredovisningInput): Genera
     pages.push(parts.join('\n'))
   }
 
+  // The statements' Not column (note-references.ts): absent on a version
+  // locked before it existed, which prints the three columns it had.
+  const notes = input.noteReferences
+
   // ====== Resultaträkning ======
   {
     const head = statementHead(
       'Resultaträkning (kr)',
       fmtRange(input.period.start, input.period.end),
       input.previousPeriod ? fmtRange(input.previousPeriod.start, input.previousPeriod.end) : '',
+      { notes: Boolean(notes) },
     )
-    const rows = [head, ...renderStatementRows(writer, K2_RESULTATRAKNING, input.rr, input.totals, yearCtx)]
+    const rows = [head, ...renderStatementRows(writer, K2_RESULTATRAKNING, input.rr, input.totals, yearCtx, notes)]
     pages.push(el('h2', {}, 'Resultaträkning') + el('table', {}, rows.filter(Boolean).join('')))
   }
 
   // ====== Balansräkning ======
   {
     const head = (title: string): string =>
-      statementHead(title, input.period.end, input.previousPeriod ? input.previousPeriod.end : '')
+      statementHead(title, input.period.end, input.previousPeriod ? input.previousPeriod.end : '', {
+        notes: Boolean(notes),
+      })
     const assetRows = [
       head('Balansräkning: Tillgångar (kr)'),
-      ...renderStatementRows(writer, K2_BALANSRAKNING_TILLGANGAR, input.br, input.totals, balCtx),
+      ...renderStatementRows(writer, K2_BALANSRAKNING_TILLGANGAR, input.br, input.totals, balCtx, notes),
     ]
     const eqRows = [
       head('Balansräkning: Eget kapital och skulder (kr)'),
-      ...renderStatementRows(writer, K2_BALANSRAKNING_EGET_KAPITAL_SKULDER, input.br, input.totals, balCtx),
+      ...renderStatementRows(writer, K2_BALANSRAKNING_EGET_KAPITAL_SKULDER, input.br, input.totals, balCtx, notes),
     ]
     // Assets and equity/liabilities each get their own sheet: together they
     // overflow one A4 page and the tail would print without a page header.

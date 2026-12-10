@@ -26,6 +26,7 @@ import {
   statementConcepts,
 } from '@/lib/bokslut/ixbrl/document/statements'
 import { buildBrRows, buildRrRows } from './statement-rows'
+import { printedLongTermDebtPosts } from './note-references'
 import { holdsOnlyOpeningBalances, loadBalanceFileYears } from './balance-file-year'
 import { normalizePreviousYearEquityMovements } from './balance-file-equity'
 import { getNarrative, listFixedAssetNoteRows, type NarrativeRow } from './narrative-service'
@@ -38,7 +39,7 @@ import {
   type RegisterDisclosureTexts,
 } from './register-disclosures'
 import { applyNoteOverrides, normalizeNoteOverrides } from './note-overrides'
-import { orderK3Notes } from './k3-note-order'
+import { orderK2Notes, orderK3Notes } from './k3-note-order'
 import { contractRevenueNotes } from './k3-contract-revenue-notes'
 import { financeLeaseFact } from './disclosures/k3-leasing'
 import { capitalisedFinanceLeasesOfYear } from '@/lib/bokslut/leasing/register'
@@ -505,6 +506,8 @@ export async function buildArsredovisningReport(
       ? toK3Presentation(mapping, { full: tbFull.rows, preClosing: tbPreClosing.rows }, previousTb)
       : null
   const balanceSheetMapping = k3Presentation ?? mapping
+  // The balansräkning prints the rubrik Långfristiga skulder: its note is about those posts.
+  const longTermDebtPrinted = printedLongTermDebtPosts(balanceSheetMapping).length > 0
 
   const egen_kapital_changes = buildEquityChanges(mapping)
   // K3: a comparison year read from an SIE balance file has no verifikat;
@@ -621,6 +624,7 @@ export async function buildArsredovisningReport(
         (periodList ?? []) as PeriodRow[],
         registerTexts,
         k3Presentation?.br ?? null,
+        longTermDebtPrinted,
       ),
       // K3 kapitel 7, with the previous year beside it when there is one.
       generateKassaflodesanalysWithStatement(supabase, companyId, fiscalPeriodId, { includePreviousYear: true }).then(
@@ -680,8 +684,10 @@ export async function buildArsredovisningReport(
       yearFramework.change_reason,
       registerTexts,
       mapping.br,
+      longTermDebtPrinted,
     )
-    noter = k2Noter.notes
+    // In the order of the posts they are about (k3-note-order.ts, ÅRL 5 kap. 3 §).
+    noter = orderK2Notes(k2Noter.notes, mapping)
     noterWarnings = k2Noter.warnings
     noterErrors = k2Noter.errors
     shareCapital = k2Noter.shareCapital
@@ -1659,6 +1665,8 @@ async function buildK2Noter(
   registerTexts: RegisterDisclosureTexts | null = null,
   /** The balance sheet posts as the document prints them (the mapping's br): the notes repeat them. */
   balanceSheet: K2MappingResult['br'] | null = null,
+  /** The balansräkning prints posts under the rubrik Långfristiga skulder (longTermDebtNote). */
+  longTermDebtPrinted = true,
 ): Promise<{ notes: NoteEntry[]; warnings: string[]; errors: string[]; shareCapital: ShareCapital | null }> {
   const notes: NoteEntry[] = []
   const warnings: string[] = []
@@ -1793,6 +1801,7 @@ async function buildK2Noter(
     fixedAssetNote.ledgerNoteRows,
     notes.length + 1,
     fixedAssetNote.registeredWriteDowns,
+    (account) => k2BrPostForAccount(account, legalForm),
   )
   if (impairmentNote) notes.push(impairmentNote)
 
@@ -1833,16 +1842,8 @@ async function buildK2Noter(
   // Långfristiga skulder förfallande efter mer än fem år (ÅRL 5:13 §).
   // Disclosed amount lives on arsredovisning_narratives as a manual entry;
   // loan-maturity data isn't tagged in journal lines so we can't derive it.
-  // A null/zero value defaults to "Inga." per Swedish ÅR convention.
-  const longTermDebtAmount = narrative?.long_term_debt_over_five_years ?? null
-  notes.push({
-    number: notes.length + 1,
-    title: 'Långfristiga skulder',
-    body:
-      longTermDebtAmount && longTermDebtAmount > 0
-        ? `Av långfristiga skulder förfaller ${longTermDebtAmount.toLocaleString('sv-SE')} kr till betalning senare än fem år efter balansdagen.`
-        : 'Inga skulder förfaller till betalning senare än fem år efter balansdagen.',
-  })
+  const longTermDebt = longTermDebtNote(narrative?.long_term_debt_over_five_years ?? null, longTermDebtPrinted)
+  if (longTermDebt) notes.push({ number: notes.length + 1, ...longTermDebt })
 
   // Ställda säkerheter (ÅRL 5:14 §): separate disclosure from
   // eventualförpliktelser. The register in Avtal och åtaganden writes it;
@@ -1887,6 +1888,29 @@ async function buildK2Noter(
   }
 
   return { notes, warnings, errors, shareCapital }
+}
+
+/**
+ * The note on långfristiga skulder (ÅRL 5 kap. 13 §): how much of the posts
+ * under the rubrik Långfristiga skulder falls due for payment later than
+ * five years after the balansdag, K2 and K3 alike. The disclosure is about
+ * those posts, so a balansräkning that prints none (no amount in either
+ * year, printedLongTermDebtPosts) has no such note, unless an amount is
+ * stated. The amount is the company's own (arsredovisning_narratives): the
+ * books do not hold loan maturities.
+ */
+export function longTermDebtNote(
+  amountOverFiveYears: number | null,
+  postsPrinted: boolean,
+): Pick<NoteEntry, 'title' | 'body'> | null {
+  const stated = amountOverFiveYears !== null && amountOverFiveYears > 0
+  if (!stated && !postsPrinted) return null
+  return {
+    title: 'Långfristiga skulder',
+    body: stated
+      ? `Av långfristiga skulder förfaller ${amountOverFiveYears.toLocaleString('sv-SE')} kr till betalning senare än fem år efter balansdagen.`
+      : 'Inga skulder förfaller till betalning senare än fem år efter balansdagen.',
+  }
 }
 
 const MANAGEMENT_LOANS_REQUIREMENT = 'not.lan_ledande'
@@ -1944,6 +1968,8 @@ async function buildK3Noter(
   registerTexts: RegisterDisclosureTexts | null = null,
   /** The K3 balance sheet posts as the document prints them (the K3 presentation's br): the notes repeat them. */
   balanceSheet: K2MappingResult['br'] | null = null,
+  /** The balansräkning prints posts under the rubrik Långfristiga skulder (longTermDebtNote). */
+  longTermDebtPrinted = true,
 ): Promise<{
   notes: NoteEntry[]
   warnings: string[]
@@ -2103,6 +2129,7 @@ async function buildK3Noter(
     fixedAssetNote.ledgerNoteRows,
     notes.length + 1,
     fixedAssetNote.registeredWriteDowns,
+    postOfAccount,
   )
   if (impairmentNote) notes.push(impairmentNote)
   const financialNote = buildFinancialFixedAssetsNote(tbFullRows, notes.length + 1)
@@ -2158,15 +2185,8 @@ async function buildK3Noter(
   }
 
   // 6. Långfristiga skulder förfallande efter mer än fem år (ÅRL 5:13 §).
-  const longTermDebtAmount = narrative?.long_term_debt_over_five_years ?? null
-  notes.push({
-    number: notes.length + 1,
-    title: 'Långfristiga skulder',
-    body:
-      longTermDebtAmount && longTermDebtAmount > 0
-        ? `Av långfristiga skulder förfaller ${longTermDebtAmount.toLocaleString('sv-SE')} kr till betalning senare än fem år efter balansdagen.`
-        : 'Inga skulder förfaller till betalning senare än fem år efter balansdagen.',
-  })
+  const longTermDebt = longTermDebtNote(narrative?.long_term_debt_over_five_years ?? null, longTermDebtPrinted)
+  if (longTermDebt) notes.push({ number: notes.length + 1, ...longTermDebt })
 
   // 7. Eventualförpliktelser (K3 punkt 21: separate disclosure). The
   // register writes it, the manual text overrides (register-disclosures.ts).

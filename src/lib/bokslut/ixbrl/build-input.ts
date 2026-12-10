@@ -41,6 +41,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { arsredovisningDatering } from '@/lib/bokslut/arsredovisning/datering'
 import { signatureDate } from '@/lib/bokslut/arsredovisning/signature-pages'
 import { effectiveDisclosureTexts } from '@/lib/bokslut/arsredovisning/register-disclosures'
+import { statementNoteReferences } from '@/lib/bokslut/arsredovisning/note-references'
 import { k2EquityTableInput } from '@/lib/bokslut/arsredovisning/equity-specification'
 import { dispositionText, statedDividend } from '@/lib/bokslut/arsredovisning/disposition-text'
 import {
@@ -127,6 +128,7 @@ export async function buildIxbrlInput(
   // document the K2 mapping. A K3 report without them keeps the K2 posts,
   // and preflight refuses to file it (ACC-K3-POSTS-SOURCE).
   const presented = framework === 'k3' ? (built.statements.k3Presentation ?? mapping) : mapping
+  const noteReferences = statementNoteReferences(pdfData.noter, presented)
 
   // Previous period: jämförelsesiffror, when its trial balances loaded.
   let previousPeriod: { start: string; end: string } | null = null
@@ -425,6 +427,9 @@ export async function buildIxbrlInput(
       ...(note.conceptTexts && note.conceptTexts.length > 0 ? { conceptTexts: note.conceptTexts } : {}),
       ...(note.figures ? { figures: note.figures } : {}),
     })),
+    // The statements' Not column, read from the same notes and statements as
+    // the PDF's (note-references.ts); spread only when a line has a note.
+    ...(Object.keys(noteReferences).length > 0 ? { noteReferences } : {}),
     disclosures: {
       longTermDebtOverFiveYears:
         pdfData.disclosures.long_term_debt_over_five_years ?? 0,

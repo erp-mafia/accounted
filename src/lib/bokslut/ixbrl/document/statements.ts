@@ -11,6 +11,7 @@
  * (printedRows, the one reading of that rule).
  */
 
+import type { NoteReferences } from '@/lib/bokslut/arsredovisning/note-references'
 import type { K2MappingResult } from '../k2-mapper'
 import type { ConceptAmount, ConceptAmounts } from '../types'
 import type { FactWriter } from './ix'
@@ -613,29 +614,36 @@ export function printedRows(
   })
 }
 
-/** Render a row list into table rows. */
+/**
+ * Render a row list into table rows. With `notes` (the input's note
+ * references) every row has the Not column, holding the numbers of the
+ * notes on its line; without, the table has the three columns it printed
+ * before the column existed.
+ */
 export function renderStatementRows(
   writer: FactWriter,
   rows: readonly StatementNode[],
   amounts: ConceptAmounts,
   totals: StatementTotals,
   ctx: { current: string; previous: string | null },
+  notes?: NoteReferences,
 ): string[] {
   return printedRows(rows, amounts, totals).map((row) => {
-    if (row.kind === 'heading') return sectionRow(row.label, row.level)
-    const shared = { displayMinus: row.displayMinus, alwaysShow: true }
+    if (row.kind === 'heading') return sectionRow(row.label, row.level, notes ? 4 : 3)
+    const shared = { displayMinus: row.displayMinus, alwaysShow: true, ...(notes ? { notes: notes[row.concept] ?? [] } : {}) }
     return row.kind === 'post'
       ? moneyRow(writer, row.label, row.concept, row.amount, ctx, { ...shared, indent: row.indent })
       : moneyRow(writer, row.label, row.concept, row.amount, ctx, { ...shared, rowClass: row.rowClass })
   })
 }
 
-/** Header row: title and the two column labels. */
-export function statementHead(title: string, current: string, previous: string): string {
+/** Header row: title, the Not column when the statement has one, and the two column labels. */
+export function statementHead(title: string, current: string, previous: string, opts: { notes?: boolean } = {}): string {
   return el(
     'tr',
     {},
     el('th', {}, escapeText(title)) +
+      (opts.notes ? el('th', { class: 'num note' }, 'Not') : '') +
       el('th', { class: 'num' }, escapeText(current)) +
       el('th', { class: 'num' }, previous ? escapeText(previous) : ''),
   )

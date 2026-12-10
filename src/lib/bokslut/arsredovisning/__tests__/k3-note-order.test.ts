@@ -1,11 +1,15 @@
 /**
- * The order of the K3 notes (k3-note-order.ts): ÅRL 5 kap. 3 § and K3 8.2,
- * each note where the K3 element list puts its concept.
+ * The order of the notes (k3-note-order.ts): K3's by ÅRL 5 kap. 3 § and K3
+ * 8.2, each note where the K3 element list puts its concept; K2's by the
+ * posts the notes are about, going down the report.
  */
 import { describe, expect, it } from 'vitest'
 import { DISCLOSURE_REQUIREMENTS } from '../disclosures'
-import { k3NoteOrder, k3NoteOrderRequirements, orderK3Notes } from '../k3-note-order'
+import { k3NoteOrder, k3NoteOrderRequirements, orderK2Notes, orderK3Notes } from '../k3-note-order'
+import { statementNoteReferences } from '../note-references'
+import { buildBrRows, buildRrRows, type StatementMapping } from '../statement-rows'
 import type { NoteEntry } from '../types'
+import { makeCompleteFixedAssetNoteInput, makeInput } from '@/lib/bokslut/ixbrl/__tests__/fixtures'
 
 const note = (title: string): NoteEntry => ({ number: 0, title, body: `${title}.` })
 
@@ -109,5 +113,82 @@ describe('orderK3Notes', () => {
   it('gives the same order and numbers when the notes are ordered again', () => {
     const once = orderK3Notes([...BUILDER_NOTES].reverse().map(note))
     expect(orderK3Notes(once)).toEqual(once)
+  })
+})
+
+describe('orderK2Notes: the K2 notes in the order of the posts (ÅRL 5 kap. 3 §)', () => {
+  /** The fixture company with machines, a long-term loan and personnel costs, its statements as the report holds them. */
+  const input = makeCompleteFixedAssetNoteInput()
+  const mapping: StatementMapping = { rr: input.rr, br: input.br, totals: input.totals }
+  const fixedAssets = input.noter.find((n) => n.title === 'Anläggningstillgångar')!.fixedAssets
+
+  /** The notes buildK2Noter writes, in the order it writes them. */
+  const K2_BUILDER_NOTES: NoteEntry[] = [
+    note('Redovisnings- och värderingsprinciper'),
+    note('Aktiekapital'),
+    note('Avskrivningar'),
+    { ...note('Anläggningstillgångar'), fixedAssets },
+    note('Medelantal anställda'),
+    note('Långfristiga skulder'),
+    note('Ställda säkerheter'),
+    note('Eventualförpliktelser'),
+    note('Lån till ledande befattningshavare'),
+    note('Koncernförhållanden'),
+  ].map((entry, index) => ({ ...entry, number: index + 1 }))
+
+  const titles = (notes: readonly NoteEntry[]) => notes.map((n) => n.title)
+
+  it('principles first, then the notes in the order of their first line down the report, then the notes on no line', () => {
+    const ordered = orderK2Notes(K2_BUILDER_NOTES, mapping)
+    expect(titles(ordered)).toEqual([
+      'Redovisnings- och värderingsprinciper',
+      'Avskrivningar',
+      // Resultaträkning: Personalkostnader.
+      'Medelantal anställda',
+      // Tillgångar: Maskiner och andra tekniska anläggningar.
+      'Anläggningstillgångar',
+      // Eget kapital och skulder: Aktiekapital, then the loan.
+      'Aktiekapital',
+      'Långfristiga skulder',
+      // On no line, in the order they came in.
+      'Ställda säkerheter',
+      'Eventualförpliktelser',
+      'Lån till ledande befattningshavare',
+      'Koncernförhållanden',
+    ])
+    expect(ordered.map((n) => n.number)).toEqual(ordered.map((_n, index) => index + 1))
+  })
+
+  it('the Not column counts upwards going down the report', () => {
+    const ordered = orderK2Notes(K2_BUILDER_NOTES, mapping)
+    const references = statementNoteReferences(ordered, mapping)
+    const rows = [...buildRrRows(mapping, references), ...Object.values(buildBrRows(mapping, references)).flat()]
+    const downThePage = rows.flatMap((row) => row.notes ?? [])
+    expect(downThePage).toEqual([3, 4, 5, 6])
+    expect(downThePage).toEqual([...downThePage].sort((a, b) => a - b))
+  })
+
+  it('a note whose line is not printed stands with the notes on no line', () => {
+    // No loan in the books: the long-term debt note (with a stated amount) is on no printed line.
+    const plain = makeInput()
+    const ordered = orderK2Notes(K2_BUILDER_NOTES, { rr: plain.rr, br: plain.br, totals: plain.totals })
+    expect(titles(ordered).slice(-5)).toEqual([
+      'Långfristiga skulder',
+      'Ställda säkerheter',
+      'Eventualförpliktelser',
+      'Lån till ledande befattningshavare',
+      'Koncernförhållanden',
+    ])
+  })
+
+  it('without personalkostnader the medelantal note keeps its place, at Summa rörelsekostnader', () => {
+    const { Personalkostnader: _personal, ...rr } = input.rr
+    const ordered = orderK2Notes(K2_BUILDER_NOTES, { ...mapping, rr })
+    expect(titles(ordered).indexOf('Medelantal anställda')).toBe(2)
+  })
+
+  it('gives the same order and numbers when the notes are ordered again', () => {
+    const once = orderK2Notes([...K2_BUILDER_NOTES].reverse(), mapping)
+    expect(orderK2Notes(once, mapping)).toEqual(once)
   })
 })

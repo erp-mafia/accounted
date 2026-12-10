@@ -112,6 +112,12 @@ export interface NoteEntry {
    * before it existed.
    */
   figures?: NoteFigures
+  /**
+   * A note read from the ledger (ledger-fixed-asset-notes.ts): the balance
+   * sheet posts (concepts) its figures belong to, the lines the statements
+   * refer to it from (note-references.ts). Absent on every other note.
+   */
+  posts?: string[]
 }
 
 /** A part of a note's text and the taxonomy concept it is tagged with (null: none, printed untagged). */
@@ -178,6 +184,13 @@ export interface StatementRow {
   is_heading?: boolean
   /** Indent depth (0 = section, 1 = subsection, 2 = post under subsection). */
   indent?: number
+  /**
+   * The numbers of the notes on this line, printed in the statement's Not
+   * column (note-references.ts). Absent on a line no note is about, and on
+   * every line of a version saved before the column existed: such a version
+   * prints without it.
+   */
+  notes?: number[]
 }
 
 /**
