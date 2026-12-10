@@ -67,6 +67,12 @@ export interface FailedUnderlagSample {
   date: string
   /** The verifikat here the file was meant for, when known. */
   journalEntryId: string | null
+  /**
+   * A customer invoice copy the provider will not hand out
+   * (customer-invoice-copy-refusals.ts): asking again does not bring it, so
+   * the page says to keep it from the provider. Absent on every other file.
+   */
+  refused?: true
 }
 
 /** Who answered the latest slice: the tab's chain, or the server's continuation. */

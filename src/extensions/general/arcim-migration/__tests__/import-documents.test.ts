@@ -2413,8 +2413,9 @@ describe('Fortnox customer invoice copies (#165)', () => {
       expect(mockInvoiceBookingVoucher).not.toHaveBeenCalled()
       expect(result).toMatchObject({ failed: 1, linked: 0 })
       expect(result.customerInvoicePdfs).toMatchObject({ scanned: 1, failed: 1, refused: 1 })
+      // Named as one Fortnox will not hand out: asking again does not bring it.
       expect(result.failedSamples).toEqual([
-        { uploadId: expect.any(String), kind: 'customer_invoice', label: '1001', date: '2021-03-05', journalEntryId: 'je-b7' },
+        { uploadId: expect.any(String), kind: 'customer_invoice', label: '1001', date: '2021-03-05', journalEntryId: 'je-b7', refused: true },
       ])
       expect(kept.writes).toBe(0)
       expect(errorSpy).not.toHaveBeenCalled()
@@ -2666,21 +2667,29 @@ describe('Fortnox customer invoice copies (#165)', () => {
     // An imported credit note the pairing pass could not link: its total says what it is.
     const BOKIO_UNPAIRED_CREDIT: ImportedInvoiceRow = { id: 'inv-3', status: 'credited', journal_entry_id: null, invoice_number: '1044', total: -900 }
     const BOKIO_IDS = { 'inv-1': 'bokio-inv-guid', 'inv-2': 'bokio-cn-guid', 'inv-3': 'bokio-cn-guid-2' }
+    /** The connection's account key: its organisation number, as the migration keys it. */
+    const BOKIO_ACCOUNT = '5591234567'
 
-    /** The Bokio wiring (one upload on V33) plus the migration's records. */
-    function wireBokioCopies(invoices: ImportedInvoiceRow[]): SupabaseClient {
+    /**
+     * The Bokio wiring (one upload on V33) plus the migration's records, and
+     * the kept refusals (customer_invoice_copy_refusals) an earlier run left.
+     */
+    function wireBokioCopyStore(invoices: ImportedInvoiceRow[], copyRefusals?: unknown) {
       wireBokio()
       mockResolveConsent.mockResolvedValue({
         consent: { provider: 'bokio', org_number: '559123-4567' },
         accessToken: 'bokio-token',
         providerCompanyId: 'bokio-co',
       } as never)
-      const { supabase } = withCustomerInvoices(
+      return withCustomerInvoices(
         rangeMockSupabase({ fiscal_periods: PERIODS, journal_entries: [...GNUBOK_VOUCHERS, ENTRY_B7], document_attachments: [] }),
         invoices,
-        { documentNumbers: BOKIO_IDS },
+        { documentNumbers: BOKIO_IDS, copyRefusals },
       )
-      return supabase
+    }
+
+    function wireBokioCopies(invoices: ImportedInvoiceRow[]): SupabaseClient {
+      return wireBokioCopyStore(invoices).supabase
     }
 
     beforeEach(() => {
@@ -2738,16 +2747,106 @@ describe('Fortnox customer invoice copies (#165)', () => {
       expect(result).toMatchObject({ linked: 1, failed: 0 })
     })
 
-    it('counts an invoice Bokio will not render (not published) as one failed copy and carries on', async () => {
-      mockBokioSalesDocumentPdf.mockImplementation(async (_client, _token, _company, documentId) => {
-        if (documentId === 'bokio-inv-guid') throw new BokioApiError('Bokio API error: 400 Bad Request', 400)
-        return { bytes: bytesOf('BOKIO-PDF'), contentType: 'application/pdf' }
+    describe('an invoice Bokio will not hand out: a credited one is no longer in published status', () => {
+      // Bokio renders an invoice's PDF only while it is in published status and
+      // answers this for any other (docs.bokio.se/reference/download-invoice).
+      const notPublished = () =>
+        new BokioApiError(
+          'Bokio API error: 400 Bad Request',
+          400,
+          JSON.stringify({
+            code: 'operation-not-allowed',
+            message: 'The invoice must be in a published status to download',
+            bokioErrorId: '9b408943-7a1e-47ac-85a7-ac52b2c210d3',
+          }),
+        )
+      const BOKIO_CREDITED: ImportedInvoiceRow = { ...BOKIO_PAID, status: 'credited' }
+      const refusedSample = {
+        uploadId: 'ci:bokio-inv-guid',
+        kind: 'customer_invoice',
+        label: '1042',
+        date: '2021-03-05',
+        journalEntryId: 'je-b7',
+        refused: true,
+      }
+      let errorSpy: ReturnType<typeof vi.spyOn>
+      let warnSpy: ReturnType<typeof vi.spyOn>
+
+      beforeEach(() => {
+        mockBokioSalesDocumentPdf.mockImplementation(async (_client, _token, _company, documentId) => {
+          if (documentId === 'bokio-inv-guid') throw notPublished()
+          return { bytes: bytesOf('BOKIO-PDF'), contentType: 'application/pdf' }
+        })
+        errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+        warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
       })
 
-      const result = await run(wireBokioCopies([BOKIO_PAID, BOKIO_CREDIT]))
+      afterEach(() => {
+        vi.unstubAllEnvs()
+        errorSpy.mockRestore()
+        warnSpy.mockRestore()
+      })
 
-      expect(result.customerInvoicePdfs).toMatchObject({ scanned: 2, failed: 1, invoiceOnly: 1, refused: 0 })
-      expect(result.unreachableSources).toEqual([])
+      it("counts it as refused, keeps it under Bokio's own id with Bokio's code, names it, and carries on", async () => {
+        const { supabase, kept } = wireBokioCopyStore([BOKIO_CREDITED, BOKIO_CREDIT])
+
+        const result = await run(supabase)
+
+        expect(result.customerInvoicePdfs).toMatchObject({ scanned: 2, failed: 1, invoiceOnly: 1, refused: 1 })
+        expect(result.unreachableSources).toEqual([])
+        expect(kept.value).toEqual({
+          [BOKIO_ACCOUNT]: {
+            'bokio-inv-guid': { status: 400, code: 'operation-not-allowed', message: null, at: expect.any(String) },
+          },
+        })
+        expect(result.failedSamples).toEqual([refusedSample])
+      })
+
+      it('logs no error for it: one warning for the call, naming Bokio and its code, never the invoice', async () => {
+        const { supabase } = wireBokioCopyStore([BOKIO_CREDITED, BOKIO_CREDIT])
+        // The logger keeps warnings off the console under test; this test reads them.
+        vi.stubEnv('NODE_ENV', 'development')
+
+        await run(supabase)
+
+        expect(errorSpy).not.toHaveBeenCalled()
+        const lines = warnSpy.mock.calls
+          .map((call: unknown[]) => call.map(String).join(' '))
+          .filter((line: string) => line.includes('would not hand out'))
+        expect(lines).toHaveLength(1)
+        expect(lines[0]).toContain('bokio')
+        expect(lines[0]).toContain('operation-not-allowed')
+        expect(lines[0]).not.toContain('bokio-inv-guid')
+        expect(lines[0]).not.toContain('1042')
+      })
+
+      it('does not ask Bokio again on the next run, and still lists it as one to keep from Bokio', async () => {
+        const at = new Date(Date.now() - 24 * 60 * 60_000).toISOString()
+        const { supabase, kept } = wireBokioCopyStore([BOKIO_CREDITED], {
+          [BOKIO_ACCOUNT]: { 'bokio-inv-guid': { status: 400, code: 'operation-not-allowed', message: null, at } },
+        })
+
+        const result = await run(supabase)
+
+        expect(mockBokioSalesDocumentPdf).not.toHaveBeenCalled()
+        expect(result.customerInvoicePdfs).toMatchObject({ scanned: 1, failed: 1, refused: 1 })
+        expect(result.failedSamples).toEqual([refusedSample])
+        expect(kept.writes).toBe(0)
+        expect(errorSpy).not.toHaveBeenCalled()
+      })
+
+      it('still asks for a credit note that shares the refused invoice\'s printed number: Bokio numbers them apart', async () => {
+        const at = new Date(Date.now() - 24 * 60 * 60_000).toISOString()
+        const { supabase } = wireBokioCopyStore([BOKIO_CREDITED, { ...BOKIO_CREDIT, invoice_number: '1042' }], {
+          [BOKIO_ACCOUNT]: { 'bokio-inv-guid': { status: 400, code: 'operation-not-allowed', message: null, at } },
+        })
+
+        const result = await run(supabase)
+
+        expect(mockBokioSalesDocumentPdf).toHaveBeenCalledTimes(1)
+        expect(mockBokioSalesDocumentPdf).toHaveBeenCalledWith(expect.anything(), 'bokio-token', 'bokio-co', 'bokio-cn-guid', true)
+        expect(result.customerInvoicePdfs).toMatchObject({ scanned: 2, invoiceOnly: 1, failed: 1, refused: 1 })
+      })
     })
 
     it('stops the sweep at a token Bokio no longer accepts', async () => {

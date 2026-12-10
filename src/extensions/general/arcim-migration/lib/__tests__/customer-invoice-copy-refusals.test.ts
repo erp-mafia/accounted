@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { BokioApiError } from '@/lib/providers/bokio/client'
 import { FortnoxApiError } from '@/lib/providers/fortnox/client'
 import {
   COPY_REFUSAL_RETRY_AFTER_MS,
@@ -67,9 +68,35 @@ describe('permanentCopyRefusal', () => {
     expect(permanentCopyRefusal(new FortnoxApiError('x', status), NOW)).toBeNull()
   })
 
-  it('is not final for anything that is not a Fortnox answer', () => {
+  it('is not final for anything that is not a provider answer', () => {
     expect(permanentCopyRefusal(new Error('CUSTOMER_INVOICE_PREVIEW_NOT_PDF'), NOW)).toBeNull()
     expect(permanentCopyRefusal(new DOMException('timeout', 'TimeoutError'), NOW)).toBeNull()
+  })
+
+  // Bokio's documented answer for a sales document that is not in published
+  // status, such as a credited invoice (docs.bokio.se/reference/download-invoice).
+  const bokioNotPublished = () =>
+    new BokioApiError(
+      'Bokio API error: 400 Bad Request',
+      400,
+      JSON.stringify({
+        code: 'operation-not-allowed',
+        message: 'The invoice must be in a published status to download',
+        bokioErrorId: '9b408943-7a1e-47ac-85a7-ac52b2c210d3',
+      }),
+    )
+
+  it("keeps Bokio's status and code for an invoice it will not render, never its free text", () => {
+    expect(permanentCopyRefusal(bokioNotPublished(), NOW)).toEqual({
+      status: 400,
+      code: 'operation-not-allowed',
+      message: null,
+      at: '2026-11-13T02:00:00.000Z',
+    })
+  })
+
+  it.each([401, 408, 425, 429, 500, 503])('is not final for a Bokio %i either', (status) => {
+    expect(permanentCopyRefusal(new BokioApiError('x', status), NOW)).toBeNull()
   })
 })
 

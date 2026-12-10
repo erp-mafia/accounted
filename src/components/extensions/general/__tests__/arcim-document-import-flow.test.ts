@@ -960,9 +960,11 @@ describe('the latest run under its connection (crm#1410)', () => {
     const failedSamples = [
       { uploadId: 'f-1', kind: 'voucher' as const, label: 'A12', date: '2021-03-01', journalEntryId: 'je-1' },
       { uploadId: 'f-2', kind: 'customer_invoice' as const, label: '1001', date: '', journalEntryId: null },
+      // A copy the provider will not hand out keeps saying so, for the page to say to keep it from there.
+      { uploadId: 'ci:f-3', kind: 'customer_invoice' as const, label: '1042', date: '', journalEntryId: null, refused: true as const },
     ]
 
-    expect(documentImportRunNote({ ...run, failed: 2, failedSamples })).toMatchObject({ failed: 2, failedSamples })
+    expect(documentImportRunNote({ ...run, failed: 3, failedSamples })).toMatchObject({ failed: 3, failedSamples })
   })
 
   it('names each source the provider held back once, whatever scopes it refused', () => {
