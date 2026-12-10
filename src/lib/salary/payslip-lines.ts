@@ -66,7 +66,7 @@ import { validateVacationCategoryLine } from '@/lib/salary/vacation-category'
 import { roundOre } from '@/lib/money'
 import { isCalculatedLine, isCalculatedLineType } from '@/lib/salary/calculated-line-items'
 import { invalidateRunCalculation } from '@/lib/salary/invalidate-calculation'
-import { isBaseSalaryDisplayLine, isBaseSalaryLineType, payslipLineFlags } from '@/lib/salary/line-item-roles'
+import { isBaseSalaryDisplayLine, isBaseSalaryLineType, isDeductionLineType, payslipLineFlags } from '@/lib/salary/line-item-roles'
 import { RUN_COMPUTED_TAX_ACCOUNT_MESSAGE, isRunComputedTaxAccount } from '@/lib/salary/line-account-override'
 import { recordVariableVacationPayKollektivavtal } from '@/lib/salary/sammaloneregeln-kollektivavtal-record'
 import { GIVEN_VACATION_DEDUCTION_MESSAGE, isExternalPayLinesRun } from '@/lib/salary/external-pay-lines'
@@ -143,7 +143,16 @@ async function resolveCreateInput(
   if (payType.data) {
     const applied = applyPayTypeToLine(fields, payType.data)
     if (!applied.ok) return applied
-    return { ok: true, data: applied.data }
+    // A line that names a pay type and sends a quantity but no amount (a
+    // time system's "OB1, 12 h") is priced at quantity x à-pris, the pay
+    // type's price unless the line gives its own, as the add-line dialog
+    // prices it (manual-payslip-lines.ts): a deduction is stored negative.
+    const line = applied.data
+    if (line.amount === undefined && typeof line.quantity === 'number' && typeof line.unit_price === 'number') {
+      const product = line.quantity * line.unit_price
+      line.amount = isDeductionLineType(line.item_type) ? -roundOre(Math.abs(product)) : roundOre(product)
+    }
+    return { ok: true, data: line }
   }
   if (fields.item_type === undefined) {
     return {
@@ -587,6 +596,27 @@ async function storedVariableVacationPayMark(
   return { ok: true, data: (data as { settles_variable_vacation_pay?: boolean } | null)?.settles_variable_vacation_pay === true }
 }
 
+/**
+ * The pay type a stored line names, or null. Read with every column, like
+ * storedVariableVacationPayMark, so it needs no column that may not exist yet.
+ */
+async function storedPayTypeId(
+  supabase: SupabaseClient,
+  companyId: string,
+  lineId: string,
+): Promise<PayslipLineResult<string | null>> {
+  const { data, error } = await supabase
+    .from('salary_line_items')
+    .select('*')
+    .eq('id', lineId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (error) {
+    return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
+  }
+  return { ok: true, data: (data as { pay_type_id?: string | null } | null)?.pay_type_id ?? null }
+}
+
 export async function updatePayslipLine(
   supabase: SupabaseClient,
   args: {
@@ -667,13 +697,17 @@ export async function updatePayslipLine(
     updates.account_number = null
   }
   // A line retyped by hand is no longer its pay type's: the type and the pay
-  // type it names never disagree.
+  // type it names never disagree. Cleared only on a line that names one, read
+  // with every column, so a retype names no column that is absent until
+  // migration 20261209170000 is applied.
   if (
     updates.item_type !== undefined &&
     updates.item_type !== loaded.data.line.item_type &&
     patch.pay_type_id === undefined
   ) {
-    updates.pay_type_id = null
+    const stored = await storedPayTypeId(supabase, args.companyId, args.lineId)
+    if (!stored.ok) return stored
+    if (stored.data) updates.pay_type_id = null
   }
   if (typeof updates.amount === 'number') {
     updates.amount = roundOre(updates.amount)

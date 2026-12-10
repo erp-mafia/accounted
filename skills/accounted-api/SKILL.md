@@ -673,7 +673,7 @@ POST /companies/{companyId}/webshop-orders/book-day : Book a store's orders and 
 GET /companies/{companyId}/webshop-orders/oss-underlag : Underlag for the OSS declaration (unionsordningen): a quarter's sales to consumers in other EU countries, per country and VAT rate, in euro [scope:reports:read risk:low idempotent]
 ```
 
-### Employees (35)
+### Employees (38)
 
 Full detail: [references/employees.md](references/employees.md)
 
@@ -705,6 +705,9 @@ GET /companies/{companyId}/mileage-trips : List körjournal trips (mileage log) 
 POST /companies/{companyId}/mileage-trips : Log a körjournal trip (mileage log entry) [scope:payroll:write risk:low idempotent dry-run]
 POST /companies/{companyId}/mileage-trips/book : Book milersättning for a period: every draft körjournal trip in it as one verifikat [scope:bookkeeping:write risk:medium idempotent dry-run]
 GET /companies/{companyId}/salary/fora-report : The Fora monthly report for a payment month: each coded worker, their FOK code and the pay Fora is told about [scope:payroll:read risk:low idempotent]
+GET /companies/{companyId}/salary/pay-types : List the company pay types (löneartsregister) [scope:payroll:read risk:low idempotent]
+POST /companies/{companyId}/salary/pay-types : Create a company pay type (löneart) [scope:payroll:write risk:low idempotent dry-run reversible]
+PATCH /companies/{companyId}/salary/pay-types/{id} : Update a company pay type [scope:payroll:write risk:low idempotent dry-run reversible]
 GET /companies/{companyId}/salary/premium-rules : List OB and overtime premium rules [scope:payroll:read risk:low idempotent]
 POST /companies/{companyId}/salary/premium-rules : Create an OB or overtime premium rule [scope:payroll:write risk:low idempotent dry-run reversible]
 PATCH /companies/{companyId}/salary/premium-rules/{id} : Update an OB or overtime premium rule [scope:payroll:write risk:low idempotent dry-run reversible]

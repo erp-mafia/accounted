@@ -2345,6 +2345,242 @@ Example response `200`:
 
 ---
 
+### `GET /api/v1/companies/{companyId}/salary/pay-types`
+
+**List the company pay types (löneartsregister).**
+`scope:payroll:read · risk:low · idempotent`
+
+Returns the company's own pay types by code: each a code and a name over one payslip line type, with an optional account and default unit price. A payslip line names one by pay_type_code or pay_type_id. Active pay types only unless include_inactive is true.
+
+**Use when:** You map another system's pay codes (a time or HR system) to Accounted, or you need the code to send on a payslip line.
+**Do not use for:** The lines of a salary run (accounted_get_salary_run). OB and övertid rules that price worked hours (the premium rules).
+
+**Pitfalls:**
+- What a line does to the pay (tax, avgifter, the AGI field, semestergrundande) follows item_type, never the pay type: a pay type has no flags of its own.
+- Codes are compared without regard to case: "ob1" and "OB1" are the same pay type.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `include_inactive` | query | `boolean \| "true" \| "false"` | no | true also lists switched-off pay types. Default: active only. |
+
+Response `200`:
+```ts
+{
+  data: {
+    pay_types: { code: string, name: string, item_type: "monthly_salary" | "hourly_salary" | "overtime" | "overtime_50" | "overtime_100" | "ob_weekday_evening" | "ob_weekend" | "ob_night" | "ob_holiday" | "bonus" | "commission" | "gross_deduction_pension" | "gross_deduction_other" | "benefit_car" | "benefit_housing" | "benefit_meals" | "benefit_wellness" | "benefit_bike" | "benefit_other" | "sick_karens" | "sick_day2_14" | "sick_day15_plus" | "vab" | "parental_leave" | "vacation" | "semesterersattning" | "traktamente_taxfree" | "traktamente_taxable" | "mileage_taxfree" | "mileage_taxable" | "expense_reimbursement" | "net_deduction_advance" | "net_deduction_union" | "net_deduction_benefit_payment" | "net_deduction_other" | "correction" | "other", account_number: string | null, default_unit_price: number | null, is_active: boolean, pay_type_id: string, created_at: string, updated_at: string }[]
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "pay_types": [
+      {
+        "pay_type_id": "7d2e…",
+        "code": "OB1",
+        "name": "OB kväll",
+        "item_type": "ob_weekday_evening",
+        "account_number": null,
+        "default_unit_price": 38.5,
+        "is_active": true,
+        "created_at": "2026-12-09T08:00:00Z",
+        "updated_at": "2026-12-09T08:00:00Z"
+      }
+    ]
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `POST /api/v1/companies/{companyId}/salary/pay-types`
+
+**Create a company pay type (löneart).**
+`scope:payroll:write · risk:low · idempotent · dry-run · reversible`
+
+Adds a pay type: a code (what another system sends), a name for the payslip, the payslip line type it is built on, and optionally an account (active in the chart, never 2710-2739) and a default unit price. The code never changes and is unique in the company whatever its case. Dry-runnable: the preview is the row as it would be stored.
+
+**Use when:** A time or HR system sends its own pay codes, or the company wants named lines (OB kväll, Jourtillägg) with their own account on the payslip.
+**Do not use for:** A one-off line on one payslip (accounted_add_payslip_line). OB and övertid rules that price worked hours (the premium rules).
+
+**Pitfalls:**
+- What a line does to the pay (tax, avgifter, the AGI field, semestergrundande) follows item_type, never the pay type: a pay type has no flags of its own.
+- A pay type built on a type the calculation derives (sick_*, vab, parental_leave, overtime_50, overtime_100, ob_*) is refused on an ordinary run's lines (SALARY_LINE_CALCULATED), as that type is.
+- A payslip line copies the pay type's type, name, account and price when it is added: a later change reaches only lines added afterwards, never a booked run.
+- A code that exists already, in any case, answers 409 PAY_TYPE_CODE_TAKEN with details.pay_type_id.
+- An account that is not active in the chart, or one in 2710-2739, answers VALIDATION_ERROR on account_number.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+| `stage` | query | `string` | no | true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
+
+Request body:
+```ts
+{
+  code: string,
+  name: string,
+  item_type: "monthly_salary" | "hourly_salary" | "overtime" | "overtime_50" | "overtime_100" | "ob_weekday_evening" | "ob_weekend" | "ob_night" | "ob_holiday" | "bonus" | "commission" | "gross_deduction_pension" | "gross_deduction_other" | "benefit_car" | "benefit_housing" | "benefit_meals" | "benefit_wellness" | "benefit_bike" | "benefit_other" | "sick_karens" | "sick_day2_14" | "sick_day15_plus" | "vab" | "parental_leave" | "vacation" | "semesterersattning" | "traktamente_taxfree" | "traktamente_taxable" | "mileage_taxfree" | "mileage_taxable" | "expense_reimbursement" | "net_deduction_advance" | "net_deduction_union" | "net_deduction_benefit_payment" | "net_deduction_other" | "correction" | "other",
+  account_number?: string | null,
+  default_unit_price?: number | null,
+  is_active?: boolean
+}
+```
+
+Example request:
+```json
+{
+  "code": "OB1",
+  "name": "OB kväll",
+  "item_type": "ob_weekday_evening",
+  "default_unit_price": 38.5
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    pay_type: { code: string, name: string, item_type: "monthly_salary" | "hourly_salary" | "overtime" | "overtime_50" | "overtime_100" | "ob_weekday_evening" | "ob_weekend" | "ob_night" | "ob_holiday" | "bonus" | "commission" | "gross_deduction_pension" | "gross_deduction_other" | "benefit_car" | "benefit_housing" | "benefit_meals" | "benefit_wellness" | "benefit_bike" | "benefit_other" | "sick_karens" | "sick_day2_14" | "sick_day15_plus" | "vab" | "parental_leave" | "vacation" | "semesterersattning" | "traktamente_taxfree" | "traktamente_taxable" | "mileage_taxfree" | "mileage_taxable" | "expense_reimbursement" | "net_deduction_advance" | "net_deduction_union" | "net_deduction_benefit_payment" | "net_deduction_other" | "correction" | "other", account_number: string | null, default_unit_price: number | null, is_active: boolean, pay_type_id: string, created_at: string, updated_at: string }
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "pay_type": {
+      "pay_type_id": "7d2e…",
+      "code": "OB1",
+      "name": "OB kväll",
+      "item_type": "ob_weekday_evening",
+      "account_number": null,
+      "default_unit_price": 38.5,
+      "is_active": true,
+      "created_at": "2026-12-09T08:00:00Z",
+      "updated_at": "2026-12-09T08:00:00Z"
+    }
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `PATCH /api/v1/companies/{companyId}/salary/pay-types/{id}`
+
+**Update a company pay type.**
+`scope:payroll:write · risk:low · idempotent · dry-run · reversible`
+
+Changes a pay type's name, account, default unit price or active switch (is_active false switches it off; it is never deleted), or its line type while no payslip line uses it. The code never changes. Dry-runnable: the preview is the merged row.
+
+**Use when:** The payslip name or account of a pay type changes, or a pay type is no longer used (switch it off).
+**Do not use for:** A new code: create a new pay type and switch the old one off.
+
+**Pitfalls:**
+- A payslip line copies the pay type's type, name, account and price when it is added: a later change reaches only lines added afterwards, never a booked run.
+- Changing item_type once a payslip line uses the pay type answers 409 PAY_TYPE_IN_USE.
+- A switched-off pay type cannot be named on a new line (PAY_TYPE_INACTIVE); lines that already name it keep it.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+| `stage` | query | `string` | no | true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
+
+Request body:
+```ts
+{
+  name?: string,
+  item_type?: "monthly_salary" | "hourly_salary" | "overtime" | "overtime_50" | "overtime_100" | "ob_weekday_evening" | "ob_weekend" | "ob_night" | "ob_holiday" | "bonus" | "commission" | "gross_deduction_pension" | "gross_deduction_other" | "benefit_car" | "benefit_housing" | "benefit_meals" | "benefit_wellness" | "benefit_bike" | "benefit_other" | "sick_karens" | "sick_day2_14" | "sick_day15_plus" | "vab" | "parental_leave" | "vacation" | "semesterersattning" | "traktamente_taxfree" | "traktamente_taxable" | "mileage_taxfree" | "mileage_taxable" | "expense_reimbursement" | "net_deduction_advance" | "net_deduction_union" | "net_deduction_benefit_payment" | "net_deduction_other" | "correction" | "other",
+  account_number?: string | null,
+  default_unit_price?: number | null,
+  is_active?: boolean
+}
+```
+
+Example request:
+```json
+{
+  "pay_type_id": "7d2e…",
+  "name": "OB kväll (Handels)"
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    pay_type: { code: string, name: string, item_type: "monthly_salary" | "hourly_salary" | "overtime" | "overtime_50" | "overtime_100" | "ob_weekday_evening" | "ob_weekend" | "ob_night" | "ob_holiday" | "bonus" | "commission" | "gross_deduction_pension" | "gross_deduction_other" | "benefit_car" | "benefit_housing" | "benefit_meals" | "benefit_wellness" | "benefit_bike" | "benefit_other" | "sick_karens" | "sick_day2_14" | "sick_day15_plus" | "vab" | "parental_leave" | "vacation" | "semesterersattning" | "traktamente_taxfree" | "traktamente_taxable" | "mileage_taxfree" | "mileage_taxable" | "expense_reimbursement" | "net_deduction_advance" | "net_deduction_union" | "net_deduction_benefit_payment" | "net_deduction_other" | "correction" | "other", account_number: string | null, default_unit_price: number | null, is_active: boolean, pay_type_id: string, created_at: string, updated_at: string }
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "pay_type": {
+      "pay_type_id": "7d2e…",
+      "code": "OB1",
+      "name": "OB kväll (Handels)",
+      "item_type": "ob_weekday_evening",
+      "account_number": null,
+      "default_unit_price": 38.5,
+      "is_active": true,
+      "created_at": "2026-12-09T08:00:00Z",
+      "updated_at": "2026-12-09T08:00:00Z"
+    }
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `GET /api/v1/companies/{companyId}/salary/premium-rules`
 
 **List OB and overtime premium rules.**

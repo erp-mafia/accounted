@@ -6380,7 +6380,8 @@ export const CreateSalaryLineItemSchema = z.object({
   description: z.string().min(1).max(500).optional(),
   // A company pay type (lib/salary/pay-types.ts), by id (the app) or by its
   // code (another system): it gives the item_type and defaults description,
-  // account_number and unit_price. Active pay types only.
+  // account_number and unit_price; with a quantity and no amount the line is
+  // priced at quantity x unit_price (payslip-lines.ts). Active pay types only.
   pay_type_id: uuid.optional(),
   pay_type_code: SalaryPayTypeCodeSchema.optional(),
   quantity: z.number().optional(),
