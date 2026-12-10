@@ -44,7 +44,7 @@ export function ExecuteStep({ periodName, isRunning, error, bolagsskattMissing, 
           </p>
           <ul className="text-sm space-y-2 list-disc pl-5 text-muted-foreground">
             <li>Kursrevaluering bokas för öppna poster i utländsk valuta (om relevant)</li>
-            <li>Bokslutsverifikationen skapas och nollställer klass 3-8</li>
+            <li>Bokslutsverifikationen skapas och bokför årets resultat på 8999 mot eget kapital</li>
             <li>Perioden låses och stängs (oåterkalleligt enligt BFL)</li>
             <li>En ny räkenskapsperiod skapas och får ingående balanser från balansräkningen</li>
             <li>IB/UB-kontinuitet verifieras</li>

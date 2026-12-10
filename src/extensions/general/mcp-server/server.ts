@@ -27072,7 +27072,7 @@ export const tools: McpTool[] = [
           closing_account: closing,
           closing_account_name: closingName,
           result_appropriation: omforing,
-          will: `zero result accounts into ${closing} ${closingName}, lock period, close period, create next period, generate opening balances${omforingWill}`,
+          will: `book årets resultat on 8999 against ${closing} ${closingName} (the result accounts keep their balances), lock period, close period, create next period, generate opening balances${omforingWill}`,
         },
         actor,
         next: {

@@ -15,6 +15,15 @@ export function isAretsResultatAccount(account: string): boolean {
 }
 
 /**
+ * BAS 8999 Årets resultat: the account the year-end closing entry books the
+ * year's result through, against the legal form's closing account (Dr 8999 /
+ * Cr 2099 for an aktiebolag's profit). The result accounts 3000-8989 keep
+ * their balances, so the huvudbok and the resultaträkning show the same
+ * figures after the close.
+ */
+export const ARETS_RESULTAT_CLOSING_ACCOUNT = '8999'
+
+/**
  * Whether a BAS account is one a bokslut books to: 88xx bokslutsdispositioner
  * (periodiseringsfond, överavskrivningar), 89xx skatt och årets resultat, or
  * the legal form's result account (`resultAccount`, 2099 for an aktiebolag,

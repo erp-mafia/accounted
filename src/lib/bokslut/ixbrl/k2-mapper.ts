@@ -49,7 +49,8 @@ export interface TrialBalanceRowLike {
 
 /**
  * Per-year trial balance pair. The year-end closing entry (source_type
- * 'year_end') zeroes every class 3-8 account into 2099, so a single TB can
+ * 'year_end') books the year's result through 8999 into 2099 (a closing from
+ * an earlier version zeroed every class 3-8 account), so a single TB can
  * never serve both statements:
  *   - `full` (including the closing entry) carries the booked 2099 and the
  *     correct equity: it drives the BR concepts.
@@ -1032,8 +1033,9 @@ function sumConcepts(
  * Map current + previous trial balance pairs onto the K2 risbs posts.
  *
  * RR concepts come from the pre-closing TB (year-end closing excluded: the
- * closing entry zeroes class 3-8); BR concepts come from the full TB (the
- * closing entry books 2099). See TrialBalancePair.
+ * closing entry books the result through 8999, or a closing from an earlier
+ * version zeroed class 3-8); BR concepts come from the full TB (the closing
+ * entry books 2099). See TrialBalancePair.
  *
  * The current year must be closed in the books: an unbooked result is
  * reported, never filled in. Only a year the caller marks as still open

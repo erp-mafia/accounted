@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Year-end: the closing entry books årets resultat through 8999 (2026-12)
+
+- **Behaviour change: \`POST /fiscal-periods/{id}/year-end\` posts a two-line closing entry, debit \`8999\` Årets resultat and credit \`2099\` (aktiebolag) or \`2010\` (enskild firma) for a profit, the reverse for a loss** (2026-12-10). Before, the closing entry zeroed every class 3-8 account against the equity account, so the huvudbok showed zero closing balances while the resultaträkning showed the year's figures. The result accounts now keep their balances, class 3-8 still nets to zero (through 8999), and the balance sheet, the opening balances and the årsredovisning are unchanged. A year whose result accounts already net to zero, for example because the result was moved to equity by hand, answers \`409 YEAR_END_RESULT_ZERO\`: reverse that verifikat and run year-end again. Years closed before this keep their closing entry. The API version date is unchanged.
+
 ### Bank feed: a scope for the signatory link alone (2026-12)
 
 - **New: scope \`transactions:bank_invite\`** (2026-12-10). It opens \`POST /bank-feed/invites\` and the MCP tool \`gnubok_bank_feed_connect_link\`, the link where the firmatecknare connects, switches or renews the bank with BankID, and nothing else: a key holding only it cannot categorise, ignore, match, sync or disconnect anything. \`transactions:write\` includes it, so every key that created invites keeps doing so. The key's user must still be an owner or admin of the company. The scope stages over MCP like the write scope, so it and \`pending_operations:approve\` on one key is a segregation-of-duties conflict. Additive; the API version date is unchanged.

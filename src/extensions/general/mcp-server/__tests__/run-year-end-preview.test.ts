@@ -82,14 +82,14 @@ describe('gnubok_run_year_end: form-aware preview', () => {
     expect(result.staged).toBe(true)
     expect(result.preview.closing_account).toBe('2069')
     expect(result.preview.closing_account_name).toBe('Årets resultat')
-    expect(String(result.preview.will)).toMatch(/into 2069 Årets resultat/)
+    expect(String(result.preview.will)).toMatch(/on 8999 against 2069 Årets resultat/)
     expect(String(result.preview.will)).not.toContain('2099')
   })
 
   it('still names 2099 for an aktiebolag', async () => {
     const result = await stageFor('aktiebolag')
     expect(result.preview.closing_account).toBe('2099')
-    expect(String(result.preview.will)).toMatch(/into 2099/)
+    expect(String(result.preview.will)).toMatch(/on 8999 against 2099/)
   })
 
   it('refuses to stage when the company form is unknown instead of defaulting it', async () => {

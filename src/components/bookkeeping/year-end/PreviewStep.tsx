@@ -167,7 +167,7 @@ export function PreviewStep({ preview, isLoading, error, onRetry, onBack, onCont
           <div className="h-px flex-1 bg-border/60" />
         </div>
         <p className="px-1 pb-2 text-xs leading-5 text-muted-foreground">
-          {preview.closingLines.length} kontorader. Nollställer klass 3-8 mot {preview.closingAccount}.
+          Bokför årets resultat på 8999 mot {preview.closingAccount}. Resultatkontona behåller sina saldon, så huvudboken och resultaträkningen visar samma belopp.
         </p>
         {/* Swedish in both locales: the year-end wizard is a statutory surface. */}
         <VoucherLinesTable

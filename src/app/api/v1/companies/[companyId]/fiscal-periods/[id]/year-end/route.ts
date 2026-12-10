@@ -2,7 +2,7 @@
  * POST /api/v1/companies/{companyId}/fiscal-periods/{id}/year-end
  *
  * Executes year-end closing for a fiscal period: runs currency revaluation,
- * posts the closing entry (zeroes class 3-8 onto årets resultat: 2099 for AB, eget kapital range 2010-2019 for EF).
+ * posts the closing entry (books årets resultat on 8999 against 2099 for AB, eget kapital range 2010-2019 for EF).
  * Wraps lib/core/bookkeeping/year-end-service.executeYearEndClosing.
  *
  * Records an operation row and returns 202 + operation_id; callers poll
@@ -39,7 +39,7 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/fiscal-periods/:id/year-end',
   summary: 'Execute year-end closing (currency revaluation + closing entry).',
   description:
-    'Async-operation endpoint. Runs the year-end closing flow: currency revaluation (FX gains/losses to 3960/7960), then posts the closing entry that zeroes class 3-8 onto årets resultat (2099 for AB, the relevant eget-kapital account in the 2010-2019 range for enskild firma: the engine resolves which based on company.entity_type). It then locks and closes the period and posts the next year\'s opening balances itself. Returns 202 with operation_id: poll GET /api/v1/operations/{id}; the period.year_closed webhook fires when the closing completes.',
+    'Async-operation endpoint. Runs the year-end closing flow: currency revaluation (FX gains/losses to 3960/7960), then posts the closing entry that books årets resultat on 8999 against the equity account (2099 for AB, the relevant eget-kapital account in the 2010-2019 range for enskild firma: the engine resolves which based on company.entity_type); the result accounts keep their balances. It then locks and closes the period and posts the next year\'s opening balances itself. Returns 202 with operation_id: poll GET /api/v1/operations/{id}; the period.year_closed webhook fires when the closing completes.',
   useWhen:
     'The period has ended and GET /compliance/check?type=year_end_readiness passes. Run it on an UNLOCKED period: it posts the closing entry, then locks and closes the period and generates the next year\'s IB itself, so there is no separate /lock, /close or /opening-balances step.',
   doNotUseFor:

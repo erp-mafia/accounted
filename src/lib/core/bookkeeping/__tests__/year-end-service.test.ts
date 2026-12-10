@@ -1960,14 +1960,65 @@ describe('previewYearEndClosing', () => {
     expect(generateIncomeStatement).not.toHaveBeenCalled()
     expect(preview.closingAccount).toBe('2099')
     expect(preview.closingAccountName).toBe('Årets resultat')
-    expect(preview.closingLines.length).toBeGreaterThanOrEqual(3)
     expect(preview.resultAccountSummary).toHaveLength(3)
 
-    // Profit: the 2099 line is a credit equal to netResult.
-    const closingLine2099 = preview.closingLines.find((l) => l.account_number === '2099')
-    expect(closingLine2099).toBeDefined()
-    expect(closingLine2099?.debit_amount).toBe(0)
-    expect(closingLine2099?.credit_amount).toBe(preview.netResult)
+    // Profit: one resultatavslut, Dr 8999 / Cr 2099 for netResult. The result
+    // accounts themselves are not closed, so the huvudbok keeps their
+    // balances and agrees with the resultaträkning.
+    expect(preview.closingLines).toEqual([
+      { account_number: '8999', debit_amount: 150000, credit_amount: 0, line_description: 'Årets resultat' },
+      { account_number: '2099', debit_amount: 0, credit_amount: 150000, line_description: 'Årets resultat → Årets resultat' },
+    ])
+    expect(preview.closingLines.some((l) => ['3001', '5010', '6570'].includes(l.account_number))).toBe(false)
+  })
+
+  it('books a loss as Cr 8999 / Dr the closing account', async () => {
+    results = [
+      { data: { entity_type: 'enskild_firma' }, error: null },
+      { data: { period_end: '2024-12-31' }, error: null },
+    ]
+    vi.mocked(generateTrialBalance).mockResolvedValue({
+      rows: [
+        { account_number: '3001', account_name: 'Tjänsteintäkter', account_class: 3, closing_debit: 0, closing_credit: 40000.1 },
+        { account_number: '5010', account_name: 'Lokalhyra', account_class: 5, closing_debit: 52000.35, closing_credit: 0 },
+      ],
+      isBalanced: true,
+      totalDebit: 52000.35,
+      totalCredit: 40000.1,
+    } as never)
+
+    const preview = await previewYearEndClosing(makeClient() as never, 'company-1', 'user-1', 'fp-1')
+
+    expect(preview.netResult).toBe(-12000.25)
+    expect(preview.closingAccount).toBe('2010')
+    expect(preview.closingLines).toEqual([
+      { account_number: '8999', debit_amount: 0, credit_amount: 12000.25, line_description: 'Årets resultat' },
+      expect.objectContaining({ account_number: '2010', debit_amount: 12000.25, credit_amount: 0 }),
+    ])
+  })
+
+  it('books nothing when the result was already moved to equity by hand through 8999', async () => {
+    results = [
+      { data: { entity_type: 'aktiebolag' }, error: null },
+      { data: { period_end: '2024-12-31' }, error: null },
+    ]
+    vi.mocked(generateTrialBalance).mockResolvedValue({
+      rows: [
+        { account_number: '3001', account_name: 'Tjänsteintäkter', account_class: 3, closing_debit: 0, closing_credit: 500000 },
+        { account_number: '5010', account_name: 'Lokalhyra', account_class: 5, closing_debit: 350000, closing_credit: 0 },
+        { account_number: '8999', account_name: 'Årets resultat', account_class: 8, closing_debit: 150000, closing_credit: 0 },
+        { account_number: '2099', account_name: 'Årets resultat', account_class: 2, closing_debit: 0, closing_credit: 150000 },
+      ],
+      isBalanced: true,
+      totalDebit: 500000,
+      totalCredit: 650000,
+    } as never)
+
+    const preview = await previewYearEndClosing(makeClient() as never, 'company-1', 'user-1', 'fp-1')
+
+    expect(preview.netResult).toBe(0)
+    expect(preview.closingLines).toEqual([])
+    expect(preview.resultAccountSummary).toHaveLength(3)
   })
 
   it('includes year_end-tagged depreciation in netResult and matches the 2099 line (issue #766)', async () => {
