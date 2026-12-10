@@ -13,6 +13,8 @@ import { mapTrialBalancesToK2 } from '../../ixbrl/k2-mapper'
 import { buildBrRows, buildRrRows } from '../statement-rows'
 import { K3_CASH_FLOW_TAX_ALLOCATION_WARNING } from '../build-data'
 import { toK3Presentation } from '../k3-presentation'
+import { cashFlowKronor } from '../../ixbrl/k3-cash-flow-kronor'
+import { cashFlowYear } from '../../ixbrl/__tests__/cash-flow-fixtures'
 
 const eligibility: AnnualReportEligibilityResult = {
   k2_eligible: true,
@@ -436,6 +438,20 @@ describe('validateAnnualReportCompleteness', () => {
     expect(
       validateAnnualReportCompleteness(value).issues.map((issue) => issue.code),
     ).not.toContain('AR-K3-CASHFLOW-REQUIRED')
+  })
+
+  it('blocks the lock on an included K3 kassaflödesanalys that does not tie to likvida medel', () => {
+    const value = input('draft')
+    value.report.accounting_framework = 'k3'
+    const current = cashFlowYear({ start: '2025-01-01', end: '2025-12-31', ib: 100, ub: 120, lines: { rorelseresultat: 10 } })
+    const statement = { method: 'indirect' as const, current, previous: null, previous_status: 'no_previous_period' as const }
+    value.report.kassaflodesanalys = { period_start: '2025-01-01', period_end: '2025-12-31', statement, kronor: cashFlowKronor(statement) }
+    value.report.kassaflodesanalys_omission = { rule: 'allowed', requested: false, confirmed: false, omitted: false }
+    const result = validateAnnualReportCompleteness(value)
+    expect(result.ok).toBe(false)
+    expect(result.issues).toContainEqual(
+      expect.objectContaining({ code: 'AR-K3-CASHFLOW-NOT-RECONCILED', severity: 'error', section: 'statements' }),
+    )
   })
 
   it('requires the AGM decision and evidence dates at filing stage', () => {

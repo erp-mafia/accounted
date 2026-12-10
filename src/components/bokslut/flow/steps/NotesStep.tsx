@@ -201,7 +201,7 @@ export function NotesStep() {
 
   // Note 1's K3 principle paragraphs print after its text, own or generated:
   // the text edited here leaves them out (ownNoteText).
-  const paragraphs = principleParagraphs(report.k3_disclosures)
+  const paragraphs = principleParagraphs(report)
 
   // The editor closes once the text it held when the button was clicked is
   // saved. Text typed while the save ran stays open, for Klar to save. While

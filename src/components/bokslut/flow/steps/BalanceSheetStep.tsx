@@ -2,16 +2,24 @@
 
 import { useTranslations } from 'next-intl'
 import { formatCurrency } from '@/lib/utils'
+import { CASH_FLOW_ANSWERED_HERE, CashFlowSection } from '../CashFlowSection'
 import { useAnnualReportFlow } from '../flow-context'
 import { FlowFigures, FlowFooter, FlowOkLine, FlowSection, FlowStepHead, FlowStepIssues, FlowStepQuestions, type FlowFigure } from '../parts'
 import { StatementAccountsTable } from '../StatementAccounts'
+import { useFlowSave } from '../use-flow-save'
 
 const SOLIDITY = new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 0 })
 
-/** Steg 3: the balansräkning as it prints, both years, read-only. */
+/**
+ * Steg 3: the balansräkning as it prints, both years, read-only; under K3
+ * the kassaflödesanalys and the choice to leave it out (CashFlowSection).
+ */
 export function BalanceSheetStep() {
   const t = useTranslations('annualReportFlow')
   const { report, issues } = useAnnualReportFlow()
+  // The approval waits for a choice on its way (CashFlowSection).
+  const { saving } = useFlowSave({ failedTitle: t('balance_sheet.cash_flow.save_failed') })
+  const notAnsweredHere = (issue: { code: string }) => !CASH_FLOW_ANSWERED_HERE.has(issue.code)
   const br = report.balansrakning
   const year = report.fiscal_period.name
   const previousYear = report.previous_period?.name ?? null
@@ -51,8 +59,8 @@ export function BalanceSheetStep() {
     <div className="space-y-6">
       <FlowStepHead step="balance_sheet" lead={t('balance_sheet.lead', { date: report.fiscal_period.period_end })} />
       <FlowFigures figures={figures} />
-      <FlowStepIssues issues={issues.balance_sheet.deviations} />
-      <FlowStepQuestions step="balance_sheet" issues={issues.balance_sheet.questions} />
+      <FlowStepIssues issues={issues.balance_sheet.deviations.filter(notAnsweredHere)} />
+      <FlowStepQuestions step="balance_sheet" issues={issues.balance_sheet.questions.filter(notAnsweredHere)} />
       <FlowSection title={t('balance_sheet.assets')}>
         <StatementAccountsTable list="assets" rows={br.assets} currentYear={year} previousYear={previousYear} />
       </FlowSection>
@@ -60,7 +68,8 @@ export function BalanceSheetStep() {
         <StatementAccountsTable list="equity_liabilities" rows={br.equity_liabilities} currentYear={year} previousYear={previousYear} />
       </FlowSection>
       {balances ? <FlowOkLine>{t('balance_sheet.balances', { amount: formatCurrency(br.total_assets) })}</FlowOkLine> : null}
-      <FlowFooter step="balance_sheet" note={t('income_statement.footer_note')} />
+      <CashFlowSection />
+      <FlowFooter step="balance_sheet" note={t('income_statement.footer_note')} disabled={saving} />
     </div>
   )
 }

@@ -7,6 +7,7 @@ import {
   k3ContentsNotice,
 } from './build-data'
 import { cashFlowOmissionRule, resolveCashFlowOmission } from './cash-flow-omission'
+import { cashFlowPrinciples } from './cash-flow-content'
 import { cashFlowStatementRequirement, isEntityType, keepsShareRegister } from '@/lib/company/entity-type'
 import { isReliableFrameworkSource } from '@/lib/company/accounting-framework'
 import type { K3BuildContext } from './build-data'
@@ -136,27 +137,16 @@ export function applyCashFlowOmission(
     securitiesTradedOnRegulatedMarket: profile.securities_traded_on_regulated_market,
     formRequirement,
   })
-  // A mindre företag's K3 document carries no kassaflödesanalys: the
-  // statement is voluntary for it (ÅRL 2 kap. 1 §) and the generated one
-  // does not yet meet K3 kapitel 7, so it is left out rather than offered.
-  // A större företag (blocked as AR-K3-STORRE-UNSUPPORTED) keeps it, and so
-  // does a form that must always have one (a bostadsrättsförening, ÅRL 2 kap.
-  // 1 §): the rule is then 'forbidden' and the statement is never withheld.
-  const withheld = rule !== 'forbidden'
-  const omission = withheld
-    ? {
-        rule,
-        requested: report.disclosures.omit_kassaflodesanalys,
-        confirmed: report.disclosures.kassaflodesanalys_omission_confirmed,
-        omitted: true,
-        withheld: true,
-      }
-    : resolveCashFlowOmission({
-        rule,
-        requested: report.disclosures.omit_kassaflodesanalys,
-        confirmed: report.disclosures.kassaflodesanalys_omission_confirmed,
-        requiredByForm: formRequirement === 'always',
-      })
+  // A mindre företag chooses: the statement is voluntary for it (ÅRL 2 kap.
+  // 1 §), and one it gives follows K3 kapitel 7 (K3 7.1). A större företag
+  // and a form that must always have one (a bostadsrättsförening, ÅRL 2 kap.
+  // 1 §) keep it: the rule is then 'forbidden'.
+  const omission = resolveCashFlowOmission({
+    rule,
+    requested: report.disclosures.omit_kassaflodesanalys,
+    confirmed: report.disclosures.kassaflodesanalys_omission_confirmed,
+    requiredByForm: formRequirement === 'always',
+  })
   report.kassaflodesanalys_omission = omission
   if (omission.omitted) {
     delete report.kassaflodesanalys
@@ -224,7 +214,11 @@ const NOTES_AFTER_PRINCIPLES = new Set([
  * förvaltningsberättelse sections, the principle paragraphs (appended to
  * note 1, also after a user's own text for the note: the matrix answer is
  * where they are edited) and the notes. Notes are renumbered in document
- * order; nothing references a note by number.
+ * order; nothing references a note by number. The kassaflödesanalys's
+ * paragraph comes first among the principle paragraphs, when the document
+ * keeps the statement (applyCashFlowOmission runs before): it follows the
+ * statement, not an answer. flow/notes-questions.ts principleParagraphs
+ * lists the same paragraphs in the same order.
  */
 export function applyK3Disclosures(
   report: Awaited<ReturnType<typeof buildArsredovisningData>>,
@@ -255,7 +249,10 @@ export function applyK3Disclosures(
   // Each principle and note keeps the concept the iXBRL document tags it
   // with (Tillämpningsanvisning iXBRL §2.3.2: the most detailed concept).
   // A user's own text for note 1 is one part, of the general concept.
-  const principles = printed('principles').map((e) => ({ concept: e.concept, text: e.content as string }))
+  const principles = [
+    ...cashFlowPrinciples(report),
+    ...printed('principles').map((e) => ({ concept: e.concept, text: e.content as string })),
+  ]
   const notes = report.noter.map((note) => ({ ...note }))
   const principlesNote = notes.find((note) => note.key === 'redovisningsprinciper')
   if (principlesNote && principles.length > 0) {

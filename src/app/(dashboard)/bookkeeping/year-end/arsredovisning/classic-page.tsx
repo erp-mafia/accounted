@@ -945,7 +945,7 @@ export default function ArsredovisningPage() {
   // table. The save button below writes overrides; the URL stays clean.
   const pdfUrl = `/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/pdf`
   // The K3 principle paragraphs the report prints after note 1's text.
-  const notePrincipleParagraphs = principleParagraphs(data.k3_disclosures)
+  const notePrincipleParagraphs = principleParagraphs(data)
 
   // Only versions locked via "Lås version för underskrift" can be signed. An
   // empty "Låst version" select with no explanation was a dead end for a real
@@ -1523,16 +1523,7 @@ export default function ArsredovisningPage() {
                 />
               )}
 
-              {data.accounting_framework === 'k3' && data.kassaflodesanalys_omission?.withheld && (
-                <div className="pt-4 border-t-hairline space-y-3">
-                  <h3 className="font-sans text-xs font-medium text-muted-foreground">
-                    {tNotes('cashflow_title')}
-                  </h3>
-                  <p className="text-sm text-muted-foreground">{tNotes('cashflow_withheld')}</p>
-                </div>
-              )}
-
-              {data.accounting_framework === 'k3' && data.kassaflodesanalys_omission && !data.kassaflodesanalys_omission.withheld && (
+              {data.accounting_framework === 'k3' && data.kassaflodesanalys_omission && (
                 <div className="pt-4 border-t-hairline space-y-3">
                   <div className="flex items-center gap-2">
                     <h3 className="font-sans text-xs font-medium text-muted-foreground">

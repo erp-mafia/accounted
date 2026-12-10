@@ -12,7 +12,7 @@
  */
 import type { z } from 'zod'
 import { parseAmountInput } from '@/lib/money'
-import type { DisclosureEvaluation } from '../disclosures/types'
+import { cashFlowPrinciples } from '../cash-flow-content'
 import type { EditableNoteKey } from '../note-overrides'
 import { effectiveDisclosureTexts } from '../register-disclosures'
 import type { ArsredovisningData, NoteEntry } from '../types'
@@ -243,13 +243,17 @@ const PRINCIPLES_NOTE_KEY: EditableNoteKey = 'redovisningsprinciper'
 
 /**
  * The K3 principle paragraphs the report prints after note 1's text, own or
- * generated (applyK3Disclosures): they come from the K3 questions' answers
- * and are changed there, never in the note's own text.
+ * generated (applyK3Disclosures), in its order: the kassaflödesanalys's, then
+ * the K3 questions'. They follow the statement and the answers and are
+ * changed there, never in the note's own text.
  */
-export function principleParagraphs(evaluations: readonly DisclosureEvaluation[] | undefined): string[] {
-  return (evaluations ?? []).flatMap((evaluation) =>
-    evaluation.placement === 'principles' && evaluation.status === 'met' && evaluation.content ? [evaluation.content] : [],
-  )
+export function principleParagraphs(report: Pick<ArsredovisningData, 'k3_disclosures' | 'kassaflodesanalys'>): string[] {
+  return [
+    ...cashFlowPrinciples(report).map((part) => part.text),
+    ...(report.k3_disclosures ?? []).flatMap((evaluation) =>
+      evaluation.placement === 'principles' && evaluation.status === 'met' && evaluation.content ? [evaluation.content] : [],
+    ),
+  ]
 }
 
 /** A K3 note's text as the company may write over it. */
@@ -283,8 +287,10 @@ export function ownNoteText(note: NoteEntry, paragraphs: readonly string[]): Own
  * without the principle paragraphs printed after it (ownNoteText). A note not
  * offered for editing is left out.
  */
-export function ownNoteTexts(report: Pick<ArsredovisningData, 'noter' | 'k3_disclosures'>): Record<string, string> {
-  const paragraphs = principleParagraphs(report.k3_disclosures)
+export function ownNoteTexts(
+  report: Pick<ArsredovisningData, 'noter' | 'k3_disclosures' | 'kassaflodesanalys'>,
+): Record<string, string> {
+  const paragraphs = principleParagraphs(report)
   const texts: Record<string, string> = {}
   for (const note of report.noter) {
     const own = ownNoteText(note, paragraphs)

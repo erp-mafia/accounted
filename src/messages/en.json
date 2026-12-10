@@ -14349,13 +14349,14 @@
       "investering_finansiella": "Investments in financial fixed assets",
       "forsaljning_finansiella": "Sale and repayment of financial fixed assets",
       "forandring_kortfristiga_placeringar": "Change in short-term investments",
-      "forandring_sparrade_bankmedel": "Change in blocked bank funds",
       "kassaflode_investering": "Cash flow from investing activities",
       "upptagna_lan": "Borrowings",
       "amortering_lan": "Repayment of loans",
       "forandring_checkrakningskredit": "Change in overdraft facility",
       "nyemission": "New share issue",
       "erhallna_aktieagartillskott": "Shareholder contributions received",
+      "erhallna_koncernbidrag": "Group contributions received",
+      "lamnade_koncernbidrag": "Group contributions paid",
       "utbetald_utdelning": "Dividends paid",
       "kassaflode_finansiering": "Cash flow from financing activities",
       "arets_kassaflode": "Cash flow for the year",
@@ -16213,7 +16214,6 @@
     "cashflow_omit": "Omit cash flow statement",
     "cashflow_confirm": "I confirm that the company is not a larger company under ÅRL 1 kap. 3 §.",
     "cashflow_omitted_notice": "The document follows the K3 template: changes in equity as a separate statement and notes under K3. The cash flow statement is omitted as you chose.",
-    "cashflow_withheld": "The cash flow statement is not included: it is voluntary for a smaller company (ÅRL 2 kap. 1 §) and Accounted's cash flow statement does not yet meet K3 chapter 7.",
     "overview_tkr": "Show the multi-year overview in thousands of kronor (tkr)",
     "overview_tkr_hint": "Net sales and the result after financial items are rounded to whole thousands of kronor in the multi-year overview, both in the PDF and in the file submitted to Bolagsverket. The income statement, the balance sheet and the notes are always shown in whole kronor."
   },
@@ -16612,7 +16612,21 @@
       "figure_assets": "Total assets",
       "figure_equity": "Equity",
       "figure_solidity": "Equity ratio",
-      "balances": "The balance sheet balances: assets and equity and liabilities are both {amount}."
+      "balances": "The balance sheet balances: assets and equity and liabilities are both {amount}.",
+      "cash_flow": {
+        "title": "Cash flow statement",
+        "omitted": "The cash flow statement is left out of the annual report, as you chose.",
+        "missing": "The cash flow statement could not be calculated for the year: see the deviations above.",
+        "include_question": "Should the annual report include a cash flow statement?",
+        "include_help_allowed": "By the figures in Accounted the company is not a larger company, so the cash flow statement is voluntary (ÅRL 2 kap. 1 §). If it is included it must follow K3 chapter 7.",
+        "include_help_unknown": "Accounted cannot tell the size of the company: a comparative year is missing or the question about a regulated market is unanswered. The cash flow statement may be left out only if the company is not a larger company (ÅRL 2 kap. 1 §).",
+        "confirm_question": "Do you confirm that the company is not a larger company under ÅRL 1 kap. 3 §?",
+        "confirm_help": "Without the confirmation the cash flow statement stays in.",
+        "requested_not_honoured": "The choice to leave the cash flow statement out does not apply to the company, so it stays in.",
+        "withdraw": "Withdraw the choice",
+        "save_failed": "The choice could not be saved",
+        "saves_itself": "Saved as you go"
+      }
     },
     "tax": {
       "lead": "The tax was worked out and booked in the year-end closing. The same figures fill in the income tax return, which you file on the Income tax return page.",

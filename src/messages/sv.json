@@ -14349,13 +14349,14 @@
       "investering_finansiella": "Investeringar i finansiella anläggningstillgångar",
       "forsaljning_finansiella": "Försäljning och amortering av finansiella anläggningstillgångar",
       "forandring_kortfristiga_placeringar": "Förändring av kortfristiga placeringar",
-      "forandring_sparrade_bankmedel": "Förändring av spärrade bankmedel",
       "kassaflode_investering": "Kassaflöde från investeringsverksamheten",
       "upptagna_lan": "Upptagna lån",
       "amortering_lan": "Amortering av lån",
       "forandring_checkrakningskredit": "Förändring av checkräkningskredit",
       "nyemission": "Nyemission",
       "erhallna_aktieagartillskott": "Erhållna aktieägartillskott",
+      "erhallna_koncernbidrag": "Erhållna koncernbidrag",
+      "lamnade_koncernbidrag": "Lämnade koncernbidrag",
       "utbetald_utdelning": "Utbetald utdelning",
       "kassaflode_finansiering": "Kassaflöde från finansieringsverksamheten",
       "arets_kassaflode": "Årets kassaflöde",
@@ -16213,7 +16214,6 @@
     "cashflow_omit": "Utelämna kassaflödesanalys",
     "cashflow_confirm": "Jag bekräftar att bolaget inte är ett större företag enligt ÅRL 1 kap. 3 §.",
     "cashflow_omitted_notice": "Dokumentet följer K3-mallen: förändring av eget kapital som egen räkning och noter enligt K3. Kassaflödesanalysen är utelämnad enligt ert val.",
-    "cashflow_withheld": "Kassaflödesanalysen ingår inte: den är frivillig för ett mindre företag (ÅRL 2 kap. 1 §) och Accounteds kassaflödesanalys uppfyller ännu inte K3 kapitel 7.",
     "overview_tkr": "Visa flerårsöversikten i tusental kronor (tkr)",
     "overview_tkr_hint": "Nettoomsättning och resultat efter finansiella poster avrundas till hela tusental kronor i flerårsöversikten, både i PDF:en och i filen som lämnas till Bolagsverket. Resultaträkningen, balansräkningen och noterna visas alltid i hela kronor."
   },
@@ -16612,7 +16612,21 @@
       "figure_assets": "Summa tillgångar",
       "figure_equity": "Eget kapital",
       "figure_solidity": "Soliditet",
-      "balances": "Balansräkningen går ihop: tillgångarna och eget kapital och skulder är båda {amount}."
+      "balances": "Balansräkningen går ihop: tillgångarna och eget kapital och skulder är båda {amount}.",
+      "cash_flow": {
+        "title": "Kassaflödesanalys",
+        "omitted": "Kassaflödesanalysen ingår inte i årsredovisningen, enligt ert val.",
+        "missing": "Kassaflödesanalysen kunde inte beräknas för året: se avvikelserna ovan.",
+        "include_question": "Ska årsredovisningen ha en kassaflödesanalys?",
+        "include_help_allowed": "Enligt siffrorna i Accounted är bolaget inte ett större företag, så kassaflödesanalysen är frivillig (ÅRL 2 kap. 1 §). Tas den med ska den följa K3 kapitel 7.",
+        "include_help_unknown": "Accounted kan inte avgöra bolagets storlek: ett jämförelseår saknas eller frågan om reglerad marknad är obesvarad. Kassaflödesanalysen får utelämnas bara om bolaget inte är ett större företag (ÅRL 2 kap. 1 §).",
+        "confirm_question": "Bekräftar du att bolaget inte är ett större företag enligt ÅRL 1 kap. 3 §?",
+        "confirm_help": "Utan bekräftelsen ingår kassaflödesanalysen.",
+        "requested_not_honoured": "Valet att utelämna kassaflödesanalysen gäller inte för bolaget, så den ingår.",
+        "withdraw": "Ta bort valet",
+        "save_failed": "Valet kunde inte sparas",
+        "saves_itself": "Sparas direkt"
+      }
     },
     "tax": {
       "lead": "Skatten räknades fram och bokfördes i bokslutet. Samma siffror fyller i inkomstdeklarationen, som du lämnar på sidan Inkomstdeklaration.",

@@ -1,4 +1,5 @@
-import type { KassaflodesanalysReport } from '@/lib/reports/kassaflodesanalys'
+import type { KassaflodesanalysStatement } from '@/lib/reports/kassaflodesanalys-layout'
+import type { CashFlowKronor } from '@/lib/bokslut/ixbrl/k3-cash-flow-kronor'
 import type { EquitySpecification } from './equity-specification'
 import type { EquityMovementKind } from './equity-kinds'
 import type { DisclosureAnswers, DisclosureEvaluation, K3FirstYearStatus } from './disclosures/types'
@@ -129,11 +130,8 @@ export interface CashFlowOmissionState {
   confirmed: boolean
   /** Final outcome: the statement is left out of this document. */
   omitted: boolean
-  /** K3 mindre företag: left out by the product whatever the choice, until
-   *  the statement meets K3 kapitel 7 (model.ts applyCashFlowOmission). */
-  withheld?: boolean
   /** The form always carries the statement whatever its size (a
-   *  bostadsrättsförening, ÅRL 2 kap. 1 §): never withheld, never omitted. */
+   *  bostadsrättsförening, ÅRL 2 kap. 1 §): never omitted. */
   required_by_form?: boolean
 }
 
@@ -274,10 +272,11 @@ export interface ArsredovisningData {
     total_equity_liabilities_previous: number | null
   }
   noter: NoteEntry[]
-  /** K3-only: full kassaflödesanalys (indirect method) rendered as its own
-   *  PDF page. K2 omits this entirely (per BFNAR 2016:10 kassaflöde is not
-   *  required for K2 mindre företag). */
-  kassaflodesanalys?: KassaflodesAnalysisSummary
+  /** K3-only: the kassaflödesanalys (K3 kapitel 7, indirect method), a
+   *  statement of its own in the PDF and the iXBRL file. K2 omits this
+   *  entirely (per BFNAR 2016:10 kassaflöde is not required for K2 mindre
+   *  företag). */
+  kassaflodesanalys?: ArsredovisningKassaflodesanalys
   /** K3-only: the user's choice to leave the kassaflödesanalys out and
    *  whether the law lets this company do so. Set by
    *  buildCanonicalAnnualReport once the size classification is known;
@@ -390,9 +389,17 @@ export interface ArsredovisningData {
 }
 
 /**
- * Kassaflödesanalys carried in ArsredovisningData: the generator's report
- * without fiscal_period_id, which ArsredovisningData.fiscal_period already
- * holds. Derived from KassaflodesanalysReport so the two cannot drift: the K3
- * PDF renders every line the generator produces.
+ * The K3 kassaflödesanalys carried in ArsredovisningData: the chapter 7
+ * statement with its comparative year (lib/reports/kassaflodesanalys-
+ * statement.ts), and the same statement in whole kronor as the PDF, the iXBRL
+ * file and the flow print it (lib/bokslut/ixbrl/k3-cash-flow-kronor.ts). A
+ * version stored before the statement reached the årsredovisning carries the
+ * older summary report instead: read it through k3CashFlowInput
+ * (lib/bokslut/ixbrl/k3-adapters.ts), which takes both.
  */
-export type KassaflodesAnalysisSummary = Omit<KassaflodesanalysReport, 'fiscal_period_id'>
+export interface ArsredovisningKassaflodesanalys {
+  period_start: string
+  period_end: string
+  statement: KassaflodesanalysStatement
+  kronor: CashFlowKronor
+}

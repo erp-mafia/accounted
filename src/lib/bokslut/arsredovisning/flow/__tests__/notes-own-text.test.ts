@@ -6,6 +6,8 @@
  * them fails this test and not the printed årsredovisning.
  */
 import { describe, expect, it } from 'vitest'
+import { cashFlowKronor } from '@/lib/bokslut/ixbrl/k3-cash-flow-kronor'
+import { makeFullCashFlowStatement } from '@/lib/bokslut/ixbrl/__tests__/cash-flow-fixtures'
 import type { buildArsredovisningData, K3BuildContext } from '../../build-data'
 import { emptyAnnualReportProfile, type AnnualReportEligibilityResult } from '../../compliance-types'
 import type { DisclosureFacts } from '../../disclosures'
@@ -67,8 +69,15 @@ const context = (answers: K3BuildContext['answers']): K3BuildContext => ({
   previousYear: { fiscal_period_id: 'fp-2025', framework: 'k3', source: 'election', reliable: true },
 })
 
+const statement = makeFullCashFlowStatement()
+const WITH_CASH_FLOW = { period_start: '2025-01-01', period_end: '2025-12-31', statement, kronor: cashFlowKronor(statement) }
+
 /** The K3 report as the builder leaves it: own texts applied, then the matrix (build-data.ts, model.ts). */
-function built(ownTexts: Record<string, string>, answers: K3BuildContext['answers']): Report {
+function built(
+  ownTexts: Record<string, string>,
+  answers: K3BuildContext['answers'],
+  kassaflodesanalys: unknown = { rows: [] },
+): Report {
   const notes: NoteEntry[] = [
     { number: 1, title: 'Redovisnings- och värderingsprinciper', body: GENERATED },
     { number: 2, title: 'Medelantal anställda', body: '2' },
@@ -79,7 +88,7 @@ function built(ownTexts: Record<string, string>, answers: K3BuildContext['answer
     forvaltningsberattelse: { description: 'Konsultverksamhet.' },
     noter: applyNoteOverrides(notes, ownTexts),
     disclosures: { omit_kassaflodesanalys: false, kassaflodesanalys_omission_confirmed: false },
-    kassaflodesanalys: { rows: [] },
+    kassaflodesanalys,
     warnings: [],
   } as unknown as Report
   applyK3Disclosures(report, context(answers), eligibility, profile, 'not_first')
@@ -100,7 +109,7 @@ function principlesNote(report: Report): NoteEntry {
 describe('the text the own-text editor starts from', () => {
   it('is the generated text without the principle paragraphs printed after it', () => {
     const report = built({}, TWO_PARAGRAPHS)
-    const paragraphs = principleParagraphs(report.k3_disclosures)
+    const paragraphs = principleParagraphs(report)
     expect(paragraphs).toHaveLength(2)
     expect(principlesNote(report).body).not.toBe(GENERATED)
     expect(ownNoteText(principlesNote(report), paragraphs)).toEqual({ text: GENERATED, generated: GENERATED, own: false })
@@ -108,7 +117,7 @@ describe('the text the own-text editor starts from', () => {
 
   it('is the stored own text without the paragraphs, with the generated text to go back to', () => {
     const report = built({ redovisningsprinciper: 'Egen text om principerna.' }, TWO_PARAGRAPHS)
-    expect(ownNoteText(principlesNote(report), principleParagraphs(report.k3_disclosures))).toEqual({
+    expect(ownNoteText(principlesNote(report), principleParagraphs(report))).toEqual({
       text: 'Egen text om principerna.',
       generated: GENERATED,
       own: true,
@@ -117,21 +126,33 @@ describe('the text the own-text editor starts from', () => {
 
   it('is the whole text when no paragraph is printed after it', () => {
     const report = built({}, {})
-    const paragraphs = principleParagraphs(report.k3_disclosures)
+    const paragraphs = principleParagraphs(report)
     expect(paragraphs).toEqual([])
     expect(ownNoteText(principlesNote(report), paragraphs)?.text).toBe(GENERATED)
   })
 
   it('is not offered for a note without a key or a text that does not end with its paragraphs', () => {
     const report = built({}, TWO_PARAGRAPHS)
-    const paragraphs = principleParagraphs(report.k3_disclosures)
+    const paragraphs = principleParagraphs(report)
     expect(ownNoteText({ number: 2, title: 'Medelantal anställda', body: '2' }, paragraphs)).toBeNull()
     expect(ownNoteText({ ...principlesNote(report), body: GENERATED }, paragraphs)).toBeNull()
   })
 
+  it('leaves out the kassaflödesanalys paragraph printed first, when the document keeps the statement', () => {
+    const report = built({}, TWO_PARAGRAPHS, WITH_CASH_FLOW)
+    const paragraphs = principleParagraphs(report)
+    expect(paragraphs).toHaveLength(3)
+    expect(paragraphs[0]).toMatch(/^Kassaflödesanalys: Kassaflödesanalysen är upprättad enligt indirekt metod\./)
+    expect(principlesNote(report).body).toBe([GENERATED, ...paragraphs].join('\n\n'))
+    expect(ownNoteText(principlesNote(report), paragraphs)).toEqual({ text: GENERATED, generated: GENERATED, own: false })
+    const again = built({ redovisningsprinciper: `${GENERATED} Tillägg.` }, TWO_PARAGRAPHS, WITH_CASH_FLOW)
+    expect(principlesNote(again).body).toBe(principlesNote(report).body.replace(GENERATED, `${GENERATED} Tillägg.`))
+    expect(ownNoteTexts(again)).toEqual({ redovisningsprinciper: `${GENERATED} Tillägg.` })
+  })
+
   it('saved back unchanged prints the note as before, without the paragraphs twice', () => {
     const first = built({}, TWO_PARAGRAPHS)
-    const own = ownNoteText(principlesNote(first), principleParagraphs(first.k3_disclosures))
+    const own = ownNoteText(principlesNote(first), principleParagraphs(first))
     const again = built({ redovisningsprinciper: `${own?.text} Tillägg.` }, TWO_PARAGRAPHS)
     expect(principlesNote(again).body).toBe(principlesNote(first).body.replace(GENERATED, `${GENERATED} Tillägg.`))
   })
@@ -178,7 +199,7 @@ describe('the own texts the one-page view edits, several notes at a time', () =>
     )
     // A first own text, written over the generated one the editor shows.
     const generated = built({}, TWO_PARAGRAPHS)
-    const shown = ownNoteText(principlesNote(generated), principleParagraphs(generated.k3_disclosures))?.generated
+    const shown = ownNoteText(principlesNote(generated), principleParagraphs(generated))?.generated
     const first = editedNoteTextsPatch({}, ownNoteTexts(generated), { redovisningsprinciper: `${shown} Tillägg.` })
     expect(principlesNote(built(storedBy(first), TWO_PARAGRAPHS)).body).toBe(
       principlesNote(generated).body.replace(GENERATED, `${GENERATED} Tillägg.`),

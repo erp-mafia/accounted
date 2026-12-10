@@ -1,9 +1,11 @@
 /**
  * The K3 steps of the canonical model that need the size class: the
  * first-K3-year status, the disclosure matrix applied to the document, and
- * the kassaflödesanalys a mindre företag's K3 document leaves out.
+ * the kassaflödesanalys a mindre företag chooses to include or leave out.
  */
 import { describe, expect, it } from 'vitest'
+import { cashFlowKronor } from '@/lib/bokslut/ixbrl/k3-cash-flow-kronor'
+import { cashFlowYear, makeFullCashFlowStatement } from '@/lib/bokslut/ixbrl/__tests__/cash-flow-fixtures'
 import { applyCashFlowOmission, applyK3Disclosures, k3FirstYearStatus, k3PreviousYear } from '../model'
 import type { buildArsredovisningData, K3BuildContext } from '../build-data'
 import { emptyAnnualReportProfile, type AnnualReportEligibilityResult } from '../compliance-types'
@@ -234,6 +236,45 @@ describe('applyK3Disclosures', () => {
     expect(principles.body).toMatch(/^Årsredovisningen är upprättad enligt K3\.\n\nVarulager: /)
   })
 
+  it('prints the kassaflödesanalys principle first among the principle paragraphs, when the document keeps the statement', () => {
+    const value = report()
+    const statement = makeFullCashFlowStatement()
+    value.kassaflodesanalys = { period_start: '2025-01-01', period_end: '2025-12-31', statement, kronor: cashFlowKronor(statement) }
+    applyK3Disclosures(value, context({ 'pr.varulager': { choice: 'fifo' } }), eligibility('smaller'), profile, 'not_first')
+    const paragraphs = value.noter[0].body.split('\n\n')
+    expect(paragraphs[0]).toBe('Årsredovisningen är upprättad enligt K3.')
+    // K3 7.4 a-c and 7.8: the method, what a cash flow is, what likvida medel are.
+    expect(paragraphs[1]).toBe(
+      'Kassaflödesanalys: Kassaflödesanalysen är upprättad enligt indirekt metod. Det redovisade kassaflödet omfattar endast transaktioner som medfört in- eller utbetalningar. ' +
+        'Som likvida medel redovisas kassamedel, disponibla tillgodohavanden hos banker och andra kreditinstitut samt kortfristiga, likvida placeringar som lätt kan omvandlas till ett känt belopp och som är utsatta för en obetydlig risk för värdefluktuationer.',
+    )
+    expect(paragraphs[2]).toMatch(/^Varulager: /)
+    // Tagged with the taxonomy's concept for it, as Bolagsverket's K3 example 1 does.
+    expect(value.noter[0].conceptTexts?.[1]).toEqual({ concept: 'RedovisningsprinciperKassaflodesanalys', text: paragraphs[1] })
+  })
+
+  it('names the koncernkonto in the principle when the statement counts one (K3 7.4 second paragraph)', () => {
+    const value = report()
+    const current = cashFlowYear({
+      start: '2026-01-01',
+      end: '2026-12-31',
+      ib: 185_000,
+      koncernkonto: { ib: 0, ub: 40_000 },
+      lines: { rorelseresultat: 40_000 },
+    })
+    const statement = { method: 'indirect' as const, current, previous: null, previous_status: 'no_previous_period' as const }
+    value.kassaflodesanalys = { period_start: '2026-01-01', period_end: '2026-12-31', statement, kronor: cashFlowKronor(statement) }
+    applyK3Disclosures(value, context({}), eligibility('smaller'), profile, 'not_first')
+    expect(value.noter[0].body).toMatch(/ Bolagets andel av medel på koncernkonto redovisas som likvida medel\.$/)
+  })
+
+  it('adds no principle for a statement left out', () => {
+    const value = report()
+    delete value.kassaflodesanalys
+    applyK3Disclosures(value, context({}), eligibility('smaller'), profile, 'not_first')
+    expect(value.noter[0].body).toBe('Årsredovisningen är upprättad enligt K3.')
+  })
+
   it('evaluates the större list for a större företag and leaves open questions open', () => {
     const value = report()
     const evaluations = applyK3Disclosures(value, context({}), eligibility('larger'), profile, 'not_first')
@@ -249,19 +290,28 @@ describe('applyCashFlowOmission for K3', () => {
     previous: { employees: 2, balance_sheet_total: 1_000_000, net_revenue: 2_000_000 },
   }
 
-  it('leaves the kassaflödesanalys out of a mindre företag document whatever the choice', () => {
+  // ÅRL 2 kap. 1 §: voluntary for a mindre företag, which chooses; K3 7.1:
+  // one it gives follows K3 kapitel 7.
+  it('keeps the kassaflödesanalys in a mindre företag document unless the company chooses to leave it out', () => {
     const value = report()
     applyCashFlowOmission(value, eligibility('smaller'), metrics, profile)
-    expect(value.kassaflodesanalys).toBeUndefined()
-    expect(value.kassaflodesanalys_omission).toMatchObject({ omitted: true, withheld: true, requested: false })
+    expect(value.kassaflodesanalys).toBeDefined()
+    expect(value.kassaflodesanalys_omission).toEqual({ rule: 'allowed', requested: false, confirmed: false, omitted: false })
   })
 
-  it('never withholds it from a form that must always have one (a bostadsrättsförening, ÅRL 2 kap. 1 §)', () => {
+  it('leaves it out of a mindre företag document that chooses so', () => {
+    const value = report()
+    value.disclosures.omit_kassaflodesanalys = true
+    applyCashFlowOmission(value, eligibility('smaller'), metrics, profile)
+    expect(value.kassaflodesanalys).toBeUndefined()
+    expect(value.kassaflodesanalys_omission).toMatchObject({ rule: 'allowed', requested: true, omitted: true })
+  })
+
+  it('always keeps it for a form that must have one (a bostadsrättsförening, ÅRL 2 kap. 1 §)', () => {
     const value = report('bostadsrattsforening')
     applyCashFlowOmission(value, eligibility('smaller'), metrics, profile)
     expect(value.kassaflodesanalys).toBeDefined()
     expect(value.kassaflodesanalys_omission).toMatchObject({ rule: 'forbidden', omitted: false, required_by_form: true })
-    expect(value.kassaflodesanalys_omission?.withheld).toBeUndefined()
   })
 
   it('does not honour a request to leave it out of a bostadsrättsförening document', () => {
@@ -275,9 +325,9 @@ describe('applyCashFlowOmission for K3', () => {
 
   it('keeps it for a större företag', () => {
     const value = report()
+    value.disclosures.omit_kassaflodesanalys = true
     applyCashFlowOmission(value, eligibility('larger'), metrics, profile)
     expect(value.kassaflodesanalys).toBeDefined()
-    expect(value.kassaflodesanalys_omission).toMatchObject({ rule: 'forbidden', omitted: false })
-    expect(value.kassaflodesanalys_omission?.withheld).toBeUndefined()
+    expect(value.kassaflodesanalys_omission).toMatchObject({ rule: 'forbidden', requested: true, omitted: false })
   })
 })

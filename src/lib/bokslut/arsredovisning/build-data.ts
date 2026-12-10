@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchTrialBalanceChart, generateTrialBalance } from '@/lib/reports/trial-balance'
-import { generateKassaflodesanalys } from '@/lib/reports/kassaflodesanalys'
+import { generateKassaflodesanalysWithStatement } from '@/lib/reports/kassaflodesanalys'
+import { cashFlowKronor } from '@/lib/bokslut/ixbrl/k3-cash-flow-kronor'
 import { CashFlowTaxAllocationError } from '@/lib/reports/cash-flow-tax'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { listAssets } from '@/lib/bokslut/assets/asset-service'
@@ -93,7 +94,7 @@ import type {
   EgenKapitalRow,
   FlerarsoversiktRow,
   NoteEntry,
-  KassaflodesAnalysisSummary,
+  ArsredovisningKassaflodesanalys,
   MemberDisclosures,
 } from './types'
 import type { Asset, TrialBalanceRow } from '@/types'
@@ -525,7 +526,7 @@ export async function buildArsredovisningReport(
   let shareCapital: ShareCapital | null = null
   let k3Assets: Asset[] = []
   let k3FixedAssetNoteFromRegister = false
-  let kassaflodesanalys: KassaflodesAnalysisSummary | undefined
+  let kassaflodesanalys: ArsredovisningKassaflodesanalys | undefined
   if (accountingFramework === 'k3') {
     const [noterResult, cashFlowSettled] = await Promise.all([
       buildK3Noter(
@@ -540,7 +541,8 @@ export async function buildArsredovisningReport(
         (periodList ?? []) as PeriodRow[],
         registerTexts,
       ),
-      generateKassaflodesanalys(supabase, companyId, fiscalPeriodId).then(
+      // K3 kapitel 7, with the previous year beside it when there is one.
+      generateKassaflodesanalysWithStatement(supabase, companyId, fiscalPeriodId, { includePreviousYear: true }).then(
         (cashFlow) => ({ ok: true as const, cashFlow }),
         (error: unknown) => ({ ok: false as const, error }),
       ),
@@ -554,18 +556,22 @@ export async function buildArsredovisningReport(
     k3FixedAssetNoteFromRegister = noterResult.fixedAssetNoteFromRegister
     if (cashFlowSettled.ok) {
       const { cashFlow } = cashFlowSettled
-      // Strip fiscal_period_id from the embedded report: period info is
-      // already on ArsredovisningData.fiscal_period; carrying it twice in
-      // the payload would be redundant.
+      // A comparison year only beside the report's jämförelseår: when that
+      // year's trial balance could not be read, the report has none, and the
+      // statement carries none either, so the PDF, the flow and the iXBRL
+      // file all leave the column out.
+      const statement =
+        previousPeriod || !cashFlow.statement.previous
+          ? cashFlow.statement
+          : { ...cashFlow.statement, previous: null, previous_status: 'unavailable' as const }
+      // The chapter 7 statement, and its whole kronor as every copy of the
+      // document prints them, the result line following the
+      // resultaträkning's printed rörelseresultat.
       kassaflodesanalys = {
         period_start: cashFlow.period_start,
         period_end: cashFlow.period_end,
-        lopande: cashFlow.lopande,
-        investerings: cashFlow.investerings,
-        finansierings: cashFlow.finansierings,
-        total_cash_flow: cashFlow.total_cash_flow,
-        unclassified_accounts: cashFlow.unclassified_accounts,
-        reconciliation: cashFlow.reconciliation,
+        statement,
+        kronor: cashFlowKronor(statement, mapping.totals.rorelseresultat),
       }
     } else {
       // A partial SIE import can leave 1xxx without an IB row: the report
@@ -658,9 +664,9 @@ export async function buildArsredovisningReport(
     // verify the document against their specific obligations before sending
     // to Bolagsverket.
     // The enumeration is conditional on what was actually produced: when
-    // generateKassaflodesanalys failed we already pushed "kunde inte
-    // genereras" above, and claiming the PDF contains one in the very next
-    // warning would contradict it on the same screen.
+    // the kassaflödesanalys could not be generated we already pushed "kunde
+    // inte genereras" above, and claiming the PDF contains one in the very
+    // next warning would contradict it on the same screen.
     warnings.push(k3ContentsNotice(Boolean(kassaflodesanalys)))
   }
   if (entityType === 'unknown') {

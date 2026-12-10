@@ -19,6 +19,11 @@ export type KassaflodesanalysLineKey =
   | 'erlagd_ranta'
   | 'ovriga_finansiella_poster'
   | 'betald_inkomstskatt'
+  /**
+   * Always 0 and not in the layout: koncernbidrag are financing
+   * (erhallna_koncernbidrag, lamnade_koncernbidrag). Kept so a reader of an
+   * earlier statement's amounts finds the key.
+   */
   | 'koncernbidrag'
   | 'kassaflode_fore_rorelsekapital'
   | 'forandring_varulager'
@@ -34,6 +39,11 @@ export type KassaflodesanalysLineKey =
   | 'investering_finansiella'
   | 'forsaljning_finansiella'
   | 'forandring_kortfristiga_placeringar'
+  /**
+   * Always 0 and not in the layout: spärrade bankmedel are a placement
+   * outside likvida medel, in forandring_kortfristiga_placeringar. Kept so a
+   * reader of an earlier statement's amounts finds the key.
+   */
   | 'forandring_sparrade_bankmedel'
   | 'kassaflode_investering'
   // Finansieringsverksamheten
@@ -42,6 +52,8 @@ export type KassaflodesanalysLineKey =
   | 'forandring_checkrakningskredit'
   | 'nyemission'
   | 'erhallna_aktieagartillskott'
+  | 'erhallna_koncernbidrag'
+  | 'lamnade_koncernbidrag'
   | 'utbetald_utdelning'
   | 'kassaflode_finansiering'
   // Likvida medel
@@ -77,7 +89,6 @@ export const KASSAFLODESANALYS_LAYOUT: readonly KassaflodesanalysLayoutRow[] = [
   { key: 'erlagd_ranta', section: 'lopande', kind: 'line', label: 'Erlagd ränta', concept: 'ErlagdRanta', alwaysShow: false },
   { key: 'ovriga_finansiella_poster', section: 'lopande', kind: 'line', label: 'Övriga finansiella poster', concept: null, alwaysShow: false },
   { key: 'betald_inkomstskatt', section: 'lopande', kind: 'line', label: 'Betald inkomstskatt', concept: 'BetaldSkatt', alwaysShow: true },
-  { key: 'koncernbidrag', section: 'lopande', kind: 'line', label: 'Erhållna och lämnade koncernbidrag', concept: null, alwaysShow: false },
   { key: 'kassaflode_fore_rorelsekapital', section: 'lopande', kind: 'subtotal', label: 'Kassaflöde från den löpande verksamheten före förändringar av rörelsekapital', concept: 'KassaflodeLopandeVerksamhetenForeForandringarRorelsekapital', alwaysShow: true },
   { key: 'forandring_varulager', section: 'lopande', kind: 'line', label: 'Förändring av varulager', concept: 'ForandringKassaflodeVarulagerPagaendeArbeten', alwaysShow: false },
   { key: 'forandring_rorelsefordringar', section: 'lopande', kind: 'line', label: 'Förändring av rörelsefordringar', concept: 'ForandringKassaflodeRorelsefodringar', alwaysShow: true },
@@ -91,13 +102,18 @@ export const KASSAFLODESANALYS_LAYOUT: readonly KassaflodesanalysLayoutRow[] = [
   { key: 'investering_finansiella', section: 'investering', kind: 'line', label: 'Investeringar i finansiella anläggningstillgångar', concept: 'InvesteringFinansiellaAnlaggningstillgangar', alwaysShow: false },
   { key: 'forsaljning_finansiella', section: 'investering', kind: 'line', label: 'Försäljning och amortering av finansiella anläggningstillgångar', concept: 'ForsaljningFinansiellaAnlaggningstillgangar', alwaysShow: false },
   { key: 'forandring_kortfristiga_placeringar', section: 'investering', kind: 'line', label: 'Förändring av kortfristiga placeringar', concept: 'ForandringKassaflodeOvrigaKortfristigaPlaceringar', alwaysShow: false },
-  { key: 'forandring_sparrade_bankmedel', section: 'investering', kind: 'line', label: 'Förändring av spärrade bankmedel', concept: null, alwaysShow: false },
   { key: 'kassaflode_investering', section: 'investering', kind: 'total', label: 'Kassaflöde från investeringsverksamheten', concept: 'KassaflodeInvesteringsverksamheten', alwaysShow: true },
   { key: 'upptagna_lan', section: 'finansiering', kind: 'line', label: 'Upptagna lån', concept: 'UpptagnaLan', alwaysShow: false },
   { key: 'amortering_lan', section: 'finansiering', kind: 'line', label: 'Amortering av lån', concept: 'AmorteringSkuld', alwaysShow: false },
   { key: 'forandring_checkrakningskredit', section: 'finansiering', kind: 'line', label: 'Förändring av checkräkningskredit', concept: 'ForandringCheckrakningskredit', alwaysShow: false },
   { key: 'nyemission', section: 'finansiering', kind: 'line', label: 'Nyemission', concept: 'NyemissionKassaflode', alwaysShow: false },
   { key: 'erhallna_aktieagartillskott', section: 'finansiering', kind: 'line', label: 'Erhållna aktieägartillskott', concept: 'ErhallnaAktieagartillskottKassaflode', alwaysShow: false },
+  // Koncernbidrag paid or received. K3 6.6 has koncernbidrag reported as a
+  // bokslutsdisposition, and chapter 7 does not say where their payment
+  // goes; the K3 taxonomy allows finansieringsverksamheten (fcf "Erhållna
+  // koncernbidrag", "Lämnade koncernbidrag"), where they are shown.
+  { key: 'erhallna_koncernbidrag', section: 'finansiering', kind: 'line', label: 'Erhållna koncernbidrag', concept: 'ForandringKassaflodeErhallnaKoncernbidragFinansieringsverksamheten', alwaysShow: false },
+  { key: 'lamnade_koncernbidrag', section: 'finansiering', kind: 'line', label: 'Lämnade koncernbidrag', concept: 'ForandringKassaflodeLamnadeKoncernbidragFinansieringsverksamheten', alwaysShow: false },
   { key: 'utbetald_utdelning', section: 'finansiering', kind: 'line', label: 'Utbetald utdelning', concept: 'UtbetaldUtdelningKassaflode', alwaysShow: false },
   { key: 'kassaflode_finansiering', section: 'finansiering', kind: 'total', label: 'Kassaflöde från finansieringsverksamheten', concept: 'KassaflodeFinansieringsverksamheten', alwaysShow: true },
   { key: 'arets_kassaflode', section: 'likvida_medel', kind: 'total', label: 'Årets kassaflöde', concept: 'AretsKassaflode', alwaysShow: true },
@@ -105,6 +121,17 @@ export const KASSAFLODESANALYS_LAYOUT: readonly KassaflodesanalysLayoutRow[] = [
   { key: 'kursdifferens_likvida_medel', section: 'likvida_medel', kind: 'line', label: 'Kursdifferens i likvida medel', concept: 'LikvidaMedelKursdifferens', alwaysShow: false },
   { key: 'likvida_medel_ub', section: 'likvida_medel', kind: 'total', label: 'Likvida medel vid årets slut', concept: 'LikvidaMedel', alwaysShow: true },
 ]
+
+/**
+ * The heading each part of the statement prints under in the årsredovisning
+ * (K3 7.2, the wording of the K3 examples); the likvida medel part has none.
+ */
+export const KASSAFLODESANALYS_SECTION_HEADINGS: Readonly<Record<KassaflodesanalysSection, string | null>> = {
+  lopande: 'Den löpande verksamheten',
+  investering: 'Investeringsverksamheten',
+  finansiering: 'Finansieringsverksamheten',
+  likvida_medel: null,
+}
 
 export type KassaflodesanalysAmounts = Record<KassaflodesanalysLineKey, number>
 
@@ -158,6 +185,8 @@ export interface KassaflodesanalysYear {
     definition: LikvidaMedelDefinition
     ib: LikvidaMedelComposition
     ub: LikvidaMedelComposition
+    /** The accounts counted as likvida medel that hold a balance at the start or the end, ascending. */
+    accounts: string[]
   }
   /** 7.20: the total income tax paid. Never split across categories here, so it equals betald_inkomstskatt. */
   total_tax_payments: number

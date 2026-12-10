@@ -28,12 +28,23 @@ import { isCashFlowTaxBridgeAccount } from './cash-flow-tax'
  *     placeringar, items that turn over quickly.
  *   - The effect of exchange-rate changes on likvida medel is a line of its
  *     own outside the three categories (7.13).
+ *   - Koncernbidrag (8820-8839) paid or received are shown gross by
+ *     direction in finansieringsverksamheten. K3 6.6 has koncernbidrag
+ *     reported as a bokslutsdisposition and chapter 7 does not place their
+ *     payment; the K3 taxonomy has rows for it there ("Erhållna
+ *     koncernbidrag", "Lämnade koncernbidrag"). One still owed at the end of
+ *     the year, booked against a claim within the group, is a transaction
+ *     without a payment and is left out with its claim (kapitel 7, kommentar
+ *     "Transaktioner som inte medför betalningar"): unpaidKoncernbidrag.
  *   - Likvida medel follow 7.4: 19xx less spärrade bankmedel (1974, not
  *     disponibla), with koncernkonto (1960) included from financial years
  *     starting after 2025-12-31 (7.4 second paragraph, BFNAR 2025:3) and
  *     treated as a receivable before that. Further accounts (a qualifying
  *     18xx placement under 7.4 c, a bostadsrättsförening's klientmedelskonto
- *     under 38.16) are added by the caller.
+ *     under 38.16) are added by the caller. Spärrade bankmedel are a
+ *     placement outside likvida medel, which 7.6 puts in
+ *     investeringsverksamheten: their change is with the kortfristiga
+ *     placeringar.
  *
  * Every trial-balance account lands in exactly one bucket, and every
  * reclassification between lines is a matched pair, so the three categories
@@ -85,7 +96,8 @@ type Bucket =
   | 'tax'
   | 'rorelseresultat'
   | 'justeringar'
-  | 'koncernbidrag'
+  | 'erhallna_koncernbidrag'
+  | 'lamnade_koncernbidrag'
   | 'erhallen_utdelning'
   | 'erhallen_ranta'
   | 'erlagd_ranta'
@@ -95,7 +107,6 @@ type Bucket =
   | 'rorelseskulder'
   | Kind
   | 'kortfristiga_placeringar'
-  | 'sparrade_bankmedel'
   | 'lan'
   | 'checkrakningskredit'
   | 'nyemission'
@@ -166,23 +177,33 @@ function classifyFinancial(account: string): Bucket {
   // cash: the holding grows instead.
   if (/^(801[6-9]|811[6-9]|821[6-9])/.test(account)) return 'finansiella'
   if (startsWithAny(account, ['801', '811', '821', '834'])) return 'erhallen_utdelning'
-  // Avkastningsskatt (8255) is a tax paid, not interest received.
-  if (account.startsWith('8255')) return 'ovriga_finansiella_poster'
-  if (startsWithAny(account, ['825', '826', '831', '836'])) return 'erhallen_ranta'
   // Interest share of the pension cost: the pension provision grows instead.
   if (account.startsWith('8412')) return 'justeringar'
-  if (startsWithAny(account, ['840', '841', '842', '844', '846', '848'])) return 'erlagd_ranta'
   // Exchange differences and value changes follow the item they revalue:
-  // long-term receivables, short-term receivables and placements, debts.
+  // long-term receivables, short-term receivables and placements, debts. An
+  // ackord on a debt (8491) lowers the debt without a payment and follows
+  // it too.
   if (startsWithAny(account, ['823'])) return 'finansiella'
   if (startsWithAny(account, ['833'])) return 'rorelsefordringar'
-  if (startsWithAny(account, ['843', '845'])) return 'lan'
+  if (startsWithAny(account, ['843', '845', '8491'])) return 'lan'
   // Results on disposals, write-downs, återföringar, fair value and
   // resultatandelar from handelsbolag: non-cash or investing.
   if (startsWithAny(account, [
     '802', '803', '807', '808', '812', '813', '817', '818', '822', '824', '827', '828', '829',
   ])) return 'finansiella'
   if (startsWithAny(account, ['832', '835', '837', '838'])) return 'kortfristiga_placeringar'
+  // The rest of a resultaträkning post goes with the interest in it, as K3
+  // Exempel 1 derives Erhållen ränta and Erlagd ränta from those posts.
+  // Resultat från övriga finansiella anläggningstillgångar (825x-826x) and
+  // Övriga ränteintäkter och liknande resultatposter (831x, 836x, 839x
+  // övriga finansiella intäkter) to Erhållen ränta. 8255 avkastningsskatt is
+  // in the first: it is not an income tax (K3 29.2 kommentar), so not
+  // betald inkomstskatt. Räntekostnader och liknande resultatposter
+  // (840x-849x, 849x övriga skuldrelaterade poster) to Erlagd ränta.
+  if (startsWithAny(account, ['825', '826', '831', '836', '839'])) return 'erhallen_ranta'
+  if (startsWithAny(account, ['840', '841', '842', '844', '846', '848', '849'])) return 'erlagd_ranta'
+  // Outside every BAS range: the övriga finansiella poster line, which the
+  // taxonomy has no concept for.
   return 'ovriga_finansiella_poster'
 }
 
@@ -200,12 +221,16 @@ function operatingTransfer(account: string): Transfer | undefined {
 /** The one bucket an account belongs to. First match wins, so order matters. */
 function classify(account: string, definition: LikvidaMedelDefinition): Classification {
   if (isLikvidaMedel(account, definition)) return { bucket: 'likvida_medel' }
-  if (account.startsWith(SPARRADE_BANKMEDEL)) return { bucket: 'sparrade_bankmedel' }
+  // Spärrade bankmedel are not disponibla, so not likvida medel (7.4 b): a
+  // placement outside likvida medel, which 7.6 puts in
+  // investeringsverksamheten.
+  if (account.startsWith(SPARRADE_BANKMEDEL)) return { bucket: 'kortfristiga_placeringar' }
   // Koncernkonto before 7.4 second paragraph applies: a receivable on the
   // group, like 166x.
   if (account.startsWith('19')) return { bucket: 'rorelsefordringar' }
   if (isCashFlowTaxBridgeAccount(account)) return { bucket: 'tax' }
-  if (startsWithAny(account, ['882', '883'])) return { bucket: 'koncernbidrag' }
+  if (account.startsWith('882')) return { bucket: 'erhallna_koncernbidrag' }
+  if (account.startsWith('883')) return { bucket: 'lamnade_koncernbidrag' }
   // Bokslutsdispositioner against obeskattade reserver (21xx), avsättningar
   // against their expense, and deferred tax against 2240/1370.
   if (startsWithAny(account, ['88', '894', '21', '22', '137'])) return { bucket: 'justeringar' }
@@ -241,15 +266,131 @@ function classify(account: string, definition: LikvidaMedelDefinition): Classifi
 /** Exchange-difference accounts a revaluation of likvida medel is booked against. */
 const isCashFxAccount = (account: string) => /^(396|796|833)/.test(account)
 
-// ─── Builder ────────────────────────────────────────────────────────────
+const isKoncernbidrag = (bucket: Bucket) => bucket === 'erhallna_koncernbidrag' || bucket === 'lamnade_koncernbidrag'
+
+/**
+ * Where a koncernbidrag not paid in its verifikat is booked instead: a claim
+ * on or a debt to the group, short or long term. A checkräkningskredit is
+ * not one: a koncernbidrag paid from it was paid, with borrowed money.
+ */
+const CLAIM_BUCKETS: ReadonlySet<Bucket> = new Set<Bucket>(['rorelsefordringar', 'rorelseskulder', 'lan', 'finansiella'])
 
 const ore = (value: number) => roundOre(value) || 0
+
+// ─── Koncernbidrag still owed ───────────────────────────────────────────
+
+const isKoncernbidragAccount = (account: string) => startsWithAny(account, ['882', '883'])
+
+/** `amount` split over the lines by their share of `total`, in öre, the rounding to the largest part. */
+function splitByShare(
+  amount: number,
+  lines: ReadonlyArray<readonly [string, number]>,
+  total: number,
+): Array<[string, number]> {
+  const parts = lines.map(([account, value]): [string, number] => [account, ore((amount * value) / total)])
+  const rest = ore(amount - parts.reduce((sum, [, value]) => sum + value, 0))
+  if (rest !== 0) {
+    const largest = parts.reduce((a, b) => (Math.abs(b[1]) > Math.abs(a[1]) ? b : a))
+    largest[1] = ore(largest[1] + rest)
+  }
+  return parts
+}
+
+/**
+ * Koncernbidrag (8820-8839) booked against a claim within the group instead
+ * of paid, and still owed at the end of the year: a transaction without a
+ * payment, which K3 kapitel 7 leaves out of the cash flow (kommentar
+ * "Transaktioner som inte medför betalningar"). The answer is a change to
+ * the cash contribution of each account involved, taking the koncernbidrag
+ * and its claim out together, so the changes add up to zero and the
+ * statement still reconciles.
+ *
+ * Each verifikat is read by its cash lines, received and given koncernbidrag
+ * apart, never netted: what likvida medel moved, beyond what the verifikat's
+ * claims (`isClaim`) took up, paid the koncernbidrag moving the same way.
+ * Lines that are neither, such as a bank fee, were settled in the same
+ * verifikat. The rest of each went to the claims moving the other way, the
+ * largest first. At the end of the year a claim still holds it only as far
+ * as the claim grew over the year: one settled later in the year was paid
+ * in it.
+ */
+export function unpaidKoncernbidrag(
+  vouchers: readonly VoucherMovements[],
+  rows: readonly TrialBalanceRow[],
+  isCash: (account: string) => boolean,
+  isClaim: (account: string) => boolean,
+): Map<string, number> {
+  // Per claim, the cash contribution koncernbidrag booked on it, by
+  // koncernbidrag account.
+  const booked = new Map<string, Map<string, number>>()
+  for (const voucher of vouchers) {
+    const koncernbidrag: Array<[string, number]> = []
+    const claims: Array<[string, number]> = []
+    for (const [account, netDebit] of voucher) {
+      const contribution = ore(-netDebit)
+      if (contribution === 0) continue
+      if (isKoncernbidragAccount(account)) koncernbidrag.push([account, contribution])
+      else if (!isCash(account) && isClaim(account)) claims.push([account, contribution])
+    }
+    if (koncernbidrag.length === 0 || claims.length === 0) continue
+    const cash = ore([...koncernbidrag, ...claims].reduce((sum, [, amount]) => sum + amount, 0))
+    // Received and given apart: one booked against a claim is not paid by
+    // the other.
+    for (const direction of [1, -1]) {
+      const lines = koncernbidrag.filter(([, amount]) => Math.sign(amount) === direction)
+      const total = ore(lines.reduce((sum, [, amount]) => sum + amount, 0))
+      if (total === 0) continue
+      const paid = Math.sign(cash) === direction ? direction * Math.min(Math.abs(total), Math.abs(cash)) : 0
+      let unpaid = ore(total - paid)
+      const takers = claims
+        .filter(([, amount]) => Math.sign(amount) === -direction)
+        .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+      for (const [claim, amount] of takers) {
+        if (unpaid === 0) break
+        const taken = ore(direction * Math.min(Math.abs(unpaid), Math.abs(amount)))
+        unpaid = ore(unpaid - taken)
+        const byKoncernbidrag = booked.get(claim) ?? new Map<string, number>()
+        for (const [account, part] of splitByShare(-taken, lines, total)) {
+          byKoncernbidrag.set(account, ore((byKoncernbidrag.get(account) ?? 0) + part))
+        }
+        booked.set(claim, byKoncernbidrag)
+      }
+    }
+  }
+
+  const change = new Map(rows.map((row) => [row.account_number, -debitSideDelta(row)]))
+  const adjustments = new Map<string, number>()
+  const adjust = (account: string, amount: number) =>
+    adjustments.set(account, ore((adjustments.get(account) ?? 0) + amount))
+  for (const [claim, byKoncernbidrag] of booked) {
+    const total = ore([...byKoncernbidrag.values()].reduce((sum, amount) => sum + amount, 0))
+    if (total === 0) continue
+    const direction = Math.sign(total)
+    const owed = ore(direction * Math.min(Math.abs(total), Math.max(0, direction * (change.get(claim) ?? 0))))
+    if (owed === 0) continue
+    adjust(claim, -owed)
+    for (const [account, part] of splitByShare(owed, [...byKoncernbidrag.entries()], total)) adjust(account, part)
+  }
+  return adjustments
+}
+
+// ─── Builder ────────────────────────────────────────────────────────────
 
 /** The signed debit-side change between IB and UB; a line adds its negation. */
 function debitSideDelta(row: TrialBalanceRow): number {
   const opening = (row.opening_debit || 0) - (row.opening_credit || 0)
   const closing = (row.closing_debit || 0) - (row.closing_credit || 0)
   return closing - opening
+}
+
+/** The accounts counted as likvida medel that hold a balance at the start or the end. */
+function likvidaMedelAccounts(rows: readonly TrialBalanceRow[], definition: LikvidaMedelDefinition): string[] {
+  return rows
+    .filter((row) => isLikvidaMedel(row.account_number, definition))
+    .filter((row) => ore((row.opening_debit || 0) - (row.opening_credit || 0)) !== 0
+      || ore((row.closing_debit || 0) - (row.closing_credit || 0)) !== 0)
+    .map((row) => row.account_number)
+    .sort()
 }
 
 function composition(
@@ -298,8 +439,9 @@ export interface BuildKassaflodesanalysYearInput {
   /**
    * Per-voucher movements of the year (same scope as `rows`), or null when
    * no account needs them: they split loans and acquisitions into gross
-   * flows and find exchange differences on likvida medel. Read them with
-   * `needsVoucherEvidence`.
+   * flows, find exchange differences on likvida medel and tell a paid
+   * koncernbidrag from one booked against a claim within the group. Read
+   * them with `needsVoucherEvidence`.
    */
   vouchers: readonly VoucherMovements[] | null
   definition: LikvidaMedelDefinition
@@ -307,8 +449,8 @@ export interface BuildKassaflodesanalysYearInput {
 
 /**
  * Whether the trial balance alone cannot give the gross flows: a loan or an
- * asset kind moved in both directions, or an exchange-difference account
- * moved in a year with likvida medel in more than one account.
+ * asset kind moved in both directions, an exchange-difference account moved,
+ * or a koncernbidrag was booked (only its verifikat says whether it was paid).
  */
 export function needsVoucherEvidence(
   rows: readonly TrialBalanceRow[],
@@ -322,6 +464,7 @@ export function needsVoucherEvidence(
     if (!moved) continue
     if (isCashFxAccount(account)) fxMoved = true
     const { bucket } = classify(account, definition)
+    if (isKoncernbidrag(bucket)) return true
     const key = bucket === 'lan'
       ? 'lan'
       : (bucket === 'immateriella' || bucket === 'materiella' || bucket === 'finansiella') && isCostAccount(account)
@@ -425,6 +568,25 @@ export function buildKassaflodesanalysYear(input: BuildKassaflodesanalysYearInpu
         }
       }
     }
+    // A koncernbidrag still owed at the end of the year leaves the statement
+    // with its claim. The evidence above counted the claim's side as a loan
+    // taken or repaid, or as an acquisition: it leaves those too.
+    const unpaid = unpaidKoncernbidrag(
+      vouchers,
+      rows,
+      (account) => isLikvidaMedel(account, definition),
+      (account) => /^[12]/.test(account) && CLAIM_BUCKETS.has((bucketOf.get(account) ?? classify(account, definition)).bucket),
+    )
+    for (const [account, amount] of unpaid) {
+      const { bucket } = bucketOf.get(account) ?? classify(account, definition)
+      add(bucket, amount)
+      if (bucket === 'lan') {
+        if (amount < 0) loanInflow += amount
+        else loanOutflow += amount
+      } else if ((bucket === 'immateriella' || bucket === 'materiella' || bucket === 'finansiella') && isCostAccount(account) && amount > 0) {
+        acquisitions.set(bucket, Math.max(0, (acquisitions.get(bucket) ?? 0) - amount))
+      }
+    }
   } else {
     for (const [kind, debits] of costDebits) acquisitions.set(kind, debits)
     loanInflow = loanCredits
@@ -449,10 +611,9 @@ export function buildKassaflodesanalysYear(input: BuildKassaflodesanalysYearInpu
   const erlagdRanta = ore(sum('erlagd_ranta'))
   const ovrigaFinansiellaPoster = ore(sum('ovriga_finansiella_poster'))
   const betaldInkomstskatt = ore(tax.paidIncomeTax)
-  const koncernbidrag = ore(sum('koncernbidrag'))
   const foreRorelsekapital = ore(
     rorelseresultat + justeringarTotal + erhallenUtdelning + erhallenRanta + erlagdRanta
-      + ovrigaFinansiellaPoster + betaldInkomstskatt + koncernbidrag,
+      + ovrigaFinansiellaPoster + betaldInkomstskatt,
   )
   const forandringVarulager = ore(sum('varulager'))
   const forandringRorelsefordringar = ore(sum('rorelsefordringar'))
@@ -480,10 +641,9 @@ export function buildKassaflodesanalysYear(input: BuildKassaflodesanalysYearInpu
   const materiella = byKind('materiella')
   const finansiella = byKind('finansiella')
   const kortfristigaPlaceringar = ore(sum('kortfristiga_placeringar'))
-  const sparradeBankmedel = ore(sum('sparrade_bankmedel'))
   const kassaflodeInvestering = ore(
     immateriella.investering + immateriella.forsaljning + materiella.investering + materiella.forsaljning
-      + finansiella.investering + finansiella.forsaljning + kortfristigaPlaceringar + sparradeBankmedel,
+      + finansiella.investering + finansiella.forsaljning + kortfristigaPlaceringar,
   )
 
   // ─── Finansieringsverksamheten ───────────────────────────────────────
@@ -492,8 +652,11 @@ export function buildKassaflodesanalysYear(input: BuildKassaflodesanalysYearInpu
   const nyemission = ore(sum('nyemission'))
   const tillskott = ore(sum('tillskott'))
   const utdelning = ore(sum('eget_kapital'))
+  const erhallnaKoncernbidrag = ore(sum('erhallna_koncernbidrag'))
+  const lamnadeKoncernbidrag = ore(sum('lamnade_koncernbidrag'))
   const kassaflodeFinansiering = ore(
-    loans.inflow + loans.outflow + checkrakningskredit + nyemission + tillskott + utdelning,
+    loans.inflow + loans.outflow + checkrakningskredit + nyemission + tillskott
+      + erhallnaKoncernbidrag + lamnadeKoncernbidrag + utdelning,
   )
 
   // ─── Likvida medel ───────────────────────────────────────────────────
@@ -516,7 +679,7 @@ export function buildKassaflodesanalysYear(input: BuildKassaflodesanalysYearInpu
       erlagd_ranta: erlagdRanta,
       ovriga_finansiella_poster: ovrigaFinansiellaPoster,
       betald_inkomstskatt: betaldInkomstskatt,
-      koncernbidrag,
+      koncernbidrag: 0,
       kassaflode_fore_rorelsekapital: foreRorelsekapital,
       forandring_varulager: forandringVarulager,
       forandring_rorelsefordringar: forandringRorelsefordringar,
@@ -530,13 +693,15 @@ export function buildKassaflodesanalysYear(input: BuildKassaflodesanalysYearInpu
       investering_finansiella: finansiella.investering,
       forsaljning_finansiella: finansiella.forsaljning,
       forandring_kortfristiga_placeringar: kortfristigaPlaceringar,
-      forandring_sparrade_bankmedel: sparradeBankmedel,
+      forandring_sparrade_bankmedel: 0,
       kassaflode_investering: kassaflodeInvestering,
       upptagna_lan: loans.inflow,
       amortering_lan: loans.outflow,
       forandring_checkrakningskredit: checkrakningskredit,
       nyemission,
       erhallna_aktieagartillskott: tillskott,
+      erhallna_koncernbidrag: erhallnaKoncernbidrag,
+      lamnade_koncernbidrag: lamnadeKoncernbidrag,
       utbetald_utdelning: utdelning,
       kassaflode_finansiering: kassaflodeFinansiering,
       arets_kassaflode: aretsKassaflode,
@@ -550,7 +715,7 @@ export function buildKassaflodesanalysYear(input: BuildKassaflodesanalysYearInpu
       orealiserade_kursdifferenser: ore(justeringar.orealiserade_kursdifferenser),
       ovriga: ore(justeringar.ovriga),
     },
-    likvida_medel: { definition, ib, ub },
+    likvida_medel: { definition, ib, ub, accounts: likvidaMedelAccounts(rows, definition) },
     total_tax_payments: betaldInkomstskatt,
     unclassified_accounts: unclassified.sort(),
     reconciliation: {

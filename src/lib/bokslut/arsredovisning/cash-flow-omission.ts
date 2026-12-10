@@ -82,6 +82,24 @@ export function resolveCashFlowOmission(input: {
 }
 
 /**
+ * How a choice that is not honoured is withdrawn, by the controls each view
+ * has: in the nine steps the Kassaflödesanalys section of Balansräkning
+ * (CashFlowSection), in the one-page view the checkbox it still shows for a
+ * saved choice, saved with the texts.
+ */
+const WITHDRAW_OMISSION =
+  'Välj "Ta bort valet" under Kassaflödesanalys i steget Balansräkning. I vyn med allt på en sida: avmarkera "Utelämna kassaflödesanalys" och klicka på "Spara texten".'
+
+/**
+ * How the size is confirmed, by the controls each view has: in the nine
+ * steps the confirm question under Kassaflödesanalys in Balansräkning,
+ * which saves on its own (CashFlowSection), in the one-page view the
+ * checkbox it shows once the choice is made, saved with the texts.
+ */
+const CONFIRM_SIZE =
+  'Om bolaget inte är ett större företag: svara Ja på "Bekräftar du att bolaget inte är ett större företag enligt ÅRL 1 kap. 3 §?" under Kassaflödesanalys i steget Balansräkning; svaret sparas direkt. I vyn med allt på en sida: kryssa i "Jag bekräftar att bolaget inte är ett större företag enligt ÅRL 1 kap. 3 §." och klicka på "Spara texten".'
+
+/**
  * Completeness issues for the omission choice. A request the law or the
  * missing confirmation does not allow is not honoured (the statement stays
  * in the document), and the user is told why.
@@ -98,7 +116,7 @@ export function cashFlowOmissionIssues(
         section: 'statements',
         message:
           'En bostadsrättsförening ska alltid ha en kassaflödesanalys i årsredovisningen (ÅRL 2 kap. 1 §). Valet att utelämna den tillämpas inte.',
-        remediation: 'Avmarkera "Utelämna kassaflödesanalys" och spara texten.',
+        remediation: WITHDRAW_OMISSION,
       },
     ]
   }
@@ -110,7 +128,7 @@ export function cashFlowOmissionIssues(
         section: 'statements',
         message:
           'Bolaget är ett större företag enligt ÅRL 1 kap. 3 §, så kassaflödesanalysen måste ingå (ÅRL 2 kap. 1 §). Valet att utelämna den tillämpas inte.',
-        remediation: 'Avmarkera "Utelämna kassaflödesanalys" och spara texten.',
+        remediation: WITHDRAW_OMISSION,
       },
     ]
   }
@@ -121,8 +139,7 @@ export function cashFlowOmissionIssues(
       section: 'statements',
       message:
         'Kassaflödesanalysen ingår fortfarande: storleken enligt ÅRL 1 kap. 3 § kan inte avgöras från bokföringen och är inte bekräftad.',
-      remediation:
-        'Bekräfta att bolaget inte är ett större företag under Kassaflödesanalys och spara texten.',
+      remediation: CONFIRM_SIZE,
     },
   ]
 }

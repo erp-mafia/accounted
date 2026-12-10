@@ -30,6 +30,7 @@
 import { equityMovementLabel, type EquityMovementKind, type EquityRowLabels } from '@/lib/bokslut/arsredovisning/equity-kinds'
 import { roundOre } from '@/lib/money'
 import { KASSAFLODESANALYS_LAYOUT } from '@/lib/reports/kassaflodesanalys-layout'
+import { cashFlowKronor, type CashFlowKronor } from './k3-cash-flow-kronor'
 import type {
   ConceptAmount,
   ConceptAmounts,
@@ -273,18 +274,46 @@ function isChapter7Statement(value: unknown): value is Chapter7StatementLike {
   return Boolean(statement?.current?.amounts && typeof statement.current.amounts === 'object')
 }
 
-export function k3CashFlowFromStatement(statement: Chapter7StatementLike): K3CashFlowInput {
+/** Whole-kronor amounts the report carries for this statement (the comparative year present on both or neither). */
+function isCashFlowKronor(value: unknown, statement: Chapter7StatementLike): value is CashFlowKronor {
+  const kronor = value as CashFlowKronor | null | undefined
+  return Boolean(
+    kronor?.current &&
+      typeof kronor.current === 'object' &&
+      (statement.previous === null) === (kronor.previous === null || kronor.previous === undefined),
+  )
+}
+
+/**
+ * The chapter 7 statement as the document prints it: the whole-kronor
+ * amounts the report was built with (k3-cash-flow-kronor.ts), or, for a
+ * statement that carries none, the same rounding without the
+ * resultaträkning's figure to follow.
+ */
+export function k3CashFlowFromStatement(
+  statement: Chapter7StatementLike,
+  kronor: CashFlowKronor = cashFlowKronor(statement),
+): K3CashFlowInput {
   return {
     source: 'chapter7',
     rows: CHAPTER7_ROWS.map((row) => ({
       ...row,
-      current: whole(statement.current.amounts[row.key] ?? 0),
-      previous: statement.previous ? whole(statement.previous.amounts[row.key] ?? 0) : null,
+      current: kronor.current[row.key] ?? 0,
+      previous: kronor.previous ? kronor.previous[row.key] ?? 0 : null,
     })),
     reconciled:
       statement.current.reconciliation.is_reconciled &&
       (statement.previous === null || statement.previous.reconciliation.is_reconciled),
   }
+}
+
+/**
+ * Whether the document prints a row: a row the layout always shows, or one
+ * with an amount in either year. The iXBRL document, the PDF and the flow
+ * read it, so the three show the same rows.
+ */
+export function cashFlowRowPrinted(row: Pick<K3CashFlowRow, 'alwaysShow' | 'current' | 'previous'>): boolean {
+  return row.alwaysShow || row.current !== 0 || (row.previous !== null && row.previous !== 0)
 }
 
 /** The summary report's shape (lib/reports/kassaflodesanalys.ts on main). */
@@ -385,12 +414,19 @@ export function k3CashFlowFromSummary(summary: CashFlowSummaryLike): K3CashFlowI
   }
 }
 
-/** The report's kassaflödesanalys for the document, or null when it is left out. */
+/**
+ * The report's kassaflödesanalys for the document, or null when it is left
+ * out. A report built before the chapter 7 statement reached the
+ * årsredovisning (a stored version) carries the summary instead.
+ */
 export function k3CashFlowInput(report: unknown): K3CashFlowInput | null {
   const kfa = (report as { kassaflodesanalys?: unknown } | null)?.kassaflodesanalys
   if (!kfa) return null
   const statement = (kfa as { statement?: unknown }).statement
-  if (isChapter7Statement(statement)) return k3CashFlowFromStatement(statement)
+  if (isChapter7Statement(statement)) {
+    const kronor = (kfa as { kronor?: unknown }).kronor
+    return k3CashFlowFromStatement(statement, isCashFlowKronor(kronor, statement) ? kronor : undefined)
+  }
   return k3CashFlowFromSummary(kfa as CashFlowSummaryLike)
 }
 
