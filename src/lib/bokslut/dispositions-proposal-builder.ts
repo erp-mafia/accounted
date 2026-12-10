@@ -19,10 +19,11 @@ import {
   buildDeferredTaxProposal,
   closingDeficitOf,
   DeferredTaxClosingRateMissingError,
+  deferredTaxClosingRateWarning,
   deferredTaxWithoutTaxPlanWarning,
 } from './tax-provision/deferred-tax-service'
 import { buildDevelopmentFundProposal } from './development-fund'
-import { pendingBalansdagRevaluation } from '@/lib/bookkeeping/currency-revaluation'
+import { pendingBalansdagRevaluation, type MissingClosingRate } from '@/lib/bookkeeping/currency-revaluation'
 import { frameworkForYear } from '@/lib/bokslut/framework-for-year'
 import { laterTaxPlanWarning } from '@/lib/bokslut/assets/building-tax'
 import { explainZeroedTax } from './zeroed-tax'
@@ -301,7 +302,7 @@ export async function closingDeficitOnLedger(
  * holds the revaluation, and a reopen's storno makes it pending again: the
  * same figure throughout. A currency without a closing rate is left out of
  * the preview, so the deferred tax is not posted until it has one
- * (requireClosingRatesForDeferredTax).
+ * (closingRatesMissingForDeferredTax).
  */
 export async function closingDeficitAfterClose(
   supabase: SupabaseClient,
@@ -320,26 +321,41 @@ export async function closingDeficitAfterClose(
 }
 
 /**
- * Refuse a K3 year's deferred tax while a closing rate is missing from the
- * pending balansdag revaluation closingDeficitAfterClose reads. The close
- * refuses to run then (executeCurrencyRevaluation): monetary items in
+ * The closing rates a K3 year's deferred tax waits for: those missing from
+ * the pending balansdag revaluation closingDeficitAfterClose reads. The close
+ * refuses to run without them (executeCurrencyRevaluation): monetary items in
  * foreign currency are valued at the balansdag rate (K3 30.3) and the
  * difference is the year's result (K3 30.6), so the revaluation it posts
- * once the rate is published moves the underskott, and a deferred tax posted
- * before it would not match the computation the K3 årsredovisning holds it
- * against after the close. The dispositions route asks before anything in
- * its batch posts. A K2 year has no deferred tax: the step answers that
- * itself (DeferredTaxNotApplicableError).
+ * once the rates are published moves the underskott, and a deferred tax
+ * posted before it would not match the computation the K3 årsredovisning
+ * holds it against after the close. None once the revaluation is posted, and
+ * none in a K2 year, which has no deferred tax (the step answers that itself,
+ * DeferredTaxNotApplicableError). The proposal warns of them and the posting
+ * refuses (requireClosingRatesForDeferredTax).
+ */
+export async function closingRatesMissingForDeferredTax(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: { id: string; period_end: string },
+): Promise<readonly MissingClosingRate[]> {
+  const revaluation = await pendingBalansdagRevaluation(supabase, companyId, period)
+  if (!revaluation || revaluation.missingClosingRates.length === 0) return []
+  if ((await frameworkForYear(supabase, companyId, period.id)) !== 'k3') return []
+  return revaluation.missingClosingRates
+}
+
+/**
+ * Refuse a K3 year's deferred tax while the close lacks a closing rate
+ * (closingRatesMissingForDeferredTax). The dispositions route asks before
+ * anything in its batch posts.
  */
 export async function requireClosingRatesForDeferredTax(
   supabase: SupabaseClient,
   companyId: string,
   period: { id: string; period_end: string },
 ): Promise<void> {
-  const revaluation = await pendingBalansdagRevaluation(supabase, companyId, period)
-  if (!revaluation || revaluation.missingClosingRates.length === 0) return
-  if ((await frameworkForYear(supabase, companyId, period.id)) !== 'k3') return
-  throw new DeferredTaxClosingRateMissingError(revaluation.missingClosingRates)
+  const missing = await closingRatesMissingForDeferredTax(supabase, companyId, period)
+  if (missing.length > 0) throw new DeferredTaxClosingRateMissingError(missing)
 }
 
 /** The schablonintäkt and the 4.6d uppräkning of the fonder as booked, nothing proposed. */
@@ -624,6 +640,11 @@ export async function buildDispositionsProposal(
   }
   if (deferred && deferred.snapshot.laterTaxPlan.length > 0) {
     warnings.push(laterTaxPlanWarning(deferred.snapshot.laterTaxPlan))
+  }
+  // Said before the posting refuses it, from the same check.
+  if (deferred) {
+    const missingRates = await closingRatesMissingForDeferredTax(supabase, companyId, period)
+    if (missingRates.length > 0) warnings.push(deferredTaxClosingRateWarning(missingRates))
   }
 
   // The fond för utvecklingsutgifter (K3, ÅRL 4 kap. 2 §): an equity

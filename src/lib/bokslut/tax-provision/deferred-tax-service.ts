@@ -118,8 +118,25 @@ export class DeferredTaxClosingRateMissingError extends Error {
   }
 }
 
+/**
+ * Said in the dispositions proposal while a closing rate is missing
+ * (closingRatesMissingForDeferredTax): the deferred tax shown leaves out the
+ * revaluation of that currency, and the step posts it once the rate is
+ * published (DeferredTaxClosingRateMissingError).
+ */
+export function deferredTaxClosingRateWarning(missing: readonly MissingClosingRate[]): string {
+  const currencies = missing.map((rate) => rate.currency).join(', ')
+  const one = missing.length === 1
+  return `Ingen valutakurs från Riksbanken finns för ${missingRatesSv(missing)}, så den uppskjutna skatten i förslaget räknas utan omräkningen av poster i ${currencies} (K3 30.3). Den kan bokföras först när ${one ? 'kursen är publicerad' : 'kurserna är publicerade'}.`
+}
+
+/** Each missing closing rate as "EUR per 2025-12-31". */
+function missingRatesSv(missing: readonly MissingClosingRate[]): string {
+  return missing.map((rate) => `${rate.currency} per ${rate.date}`).join(', ')
+}
+
 function closingRateMissingSv(missing: readonly MissingClosingRate[]): string {
-  const rates = missing.map((rate) => `${rate.currency} per ${rate.date}`).join(', ')
+  const rates = missingRatesSv(missing)
   const one = missing.length === 1
   return `Ingen valutakurs från Riksbanken finns för ${rates}. Bokslutet räknar om poster i utländsk valuta till ${one ? 'den kursen' : 'de kurserna'} (K3 30.3) och kan inte göras utan ${one ? 'den' : 'dem'}, och den uppskjutna skatten räknas med det underskott som bokslutet lämnar. Ingenting har bokförts: försök igen när ${one ? 'kursen är publicerad' : 'kurserna är publicerade'}.`
 }

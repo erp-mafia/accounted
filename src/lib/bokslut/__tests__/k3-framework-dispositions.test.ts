@@ -33,8 +33,16 @@ vi.mock('@/lib/bokslut/reserves/overavskrivningar-calculator', () => ({
   calculateOveravskrivningar: vi.fn(),
 }))
 
+// The balansdag revaluation the close will post, while it is pending: none
+// unless a test plants one.
+vi.mock('@/lib/bookkeeping/currency-revaluation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bookkeeping/currency-revaluation')>()),
+  pendingBalansdagRevaluation: vi.fn(),
+}))
+
 import { buildDispositionsProposal } from '../dispositions-proposal-builder'
-import { deferredTaxWithoutTaxPlanWarning } from '../tax-provision/deferred-tax-service'
+import { deferredTaxClosingRateWarning, deferredTaxWithoutTaxPlanWarning } from '../tax-provision/deferred-tax-service'
+import { pendingBalansdagRevaluation } from '@/lib/bookkeeping/currency-revaluation'
 import { readYearResult } from '@/lib/bokslut/tax-provision/result-before-tax'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { calculateOveravskrivningar } from '@/lib/bokslut/reserves/overavskrivningar-calculator'
@@ -194,6 +202,7 @@ beforeEach(() => {
     targetReserve: 0,
     maximumSignedChange: 0,
   })
+  vi.mocked(pendingBalansdagRevaluation).mockResolvedValue(null)
   // Zero result so the builder doesn't propose a new avsättning: keeps the
   // 21xx balance stable at the trial-balance value, which makes the latent
   // tax math testable in isolation.
@@ -312,6 +321,36 @@ describe('buildDispositionsProposal: K3 framework', () => {
     expect(deferred?.amount).toBe(20_600)
     expect(deferred?.lines.map((l) => l.account_number).sort()).toEqual(['1370', '8940'])
     expect(result.deferredTax?.items.map((item) => item.kind)).toEqual(['loss_carryforward'])
+  })
+
+  // The posting refuses while the close lacks a closing rate
+  // (requireClosingRatesForDeferredTax); the proposal says so first.
+  it('warns that the deferred tax leaves out a currency the close cannot revalue yet, naming it and the balansdag', async () => {
+    vi.mocked(readYearResult).mockResolvedValue({ beforeDispositions: -100_000, beforeTax: -100_000 })
+    const lacksEur = {
+      netEffect: 0,
+      missingClosingRates: [{ currency: 'EUR', date: '2026-12-31' }],
+    } as unknown as Awaited<ReturnType<typeof pendingBalansdagRevaluation>>
+    vi.mocked(pendingBalansdagRevaluation).mockResolvedValue(lacksEur)
+    const k3 = makeSupabase({
+      entityType: 'aktiebolag',
+      accountingFramework: 'k3',
+      deferredTaxAssessment: { loss_recognised: true, loss_reason: 'Ny storkund från januari.', manual_items: [] },
+    })
+    const result = await buildDispositionsProposal(k3 as unknown as Parameters<typeof buildDispositionsProposal>[0], 'co', 'fp1')
+    expect(result.warnings).toContain(deferredTaxClosingRateWarning([{ currency: 'EUR', date: '2026-12-31' }]))
+    expect((result.warnings ?? []).find((text) => text.includes('EUR per 2026-12-31'))).toBe(
+      'Ingen valutakurs från Riksbanken finns för EUR per 2026-12-31, så den uppskjutna skatten i förslaget räknas utan omräkningen av poster i EUR (K3 30.3). Den kan bokföras först när kursen är publicerad.',
+    )
+    // Not a block: the proposal is still shown.
+    expect(result.proposals.find((p) => p.kind === 'uppskjuten_skatt_kap29')?.amount).toBe(20_600)
+
+    // A K2 year reads no revaluation and says nothing of it.
+    vi.mocked(pendingBalansdagRevaluation).mockClear()
+    const k2 = makeSupabase({ entityType: 'aktiebolag', accountingFramework: 'k2' })
+    const k2Result = await buildDispositionsProposal(k2 as unknown as Parameters<typeof buildDispositionsProposal>[0], 'co', 'fp1')
+    expect(pendingBalansdagRevaluation).not.toHaveBeenCalled()
+    expect((k2Result.warnings ?? []).some((text) => text.includes('valutakurs'))).toBe(false)
   })
 
   // A building with no tax plan stated is left out of the deferred tax (its
