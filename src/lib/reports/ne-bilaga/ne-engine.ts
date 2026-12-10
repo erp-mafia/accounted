@@ -5,6 +5,12 @@ import { isAccountNumber } from '@/lib/invariants/account-number'
 import { formatCurrency } from '@/lib/utils'
 import { roundOre, truncateToWholeKronor } from '@/lib/money'
 import { companyIdentityFrom } from '@/lib/company/org-number'
+import {
+  SIGN_RECLASSIFICATION_RULES,
+  isInRanges,
+  selectReclassifiedAccounts,
+  type AccountRange,
+} from '@/lib/reports/sign-reclassification'
 import type { FiscalPeriod } from '@/types'
 import type {
   NEBalansRuta,
@@ -130,12 +136,12 @@ const REVENUE_RUTOR: ReadonlySet<NERuta> = new Set<NERuta>(['R1', 'R2', 'R3', 'R
 
 /**
  * Balansräkning B1-B16 from the same BAS kopplingstabell (NE_EJ_K1, konton i
- * BAS 2023). Disjoint and sorted. B10 Eget kapital lists 201x and 205x, but
- * the form defines it as tillgångar - skulder, so it is computed, not summed.
- * B14 Skatteskulder lists no account ("Inget redovisas här"): an enskild
- * firma's tax is the owner's own. A balance account no range covers (25xx,
- * 240x, 202x-204x, 206x-209x) is named in a warning and stays out of B11-B16,
- * which leaves it inside B10.
+ * BAS 2023), the vanligt årsbokslut's. Disjoint and sorted. B10 Eget kapital
+ * lists 201x and 205x, but the form defines it as tillgångar - skulder, so it
+ * is computed, not summed. B14 Skatteskulder lists no account ("Inget
+ * redovisas här"); the förenklat årsbokslut fills it (NE_FORENKLAT_TAX_GROUPS).
+ * A balance account no range covers (25xx, 240x, 202x-204x, 206x-209x) is
+ * named in a warning and stays out of B11-B16, which leaves it inside B10.
  */
 export const NE_BALANCE_RANGES: ReadonlyArray<{ start: string; end: string; ruta: NEBalansRuta }> = [
   { start: '1000', end: '1099', ruta: 'B1' },
@@ -167,9 +173,75 @@ export const NE_BALANCE_RANGES: ReadonlyArray<{ start: string; end: string; ruta
   { start: '2600', end: '2999', ruta: 'B16' },
 ]
 
-/** The balansräkning row a balance account goes to, or null when no range covers it. */
-export function neBalansRutaForAccount(accountNumber: string): NEBalansRuta | null {
+/**
+ * Which årsbokslut the NE's balansräkning follows. The file declares a
+ * förenklat årsbokslut unless it carries 7023, so the engine fills the
+ * balansräkning the förenklat way.
+ */
+export type NeArsbokslut = 'forenklat' | 'vanligt'
+
+/** The shared momsavräkning rule (2610-2659, settled as one unit). */
+const VAT_RULE = (() => {
+  const rule = SIGN_RECLASSIFICATION_RULES.find((r) => r.id === 'vat_liability_debit_to_receivable')
+  if (!rule) throw new Error('vat_liability_debit_to_receivable is missing from SIGN_RECLASSIFICATION_RULES')
+  return rule
+})()
+
+/**
+ * The förenklat årsbokslut's skatteskulder (Skatteverket, SKV 282 utg. 9).
+ * S. 36: "Skatter som redovisas i en moms-, arbetsgivar- eller
+ * punktskattedeklaration hör däremot till företaget", and "momsskuld
+ * redovisas, tillsammans med skuld för arbetsgivaravgifter och skatt, i ruta
+ * B14". S. 37: "Har du en momsfordran ska den inte kvittas mot eventuell skuld
+ * för arbetsgivaravgifter och skatt. I stället för du momsfordran till ruta
+ * B8". S. 33 lists "Fordran p.g.a. för mycket inbetalda arbetsgivaravgifter
+ * respektive avdragen skatt för anställda" under B8.
+ *
+ * So each declaration is one debt (B14) or one fordran (B8), never netted
+ * against another: the momsavräkning (the shared rule's range, netted the way
+ * every balance sheet nets it), personalskatt with the arbetsgivaravgifter
+ * (one arbetsgivardeklaration, netted), and punktskatter and OSS-moms
+ * (2660-2699, each account by its own sign). The vanligt årsbokslut's table
+ * (NE_EJ_K1) puts all of them in B16.
+ */
+export const NE_FORENKLAT_TAX_GROUPS: ReadonlyArray<{
+  id: 'moms' | 'arbetsgivare' | 'ovriga'
+  ranges: AccountRange[]
+  netted: boolean
+}> = [
+  { id: 'moms', ranges: VAT_RULE.ranges, netted: true },
+  { id: 'arbetsgivare', ranges: [{ start: '2710', end: '2719' }, { start: '2730', end: '2731' }], netted: true },
+  { id: 'ovriga', ranges: [{ start: '2660', end: '2699' }], netted: false },
+]
+
+/**
+ * 2732 Avräkning särskild löneskatt is no debt in a förenklat årsbokslut (SKV
+ * 282 s. 37): the särskild löneskatt on employees' pensions is booked "som
+ * kostnad (debet) och eget kapital (egen insättning). Dessa skatter räknas av
+ * mot F-skatten och är därför ingen skuld." No row covers it, so it is named
+ * in the warning and stays inside B10.
+ */
+const NE_FORENKLAT_NO_ROW: AccountRange[] = [{ start: '2732', end: '2732' }]
+
+function forenklatTaxGroup(accountNumber: string) {
+  return NE_FORENKLAT_TAX_GROUPS.find((group) => isInRanges(accountNumber, group.ranges)) ?? null
+}
+
+/**
+ * The balansräkning row a balance account goes to, or null when no range
+ * covers it. Under a förenklat årsbokslut a tax account (NE_FORENKLAT_TAX_GROUPS)
+ * answers B14, its row as a debt; neBalansFromBalances moves a fordran (its
+ * group's net, or the account's own balance, is a debit) to B8.
+ */
+export function neBalansRutaForAccount(
+  accountNumber: string,
+  arsbokslut: NeArsbokslut = 'vanligt',
+): NEBalansRuta | null {
   if (!isAccountNumber(accountNumber)) return null
+  if (arsbokslut === 'forenklat') {
+    if (forenklatTaxGroup(accountNumber)) return 'B14'
+    if (isInRanges(accountNumber, NE_FORENKLAT_NO_ROW)) return null
+  }
   return NE_BALANCE_RANGES.find((r) => accountNumber >= r.start && accountNumber <= r.end)?.ruta ?? null
 }
 
@@ -186,6 +258,7 @@ const BALANS_RUTOR: readonly NEBalansRuta[] = [...NE_ASSET_RUTOR, 'B10', ...NE_L
 export function neBalansFromBalances(
   balances: ReadonlyMap<string, number>,
   accountNames: ReadonlyMap<string, string>,
+  arsbokslut: NeArsbokslut = 'vanligt',
 ): {
   balans: NEBalansRutor
   breakdown: NEDeclaration['balansBreakdown']
@@ -196,10 +269,23 @@ export function neBalansFromBalances(
     BALANS_RUTOR.map((ruta) => [ruta, { accounts: [] as NEDeclaration['balansBreakdown']['B1']['accounts'], total: 0 }]),
   ) as NEDeclaration['balansBreakdown']
   const unmapped: Array<{ accountNumber: string; accountName: string; balance: number }> = []
+  const place = (ruta: NEBalansRuta, accountNumber: string, accountName: string, balance: number) => {
+    const amount = NE_ASSET_RUTOR.includes(ruta) ? balance : -balance
+    raw[ruta] += amount
+    breakdown[ruta].accounts.push({ accountNumber, accountName, amount: truncateToWholeKronor(amount) })
+  }
+  // Förenklat: each tax group is one debt (B14) or one fordran (B8), decided
+  // once every account is read (NE_FORENKLAT_TAX_GROUPS).
+  const taxAccounts = new Map<string, Array<{ accountNumber: string; accountName: string; balance: number }>>()
   for (const [accountNumber, balance] of balances) {
     if (Math.abs(balance) < 0.01 || !/^[12]/.test(accountNumber)) continue
     const accountName = accountNames.get(accountNumber) || `Konto ${accountNumber}`
-    const ruta = neBalansRutaForAccount(accountNumber)
+    const taxGroup = arsbokslut === 'forenklat' ? forenklatTaxGroup(accountNumber) : null
+    if (taxGroup) {
+      taxAccounts.set(taxGroup.id, [...(taxAccounts.get(taxGroup.id) ?? []), { accountNumber, accountName, balance }])
+      continue
+    }
+    const ruta = neBalansRutaForAccount(accountNumber, arsbokslut)
     // B10 is computed below as tillgångar minus skulder, so an equity account
     // needs no row. Every BAS class 20 account is eget kapital, including the
     // aktiebolag ones (2091, 2099) that books imported from another system
@@ -209,9 +295,19 @@ export function neBalansFromBalances(
       unmapped.push({ accountNumber, accountName, balance })
       continue
     }
-    const amount = NE_ASSET_RUTOR.includes(ruta) ? balance : -balance
-    raw[ruta] += amount
-    breakdown[ruta].accounts.push({ accountNumber, accountName, amount: truncateToWholeKronor(amount) })
+    place(ruta, accountNumber, accountName, balance)
+  }
+  for (const group of NE_FORENKLAT_TAX_GROUPS) {
+    const accounts = taxAccounts.get(group.id) ?? []
+    // A netted group's net debit is a fordran; the moms net is the shared rule's.
+    const netIsFordran =
+      group.id === 'moms'
+        ? selectReclassifiedAccounts(VAT_RULE, new Map(accounts.map((a) => [a.accountNumber, a.balance]))).length > 0
+        : roundOre(accounts.reduce((sum, a) => sum + a.balance, 0)) > 0
+    for (const a of accounts) {
+      const fordran = group.netted ? netIsFordran : a.balance > 0
+      place(fordran ? 'B8' : 'B14', a.accountNumber, a.accountName, a.balance)
+    }
   }
   const balans = Object.fromEntries(
     BALANS_RUTOR.map((ruta) => [ruta, truncateToWholeKronor(raw[ruta])]),
@@ -470,13 +566,16 @@ export async function generateNEDeclaration(
     )
   }
 
-  // Balansräkning B1-B16 from the same rows.
-  const balansResult = neBalansFromBalances(accountBalances, accountNameMap)
+  // Balansräkning B1-B16 from the same rows, the förenklat way: the SRU file
+  // declares a förenklat årsbokslut (it carries no 7023).
+  const balansResult = neBalansFromBalances(accountBalances, accountNameMap, 'forenklat')
   if (balansResult.unmapped.length > 0) {
     const named = nameAccounts(balansResult.unmapped)
     warnings.push(
-      `${balansResult.unmapped.length === 1 ? 'Konto' : 'Kontona'} ${named} hör inte till någon rad i NE-bilagans balansräkning ` +
-        `(B14 Skatteskulder ska vara tom för en enskild firma: ägarens skatt bokförs som eget uttag, 2013). ` +
+      `${balansResult.unmapped.length === 1 ? 'Konto' : 'Kontona'} ${named} hör inte till någon rad i NE-bilagans balansräkning. ` +
+        `B14 Skatteskulder tar skulder för moms, punktskatt, arbetsgivaravgifter och personalskatt. ` +
+        `Preliminärskatt och slutlig skatt är ägarens egen skatt och bokförs som eget uttag (2013); ` +
+        `särskild löneskatt och fastighetsskatt bokförs som kostnad mot egen insättning (2018) och är ingen skuld. ` +
         `Beloppet ingår därför i B10 Eget kapital; kontrollera bokföringen.`,
     )
   }

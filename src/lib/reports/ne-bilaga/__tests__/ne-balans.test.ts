@@ -125,6 +125,101 @@ describe('neBalansFromBalances', () => {
   })
 })
 
+describe('neBalansFromBalances: förenklat årsbokslut (SKV 282 utg. 9, s. 36-37)', () => {
+  // "momsskuld redovisas, tillsammans med skuld för arbetsgivaravgifter och
+  // skatt, i ruta B14"; "I stället för du momsfordran till ruta B8".
+  it('puts the momsskuld, arbetsgivaravgifter and personalskatt in B14', () => {
+    const { balans, breakdown, unmapped } = neBalansFromBalances(
+      new Map([
+        ['1930', 100_000],
+        ['2440', -8_000],
+        ['2611', -25_000],
+        ['2641', 6_500.5],
+        ['2710', -4_000],
+        ['2731', -3_000],
+        ['2890', -1_000],
+      ]),
+      new Map(),
+      'forenklat',
+    )
+    expect(unmapped).toEqual([])
+    // 25 000 - 6 500,50 + 4 000 + 3 000
+    expect(balans).toMatchObject({ B8: 0, B14: 25_499, B15: 8_000, B16: 1_000 })
+    expect(balans.B10).toBe(100_000 - 8_000 - 25_499 - 1_000)
+    expect(breakdown.B14.accounts.map((a) => a.accountNumber).sort()).toEqual(['2611', '2641', '2710', '2731'])
+    expect(breakdown.B14.accounts.find((a) => a.accountNumber === '2641')?.amount).toBe(-6_500)
+  })
+
+  it('puts a momsfordran in B8 and never nets it against the arbetsgivaravgifter', () => {
+    const { balans, breakdown } = neBalansFromBalances(
+      new Map([
+        ['1930', 50_000],
+        ['2611', -2_100],
+        ['2641', 3_200],
+        ['2710', -4_000],
+        ['2731', -3_000],
+      ]),
+      new Map(),
+      'forenklat',
+    )
+    expect(balans).toMatchObject({ B8: 1_100, B14: 7_000, B16: 0 })
+    expect(breakdown.B8.accounts.map((a) => [a.accountNumber, a.amount])).toEqual([
+      ['2611', -2_100],
+      ['2641', 3_200],
+    ])
+  })
+
+  it('keeps the NE_EJ_K1 rows for a vanligt årsbokslut', () => {
+    const { balans } = neBalansFromBalances(
+      new Map([['1930', 50_000], ['2611', -2_100], ['2641', 3_200], ['2710', -4_000]]),
+      new Map(),
+    )
+    expect(balans).toMatchObject({ B8: 0, B14: 0, B16: 2_900 })
+  })
+
+  // S. 33: "Fordran p.g.a. för mycket inbetalda arbetsgivaravgifter
+  // respektive avdragen skatt för anställda" is an övrig fordran (B8).
+  it('puts overpaid arbetsgivaravgifter in B8, netted within the arbetsgivardeklaration only', () => {
+    expect(
+      neBalansFromBalances(new Map([['1930', 20_000], ['2611', -10_000], ['2710', 3_000]]), new Map(), 'forenklat').balans,
+    ).toMatchObject({ B8: 3_000, B14: 10_000 })
+    expect(
+      neBalansFromBalances(new Map([['1930', 20_000], ['2731', 2_000]]), new Map(), 'forenklat').balans,
+    ).toMatchObject({ B8: 2_000, B14: 0 })
+    expect(
+      neBalansFromBalances(new Map([['1930', 20_000], ['2710', -4_000], ['2731', 1_000]]), new Map(), 'forenklat').balans,
+    ).toMatchObject({ B8: 0, B14: 3_000 })
+  })
+
+  // S. 36: punktskatt is the firm's own declaration, so it is never netted
+  // against the momsfordran.
+  it('keeps punktskatt (2660) apart from the moms net', () => {
+    const { balans, breakdown } = neBalansFromBalances(
+      new Map([['1930', 20_000], ['2641', 8_000], ['2611', -1_000], ['2660', -5_000]]),
+      new Map(),
+      'forenklat',
+    )
+    expect(balans).toMatchObject({ B8: 7_000, B14: 5_000, B16: 0 })
+    expect(breakdown.B14.accounts.map((a) => a.accountNumber)).toEqual(['2660'])
+  })
+
+  // S. 37: särskild löneskatt is "ingen skuld"; the firm's own F-skatt is the owner's.
+  it('gives 2732 and the 25xx accounts no row, so they are named and stay inside B10', () => {
+    expect(neBalansRutaForAccount('2510', 'forenklat')).toBeNull()
+    expect(neBalansRutaForAccount('2732', 'forenklat')).toBeNull()
+    expect(neBalansRutaForAccount('2732')).toBe('B16')
+    expect(neBalansRutaForAccount('2740', 'forenklat')).toBe('B16')
+    expect(neBalansRutaForAccount('2731', 'forenklat')).toBe('B14')
+    const { balans, unmapped } = neBalansFromBalances(
+      new Map([['1930', 10_000], ['2732', -1_500]]),
+      new Map([['2732', 'Avräkning särskild löneskatt']]),
+      'forenklat',
+    )
+    expect(unmapped).toEqual([{ accountNumber: '2732', accountName: 'Avräkning särskild löneskatt', balance: -1_500 }])
+    expect(balans).toMatchObject({ B14: 0, B16: 0, B10: 10_000 })
+  })
+})
+
 describe('NE field codes against Skatteverket field-name tables', () => {
   const tables = official.tables as Record<string, { fields: Record<string, { row: string | null }> }>
 
