@@ -115,6 +115,7 @@ const RETAINED = new Set([
   'capital_changes.created_by', // Who recorded a change of aktiekapital; the company keeps it with its registration.
   'ku31_filings.famansforetag_confirmed_by', // Who confirmed the fåmansföretag answer a KU31 filing rests on; the company keeps the record.
   'ku31_filings.last_generated_by', // Who last made the KU31 file; the company keeps the record of its filing.
+  'ku_file_identifiers.never_filed_by', // Who said a downloaded KU31 or KU20 file was never filed, so no borttag went out; the company keeps the record of its filing.
   'k10_owner_inputs.updated_by', // Who last entered an owner's K10 figures; the company keeps the record behind the underlag.
   'owner_loans.created_by', // Who registered an owner loan; the company keeps the register (the ABL 21:10 list ten years).
   'owner_loan_interest.updated_by', // Who entered a year's interest on an owner loan; the company keeps the record KU20 rests on.

@@ -21,8 +21,9 @@ import { bookDividend, cancelDividend, createDividend, payDividend, recordLedger
 import { createShareholderContribution } from '@/lib/bolaget/capital/contributions'
 import { bookCapitalChange, createCapitalChange } from '@/lib/bolaget/capital/capital-changes'
 import { loadKu31Status } from '@/lib/bolaget/capital/ku31'
+import { kuWithdrawalsForApi } from '@/lib/bolaget/capital/ku-file-identifiers'
 import { loadCapitalView } from '@/lib/bolaget/capital/view'
-import { CapitalChangeBookBody, ContributionCounterAccount, DividendBookBody, DividendPayBody } from '@/lib/bolaget/capital/schemas'
+import { CapitalChangeBookBody, ContributionCounterAccount, DividendBookBody, DividendPayBody, KuWithdrawalOut } from '@/lib/bolaget/capital/schemas'
 import {
   CAPITAL_CHANGE_KINDS,
   CAPITAL_DECIDED_BY,
@@ -168,6 +169,9 @@ const Ku31StatusOut = z.object({
       reason: z.enum(['legal_person', 'foreign_resident', 'personnummer_missing']).nullable().describe('foreign_resident: taxed by kupongskatt, not KU31.'),
     }),
   ),
+  withdrawals: z
+    .array(KuWithdrawalOut)
+    .describe('Kontrolluppgifter an earlier downloaded KU31 file carried that the registers no longer give (a cancelled dividend, a recipient gone, a corrected personnummer): the next file withdraws each with a borttag (field 205), unless an owner or administrator said that file was never filed.'),
   famansforetag: z.boolean().nullable().describe('The confirmed answer: field 061 (true) or 062 (false). Null until answered in Accounted.'),
   famansforetag_derivation: z.object({ derived: z.boolean(), top_four_votes_pct: z.number(), holders: z.number().int() }),
   contact: z.object({ name: z.string().nullable(), phone: z.string().nullable(), email: z.string().nullable() }),
@@ -238,7 +242,11 @@ export const ku31StatusGet = defineOperation({
     visibility: 'search',
     keywords: ['ku31', 'kontrolluppgift utdelning', 'kontrolluppgifter', 'fåmansföretag', 'utdelning kontrolluppgift'],
   },
-  run: (ctx, input) => gated(ctx, async () => ({ ok: true, data: await loadKu31Status(ctx, input.income_year) })),
+  run: (ctx, input) =>
+    gated(ctx, async () => {
+      const status = await loadKu31Status(ctx, input.income_year)
+      return { ok: true, data: { ...status, withdrawals: kuWithdrawalsForApi(status.withdrawals) } }
+    }),
 })
 
 // ── Writes ───────────────────────────────────────────────────────────

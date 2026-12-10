@@ -605,6 +605,7 @@ Response `200`:
     unbooked_dividends: number,
     ledger_payouts: { journal_entry_id: string, voucher: string, entry_date: string, description: string, amount: number }[],
     recipients: { party_id: string, name: string, kind: "person" | "company", identity: string | null, amount: number, reported_amount: number, reported: boolean, reason: "legal_person" | "foreign_resident" | "personnummer_missing" | null }[],
+    withdrawals: { specification_number: number, identity: string, name: string, party_id: string | null, last_in_file_at: string, withdrawn_in_file_at: string | null, never_filed: boolean }[],
     famansforetag: boolean | null,
     famansforetag_derivation: { derived: boolean, top_four_votes_pct: number, holders: number },
     contact: { name: string | null, phone: string | null, email: string | null },

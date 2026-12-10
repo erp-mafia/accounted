@@ -202,6 +202,7 @@ Response `200`:
     file_supported: boolean,
     famansforetag: { value: boolean | null, confirmed: boolean },
     recipients: { party_id: string, name: string, identity: string | null, interest: number, tax_withheld: number, reported_interest: number, reported_tax: number, delagare: boolean, expected_tax: number, reason: "personnummer_missing" | null }[],
+    withdrawals: { specification_number: number, identity: string, name: string, party_id: string | null, last_in_file_at: string, withdrawn_in_file_at: string | null, never_filed: boolean }[],
     legal_person_interest: number,
     contact: { name: string | null, phone: string | null, email: string | null },
     blockers: { code: string, message_sv: string, party_id?: string }[],

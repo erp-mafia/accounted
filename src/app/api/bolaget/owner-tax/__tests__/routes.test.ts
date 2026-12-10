@@ -311,7 +311,7 @@ describe('GET /api/bolaget/owner-tax/ku20/{year}/file', () => {
   })
 
   it('downloads the XML', async () => {
-    vi.mocked(generateKu20File).mockResolvedValueOnce({ ok: true, data: { filename: 'KU20_2026_5560000000.xml', xml: '<Skatteverket/>', recipients: 1, total_reported: 8000 } })
+    vi.mocked(generateKu20File).mockResolvedValueOnce({ ok: true, data: { filename: 'KU20_2026_5560000000.xml', xml: '<Skatteverket/>', recipients: 1, withdrawals: 0, total_reported: 8000 } })
     const res = await getKu20File(req('/x', undefined, 'GET'), yearParams('2026'))
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toContain('application/xml')

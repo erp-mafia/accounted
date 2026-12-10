@@ -21,6 +21,7 @@ vi.mock('@/lib/bolaget/capital/dividends', () => ({
   dividendPayoutCandidates: vi.fn(),
 }))
 vi.mock('@/lib/bolaget/capital/ku31', () => ({ loadKu31Status: vi.fn(), saveKu31Settings: vi.fn(), generateKu31File: vi.fn() }))
+vi.mock('@/lib/bolaget/capital/ku-file-identifiers', () => ({ setKuWithdrawalNeverFiled: vi.fn() }))
 vi.mock('@/lib/bolaget/capital/contributions', () => ({ createShareholderContribution: vi.fn() }))
 vi.mock('@/lib/bolaget/capital/capital-changes', () => ({ createCapitalChange: vi.fn(), bookCapitalChange: vi.fn() }))
 
@@ -29,6 +30,7 @@ import { bolagetGate } from '@/lib/bolaget/gate'
 import { loadCapitalView } from '@/lib/bolaget/capital/view'
 import { bookDividend, cancelDividend, createDividend, dividendPayoutCandidates, listPayoutsAwaitingRecipients, loadDividend, payDividend, recordLedgerDividend } from '@/lib/bolaget/capital/dividends'
 import { generateKu31File, loadKu31Status, saveKu31Settings } from '@/lib/bolaget/capital/ku31'
+import { setKuWithdrawalNeverFiled } from '@/lib/bolaget/capital/ku-file-identifiers'
 import { createShareholderContribution } from '@/lib/bolaget/capital/contributions'
 import { bookCapitalChange, createCapitalChange } from '@/lib/bolaget/capital/capital-changes'
 import { GET as getCapital } from '../route'
@@ -40,6 +42,7 @@ import { GET as getPayouts } from '../dividends/[id]/payouts/route'
 import { POST as postCancel } from '../dividends/[id]/cancel/route'
 import { GET as getKu31, PUT as putKu31 } from '../ku31/[year]/route'
 import { GET as getKu31File } from '../ku31/[year]/file/route'
+import { PATCH as patchKuWithdrawal } from '../ku-withdrawals/[id]/route'
 import { POST as postContribution } from '../contributions/route'
 import { POST as postChange } from '../changes/route'
 import { POST as postChangeBook } from '../changes/[id]/book/route'
@@ -295,7 +298,7 @@ describe('/api/bolaget/capital/ku31/{year}', () => {
   })
 
   it('downloads the file as XML, and refuses with the blockers when not ready', async () => {
-    vi.mocked(generateKu31File).mockResolvedValueOnce({ ok: true, data: { filename: 'KU31_2026_5560000001.xml', xml: '<?xml version="1.0"?><Skatteverket/>', recipients: 1, total_reported: 1 } })
+    vi.mocked(generateKu31File).mockResolvedValueOnce({ ok: true, data: { filename: 'KU31_2026_5560000001.xml', xml: '<?xml version="1.0"?><Skatteverket/>', recipients: 1, withdrawals: 0, total_reported: 1 } })
     const file = await getKu31File(req('/api/bolaget/capital/ku31/2026/file', undefined, 'GET'), yearParams('2026'))
     expect(file.status).toBe(200)
     expect(file.headers.get('Content-Type')).toContain('application/xml')
@@ -306,6 +309,45 @@ describe('/api/bolaget/capital/ku31/{year}', () => {
     const refused = await getKu31File(req('/api/bolaget/capital/ku31/2026/file', undefined, 'GET'), yearParams('2026'))
     expect(refused.status).toBe(409)
     expect((await refused.json()).error.code).toBe('KU31_NOT_READY')
+  })
+})
+
+describe('PATCH /api/bolaget/capital/ku-withdrawals/{id}', () => {
+  const WITHDRAWAL = '55555555-5555-4555-8555-555555555555'
+  const url = `/api/bolaget/capital/ku-withdrawals/${WITHDRAWAL}`
+
+  it('returns 401 when not authenticated', async () => {
+    unauthenticated()
+    expect((await patchKuWithdrawal(req(url, { never_filed: true }, 'PATCH'), idParams(WITHDRAWAL))).status).toBe(401)
+    expect(setKuWithdrawalNeverFiled).not.toHaveBeenCalled()
+  })
+
+  it('answers 404 outside the rollout and for an id that is no uuid', async () => {
+    vi.mocked(bolagetGate).mockResolvedValueOnce('BOLAGET_DISABLED')
+    expect((await patchKuWithdrawal(req(url, { never_filed: true }, 'PATCH'), idParams(WITHDRAWAL))).status).toBe(404)
+    expect((await patchKuWithdrawal(req('/api/bolaget/capital/ku-withdrawals/w1', { never_filed: true }, 'PATCH'), idParams('w1'))).status).toBe(404)
+    expect(setKuWithdrawalNeverFiled).not.toHaveBeenCalled()
+  })
+
+  it('refuses a body that is not one boolean', async () => {
+    expect((await patchKuWithdrawal(req(url, { never_filed: 'yes' }, 'PATCH'), idParams(WITHDRAWAL))).status).toBe(400)
+    expect((await patchKuWithdrawal(req(url, { never_filed: true, withdrawn: false }, 'PATCH'), idParams(WITHDRAWAL))).status).toBe(400)
+    expect(setKuWithdrawalNeverFiled).not.toHaveBeenCalled()
+  })
+
+  it('answers 404 for a row of another company, 403 for a member who is no administrator', async () => {
+    vi.mocked(setKuWithdrawalNeverFiled).mockResolvedValueOnce({ ok: false, code: 'NOT_FOUND' })
+    expect((await patchKuWithdrawal(req(url, { never_filed: true }, 'PATCH'), idParams(WITHDRAWAL))).status).toBe(404)
+    vi.mocked(setKuWithdrawalNeverFiled).mockResolvedValueOnce({ ok: false, code: 'FORBIDDEN', messageSv: 'Bara ägare och administratörer kan ändra vad kontrolluppgiftsfilen tar bort.' })
+    expect((await patchKuWithdrawal(req(url, { never_filed: true }, 'PATCH'), idParams(WITHDRAWAL))).status).toBe(403)
+  })
+
+  it('says the file was never filed, and takes it back', async () => {
+    vi.mocked(setKuWithdrawalNeverFiled).mockResolvedValueOnce({ ok: true, data: { id: WITHDRAWAL, never_filed: true } })
+    const res = await patchKuWithdrawal(req(url, { never_filed: true }, 'PATCH'), idParams(WITHDRAWAL))
+    expect(res.status).toBe(200)
+    expect((await res.json()).data).toEqual({ id: WITHDRAWAL, never_filed: true })
+    expect(vi.mocked(setKuWithdrawalNeverFiled).mock.calls[0]!.slice(1)).toEqual([WITHDRAWAL, true])
   })
 })
 

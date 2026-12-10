@@ -12,11 +12,16 @@
  * schema 12.0 (inkomstår 2026), downloaded by an owner or administrator
  * only: personnummer are read and decrypted here and nowhere else. The
  * contact person is the one the company gave for KU31 the same year.
+ *
+ * A kontrolluppgift an earlier downloaded file carried that the register no
+ * longer gives (interest removed, a lender gone, a corrected personnummer) is
+ * withdrawn by the next file with a borttag (capital/ku-file-identifiers.ts).
  */
 import { sumOre, roundOre, truncateToWholeKronor } from '@/lib/money'
 import { requireCompanyAdmin } from '@/lib/operations/access'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
-import { companyIdentity, KU31_PROGRAM_NAME, kuRecipientIdentity, loadKu31Settings, stockholmTimestamp, unreadablePersonnummer } from '../capital/ku31'
+import { carriedRecipients, companyIdentity, KU31_PROGRAM_NAME, kuRecipientIdentity, loadKu31Settings, stockholmTimestamp, unreadablePersonnummer, unreadableWithdrawal } from '../capital/ku31'
+import { loadKuBorttag, loadKuWithdrawals, recordKuFile, type KuWithdrawal } from '../capital/ku-file-identifiers'
 import { loadFullPersonnummer, loadRegisterParties } from '../people'
 import { loadInsiderTimeline } from './insiders'
 import { buildKu20Xml, KU20_INCOME_YEAR, validateKu20File, type Ku20FileInput, type Ku20Recipient } from './ku20-xml'
@@ -52,6 +57,8 @@ export interface Ku20Status {
   /** value null: nothing confirmed and the aktiebok holds no shares, so field 061 cannot be told. */
   famansforetag: { value: boolean | null; confirmed: boolean }
   recipients: Ku20RecipientView[]
+  /** Kontrolluppgifter an earlier downloaded file carried that the next file withdraws (borttag), unless said never filed. */
+  withdrawals: KuWithdrawal[]
   /** Interest to companies in the year: no KU20. */
   legal_person_interest: number
   contact: { name: string | null; phone: string | null; email: string | null }
@@ -107,6 +114,7 @@ export async function loadKu20Status(ctx: OperationContext, year: number): Promi
     })
   }
   recipients.sort((a, b) => b.interest - a.interest || a.name.localeCompare(b.name, 'sv'))
+  const withdrawals = await loadKuWithdrawals(ctx.companyId, 'KU20', year, carriedRecipients(recipients, await readSpecificationNumbers(ctx, year)))
 
   const blockers: Ku20Blocker[] = []
   const warnings: Ku20Blocker[] = []
@@ -114,7 +122,7 @@ export async function loadKu20Status(ctx: OperationContext, year: number): Promi
   if (!fileSupported) {
     blockers.push({ code: 'KU20_SCHEMA_YEAR', message_sv: `Filen kan skapas för inkomstår ${KU20_INCOME_YEAR} (Skatteverkets schema 12.0). Lämna kontrolluppgifter för ${year} i Skatteverkets e-tjänst.` })
   }
-  if (recipients.length === 0) {
+  if (recipients.length === 0 && !withdrawals.some((w) => !w.never_filed)) {
     blockers.push({ code: 'KU20_NO_RECIPIENTS', message_sv: `Ingen ränta till fysiska personer är registrerad för ${year}. Registrera årets ränta på lånen från ägare och närstående.` })
   }
   for (const r of recipients) {
@@ -142,6 +150,7 @@ export async function loadKu20Status(ctx: OperationContext, year: number): Promi
     file_supported: fileSupported,
     famansforetag: { value: famans.famansforetag, confirmed: famans.confirmed },
     recipients,
+    withdrawals,
     legal_person_interest: legalPersonInterest,
     contact: { name: settings?.contact_name ?? null, phone: settings?.contact_phone ?? null, email: settings?.contact_email ?? null },
     blockers,
@@ -150,17 +159,20 @@ export async function loadKu20Status(ctx: OperationContext, year: number): Promi
   }
 }
 
+/** Field 570 per recipient already numbered for the year. */
+async function readSpecificationNumbers(ctx: OperationContext, year: number): Promise<Map<string, number>> {
+  const { data, error } = await ctx.supabase
+    .from('ku20_specification_numbers')
+    .select('party_id, specification_number')
+    .eq('company_id', ctx.companyId)
+    .eq('income_year', year)
+  if (error) throw new Error(`ku20_specification_numbers read failed: ${error.message}`)
+  return new Map(((data ?? []) as Array<{ party_id: string; specification_number: number | string }>).map((r) => [r.party_id, Number(r.specification_number)]))
+}
+
 /** Field 570 per recipient: kept per year, new recipients numbered after the highest. */
 async function specificationNumbers(ctx: OperationContext, year: number, partyIds: readonly string[]): Promise<Map<string, number>> {
-  const read = async () => {
-    const { data, error } = await ctx.supabase
-      .from('ku20_specification_numbers')
-      .select('party_id, specification_number')
-      .eq('company_id', ctx.companyId)
-      .eq('income_year', year)
-    if (error) throw new Error(`ku20_specification_numbers read failed: ${error.message}`)
-    return new Map(((data ?? []) as Array<{ party_id: string; specification_number: number | string }>).map((r) => [r.party_id, Number(r.specification_number)]))
-  }
+  const read = () => readSpecificationNumbers(ctx, year)
   const existing = await read()
   const missing = partyIds.filter((id) => !existing.has(id))
   if (missing.length === 0) return existing
@@ -181,6 +193,8 @@ export interface Ku20File {
   filename: string
   xml: string
   recipients: number
+  /** Borttag blanketter: kontrolluppgifter an earlier file carried, withdrawn. */
+  withdrawals: number
   total_reported: number
 }
 
@@ -205,6 +219,9 @@ export async function generateKu20File(ctx: OperationContext, year: number): Pro
     if (!who) return unreadablePersonnummer('KU20', r)
     recipients.push({ specification_number: specs.get(r.party_id)!, ...who, interest: r.reported_interest, tax_withheld: r.reported_tax, delagare: r.delagare })
   }
+  const carried = carriedRecipients(status.recipients, specs)
+  const borttag = await loadKuBorttag(ctx.companyId, 'KU20', year, carried)
+  if (!borttag) return unreadableWithdrawal('KU20')
   const input: Ku20FileInput = {
     income_year: year,
     payer_org_number: company.org_number ?? '',
@@ -213,18 +230,22 @@ export async function generateKu20File(ctx: OperationContext, year: number): Pro
     created_at: stockholmTimestamp(),
     program_name: KU31_PROGRAM_NAME,
     recipients,
+    withdrawals: borttag.map(({ identity, specification_number }) => ({ identity, specification_number })),
   }
   const issues = validateKu20File(input)
   if (issues.length > 0) {
     // Issues name the field and the specification number, never the personnummer.
     return { ok: false, code: 'KU20_NOT_READY', details: { blockers: issues.map(({ code, field, specification_number }) => ({ code, field, specification_number })) }, messageSv: issues.map((i) => i.message_sv).join(' ') }
   }
+  const xml = buildKu20Xml(input)
+  await recordKuFile(ctx, 'KU20', year, carried, borttag.map((b) => b.id))
   return {
     ok: true,
     data: {
       filename: `KU20_${year}_${company.org_number}.xml`,
-      xml: buildKu20Xml(input),
+      xml,
       recipients: recipients.length,
+      withdrawals: borttag.length,
       total_reported: sumOre(recipients.map((r) => r.interest)),
     },
   }

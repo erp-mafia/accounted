@@ -378,6 +378,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'PUT /api/bolaget/capital/ku31/:year': uiOnly(
     'the fåmansföretag answer (KU31 field 061 or 062) a person confirms for the year, and the KU31 contact person',
   ),
+  'PATCH /api/bolaget/capital/ku-withdrawals/:id': uiOnly(
+    'an owner or administrator says a downloaded KU31 or KU20 file was never filed, so the next file sends no borttag for what it carried; the files themselves are downloaded in the app only',
+  ),
   'POST /api/bolaget/capital/contributions': covered([`POST ${V}/shareholder-contributions`, 'gnubok_create_shareholder_contribution']),
   'POST /api/bolaget/capital/changes': covered([`POST ${V}/capital-changes`, 'gnubok_create_capital_change']),
   'POST /api/bolaget/capital/changes/:id/book': covered([`POST ${V}/capital-changes/:id/book`, 'gnubok_book_capital_change']),

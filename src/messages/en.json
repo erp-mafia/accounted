@@ -2282,7 +2282,7 @@
     "warning_create_dividend": "By clicking approve, the general meeting's dividend decision is recorded and split per holder from the share register. Nothing is booked yet. Check the decision day, the amount and the payment day.",
     "warning_book_dividend": "By clicking approve, the dividend decision is booked as a voucher (debit 2098 or 2091, credit 2898) and the split per holder is locked. The voucher can only be corrected by a correction.",
     "warning_pay_dividend": "By clicking approve, the dividend payout is booked (debit 2898, credit bank), or linked to the payout already booked. Check the date and the account.",
-    "warning_cancel_dividend": "By clicking approve, the dividend is cancelled. If it is booked, its decision and payout are reversed with storno vouchers and it leaves KU31 and the K10 underlag. It cannot be undone.",
+    "warning_cancel_dividend": "By clicking approve, the dividend is cancelled. If it is booked, its decision and payout are reversed with storno vouchers, and it no longer counts in KU31 or the K10 underlag. If a KU31 with the dividend has been filed, the next KU31 file corrects or withdraws that kontrolluppgift at Skatteverket once it is filed. It cannot be undone.",
     "warning_record_ledger_dividend": "By clicking approve, the dividend is entered in the dividend register with the recipients and amounts above, linked to the payout already booked. Nothing is booked. The recipients are included in KU31 and the K10 underlag.",
     "warning_create_shareholder_contribution": "By clicking approve, the shareholder contribution is booked as a voucher (credit 2093), or the repayment of a conditional contribution (debit 2093). The voucher can only be corrected by a correction.",
     "warning_create_capital_change": "By clicking approve, the decision to change the share capital is recorded with Bolagsverket's deadlines. For a new issue the allotted shares go into the share register at once and can only be corrected by a new entry.",
@@ -23507,6 +23507,20 @@
     "field_interest_amount": "Interest in the year",
     "field_tax_withheld": "Tax withheld"
   },
+  "bolaget_ku_withdrawals": {
+    "heading": "Withdrawn at Skatteverket",
+    "intro": "A file you downloaded carried these kontrolluppgifter, and they no longer hold. The next file withdraws them at Skatteverket (borttag, box 205) when you file it.",
+    "col_recipient": "Recipient",
+    "col_specification_number": "Specification number",
+    "col_in_file": "In a file from",
+    "never_filed_badge": "Never filed",
+    "action_never_filed": "Never filed",
+    "action_withdraw": "Withdraw anyway",
+    "never_filed_hint": "If the file that carried a kontrolluppgift was never filed with Skatteverket, say so, and the next file does not withdraw it.",
+    "saved_never_filed": "The next file does not withdraw the kontrolluppgift",
+    "saved_withdraw": "The next file withdraws the kontrolluppgift",
+    "failed": "Could not save"
+  },
   "bolaget_capital": {
     "help": "Dividends from the general meeting's decision to the payout, split per holder from the share register, the KU31 statement per income year, new issues, bonus issues and reductions of share capital, and shareholder contributions. Every booking is previewed and posted as a voucher.",
     "load_failed": "Could not load capital and dividends",
@@ -23587,7 +23601,7 @@
     "cancel_reverses_decision": "The decision {voucher} ({date}) is reversed with a storno voucher.",
     "cancel_reverses_payout": "The payout {voucher} ({date}) is reversed with a storno voucher.",
     "cancel_ledger_record": "The record of who received the dividend is removed. The vouchers in the ledger do not change.",
-    "cancel_leaves_ku31": "The dividend leaves the KU31 statement and the K10 underlag.",
+    "cancel_leaves_ku31": "The dividend no longer counts in KU31 or the K10 underlag. If a KU31 with it has been filed, file the next KU31 file: it corrects the amount or withdraws the kontrolluppgift at Skatteverket.",
     "cancel_consequence": "Cannot be undone",
     "cancel_confirm": "Cancel the dividend",
     "field_paid_on": "Payment day",

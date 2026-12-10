@@ -79,3 +79,21 @@ export const Ku31SettingsBody = z
     contact_email: z.string().trim().max(254).nullish(),
   })
   .strict()
+
+/** An owner or administrator says the downloaded file that carried a withdrawn kontrolluppgift was never filed (or takes it back). */
+export const KuWithdrawalBody = z.object({ never_filed: z.boolean() }).strict()
+
+/**
+ * A kontrolluppgift an earlier downloaded KU31 or KU20 file carried that the
+ * next file withdraws (KuWithdrawal), as the v1 API and MCP answer it: without
+ * the row id, which only the app acts on (kuWithdrawalsForApi).
+ */
+export const KuWithdrawalOut = z.object({
+  specification_number: z.number().int().describe('Field 570 on the original kontrolluppgift.'),
+  identity: z.string().describe('The personnummer on the original, masked.'),
+  name: z.string(),
+  party_id: z.string().nullable(),
+  last_in_file_at: z.string().describe('When the last downloaded file that carried it as a kontrolluppgift was made.'),
+  withdrawn_in_file_at: z.string().nullable().describe('When the last downloaded file that carried its borttag was made.'),
+  never_filed: z.boolean().describe('An owner or administrator said the file that carried it was never filed: no borttag goes out for it.'),
+})

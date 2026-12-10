@@ -30,6 +30,7 @@ import type { LedgerPayout, LedgerPayoutAwaiting } from '@/lib/bolaget/capital/d
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { incomeYearToFile } from '@/lib/bolaget/capital/filing-year'
 import { filingGapList, filingGaps, KU31_GAP_KEYS } from './filing-gaps'
+import { KuWithdrawals } from './KuWithdrawals'
 import { ArrowDownTrayIcon, PlusIcon } from '@/components/icons'
 
 type FormState = Record<string, string>
@@ -763,6 +764,7 @@ export function CapitalEvents() {
               </table>
 </div>
             )}
+            <KuWithdrawals withdrawals={ku31.withdrawals ?? []} canAdmin={Boolean(data?.can_download_ku31)} onChanged={() => void loadKu31()} />
             {ku31.blockers.length > 0 && (
               <AttnLine
                 action={
