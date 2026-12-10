@@ -18,6 +18,15 @@ import { notifySessionExpired } from '@/lib/auth/session-timeout-shared'
  * Concurrent callers share one request. A 401 means the server has no
  * session: the store empties itself and tells its listeners, so the
  * dashboard can send the user to /login instead of rendering empty lists.
+ *
+ * The browser client asks through getBrowserAccessTokenForRequest(), which
+ * answers null only for "no session" and throws for any other missing token.
+ * supabase-js sends the anon key in place of a null token, and the anon role may not run user_company_ids(),
+ * which every company table's read policy calls: such a read can only fail
+ * with 401 (42501 in the database log), and the pages read a 401 as "signed
+ * out" and do not ask again (lib/http/failed-request.ts). A signed-in tab
+ * whose request for a token failed on the way (a connection reset when a
+ * laptop wakes, a 5xx while a deploy rolls) is not signed out.
  */
 
 const TOKEN_ENDPOINT = '/api/auth/session-token'
@@ -37,6 +46,13 @@ export type BrowserSessionLossReason = 'unauthenticated' | 'mfa_required'
 let cached: CachedToken | null = null
 let inflight: Promise<string | null> | null = null
 let notBefore = 0
+/**
+ * The last answer from the server was 401 or 403: no session the browser may
+ * use. Only a token from the server resets it. clear() keeps it: the session
+ * guard clears the store while it leaves for /login, and the read that met
+ * the 401 must still go out as anon, not fail as unreachable.
+ */
+let serverSaidNoSession = false
 const tokenListeners = new Set<(token: string | null) => void>()
 const lossListeners = new Set<(reason: BrowserSessionLossReason) => void>()
 
@@ -90,6 +106,7 @@ async function fetchToken(): Promise<string | null> {
 
   if (response.status === 401) {
     setCached(null)
+    serverSaidNoSession = true
     notBefore = Date.now() + RETRY_AFTER_MS
     // A session-timeout 401 carries a reason header: the timeout controller
     // owns that logout (with its reason on /login). Anything else is a
@@ -101,6 +118,7 @@ async function fetchToken(): Promise<string | null> {
     // The session exists but is below the assurance level the API needs
     // (an MFA step-up is owed). No token until it is done.
     setCached(null)
+    serverSaidNoSession = true
     notBefore = Date.now() + RETRY_AFTER_MS
     announceLoss('mfa_required')
     return null
@@ -129,6 +147,7 @@ async function fetchToken(): Promise<string | null> {
   // has an hour left. If it does not (auth outage), do not ask again on
   // every call.
   notBefore = next.expiresAtMs - now > REFRESH_MARGIN_MS ? 0 : now + RETRY_AFTER_MS
+  serverSaidNoSession = false
   setCached(next)
   return accessToken
 }
@@ -149,6 +168,30 @@ export async function getBrowserAccessToken(): Promise<string | null> {
     inflight = null
   })
   return inflight
+}
+
+/** No token for now, although the server has not said the session is gone. */
+export class BrowserTokenUnavailableError extends Error {
+  constructor() {
+    super('No access token: the request for one did not get an answer')
+    this.name = 'BrowserTokenUnavailableError'
+  }
+}
+
+/**
+ * The token for a request of the browser Supabase client (lib/supabase/
+ * client.ts): the token, or null without a browser or when the server said
+ * there is no session (401, 403), and supabase-js then reads as anon, which
+ * the dashboard takes as signed out. Any other missing token throws
+ * BrowserTokenUnavailableError, so the request is never sent as anon: the
+ * fetch fails instead, postgrest-js asks again for a GET or HEAD (after 1, 2
+ * and 4 s, past the back-off), a failure ends as status 0, which the pages
+ * retry, and Realtime keeps the token it holds.
+ */
+export async function getBrowserAccessTokenForRequest(): Promise<string | null> {
+  const token = await getBrowserAccessToken()
+  if (token !== null || typeof window === 'undefined' || serverSaidNoSession) return token
+  throw new BrowserTokenUnavailableError()
 }
 
 /** Forget the token (logout). The next use asks the server again. */
@@ -178,6 +221,7 @@ export function resetBrowserSessionTokenForTests(): void {
   cached = null
   inflight = null
   notBefore = 0
+  serverSaidNoSession = false
   tokenListeners.clear()
   lossListeners.clear()
 }
