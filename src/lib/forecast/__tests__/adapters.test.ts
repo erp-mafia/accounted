@@ -10,7 +10,7 @@ import { createTableMockSupabase } from '@/tests/helpers'
 import { forecastRowFlows, loadOpenForecastRows, type ForecastRowForProjection } from '../adapters/forecast-rows'
 import { payableFlows, receivableFlows } from '../adapters/invoices'
 import { openingFromBankBalances } from '../adapters/opening'
-import { paymentOrderFlows, skattekontoPaymentsInFlight, type PaymentOrderRow } from '../adapters/payment-orders'
+import { loadPaymentOrders, paymentOrderFlows, skattekontoPaymentsInFlight, type PaymentOrderRow } from '../adapters/payment-orders'
 import { recurringFlows, recurringRunTotal, type RecurringScheduleRow } from '../adapters/recurring'
 import { salaryFlows, type SalaryRunRow } from '../adapters/salary'
 import { fSkattDueDates, taxCharges, taxOutflows, type TaxCharge } from '../adapters/tax'
@@ -298,6 +298,15 @@ describe('payment queue and supplier invoices', () => {
     // for are cash still to pay.
     expect(queue.flows.map((f) => f.ref?.id)).toEqual(['sent'])
     expect(skattekontoPaymentsInFlight(queue.skattekontoOrders, null, now)).toBe(700)
+  })
+
+  it('reads with every order on its way what tells a payment a stopped signing kept at the bank: without it, the payment would count', async () => {
+    const { supabase, findCalls } = createTableMockSupabase({ payment_orders: { data: [] } })
+    await loadPaymentOrders(supabase as never, 'company-1', TODAY)
+    const [live] = findCalls('payment_orders', 'select').map(([columns]) => String(columns))
+    for (const column of ['provider_payment_id', 'outcome_unknown_at', 'batch_id', 'signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at)']) {
+      expect(live).toContain(column)
+    }
   })
 })
 

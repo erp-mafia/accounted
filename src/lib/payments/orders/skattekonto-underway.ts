@@ -22,7 +22,8 @@ const UNDERWAY: ReadonlySet<string> = new Set(SKATTEKONTO_PAYMENT_UNDERWAY_STATU
 
 /**
  * The signing an order is in (payment_order_batches through batch_id), as the
- * cover reads it. Every read selects it with the order, beside the columns
+ * cover reads it. Every read of the cover (Hem's row, the Skattekonto page,
+ * the forecast) selects it with the order, beside the columns
  * isKeptInStoppedSigning reads:
  * `provider_payment_id, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at)`.
  */
@@ -38,9 +39,11 @@ export interface SkattekontoPaymentOrderCover {
   /**
    * The payment at the bank, a create whose answer was lost, and the signing
    * the order is in: with the signing's status, whether a stopped signing kept
-   * the payment at the bank unsigned (isKeptInStoppedSigning). Every read
-   * selects them: optional as isKeptInStoppedSigning takes them, an order read
-   * without them never reads as kept, and counts.
+   * the payment at the bank unsigned (isKeptInStoppedSigning). Every read of
+   * the cover selects them. Optional as isKeptInStoppedSigning takes them: the
+   * signed rule (skattekonto-day.ts) reads without them and asks only about
+   * signed statuses, which are never kept; any other read without them would
+   * count a kept payment.
    */
   provider_payment_id?: string | null
   outcome_unknown_at?: string | null
