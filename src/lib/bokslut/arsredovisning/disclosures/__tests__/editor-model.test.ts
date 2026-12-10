@@ -9,6 +9,14 @@ import {
   equityOverridesPatch,
   lossCoverChoice,
   overridesAfterRead,
+  previousYearEquityEdit,
+  statedEquityAfterRead,
+  statedEquityBaseAfterSave,
+  statedEquityDraft,
+  statedEquityKindsFor,
+  statedEquityPostStatus,
+  statedEquityPostsAsked,
+  statedEquityRowsOf,
   takesText,
   withLossCoverChoice,
 } from '../editor-model'
@@ -213,5 +221,98 @@ describe('the equity verifikat the editor lists (K3)', () => {
     const back = withLossCoverChoice(draft, 't1', 'as_booked')
     expect(lossCoverChoice(back, 't1')).toBe('as_booked')
     expect(equityOverridesPatch({ c1: 'rattelse_av_fel', t1: 'tackning_forlust' }, back)).toEqual({ t1: null })
+  })
+})
+
+describe("the comparison year's stated movements in equity (a year read from an SIE balance file)", () => {
+  const POSTS = [
+    { concept: 'Aktiekapital', label: 'Aktiekapital', unexplained: 5_000, unexplained_exact: 5_000 },
+    { concept: 'BalanseratResultat', label: 'Balanserat resultat', unexplained: -2_000, unexplained_exact: -2_000 },
+  ]
+  const SAVED = { BalanseratResultat: { utdelning: -12_000, aktieagartillskott: 10_000 } }
+
+  it('reads the rows as typed: whole kronor with spaces, a minus sign, a blank row skipped', () => {
+    expect(statedEquityRowsOf([{ kind: 'utdelning', amount: '\u221212 000' }, { kind: '', amount: '' }, { kind: 'aktieagartillskott', amount: '10 000' }])).toEqual({
+      utdelning: -12_000,
+      aktieagartillskott: 10_000,
+    })
+    expect(statedEquityRowsOf([{ kind: 'nyemission', amount: '0' }])).toEqual({})
+    expect(statedEquityRowsOf(undefined)).toEqual({})
+  })
+
+  it('cannot read a row with öre, an amount without a kind, a kind without an amount, or a kind twice', () => {
+    expect(statedEquityRowsOf([{ kind: 'utdelning', amount: '-100,50' }])).toBeNull()
+    expect(statedEquityRowsOf([{ kind: '', amount: '100' }])).toBeNull()
+    expect(statedEquityRowsOf([{ kind: 'utdelning', amount: '' }])).toBeNull()
+    expect(statedEquityRowsOf([{ kind: 'utdelning', amount: '-1' }, { kind: 'utdelning', amount: '-2' }])).toBeNull()
+  })
+
+  it("offers a dividend where K3's matrix has the cell but on Årets resultat, as the K3 examples print it, unless a row already holds one", () => {
+    expect(statedEquityKindsFor('BalanseratResultat', [])).toContain('utdelning')
+    expect(statedEquityKindsFor('Overkursfond', undefined)).toContain('utdelning')
+    expect(statedEquityKindsFor('AretsResultatEgetKapital', [])).not.toContain('utdelning')
+    expect(statedEquityKindsFor('Aktiekapital', [])).not.toContain('utdelning')
+    expect(statedEquityKindsFor('AretsResultatEgetKapital', [])).toContain('resultatdisposition')
+    expect(statedEquityKindsFor('Aktiekapital', [])).toContain('nyemission')
+    // A row stated through the API, which takes a dividend on any post, still shows its kind.
+    expect(statedEquityKindsFor('AretsResultatEgetKapital', [{ kind: 'utdelning', amount: '-10000' }])).toContain('utdelning')
+    expect(statedEquityKindsFor('AretsResultatEgetKapital', [])).not.toContain('arets_resultat')
+    expect(statedEquityKindsFor('BalanseratResultat', [])).not.toContain('ovrigt')
+  })
+
+  it('says how a post stands against what the file does not show', () => {
+    const rows = statedEquityDraft(SAVED).BalanseratResultat
+    expect(statedEquityPostStatus(POSTS[1], rows)).toEqual({ status: 'ties', sum: -2_000 })
+    expect(statedEquityPostStatus(POSTS[0], [{ kind: 'nyemission', amount: '4000' }])).toEqual({ status: 'open', sum: 4_000 })
+    expect(statedEquityPostStatus(POSTS[0], [{ kind: 'nyemission', amount: 'x' }]).status).toBe('unreadable')
+    // Whole kronor less than a krona from the file's öre tie; a krona or more does not.
+    const withOre = { unexplained_exact: -2_000.6 }
+    expect(statedEquityPostStatus(withOre, [{ kind: 'utdelning', amount: '-2000' }]).status).toBe('ties')
+    expect(statedEquityPostStatus(withOre, [{ kind: 'utdelning', amount: '-1998' }]).status).toBe('open')
+  })
+
+  it('asks about each post the file leaves a krona or more of, and each with rows saved; less is rounding', () => {
+    const rounding = { concept: 'Overkursfond', label: 'Fri överkursfond', unexplained: 1, unexplained_exact: 0.6 }
+    expect(statedEquityPostsAsked([...POSTS, rounding], {}).map((post) => post.concept)).toEqual(['Aktiekapital', 'BalanseratResultat'])
+    expect(statedEquityPostsAsked([...POSTS, rounding], { Overkursfond: { nyemission: 1 } }).map((post) => post.concept)).toEqual([
+      'Aktiekapital',
+      'BalanseratResultat',
+      'Overkursfond',
+    ])
+  })
+
+  it('sends each changed post whole, with null for a row it no longer has, and nothing for a post left alone', () => {
+    const draft = { ...statedEquityDraft(SAVED), Aktiekapital: [{ kind: 'nyemission' as const, amount: '5000' }] }
+    expect(previousYearEquityEdit(SAVED, draft, POSTS)).toEqual({ patch: { Aktiekapital: { nyemission: 5_000 } }, blocked: [] })
+    const changed = { BalanseratResultat: [{ kind: 'utdelning' as const, amount: '-2000' }] }
+    expect(previousYearEquityEdit(SAVED, changed, POSTS)).toEqual({
+      patch: { BalanseratResultat: { utdelning: -2_000, aktieagartillskott: null } },
+      blocked: [],
+    })
+  })
+
+  it('clears a post whose rows are all removed, and blocks a changed post that does not tie or cannot be read', () => {
+    expect(previousYearEquityEdit(SAVED, { BalanseratResultat: [] }, POSTS)).toEqual({ patch: { BalanseratResultat: null }, blocked: [] })
+    expect(previousYearEquityEdit(SAVED, { ...statedEquityDraft(SAVED), Aktiekapital: [{ kind: 'nyemission', amount: '4000' }] }, POSTS)).toEqual({
+      patch: {},
+      blocked: ['Aktiekapital'],
+    })
+    expect(previousYearEquityEdit({}, { Aktiekapital: [{ kind: '', amount: '5000' }] }, POSTS).blocked).toEqual(['Aktiekapital'])
+    // Unchanged rows block nothing, even when they no longer tie (the specification warns about them).
+    expect(previousYearEquityEdit(SAVED, statedEquityDraft(SAVED), [{ ...POSTS[1], unexplained: -1_000, unexplained_exact: -1_000 }])).toEqual({ patch: {}, blocked: [] })
+  })
+
+  it('keeps a post changed since the last read when the stored rows are read again, and takes the rest as stored', () => {
+    const typed = { BalanseratResultat: [{ kind: 'utdelning' as const, amount: '-2000' }] }
+    const stored = { ...SAVED, Aktiekapital: { nyemission: 5_000 } }
+    expect(statedEquityAfterRead(stored, typed, SAVED)).toEqual({
+      BalanseratResultat: typed.BalanseratResultat,
+      Aktiekapital: [{ kind: 'nyemission', amount: '5000' }],
+    })
+    // What a save sent counts as read: the refresh after it shows the stored rows.
+    const patch = { Aktiekapital: { nyemission: 5_000 } }
+    const base = statedEquityBaseAfterSave(SAVED, patch)
+    expect(base).toEqual(stored)
+    expect(statedEquityAfterRead(stored, statedEquityDraft(stored), base)).toEqual(statedEquityDraft(stored))
   })
 })

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  balanceFileEquityIssues,
   buildEquitySpecification,
   computeEquitySpecificationYear,
   equityAccountNumbers,
@@ -17,7 +18,7 @@ import { FactWriter } from '@/lib/bokslut/ixbrl/document/ix'
 import { k3EquityFromSpecification } from '@/lib/bokslut/ixbrl/k3-adapters'
 import { getEntryPoint } from '@/lib/bokslut/ixbrl/taxonomy/entry-points'
 import { getRegistry } from '@/lib/bokslut/ixbrl/taxonomy/registry'
-import { equityEditorEntries, equityOverridesPatch, withLossCoverChoice } from '../disclosures/editor-model'
+import { equityEditorEntries, equityOverridesPatch, statedEquityPostsAsked, withLossCoverChoice } from '../disclosures/editor-model'
 import { k3EquityPosts } from '../k3-presentation'
 
 const POSTS = k2EquityPosts('aktiebolag')
@@ -1054,5 +1055,390 @@ describe('K3 years: the rows K3\'s eget kapital matrix has of its own', () => {
       'Årets resultat',
       'Utgående balans',
     ])
+  })
+})
+
+describe('K3: a comparison year read from an SIE balance file (no verifikat in the books)', () => {
+  const K3_POSTS = k3EquityPosts('aktiebolag')
+  // 2025 came in as a balance file: Aktiekapital 20 000 to 25 000 (a nyemission
+  // of 5 000), Balanserat resultat 40 000 to 60 000 (2024's result of 25 000
+  // balanced in ny räkning, a dividend of 10 000, an aktieägartillskott of
+  // 5 000), Årets resultat 25 000 to 40 000 (closed in the source system: the
+  // year's result of 40 000 on 2099). The file's #RES gives both results.
+  const previousTb = [tb('2081', 20_000, 25_000), tb('2091', 40_000, 60_000), tb('2099', 25_000, 40_000)]
+  const previousYear = (extra: Partial<EquityYearInput> = {}) =>
+    year(previousTb, [], {
+      fiscal_period_id: 'fp-2025',
+      name: '2025',
+      period_start: '2025-01-01',
+      period_end: '2025-12-31',
+      balanceFile: { result: 40_000, previousResult: 25_000 },
+      ...extra,
+    })
+  const current = year(
+    [tb('2081', 25_000, 25_000), tb('2091', 60_000, 100_000), tb('2099', 40_000, 30_000)],
+    [
+      entry([['2099', 40_000, 0], ['2091', 0, 40_000]]),
+      entry([['8999', 30_000, 0], ['2099', 0, 30_000]], { source_type: 'year_end' }),
+    ],
+  )
+  const mapping = balanceSheet(
+    { Aktiekapital: 25_000, BalanseratResultat: 100_000, AretsResultatEgetKapital: 30_000 },
+    { Aktiekapital: 25_000, BalanseratResultat: 60_000, AretsResultatEgetKapital: 40_000 },
+  )
+  const build = (extra: Partial<Parameters<typeof buildEquitySpecification>[0]> = {}) =>
+    buildEquitySpecification({
+      posts: K3_POSTS,
+      current,
+      previous: previousYear(),
+      balanceSheet: mapping,
+      rowLabels: 'k3',
+      placement: 'separate_statement',
+      ...extra,
+    })
+  const STATED = {
+    Aktiekapital: { nyemission: 5_000 },
+    BalanseratResultat: { utdelning: -10_000, aktieagartillskott: 5_000 },
+  }
+
+  it("derives the year's result and the disposition of last year's from the file, and leaves the rest as Övriga förändringar", () => {
+    const spec = build()
+    expect(movementsOf(spec.previous!)).toEqual({
+      Aktiekapital: { ovrigt: 5_000 },
+      BalanseratResultat: { resultatdisposition: 25_000, ovrigt: -5_000 },
+      AretsResultatEgetKapital: { resultatdisposition: -25_000, arets_resultat: 40_000 },
+    })
+    // What the file does not show, per post, for the user to state.
+    expect(spec.previous!.balance_file).toEqual({
+      posts: [
+        { concept: 'Aktiekapital', label: 'Aktiekapital', unexplained: 5_000, unexplained_exact: 5_000 },
+        { concept: 'BalanseratResultat', label: 'Balanserat resultat', unexplained: -5_000, unexplained_exact: -5_000 },
+      ],
+    })
+    expect(spec.current.balance_file).toBeUndefined()
+    // An issue per post with the amount and how to state it; no warning that asks for verifikat the year cannot have.
+    const remediation =
+      'Ange vad förändringen bestod av, till exempel utdelning, aktieägartillskott eller nyemission, under K3-upplysningarna: Jämförelseårets förändringar i eget kapital.'
+    expect(balanceFileEquityIssues(spec)).toEqual([
+      {
+        code: 'AR-K3-EQUITY-PREVIOUS-YEAR-UNSTATED',
+        message: 'Aktiekapital (2025): 5 000 kr av årets förändring framgår inte av SIE-filen, som bara har årets saldon, och visas som Övriga förändringar.',
+        remediation,
+      },
+      {
+        code: 'AR-K3-EQUITY-PREVIOUS-YEAR-UNSTATED',
+        message: 'Balanserat resultat (2025): −5 000 kr av årets förändring framgår inte av SIE-filen, som bara har årets saldon, och visas som Övriga förändringar.',
+        remediation,
+      },
+    ])
+    expect(spec.warnings).toEqual([])
+    expect(spec.integrity_issues).toEqual([])
+    expect(equitySpecificationIssues(spec, mapping)).toEqual([])
+  })
+
+  it('shows the movements the user stated in place of Övriga förändringar when each post ties', () => {
+    const spec = build({ previousYearMovements: STATED })
+    expect(movementsOf(spec.previous!)).toEqual({
+      Aktiekapital: { nyemission: 5_000 },
+      BalanseratResultat: { resultatdisposition: 25_000, utdelning: -10_000, aktieagartillskott: 5_000 },
+      AretsResultatEgetKapital: { resultatdisposition: -25_000, arets_resultat: 40_000 },
+    })
+    // Each post still runs from its opening to the balance sheet's closing.
+    for (const post of spec.previous!.posts) {
+      const moved = Object.values(post.movements).reduce((sum, amount) => sum + (amount ?? 0), 0)
+      expect(post.opening + moved).toBe(post.closing)
+    }
+    expect(spec.previous!.totals.movements).toEqual({ nyemission: 5_000, utdelning: -10_000, aktieagartillskott: 5_000, arets_resultat: 40_000 })
+    // What the file does not show stays listed, so the editor can show what the rows tie to.
+    expect(spec.previous!.balance_file?.posts).toEqual([
+      { concept: 'Aktiekapital', label: 'Aktiekapital', unexplained: 5_000, unexplained_exact: 5_000, stated: { sum: 5_000, ties: true } },
+      {
+        concept: 'BalanseratResultat',
+        label: 'Balanserat resultat',
+        unexplained: -5_000,
+        unexplained_exact: -5_000,
+        stated: { sum: -5_000, ties: true },
+      },
+    ])
+    expect(spec.warnings).toEqual([])
+    expect(balanceFileEquityIssues(spec)).toEqual([])
+    expect(equitySpecificationIssues(spec, mapping)).toEqual([])
+  })
+
+  it('does not use the rows of a post that does not tie, and says why', () => {
+    const spec = build({ previousYearMovements: { ...STATED, BalanseratResultat: { utdelning: -10_000 } } })
+    expect(movementsOf(spec.previous!)).toMatchObject({
+      Aktiekapital: { nyemission: 5_000 },
+      BalanseratResultat: { resultatdisposition: 25_000, ovrigt: -5_000 },
+    })
+    // One issue for the post, the rows that do not tie; the post that ties says nothing.
+    expect(balanceFileEquityIssues(spec)).toEqual([
+      {
+        code: 'AR-K3-EQUITY-PREVIOUS-YEAR-UNTIED',
+        message:
+          'Balanserat resultat (2025): de angivna förändringarna summerar till −10 000 kr, men det som SIE-filen inte visar av postens förändring är −5 000 kr. De används inte förrän de summerar till det på mindre än en krona när.',
+        remediation: 'Ändra raderna under K3-upplysningarna: Jämförelseårets förändringar i eget kapital.',
+      },
+    ])
+    expect(spec.warnings).toEqual([])
+  })
+
+  it('reads the result the balance sheet derives for a year the source system left open, once', () => {
+    // Disposition booked in the source, the result still on the result accounts: 2099 closes at zero.
+    const open = previousYear({ tbRows: [tb('2081', 20_000, 25_000), tb('2091', 40_000, 60_000), tb('2099', 25_000, 0)] })
+    const spec = build({ previous: open })
+    expect(movementsOf(spec.previous!)).toEqual({
+      Aktiekapital: { ovrigt: 5_000 },
+      BalanseratResultat: { resultatdisposition: 25_000, ovrigt: -5_000 },
+      AretsResultatEgetKapital: { arets_resultat: 40_000, resultatdisposition: -25_000 },
+    })
+  })
+
+  it("does not take a disposition the file does not show: an opening that is not last year's result, or no year before in the file", () => {
+    for (const balanceFile of [{ result: 40_000, previousResult: 24_000 }, { result: 40_000, previousResult: null }]) {
+      const spec = build({ previous: previousYear({ balanceFile }) })
+      expect(movementsOf(spec.previous!)).toEqual({
+        Aktiekapital: { ovrigt: 5_000 },
+        BalanseratResultat: { ovrigt: 20_000 },
+        AretsResultatEgetKapital: { arets_resultat: 40_000, ovrigt: -25_000 },
+      })
+      expect(spec.previous!.balance_file?.posts.map((p) => [p.concept, p.unexplained])).toEqual([
+        ['Aktiekapital', 5_000],
+        ['BalanseratResultat', 20_000],
+        ['AretsResultatEgetKapital', -25_000],
+      ])
+    }
+  })
+
+  it('takes the disposition as stated rows when the file cannot show it', () => {
+    const spec = build({
+      previous: previousYear({ balanceFile: { result: 40_000, previousResult: null } }),
+      previousYearMovements: {
+        ...STATED,
+        BalanseratResultat: { resultatdisposition: 25_000, utdelning: -10_000, aktieagartillskott: 5_000 },
+        AretsResultatEgetKapital: { resultatdisposition: -25_000 },
+      },
+    })
+    expect(movementsOf(spec.previous!)).toEqual({
+      Aktiekapital: { nyemission: 5_000 },
+      BalanseratResultat: { resultatdisposition: 25_000, utdelning: -10_000, aktieagartillskott: 5_000 },
+      AretsResultatEgetKapital: { arets_resultat: 40_000, resultatdisposition: -25_000 },
+    })
+    expect(spec.warnings).toEqual([])
+  })
+
+  it('raises nothing while the comparison year is not printed (the specification in the förvaltningsberättelse)', () => {
+    const spec = build({ placement: 'management_report' })
+    expect(spec.warnings).toEqual([])
+    expect(balanceFileEquityIssues(spec)).toEqual([])
+    expect(spec.previous!.balance_file?.posts).toHaveLength(2)
+  })
+
+  it('reads stated rows only for a comparison year read from a balance file', () => {
+    const booked = year(previousTb, [], { fiscal_period_id: 'fp-2025', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' })
+    const spec = build({ previous: booked, previousYearMovements: STATED })
+    expect(spec.previous!.balance_file).toBeUndefined()
+    expect(movementsOf(spec.previous!)).toEqual({
+      Aktiekapital: { ovrigt: 5_000 },
+      BalanseratResultat: { ovrigt: 20_000 },
+      AretsResultatEgetKapital: { ovrigt: 15_000 },
+    })
+    expect(spec.warnings.every((warning) => warning.includes('kunde inte knytas till något verifikat'))).toBe(true)
+  })
+
+  it('tags the stated cells of the comparison year with the matrix concepts, in its contexts', () => {
+    const entryPoint = getEntryPoint('k3-ab-risbs-2021-10-31')
+    const registry = getRegistry(entryPoint.registryId)
+    const render = (spec: ReturnType<typeof build>) => {
+      const writer = new FactWriter(entryPoint, registry, '556999-9997')
+      writer.addDurationContext('period1', '2025-01-01', '2025-12-31')
+      writer.addInstantContext('balans1', '2025-12-31')
+      writer.addInstantContext('balans2', '2024-12-31')
+      const equity = k3EquityFromSpecification(spec, mapping.br)
+      const warnings: string[] = []
+      const table = renderEquityTable(writer, registry, equity, equity.previous!, { period: 'period1', opening: 'balans2', closing: 'balans1' }, warnings)
+      return { table, warnings }
+    }
+    const fact = (table: string, name: string) => {
+      const tag = new RegExp(`<ix:nonFraction[^>]*name="se-gen-base:${name}"[^>]*>([^<]*)<`).exec(table)
+      return tag ? { context: /contextRef="([^"]+)"/.exec(tag[0])?.[1], value: tag[1].replace(/\s/g, '') } : undefined
+    }
+    // Before anything is stated: the Övriga förändringar cells have no concept and are left untagged.
+    const before = render(build())
+    expect(before.warnings.join(' ')).toContain('Övriga förändringar (Aktiekapital)')
+    expect(fact(before.table, 'ForandringEgetKapitalBalanseratResultatBalanserasNyRakning')).toEqual({ context: 'period1', value: '25000' })
+    // Stated: every cell has its concept.
+    const after = render(build({ previousYearMovements: STATED }))
+    expect(after.warnings).toEqual([])
+    expect(fact(after.table, 'ForandringEgetKapitalAktiekapitalNyemission')).toEqual({ context: 'period1', value: '5000' })
+    expect(fact(after.table, 'ForandringEgetKapitalBalanseratResultatUtdelning')).toEqual({ context: 'period1', value: '10000' })
+    expect(fact(after.table, 'ForandringEgetKapitalBalanseratResultatErhallnaAktieagartillskott')).toEqual({ context: 'period1', value: '5000' })
+    expect(fact(after.table, 'ForandringEgetKapitalAretsResultatAretsResultat')).toEqual({ context: 'period1', value: '40000' })
+  })
+
+  describe('rounding: what the file does not show is rounded once from its exact figure', () => {
+    // Balanserat resultat opens 2025 on 200 000,30 kr; Årets resultat on
+    // 2024's result as the file's #RES -1 states it. The result is balanced
+    // in ny räkning, a dividend of 100 000 kr is paid, and 2025 makes
+    // 40 000,20 kr. The balance sheet shows whole kronor.
+    const rounded = (
+      previousResult: number,
+      { opening = 200_000.3, debit = 0, dividend = 100_000 }: { opening?: number; debit?: number; dividend?: number } = {},
+    ) => {
+      const retainedClose = opening + previousResult - dividend - debit
+      const previous = year([tb('2081', 25_000, 25_000), tb('2091', opening, retainedClose), tb('2099', previousResult, 40_000.2)], [], {
+        fiscal_period_id: 'fp-2025',
+        name: '2025',
+        period_start: '2025-01-01',
+        period_end: '2025-12-31',
+        balanceFile: { result: 40_000.2, previousResult },
+      })
+      const currentYear = year(
+        [tb('2081', 25_000, 25_000), tb('2091', retainedClose, retainedClose + 40_000.2), tb('2099', 40_000.2, 50_000)],
+        [
+          entry([['2099', 40_000.2, 0], ['2091', 0, 40_000.2]]),
+          entry([['8999', 50_000, 0], ['2099', 0, 50_000]], { source_type: 'year_end' }),
+        ],
+      )
+      const sheet = balanceSheet(
+        { Aktiekapital: 25_000, BalanseratResultat: Math.round(retainedClose + 40_000.2), AretsResultatEgetKapital: 50_000 },
+        { Aktiekapital: 25_000, BalanseratResultat: Math.round(retainedClose), AretsResultatEgetKapital: 40_000 },
+      )
+      const make = (previousYearMovements?: Parameters<typeof buildEquitySpecification>[0]['previousYearMovements']) =>
+        buildEquitySpecification({
+          posts: K3_POSTS,
+          current: currentYear,
+          previous,
+          balanceSheet: sheet,
+          rowLabels: 'k3',
+          placement: 'separate_statement',
+          previousYearMovements,
+        })
+      return { make, sheet }
+    }
+    const untagged = (spec: ReturnType<typeof buildEquitySpecification>, sheet: ReturnType<typeof balanceSheet>) => {
+      const entryPoint = getEntryPoint('k3-ab-risbs-2021-10-31')
+      const registry = getRegistry(entryPoint.registryId)
+      const writer = new FactWriter(entryPoint, registry, '556999-9997')
+      writer.addDurationContext('period1', '2025-01-01', '2025-12-31')
+      writer.addInstantContext('balans1', '2025-12-31')
+      writer.addInstantContext('balans2', '2024-12-31')
+      const equity = k3EquityFromSpecification(spec, sheet.br)
+      const warnings: string[] = []
+      renderEquityTable(writer, registry, equity, equity.previous!, { period: 'period1', opening: 'balans2', closing: 'balans1' }, warnings)
+      return warnings
+    }
+    const retained = (spec: ReturnType<typeof buildEquitySpecification>) =>
+      spec.previous!.posts.find((post) => post.concept === 'BalanseratResultat')!
+
+    it('ties a dividend stated in whole kronor; the krona of rounding goes to the opening, not to Övriga förändringar', () => {
+      // 200 000,30 + 30 000,40 - 100 000 = 130 000,70: the file leaves exactly -100 000 kr unexplained,
+      // which the rounded figures (200 000 + 30 000 - 100 000 against 130 001) would put at -99 999.
+      const { make, sheet } = rounded(30_000.4)
+      const unstated = make()
+      expect(unstated.previous!.balance_file?.posts).toEqual([
+        { concept: 'BalanseratResultat', label: 'Balanserat resultat', unexplained: -100_000, unexplained_exact: -100_000 },
+      ])
+      expect(retained(unstated)).toMatchObject({ opening: 200_001, movements: { resultatdisposition: 30_000, ovrigt: -100_000 }, closing: 130_001 })
+
+      const spec = make({ BalanseratResultat: { utdelning: -100_000 } })
+      expect(spec.previous!.balance_file?.posts).toEqual([
+        {
+          concept: 'BalanseratResultat',
+          label: 'Balanserat resultat',
+          unexplained: -100_000,
+          unexplained_exact: -100_000,
+          stated: { sum: -100_000, ties: true },
+        },
+      ])
+      expect(retained(spec)).toMatchObject({ opening: 200_001, movements: { resultatdisposition: 30_000, utdelning: -100_000 }, closing: 130_001 })
+      expect(movementsOf(spec.previous!).AretsResultatEgetKapital).toEqual({ arets_resultat: 40_000, resultatdisposition: -30_000 })
+      // The balansering nets to zero, nothing is left as Övriga förändringar, every cell is tagged.
+      expect(spec.previous!.totals.movements).toEqual({ arets_resultat: 40_000, utdelning: -100_000 })
+      expect(balanceFileEquityIssues(spec)).toEqual([])
+      expect(equitySpecificationIssues(spec, sheet)).toEqual([])
+      expect(untagged(spec, sheet)).toEqual([])
+    })
+
+    it('keeps the krona off one side of the balansering when the result is the largest movement', () => {
+      // 200 000,30 + 130 000,40 - 100 000 = 230 000,70, shown as 230 001.
+      const { make, sheet } = rounded(130_000.4)
+      const spec = make({ BalanseratResultat: { utdelning: -100_000 } })
+      expect(retained(spec)).toMatchObject({ opening: 200_001, movements: { resultatdisposition: 130_000, utdelning: -100_000 }, closing: 230_001 })
+      expect(movementsOf(spec.previous!).AretsResultatEgetKapital).toEqual({ arets_resultat: 40_000, resultatdisposition: -130_000 })
+      // Balanseras i ny räkning totals 0, so its total is tagged.
+      expect(spec.previous!.totals.movements).toEqual({ arets_resultat: 40_000, utdelning: -100_000 })
+      expect(balanceFileEquityIssues(spec)).toEqual([])
+      expect(equitySpecificationIssues(spec, sheet)).toEqual([])
+      expect(untagged(spec, sheet)).toEqual([])
+    })
+
+    it('ties a whole-krona dividend on a post that also took a debit of öre, and not rows a krona or more away', () => {
+      // 200 000 + 30 000 - 100 000 - 0,60 = 129 999,40: the file leaves -100 000,60 kr, which rounds to -100 001.
+      const { make, sheet } = rounded(30_000, { opening: 200_000, debit: 0.6 })
+      const spec = make({ BalanseratResultat: { utdelning: -100_000 } })
+      expect(spec.previous!.balance_file?.posts).toEqual([
+        {
+          concept: 'BalanseratResultat',
+          label: 'Balanserat resultat',
+          unexplained: -100_001,
+          unexplained_exact: -100_000.6,
+          stated: { sum: -100_000, ties: true },
+        },
+      ])
+      // The 0,60 kr are rounding: with nothing else to take them, the opening does.
+      expect(retained(spec)).toMatchObject({ opening: 199_999, movements: { resultatdisposition: 30_000, utdelning: -100_000 }, closing: 129_999 })
+      expect(balanceFileEquityIssues(spec)).toEqual([])
+      expect(equitySpecificationIssues(spec, sheet)).toEqual([])
+      expect(untagged(spec, sheet)).toEqual([])
+
+      const off = make({ BalanseratResultat: { utdelning: -99_998 } })
+      expect(retained(off).movements).toEqual({ resultatdisposition: 30_000, ovrigt: -100_001 })
+      expect(balanceFileEquityIssues(off)).toEqual([
+        expect.objectContaining({
+          code: 'AR-K3-EQUITY-PREVIOUS-YEAR-UNTIED',
+          message:
+            'Balanserat resultat (2025): de angivna förändringarna summerar till −99 998 kr, men det som SIE-filen inte visar av postens förändring är −100 000,60 kr. De används inte förrän de summerar till det på mindre än en krona när.',
+        }),
+      ])
+      expect(equitySpecificationIssues(off, sheet)).toEqual([])
+    })
+
+    it("asks for nothing when less than a krona of a post's change is not shown: that is rounding", () => {
+      // No dividend: 200 000 + 30 000 - 0,60 = 229 999,40, and the file leaves -0,60 kr.
+      const { make, sheet } = rounded(30_000, { opening: 200_000, debit: 0.6, dividend: 0 })
+      const spec = make()
+      const posts = spec.previous!.balance_file!.posts
+      expect(posts).toEqual([{ concept: 'BalanseratResultat', label: 'Balanserat resultat', unexplained: -1, unexplained_exact: -0.6 }])
+      // No Övriga förändringar, nothing to state, nothing the editor asks about.
+      expect(retained(spec)).toMatchObject({ opening: 199_999, movements: { resultatdisposition: 30_000 }, closing: 229_999 })
+      expect(balanceFileEquityIssues(spec)).toEqual([])
+      expect(statedEquityPostsAsked(posts, {})).toEqual([])
+      expect(equitySpecificationIssues(spec, sheet)).toEqual([])
+      expect(untagged(spec, sheet)).toEqual([])
+    })
+  })
+
+  it('reads none of it on a K2 year: the K2 report prints the year alone, as before', () => {
+    const warnings: string[] = []
+    const k2 = computeEquitySpecificationYear(POSTS, previousYear(), {}, warnings, 'k2')
+    expect(movementsOf(k2)).toEqual({
+      Aktiekapital: { ovrigt: 5_000 },
+      BalanseratResultat: { ovrigt: 20_000 },
+      AretsResultatEgetKapital: { ovrigt: 15_000 },
+    })
+    expect(k2).not.toHaveProperty('balance_file')
+    expect(warnings).toHaveLength(3)
+    expect(warnings.every((warning) => warning.includes('kunde inte knytas till något verifikat'))).toBe(true)
+    const spec = buildEquitySpecification({
+      posts: POSTS,
+      current,
+      previous: previousYear(),
+      balanceSheet: mapping,
+      rowLabels: 'k2',
+      previousYearMovements: STATED,
+    })
+    expect(spec.previous).not.toHaveProperty('balance_file')
+    expect(movementsOf(spec.previous!)).toEqual(movementsOf(k2))
   })
 })

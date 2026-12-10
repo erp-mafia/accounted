@@ -6,6 +6,7 @@ import {
   type AnnualReportSizeMetrics,
   type AnnualReportVersionSummary,
 } from '../../compliance-types'
+import { PREVIOUS_YEAR_EQUITY_UNSTATED_CODE, PREVIOUS_YEAR_EQUITY_UNTIED_CODE } from '../../balance-file-equity'
 import { DISCLOSURE_REQUIREMENTS, disclosureIssues, type DisclosureEvaluation, type K3FirstYearStatus } from '../../disclosures'
 import { evaluateAnnualReportEligibility, type EvaluateAnnualReportEligibilityInput } from '../../eligibility'
 import { canonicalJson, fingerprintOf } from '../fingerprint'
@@ -119,6 +120,33 @@ describe('issues on the nine steps', () => {
     expect(at('Årsstämmans datum saknas: fastställelseintyget lämnas tomt.')).toBe('filing')
     expect(at('Ställda säkerheter: den manuella texten används i stället för registret.')).toBe('notes')
     expect(at('Något annat om siffrorna.')).toBe('income_statement')
+  })
+
+  it("shows the comparison year's movements in equity left to state on Noter, where the K3 editor states them", () => {
+    const unstated = issue(
+      PREVIOUS_YEAR_EQUITY_UNSTATED_CODE,
+      'statements',
+      'warning',
+      'Balanserat resultat (2024): −5 000 kr av årets förändring framgår inte av SIE-filen, som bara har årets saldon, och visas som Övriga förändringar.',
+    )
+    const untied = issue(
+      PREVIOUS_YEAR_EQUITY_UNTIED_CODE,
+      'statements',
+      'warning',
+      'Balanserat resultat (2024): de angivna förändringarna summerar till −10 000 kr, men det som SIE-filen inte visar av postens förändring är −5 000 kr. De används inte förrän de summerar till det.',
+    )
+    for (const found of [unstated, untied]) {
+      expect(flowStepForIssue(found)).toBe('notes')
+      expect(flowIssueKind(found)).toBe('deviation')
+      // By its code: the same words as a report-build message land elsewhere.
+      expect(flowStepForIssue({ ...found, code: 'AR-SOURCE-WARNING' })).not.toBe('notes')
+    }
+    const notes = issuesByFlowStep([unstated, untied]).notes
+    expect(notes.deviations).toEqual([unstated, untied])
+    // Findings, not answers: neither holds the step nor its approval.
+    expect(notes.questions).toEqual([])
+    expect(outsideSupport(notes)).toEqual([])
+    expect(requiredQuestions(notes)).toEqual([])
   })
 
   it('lists no info-level issue, and keeps what an approval confirms apart from the questions', () => {

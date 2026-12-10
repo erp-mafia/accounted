@@ -1518,6 +1518,8 @@ export default function ArsredovisningPage() {
                   equityYear={data.equity_specification?.current ?? null}
                   equityOverrides={data.disclosures.equity_movement_overrides ?? {}}
                   equityStatementSeparate={data.disclosures.equity_statement_separate ?? false}
+                  previousEquityYear={data.equity_specification?.previous ?? null}
+                  previousYearMovements={data.disclosures.previous_year_equity_movements}
                   onSaved={handleK3DisclosuresSaved}
                   onDirtyChange={setK3DisclosuresDirty}
                 />

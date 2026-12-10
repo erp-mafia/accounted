@@ -552,6 +552,177 @@ describe('POST .../arsredovisning/narrative', () => {
       expect(saved(client)).toEqual({})
     })
   })
+
+  describe("the comparison year's movements in equity an SIE balance file cannot show (K3)", () => {
+    const K3_YEAR = { data: { fiscal_period_id: PERIOD_ID, framework: 'k3', source: 'user' }, error: null }
+    // The comparison year came in as a balance file: what it does not show of each post's change.
+    const FROM_FILE = {
+      ...MODEL,
+      report: {
+        ...MODEL.report,
+        accounting_framework: 'k3',
+        equity_specification: {
+          previous: {
+            balance_file: {
+              posts: [
+                { concept: 'Aktiekapital', label: 'Aktiekapital', unexplained: 5_000, unexplained_exact: 5_000 },
+                { concept: 'BalanseratResultat', label: 'Balanserat resultat', unexplained: -2_000, unexplained_exact: -2_000 },
+              ],
+            },
+          },
+        },
+      },
+    }
+    const narrative = (rows: Record<string, unknown> = {}) => ({
+      data: { id: 'narr-1', company_id: COMPANY_ID, fiscal_period_id: PERIOD_ID, previous_year_equity_movements: rows, updated_at: 'x' },
+      error: null,
+    })
+    /** A K3 year with these rows stored. */
+    const k3Tables = (rows: Record<string, unknown> = {}) => ({
+      fiscal_periods: PERIOD,
+      arsredovisning_submissions: NONE,
+      fiscal_period_frameworks: K3_YEAR,
+      arsredovisning_narratives: narrative(rows),
+    })
+    const saved = (client: Client) =>
+      (client.calls.find((c) => c.table === 'arsredovisning_narratives' && c.method === 'update')?.args[0] as Record<string, unknown>)
+        .previous_year_equity_movements
+    const TIED = {
+      Aktiekapital: { nyemission: 5_000 },
+      BalanseratResultat: { utdelning: -12_000, aktieagartillskott: 10_000 },
+    }
+
+    beforeEach(() => {
+      vi.mocked(buildCanonicalAnnualReport).mockResolvedValue(FROM_FILE as never)
+    })
+
+    it('saves the rows of each post that ties to what the file does not show', async () => {
+      const client = use(k3Tables())
+      const res = await post({ previous_year_equity_movements: TIED })
+      expect(res.status).toBe(200)
+      expect(saved(client)).toEqual(TIED)
+      // Tied against the report as the draft stands.
+      expect(buildCanonicalAnnualReport).toHaveBeenCalledWith(expect.anything(), COMPANY_ID, PERIOD_ID, { stage: 'draft', includeIxbrl: false })
+    })
+
+    it('ties a post once merged with its stored rows', async () => {
+      const client = use(k3Tables({ BalanseratResultat: { utdelning: -12_000 } }))
+      const res = await post({ previous_year_equity_movements: { BalanseratResultat: { aktieagartillskott: 10_000 } } })
+      expect(res.status).toBe(200)
+      expect(saved(client)).toEqual({ BalanseratResultat: { utdelning: -12_000, aktieagartillskott: 10_000 } })
+    })
+
+    it('400 does_not_tie for a post whose rows do not sum to what the file does not show, and saves nothing', async () => {
+      const client = use(k3Tables())
+      const res = await post({ previous_year_equity_movements: { ...TIED, BalanseratResultat: { utdelning: -12_000 } } })
+      expect(res.status).toBe(400)
+      const { error } = await res.json()
+      expect(error.code).toBe('VALIDATION_ERROR')
+      expect(error.details).toMatchObject({
+        field: 'previous_year_equity_movements',
+        rule: 'does_not_tie',
+        posts: [{ post: 'BalanseratResultat', unexplained: -2_000, stated: -12_000 }],
+      })
+      expect(JSON.stringify(error)).toContain('summerar till')
+      expect(wrote(client)).toBe(false)
+    })
+
+    it('ties whole kronor less than a krona from what the file leaves to the öre, and refuses a krona or more', async () => {
+      // A dividend of 2 000 kr and a debit of 0,60 kr on the same post.
+      const withOre = structuredClone(FROM_FILE)
+      withOre.report.equity_specification.previous.balance_file.posts[1] = {
+        concept: 'BalanseratResultat',
+        label: 'Balanserat resultat',
+        unexplained: -2_001,
+        unexplained_exact: -2_000.6,
+      }
+      vi.mocked(buildCanonicalAnnualReport).mockResolvedValue(withOre as never)
+      const client = use(k3Tables())
+      const tied = await post({ previous_year_equity_movements: { BalanseratResultat: { utdelning: -2_000 } } })
+      expect(tied.status).toBe(200)
+      expect(saved(client)).toEqual({ BalanseratResultat: { utdelning: -2_000 } })
+
+      const refusedClient = use(k3Tables())
+      const res = await post({ previous_year_equity_movements: { BalanseratResultat: { utdelning: -1_998 } } })
+      expect(res.status).toBe(400)
+      const { error } = await res.json()
+      expect(error.details).toMatchObject({
+        rule: 'does_not_tie',
+        posts: [{ post: 'BalanseratResultat', unexplained: -2_001, unexplained_exact: -2_000.6, stated: -1_998 }],
+      })
+      expect(JSON.stringify(error)).toContain('på mindre än en krona när')
+      expect(wrote(refusedClient)).toBe(false)
+    })
+
+    it('400 does_not_tie when a row taken away leaves the post untied', async () => {
+      const client = use(k3Tables({ BalanseratResultat: { utdelning: -12_000, aktieagartillskott: 10_000 } }))
+      const res = await post({ previous_year_equity_movements: { BalanseratResultat: { aktieagartillskott: null } } })
+      expect(res.status).toBe(400)
+      expect((await res.json()).error.details).toMatchObject({
+        rule: 'does_not_tie',
+        posts: [{ post: 'BalanseratResultat', unexplained: -2_000, stated: -12_000 }],
+      })
+      expect(wrote(client)).toBe(false)
+    })
+
+    it('400 does_not_tie for a dry run too: the preview is what a save would do', async () => {
+      const client = use(k3Tables())
+      const res = await post({ previous_year_equity_movements: { Aktiekapital: { nyemission: 4_000 } } }, '?dry_run=true')
+      expect(res.status).toBe(400)
+      expect((await res.json()).error.details.rule).toBe('does_not_tie')
+      expect(wrote(client)).toBe(false)
+    })
+
+    it('400 k3_only on a K2 year, which does not print the comparison year\'s movements', async () => {
+      const client = use({ fiscal_periods: PERIOD, arsredovisning_submissions: NONE, arsredovisning_narratives: narrative() })
+      const res = await post({ previous_year_equity_movements: TIED })
+      expect(res.status).toBe(400)
+      expect((await res.json()).error.details).toMatchObject({ field: 'previous_year_equity_movements', rule: 'k3_only' })
+      expect(buildCanonicalAnnualReport).not.toHaveBeenCalled()
+      expect(wrote(client)).toBe(false)
+    })
+
+    it('400 not_balance_file when the comparison year was not read from a balance file', async () => {
+      vi.mocked(buildCanonicalAnnualReport).mockResolvedValue({ ...MODEL, report: { ...MODEL.report, accounting_framework: 'k3' } } as never)
+      const client = use(k3Tables())
+      const res = await post({ previous_year_equity_movements: TIED })
+      expect(res.status).toBe(400)
+      expect((await res.json()).error.details).toMatchObject({ rule: 'not_balance_file' })
+      expect(wrote(client)).toBe(false)
+    })
+
+    it("400 matrix_refuses for a decrease in a row K3's matrix takes increases only in", async () => {
+      const client = use(k3Tables())
+      const res = await post({ previous_year_equity_movements: { Overkursfond: { skatteeffekt: -1_000 } } })
+      expect(res.status).toBe(400)
+      expect((await res.json()).error.details).toMatchObject({ rule: 'matrix_refuses', post: 'Overkursfond', kind: 'skatteeffekt' })
+      expect(wrote(client)).toBe(false)
+    })
+
+    it('400 on an amount with öre, a post or a row that does not exist', async () => {
+      const client = use(k3Tables())
+      const ore = await post({ previous_year_equity_movements: { BalanseratResultat: { utdelning: -100.5 } } })
+      expect(ore.status).toBe(400)
+      expect(JSON.stringify(await ore.json())).toContain('hela kronor')
+      expect((await post({ previous_year_equity_movements: { Kassa: { utdelning: -1 } } })).status).toBe(400)
+      // Årets resultat comes from the file, Övriga förändringar is what is left: neither is stated.
+      expect((await post({ previous_year_equity_movements: { BalanseratResultat: { arets_resultat: 1 } } })).status).toBe(400)
+      expect((await post({ previous_year_equity_movements: { BalanseratResultat: { ovrigt: 1 } } })).status).toBe(400)
+      expect(wrote(client)).toBe(false)
+    })
+
+    it('clears without a check on any year: clearing states nothing', async () => {
+      const client = use({
+        fiscal_periods: PERIOD,
+        arsredovisning_submissions: NONE,
+        arsredovisning_narratives: narrative({ BalanseratResultat: { utdelning: -12_000 }, Aktiekapital: { nyemission: 5_000 } }),
+      })
+      const res = await post({ previous_year_equity_movements: { BalanseratResultat: null } })
+      expect(res.status).toBe(200)
+      expect(saved(client)).toEqual({ Aktiekapital: { nyemission: 5_000 } })
+      expect(buildCanonicalAnnualReport).not.toHaveBeenCalled()
+    })
+  })
 })
 
 // ─────────────────────────────────────────────────────────────────

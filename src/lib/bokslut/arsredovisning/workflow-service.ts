@@ -44,8 +44,17 @@ import { buildCanonicalAnnualReport } from './model'
 import { cancelSigningForSupersededVersions, slotCoveredByBankIdSigning } from './bankid-signing'
 import { getAnnualReportCapabilities } from './capabilities'
 import { getAnnualReportProfile, upsertAnnualReportProfile } from './profile-service'
-import { saveMergedNarrative, upsertNarrative, type NarrativeOverrides, type NarrativeRow } from './narrative-service'
+import { getNarrative, saveMergedNarrative, upsertNarrative, type NarrativeOverrides, type NarrativeRow } from './narrative-service'
 import { isK2KoncessionerSplitRow, K2_FIXED_ASSET_NOTE_POSTS, mergeFixedAssetNoteRows, type FixedAssetNoteRowsPatch } from './k2-fixed-asset-note'
+import {
+  mergePreviousYearEquityMovements,
+  statedEquityRowsSum,
+  statedEquityRowsTie,
+  type PreviousYearEquityMovementsPatch,
+  type StatedEquityPost,
+} from './balance-file-equity'
+import { EQUITY_POST_LABELS } from './equity-specification'
+import { equityMovementLabel, k3MatrixRefuses, type EquityMovementKind } from './equity-kinds'
 import {
   annualReportContentHash,
   createAnnualReportVersion,
@@ -70,6 +79,7 @@ import type {
 } from './workflow-schemas'
 import { isAuditorRole } from './workflow-schemas'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { formatCurrency } from '@/lib/utils'
 import { getFiscalPeriodFramework } from '@/lib/company/accounting-framework'
 import { laterLockedAnnualReportVersion } from '@/lib/signing/subjects'
 
@@ -120,7 +130,7 @@ function mergeKeyed<T>(
 
 /** What a save writes: the fields it sends, its keyed fields merged into the stored ones. */
 function withMergedKeyedFields(stored: NarrativeRow | null, input: NarrativeUpdateInput): Partial<NarrativeOverrides> {
-  const { disclosure_answers, equity_movement_overrides, fixed_asset_note_rows, ...rest } = input
+  const { disclosure_answers, equity_movement_overrides, fixed_asset_note_rows, previous_year_equity_movements, ...rest } = input
   const out: Partial<NarrativeOverrides> = { ...(rest as Partial<NarrativeOverrides>) }
   const answers = mergeKeyed(
     stored?.disclosure_answers as Record<string, unknown> | undefined,
@@ -139,6 +149,12 @@ function withMergedKeyedFields(stored: NarrativeRow | null, input: NarrativeUpda
       fixed_asset_note_rows as FixedAssetNoteRowsPatch,
     )
   }
+  if (previous_year_equity_movements !== undefined) {
+    out.previous_year_equity_movements = mergePreviousYearEquityMovements(
+      stored?.previous_year_equity_movements,
+      previous_year_equity_movements as PreviousYearEquityMovementsPatch,
+    )
+  }
   return out
 }
 
@@ -155,7 +171,12 @@ function saveNarrative(
   input: NarrativeUpdateInput,
 ): Promise<NarrativeRow | null> {
   const { supabase, companyId, userId } = ctx
-  if (input.disclosure_answers === undefined && input.equity_movement_overrides === undefined && input.fixed_asset_note_rows === undefined) {
+  if (
+    input.disclosure_answers === undefined
+    && input.equity_movement_overrides === undefined
+    && input.fixed_asset_note_rows === undefined
+    && input.previous_year_equity_movements === undefined
+  ) {
     return upsertNarrative(supabase, companyId, userId, fiscalPeriodId, withMergedKeyedFields(null, input))
   }
   return saveMergedNarrative(supabase, companyId, userId, fiscalPeriodId, (stored) => withMergedKeyedFields(stored, input))
@@ -171,6 +192,101 @@ function statedFixedAssetNotePosts(rows: NarrativeUpdateInput['fixed_asset_note_
       Object.entries(post ?? {}).some(([row, amount]) => typeof amount === 'number' && (amount !== 0 || isK2KoncessionerSplitRow(row))),
     )
     .map(([post]) => post)
+}
+
+const PREVIOUS_YEAR_EQUITY_FIELD = 'previous_year_equity_movements'
+
+/**
+ * Why a save of the comparison year's movements in equity is refused, or
+ * null when it can be made (balance-file-equity.ts). Each post the save
+ * names that still has rows once merged with the stored ones is stated, and
+ * a post left without rows is cleared, which is never refused. They are
+ * read only by a K3 årsredovisning whose comparison year came in as an SIE
+ * balance file, so stating them anywhere else is refused instead of being
+ * accepted and ignored; K3's eget kapital matrix must have a place for each
+ * row (k3MatrixRefuses); and each stated post must tie: its rows sum to
+ * less than a krona from what the file does not show of its change, to the
+ * öre, as the specification applies them (statedEquityRowsTie).
+ */
+async function previousYearEquityRefusal(
+  ctx: OperationContext,
+  fiscalPeriodId: string,
+  sent: NonNullable<NarrativeUpdateInput['previous_year_equity_movements']>,
+): Promise<Failure | null> {
+  // details.rule names the rule (the v1 door puts the sentence in details.reason).
+  const refused = (rule: string, messageSv: string, messageEn: string, extra: Record<string, unknown> = {}): Failure => ({
+    ok: false,
+    code: 'VALIDATION_ERROR',
+    details: { field: PREVIOUS_YEAR_EQUITY_FIELD, rule, ...extra },
+    messageSv,
+    messageEn,
+  })
+  const stored = await getNarrative(ctx.supabase, ctx.companyId, fiscalPeriodId)
+  const merged = mergePreviousYearEquityMovements(
+    stored?.previous_year_equity_movements,
+    sent as PreviousYearEquityMovementsPatch,
+  )
+  const posts = Object.keys(sent).filter((post) => merged[post as StatedEquityPost] !== undefined)
+  if (posts.length === 0) return null
+  const { framework } = await getFiscalPeriodFramework(ctx.supabase, ctx.companyId, fiscalPeriodId)
+  if (framework !== 'k3') {
+    return refused(
+      'k3_only',
+      'Jämförelseårets förändringar i eget kapital anges bara för en årsredovisning enligt K3. Räkenskapsåret redovisas enligt K2, som inte visar jämförelseårets förändringar.',
+      "The comparison year's movements in equity are stated only for a K3 annual report. This fiscal year is reported under K2, which does not show the comparison year's movements.",
+    )
+  }
+  for (const post of posts) {
+    for (const [kind, amount] of Object.entries(merged[post as StatedEquityPost] ?? {})) {
+      if (k3MatrixRefuses(kind, post, amount)) {
+        return refused(
+          'matrix_refuses',
+          `${EQUITY_POST_LABELS[post] ?? post}: raden ${equityMovementLabel(kind as EquityMovementKind, 'k3')} i K3-taxonomins förändringar i eget kapital tar bara en ökning av posten.`,
+          `${post}: the row ${kind} of the K3 taxonomy's changes in equity takes an increase of the post only.`,
+          { post, kind },
+        )
+      }
+    }
+  }
+  const model = await buildCanonicalAnnualReport(ctx.supabase, ctx.companyId, fiscalPeriodId, {
+    stage: 'draft',
+    includeIxbrl: false,
+  })
+  const filePosts = model.report.equity_specification?.previous?.balance_file?.posts
+  if (!filePosts) {
+    return refused(
+      'not_balance_file',
+      'Jämförelseåret är inte inläst ur en SIE-saldofil: dess förändringar i eget kapital läses ur verifikaten, så de anges inte.',
+      'The comparison year was not read from an SIE balance file: its movements in equity are read from its verifikat, so they are not stated.',
+    )
+  }
+  const untied = posts.flatMap((post) => {
+    // A post the specification does not list is one the file shows all of.
+    const filePost = filePosts.find((p) => p.concept === post)
+    const stated = merged[post as StatedEquityPost]
+    return statedEquityRowsTie(filePost, stated)
+      ? []
+      : [
+          {
+            post,
+            label: filePost?.label ?? EQUITY_POST_LABELS[post] ?? post,
+            unexplained: filePost?.unexplained ?? 0,
+            unexplained_exact: filePost?.unexplained_exact ?? 0,
+            stated: statedEquityRowsSum(stated),
+          },
+        ]
+  })
+  if (untied.length === 0) return null
+  return refused(
+    'does_not_tie',
+    `${untied
+      .map((p) => `${p.label}: de angivna förändringarna summerar till ${formatCurrency(p.stated)}, men det som SIE-filen inte visar av postens förändring är ${formatCurrency(p.unexplained_exact)}.`)
+      .join(' ')} Ange alla förändringar i posten, så att de summerar till det på mindre än en krona när.`,
+    `${untied
+      .map((p) => `${p.post}: the stated movements sum to ${p.stated} SEK, but what the SIE file does not show of the post's change is ${p.unexplained_exact} SEK.`)
+      .join(' ')} State every movement of the post, so that they sum to it within less than one krona.`,
+    { posts: untied.map(({ post, unexplained, unexplained_exact, stated }) => ({ post, unexplained, unexplained_exact, stated })) },
+  )
 }
 
 export async function updateArsredovisningNarrative(
@@ -213,6 +329,13 @@ export async function updateArsredovisningNarrative(
             'The post Balanserade utgifter för utvecklingsarbeten och liknande arbeten (BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten) exists only in a K3 annual report. This fiscal year is reported under K2, where accounts 1010-1019 belong to the post Koncessioner, patent, licenser, varumärken samt liknande rättigheter.',
         }
       }
+    }
+
+    // K3: the comparison year's movements in equity that an SIE balance file
+    // cannot show. Clearing them all (null) states nothing.
+    if (input.previous_year_equity_movements) {
+      const refusal = await previousYearEquityRefusal(ctx, fiscalPeriodId, input.previous_year_equity_movements)
+      if (refusal) return refusal
     }
 
     if (dryRun) {

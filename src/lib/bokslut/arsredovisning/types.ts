@@ -2,6 +2,7 @@ import type { KassaflodesanalysStatement } from '@/lib/reports/kassaflodesanalys
 import type { CashFlowKronor } from '@/lib/bokslut/ixbrl/k3-cash-flow-kronor'
 import type { EquitySpecification } from './equity-specification'
 import type { EquityMovementKind } from './equity-kinds'
+import type { PreviousYearEquityMovements } from './balance-file-equity'
 import type { DisclosureAnswers, DisclosureEvaluation, K3FirstYearStatus } from './disclosures/types'
 import type { PreviousYearGap } from './eligibility'
 import type { FixedAssetNoteTable } from './k2-fixed-asset-note'
@@ -379,6 +380,10 @@ export interface ArsredovisningData {
     /** K3 only: print the specification of changes in equity as a statement
      *  of its own instead of in förvaltningsberättelsen. */
     equity_statement_separate?: boolean
+    /** K3 only: the comparison year's movements in equity the user stated,
+     *  for a year read from an SIE balance file (balance-file-equity.ts).
+     *  Absent when none are stated. */
+    previous_year_equity_movements?: PreviousYearEquityMovements
     confirmations: {
       long_term_debt_over_five_years: boolean
       securities_pledged: boolean

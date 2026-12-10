@@ -16,6 +16,7 @@
  * Placement only: the checks, their severities and what blocks a lock stay
  * where they are, in completeness.ts and the finalize path.
  */
+import { PREVIOUS_YEAR_EQUITY_UNSTATED_CODE, PREVIOUS_YEAR_EQUITY_UNTIED_CODE } from '../balance-file-equity'
 import type { AnnualReportComplianceIssue } from '../compliance-types'
 import { K3_EDITOR_CODES } from '../disclosures'
 import type { ArsredovisningData } from '../types'
@@ -141,6 +142,10 @@ const STEP_BY_CODE: Readonly<Record<string, AnnualReportFlowStepKey>> = {
   'AR-DIVIDEND-EXCEEDS-EQUITY': 'disposition',
   'AR-DIVIDEND-PRUDENCE-UNCONFIRMED': 'disposition',
   'AR-K3-DRAFT-ONLY': 'signatures',
+  // A comparison year read from an SIE balance file: its changes in equity
+  // are stated in the K3 editor, which sits in Noter.
+  [PREVIOUS_YEAR_EQUITY_UNSTATED_CODE]: 'notes',
+  [PREVIOUS_YEAR_EQUITY_UNTIED_CODE]: 'notes',
 }
 
 /**
