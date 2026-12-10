@@ -261,6 +261,34 @@ export interface DepreciationPrincipleAsset {
   bas_asset_account: string
 }
 
+/** On the books at some point in the year: in by its end, not gone before its start. */
+function heldInYear(inAt: string, goneAt: string | null, periodStart: string, periodEnd: string): boolean {
+  return inAt <= periodEnd && !(goneAt !== null && goneAt < periodStart)
+}
+
+/** An asset's components on the books in the year; none for an asset not depreciated per component. */
+function componentsHeldInYear(asset: Asset, periodStart: string, periodEnd: string) {
+  return componentsOf(asset).filter((component) =>
+    heldInYear(component.acquisitionDate, component.derecognisedAt, periodStart, periodEnd),
+  )
+}
+
+/**
+ * Whether an asset on the books in the year is depreciated per component
+ * (K3 17.4), which gives note 1 its paragraph on komponentavskrivning. The
+ * register is read as the "Avskrivningar" note reads it
+ * (depreciationPrincipleAssets), so the paragraph is there whenever that
+ * note gives components' useful lives, for an asset sold during the year
+ * too.
+ */
+export function depreciatesPerComponent(assets: readonly Asset[], periodStart: string, periodEnd: string): boolean {
+  return assets.some(
+    (asset) =>
+      heldInYear(asset.acquisition_date, asset.disposed_at || null, periodStart, periodEnd)
+      && componentsHeldInYear(asset, periodStart, periodEnd).length > 0,
+  )
+}
+
 /**
  * The register as the K3 "Avskrivningar" note reads it (ÅRL 5 kap. 8 §
  * andra stycket: "Grunderna för avskrivning av anläggningstillgångarnas
@@ -281,13 +309,8 @@ export function depreciationPrincipleAssets(
 ): DepreciationPrincipleAsset[] {
   const held: DepreciationPrincipleAsset[] = []
   for (const asset of assets) {
-    if (asset.acquisition_date > periodEnd) continue
-    if (asset.disposed_at && asset.disposed_at < periodStart) continue
-    const onBooks = componentsOf(asset).filter(
-      (component) =>
-        component.acquisitionDate <= periodEnd
-        && !(component.derecognisedAt !== null && component.derecognisedAt < periodStart),
-    )
+    if (!heldInYear(asset.acquisition_date, asset.disposed_at || null, periodStart, periodEnd)) continue
+    const onBooks = componentsHeldInYear(asset, periodStart, periodEnd)
     const entry = (category: string, usefulLifeMonths: number): DepreciationPrincipleAsset => ({
       category,
       useful_life_months: usefulLifeMonths,

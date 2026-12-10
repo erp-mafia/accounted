@@ -4,7 +4,7 @@ import { isAccumulatedContraAccount } from '@/lib/bookkeeping/bas-data/accumulat
 import { k2BrPostForAccount } from '@/lib/bokslut/ixbrl/k2-mapper'
 import type { AnlaggningAsset } from '../anlaggningstillgangar-note'
 import { computeAssetNoteFigures, noteAsset, type AssetDepreciationFigures, type PeriodLike, type TransitionSplitOpening } from '../asset-note-figures'
-import { moveInYearOpenings, openingDatedInYear } from '../in-year-opening'
+import { inYearOpeningWarnings, moveInYearOpenings, openingDatedInYear, type InYearOpeningOutcome } from '../in-year-opening'
 import { buildK2FixedAssetTables, fixedAssetOpeningCarrying, fixedAssetPostTieOut } from '../k2-fixed-asset-note'
 import { k3BrPostForAccount } from '../k3-presentation'
 import type { Asset, AssetComponent, TrialBalanceRow } from '@/types'
@@ -417,5 +417,48 @@ describe('moveInYearOpenings', () => {
       expect(r.outcomes[0]).toMatchObject({ inYear: 10_000, moved: 10_000, reason: 'clamped' })
       expect(r.amount(MASKINER, 'depreciation.opening')).toBe(8_000)
     })
+  })
+})
+
+describe('inYearOpeningWarnings (K3: a post whose value ties while its gross figures may not)', () => {
+  const outcome = (overrides: Partial<InYearOpeningOutcome>): InYearOpeningOutcome => ({
+    post: INV, inYear: 30_000, registerAtStart: 30_000, booksAtStart: 24_000, costAtStart: 60_000, booksCostAtStart: 60_000,
+    moved: 6_000, estimatedAcross: [], reason: 'moved', ...overrides,
+  })
+  const label = (post: string) => (post === INV ? 'Inventarier, verktyg och installationer' : post)
+  const warn = (outcomes: InYearOpeningOutcome[]) => inYearOpeningWarnings(outcomes, label).map((text) => text.replace(/\u00a0/g, ' '))
+
+  it('says nothing for a post that now opens as the books do', () => {
+    expect(warn([outcome({})])).toEqual([])
+  })
+
+  it('names a post whose opening could not be placed, with both figures', () => {
+    const [warning] = warn([outcome({ moved: 0, reason: 'closing-not-tied' })])
+    expect(warning).toContain(
+      'Anläggningsnoten för Inventarier, verktyg och installationer: ackumulerade avskrivningar vid årets ingång (30 000 kr) stämmer inte med postens bokförda (24 000 kr).',
+    )
+    expect(warning).toContain('redan avskrivet belopp är det som var bokfört det datumet')
+  })
+
+  it('names what is left after a clamp', () => {
+    const [warning] = warn([outcome({ registerAtStart: 66_000, moved: 30_000, reason: 'clamped' })])
+    expect(warning).toContain('(36 000 kr) stämmer inte med postens bokförda (24 000 kr)')
+  })
+
+  it('names a post with nedskrivningar whose avskrivningar differ, and not one whose do not', () => {
+    expect(warn([outcome({ moved: 0, reason: 'write-downs' })])).toHaveLength(1)
+    // Stated per the year's first day: the books held the amount at the start.
+    expect(warn([outcome({ booksAtStart: 30_000, moved: 0, reason: 'write-downs' })])).toEqual([])
+  })
+
+  it('names a move made while the anskaffningsvärden differ: the move may hold that difference', () => {
+    const [warning] = warn([outcome({ costAtStart: 60_000, booksCostAtStart: 70_000 })])
+    expect(warning).toContain('ingående anskaffningsvärden (60 000 kr) stämmer inte med postens bokförda (70 000 kr)')
+    // Nothing moved: the anskaffningsvärden are not this note's to explain.
+    expect(warn([outcome({ booksAtStart: 30_000, moved: 0, booksCostAtStart: 70_000 })])).toEqual([])
+  })
+
+  it('no longer names a move shared between categories: the note is per post and prints no categories', () => {
+    expect(warn([outcome({ estimatedAcross: ['equipment', 'computer'] })])).toEqual([])
   })
 })

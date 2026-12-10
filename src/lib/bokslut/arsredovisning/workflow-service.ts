@@ -45,7 +45,7 @@ import { cancelSigningForSupersededVersions, slotCoveredByBankIdSigning } from '
 import { getAnnualReportCapabilities } from './capabilities'
 import { getAnnualReportProfile, upsertAnnualReportProfile } from './profile-service'
 import { saveMergedNarrative, upsertNarrative, type NarrativeOverrides, type NarrativeRow } from './narrative-service'
-import { K2_FIXED_ASSET_NOTE_POSTS, mergeFixedAssetNoteRows, type FixedAssetNoteRowsPatch } from './k2-fixed-asset-note'
+import { isK2KoncessionerSplitRow, K2_FIXED_ASSET_NOTE_POSTS, mergeFixedAssetNoteRows, type FixedAssetNoteRowsPatch } from './k2-fixed-asset-note'
 import {
   annualReportContentHash,
   createAnnualReportVersion,
@@ -161,10 +161,15 @@ function saveNarrative(
   return saveMergedNarrative(supabase, companyId, userId, fiscalPeriodId, (stored) => withMergedKeyedFields(stored, input))
 }
 
-/** The posts a save states at least one row of (clearing states nothing). */
+/**
+ * The posts a save states at least one row of (clearing states nothing). A
+ * split row of 0 is a statement too (K2_KONCESSIONER_SPLIT_ROWS).
+ */
 function statedFixedAssetNotePosts(rows: NarrativeUpdateInput['fixed_asset_note_rows']): string[] {
   return Object.entries(rows ?? {})
-    .filter(([, post]) => Object.values(post ?? {}).some((amount) => typeof amount === 'number' && amount !== 0))
+    .filter(([, post]) =>
+      Object.entries(post ?? {}).some(([row, amount]) => typeof amount === 'number' && (amount !== 0 || isK2KoncessionerSplitRow(row))),
+    )
     .map(([post]) => post)
 }
 

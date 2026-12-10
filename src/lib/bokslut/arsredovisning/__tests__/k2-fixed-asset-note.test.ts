@@ -12,7 +12,8 @@ import {
   buildK2FixedAssetTables,
   carriedFromEarlierYears,
   carriedIntoK3Year,
-  k2KoncessionerSplitOf,
+  k2KoncessionerSplit,
+  k2KoncessionerSplitOutside,
   fixedAssetNoteBody,
   fixedAssetNoteCarryingTotal,
   fixedAssetOpeningCarrying,
@@ -21,6 +22,7 @@ import {
   K3_FIXED_ASSET_NOTE_POSTS,
   mergeFixedAssetNoteRows,
   normalizeFixedAssetNoteRows,
+  postsWithStatedRows,
   statedRowIssue,
   statedTranslationIssues,
   statedWriteDownIssues,
@@ -971,20 +973,20 @@ describe('a K3 year reads what K2 years stated by their accounts', () => {
   const entries = (carried: Map<string, CarriedOpening>) => Object.fromEntries(carried)
 
   it('puts a K2 year\'s row on koncessioner on balanserade utgifter when the register\'s assets there were all on 1010-1019', () => {
-    const { carried, unplaced } = carriedIntoK3Year([k2Year(DEVELOPMENT)], null)
+    const { carried, unplaced } = carriedIntoK3Year([k2Year(DEVELOPMENT)], {})
     expect(entries(carried)).toEqual({ [DEVELOPMENT]: { cost: 5_000, depreciation: -1_000 } })
     expect(unplaced).toBeNull()
   })
 
   it('keeps it on koncessioner when they were all on its other accounts', () => {
-    expect(entries(carriedIntoK3Year([k2Year(KONCESSIONER)], null).carried)).toEqual({
+    expect(entries(carriedIntoK3Year([k2Year(KONCESSIONER)], {}).carried)).toEqual({
       [KONCESSIONER]: { cost: 5_000, depreciation: -1_000 },
     })
   })
 
   it('keeps it on koncessioner and says how much when the register cannot tell: assets on both posts, or none', () => {
     for (const year of [k2Year(DEVELOPMENT, KONCESSIONER), k2Year()]) {
-      const { carried, unplaced } = carriedIntoK3Year([year], null)
+      const { carried, unplaced } = carriedIntoK3Year([year], {})
       expect(entries(carried)).toEqual({ [KONCESSIONER]: { cost: 5_000, depreciation: -1_000 } })
       expect(unplaced).toEqual({ cost: 5_000, depreciation: 1_000 })
     }
@@ -1002,16 +1004,18 @@ describe('a K3 year reads what K2 years stated by their accounts', () => {
     expect(unplaced).toBeNull()
   })
 
-  it('gives what all K2 years stated on koncessioner and what the register placed of it; split rows replace that placement for every K2 year', () => {
+  it('gives what all K2 years stated on koncessioner, what the register placed of it and what a split row can hold; split rows replace that placement for every K2 year', () => {
     const year = (cost: number, ...posts: string[]) => ({
       rows: { [KONCESSIONER]: { 'cost.omrakningsdifferenser': cost } },
       k2: { koncessionerAssetPosts: new Set(posts) },
     })
     const years = [year(3_000, DEVELOPMENT), year(5_000, DEVELOPMENT, KONCESSIONER)]
-    const byRegister = carriedIntoK3Year(years, null)
+    const byRegister = carriedIntoK3Year(years, {})
+    const range = { cost: { low: 0, high: 8_000 }, depreciation: { low: 0, high: 0 } }
     expect(byRegister.fromK2).toEqual({
       stated: { cost: 8_000, depreciation: 0 },
       placed: { [DEVELOPMENT]: { cost: 3_000, depreciation: 0 } },
+      range,
     })
     expect(byRegister.unplaced).toEqual({ cost: 5_000, depreciation: 0 })
     expect(entries(byRegister.carried)).toEqual({
@@ -1023,14 +1027,97 @@ describe('a K3 year reads what K2 years stated by their accounts', () => {
       [DEVELOPMENT]: { cost: 5_000, depreciation: 0 },
       [KONCESSIONER]: { cost: 3_000, depreciation: 0 },
     })
-    expect(bySplit.fromK2).toEqual({ stated: { cost: 8_000, depreciation: 0 }, placed: {} })
+    expect(bySplit.fromK2).toEqual({ stated: { cost: 8_000, depreciation: 0 }, placed: {}, range })
     expect(bySplit.unplaced).toBeNull()
+  })
+
+  it('places each row on its own: a split row replaces the placement of its own amounts, the register places the other row', () => {
+    // The first K2 year held assets on 1010-1019 only, the second on both posts.
+    const years = [
+      {
+        rows: { [KONCESSIONER]: { 'cost.omrakningsdifferenser': 3_000, 'depreciation.omrakningsdifferenser': 600 } },
+        k2: { koncessionerAssetPosts: new Set([DEVELOPMENT]) },
+      },
+      {
+        rows: { [KONCESSIONER]: { 'cost.omrakningsdifferenser': 5_000, 'depreciation.omrakningsdifferenser': 1_000 } },
+        k2: { koncessionerAssetPosts: new Set([DEVELOPMENT, KONCESSIONER]) },
+      },
+    ]
+    const { carried, unplaced, fromK2 } = carriedIntoK3Year(years, { cost: 5_000 })
+    expect(entries(carried)).toEqual({
+      [DEVELOPMENT]: { cost: 5_000, depreciation: -600 },
+      [KONCESSIONER]: { cost: 3_000, depreciation: -1_000 },
+    })
+    expect(fromK2.placed).toEqual({ [DEVELOPMENT]: { cost: 0, depreciation: 600 } })
+    expect(unplaced).toEqual({ cost: 0, depreciation: 1_000 })
+    // A split row of 0 is a statement: nothing of its amounts on balanserade utgifter.
+    expect(entries(carriedIntoK3Year(years, { cost: 0, depreciation: 1_600 }).carried)).toEqual({
+      [DEVELOPMENT]: { cost: 0, depreciation: -1_600 },
+      [KONCESSIONER]: { cost: 8_000, depreciation: 0 },
+    })
+  })
+
+  it('reads each split row from the latest year that states it, this year first, 0 included; a year now under K2 is not read', () => {
+    const k3Year = (rows: Record<string, number>) => ({ rows: { [DEVELOPMENT]: rows } })
+    const earlier = [
+      k3Year({ 'k2.cost.omrakningsdifferenser': 7_000, 'k2.depreciation.omrakningsdifferenser': 1_000 }),
+      k3Year({ 'k2.depreciation.omrakningsdifferenser': 2_000 }),
+    ]
+    // A later year stating one row leaves the other as it was stated.
+    expect(k2KoncessionerSplit({}, earlier)).toEqual({ cost: 7_000, depreciation: 2_000 })
+    expect(k2KoncessionerSplit({ [DEVELOPMENT]: { 'k2.cost.omrakningsdifferenser': 0 } }, earlier)).toEqual({
+      cost: 0,
+      depreciation: 2_000,
+    })
+    expect(k2KoncessionerSplit({ [DEVELOPMENT]: { 'cost.omrakningsdifferenser': 1_000 } }, [])).toEqual({})
+    // Stored while the year was K3, never in its K2 report.
+    const nowK2 = {
+      rows: { [DEVELOPMENT]: { 'k2.cost.omrakningsdifferenser': 9_000 } },
+      k2: { koncessionerAssetPosts: new Set<string>() },
+    }
+    expect(k2KoncessionerSplit({}, [...earlier, nowK2])).toEqual({ cost: 7_000, depreciation: 2_000 })
+  })
+
+  it('does not carry the rows a year now under K2 holds on balanserade utgifter, stored while it was a K3 year', () => {
+    const rows = { [DEVELOPMENT]: { 'cost.omrakningsdifferenser': 4_000 }, ByggnaderMark: { 'cost.omrakningsdifferenser': 9_000 } }
+    expect(entries(carriedIntoK3Year([{ rows }], {}).carried)).toEqual({
+      [DEVELOPMENT]: { cost: 4_000, depreciation: 0 },
+      ByggnaderMark: { cost: 9_000, depreciation: 0 },
+    })
+    expect(entries(carriedIntoK3Year([{ rows, k2: { koncessionerAssetPosts: new Set<string>() } }], {}).carried)).toEqual({
+      ByggnaderMark: { cost: 9_000, depreciation: 0 },
+    })
+  })
+
+  it('refuses a split row the K2 years cannot hold: beyond what a year stated, the other way, or with nothing stated', () => {
+    const year = (cost: number) => ({
+      rows: { [KONCESSIONER]: { 'cost.omrakningsdifferenser': cost } },
+      k2: { koncessionerAssetPosts: new Set([DEVELOPMENT, KONCESSIONER]) },
+    })
+    const outside = (years: ReturnType<typeof year>[], split: { cost?: number; depreciation?: number }) =>
+      k2KoncessionerSplitOutside(split, carriedIntoK3Year(years, split).fromK2)
+    // Nothing stated in any K2 year: only 0.
+    expect(outside([], { cost: 5_000, depreciation: -5_000 })).toEqual([
+      { row: 'k2.cost.omrakningsdifferenser', of: 'cost', amount: 5_000, low: 0, high: 0 },
+      { row: 'k2.depreciation.omrakningsdifferenser', of: 'depreciation', amount: -5_000, low: 0, high: 0 },
+    ])
+    expect(outside([], { cost: 0, depreciation: 0 })).toEqual([])
+    // One year: between 0 and what it stated.
+    expect(outside([year(5_000)], { cost: 5_000 })).toEqual([])
+    expect(outside([year(5_000)], { cost: 6_000 })).toEqual([expect.objectContaining({ amount: 6_000, low: 0, high: 5_000 })])
+    expect(outside([year(5_000)], { cost: -1_000 })).toEqual([expect.objectContaining({ amount: -1_000, low: 0, high: 5_000 })])
+    // Years that went different ways: each year's bounds, summed.
+    expect(outside([year(3_000), year(-1_000)], { cost: 2_500 })).toEqual([])
+    expect(outside([year(3_000), year(-1_000)], { cost: -1_000 })).toEqual([])
+    expect(outside([year(3_000), year(-1_000)], { cost: 3_500 })).toEqual([
+      expect.objectContaining({ amount: 3_500, low: -1_000, high: 3_000 }),
+    ])
   })
 
   it('reads a K3 year\'s rows, and a K2 year\'s on the posts K3 does not split, by their post', () => {
     const k3Year = { rows: onKoncessioner }
     const buildings = { rows: { ByggnaderMark: { 'cost.omrakningsdifferenser': 9_000 } }, k2: { koncessionerAssetPosts: new Set<string>() } }
-    expect(entries(carriedIntoK3Year([k3Year, buildings], null).carried)).toEqual({
+    expect(entries(carriedIntoK3Year([k3Year, buildings], {}).carried)).toEqual({
       [KONCESSIONER]: { cost: 5_000, depreciation: -1_000 },
       ByggnaderMark: { cost: 9_000, depreciation: 0 },
     })
@@ -1048,8 +1135,17 @@ describe('a K3 year reads what K2 years stated by their accounts', () => {
     expect(mergeFixedAssetNoteRows(stated, { [DEVELOPMENT]: { 'k2.depreciation.omrakningsdifferenser': -2_000 } })).toEqual({
       [DEVELOPMENT]: { 'k2.cost.omrakningsdifferenser': 7_000, 'cost.omrakningsdifferenser': 1_000, 'k2.depreciation.omrakningsdifferenser': -2_000 },
     })
-    expect(k2KoncessionerSplitOf(normalizeFixedAssetNoteRows(stated, K3_FIXED_ASSET_NOTE_POSTS))).toEqual({ cost: 7_000, depreciation: 0 })
-    expect(k2KoncessionerSplitOf({ [DEVELOPMENT]: { 'cost.omrakningsdifferenser': 1_000 } })).toBeNull()
+    expect(k2KoncessionerSplit(normalizeFixedAssetNoteRows(stated, K3_FIXED_ASSET_NOTE_POSTS), [])).toEqual({ cost: 7_000 })
+    // A split row of 0 is kept: it overrides an earlier year's (k2KoncessionerSplit). Other rows of 0 are not.
+    const zero = { [DEVELOPMENT]: { 'k2.cost.omrakningsdifferenser': 0, 'cost.omrakningsdifferenser': 0 } }
+    expect(normalizeFixedAssetNoteRows(zero, K3_FIXED_ASSET_NOTE_POSTS)).toEqual({ [DEVELOPMENT]: { 'k2.cost.omrakningsdifferenser': 0 } })
+    expect(mergeFixedAssetNoteRows({ [DEVELOPMENT]: { 'k2.cost.omrakningsdifferenser': 7_000 } }, zero)).toEqual({
+      [DEVELOPMENT]: { 'k2.cost.omrakningsdifferenser': 0 },
+    })
+    expect(mergeFixedAssetNoteRows(zero, { [DEVELOPMENT]: { 'k2.cost.omrakningsdifferenser': null } })).toEqual({})
+    // A post with split rows only has no rows of its own: it takes no table and is not stated.
+    expect(postsWithStatedRows(normalizeFixedAssetNoteRows(zero, K3_FIXED_ASSET_NOTE_POSTS))).toEqual([])
+    expect(postsWithStatedRows(normalizeFixedAssetNoteRows(stated, K3_FIXED_ASSET_NOTE_POSTS))).toEqual([DEVELOPMENT])
     // Not an omräkningsdifferens of the year: nothing of it carries as one.
     expect(carriedFromEarlierYears([{ [DEVELOPMENT]: { 'k2.cost.omrakningsdifferenser': 7_000 } }], K3_FIXED_ASSET_NOTE_POSTS).size).toBe(0)
   })

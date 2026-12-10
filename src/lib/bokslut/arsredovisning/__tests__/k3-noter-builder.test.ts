@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   buildK3RedovisningsPrinciper,
   buildUppskjutenSkattNot,
+  depreciatesPerComponent,
   depreciationPrincipleAssets,
 } from '../k3-noter-builder'
 import { depreciationPrinciples } from '../anlaggningstillgangar-note'
@@ -412,6 +413,40 @@ describe('depreciationPrincipleAssets (the K3 "Avskrivningar" note)', () => {
       .toEqual([{ category: 'equipment', useful_life_months: 60, disposed_at: null, bas_asset_account: '1220' }])
     const projected = asset({ k3_components: [{ component_id: 'c1', name: 'Stomme', cost: 1_000_000, useful_life_months: 1200 }] })
     expect(depreciationPrincipleAssets([projected], '2025-01-01', '2025-12-31').map((row) => row.useful_life_months)).toEqual([1200])
+  })
+
+  it('gives note 1 the paragraph on komponentavskrivning by the same rule: components on the books in the year, an asset sold in it included', () => {
+    const withComponents = (overrides: Partial<Asset>) => asset({ components: [component({ id: 'c1' })], ...overrides })
+    const inYear = (assets: Asset[]) => depreciatesPerComponent(assets, '2025-01-01', '2025-12-31')
+    expect(inYear([withComponents({ disposed_at: '2025-06-30' })])).toBe(true)
+    expect(inYear([withComponents({ disposed_at: '2024-12-31' })])).toBe(false)
+    expect(inYear([withComponents({ acquisition_date: '2026-01-15' })])).toBe(false)
+    // Its only component replaced before the year: the asset is read as itself.
+    expect(inYear([asset({ components: [component({ derecognised_at: '2024-12-31' })] })])).toBe(false)
+    expect(inYear([asset({})])).toBe(false)
+  })
+
+  it('prints a useful life that is not whole years in months when asked, whole years as before', () => {
+    // K3: a component may be depreciated over a few months (k3-components.ts).
+    const building = asset({
+      components: [component({ id: 'c1', useful_life_months: 3 }), component({ id: 'c2', useful_life_months: 600, sort_order: 1 })],
+    })
+    const read = depreciationPrincipleAssets([building], '2025-01-01', '2025-12-31')
+    expect(depreciationPrinciples(read, undefined, 'years-or-months').rows).toEqual([
+      { label: 'Byggnader', period: '3 månader-50 år', post: null },
+    ])
+    const period = (months: number[], format?: 'years' | 'years-or-months') =>
+      depreciationPrinciples(months.map((m) => ({ category: 'equipment', useful_life_months: m, disposed_at: null })), undefined, format)
+        .rows[0].period
+    expect(period([3], 'years-or-months')).toBe('3 månader')
+    expect(period([1], 'years-or-months')).toBe('1 månad')
+    expect(period([18, 30], 'years-or-months')).toBe('18-30 månader')
+    expect(period([60], 'years-or-months')).toBe('5 år')
+    expect(period([36, 60], 'years-or-months')).toBe('3-5 år')
+    expect(period([60, 66], 'years-or-months')).toBe('5 år-66 månader')
+    // The K2 note keeps whole years, rounded, as it always has.
+    expect(period([18])).toBe('2 år')
+    expect(period([36, 60])).toBe('3-5 år')
   })
 
   it('reads the assets on the books in the year: not bought after it, not sold before it; one sold in it was depreciated in it (ÅRL 5 kap. 8 § andra stycket)', () => {

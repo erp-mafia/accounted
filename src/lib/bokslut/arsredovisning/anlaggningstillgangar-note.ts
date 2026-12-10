@@ -118,6 +118,33 @@ export interface DepreciationPrinciplePosts {
 }
 
 /**
+ * How a useful life prints. 'years': in whole years, rounded, as the K2 note
+ * always has. 'years-or-months': a life that is not whole years in months
+ * ("3 månader"), so a component of a few months (K3 17.4,
+ * lib/bokslut/assets/k3-components.ts) never prints as "0 år"; whole years
+ * as before. The tagged value is the same text, unit included: Nyttjandeperiod
+ * is a string concept (xbrli:stringItemType) whose row in the K3 element
+ * list is headed "År", so a bare number would read as years.
+ */
+export type UsefulLifeFormat = 'years' | 'years-or-months'
+
+function yearsPeriod(sortedYears: readonly number[]): string {
+  return sortedYears.length === 1 ? `${sortedYears[0]} år` : `${sortedYears[0]}-${sortedYears[sortedYears.length - 1]} år`
+}
+
+function yearsOrMonthsPeriod(sortedMonths: readonly number[]): string {
+  const low = sortedMonths[0]
+  const high = sortedMonths[sortedMonths.length - 1]
+  const whole = (months: number) => months % 12 === 0
+  if (whole(low) && whole(high)) return yearsPeriod(low === high ? [low / 12] : [low / 12, high / 12])
+  const inMonths = (months: number) => `${months} ${months === 1 ? 'månad' : 'månader'}`
+  if (low === high) return inMonths(low)
+  if (!whole(low) && !whole(high)) return `${low}-${high} månader`
+  const end = (months: number) => (whole(months) ? `${months / 12} år` : inMonths(months))
+  return `${end(low)}-${end(high)}`
+}
+
+/**
  * The depreciation period per category of the assets on the books, and
  * whether the company holds mark (which is not depreciated: it has no
  * limited useful life, useful_life_months 0, so it is never a "0 år" row).
@@ -133,8 +160,9 @@ export function depreciationPrinciples(
     bas_asset_account?: string
   }>,
   posts?: DepreciationPrinciplePosts,
+  lifeFormat: UsefulLifeFormat = 'years',
 ): { rows: DepreciationPrinciple[]; holdsLand: boolean } {
-  const groups = new Map<string, { category: string; post: string | null; years: Set<number> }>()
+  const groups = new Map<string, { category: string; post: string | null; lives: Set<number> }>()
   let holdsLand = false
   for (const asset of assets) {
     if (asset.disposed_at) continue
@@ -144,17 +172,19 @@ export function depreciationPrinciples(
     }
     const post = posts && asset.bas_asset_account ? posts.postOfAccount(asset.bas_asset_account) : null
     const key = `${asset.category}|${post ?? ''}`
-    if (!groups.has(key)) groups.set(key, { category: asset.category, post, years: new Set() })
-    groups.get(key)!.years.add(Math.round(asset.useful_life_months / 12))
+    if (!groups.has(key)) groups.set(key, { category: asset.category, post, lives: new Set() })
+    groups
+      .get(key)!
+      .lives.add(lifeFormat === 'years' ? Math.round(asset.useful_life_months / 12) : asset.useful_life_months)
   }
   const perCategory = new Map<string, number>()
   for (const group of groups.values()) perCategory.set(group.category, (perCategory.get(group.category) ?? 0) + 1)
-  const rows = [...groups.values()].map(({ category, post, years }) => {
-    const sorted = [...years].sort((a, b) => a - b)
+  const rows = [...groups.values()].map(({ category, post, lives }) => {
+    const sorted = [...lives].sort((a, b) => a - b)
     const name = CATEGORY_LABELS[category] ?? category
     return {
       label: posts && post && (perCategory.get(category) ?? 0) > 1 ? `${name} (${posts.labelOfPost(post)})` : name,
-      period: sorted.length === 1 ? `${sorted[0]} år` : `${sorted[0]}-${sorted[sorted.length - 1]} år`,
+      period: lifeFormat === 'years' ? yearsPeriod(sorted) : yearsOrMonthsPeriod(sorted),
       post,
     }
   })

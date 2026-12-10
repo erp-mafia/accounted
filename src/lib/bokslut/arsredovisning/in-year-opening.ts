@@ -31,9 +31,11 @@
  * Where less than the gap moves, the outcome says why and the note keeps the
  * difference; so does a cost-side difference the move cannot see. The
  * note's tie-out reports both per post, K2 and K3 alike
- * (fixedAssetPostTieOut). Nothing is written to the books: the figures are
- * computed when the report is built, and a version locked for signing
- * renders from its stored copy.
+ * (fixedAssetPostTieOut), when they change the post's value; the K3 report
+ * also names a post whose value ties while its anskaffningsvärden and
+ * avskrivningar differ by the same amount (inYearOpeningWarnings). Nothing
+ * is written to the books: the figures are computed when the report is
+ * built, and a version locked for signing renders from its stored copy.
  */
 import { roundOre } from '@/lib/money'
 import { isAccumulatedContraAccount } from '@/lib/bookkeeping/bas-data/accumulated-contra-accounts'
@@ -46,6 +48,7 @@ import { writeDownMovement } from '@/lib/bokslut/assets/value-adjustments'
 import type { Asset, TrialBalanceRow } from '@/types'
 import type { AssetDepreciationFigures } from './asset-note-figures'
 import { tangibleImpairmentBalance } from './ledger-fixed-asset-notes'
+import { formatPdfKronor } from './pdf-format'
 
 type LedgerRow = Pick<
   TrialBalanceRow,
@@ -298,4 +301,36 @@ export function moveInYearOpenings(params: {
     }
   }
   return { figures, outcomes }
+}
+
+/**
+ * A post with opening amounts dated inside the year whose figures may not
+ * be the books' though its value ties: its accumulated avskrivningar at the
+ * start of the year still differ from the books (nothing or too little
+ * could move), or a move was made while its anskaffningsvärden differ (the
+ * move may then hold that difference). When the two differ by the same
+ * amount the post's value cannot show it, so the per-post tie
+ * (fixedAssetPostTieOut) does not; the caller passes the posts that tie.
+ * The K3 report names them, as it did before its note was per post; the K2
+ * report never did.
+ */
+export function inYearOpeningWarnings(
+  outcomes: readonly InYearOpeningOutcome[],
+  labelOfPost: (post: string) => string,
+): string[] {
+  const warnings: string[] = []
+  for (const outcome of outcomes) {
+    const label = labelOfPost(outcome.post)
+    const opening = roundOre(outcome.registerAtStart - outcome.moved)
+    if (Math.abs(opening - outcome.booksAtStart) > KRONA) {
+      warnings.push(
+        `Anläggningsnoten för ${label}: ackumulerade avskrivningar vid årets ingång (${formatPdfKronor(opening)} kr) stämmer inte med postens bokförda (${formatPdfKronor(outcome.booksAtStart)} kr). Redan avskrivet belopp är angivet per ett datum inne i året för tillgångar i posten, och årets avskrivningar i noten blir då fel med skillnaden. Kontrollera att tillgångarna ligger på postens konton, att redan avskrivet belopp är det som var bokfört det datumet och att årets avskrivningar är bokförda.`,
+      )
+    } else if (outcome.moved > 0 && Math.abs(outcome.costAtStart - outcome.booksCostAtStart) > KRONA) {
+      warnings.push(
+        `Anläggningsnoten för ${label}: ingående anskaffningsvärden (${formatPdfKronor(outcome.costAtStart)} kr) stämmer inte med postens bokförda (${formatPdfKronor(outcome.booksCostAtStart)} kr). Noten räknar ingående och årets avskrivningar för posten från bokföringen, eftersom redan avskrivet belopp är angivet per ett datum inne i året, och en skillnad på postens konton kan då ingå i årets avskrivningar. Kontrollera att tillgångarna i anläggningsregistret ligger på postens konton och att köp och avyttringar är bokförda samma år som de är registrerade.`,
+      )
+    }
+  }
+  return warnings
 }

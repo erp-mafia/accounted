@@ -524,6 +524,21 @@ describe('POST .../arsredovisning/narrative', () => {
       expect(wrote(k2Client)).toBe(false)
     })
 
+    it('keeps a split row of 0, which states that nothing of the K2 years is on 1010-1019, and refuses it in a K2 year', async () => {
+      const zero = { 'k2.cost.omrakningsdifferenser': 0 }
+      const k3Year = { data: { fiscal_period_id: PERIOD_ID, framework: 'k3', source: 'user' }, error: null }
+      const k3Client = use({ ...WITH_STORED, fiscal_period_frameworks: k3Year })
+      const saved3 = await post({ fixed_asset_note_rows: { BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten: zero } })
+      expect(saved3.status).toBe(200)
+      expect(saved(k3Client)).toMatchObject({ BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten: zero })
+
+      const k2Year = { data: { fiscal_period_id: PERIOD_ID, framework: 'k2', source: 'user' }, error: null }
+      const k2Client = use({ ...WITH_STORED, fiscal_period_frameworks: k2Year })
+      const inK2 = await post({ fixed_asset_note_rows: { BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten: zero } })
+      expect(inK2.status).toBe(400)
+      expect(wrote(k2Client)).toBe(false)
+    })
+
     it('lets a K3 year clear rows: clearing states nothing', async () => {
       const k3Year = { data: { fiscal_period_id: PERIOD_ID, framework: 'k3', source: 'user' }, error: null }
       const client = use({
