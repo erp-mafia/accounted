@@ -863,6 +863,14 @@ export default function SupplierInvoicesPage() {
             label: t(TAB_LABEL_KEYS[tab]),
           }))}
         />
+        {/* The way into paying several at once, in view before anything is
+            ticked: the row boxes show only on hover, and the bulk bar (which
+            also offers it) only once a row is ticked. */}
+        {canWrite && selectedIds.size === 0 && selectableInvoices.length > 1 && (
+          <Button variant="outline" size="toolbar" onClick={selection.selectAll}>
+            {t('bulk_select_all', { count: selectableInvoices.length })}
+          </Button>
+        )}
         <ToolbarSearch
           containerClassName={TOOLBAR_SEARCH_END_CLASS}
           placeholder={t('search_placeholder')}
@@ -1331,10 +1339,20 @@ export default function SupplierInvoicesPage() {
                         )}
                         {/* A standing "I banken" tick is its own mark on the
                             row (the bock in the trailing cell): no second chip. */}
-                        {openPayment && !(openPayment === 'bank_entered' && showBankEntered) && (
-                          <Badge variant="outline" className="font-normal">
-                            {t(OPEN_PAYMENT_MARKER_LABEL_KEYS[openPayment])}
-                          </Badge>
+                        {/* One that waits for a signature leads to where it is signed. */}
+                        {openPayment === 'bank_payment_unsigned' ? (
+                          <IntentLink href="/payments" onClick={(e) => e.stopPropagation()} title={t('bank_payment_unsigned_link_title')}>
+                            <Badge variant="outline" className="font-normal hover:bg-secondary/60">
+                              {t(OPEN_PAYMENT_MARKER_LABEL_KEYS[openPayment])}
+                            </Badge>
+                          </IntentLink>
+                        ) : (
+                          openPayment &&
+                          !(openPayment === 'bank_entered' && showBankEntered) && (
+                            <Badge variant="outline" className="font-normal">
+                              {t(OPEN_PAYMENT_MARKER_LABEL_KEYS[openPayment])}
+                            </Badge>
+                          )
                         )}
                         {awaitsAutoDebit(inv) && (
                           <Badge variant="outline" className="font-normal">

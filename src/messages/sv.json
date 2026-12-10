@@ -3089,6 +3089,7 @@
     "bulk_select_row": "Välj faktura för betalfil",
     "in_batch_chip": "I betalfil",
     "bank_payment_unsigned_chip": "Väntar på signering",
+    "bank_payment_unsigned_link_title": "Till Betalningar",
     "payment_files_link": "Betalfiler",
     "section_awaiting": "Väntar på betalning ({count})",
     "section_settled": "Betalda och avslutade ({count})",
