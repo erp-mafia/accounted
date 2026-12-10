@@ -746,10 +746,10 @@ exports[`annual report over a ledger: aktiebolag > builds the canonical model, i
     },
     "noteReferences": {
       "Aktiekapital": [
-        2,
-      ],
-      "OvrigaExternaKostnader": [
         3,
+      ],
+      "Rorelsekostnader": [
+        2,
       ],
     },
     "noter": [
@@ -759,14 +759,14 @@ exports[`annual report over a ledger: aktiebolag > builds the canonical model, i
         "title": "Redovisnings- och värderingsprinciper",
       },
       {
-        "body": "Aktiekapital: 25 000 kr. Antal aktier: 250. Kvotvärde per aktie: 100 kr.",
+        "body": "Bolaget har inte haft några anställda under räkenskapsåret.",
         "number": 2,
-        "title": "Aktiekapital",
+        "title": "Medelantal anställda",
       },
       {
-        "body": "Bolaget har inte haft några anställda under räkenskapsåret.",
+        "body": "Aktiekapital: 25 000 kr. Antal aktier: 250. Kvotvärde per aktie: 100 kr.",
         "number": 3,
-        "title": "Medelantal anställda",
+        "title": "Aktiekapital",
       },
       {
         "body": "Inga.",
@@ -1157,7 +1157,7 @@ exports[`annual report over a ledger: aktiebolag > builds the canonical model, i
           "indent": 2,
           "label": "Aktiekapital",
           "notes": [
-            2,
+            3,
           ],
           "previous": 25000,
           "semantic_key": "balance_sheet_share_capital",
@@ -1432,14 +1432,14 @@ exports[`annual report over a ledger: aktiebolag > builds the canonical model, i
         "title": "Redovisnings- och värderingsprinciper",
       },
       {
-        "body": "Aktiekapital: 25 000 kr. Antal aktier: 250. Kvotvärde per aktie: 100 kr.",
+        "body": "Bolaget har inte haft några anställda under räkenskapsåret.",
         "number": 2,
-        "title": "Aktiekapital",
+        "title": "Medelantal anställda",
       },
       {
-        "body": "Bolaget har inte haft några anställda under räkenskapsåret.",
+        "body": "Aktiekapital: 25 000 kr. Antal aktier: 250. Kvotvärde per aktie: 100 kr.",
         "number": 3,
-        "title": "Medelantal anställda",
+        "title": "Aktiekapital",
       },
       {
         "body": "Inga.",
@@ -1489,9 +1489,6 @@ exports[`annual report over a ledger: aktiebolag > builds the canonical model, i
         "current": -3124,
         "indent": 1,
         "label": "Övriga externa kostnader",
-        "notes": [
-          3,
-        ],
         "previous": -3124,
       },
       {
@@ -1504,6 +1501,9 @@ exports[`annual report over a ledger: aktiebolag > builds the canonical model, i
         "current": -4124,
         "is_total": true,
         "label": "Summa rörelsekostnader",
+        "notes": [
+          2,
+        ],
         "previous": -4124,
       },
       {
@@ -2078,10 +2078,10 @@ exports[`annual report over a ledger: aktiebolag > builds the iXBRL input on its
   },
   "noteReferences": {
     "Aktiekapital": [
-      2,
-    ],
-    "OvrigaExternaKostnader": [
       3,
+    ],
+    "Rorelsekostnader": [
+      2,
     ],
   },
   "noter": [
@@ -2091,14 +2091,14 @@ exports[`annual report over a ledger: aktiebolag > builds the iXBRL input on its
       "title": "Redovisnings- och värderingsprinciper",
     },
     {
-      "body": "Aktiekapital: 25 000 kr. Antal aktier: 250. Kvotvärde per aktie: 100 kr.",
+      "body": "Bolaget har inte haft några anställda under räkenskapsåret.",
       "number": 2,
-      "title": "Aktiekapital",
+      "title": "Medelantal anställda",
     },
     {
-      "body": "Bolaget har inte haft några anställda under räkenskapsåret.",
+      "body": "Aktiekapital: 25 000 kr. Antal aktier: 250. Kvotvärde per aktie: 100 kr.",
       "number": 3,
-      "title": "Medelantal anställda",
+      "title": "Aktiekapital",
     },
     {
       "body": "Inga.",

@@ -179,20 +179,15 @@ describe('medelantal anställda', () => {
     expect(statementNoteReferences(notes, mappingOf(makeInput())).Personalkostnader).toEqual([medelantal])
   })
 
-  it('without personalkostnader, stands at the first rörelsekostnad the resultaträkning prints', () => {
+  it('without personalkostnader, stands at Summa rörelsekostnader, not at a cost line', () => {
     const mapping = withoutPersonnel(makeInput())
     const references = statementNoteReferences(notes, mapping)
     expect(references.Personalkostnader).toBeUndefined()
-    // Råvaror och förnödenheter (4310) is the first cost line printed.
-    expect(references.RavarorFornodenheterKostnader).toEqual([medelantal])
-    expect(referencedRows(buildRrRows(mapping, references))).toEqual([`Råvaror och förnödenheter: ${medelantal}`])
-  })
-
-  it('without personalkostnader or råvaror, at the next cost line printed', () => {
-    const base = withoutPersonnel(makeInput())
-    const { RavarorFornodenheterKostnader: _ravaror, ...rr } = base.rr
-    const mapping = { ...base, rr }
-    expect(statementNoteReferences(notes, mapping).OvrigaExternaKostnader).toEqual([medelantal])
+    expect(references.Rorelsekostnader).toEqual([medelantal])
+    // The cost lines printed carry no reference.
+    expect(references.RavarorFornodenheterKostnader).toBeUndefined()
+    expect(references.OvrigaExternaKostnader).toBeUndefined()
+    expect(referencedRows(buildRrRows(mapping, references))).toEqual([`Summa rörelsekostnader: ${medelantal}`])
   })
 
   it('with no rörelsekostnad printed at all, at Summa rörelsekostnader', () => {

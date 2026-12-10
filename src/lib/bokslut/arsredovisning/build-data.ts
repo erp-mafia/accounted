@@ -39,7 +39,7 @@ import {
   type RegisterDisclosureTexts,
 } from './register-disclosures'
 import { applyNoteOverrides, normalizeNoteOverrides } from './note-overrides'
-import { orderK3Notes } from './k3-note-order'
+import { orderK2Notes, orderK3Notes } from './k3-note-order'
 import { contractRevenueNotes } from './k3-contract-revenue-notes'
 import { financeLeaseFact } from './disclosures/k3-leasing'
 import { capitalisedFinanceLeasesOfYear } from '@/lib/bokslut/leasing/register'
@@ -686,7 +686,8 @@ export async function buildArsredovisningReport(
       mapping.br,
       longTermDebtPrinted,
     )
-    noter = k2Noter.notes
+    // In the order of the posts they are about (k3-note-order.ts, ÅRL 5 kap. 3 §).
+    noter = orderK2Notes(k2Noter.notes, mapping)
     noterWarnings = k2Noter.warnings
     noterErrors = k2Noter.errors
     shareCapital = k2Noter.shareCapital

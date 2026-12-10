@@ -38,21 +38,14 @@ const RORELSEKOSTNADER = 'Rorelsekostnader'
 /**
  * Medelantalet anställda (ÅRL 5 kap. 20 §) is a note on no post of its own:
  * it stands at Personalkostnader, as in Bolagsverket's K2 and K3 examples.
- * A resultaträkning without personalkostnader puts it at the first
- * rörelsekostnad it prints, and at Summa rörelsekostnader when it prints
- * none, so the note is always referred to.
+ * A resultaträkning without personalkostnader puts it at Summa
+ * rörelsekostnader, which every resultaträkning prints, so the note is
+ * always referred to.
  */
 function medelantalLine(rows: readonly PrintedRow[]): string {
-  if (rows.some((row) => row.kind === 'post' && row.concept === PERSONALKOSTNADER)) return PERSONALKOSTNADER
-  // The posts the sum closes: back from the sum to the rubrik Rörelsekostnader.
-  const sum = rows.findIndex((row) => row.kind === 'sum' && row.concept === RORELSEKOSTNADER)
-  let first: string | null = null
-  for (let index = sum - 1; index >= 0; index--) {
-    const row = rows[index]
-    if (row.kind === 'heading') break
-    if (row.kind === 'post') first = row.concept
-  }
-  return first ?? RORELSEKOSTNADER
+  return rows.some((row) => row.kind === 'post' && row.concept === PERSONALKOSTNADER)
+    ? PERSONALKOSTNADER
+    : RORELSEKOSTNADER
 }
 
 /**
@@ -80,30 +73,56 @@ function printed(list: StatementList, mapping: StatementMapping): PrintedRow[] {
   return printedRows(list.nodes, list.amounts, mapping.totals)
 }
 
+/** What the statements print: every line in order going down the report, and the lists a note's lines are read from. */
+interface PrintedReport {
+  /** The concept of each printed post and sum: the resultaträkning, then the tillgångar, then eget kapital och skulder. */
+  downThePage: string[]
+  statements: PrintedStatements
+}
+
+function printedReport(mapping: StatementMapping): PrintedReport {
+  const lists = statementLists(mapping)
+  const resultatrakning = printed(lists.resultatrakning, mapping)
+  const downThePage = [
+    ...resultatrakning,
+    ...printed(lists.assets, mapping),
+    ...printed(lists.equityLiabilities, mapping),
+  ].flatMap((row) => (row.kind === 'heading' ? [] : [row.concept]))
+  return { downThePage, statements: { resultatrakning, equityLiabilities: lists.equityLiabilities.nodes } }
+}
+
+/** The printed lines a note is about, in the order they stand going down the report; none for a note on no line. */
+function linesOfNote(note: ReferencedNote, report: PrintedReport): string[] {
+  const lines = new Set(LINES_OF_NOTE[note.title]?.(note, report.statements) ?? [])
+  return report.downThePage.filter((line) => lines.has(line))
+}
+
 /**
  * The note references of a report's statements: each line a note is about,
  * among the lines the statements print, with the note's number. A line
  * several notes are about lists them in note order.
  */
 export function statementNoteReferences(notes: readonly ReferencedNote[], mapping: StatementMapping): NoteReferences {
-  const lists = statementLists(mapping)
-  const resultatrakning = printed(lists.resultatrakning, mapping)
-  const lines = new Set(
-    [...resultatrakning, ...printed(lists.assets, mapping), ...printed(lists.equityLiabilities, mapping)].flatMap(
-      (row) => (row.kind === 'heading' ? [] : [row.concept]),
-    ),
-  )
-  const statements: PrintedStatements = { resultatrakning, equityLiabilities: lists.equityLiabilities.nodes }
+  const report = printedReport(mapping)
   const references: Record<string, number[]> = {}
   for (const note of [...notes].sort((a, b) => a.number - b.number)) {
-    const linesOf = LINES_OF_NOTE[note.title]
-    if (!linesOf) continue
-    for (const line of new Set(linesOf(note, statements))) {
-      if (line === null || !lines.has(line)) continue
-      references[line] = [...(references[line] ?? []), note.number]
-    }
+    for (const line of linesOfNote(note, report)) references[line] = [...(references[line] ?? []), note.number]
   }
   return references
+}
+
+/**
+ * Where each note is first referred to going down the report: the position
+ * of its first printed line among all the lines the statements print, or
+ * null for a note on no printed line. The K2 note order follows it
+ * (k3-note-order.ts, orderK2Notes), so the Not column counts upwards.
+ */
+export function firstReferencedLines(notes: readonly ReferencedNote[], mapping: StatementMapping): Array<number | null> {
+  const report = printedReport(mapping)
+  return notes.map((note) => {
+    const [first] = linesOfNote(note, report)
+    return first === undefined ? null : report.downThePage.indexOf(first)
+  })
 }
 
 /**

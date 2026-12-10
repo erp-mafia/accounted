@@ -1,9 +1,15 @@
 import { DISCLOSURE_REQUIREMENTS } from './disclosures'
 import { ACCRUED_REVENUE_NOTE_TITLE, BILLED_IN_ADVANCE_NOTE_TITLE } from './k3-contract-revenue-notes'
+import { firstReferencedLines } from './note-references'
+import type { StatementMapping } from './statement-rows'
 import type { NoteEntry } from './types'
 
 /**
- * The order of the notes in a K3 årsredovisning, defined once. build-data.ts
+ * The order of the notes in an årsredovisning, defined once for each
+ * framework: K3's below (orderK3Notes), K2's from the statements' note
+ * references (orderK2Notes, at the end of this file).
+ *
+ * The order of the notes in a K3 årsredovisning. build-data.ts
  * puts the notes it builds in this order, and model.ts (applyK3Disclosures)
  * slots the disclosure matrix's notes into it. The K3 PDF and the K3 iXBRL
  * document print the notes as the report holds them, numbered from 1.
@@ -108,12 +114,45 @@ export function k3NoteOrderRequirements(): string[] {
  */
 export function orderK3Notes(notes: readonly NoteEntry[]): NoteEntry[] {
   const order = k3NoteOrder()
-  const place = (note: NoteEntry) => {
+  return numberedInPlace(notes, (note) => {
     const index = order.indexOf(note.title)
     return index === -1 ? order.length : index
-  }
+  })
+}
+
+/** The notes sorted by their place, those of one place in the order they came in, numbered from 1. */
+function numberedInPlace(notes: readonly NoteEntry[], placeOf: (note: NoteEntry, index: number) => number): NoteEntry[] {
   return notes
-    .map((note, index) => ({ note, index, place: place(note) }))
+    .map((note, index) => ({ note, index, place: placeOf(note, index) }))
     .sort((a, b) => a.place - b.place || a.index - b.index)
     .map(({ note }, index) => ({ ...note, number: index + 1 }))
+}
+
+/**
+ * The principles a K2 report opens its notes with, in this order: the
+ * redovisnings- och värderingsprinciper (BFNAR 2016:10 punkt 18.3-18.4) and
+ * the avskrivningar on each post (ÅRL 5 kap. 8 § andra stycket), which
+ * Bolagsverket's K2 example gives in its Not 1 and K3's order keeps among
+ * the principles.
+ */
+const K2_PRINCIPLE_NOTES = ['Redovisnings- och värderingsprinciper', 'Avskrivningar'] as const
+
+/**
+ * The K2 notes in the order of the posts they are about (ÅRL 5 kap. 3 §),
+ * numbered from 1: the principles first, then each note on a statement line
+ * in the order its first line stands going down the report (the
+ * resultaträkning, then the balansräkning's tillgångar, then eget kapital
+ * och skulder; firstReferencedLines, note-references.ts), then the notes on
+ * no line (ställda säkerheter, eventualförpliktelser, the others) in the
+ * order they came in. The Not column then counts upwards down the page.
+ * `mapping` is the one the report's statements are built from.
+ */
+export function orderK2Notes(notes: readonly NoteEntry[], mapping: StatementMapping): NoteEntry[] {
+  const firstLines = firstReferencedLines(notes, mapping)
+  const principles: readonly string[] = K2_PRINCIPLE_NOTES
+  return numberedInPlace(notes, (note, index) => {
+    const principle = principles.indexOf(note.title)
+    if (principle !== -1) return principle - principles.length
+    return firstLines[index] ?? Number.MAX_SAFE_INTEGER
+  })
 }
