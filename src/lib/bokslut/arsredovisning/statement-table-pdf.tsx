@@ -1,6 +1,7 @@
 import { Text, View, StyleSheet } from '@react-pdf/renderer'
 import { printsNoteColumn } from './note-references'
 import { formatPdfKronor } from './pdf-format'
+import { PDF_TABLE_HEADER, PDF_TABLE_ROW } from './pdf-table-styles'
 import type { ArsredovisningData, StatementRow } from './types'
 
 /**
@@ -11,19 +12,8 @@ import type { ArsredovisningData, StatementRow } from './types'
  * cannot lay the statements out differently.
  */
 const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    fontFamily: 'Helvetica-Bold',
-    fontSize: 9,
-    borderBottomWidth: 0.5,
-    borderBottomColor: '#888',
-    paddingBottom: 4,
-    marginBottom: 4,
-  },
-  row: {
-    flexDirection: 'row',
-    paddingVertical: 2,
-  },
+  header: PDF_TABLE_HEADER,
+  row: PDF_TABLE_ROW,
   totalRow: {
     flexDirection: 'row',
     paddingVertical: 3,
