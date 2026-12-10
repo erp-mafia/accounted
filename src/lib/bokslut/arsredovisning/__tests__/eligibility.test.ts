@@ -386,6 +386,12 @@ describe('the K3 scope checks (fail closed)', () => {
       expect(parent({ parent_group_size: 'small', prepares_consolidated_accounts: false }).issues).toEqual([])
     })
 
+    it("asks again for a group size of 'none', which no form offers a moderföretag", () => {
+      expect(codes(parent({ parent_group_size: 'none', prepares_consolidated_accounts: false }))).toEqual([
+        'AR-K3-GROUP-SIZE-UNKNOWN',
+      ])
+    })
+
     it('asks each answer it reads, in step 1', () => {
       expect(codes(evaluate({ profile: { ...k3Profile(), is_parent_company: null } }))).toEqual(['AR-K3-PARENT-UNKNOWN'])
       const open = parent({ parent_group_size: null, prepares_consolidated_accounts: null })
@@ -552,6 +558,8 @@ describe("K2's moderföretag and size checks", () => {
     ])
     expect(k2({ ...parent, parent_group_size: 'small', prepares_consolidated_accounts: false }).issues).toEqual([])
     expect(k2({ ...parent, parent_group_size: 'small', prepares_consolidated_accounts: false }).k2_eligible).toBe(true)
+    // K2 reads a group size of 'none' as given.
+    expect(k2({ ...parent, parent_group_size: 'none', prepares_consolidated_accounts: false }).issues).toEqual([])
   })
 
   it('keeps the order of the K2 issues', () => {

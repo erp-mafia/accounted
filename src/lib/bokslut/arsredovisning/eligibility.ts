@@ -113,12 +113,15 @@ const CONSOLIDATION_OPEN = 'Det är inte angivet om koncernredovisning upprätta
  * a moderföretag (ÅRL 1 kap. 4 §), whether its group is a större koncern
  * (ÅRL 1 kap. 3 § första stycket 6 and 7) and whether it prepares
  * koncernredovisning (ÅRL 7 kap.). The group's answers are read only for a
- * moderföretag, and one not given is open, never a no.
+ * moderföretag, and one not given is open, never a no. A group size of
+ * 'none' is no size for a moderföretag: no form offers it, and step 1 shows
+ * it with no size chosen (CompanyStep). K3 asks again; K2 reads it as given.
  */
 function parentCompanyAnswers(profile: AnnualReportProfile) {
   const parent = profile.is_parent_company === true
   return {
     groupSizeOpen: parent && profile.parent_group_size === null,
+    groupSizeNone: parent && profile.parent_group_size === 'none',
     consolidationOpen: parent && profile.prepares_consolidated_accounts === null,
     largerGroup: parent && profile.parent_group_size === 'large',
     consolidates: parent && profile.prepares_consolidated_accounts === true,
@@ -247,7 +250,9 @@ function k3ScopeIssues(
   // none is in scope.
   requireAnswer(issues, profile.is_parent_company, 'AR-K3-PARENT-UNKNOWN', 'Om bolaget är moderföretag')
   const group = parentCompanyAnswers(profile)
-  if (group.groupSizeOpen) issues.push(issue('AR-K3-GROUP-SIZE-UNKNOWN', GROUP_SIZE_OPEN, ANSWER_IN_SCOPE))
+  if (group.groupSizeOpen || group.groupSizeNone) {
+    issues.push(issue('AR-K3-GROUP-SIZE-UNKNOWN', GROUP_SIZE_OPEN, ANSWER_IN_SCOPE))
+  }
   if (group.consolidationOpen) issues.push(issue('AR-K3-CONSOLIDATION-UNKNOWN', CONSOLIDATION_OPEN, ANSWER_IN_SCOPE))
   if (group.largerGroup || group.consolidates) {
     issues.push(
