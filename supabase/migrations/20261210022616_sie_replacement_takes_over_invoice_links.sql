@@ -30,9 +30,13 @@
 -- payment row names the reversed verifikat too (the row and the links stay
 -- together). Those are left to a person, as before. No journal entry or line
 -- is written: only the invoice rows' links move, in the completion's own
--- transaction, and a move that fails leaves every link as it was without
--- failing the import. The import's manifest records the counts
--- (invoiceLinksMoved), or the SQLSTATE of a move that failed.
+-- transaction. An error in the moves leaves every link as it was and the
+-- import completes all the same, with a warning in the database log (a
+-- cancelled statement still fails the whole completion, which the worker
+-- runs again, as before). The import's manifest records the counts
+-- (invoiceLinksMoved), or the SQLSTATE of moves that failed. The audit rows
+-- of the moves name the actor who asked for the replacement: the one its
+-- undo of the previous import recorded (undo_actor_type, 20261016005200).
 --
 -- Otherwise the function is the body of 20261115190159, unchanged (the
 -- newest definition on main, and what production runs).
@@ -45,6 +49,7 @@ RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE v_job public.sie_imports; v_opening uuid; v_opening_count integer; v_manifest jsonb;
   v_adjustment_ordinal integer; v_old uuid[]; v_new uuid[]; v_moved jsonb;
   v_invoices integer; v_registrations integer; v_payments integer;
+  v_replaced public.sie_imports; v_actor_type text; v_actor_label text;
 BEGIN
   v_job := public.lock_sie_execution(p_company_id, p_import_id, p_worker_id, p_attempt);
   IF v_job.job_phase <> 'finalize' OR v_job.chunks_done <> v_job.chunks_total OR EXISTS (
@@ -66,6 +71,16 @@ BEGIN
   -- import's copy of the same verifikat (see the header). Before the job
   -- reads completed, since the manifest that records it is sealed then.
   IF v_job.supersedes_import_id IS NOT NULL THEN
+    -- WHO the audit rows of the moves name: the actor that asked for the
+    -- replacement, as the predecessor's undo recorded it, set the way
+    -- undo_sie_import_chunk sets it. Put back after the moves.
+    SELECT * INTO v_replaced FROM public.sie_imports
+      WHERE id = v_job.supersedes_import_id AND company_id = p_company_id;
+    v_actor_type := current_setting('gnubok.actor_type', true);
+    v_actor_label := current_setting('gnubok.actor_label', true);
+    PERFORM set_config('gnubok.actor_type', coalesce(v_replaced.undo_actor_type, ''), true);
+    PERFORM set_config('gnubok.actor_label', CASE WHEN v_replaced.undo_actor_type IS NULL THEN ''
+      ELSE coalesce(v_replaced.undo_actor_label, '') END, true);
     BEGIN
       SELECT coalesce(array_agg(o.id ORDER BY o.id), '{}'), coalesce(array_agg(n.id ORDER BY o.id), '{}')
         INTO v_old, v_new
@@ -123,7 +138,11 @@ BEGIN
       -- The import completes either way, every link where it was. The code
       -- only: a constraint message can carry row data.
       v_moved := jsonb_build_object('error', SQLSTATE);
+      RAISE WARNING 'complete_sie_import_job: replacement % kept its invoice links on the replaced import (SQLSTATE %)',
+        p_import_id, SQLSTATE;
     END;
+    PERFORM set_config('gnubok.actor_type', coalesce(v_actor_type, ''), true);
+    PERFORM set_config('gnubok.actor_label', coalesce(v_actor_label, ''), true);
   END IF;
   v_adjustment_ordinal := CASE WHEN v_job.manifest #>> '{finalOrdinals,adjustment}' ~ '^[0-9]{1,9}$'
     THEN (v_job.manifest #>> '{finalOrdinals,adjustment}')::integer ELSE 50001 END;
