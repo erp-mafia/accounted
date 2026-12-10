@@ -37,6 +37,7 @@ import { formatCurrency, formatWholeKr } from '@/lib/utils'
 import type {
   PeriodiskSammanstallningReport,
   PsPeriodType,
+  PsRow,
   PsWarning,
 } from '@/lib/reports/periodisk-sammanstallning'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -45,11 +46,20 @@ import { stockholmYearMonth } from '@/lib/dates/iso'
 import { lastEndedCalendarPeriod } from '@/lib/vat/period-defaults'
 import { EuSaleBuyerPicker } from './EuSaleBuyerPicker'
 
-function typeBadge(row: { services: number; goods: number; triangulation: number }) {
+/**
+ * A column the file writes: an amount, or 0 where the buyer's sales net to
+ * 0 kr. `booked` is read with ?. because a response from before it existed
+ * has none.
+ */
+function inFile(row: PsRow, column: 'services' | 'goods' | 'triangulation'): boolean {
+  return row[column] !== 0 || row.booked?.[column] === true
+}
+
+function typeBadge(row: PsRow) {
   const types: string[] = []
-  if (row.services !== 0) types.push('Tjänster')
-  if (row.goods !== 0) types.push('Varor')
-  if (row.triangulation !== 0) types.push('Trepart')
+  if (inFile(row, 'services')) types.push('Tjänster')
+  if (inFile(row, 'goods')) types.push('Varor')
+  if (inFile(row, 'triangulation')) types.push('Trepart')
   return types.join(' + ') || '-'
 }
 
@@ -152,7 +162,8 @@ export function PeriodiskSammanstallningView() {
   const downloadCsv = () =>
     void csvDownload.download(
       `/api/reports/periodisk-sammanstallning/csv?periodType=${periodType}&year=${year}&period=${period}`,
-      'periodisk-sammanstallning.csv',
+      // Only when the response names no file; letters and digits, as Skatteverket's file names take.
+      'PeriodiskSammanstallning.csv',
     )
 
   const errors = data?.warnings.filter(w => w.level === 'error') ?? []
@@ -389,13 +400,13 @@ export function PeriodiskSammanstallningView() {
                         <TableCell className="tabular-nums font-mono text-xs">{row.country}</TableCell>
                         <TableCell className="tabular-nums font-mono text-xs">{row.vatNumber}</TableCell>
                         <TableCell className="text-right tabular-nums">
-                          {row.services !== 0 ? formatWholeKr(row.services) : '-'}
+                          {inFile(row, 'services') ? formatWholeKr(row.services) : '-'}
                         </TableCell>
                         <TableCell className="text-right tabular-nums">
-                          {row.goods !== 0 ? formatWholeKr(row.goods) : '-'}
+                          {inFile(row, 'goods') ? formatWholeKr(row.goods) : '-'}
                         </TableCell>
                         <TableCell className="text-right tabular-nums">
-                          {row.triangulation !== 0 ? formatWholeKr(row.triangulation) : '-'}
+                          {inFile(row, 'triangulation') ? formatWholeKr(row.triangulation) : '-'}
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">{typeBadge(row)}</TableCell>
                         <TableCell className="text-xs">

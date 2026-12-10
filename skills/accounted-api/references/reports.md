@@ -3308,6 +3308,11 @@ Example response `200`:
         "services": 42000,
         "goods": 0,
         "triangulation": 0,
+        "booked": {
+          "services": true,
+          "goods": false,
+          "triangulation": false
+        },
         "customerId": "4f1a…",
         "customerName": "Beispiel GmbH",
         "hasBlockingIssue": false

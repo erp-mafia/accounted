@@ -379,7 +379,9 @@ describe('generatePeriodiskSammanstallning', () => {
     expect(report.rows[0].services).toBe(7000)
   })
 
-  it('credit fully cancels → row excluded with ZERO_NET_EXCLUDED warning', async () => {
+  it('credit fully cancels → the buyer keeps its row, with 0 in the file', async () => {
+    // Skatteverket, "Lämna periodisk sammanställning med filöverföring": "Om
+    // det sammanlagda beloppet blir 0 kronor anger du 0."
     results = [
       {
         data: [
@@ -393,8 +395,45 @@ describe('generatePeriodiskSammanstallning', () => {
 
     const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
 
-    expect(report.rows).toHaveLength(0)
-    expect(report.warnings.some(w => w.code === 'ZERO_NET_EXCLUDED')).toBe(true)
+    expect(report.rows).toEqual([
+      expect.objectContaining({
+        country: 'DE',
+        vatNumber: '123456789',
+        services: 0,
+        goods: 0,
+        triangulation: 0,
+        booked: { services: true, goods: false, triangulation: false },
+        customerId: 'cust-de',
+      }),
+    ])
+    expect(report.warnings).toEqual([])
+    const text = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('latin1')
+    expect(text.split('\r\n')[2]).toBe('DE123456789;;;0;')
+  })
+
+  it("a zero row adds its 0 to another card's row with the same VAT number", async () => {
+    // Two customer cards for one buyer: goods sold and credited on one,
+    // services invoiced on the other. "Varje VAT-nummer får bara förekomma en
+    // gång": one line, with the goods that net to 0 as 0.
+    results = [
+      {
+        data: [
+          entryEU('inv-a', [lineEU('3108', 8000)]),
+          entryCredit('cn-a', [lineCredit('3108', 8000)]),
+          entryEU('inv-b', [lineEU('3308', 5000)]),
+        ],
+        error: null,
+      },
+      { data: [invDE('inv-a', 'cust-a'), invDE('cn-a', 'cust-a'), invDE('inv-b', 'cust-b')], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    expect(report.rows).toEqual([
+      expect.objectContaining({ vatNumber: '123456789', goods: 0, services: 5000, customerId: 'cust-b' }),
+    ])
+    const text = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('latin1')
+    expect(text.split('\r\n').filter((line) => line.startsWith('DE123456789'))).toEqual(['DE123456789;0;;5000;'])
   })
 
   it('customer missing country → MISSING_COUNTRY error and row blocked', async () => {
@@ -982,6 +1021,59 @@ describe('storno and rättelse chains (#2351)', () => {
     expect(report.rows).toHaveLength(1)
     expect(report.rows[0]).toMatchObject({ country: 'DE', vatNumber: '123456789', services: -10000 })
     expect(fromTables()).toEqual(['journal_entries', 'invoices', 'invoice_payments', 'journal_entries', 'invoices'])
+  })
+
+  it("a storno and rättelse in a later period that net to 0 are no sale: no row, nothing to file", async () => {
+    // The May sale's month is locked, so correctEntry() books both the
+    // storno and the rättelse in June; only the counter-account changed.
+    // June has no sale and no kreditfaktura for the buyer, so the 0 that
+    // "Om det sammanlagda beloppet blir 0 kronor anger du 0" asks for is
+    // not owed: the pair shares one chain, back to the May original.
+    results = [
+      {
+        data: [
+          entryStorno('je-storno', 'je-may', [lineCredit('3308', 10000)], { entry_date: '2025-06-03' }),
+          { ...entryCorrection('je-correction', 'je-may', [lineEU('3308', 10000)]), entry_date: '2025-06-03' },
+        ],
+        error: null,
+      },
+      { data: [], error: null }, // invoices by journal_entry_id
+      { data: [], error: null }, // invoice_payments
+      {
+        data: [{ id: 'je-may', source_type: 'invoice_created', source_id: 'inv-de', reverses_id: null, correction_of_id: null }],
+        error: null,
+      }, // journal_entries by id: the May original
+      { data: [invDE()], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 6)
+
+    expect(report.rows).toEqual([])
+    expect(report.warnings.map((w) => w.code)).toEqual(['ZERO_NET_EXCLUDED'])
+  })
+
+  it('a rättelse in a later period that moves the sale by öre is no sale either: the file is in whole kronor', async () => {
+    results = [
+      {
+        data: [
+          entryStorno('je-storno', 'je-may', [lineCredit('3308', 10000)], { entry_date: '2025-06-03' }),
+          { ...entryCorrection('je-correction', 'je-may', [lineEU('3308', 10000.4)]), entry_date: '2025-06-03' },
+        ],
+        error: null,
+      },
+      { data: [], error: null }, // invoices by journal_entry_id
+      { data: [], error: null }, // invoice_payments
+      {
+        data: [{ id: 'je-may', source_type: 'invoice_created', source_id: 'inv-de', reverses_id: null, correction_of_id: null }],
+        error: null,
+      }, // journal_entries by id: the May original
+      { data: [invDE()], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 6)
+
+    expect(report.rows).toEqual([])
+    expect(report.warnings.map((w) => w.code)).toEqual(['ZERO_NET_EXCLUDED'])
   })
 
   it('mirror: a manual 3308 posting no invoice points at and its storno net to nothing, in neither figure', async () => {

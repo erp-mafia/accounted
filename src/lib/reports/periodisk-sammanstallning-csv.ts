@@ -19,10 +19,16 @@
  *   - Each row is the buyer's VAT number with its country code, then "Värde av
  *     varuleveranser", "Värde av trepartshandel" and "Värde av tjänster enligt
  *     huvudregeln", in that order: whole kronor, a minus sign before a
- *     negative amount, an empty field when there is nothing in the column.
+ *     negative amount, 0 where the buyer's sales net to 0 kr ("Om det
+ *     sammanlagda beloppet blir 0 kronor anger du 0"), an empty field where
+ *     the column had none ("Om du inte har haft någon försäljning ska du
+ *     markera med ett semikolon i kolumnen").
  *   - Period codes: YYMM monthly ("2505"), YY-Q quarterly ("25-2").
  *   - Avropslager codes X/Y/Z are not written: only amounts.
  *   - ISO-8859-1 (Latin-1), CRLF line endings.
+ *   - The file name holds letters and digits only: "Filnamnet är valfritt,
+ *     men kan bara innehålla bokstäverna A-Z, a-z och siffrorna 0-9", and
+ *     the file "kan ha ändelsen .txt eller .csv".
  *
  * The e-tjänst refuses the whole file when line 2 breaks one of these limits
  * ("Fel som gör att en fil inte tas emot"), so the serializer refuses first
@@ -30,7 +36,7 @@
  * warning. The caller (the file service) answers 400.
  */
 
-import type { PeriodiskSammanstallningReport } from './periodisk-sammanstallning'
+import type { PeriodiskSammanstallningReport, PsRow } from './periodisk-sammanstallning'
 
 export interface CsvFilerInfo {
   /** The company's momsregistreringsnummer: SE followed by 12 digits, or the 12 digits alone. */
@@ -160,9 +166,11 @@ function csvField(value: string): string {
   return value.replace(/[;\r\n]/g, ' ').trim()
 }
 
-function emptyOrAmount(n: number): string {
-  if (!Number.isFinite(n) || n === 0) return ''
-  return String(Math.trunc(n))
+/** An amount field: the whole kronor, 0 when the column's sales net to 0 kr, empty when it had none. */
+function amountField(row: PsRow, column: 'goods' | 'triangulation' | 'services'): string {
+  const amount = row[column]
+  if (Number.isFinite(amount) && amount !== 0) return String(Math.trunc(amount))
+  return row.booked[column] ? '0' : ''
 }
 
 export function buildPeriodiskSammanstallningCsv(
@@ -205,20 +213,12 @@ export function buildPeriodiskSammanstallningCsv(
   )
 
   for (const row of report.rows) {
-    // Skip rows where all three buckets round to zero (defensive: the
-    // generator already drops them, but a row could be passed in manually).
-    if (row.services === 0 && row.goods === 0 && row.triangulation === 0) continue
+    const amounts = [amountField(row, 'goods'), amountField(row, 'triangulation'), amountField(row, 'services')]
+    // A row with no sale in any column has nothing to report (defensive: the
+    // generator lists no such row, but a row could be passed in manually).
+    if (amounts.every((field) => field === '')) continue
 
-    const vatField = `${row.country}${row.vatNumber}`
-    lines.push(
-      [
-        csvField(vatField),
-        emptyOrAmount(row.goods),
-        emptyOrAmount(row.triangulation),
-        emptyOrAmount(row.services),
-        '',
-      ].join(';'),
-    )
+    lines.push([csvField(`${row.country}${row.vatNumber}`), ...amounts, ''].join(';'))
   }
 
   // CRLF line endings, ISO-8859-1 encoded.
@@ -227,10 +227,12 @@ export function buildPeriodiskSammanstallningCsv(
 
   const periodLabel = report.period.type === 'monthly'
     ? periodCode                       // 2505
-    : periodCode.replace('-', 'Q')     // 25Q2 for filename clarity
+    : periodCode.replace('-', 'Q')     // 25Q2: the file name takes no hyphen
 
   return {
-    filename: `Periodisk_sammanstallning_${vatDigits}_${periodLabel}.csv`,
+    // Letters and digits only (see the header): the period, then the
+    // momsregistreringsnummer as SE and its 12 digits.
+    filename: `PeriodiskSammanstallning${periodLabel}SE${vatDigits}.csv`,
     content,
     mimeType: 'text/csv; charset=iso-8859-1',
   }
