@@ -108,6 +108,8 @@ import {
 } from '../periodisk-sammanstallning'
 import { calculatePeriodDates, formatPeriodLabel } from '../period-dates'
 import { buildPeriodiskSammanstallningCsv, PsCsvBuildError } from '../periodisk-sammanstallning-csv'
+import sv from '@/messages/sv.json'
+import en from '@/messages/en.json'
 
 const FILER = {
   vatNumber: 'SE556000016701',
@@ -171,6 +173,12 @@ describe('normalizeVatNumber', () => {
   it('handles null/empty', () => {
     expect(normalizeVatNumber(null)).toBe('')
     expect(normalizeVatNumber('')).toBe('')
+  })
+  it('leaves out hyphens, dots and spaces, as Skatteverket asks', () => {
+    // "Du ska inte ta med eventuella bindestreck, punkter eller mellanslag."
+    expect(normalizeVatNumber('BE 0123.456.749')).toBe('0123456749')
+    expect(normalizeVatNumber('nl-123456782-b01')).toBe('123456782B01')
+    expect(normalizeVatNumber('DE-')).toBe('')
   })
 })
 
@@ -575,6 +583,54 @@ describe('generatePeriodiskSammanstallning', () => {
     expect(text.split('\r\n').filter((line) => line.startsWith('DE'))).toEqual(['DE123456789;;;3000;'])
   })
 
+  it('writes a buyer VAT number typed with hyphens, dots or spaces without them, and cards that differ only by them are one line', async () => {
+    // Skatteverket, "Periodisk sammanställning för varor och tjänster":
+    // "Köparens VAT-nummer består av landskoden med två bokstäver, följd av
+    // upp till tolv tecken. Giltiga tecken är siffrorna 0-9 och bokstäverna
+    // A-Z. Du ska inte ta med eventuella bindestreck, punkter eller
+    // mellanslag." As typed, the e-tjänst marks the row "Felaktigt
+    // VAT-nummer", and refuses the whole file past 14 characters.
+    const card = (invoiceId: string, customerId: string, country: string, vat: string): InvoiceFx => ({
+      id: invoiceId,
+      customer: { id: customerId, name: customerId, country, vat_number: vat, vat_number_validated: true, vat_number_validated_at: RECENT },
+    })
+    results = [
+      {
+        data: [
+          entryEU('inv-be', [lineEU('3308', 2000)]),
+          entryEU('inv-nl', [lineEU('3308', 3000)]),
+          entryEU('inv-de-a', [lineEU('3108', 1000)]),
+          entryEU('inv-de-b', [lineEU('3108', 500)]),
+        ],
+        error: null,
+      },
+      {
+        data: [
+          card('inv-be', 'cust-be', 'BE', 'BE 0123.456.749'),
+          card('inv-nl', 'cust-nl', 'NL', 'NL-123456782-B01'),
+          card('inv-de-a', 'cust-de-a', 'DE', 'DE262875793'),
+          card('inv-de-b', 'cust-de-b', 'DE', 'de-262.875.793'),
+        ],
+        error: null,
+      },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    const text = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('latin1')
+    expect(text.split('\r\n').slice(2, -1)).toEqual([
+      'BE0123456749;;;2000;',
+      'DE262875793;1500;;;',
+      'NL123456782B01;;;3000;',
+    ])
+    expect(report.rows.map((row) => [row.country, row.vatNumber])).toEqual([
+      ['BE', '0123456749'],
+      ['DE', '262875793'],
+      ['NL', '123456782B01'],
+    ])
+    expect(report.warnings).toEqual([])
+  })
+
   it('cards without a VAT number keep a row each: there is no number to sum them under', async () => {
     const noVat = (invoiceId: string, customerId: string): InvoiceFx => ({
       id: invoiceId,
@@ -709,6 +765,24 @@ describe('generatePeriodiskSammanstallning', () => {
     const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'quarterly', 2025, 2)
 
     expect(report.warnings.some(w => w.code === 'GOODS_SOLD_WITH_QUARTERLY_PERIOD')).toBe(true)
+  })
+
+  it('cites SFL 35 kap. 3 §, the section that sets a month for goods, in the error and in the settings help', async () => {
+    // Skatteförfarandelagen (2011:1244) 35 kap. 3 §: "En periodisk
+    // sammanställning ska lämnas för varje 1. kalendermånad för uppgifter om
+    // varor som avses i 2 § första stycket 1, eller 2. kalenderkvartal för
+    // uppgifter om tjänster [...]". 2 § says what is reported, not when.
+    results = [
+      { data: [entryEU('inv1', [lineEU('3108', 9000)])], error: null },
+      { data: [invDE('inv1')], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'quarterly', 2025, 2)
+
+    const goods = report.warnings.find((w) => w.code === 'GOODS_SOLD_WITH_QUARTERLY_PERIOD')
+    expect(goods?.message).toContain('månadsvis (35 kap. 3 § SFL)')
+    expect(sv.settings_tax_form.periodisk_help).toContain('månadsvis (35 kap. 3 § SFL)')
+    expect(en.settings_tax_form.periodisk_help).toContain('monthly (35 ch. 3 § SFL)')
   })
 
   it('sorts rows by country then vat_number', async () => {
@@ -1318,6 +1392,79 @@ describe('storno and rättelse chains (#2351)', () => {
     expect(report.warnings).toEqual([
       expect.objectContaining({ code: 'UNATTRIBUTED_EU_SALE', journalEntryId: 'je-storno', amount: -5000 }),
     ])
+  })
+
+  /**
+   * A May EU goods sale no invoice or named buyer explains, corrected in June
+   * with correctEntry(): the storno and the rättelse are both booked in June
+   * and both point back at the May original.
+   */
+  function laterMonthCorrection(stornoLines: LineFx[], correctionLines: LineFx[]) {
+    results = [
+      {
+        data: [
+          entryStorno('je-storno', 'je-may-manual', stornoLines, { entry_date: '2025-06-03', voucher_series: 'A', voucher_number: 20 }),
+          { ...entryCorrection('je-correction', 'je-may-manual', correctionLines), entry_date: '2025-06-03', voucher_series: 'A', voucher_number: 21 },
+        ],
+        error: null,
+      },
+      { data: [], error: null }, // invoices by journal_entry_id
+      { data: [], error: null }, // invoice_payments
+      {
+        data: [{ id: 'je-may-manual', source_type: 'manual', source_id: null, reverses_id: null, correction_of_id: null }],
+        error: null,
+      }, // journal_entries by id: the May original, unexplained too
+    ]
+    rpcResults = [{ data: [sourceLine('je-storno'), sourceLine('je-correction')], error: null }]
+  }
+
+  it("a later month's storno and rättelse of an unattributed goods sale that net to 0 are no sale: no finding, the file is not held back", async () => {
+    // The rule the rows follow (chainKey, chainCounts): the pair is one
+    // booking chain, back to the May original, and it nets to 0 kr. June
+    // holds no sale, and ruta 35 nets the pair to 0 as well.
+    laterMonthCorrection([lineCredit('3108', 5000)], [lineEU('3108', 5000)])
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 6)
+
+    expect(report.rows).toEqual([])
+    expect(report.warnings).toEqual([])
+    expect(() => buildPeriodiskSammanstallningCsv(report, FILER)).not.toThrow()
+  })
+
+  it("the VAT close check's finder reads the same pair as no sale", async () => {
+    laterMonthCorrection([lineCredit('3108', 5000)], [lineEU('3108', 5000)])
+
+    expect(await findUnattributedEuSales(supabase, 'c1', '2025-06-01', '2025-06-30')).toEqual([])
+  })
+
+  it("a later month's rättelse that moves an unattributed goods sale onto another goods account is no sale: the column is the ruta, not the account", async () => {
+    dynamicAccounts.explicitAccounts.add('3058')
+    dynamicAccounts.mappingByAccount.set('3058', { box: 'ruta35', side: 'credit' })
+    laterMonthCorrection([lineCredit('3108', 5000)], [lineEU('3058', 5000)])
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 6)
+
+    expect(report.warnings).toEqual([])
+  })
+
+  it("a later month's rättelse that changes an unattributed goods sale is one finding for the difference, on the rättelse", async () => {
+    laterMonthCorrection([lineCredit('3108', 5000)], [lineEU('3108', 6000)])
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 6)
+
+    expect(report.warnings).toEqual([
+      expect.objectContaining({ code: 'UNATTRIBUTED_EU_SALE', level: 'error', journalEntryId: 'je-correction', amount: 1000, ruta: '35' }),
+    ])
+    expect(report.warnings[0].message).toContain('Verifikat A20, A21 (2025-06-03)')
+    expect(report.warnings[0].message).toContain('konto 3108 (ruta 35)')
+  })
+
+  it("a later month's rättelse that moves an unattributed goods sale by öre is no sale either: the file is in whole kronor", async () => {
+    laterMonthCorrection([lineCredit('3108', 5000)], [lineEU('3108', 5000.4)])
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 6)
+
+    expect(report.warnings).toEqual([])
   })
 
   it('a storno of a linked import nets it: the link lives on the original', async () => {

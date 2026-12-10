@@ -5890,7 +5890,7 @@
     "periodisk_enabled_label": "Files EU sales lists",
     "periodisk_enabled_help": "Applies to VAT-exempt sales of goods or certain services to VAT-registered businesses in other EU countries.",
     "periodisk_label": "EU sales list reporting period",
-    "periodisk_help": "EU goods sales are normally reported monthly (35 ch. 2 § SFL). Services-only sales are reported quarterly by default; quarterly reporting of goods sales requires a decision from Skatteverket.",
+    "periodisk_help": "EU goods sales are normally reported monthly (35 ch. 3 § SFL). Services-only sales are reported quarterly by default; quarterly reporting of goods sales requires a decision from Skatteverket.",
     "periodisk_filing_method_label": "Filing method",
     "periodisk_filing_method_help": "Electronic filing is normally due on the 25th, while paper filing is due on the 20th.",
     "tax_contact_heading": "Tax matters contact",
