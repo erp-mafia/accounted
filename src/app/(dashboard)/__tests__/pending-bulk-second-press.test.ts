@@ -53,9 +53,9 @@ describe('/pending bulk approval', () => {
   })
 
   it('has the words of the second press and the outcome in both languages', () => {
-    for (const key of ['approve_count_confirm', 'bulk_keys_cancel', 'bulk_done_title', 'bulk_partial_title', 'bulk_undone_on_rows']) {
-      expect((sv.pending as Record<string, string>)[key], key).toBeTruthy()
-      expect((en.pending as Record<string, string>)[key], key).toBeTruthy()
+    for (const key of ['approve_count_confirm', 'bulk_keys_cancel', 'bulk_done_title', 'bulk_partial_title', 'bulk_undone_on_rows'] as const) {
+      expect(sv.pending[key], key).toBeTruthy()
+      expect(en.pending[key], key).toBeTruthy()
     }
   })
 })
