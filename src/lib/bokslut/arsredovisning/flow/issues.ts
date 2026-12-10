@@ -16,9 +16,15 @@
  * Placement only: the checks, their severities and what blocks a lock stay
  * where they are, in completeness.ts and the finalize path.
  */
-import { PREVIOUS_YEAR_EQUITY_UNSTATED_CODE, PREVIOUS_YEAR_EQUITY_UNTIED_CODE } from '../balance-file-equity'
+import {
+  PREVIOUS_YEAR_EQUITY_STATED_ON_ONE_PAGE,
+  PREVIOUS_YEAR_EQUITY_UNSTATED_CODE,
+  PREVIOUS_YEAR_EQUITY_UNTIED_CODE,
+} from '../balance-file-equity'
 import type { AnnualReportComplianceIssue } from '../compliance-types'
-import { K3_EDITOR_CODES } from '../disclosures'
+import { DISCLOSURE_REQUIREMENTS, K3_EDITOR_CODES, type DisclosureRequirement } from '../disclosures'
+import { answeredInK3Editor, k3QuestionStep } from '../disclosures/editor-model'
+import { DEPARTURES_CHANGED_ON_ONE_PAGE } from '../disclosures/k3-mindre'
 import type { ArsredovisningData } from '../types'
 import { K3_DRAFT_ONLY_CODE } from '../workflow-steps'
 import type { AnnualReportFlowStepKey } from './steps'
@@ -85,7 +91,8 @@ export function flowIssueKind(issue: Pick<AnnualReportComplianceIssue, 'code'>, 
   if (Object.hasOwn(APPROVAL_CONFIRMATIONS, issue.code)) return 'approval'
   if (issue.code === K3_SIZE_UNKNOWN_CODE) return report?.k3_previous_year?.held === false ? 'question' : 'deviation'
   // The K3 disclosure matrix's open questions, texts and equity
-  // classifications are answers too, given in the K3 editor (K3_EDITOR_CODES).
+  // classifications are answers too (K3_EDITOR_CODES), asked in the step
+  // that prints them (flowStepAnswering).
   if (QUESTION_CODES.has(issue.code) || K3_EDITOR_CODES.has(issue.code) || issue.code.endsWith('-UNKNOWN')) {
     return 'question'
   }
@@ -119,14 +126,80 @@ export function outsideSupport(issues: Pick<FlowStepIssues, 'deviations'>): Annu
   return issues.deviations.filter((issue) => isOutsideSupportCode(issue.code))
 }
 
+/** The K3 requirements the person answers (K3_EDITOR_CODES), by their completeness code. */
+const K3_ANSWERED_BY_CODE: ReadonlyMap<string, DisclosureRequirement> = new Map(
+  DISCLOSURE_REQUIREMENTS.filter(answeredInK3Editor).map((requirement) => [requirement.code, requirement]),
+)
+
+/** The K3 requirements an answer can make unsupported, by that code (a requirement's `unsupported`). */
+const K3_UNSUPPORTED_BY_CODE: ReadonlyMap<string, DisclosureRequirement> = new Map(
+  DISCLOSURE_REQUIREMENTS.flatMap((requirement) =>
+    requirement.unsupported ? [[requirement.unsupported.code, requirement] as const] : [],
+  ),
+)
+
 /**
- * The step of the nine that answers a question: Noter (steg 6) for every
- * K3 question, those the förvaltningsberättelse shows too, since the K3
- * editor sits there. Null for any other question, answered where it is
- * shown or on the one-page årsredovisning.
+ * The step of the nine that answers a question: for a K3 question the step
+ * that prints its answer, Förvaltningsberättelse or Noter
+ * (disclosures/editor-model.ts, k3QuestionStep), which asks it in place.
+ * Null for any other question, answered where it is shown or on the
+ * one-page årsredovisning.
  */
 export function flowStepAnswering(issue: Pick<AnnualReportComplianceIssue, 'code'>): AnnualReportFlowStepKey | null {
-  return K3_EDITOR_CODES.has(issue.code) ? 'notes' : null
+  const requirement = K3_ANSWERED_BY_CODE.get(issue.code)
+  return requirement ? k3QuestionStep(requirement.placement) : null
+}
+
+/** The two steps that ask the K3 questions, named as the step rail names them (annualReportFlow.steps in sv.json). */
+const K3_STEP_NAMES: Readonly<Record<'notes' | 'directors_report', string>> = {
+  notes: 'Noter',
+  directors_report: 'Förvaltningsberättelse',
+}
+
+/**
+ * Where the nine steps ask a K3 question: under its requirement's title (the
+ * title over each question, k3-questions.tsx) in the step that prints its
+ * answer, a principle inside the note on the principles.
+ */
+function k3AskedWhere(requirement: Pick<DisclosureRequirement, 'title' | 'placement'>): string {
+  const step = K3_STEP_NAMES[k3QuestionStep(requirement.placement)]
+  return requirement.placement === 'principles'
+    ? `under ${requirement.title} i noten Redovisnings- och värderingsprinciper i steget ${step}`
+    : `under ${requirement.title} i steget ${step}`
+}
+
+/** Where the nine steps state the comparison year's changes in equity: under its heading in Förvaltningsberättelse (K3PreviousEquity). */
+const PREVIOUS_YEAR_EQUITY_STATED_IN_STEPS = `under Jämförelseårets förändringar i eget kapital i steget ${K3_STEP_NAMES.directors_report}`
+
+/**
+ * An issue as the nine steps say it. The checks say where the one-page view
+ * takes a K3 answer: its K3 editor, headed K3-upplysningar, which saves with
+ * its own button. The steps ask each answer in the step that prints it and
+ * save it as it is given (flow/k3-questions.ts), so they name that place: an
+ * open question's, the question an answer that stops the document is
+ * changed at, where the comparison year's changes in equity are stated.
+ * Every other issue reads as the checks wrote it.
+ */
+export function inFlowTerms(issue: AnnualReportComplianceIssue): AnnualReportComplianceIssue {
+  const answered = K3_ANSWERED_BY_CODE.get(issue.code)
+  if (answered && issue.remediation !== undefined) {
+    return { ...issue, remediation: `Svara ${k3AskedWhere(answered)}; svaret sparas direkt.` }
+  }
+  const unsupported = K3_UNSUPPORTED_BY_CODE.get(issue.code)
+  if (unsupported && issue.message.includes(DEPARTURES_CHANGED_ON_ONE_PAGE)) {
+    const changed = `Har svaret getts av misstag, ändra det ${k3AskedWhere(unsupported)}; svaret sparas direkt.`
+    return { ...issue, message: issue.message.replace(DEPARTURES_CHANGED_ON_ONE_PAGE, changed) }
+  }
+  if (
+    (issue.code === PREVIOUS_YEAR_EQUITY_UNSTATED_CODE || issue.code === PREVIOUS_YEAR_EQUITY_UNTIED_CODE)
+    && issue.remediation?.includes(PREVIOUS_YEAR_EQUITY_STATED_ON_ONE_PAGE)
+  ) {
+    return {
+      ...issue,
+      remediation: issue.remediation.replace(PREVIOUS_YEAR_EQUITY_STATED_ON_ONE_PAGE, PREVIOUS_YEAR_EQUITY_STATED_IN_STEPS),
+    }
+  }
+  return issue
 }
 
 /** Codes whose step is not the one their section names. */
@@ -145,9 +218,9 @@ const STEP_BY_CODE: Readonly<Record<string, AnnualReportFlowStepKey>> = {
   'AR-DIVIDEND-PRUDENCE-UNCONFIRMED': 'disposition',
   'AR-K3-DRAFT-ONLY': 'signatures',
   // A comparison year read from an SIE balance file: its changes in equity
-  // are stated in the K3 editor, which sits in Noter.
-  [PREVIOUS_YEAR_EQUITY_UNSTATED_CODE]: 'notes',
-  [PREVIOUS_YEAR_EQUITY_UNTIED_CODE]: 'notes',
+  // are stated under Förändring av eget kapital in Förvaltningsberättelse.
+  [PREVIOUS_YEAR_EQUITY_UNSTATED_CODE]: 'directors_report',
+  [PREVIOUS_YEAR_EQUITY_UNTIED_CODE]: 'directors_report',
 }
 
 /**
@@ -221,8 +294,9 @@ export function isK3DraftOnly(issues: readonly Pick<AnnualReportComplianceIssue,
 /**
  * The issues each step shows, questions apart from deviations, and apart
  * from both what the step's approval confirms, for the report they are of
- * (flowIssueKind). Info-level issues are notes, not findings, and are not
- * listed; nor is the granskningsutkast, said above every step (isK3DraftOnly).
+ * (flowIssueKind), each as the steps say it (inFlowTerms). Info-level issues
+ * are notes, not findings, and are not listed; nor is the granskningsutkast,
+ * said above every step (isK3DraftOnly).
  */
 export function issuesByFlowStep(
   issues: readonly AnnualReportComplianceIssue[],
@@ -240,8 +314,9 @@ export function issuesByFlowStep(
     signatures: empty(),
     filing: empty(),
   }
-  for (const issue of issues) {
-    if (issue.severity === 'info' || issue.code === K3_DRAFT_ONLY_CODE) continue
+  for (const found of issues) {
+    if (found.severity === 'info' || found.code === K3_DRAFT_ONLY_CODE) continue
+    const issue = inFlowTerms(found)
     const kind = flowIssueKind(issue, report)
     const step = result[flowStepForIssue(issue)]
     if (kind === 'approval') step.confirmations.push(issue)

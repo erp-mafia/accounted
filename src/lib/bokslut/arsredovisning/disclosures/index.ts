@@ -122,10 +122,12 @@ export function disclosureIssues(evaluations: readonly DisclosureEvaluation[]): 
       severity: 'error' as const,
       section: e.placement === 'management_report' ? ('management_report' as const) : ('notes' as const),
       message: e.message ?? `${e.title}: uppgift saknas.`,
-      // The K3 editor is headed K3-upplysningar and saves with its own
-      // button, in the one-page view and in steg 6 of the nine steps. What
-      // it does not answer says in its message where it is fixed (the asset
-      // register), or is not supported.
+      // Where the one-page view answers it: its K3 editor, headed
+      // K3-upplysningar, which saves with its own button. The nine steps ask
+      // it in the step that prints its answer and say so instead
+      // (flow/issues.ts, inFlowTerms). What the editor does not answer says
+      // in its message where it is fixed (the asset register), or is not
+      // supported.
       remediation:
         e.status === 'missing' && answeredInK3Editor(e)
           ? 'Svara under K3-upplysningar och klicka på Spara K3-upplysningar.'

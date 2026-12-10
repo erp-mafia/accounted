@@ -52,8 +52,9 @@ export function FlowStepHead({ step, lead }: { step: AnnualReportFlowStepKey; le
 
 /**
  * Questions on a step that the step has no answer for itself, each with a
- * way to where it is answered: the step of the nine that answers it (the K3
- * editor in Noter, flowStepAnswering), else the one-page årsredovisning.
+ * way to where it is answered: the step of the nine that answers it (a K3
+ * question in the step that prints it, flowStepAnswering), else the one-page
+ * årsredovisning.
  * Nothing routed to a step is left unseen, and no "Svara" leads to the step
  * it stands in. Quiet until the person tried to approve past a required
  * one; then that one reads "Svar saknas".

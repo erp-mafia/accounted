@@ -2,11 +2,11 @@
  * The order the årsredovisning flow's reads of the report land in (the
  * shell's reload in AnnualReportFlow.tsx).
  *
- * Reads run side by side: a save's read-back, the K3 editor's refresh, the
- * read after a signer is added or on coming back to the tab. One that
- * started earlier can come back after one that started later, holding the
- * report as it was before the later one's save, so it is not shown: the page
- * keeps the newest read that came back.
+ * Reads run side by side: a save's read-back, the read after a signer is
+ * added or on coming back to the tab. One that started earlier can come back
+ * after one that started later, holding the report as it was before the
+ * later one's save, so it is not shown: the page keeps the newest read that
+ * came back.
  *
  * A read that fails leaves the page with the report it had, which can be
  * older than what is stored (a save landed, its read-back did not). Until a

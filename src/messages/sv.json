@@ -16777,8 +16777,6 @@
       "saving": "Sparar…",
       "not_saved": "Något är inte sparat. Rätta det markerade fältet.",
       "not_saved_retry": "Något är inte sparat. Klicka utanför fältet för att försöka igen.",
-      "k3_unsaved": "Spara svaren på frågorna enligt K3 innan du godkänner.",
-      "previous_equity_action": "Ange förändringarna",
       "save_failed": "Det gick inte att spara."
     },
     "directors_report": {
@@ -16824,19 +16822,34 @@
       "equity": {
         "title": "Förändring av eget kapital",
         "total": "Totalt",
-        "separate": "Skrivs ut som en egen räkning med båda åren, inte i förvaltningsberättelsen."
+        "separate": "Skrivs ut som en egen räkning med båda åren, inte i förvaltningsberättelsen.",
+        "separate_switch": "Egen räkning",
+        "separate_label": "Visa förändringen i eget kapital som en egen räkning i stället för i förvaltningsberättelsen",
+        "previous_action": "Ange förändringarna",
+        "previous_blocked": "Jämförelseårets förändringar i eget kapital är inte sparade: raderna i en post ska summera till det som filen inte visar."
       },
       "disposition": {
         "title": "Resultatdisposition",
         "change": "Ändra i steg 5"
       },
       "k3": {
-        "title": "Upplysningar enligt K3",
-        "change": "Ändra i steg 6",
-        "open": "{count, plural, one {# fråga enligt K3 till förvaltningsberättelsen är obesvarad. Den besvaras i steg 6.} other {# frågor enligt K3 till förvaltningsberättelsen är obesvarade. De besvaras i steg 6.}}"
+        "title": "Upplysningar enligt K3"
       },
       "saving": "Sparar…",
       "not_saved": "Texten är inte sparad. Klicka utanför fältet för att försöka igen."
+    },
+    "k3_questions": {
+      "write_text": "Skriv texten som ska stå i årsredovisningen.",
+      "prints": "Skrivs ut som ”{text}”",
+      "confirm_missing": "Kryssa i rutan innan du godkänner steget.",
+      "to_question": "Till frågan",
+      "leasing_hint": "Stycket om leasing följer bokföringen. Finansiella leasingavtal förs i leasingregistret.",
+      "source": {
+        "contract_revenue": "Öppna pågående arbeten",
+        "development_model": "Öppna bokföringsinställningar",
+        "asset_register": "Öppna anläggningsregistret",
+        "leasing": "Öppna leasingregistret"
+      }
     },
     "signatures": {
       "lead": "Styrelsen skriver under med BankID eller på papper. Den som skriver under ska vara ordinarie ledamot eller VD.",

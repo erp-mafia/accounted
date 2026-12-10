@@ -54,6 +54,7 @@ import {
   type StatedEquityPost,
 } from './balance-file-equity'
 import { EQUITY_POST_LABELS } from './equity-specification'
+import { normalizeDisclosureAnswers } from './disclosures'
 import { equityMovementLabel, k3MatrixRefuses, type EquityMovementKind } from './equity-kinds'
 import {
   annualReportContentHash,
@@ -128,14 +129,49 @@ function mergeKeyed<T>(
   return merged
 }
 
+/**
+ * The answers with fields of some changed (disclosure_answer_fields): each
+ * field sent replaces that field of the answer, null clears it, the others
+ * stay. The answer is then read as every stored answer is read
+ * (normalizeDisclosureAnswers), and removed when nothing is left of it.
+ */
+function withAnswerFields(
+  answers: Record<string, unknown>,
+  fields: NonNullable<NarrativeUpdateInput['disclosure_answer_fields']>,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...answers }
+  for (const [id, sent] of Object.entries(fields)) {
+    const current = merged[id]
+    const next: Record<string, unknown> = current && typeof current === 'object' ? { ...current } : {}
+    for (const [field, value] of Object.entries(sent ?? {})) {
+      if (value === null || value === undefined) delete next[field]
+      else next[field] = value
+    }
+    const answer = normalizeDisclosureAnswers({ [id]: next })[id]
+    if (answer) merged[id] = answer
+    else delete merged[id]
+  }
+  return merged
+}
+
 /** What a save writes: the fields it sends, its keyed fields merged into the stored ones. */
 function withMergedKeyedFields(stored: NarrativeRow | null, input: NarrativeUpdateInput): Partial<NarrativeOverrides> {
-  const { disclosure_answers, equity_movement_overrides, fixed_asset_note_rows, previous_year_equity_movements, ...rest } = input
+  const {
+    disclosure_answers,
+    disclosure_answer_fields,
+    equity_movement_overrides,
+    fixed_asset_note_rows,
+    previous_year_equity_movements,
+    ...rest
+  } = input
   const out: Partial<NarrativeOverrides> = { ...(rest as Partial<NarrativeOverrides>) }
-  const answers = mergeKeyed(
-    stored?.disclosure_answers as Record<string, unknown> | undefined,
-    disclosure_answers as Record<string, unknown> | undefined,
-  )
+  // Whole answers first (the one-page view, v1, MCP), then the fields the nine steps change.
+  const storedAnswers = stored?.disclosure_answers as Record<string, unknown> | undefined
+  const wholeAnswers = mergeKeyed(storedAnswers, disclosure_answers as Record<string, unknown> | undefined)
+  const answers =
+    disclosure_answer_fields === undefined
+      ? wholeAnswers
+      : withAnswerFields(wholeAnswers ?? storedAnswers ?? {}, disclosure_answer_fields)
   if (answers !== undefined) out.disclosure_answers = answers as NarrativeOverrides['disclosure_answers']
   const overrides = mergeKeyed(
     stored?.equity_movement_overrides as Record<string, unknown> | undefined,
@@ -173,6 +209,7 @@ function saveNarrative(
   const { supabase, companyId, userId } = ctx
   if (
     input.disclosure_answers === undefined
+    && input.disclosure_answer_fields === undefined
     && input.equity_movement_overrides === undefined
     && input.fixed_asset_note_rows === undefined
     && input.previous_year_equity_movements === undefined

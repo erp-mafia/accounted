@@ -123,7 +123,7 @@ describe('issues on the nine steps', () => {
     expect(at('Något annat om siffrorna.')).toBe('income_statement')
   })
 
-  it("shows the comparison year's movements in equity left to state on Noter, where the K3 editor states them", () => {
+  it("shows the comparison year's movements in equity left to state on Förvaltningsberättelse, where they are stated", () => {
     const unstated = issue(
       PREVIOUS_YEAR_EQUITY_UNSTATED_CODE,
       'statements',
@@ -137,17 +137,17 @@ describe('issues on the nine steps', () => {
       'Balanserat resultat (2024): de angivna förändringarna summerar till −10 000 kr, men det som SIE-filen inte visar av postens förändring är −5 000 kr. De används inte förrän de summerar till det.',
     )
     for (const found of [unstated, untied]) {
-      expect(flowStepForIssue(found)).toBe('notes')
+      expect(flowStepForIssue(found)).toBe('directors_report')
       expect(flowIssueKind(found)).toBe('deviation')
       // By its code: the same words as a report-build message land elsewhere.
-      expect(flowStepForIssue({ ...found, code: 'AR-SOURCE-WARNING' })).not.toBe('notes')
+      expect(flowStepForIssue({ ...found, code: 'AR-SOURCE-WARNING' })).not.toBe('directors_report')
     }
-    const notes = issuesByFlowStep([unstated, untied]).notes
-    expect(notes.deviations).toEqual([unstated, untied])
+    const directorsReport = issuesByFlowStep([unstated, untied]).directors_report
+    expect(directorsReport.deviations).toEqual([unstated, untied])
     // Findings, not answers: neither holds the step nor its approval.
-    expect(notes.questions).toEqual([])
-    expect(outsideSupport(notes)).toEqual([])
-    expect(requiredQuestions(notes)).toEqual([])
+    expect(directorsReport.questions).toEqual([])
+    expect(outsideSupport(directorsReport)).toEqual([])
+    expect(requiredQuestions(directorsReport)).toEqual([])
   })
 
   it('lists no info-level issue, and keeps what an approval confirms apart from the questions', () => {
@@ -206,9 +206,15 @@ describe('issues on the nine steps', () => {
     expect(byStep.notes.deviations.map((open) => open.code)).toEqual(['AR-K3-NOTE-FIXED-ASSETS'])
   })
 
-  it('answers the K3 questions in Noter, where the K3 editor is, and every other question where it is shown', () => {
-    expect(flowStepAnswering({ code: 'AR-K3-EQUITY-UNCLASSIFIED' })).toBe('notes')
-    expect(flowStepAnswering({ code: 'AR-K3-FB-MAJOR-OWNERS' })).toBe('notes')
+  it('answers each K3 question in the step that prints it, and every other question where it is shown', () => {
+    expect(flowStepAnswering({ code: 'AR-K3-EQUITY-UNCLASSIFIED' })).toBe('directors_report')
+    expect(flowStepAnswering({ code: 'AR-K3-FB-MAJOR-OWNERS' })).toBe('directors_report')
+    expect(flowStepAnswering({ code: 'AR-K3-GOING-CONCERN' })).toBe('directors_report')
+    expect(flowStepAnswering({ code: 'AR-K3-PRINCIPLES-FX' })).toBe('notes')
+    expect(flowStepAnswering({ code: 'AR-K3-NOTE-EVENTS-AFTER' })).toBe('notes')
+    expect(flowStepAnswering({ code: 'AR-K3-NOTE-SECURITIES' })).toBe('notes')
+    // An answer outside what Accounted supports is no question: it is changed where it was given.
+    expect(flowStepAnswering({ code: 'AR-K3-NOTE-DEPARTURES-UNSUPPORTED' })).toBeNull()
     expect(flowStepAnswering({ code: 'AR-K3-NOTE-FIXED-ASSETS' })).toBeNull()
     expect(flowStepAnswering({ code: 'AR-MANAGEMENT-DESCRIPTION' })).toBeNull()
     expect(flowStepAnswering({ code: 'AR-K2-PUBLIC-UNKNOWN' })).toBeNull()

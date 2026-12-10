@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { DisclosureEvaluation } from '../../disclosures/types'
 import { NarrativeUpdateSchema } from '../../workflow-schemas'
 import {
   DIRECTORS_REPORT_TEXT_CODES,
@@ -10,7 +9,6 @@ import {
   IMPORTANT_EVENT_SENTENCES,
   importantEventSuggestions,
   isDirectorsReportTextCode,
-  openK3ManagementReportQuestions,
   withImportantEvent,
   withImportantEventWithin,
 } from '../directors-report-text'
@@ -85,42 +83,5 @@ describe('withImportantEventWithin', () => {
     expect(withImportantEventWithin(GENERATED_EVENTS_TEXT, 'investment')).toBe(IMPORTANT_EVENT_SENTENCES.investment)
     const full = `${'a'.repeat(DIRECTORS_REPORT_TEXT_MAX_LENGTH - IMPORTANT_EVENT_SENTENCES.customer.length - 1)} ${IMPORTANT_EVENT_SENTENCES.customer}`
     expect(withImportantEventWithin(full, 'customer')).toBe(full)
-  })
-})
-
-describe('the K3 questions for the förvaltningsberättelse', () => {
-  const evaluation = (overrides: Partial<DisclosureEvaluation>): DisclosureEvaluation => ({
-    id: 'fb.externa_faktorer',
-    code: 'AR-K3-FB-EXTERNAL-FACTORS',
-    title: 'Viktiga externa faktorer',
-    concept: null,
-    sources: [],
-    placement: 'management_report',
-    producer: 'typed',
-    applicability: 'ask',
-    status: 'missing',
-    content: null,
-    message: 'Ange om viktiga externa faktorer har påverkat företaget.',
-    question: 'Har viktiga externa faktorer påverkat företaget?',
-    text_label: null,
-    confirmation: null,
-    choices: [],
-    hint: null,
-    existing: null,
-    ...overrides,
-  })
-
-  it('are the unanswered ones the K3 editor asks', () => {
-    const open = evaluation({})
-    expect(
-      openK3ManagementReportQuestions([
-        open,
-        evaluation({ id: 'fb.fortlevnad', status: 'met' }),
-        evaluation({ id: 'not.avvikelser', placement: 'note' }),
-        // Met by a field of steg 7 itself (väsentliga händelser): not sent to steg 6.
-        evaluation({ id: 'fb.vasentliga_handelser', existing: 'Väsentliga händelser (important_events)' }),
-      ]),
-    ).toEqual([open])
-    expect(openK3ManagementReportQuestions(undefined)).toEqual([])
   })
 })

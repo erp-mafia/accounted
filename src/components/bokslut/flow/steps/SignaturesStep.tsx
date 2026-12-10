@@ -25,7 +25,7 @@ import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/components/ui/use-toast'
 import type { AnnualReportComplianceIssue, AnnualReportVersionSummary } from '@/lib/bokslut/arsredovisning/compliance-types'
-import { flowIssueKind, flowStepForIssue, isK3DraftOnly } from '@/lib/bokslut/arsredovisning/flow/issues'
+import { flowIssueKind, flowStepForIssue, inFlowTerms, isK3DraftOnly } from '@/lib/bokslut/arsredovisning/flow/issues'
 import { contentApproved, flowStepSettled } from '@/lib/bokslut/arsredovisning/flow/state'
 import { carryAssignments, rosterToLock } from '@/lib/bokslut/arsredovisning/flow/roster'
 import { isApprovableStepKey } from '@/lib/bokslut/arsredovisning/flow/steps'
@@ -454,12 +454,13 @@ export function SignaturesStep() {
   /**
    * Issues that stop a lock, each with the step that answers it; one this
    * step holds itself links nowhere, the step is already here. A deviation
-   * says what to do about it, as the step showing it does (FlowStepIssues). A
-   * question or an approval is settled on its step, with that step's own
-   * controls: its text names the one-page view's, so it is not repeated here.
+   * says what to do about it, as the step showing it does (FlowStepIssues),
+   * in the steps' terms (inFlowTerms). A question or an approval is settled
+   * on its step, with that step's own controls: its text names the one-page
+   * view's, so it is not repeated here.
    */
   const issueLines = (list: readonly AnnualReportComplianceIssue[]) =>
-    list.map((issue, i) => {
+    list.map(inFlowTerms).map((issue, i) => {
       const step = flowStepForIssue(issue)
       const remediation = flowIssueKind(issue, report) === 'deviation' ? issue.remediation : undefined
       return (

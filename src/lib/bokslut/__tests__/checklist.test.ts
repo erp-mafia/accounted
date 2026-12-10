@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 
 const listAccountsMock = vi.fn()
@@ -16,10 +16,14 @@ vi.mock('@/lib/bokslut/arsredovisning/k3-first-year', () => ({
   loadK3FirstYearTransition: (...args: unknown[]) => k3FirstYearMock(...args),
 }))
 
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   BOKSLUT_CHECKLIST,
   assembleChecklist,
   buildBokslutChecklist,
+  checklistItemShown,
+  checklistPageSwitchesFor,
   computeAutoStates,
   setChecklistItem,
   type ChecklistRow,
@@ -177,13 +181,59 @@ describe('assembleChecklist', () => {
       { item_key: 'inventory_valued', state: 'done', note: null, done_by: USER, done_at: '2027-01-06T08:00:00Z', updated_by: USER, updated_at: '2027-01-06T08:00:00Z' },
     ]
     const auto = new Map([['skattekonto_signed', 'open' as const], ['no_drafts', 'done' as const]])
-    const list = assembleChecklist(PERIOD, auto, rows)
+    const list = assembleChecklist(PERIOD, auto, rows, { finance_lease: true, contract_revenue: true })
     const byKey = Object.fromEntries(list.items.map((i) => [i.key, i]))
     expect(byKey.skattekonto_signed).toMatchObject({ auto_state: 'open', stored_state: 'not_applicable', effective_state: 'not_applicable', note: 'Inget skattekonto kopplat' })
     expect(byKey.inventory_valued).toMatchObject({ auto_state: null, effective_state: 'done', done_at: '2027-01-06T08:00:00Z' })
     expect(byKey.no_drafts).toMatchObject({ auto_state: 'done', stored_state: null, effective_state: 'done' })
     expect(byKey.accruals_posted.effective_state).toBe('open')
     expect(list.summary).toEqual({ total: BOKSLUT_CHECKLIST.length, done: 2, not_applicable: 1, open: BOKSLUT_CHECKLIST.length - 3 })
+  })
+
+  it('leads to the K3 registers in a K3 year while their pages are switched on, and leaves them out while they are off', () => {
+    const registers = { finance_leases: '/bookkeeping/year-end/leasing', contracts_in_progress: '/bookkeeping/year-end/pagaende-arbeten' }
+    const off = assembleChecklist(PERIOD, new Map(), [], { finance_lease: false, contract_revenue: false })
+    expect(off.items.map((i) => i.key)).not.toContain('finance_leases')
+    expect(off.items.map((i) => i.key)).not.toContain('contracts_in_progress')
+    expect(off.summary.total).toBe(BOKSLUT_CHECKLIST.length - 2)
+    // One switch leaves the other page out.
+    const leasesOnly = assembleChecklist(PERIOD, new Map(), [], { finance_lease: true, contract_revenue: false })
+    expect(leasesOnly.items.map((i) => i.key)).toContain('finance_leases')
+    expect(leasesOnly.items.map((i) => i.key)).not.toContain('contracts_in_progress')
+    const on = { finance_lease: true, contract_revenue: true }
+    const k3 = assembleChecklist(PERIOD, computeAutoStates(null, null, PERIOD.period_end, 'k3'), [], on)
+    for (const [key, href] of Object.entries(registers)) {
+      expect(k3.items.find((i) => i.key === key)).toMatchObject({ href, effective_state: 'open', auto: false })
+      // The page exists.
+      expect(existsSync(join(__dirname, '..', '..', '..', 'app', '(dashboard)', ...href.split('/').filter(Boolean), 'page.tsx'))).toBe(true)
+    }
+    // Left out of the checklist by default (no switches given).
+    expect(assembleChecklist(PERIOD, new Map(), []).summary.total).toBe(BOKSLUT_CHECKLIST.length - 2)
+    // Every other step is in the checklist whatever the switches say.
+    for (const def of BOKSLUT_CHECKLIST.filter((d) => !(d.key in registers))) {
+      expect(checklistItemShown(def, { finance_lease: false, contract_revenue: false })).toBe(true)
+    }
+  })
+})
+
+describe('checklistPageSwitchesFor', () => {
+  const env = { ...process.env }
+  afterEach(() => {
+    process.env = { ...env }
+  })
+
+  it('gives a K2 year, or one whose framework could not be read, no register page even with the switches on: its checklist is as before them', () => {
+    process.env.NEXT_PUBLIC_FINANCE_LEASE_ENABLED = 'true'
+    process.env.NEXT_PUBLIC_CONTRACT_REVENUE_ENABLED = 'true'
+    for (const framework of ['k2', null] as const) {
+      const switches = checklistPageSwitchesFor(framework)
+      expect(switches).toEqual({ finance_lease: false, contract_revenue: false })
+      const list = assembleChecklist(PERIOD, computeAutoStates(null, null, PERIOD.period_end, framework), [], switches)
+      expect(list.items.map((i) => i.key)).not.toContain('finance_leases')
+      expect(list.items.map((i) => i.key)).not.toContain('contracts_in_progress')
+      expect(list.summary.total).toBe(BOKSLUT_CHECKLIST.length - 2)
+    }
+    expect(checklistPageSwitchesFor('k3')).toEqual({ finance_lease: true, contract_revenue: true })
   })
 })
 

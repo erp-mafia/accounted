@@ -7,6 +7,8 @@ import { frameworkForYear } from '@/lib/bokslut/framework-for-year'
 import { loadK3FirstYearTransition } from '@/lib/bokslut/arsredovisning/k3-first-year'
 import type { AccountingFramework } from '@/types'
 import { stockCountEnabledFor } from '@/lib/env/stock-count-switch'
+import { financeLeaseEnabled } from '@/lib/env/finance-lease-switch'
+import { contractRevenueEnabled } from '@/lib/env/contract-revenue-switch'
 
 const log = createLogger('bokslut/checklist')
 
@@ -36,7 +38,12 @@ export interface ChecklistItemDef {
   href?: string
   /** Only under these frameworks: not applicable (computed) in any other year. */
   frameworks?: readonly AccountingFramework[]
+  /** Only while the page it leads to is switched on (checklistItemShown); left out of the checklist otherwise. */
+  page_switch?: ChecklistPageSwitch
 }
+
+/** A K3 register page that answers 404 while its switch is off. */
+export type ChecklistPageSwitch = 'finance_lease' | 'contract_revenue'
 
 export const BOKSLUT_CHECKLIST: readonly ChecklistItemDef[] = [
   { key: 'bank_signed', group: 'avstamning', label_sv: 'Bankkonton avstämda och signerade per balansdagen', label_en: 'Bank accounts reconciled and signed off as of the balance sheet date', auto: true, href: '/reconciliation' },
@@ -55,6 +62,9 @@ export const BOKSLUT_CHECKLIST: readonly ChecklistItemDef[] = [
   { key: 'k3_transition', group: 'vardering', label_sv: 'Övergången till K3 genomförd, om tidigare årsredovisningar upprättades enligt K2', label_en: 'Transition to K3 completed, if earlier annual reports were prepared under K2', hint_sv: 'K3 kapitel 35: komponentuppdelning vid övergången (35.18), uppskjuten skatt i ingångsbalansen eller lättnadsregeln 35.27, justeringar mot eget kapital i första K3-året (35.11).', hint_en: 'K3 chapter 35: component split at the transition (35.18), opening deferred tax or the 35.27 relief, adjustments against equity in the first K3 year (35.11).', auto: false, href: '/bookkeeping/year-end', frameworks: ['k3'] },
   { key: 'depreciation_review', group: 'vardering', label_sv: 'Nyttjandeperioder, restvärden och avskrivningsmetoder omprövade', label_en: 'Useful lives, residual values and depreciation methods reviewed', hint_sv: 'K3 17.15, 17.17 och 17.20: en ändring gäller framåt (K3 10.9) och planeras om från det som återstår.', hint_en: 'K3 17.15, 17.17 and 17.20: a change applies prospectively (K3 10.9) and the rest is planned from what is left.', auto: false, href: '/assets', frameworks: ['k3'] },
   { key: 'component_review', group: 'vardering', label_sv: 'Komponentuppdelningen kontrollerad för väsentliga tillgångar, utbytta delar borttagna', label_en: 'Component breakdown checked for significant assets, replaced parts derecognised', hint_sv: 'K3 17.4, 17.5 och 17.21A.', hint_en: 'K3 17.4, 17.5 and 17.21A.', auto: false, href: '/assets', frameworks: ['k3'] },
+  // The K3 registers, linked from the bokslut as the K2 sources are (periodisering, inventering).
+  { key: 'finance_leases', group: 'vardering', label_sv: 'Finansiella leasingavtal redovisade enligt K3 kapitel 20', label_en: 'Finance leases accounted for under K3 chapter 20', hint_sv: 'K3 punkt 20.5: ett finansiellt leasingavtal redovisas som tillgång och skuld. I juridisk person får alla redovisas som operationella (K3 punkt 20.29).', hint_en: 'K3 20.5: a finance lease is recognised as an asset and a liability. A legal entity may account for all of them as operating leases (K3 20.29).', auto: false, href: '/bookkeeping/year-end/leasing', frameworks: ['k3'], page_switch: 'finance_lease' },
+  { key: 'contracts_in_progress', group: 'vardering', label_sv: 'Pågående arbeten värderade och bokförda per balansdagen', label_en: 'Work in progress valued and booked at the balance sheet date', hint_sv: 'K3 kapitel 23: uppdrag på löpande räkning (punkt 23.17) och till fast pris med successiv vinstavräkning (punkt 23.18) eller, i juridisk person i de branscher punkt 23.31 anger, färdigställandemetoden.', hint_en: 'K3 chapter 23: time-and-material contracts (23.17) and fixed-price contracts by percentage of completion (23.18) or, in a legal entity in the industries 23.31 names, the completed contract method.', auto: false, href: '/bookkeeping/year-end/pagaende-arbeten', frameworks: ['k3'], page_switch: 'contract_revenue' },
   { key: 'deferred_tax', group: 'dispositioner', label_sv: 'Uppskjuten skatt beräknad på temporära skillnader och bokförd', label_en: 'Deferred tax calculated on temporary differences and posted', hint_sv: 'K3 kap. 29. Obeskattade reserver redovisas brutto i juridisk person (K3 29.37).', hint_en: 'K3 chapter 29. Untaxed reserves stay gross in the legal entity (K3 29.37).', auto: false, href: '/bookkeeping/year-end', frameworks: ['k3'] },
   { key: 'dispositions_posted', group: 'dispositioner', label_sv: 'Bokslutsdispositioner bokförda (periodiseringsfond, överavskrivningar)', label_en: 'Appropriations posted (tax allocation reserve, excess depreciation)', auto: false, href: '/bookkeeping/year-end' },
   { key: 'tax_provision', group: 'dispositioner', label_sv: 'Årets skatt beräknad och bokförd', label_en: 'Current tax calculated and posted', auto: false, href: '/bookkeeping/year-end' },
@@ -147,14 +157,41 @@ export function computeAutoStates(
   return out
 }
 
-/** Merge catalogue, auto states and stored rows into the checklist; pure. */
+/** The page switches as they stand (NEXT_PUBLIC_FINANCE_LEASE_ENABLED, NEXT_PUBLIC_CONTRACT_REVENUE_ENABLED). */
+export function checklistPageSwitches(): Readonly<Record<ChecklistPageSwitch, boolean>> {
+  return { finance_lease: financeLeaseEnabled(), contract_revenue: contractRevenueEnabled() }
+}
+
+/** No register page: a year that is not K3, or whose framework could not be read, lists none of them. */
+export const NO_PAGE_SWITCHES: Readonly<Record<ChecklistPageSwitch, boolean>> = { finance_lease: false, contract_revenue: false }
+
+/**
+ * The page switches a year's checklist reads: the switches in a K3 year
+ * only. The register steps are K3's, so a K2 year (or one whose framework
+ * could not be read) lists them neither open nor as not applicable: its
+ * checklist stays as it was before them.
+ */
+export function checklistPageSwitchesFor(framework: AccountingFramework | null): Readonly<Record<ChecklistPageSwitch, boolean>> {
+  return framework === 'k3' ? checklistPageSwitches() : NO_PAGE_SWITCHES
+}
+
+/** Whether a step is in the checklist: always, or while the page it leads to is switched on. */
+export function checklistItemShown(
+  def: Pick<ChecklistItemDef, 'page_switch'>,
+  switches: Readonly<Record<ChecklistPageSwitch, boolean>>,
+): boolean {
+  return def.page_switch === undefined || switches[def.page_switch]
+}
+
+/** Merge catalogue, auto states and stored rows into the checklist; pure. The register pages are left out unless their switches are given (checklistPageSwitchesFor). */
 export function assembleChecklist(
   period: PeriodRow,
   autoStates: Map<string, ChecklistState>,
   rows: ChecklistRow[],
+  switches: Readonly<Record<ChecklistPageSwitch, boolean>> = NO_PAGE_SWITCHES,
 ): BokslutChecklist {
   const byKey = new Map(rows.map((r) => [r.item_key, r]))
-  const items: ChecklistItem[] = BOKSLUT_CHECKLIST.map((def) => {
+  const items: ChecklistItem[] = BOKSLUT_CHECKLIST.filter((def) => checklistItemShown(def, switches)).map((def) => {
     const row = byKey.get(def.key)
     // A framework-scoped step is computed as not applicable in other years.
     const auto = def.auto || def.frameworks ? (autoStates.get(def.key) ?? null) : null
@@ -256,7 +293,7 @@ export async function buildBokslutChecklist(
     const transition = await k3TransitionState(supabase, companyId, period)
     if (transition) autoStates.set('k3_transition', transition)
   }
-  const checklist = assembleChecklist(period, autoStates, rows)
+  const checklist = assembleChecklist(period, autoStates, rows, checklistPageSwitchesFor(framework))
   // Where the stock count is on, the inventory step leads to it; signing a
   // count marks the step done (lib/bokslut/stock-count/signing.ts).
   if (stockCountEnabledFor(companyId)) {
