@@ -21,7 +21,7 @@ import { buildRevisorspateckning, splitRoster } from './revisorspateckning'
 import { resolveMedelantalAnstallda } from '@/lib/salary/medelantal'
 import { getMedelantalOverride } from '@/lib/bokslut/arsredovisning/narrative-service'
 import { resolveEntryPoint } from './taxonomy/entry-points'
-import { k3IxbrlEnabled } from './k3-release'
+import { k3IxbrlEnabledFor } from './k3-release'
 import {
   k3BalanceSheetSource,
   k3CashFlowInput,
@@ -114,10 +114,13 @@ export async function buildIxbrlInput(
   const period = periodRow.data
 
   // K2 resolves to K2 AB risbs; K3 to K3 AB risbs only while the K3 iXBRL
-  // document is switched on for the company (k3-release.ts), else a message
-  // that says what is and is not possible.
+  // document is switched on for the company and its form is one the K3
+  // document is built for (k3-release.ts), else a message that says what is
+  // and is not possible.
   const framework = pdfData.accounting_framework
-  const entryPoint = resolveEntryPoint(framework, { k3Enabled: k3IxbrlEnabled(companyId) })
+  const entryPoint = resolveEntryPoint(framework, {
+    k3Enabled: k3IxbrlEnabledFor(pdfData.company.entity_type, companyId),
+  })
 
   // Previous period: jämförelsesiffror, when its trial balances loaded.
   let previousPeriod: { start: string; end: string } | null = null

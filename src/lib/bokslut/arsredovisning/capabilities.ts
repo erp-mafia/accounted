@@ -1,5 +1,5 @@
 import { flagEnabled } from '@/lib/env/public-flags'
-import { k3IxbrlEnabled, k3IxbrlReleased } from '@/lib/bokslut/ixbrl/k3-release'
+import { k3IxbrlEnabledFor, k3IxbrlReleased } from '@/lib/bokslut/ixbrl/k3-release'
 import {
   isEntityType,
   preparesArsredovisning,
@@ -53,9 +53,10 @@ export function getAnnualReportCapabilities(
   // ekonomisk förening) files the PDF package on paper.
   const formHasTaxonomy = formPrepared && supportsIxbrl(entityType)
   // K3 joins only behind its own default-off flag (NEXT_PUBLIC_K3_IXBRL_ENABLED,
-  // lib/bokslut/ixbrl/k3-release.ts) or the company's K3 switch, on top of the
-  // release gate below.
-  const frameworkHasDocument = framework === 'k2' || (framework === 'k3' && k3IxbrlEnabled(companyId))
+  // lib/bokslut/ixbrl/k3-release.ts) or the company's K3 switch, for a form
+  // the K3 document is built for, on top of the release gate below.
+  const frameworkHasDocument =
+    framework === 'k2' || (framework === 'k3' && k3IxbrlEnabledFor(entityType, companyId))
   const ixbrlEnabled = formHasTaxonomy && frameworkHasDocument
   // Direct filing of K3 reads the release flags alone: the company's K3
   // switch builds and offers the document but never files it.

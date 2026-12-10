@@ -278,7 +278,11 @@ describe('buildIxbrlInput: which year is the first', () => {
 describe('buildIxbrlInput: a K3 year', () => {
   afterEach(() => vi.unstubAllEnvs())
 
-  const K3_REPORT = { ...REPORT, accounting_framework: 'k3' } as unknown as ArsredovisningData
+  const K3_REPORT = {
+    ...REPORT,
+    company: { ...REPORT.company, entity_type: 'aktiebolag' },
+    accounting_framework: 'k3',
+  } as unknown as ArsredovisningData
 
   async function buildK3(data: ArsredovisningData, presentation?: 'k3') {
     const mapping = mapTrialBalancesToK2(CURRENT, PREVIOUS)
@@ -321,6 +325,26 @@ describe('buildIxbrlInput: a K3 year', () => {
     const released = await buildK3(K3_REPORT)
     expect(generateIxbrlDocument(switched).xhtml).toBe(generateIxbrlDocument(released).xhtml)
   })
+
+  // The K3 entry point is the aktiebolag's: a form the K3 document is not
+  // built for gets the message it gets with the flags off, whether the
+  // company's switch or the flags are on.
+  it.each(['bostadsrattsforening', 'ekonomisk_forening'] as const)(
+    'refuses the K3 document of a switched-on %s, and builds it for a switched-on aktiebolag',
+    async (entityType) => {
+      const uncovered = { ...K3_REPORT, company: { ...K3_REPORT.company, entity_type: entityType } } as ArsredovisningData
+      vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', '')
+      vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', '')
+      vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', 'co1')
+      await expect(buildK3(uncovered)).rejects.toThrow(K3_IXBRL_DISABLED_MESSAGE)
+      expect((await buildK3(K3_REPORT)).entryPointId).toBe('k3-ab-risbs-2021-10-31')
+
+      vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', '')
+      vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', 'true')
+      vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', 'true')
+      await expect(buildK3(uncovered)).rejects.toThrow(K3_IXBRL_DISABLED_MESSAGE)
+    },
+  )
 
   it('builds a previewable K3 input from a K2 mapping, which preflight refuses to file', async () => {
     vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', 'true')

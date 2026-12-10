@@ -17,17 +17,33 @@
  * A company the K3 switch names (arsredovisning/k3-release.ts:
  * k3SwitchedOnFor) gets its K3 document built and offered as if both flags
  * were on, with its K3 report released. Direct filing of K3 reads the flags
- * alone (k3IxbrlReleased): the switch never files.
+ * alone (k3IxbrlReleased): the switch never files. What builds a K3 document
+ * also asks the legal form (k3IxbrlEnabledFor): the K3 entry point is the
+ * aktiebolag's, so no other form gets one, flags or switch.
  *
  * Read at call time, as a value (lib/env/public-flags), so tests and the
  * Docker image's runtime substitution both see the configured value.
  */
 import { flagEnabled } from '@/lib/env/public-flags'
-import { k3ArsredovisningEnabled, k3SwitchedOnFor } from '@/lib/bokslut/arsredovisning/k3-release'
+import {
+  k3ArsredovisningEnabled,
+  k3DocumentCoversForm,
+  k3SwitchedOnFor,
+} from '@/lib/bokslut/arsredovisning/k3-release'
 
 /** The K3 iXBRL document is built and offered for this company: the release flags are on, or the company's K3 switch is. */
 export function k3IxbrlEnabled(companyId: string | null): boolean {
   return k3IxbrlReleased() || k3SwitchedOnFor(companyId)
+}
+
+/**
+ * The K3 iXBRL document for this company and legal form: switched on for the
+ * company (k3IxbrlEnabled) and a form the K3 document is built for
+ * (k3DocumentCoversForm). A förening's K3 report stays a granskningsutkast,
+ * so it gets no K3 iXBRL document either.
+ */
+export function k3IxbrlEnabledFor(entityType: string, companyId: string | null): boolean {
+  return k3IxbrlEnabled(companyId) && k3DocumentCoversForm(entityType)
 }
 
 /**

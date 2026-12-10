@@ -5,8 +5,7 @@ import {
   supportsAccountingFramework,
   supportsIxbrl,
 } from '@/lib/company/entity-type'
-import { k3IxbrlEnabled, k3IxbrlReleased } from '@/lib/bokslut/ixbrl/k3-release'
-import { k3DocumentCoversForm } from './k3-release'
+import { k3IxbrlEnabledFor, k3IxbrlReleased } from '@/lib/bokslut/ixbrl/k3-release'
 import type {
   AnnualReportComplianceIssue,
   AnnualReportEligibilityResult,
@@ -447,7 +446,7 @@ export function evaluateAnnualReportEligibility(
   // every other company gets.
   if (input.framework === 'k3' && !k3IxbrlReleased()) {
     digitalIssues.push(
-      k3IxbrlEnabled(profile.company_id) && k3DocumentCoversForm(input.entityType)
+      k3IxbrlEnabledFor(input.entityType, profile.company_id)
         ? issue(
             'AR-DIGITAL-FRAMEWORK',
             'Accounted lämnar ännu inte in K3-årsredovisningar digitalt. iXBRL-dokumentet går att förhandsgranska och ladda ned, men direktinlämningen av K3 är inte öppnad.',

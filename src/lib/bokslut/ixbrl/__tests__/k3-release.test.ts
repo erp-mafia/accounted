@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetCompanyFeatureSnapshot, setCompanyFeatureRows } from '@/lib/company-features/rollout'
-import { k3IxbrlEnabled, k3IxbrlReleased } from '../k3-release'
+import { k3IxbrlEnabled, k3IxbrlEnabledFor, k3IxbrlReleased } from '../k3-release'
 
 const SWITCHED = '11111111-1111-4111-8111-111111111111'
 const OTHER = '22222222-2222-4222-8222-222222222222'
@@ -59,5 +59,26 @@ describe('the company K3 switch', () => {
     vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', '*')
     expect(k3IxbrlEnabled(SWITCHED)).toBe(false)
     expect(k3IxbrlEnabled(OTHER)).toBe(false)
+  })
+})
+
+describe('k3IxbrlEnabledFor: the company and its legal form', () => {
+  // The K3 entry point is the aktiebolag's (K3 AB risbs): no other form gets
+  // a K3 iXBRL document, whether the switch or the release flags are on.
+  it('builds it for a switched-on aktiebolag and for no other form', () => {
+    vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', SWITCHED)
+    expect(k3IxbrlEnabledFor('aktiebolag', SWITCHED)).toBe(true)
+    expect(k3IxbrlEnabledFor('aktiebolag', OTHER)).toBe(false)
+    for (const form of ['ekonomisk_forening', 'bostadsrattsforening', 'ideell_forening', 'not_a_form']) {
+      expect(k3IxbrlEnabledFor(form, SWITCHED)).toBe(false)
+    }
+  })
+
+  it('asks the form with the release flags on too', () => {
+    vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', 'true')
+    vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', 'true')
+    expect(k3IxbrlEnabledFor('aktiebolag', null)).toBe(true)
+    expect(k3IxbrlEnabledFor('bostadsrattsforening', null)).toBe(false)
+    expect(k3IxbrlEnabledFor('ekonomisk_forening', OTHER)).toBe(false)
   })
 })
