@@ -13,13 +13,18 @@
  * The question is the validator's own instance check, `GET <url>?deep=1`
  * with the token (services/arelle-validator/README.md): the instance validates
  * its built-in samples and answers 200, with the NOT-A-VERDICT marker, only
- * when the good sample passes and each broken one fails. Asking with the token
+ * when each good sample passes and each broken one fails. Asking with the token
  * is what catches a token that differs between the application and the
  * validator, which `?health=1` (no token) cannot see. What a passing check is
  * stays the validator's rule; this reads its answer.
  */
 
-/** Each sample takes Arelle 50 s at most on the validator, four of them in one check: past this it is stuck. */
+/**
+ * The check validates the validator's eight built-in samples one after
+ * another, each Arelle run stopped at 50 s, in a function the host stops at
+ * 300 s. A check that has not answered in 240 s is stuck or far slower than
+ * usual, and the alarm job (maxDuration 300) still has time to record it.
+ */
 export const ARELLE_PROBE_TIMEOUT_MS = 240_000
 
 const NOT_A_VERDICT = 'NOT-A-VERDICT'

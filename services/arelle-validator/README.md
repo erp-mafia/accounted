@@ -76,9 +76,13 @@ The instance's own checks are asked for by name:
 - `GET /api/validate?deep=1`, with the token: the instance validates its
   built-in samples, one that must pass and one broken copy for each of the
   three failure rules. Each broken copy trips its own rule and no other, so a
-  rule that stops working shows as a sample that passes. A validator that
-  answers "passed" because it checked nothing looks exactly like one that
-  works; this is how to tell them apart. Run it after every deployment.
+  rule that stops working shows as a sample that passes. Then a pair for each
+  other taxonomy a filing is checked against, K3's own package and the audit
+  report's taxonomy (in K2's package): a document that must pass and a broken
+  copy that only that taxonomy can tell from it, so an instance that cannot
+  load either shows it here and not at a filing. A validator that answers
+  "passed" because it checked nothing looks exactly like one that works; this
+  is how to tell them apart. Run it after every deployment.
 
 A 200 from either of the two carries one error in `issues`, `NOT-A-VERDICT`.
 A redirect could lead the application's request to them as well, and with that
@@ -112,7 +116,7 @@ The token is not passed on to the Arelle process.
 | --- | --- |
 | `arelle_validator/core.py` | runs Arelle on one document and reads its log into a verdict |
 | `arelle_validator/service.py` | the HTTP contract, with no web framework and no host in it |
-| `arelle_validator/selftest.py` | the built-in samples (`samples/k2-sample.xhtml`, a made-up company) |
+| `arelle_validator/selftest.py` | the built-in samples (`samples/`: a K2 and a K3 annual report and an audit report, for one made-up company) |
 | `api/validate.py` | the host's entry point (Vercel's Python runtime) |
 | `serve.py` | the same handler on a local port |
 | `assemble.sh` | builds the folder that is deployed |
@@ -144,8 +148,8 @@ BOLAGSVERKET_ARELLE_VALIDATOR_TOKEN=local
 `test_service.py`, `test_core.py` and `test_script_parity.py` need no Arelle.
 `test_arelle_e2e.py` needs Arelle and Node 24: it validates every sample with
 the service and with the unchanged script, does the same with the official K3
-example (the samples are K2 documents, and K3 has a package of its own), and
-has the application's own client read the service's answers. It is skipped
+example (a K3 document Accounted did not generate), and has the application's
+own client read the service's answers. It is skipped
 when Arelle is not installed; with `REQUIRE_ARELLE=1`, as in CI
 (`.github/workflows/arelle-validator.yml`), a missing Arelle fails the run
 instead.
@@ -192,9 +196,10 @@ next deployment, so from the first of the two deployments until the second is
 done every validation is refused, and filing is blocked.
 
 After a deployment, `GET /api/validate?health=1` must answer 200,
-`GET /api/validate?deep=1` with the token must answer 200 with
-`good: passed` and the three broken samples `failed`, and
-`GET /api/validate` and `GET /requirements.txt` must answer 405 and 404.
+`GET /api/validate?deep=1` with the token must answer 200 with the three good
+samples (`good`, `k3-good`, `audit-report-good`) `passed` and the five broken
+ones `failed`, and `GET /api/validate` and `GET /requirements.txt` must answer
+405 and 404.
 
 One validation takes about 6 seconds on a laptop and about 16 on the host,
 also when several run at the same moment.
