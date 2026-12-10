@@ -112,7 +112,7 @@ registerEndpoint({
     'The rendered PDF payslip: use GET /salary-runs/{id}/payslips/{employeeId}/pdf. Editing line items: POST/PATCH/DELETE on the lines endpoints.',
   pitfalls: [
     'calculation_breakdown is null and aggregates are 0 until POST /calculate has run.',
-    'line_items include engine-derived rows (absence, benefits) that are regenerated on every :calculate; manual rows survive recalculation.',
+    'On an ordinary run, line_items include engine-derived rows (absence, benefits) that are regenerated on every :calculate; manual rows survive recalculation.',
     'effective is what is booked, declared and paid; the plain columns are the calculation\'s values. A tax override also moves the net payout, and an avgifter override is ignored for an F-skatt payee, so read effective instead of applying the overrides yourself.',
     'personnummer is masked here (GDPR Art.5(1)(c)); GET /employees/{id} is the identity drill-in.',
   ],
@@ -278,8 +278,8 @@ registerEndpoint({
   pitfalls: [
     'Draft-only: 400 SALARY_RUN_EMPLOYEES_NOT_DRAFT once the run has advanced.',
     'Run POST /calculate afterwards: gross, tax and totals reflect the new salary only after recalculation.',
-    'Do NOT edit the monthly_salary line item instead: recalculation rebuilds base salary lines from this per-run value.',
-    'For hourly employees the value is stored but gross derives from hours worked; the salary_type field in the response tells you which applies.',
+    'On an ordinary run, do NOT edit the monthly_salary line item instead: recalculation rebuilds base salary lines from this per-run value.',
+    'monthly_salary is for a monthly-paid employee: for an hourly one it returns 400 SALARY_RUN_SALARY_FIELD_MISMATCH (details.salary_type).',
     'A run created with external_pay_lines pays the Grundlön or Timlön lines it was sent, so this returns 409 SALARY_RUN_PAY_LINES_GIVEN: change that line through the lines endpoints instead.',
   ],
   example: {

@@ -42,6 +42,7 @@ import {
   SalaryRunStatusSchema as SalaryRunStatus,
 } from '@/lib/salary/list-runs'
 import { isExternalPayLinesRun } from '@/lib/salary/external-pay-lines'
+import { projectSalaryRunDetail } from '@/lib/salary/run-detail'
 
 const SalaryRunSummary = z.object({
   id: z.string().uuid(),
@@ -151,22 +152,6 @@ const SalaryRunCreated = SalaryRunSummary.extend({
   updated_at: z.string(),
 })
 
-/** The columns the create response returns: the created row projected to them. */
-const SALARY_RUN_DETAIL_KEYS = [
-  'id', 'period_year', 'period_month', 'payment_date', 'deviation_period_start', 'deviation_period_end',
-  'status', 'voucher_series', 'total_gross', 'total_tax', 'total_net', 'total_avgifter',
-  'total_vacation_accrual', 'total_employer_cost', 'salary_entry_id', 'avgifter_entry_id',
-  'vacation_entry_id', 'agi_generated_at', 'agi_submitted_at', 'calculation_params', 'approved_by',
-  'approved_at', 'paid_at', 'booked_at', 'booked_by', 'notes', 'created_at', 'updated_at',
-] as const
-
-function projectRunDetail(row: Record<string, unknown>): Record<string, unknown> {
-  return {
-    ...Object.fromEntries(SALARY_RUN_DETAIL_KEYS.map((key) => [key, row[key] ?? null])),
-    external_pay_lines: isExternalPayLinesRun(row),
-  }
-}
-
 registerEndpoint({
   operation: 'salary-runs.create',
   method: 'POST',
@@ -185,7 +170,7 @@ registerEndpoint({
     'period_month is 1-12. The DB CHECK enforces this: a 0 or 13 returns 400 VALIDATION_ERROR before reaching the DB.',
     'voucher_series omitted: the company\'s salary series (its voucher series setting for salary_payment, K on the standard set, A when the company has none), the series the dashboard and MCP use. A dry run previews it. Send a letter only to override it for this run.',
     'A newly-created run has no employees: :calculate without employees returns 400 SALARY_RUN_NO_EMPLOYEES.',
-    'Send external_pay_lines set to true when another system already computed the payslip (time reporting, collective-agreement supplements, absence deductions). Such a run seeds no Grundlön or Timlön row and :calculate derives no pay row: send the employee\'s own monthly_salary or hourly_salary row (several are summed into the base), the absence rows (sick_karens, sick_day2_14, sick_day15_plus, vab, parental_leave, unpaid_leave: negative for a deduction, sick_day2_14 positive for the sjuklön), the övertid and OB rows, the förmåner and standing lines (benefit_*, deductions: the employee\'s registered ones are not applied on such a run) and any semesterersattning or vacation row as lines (a monthly employee\'s semesterlöneavdrag as a negative monthly_salary row, obetald semester as a vacation row of category unpaid with the days only, for monthly pay plus a negative unpaid_leave row, the semesterlön as the vacation row\'s amount); under sammalöneregeln the semesterlön of the rörliga lönedelar is still accrued and paid after the semesterår by Accounted, so do not send it; Accounted then computes tax, avgifter, vacation accrual, booking and AGI on them. Absence is still registered for AGI frånvarouppgifter, but deducts nothing on such a run. For hourly pay the Timlön rows carry the hours worked only: never pay absent hours as Timlön and deduct them (on procentregeln :calculate refuses for hourly pay any negative sick_day2_14, sick_day15_plus, vab or parental_leave line and negative sick_karens lines that together exceed the day 1-14 sjuklön; a positive one, a repaid karensavdrag, is not counted), send the sjuklön (sick_karens, sick_day2_14) for sick hours, the sjuklön on lost OB and overtime on sick_day2_14 lines too, never as an ob_* or overtime line; Accounted adds the registered semesterlönegrundande absence hours at the timlön to the procentregeln underlag itself. Under sammalöneregeln send every fixed monthly pay component (a personligt tillägg or branschvanetillägg included) as a monthly_salary row: other, overtime, OB, bonus and commission rows are rörlig lön, whose semesterlön Accounted accrues and pays after the semesterår. It cannot be changed after creation; a correction run keeps it.',
+    'Send external_pay_lines set to true when another system already computed the payslip (time reporting, collective-agreement supplements, absence deductions). Such a run seeds no Grundlön or Timlön row and :calculate derives no pay row: send the employee\'s own monthly_salary or hourly_salary row (several are summed into the base), the absence rows (sick_karens, sick_day2_14, sick_day15_plus, vab, parental_leave, unpaid_leave: negative for a deduction, sick_day2_14 positive for the sjuklön), the övertid and OB rows, the förmåner and standing lines (benefit_*, deductions: the employee\'s registered ones are not applied on such a run) and any semesterersattning or vacation row as lines (a monthly employee\'s semesterlöneavdrag as a negative monthly_salary row, obetald semester as a vacation row of category unpaid with the days only, for monthly pay plus a negative unpaid_leave row, the semesterlön as the vacation row\'s amount); under sammalöneregeln the semesterlön of the rörliga lönedelar is still accrued and paid after the semesterår, or with the final pay (a run whose period end is on or after the employee\'s employment_end: set it before calculating the final pay), by Accounted, so do not send it unless a central kollektivavtal has it paid with the salary (then send it as a semesterersattning line with settles_variable_vacation_pay: true); Accounted then computes tax, avgifter, vacation accrual, booking and AGI on them. Absence is still registered for AGI frånvarouppgifter, but deducts nothing on such a run. For hourly pay the Timlön rows carry the hours worked only: never pay absent hours as Timlön and deduct them (on procentregeln :calculate refuses for hourly pay any negative sick_day2_14, sick_day15_plus, vab or parental_leave line and negative sick_karens lines that together exceed the day 1-14 sjuklön; a positive one, a repaid karensavdrag, is not counted), send the sjuklön (sick_karens, sick_day2_14) for sick hours, the sjuklön on lost OB and overtime on sick_day2_14 lines too, never as an ob_* or overtime line; Accounted adds the registered semesterlönegrundande absence hours at the timlön to the procentregeln underlag itself. Under sammalöneregeln send every fixed monthly pay component (a personligt tillägg or branschvanetillägg included) as a monthly_salary row: other, overtime, OB, bonus and commission rows are rörlig lön, whose semesterlön Accounted accrues and pays after the semesterår or with the final pay. It cannot be changed after creation; a correction run keeps it.',
   ],
   example: {
     request: {
@@ -316,7 +301,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
       throw err
     }
 
-    return created(projectRunDetail(run), { requestId: ctx.requestId })
+    return created(projectSalaryRunDetail(run), { requestId: ctx.requestId })
   },
   { requireIdempotencyKey: true },
 )

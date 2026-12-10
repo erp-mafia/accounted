@@ -276,7 +276,7 @@ registerEndpoint({
   useWhen:
     'The run was created without this employee (e.g. hired after the run was drafted), or you create runs empty and attach employees one by one from an external system.',
   doNotUseFor:
-    'Changing an attached employee\'s pay for this month (internal per-run PATCH; not on v1). Re-attaching after removal is fine: the snapshot is retaken.',
+    'Changing a monthly-paid employee\'s salary for this month: PATCH /salary-runs/{id}/employees/{employeeId} with monthly_salary (on a run created with external_pay_lines it returns 409 SALARY_RUN_PAY_LINES_GIVEN: change the Grundlön or Timlön line instead). Re-attaching after removal is fine: the snapshot is retaken.',
   pitfalls: [
     'Draft-only: 400 SALARY_RUN_EMPLOYEES_NOT_DRAFT once the run has advanced.',
     'Attaching twice returns 409 SALARY_RUN_EMPLOYEE_DUPLICATE.',

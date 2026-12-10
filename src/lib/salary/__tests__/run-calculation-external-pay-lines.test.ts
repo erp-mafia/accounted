@@ -122,6 +122,9 @@ async function calculate(input: Seed, db = createPayrollFakeDb(seed(input))) {
   return { db, result, roster, lines, engineInput }
 }
 
+/** Every insert, update, upsert or delete the calculation sent, also one that left the values as they were. */
+const writes = (db: ReturnType<typeof createPayrollFakeDb>) => db.queries.filter((q) => q.op !== 'select')
+
 /**
  * The rows an ordinary run ended with, as another system would send them: the
  * calculation's own öresavrundning left out, provenance cleared (the
@@ -342,6 +345,7 @@ describe('runSalaryCalculation: a run whose pay lines are given', () => {
         details: { reason: 'absence_input_incomplete', issues: [`Olle Testsson: ${GIVEN_ABSENCE_HOURLY_RATE_MISSING_MESSAGE}`] },
       })
       // Nothing was written: the sent row stands as it was.
+      expect(writes(given.db)).toEqual([])
       expect(given.lines).toEqual([expect.objectContaining({ id: 'li-olle-base', amount: 2960 })])
     }, 30_000)
 
@@ -379,6 +383,7 @@ describe('runSalaryCalculation: a run whose pay lines are given', () => {
         messageEn: `Olle Testsson: ${description}. ${GIVEN_HOURLY_ABSENCE_DEDUCTION_MESSAGE_EN}`,
       })
       // Refused before anything is written: the lines, the roster row and the run stand as seeded.
+      expect(writes(given.db)).toEqual([])
       expect(given.lines.map((row) => [row.id, row.amount])).toEqual([
         ['li-olle-base', 33600],
         ['li-olle-absence', -3200],
@@ -682,6 +687,8 @@ describe('runSalaryCalculation: a run whose pay lines are given', () => {
         messageSv: `Olle Testsson: VAB; Bo Testsson: Sjukavdrag. ${GIVEN_HOURLY_ABSENCE_DEDUCTION_MESSAGE}`,
         messageEn: `Olle Testsson: VAB; Bo Testsson: Sjukavdrag. ${GIVEN_HOURLY_ABSENCE_DEDUCTION_MESSAGE_EN}`,
       })
+      // Both were collected before the first write: neither employee's payslip was touched.
+      expect(writes(given.db)).toEqual([])
     }, 30_000)
 
     it('leaves an ordinary run alone: there the calculation derives the absence rows itself', async () => {
@@ -948,6 +955,7 @@ describe('runSalaryCalculation: a run whose pay lines are given', () => {
 
       // 2 000 kr övertid earns far less than 3 000 kr semesterlön: refused as on an ordinary run.
       expect(given.result).toMatchObject({ ok: false, code: 'SALARY_RUN_VARIABLE_VACATION_PAY_WITH_SALARY_INVALID' })
+      expect(writes(given.db)).toEqual([])
     }, 30_000)
   })
 
@@ -983,7 +991,7 @@ describe('runSalaryCalculation: a run whose pay lines are given', () => {
       expect(pay(given.roster)).toEqual(pay(ordinary.roster))
       // The stored row is as sent: the split is the calculation's alone.
       expect(given.lines.filter((row) => row.item_type === 'vab')).toEqual([
-        expect.objectContaining({ id: 'li-vab', amount: total }),
+        expect.objectContaining({ id: 'li-vab', amount: total, is_vacation_basis: false }),
       ])
     }, 30_000)
   })
