@@ -10,7 +10,7 @@ import { createTableMockSupabase } from '@/tests/helpers'
 import { forecastRowFlows, loadOpenForecastRows, type ForecastRowForProjection } from '../adapters/forecast-rows'
 import { payableFlows, receivableFlows } from '../adapters/invoices'
 import { openingFromBankBalances } from '../adapters/opening'
-import { paymentOrderFlows, skattekontoPaymentsInFlight, type PaymentOrderRow } from '../adapters/payment-orders'
+import { loadPaymentOrders, paymentOrderFlows, skattekontoPaymentsInFlight, type PaymentOrderRow } from '../adapters/payment-orders'
 import { recurringFlows, recurringRunTotal, type RecurringScheduleRow } from '../adapters/recurring'
 import { salaryFlows, type SalaryRunRow } from '../adapters/salary'
 import { fSkattDueDates, taxCharges, taxOutflows, type TaxCharge } from '../adapters/tax'
@@ -101,6 +101,9 @@ function order(overrides: Partial<PaymentOrderRow>): PaymentOrderRow {
     reference: '4471',
     executed_at: null,
     matched_at: null,
+    provider_payment_id: null,
+    outcome_unknown_at: null,
+    batch_id: null,
     signing: null,
     ...overrides,
   }
@@ -270,6 +273,40 @@ describe('payment queue and supplier invoices', () => {
     // The stuck one neither leaves the bank nor fills the skattekonto: its charge is cash still to pay.
     expect(queue.flows.map((f) => f.ref?.id)).toEqual(['signing'])
     expect(skattekontoPaymentsInFlight(queue.skattekontoOrders, null, now)).toBe(700)
+  })
+
+  it('lets a skattekonto payment a stopped signing kept at the bank unsigned pay nothing, as Hem counts it', () => {
+    const now = Date.parse('2026-10-28T10:00:00Z')
+    const kept = order({
+      id: 'kept',
+      purpose: 'skattekonto',
+      status: 'submitted',
+      supplier_invoice_id: null,
+      amount: 7500,
+      provider_payment_id: 'pay-1',
+      batch_id: 'signing-1',
+      signing: { status: 'failed', signing_started_at: '2026-10-20T08:00:00Z' },
+    })
+    const queue = paymentOrderFlows(
+      [kept, order({ id: 'sent', purpose: 'skattekonto', status: 'accepted', supplier_invoice_id: null, amount: 700 })],
+      WINDOW,
+      new Map(),
+      now,
+    )
+    // Nothing signs it any more and the bank pays nothing unsigned: it neither
+    // leaves the bank nor fills the skattekonto, and the charges it was made
+    // for are cash still to pay.
+    expect(queue.flows.map((f) => f.ref?.id)).toEqual(['sent'])
+    expect(skattekontoPaymentsInFlight(queue.skattekontoOrders, null, now)).toBe(700)
+  })
+
+  it('reads with every order on its way what tells a payment a stopped signing kept at the bank: without it, the payment would count', async () => {
+    const { supabase, findCalls } = createTableMockSupabase({ payment_orders: { data: [] } })
+    await loadPaymentOrders(supabase as never, 'company-1', TODAY)
+    const [live] = findCalls('payment_orders', 'select').map(([columns]) => String(columns))
+    for (const column of ['provider_payment_id', 'outcome_unknown_at', 'batch_id', 'signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at)']) {
+      expect(live).toContain(column)
+    }
   })
 })
 

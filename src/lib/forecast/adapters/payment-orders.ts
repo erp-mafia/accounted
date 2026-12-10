@@ -8,8 +8,9 @@
  *     (./salary.ts);
  *   - skattekonto: the payment fills the skattekonto, so it covers the tax
  *     charges (./tax.ts), the way Hem's Betala row counts it
- *     (skattekontoPaymentsCovering: a draft nobody approved pays nothing, and
- *     a signing nobody finished only for as long as it can still finish).
+ *     (skattekontoPaymentsCovering: a draft nobody approved pays nothing, nor
+ *     does a payment a stopped signing kept at the bank unsigned, and a
+ *     signing nobody finished only for as long as it can still finish).
  *
  * An order still on its way counts on its requested date, or today when that
  * date has passed. An executed order has left the bank: it is in the opening
@@ -45,7 +46,11 @@ export interface PaymentOrderRow {
   reference: string | null
   executed_at: string | null
   matched_at: string | null
-  /** The order's signing, for a skattekonto payment waiting for its BankID (isSkattekontoPaymentUnderway). */
+  /** With the signing's status, whether a stopped signing kept a skattekonto payment at the bank unsigned (isSkattekontoPaymentUnderway). */
+  provider_payment_id: string | null
+  outcome_unknown_at: string | null
+  batch_id: string | null
+  /** The order's signing, for a skattekonto payment waiting for its BankID or kept by a signing that stopped (isSkattekontoPaymentUnderway). */
   signing: SkattekontoPaymentSigning | null
 }
 
@@ -95,7 +100,8 @@ export function paymentOrderFlows(
     const amount = roundOre(Number(order.amount))
     if (!(amount > 0)) continue
     // A skattekonto draft nobody approved pays nothing, nor does a signing
-    // nobody finished once it cannot (skattekonto-underway.ts).
+    // nobody finished once it cannot, or a payment a stopped signing kept at
+    // the bank unsigned (skattekonto-underway.ts).
     if (order.purpose === 'skattekonto' && !executed && !isSkattekontoPaymentUnderway(order, nowMs)) continue
 
     if (order.purpose === 'supplier_invoice') add(coverage.supplierInvoices, order.supplier_invoice_id, amount)
@@ -163,7 +169,7 @@ export async function loadPaymentOrders(supabase: SupabaseClient, companyId: str
     supabase
       .from('payment_orders')
       .select(
-        'id, purpose, status, amount, currency, requested_execution_date, supplier_invoice_id, salary_run_id, cash_account_id, payee_name, reference, executed_at, matched_at, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at)',
+        'id, purpose, status, amount, currency, requested_execution_date, supplier_invoice_id, salary_run_id, cash_account_id, payee_name, reference, executed_at, matched_at, provider_payment_id, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at)',
       )
       .eq('company_id', companyId)
       .in('status', [...LIVE_STATUSES])
@@ -173,7 +179,7 @@ export async function loadPaymentOrders(supabase: SupabaseClient, companyId: str
     supabase
       .from('payment_orders')
       .select(
-        'id, purpose, status, amount, currency, requested_execution_date, supplier_invoice_id, salary_run_id, cash_account_id, payee_name, reference, executed_at, matched_at',
+        'id, purpose, status, amount, currency, requested_execution_date, supplier_invoice_id, salary_run_id, cash_account_id, payee_name, reference, executed_at, matched_at, provider_payment_id, outcome_unknown_at, batch_id',
       )
       .eq('company_id', companyId)
       .eq('status', 'executed')

@@ -262,6 +262,31 @@ describe('syncPaymentOrderStatuses', () => {
       expect(events()).toContainEqual(expect.objectContaining({ payment_order_id: 'o1', event_type: 'error', detail: expect.objectContaining({ code: 'BANK_CANCEL_NOT_CONFIRMED' }) }))
     })
 
+    it('and a payment to the skattekonto it keeps that way covers nothing there, so Hem and the Skattekonto page ask for the money again', async () => {
+      // A BankID found failed days after it started, and a cancel the bank
+      // wants signed while it holds the payment unsigned (ACTC).
+      const cancelPayment = vi.fn().mockResolvedValue({ outcome: 'needs_authorisation', providerStatus: 'ACTC' })
+      registerPaymentInitiationProvider(fakeProvider({ pollSigning: bankId('failed', 'FORMAT_ERROR'), cancelPayment }))
+      const orders = [order('tax', { purpose: 'skattekonto', supplier_invoice_id: null, amount: 7500 })]
+      const signing = held(orders)
+      // What Hem, the payment dialog, the Skattekonto page and the forecast read: the order with its signing.
+      const cover = () =>
+        skattekontoPaymentsCovering(
+          orders.map((o) => ({ ...o, signing: { status: signing.status, signing_started_at: signing.signing_started_at } })),
+          null,
+        )
+      // Days past UNANSWERED_SIGNING_MINUTES with its BankID unfinished: no cover already.
+      expect(cover()).toBe(0)
+
+      const result = await run()
+
+      expect(result).toMatchObject({ abandoned: 1 })
+      expect(orders[0]).toMatchObject({ status: 'submitted', batch_id: 'batch-1', provider_payment_id: 'pay-tax' })
+      expect(signing.status).toBe('failed')
+      // The stop never makes it count again: nothing signs it, and the bank pays nothing unsigned.
+      expect(cover()).toBe(0)
+    })
+
     it('never cancels a signing whose BankID finalised while the bank still answers RCVD: it is signed, and the bank is confirming it', async () => {
       const provider = fakeProvider({ pollSigning: bankId('finalised') })
       registerPaymentInitiationProvider(provider)

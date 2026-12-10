@@ -81,6 +81,40 @@ describe('skattekontoPaymentsCovering', () => {
       expect(runs).toEqual([true, true, true, false, false, false, false])
     })
   })
+
+  describe('a payment a stopped signing kept at the bank unsigned', () => {
+    // The case: the BankID ended unsigned, the bank did not confirm the cancel
+    // the stop asked for, so the order stays submitted with its payment id in a
+    // failed signing (isKeptInStoppedSigning), days after it was made.
+    const stopped = { status: 'failed', signing_started_at: minutesBefore(8 * 24 * 60) }
+    const kept = {
+      amount: '7500.00',
+      status: 'submitted',
+      executed_at: null,
+      provider_payment_id: 'pay-1',
+      outcome_unknown_at: null,
+      batch_id: 'signing-1',
+      signing: stopped,
+    }
+
+    it('covers nothing: nothing signs it any more and the bank pays nothing unsigned, so the shortfall shows again', () => {
+      expect(isSkattekontoPaymentUnderway(kept, NOW)).toBe(false)
+      expect(skattekontoPaymentsCovering([kept], FETCHED, NOW)).toBe(0)
+      expect(skattekontoPaymentsCovering([{ ...kept, signing: [stopped] }], FETCHED, NOW)).toBe(0)
+      expect(skattekontoPaymentsCovering([kept], null, NOW)).toBe(0)
+    })
+
+    it('leaves every other payment of a stopped signing, and an unsigned one that can still be signed, as they count today', () => {
+      // A signing nobody is in: Signera igen signs it, as an approved one is signed.
+      expect(skattekontoPaymentsCovering([{ ...kept, signing: { ...stopped, status: 'created' } }], FETCHED, NOW)).toBe(7500)
+      // Not at the bank yet, or its create's answer lost (settled with Hantera): not the kept reading.
+      expect(skattekontoPaymentsCovering([{ ...kept, provider_payment_id: null }], FETCHED, NOW)).toBe(7500)
+      expect(skattekontoPaymentsCovering([{ ...kept, outcome_unknown_at: '2026-10-09T09:00:00Z' }], FETCHED, NOW)).toBe(7500)
+      // A status the bank gives later moves it on: then it pays, and counts.
+      expect(skattekontoPaymentsCovering([{ ...kept, status: 'accepted' }], FETCHED, NOW)).toBe(7500)
+      expect(skattekontoPaymentsCovering([{ ...kept, status: 'executed', executed_at: '2026-10-16T08:00:00Z' }], FETCHED, NOW)).toBe(7500)
+    })
+  })
 })
 
 describe('skattekontoDuplicateRank', () => {
