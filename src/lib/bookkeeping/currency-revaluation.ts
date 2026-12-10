@@ -757,9 +757,11 @@ export function monthEndRevaluationStands(rows: YearRevaluationRow[], monthEnd: 
  * (executeCurrencyRevaluation). The close posts on that day itself, so a lock
  * over the month does not stop it, and the leftover is gone from the
  * balansdag the valuation is made on. A half dated after `on` is outside that
- * valuation and is left. Without `on` each storno is dated its own
- * verifikat's date, the engine's default (a month end booked again).
- * `monthEnd` keeps it to that month end's pair.
+ * valuation and is left. Only this storno of a half leaves the half's own
+ * date (the engine's monthEndPairRepair): every other storno of one keeps it.
+ * Without `on` each storno is dated its own verifikat's date, the engine's
+ * default (a month end booked again). `monthEnd` keeps it to that month
+ * end's pair.
  *
  * A storno another request made first counts as done. Returns the ids of the
  * verifikat stornoed here.
@@ -782,7 +784,7 @@ export async function stornoMonthEndHalvesLeftStanding(
         companyId,
         userId,
         entryId: entry.id,
-        ...(options.on !== undefined ? { reversalDate: options.on } : {}),
+        ...(options.on !== undefined ? { reversalDate: options.on, options: { monthEndPairRepair: true } } : {}),
         event: () => voucherStornoBusinessEvent({ entryId: entry.id, occurredOn: todayIsoStockholm(), linkBasis }),
         role: 'reversal',
       })

@@ -42,6 +42,7 @@ import {
   UnattendedCommitLimitExceededError,
   AccrualDraftPostedByScheduleError,
   MonthlyRevaluationPostedInPairError,
+  MonthlyRevaluationStornoRefusedError,
   isBankBookingContextRefusal,
   stornoCompareAndSetRefusal,
   valueAdjustmentBlockFromRpc,
@@ -53,6 +54,7 @@ import {
   CORRECTION_CHAIN_GUARD_DEPTH,
 } from '@/lib/core/bookkeeping/correction-chain'
 import { assertStornoTarget } from '@/lib/core/bookkeeping/storno-target'
+import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-status'
 import { resolveDefaultSeriesForSource } from '@/lib/bookkeeping/voucher-series-resolver'
 import { validateEntryDimensions } from '@/lib/bookkeeping/dimension-resolver'
 import {
@@ -64,7 +66,7 @@ import {
 } from '@/lib/bookkeeping/dimension-rules'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { buildStornoLines } from '@/lib/bookkeeping/line-side'
-import { hasMonthEndRevaluationShape } from '@/lib/bookkeeping/month-end-revaluation-shape'
+import { hasMonthEndRevaluationShapeInYear, isMonthEndRevaluationHalf } from '@/lib/bookkeeping/month-end-revaluation-shape'
 import { backfillStandardBASAccounts } from '@/lib/bookkeeping/account-backfill'
 import { isPaymentSourceType } from '@/lib/bookkeeping/payment-sync'
 import {
@@ -986,15 +988,41 @@ async function isMonthEndRevaluationDraft(
   if (error) throw new BookkeepingDatabaseError('commit_entry', error.message, error.code)
   if (!entry) return false
   const draft = entry as { source_id: string | null; entry_date: string; fiscal_period_id: string }
-  const { data: period, error: periodError } = await supabase
-    .from('fiscal_periods')
-    .select('period_start, period_end')
-    .eq('id', draft.fiscal_period_id)
+  return hasMonthEndRevaluationShapeInYear(supabase, companyId, { ...draft, source_type: 'currency_revaluation' }, 'commit_entry')
+}
+
+/**
+ * reverseEntry's refusals for half of a month end's currency revaluation pair
+ * (MonthlyRevaluationStornoRefusedError): a storno dated another day than
+ * the half's own, and a storno of the återföring while the revaluation it
+ * turns back stands (posted) on a month end that takes no write
+ * (resolvePeriodStatusForDate, which fails closed). Nothing is written.
+ */
+async function refuseMonthEndHalfStorno(
+  supabase: SupabaseClient,
+  companyId: string,
+  original: JournalEntry,
+  reversalDate: string | undefined,
+): Promise<void> {
+  if (!(await isMonthEndRevaluationHalf(supabase, companyId, original, 'load_month_end_revaluation_pair'))) return
+  const stornoDate = reversalDate ?? original.entry_date
+  if (stornoDate !== original.entry_date) {
+    throw new MonthlyRevaluationStornoRefusedError(original.id, 'own_date_only', original.entry_date, stornoDate)
+  }
+  if (!original.source_id) return
+  const { data: revaluation, error } = await supabase
+    .from('journal_entries')
+    .select('status, entry_date')
+    .eq('id', original.source_id)
     .eq('company_id', companyId)
     .maybeSingle()
-  if (periodError) throw new BookkeepingDatabaseError('commit_entry', periodError.message, periodError.code)
-  if (!period) return false
-  return hasMonthEndRevaluationShape(draft, period as { period_start: string; period_end: string })
+  if (error) throw new BookkeepingDatabaseError('load_month_end_revaluation_pair', error.message, error.code)
+  const turnedBack = revaluation as { status: string; entry_date: string } | null
+  if (turnedBack?.status !== 'posted') return
+  const monthEnd = await resolvePeriodStatusForDate(supabase, companyId, turnedBack.entry_date)
+  if (monthEnd.status !== 'open') {
+    throw new MonthlyRevaluationStornoRefusedError(original.id, 'month_end_locked', original.entry_date, turnedBack.entry_date)
+  }
 }
 
 /**
@@ -3237,6 +3265,15 @@ export async function reverseEntry(
      */
     expenseClaimRemoval?: boolean
     /**
+     * The year-end close only (stornoMonthEndHalvesLeftStanding from
+     * executeCurrencyRevaluation, lib/bookkeeping/currency-revaluation.ts):
+     * lets the storno of half of a month end's currency revaluation pair that
+     * a storno by hand left alone be dated the balansdag, before the
+     * balansdag is valued. Every other caller leaves it unset, so a storno of
+     * such a half stays on its own date (MonthlyRevaluationStornoRefusedError).
+     */
+    monthEndPairRepair?: boolean
+    /**
      * Posting port: the business event the storno answers, linked right
      * after the reversal's draft header and before its voucher number is
      * drawn (see CreateEntryOptions.businessEvent). Absent, nothing changes.
@@ -3367,6 +3404,19 @@ export async function reverseEntry(
         )
       }
     }
+  }
+
+  // Half of a month end's currency revaluation pair is undone only whole: a
+  // storno on its own date, then the month end revalued again, which
+  // stornoes the other half and books a new pair
+  // (executeMonthlyCurrencyRevaluation). So the storno keeps the half's own
+  // date, and the återföring is not stornoed while its revaluation stands on
+  // a month end that takes no write: the month cannot be booked again there,
+  // and the pair stands whole and nets to zero across the month end. The
+  // half's own date is judged by assertStornoTarget below. Reads only for a
+  // currency_revaluation; the year-end close passes monthEndPairRepair.
+  if (original.source_type === 'currency_revaluation' && options?.monthEndPairRepair !== true) {
+    await refuseMonthEndHalfStorno(supabase, companyId, original as JournalEntry, reversalDate)
   }
 
   // Chain-depth guard: a storno on an entry already deep in a rättelse chain

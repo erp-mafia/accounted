@@ -4,6 +4,7 @@ vi.mock('@/lib/posting/port', () => ({
   postingPort: { draftJournalEntry: vi.fn(), commitSqlPosting: vi.fn(), reverseJournalEntry: vi.fn() },
 }))
 vi.mock('@/lib/bookkeeping/engine', () => ({ cancelDraftEntry: vi.fn() }))
+vi.mock('@/lib/core/bookkeeping/period-status', () => ({ resolvePeriodStatusForDate: vi.fn() }))
 vi.mock('../currency-revaluation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../currency-revaluation')>()),
   previewCurrencyRevaluation: vi.fn(),
@@ -12,7 +13,8 @@ vi.mock('../currency-revaluation', async (importOriginal) => ({
 
 import { postingPort } from '@/lib/posting/port'
 import { cancelDraftEntry } from '@/lib/bookkeeping/engine'
-import { MonthlyCurrencyRevaluationExistsError } from '@/lib/bookkeeping/errors'
+import { MonthlyCurrencyRevaluationExistsError, TargetPeriodClosedError, TargetPeriodLockedError } from '@/lib/bookkeeping/errors'
+import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-status'
 import { previewCurrencyRevaluation, requireFxExposureScope, ClosingRateUnavailableError } from '../currency-revaluation'
 import {
   MonthlyRevaluationError,
@@ -44,6 +46,9 @@ function supabase() {
 const june = (status: string): YearRow => ({ id: 'june', source_id: null, status, entry_date: '2026-06-30' })
 const juneReversal = (status: string): YearRow => ({ id: 'june-reversal', source_id: 'june', status, entry_date: '2026-07-01' })
 const reverse = vi.mocked(postingPort.reverseJournalEntry)
+const periodStatus = vi.mocked(resolvePeriodStatusForDate)
+/** The dates the run asked about, in order. */
+const datesAsked = () => periodStatus.mock.calls.map((call) => call[2])
 
 const preview = {
   items: [{ type: 'receivable', source_id: 'i1' }],
@@ -79,6 +84,7 @@ beforeEach(() => {
   draft.mockResolvedValueOnce({ id: 'reval-draft' } as never).mockResolvedValueOnce({ id: 'reversal-draft' } as never)
   commit.mockResolvedValue({ entry: { id: 'reval-1' }, reversal: { id: 'reversal-1' } } as never)
   vi.mocked(cancelDraftEntry).mockResolvedValue({} as never)
+  periodStatus.mockResolvedValue({ period_id: 'period-1', status: 'open', lock_date: null })
 })
 
 describe('month ends', () => {
@@ -263,5 +269,49 @@ describe('executeMonthlyCurrencyRevaluation', () => {
     vi.mocked(previewCurrencyRevaluation).mockResolvedValueOnce({ ...preview, items: [], lines: [] } as never)
     expect(await executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1')).toBeNull()
     expect(draft).not.toHaveBeenCalled()
+  })
+  it('asks every date it writes on before its first write: the half left alone on its own date, the pair on the month end and the day after', async () => {
+    yearReads = [[june('reversed'), juneReversal('posted')]]
+    await executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1')
+    expect(datesAsked()).toEqual(['2026-06-30', '2026-07-01'])
+    expect(periodStatus.mock.invocationCallOrder.at(-1)).toBeLessThan(reverse.mock.invocationCallOrder[0]!)
+
+    // Nothing open to value: only the storno of the half left alone is written.
+    periodStatus.mockClear()
+    yearReads = [[june('posted'), juneReversal('reversed')]]
+    vi.mocked(previewCurrencyRevaluation).mockResolvedValueOnce({ ...preview, items: [], lines: [] } as never)
+    expect(await executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1')).toBeNull()
+    expect(datesAsked()).toEqual(['2026-06-30'])
+
+    // Nothing to write at all: nothing asked.
+    periodStatus.mockClear()
+    yearReads = [[]]
+    vi.mocked(previewCurrencyRevaluation).mockResolvedValueOnce({ ...preview, items: [], lines: [] } as never)
+    expect(await executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1')).toBeNull()
+    expect(datesAsked()).toEqual([])
+  })
+
+  it('a refused run posts nothing: a date it writes on behind the lock date, or in a closed year', async () => {
+    // The revaluation stornoed by hand before the books were locked through the month end.
+    yearReads = [[june('reversed'), juneReversal('posted')]]
+    periodStatus.mockImplementation(async (_sb, _company, date) =>
+      date <= '2026-06-30'
+        ? { period_id: 'period-1', status: 'locked', lock_date: '2026-06-30' }
+        : { period_id: 'period-1', status: 'open', lock_date: null },
+    )
+    const locked = await executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1').catch(
+      (error: unknown) => error,
+    )
+    expect(locked).toBeInstanceOf(TargetPeriodLockedError)
+    expect(locked).toMatchObject({ date: '2026-06-30', lockDate: '2026-06-30' })
+
+    periodStatus.mockResolvedValue({ period_id: 'period-1', status: 'closed', lock_date: null })
+    await expect(executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1'))
+      .rejects.toBeInstanceOf(TargetPeriodClosedError)
+
+    // The återföring left alone, on its open date, is not stornoed first.
+    expect(reverse).not.toHaveBeenCalled()
+    expect(draft).not.toHaveBeenCalled()
+    expect(commit).not.toHaveBeenCalled()
   })
 })

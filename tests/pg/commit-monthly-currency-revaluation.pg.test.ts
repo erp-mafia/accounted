@@ -5,7 +5,7 @@ import { getClient, getPool, runAsServiceRole, withUserContext } from './setup'
 import { insertAuthUser, seedCompany } from './fixtures'
 
 /**
- * Migration 20261210003217: a month end's currency revaluation and its
+ * Migration 20261210021500: a month end's currency revaluation and its
  * återföring of the next day are posted together, once per month end.
  *
  * The monthly revaluation (lib/bookkeeping/currency-revaluation-monthly.ts)

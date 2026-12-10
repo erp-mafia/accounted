@@ -468,7 +468,10 @@ describe('a month end\'s revaluation and its återföring in the same year', () 
       sb, COMPANY, USER, await readYearRevaluations(sb, COMPANY, FY_2025.id), { on: '2025-07-15' },
     )
     expect(onJuly15).toEqual([june.reversal.id])
-    expect(vi.mocked(reverseEntry)).toHaveBeenCalledWith(sb, COMPANY, USER, june.reversal.id, '2025-07-15')
+    // The one storno of a half off its own date: the engine's monthEndPairRepair.
+    expect(vi.mocked(reverseEntry)).toHaveBeenCalledWith(sb, COMPANY, USER, june.reversal.id, '2025-07-15', {
+      monthEndPairRepair: true,
+    })
 
     // A month end booked again: July's pair only, its storno on its own date.
     vi.mocked(reverseEntry).mockClear()

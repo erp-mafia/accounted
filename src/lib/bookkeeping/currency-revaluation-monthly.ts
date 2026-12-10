@@ -3,7 +3,13 @@ import { addDaysIso } from '@/lib/dates/iso'
 import { postingPort } from '@/lib/posting/port'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { cancelDraftEntry } from '@/lib/bookkeeping/engine'
-import { BookkeepingDatabaseError, MonthlyCurrencyRevaluationExistsError } from '@/lib/bookkeeping/errors'
+import {
+  BookkeepingDatabaseError,
+  MonthlyCurrencyRevaluationExistsError,
+  TargetPeriodClosedError,
+  TargetPeriodLockedError,
+} from '@/lib/bookkeeping/errors'
+import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-status'
 import { createLogger } from '@/lib/logger'
 import type { JournalEntry } from '@/types'
 import {
@@ -62,8 +68,10 @@ const log = createLogger('bookkeeping.currency-revaluation-monthly')
  * own date, before the month end is booked again; and by the year's
  * revaluation, on the balansdag, before the balansdag is valued. A pair
  * stornoed whole leaves the month end free to be booked again. Either door
- * stornoes only once nothing is left to refuse on: a refused run posts
- * nothing.
+ * stornoes only once nothing is left to refuse on, here also every date the
+ * run writes on: a refused run posts nothing. A half is never corrected on
+ * its own (MonthlyRevaluationCorrectionRefusedError), and a storno of one by
+ * hand keeps its own date (MonthlyRevaluationStornoRefusedError).
  *
  * The balansdag itself is refused here: the year-end close values it and
  * keeps it (ÅRL 4 kap. 13 §).
@@ -143,10 +151,19 @@ export async function executeMonthlyCurrencyRevaluation(
   const preview = await previewCurrencyRevaluation(supabase, companyId, monthEnd, { scope, cashAccounts: false })
   if (preview.missingClosingRates.length > 0) throw new ClosingRateUnavailableError(preview.missingClosingRates)
 
+  // Every date the run writes on takes a write before anything is posted, so
+  // a refused run posts nothing: the storno of the half left alone, on its
+  // own date, and the new pair, on the month end and the day after.
+  const booksPair = preview.items.length > 0 && preview.lines.length > 0
+  await assertRunDatesTakeWrites(supabase, companyId, [
+    ...year.filter((row) => leftAlone.has(row.id)).map((row) => row.entry_date),
+    ...(booksPair ? [monthEnd, addDaysIso(monthEnd, 1)] : []),
+  ])
+
   // Nothing left to refuse on: the half left alone goes, on its own date,
   // also when nothing is open to value.
   await stornoMonthEndHalvesLeftStanding(supabase, companyId, userId, year, { monthEnd })
-  if (preview.items.length === 0 || preview.lines.length === 0) return null
+  if (!booksPair) return null
 
   const linkBasis = linkBasisColumns('user_created')
   const revaluationDraft = await postingPort.draftJournalEntry({
@@ -217,6 +234,21 @@ export async function executeMonthlyCurrencyRevaluation(
   } catch (err) {
     if (err instanceof MonthlyCurrencyRevaluationExistsError) throw monthEndBooked(monthEnd)
     throw err
+  }
+}
+
+/**
+ * Refuses the run when a date it writes on takes no write: behind the company
+ * lock date or in a locked or closed year (resolvePeriodStatusForDate, the
+ * two layers the triggers enforce, failing closed). Asked before the run's
+ * first write, so a refused run posts nothing; answered as a storno's or a
+ * correction's target date is.
+ */
+async function assertRunDatesTakeWrites(supabase: SupabaseClient, companyId: string, dates: string[]): Promise<void> {
+  for (const date of [...new Set(dates)].sort()) {
+    const status = await resolvePeriodStatusForDate(supabase, companyId, date)
+    if (status.status === 'closed') throw new TargetPeriodClosedError(date)
+    if (status.status === 'locked') throw new TargetPeriodLockedError(date, status.lock_date)
   }
 }
 

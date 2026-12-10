@@ -14,7 +14,10 @@
  * stornoed when the month end is booked again, or by the year's revaluation
  * on the balansdag, so monetary items stand at the balansdag rate (BFNAR
  * 2012:1 punkt 30.3; BFNAR 2016:10 punkt 13.5 and 17.8). Only the paired door
- * posts the pair's drafts: the ordinary commit refuses them.
+ * posts the pair's drafts: the ordinary commit refuses them. A half is undone
+ * only whole, by a storno on its own date and the month end run again: a
+ * rättelse of it is refused, and a storno of it while the pair cannot be
+ * booked again; a refused run posts nothing.
  *
  * Riksbanken is the one thing faked: the month end's rate is set here.
  */
@@ -40,7 +43,16 @@ import {
   MonthlyRevaluationError,
 } from '@/lib/bookkeeping/currency-revaluation-monthly'
 import { commitEntry, reverseEntry } from '@/lib/bookkeeping/engine'
-import { MonthlyRevaluationPostedInPairError } from '@/lib/bookkeeping/errors'
+import {
+  MonthlyRevaluationCorrectionRefusedError,
+  MonthlyRevaluationPostedInPairError,
+  MonthlyRevaluationStornoRefusedError,
+  TargetPeriodLockedError,
+} from '@/lib/bookkeeping/errors'
+import { correctEntry, recordateEntry } from '@/lib/core/bookkeeping/storno-service'
+import { correctJournalEntryMetadata, strikeJournalEntryLines } from '@/lib/core/bookkeeping/journal-entry-corrections'
+import { createLogger } from '@/lib/logger'
+import type { OperationContext } from '@/lib/operations/types'
 import { whenInitialized } from '@/lib/initialized'
 import { insertFiscalPeriod, seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
@@ -142,6 +154,32 @@ async function balance(companyId: string, account: string, through = '2026-12-31
 /** The storno that turns `entryId` back, as the engine posted it. */
 async function stornoOf(companyId: string, entryId: string): Promise<EntryRow | undefined> {
   return (await ledger(companyId)).find((entry) => entry.reverses_id === entryId)
+}
+
+async function setLockDate(companyId: string, date: string): Promise<void> {
+  await getPool().query(`UPDATE public.company_settings SET bookkeeping_locked_through = $2 WHERE company_id = $1`, [
+    companyId,
+    date,
+  ])
+}
+
+/** The voucher numbers drawn in series A of 2026: a refusal draws none. */
+async function lastVoucherNumber(seed: Seeded): Promise<number> {
+  const { rows } = await getPool().query<{ last_number: number }>(
+    `SELECT last_number FROM public.voucher_sequences
+      WHERE company_id = $1 AND fiscal_period_id = $2 AND voucher_series = 'A'`,
+    [seed.companyId, seed.fiscalPeriodId],
+  )
+  return rows[0]?.last_number ?? 0
+}
+
+/** The id of the verifikat's 3960 line. */
+async function resultLineId(entryId: string): Promise<string> {
+  const { rows } = await getPool().query<{ id: string }>(
+    `SELECT id FROM public.journal_entry_lines WHERE journal_entry_id = $1 AND account_number = '3960'`,
+    [entryId],
+  )
+  return rows[0]!.id
 }
 
 /** The year-end close's steps 2 and 2a for 2026, with 2027 as the next year. */
@@ -473,5 +511,147 @@ describe('the monthly currency revaluation, over a real PostgREST', () => {
     expect(byDate(await ledger(seed.companyId, ['draft'])).map((e) => e.id)).toEqual(drafts.map((e) => e.id))
     const rerun = await executeMonthlyCurrencyRevaluation(client, seed.companyId, seed.fiscalPeriodId, MONTH_END, seed.userId)
     expect([rerun?.entry.voucher_number, rerun?.reversal.voucher_number]).toEqual([1, 2])
+  })
+  it('a rättelse of either half is refused, by storno and inside the verifikat alike, and nothing is written', async () => {
+    const seed = await companyWithEuroInvoice()
+    const client = createToolPgClient()
+    const june = await executeMonthlyCurrencyRevaluation(client, seed.companyId, seed.fiscalPeriodId, MONTH_END, seed.userId)
+    const before = await ledger(seed.companyId)
+    const ctx = { supabase: client, companyId: seed.companyId, userId: seed.userId, log: createLogger('tool-pg') } as OperationContext
+
+    for (const half of [june!.entry, june!.reversal]) {
+      // Storno and a corrected verifikat, and storno and the same lines on another date.
+      const corrected = [
+        { account_number: '1510', debit_amount: 600, credit_amount: 0 },
+        { account_number: '3960', debit_amount: 0, credit_amount: 600 },
+      ]
+      const correction = await correctEntry(client, seed.companyId, seed.userId, half.id, corrected).catch((e: unknown) => e)
+      expect(correction).toBeInstanceOf(MonthlyRevaluationCorrectionRefusedError)
+      expect(correction).toMatchObject({ code: 'FX_MONTHLY_REVALUATION_CORRECTION_REFUSED', journalEntryId: half.id })
+      await expect(recordateEntry(client, seed.companyId, seed.userId, half.id, '2026-07-15')).rejects.toBeInstanceOf(
+        MonthlyRevaluationCorrectionRefusedError,
+      )
+
+      // Inside the verifikat: its lines, and its date (correct_entry_lines_inline, correct_entry_metadata).
+      const strike = await strikeJournalEntryLines(ctx, half.id, {
+        strike_line_ids: [await resultLineId(half.id)],
+        lines: [{ account_number: '3960', debit_amount: 0, credit_amount: 0.01 }],
+      })
+      expect(strike).toMatchObject({ ok: false, code: 'FX_MONTHLY_REVALUATION_CORRECTION_REFUSED' })
+      const redate = await correctJournalEntryMetadata(ctx, half.id, { entry_date: '2026-07-15' })
+      expect(redate).toMatchObject({ ok: false, code: 'FX_MONTHLY_REVALUATION_CORRECTION_REFUSED' })
+
+      // A storno dated another day than its own.
+      const offDate = await reverseEntry(client, seed.companyId, seed.userId, half.id, '2026-07-15').catch((e: unknown) => e)
+      expect(offDate).toBeInstanceOf(MonthlyRevaluationStornoRefusedError)
+      expect(offDate).toMatchObject({ reason: 'own_date_only', date: '2026-07-15' })
+    }
+
+    // Nothing written: the pair as it was, no rättelse logged, no number drawn.
+    expect(await ledger(seed.companyId)).toEqual(before)
+    expect(await ledger(seed.companyId, ['draft'])).toEqual([])
+    const { rows: log } = await getPool().query(
+      `SELECT id FROM public.journal_entry_rattelse_log WHERE journal_entry_id = ANY($1)`,
+      [[june!.entry.id, june!.reversal.id]],
+    )
+    expect(log).toEqual([])
+    expect(await lastVoucherNumber(seed)).toBe(2)
+
+    // A text rättelse changes no amount and no date: it goes through.
+    const text = await correctJournalEntryMetadata(ctx, june!.reversal.id, { description: 'Återföring, rättad text' })
+    expect(text).toMatchObject({ ok: true })
+  })
+
+  it("a revaluation on a month end that no återföring turns back, as the year's revaluation run on a mid-year date posts it, is corrected as before", async () => {
+    const seed = await companyWithEuroInvoice()
+    const client = createToolPgClient()
+    // The year's revaluation on a mid-year date (v1 as_of_date, MCP closing_date): no monthly option needed.
+    await getPool().query(`UPDATE public.company_settings SET fx_revaluation_monthly = false WHERE company_id = $1`, [seed.companyId])
+    const alone = await executeCurrencyRevaluation(client, seed.companyId, MONTH_END, seed.fiscalPeriodId, seed.userId)
+    const ctx = { supabase: client, companyId: seed.companyId, userId: seed.userId, log: createLogger('tool-pg') } as OperationContext
+
+    const strike = await strikeJournalEntryLines(ctx, alone!.entry.id, {
+      strike_line_ids: [await resultLineId(alone!.entry.id)],
+      lines: [{ account_number: '3960', debit_amount: 0, credit_amount: 600 }, { account_number: '1510', debit_amount: 0, credit_amount: 25 }],
+    })
+    expect(strike).toMatchObject({ ok: true })
+    const redate = await correctJournalEntryMetadata(ctx, alone!.entry.id, { entry_date: '2026-06-29' })
+    expect(redate).toMatchObject({ ok: true })
+    const { reversal, corrected } = await correctEntry(client, seed.companyId, seed.userId, alone!.entry.id, [
+      { account_number: '1510', debit_amount: 600, credit_amount: 0 },
+      { account_number: '3960', debit_amount: 0, credit_amount: 600 },
+    ])
+    expect(reversal).toMatchObject({ entry_date: '2026-06-29', status: 'posted' })
+    expect(corrected).toMatchObject({ source_type: 'correction', status: 'posted' })
+  })
+
+  it("a half behind a lock: its storno is refused with nothing posted, the pair stands whole and the balansdag is valued at 1 000 kr", async () => {
+    const seed = await companyWithEuroInvoice()
+    const client = createToolPgClient()
+    const june = await executeMonthlyCurrencyRevaluation(client, seed.companyId, seed.fiscalPeriodId, MONTH_END, seed.userId)
+    // The company locks its books through the month end: the revaluation is behind the lock, its återföring is not.
+    await setLockDate(seed.companyId, MONTH_END)
+    const before = await ledger(seed.companyId)
+
+    // The revaluation on its own date, behind the lock.
+    await expect(reverseEntry(client, seed.companyId, seed.userId, june!.entry.id)).rejects.toBeInstanceOf(
+      TargetPeriodLockedError,
+    )
+    // Nor moved past the lock.
+    const moved = await reverseEntry(client, seed.companyId, seed.userId, june!.entry.id, '2026-07-15').catch((e: unknown) => e)
+    expect(moved).toMatchObject({ code: 'FX_MONTHLY_REVALUATION_STORNO_REFUSED', reason: 'own_date_only' })
+    await expect(correctEntry(client, seed.companyId, seed.userId, june!.entry.id, [
+      { account_number: '1510', debit_amount: 600, credit_amount: 0 },
+      { account_number: '3960', debit_amount: 0, credit_amount: 600 },
+    ])).rejects.toBeInstanceOf(MonthlyRevaluationCorrectionRefusedError)
+    // Its återföring, on an open date, while the revaluation it turns back stands behind the lock.
+    const reversal = await reverseEntry(client, seed.companyId, seed.userId, june!.reversal.id).catch((e: unknown) => e)
+    expect(reversal).toBeInstanceOf(MonthlyRevaluationStornoRefusedError)
+    expect(reversal).toMatchObject({ reason: 'month_end_locked', entryDate: NEXT_DAY, date: MONTH_END })
+
+    // Nothing posted, no draft, no number drawn.
+    expect(await ledger(seed.companyId)).toEqual(before)
+    expect(await ledger(seed.companyId, ['draft'])).toEqual([])
+    expect(await lastVoucherNumber(seed)).toBe(2)
+
+    // The pair stands whole and nets to zero across the month end; the close
+    // values the balansdag alone: 1 250 EUR at 11,80 against 11,00 (BFNAR
+    // 2012:1 punkt 30.3; BFNAR 2016:10 punkterna 13.5 and 17.8).
+    expect(await balance(seed.companyId, '1510', MONTH_END)).toBe(625)
+    expect(await balance(seed.companyId, '1510', NEXT_DAY)).toBe(0)
+    const { synced } = await closeYear(client, seed)
+    expect(await balance(seed.companyId, '1510')).toBe(1000)
+    expect(await balance(seed.companyId, '3960')).toBe(-1000)
+    expect(synced.stornoed).toEqual([])
+    expect(await stornoOf(seed.companyId, june!.entry.id)).toBeUndefined()
+    expect(await stornoOf(seed.companyId, june!.reversal.id)).toBeUndefined()
+  })
+
+  it('a refused run posts nothing: the storno of the half left alone waits for every date the run writes on', async () => {
+    const seed = await companyWithEuroInvoice()
+    const client = createToolPgClient()
+    const june = await executeMonthlyCurrencyRevaluation(client, seed.companyId, seed.fiscalPeriodId, MONTH_END, seed.userId)
+    // The revaluation stornoed by hand while the month was open, then the books locked through the month end.
+    await reverseEntry(client, seed.companyId, seed.userId, june!.entry.id)
+    await setLockDate(seed.companyId, MONTH_END)
+    const before = await ledger(seed.companyId)
+    const numbers = await lastVoucherNumber(seed)
+
+    const refused = await executeMonthlyCurrencyRevaluation(client, seed.companyId, seed.fiscalPeriodId, MONTH_END, seed.userId).catch(
+      (e: unknown) => e,
+    )
+    expect(refused).toBeInstanceOf(TargetPeriodLockedError)
+    expect(refused).toMatchObject({ code: 'TARGET_PERIOD_LOCKED', date: MONTH_END })
+
+    // The återföring left alone is not stornoed on its open date first: nothing posted, no draft, no number.
+    expect(await ledger(seed.companyId)).toEqual(before)
+    expect(await stornoOf(seed.companyId, june!.reversal.id)).toBeUndefined()
+    expect(await ledger(seed.companyId, ['draft'])).toEqual([])
+    expect(await lastVoucherNumber(seed)).toBe(numbers)
+
+    // The close stornoes it on the balansdag and values the balansdag at 1 000 kr.
+    await closeYear(client, seed)
+    expect(await stornoOf(seed.companyId, june!.reversal.id)).toMatchObject({ entry_date: '2026-12-31' })
+    expect(await balance(seed.companyId, '1510')).toBe(1000)
   })
 })

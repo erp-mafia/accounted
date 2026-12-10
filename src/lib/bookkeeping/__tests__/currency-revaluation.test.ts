@@ -1015,7 +1015,9 @@ describe('currency-revaluation', () => {
         const result = await executeCurrencyRevaluation(supabase, 'company-1', '2024-12-31', 'period-1')
 
         expect(mockedReverseEntry).toHaveBeenCalledOnce()
-        expect(mockedReverseEntry).toHaveBeenCalledWith(supabase, 'company-1', 'company-1', 'june-reversal', '2024-12-31')
+        expect(mockedReverseEntry).toHaveBeenCalledWith(supabase, 'company-1', 'company-1', 'june-reversal', '2024-12-31', {
+          monthEndPairRepair: true,
+        })
         expect(mockedReverseEntry.mock.invocationCallOrder[0]).toBeLessThan(mockedCreateEntry.mock.invocationCallOrder[0]!)
         expect(result?.preview.netEffect).toBe(500)
       })
@@ -1033,7 +1035,9 @@ describe('currency-revaluation', () => {
         const result = await executeCurrencyRevaluation(supabase, 'company-1', '2024-12-31', 'period-1', 'user-1')
 
         expect(mockedReverseEntry).toHaveBeenCalledOnce()
-        expect(mockedReverseEntry).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', 'june', '2024-12-31')
+        expect(mockedReverseEntry).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', 'june', '2024-12-31', {
+          monthEndPairRepair: true,
+        })
         expect(mockedCreateEntry).toHaveBeenCalledOnce()
         expect(result).not.toBeNull()
       })
@@ -1048,7 +1052,9 @@ describe('currency-revaluation', () => {
         })
 
         expect(await executeCurrencyRevaluation(supabase, 'company-1', '2024-12-31', 'period-1')).toBeNull()
-        expect(mockedReverseEntry).toHaveBeenCalledWith(supabase, 'company-1', 'company-1', 'june-reversal', '2024-12-31')
+        expect(mockedReverseEntry).toHaveBeenCalledWith(supabase, 'company-1', 'company-1', 'june-reversal', '2024-12-31', {
+          monthEndPairRepair: true,
+        })
         expect(mockedCreateEntry).not.toHaveBeenCalled()
       })
 

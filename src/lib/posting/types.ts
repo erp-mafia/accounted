@@ -193,13 +193,15 @@ export interface ReverseJournalEntryRequest {
    * reverseEntry's own options, handed to it unchanged (collectionsRebook:
    * lib/collections/rebook.ts only; salaryRunCorrection:
    * lib/salary/correct-run.ts only; expenseClaimRemoval: deleteExpenseClaim
-   * in lib/expenses/expense-claims-service.ts only).
+   * in lib/expenses/expense-claims-service.ts only; monthEndPairRepair: the
+   * year-end close's stornoMonthEndHalvesLeftStanding only).
    */
   options?: {
     allowDeepChain?: boolean
     collectionsRebook?: boolean
     salaryRunCorrection?: boolean
     expenseClaimRemoval?: boolean
+    monthEndPairRepair?: boolean
   }
   /** What the storno is to the event; 'reversal' when absent. */
   role?: Extract<BusinessEventEntryRole, 'reversal' | 'correction'>
@@ -398,6 +400,7 @@ export interface PostingAdapter {
       collectionsRebook?: boolean
       salaryRunCorrection?: boolean
       expenseClaimRemoval?: boolean
+      monthEndPairRepair?: boolean
     }
     businessEvent?: BusinessEventLink
   }): Promise<JournalEntry>

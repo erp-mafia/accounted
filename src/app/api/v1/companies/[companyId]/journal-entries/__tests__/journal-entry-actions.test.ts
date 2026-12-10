@@ -1631,3 +1631,131 @@ describe('GET /journal-entries/:id/rattelse-log', () => {
     expect(client.calls).toContainEqual({ table: 'journal_entry_rattelse_log', method: 'eq', args: ['company_id', COMPANY_ID] })
   })
 })
+
+// Half of a month end's currency revaluation pair is undone only whole: the
+// inline rättelse functions refuse its lines and a new date of it (migration
+// 20261210021600) and every door answers FX_MONTHLY_REVALUATION_CORRECTION_REFUSED
+// naming the verifikat, as correctEntry does. Its text is still corrected.
+describe("inline rättelse of half of a month end's currency revaluation pair", () => {
+  const metadata = (body: unknown, query = '') =>
+    correctMetadata(
+      request(`${BASE}/${ENTRY_ID}/correct-metadata${query}`, { method: 'POST', body: JSON.stringify(body) }),
+      entryParams,
+    )
+  const strike = (body: unknown, query = '') =>
+    strikeLines(
+      request(`${BASE}/${ENTRY_ID}/strike-lines${query}`, { method: 'POST', body: JSON.stringify(body) }),
+      entryParams,
+    )
+  const SWAP = { strike_line_ids: [LINE_A], lines: [{ account_number: '5420', debit_amount: 500, credit_amount: 0 }] }
+  const REVALUATION = {
+    ...POSTED,
+    description: 'Omvärdering utländsk valuta 2026-06-30 (månadsskifte)',
+    entry_date: '2026-06-30',
+    source_type: 'currency_revaluation',
+    source_id: null,
+  }
+  const TURN_BACK = {
+    ...REVALUATION,
+    description: 'Återföring omvärdering utländsk valuta 2026-06-30 (månadsskifte)',
+    entry_date: '2026-07-01',
+    source_id: OTHER_ENTRY,
+  }
+  const PAIR_REFUSAL = {
+    code: 'P0001',
+    message:
+      'Valutaomvärderingen per månadsskifte och dess återföring rättas inte var för sig. Makulera verifikatet på sitt eget datum och omvärdera per månadsskiftet igen.',
+    hint: 'fx_monthly_revaluation_pair',
+    details: ENTRY_ID,
+  }
+  /** The verifikat, no storno of it, then the återföring that turns a revaluation back. */
+  const previewTables = (entry: Record<string, unknown>, turnBack: unknown[] = [{ id: OTHER_ENTRY }]) =>
+    strikePreviewTables({
+      journal_entries: [{ data: entry, error: null }, { data: [], error: null }, { data: turnBack, error: null }],
+    })
+
+  it.each([
+    ['correct-metadata', 'correct_entry_metadata', () => metadata({ entry_date: '2026-06-29' })],
+    ['strike-lines', 'correct_entry_lines_inline', () => strike(SWAP)],
+  ])('%s: 409 FX_MONTHLY_REVALUATION_CORRECTION_REFUSED naming the verifikat when the RPC refuses it', async (_door, rpc, send) => {
+    mockServiceClient.mockReturnValue(makeClient({ company_members: OWNER, [`rpc:${rpc}`]: { data: null, error: PAIR_REFUSAL } }))
+    const res = await send()
+    expect(res.status).toBe(409)
+    const body = await res.json()
+    expect(body.error.code).toBe('FX_MONTHLY_REVALUATION_CORRECTION_REFUSED')
+    expect(body.error.details).toEqual({ journal_entry_id: ENTRY_ID })
+    expect(body.error.message).toMatch(/omvärdera per månadsskiftet igen/)
+  })
+
+  it.each([
+    ['its revaluation', REVALUATION, '2026-06-29'],
+    ['its återföring', TURN_BACK, '2026-07-02'],
+  ])('correct-metadata dry run: a new date of %s is refused the same way, writing nothing', async (_half, entry, newDate) => {
+    const client = makeClient(previewTables(entry))
+    mockServiceClient.mockReturnValue(client)
+    const res = await metadata({ entry_date: newDate }, '?dry_run=true')
+    expect(res.status).toBe(409)
+    const body = await res.json()
+    expect(body.error.code).toBe('FX_MONTHLY_REVALUATION_CORRECTION_REFUSED')
+    expect(body.error.details).toEqual({ journal_entry_id: ENTRY_ID })
+    expect(wrote(client)).toBe(false)
+  })
+
+  it('correct-metadata dry run: its text alone is previewed', async () => {
+    mockServiceClient.mockReturnValue(makeClient(previewTables(REVALUATION)))
+    const res = await metadata({ description: 'Omvärdering kundfordringar i euro 2026-06-30' }, '?dry_run=true')
+    expect(res.status).toBe(200)
+    expect((await res.json()).data.preview).toMatchObject({ changed: true, new_entry_date: '2026-06-30' })
+  })
+
+  it.each([
+    ['its revaluation', REVALUATION],
+    ['its återföring', TURN_BACK],
+  ])('strike-lines dry run: %s is refused before any line is read, writing nothing', async (_half, entry) => {
+    const client = makeClient(previewTables(entry))
+    mockServiceClient.mockReturnValue(client)
+    const res = await strike(SWAP, '?dry_run=true')
+    expect(res.status).toBe(409)
+    const body = await res.json()
+    expect(body.error.code).toBe('FX_MONTHLY_REVALUATION_CORRECTION_REFUSED')
+    expect(body.error.details).toEqual({ journal_entry_id: ENTRY_ID })
+    expect(client.calls.some((c) => c.table === 'journal_entry_lines')).toBe(false)
+    expect(wrote(client)).toBe(false)
+  })
+
+  it("both dry runs: a revaluation on a month end that no återföring turns back is previewed as before (the year's revaluation run on a mid-year date)", async () => {
+    mockServiceClient.mockReturnValue(makeClient(previewTables(REVALUATION, [])))
+    const moved = await metadata({ entry_date: '2026-06-29' }, '?dry_run=true')
+    expect(moved.status).toBe(200)
+    expect((await moved.json()).data.preview).toMatchObject({ changed: true, new_entry_date: '2026-06-29' })
+
+    mockServiceClient.mockReturnValue(makeClient(previewTables(REVALUATION, [])))
+    const struck = await strike(SWAP, '?dry_run=true')
+    expect(struck.status).toBe(200)
+    expect((await struck.json()).data.preview.struck_lines).toEqual([expect.objectContaining({ id: LINE_A })])
+  })
+
+  it('both dry runs fail closed when the återföring cannot be read', async () => {
+    const failing = () =>
+      makeClient(
+        strikePreviewTables({
+          journal_entries: [
+            { data: REVALUATION, error: null },
+            { data: [], error: null },
+            { data: null, error: { code: '08006', message: 'connection reset' } },
+          ],
+        }),
+      )
+    mockServiceClient.mockReturnValue(failing())
+    expect((await (await metadata({ entry_date: '2026-06-29' }, '?dry_run=true')).json()).error.code).toBe('JOURNAL_RATTELSE_FAILED')
+    mockServiceClient.mockReturnValue(failing())
+    expect((await (await strike(SWAP, '?dry_run=true')).json()).error.code).toBe('JOURNAL_RATTELSE_FAILED')
+  })
+
+  it('strike-lines dry run: a currency revaluation of another shape is previewed as before', async () => {
+    mockServiceClient.mockReturnValue(makeClient(previewTables({ ...REVALUATION, entry_date: '2026-06-15' })))
+    const res = await strike(SWAP, '?dry_run=true')
+    expect(res.status).toBe(200)
+    expect((await res.json()).data.preview.struck_lines).toEqual([expect.objectContaining({ id: LINE_A })])
+  })
+})

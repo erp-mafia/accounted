@@ -40,6 +40,7 @@ import {
   AccruedIncomePeriodLockedError,
   DeferralPeriodPastError,
   deferralPeriodPastDetails,
+  monthlyRevaluationStornoRefusedDetails,
   BookkeepingDatabaseError,
   CannotCancelNonDraftError,
   CannotEditNonDraftError,
@@ -83,7 +84,9 @@ import {
   TransactionLinesNotBalancedError,
   UnattendedCommitLimitExceededError,
   AccrualDraftPostedByScheduleError,
+  MonthlyRevaluationCorrectionRefusedError,
   MonthlyRevaluationPostedInPairError,
+  MonthlyRevaluationStornoRefusedError,
   BookingReviewRequiredError,
   BookingReviewLimitError,
   isBookkeepingError,
@@ -808,8 +811,11 @@ export function extractBookkeepingDetails(err: unknown): { code: string; details
   if (err instanceof AccrualDraftPostedByScheduleError) {
     return { code: err.code, ...(err.journalEntryId ? { details: { journal_entry_id: err.journalEntryId } } : {}) }
   }
-  if (err instanceof MonthlyRevaluationPostedInPairError) {
+  if (err instanceof MonthlyRevaluationPostedInPairError || err instanceof MonthlyRevaluationCorrectionRefusedError) {
     return { code: err.code, details: { journal_entry_id: err.journalEntryId } }
+  }
+  if (err instanceof MonthlyRevaluationStornoRefusedError) {
+    return { code: err.code, details: monthlyRevaluationStornoRefusedDetails(err) }
   }
   if (err instanceof BookingReviewLimitError) {
     return { code: err.code, details: { amount_sek: err.amountSek, limit_sek: err.limitSek } }

@@ -5239,6 +5239,34 @@ const FX: Record<string, StructuredErrorEntry> = {
         'Do not commit, edit or copy this draft: nothing was posted. Delete it, and its other half if one is left, then run the month-end revaluation for that month end again; it drafts both and posts them together.',
     },
   },
+  // A rättelse of half of a month end's pair: the pair is undone only whole
+  // (lib/bookkeeping/errors.ts, MonthlyRevaluationCorrectionRefusedError).
+  FX_MONTHLY_REVALUATION_CORRECTION_REFUSED: {
+    httpStatus: 409,
+    message_sv:
+      'Valutaomvärderingen per månadsskifte och dess återföring rättas inte var för sig: de tar ut varandra över månadsskiftet. Makulera verifikatet på sitt eget datum och omvärdera per månadsskiftet igen under Inställningar, Bokföring, så bokförs ett nytt par.',
+    message_en:
+      'A month-end currency revaluation and its återföring are not corrected one at a time: they net to zero across the month end. Reverse the verifikat on its own date and run the month-end revaluation again under Settings, Bookkeeping, which books a new pair.',
+    retryable: false,
+    remediation: {
+      description:
+        'Nothing was written. Reverse the verifikat with no reversal_date (its own date) while that date is open, then run the month-end revaluation for that month end again: it reverses the other half on its own date and books a new pair. Behind the lock date or in a locked or closed year the pair stands whole and nets to zero across the month end.',
+    },
+  },
+  // A storno of half of a month end's pair the monthly revaluation could not
+  // follow (MonthlyRevaluationStornoRefusedError): details.reason.
+  FX_MONTHLY_REVALUATION_STORNO_REFUSED: {
+    httpStatus: 409,
+    message_sv:
+      'Valutaomvärderingen per månadsskifte och dess återföring makuleras bara på sitt eget datum och bara medan månadsskiftet är öppet, så att månaden kan omvärderas igen. Annars står paret kvar och tar ut varandra över månadsskiftet.',
+    message_en:
+      'A month-end currency revaluation and its återföring are reversed only on their own dates and only while the month end is open, so the month can be revalued again. Otherwise the pair stands and nets to zero across the month end.',
+    retryable: false,
+    remediation: {
+      description:
+        'Nothing was written. details.reason own_date_only: reverse it with no reversal_date, on its own date (details.entry_date), then run the month-end revaluation for that month end again. month_end_locked: the month end (details.month_end) is behind the lock date or in a locked or closed year, so the pair stands whole and needs nothing.',
+    },
+  },
   FX_MONTHLY_REVALUATION_NO_PERIOD: {
     httpStatus: 404,
     message_sv: 'Inget räkenskapsår omfattar det valda månadsskiftet.',
