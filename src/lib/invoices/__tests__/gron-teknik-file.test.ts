@@ -120,6 +120,8 @@ describe('buildGronTeknikFile', () => {
         kostnad: 20000,
         betalt_belopp: 10000,
         begart_belopp: 10000,
+        // Before 2027-01-01 the V1 file states no answers.
+        answers: null,
       },
     ])
   })
@@ -184,6 +186,8 @@ describe('buildGronTeknikFile', () => {
       utforare: UTFORARE,
       invoices: [gronInvoice(), later],
       today: '2027-01-10',
+      // A begäran made in 2027 carries the two answers for each invoice.
+      answers: ['invoice-1', 'invoice-2'].map((id) => ({ invoice_id: id, underentreprenor: false, bemanningsforetag: false })),
     })
     expect(result.arenden.map((a) => a.invoice_id)).toEqual(['invoice-1'])
     expect(result.blockers).toEqual([expect.objectContaining({ invoice_id: 'invoice-2', code: 'MIXED_PAYMENT_YEARS' })])
@@ -211,5 +215,101 @@ describe('buildGronTeknikFile', () => {
     const late = gronInvoice({ paid_at: '2025-06-01T09:00:00Z' })
     const result = buildGronTeknikFile({ name: 'GT', utforare: UTFORARE, invoices: [late], today: '2026-02-03' })
     expect(result.warnings).toEqual([expect.stringMatching(/^Faktura 123456: Betalningen \(2025-06-01\) har passerat/)])
+  })
+})
+
+/**
+ * From 2027-01-01 the file is Begaran.xsd V1.1 (skattered/begaran/1.1), as
+ * Skatteverket's example Gronteknik_V1.1.xml: the V1 ärende with
+ * Underentreprenor and Bemanningsforetag last, both mandatory (lag 2020:1066
+ * 9 § 7 as worded by SFS 2026:1906).
+ */
+describe('buildGronTeknikFile: Begaran.xsd V1.1 from 2027-01-01', () => {
+  const V11_DAY = '2027-01-04'
+  const answered = (underentreprenor: boolean, bemanningsforetag: boolean) => [
+    { invoice_id: 'invoice-1', underentreprenor, bemanningsforetag },
+  ]
+
+  it('states the two answers last in the ärende, under the V1.1 namespace', () => {
+    const result = buildGronTeknikFile({
+      name: 'GrönTeknik',
+      utforare: UTFORARE,
+      invoices: [gronInvoice()],
+      today: V11_DAY,
+      answers: answered(true, false),
+    })
+
+    expect(result.blockers).toEqual([])
+    expect(result.xml).toBe(
+      [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<Begaran xmlns="http://xmls.skatteverket.se/se/skatteverket/skattered/begaran/1.1">',
+        '\t<NamnPaBegaran>GrönTeknik</NamnPaBegaran>',
+        '\t<TypAvBegaran>GRON_TEKNIK</TypAvBegaran>',
+        `\t<Utforare>${UTFORARE}</Utforare>`,
+        '\t<Arende>',
+        '\t\t<FakturaNr>123456</FakturaNr>',
+        `\t\t<Kopare>${PNR}</Kopare>`,
+        '\t\t<Fastighet>',
+        '\t\t\t<LagenhetsNr>1201</LagenhetsNr>',
+        '\t\t\t<BrfOrgNr>167999000040</BrfOrgNr>',
+        '\t\t</Fastighet>',
+        '\t\t<UtfortArbete>',
+        '\t\t\t<TypAvUtfortArbete>INSTALLATION_LADDPUNKT</TypAvUtfortArbete>',
+        '\t\t\t<AntalTimmar>20</AntalTimmar>',
+        '\t\t\t<Kostnad>20000</Kostnad>',
+        '\t\t</UtfortArbete>',
+        '\t\t<OvrigKostnad>5000</OvrigKostnad>',
+        '\t\t<Betalningsdatum>2026-03-17</Betalningsdatum>',
+        '\t\t<BetaltBelopp>10000</BetaltBelopp>',
+        '\t\t<BegartBelopp>10000</BegartBelopp>',
+        '\t\t<Underentreprenor>true</Underentreprenor>',
+        '\t\t<Bemanningsforetag>false</Bemanningsforetag>',
+        '\t</Arende>',
+        '</Begaran>',
+      ].join('\n'),
+    )
+    expect(result.arenden[0].answers).toEqual({ underentreprenor: true, bemanningsforetag: false })
+  })
+
+  it("states the invoice's answers on each of its ärenden", () => {
+    const solar = line({
+      id: 'item-solar',
+      sort_order: 2,
+      unit_price: 40000,
+      line_total: 40000,
+      vat_amount: 10000,
+      deduction_amount: 7500,
+      labor_hours: 30,
+      work_type: 'INSTALLATION_SOLCELLER',
+    })
+    const result = buildGronTeknikFile({
+      name: 'GT',
+      utforare: UTFORARE,
+      invoices: [gronInvoice({}, [line(), travel(), solar])],
+      today: V11_DAY,
+      answers: answered(false, true),
+    })
+    expect(result.xml?.match(/<Underentreprenor>false<\/Underentreprenor>\n\t\t<Bemanningsforetag>true<\/Bemanningsforetag>\n\t<\/Arende>/g)).toHaveLength(2)
+  })
+
+  it('refuses an invoice without both answers, naming heder och samvete, and makes no file', () => {
+    const result = buildGronTeknikFile({ name: 'GT', utforare: UTFORARE, invoices: [gronInvoice()], today: V11_DAY })
+    expect(result.xml).toBeNull()
+    expect(result.blockers).toEqual([expect.objectContaining({ invoice_id: 'invoice-1', code: 'MISSING_ANSWERS' })])
+    expect(result.blockers[0].message).toContain('heder och samvete')
+  })
+
+  it('states no answers before 2027-01-01, even when given', () => {
+    const result = buildGronTeknikFile({
+      name: 'GT',
+      utforare: UTFORARE,
+      invoices: [gronInvoice()],
+      today: '2026-12-31',
+      answers: answered(true, true),
+    })
+    expect(result.xml).toContain('skattered/begaran/1.0')
+    expect(result.xml).not.toContain('Underentreprenor')
+    expect(result.arenden[0].answers).toBeNull()
   })
 })

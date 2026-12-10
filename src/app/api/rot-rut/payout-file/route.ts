@@ -19,6 +19,12 @@ import { archiveRotRutPayoutFile, createRotRutPayoutRequest } from '@/lib/invoic
  * rejected with per-invoice blockers: a silently thinner file would be a
  * guess about the user's intent.
  *
+ * `answers` carries, per invoice, whether underentreprenörer and
+ * bemanningsföretag have been used. From 2027-01-01 the file is Begaran.xsd
+ * V1.1 and an invoice without both is refused (MISSING_ANSWERS): they are
+ * given on heder och samvete and have no default. Before that day the file
+ * cannot carry them and none are stated.
+ *
  * DELIBERATE: the XML (which embeds buyers' personnummer, as Skatteverkets
  * schema requires) is returned inline. The file only exists to be saved and
  * uploaded manually on skatteverket.se: there is no UI download surface for
@@ -39,6 +45,7 @@ export const POST = withRouteContext(
       type: input.deduction_type,
       invoiceIds: input.invoice_ids,
       name: input.name,
+      answers: input.answers,
     })
 
     if (!result.ok) {
