@@ -281,16 +281,19 @@ export function treeCandidates(companies: readonly MapCompany[], activeCompanyId
   return out.sort((a, b) => Number(b.company_id === activeCompanyId) - Number(a.company_id === activeCompanyId))
 }
 
+interface MembershipCompany {
+  id: string
+  name: string | null
+  org_number: string | null
+  entity_type: string | null
+  team_id: string | null
+  archived_at: string | null
+  provider_company_id: string | number | null
+}
+
+/** PostgREST types a to-one embed as a list when the client has no schema types; one company either way. */
 interface MembershipRow {
-  company: {
-    id: string
-    name: string | null
-    org_number: string | null
-    entity_type: string | null
-    team_id: string | null
-    archived_at: string | null
-    provider_company_id: string | number | null
-  } | null
+  company: MembershipCompany | MembershipCompany[] | null
 }
 
 interface Scope {
@@ -325,8 +328,10 @@ async function loadScope(ctx: GroupMapContext): Promise<Scope> {
   ])
   if (team.error) throw new Error(`companies read failed: ${team.error.message}`)
   const teamRow = team.data as { team_id: string | null; team: { kind: string | null } | null } | null
-  const rows = memberships.map((m) => m.company).filter((c): c is NonNullable<MembershipRow['company']> => Boolean(c) && !c!.archived_at)
-  const toCompany = (c: NonNullable<MembershipRow['company']>): MapCompany => ({
+  const rows = memberships
+    .map((m) => (Array.isArray(m.company) ? m.company[0] ?? null : m.company))
+    .filter((c): c is MembershipCompany => Boolean(c) && !c!.archived_at)
+  const toCompany = (c: MembershipCompany): MapCompany => ({
     id: c.id,
     name: c.name ?? '',
     org_number: c.org_number,
