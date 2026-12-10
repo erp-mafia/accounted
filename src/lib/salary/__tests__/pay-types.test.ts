@@ -7,6 +7,7 @@ import {
   listSalaryPayTypes,
   resolvePayTypeReference,
   updateSalaryPayType,
+  type PayTypeLineFields,
   type SalaryPayTypeRow,
 } from '../pay-types'
 
@@ -226,9 +227,12 @@ describe('resolvePayTypeReference', () => {
   })
 })
 
+/** A line as the commands send it: the pay type fields and the amount fields beside them. */
+type SentLine = PayTypeLineFields & { quantity?: number; amount?: number }
+
 describe('applyPayTypeToLine', () => {
   it('gives the type and fills name, account and price', () => {
-    const result = applyPayTypeToLine({ quantity: 4, amount: 154 }, STORED)
+    const result = applyPayTypeToLine<SentLine>({ quantity: 4, amount: 154 }, STORED)
     expect(result).toEqual({
       ok: true,
       data: {
@@ -252,7 +256,7 @@ describe('applyPayTypeToLine', () => {
   })
 
   it('fills no account or price the pay type has none of', () => {
-    const result = applyPayTypeToLine({ amount: 100 }, { ...STORED, account_number: null, default_unit_price: null })
+    const result = applyPayTypeToLine<SentLine>({ amount: 100 }, { ...STORED, account_number: null, default_unit_price: null })
     expect(result.ok && 'account_number' in result.data).toBe(false)
     expect(result.ok && 'unit_price' in result.data).toBe(false)
   })
