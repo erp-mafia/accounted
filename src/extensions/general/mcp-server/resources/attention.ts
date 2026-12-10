@@ -16,6 +16,7 @@ import {
 } from '@/lib/worklist/categories'
 import { countUnbookedBankTransactions } from '@/lib/transactions/unbooked'
 import { createLogger } from '@/lib/logger'
+import { cannotBeUndone } from '@/lib/pending-operations/risk-tiers'
 import { effectiveInvoiceStatus } from '@/lib/invoices/overdue'
 import { listVoucherGaps } from '@/lib/core/bookkeeping/voucher-gaps'
 import { addDaysIso, todayIsoStockholm, isPastDue } from '@/lib/dates/iso'
@@ -286,14 +287,16 @@ export const attentionResource: McpResource = {
     // ── Pending operations awaiting approval ────────────────────────
     if (pendingOpsCount > 0) {
       const ops = pendingOpsSamples.data ?? []
-      const hasHighRisk = ops.some((o) => o.risk_level === 'high')
+      // Critical only when a waiting proposal cannot be taken back once
+      // approved; a booking waiting for its approval is ordinary work.
+      const hasFinal = ops.some((o) => cannotBeUndone(o.operation_type, o.risk_level))
       // Who staged each one, named with the person it acted for ("Claude åt
       // Jonas Ek", lib/attribution) rather than the credential's label.
       const personNames = await resolvePersonNames(supabase, ops.map((o) => o.user_id))
       categories.push({
         key: 'pending_operations',
         label_sv: 'Operationer som väntar på godkännande',
-        severity: hasHighRisk ? 'critical' : 'warning',
+        severity: hasFinal ? 'critical' : 'warning',
         count: pendingOpsCount,
         samples: ops.map(({ actor_type: actorType, actor_label: actorLabel, user_id: personId, ...op }) => ({
           ...op,

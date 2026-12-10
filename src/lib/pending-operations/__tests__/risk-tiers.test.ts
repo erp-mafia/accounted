@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest'
-import { getRiskLevel, isHighRisk, OPERATION_RISK_TIERS, requiresWebApproval } from '../risk-tiers'
+import {
+  approvalConsequence,
+  cannotBeUndone,
+  getRiskLevel,
+  isHighRisk,
+  OPERATION_RISK_TIERS,
+  PENDING_OPERATION_TYPES,
+  requiresWebApproval,
+} from '../risk-tiers'
 
 describe('risk-tiers', () => {
   it('classifies all currently-staged op types', () => {
@@ -121,5 +129,49 @@ describe('requiresWebApproval (collections)', () => {
     expect(requiresWebApproval('collection_case_action', {})).toBe(true)
     expect(requiresWebApproval('collection_case_action', null)).toBe(true)
     expect(requiresWebApproval('send_invoice', { action: 'start' })).toBe(false)
+  })
+})
+
+describe('approvalConsequence: what approving a high-risk operation does', () => {
+  const highTypes = PENDING_OPERATION_TYPES.filter((type) => OPERATION_RISK_TIERS[type] === 'high')
+
+  it('places every high type', () => {
+    expect(highTypes.length).toBeGreaterThan(50)
+    expect(highTypes.filter((type) => approvalConsequence(type, 'high') === null)).toEqual([])
+  })
+
+  it('names nothing below high', () => {
+    expect(approvalConsequence('categorize_transaction', 'medium')).toBeNull()
+    expect(approvalConsequence('create_customer', 'low')).toBeNull()
+    expect(approvalConsequence('create_voucher', null)).toBeNull()
+    expect(cannotBeUndone('create_voucher', 'medium')).toBe(false)
+  })
+
+  it('books: a verifikat, corrected afterwards, so approved on one press', () => {
+    for (const type of ['create_voucher', 'correct_entry', 'reverse_entry', 'bulk_book_transactions', 'bulk_book_inbox_items', 'book_webshop_order', 'book_salary_run']) {
+      expect(approvalConsequence(type, 'high'), type).toBe('books')
+      expect(cannotBeUndone(type, 'high'), type).toBe(false)
+    }
+  })
+
+  it('final: sent, filed, closed or deleted, so the second press and "kan inte ångras"', () => {
+    for (const type of ['send_invoice', 'send_invoice_peppol', 'submit_vat_declaration', 'submit_agi', 'file_arsredovisning', 'close_period', 'run_year_end', 'delete_draft_invoice', 'open_collection_case', 'strike_document_link']) {
+      expect(approvalConsequence(type, 'high'), type).toBe('final')
+      expect(cannotBeUndone(type, 'high'), type).toBe(true)
+    }
+  })
+
+  it('changes: a setting that can be changed again', () => {
+    for (const type of ['lock_period', 'unlock_period', 'update_company_tax_profile', 'update_bookkeeping_lock', 'confirm_supplier_payee']) {
+      expect(approvalConsequence(type, 'high'), type).toBe('changes')
+      expect(cannotBeUndone(type, 'high'), type).toBe(false)
+    }
+  })
+
+  it('treats a high-risk row of a type not high in the table as final', () => {
+    // A schedule that emails every run is high by its params only.
+    expect(getRiskLevel('create_recurring_schedule', { auto_send: true })).toBe('high')
+    expect(approvalConsequence('create_recurring_schedule', 'high')).toBe('final')
+    expect(approvalConsequence('an_unknown_type', 'high')).toBe('final')
   })
 })

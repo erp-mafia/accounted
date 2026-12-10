@@ -225,7 +225,7 @@ describe('POST /api/pending-operations/bulk-commit', () => {
       {
         id: VALID_ID_2,
         status: 'skipped',
-        error: 'Hög risk: kräver individuellt godkännande',
+        error: 'Behöver godkännas var för sig, eller med bekräftelsen av urvalet',
       },
     ])
     expect(body.data.summary).toEqual({
@@ -334,7 +334,7 @@ describe('POST /api/pending-operations/bulk-commit', () => {
       }>(await POST(request, emptyParams))
 
       expect(body.data.results).toEqual([
-        { id: VALID_ID_1, status: 'skipped', error: 'Hög risk: kräver individuellt godkännande' },
+        { id: VALID_ID_1, status: 'skipped', error: 'Behöver godkännas var för sig, eller med bekräftelsen av urvalet' },
       ])
       expect(mockCommit).not.toHaveBeenCalled()
     })

@@ -4,7 +4,7 @@
 // app/(dashboard)/pending/page.tsx so the vocabulary has exactly one owner.
 
 import type { PendingOperationRejectionCategory, PendingOperationSystemRejectionCategory } from '@/types'
-import { isHighRisk, PENDING_OPERATION_TYPES } from '@/lib/pending-operations/risk-tiers'
+import { approvalConsequence, isHighRisk, PENDING_OPERATION_TYPES } from '@/lib/pending-operations/risk-tiers'
 import {
   isRegisterBookedInvoiceParams,
   registerBookedLedgerOf,
@@ -358,11 +358,23 @@ function changesInvoicePayee(params: Record<string, unknown>): boolean {
 }
 
 /**
- * The consent sentence a pending Granskning row shows before any click. High
- * risk shows it (its approval opens a dialog with it as well). So does a
- * registration of an already-booked invoice (crm#1094): it cannot be undone,
- * but it keeps its pending type's 'medium' tier so a whole reskontra can be
- * approved at once (risk-tiers.ts), and such an approval opens no dialog.
+ * Whether a proposal's approval is made in its review, where its sentence is
+ * read first, rather than on its row: one that cannot be taken back, or one
+ * that changes a setting (approvalConsequence 'final' or 'changes'). A
+ * proposal that books is approved on its row like any booking.
+ */
+export function approvesInReview(op: { operation_type: string; risk_level?: string | null }): boolean {
+  const consequence = approvalConsequence(op.operation_type, op.risk_level)
+  return consequence === 'final' || consequence === 'changes'
+}
+
+/**
+ * The consent sentence of a pending Granskning row, read in its review before
+ * the approval: for a proposal approved in its review (approvesInReview), and
+ * for a registration of an already-booked invoice (crm#1094): it cannot be
+ * undone, but it keeps its pending type's 'medium' tier so a whole reskontra
+ * can be approved at once (risk-tiers.ts). A proposal that books has none: it
+ * is approved on its row.
  */
 export function rowConsentSentence(
   op: {
@@ -376,7 +388,7 @@ export function rowConsentSentence(
 ): string {
   if (op.status !== 'pending') return ''
   const registration = registerBookedLedgerOf(op.operation_type, op.params) !== null
-  return op.risk_level === 'high' || registration
+  return approvesInReview({ operation_type: op.operation_type, risk_level: op.risk_level }) || registration
     ? singleActionWarning(op.operation_type, op.params, t, op.preview_data)
     : ''
 }

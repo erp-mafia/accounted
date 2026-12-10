@@ -4,9 +4,11 @@ import type { UiWidget } from './types'
  * Pending Operations Widget: MCP Apps inline HTML.
  * The approval queue for staged operations, rendered in the conversation.
  * Approve/reject are human CLICKS inside the widget, so the positive
- * acknowledgment for high-risk operations (BFL 5 kap 5§) is first-party
- * instead of agent-asserted: the widget arms the approve button and the
- * second click sends confirmed=true. A click goes through the view's own
+ * acknowledgment for high-risk operations is first-party instead of
+ * agent-asserted: the click sends confirmed=true. Only an operation that
+ * cannot be taken back (the list's cannot_be_undone, risk-tiers.ts
+ * cannotBeUndone) arms the button first and approves on the second click;
+ * a booking approves on one. A click goes through the view's own
  * door (gnubok_approve_from_view, with the token the list result handed this
  * view) so the record names the person, not the AI (../view-approval.ts);
  * without a token it falls back to gnubok_approve_pending_operation.
@@ -249,7 +251,7 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
 
     let html = (canApprove ? '' : '<p class="readonly-note">Den h\\u00e4r anslutningen kan inte godk\\u00e4nna eller avvisa. G\\u00f6r det i Accounted under Att g\\u00f6ra \\u203a Att godk\\u00e4nna.</p>') +
       '<table><thead><tr>' +
-      '<th>Skapad</th><th>\\u00c5tg\\u00e4rd</th><th>Risk</th><th></th>' +
+      '<th>Skapad</th><th>\\u00c5tg\\u00e4rd</th><th></th><th></th>' +
       '</tr></thead><tbody>';
 
     operations.forEach(function(op, i) {
@@ -260,7 +262,7 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
         '<div class="op-type">' + numberLabel(op) + esc(op.operation_type || '') + (proposer(op) ? ' \\u00b7 ' + esc(proposer(op)) : '') + '</div>' +
         (op._error ? '<div class="error-msg">' + esc(op._error) + '</div>' : '') +
         '</td>';
-      html += '<td>' + riskChip(op.risk_level) + '</td>';
+      html += '<td>' + finalChip(op) + '</td>';
       html += '<td class="actions">' + actionCell(op, i) + '</td>';
       html += '</tr>';
 
@@ -303,10 +305,15 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
     return op.proposed_by || op.actor_label || '';
   }
 
-  function riskChip(level) {
-    if (level === 'high') return '<span class="chip high">h\\u00f6g</span>';
-    if (level === 'medium') return '<span class="chip medium">medel</span>';
-    return '<span class="chip">l\\u00e5g</span>';
+  // Whether approving it cannot be taken back: the list says so; an older
+  // list without the field keeps the second click on every high-risk row.
+  function isFinal(op) {
+    return op.cannot_be_undone === true || (op.cannot_be_undone === undefined && op.risk_level === 'high');
+  }
+
+  // The one exception chip: nothing for a booking or a setting.
+  function finalChip(op) {
+    return isFinal(op) ? '<span class="chip high">kan inte \\u00e5ngras</span>' : '';
   }
 
   function actionCell(op, i) {
@@ -316,10 +323,9 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
     if (!canApprove) return '<span class="status-note">I Accounted</span>';
     let html = '';
     if (op._armed) {
-      // Second click IS the positive BFL 5 kap 5\\u00a7 acknowledgment: it
-      // sends confirmed=true. First-party human click, not agent-asserted.
-      html += '<button class="approve armed" data-approve="' + i + '">Bekr\\u00e4fta bokf\\u00f6ring</button>';
-      html += '<span class="arm-note">O\\u00e5terkallelig enligt BFL. Klicka igen f\\u00f6r att bekr\\u00e4fta.</span>';
+      // Something that cannot be taken back: the second click approves it.
+      html += '<button class="approve armed" data-approve="' + i + '">Godk\\u00e4nn, kan inte \\u00e5ngras</button>';
+      html += '<span class="arm-note">Klicka igen f\\u00f6r att godk\\u00e4nna.</span>';
     } else {
       html += '<button class="reject" data-reject="' + i + '">Avvisa</button>';
       html += '<button class="approve" data-approve="' + i + '">Godk\\u00e4nn</button>';
@@ -421,7 +427,7 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
   function approve(idx) {
     const op = operations[idx];
     if (op._done || op._working) return;
-    if (op.risk_level === 'high' && !op._armed) {
+    if (isFinal(op) && !op._armed) {
       op._armed = true;
       render();
       return;

@@ -79,7 +79,7 @@ Raden \`When the user approves it, run:\` skrivs bara ut när inloggningen har b
 
 Läs förhandsvisningen och godkänn sedan med kommandot eller under **/pending** i appen. En agent ska visa dig förhandsvisningen och fråga dig innan den kör godkännandet.
 
-Åtgärder med hög risk (till exempel manuella verifikat, rättelser, periodlåsning och bokslut) går inte att ta tillbaka när de väl är godkända (BFL 5 kap 5 §). För dem saknar det utskrivna kommandot \`"confirmed": true\` med flit, och kommandoraden säger det: agenten visar dig förhandsvisningen, får ditt uttryckliga klartecken och lägger först därefter till \`"confirmed": true\` i argumenten.
+Åtgärder med hög risk (till exempel manuella verifikat, rättelser, periodlåsning och bokslut) godkänns med ett uttryckligt klartecken. Ett bokfört verifikat rättas i efterhand med rättelse eller storno; det som skickas, lämnas in, stängs eller raderas går inte att ta tillbaka. För åtgärder med hög risk saknar det utskrivna kommandot \`"confirmed": true\` med flit, och kommandoraden säger det: agenten visar dig förhandsvisningen, får ditt uttryckliga klartecken och lägger först därefter till \`"confirmed": true\` i argumenten.
 
 Saknar inloggningen behörighet att godkänna, godkänner du under **/pending** i stället.
 

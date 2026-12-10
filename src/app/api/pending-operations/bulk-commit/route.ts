@@ -91,7 +91,7 @@ export const POST = withRouteContext(
           results.push({
             id,
             status: 'skipped',
-            error: 'Hög risk: kräver individuellt godkännande',
+            error: 'Behöver godkännas var för sig, eller med bekräftelsen av urvalet',
           })
           continue
         }

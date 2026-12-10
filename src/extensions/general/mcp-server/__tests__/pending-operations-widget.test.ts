@@ -122,14 +122,19 @@ describe('Pending operations widget', () => {
       expect(widget.html).toContain(`'<div class="op-type">' + numberLabel(op) + esc(op.operation_type || '')`)
     })
 
-    it('the widget calls the approve and reject tools and arms confirmed=true for high risk', () => {
+    it('the widget calls the approve and reject tools and sends confirmed=true from a click', () => {
       const widget = findUiWidget('ui://pending-operations/app.html')!
       expect(widget.html).toContain('gnubok_approve_pending_operation')
       expect(widget.html).toContain('gnubok_reject_pending_operation')
-      // High-risk approvals send confirmed=true only from the armed second
-      // click: the human acknowledgment, never a default.
+      // High-risk approvals send confirmed=true only from a person's click,
+      // never a default.
       expect(widget.html).toContain('args.confirmed = true')
       expect(widget.html).toContain("risk_level === 'high'")
+      // Only what cannot be taken back arms the button for a second click;
+      // a booking approves on one.
+      expect(widget.html).toContain('isFinal(op) && !op._armed')
+      expect(widget.html).toContain('op.cannot_be_undone === true')
+      expect(widget.html).not.toContain('O\\u00e5terkallelig enligt BFL')
     })
   })
 

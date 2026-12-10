@@ -360,10 +360,15 @@ describe('Accounted://attention', () => {
     expect(logWarn).toHaveBeenCalledWith('attention overdue invoices unavailable', expect.objectContaining({ reason: 'boom' }))
   })
 
-  it('marks pending operations as critical when any high-risk op is queued', async () => {
+  // Critical only for a proposal that cannot be taken back once approved; a
+  // verifikat waiting for its approval is ordinary work.
+  it.each([
+    ['close_period', 'critical', 1],
+    ['create_voucher', 'warning', 0],
+  ] as const)('marks a queued high-risk %s as %s', async (operationType, severity, critical) => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     const ops = [
-      { id: 'op-1', operation_type: 'close_period', title: 'Stäng FY2025', risk_level: 'high', actor_type: 'api_key', actor_label: 'Claude (Anthropic)', user_id: 'user-1', created_at: new Date().toISOString() },
+      { id: 'op-1', operation_type: operationType, title: 'Stäng FY2025', risk_level: 'high', actor_type: 'api_key', actor_label: 'Claude (Anthropic)', user_id: 'user-1', created_at: new Date().toISOString() },
       { id: 'op-2', operation_type: 'create_customer', title: 'Ny kund', risk_level: 'low', actor_type: 'agent_chat', actor_label: null, user_id: null, created_at: new Date().toISOString() },
     ]
 
@@ -387,9 +392,9 @@ describe('Accounted://attention', () => {
 
     const result = (await attentionResource.read(ctx(supabase))) as AttentionResponse
     const cat = result.categories.find((c) => c.key === 'pending_operations')
-    expect(cat?.severity).toBe('critical')
+    expect(cat?.severity).toBe(severity)
     expect(cat?.count).toBe(2)
-    expect(result.summary.critical).toBe(1)
+    expect(result.summary.critical).toBe(critical)
     // Who staged each one, with the person it acted for; the raw user id stays out.
     expect(cat?.samples.map((op) => op.proposed_by)).toEqual(['Claude åt Jonas Ek', 'Assistenten'])
     expect(cat?.samples.every((op) => !('user_id' in op) && !('actor_label' in op))).toBe(true)

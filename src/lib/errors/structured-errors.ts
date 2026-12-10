@@ -16243,12 +16243,12 @@ const PENDING_OPERATIONS: Record<string, StructuredErrorEntry> = {
   },
   PENDING_OPERATION_CONFIRMATION_REQUIRED: {
     httpStatus: 400,
-    message_sv: 'Åtgärden går inte att ångra (BFL 5 kap. 5 §): bekräfta godkännandet uttryckligen.',
+    message_sv: 'Bekräfta godkännandet uttryckligen, när den som godkänner har sett vad åtgärden gör.',
     message_en:
-      'The operation is risk_level high and cannot be undone (BFL 5 kap. 5 §): approve it with confirmed=true once a person has acknowledged that.',
+      'The operation is risk_level high: approve it with confirmed=true once the person approving has seen what it does.',
     remediation: {
       description:
-        'Show the preview and its irreversibility to the person approving, then repeat the approve with the body {"confirmed": true} and a new Idempotency-Key.',
+        'Show the preview to the person approving (a posting is corrected afterwards with rättelse or storno; a send, filing, close or delete cannot be taken back), then repeat the approve with the body {"confirmed": true} and a new Idempotency-Key.',
     },
   },
   // The approval was accepted and the commit ran, but refused or failed

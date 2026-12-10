@@ -28,6 +28,7 @@ import { foldReason } from '@/lib/pending-operations/reason-fold'
 import { resolveWalkKey, walkKeyLegend, type WalkLegendAction } from '@/lib/pending-operations/review-walk-keys'
 import { SECOND_PRESS_IDLE, SECOND_PRESS_WINDOW_MS, pressSecond, type SecondPressState } from '@/lib/pending-operations/second-press'
 import { approvalLine } from '@/lib/pending-operations/approver'
+import { cannotBeUndone } from '@/lib/pending-operations/risk-tiers'
 import { useAttribution } from '@/lib/attribution/use-attribution'
 import type { PendingOperation, PendingOperationRejectionCategory } from '@/types'
 import { OperationPreview, useComplianceWarningText } from './OperationPreview'
@@ -71,16 +72,17 @@ export function ReviewAmount({ op, className }: { op: PendingOperation; classNam
   )
 }
 
-/** The risk chip, an exception only: low risk is the normal case and says nothing. */
-export function ReviewRisk({ op, quiet = false }: { op: PendingOperation; quiet?: boolean }) {
+/**
+ * The one chip of what approving does, an exception only: "Kan inte ångras"
+ * on a proposal that cannot be taken back (cannotBeUndone). Every other
+ * proposal says what it does in its sentence, never in a risk word (convention 5).
+ */
+export function ReviewFinalChip({ op }: { op: PendingOperation }) {
   const t = useTranslations('pending')
-  if (op.risk_level === 'low') return null
-  // In a list only high risk is marked: medium is the common case there, and
-  // a word on most rows says nothing (convention 5).
-  if (quiet && op.risk_level !== 'high') return null
+  if (!cannotBeUndone(op.operation_type, op.risk_level)) return null
   return (
-    <Badge variant={op.risk_level === 'high' ? 'destructive' : 'outline'} className="shrink-0 font-normal">
-      {op.risk_level === 'high' ? t('badge_high_risk') : t('badge_medium_risk')}
+    <Badge variant="warning" className="shrink-0 font-normal">
+      {t('badge_cannot_be_undone')}
     </Badge>
   )
 }
@@ -566,14 +568,15 @@ export function useSecondPress(resetKey: string | null) {
 }
 
 /**
- * The primary of a proposal that cannot be undone, behind the second press:
- * the first press arms it and it names what it cannot undo; the second press
- * approves. Any other proposal's primary is returned as it is.
+ * The primary of a proposal that cannot be taken back (cannotBeUndone), behind
+ * the second press: the first press arms it and it names what it cannot undo;
+ * the second press approves. Any other proposal's primary, a booking included,
+ * is returned as it is: one press.
  */
 export function useIrreversiblePrimary(op: PendingOperation | null, primary: ReviewPrimary | null) {
   const t = useTranslations('pending')
   const { armed, press } = useSecondPress(op?.id ?? null)
-  if (!op || !primary || op.risk_level !== 'high') return { primary, armed: false }
+  if (!op || !primary || !cannotBeUndone(op.operation_type, op.risk_level)) return { primary, armed: false }
   return {
     armed,
     primary: {
@@ -798,10 +801,10 @@ export function ProposalReviewDrawerBody({
   return (
     <div className="@container space-y-5">
       {banner}
-      {(amount || op.risk_level !== 'low') && (
+      {(amount || cannotBeUndone(op.operation_type, op.risk_level)) && (
         <div className="flex items-center gap-3">
           <ReviewAmount op={op} className="min-w-0 flex-1" />
-          <ReviewRisk op={op} />
+          <ReviewFinalChip op={op} />
         </div>
       )}
       <ReviewAttention op={op} />
@@ -1162,7 +1165,7 @@ export function ReviewWalk({
             </div>
             <div className="flex shrink-0 flex-col items-end gap-1 max-sm:flex-row max-sm:items-center max-sm:gap-3">
               <ReviewAmount op={op} />
-              <ReviewRisk op={op} />
+              <ReviewFinalChip op={op} />
             </div>
           </div>
           {/* One muted line, its place kept from md up: the run of approvals

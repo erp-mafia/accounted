@@ -40,7 +40,7 @@ const ApproveBody = z
     confirmed: z
       .boolean()
       .optional()
-      .describe('Required true for risk_level high: the approver acknowledged that the posting cannot be undone (BFL 5 kap. 5 §).'),
+      .describe('Required true for risk_level high: the person approving has seen what it does.'),
   })
   .strict()
 

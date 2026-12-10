@@ -70,6 +70,25 @@ describe('gnubok_list_pending_operations', () => {
     expect(result.has_more).toBe(false)
   })
 
+  it('says per row whether approving it cannot be taken back: a verifikat can be corrected, a send cannot', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({
+      data: [
+        { id: 'op-1', operation_type: 'create_voucher', status: 'pending', risk_level: 'high' },
+        { id: 'op-2', operation_type: 'send_invoice', status: 'pending', risk_level: 'high' },
+        { id: 'op-3', operation_type: 'categorize_transaction', status: 'pending', risk_level: 'medium' },
+      ],
+      error: null,
+      count: 3,
+    })
+
+    const result = (await listTool.execute({}, 'company-1', 'user-1', supabase as never, { type: 'api_key' })) as {
+      operations: Array<Record<string, unknown>>
+    }
+
+    expect(result.operations.map((op) => op.cannot_be_undone)).toEqual([false, true, false])
+  })
+
   it('carries task_state on every row, as the v1 endpoints answer it', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({
@@ -125,6 +144,8 @@ describe('gnubok_list_pending_operations', () => {
 
     expect(result.operations.map((op) => op.proposed_by)).toEqual(['Claude åt Jonas Ek', 'AI-anslutning', 'Tjänstekontot Lager åt Jonas Ek'])
     expect(result.operations.every((op) => !('user_id' in op))).toBe(true)
+    // None of these is a high-risk operation that cannot be taken back.
+    expect(result.operations.map((op) => op.cannot_be_undone)).toEqual([false, false, false])
     expect(findCalls('profiles', 'in')[0]).toEqual(['id', ['user-1', 'user-gone']])
   })
 
