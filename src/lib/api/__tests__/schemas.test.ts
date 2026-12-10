@@ -3993,6 +3993,18 @@ describe('CreateSalaryLineItemSchema: derived-only item types', () => {
     expect(UpdateSalaryLineItemSchema.safeParse({ item_type: 'oresavrundning' }).success).toBe(false)
     expect(UpdateSalaryLineItemSchema.safeParse({ item_type: 'bonus' }).success).toBe(true)
   })
+
+  it("accepts 'unpaid_leave', which a run whose pay lines are given takes as sent", async () => {
+    const { CreateSalaryLineItemSchema, UpdateSalaryLineItemSchema } = await import('../schemas')
+    const row = {
+      salary_run_employee_id: '3f0a2f60-0000-4000-8000-000000000001',
+      description: 'Tjänstledighet',
+      amount: -1500,
+      item_type: 'unpaid_leave',
+    }
+    expect(CreateSalaryLineItemSchema.safeParse(row).success).toBe(true)
+    expect(UpdateSalaryLineItemSchema.safeParse({ item_type: 'unpaid_leave' }).success).toBe(true)
+  })
 })
 
 describe('HouseworkTypeSchema (articles.housework_type)', () => {

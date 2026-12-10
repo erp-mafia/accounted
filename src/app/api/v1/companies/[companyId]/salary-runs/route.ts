@@ -41,6 +41,7 @@ import {
   SalaryRunListFiltersSchema,
   SalaryRunStatusSchema as SalaryRunStatus,
 } from '@/lib/salary/list-runs'
+import { isExternalPayLinesRun } from '@/lib/salary/external-pay-lines'
 
 const SalaryRunSummary = z.object({
   id: z.string().uuid(),
@@ -144,6 +145,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
 // ──────────────────────────────────────────────────────────────────
 
 const SalaryRunCreated = SalaryRunSummary.extend({
+  external_pay_lines: z.boolean(),
   notes: z.string().nullable(),
   calculation_params: z.unknown().nullable(),
   updated_at: z.string(),
@@ -159,7 +161,10 @@ const SALARY_RUN_DETAIL_KEYS = [
 ] as const
 
 function projectRunDetail(row: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(SALARY_RUN_DETAIL_KEYS.map((key) => [key, row[key] ?? null]))
+  return {
+    ...Object.fromEntries(SALARY_RUN_DETAIL_KEYS.map((key) => [key, row[key] ?? null])),
+    external_pay_lines: isExternalPayLinesRun(row),
+  }
 }
 
 registerEndpoint({
@@ -180,6 +185,7 @@ registerEndpoint({
     'period_month is 1-12. The DB CHECK enforces this: a 0 or 13 returns 400 VALIDATION_ERROR before reaching the DB.',
     'voucher_series omitted: the company\'s salary series (its voucher series setting for salary_payment, K on the standard set, A when the company has none), the series the dashboard and MCP use. A dry run previews it. Send a letter only to override it for this run.',
     'A newly-created run has no employees: :calculate without employees returns 400 SALARY_RUN_NO_EMPLOYEES.',
+    'Send external_pay_lines set to true when another system already computed the payslip (time reporting, collective-agreement supplements, absence deductions). Such a run seeds no Grundlön or Timlön row and :calculate derives no pay row: send the employee\'s own monthly_salary or hourly_salary row (several are summed into the base), the absence rows (sick_karens, sick_day2_14, sick_day15_plus, vab, parental_leave, unpaid_leave: negative for a deduction, sick_day2_14 positive for the sjuklön), the övertid and OB rows, the förmåner and standing lines (benefit_*, deductions: the employee\'s registered ones are not applied on such a run) and any semesterersattning or vacation row as lines (a monthly employee\'s semesterlöneavdrag as a negative monthly_salary row, obetald semester as a vacation row of category unpaid with the days only, for monthly pay plus a negative unpaid_leave row, the semesterlön as the vacation row\'s amount); under sammalöneregeln the semesterlön of the rörliga lönedelar is still accrued and paid after the semesterår by Accounted, so do not send it; Accounted then computes tax, avgifter, vacation accrual, booking and AGI on them. Absence is still registered for AGI frånvarouppgifter, but deducts nothing on such a run. For hourly pay the Timlön rows carry the hours worked only: never pay absent hours as Timlön and deduct them (on procentregeln :calculate refuses for hourly pay any negative sick_day2_14, sick_day15_plus, vab or parental_leave line and negative sick_karens lines that together exceed the day 1-14 sjuklön; a positive one, a repaid karensavdrag, is not counted), send the sjuklön (sick_karens, sick_day2_14) for sick hours, the sjuklön on lost OB and overtime on sick_day2_14 lines too, never as an ob_* or overtime line; Accounted adds the registered semesterlönegrundande absence hours at the timlön to the procentregeln underlag itself. Under sammalöneregeln send every fixed monthly pay component (a personligt tillägg or branschvanetillägg included) as a monthly_salary row: other, overtime, OB, bonus and commission rows are rörlig lön, whose semesterlön Accounted accrues and pays after the semesterår. It cannot be changed after creation; a correction run keeps it.',
   ],
   example: {
     request: {
@@ -256,6 +262,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
           deviation_period_end: deviationWindow.end,
           status: 'draft' as const,
           voucher_series: voucherSeries,
+          external_pay_lines: isExternalPayLinesRun(body),
           total_gross: 0,
           total_tax: 0,
           total_net: 0,
@@ -290,6 +297,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
         deviationPeriodEnd: body.deviation_period_end,
         // v1 documents an empty run, filled with POST /salary-runs/{id}/employees.
         seedEmployees: false,
+        externalPayLines: isExternalPayLinesRun(body),
       })
       run = createdRun.run
     } catch (err) {

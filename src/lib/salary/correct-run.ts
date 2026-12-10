@@ -83,6 +83,7 @@ import type { BusinessEventDraft } from '@/lib/posting/types'
 import { isCachedDefaultAccount } from '@/lib/salary/account-mapping'
 import { revokeLinksForRun } from '@/lib/salary/payslips/links'
 import { syncVacationLedgerForEmployees } from '@/lib/salary/vacation-ledger'
+import { externalPayLinesInsertColumns, isExternalPayLinesRun } from '@/lib/salary/external-pay-lines'
 
 /** The salary_runs columns the orchestration reads or copies. */
 export interface CorrectableSalaryRunRow extends Record<string, unknown> {
@@ -99,6 +100,8 @@ export interface CorrectableSalaryRunRow extends Record<string, unknown> {
   avgifter_entry_id: string | null
   vacation_entry_id: string | null
   pension_entry_id: string | null
+  /** Given pay lines (external-pay-lines.ts); absent before migration 20261208090000. */
+  external_pay_lines?: boolean
 }
 
 /** The inserted correction run as PostgREST returns it (`select()` on insert). */
@@ -146,6 +149,8 @@ export interface CorrectSalaryRunPreview {
     status: 'draft'
     is_correction: true
     corrects_run_id: string
+    /** Present when the original's pay lines were given (external-pay-lines.ts): the correction keeps the mode. */
+    external_pay_lines?: true
   }
 }
 
@@ -547,6 +552,7 @@ export async function correctSalaryRun(
           status: 'draft',
           is_correction: true,
           corrects_run_id: originalRun.id,
+          ...externalPayLinesInsertColumns(isExternalPayLinesRun(originalRun)),
         },
       },
     }
@@ -651,6 +657,9 @@ export async function correctSalaryRun(
       ...(typeof originalRun.run_number === 'number' && originalRun.run_number > 1
         ? { run_number: originalRun.run_number }
         : {}),
+      // A run whose pay lines were given stays one: the copied lines are the
+      // whole payslip, and a calculation that derived pay rows would add to them.
+      ...externalPayLinesInsertColumns(isExternalPayLinesRun(originalRun)),
     })
     .select()
     .single()

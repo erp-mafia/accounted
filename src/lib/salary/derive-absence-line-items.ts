@@ -449,8 +449,15 @@ export interface DeriveInput {
    *  how hourly sick pay differs. */
   salaryType?: 'monthly' | 'hourly'
   /** employees.hourly_rate. Required when salaryType is 'hourly' and the
-   *  period has sick rows. */
+   *  period has sick rows, unless amountsUnused. */
   hourlyRate?: number | null
+  /**
+   * The caller reads the counts, the flags, the qualifying hours and how the
+   * rows split at the 120-day cap, never the amounts: a run whose pay lines
+   * are given (external-pay-lines.ts) has its absence money sent. Hourly
+   * sick rows without a timlön then price 0 instead of refusing.
+   */
+  amountsUnused?: boolean
   payrollConfig: PayrollConfig
   /** Absence rows in the pay period being calculated. */
   periodDays: AbsenceDay[]
@@ -621,8 +628,9 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
 
     // Hourly pay prices each sick row by its own hours. Without a timlön or
     // without the hours the sjuklön would silently be 0 kr, so refuse.
-    const hourlyWage = hourlyPay ? Number(input.hourlyRate) : 0
-    if (hourlyPay && !(Number.isFinite(hourlyWage) && hourlyWage > 0)) {
+    const givenWage = hourlyPay ? Number(input.hourlyRate) : 0
+    const hourlyWage = Number.isFinite(givenWage) ? givenWage : 0
+    if (hourlyPay && !input.amountsUnused && !(hourlyWage > 0)) {
       throw new AbsenceInputError(
         'Timlön saknas: sjuklön för en timavlönad beräknas på timlönen. Ange timlön på den anställde och beräkna om.',
       )
@@ -1233,6 +1241,11 @@ export function deriveEmployeeAbsence(params: {
   salaryType?: 'monthly' | 'hourly'
   /** See DeriveInput.hourlyRate. */
   hourlyRate?: number | null
+  /**
+   * See DeriveInput.amountsUnused. A late day is then no refusal either:
+   * nothing is repriced, the other system sent the money.
+   */
+  amountsUnused?: boolean
   payrollConfig: PayrollConfig
   periodStart: string
   periodEnd: string
@@ -1250,7 +1263,7 @@ export function deriveEmployeeAbsence(params: {
   calculationPolicy?: SalaryCalculationPolicy
 }): DeriveResult {
   const rows = params.rows ?? NO_ABSENCE
-  const lateRefusal = lateAbsenceRefusal(rows, {
+  const lateRefusal = params.amountsUnused ? null : lateAbsenceRefusal(rows, {
     calendarLongLeave: params.calculationPolicy?.long_leave === 'calendar_after_five_workdays',
     workdaysPerWeek: params.workdaysPerWeek,
     noDeduction: params.salaryType === 'hourly' ? 'hourly' : params.monthlySalary > 0 ? null : 'no_salary',
@@ -1260,6 +1273,7 @@ export function deriveEmployeeAbsence(params: {
     monthlySalary: params.monthlySalary,
     salaryType: params.salaryType,
     hourlyRate: params.hourlyRate,
+    amountsUnused: params.amountsUnused,
     payrollConfig: params.payrollConfig,
     periodDays: rows.periodDays,
     lookbackSickDates: rows.lookbackSickDays.map(r => r.absence_date),

@@ -87,6 +87,14 @@ import {
 } from './variable-vacation-pay'
 import { vaxaStodRefundWarning } from './vaxa-stod'
 import {
+  GIVEN_ABSENCE_HOURLY_RATE_MISSING_MESSAGE,
+  GIVEN_HOURLY_ABSENCE_DEDUCTION_MESSAGE,
+  GIVEN_HOURLY_ABSENCE_DEDUCTION_MESSAGE_EN,
+  givenHourlyAbsenceDeductionRows,
+  isExternalPayLinesRun,
+  splitGivenLeaveAtVacationCap,
+} from './external-pay-lines'
+import {
   deriveVacationDaysPay,
   loadProcentregelnBasisPayslips,
   paidLikeDaysOff,
@@ -130,6 +138,12 @@ const DERIVED_LINE_ABSENCE_TYPE: Record<DerivedLineItem['item_type'], string> = 
   parental_leave: 'parental',
   unpaid_leave: 'unpaid_leave',
 }
+/** The absence types a run whose pay lines are given still reads from the register, by their Swedish name. */
+const REGISTER_READ_ABSENCE_LABELS = new Map([
+  ['sick', 'sjukfrånvaro'],
+  ['vab', 'VAB'],
+  ['parental', 'föräldraledighet'],
+])
 interface BenefitRow {
   id: string
   employee_id: string
@@ -172,6 +186,14 @@ function engineLine(
     // Stored, not derived: the operator's word (variable-vacation-pay.ts).
     ...(row.settles_variable_vacation_pay === true ? { settlesVariableVacationPay: true } : {}),
   }
+}
+
+/**
+ * The calendar-day long-leave convention is a five-day-week rule: true when
+ * the policy uses it and the employee's week is not five days.
+ */
+function calendarLeaveOffSchedule(longLeave: string, workdaysPerWeek: number | null | undefined): boolean {
+  return longLeave === 'calendar_after_five_workdays' && (workdaysPerWeek ?? 5) !== 5
 }
 
 function groupByEmployee<T extends { employee_id: string }>(rows: T[]): Map<string, T[]> {
@@ -258,6 +280,10 @@ export async function runSalaryCalculation(
   }
 
   const paymentYear = parseInt(run.payment_date.split('-')[0])
+  // The run's pay lines come finished from another system
+  // (lib/salary/external-pay-lines.ts): nothing below derives a pay row, and
+  // Step 1 takes the base pay from the employee's own Grundlön or Timlön rows.
+  const payLinesAsGiven = isExternalPayLinesRun(run)
 
   // 2. Load year config. A year without rates is a known state (the row ships
   //    when the figures are official), reported by name like a missing tax
@@ -352,7 +378,9 @@ export async function runSalaryCalculation(
     if (emp.salary_type === 'monthly' && sre.monthly_salary < 0) {
       validationErrors.push(`${name}: Månadslön kan inte vara negativ`)
     }
-    if (emp.salary_type === 'hourly' && (!emp.hourly_rate || emp.hourly_rate <= 0)) {
+    // Given lines carry the hourly pay themselves: the timlön is read only for
+    // the semesterlönegrundande hours of registered absence.
+    if (emp.salary_type === 'hourly' && !payLinesAsGiven && (!emp.hourly_rate || emp.hourly_rate <= 0)) {
       validationErrors.push(`${name}: Timlön saknas eller är 0`)
     }
     if (emp.f_skatt_status === 'a_skatt' && !emp.is_sidoinkomst && !emp.tax_table_number) {
@@ -360,11 +388,9 @@ export async function runSalaryCalculation(
     }
     // The calendar-day long-leave convention is a five-day-week rule; the
     // derivation would throw on any other schedule, so refuse up front with
-    // the employee named instead of a 500 mid-loop.
-    if (
-      calculationPolicy.long_leave === 'calendar_after_five_workdays' &&
-      (emp.workdays_per_week ?? 5) !== 5
-    ) {
+    // the employee named instead of a 500 mid-loop. Given lines price no
+    // leave, so the derivation reads their leave per working day instead (8a).
+    if (!payLinesAsGiven && calendarLeaveOffSchedule(calculationPolicy.long_leave, emp.workdays_per_week)) {
       validationErrors.push(`${name}: Kalenderdagsavdrag kräver femdagarsvecka (arbetsdagar per vecka måste vara 5)`)
     }
     // Engångsskatt lines were validated when written, but the DB CHECK is
@@ -510,7 +536,8 @@ export async function runSalaryCalculation(
   if (rulesError) {
     return { ok: false, code: 'DATABASE_ERROR', details: rulesError }
   }
-  const premiumRules = (premiumRulesRaw ?? []) as ShiftPremiumRule[]
+  // Given lines carry their own OB and övertid: no rule prices a row.
+  const premiumRules = payLinesAsGiven ? [] : ((premiumRulesRaw ?? []) as ShiftPremiumRule[])
 
   // 7c. Everything the per-employee loop reads, read once for the roster:
   //     absence, worked days (hourly employees, or everyone when premium rules
@@ -521,13 +548,18 @@ export async function runSalaryCalculation(
   //     order whichever finished first.
   const roster = runEmployees.filter((sre) => sre.employee)
   const employeeIds = roster.map((sre) => sre.employee.id as string)
-  const workedDayEmployeeIds = roster
-    .filter((sre) => sre.employee.salary_type === 'hourly' || premiumRules.length > 0)
-    .map((sre) => sre.employee.id as string)
+  // Given lines carry the hours too, so nobody's worked days are priced.
+  const workedDayEmployeeIds = payLinesAsGiven
+    ? []
+    : roster
+        .filter((sre) => sre.employee.salary_type === 'hourly' || premiumRules.length > 0)
+        .map((sre) => sre.employee.id as string)
   // Sammalöneregeln employees: their other payslips from the start of the
   // previous semesterår to the end of the current one, for the semesterlön of
   // the rörliga lönedelar (lib/salary/variable-vacation-pay.ts). Nobody on
   // the rule, no read.
+  // Read on a given run too: the calculation accrues that semesterlön from
+  // the sent lines, so it is also the one that pays it out (8e1).
   const sammaloneEmployeeIds = roster
     .filter((sre) => sre.employee.vacation_rule === 'sammaloneregeln')
     .map((sre) => sre.employee.id as string)
@@ -539,6 +571,7 @@ export async function runSalaryCalculation(
   const procentregelnBasisEmployeeIds = roster
     .filter(
       (sre) =>
+        !payLinesAsGiven &&
         sre.employee.vacation_rule === 'procentregeln' &&
         paidLikeDaysOff(vacationDaysOff((sre.line_items || []) as Array<Record<string, unknown>>)) > 0,
     )
@@ -597,6 +630,8 @@ export async function runSalaryCalculation(
       ...windowRows.filter((row) => registerRowReadByRun(row, readerRunIds, true)),
       ...lateRows.filter((row) => row.work_date < deviation.start || row.work_date > deviation.end),
     ]),
+    // Read on a given run too, where nothing is derived from them: a
+    // registered one the sent lines lack is named in a warning.
     employeeIds.length === 0
       ? Promise.resolve<BenefitRow[]>([])
       : fetchAllRows<BenefitRow>(({ from, to }) =>
@@ -726,6 +761,13 @@ export async function runSalaryCalculation(
   const handLinesBesideLateDays: string[] = []
   const fkReportingEmployees: string[] = []
   const hourlyKarensEmployees: string[] = []
+  // Given runs: förmåner and standing rows registered on the employee that
+  // the sent lines hold no row of the same type for.
+  const unsentRegisteredLines: string[] = []
+  // Given runs: sent sick, VAB or parental rows with no registered day of the
+  // kind in the period. The AGI frånvarouppgifter, the 120-day split and
+  // hourly pay's semesterlönegrundande hours read the register, not the rows.
+  const unregisteredSentAbsence: string[] = []
   const doubleBenefitAdjustments: string[] = []
   const vaxaStodRefundEmployees: string[] = []
   const variableVacationPayEmployees: string[] = []
@@ -738,6 +780,8 @@ export async function runSalaryCalculation(
   // collected for the whole roster, then refused together before anything
   // is written.
   const vacationPayIssues: Array<{ employee: string; message: string; message_en: string }> = []
+  // Given lines that deduct an hourly employee's absence (8a), refused together (8z).
+  const givenHourlyDeductionIssues: string[] = []
   // Rows of semesterlön for rörliga lönedelar paid with the salary that the
   // calculation cannot accept (variable-vacation-pay.ts paidWithSalaryIssue).
   const variableVacationPayWithSalaryIssues: Array<{ employee: string; message: string; message_en: string }> = []
@@ -761,7 +805,8 @@ export async function runSalaryCalculation(
     //     in line first (lib/salary/base-salary-line.ts, step 9a); the
     //     branches below price the new line.
     const staleSalaryType = Boolean(sre.salary_type && emp.salary_type && sre.salary_type !== emp.salary_type)
-    if (staleSalaryType) staleSalaryTypeRows.push(sre)
+    // Given lines are never swapped: the snapshot alone follows the pay type (8g).
+    if (staleSalaryType && !payLinesAsGiven) staleSalaryTypeRows.push(sre)
     // The run's monthly salary under the live pay type. A row whose pay type
     // is stale never had one of its own (lib/salary/base-salary-line.ts), so
     // it is priced from the employee's, the figure 9a writes back (crm#1337).
@@ -791,6 +836,10 @@ export async function runSalaryCalculation(
         monthlySalary: hourlyPay ? 0 : degreeAdjustedMonthlySalary(runMonthlySalary, emp.employment_degree),
         salaryType: hourlyPay ? 'hourly' : 'monthly',
         hourlyRate: hourlyPay ? emp.hourly_rate : null,
+        // Given lines carry the absence money: the register is read for the
+        // counts, the notices, the semesterlönegrundande hours and the split
+        // at the 120-day cap, never priced.
+        amountsUnused: payLinesAsGiven,
         payrollConfig: config,
         periodStart: deviation.start,
         periodEnd: deviation.end,
@@ -801,7 +850,13 @@ export async function runSalaryCalculation(
         hoursPerDay: scheduledHoursPerDay(emp.hours_per_week, emp.workdays_per_week),
         hoursPerWeek: emp.hours_per_week > 0 ? emp.hours_per_week : 40,
         workdaysPerWeek: emp.workdays_per_week > 0 ? emp.workdays_per_week : 5,
-        calculationPolicy,
+        // The calendar convention is a five-day-week rule (refused above on
+        // an ordinary run). Given lines price no leave, so another schedule
+        // reads its leave per working day instead.
+        calculationPolicy:
+          payLinesAsGiven && calendarLeaveOffSchedule(calculationPolicy.long_leave, emp.workdays_per_week)
+            ? { ...calculationPolicy, long_leave: 'workdays' }
+            : calculationPolicy,
       })
     } catch (err) {
       // An input the sick pay cannot be priced without: refuse by name
@@ -814,6 +869,39 @@ export async function runSalaryCalculation(
         }
       }
       throw err
+    }
+    // Hourly pay's semesterlönegrundande absence is valued at the timlön
+    // (Semesterlagen 16 b §, the engine's absence vacation basis) under
+    // procentregeln. Given lines carry the pay itself, so only then is a
+    // missing timlön a refusal, by name, rather than a base silently short.
+    if (
+      payLinesAsGiven &&
+      hourlyPay &&
+      emp.vacation_rule === 'procentregeln' &&
+      absenceResult.qualifyingAbsenceHours > 0 &&
+      !(Number(emp.hourly_rate) > 0)
+    ) {
+      return {
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        details: {
+          issues: [`${emp.first_name} ${emp.last_name}: ${GIVEN_ABSENCE_HOURLY_RATE_MISSING_MESSAGE}`],
+          reason: 'absence_input_incomplete',
+        },
+      }
+    }
+    // Given lines for hourly pay carry the hours worked only, and under
+    // procentregeln the registered semesterlönegrundande absence hours are
+    // added to the base at the timlön. Any deduction for sick, VAB or
+    // parental leave, or a karensavdrag larger than the sjuklön it is taken
+    // from, means the absent hours were paid as Timlön and stay in the base.
+    // Collected, refused below (8z).
+    if (payLinesAsGiven && hourlyPay && emp.vacation_rule === 'procentregeln') {
+      const refused = givenHourlyAbsenceDeductionRows((sre.line_items || []) as Array<{ item_type: string; amount: number; description?: string | null }>)
+      if (refused.length > 0) {
+        givenHourlyDeductionIssues.push(`${emp.first_name} ${emp.last_name}: ${refused.join(', ')}`)
+        continue
+      }
     }
 
     // 8b. For hourly employees, derive worked hours from the calendar.
@@ -835,7 +923,7 @@ export async function runSalaryCalculation(
     }
     // Rows derived for this employee, in the order they are inserted.
     const hourlyLineRows: Array<Record<string, unknown>> = []
-    if (emp.salary_type === 'hourly') {
+    if (emp.salary_type === 'hourly' && !payLinesAsGiven) {
       // Late hours (lib/salary/late-days.ts) are paid on top of the period's
       // own: they never replace the total set on the run row, and they are
       // not the period's hours, so the hours_worked snapshot leaves them out.
@@ -897,7 +985,7 @@ export async function runSalaryCalculation(
     // partial_month convention) shows the same figure the calculation used.
     // Written only when a line differs (or was just swapped in by 8-): a
     // recalculation of an unchanged draft rewrites nothing.
-    if (emp.salary_type === 'monthly') {
+    if (emp.salary_type === 'monthly' && !payLinesAsGiven) {
       const baseAmount = monthlyBaseSalary({
         monthlySalary: runMonthlySalary || 0,
         employmentDegree: emp.employment_degree,
@@ -916,10 +1004,11 @@ export async function runSalaryCalculation(
     }
 
     const employeeName = `${emp.first_name} ${emp.last_name}`
-    if ((absenceByEmployee.get(emp.id)?.lateDays.length ?? 0) > 0 || employeeWorkedDays.some((d) => d.carried_to_run_id)) {
+    // Given lines price no register day, a late one included.
+    if (!payLinesAsGiven && ((absenceByEmployee.get(emp.id)?.lateDays.length ?? 0) > 0 || employeeWorkedDays.some((d) => d.carried_to_run_id))) {
       lateDayEmployees.push(employeeName)
     }
-    if ((run as { corrects_run_id?: string | null }).corrects_run_id && (absenceByEmployee.get(emp.id)?.lateDays.length ?? 0) > 0) {
+    if (!payLinesAsGiven && (run as { corrects_run_id?: string | null }).corrects_run_id && (absenceByEmployee.get(emp.id)?.lateDays.length ?? 0) > 0) {
       for (const li of (sre.line_items || []) as Array<Record<string, unknown>>) {
         if (isHandDeductionLine(li)) handLinesBesideLateDays.push(`${employeeName} ("${String(li.description ?? '')}")`)
       }
@@ -929,13 +1018,14 @@ export async function runSalaryCalculation(
     // An hourly employee's karensavdrag rests on the weekly hours registered
     // on the employee (SjLL 6 § 2 st: the average week). Named every time, so
     // a schedule left at the default is seen before the run is approved.
-    if (hourlyPay && absenceResult.lineItems.some((li) => li.item_type === 'sick_karens')) {
+    if (!payLinesAsGiven && hourlyPay && absenceResult.lineItems.some((li) => li.item_type === 'sick_karens')) {
       hourlyKarensEmployees.push(`${employeeName} (${emp.hours_per_week > 0 ? emp.hours_per_week : 40} tim/vecka)`)
     }
 
-    // 8d. Derive benefit line items from employee_benefits.
-    const derivedBenefitRows = (benefitsByEmployee.get(emp.id) ?? [])
-      .filter((b) => b.monthly_value > 0)
+    // 8d. Derive benefit line items from employee_benefits. Given lines
+    //     carry the förmåner and the standing rows (8d3) themselves.
+    const registeredBenefits = (benefitsByEmployee.get(emp.id) ?? []).filter((b) => b.monthly_value > 0)
+    const derivedBenefitRows = (payLinesAsGiven ? [] : registeredBenefits)
       .map((b, idx) => {
         const itemType = BENEFIT_TYPE_TO_LINE_ITEM[b.benefit_type] ?? 'benefit_other'
         return {
@@ -961,8 +1051,28 @@ export async function runSalaryCalculation(
     const activeRecurring = (recurringByEmployee.get(emp.id) ?? []).filter(
       (r) => !r.valid_to || r.valid_to >= run.payment_date,
     )
+    if (payLinesAsGiven) {
+      const sentTypes = new Set(((sre.line_items || []) as Array<{ item_type?: unknown }>).map((li) => li.item_type))
+      const unsent = [
+        ...registeredBenefits
+          .filter((b) => !sentTypes.has(BENEFIT_TYPE_TO_LINE_ITEM[b.benefit_type] ?? 'benefit_other'))
+          .map((b) => b.description),
+        // A text row carries words only: nothing is missing without it.
+        ...activeRecurring.filter((r) => r.item_type !== 'text' && !sentTypes.has(r.item_type)).map((r) => r.description),
+      ]
+      if (unsent.length > 0) unsentRegisteredLines.push(`${employeeName} (${unsent.map((d) => `"${d}"`).join(', ')})`)
+      const registered = new Set<string>((absenceByEmployee.get(emp.id)?.periodDays ?? []).map((d) => d.absence_type))
+      const unregistered = [...REGISTER_READ_ABSENCE_LABELS].filter(
+        ([absenceType]) =>
+          !registered.has(absenceType) &&
+          [...sentTypes].some((t) => DERIVED_LINE_ABSENCE_TYPE[t as DerivedLineItem['item_type']] === absenceType),
+      )
+      if (unregistered.length > 0) {
+        unregisteredSentAbsence.push(`${employeeName} (${unregistered.map(([, label]) => label).join(', ')})`)
+      }
+    }
     let textIdx = 0
-    const derivedRecurringRows = activeRecurring.map((r, idx) => {
+    const derivedRecurringRows = (payLinesAsGiven ? [] : activeRecurring).map((r, idx) => {
       const itemType = r.item_type as SalaryLineItemType
       const text = itemType === 'text'
       return {
@@ -1003,7 +1113,7 @@ export async function runSalaryCalculation(
         all.length === late.length,
       )
     }
-    const absenceRows = absenceResult.lineItems.map((li, idx) => ({
+    const absenceRows = (payLinesAsGiven ? [] : absenceResult.lineItems).map((li, idx) => ({
       salary_run_employee_id: sre.id,
       company_id: companyId,
       ...li,
@@ -1082,29 +1192,37 @@ export async function runSalaryCalculation(
       // Timlön row that shows Step 1: of the live pay type, or of the
       // snapshot's while 9a has yet to swap it (it deletes that row). A
       // base-salary row of another type is pay on top (crm#1331).
-      .filter((li) => !isCalculatedLine(li) && !isTextRow(li))
-      .filter((li) => !isBaseSalaryDisplayLine(li.item_type, [emp.salary_type, sre.salary_type]))
+      .filter((li) => !isCalculatedLine(li, { externalPayLines: payLinesAsGiven }) && !isTextRow(li))
+      // Given lines: the Grundlön/Timlön rows are Step 1 itself (the engine's
+      // payLinesAsGiven), so they go to the engine.
+      .filter((li) => payLinesAsGiven || !isBaseSalaryDisplayLine(li.item_type, [emp.salary_type, sre.salary_type]))
     // The type's flags, not the stored ones: a row written before the line
     // commands derived them keeps its type's meaning, and is stored right
     // again (step 9b) for the booking and the reports that read the row.
-    const manualLineItems = manualRows.map((li) => {
+    const manualFlaggedRows = manualRows.map((li) => {
       const flags = payslipLineFlags(li.item_type as SalaryLineItemType)
       if ((Object.keys(flags) as Array<keyof PayslipLineFlags>).some((flag) => li[flag] !== flags[flag])) {
         lineFlagFixes.push({ id: li.id as string, itemType: li.item_type as SalaryLineItemType })
       }
-      return engineLine({
+      return {
         ...flags,
         item_type: li.item_type as string,
         amount: li.amount as number,
         one_off_tax_percent: li.one_off_tax_percent as number | null | undefined,
         benefit_type: li.benefit_type as string | null | undefined,
         settles_variable_vacation_pay: li.settles_variable_vacation_pay === true,
-      })
+      }
     })
+    // Given lines: the share of a sent VAB or föräldraledighet deduction past
+    // the 120-day cap leaves the semesterunderlag, as the register's own split
+    // says (external-pay-lines.ts). The stored row is the one that was sent.
+    const manualLineItems = (
+      payLinesAsGiven ? splitGivenLeaveAtVacationCap(manualFlaggedRows, absenceResult.lineItems) : manualFlaggedRows
+    ).map(engineLine)
     const lineItems = [
       ...manualLineItems,
       ...[
-        ...absenceResult.lineItems,
+        ...(payLinesAsGiven ? [] : absenceResult.lineItems),
         ...derivedBenefitRows,
         ...derivedPremiumRows,
         ...derivedRecurringRows.filter((row) => !isTextRow(row)),
@@ -1120,8 +1238,10 @@ export async function runSalaryCalculation(
     const vacationDays = vacationDaysOff((sre.line_items || []) as Array<Record<string, unknown>>)
     const vacationPayRows: Array<Record<string, unknown>> = []
     let vacationPaySteps: CalculationStep[] = []
+    // Given lines carry the vacation pay: a vacation line without an amount
+    // records the days for the vacation ledger and pays nothing.
     const hasVacationDays =
-      paidLikeDaysOff(vacationDays) > 0 || vacationDays.unpaid > 0 || vacationDays.advance > 0
+      !payLinesAsGiven && (paidLikeDaysOff(vacationDays) > 0 || vacationDays.unpaid > 0 || vacationDays.advance > 0)
     if (hasVacationDays) {
       const vacationPay = deriveVacationDaysPay({
         vacationRule: emp.vacation_rule,
@@ -1186,10 +1306,15 @@ export async function runSalaryCalculation(
     //       sammalöneregeln, above 0 kr, and no more than this payslip's own
     //       variable pay earns, since a larger payment would be paid again
     //       after the semesterår. Refused by name below.
+    //       A given run's own Grundlön or Timlön rows are in lineItems as
+    //       Step 1 (calculation-engine.ts), never variable pay.
+    const variablePayLines = payLinesAsGiven
+      ? lineItems.filter((li) => !isBaseSalaryDisplayLine(li.itemType, [emp.salary_type]))
+      : lineItems
     const paidWithSalaryProblem = paidWithSalaryIssue({
       vacationRule: emp.vacation_rule,
       lines: lineItems,
-      variablePay: sammaloneVariablePay(lineItems),
+      variablePay: sammaloneVariablePay(variablePayLines),
       rate: resolveVacationPayRate(emp.vacation_days_per_year, emp.vacation_pay_rate),
     })
     if (paidWithSalaryProblem) {
@@ -1212,6 +1337,9 @@ export async function runSalaryCalculation(
     //      replaces it like the semesterersättning row (step 9c).
     const variableVacationPayRows: Array<Record<string, unknown>> = []
     let variableVacationPayStep: CalculationStep | null = null
+    //      Also on a given run: the calculation accrues this semesterlön
+    //      from the sent lines (Step 9), so it pays it, and the other system
+    //      does not send it (external-pay-lines.ts).
     if (emp.vacation_rule === 'sammaloneregeln') {
       const finalSettlement = Boolean(emp.employment_end && emp.employment_end <= periodEnd)
       const variable = payslipVariableVacationPay({
@@ -1220,7 +1348,7 @@ export async function runSalaryCalculation(
         rate: resolveVacationPayRate(emp.vacation_days_per_year, emp.vacation_pay_rate),
         runs: variablePayRunsByEmployee.get(emp.id) ?? [],
         finalSettlement,
-        thisRunVariablePay: sammaloneVariablePay(lineItems),
+        thisRunVariablePay: sammaloneVariablePay(variablePayLines),
         thisRunPaidWithSalary: variableVacationPaidWithSalary(lineItems),
       })
       const amount = variable.owed.unpaid
@@ -1328,6 +1456,7 @@ export async function runSalaryCalculation(
           employmentEnd: emp.employment_end,
           roundNetToWholeKrona,
           calculationPolicy,
+          ...(payLinesAsGiven ? { payLinesAsGiven: true } : {}),
         },
         config,
         taxRates,
@@ -1363,7 +1492,7 @@ export async function runSalaryCalculation(
     const vabDays = absenceResult.aggregated.vabDays
     const parentalDays = absenceResult.aggregated.parentalDays
     const vacationDaysTaken = (sre.line_items || [])
-      .filter((li: Record<string, unknown>) => li.item_type === 'vacation' && !isCalculatedLine(li))
+      .filter((li: Record<string, unknown>) => li.item_type === 'vacation' && !isCalculatedLine(li, { externalPayLines: payLinesAsGiven }))
       .reduce(
         (sum: number, li: Record<string, unknown>) => sum + ((li.quantity as number) || 0),
         0,
@@ -1395,10 +1524,14 @@ export async function runSalaryCalculation(
     //     correct/route) sees a consistent value. Only these columns are
     //     written (step 9e): the inputs the calculation read, such as this
     //     month's salary, keep whatever was stored meanwhile.
+    // Given lines: an hourly payslip's hours are the quantities on its Timlön rows.
+    const givenHours = payLinesAsGiven && hourlyPay ? givenBaseHours(manualRows) : null
     const snapshotHoursWorked =
-      derivedHoursWorked !== null && derivedHoursWorked > 0
-        ? derivedHoursWorked
-        : sre.hours_worked
+      givenHours !== null
+        ? givenHours
+        : derivedHoursWorked !== null && derivedHoursWorked > 0
+          ? derivedHoursWorked
+          : sre.hours_worked
     const rosterColumns = {
       salary_type: emp.salary_type,
       hours_worked: snapshotHoursWorked,
@@ -1498,7 +1631,21 @@ export async function runSalaryCalculation(
     totalEmployerCost += effective.employer_cost
   }
 
-  // 8z. Vacation days that could not be priced: refuse the run, naming every
+  // 8z. Given lines that deduct an hourly employee's absence (8a): refuse the
+  //     run, naming every employee, before anything is written.
+  if (givenHourlyDeductionIssues.length > 0) {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      details: {
+        issues: givenHourlyDeductionIssues.map((issue) => `${issue}: ${GIVEN_HOURLY_ABSENCE_DEDUCTION_MESSAGE}`),
+        reason: 'hourly_absence_deduction',
+      },
+      messageSv: `${givenHourlyDeductionIssues.join('; ')}. ${GIVEN_HOURLY_ABSENCE_DEDUCTION_MESSAGE}`,
+      messageEn: `${givenHourlyDeductionIssues.join('; ')}. ${GIVEN_HOURLY_ABSENCE_DEDUCTION_MESSAGE_EN}`,
+    }
+  }
+  //     Vacation days that could not be priced: refuse the run, naming every
   //     employee and what to do, before anything is written.
   if (vacationPayIssues.length > 0) {
     return {
@@ -1587,7 +1734,8 @@ export async function runSalaryCalculation(
             .delete()
             .in('salary_run_employee_id', rosterRowIds)
             .eq('company_id', companyId)
-            .in('item_type', [...DERIVED_ABSENCE_TYPES, ...DERIVED_PREMIUM_TYPES, 'oresavrundning']),
+            // Given lines: the absence and premium rows are the caller's, not derived.
+            .in('item_type', payLinesAsGiven ? ['oresavrundning'] : [...DERIVED_ABSENCE_TYPES, ...DERIVED_PREMIUM_TYPES, 'oresavrundning']),
           supabase
             .from('salary_line_items')
             .delete()
@@ -1739,6 +1887,19 @@ export async function runSalaryCalculation(
         'Gäller raden samma dagar, ta bort den och beräkna om, annars dras dagarna två gånger.',
     )
   }
+  if (unsentRegisteredLines.length > 0) {
+    warnings.push(
+      `Förmåner och stående lönerader läggs inte på en lönekörning vars lönerader kommer från ett annat system, och de här finns registrerade utan någon skickad rad av samma typ: ${unsentRegisteredLines.join(', ')}. ` +
+        'En förmån eller ett avdrag som gäller den här månaden ska skickas som rad, annars saknas den på lönebeskedet. En förmån eller ett bruttolöneavdrag ändrar även skatteavdraget, arbetsgivaravgifterna och arbetsgivardeklarationen, och ett avdrag för löneväxling även pensionsavsättningen.',
+    )
+  }
+  if (unregisteredSentAbsence.length > 0) {
+    warnings.push(
+      `Frånvaroraderna som skickats saknar registrerade dagar i perioden: ${unregisteredSentAbsence.join(', ')}. ` +
+        'Registrera dagarna i frånvaroregistret, som det här läses från och inte från raderna: för VAB och föräldraledighet arbetsgivardeklarationens frånvarouppgifter och gränsen på 120 semesterlönegrundande dagar, ' +
+        'för sjukfrånvaro påminnelserna om läkarintyg från dag 8 och anmälan till Försäkringskassan från dag 15, och för timavlönade de semesterlönegrundande timmarna.',
+    )
+  }
   if (hourlyKarensEmployees.length > 0) {
     warnings.push(
       `Karensavdraget för timavlönade bygger på Timmar per vecka hos den anställde: ${hourlyKarensEmployees.join(', ')}. ` +
@@ -1779,4 +1940,17 @@ export async function runSalaryCalculation(
   })
 
   return { ok: true, run: updatedRun as Record<string, unknown>, warnings }
+}
+
+/**
+ * The hours on an hourly payslip whose lines are given: the quantities on its
+ * Timlön rows (lib/salary/external-pay-lines.ts). null when no such row
+ * carries a quantity, so the stored hours stay.
+ */
+function givenBaseHours(rows: Array<Record<string, unknown>>): number | null {
+  const quantities = rows
+    .filter((li) => li.item_type === 'hourly_salary' && typeof li.quantity === 'number')
+    .map((li) => li.quantity as number)
+  if (quantities.length === 0) return null
+  return quantities.reduce((sum, q) => roundOre(sum + q), 0)
 }

@@ -125,13 +125,14 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string; employeeId
             { status: 400 },
           )
         }
-        // The hours refusals carry their own Swedish reason and status: days
+        // These refusals carry their own Swedish reason and status: days
         // already in the calendar (409), no timlön on the employee, a pay
-        // type that is not hourly.
+        // type that is not hourly, a run whose pay lines are given (409).
         if (
           result.code === 'SALARY_RUN_HOURS_FROM_CALENDAR' ||
           result.code === 'SALARY_RUN_HOURLY_RATE_MISSING' ||
-          result.code === 'SALARY_RUN_SALARY_FIELD_MISMATCH'
+          result.code === 'SALARY_RUN_SALARY_FIELD_MISMATCH' ||
+          result.code === 'SALARY_RUN_PAY_LINES_GIVEN'
         ) {
           const entry = getErrorEntry(result.code)
           return NextResponse.json(

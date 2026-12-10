@@ -146,6 +146,7 @@ registerEndpoint({
     'Computing a bilförmån from the car (nybilspris, miljöbil, fordonsskatt): do that with Skatteverket\'s calculator and send the result. Standing deductions such as a bruttolöneavdrag for the same car: the recurring-lines register. One-off taxable additions: edit the payslip lines on the run.',
   pitfalls: [
     'The förmånsvärde is added to the employee\'s tax and arbetsgivaravgift basis when the run is calculated (POST /salary-runs/{id}/calculate): skatteavdrag and avgifter go up, nothing is paid out. Registering a benefit does not recompute an open run; call :calculate afterwards.',
+    'A run created with external_pay_lines (the payslip comes finished from another system) derives no förmån row: send the förmån as a line on that run. :calculate names a registered benefit the sent lines hold no row of the same type for in its warnings.',
     'car (bilförmån) is supplied as the monthly schablon value you computed (Skatteverket\'s bilförmånsberäkning, including miljöbil and 30 000 km reductions); the API does not compute it from the car.',
     'bike takes annual_market_value, not monthly_value: the server derives the monthly value with the 3 000 kr/year tax-free allowance. A monthly_value sent next to annual_market_value on a bike row is ignored.',
     'valid_from / valid_to gate which runs pick the row up: a run derives the line when valid_from <= payment_date <= valid_to (valid_to omitted = open-ended). Both dates are inclusive; valid_to before valid_from is 400 VALIDATION_ERROR.',

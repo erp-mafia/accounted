@@ -137,6 +137,24 @@ describe('addEmployeeToRun', () => {
     ])
   })
 
+  it('attaches to a run whose pay lines are given without seeding a Grundlön line', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft', external_pay_lines: true } })
+    mock.enqueue({ data: MONTHLY_EMPLOYEE })
+    mock.enqueue({ data: null }) // duplicate check: none
+    mock.enqueue({ data: { id: SRE_ID, salary_run_id: RUN_ID, employee_id: EMPLOYEE_ID, company_id: COMPANY_ID } })
+
+    const result = await addEmployeeToRun(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      employeeId: EMPLOYEE_ID,
+    })
+
+    expect(result).toMatchObject({ ok: true, data: { id: SRE_ID } })
+    expect(mock.findCall('salary_line_items', 'insert')).toBeUndefined()
+    // Every column, so a database without the migration still answers.
+    expect(mock.findCall('salary_runs', 'select')).toEqual(['*'])
+  })
+
   it('gives an hourly employee no monthly salary on the run, even with one left on the employee (crm#1337)', async () => {
     mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
     // A monthly figure kept on the employee from before the switch to timlön.
@@ -238,6 +256,34 @@ describe('followEmployeeSalaryInDraftRuns (crm#1337)', () => {
     // The display line at the employee's degree, as the calculation prices it.
     expect(mock.findCall('salary_line_items', 'update')).toEqual([{ amount: 25600 }])
     expect(mock.findCall('salary_line_items', 'in')).toEqual(['salary_run_employee_id', [SRE_ID]])
+  })
+
+  it('leaves a draft run whose pay lines are given alone: its Grundlön is the one that was sent', async () => {
+    mock.enqueue({ data: [{ id: RUN_ID, external_pay_lines: false }, { id: 'run-given', external_pay_lines: true }] })
+    mock.enqueue({ data: [{ id: SRE_ID }] })
+    mock.enqueue({ data: null })
+
+    const result = await followEmployeeSalaryInDraftRuns(
+      supabase,
+      args(MONTHLY, { ...MONTHLY, monthly_salary: 32000 }),
+    )
+
+    expect(result.ok).toBe(true)
+    expect(mock.findCall('salary_run_employees', 'in')).toEqual(['salary_run_id', [RUN_ID]])
+    expect(mock.findCall('salary_runs', 'select')).toEqual(['*'])
+  })
+
+  it('writes nothing when every draft run has given pay lines', async () => {
+    mock.enqueue({ data: [{ id: 'run-given', external_pay_lines: true }] })
+
+    const result = await followEmployeeSalaryInDraftRuns(
+      supabase,
+      args(MONTHLY, { ...MONTHLY, monthly_salary: 32000 }),
+    )
+
+    expect(result).toEqual({ ok: true, data: { salary_run_employee_ids: [] } })
+    expect(mock.findCall('salary_run_employees', 'update')).toBeUndefined()
+    expect(mock.findCall('salary_line_items', 'update')).toBeUndefined()
   })
 
   it('touches no line when no draft row still held the old salary', async () => {
@@ -492,6 +538,21 @@ describe('setRunEmployeeSalary', () => {
       'salary_run_employees',
       'salary_line_items',
     ])
+  })
+
+  it('refuses a run whose pay lines are given, before reading or writing the row', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft', external_pay_lines: true } })
+
+    const result = await setRunEmployeeSalary(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      employeeId: EMPLOYEE_ID,
+      monthlySalary: 45000,
+    })
+
+    expect(result).toEqual({ ok: false, code: 'SALARY_RUN_PAY_LINES_GIVEN' })
+    const fromCalls = (mock.supabase.from as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])
+    expect(fromCalls).toEqual(['salary_runs'])
   })
 
   it('accepts 0 as an intentional nollkörning', async () => {

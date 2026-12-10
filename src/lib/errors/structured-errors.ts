@@ -9087,6 +9087,11 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_sv: 'Timmarna för perioden hämtas från kalendern: ändra de arbetade dagarna i stället.',
     message_en: 'Hours for this period come from the calendar of worked days: change those days instead.',
   },
+  SALARY_RUN_PAY_LINES_GIVEN: {
+    httpStatus: 409,
+    message_sv: 'Lönekörningens lönerader kommer från ett annat system: ändra raden Grundlön eller Timlön i stället.',
+    message_en: "This run's pay lines come from another system: change the Grundlön or Timlön line instead.",
+  },
   SALARY_RUN_HOURLY_RATE_MISSING: {
     httpStatus: 400,
     message_sv: 'Den anställda saknar timlön: ange timlönen på den anställda innan du sätter arbetade timmar.',

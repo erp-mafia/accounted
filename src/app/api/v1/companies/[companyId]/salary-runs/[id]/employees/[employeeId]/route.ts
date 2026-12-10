@@ -280,6 +280,7 @@ registerEndpoint({
     'Run POST /calculate afterwards: gross, tax and totals reflect the new salary only after recalculation.',
     'Do NOT edit the monthly_salary line item instead: recalculation rebuilds base salary lines from this per-run value.',
     'For hourly employees the value is stored but gross derives from hours worked; the salary_type field in the response tells you which applies.',
+    'A run created with external_pay_lines pays the Grundlön or Timlön lines it was sent, so this returns 409 SALARY_RUN_PAY_LINES_GIVEN: change that line through the lines endpoints instead.',
   ],
   example: {
     request: { monthly_salary: 45000 },

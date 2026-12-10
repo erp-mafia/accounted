@@ -82,7 +82,8 @@ export const DERIVED_PREMIUM_TYPES: ShiftPremiumItemType[] = [
  * hand-entered line has no substitute and so gets provenance instead, a
  * hand-entered line of these types is refused: every calculation deletes the
  * type wholesale, and the same pay goes on 'overtime' or 'other', which carry
- * the same flags and account.
+ * the same flags and account. A run whose pay lines are taken as given
+ * derives none of them and accepts them (external-pay-lines.ts).
  */
 export function isCalculatedLineType(itemType: unknown): boolean {
   return (
@@ -99,15 +100,23 @@ export function isCalculatedLineType(itemType: unknown): boolean {
  * change belongs in the source (absence, worked hours and premium rules, the
  * förmån, the recurring line). run-calculation.ts reads its manual lines as
  * exactly the lines this rejects.
+ *
+ * On a run whose pay lines are taken as given (external-pay-lines.ts) the
+ * calculation derives none of the calculated types, so a row of one is a
+ * given line like any other; the rows with the engine's provenance or a
+ * back-link, and the öresavrundning row, stay the calculation's.
  */
-export function isCalculatedLine(line: {
-  item_type?: unknown
-  calculation_source?: unknown
-  source_benefit_id?: unknown
-  source_recurring_line_id?: unknown
-}): boolean {
+export function isCalculatedLine(
+  line: {
+    item_type?: unknown
+    calculation_source?: unknown
+    source_benefit_id?: unknown
+    source_recurring_line_id?: unknown
+  },
+  options: { externalPayLines?: boolean } = {},
+): boolean {
   return (
-    isCalculatedLineType(line.item_type) ||
+    (!options.externalPayLines && isCalculatedLineType(line.item_type)) ||
     Boolean(line.source_benefit_id) ||
     Boolean(line.source_recurring_line_id) ||
     isAutomaticVacationLine(line) ||
