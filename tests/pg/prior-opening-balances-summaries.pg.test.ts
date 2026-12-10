@@ -1,6 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
-import path from 'node:path'
 import type { PoolClient } from 'pg'
 import { describe, expect, it } from 'vitest'
 import { getPool } from '@/tests/pg/setup'
@@ -26,7 +24,8 @@ import { insertAuthUser, insertDraftJournalEntry, insertFiscalPeriod, seedCompan
 // and that has at least ledger_entry_sums_min_left_out() left-out entries
 // (lowered for a session through gnubok.entry_sums_min_left_out, since this
 // ledger is small), the left-out lines are read as those sums, and the
-// result is still the line path's and the previous body's (20261025120000):
+// result is still the line path's and, until 20261210140000, the previous
+// body's (20261025120000):
 //
 //   4. for every start and filter, before the fill (sums NULL, company not
 //      listed), after fill_ledger_entry_sums, and as written by the triggers
@@ -37,6 +36,14 @@ import { insertAuthUser, insertDraftJournalEntry, insertFiscalPeriod, seedCompan
 //      posted line explains is never listed
 //   7. no API role reaches the new tables or the helpers, and the service
 //      role no longer calls the two functions only triggers call
+//
+// Migration 20261210140000_derived_ib_leaves_out_only_cancelled_pairs.sql:
+// both paths leave out only a reversed verifikat that is not itself a storno
+// together with the storno it names, both before the start. A storno of a
+// storno books the original again, and a pair split by the start counts in
+// the years its halves are dated in, as the trial balances of those years
+// count them (judged in derived-ib-storno-pairs.pg.test.ts). The oracle for
+// 4 to 6 is the line path, created as a session function.
 
 interface Line {
   account: string
@@ -202,7 +209,8 @@ async function world(): Promise<World> {
   const reversedIbLines: Line[] = [{ account: '1940', debit: 75 }, { account: '2081', credit: 75 }]
   const reversedIb = await post(w, { date: '2024-06-01', sourceType: 'opening_balance', lines: reversedIbLines })
   await storno(w, reversedIb, reversedIbLines, '2024-06-02')
-  // A storno of a storno: the original, both stornos left out.
+  // A storno of a storno: the original and the first storno cancel and are
+  // left out; the second books the original again and counts.
   const twiceLines: Line[] = [{ account: '1510', debit: 40, dims: { '1': 'KS01', '6': 'P1' } }, { account: '3001', credit: 40 }]
   const twice = await post(w, { date: '2025-05-01', lines: twiceLines })
   const firstStorno = await storno(w, twice, twiceLines, '2025-05-02')
@@ -216,7 +224,8 @@ async function world(): Promise<World> {
     lines: [{ account: '2440', debit: 210 }, { account: '1930', credit: 210, dims: { '6': 'P1' } }],
   })
   await post(w, { date: '2025-04-01', sourceType: 'opening_balance', lines: [{ account: '5010', debit: 60 }, { account: '1930', credit: 60 }] })
-  // A pair across the 2026 start: the original reversed before it, its storno after.
+  // A pair across the 2026 start: the original reversed before it, its
+  // storno after. Each counts in the year it is dated in.
   const acrossLines: Line[] = [{ account: '1930', debit: 70, dims: { '6': 'P2' } }, { account: '2440', credit: 70 }]
   const across = await post(w, { date: '2025-12-20', lines: acrossLines })
   await storno(w, across, acrossLines, '2026-01-05')
@@ -288,19 +297,23 @@ async function bothPaths(w: World, sumsMin?: number): Promise<{ summary: Record<
 }
 
 /**
- * The previous body (20261025120000), created as a session function on
- * `client`: the oracle the new one must equal.
+ * The line path (prior_opening_balance_lines summed per account, the
+ * function's own branch when the summaries are not read), created as a
+ * session function on `client`: the oracle the summaries and the locator's
+ * sums must equal, whatever state the fill is in. Until 20261210140000 the
+ * oracle was the previous body (20261025120000), which left out every storno.
  */
-async function createPreviousBody(client: Pick<PoolClient, 'query'>): Promise<void> {
-  const file = path.join(process.cwd(), 'supabase/migrations/20261025120000_derived_ib_reads_ib_only_on_year_start.sql')
-  const sql = readFileSync(file, 'utf8')
-  const start = sql.indexOf('CREATE OR REPLACE FUNCTION public.compute_prior_opening_balances(')
-  const end = sql.indexOf('$$;', start) + 3
-  expect(start).toBeGreaterThan(0)
-  const body = sql.slice(start, end)
-    .replace('FUNCTION public.compute_prior_opening_balances(', 'FUNCTION pg_temp.previous_prior_opening_balances(')
-    .replace('SECURITY DEFINER\n', '')
-  await client.query(body)
+async function createLinePath(client: Pick<PoolClient, 'query'>): Promise<void> {
+  await client.query(
+    `CREATE OR REPLACE FUNCTION pg_temp.line_path_prior_opening_balances(p_company_id uuid, p_period_start date, p_dimensions jsonb DEFAULT NULL)
+     RETURNS TABLE (account_number text, debit numeric, credit numeric)
+     LANGUAGE sql STABLE AS $$
+       SELECT l.account_number, SUM(l.debit_amount)::numeric, SUM(l.credit_amount)::numeric
+       FROM public.prior_opening_balance_lines(p_company_id, p_period_start) l
+       WHERE p_dimensions IS NULL OR l.dimensions @> p_dimensions
+       GROUP BY l.account_number
+     $$`,
+  )
 }
 
 /** Every start and filter through `fn` (a function name taking the same arguments), on `client`. */
@@ -392,14 +405,17 @@ describe('compute_prior_opening_balances on the summaries', () => {
     ])
     // A year on: 1229's and 2099's 2025 IB lines are dropped (activity before
     // them), the two entries marked as IB are history on 1930 and 2440, and
-    // the 60 kr bank fee is 2025's loss, read as closed onto 2099.
+    // 2025's result is read as closed onto 2099: the 60 kr bank fee less the
+    // 40 kr sale the storno of a storno books again (1510). The original
+    // across the start counts in 2025 (1930 and 2440, 70 kr), as 2025's trial
+    // balance counts it; its storno is 2026's.
     expect(summary['2026-01-01 null']).toEqual([
-      '1229 0 50', '1510 530 0', '1930 1310.5 270', '1940 0 0', '2081 0 1260.5', '2099 60 500', '2440 210 30',
+      '1229 0 50', '1510 570 0', '1930 1380.5 270', '1940 0 0', '2081 0 1260.5', '2099 20 500', '2440 210 100',
     ])
-    // Across the start: the original is reversed, so it is left out; the
-    // project's 2099 IB line went with the closing, and the closing is untagged.
-    expect(summary['2026-01-01 {"6":"P2"}']).toEqual([])
-    expect(summary['2026-01-01 {"6":"P1"}']).toEqual(['1930 250.5 210'])
+    // Across the start: the original's tagged line opens P2; the project's
+    // 2099 IB line went with the closing, and the closing is untagged.
+    expect(summary['2026-01-01 {"6":"P2"}']).toEqual(['1930 70 0'])
+    expect(summary['2026-01-01 {"6":"P1"}']).toEqual(['1510 40 0', '1930 250.5 210'])
   })
 
   it('stays exact after a storno, an inline rättelse and a date change', async () => {
@@ -461,19 +477,29 @@ describe('compute_prior_opening_balances on the summaries', () => {
   })
 })
 
-/** How many entries the derived IB before `start` leaves out (left_out_entries of 20261201170100). */
+/**
+ * How many entries the derived IB before `start` leaves out (left_out_entries
+ * of 20261210140000): the IB verifikat on their year's first day, and both
+ * halves of every reversed verifikat (not itself a storno) whose storno is
+ * before the start too.
+ */
 async function leftOutCount(companyId: string, start: string): Promise<number> {
   const { rows } = await getPool().query<{ k: number }>(
-    `SELECT count(*)::int AS k
-     FROM public.journal_entries e
-     WHERE e.company_id = $1
-       AND e.entry_date < $2::date
-       AND (e.status = 'reversed'
-            OR (e.status = 'posted' AND e.source_type = ANY (ARRAY['storno', 'opening_balance'])))
-       AND (e.status <> 'posted'
-            OR e.source_type <> 'opening_balance'
-            OR EXISTS (SELECT 1 FROM public.fiscal_periods fp
-                       WHERE fp.id = e.fiscal_period_id AND fp.period_start = e.entry_date))`,
+    `WITH candidates AS (
+       SELECT e.*
+       FROM public.journal_entries e
+       WHERE e.company_id = $1
+         AND e.entry_date < $2::date
+         AND (e.status = 'reversed'
+              OR (e.status = 'posted' AND e.source_type = ANY (ARRAY['storno', 'opening_balance'])))
+     )
+     SELECT ((SELECT count(*) FROM candidates c
+              WHERE c.status = 'posted' AND c.source_type = 'opening_balance'
+                AND EXISTS (SELECT 1 FROM public.fiscal_periods fp
+                            WHERE fp.id = c.fiscal_period_id AND fp.period_start = c.entry_date))
+             + 2 * (SELECT count(*) FROM candidates o
+                    JOIN candidates s ON s.id = o.reversed_by_id AND s.reverses_id = o.id
+                    WHERE o.status = 'reversed' AND o.source_type <> 'storno' AND s.source_type = 'storno'))::int AS k`,
     [companyId, start],
   )
   return rows[0].k
@@ -496,7 +522,7 @@ async function isPending(client: Pick<PoolClient, 'query'>, companyId: string): 
 }
 
 describe('compute_prior_opening_balances on the locator sums', () => {
-  it('equals the line path and the previous body before the fill, after it, and as the triggers write them', async () => {
+  it('equals the line path before the fill, after it, and as the triggers write them', async () => {
     const w = await world()
     // An account moved only by a stornoed pair with two lines on it in each
     // verifikat, then given an IB: the locator's rows count lines, not rows,
@@ -526,8 +552,8 @@ describe('compute_prior_opening_balances on the locator sums', () => {
     const client = await getPool().connect()
     try {
       await lowerSumsMin(client)
-      await createPreviousBody(client)
-      expect(await everyStart(client, w, 'pg_temp.previous_prior_opening_balances')).toEqual(summary)
+      await createLinePath(client)
+      expect(await everyStart(client, w, 'pg_temp.line_path_prior_opening_balances')).toEqual(summary)
       expect(await everyStart(client, w, 'public.compute_prior_opening_balances')).toEqual(summary)
 
       // A company built before the sums existed: NULL sums, not listed.
@@ -561,7 +587,7 @@ describe('compute_prior_opening_balances on the locator sums', () => {
       expect(kept).toEqual([{ debit: null, line_count: 2 }])
       expect(await entrySumsReady(w.companyId)).toBe(false)
       expect(await everyStart(client, w, 'public.compute_prior_opening_balances')).toEqual(
-        await everyStart(client, w, 'pg_temp.previous_prior_opening_balances'),
+        await everyStart(client, w, 'pg_temp.line_path_prior_opening_balances'),
       )
 
       // The night fill sums every row, five verifikat a call, and lists the company.
@@ -574,7 +600,7 @@ describe('compute_prior_opening_balances on the locator sums', () => {
       const { rows: drift } = await client.query(`SELECT * FROM public.ledger_account_days_drift($1)`, [w.companyId])
       expect(drift).toEqual([])
       const after = await everyStart(client, w, 'public.compute_prior_opening_balances')
-      expect(after).toEqual(await everyStart(client, w, 'pg_temp.previous_prior_opening_balances'))
+      expect(after).toEqual(await everyStart(client, w, 'pg_temp.line_path_prior_opening_balances'))
       expect(await fillAll(client, w.companyId, 5)).toEqual({ calls: 1, rows: 0, state: 'listed' })
     } finally {
       await resetSumsMin(client).catch(() => {})
@@ -701,9 +727,9 @@ describe('compute_prior_opening_balances on the locator sums', () => {
       expect(drift).toEqual([])
 
       await lowerSumsMin(second)
-      await createPreviousBody(second)
+      await createLinePath(second)
       expect(await everyStart(second, w, 'public.compute_prior_opening_balances')).toEqual(
-        await everyStart(second, w, 'pg_temp.previous_prior_opening_balances'),
+        await everyStart(second, w, 'pg_temp.line_path_prior_opening_balances'),
       )
 
       // Listed: a call is a no-op. Delisted again: a whole pass writes nothing.
@@ -742,11 +768,11 @@ describe('compute_prior_opening_balances on the locator sums', () => {
       // The next call reads no verifikat again and still does not list it.
       expect(await fillOnce(client, w.companyId, 10)).toEqual({ state: 'unexplained', rows: 0 })
 
-      // Not listed, so the lines are read: still the previous body's rows.
+      // Not listed, so the lines are read: still the line path's rows.
       await lowerSumsMin(client)
-      await createPreviousBody(client)
+      await createLinePath(client)
       expect(await everyStart(client, w, 'public.compute_prior_opening_balances')).toEqual(
-        await everyStart(client, w, 'pg_temp.previous_prior_opening_balances'),
+        await everyStart(client, w, 'pg_temp.line_path_prior_opening_balances'),
       )
       const { rows: drift } = await client.query<{ journal_entry_id: string }>(
         `SELECT journal_entry_id::text FROM public.ledger_account_days_drift($1)`,
