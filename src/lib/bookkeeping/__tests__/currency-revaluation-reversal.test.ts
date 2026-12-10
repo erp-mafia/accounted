@@ -500,6 +500,56 @@ describe('a month end\'s revaluation and its återföring in the same year', () 
   })
 })
 
+describe('readYearRevaluations', () => {
+  /**
+   * A client that answers at most 1 000 rows a request, as PostgREST does,
+   * from `rows` in the range asked for; `orders` keeps the order columns.
+   */
+  function capped(rows: Array<Record<string, unknown>>, error: { message: string; code: string } | null = null) {
+    const orders: string[] = []
+    const client = {
+      from: () => {
+        let page: [number, number] = [0, 999]
+        const builder: Record<string, unknown> = {
+          select: () => builder,
+          eq: () => builder,
+          in: () => builder,
+          order: (column: string) => (orders.push(column), builder),
+          range: (from: number, to: number) => ((page = [from, Math.min(to, from + 999)]), builder),
+          then: (done: (v: unknown) => void, fail?: (e: unknown) => void) =>
+            Promise.resolve(error ? { data: null, error } : { data: rows.slice(page[0], page[1] + 1), error: null }).then(done, fail),
+        }
+        return builder
+      },
+    }
+    return { client, orders }
+  }
+
+  it("reads every page past PostgREST's row cap, in date and then id order", async () => {
+    const rows = Array.from({ length: 1205 }, (_, i) => ({
+      id: `entry-${String(i).padStart(4, '0')}`,
+      source_id: null,
+      status: 'posted',
+      entry_date: '2025-06-30',
+    }))
+    const { client, orders } = capped(rows)
+
+    const read = await readYearRevaluations(client as never, COMPANY, FY_2025.id)
+    expect(read).toHaveLength(1205)
+    expect(new Set(read.map((row) => row.id)).size).toBe(1205)
+    expect(orders.slice(0, 2)).toEqual(['entry_date', 'id'])
+  })
+
+  it('throws BookkeepingDatabaseError with the SQLSTATE when a page cannot be read', async () => {
+    const { client } = capped([], { message: 'canceling statement due to statement timeout', code: '57014' })
+    await expect(readYearRevaluations(client as never, COMPANY, FY_2025.id)).rejects.toMatchObject({
+      name: 'BookkeepingDatabaseError',
+      operation: 'check_existing_revaluation',
+      pgCode: '57014',
+    })
+  })
+})
+
 describe('syncCurrencyRevaluationReversals', () => {
   it('posts nothing a second time', async () => {
     const sb = fakeSupabase() as never

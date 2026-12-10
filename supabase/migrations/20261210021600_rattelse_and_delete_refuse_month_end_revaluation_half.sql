@@ -23,12 +23,16 @@
 -- source_id, on the last day of a month before its fiscal year's last day,
 -- turned back the next day by an återföring that names it (posted or
 -- stornoed since), or that återföring, naming it in source_id, on the first
--- day of a month after its fiscal year's first day. The year-end close's
--- own pair is never one: its revaluation is dated the balansdag and its
--- återföring the next year's first day. Nor is a revaluation on a month end
--- that nothing turns back, as the year's revaluation run on a mid-year date
--- posts it (v1 as_of_date, MCP closing_date): it is corrected and deleted
--- as before. The three functions below call it, and none repeats it.
+-- day of a month after its fiscal year's first day. Each half's partner is
+-- of the same company and fiscal year, and the revaluation is dated the day
+-- before its återföring. The year-end close's own pair is never one: its
+-- revaluation is dated the balansdag and its återföring, the next year's
+-- first day, names a revaluation of another fiscal year, also after a date
+-- rättelse has moved it to the first day of a later month. Nor is a
+-- revaluation on a month end that nothing turns back, as the year's
+-- revaluation run on a mid-year date posts it (v1 as_of_date, MCP
+-- closing_date): it is corrected and deleted as before. The three functions
+-- below call it, and none repeats it.
 --
 -- correct_entry_lines_inline refuses the lines of a half.
 -- correct_entry_metadata refuses a change of its date; a text rättelse
@@ -85,6 +89,7 @@ AS $$
                        SELECT 1
                          FROM public.journal_entries tb
                         WHERE tb.company_id = je.company_id
+                          AND tb.fiscal_period_id = je.fiscal_period_id
                           AND tb.source_type = 'currency_revaluation'
                           AND tb.source_id = je.id
                           AND tb.entry_date = je.entry_date + 1
@@ -92,12 +97,23 @@ AS $$
                      )
                 ELSE je.entry_date > fp.period_start
                      AND extract(day FROM je.entry_date) = 1
+                     AND EXISTS (
+                       SELECT 1
+                         FROM public.journal_entries rv
+                        WHERE rv.id = je.source_id
+                          AND rv.company_id = je.company_id
+                          AND rv.fiscal_period_id = je.fiscal_period_id
+                          AND rv.source_type = 'currency_revaluation'
+                          AND rv.source_id IS NULL
+                          AND rv.entry_date = je.entry_date - 1
+                          AND rv.status IN ('posted', 'reversed')
+                     )
            END
   )
 $$;
 
 COMMENT ON FUNCTION public.is_month_end_revaluation_half(uuid) IS
-  'Whether a verifikat is half of a month end''s currency revaluation pair (20261210021600): the revaluation on a month''s last day before its fiscal year''s last day that an återföring of the next day names, posted or stornoed, or that återföring on a month''s first day after its fiscal year''s first day. The one SQL definition, read by correct_entry_lines_inline, correct_entry_metadata and delete_last_voucher; isMonthEndRevaluationHalf in src/lib/bookkeeping/month-end-revaluation-shape.ts is its TypeScript twin.';
+  'Whether a verifikat is half of a month end''s currency revaluation pair (20261210021600): the revaluation on a month''s last day before its fiscal year''s last day that an återföring of the next day in the same company and fiscal year names, posted or stornoed, or that återföring on a month''s first day after its fiscal year''s first day, naming a revaluation of the same company and fiscal year dated the day before. The one SQL definition, read by correct_entry_lines_inline, correct_entry_metadata and delete_last_voucher; isMonthEndRevaluationHalf in src/lib/bookkeeping/month-end-revaluation-shape.ts is its TypeScript twin.';
 
 REVOKE ALL ON FUNCTION public.is_month_end_revaluation_half(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.is_month_end_revaluation_half(uuid) TO service_role;

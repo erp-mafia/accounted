@@ -44,7 +44,7 @@ import { rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
 import { refuseCorrectedImportVatWithoutBase, type ImportVatShapeLine } from '@/lib/bookkeeping/import-vat-base'
 import { isBankLedgerAccount } from '@/lib/core/bookkeeping/correction-bank-leg'
 import { assertNoOwnCorrectionFlow, salaryRunOwnFlowRefusal } from '@/lib/core/bookkeeping/own-correction-flow'
-import { hasMonthEndRevaluationShape, monthEndRevaluationTurnedBack } from '@/lib/bookkeeping/month-end-revaluation-shape'
+import { hasMonthEndRevaluationPartner, hasMonthEndRevaluationShape } from '@/lib/bookkeeping/month-end-revaluation-shape'
 import {
   AccountsNotInChartError,
   CannotCorrectNonPostedError,
@@ -753,22 +753,20 @@ async function salaryRunRefusal(ctx: OperationContext, entry: PostedEntryRow): P
  * and correct_entry_metadata refuse them at commit (migration 20261210021600):
  * the pair is undone only whole, by a storno of the half on its own date and
  * the month end revalued again. The shape is read from the verifikat and the
- * year already loaded; a revaluation of the shape is a half only while an
- * återföring turns it back (monthEndRevaluationTurnedBack). Fails closed when
- * that cannot be read.
+ * year already loaded; a verifikat of the shape is a half only while the
+ * other half is linked to it in the same company and year
+ * (hasMonthEndRevaluationPartner). Fails closed when that cannot be read.
  */
 async function monthEndPairRefusal(ctx: OperationContext, entry: PostedEntryRow, period: PeriodRow): Promise<Failure | null> {
   if (entry.source_type !== 'currency_revaluation' || !hasMonthEndRevaluationShape(entry, period)) return null
-  if (entry.source_id == null) {
-    try {
-      const turnedBack = await monthEndRevaluationTurnedBack(
-        ctx.supabase, ctx.companyId, entry, 'load_month_end_revaluation_pair',
-      )
-      if (!turnedBack) return null
-    } catch (err) {
-      ctx.log.error('failed to read the month end revaluation pair for rättelse preview', toError(err), { entryId: entry.id })
-      return { ok: false, code: 'JOURNAL_RATTELSE_FAILED' }
-    }
+  try {
+    const paired = await hasMonthEndRevaluationPartner(
+      ctx.supabase, ctx.companyId, entry, 'load_month_end_revaluation_pair',
+    )
+    if (!paired) return null
+  } catch (err) {
+    ctx.log.error('failed to read the month end revaluation pair for rättelse preview', toError(err), { entryId: entry.id })
+    return { ok: false, code: 'JOURNAL_RATTELSE_FAILED' }
   }
   const pair = new MonthlyRevaluationCorrectionRefusedError(entry.id)
   return { ok: false, code: pair.code, error: pair }

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { getPool, withUserContext } from '@/tests/pg/setup'
-import { insertBalancedLines, insertDraftJournalEntry, insertPostedJournalEntry, seedCompany } from '@/tests/pg/fixtures'
+import { insertBalancedLines, insertDraftJournalEntry, insertFiscalPeriod, insertPostedJournalEntry, seedCompany } from '@/tests/pg/fixtures'
 
 /**
  * Covers delete_last_voucher and is_month_end_revaluation_half in
@@ -19,7 +19,9 @@ import { insertBalancedLines, insertDraftJournalEntry, insertPostedJournalEntry,
  *      sentence that names the pair and the way out, and deletes nothing;
  *   2. it deletes as before an ordinary last verifikat, a revaluation on a
  *      month end that no återföring names (the year's revaluation run on a
- *      mid-year date), the storno of a half (the half stands posted again)
+ *      mid-year date), the year-end close's återföring moved by a date
+ *      rättelse to 1 February (it names the balansdag revaluation of the
+ *      year before), the storno of a half (the half stands posted again)
  *      and a draft of a half;
  *   3. the three functions that refuse a half read one definition of it,
  *      is_month_end_revaluation_half, and none writes it out again;
@@ -158,6 +160,21 @@ describe("delete_last_voucher and half of a month end's currency revaluation pai
     const gone = await deleteAsOwner(w, revaluation, async (result, read) => ({
       result,
       left: await read(`SELECT 1 FROM public.journal_entries WHERE id = $1`, [revaluation]),
+    }))
+    expect(gone.result).toMatchObject({ deleted: true, voucher_number: 1 })
+    expect(gone.left).toEqual([])
+  })
+
+  it("deletes as before the year-end close's återföring moved by a date rättelse to 1 February", async () => {
+    const w = await seedCompany()
+    const fp2027 = await insertFiscalPeriod({ userId: w.userId, companyId: w.companyId, name: '2027', periodStart: '2027-01-01', periodEnd: '2027-12-31' })
+    const closing = await postRevaluation(w, { entryDate: '2026-12-31', voucherNumber: 1 })
+    // As a date rättelse leaves it: on the first day of a later month, naming the balansdag revaluation of 2026.
+    const moved = await postRevaluation({ ...w, fiscalPeriodId: fp2027 }, { entryDate: '2027-02-01', voucherNumber: 1, turnsBack: closing })
+
+    const gone = await deleteAsOwner(w, moved, async (result, read) => ({
+      result,
+      left: await read(`SELECT 1 FROM public.journal_entries WHERE id = $1`, [moved]),
     }))
     expect(gone.result).toMatchObject({ deleted: true, voucher_number: 1 })
     expect(gone.left).toEqual([])

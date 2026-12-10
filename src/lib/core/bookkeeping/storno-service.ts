@@ -278,8 +278,8 @@ type OriginalWithLines = JournalEntry & { lines?: JournalEntryLine[] | null }
  * month end revalued again (MonthlyRevaluationCorrectionRefusedError). A
  * corrected verifikat would be half of no pair, and past a lock its storno
  * would be moved while the half stayed posted. Reads only for a
- * currency_revaluation: its year, and for a revaluation of the shape the
- * återföring that turns it back.
+ * currency_revaluation: its year, and for a verifikat of the shape the other
+ * half linked to it (hasMonthEndRevaluationPartner).
  */
 async function refuseMonthEndRevaluationHalf(
   supabase: SupabaseClient,

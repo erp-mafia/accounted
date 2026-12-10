@@ -238,6 +238,9 @@ function createFullMockSupabase(config: MockTablesConfig) {
         journalChain.eq = vi.fn().mockReturnValue(journalChain)
         journalChain.in = vi.fn().mockReturnValue(journalChain)
         journalChain.is = vi.fn().mockReturnValue(journalChain)
+        // readYearRevaluations reads its pages through fetchAllRows: one page here.
+        journalChain.order = vi.fn().mockReturnValue(journalChain)
+        journalChain.range = vi.fn().mockReturnValue(journalChain)
         journalChain.then = (resolve: (val: unknown) => void) => {
           resolve(countResult)
         }

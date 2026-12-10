@@ -139,6 +139,10 @@ let stornoNumber = 900
 async function storno(seed: Seed, entryId: string): Promise<void> {
   const stornoId = randomUUID()
   const client = await getPool().connect()
+  // A failed statement leaves the transaction aborted: it is rolled back
+  // before the client goes back to the pool, and a client that cannot roll
+  // back is discarded, so the next fixture never meets 25P02.
+  let discard = false
   try {
     await client.query('BEGIN')
     await client.query(
@@ -156,8 +160,13 @@ async function storno(seed: Seed, entryId: string): Promise<void> {
     )
     await client.query(`UPDATE public.journal_entries SET status = 'posted' WHERE id = $1`, [stornoId])
     await client.query('COMMIT')
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {
+      discard = true
+    })
+    throw err
   } finally {
-    client.release()
+    client.release(discard)
   }
   await getPool().query(
     `UPDATE public.journal_entries SET status = 'reversed', reversed_by_id = $2 WHERE id = $1`,
@@ -165,9 +174,25 @@ async function storno(seed: Seed, entryId: string): Promise<void> {
   )
 }
 
-/** Poll until the backend is parked on a heavyweight lock: a deterministic "it is blocked" signal. */
-async function waitUntilBlockedOnLock(pid: number, maxAttempts = 150, intervalMs = 20): Promise<void> {
+/**
+ * Poll until the backend is parked on a heavyweight lock: a deterministic "it
+ * is blocked" signal. `pending` is the outcome of the query that should
+ * block, its handler attached when the query was sent: if it settles before
+ * the backend blocks, the wait fails with what it settled with, so a
+ * database error is not hidden behind the poll.
+ */
+async function waitUntilBlockedOnLock(pid: number, pending: Promise<unknown>, maxAttempts = 150, intervalMs = 20): Promise<void> {
+  const outcome: { settled: boolean; value: unknown } = { settled: false, value: undefined }
+  void pending.then((value) => {
+    outcome.settled = true
+    outcome.value = value
+  })
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (outcome.settled) {
+      throw outcome.value instanceof Error
+        ? outcome.value
+        : new Error(`Backend ${pid} settled before it blocked on a lock: ${JSON.stringify(outcome.value)}`)
+    }
     const { rows } = await getPool().query<{ wait_event_type: string | null }>(
       `SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1`,
       [pid],
@@ -338,7 +363,7 @@ describe('commit_monthly_currency_revaluation: one pair per month end', () => {
         () => null,
         (error: unknown) => error,
       )
-      await waitUntilBlockedOnLock(pid)
+      await waitUntilBlockedOnLock(pid, pending)
       await first.query('COMMIT')
 
       expect(await pending).toMatchObject({ code: 'PT409', message: 'FX_MONTHLY_REVALUATION_EXISTS' })
@@ -364,12 +389,19 @@ describe('commit_monthly_currency_revaluation: one pair per month end', () => {
       await commitPair(first, seed, firstPair)
 
       const pid = await backendPid(second)
-      const pending = commitPair(second, seed, secondPair)
-      await waitUntilBlockedOnLock(pid)
+      // Its outcome handled at once, as in the test before: a rejection
+      // before it blocks fails the wait with the database's own error.
+      const pending = commitPair(second, seed, secondPair).then(
+        (result) => result,
+        (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
+      )
+      await waitUntilBlockedOnLock(pid, pending)
       // The first dies before its transaction commits: nothing of it stays.
       await first.query('ROLLBACK')
 
-      expect((await pending).rows).toEqual([{ revaluation_voucher_number: 1, reversal_voucher_number: 2 }])
+      const outcome = await pending
+      if (outcome instanceof Error) throw outcome
+      expect(outcome.rows).toEqual([{ revaluation_voucher_number: 1, reversal_voucher_number: 2 }])
     } finally {
       await first.query('ROLLBACK').catch(() => {})
       first.release()

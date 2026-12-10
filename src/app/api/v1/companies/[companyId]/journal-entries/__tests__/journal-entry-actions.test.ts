@@ -1735,6 +1735,21 @@ describe("inline rättelse of half of a month end's currency revaluation pair", 
     expect((await struck.json()).data.preview.struck_lines).toEqual([expect.objectContaining({ id: LINE_A })])
   })
 
+  it("both dry runs: the year-end close's återföring, moved by a date rättelse to 1 February, is previewed as before", async () => {
+    // It names the balansdag revaluation of the year before: no revaluation of
+    // its own year dated the day before turns back, so it is no half.
+    const MOVED = { ...TURN_BACK, description: 'Återföring omvärdering utländsk valuta 2025-12-31', entry_date: '2026-02-01' }
+    mockServiceClient.mockReturnValue(makeClient(previewTables(MOVED, [])))
+    const moved = await metadata({ entry_date: '2026-02-02' }, '?dry_run=true')
+    expect(moved.status).toBe(200)
+    expect((await moved.json()).data.preview).toMatchObject({ changed: true, new_entry_date: '2026-02-02' })
+
+    mockServiceClient.mockReturnValue(makeClient(previewTables(MOVED, [])))
+    const struck = await strike(SWAP, '?dry_run=true')
+    expect(struck.status).toBe(200)
+    expect((await struck.json()).data.preview.struck_lines).toEqual([expect.objectContaining({ id: LINE_A })])
+  })
+
   it('both dry runs fail closed when the återföring cannot be read', async () => {
     const failing = () =>
       makeClient(

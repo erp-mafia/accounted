@@ -294,19 +294,29 @@ describe('the monthly currency revaluation, over a real PostgREST', () => {
       (value) => ({ ok: true as const, value }),
       (error: unknown) => ({ ok: false as const, error }),
     )
-    await first.atWrite
+    try {
+      // The write gate, or the first run settling before it: a run that
+      // fails before its write fails the test with its own error.
+      const reachedWrite = await Promise.race([first.atWrite.then(() => true), firstRun.then(() => false)])
+      if (!reachedWrite) {
+        const early = await firstRun
+        throw early.ok ? new Error('The first run finished without reaching its first write') : early.error
+      }
 
-    // The second one runs to the end meanwhile.
-    const second = await executeMonthlyCurrencyRevaluation(
-      createToolPgClient(),
-      seed.companyId,
-      seed.fiscalPeriodId,
-      MONTH_END,
-      seed.userId,
-    )
-    expect(second?.entry.entry_date).toBe(MONTH_END)
-
-    first.release()
+      // The second one runs to the end meanwhile.
+      const second = await executeMonthlyCurrencyRevaluation(
+        createToolPgClient(),
+        seed.companyId,
+        seed.fiscalPeriodId,
+        MONTH_END,
+        seed.userId,
+      )
+      expect(second?.entry.entry_date).toBe(MONTH_END)
+    } finally {
+      // Released and drained on every exit: the first run is never left parked.
+      first.release()
+      await firstRun
+    }
     const firstOutcome = await firstRun
 
     expect(firstOutcome.ok).toBe(false)
@@ -584,6 +594,33 @@ describe('the monthly currency revaluation, over a real PostgREST', () => {
     ])
     expect(reversal).toMatchObject({ entry_date: '2026-06-29', status: 'posted' })
     expect(corrected).toMatchObject({ source_type: 'correction', status: 'posted' })
+  })
+
+  it("the year-end close's återföring, moved by a date rättelse to the first day of a later month, is corrected as before", async () => {
+    const seed = await companyWithEuroInvoice()
+    const client = createToolPgClient()
+    // The year-end close as a company without the monthly option runs it.
+    await getPool().query(`UPDATE public.company_settings SET fx_revaluation_monthly = false WHERE company_id = $1`, [seed.companyId])
+    const { balansdag, synced } = await closeYear(client, seed)
+    const turnBack = synced.posted[0]!
+    expect(turnBack).toMatchObject({ entry_date: '2027-01-01', source_id: balansdag!.entry.id })
+    const ctx = { supabase: client, companyId: seed.companyId, userId: seed.userId, log: createLogger('tool-pg') } as OperationContext
+
+    // On the next year's first day it is no half: its date moves to 1 February.
+    expect(await correctJournalEntryMetadata(ctx, turnBack.id, { entry_date: '2027-02-01' })).toMatchObject({ ok: true })
+
+    // There it has a month end's shape, but it names the balansdag
+    // revaluation of 2026, not one of 31 January: its lines and its date
+    // are corrected inside the verifikat, and by storno, as before.
+    const strike = await strikeJournalEntryLines(ctx, turnBack.id, {
+      strike_line_ids: [await resultLineId(turnBack.id)],
+      lines: [{ account_number: '3960', debit_amount: 990, credit_amount: 0 }, { account_number: '1510', debit_amount: 10, credit_amount: 0 }],
+    })
+    expect(strike).toMatchObject({ ok: true })
+    expect(await correctJournalEntryMetadata(ctx, turnBack.id, { entry_date: '2027-03-01' })).toMatchObject({ ok: true })
+    const { reversal, corrected } = await recordateEntry(client, seed.companyId, seed.userId, turnBack.id, '2027-03-15')
+    expect(reversal).toMatchObject({ reverses_id: turnBack.id, status: 'posted' })
+    expect(corrected).toMatchObject({ entry_date: '2027-03-15', status: 'posted' })
   })
 
   it("a half behind a lock: its storno is refused with nothing posted, the pair stands whole and the balansdag is valued at 1 000 kr", async () => {

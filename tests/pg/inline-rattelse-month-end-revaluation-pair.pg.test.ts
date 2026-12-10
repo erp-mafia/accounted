@@ -25,6 +25,11 @@ import { insertFiscalPeriod, insertPostedJournalEntry, seedCompany } from '@/tes
  *      on a month end that no återföring turns back (the year's revaluation
  *      run on a mid-year date); a revaluation whose återföring is stornoed
  *      stays a half;
+ *   3a. an återföring on a month's first day is a half only while it names a
+ *      revaluation of the same company and fiscal year dated the day before:
+ *      the year-end close's återföring moved by a date rättelse to 1 February,
+ *      and an återföring naming a revaluation of another day or another
+ *      company, are corrected as before;
  *   4. the refusals the functions made before still come first (a locked
  *      year, the company lock date), and correct_entry_metadata's sentences
  *      read with a colon and "till" where they had a dash;
@@ -376,6 +381,46 @@ describe("date rättelse of a month end's currency revaluation pair (pg-real)", 
     const lockedError = await raised(correct(w, reversal.id, { entryDate: '2026-07-02' }))
     expect(lockedError?.message).toBe('Perioden är stängd eller låst: använd rättelseverifikat (storno).')
     expect(lockedError?.hint).toBeUndefined()
+  })
+})
+
+describe('an återföring is a half only with its revaluation of the day before, in the same company and year (pg-real)', () => {
+  it("corrects as before the year-end close's återföring moved by a date rättelse to 1 February", async () => {
+    const w = await world()
+    const closing = await postRevaluation(w, { fiscalPeriodId: w.fp2026, entryDate: '2026-12-31' })
+    const closingReversal = await postRevaluation(w, { fiscalPeriodId: w.fp2027, entryDate: '2027-01-01', turnsBack: closing.id })
+
+    // On the year's first day it has no month end's shape: its date moves.
+    const moved = await correct(w, closingReversal.id, { entryDate: '2027-02-01' })
+    expect(moved.rows[0]!.result).toMatchObject({ changed: true })
+
+    // On 1 February it has the shape, but the revaluation it names is the
+    // balansdag of 2026, not 31 January of its own year: still no half.
+    const { rows } = await strike(w, closingReversal)
+    expect(rows[0]!.result).toMatchObject({ struck_count: 1, added_count: 1 })
+    const again = await correct(w, closingReversal.id, { entryDate: '2027-03-01' })
+    expect(again.rows[0]!.result).toMatchObject({ changed: true })
+    expect(await state(closingReversal.id)).toMatchObject({
+      entry: { status: 'posted', entry_date: '2027-03-01' },
+      log: ['metadata', 'lines', 'metadata'],
+    })
+  })
+
+  it('corrects as before an återföring on a month\'s first day naming a revaluation of another day, or of another company', async () => {
+    const w = await world()
+    const mayEnd = await postRevaluation(w, { fiscalPeriodId: w.fp2026, entryDate: '2026-05-31' })
+    const notTheDayBefore = await postRevaluation(w, { fiscalPeriodId: w.fp2026, entryDate: '2026-07-01', turnsBack: mayEnd.id })
+    const other = await world()
+    const elsewhere = await postRevaluation(other, { fiscalPeriodId: other.fp2026, entryDate: '2026-06-30' })
+    const namingElsewhere = await postRevaluation(w, { fiscalPeriodId: w.fp2026, entryDate: '2026-07-01', turnsBack: elsewhere.id })
+
+    for (const entry of [notTheDayBefore, namingElsewhere]) {
+      const { rows } = await strike(w, entry)
+      expect(rows[0]!.result).toMatchObject({ struck_count: 1, added_count: 1 })
+      const moved = await correct(w, entry.id, { entryDate: '2026-07-02' })
+      expect(moved.rows[0]!.result).toMatchObject({ changed: true })
+      expect((await state(entry.id)).log).toEqual(['lines', 'metadata'])
+    }
   })
 })
 

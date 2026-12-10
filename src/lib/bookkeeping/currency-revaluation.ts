@@ -676,24 +676,36 @@ export interface YearRevaluationRow extends RevaluationSourceRow {
 
 /**
  * The year's currency_revaluation verifikat that are booked: posted, or
- * stornoed since (reversed). A draft or a cancelled one is not.
+ * stornoed since (reversed). A draft or a cancelled one is not. Every page
+ * is read (fetchAllRows) in a stable order, by date and then id, so a pair
+ * is never judged with one half cut off by PostgREST's row cap, and the
+ * halves left standing are stornoed in date order.
  */
 export async function readYearRevaluations(
   supabase: SupabaseClient,
   companyId: string,
   fiscalPeriodId: string,
 ): Promise<YearRevaluationRow[]> {
-  const { data, error } = await supabase
-    .from('journal_entries')
-    .select('id, source_id, status, entry_date')
-    .eq('company_id', companyId)
-    .eq('fiscal_period_id', fiscalPeriodId)
-    .eq('source_type', 'currency_revaluation')
-    .in('status', ['posted', 'reversed'])
-  if (error) {
-    throw new BookkeepingDatabaseError('check_existing_revaluation', error.message, error.code)
+  try {
+    return await fetchAllRows<YearRevaluationRow>(({ from, to }) =>
+      supabase
+        .from('journal_entries')
+        .select('id, source_id, status, entry_date')
+        .eq('company_id', companyId)
+        .eq('fiscal_period_id', fiscalPeriodId)
+        .eq('source_type', 'currency_revaluation')
+        .in('status', ['posted', 'reversed'])
+        .order('entry_date', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to),
+    { dedupeBy: (row) => row.id })
+  } catch (err) {
+    throw new BookkeepingDatabaseError(
+      'check_existing_revaluation',
+      err instanceof Error ? err.message : 'fetch failed',
+      (err as { code?: string } | null)?.code,
+    )
   }
-  return (data ?? []) as YearRevaluationRow[]
 }
 
 /**

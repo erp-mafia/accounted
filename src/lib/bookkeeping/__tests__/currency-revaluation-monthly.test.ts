@@ -33,7 +33,8 @@ function supabase() {
   return {
     from: vi.fn((table: string) => {
       const builder: Record<string, unknown> = {}
-      for (const method of ['select', 'eq', 'in']) builder[method] = () => builder
+      // readYearRevaluations reads its pages through fetchAllRows: one page here.
+      for (const method of ['select', 'eq', 'in', 'order', 'range']) builder[method] = () => builder
       builder.maybeSingle = async () => ({ data: table === 'company_settings' ? { fx_revaluation_monthly: enabled } : null, error: null })
       builder.single = async () => ({ data: { period_start: '2026-01-01', period_end: '2026-12-31' }, error: null })
       builder.then = (resolve: (value: unknown) => void) =>
