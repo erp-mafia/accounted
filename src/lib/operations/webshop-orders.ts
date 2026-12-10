@@ -500,6 +500,7 @@ export const webshopOrdersCreateInvoice = defineOperation({
       'Booking the order as a sale (POST /webshop-orders/{orderId}/book or book-day), refunds (credit the invoice instead), or an order that is already booked, invoiced, marked as booked or hidden.',
     pitfalls: [
       'Refused when the order is already invoiced (409 WEBSHOP_ORDER_ALREADY_INVOICED with details.invoice_id), booked, marked as booked, voided, hidden, a refund, or still in the transactions feed.',
+      'A sync from the store that changes the order while the draft is made leaves nothing behind: 409 CONFLICT (details.cause order_changed_by_sync); call again.',
       'paid_at_issue=true on an unpaid order is refused (WEBSHOP_ORDER_NOT_PAID).',
       'The draft has no number until it is sent or marked sent; review its lines and VAT before that. Deleting the draft releases the order.',
       'Issuing it paid with POST /invoices/{id}/mark-sent needs paid_at_issue.account_number: the account the customer paid to, usually the one the store books the order\'s payment method to (1686 for a card payment provider, 19xx for a bank account).',
@@ -554,6 +555,7 @@ export const webshopOrdersCreateInvoice = defineOperation({
     'WEBSHOP_ORDER_LEGACY_TRANSACTION_OPEN',
     'CUSTOMER_NOT_FOUND',
     'INSUFFICIENT_SCOPE',
+    'CONFLICT',
     'WEBSHOP_ORDER_CREATE_INVOICE_MISSING_CUSTOMER',
     'WEBSHOP_ORDER_CREATE_INVOICE_CUSTOMER_FAILED',
     'INVOICE_CREATE_INSERT_FAILED',

@@ -138,12 +138,15 @@ export async function createInvoiceFromWebshopOrder(
   // for a sale whose feed row is later booked in the transactions inbox
   // would double-count the revenue. An ignored feed row unlocks the path.
   if (order.legacy_transaction_id) {
-    const { data: legacyTxn } = await supabase
+    const { data: legacyTxn, error: legacyError } = await supabase
       .from('transactions')
       .select('id, journal_entry_id, is_ignored')
       .eq('id', order.legacy_transaction_id)
       .eq('company_id', companyId)
       .maybeSingle()
+    // A lookup that failed says nothing about the feed row: refuse rather
+    // than invoice a sale the row may already have booked.
+    if (legacyError) return { ok: false, code: 'UNKNOWN_ERROR', error: legacyError }
     if (legacyTxn) {
       if (legacyTxn.journal_entry_id) {
         return { ok: false, code: 'WEBSHOP_ORDER_LEGACY_TRANSACTION_BOOKED', details: { transaction_id: legacyTxn.id } }
@@ -433,6 +436,9 @@ export async function createInvoiceFromWebshopOrder(
   // Guards BOTH links (mutual exclusivity with a concurrent booking) and
   // treats zero matched rows as the conflict it is: another request linked
   // first, and answering success would leave a duplicate sendable draft.
+  // The order must also be the one the draft was built from (updated_at): a
+  // sync from the store may refresh an unlinked order's lines and totals,
+  // and only the link freezes them.
   const { data: linked, error: linkError } = await supabase
     .from('webshop_orders')
     .update({ invoice_id: invoice.id })
@@ -442,6 +448,7 @@ export async function createInvoiceFromWebshopOrder(
     .is('journal_entry_id', null)
     .is('manually_booked_at', null)
     .is('hidden_at', null)
+    .eq('updated_at', order.updated_at)
     .select('id')
   if (linkError || !linked || linked.length === 0) {
     await supabase.from('invoice_items').delete().eq('invoice_id', invoice.id)
@@ -451,8 +458,24 @@ export async function createInvoiceFromWebshopOrder(
       invoiceId: invoice.id,
     })
     if (linkError) return { ok: false, code: 'UNKNOWN_ERROR', error: linkError }
-    // Zero rows matched: the order was invoiced or booked concurrently.
-    return { ok: false, code: 'WEBSHOP_ORDER_ALREADY_INVOICED' }
+    // Zero rows matched: the order was invoiced, booked, marked or hidden
+    // concurrently, or a sync changed it after it was read.
+    const { data: current } = await supabase
+      .from('webshop_orders')
+      .select('invoice_id, journal_entry_id, manually_booked_at, hidden_at')
+      .eq('id', orderId)
+      .eq('company_id', companyId)
+      .maybeSingle<Pick<WebshopOrder, 'invoice_id' | 'journal_entry_id' | 'manually_booked_at' | 'hidden_at'>>()
+    if (!current || current.invoice_id || current.journal_entry_id || current.manually_booked_at || current.hidden_at) {
+      return { ok: false, code: 'WEBSHOP_ORDER_ALREADY_INVOICED' }
+    }
+    return {
+      ok: false,
+      code: 'CONFLICT',
+      details: { cause: 'order_changed_by_sync', webshop_order_id: orderId },
+      messageSv: 'Ordern uppdaterades från butiken medan fakturan skapades, så ingen faktura skapades. Försök igen.',
+      messageEn: 'The order was updated from the store while the invoice was being made, so no invoice was created. Try again.',
+    }
   }
 
   try {

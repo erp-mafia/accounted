@@ -2152,7 +2152,7 @@ Example response `200`:
 **Email a paid invoice to the customer as a payment confirmation (betalningsbekräftelse).**
 `scope:invoices:write · risk:medium · idempotent · dry-run`
 
-Emails the customer the paid copy of the invoice (stamped BETALD, nothing left to pay, no payment QR code) with a short confirmation text, to the same recipients and with the same sender and branding as POST /invoices/{id}/send. This is how a kontantfaktura reaches the customer by email: issue it already paid with POST /invoices/{id}/mark-sent and paid_at_issue, then call this. Nothing is written: the invoice status, its journal entries and its delivery history stay as they are, so it can be sent again. Dry-runnable: the dry run checks everything and sends nothing.
+Emails the customer the paid copy of the invoice (stamped BETALD, nothing left to pay, no payment QR code) with a short confirmation text, to the same recipients and with the same sender and branding as POST /invoices/{id}/send. This is how a kontantfaktura reaches the customer by email: issue it already paid with POST /invoices/{id}/mark-sent and paid_at_issue, then call this. Nothing is written: the invoice status, its journal entries and its delivery history stay as they are, so it can be sent again. Dry-runnable: the dry run makes every check up to the send (the sandbox, the month's free emails, the invoice, the recipients and the payment account) and neither renders the PDF nor claims a free email, so the send itself can still fail on the PDF render or on the claim.
 
 **Use when:** An invoice is fully paid (status paid) and the customer should get it as a receipt: a kontantfaktura issued with paid_at_issue, or an invoice paid after it was sent.
 **Do not use for:** Sending an unpaid invoice (POST /invoices/{id}/send) or a credit note. Partly paid invoices are refused: the customer still owes money.
@@ -2161,7 +2161,7 @@ Emails the customer the paid copy of the invoice (stamped BETALD, nothing left t
 - Only a faktura with status paid: anything else is 409 INVOICE_PAYMENT_CONFIRMATION_NOT_PAID with details.currentStatus.
 - Idempotency-Key is mandatory; each new key sends one more email.
 - The customer needs an email address (400 INVOICE_SEND_NO_CUSTOMER_EMAIL), and the email service must be configured (503 INVOICE_SEND_EMAIL_NOT_CONFIGURED).
-- There are no per-request recipients: the customer, plus the CC and BCC configured on the company and the customer card.
+- There are no per-request recipients: the customer, plus the CC and BCC configured on the company and the customer card. Addresses an earlier send added with additional_cc or additional_bcc do not get the confirmation.
 - Refused with 403 from the sandbox company (INVOICE_PAYMENT_CONFIRMATION_SANDBOX). Without a subscription a company sends 25 emails a month, every kind together (invoices, credit notes, copies, reminders, payment confirmations, payslips): past that it is refused, dry run too (409 EMAIL_FREE_LIMIT_REACHED, details.left).
 
 | Parameter | In | Type | Required | Notes |

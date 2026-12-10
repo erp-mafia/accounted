@@ -54,7 +54,8 @@ const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const ORDER_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const CUSTOMER_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 const INVOICE_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
-const MEMBER = { data: { company_id: COMPANY_ID, role: 'member' }, error: null }
+const ORDER_UPDATED_AT = '2026-10-14T08:15:00.123456+00:00'
+const MEMBER ={ data: { company_id: COMPANY_ID, role: 'member' }, error: null }
 const BASE = `https://x.test/api/v1/companies/${COMPANY_ID}/webshop-orders`
 
 function order(overrides: Record<string, unknown> = {}) {
@@ -89,6 +90,7 @@ function order(overrides: Record<string, unknown> = {}) {
     manually_booked_at: null,
     manually_voided: false,
     hidden_at: null,
+    updated_at: ORDER_UPDATED_AT,
     ...overrides,
   }
 }
@@ -232,7 +234,49 @@ describe('POST /api/v1/companies/:companyId/webshop-orders/:orderId/create-invoi
     // The order now points at the draft, only while nothing else claimed it.
     expect(client.calls).toContainEqual({ table: 'webshop_orders', method: 'update', args: [{ invoice_id: INVOICE_ID }] })
     expect(client.calls).toContainEqual({ table: 'webshop_orders', method: 'is', args: ['journal_entry_id', null] })
+    // ...and only while it is the order the draft was built from.
+    expect(client.calls).toContainEqual({ table: 'webshop_orders', method: 'eq', args: ['updated_at', ORDER_UPDATED_AT] })
     expect(wroteTo(client, 'customers')).toBe(false)
+  })
+
+  it('409 CONFLICT when a sync changed the order before the link, and the draft is rolled back', async () => {
+    const client = makeClient({
+      company_members: MEMBER,
+      webshop_orders: [
+        { data: order(), error: null },
+        // The link matched no row: the order is no longer the one read...
+        { data: [], error: null },
+        // ...and nothing else claimed it, so a sync changed it.
+        { data: { invoice_id: null, journal_entry_id: null, manually_booked_at: null, hidden_at: null }, error: null },
+      ],
+      customers: { data: CUSTOMER, error: null },
+      invoices: { data: { id: INVOICE_ID, company_id: COMPANY_ID, status: 'draft', invoice_number: null, ...BUILD.invoiceFields }, error: null },
+      invoice_items: { data: null, error: null },
+    })
+    mockServiceClient.mockReturnValue(client)
+
+    const res = await post({ customer_id: CUSTOMER_ID, paid_at_issue: true })
+    expect(res.status).toBe(409)
+    const body = await res.json()
+    expect(body.error.code).toBe('CONFLICT')
+    expect(body.error.details).toMatchObject({ cause: 'order_changed_by_sync', webshop_order_id: ORDER_ID })
+    expect(client.calls.some((c) => c.table === 'invoices' && c.method === 'delete')).toBe(true)
+    expect(client.calls.some((c) => c.table === 'invoice_items' && c.method === 'delete')).toBe(true)
+  })
+
+  it('refuses when the legacy feed row cannot be read, writing nothing', async () => {
+    const client = makeClient({
+      company_members: MEMBER,
+      webshop_orders: { data: order({ legacy_transaction_id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee' }), error: null },
+      transactions: { data: null, error: { message: 'connection reset' } },
+    })
+    mockServiceClient.mockReturnValue(client)
+
+    const res = await post({ customer_id: CUSTOMER_ID })
+    expect(res.status).toBeGreaterThanOrEqual(500)
+    for (const table of ['customers', 'invoices', 'invoice_items', 'webshop_orders']) {
+      expect(wroteTo(client, table), table).toBe(false)
+    }
   })
 
   it('403 INSUFFICIENT_SCOPE for a key without customers:write when the buyer would become a new customer, writing nothing', async () => {
