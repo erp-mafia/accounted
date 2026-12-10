@@ -351,7 +351,12 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 // on a dry run, used as the draft's customer, so the preview and the write
 // read the same columns. The route inserted the same columns as a literal;
 // the invoice and its rows keep the payloads they had there.
-const UNRESOLVED_CEILING = 464
+// 466 (2026-12-10): +2 for salary_runs.external_pay_lines in the run's
+// insert (lib/salary/create-run.ts) and the correction run's
+// (lib/salary/correct-run.ts): a conditional spread beside the run_number
+// and notes ones there, so a run without the mark names no column the
+// code can meet before migration 20261210220000 is applied.
+const UNRESOLVED_CEILING = 466
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change
