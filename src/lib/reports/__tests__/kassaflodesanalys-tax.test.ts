@@ -105,7 +105,7 @@ function makeClient(fixture: Fixture) {
     debit_amount: line.debit, credit_amount: line.credit,
   })))
   const from = vi.fn((table: string) => {
-    if (!['fiscal_periods', 'chart_of_accounts', 'journal_entries', 'journal_entry_lines'].includes(table)) {
+    if (!['fiscal_periods', 'chart_of_accounts', 'journal_entries', 'journal_entry_lines', 'k3_transitions'].includes(table)) {
       throw new Error(`Unexpected table: ${table}`)
     }
     const filters = new Map<string, unknown>()
@@ -113,6 +113,8 @@ function makeClient(fixture: Fixture) {
     let bounds = [0, 999]
     const result = () => {
       if (table !== 'journal_entry_lines') expect(filters.get('company_id')).toBe('company-1')
+      // No transition to K3 made.
+      if (table === 'k3_transitions') return { data: null, error: null }
       if (table === 'fiscal_periods') {
         expect(filters.get('id')).toBe('period-1')
         return { data: period, error: null }
@@ -144,6 +146,7 @@ function makeClient(fixture: Fixture) {
       order: vi.fn(() => builder),
       range: vi.fn((from: number, to: number) => { bounds = [from, to]; return builder }),
       single: vi.fn(async () => result()),
+      maybeSingle: vi.fn(async () => result()),
       then: (resolve: (value: ReturnType<typeof result>) => void) => resolve(result()),
     }
     return builder

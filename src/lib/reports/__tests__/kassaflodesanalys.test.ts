@@ -15,7 +15,8 @@ const mockTrialBalance = vi.mocked(generateTrialBalance)
 
 function makeSupabase(period: { period_start: string; period_end: string } | null) {
   // Lightweight chainable mock: kassaflodesanalys only calls
-  // supabase.from('fiscal_periods').select().eq().eq().single()
+  // supabase.from('fiscal_periods').select().eq().eq().single() and
+  // supabase.from('k3_transitions').select().eq().maybeSingle()
   const builder: Record<string, unknown> = {}
   for (const m of ['select', 'eq']) {
     builder[m] = vi.fn().mockReturnValue(builder)
@@ -23,6 +24,8 @@ function makeSupabase(period: { period_start: string; period_end: string } | nul
   builder.single = vi.fn().mockResolvedValue(
     period ? { data: period, error: null } : { data: null, error: null }
   )
+  // No transition to K3 made.
+  builder.maybeSingle = vi.fn().mockResolvedValue({ data: null, error: null })
   return {
     from: vi.fn().mockReturnValue(builder),
     // result_closing_entry_ids: no resultatavslut in these periods.

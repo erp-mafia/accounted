@@ -2,7 +2,14 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { resolvePreviousFiscalPeriod } from '@/lib/core/bookkeeping/period-service'
 import { generateTrialBalance } from './trial-balance'
 import { calculateCashFlowTax, isCashFlowTaxBridgeAccount } from './cash-flow-tax'
-import { fetchVoucherMovements, type CashFlowEntryScope } from './cash-flow-evidence'
+import {
+  fetchK3TransitionVouchers,
+  fetchVoucherMovements,
+  type CashFlowEntryLine,
+  type CashFlowEntryScope,
+} from './cash-flow-evidence'
+import type { CashFlowK3TransitionRef } from './cash-flow-k3-transition'
+import { CASH_FLOW_K3_TRANSITION } from '@/lib/composition/cash-flow-k3-transition'
 import type { TrialBalanceRow } from '@/types'
 import { isAccumulatedContraAccount } from '@/lib/bookkeeping/bas-data/accumulated-contra-accounts'
 import { isAretsResultatAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
@@ -79,6 +86,8 @@ const log = createLogger('reports/kassaflodesanalys')
  * ('exclude-final'): every entry of the year, bokslut entries (avskrivningar,
  * skatt, bokslutsdispositioner) included, only the resultatavslut left out.
  * The statement's rörelseresultat therefore equals the resultaträkning's.
+ * The verifikat the transition to K3 booked are read as the year's opening
+ * balance, not as its movements (loadCashFlowYear).
  *
  * Two layouts come out of the same rows:
  *   - the sections above (lopande / investerings / finansierings and their
@@ -278,24 +287,119 @@ async function fetchResultClosingEntryIds(
   return Array.isArray(data) ? data.map(String) : []
 }
 
+/**
+ * `rows` opened with `lines`: each line's debit and credit moved from the
+ * year's movements into its opening balance, the closing balance as booked.
+ * An account the rows do not hold was not read by the trial balance either,
+ * and stays out as the scope leaves its verifikat out.
+ */
+function openedWith(rows: readonly TrialBalanceRow[], lines: readonly CashFlowEntryLine[]): TrialBalanceRow[] {
+  const moved = new Map<string, { debit: number; credit: number }>()
+  for (const line of lines) {
+    const sums = moved.get(line.account_number) ?? { debit: 0, credit: 0 }
+    sums.debit += Number(line.debit_amount) || 0
+    sums.credit += Number(line.credit_amount) || 0
+    moved.set(line.account_number, sums)
+  }
+  return rows.map((row) => {
+    const sums = moved.get(row.account_number)
+    if (!sums) return row
+    return {
+      ...row,
+      opening_debit: r2(row.opening_debit + sums.debit),
+      opening_credit: r2(row.opening_credit + sums.credit),
+      period_debit: r2(row.period_debit - sums.debit),
+      period_credit: r2(row.period_credit - sums.credit),
+    }
+  })
+}
+
+/**
+ * The verifikat the transition to K3 booked in the year
+ * (fetchK3TransitionVouchers), or null: no transition, one made on another
+ * year (its date, the first day of its own year, is not in this one), or
+ * nothing booked. Null reads nothing more.
+ */
+async function k3TransitionOpening(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: CashFlowPeriod,
+  scope: CashFlowEntryScope,
+  transition: CashFlowK3TransitionRef | null,
+): Promise<{ entryIds: string[]; lines: CashFlowEntryLine[] } | null> {
+  const date = transition?.transition_date
+  if (!transition || !date || date < period.period_start || date > period.period_end) return null
+  const vouchers = await fetchK3TransitionVouchers(supabase, companyId, period.id, scope, date, (entry) =>
+    CASH_FLOW_K3_TRANSITION.booked(entry, transition),
+  )
+  return vouchers.entryIds.length > 0 ? vouchers : null
+}
+
+/** Whether two reads of the trial balance hold the same amounts on the same accounts. */
+function sameBalances(a: readonly TrialBalanceRow[], b: readonly TrialBalanceRow[]): boolean {
+  const amounts = (row: TrialBalanceRow) =>
+    [row.account_number, row.opening_debit, row.opening_credit, row.period_debit, row.period_credit].join('|')
+  return a.length === b.length && a.every((row, index) => amounts(row) === amounts(b[index]))
+}
+
+/** How often the trial balance is read again while the year's postings keep changing under it. */
+const MAX_TRANSITION_REREADS = 2
+
 async function loadCashFlowYear(
   supabase: SupabaseClient,
   companyId: string,
   period: CashFlowPeriod,
+  transition: Promise<CashFlowK3TransitionRef | null>,
 ): Promise<CashFlowYearData> {
   // Trial balance gives us opening + closing per account for the period.
   // Statutory scope: the resultaträkning of the årsredovisning reads the same
   // ('exclude-final'), so rörelseresultat here is the one printed there.
   // Every line reads these same rows, resultat included, which is what makes
   // the sections add up.
-  const [{ rows }, excludedEntryIds] = await Promise.all([
-    generateTrialBalance(supabase, companyId, period.id, { closingEntry: 'exclude-final' }),
+  const readRows = async () =>
+    (await generateTrialBalance(supabase, companyId, period.id, { closingEntry: 'exclude-final' })).rows
+  const [firstRows, excludedEntryIds, k3Transition] = await Promise.all([
+    readRows(),
     fetchResultClosingEntryIds(supabase, companyId, period.id),
+    transition,
   ])
-  const scope: CashFlowEntryScope = {
+  let bookedRows = firstRows
+  const bookedScope: CashFlowEntryScope = {
     openingEntryId: period.opening_balance_entry_id ?? null,
     excludedEntryIds,
   }
+  // The first K3 year after K2 opens with the transition. Its verifikat book
+  // the differences between the earlier principles and K3's directly against
+  // equity in the opening balance sheet (K3 punkt 35.11), the balance sheet at
+  // the transition date (35.6), the first day of the year (35.7 andra
+  // stycket). They are no in- or utbetalning (ÅRL 6 kap. 5 §, K3 7.3), and
+  // they never passed through the result, so they are no justering either
+  // (7.9 a); a transaction without a payment stays out of the statement
+  // (K3 kapitel 7, kommentar "Transaktioner som inte medför betalningar"). So
+  // the year opens with them, as the equity specification adjusts its opening
+  // balance by the same verifikat (isK3TransitionVoucher, asked through
+  // CASH_FLOW_K3_TRANSITION), and the scope leaves them out with it: the
+  // rows, the voucher evidence and the tax bridge read the same entries.
+  // Every other company and year reads as booked.
+  let opening = await k3TransitionOpening(supabase, companyId, period, bookedScope, k3Transition)
+  // The rows and the transition's verifikat are two reads: a posting between
+  // them (the transition committed while the report is read) would move lines
+  // the rows never counted. Read the rows again; the same amounts mean nothing
+  // was posted in the year between the two reads, so the verifikat read
+  // between them are the ones the rows hold. Otherwise read both again.
+  for (let reread = 0; opening; reread++) {
+    const rowsAgain = await readRows()
+    if (sameBalances(rowsAgain, bookedRows)) break
+    if (reread === MAX_TRANSITION_REREADS) {
+      throw new Error('The books changed while the kassaflödesanalys was read; read it again')
+    }
+    bookedRows = rowsAgain
+    opening = await k3TransitionOpening(supabase, companyId, period, bookedScope, k3Transition)
+  }
+  const rows = opening ? openedWith(bookedRows, opening.lines) : bookedRows
+  const scope: CashFlowEntryScope = opening
+    ? { ...bookedScope, excludedEntryIds: [...excludedEntryIds, ...opening.entryIds] }
+    : bookedScope
   const tax = await calculateCashFlowTax(supabase, companyId, period.id, scope, rows)
   return { rows, tax, scope }
 }
@@ -340,6 +444,7 @@ async function buildPreviousYear(
   companyId: string,
   current: CashFlowPeriod,
   definition: LikvidaMedelDefinition,
+  transition: Promise<CashFlowK3TransitionRef | null>,
 ): Promise<{ previous: KassaflodesanalysYear | null; status: KassaflodesanalysPreviousStatus }> {
   try {
     const period = await resolvePreviousFiscalPeriod<CashFlowPeriod>(
@@ -349,7 +454,7 @@ async function buildPreviousYear(
       'id, period_start, period_end, opening_balance_entry_id',
     )
     if (!period) return { previous: null, status: 'no_previous_period' }
-    const data = await loadCashFlowYear(supabase, companyId, period)
+    const data = await loadCashFlowYear(supabase, companyId, period, transition)
     if (!hasPeriodActivity(data.rows)) return { previous: null, status: 'no_activity' }
     const vouchers = await loadVouchers(supabase, companyId, period, data, definition)
     return { previous: buildStatementYear(period, data, definition, vouchers), status: 'included' }
@@ -396,12 +501,17 @@ export async function generateKassaflodesanalysWithStatement(
   if (!periodRow) throw new Error('Fiscal period not found')
   const period: CashFlowPeriod = { ...periodRow, id: fiscalPeriodId }
 
-  const data = await loadCashFlowYear(supabase, companyId, period)
+  // The company's transition to K3 (it has one at most), read beside the
+  // year's trial balance. Its date, the first day of the year it is made on,
+  // says which year it opens, this one or the comparison year
+  // (loadCashFlowYear).
+  const transition = CASH_FLOW_K3_TRANSITION.forYear(supabase, companyId, period)
+  const data = await loadCashFlowYear(supabase, companyId, period, transition)
   const definition = likvidaMedelDefinition(period.period_start, options.extraLikvidaMedelAccounts)
   const [vouchers, comparative] = await Promise.all([
     loadVouchers(supabase, companyId, period, data, definition),
     options.includePreviousYear
-      ? buildPreviousYear(supabase, companyId, period, definition)
+      ? buildPreviousYear(supabase, companyId, period, definition, transition)
       : Promise.resolve({ previous: null, status: 'not_requested' as const }),
   ])
   const sections = buildSections(period, data.rows, data.tax, vouchers)

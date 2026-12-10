@@ -62,6 +62,8 @@ function makeClient(periods: PeriodFixture[]) {
     const filters = new Map<string, unknown>()
     let bounds = [0, 999]
     const result = () => {
+      // No transition to K3 made.
+      if (table === 'k3_transitions') return { data: null, error: null }
       if (table === 'fiscal_periods') {
         const match = periods.find((period) => (filters.has('id') ? period.id === filters.get('id') : true)
           && (filters.has('period_end') ? period.end === filters.get('period_end') : true))
