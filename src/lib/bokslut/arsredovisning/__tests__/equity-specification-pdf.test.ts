@@ -197,9 +197,32 @@ describe('equity specification in the PDFs', () => {
     const pdf = await text(ArsredovisningK3PDF({ data: report('k3', true) }))
     expect(pdf).toContain('Belopp vid årets ingång')
     expect(pdf.match(/Förändring av eget kapital \(kr\)/g)).toHaveLength(1)
-    // K3 keeps its own row labels (K3 6.3), not the K2 taxonomy's.
+    // A version built before the K3 row labels keeps the general ones, never the K2 taxonomy's.
     expect(pdf).toContain('Disposition enligt stämmans beslut')
     expect(pdf).not.toContain('Vinstutdelning')
+  }, RENDER_TIMEOUT)
+
+  it('K3: names the rows as K3\'s matrix does and prints the user\'s comment under the table, in either place', async () => {
+    const COMMENT = 'Fonden avser bolagets eget utvecklingsarbete.'
+    const before = await text(ArsredovisningK3PDF({ data: report('k3', true) }))
+    const data = report('k3', true)
+    data.equity_specification = { ...SPEC, row_labels: 'k3', comment: COMMENT }
+    const pdf = await text(ArsredovisningK3PDF({ data }))
+    expect(pdf).toContain('Ingående balans')
+    expect(pdf).toContain('Utgående balans')
+    expect(pdf).not.toContain('Belopp vid årets ingång')
+    expect(pdf).not.toContain('Disposition enligt stämmans beslut')
+    // The table's row, on top of what the resultatdisposition prints.
+    expect(count(pdf, 'Balanseras i ny räkning')).toBe(count(before, 'Balanseras i ny räkning') + 1)
+    expect(count(before, COMMENT)).toBe(0)
+    expect(count(pdf, COMMENT)).toBe(1)
+    expect(pdf.indexOf(COMMENT)).toBeGreaterThan(pdf.indexOf('Utgående balans'))
+    expect(pdf.indexOf(COMMENT)).toBeLessThan(pdf.indexOf('Förslag till resultatdisposition'))
+
+    data.equity_specification = { ...data.equity_specification, placement: 'separate_statement' }
+    const separate = await text(ArsredovisningK3PDF({ data }))
+    expect(count(separate, COMMENT)).toBe(1)
+    expect(separate.indexOf(COMMENT)).toBeGreaterThan(separate.indexOf('Utgående balans'))
   }, RENDER_TIMEOUT)
 
   it('K3: prints it as a statement of its own when chosen', async () => {

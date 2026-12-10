@@ -337,7 +337,7 @@ export function ArsredovisningPDF({
         {data.equity_specification ? (
           <EquitySpecificationTable
             year={data.equity_specification.current}
-            framework={data.equity_specification.row_labels ?? 'k3'}
+            framework={data.equity_specification.row_labels}
           />
         ) : (
           data.forvaltningsberattelse.egen_kapital_changes.map((r) => (

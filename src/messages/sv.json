@@ -16188,6 +16188,11 @@
     "equity_description": "De här verifikaten ändrar eget kapital mot konton som inte visar vad förändringen är. Ange vad varje verifikat är (K3 punkt 6.3).",
     "equity_kind_label": "Typ av förändring",
     "equity_separate": "Visa förändringen i eget kapital som en egen räkning i stället för i förvaltningsberättelsen",
+    "equity_comment": "Kommentar till förändringar i eget kapital (frivillig): skrivs ut under specifikationen",
+    "loss_cover_title": "Överföringar till balanserat resultat",
+    "loss_cover_description": "De här verifikaten för bundet eget kapital eller fri överkursfond till balanserat resultat. Bokföringen visar inte om en överföring täcker en förlust: välj Täckning av förlust om den gör det.",
+    "loss_cover_kind_label": "Typ av överföring",
+    "loss_cover_as_booked": "Som bokfört: {kinds}",
     "save": "Spara K3-upplysningar",
     "saved": "K3-upplysningarna har sparats",
     "save_error": "Kunde inte spara K3-upplysningarna"

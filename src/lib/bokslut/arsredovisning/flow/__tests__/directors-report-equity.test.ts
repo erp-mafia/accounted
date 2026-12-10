@@ -39,10 +39,17 @@ function year(overrides: Partial<EquitySpecificationYear> = {}): EquitySpecifica
 }
 
 describe('the equity table on the Förvaltningsberättelse step', () => {
-  it('is the table the PDF prints, for a K2 and a K3 year', () => {
-    for (const framework of ['k2', 'k3'] as const) {
+  it('is the table the PDF prints, for a K2 and a K3 year and a version locked before their row labels', () => {
+    for (const framework of ['k2', 'k3', undefined] as const) {
       expect(equityTableOnScreen(year(), framework)).toEqual(equitySpecificationTable(year(), framework))
     }
+    expect(equityTableOnScreen(year(), 'k3').rows.map((row) => row.label)).toEqual([
+      'Ingående balans',
+      'Balanseras i ny räkning',
+      'Utdelning',
+      'Årets resultat',
+      'Utgående balans',
+    ])
   })
 
   it('prints a movement with no stated total, and no row for a kind the year never moved', () => {

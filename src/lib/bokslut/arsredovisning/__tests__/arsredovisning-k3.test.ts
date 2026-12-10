@@ -73,6 +73,8 @@ function makeSupabase(opts: {
   period?: { name: string; period_start: string; period_end: string }
   medelantalOverride?: number | null
   noteOverrides?: Record<string, string>
+  /** The stored K3 disclosure answers (disclosure_answers), by requirement id. */
+  disclosureAnswers?: Record<string, unknown>
   /** K2: the rows of the anläggningstillgångar note the user stated (k2-fixed-asset-note.ts). */
   fixedAssetNoteRows?: Record<string, Record<string, number>>
   /** K2: the stated rows of every year with a narrative, as listFixedAssetNoteRows reads them. */
@@ -220,8 +222,9 @@ function makeSupabase(opts: {
                   ? Promise.resolve({ data: null, error: { message: opts.narrativeError, code: '08006' } })
                   : Promise.resolve({
                   data:
-                    opts.agmDate || opts.medelantalOverride != null || opts.noteOverrides || opts.omitCashFlow || opts.fixedAssetNoteRows
+                    opts.agmDate || opts.medelantalOverride != null || opts.noteOverrides || opts.omitCashFlow || opts.fixedAssetNoteRows || opts.disclosureAnswers
                       ? {
+                          ...(opts.disclosureAnswers ? { disclosure_answers: opts.disclosureAnswers } : {}),
                           note_overrides: opts.noteOverrides ?? {},
                           fixed_asset_note_rows: opts.fixedAssetNoteRows ?? {},
                           omit_kassaflodesanalys: opts.omitCashFlow ?? false,
@@ -556,8 +559,19 @@ describe('buildArsredovisningData: K3', () => {
     const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
     expect(data.equity_specification?.placement).toBe('management_report')
     expect(data.equity_changes_statement).toBeUndefined()
-    // A K3 report prints the general row labels: it names no label set.
-    expect(data.equity_specification).not.toHaveProperty('row_labels')
+    // A K3 report names the K3 taxonomy's rows, and reads the matrix's own movements.
+    expect(data.equity_specification?.row_labels).toBe('k3')
+  })
+
+  it('carries the comment on the changes in equity a K3 user wrote under its requirement, never into a K2 report', async () => {
+    const disclosureAnswers = { 'fb.eget_kapital': { text: 'Fonden avser bolagets eget utvecklingsarbete.' } }
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    const k3 = await buildArsredovisningData(makeSupabase({ accountingFramework: 'k3', disclosureAnswers }), 'co1', 'fp1')
+    expect(k3.equity_specification?.comment).toBe('Fonden avser bolagets eget utvecklingsarbete.')
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    const k2 = await buildArsredovisningData(makeSupabase({ accountingFramework: 'k2', disclosureAnswers }), 'co1', 'fp1')
+    expect(k2.equity_specification).toBeDefined()
+    expect(k2.equity_specification).not.toHaveProperty('comment')
   })
 
   it('emits the K3-style redovisningsprinciper note with framework citation', async () => {

@@ -5,9 +5,11 @@
  * concept where it has one. Shared by the K3 document (fscie concepts, K3
  * 6.3) and the K2 document (se-gen-base, the same names): the registry of
  * the document decides which concepts exist, and a figure without a concept,
- * or one that moves the other way than its concept says, prints untagged
- * with a warning.
+ * or one that moves the other way than its concept says (on a K3 table also
+ * a decrease in a cell K3's matrix takes increases only in, k3MatrixRefuses),
+ * prints untagged with a warning.
  */
+import { equityBalanceLabel, k3MatrixRefuses } from '@/lib/bokslut/arsredovisning/equity-kinds'
 import { getConcept, type TaxonomyRegistry } from '../taxonomy/registry'
 import type { K3EquityInput } from '../types'
 import type { FactWriter } from './ix'
@@ -49,6 +51,37 @@ const FSCIE_MOVEMENT: Record<string, string> = {
 }
 
 /**
+ * K3 only (an input with rowLabels 'k3'; the K2 document's never has it):
+ * the rows K3's eget kapital matrix (forandring-eget-kapital-k3-k3k-20211031
+ * -ab, sheet K3 ÅR) has of its own, which the K3 specification splits out of
+ * omföringar and övriga förändringar (K3_ONLY_KINDS). The K2 taxonomy has
+ * some of these concepts too, but a K2 specification never has the kinds.
+ */
+const K3_FSCIE_MOVEMENT: Record<string, string> = {
+  forandring_reservfond: 'ForandringReservfond',
+  tackning_forlust: 'TackningForlust',
+  aktivering_utvecklingsutgifter: 'AktiveringUtvecklingsutgifter',
+  upplosning_fond_utvecklingsutgifter: 'UpplosningFondUtvecklingsutgifter',
+}
+
+/**
+ * K3 movement concepts the taxonomy names outside the <Post><Movement>
+ * pattern, by post key (Totalt for the total column): the matrix's Årets
+ * resultat cell of Förändring av reservfond, and every cell of Skatteeffekt.
+ */
+const K3_IRREGULAR_CONCEPTS: Record<string, Record<string, string>> = {
+  forandring_reservfond: { AretsResultat: 'ForandringEgetKapitalAretsResultatReservfond' },
+  skatteeffekt: {
+    BundenOverkursfond: 'ForandringEgetKapitalBundenOverkursfondSkatteeffekt',
+    Uppskrivningsfond: 'ForandringEgetKapitalUppskrivningsfondSkatteeffektUppskrivningsfond',
+    Overkursfond: 'ForandringEgetKapitalOverkursfondSkatteeffekterEmissionsutgifter',
+    FondVerkligtVarde: 'ForandringEgetKapitalFondVerkligtVardeSkatteffekterVarderingVerkligtVarde',
+    BalanseratResultat: 'ForandringEgetKapitalBalanseratResultatSkatteeffekter',
+    Totalt: 'ForandringEgetKapitalTotaltSkatteeffekt',
+  },
+}
+
+/**
  * A flow fact oriented by its concept's label: "Minskning av …" concepts
  * (utdelning, betald skatt, investeringar) count a decrease as positive and
  * print with a presentational minus; every other concept ("Ökning
@@ -81,12 +114,14 @@ export const signedSek = (value: number): string => escapeText(`${value < 0 ? '�
  * posts) no change of the total at all. A change the other way is not the
  * movement the concept names: a write-down against the uppskrivningsfond is
  * not an uppskrivning, and a krona left on the total of a transfer is the
- * rounding to whole kronor. Such a figure has no concept.
+ * rounding to whole kronor. Such a figure has no concept. "Förändring inom
+ * eller minskning av eget kapital ..." (the total of a reservfond change)
+ * takes the transfer the specification shows it for, nothing else.
  */
 function describes(label: string, amount: number): boolean {
   if (/^minskning/i.test(label)) return amount <= 0
   if (/^ökning av/i.test(label)) return amount >= 0
-  if (/^förändring inom eget kapital/i.test(label)) return amount === 0
+  if (/^förändring inom (eller minskning av )?eget kapital/i.test(label)) return amount === 0
   return true
 }
 
@@ -118,11 +153,12 @@ interface EquityYearContexts {
 export function renderEquityTable(
   writer: FactWriter,
   registry: TaxonomyRegistry,
-  equity: Pick<K3EquityInput, 'kinds'>,
+  equity: Pick<K3EquityInput, 'kinds' | 'rowLabels'>,
   yearPosts: K3EquityInput['posts'],
   ctx: EquityYearContexts,
   warnings: string[],
 ): string {
+  const k3 = equity.rowLabels === 'k3'
   const posts = yearPosts.filter(
     (post) => post.opening !== 0 || post.closing !== 0 || Object.values(post.movements).some((amount) => amount !== 0),
   )
@@ -145,7 +181,7 @@ export function renderEquityTable(
       el(
         'tr',
         {},
-        el('th', {}, 'Belopp vid årets ingång') +
+        el('th', {}, escapeText(equityBalanceLabel('opening', equity.rowLabels))) +
           posts.map((post) => td(writer.money(post.concept, opening, post.opening))).join('') +
           td(writer.money('EgetKapital', opening, total((post) => post.opening))),
       ),
@@ -156,7 +192,10 @@ export function renderEquityTable(
   for (const { kind, label } of equity.kinds) {
     const amounts = posts.map((post) => post.movements[kind] ?? 0)
     if (amounts.every((amount) => amount === 0)) continue
-    const suffix = FSCIE_MOVEMENT[kind] ?? null
+    const suffix = FSCIE_MOVEMENT[kind] ?? (k3 ? K3_FSCIE_MOVEMENT[kind] : undefined) ?? null
+    const irregular = k3 ? K3_IRREGULAR_CONCEPTS[kind] : undefined
+    const conceptOf = (postKey: string | undefined): string | null =>
+      postKey ? irregular?.[postKey] ?? (suffix ? movementConcept(registry, postKey, suffix) : null) : null
     // The fact of a figure, when the registry has the concept and the
     // concept describes a change of this sign (describes above).
     const tagged = (concept: string | null, amount: number): string | null => {
@@ -170,13 +209,12 @@ export function renderEquityTable(
     const cells = posts.map((post, index) => {
       const amount = amounts[index]
       if (amount === 0) return td('')
-      const postKey = FSCIE_POST_KEY[post.concept]
-      const fact = tagged(suffix && postKey ? movementConcept(registry, postKey, suffix) : null, amount)
+      const fact = k3 && k3MatrixRefuses(kind, post.concept, amount) ? null : tagged(conceptOf(FSCIE_POST_KEY[post.concept]), amount)
       if (fact === null) untagged.add(`${label} (${post.label})`)
       return td(fact ?? signedSek(amount))
     })
     const sum = amounts.reduce((a, b) => a + b, 0)
-    const totalFact = tagged(suffix ? `ForandringEgetKapitalTotalt${suffix}` : null, sum)
+    const totalFact = tagged(irregular?.Totalt ?? (suffix ? `ForandringEgetKapitalTotalt${suffix}` : null), sum)
     if (totalFact === null) untagged.add(`${label} (totalt)`)
     rows.push(el('tr', {}, el('th', {}, escapeText(label)) + cells.join('') + td(totalFact ?? signedSek(sum))))
   }
@@ -190,7 +228,7 @@ export function renderEquityTable(
     el(
       'tr',
       { class: 'subtotal' },
-      el('th', {}, 'Belopp vid årets utgång') +
+      el('th', {}, escapeText(equityBalanceLabel('closing', equity.rowLabels))) +
         posts.map((post) => td(writer.money(post.concept, ctx.closing, post.closing))).join('') +
         td(writer.money('EgetKapital', ctx.closing, total((post) => post.closing))),
     ),

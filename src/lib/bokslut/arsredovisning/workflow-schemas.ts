@@ -190,12 +190,13 @@ export const narrativeShape = {
     )
     .optional()
     .describe('K3 disclosure answers by requirement id ({applies, text, choice, confirmed}); merged, null removes one.'),
-  // The kind of an equity verifikat the ledger cannot classify, keyed by
-  // journal entry id. Merged like the answers; null removes one.
+  // The kind of an equity verifikat the ledger cannot classify, or on a K3
+  // year täckning av förlust for a loss-cover transfer, keyed by journal
+  // entry id. Merged like the answers; null removes one.
   equity_movement_overrides: z
     .record(z.string().uuid(), z.enum(EQUITY_KINDS).nullable())
     .optional()
-    .describe('Kind of each unclassified equity verifikat by journal_entry_id (rattelse_av_fel, andrad_redovisningsprincip, ...); merged.'),
+    .describe('Kind of each unclassified equity verifikat by journal_entry_id (rattelse_av_fel, andrad_redovisningsprincip, ...); K3: tackning_forlust for one in equity_specification.current.loss_cover_transfers; merged.'),
   equity_statement_separate: z
     .boolean()
     .optional()

@@ -5,9 +5,12 @@ import {
   contentApplies,
   disclosureAnswersPatch,
   editableDisclosures,
+  equityEditorEntries,
   equityOverridesPatch,
+  lossCoverChoice,
   overridesAfterRead,
   takesText,
+  withLossCoverChoice,
 } from '../editor-model'
 import { DISCLOSURE_REQUIREMENTS, evaluateDisclosures, evaluateRequirement, type DisclosureFacts } from '..'
 
@@ -177,5 +180,38 @@ describe('the answers counted as read once a save is stored', () => {
     const sentDraft = { a: 'rattelse_av_fel' as const, b: 'nyemission' as const }
     expect(baseAfterSave(read, sentDraft, { a: 'rattelse_av_fel' })).toEqual({ a: 'rattelse_av_fel', b: 'utdelning' })
     expect(baseAfterSave(read, sentDraft, {})).toBe(read)
+  })
+})
+
+describe('the equity verifikat the editor lists (K3)', () => {
+  const entry = (id: string) => ({ journal_entry_id: id, voucher: id.toUpperCase(), entry_date: '2026-03-01', description: null, amount: 1_000, concepts: ['Reservfond'] })
+  const transfer = (id: string) => ({ ...entry(id), default_kinds: ['forandring_reservfond' as const] })
+
+  it('gives a loss-cover transfer its own choice, and lists the rest to classify once', () => {
+    const year = {
+      unclassified: [entry('u1')],
+      user_classified: [
+        { ...entry('c1'), kind: 'rattelse_av_fel' as const },
+        { ...entry('t2'), kind: 'tackning_forlust' as const },
+        { ...entry('t3'), kind: 'omforing' as const },
+      ],
+      loss_cover_transfers: [transfer('t1'), transfer('t2'), transfer('t3')],
+    }
+    const saved = { c1: 'rattelse_av_fel' as const, t2: 'tackning_forlust' as const, t3: 'omforing' as const }
+    const { classify, lossCover } = equityEditorEntries(year, saved)
+    expect(lossCover.map((e) => e.journal_entry_id)).toEqual(['t1', 't2'])
+    // A transfer saved as another kind (through the API) stays where that kind can be changed.
+    expect(classify.map((e) => e.journal_entry_id)).toEqual(['u1', 'c1', 't3'])
+    expect(equityEditorEntries(null, {})).toEqual({ classify: [], lossCover: [] })
+  })
+
+  it('states täckning av förlust as a classification, and as booked as none', () => {
+    const draft = withLossCoverChoice({ c1: 'rattelse_av_fel' }, 't1', 'tackning_forlust')
+    expect(lossCoverChoice(draft, 't1')).toBe('tackning_forlust')
+    expect(lossCoverChoice(draft, 't2')).toBe('as_booked')
+    expect(equityOverridesPatch({ c1: 'rattelse_av_fel' }, draft)).toEqual({ t1: 'tackning_forlust' })
+    const back = withLossCoverChoice(draft, 't1', 'as_booked')
+    expect(lossCoverChoice(back, 't1')).toBe('as_booked')
+    expect(equityOverridesPatch({ c1: 'rattelse_av_fel', t1: 'tackning_forlust' }, back)).toEqual({ t1: null })
   })
 })

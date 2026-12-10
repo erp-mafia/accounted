@@ -7,7 +7,7 @@
  *   - The specification of changes in equity ties: per post, opening plus
  *     movements equals closing, and the closings add up to the balance
  *     sheet's eget kapital (ÅRL 6 kap. 2 §, K3 6.3); the openings to last
- *     year's.
+ *     year's, post by post and in total.
  *   - The kassaflödesanalys ties: likvida medel at the start, plus årets
  *     kassaflöde and the kursdifferens, equals likvida medel at the end; the
  *     comparative year's closing equals this year's opening (the two are the
@@ -17,13 +17,25 @@
  *     figure there, so a different figure would leave the column unbalanced).
  *   - Required facts: a redovisningsprinciper note (K3 8.3) and a
  *     medelantal anställda note (ÅRL 5 kap. 20 §).
+ *   - Every sum of the resultaträkning and balansräkning adds up the rows
+ *     printed above it, both years: K3 has no summation rules for Arelle
+ *     or Bolagsverket to run (Guide K3-taxonomier 2.1.3).
  *   - The sources are the real ones: an equity specification from the
  *     ledger, a chapter 7 kassaflödesanalys, K3's own balance sheet posts.
  *     A fallback built from closing balances or from the K2 mapping can be
  *     previewed, never filed.
  */
 
-import { K3_CASH_FLOW_RESULT_LINES } from '../k3-adapters'
+import { roundOre } from '@/lib/money'
+import { K3_CASH_FLOW_RESULT_LINES, K3_EQUITY_POSTS, k3ConceptAmounts } from '../k3-adapters'
+import {
+  K3_BALANSRAKNING_EGET_KAPITAL_SKULDER,
+  K3_BALANSRAKNING_TILLGANGAR,
+  K3_RESULTATRAKNING,
+  statementSums,
+} from '../document/statements'
+import { getEntryPoint } from '../taxonomy/entry-points'
+import { getConcept, getRegistry } from '../taxonomy/registry'
 import type { IxbrlArsredovisningInput, K3CashFlowInput, K3CashFlowRow } from '../types'
 import type { PreflightIssue } from './rules'
 
@@ -237,6 +249,86 @@ export function runK3PreflightChecks(input: IxbrlArsredovisningInput): Preflight
   }
   if (!input.noter.some((note) => /medelantal.*anst/i.test(note.title))) {
     issues.push(issue('ACC-K3-MEDELANTAL', 'error', 'Noten om medelantalet anställda saknas (ÅRL 5 kap. 20 §).'))
+  }
+  issues.push(...equityOpeningIssues(input), ...statementSumIssues(input))
+  return issues
+}
+
+/**
+ * The specification's opening balance per post against the balance sheet's
+ * comparison figure for the same post. The document tags the two as the
+ * same fact (the post's concept at the balance date before the year), so
+ * they must agree post by post, not only in total (ÅRL 6 kap. 2 § andra
+ * stycket, K3 6.3: the changes are specified per post of eget kapital).
+ */
+function equityOpeningIssues(input: IxbrlArsredovisningInput): PreflightIssue[] {
+  const equity = input.k3?.equity
+  if (!equity || !input.previousPeriod || input.totals.egetKapital.previous === null) return []
+  const labels = new Map<string, string>(K3_EQUITY_POSTS.map((post) => [post.concept, post.label]))
+  for (const post of equity.posts) labels.set(post.concept, post.label)
+  const issues: PreflightIssue[] = []
+  for (const [concept, label] of labels) {
+    const opening = equity.posts.find((post) => post.concept === concept)?.opening ?? 0
+    const comparison = input.br[concept]?.previous ?? 0
+    if (opening !== comparison) {
+      issues.push(
+        issue(
+          'ACC-K3-EQUITY-OPENING',
+          'error',
+          `${label}: ingående ${kr(opening)} i förändringarna av eget kapital stämmer inte med balansräkningens jämförelsetal ${kr(comparison)}.`,
+        ),
+      )
+    }
+  }
+  return issues
+}
+
+/**
+ * Every sum of the resultaträkning and balansräkning against the rows the
+ * document prints above it, both years. The K3 taxonomies have no
+ * summation rules: "Summeringsregler saknas i K3-taxonomierna, d.v.s. inga
+ * summeringskontroller finns i resultat- och balansräkningen" (Guide
+ * K3-taxonomier 2.1.3), so neither Arelle nor any check driven by the
+ * taxonomy adds up a K3 statement the way K2's calculation linkbase does.
+ * A sum that does not add up is an error, as it is for K2 (Arelle's
+ * calculation inconsistency blocks a K2 filing; 3005 in rules.ts): exact,
+ * in the kronor the document tags. The rows are the K3 forms'
+ * (statementSums), the figures what the document tags: posts under K3's
+ * names, sums from the totals.
+ */
+function statementSumIssues(input: IxbrlArsredovisningInput): PreflightIssue[] {
+  const registry = getRegistry(getEntryPoint(input.entryPointId).registryId)
+  const balanceOf = (concept: string) => getConcept(registry, concept)?.balance ?? null
+  const { rr, br } = k3ConceptAmounts(input.rr, input.br)
+  const statements = [
+    { name: 'Resultaträkningen', rows: K3_RESULTATRAKNING, amounts: rr },
+    { name: 'Balansräkningen', rows: K3_BALANSRAKNING_TILLGANGAR, amounts: br },
+    { name: 'Balansräkningen', rows: K3_BALANSRAKNING_EGET_KAPITAL_SKULDER, amounts: br },
+  ]
+  const issues: PreflightIssue[] = []
+  for (const field of ['current', 'previous'] as const) {
+    for (const statement of statements) {
+      for (const sum of statementSums(statement.rows, balanceOf)) {
+        const reported = input.totals[sum.total][field]
+        if (reported === null) continue
+        const added = roundOre(
+          sum.rows.reduce(
+            (total, row) =>
+              total + row.weight * ((row.total ? input.totals[row.total][field] : statement.amounts[row.concept]?.[field]) ?? 0),
+            0,
+          ),
+        )
+        if (added !== roundOre(reported)) {
+          issues.push(
+            issue(
+              'ACC-K3-SUM',
+              'error',
+              `${statement.name} (${YEAR_LABEL[field]}): "${sum.label}" är ${kr(reported)}, men raderna den summerar ger ${kr(added)}.`,
+            ),
+          )
+        }
+      }
+    }
   }
   return issues
 }
