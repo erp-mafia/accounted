@@ -531,10 +531,10 @@ describe('employee worked-hours reports (pg)', () => {
     expect(await write(first, freshDate())).toMatch(/EMPLOYEE_WORKED_HOURS_REPORT_CLAIM_LOST/)
     expect(await write('2026-01-01 00:00:00+00')).toMatch(/EMPLOYEE_WORKED_HOURS_REPORT_CLAIM_LOST/)
 
-    // The claim lapses and a colleague takes it over: the first claim's write, however late, is refused.
+    // The claim lapses: its write, however late, is refused, and still after a colleague takes it over.
     await lapseClaim(report.id)
     const lapsed = await claimTime()
-    expect(await write(lapsed)).toBe('written')
+    expect(await write(lapsed)).toMatch(/EMPLOYEE_WORKED_HOURS_REPORT_CLAIM_LOST/)
     const retaken = await runAsServiceRole((client) => decide(client, { report: report.id, actor: seed.owner, action: 'claim' }))
     expect(retaken.took_over).toBe(true)
     expect(await write(lapsed)).toMatch(/EMPLOYEE_WORKED_HOURS_REPORT_CLAIM_LOST/)
@@ -548,8 +548,42 @@ describe('employee worked-hours reports (pg)', () => {
     expect(rejected.status).toBe('rejected')
     expect(await write(lapsedAgain)).toMatch(/EMPLOYEE_WORKED_HOURS_REPORT_CLAIM_LOST/)
 
-    // A write without the header, the calendar's own, is not touched.
+    // A write without the header, the calendar's own, is not touched, even
+    // when the request's headers do not parse.
     expect(await write(null)).toBe('written')
+    const unparsed = await withUserContext(seed.member, async (client) => {
+      await client.query(`SELECT set_config('request.headers', 'not json', true)`)
+      await client.query(
+        `INSERT INTO public.salary_worked_days (company_id, employee_id, work_date, hours) VALUES ($1, $2, $3, 4)`,
+        [seed.companyId, seed.employeeId, freshDate()],
+      )
+      return 'written'
+    })
+    expect(unparsed).toBe('written')
+  })
+
+  it('a claim is not released while the reported day is in the calendar: the report is approved instead', async () => {
+    const report = await insertReport()
+    const claimed = await runAsServiceRole((client) => decide(client, { report: report.id, actor: seed.member, action: 'claim' }))
+    // A write of this claim that was still under way when the server read the calendar.
+    const day = await insertWorkedDay(report.workDate, 7.5, '08:00', '16:00')
+    try {
+      const refused = await runAsServiceRole((client) =>
+        expectRefused(
+          client,
+          `SELECT public.decide_employee_worked_hours_report($1, $2, $3, 'release', $4::timestamptz)`,
+          [seed.companyId, report.id, seed.member, claimed.decided_at],
+        ),
+      )
+      expect(refused).toMatch(/EMPLOYEE_WORKED_HOURS_REPORT_DAY_REGISTERED/)
+      expect((await statusOf(report.id)).status).toBe('approving')
+      const approved = await runAsServiceRole((client) =>
+        decide(client, { report: report.id, actor: seed.member, action: 'approve', claimedAt: claimed.decided_at }),
+      )
+      expect(approved.status).toBe('approved')
+    } finally {
+      await getPool().query(`DELETE FROM public.salary_worked_days WHERE id = $1`, [day])
+    }
   })
 
   it('the employee reads nothing in any table or view of the company, and no membership check names the company', async () => {

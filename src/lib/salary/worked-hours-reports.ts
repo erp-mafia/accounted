@@ -353,6 +353,9 @@ export async function decideWorkedHoursReport(
       })))
   if (!written.ok) {
     const refusal = { ok: false as const, code: workedDaysRefusalCode(written.code), details: written.details }
+    // The database refused the write because this claim is no longer the
+    // report's: nothing was written, and no step of this claim can succeed.
+    if (written.code === 'WORKED_DAYS_CLAIM_LOST') return refusal
     if (!report.took_over) {
       // A refusal wrote no day (the upsert is one statement): the report
       // waits again. A failure without a refusal may have written it, an
@@ -362,8 +365,11 @@ export async function decideWorkedHoursReport(
       // release itself fail, the claim lapses on its own.
       const mayHaveWritten = written.code === 'INTERNAL_ERROR'
       if (!mayHaveWritten || (await registeredReportDay(supabase, args.companyId, report)) !== 'registered') {
-        await decisionStep(service, { ...step, action: 'release', claimedAt: report.decided_at })
-        return refusal
+        const released = await decisionStep(service, { ...step, action: 'release', claimedAt: report.decided_at })
+        // The database releases no claim whose day is in the calendar as
+        // reported (a write still under way when the calendar was read can
+        // have registered it since): then the report is approved.
+        if (released.ok || released.code !== 'EMPLOYEE_WORKED_HOURS_REPORT_DAY_REGISTERED') return refusal
       }
     } else {
       // A takeover: the lapsed claim's day may be in the calendar, so the

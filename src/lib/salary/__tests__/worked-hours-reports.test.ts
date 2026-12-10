@@ -366,12 +366,19 @@ describe('decideWorkedHoursReport', () => {
       code: 'WORKED_DAYS_CLAIM_LOST',
       details: { message: 'EMPLOYEE_WORKED_HOURS_REPORT_CLAIM_LOST: x', pg_code: '55P03' },
     })
-    service.enqueue({ data: null, error: { message: 'EMPLOYEE_WORKED_HOURS_REPORT_IN_PROGRESS: the claim is no longer this one' } })
     const result = await decideWorkedHoursReport(client, serviceClient, args('approve'))
     expect(result).toMatchObject({ ok: false, code: 'EMPLOYEE_WORKED_HOURS_REPORT_IN_PROGRESS' })
-    // A refusal, not a lost answer: no read of the calendar, only the release, which no longer finds its claim.
-    expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('release', { p_claimed_at: CLAIMED_AT }))
-    expect(service.supabase.rpc).toHaveBeenCalledTimes(2)
+    // Nothing was written and no step of this claim can succeed: no release, no calendar read, no approve.
+    expect(service.supabase.rpc).toHaveBeenCalledTimes(1)
+  })
+
+  it('a takeover whose write the database refused for a lost claim says so, not that a day was kept', async () => {
+    service.enqueue({ data: { ...claimed, took_over: true } })
+    storedDays()
+    vi.mocked(upsertWorkedDays).mockResolvedValueOnce({ ok: false, code: 'WORKED_DAYS_CLAIM_LOST' })
+    const result = await decideWorkedHoursReport(client, serviceClient, args('approve'))
+    expect(result).toEqual({ ok: false, code: 'EMPLOYEE_WORKED_HOURS_REPORT_IN_PROGRESS', details: undefined })
+    expect(service.supabase.rpc).toHaveBeenCalledTimes(1)
   })
 
   it("the reporter's own report is refused before any day is written", async () => {
@@ -438,6 +445,24 @@ describe('decideWorkedHoursReport', () => {
     expect(result).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' })
     expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('release', { p_claimed_at: CLAIMED_AT }))
     expect(service.supabase.rpc).toHaveBeenCalledTimes(2)
+  })
+
+  it('a release the database refuses because the day is in the calendar after all approves the report', async () => {
+    service.enqueue({ data: claimed })
+    storedDays()
+    vi.mocked(upsertWorkedDays).mockResolvedValueOnce({ ok: false, code: 'INTERNAL_ERROR', details: { message: 'fetch failed' } })
+    // The calendar read says the day is not there yet: the write was still under way.
+    mock.enqueue({ data: employeeRow })
+    mock.enqueue({ data: [] })
+    service.enqueue({
+      data: null,
+      error: { message: 'EMPLOYEE_WORKED_HOURS_REPORT_DAY_REGISTERED: the reported day is in the calendar; approve the report' },
+    })
+    service.enqueue({ data: { ...claimed, status: 'approved' } })
+    const result = await decideWorkedHoursReport(client, serviceClient, args('approve'))
+    expect(result).toEqual({ ok: true, data: { id: REPORT_ID, status: 'approved', days_registered: 1 } })
+    expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('release', { p_claimed_at: CLAIMED_AT }))
+    expect(service.supabase.rpc).toHaveBeenNthCalledWith(3, ...step('approve', { p_claimed_at: CLAIMED_AT }))
   })
 
   it('names the 24-hour cap on a day for this flow, and releases the claim', async () => {

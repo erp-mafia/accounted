@@ -9181,9 +9181,9 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   EMPLOYEE_WORKED_HOURS_REPORT_PERIOD_TOTAL: {
     httpStatus: 409,
     message_sv:
-      'Lönekörningen har en total för arbetade timmar i perioden, och en dag i kalendern skulle ersätta den. Ta bort totalen på lönebeskedet först, eller avslå tidrapporten.',
+      'Lönekörningen har en total för arbetade timmar i perioden, och en dag i kalendern skulle ersätta den. Ta bort totalen på lönebeskedet först (en lönekörning under granskning behöver då tillbaka till utkast), eller avslå tidrapporten.',
     message_en:
-      'The salary run has a total for worked hours in the period, and a day in the calendar would replace it. Remove the total on the payslip first, or reject the time report.',
+      'The salary run has a total for worked hours in the period, and a day in the calendar would replace it. Remove the total on the payslip first (a salary run in review goes back to draft for that), or reject the time report.',
   },
   EMPLOYEE_WORKED_HOURS_REPORT_OVER_24: {
     httpStatus: 409,

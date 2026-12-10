@@ -517,9 +517,25 @@ describe('upsertWorkedDays', () => {
       expect(result.ok).toBe(true)
       const [rows, options] = mock.findCall('salary_worked_days', 'upsert') as [Array<Record<string, unknown>>, unknown]
       expect(options).toEqual({ onConflict: 'employee_id,work_date' })
-      expect(rows).toEqual([
-        { company_id: COMPANY_ID, employee_id: EMPLOYEE_ID, work_date: '2026-03-02', hours: 7.5, carried_to_run_id: null },
-      ])
+      // No later run named: the carry is not named either, so a stored one stays.
+      expect(rows).toEqual([{ company_id: COMPANY_ID, employee_id: EMPLOYEE_ID, work_date: '2026-03-02', hours: 7.5 }])
+    })
+
+    it('names the carry when a later run is given to carry to', async () => {
+      mock.enqueue({ data: { id: EMPLOYEE_ID } })
+      enqueueNoLockingRuns()
+      mock.enqueue({ data: [ROW] })
+
+      await upsertWorkedDays(supabase, {
+        companyId: COMPANY_ID,
+        employeeId: EMPLOYEE_ID,
+        days: [{ work_date: '2026-03-02', hours: 7.5 }],
+        keepOmitted: true,
+        carriedToRunId: 'run-later',
+      })
+
+      const [rows] = mock.findCall('salary_worked_days', 'upsert') as [Array<Record<string, unknown>>]
+      expect(rows[0]).toHaveProperty('carried_to_run_id')
     })
 
     it('still writes what the day gives, null included', async () => {
@@ -544,7 +560,6 @@ describe('upsertWorkedDays', () => {
           notes: null,
           start_time: '08:00',
           end_time: '16:00',
-          carried_to_run_id: null,
         },
       ])
     })

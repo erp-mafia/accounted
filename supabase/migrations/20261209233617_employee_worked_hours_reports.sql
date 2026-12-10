@@ -21,14 +21,15 @@
 --    server only, with the steps of decide_employee_absence_request as it
 --    stands after 20261207170000: 'claim' (pending -> approving, or a lapsed
 --    claim taken over), 'approve' once the day is registered, 'release'
---    (approving -> pending, never after a takeover), 'reject' (a pending
+--    (approving -> pending, never after a takeover nor with the reported day
+--    in the calendar), 'reject' (a pending
 --    report; a taken-over report too once its claim has lapsed and its day is
 --    not in the calendar as reported). The person who reported the hours
 --    never decides them, also when they write in the company.
 -- 3. salary_worked_days_report_claim_held(): a trigger on salary_worked_days
 --    that lets an approval's write of the day through only while its claim
---    is still the report's, named in a request header. Writes without the
---    header are not touched.
+--    is still the report's and has not lapsed, named in a request header.
+--    Writes without the header are not touched.
 --
 -- RLS: members of the company read the table. Nobody's session writes it:
 -- the employee's reads and writes go through the server's employment routes
@@ -219,6 +220,34 @@ CREATE TRIGGER audit_employee_worked_hours_reports
   AFTER INSERT OR UPDATE OR DELETE ON public.employee_worked_hours_reports
   FOR EACH ROW EXECUTE FUNCTION public.write_audit_log();
 
+-- Whether the report's day is in the calendar as reported: the same hours,
+-- and the same times when the report has times (a report without times
+-- keeps the day's stored ones when approved, so then the hours alone say it).
+-- The one definition, asked when a taken-over report is rejected and when a
+-- claim is released (decide_employee_worked_hours_report).
+CREATE FUNCTION public.worked_hours_report_day_registered(p_report public.employee_worked_hours_reports)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+      FROM public.salary_worked_days d
+     WHERE d.company_id = p_report.company_id
+       AND d.employee_id = p_report.employee_id
+       AND d.work_date = p_report.work_date
+       AND d.hours = p_report.hours
+       AND (
+         p_report.start_time IS NULL
+         OR (d.start_time = p_report.start_time AND d.end_time = p_report.end_time)
+       )
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.worked_hours_report_day_registered(public.employee_worked_hours_reports) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.worked_hours_report_day_registered(public.employee_worked_hours_reports) TO service_role;
+
 -- =============================================================================
 -- 2. decide_employee_worked_hours_report()
 -- =============================================================================
@@ -330,6 +359,13 @@ BEGIN
     ELSIF v_row.taken_over_at IS NOT NULL THEN
       RAISE EXCEPTION 'EMPLOYEE_WORKED_HOURS_REPORT_IN_PROGRESS: a claim that took over a lapsed one is not released'
         USING ERRCODE = 'lock_not_available';
+    ELSIF public.worked_hours_report_day_registered(v_row) THEN
+      -- A write of this claim still under way when the server read the
+      -- calendar can have registered the day since (the row lock above waits
+      -- for a write that holds the report): a report whose day is there is
+      -- approved, never sent back to wait, where it could be rejected.
+      RAISE EXCEPTION 'EMPLOYEE_WORKED_HOURS_REPORT_DAY_REGISTERED: the reported day is in the calendar; approve the report'
+        USING ERRCODE = 'check_violation';
     ELSE
       UPDATE public.employee_worked_hours_reports
          SET status = 'pending', decided_by = NULL, decided_at = NULL, decision_note = NULL
@@ -346,20 +382,7 @@ BEGIN
       END IF;
       -- And only when its day is not in the calendar as reported: a lapsed
       -- claim may have registered it, and a rejected report never keeps a day.
-      -- A report without times keeps the day's stored times when approved,
-      -- so then the hours alone say whether the day is the reported one.
-      IF EXISTS (
-        SELECT 1
-          FROM public.salary_worked_days d
-         WHERE d.company_id = v_row.company_id
-           AND d.employee_id = v_row.employee_id
-           AND d.work_date = v_row.work_date
-           AND d.hours = v_row.hours
-           AND (
-             v_row.start_time IS NULL
-             OR (d.start_time = v_row.start_time AND d.end_time = v_row.end_time)
-           )
-      ) THEN
+      IF public.worked_hours_report_day_registered(v_row) THEN
         RAISE EXCEPTION 'EMPLOYEE_WORKED_HOURS_REPORT_DAY_REGISTERED: the reported day is in the calendar; approve it once its date can be written'
           USING ERRCODE = 'check_violation';
       END IF;
@@ -389,7 +412,7 @@ END;
 $function$;
 
 COMMENT ON FUNCTION public.decide_employee_worked_hours_report(uuid, uuid, uuid, text, timestamptz, text) IS
-  'Decides an employee''s worked-hours report under a row lock, server only: claim (pending -> approving, or a lapsed claim taken over), approve (approving -> approved, once the day is registered), release (approving -> pending, never after a takeover), reject (pending -> rejected; a taken-over report whose claim lapsed and whose day is not in the calendar as reported too). The person who reported the hours decides none of these. took_over in the answer: the claim took over a lapsed one.';
+  'Decides an employee''s worked-hours report under a row lock, server only: claim (pending -> approving, or a lapsed claim taken over), approve (approving -> approved, once the day is registered), release (approving -> pending, never after a takeover nor with the reported day in the calendar), reject (pending -> rejected; a taken-over report whose claim lapsed and whose day is not in the calendar as reported too). The person who reported the hours decides none of these. took_over in the answer: the claim took over a lapsed one.';
 
 REVOKE ALL ON FUNCTION public.decide_employee_worked_hours_report(uuid, uuid, uuid, text, timestamptz, text)
   FROM PUBLIC, anon, authenticated;
@@ -404,9 +427,10 @@ GRANT EXECUTE ON FUNCTION public.decide_employee_worked_hours_report(uuid, uuid,
 -- in one request header, x-accounted-worked-hours-claim: the report id and
 -- the claim's time. PostgREST hands request headers to the transaction as
 -- request.headers. Under a share lock on the report, the write goes through
--- only while that claim is the report's (approving, claimed at that time, for
--- that employee and date): a write that arrives after a colleague took the
--- claim over or rejected the report is refused in its own transaction,
+-- only while that claim is the report's and has not lapsed (approving,
+-- claimed at that time and less than two minutes ago, for that employee and
+-- date): a write that arrives after the claim lapsed, or after a colleague
+-- took it over or rejected the report, is refused in its own transaction,
 -- however long the request stalled on the way. decide_employee_worked_hours_report
 -- locks the report FOR UPDATE, so it waits for a write holding the share lock,
 -- and a reject then sees the day. A write without the header (the calendar,
@@ -419,8 +443,15 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
-  v_claim text := nullif(current_setting('request.headers', true), '')::json ->> 'x-accounted-worked-hours-claim';
+  v_headers text := current_setting('request.headers', true);
+  v_claim   text;
 BEGIN
+  -- Most writes carry no claim: those never parse the headers, so no header
+  -- of theirs can fail them (as service_request_actor, 20261031202000).
+  IF strpos(coalesce(v_headers, ''), 'x-accounted-worked-hours-claim') = 0 THEN
+    RETURN NEW;
+  END IF;
+  v_claim := v_headers::json ->> 'x-accounted-worked-hours-claim';
   IF v_claim IS NULL THEN
     RETURN NEW;
   END IF;
@@ -433,6 +464,9 @@ BEGIN
      AND r.work_date = NEW.work_date
      AND r.status = 'approving'
      AND r.decided_at = substring(v_claim FROM position(' ' IN v_claim) + 1)::timestamptz
+     -- Not lapsed either: past the two minutes, decide_employee_worked_hours_report
+     -- lets a colleague take the claim over, and this write may be the stalled one.
+     AND r.decided_at >= clock_timestamp() - interval '2 minutes'
    FOR SHARE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'EMPLOYEE_WORKED_HOURS_REPORT_CLAIM_LOST: the approval''s claim on the report is no longer held'

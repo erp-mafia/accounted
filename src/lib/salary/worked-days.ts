@@ -262,14 +262,21 @@ const KEPT_WHEN_OMITTED = ['notes', 'salary_run_employee_id', 'start_time', 'end
  * The row an upsert sends. With keepOmitted a field the day leaves undefined
  * is not named at all: the upsert updates only the columns it names, so a
  * stored day keeps that field in the same statement, and a new day gets the
- * column default (null).
+ * column default (null). Without a later run to carry to, the carry is not
+ * named either: the plan only keeps a stored day's carry then (or none for a
+ * new day), so a carry a colleague registers during the write is kept.
  */
-function upsertRow(input: WorkedDayInput, row: ReturnType<typeof toRow>, keepOmitted: boolean): Record<string, unknown> {
-  if (!keepOmitted) return row
+function upsertRow(
+  input: WorkedDayInput,
+  row: ReturnType<typeof toRow>,
+  keep: { omitted: boolean; carry: boolean },
+): Record<string, unknown> {
+  if (!keep.omitted) return row
   const named: Record<string, unknown> = { ...row }
   for (const field of KEPT_WHEN_OMITTED) {
     if (input[field] === undefined) delete named[field]
   }
+  if (keep.carry) delete named.carried_to_run_id
   return named
 }
 
@@ -397,10 +404,11 @@ export async function upsertWorkedDays(
     dryRun?: boolean
     /**
      * Keep a stored day's shift, note and run link where the day leaves them
-     * undefined (null still clears): the upsert names only the fields given,
-     * so the merge with what the row holds happens inside the one statement,
-     * with no earlier read a colleague's edit could overtake. One day per
-     * call, since every row of one upsert names the same columns.
+     * undefined (null still clears), and its carry when no later run is
+     * named: the upsert names only the fields given, so the merge with what
+     * the row holds happens inside the one statement, with no earlier read a
+     * colleague's edit could overtake. One day per call, since every row of
+     * one upsert names the same columns.
      */
     keepOmitted?: boolean
     /**
@@ -513,7 +521,9 @@ export async function upsertWorkedDays(
   const write = supabase
     .from('salary_worked_days')
     .upsert(
-      rows.map((row, i) => upsertRow(args.days[i], row, args.keepOmitted === true)),
+      rows.map((row, i) =>
+        upsertRow(args.days[i], row, { omitted: args.keepOmitted === true, carry: !args.carriedToRunId }),
+      ),
       { onConflict: 'employee_id,work_date' },
     )
     .select('id, work_date, hours, start_time, end_time, notes, salary_run_employee_id, carried_to_run_id, created_at, updated_at')

@@ -14,7 +14,7 @@
  * list could not be read: on the payroll page for the whole company, beside
  * an employee's calendar on the payslip for that employee.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { DetailSection } from '@/components/ui/detail-section'
@@ -47,18 +47,27 @@ export function WorkedHoursReportsPanel({ employeeId, canWrite, onDecided, class
   const [approvingAll, setApprovingAll] = useState(false)
   const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
+  const [loading, setLoading] = useState(false)
+  // Only the newest load's answer is shown: an older one arriving late never
+  // overwrites it.
+  const loadSeq = useRef(0)
 
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current
+    setLoading(true)
     try {
       const query = employeeId ? `?employee_id=${encodeURIComponent(employeeId)}` : ''
       const res = await fetch(`/api/salary/worked-hours-reports${query}`)
       if (!res.ok) throw new Error(String(res.status))
       const body = (await res.json()) as { data: PendingReport[] }
+      if (seq !== loadSeq.current) return
       setReports(body.data ?? [])
       setLoadFailed(false)
     } catch {
       // Said, with a retry: a hidden panel would read as nothing waiting.
-      setLoadFailed(true)
+      if (seq === loadSeq.current) setLoadFailed(true)
+    } finally {
+      if (seq === loadSeq.current) setLoading(false)
     }
   }, [employeeId])
 
@@ -127,7 +136,7 @@ export function WorkedHoursReportsPanel({ employeeId, canWrite, onDecided, class
     return (
       <div className={cn('flex flex-wrap items-center gap-2 text-sm', className)} role="alert">
         <span>{t('requests_load_failed')}</span>
-        <Button type="button" variant="row" onClick={() => void load()}>
+        <Button type="button" variant="row" loading={loading} disabled={loading} onClick={() => void load()}>
           {t('requests_retry')}
         </Button>
       </div>
