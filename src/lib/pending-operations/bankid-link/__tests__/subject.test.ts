@@ -11,7 +11,7 @@ vi.mock('@/lib/signing/brand', () => ({ signingSenderBrand: vi.fn(async () => ({
 
 import { readInvoicePayee } from '@/lib/payments/payee-alerts'
 import type { BankIdLinkRow } from '../links'
-import { decisionPayload, decisionVisibleText, describeBankIdLink, loadDecisionSubject, settledOutcome, type PaymentOrdersDecisionSubject } from '../subject'
+import { decisionPayload, decisionVisibleText, describeBankIdLink, loadDecisionSubject, namePayingAccounts, settledOutcome, type PaymentOrdersDecisionSubject } from '../subject'
 
 const COMPANY_ID = '11111111-1111-4111-8111-111111111111'
 const OP_ID = '33333333-3333-4333-8333-333333333333'
@@ -208,6 +208,12 @@ describe('describeBankIdLink', () => {
 const ORDER_A = '77777777-7777-4777-8777-77777777777a'
 const ORDER_B = '77777777-7777-4777-8777-77777777777b'
 const CASH_ACCOUNT = '88888888-8888-4888-8888-888888888888'
+const OTHER_CASH_ACCOUNT = '89898989-8989-4898-8989-898989898989'
+// Another of the company's accounts with the same name, bank and last four characters as SNAPSHOT's.
+// Check digits 00 are never valid: a made-up IBAN.
+const TWIN_IBAN = 'SE0050000000058398257466'
+/** An IBAN's eight characters before its last four: more than any mask shows. */
+const iban8 = (iban: string) => iban.slice(-12, -4)
 const SNAPSHOT = { name: 'Företagskonto', bank_name: 'SEB', iban: 'SE4550000000058398257466', bic: 'ESSESESS', bban: null, currency: 'SEK' }
 
 function paymentRow(id: string, overrides: Record<string, unknown> = {}) {
@@ -502,7 +508,12 @@ describe('decisionVisibleText: payments', () => {
 
   it('names the paying account on each payment when they are paid from more than one, and one payment in the singular', async () => {
     const subject = await paymentsSubject(paymentsOperation(), [paymentRow(ORDER_A), paymentRow(ORDER_B, SAME_ACCOUNT)])
-    const other = { ...subject.orders[1], payingAccount: { name: 'Lönekonto', bank_name: 'Commerzbank', iban: 'DE89 **** 3000' }, payingIban: 'DE89370400440532013000' }
+    const other = {
+      ...subject.orders[1],
+      cashAccountId: OTHER_CASH_ACCOUNT,
+      payingAccount: { name: 'Lönekonto', bank_name: 'Commerzbank', iban: 'DE89 **** 3000' },
+      payingIban: 'DE89370400440532013000',
+    }
     const text = decisionVisibleText({ ...subject, orders: [subject.orders[0], other] }, 'approve')
     expect(text).toContain('+ Leverantören AB: BG 9020-0007, 4 200 kr, 2026-12-10, från Företagskonto SEB (slutar på 7466)')
     expect(text).toContain('+ Leverantören AB: BG 9020-0007, 1 500 kr, 2026-12-10, från Lönekonto Commerzbank (slutar på 3000)')
@@ -524,6 +535,53 @@ describe('decisionVisibleText: payments', () => {
     }
   })
 
+  it('names one paying account once by the account, not by how it reads', async () => {
+    const subject = await paymentsSubject(paymentsOperation(), [paymentRow(ORDER_A), paymentRow(ORDER_B, SAME_ACCOUNT)])
+    // The same cash account whose second payment states it under another name: still one account, named once.
+    const renamed = { ...subject.orders[1]!, payingAccount: { ...subject.orders[1]!.payingAccount, name: 'Företagskonto 2' } }
+    const text = decisionVisibleText({ ...subject, orders: [subject.orders[0]!, renamed] }, 'approve')
+    expect(text.split('\n').filter((l) => l.includes('Från') || l.includes('från'))).toEqual(['+ Från: Företagskonto SEB (slutar på 7466)'])
+  })
+
+  it('names each paying IBAN when two payments of one cash account debit different ones, since the signature binds both', async () => {
+    const subject = await paymentsSubject(paymentsOperation(), [paymentRow(ORDER_A), paymentRow(ORDER_B, SAME_ACCOUNT)])
+    // The account's IBAN was corrected between the two drafts: each keeps the IBAN of the moment it was made
+    // (check digits 00 are never valid: a made-up one).
+    const corrected = { ...subject.orders[1]!, payingIban: 'SE0080000810340009783242' }
+    for (const decision of ['approve', 'reject'] as const) {
+      const text = decisionVisibleText({ ...subject, orders: [subject.orders[0]!, corrected] }, decision)
+      expect(text).toContain('4 200 kr, 2026-12-10, från Företagskonto SEB (slutar på 7466)')
+      expect(text).toContain('1 500 kr, 2026-12-10, från Företagskonto SEB (slutar på 3242)')
+      expect(text).not.toContain('Från:')
+    }
+    expect(namePayingAccounts([subject.orders[0]!, corrected]).shared).toBe(false)
+    // The same IBAN written with spaces or in lower case is the same account.
+    const spaced = { ...subject.orders[1]!, payingIban: subject.orders[0]!.payingIban!.toLowerCase().replace(/(.{4})/g, '$1 ') }
+    expect(namePayingAccounts([subject.orders[0]!, spaced]).shared).toBe(true)
+  })
+
+  it('tells two of the company\'s accounts that read alike apart by a number in the order they appear, never by more of the IBAN', async () => {
+    const subject = await paymentsSubject(paymentsOperation(), [paymentRow(ORDER_A), paymentRow(ORDER_B, SAME_ACCOUNT)])
+    const twin = { ...subject.orders[1]!, cashAccountId: OTHER_CASH_ACCOUNT, payingIban: TWIN_IBAN }
+    for (const decision of ['approve', 'reject'] as const) {
+      const text = decisionVisibleText({ ...subject, orders: [subject.orders[0]!, twin] }, decision)
+      expect(text).toContain('+ Leverantören AB: BG 9020-0007, 4 200 kr, 2026-12-10, från Företagskonto SEB (slutar på 7466), konto 1')
+      expect(text).toContain('+ Leverantören AB: BG 9020-0007, 1 500 kr, 2026-12-10, från Företagskonto SEB (slutar på 7466), konto 2')
+      expect(text).not.toContain('Från:')
+      expect(text).not.toContain('*')
+      // A paying account can be an owner's private account: nothing of either IBAN but its last four.
+      for (const iban of [SNAPSHOT.iban, TWIN_IBAN]) for (const part of [iban.slice(0, 4), iban.slice(-8, -4)]) expect(text).not.toContain(part)
+    }
+    // By first appearance: the account listed first is konto 1.
+    const reversed = decisionVisibleText({ ...subject, orders: [twin, subject.orders[0]!] }, 'approve')
+    expect(reversed).toContain('1 500 kr, 2026-12-10, från Företagskonto SEB (slutar på 7466), konto 1')
+    // Accounts whose payments state no IBAN read alike by name alone, and are numbered the same way.
+    const unnamed = (o: PaymentOrdersDecisionSubject['orders'][number]) => ({ ...o, payingIban: null })
+    const noIban = decisionVisibleText({ ...subject, orders: [unnamed(subject.orders[0]!), unnamed(twin)] }, 'approve')
+    expect(noIban).toContain('från Företagskonto SEB, konto 1')
+    expect(noIban).toContain('från Företagskonto SEB, konto 2')
+  })
+
   it('says a rejection approves nothing', async () => {
     const text = decisionVisibleText(await paymentsSubject(paymentsOperation(), [paymentRow(ORDER_A), paymentRow(ORDER_B, SAME_ACCOUNT)]), 'reject')
     expect(text.split('\n')[0]).toBe('# Avvisa betalningar till obekräftat konto')
@@ -542,7 +600,8 @@ describe('decisionVisibleText: payments', () => {
   })
 
   it('fits BankID\'s limits with the longest list a proposal holds: 40,000 characters of text and 200,000 of data, both after base64', async () => {
-    const long = 'Å'.repeat(200)
+    // Three bytes a character in UTF-8, the most a name here can take.
+    const long = '€'.repeat(200)
     const iban = { payee_type: 'iban', payee_bankgiro: null, payee_iban: 'MT00MALT011000012345MTLCAST001S', currency: 'EUR' }
     const ids = Array.from({ length: 20 }, (_, i) => `77777777-7777-4777-8777-${String(i).padStart(12, '0')}`)
     const subject = await paymentsSubject(
@@ -552,8 +611,10 @@ describe('decisionVisibleText: payments', () => {
           ...iban,
           payee_name: long,
           amount: '999999999.99',
-          // Each from its own paying account, so every line names one.
-          debtor_snapshot: { ...SNAPSHOT, name: `${i} ${long}`, bank_name: long },
+          // Each from a cash account of its own, all reading alike, so every line names one with its number.
+          // The longest IBAN there is (34 characters; check digits 00 are never valid: a made-up one).
+          cash_account_id: `88888888-8888-4888-8888-${String(i).padStart(12, '0')}`,
+          debtor_snapshot: { ...SNAPSHOT, name: long, bank_name: long, iban: 'MT00MALT011000012345MTLCAST001SABC' },
           supplier_invoice: { supplier_invoice_number: long },
         }),
       ),
@@ -562,6 +623,8 @@ describe('decisionVisibleText: payments', () => {
     for (const decision of ['approve', 'reject'] as const) {
       const visible = decisionVisibleText(companyLong, decision)
       expect(visible.split('\n').filter((l) => l.startsWith('+ '))).toHaveLength(20)
+      expect(visible.split('\n').filter((l) => /\(slutar på SABC\), konto \d+$/.test(l))).toHaveLength(20)
+      expect(visible).toContain(', konto 20')
       expect(Buffer.from(visible, 'utf8').toString('base64').length).toBeLessThanOrEqual(40_000)
       expect(Buffer.from(decisionPayload(link(), companyLong, decision), 'utf8').toString('base64').length).toBeLessThanOrEqual(200_000)
     }
@@ -571,7 +634,7 @@ describe('decisionVisibleText: payments', () => {
 describe('describeBankIdLink: payments', () => {
   it('shows each payment with why a person approves it, its day and paying account, and the total: a supplier\'s account whole', async () => {
     const page = await describeBankIdLink(paymentsWorld(), link(), NOW)
-    expect(page).toMatchObject({ kind: 'payment_orders', state: 'open', company_name: 'Exempelbolaget AB', total_amount: 5700, currency: 'SEK' })
+    expect(page).toMatchObject({ kind: 'payment_orders', state: 'open', company_name: 'Exempelbolaget AB', paying_account_shared: true, total_amount: 5700, currency: 'SEK' })
     if (page?.kind !== 'payment_orders') throw new Error('a payments page expected')
     expect(page.payments).toEqual([
       {
@@ -585,11 +648,42 @@ describe('describeBankIdLink: payments', () => {
         execution_date: '2026-12-10',
         invoice_number: 'F-1',
         paying_account: { name: 'Företagskonto', bank_name: 'SEB', iban: 'SE45 **** 7466' },
+        paying_account_ordinal: null,
       },
       expect.objectContaining({ payment_order_id: ORDER_B, payee_account: 'BG 9020-0007', account_in_full: true, invoice_number: 'F-2', amount: 1500 }),
     ])
     // The paying account's IBAN is masked on the page: only the signature carries it in full.
     expect(JSON.stringify(page)).not.toContain('SE4550000000058398257466')
+  })
+
+  it('names the paying account on each payment when they are paid from more than one cash account, numbered where two read alike', async () => {
+    const twoAccounts = paymentsOperation({ params: { payment_order_ids: [ORDER_A, ORDER_B], expected_orders: [PIN_A, { ...PIN_B, cash_account_id: OTHER_CASH_ACCOUNT }] } })
+    const pageWith = async (secondSnapshot: Record<string, unknown>) => {
+      const page = await describeBankIdLink(
+        paymentsWorld(twoAccounts, [paymentRow(ORDER_A), paymentRow(ORDER_B, { ...SAME_ACCOUNT, cash_account_id: OTHER_CASH_ACCOUNT, debtor_snapshot: secondSnapshot })]),
+        link(),
+        NOW,
+      )
+      if (page?.kind !== 'payment_orders') throw new Error('a payments page expected')
+      return page
+    }
+    // Accounts that read differently: each masked, on each payment, unnumbered.
+    const different = await pageWith({ ...SNAPSHOT, name: 'Lönekonto', bank_name: 'Commerzbank', iban: 'DE89370400440532013000' })
+    expect(different).toMatchObject({ state: 'open', paying_account_shared: false })
+    expect(different.payments.map((p) => [p.paying_account, p.paying_account_ordinal])).toEqual([
+      [{ name: 'Företagskonto', bank_name: 'SEB', iban: 'SE45 **** 7466' }, null],
+      [{ name: 'Lönekonto', bank_name: 'Commerzbank', iban: 'DE89 **** 3000' }, null],
+    ])
+    // Accounts that read alike: masked as ever, told apart by their number in the order they appear.
+    const alike = await pageWith({ ...SNAPSHOT, iban: TWIN_IBAN })
+    expect(alike).toMatchObject({ state: 'open', paying_account_shared: false })
+    expect(alike.payments.map((p) => [p.paying_account, p.paying_account_ordinal])).toEqual([
+      [{ name: 'Företagskonto', bank_name: 'SEB', iban: 'SE45 **** 7466' }, 1],
+      [{ name: 'Företagskonto', bank_name: 'SEB', iban: 'SE00 **** 7466' }, 2],
+    ])
+    // Nothing of either IBAN beyond what the mask shows.
+    expect(JSON.stringify(alike)).not.toContain(iban8(SNAPSHOT.iban))
+    expect(JSON.stringify(alike)).not.toContain(iban8(TWIN_IBAN))
   })
 
   it('masks an employee\'s account as every agent read masks it, since anyone holding the link reads the page', async () => {
