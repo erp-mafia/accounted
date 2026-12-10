@@ -616,6 +616,14 @@ describe('gnubok_stage_across_companies', () => {
 })
 
 describe('gnubok_approve_pending_operation with batch_id', () => {
+  // The batch is read only in the person's own companies.
+  beforeEach(() => {
+    mocks.getUserCompanies.mockResolvedValue([
+      { company_id: DEFAULT_COMPANY_ID, role: 'owner', companies: { id: DEFAULT_COMPANY_ID, name: 'Default AB', archived_at: null } },
+      { company_id: OTHER_COMPANY_ID, role: 'owner', companies: { id: OTHER_COMPANY_ID, name: 'Other AB', archived_at: null } },
+    ])
+  })
+
   it('commits low and medium risk members in their own companies and skips high risk', async () => {
     const members = [
       { id: 'op-1', company_id: DEFAULT_COMPANY_ID, operation_type: 'ignore_transaction', risk_level: 'low', status: 'pending', batch_id: BATCH_ID },
@@ -635,6 +643,7 @@ describe('gnubok_approve_pending_operation with batch_id', () => {
 
     expect(pendingChain.eq).toHaveBeenCalledWith('batch_id', BATCH_ID)
     expect(pendingChain.eq).toHaveBeenCalledWith('status', 'pending')
+    expect(pendingChain.in).toHaveBeenCalledWith('company_id', [DEFAULT_COMPANY_ID, OTHER_COMPANY_ID])
     expect(result.status).toBe('batch')
     expect(result.committed).toBe(2)
     expect(result.skipped).toBe(1)

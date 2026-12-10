@@ -28,11 +28,12 @@ import {
   TASKS_EXTENSION_ID,
   isTaskCapableClient,
   abandonMcpTaskIfStale,
+  cancelOwnMcpTask,
   createMcpTask,
   createTaskResult,
+  readOwnMcpTask,
   resolveMcpTask,
   taskToWire,
-  type McpTaskRow,
 } from './tasks'
 import { SKILLS_EXTENSION_ID, buildSkillFiles, skillEntry, slugFromSkillFileUri } from './skills/extension'
 import {
@@ -31098,23 +31099,49 @@ export const tools: McpTool[] = [
       // path attribution (V8.2.1, GDPR Art. 25(1)).
       const userEmail = await resolveUserEmail(supabase, userId, log)
 
-      // Batch approval: every still-pending member of the batch, each in its
-      // own company, membership- and role-checked per row. High-risk members
-      // are never committed here (BFL 5 kap 5§ acknowledgment is per
-      // operation); they are reported so the caller approves them one by one.
+      // Batch approval: every still-pending member of the batch in a company
+      // this connection reaches, each in its own company, membership- and
+      // role-checked per row. High-risk members are never committed here (BFL
+      // 5 kap 5§ acknowledgment is per operation); they are reported so the
+      // caller approves them one by one.
       if (batchId) {
-        const { data: members, error: batchError } = await supabase
-          .from('pending_operations')
-          .select('*')
-          .eq('batch_id', batchId)
-          .eq('status', 'pending')
-          .order('created_at', { ascending: true })
-        if (batchError) throw new Error(`Failed to load batch: ${batchError.message}`)
-        const batchOps = (members ?? []) as PendingOperation[]
-        if (batchOps.length === 0) {
+        // The service role reads every company, so the companies the read
+        // names are the authorization: the pin when the connection has one,
+        // else the key's allowlist, and of those only the person's live
+        // memberships, as gnubok_list_pending_operations lists a batch. A
+        // member in any other company is not read, so it is neither committed
+        // nor named, and nothing in the answer counts it.
+        const reach = effectiveCompanyRestriction(actor)
+        // A failed membership read is not "no company in reach": answered as
+        // retryable before the batch is read, so it names nothing and leaves
+        // every member pending for the next try.
+        let reachable: string[]
+        try {
+          reachable = (await listAccessibleCompanies(supabase, userId, reach, { throwOnFailure: true })).map(
+            (company) => company.company_id,
+          )
+        } catch (err) {
+          log.error('batch approval: the memberships could not be read', toError(err), { batchId })
+          throw codedRefusal(
+            'TRANSIENT_ERROR',
+            'The companies this connection reaches could not be read, so nothing in the batch was read or approved. Approve the batch again after a short wait.',
+          )
+        }
+        const read = await readInSlices<PendingOperation>(reachable, (slice) =>
+          supabase
+            .from('pending_operations')
+            .select('*')
+            .eq('batch_id', batchId)
+            .eq('status', 'pending')
+            .in('company_id', slice)
+            .order('created_at', { ascending: true }),
+        )
+        if (read.error) throw new Error(`Failed to load batch: ${read.error.message}`)
+        const membersById = new Map(read.data.map((member) => [member.id, member]))
+        if (membersById.size === 0) {
           throw codedRefusal(
             'NOT_FOUND',
-            `Batch not found or nothing left to approve: no pending operation has batch_id ${batchId}. List open ones with gnubok_list_pending_operations.`,
+            `Batch not found or nothing left to approve: no pending operation with batch_id ${batchId} in the companies this connection reaches. List open ones with gnubok_list_pending_operations.`,
           )
         }
 
@@ -31122,7 +31149,10 @@ export const tools: McpTool[] = [
         let committed = 0
         let skipped = 0
         let failed = 0
-        for (const member of batchOps) {
+        // Oldest staged first across the slices, as one ordered read gave it.
+        for (const memberId of oldestStagedFirst([...membersById.keys()], membersById)) {
+          const member = membersById.get(memberId)
+          if (!member) continue
           const row: Record<string, unknown> = {
             operation_id: member.id,
             company_id: member.company_id,
@@ -31135,7 +31165,7 @@ export const tools: McpTool[] = [
               userId,
               defaultCompanyId: null,
               requestedCompanyId: member.company_id,
-              allowedCompanyIds: actor?.allowedCompanyIds,
+              allowedCompanyIds: reach,
               readOnlyCompanyIds: actor?.readOnlyCompanyIds,
             })
             assertMcpCompanyWriteAccess(context, 'pending_operations:approve')
@@ -34491,18 +34521,18 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
       if (typeof taskId !== 'string' || !taskId) {
         return NextResponse.json(jsonRpcError(id ?? null, -32602, 'taskId is required'))
       }
-      // Scoped to the creating user: an API key can only poll its own tasks.
-      const { data: taskRow } = await supabase
-        .from('mcp_tasks')
-        .select('*')
-        .eq('id', taskId)
-        .eq('user_id', userId)
-        .single()
+      // Only the connection that created the task polls it (readOwnMcpTask):
+      // its key, within the pin or allowlist it has now.
+      const taskRow = await readOwnMcpTask(supabase, taskId, {
+        userId,
+        apiKeyId,
+        companies: effectiveCompanyRestriction(actor),
+      })
       if (!taskRow) {
         return NextResponse.json(jsonRpcError(id ?? null, -32602, `Task not found: "${taskId}"`))
       }
       // A task whose invocation was killed is answered as failed, not as working forever.
-      const row = await abandonMcpTaskIfStale(supabase, taskRow as McpTaskRow)
+      const row = await abandonMcpTaskIfStale(supabase, taskRow)
       const wire: Record<string, unknown> = { resultType: 'complete', ...taskToWire(row) }
       if (row.status === 'completed' && row.result) wire.result = row.result
       if (row.status === 'failed' && row.error) wire.error = row.error
@@ -34522,13 +34552,13 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
       }
       // Cooperative cancellation: flip a still-working row; an in-flight
       // execution is not interrupted, and its late completion becomes a
-      // no-op against the now-terminal row.
-      await supabase
-        .from('mcp_tasks')
-        .update({ status: 'cancelled' })
-        .eq('id', taskId)
-        .eq('user_id', userId)
-        .eq('status', 'working')
+      // no-op against the now-terminal row. Only the connection that created
+      // the task cancels it, as tasks/get reads it.
+      await cancelOwnMcpTask(supabase, taskId, {
+        userId,
+        apiKeyId,
+        companies: effectiveCompanyRestriction(actor),
+      })
       return NextResponse.json(jsonRpc(id ?? null, { resultType: 'complete' }))
     }
 

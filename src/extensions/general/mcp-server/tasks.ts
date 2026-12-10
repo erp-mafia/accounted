@@ -116,6 +116,57 @@ export async function createMcpTask(
 }
 
 /**
+ * Who reads or cancels a task: the connection that created it. That is the
+ * person and the key that started it (mcp_tasks.api_key_id; an OAuth refresh
+ * keeps the key's id), and under a pin or an allowlist only a task of a
+ * company the connection reaches. A task's result is whatever the tool
+ * returned for its company, so another connection's task, the same person's
+ * included, is answered as an unknown one.
+ */
+export interface McpTaskOwner {
+  userId: string
+  /** The connection's key; a credential without one owns no task. */
+  apiKeyId: string | null | undefined
+  /** The pin, else the key's allowlist (effectiveCompanyRestriction); null reaches every membership. */
+  companies: readonly string[] | null
+}
+
+/** tasks/get: the task as its owner reads it, or null for any other caller and for an unknown id. */
+export async function readOwnMcpTask(
+  supabase: SupabaseClient,
+  taskId: string,
+  owner: McpTaskOwner
+): Promise<McpTaskRow | null> {
+  if (!owner.apiKeyId) return null
+  let query = supabase
+    .from('mcp_tasks')
+    .select('*')
+    .eq('id', taskId)
+    .eq('user_id', owner.userId)
+    .eq('api_key_id', owner.apiKeyId)
+  if (owner.companies) query = query.in('company_id', [...owner.companies])
+  const { data } = await query.single()
+  return (data as McpTaskRow | null) ?? null
+}
+
+/**
+ * tasks/cancel: the owner's still-working task becomes cancelled. Any other
+ * caller's task is left as it is, and gets the same answer as an unknown id.
+ */
+export async function cancelOwnMcpTask(supabase: SupabaseClient, taskId: string, owner: McpTaskOwner): Promise<void> {
+  if (!owner.apiKeyId) return
+  let query = supabase
+    .from('mcp_tasks')
+    .update({ status: 'cancelled' })
+    .eq('id', taskId)
+    .eq('user_id', owner.userId)
+    .eq('api_key_id', owner.apiKeyId)
+    .eq('status', 'working')
+  if (owner.companies) query = query.in('company_id', [...owner.companies])
+  await query
+}
+
+/**
  * Move a still-working task to a terminal state. The status='working' guard
  * makes terminal states immutable (spec) and lets a tasks/cancel that raced
  * the execution win: the late completion becomes a no-op.

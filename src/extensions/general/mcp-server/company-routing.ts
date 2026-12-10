@@ -317,11 +317,17 @@ export function companyEchoPayload(result: unknown, company: CompanyEcho): unkno
  * multi-user seat gate pauses for this user (the shared rule,
  * resolveDormantCompanyIds). Best effort: a lookup failure yields an empty
  * list, never an error on top of the error being reported.
+ *
+ * `throwOnFailure` is for a caller that acts on the set, where no companies
+ * would read as an answer (the batch approval took a failed read for "nothing
+ * left to approve"): the failed membership read is thrown instead. Display
+ * names stay best effort either way.
  */
 export async function listAccessibleCompanies(
   supabase: SupabaseClient,
   userId: string,
-  allowedCompanyIds?: CompanyAllowlist
+  allowedCompanyIds?: CompanyAllowlist,
+  options: { throwOnFailure?: boolean } = {}
 ): Promise<Array<{ company_id: string; name: string }>> {
   try {
     type MembershipRow = {
@@ -370,7 +376,8 @@ export async function listAccessibleCompanies(
       company_id: company.id,
       name: displayNames.get(company.id) ?? company.name,
     }))
-  } catch {
+  } catch (error) {
+    if (options.throwOnFailure) throw error
     return []
   }
 }
