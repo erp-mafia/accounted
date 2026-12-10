@@ -107,6 +107,18 @@ export function statementNoteReferences(notes: readonly ReferencedNote[], mappin
 }
 
 /**
+ * The posts under the rubrik Långfristiga skulder that the balansräkning
+ * prints: none when the rubrik is not printed (no amount in either year).
+ */
+export function printedLongTermDebtPosts(mapping: StatementMapping): string[] {
+  const { equityLiabilities } = statementLists(mapping)
+  const posts = new Set(groupPosts(equityLiabilities.nodes, 'langfristigaSkulder'))
+  return printed(equityLiabilities, mapping).flatMap((row) =>
+    row.kind === 'post' && posts.has(row.concept) ? [row.concept] : [],
+  )
+}
+
+/**
  * Put the note references on the report's statement rows, once its notes
  * stand in their final order and numbering (model.ts, after the K3
  * disclosure matrix has added its notes). `statements` are the ones the rows

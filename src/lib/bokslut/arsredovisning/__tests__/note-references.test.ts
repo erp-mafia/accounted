@@ -10,11 +10,13 @@ import {
   makeInput,
   makeK3FixedAssetNoteInput,
 } from '@/lib/bokslut/ixbrl/__tests__/fixtures'
+import type { TrialBalanceRowLike } from '@/lib/bokslut/ixbrl/k2-mapper'
 import { k2BrPostForAccount } from '@/lib/bokslut/ixbrl/k2-mapper'
 import type { IxbrlArsredovisningInput } from '@/lib/bokslut/ixbrl/types'
 import { buildFinancialFixedAssetsNote, buildTangibleImpairmentNote } from '../ledger-fixed-asset-notes'
 import {
   applyNoteReferences,
+  printedLongTermDebtPosts,
   printsNoteColumn,
   statementNoteReferences,
   type ReferencedNote,
@@ -22,6 +24,13 @@ import {
 import { buildBrRows, buildRrRows, type StatementMapping } from '../statement-rows'
 import type { ArsredovisningData, NoteEntry, StatementRow } from '../types'
 import { k3NoteOrder } from '../k3-note-order'
+
+const row = (account: string, name: string, debit: number, credit: number): TrialBalanceRowLike => ({
+  account_number: account,
+  account_name: name,
+  closing_debit: debit,
+  closing_credit: credit,
+})
 
 /** The statements of a fixture input, as the report holds them. */
 function mappingOf(input: IxbrlArsredovisningInput, presentation?: 'k3'): StatementMapping {
@@ -280,5 +289,22 @@ describe('applyNoteReferences and the Not column', () => {
     expect(printsNoteColumn(rows(data))).toBe(false)
     applyNoteReferences(data, { mapping: mappingOf(input) })
     expect(printsNoteColumn(rows(data))).toBe(true)
+  })
+})
+
+describe('printedLongTermDebtPosts', () => {
+  it('none when the balansräkning has no långfristiga skulder', () => {
+    expect(printedLongTermDebtPosts(mappingOf(makeInput()))).toEqual([])
+  })
+
+  it('the posts under the rubrik that have an amount in either year', () => {
+    const loan = (amount: number) => [row('1930', 'Bank', amount, 0), row('2350', 'Banklån', 0, amount)]
+    expect(printedLongTermDebtPosts(mappingOf(makeInput({ current: loan(50_000) })))).toEqual([
+      'OvrigaLangfristigaSkulderKreditinstitut',
+    ])
+    // Paid off this year, still in the jämförelseår: the rubrik prints.
+    expect(printedLongTermDebtPosts(mappingOf(makeInput({ previous: loan(50_000) })))).toEqual([
+      'OvrigaLangfristigaSkulderKreditinstitut',
+    ])
   })
 })

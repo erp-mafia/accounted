@@ -41,7 +41,7 @@ vi.mock('@/lib/commitments/disclosures', () => ({
 }))
 
 import {
-  buildArsredovisningData, buildArsredovisningReport, resolveMedelantalNote,
+  buildArsredovisningData, buildArsredovisningReport, longTermDebtNote, resolveMedelantalNote,
   K3_CASH_FLOW_FAILED_WARNING, K3_CASH_FLOW_TAX_ALLOCATION_WARNING,
 } from '../build-data'
 import { balanceFileEquityIssues } from '../equity-specification'
@@ -615,6 +615,84 @@ describe('buildArsredovisningData: medelantal anställda override (ÅRL 5:20 §)
       expect(data.disclosures.medelantal_anstallda_override).toBe(1)
     },
   )
+})
+
+describe('buildArsredovisningData: the note on långfristiga skulder (ÅRL 5 kap. 13 §)', () => {
+  /** A bank loan on 2350 (a post under Långfristiga skulder) and the cash it brought. */
+  const plantLoan = () => {
+    const balance = (account: string, name: string, debit: number, credit: number) => ({
+      account_number: account,
+      account_name: name,
+      account_class: Number(account[0]),
+      opening_debit: debit,
+      opening_credit: credit,
+      period_debit: 0,
+      period_credit: 0,
+      closing_debit: debit,
+      closing_credit: credit,
+    })
+    mockedTrialBalance.mockResolvedValue({
+      rows: [balance('1930', 'Bank', 100_000, 0), balance('2350', 'Banklån', 0, 100_000)],
+      totalDebit: 100_000,
+      totalCredit: 100_000,
+      isBalanced: true,
+    } as never)
+  }
+  const titles = (data: { noter: Array<{ title: string }> }) => data.noter.map((note) => note.title)
+
+  it.each(['k2', 'k3'] as const)(
+    '%s: left out when the balansräkning has no långfristiga skulder, the notes numbered on without a gap',
+    async (framework) => {
+      const supabase = makeSupabase({ accountingFramework: framework, aktiekapital: 25_000 })
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+      expect(titles(data)).not.toContain('Långfristiga skulder')
+      expect(data.noter.map((note) => note.number)).toEqual(data.noter.map((_note, index) => index + 1))
+      // The notes the law asks for whatever the books hold stay.
+      expect(titles(data)).toEqual(
+        expect.arrayContaining(['Redovisnings- och värderingsprinciper', 'Medelantal anställda', 'Ställda säkerheter', 'Eventualförpliktelser']),
+      )
+    },
+  )
+
+  it.each(['k2', 'k3'] as const)('%s: printed when a post under the rubrik has an amount', async (framework) => {
+    plantLoan()
+    const supabase = makeSupabase({ accountingFramework: framework, aktiekapital: 25_000 })
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+    const note = data.noter.find((n) => n.title === 'Långfristiga skulder')
+    expect(note?.body).toBe('Inga skulder förfaller till betalning senare än fem år efter balansdagen.')
+    expect(data.noter.map((n) => n.number)).toEqual(data.noter.map((_note, index) => index + 1))
+  })
+
+  it.each(['k2', 'k3'] as const)('%s: printed when an amount due after five years is stated', async (framework) => {
+    const supabase = makeSupabase({
+      accountingFramework: framework,
+      narrativeFields: { long_term_debt_over_five_years: 40_000 },
+    })
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+    expect(data.noter.find((n) => n.title === 'Långfristiga skulder')?.body).toBe(
+      'Av långfristiga skulder förfaller 40\u00a0000 kr till betalning senare än fem år efter balansdagen.',
+    )
+  })
+})
+
+describe('longTermDebtNote', () => {
+  it('no note without posts under the rubrik and without a stated amount', () => {
+    expect(longTermDebtNote(null, false)).toBeNull()
+    expect(longTermDebtNote(0, false)).toBeNull()
+  })
+
+  it('the posts printed: none falling due after five years unless an amount is stated', () => {
+    expect(longTermDebtNote(null, true)).toEqual({
+      title: 'Långfristiga skulder',
+      body: 'Inga skulder förfaller till betalning senare än fem år efter balansdagen.',
+    })
+    expect(longTermDebtNote(250_000, true)?.body).toBe(
+      'Av långfristiga skulder förfaller 250\u00a0000 kr till betalning senare än fem år efter balansdagen.',
+    )
+  })
 })
 
 describe('buildArsredovisningData: säte', () => {
@@ -1286,7 +1364,12 @@ describe('buildArsredovisningData: K3', () => {
       contingent_liabilities: 'Borgensförbindelser 300 000 kr.',
       parent_company: { name: 'Moderbolaget AB', org_number: '559000-0000', city: 'Sundsvall' },
     })
-    const supabase = makeSupabase({ accountingFramework: 'k3', aktiekapital: 25_000 })
+    // A stated amount due after five years: the long-term debt note prints.
+    const supabase = makeSupabase({
+      accountingFramework: 'k3',
+      aktiekapital: 25_000,
+      narrativeFields: { long_term_debt_over_five_years: 100_000 },
+    })
     // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
     const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
     const titles = data.noter.map((n) => n.title)
