@@ -88,6 +88,18 @@ describe('generateInk3Underlag', () => {
     expect(trialBalance.mock.calls.map((c) => (c[3] as { closingEntry: string }).closingEntry)).toEqual(['include', 'exclude-final'])
   })
 
+  it('reads the chart\'s SRU codes: an income account coupled to 8651 goes to 6.2, taxable in full', async () => {
+    const { supabase, setTable, findCall } = setup({
+      inputs: { allmannyttig: false, account_treatments: { '3010': 'exempt', '5010': 'taxable' }, field_overrides: {} },
+    })
+    setTable('chart_of_accounts', { data: [{ account_number: '3010', sru_code: '8651' }, { account_number: '5010', sru_code: '7513' }] })
+    const underlag = await generateInk3Underlag(supabase, COMPANY, PERIOD)
+    expect(underlag.filing).toMatchObject({ '8651': 5_000, '8671': 5_000, '8751': 10_000, '8771': 10_000 })
+    expect(underlag.filing['8653']).toBeUndefined()
+    expect(underlag.accounts.map((a) => a.accountNumber)).toEqual(['5010'])
+    expect(findCall('chart_of_accounts', 'eq')).toEqual(['company_id', COMPANY])
+  })
+
   it('refuses a form that does not file INK3', async () => {
     const { supabase } = setup({ entityType: 'aktiebolag' })
     await expect(generateInk3Underlag(supabase, COMPANY, PERIOD)).rejects.toBeInstanceOf(Ink3WrongLegalFormError)

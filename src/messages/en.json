@@ -17789,6 +17789,7 @@
     "allmannyttig_note": "The assessment is the association's own. Accounted does not decide whether it is allmännyttig. The answer only decides whether the särskild uppgift (INK3SUF) is included.",
     "accounts_heading": "Income and cost accounts",
     "accounts_note": "Say whether each account belongs to the tax-exempt activity, the taxable one, or both. Taxable accounts count in the Som ska tas upp/dras av column. For a shared account you enter the ruta amount yourself.",
+    "income_rows_note": "6.1 Medlemsavgifter, 6.2 Serviceavgifter and 6.3 Gåvor och bidrag have no accounts in BAS. The underlag takes account 3901 to 6.1 and 3980-3989 and 3993 to 6.3, except 3988 (grants for personnel), which stays on 6.5. If the förening books such income on another account, or counts 3988 as a grant, enter the field code as the account's SRU code under Chart of accounts: 8650 for membership fees, 8651 for service fees and 8652 for gifts and grants (8653 or 8654 moves an account to 6.4 or 6.5). Service fees are always taxable: Skatteverket says the förening ”ska alltid betala skatt på serviceavgifter”.",
     "accounts_empty": "No income or cost account has a balance for the year.",
     "col_account": "Account",
     "col_ruta": "Ruta",

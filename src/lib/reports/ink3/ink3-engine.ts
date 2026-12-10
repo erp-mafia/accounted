@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { sumOre, truncateToWholeKronor } from '@/lib/money'
 import {
   FIRST_START_OF_CURRENT_RULE,
@@ -24,7 +25,12 @@ import {
 } from '@/lib/bokslut/reserves/periodiseringsfond-service'
 import type { TrialBalanceRow } from '@/types'
 import { ink3Beskattningsperiod, resolveInk3FieldTable, type Ink3FieldTable } from './field-table'
-import { ink3AccountTarget } from './account-mapping'
+import {
+  INK3R_COMPANY_COUPLED_INCOME_CODES,
+  INK3R_SERVICE_FEES,
+  ink3AccountTarget,
+  ink3BasAccountTarget,
+} from './account-mapping'
 import {
   ink3Layout,
   INK3_DERIVED_CODES,
@@ -159,6 +165,11 @@ export interface Ink3EngineInput {
   periodEnd: string
   isClosed: boolean
   hasLinkedClosingEntry: boolean
+  /**
+   * Each account's SRU code in the company's chart. An income account whose
+   * code names one of the rows 6.1-6.5 goes to that row (account-mapping.ts).
+   */
+  accountSruCodes?: ReadonlyMap<string, string | null>
 }
 
 export interface Ink3EngineResult {
@@ -199,7 +210,7 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
     const balance = isBalanceAccount
       ? (balanceSheetBalances.get(accountNumber) ?? 0)
       : (incomeBalances.get(accountNumber) ?? 0)
-    const target = ink3AccountTarget(accountNumber)
+    const target = ink3AccountTarget(accountNumber, input.accountSruCodes?.get(accountNumber))
     if (target?.kind === 'result') continue
     if (!isNonZero(balance)) continue
     const contribution = { accountNumber, accountName: nameOf(accountNumber), balance }
@@ -265,15 +276,22 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
 
   const netGroups = new Map<string, { plusCode: string; minusCode: string; members: ResultAccount[] }>()
   for (const account of resultAccounts) {
-    const treatment = inputs.accountTreatments[account.accountNumber] ?? null
+    const stored = inputs.accountTreatments[account.accountNumber] ?? null
     if (account.target.kind === 'field') {
       const code = account.target.code
+      // 6.2: "Föreningen, stiftelsen eller trossamfundet ska alltid betala
+      // skatt på serviceavgifter" (Skatteverket, Så fyller du i
+      // Inkomstdeklaration 3): the whole amount is taxable, nothing to choose.
+      const alwaysTaxable = code === INK3R_SERVICE_FEES
+      const treatment = alwaysTaxable ? 'taxable' : stored
       // A cost is positive in its minus box, an income in its plus box.
       const amount = signOf.get(code) === '-' ? account.balance : -account.balance
       const twin = layout.taxableTwin.get(code) ?? null
       const line = { accountNumber: account.accountNumber, accountName: account.accountName, amount, treatment: twin ? treatment : null }
       addTo(bookSums, bookLines, code, line)
-      if (twin) {
+      if (twin && alwaysTaxable) {
+        addTo(taxSums, taxLines, twin, line)
+      } else if (twin) {
         classifiable.push({ accountNumber: account.accountNumber, accountName: account.accountName, ruta: rutaOf(code), amount: truncateToWholeKronor(amount), treatment })
         if (treatment === 'taxable') addTo(taxSums, taxLines, twin, line)
         else if (treatment !== 'exempt') markWaiting(twin, treatment)
@@ -514,6 +532,30 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
     }
   }
 
+  // A figure saved on an income row replaces the books. An account BAS couples
+  // to that row that now sits on another one (3980-3989 and 3993 on 6.3, or
+  // moved by the company's SRU code) may still be inside a figure saved before
+  // it moved, and would then count twice.
+  const movedOffSavedRow = new Map<string, string[]>()
+  for (const account of resultAccounts) {
+    if (account.target.kind !== 'field') continue
+    const bas = ink3BasAccountTarget(account.accountNumber)
+    if (bas?.kind !== 'field' || bas.code === account.target.code) continue
+    if (!INK3R_COMPANY_COUPLED_INCOME_CODES.includes(bas.code)) continue
+    const twin = layout.taxableTwin.get(bas.code) ?? null
+    if (overrides[bas.code] === undefined && (twin === null || overrides[twin] === undefined)) continue
+    movedOffSavedRow.set(bas.code, [
+      ...(movedOffSavedRow.get(bas.code) ?? []),
+      `${account.accountNumber} (ruta ${rutaOf(account.target.code)})`,
+    ])
+  }
+  for (const [code, moved] of movedOffSavedRow) {
+    const one = moved.length === 1
+    warnings.push(
+      `Ruta ${rutaOf(code)} har ett sparat belopp. ${one ? 'Konto' : 'Kontona'} ${moved.join(', ')} hör till ${rutaOf(code)} i BAS kopplingstabell men redovisas i en annan ruta: kontrollera att det sparade beloppet inte också räknar med ${one ? 'kontot' : 'dem'}.`,
+    )
+  }
+
   const sufApplicable = inputs.allmannyttig === true
   const waitingFields = [...fields.values()].filter((f) => f.needsInput)
   if (waitingFields.length > 0) {
@@ -576,7 +618,7 @@ export async function generateInk3Underlag(
 
   const table = resolveInk3FieldTable(period.period_end as string)
 
-  const [inputs, closed, preClosing, fonder] = await Promise.all([
+  const [inputs, closed, preClosing, fonder, chartAccounts] = await Promise.all([
     loadInk3Inputs(supabase, companyId, fiscalPeriodId),
     generateTrialBalance(supabase, companyId, fiscalPeriodId, { closingEntry: 'include' }),
     generateTrialBalance(supabase, companyId, fiscalPeriodId, { closingEntry: 'exclude-final' }),
@@ -586,6 +628,15 @@ export async function generateInk3Underlag(
       period.period_end as string,
       period.period_start as string,
       (period.opening_balance_entry_id as string | null) ?? null,
+    ),
+    // The company's own coupling of income accounts to 6.1-6.5 (BAS note 1).
+    fetchAllRows<{ account_number: string; sru_code: string | null }>(({ from, to }) =>
+      supabase
+        .from('chart_of_accounts')
+        .select('account_number, sru_code')
+        .eq('company_id', companyId)
+        .order('account_number', { ascending: true })
+        .range(from, to),
     ),
   ])
 
@@ -600,6 +651,7 @@ export async function generateInk3Underlag(
     periodEnd: period.period_end as string,
     isClosed: Boolean(period.is_closed),
     hasLinkedClosingEntry: Boolean(period.closing_entry_id),
+    accountSruCodes: new Map(chartAccounts.map((a) => [a.account_number, a.sru_code])),
   })
 
   return {

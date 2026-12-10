@@ -378,6 +378,7 @@ export function INK3UnderlagView({ periodId }: { periodId: string }) {
       </Section>
 
       <Section title={t('section_income')}>
+        <p className="mb-3 text-xs leading-5 text-muted-foreground">{t('income_rows_note')}</p>
         <Table>
           <TableHeader>
             <TableRow>

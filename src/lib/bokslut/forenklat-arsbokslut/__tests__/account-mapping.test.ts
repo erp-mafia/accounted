@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { BAS_REFERENCE } from '@/lib/bookkeeping/bas-data'
 import { FORM_SEEDED_ACCOUNTS } from '@/lib/bookkeeping/form-accounts'
+import { INK3R_GIFT_AND_GRANT_EXCEPTIONS } from '@/lib/bookkeeping/bas-data/forening-gift-and-grant-accounts'
+import { ink3AccountTarget } from '@/lib/reports/ink3/account-mapping'
 import { BALANSRAKNING_LAYOUT, RESULTATRAKNING_LAYOUT, type K1Post } from '../bilaga2'
 import {
   K1_ACCOUNT_RANGES,
@@ -42,6 +44,23 @@ describe('förenklat årsbokslut: BAS to bilaga 2', () => {
       row.kind === 'post' ? [row.key] : [],
     )
     expect(posts.filter((post) => !targets.has(post))).toEqual(['aretsOverUnderskott'])
+  })
+
+  // One definition, with one named exception: INK3R keeps 3988 (bidrag för
+  // personal) on 6.5 until it is settled whether it is a bidrag for 6.3.
+  it('puts on Gåvor och bidrag exactly the accounts INK3R puts on 6.3, but for 3988 (one definition)', () => {
+    expect(INK3R_GIFT_AND_GRANT_EXCEPTIONS).toEqual(['3988'])
+    for (let i = 3000; i <= 3999; i++) {
+      const account = String(i)
+      const k1 = k1PostForAccount(account, -100) === 'gavorOchBidrag'
+      const ink3 = ink3AccountTarget(account)
+      if (INK3R_GIFT_AND_GRANT_EXCEPTIONS.includes(account)) {
+        expect(k1, account).toBe(true)
+        expect(ink3, account).toEqual({ kind: 'field', code: '8654' })
+        continue
+      }
+      expect(k1, account).toBe(ink3?.kind === 'field' && ink3.code === '8652')
+    }
   })
 
   it('maps the förening accounts the issue names', () => {

@@ -351,3 +351,94 @@ describe('INK3 on the 2025P4 edition', () => {
     expect(field(run({ table: table2025P4, inputs, fonder, periodStart: '2025-07-01', periodEnd: '2026-06-30' }), '8688').value).toBe(2_550)
   })
 })
+
+describe('INK3R income rows 6.2 and 6.3', () => {
+  // Gåvor och bidrag, a serviceavgift account the förening added itself
+  // (3902), and 3988 lönebidrag; the costs grow by the same amount, so
+  // årets resultat stays 18 000.
+  const BOOKS = {
+    ...PRE_CLOSING,
+    '3987': -30_000,
+    '3993': -8_000,
+    '3988': -4_000,
+    '3902': -5_000,
+    '6110': 14_000 + 30_000 + 8_000 + 4_000 + 5_000,
+  }
+
+  it('puts the förening\'s gåvor och bidrag (3980-3989, 3993) on 6.3, not 6.5, all but 3988', () => {
+    const r = run({ preClosingRows: tb(BOOKS) })
+    expect(field(r, '8652').value).toBe(38_000)
+    expect(field(r, '8652').accounts.map((a) => a.accountNumber).sort()).toEqual(['3987', '3993'])
+    // 3902 is not BAS's: without a coupling it stays on BAS's 39xx row, and
+    // 3988 (bidrag för personal) stays there until its row is settled.
+    expect(field(r, '8654').value).toBe(19_000)
+    expect(field(r, '8654').accounts.map((a) => a.accountNumber).sort()).toEqual(['3902', '3988', '3990'])
+    expect(r.accounts.find((a) => a.accountNumber === '3987')?.ruta).toBe('6.3')
+    expect(r.accounts.find((a) => a.accountNumber === '3988')?.ruta).toBe('6.5')
+    expect(r.warnings.join(' ')).not.toMatch(/stämmer inte|sparat belopp/)
+  })
+
+  it('carries a taxable gåva or bidrag account to the right column of 6.3', () => {
+    const r = run({
+      preClosingRows: tb(BOOKS),
+      inputs: { ...NO_INPUTS, accountTreatments: { '3987': 'taxable', '3993': 'exempt', '3988': 'exempt' } },
+    })
+    expect(field(r, '8672').value).toBe(30_000)
+    expect(field(r, '8672').needsInput).toBe(false)
+  })
+
+  it('follows the company\'s own coupling in the chart: 8651 to 6.2, 8652 to 6.3, 8654 back to 6.5', () => {
+    const r = run({
+      preClosingRows: tb(BOOKS),
+      accountSruCodes: new Map([['3902', '8651'], ['3988', '8652'], ['3993', '8654'], ['3010', '7410'], ['5010', '8651']]),
+    })
+    expect(field(r, '8651').value).toBe(5_000)
+    expect(field(r, '8652').value).toBe(34_000)
+    expect(field(r, '8652').accounts.map((a) => a.accountNumber).sort()).toEqual(['3987', '3988'])
+    expect(field(r, '8654').value).toBe(18_000)
+    // An INK2R code on an income account, or an income row on a cost account, changes nothing.
+    expect(field(r, '8653').value).toBe(120_000)
+    expect(field(r, '8751').accounts.map((a) => a.accountNumber)).toContain('5010')
+  })
+
+  it('takes serviceavgifter as taxable in full, whatever treatment was saved, with nothing to classify', () => {
+    const r = run({
+      preClosingRows: tb(BOOKS),
+      accountSruCodes: new Map([['3902', '8651']]),
+      inputs: { ...NO_INPUTS, accountTreatments: { '3902': 'exempt' } },
+    })
+    expect(field(r, '8671').value).toBe(5_000)
+    expect(field(r, '8671').needsInput).toBe(false)
+    expect(r.accounts.some((a) => a.accountNumber === '3902')).toBe(false)
+  })
+
+  // A figure saved on 6.5 before 3987 and 3993 moved to 6.3 may still count
+  // them: the override replaces 6.5 while 6.3 computes them again.
+  it('warns when a row with a saved figure is where BAS couples an account that now sits elsewhere', () => {
+    const r = run({
+      preClosingRows: tb(BOOKS),
+      inputs: { ...NO_INPUTS, accountTreatments: { '3987': 'taxable' }, fieldOverrides: { '8674': 40_000 } },
+    })
+    expect(field(r, '8674').value).toBe(40_000)
+    expect(field(r, '8672').value).toBe(30_000)
+    const warning = r.warnings.find((w) => w.startsWith('Ruta 6.5 har ett sparat belopp'))
+    expect(warning).toContain('3987 (ruta 6.3)')
+    expect(warning).toContain('3993 (ruta 6.3)')
+    expect(warning).toContain('3901 (ruta 6.1)')
+    expect(warning).not.toContain('3988')
+    expect(warning).not.toContain('3902')
+  })
+
+  it('names an account the company coupled away from a row with a saved figure, and is silent without one', () => {
+    const coupled = run({
+      preClosingRows: tb(BOOKS),
+      accountSruCodes: new Map([['3902', '8651']]),
+      inputs: { ...NO_INPUTS, fieldOverrides: { '8654': 20_000 } },
+    })
+    expect(coupled.warnings.find((w) => w.startsWith('Ruta 6.5 har ett sparat belopp'))).toContain('3902 (ruta 6.2)')
+
+    const unrelated = run({ preClosingRows: tb(BOOKS), inputs: { ...NO_INPUTS, fieldOverrides: { '8653': 100_000 } } })
+    expect(unrelated.warnings.join(' ')).not.toMatch(/sparat belopp/)
+    expect(run({ preClosingRows: tb(BOOKS) }).warnings.join(' ')).not.toMatch(/sparat belopp/)
+  })
+})
