@@ -6445,7 +6445,7 @@
     "tax_deadlines_label": "Tax deadlines",
     "tax_deadlines_help": "VAT, F-skatt, declarations",
     "invoices_label": "Invoices",
-    "invoices_help": "Invoice due dates"
+    "invoices_help": "Due dates of unpaid invoices"
   },
   "tx_inbox_card": {
     "book": "Post",

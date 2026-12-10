@@ -8,6 +8,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
+import { OWED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 
 const { supabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
 
@@ -119,6 +120,27 @@ describe('GET /api/calendar/feed/[token]: invoices', () => {
     expect(res.status).toBe(200)
     expect(findCalls('invoices', 'eq')).toContainEqual(['document_type', 'invoice'])
     expect(findCalls('invoices', 'is')).toEqual([['credited_invoice_id', null]])
+  })
+
+  /*
+   * crm#2769: a paid invoice stayed on its due date with reminders three days
+   * and one day before. The calendar reminds about what the customer still
+   * owes, so the read is the one every reader of the owed invoices makes
+   * (filterOwedInvoices): no paid status, and something remaining.
+   */
+  it('lists only invoices the customer still owes on: a paid one leaves the calendar', async () => {
+    enqueue({ data: { ...FEED, include_invoices: true } }) // calendar_feeds lookup
+    enqueue({ data: MEMBERSHIP }) // company_members lookup
+    enqueue({ data: null }) // access tracking update
+    enqueue({ data: [] }) // deadlines page 1
+    enqueue({ data: [] }) // invoices page 1
+    const [req, ctx] = tokenRequest('77777777-7777-7777-7777-777777777777')
+    const res = await GET(req, ctx)
+    expect(res.status).toBe(200)
+    const statuses = findCalls('invoices', 'in')
+    expect(statuses).toEqual([['status', [...OWED_INVOICE_STATUSES]]])
+    expect(statuses[0][1]).not.toContain('paid')
+    expect(findCalls('invoices', 'gt')).toEqual([['remaining_amount', 0]])
   })
 })
 
