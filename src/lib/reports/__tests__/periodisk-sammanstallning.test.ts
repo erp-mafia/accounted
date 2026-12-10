@@ -411,15 +411,15 @@ describe('generatePeriodiskSammanstallning', () => {
     expect(text.split('\r\n')[2]).toBe('DE123456789;;;0;')
   })
 
-  it("a zero row gives way to another card's row with the same VAT number", async () => {
-    // Two customer cards for one buyer: invoiced and credited on one, invoiced
-    // again on the other. "Varje VAT-nummer får bara förekomma en gång", and
-    // the second card's row already reports the buyer.
+  it("a zero row adds its 0 to another card's row with the same VAT number", async () => {
+    // Two customer cards for one buyer: goods sold and credited on one,
+    // services invoiced on the other. "Varje VAT-nummer får bara förekomma en
+    // gång": one line, with the goods that net to 0 as 0.
     results = [
       {
         data: [
-          entryEU('inv-a', [lineEU('3308', 10000)]),
-          entryCredit('cn-a', [lineCredit('3308', 10000)]),
+          entryEU('inv-a', [lineEU('3108', 8000)]),
+          entryCredit('cn-a', [lineCredit('3108', 8000)]),
           entryEU('inv-b', [lineEU('3308', 5000)]),
         ],
         error: null,
@@ -429,9 +429,11 @@ describe('generatePeriodiskSammanstallning', () => {
 
     const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
 
-    expect(report.rows).toEqual([expect.objectContaining({ vatNumber: '123456789', services: 5000, customerId: 'cust-b' })])
+    expect(report.rows).toEqual([
+      expect.objectContaining({ vatNumber: '123456789', goods: 0, services: 5000, customerId: 'cust-b' }),
+    ])
     const text = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('latin1')
-    expect(text.split('\r\n').filter((line) => line.startsWith('DE123456789'))).toEqual(['DE123456789;;;5000;'])
+    expect(text.split('\r\n').filter((line) => line.startsWith('DE123456789'))).toEqual(['DE123456789;0;;5000;'])
   })
 
   it('customer missing country → MISSING_COUNTRY error and row blocked', async () => {
@@ -942,7 +944,7 @@ describe('storno and rättelse chains (#2351)', () => {
   /** Table of every `.from()` call, in order: pins which lookups ran. */
   const fromTables = () => (supabase.from as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => c[0])
 
-  it('a reversed EU invoice voucher and its storno in the same period net to 0 under the invoice', async () => {
+  it('a reversed EU invoice voucher and its storno in the same period net to ZERO_NET_EXCLUDED', async () => {
     // The reported case: the registration voucher was stornoed with
     // reverseEntry(). status 'reversed' keeps the original in the fetch; the
     // storno (source_id copied, reverses_id set) must be filed under the same
@@ -962,10 +964,10 @@ describe('storno and rättelse chains (#2351)', () => {
 
     const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
 
-    // One buyer at 0, the way ruta 39 nets the pair.
-    expect(report.rows).toEqual([expect.objectContaining({ vatNumber: '123456789', services: 0, customerId: 'cust-de' })])
+    expect(report.rows).toEqual([])
     expect(report.totals.grand).toBe(0)
-    expect(report.warnings).toEqual([])
+    expect(report.warnings.map((w) => w.code)).toEqual(['ZERO_NET_EXCLUDED'])
+    expect(report.warnings[0].message).toContain('makulering')
     // The original is in the batch: no parent fetch.
     expect(fromTables()).toEqual(['journal_entries', 'invoices', 'invoice_payments', 'invoices'])
   })
@@ -1019,6 +1021,35 @@ describe('storno and rättelse chains (#2351)', () => {
     expect(report.rows).toHaveLength(1)
     expect(report.rows[0]).toMatchObject({ country: 'DE', vatNumber: '123456789', services: -10000 })
     expect(fromTables()).toEqual(['journal_entries', 'invoices', 'invoice_payments', 'journal_entries', 'invoices'])
+  })
+
+  it("a storno and rättelse in a later period that net to 0 are no sale: no row, nothing to file", async () => {
+    // The May sale's month is locked, so correctEntry() books both the
+    // storno and the rättelse in June; only the counter-account changed.
+    // June has no sale and no kreditfaktura for the buyer, so the 0 that
+    // "Om det sammanlagda beloppet blir 0 kronor anger du 0" asks for is
+    // not owed: the pair shares one chain, back to the May original.
+    results = [
+      {
+        data: [
+          entryStorno('je-storno', 'je-may', [lineCredit('3308', 10000)], { entry_date: '2025-06-03' }),
+          { ...entryCorrection('je-correction', 'je-may', [lineEU('3308', 10000)]), entry_date: '2025-06-03' },
+        ],
+        error: null,
+      },
+      { data: [], error: null }, // invoices by journal_entry_id
+      { data: [], error: null }, // invoice_payments
+      {
+        data: [{ id: 'je-may', source_type: 'invoice_created', source_id: 'inv-de', reverses_id: null, correction_of_id: null }],
+        error: null,
+      }, // journal_entries by id: the May original
+      { data: [invDE()], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 6)
+
+    expect(report.rows).toEqual([])
+    expect(report.warnings.map((w) => w.code)).toEqual(['ZERO_NET_EXCLUDED'])
   })
 
   it('mirror: a manual 3308 posting no invoice points at and its storno net to nothing, in neither figure', async () => {
@@ -1106,8 +1137,8 @@ describe('storno and rättelse chains (#2351)', () => {
 
     const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
 
-    expect(report.rows).toEqual([expect.objectContaining({ vatNumber: '123456789', services: 0, customerId: 'cust-de' })])
-    expect(report.warnings).toEqual([])
+    expect(report.rows).toEqual([])
+    expect(report.warnings.map((w) => w.code)).toEqual(['ZERO_NET_EXCLUDED'])
   })
 
   it('a storno of an engine entry whose invoice is gone is reported, never silenced', async () => {
@@ -1507,8 +1538,7 @@ describe('the period\'s verifikat through get_entries_with_account_lines', () =>
         { data: [invDE()], error: null },
       ]
     }, () => generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5))
-    expect(report.rows.map((r) => [r.country, r.services, r.booked.services])).toEqual([['DE', 0, true]])
-    expect(report.warnings).toEqual([])
+    expect(report.warnings.map((w) => w.code)).toEqual(['ZERO_NET_EXCLUDED'])
   })
 
   it('reads the company\'s own EU goods account and the close check\'s findings the same way', async () => {

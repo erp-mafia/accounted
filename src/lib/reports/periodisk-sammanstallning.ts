@@ -18,6 +18,7 @@ import {
 } from './vat-declaration'
 import { fetchDynamicVatAccounts } from './vat-revenue-accounts'
 import { normalizeCountryCode } from '@/lib/vat/country-codes'
+import { roundOre } from '@/lib/money'
 
 /**
  * Periodisk sammanställning (EC Sales List / SKV 5740).
@@ -90,6 +91,8 @@ export type PsWarningCode =
   | 'COUNTRY_PREFIX_MISMATCH'
   | 'NON_EU_COUNTRY_ON_EU_ACCOUNT'
   | 'CUSTOMER_NOT_FOUND'
+  /** A buyer whose only postings in the period are bookings their own storno or rättelse takes out: no sale. */
+  | 'ZERO_NET_EXCLUDED'
   | 'GOODS_SOLD_WITH_QUARTERLY_PERIOD'
   /** One verifikat linked to invoices of different customers: cannot be split per customer. */
   | 'MIXED_CUSTOMER_SETTLEMENT'
@@ -383,6 +386,16 @@ function chainRoot(entry: RawEntry, byId: Map<string, RawEntry>): RawEntry {
     seen.add(parent.id)
     current = parent
   }
+}
+
+/**
+ * The booking chain a verifikat belongs to: its chain's first verifikat in
+ * the period, or the earlier verifikat that one points back at, so a storno
+ * and a rättelse of an earlier month's sale share one chain too.
+ */
+function chainKey(entry: RawEntry, byId: Map<string, RawEntry>): string {
+  const root = chainRoot(entry, byId)
+  return root.reverses_id ?? root.correction_of_id ?? root.id
 }
 
 function byVoucherOrder(a: RawEntry, b: RawEntry): number {
@@ -823,8 +836,20 @@ interface Accumulator {
   goods: number
   triangulation: number
   blocking: boolean
-  /** Per column: a non-zero posting seen, even if the column later nets to zero. */
-  booked: PsRow['booked']
+  /** True once we've seen any non-zero posting, even if it later nets to zero. */
+  sawActivity: boolean
+  /**
+   * Per column, the net of each booking chain (a verifikat with its stornos
+   * and rättelser, see chainKey) in the period. A chain that nets to 0 is no
+   * sale, so a column is booked only when one of its chains does not.
+   */
+  chainNets: Record<PsBucket, Map<string, number>>
+}
+
+/** Whether a column had a sale or a kreditfaktura: a chain of its that does not net to 0. */
+function chainsBooked(nets: Map<string, number>): boolean {
+  for (const net of nets.values()) if (roundOre(net) !== 0) return true
+  return false
 }
 
 export async function generatePeriodiskSammanstallning(
@@ -895,6 +920,7 @@ export async function generatePeriodiskSammanstallning(
   const mixedReported = new Set<string>()
   // Postings no register invoice points at: no buyer to file them under.
   const unattributed: Array<FlatLine & { bucket: PsBucket }> = []
+  const byId = new Map(entries.map((entry) => [entry.id, entry]))
 
   for (const line of lines) {
     const bucket = accountBuckets.get(line.account_number)
@@ -937,6 +963,7 @@ export async function generatePeriodiskSammanstallning(
     const debit = Number(line.debit_amount) || 0
     const credit = Number(line.credit_amount) || 0
     const net = credit - debit
+    const chain = chainKey(line.entry, byId)
 
     // A named buyer whose merge chain is not resolved has no card to file under.
     const namedCard = namedBuyerId ? survivorOf.get(namedBuyerId) ?? null : null
@@ -960,7 +987,7 @@ export async function generatePeriodiskSammanstallning(
           : {}),
         amount: net,
       })
-      bucketRow(accumulators, '??', '??', null, null, bucket, net, true)
+      bucketRow(accumulators, '??', '??', null, null, bucket, net, chain, true)
       continue
     }
 
@@ -1075,6 +1102,7 @@ export async function generatePeriodiskSammanstallning(
       customer.name,
       bucket,
       net,
+      chain,
       blocking,
     )
   }
@@ -1095,23 +1123,42 @@ export async function generatePeriodiskSammanstallning(
   }
 
   // Round and sort. A buyer whose sales in the period net to 0 kr (a sale and
-  // its credit) keeps its row, with 0 in the columns that had sales: "Om det
-  // sammanlagda beloppet blir 0 kronor anger du 0" (Skatteverket, "Lämna
-  // periodisk sammanställning med filöverföring"). Only a buyer without a
-  // non-zero posting has no row. A zero row gives way to another row with
-  // the same VAT number, which already reports that buyer: "Varje VAT-nummer
-  // får bara förekomma en gång i den periodiska sammanställningen".
+  // its kreditfaktura) keeps its row, with 0 in the columns that had sales:
+  // "Om det sammanlagda beloppet blir 0 kronor anger du 0" (Skatteverket,
+  // "Lämna periodisk sammanställning med filöverföring"). A booking that its
+  // own storno or rättelse takes out is no sale and leaves no row. One VAT
+  // number is one row ("Varje VAT-nummer får bara förekomma en gång i den
+  // periodiska sammanställningen"), so a zero row whose VAT number another
+  // row carries adds its 0 columns to that row.
   const rows: PsRow[] = []
   const zeroRows: PsRow[] = []
   for (const acc of accumulators.values()) {
-    if (!acc.booked.services && !acc.booked.goods && !acc.booked.triangulation) continue
+    const booked = {
+      services: chainsBooked(acc.chainNets.services),
+      goods: chainsBooked(acc.chainNets.goods),
+      triangulation: chainsBooked(acc.chainNets.triangulation),
+    }
+    if (!booked.services && !booked.goods && !booked.triangulation) {
+      if (acc.sawActivity) {
+        warnings.push({
+          level: 'warning',
+          code: 'ZERO_NET_EXCLUDED',
+          message:
+            `Kund "${acc.customerName ?? acc.vatNumber}" nettar till 0 kr för perioden genom storno eller rättelse ` +
+            '(makulering), utan försäljning eller kreditfaktura. Ingen rad i filen.',
+          customerId: acc.customerId ?? undefined,
+          customerName: acc.customerName ?? undefined,
+        })
+      }
+      continue
+    }
     const row: PsRow = {
       country: acc.country,
       vatNumber: acc.vatNumber,
       services: round(acc.services),
       goods: round(acc.goods),
       triangulation: round(acc.triangulation),
-      booked: acc.booked,
+      booked,
       customerId: acc.customerId,
       customerName: acc.customerName,
       hasBlockingIssue: acc.blocking,
@@ -1119,12 +1166,20 @@ export async function generatePeriodiskSammanstallning(
     if (row.services === 0 && row.goods === 0 && row.triangulation === 0) zeroRows.push(row)
     else rows.push(row)
   }
-  const listed = new Set(rows.map((row) => `${row.country}${row.vatNumber}`))
+  const byVatNumber = new Map(rows.map((row) => [`${row.country}${row.vatNumber}`, row]))
   for (const row of zeroRows) {
-    const vat = `${row.country}${row.vatNumber}`
-    if (listed.has(vat)) continue
-    listed.add(vat)
-    rows.push(row)
+    const same = byVatNumber.get(`${row.country}${row.vatNumber}`)
+    if (!same) {
+      byVatNumber.set(`${row.country}${row.vatNumber}`, row)
+      rows.push(row)
+      continue
+    }
+    same.booked = {
+      services: same.booked.services || row.booked.services,
+      goods: same.booked.goods || row.booked.goods,
+      triangulation: same.booked.triangulation || row.booked.triangulation,
+    }
+    same.hasBlockingIssue ||= row.hasBlockingIssue
   }
 
   rows.sort((a, b) => {
@@ -1171,6 +1226,8 @@ function bucketRow(
   customerName: string | null,
   bucket: 'services' | 'goods' | 'triangulation',
   amount: number,
+  /** The booking chain the posting belongs to (chainKey). */
+  chain: string,
   blocking: boolean,
 ): void {
   const key = `${country}|${vatNumber}|${customerId ?? ''}`
@@ -1185,12 +1242,15 @@ function bucketRow(
       goods: 0,
       triangulation: 0,
       blocking: false,
-      booked: { services: false, goods: false, triangulation: false },
+      sawActivity: false,
+      chainNets: { services: new Map(), goods: new Map(), triangulation: new Map() },
     }
     map.set(key, acc)
   }
   acc[bucket] += amount
-  if (amount !== 0) acc.booked[bucket] = true
+  const nets = acc.chainNets[bucket]
+  nets.set(chain, (nets.get(chain) ?? 0) + amount)
+  if (amount !== 0) acc.sawActivity = true
   if (blocking) acc.blocking = true
 }
 
