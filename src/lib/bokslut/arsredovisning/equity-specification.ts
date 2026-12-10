@@ -40,7 +40,7 @@ import {
   type K2LegalForm,
   type K2MappingResult,
 } from '@/lib/bokslut/ixbrl/k2-mapper'
-import { roundWhole } from '@/lib/bokslut/ixbrl/whole-kronor'
+import { hasOre, roundingDifferenceTaker, roundWhole } from '@/lib/bokslut/ixbrl/whole-kronor'
 import { DEFERRED_TAX_ASSET_ACCOUNT, DEFERRED_TAX_LIABILITY_ACCOUNT } from '@/lib/bokslut/tax-provision/deferred-tax'
 import type { TrialBalanceRow } from '@/types'
 import type { EgetKapitalForandring } from '@/lib/bokslut/ixbrl/types'
@@ -1099,11 +1099,8 @@ function presentEquitySpecificationYear(
       // with öre that is not a transfer, whose two posts would otherwise
       // differ and that still prints within a krona of its booked amount
       // after taking it (so one krona at most, in the direction it was
-      // rounded away from), else to its own 'ovrigt' row.
-      const hasOre = (kind: EquityMovementKind) => {
-        const booked = exactMovements[kind] ?? 0
-        return Math.abs(booked - kr(booked)) > 0.000001
-      }
+      // rounded away from), else to its own 'ovrigt' row
+      // (roundingDifferenceTaker).
       const largestOf = (kinds: EquityMovementKind[]) =>
         kinds.reduce((a, b) => (Math.abs(movements[b] ?? 0) > Math.abs(movements[a] ?? 0) ? b : a))
       const shown = Object.keys(movements) as EquityMovementKind[]
@@ -1115,19 +1112,20 @@ function presentEquitySpecificationYear(
         const largest = shown.length > 0 ? largestOf(shown) : undefined
         // A year read from an SIE balance file goes straight to the
         // candidates: its largest movement may be one side of a transfer.
-        if (!balanceFile && largest !== undefined && hasOre(largest)) {
+        if (!balanceFile && largest !== undefined && hasOre(exactMovements[largest] ?? 0)) {
           taker = largest
         } else {
           const candidates = (Object.keys(exactMovements) as EquityMovementKind[]).filter(
             (kind) =>
-              hasOre(kind) &&
               !INTERNAL_KINDS.has(kind) &&
               // Övriga förändringar of a year read from an SIE balance file is
               // what the file does not show, as the person is asked to state it.
-              !(balanceFile && kind === 'ovrigt') &&
-              Math.abs((exactMovements[kind] ?? 0) - ((movements[kind] ?? 0) + residual)) < 1,
+              !(balanceFile && kind === 'ovrigt'),
           )
-          if (candidates.length > 0) taker = largestOf(candidates)
+          taker = roundingDifferenceTaker(
+            candidates.map((kind) => ({ key: kind, exact: exactMovements[kind] ?? 0, shown: movements[kind] ?? 0 })),
+            residual,
+          )
         }
       }
       if (taker !== undefined) {

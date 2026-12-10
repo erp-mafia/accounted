@@ -440,6 +440,26 @@ describe('buildIxbrlInput: a K3 year', () => {
     expect(xhtml.match(/name="se-gen-base:Tillgangar"/g)).toHaveLength(4)
   })
 
+  it('prints and tags the rows of a K3 subsection that net to 0, with its sum', async () => {
+    vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', 'true')
+    vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', 'true')
+    const tb = (account: string, debit: number, credit: number): TrialBalanceRowLike => ({
+      account_number: account,
+      account_name: account,
+      closing_debit: debit,
+      closing_credit: credit,
+    })
+    const input = await buildK3(K3_REPORT, 'k3', [tb('2410', 0, 10_000), tb('2480', 10_000, 0)])
+    expect(input.br['OvrigaKortfristigaSkulderKreditinstitut'].current).toBe(10_000)
+    expect(input.br['CheckrakningskreditKortfristig'].current).toBe(-10_000)
+    const codes = runPreflightChecks(input, '2026-03-20').errors.map((issue) => issue.code)
+    expect(codes).not.toContain('ACC-K3-SUM')
+    const { xhtml } = generateIxbrlDocument(input)
+    for (const concept of ['OvrigaKortfristigaSkulderKreditinstitut', 'CheckrakningskreditKortfristig', 'SkulderKreditinstitutKortfristiga']) {
+      expect(xhtml).toContain(`name="se-gen-base:${concept}"`)
+    }
+  })
+
   it('leaves a K2 year without a K3 part', async () => {
     vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', 'true')
     vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', 'true')

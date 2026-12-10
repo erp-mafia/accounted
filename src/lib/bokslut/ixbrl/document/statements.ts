@@ -52,7 +52,13 @@ export type StatementNode =
       displayMinus?: boolean
     }
   | { kind: 'heading'; label: string; level: 'section' | 'subsection' }
-  | { kind: 'group'; showIf: TotalKey; children: StatementNode[] }
+  | {
+      kind: 'group'
+      showIf: TotalKey
+      children: StatementNode[]
+      /** K3's lists (k3Rows): the group prints when a post in it has an amount, even when its total is 0. */
+      everyRowWithAmount?: true
+    }
 
 const post = (
   label: string,
@@ -78,6 +84,17 @@ const grandTotal = (label: string, concept: string, total: TotalKey): StatementN
 const section = (label: string): StatementNode => ({ kind: 'heading', label, level: 'section' })
 const subsection = (label: string): StatementNode => ({ kind: 'heading', label, level: 'subsection' })
 const group = (showIf: TotalKey, ...children: StatementNode[]): StatementNode => ({ kind: 'group', showIf, children })
+
+/**
+ * A K3 list: each of its groups prints whenever a post in it has an amount,
+ * though the posts net to a total of 0 (two skulder till kreditinstitut that
+ * cancel out, a fund carved out against another reserve). Each post is shown
+ * on its own (ÅRL 3 kap. 4 §), and K2's list shows these balances as posts
+ * outside any group or in one post; K2's lists are left as they print.
+ */
+function k3Rows(rows: readonly StatementNode[]): StatementNode[] {
+  return rows.map((row) => (row.kind === 'group' ? { ...row, everyRowWithAmount: true, children: k3Rows(row.children) } : row))
+}
 
 // ---- resultaträkning (kostnadsslagsindelad) --------------------------------
 
@@ -152,9 +169,9 @@ export const K2_RESULTATRAKNING: StatementNode[] = resultatrakning('OvrigaBokslu
  * is a post of its own before them (K3 element list rev 2026-08-31, sheet
  * Kostnadsslagsindelad resultaträkning, rows 44-45; toK3Presentation).
  */
-export const K3_RESULTATRAKNING: StatementNode[] = resultatrakning('AndraBokslutsdispositioner', [
+export const K3_RESULTATRAKNING: StatementNode[] = k3Rows(resultatrakning('AndraBokslutsdispositioner', [
   post('Förändring av ersättningsfonder', 'ForandringErsattningsfond'),
-])
+]))
 
 // ---- balansräkning ------------------------------------------------------------
 
@@ -332,7 +349,7 @@ export const K2_BALANSRAKNING_EGET_KAPITAL_SKULDER: StatementNode[] = [
  * (ForskottImmateriella... → PagaendeUtvecklingsarbetenForskott...,
  * OvrigaObeskattadeReserver → AndraObeskattadeReserver) by the K3 mapping.
  */
-export const K3_BALANSRAKNING_TILLGANGAR: StatementNode[] = [
+export const K3_BALANSRAKNING_TILLGANGAR: StatementNode[] = k3Rows([
   post('Tecknat men ej inbetalt kapital', 'TecknatEjInbetaltKapital', { indent: false }),
   section('Anläggningstillgångar'),
   group(
@@ -381,7 +398,7 @@ export const K3_BALANSRAKNING_TILLGANGAR: StatementNode[] = [
     // Färdiga varor (145x) and handelsvaror (146x) each on its own, as the
     // element list (rev 2026-08-31, sheet Balansräkning, rows 37-38) has
     // them for a company that splits the post; the combined post (row 39)
-    // prints only what toK3Presentation could not tell apart.
+    // prints when toK3Presentation keeps it whole, in both years.
     post('Färdiga varor', 'LagerFardigaVaror'),
     post('Handelsvaror', 'LagerHandelsvaror'),
     post('Färdiga varor och handelsvaror', 'LagerFardigaVarorHandelsvaror'),
@@ -413,9 +430,9 @@ export const K3_BALANSRAKNING_TILLGANGAR: StatementNode[] = [
   subtotal('Summa kassa och bank', 'KassaBank', 'kassaBank'),
   subtotal('Summa omsättningstillgångar', 'Omsattningstillgangar', 'omsattningstillgangar'),
   grandTotal('Summa tillgångar', 'Tillgangar', 'tillgangar'),
-]
+])
 
-export const K3_BALANSRAKNING_EGET_KAPITAL_SKULDER: StatementNode[] = [
+export const K3_BALANSRAKNING_EGET_KAPITAL_SKULDER: StatementNode[] = k3Rows([
   section('Eget kapital'),
   subsection('Bundet eget kapital'),
   post('Aktiekapital', 'Aktiekapital', { alwaysShow: true }),
@@ -501,7 +518,7 @@ export const K3_BALANSRAKNING_EGET_KAPITAL_SKULDER: StatementNode[] = [
   post('Upplupna kostnader och förutbetalda intäkter', 'UpplupnaKostnaderForutbetaldaIntakter'),
   subtotal('Summa kortfristiga skulder', 'KortfristigaSkulder', 'kortfristigaSkulder'),
   grandTotal('Summa eget kapital och skulder', 'EgetKapitalSkulder', 'egetKapitalSkulder'),
-]
+])
 
 /** What an ekonomisk förening's equity does not hold: no shares, no överkursfond. */
 const NOT_IN_A_FORENING = new Set(['EjRegistreratAktiekapital', 'OverkursfondBunden', 'Overkursfond', 'FondUtvecklingsutgifter'])
@@ -521,6 +538,29 @@ export function foreningEquityAndLiabilities(rows: readonly StatementNode[]): St
   })
 }
 
+/**
+ * The posts a group prints, by the total it shows (`showIf`), nested groups'
+ * posts included: what the group's sum adds, read off the list that prints
+ * it (toK3Presentation sums K3's own sums by it). Throws when the list has
+ * no such group.
+ */
+export function groupPosts(rows: readonly StatementNode[], total: TotalKey): string[] {
+  const posts = (nodes: readonly StatementNode[]): string[] =>
+    nodes.flatMap((node) => (node.kind === 'group' ? posts(node.children) : node.kind === 'post' ? [node.concept] : []))
+  const find = (nodes: readonly StatementNode[]): StatementNode[] | null => {
+    for (const node of nodes) {
+      if (node.kind !== 'group') continue
+      if (node.showIf === total) return node.children
+      const inner = find(node.children)
+      if (inner) return inner
+    }
+    return null
+  }
+  const children = find(rows)
+  if (!children) throw new Error(`groupPosts: no group shows ${total}`)
+  return posts(children)
+}
+
 /** Every concept a row list tags, for registry checks in tests. */
 export function statementConcepts(rows: readonly StatementNode[]): string[] {
   return rows.flatMap((row) =>
@@ -531,6 +571,13 @@ export function statementConcepts(rows: readonly StatementNode[]): string[] {
 /** Whether an amount is worth a row: non-zero in either year. */
 function hasAmount(amount: ConceptAmount | undefined): boolean {
   return (amount?.current ?? 0) !== 0 || (amount?.previous ?? 0) !== 0
+}
+
+/** Whether a post among the rows, in a nested group too, has an amount. */
+function anyPostHasAmount(rows: readonly StatementNode[], amounts: ConceptAmounts): boolean {
+  return rows.some((row) =>
+    row.kind === 'group' ? anyPostHasAmount(row.children, amounts) : row.kind === 'post' && hasAmount(amounts[row.concept]),
+  )
 }
 
 const NO_AMOUNT: ConceptAmount = { current: 0, previous: null }
@@ -556,7 +603,8 @@ export function printedRows(
       // posts, or saved before them) print the group's posts as the
       // section's own, as the list printed them before: no post is lost.
       if (shown === undefined) return printedRows(row.children.filter((child) => child.kind === 'post'), amounts, totals)
-      return hasAmount(shown) ? printedRows(row.children, amounts, totals) : []
+      const prints = hasAmount(shown) || (row.everyRowWithAmount === true && anyPostHasAmount(row.children, amounts))
+      return prints ? printedRows(row.children, amounts, totals) : []
     }
     // A K3 sum prints only in its group, which the totals carry.
     if (row.kind === 'sum') return [{ ...row, amount: totals[row.total] ?? NO_AMOUNT }]

@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { K3_BALANSRAKNING_EGET_KAPITAL_SKULDER, statementSums } from '@/lib/bokslut/ixbrl/document/statements'
-import { mapTrialBalancesToK2, type TrialBalanceRowLike } from '@/lib/bokslut/ixbrl/k2-mapper'
+import { groupPosts, K3_BALANSRAKNING_EGET_KAPITAL_SKULDER, statementSums } from '@/lib/bokslut/ixbrl/document/statements'
+import {
+  K2_BR_MAPPINGS,
+  K2_BR_MAPPINGS_EKONOMISK_FORENING,
+  K2_RR_MAPPINGS,
+  k2BrPostForAccount,
+  mapTrialBalancesToK2,
+  type TrialBalanceRowLike,
+} from '@/lib/bokslut/ixbrl/k2-mapper'
+import { SIGN_RECLASSIFICATION_RULES } from '@/lib/reports/sign-reclassification'
 import { buildBrRows, buildRrRows } from '../statement-rows'
-import { K3_SUBTOTAL_POSTS, k3EquityPosts, toK3Presentation } from '../k3-presentation'
+import { K3_RR_SPLITS, K3_SPLITS, k3EquityPosts, toK3Presentation } from '../k3-presentation'
 import { k2EquityPosts } from '../equity-specification'
 
 function row(account: string, debitNet: number, name = `Konto ${account}`): TrialBalanceRowLike {
@@ -117,6 +125,32 @@ describe('toK3Presentation', () => {
     expect(k3.br['LagerHandelsvaror'].current).toBe(0)
   })
 
+  it('divides the inventory in both years when one year divides, so the comparison figures compare', () => {
+    // 2025 alone would stay whole (handelsvaror against the post's sign);
+    // 2024 divides, so 2025 divides too (ÅRL 3 kap. 5 §).
+    const year = withRows([row('1450', 50_000), row('1460', -5_000), row('2440', -45_000)])
+    const previous = withRows([row('1450', 30_000), row('1460', 20_000), row('2440', -50_000)])
+    const base = mapTrialBalancesToK2(year, previous)
+    const k3 = toK3Presentation(base, year, previous)
+    expect(k3.br['LagerFardigaVaror']).toEqual({ current: 50_000, previous: 30_000 })
+    expect(k3.br['LagerHandelsvaror']).toEqual({ current: -5_000, previous: 20_000 })
+    expect(k3.br['LagerFardigaVarorHandelsvaror']).toEqual({ current: 0, previous: 0 })
+    expect(k3.totals.varulager).toEqual(base.totals.varulager)
+    // The other way round: the comparison year alone would stay whole.
+    const swapped = toK3Presentation(mapTrialBalancesToK2(previous, year), previous, year)
+    expect(swapped.br['LagerHandelsvaror']).toEqual({ current: 20_000, previous: -5_000 })
+    expect(swapped.br['LagerFardigaVarorHandelsvaror']).toEqual({ current: 0, previous: 0 })
+  })
+
+  it('keeps the inventory whole in both years when neither divides', () => {
+    const year = withRows([row('1450', 50_000), row('1460', -5_000), row('2440', -45_000)])
+    const previous = withRows([row('1450', -1_000), row('1460', 20_000), row('2440', -19_000)])
+    const k3 = toK3Presentation(mapTrialBalancesToK2(year, previous), year, previous)
+    expect(k3.br['LagerFardigaVarorHandelsvaror']).toEqual({ current: 45_000, previous: 19_000 })
+    expect(k3.br['LagerFardigaVaror']).toEqual({ current: 0, previous: 0 })
+    expect(k3.br['LagerHandelsvaror']).toEqual({ current: 0, previous: 0 })
+  })
+
   it('carves ersättningsfonder out of the other untaxed reserves', () => {
     const year = withRows([row('2161', -40_000), row('2196', -10_000), row('1510', 50_000)])
     const base = mapTrialBalancesToK2(year, null)
@@ -125,6 +159,73 @@ describe('toK3Presentation', () => {
     expect(k3.br['Ersattningsfonder'].current).toBe(40_000)
     expect(k3.br['OvrigaObeskattadeReserver'].current).toBe(10_000)
     expect(k3.totals.obeskattadeReserver).toEqual(base.totals.obeskattadeReserver)
+  })
+
+  it('carves ersättningsfonder out whatever the other untaxed reserves hold, the rest keeping its sign', () => {
+    // 2196 in debit: the K2 post (7 000) holds less than the fund.
+    const year = withRows([row('2161', -10_000), row('2196', 3_000)])
+    const base = mapTrialBalancesToK2(year, null)
+    expect(base.br['OvrigaObeskattadeReserver'].current).toBe(7_000)
+    const k3 = toK3Presentation(base, year, null)
+    expect(k3.br['Ersattningsfonder'].current).toBe(10_000)
+    expect(k3.br['OvrigaObeskattadeReserver'].current).toBe(-3_000)
+    expect(k3.totals.obeskattadeReserver).toEqual(base.totals.obeskattadeReserver)
+  })
+
+  it('carves fond för verkligt värde out of a balanserat resultat in loss', () => {
+    // 2098 in debit: Balanserat resultat (with 2096) has the other sign.
+    const year = withRows([row('2096', -10_000), row('2098', 210_000)])
+    const base = mapTrialBalancesToK2(year, null)
+    const k3 = toK3Presentation(base, year, null)
+    expect(k3.br['FondVerkligtVarde'].current).toBe(15_000)
+    expect(k3.br['BalanseratResultat'].current).toBe(-60_000)
+    expect(k3.totals.frittEgetKapital).toEqual(base.totals.frittEgetKapital)
+  })
+
+  it('gives the mapper’s rounding krona to the part with öre, never to one booked in whole kronor', () => {
+    // 2161 1 000.50 and 2440 200.50: the mapper's smoothing lowers the K2
+    // post to 1 000, so the fund takes the krona and nothing is left.
+    const fund = (extra: TrialBalanceRowLike[]) => {
+      const rows = [row('2161', -1_000.5), ...extra, row('2440', -200.5)]
+      const debitNet = rows.reduce((sum, r) => sum + r.closing_debit - r.closing_credit, 0)
+      const year = { full: [...rows, row('1930', -debitNet)], preClosing: [] }
+      return { year, base: mapTrialBalancesToK2(year, year) }
+    }
+    const alone = fund([])
+    expect(alone.base.br['OvrigaObeskattadeReserver']).toEqual({ current: 1_000, previous: 1_000 })
+    const k3 = toK3Presentation(alone.base, alone.year, alone.year)
+    expect(k3.br['Ersattningsfonder']).toEqual({ current: 1_000, previous: 1_000 })
+    expect(k3.br['OvrigaObeskattadeReserver']).toEqual({ current: 0, previous: 0 })
+    // With 2196 booked at 5 000 whole kronor beside it, 2196 still prints 5 000.
+    const beside = fund([row('2196', -5_000)])
+    expect(beside.base.br['OvrigaObeskattadeReserver']).toEqual({ current: 6_000, previous: 6_000 })
+    const k3Beside = toK3Presentation(beside.base, beside.year, beside.year)
+    expect(k3Beside.br['Ersattningsfonder']).toEqual({ current: 1_000, previous: 1_000 })
+    expect(k3Beside.br['OvrigaObeskattadeReserver']).toEqual({ current: 5_000, previous: 5_000 })
+  })
+
+  it('rounds a carved-out half krona as the mapper does, leaving no row without an account', () => {
+    // 8861 3 000.50 in debit: the mapper's whole kronor are -3 001, away
+    // from zero, and the fund's change takes all of them.
+    const preClosing = [...PRE_CLOSING, row('8861', 3_000.5)]
+    const year = { full: FULL, preClosing }
+    const base = mapTrialBalancesToK2(year, null)
+    expect(base.rr['OvrigaBokslutsdispositioner'].current).toBe(-3_001)
+    const k3 = toK3Presentation(base, year, null)
+    expect(k3.rr['ForandringErsattningsfond'].current).toBe(-3_001)
+    expect(k3.rr['OvrigaBokslutsdispositioner'].current).toBe(0)
+    expect(buildRrRows(k3).map((r) => r.label)).not.toContain('Övriga bokslutsdispositioner')
+    // Closed against 2099, the mapper's smoothing moves the post to -3 000:
+    // the fund's change, which has the öre, takes that krona too.
+    const closed = {
+      full: [...FULL.filter((r) => r.account_number !== '2099' && r.account_number !== '1930'), row('2099', -69_999.5), row('1930', 296_999.5)],
+      preClosing,
+    }
+    const closedBase = mapTrialBalancesToK2(closed, null)
+    expect(closedBase.rr['OvrigaBokslutsdispositioner'].current).toBe(-3_000)
+    const closedK3 = toK3Presentation(closedBase, closed, null)
+    expect(closedK3.rr['ForandringErsattningsfond'].current).toBe(-3_000)
+    expect(closedK3.rr['OvrigaBokslutsdispositioner'].current).toBe(0)
   })
 
   it('carves förändring av ersättningsfonder out of the other appropriations, from the pre-closing trial balance', () => {
@@ -162,12 +263,45 @@ describe('toK3Presentation', () => {
   })
 })
 
-describe('K3_SUBTOTAL_POSTS', () => {
-  it('are the posts the K3 list prints under each of its own sums', () => {
+describe('K3_SPLITS', () => {
+  const accounts = (ranges: readonly { start: string; end: string }[]) =>
+    ranges.flatMap((range) => {
+      const out: string[] = []
+      for (let n = Number(range.start); n <= Number(range.end); n++) out.push(String(n))
+      return out
+    })
+
+  it('come out of the K2 post that holds every account in them, in its orientation', () => {
+    for (const split of K3_SPLITS) {
+      for (const legalForm of ['aktiebolag', 'ekonomisk_forening'] as const) {
+        for (const account of accounts(split.ranges)) expect(k2BrPostForAccount(account, legalForm)).toBe(split.from)
+      }
+      const posts = [...K2_BR_MAPPINGS, ...K2_BR_MAPPINGS_EKONOMISK_FORENING].filter((post) => post.concept === split.from)
+      for (const post of posts) expect(post.balance).toBe(split.orientation)
+    }
+    for (const split of K3_RR_SPLITS) {
+      const post = K2_RR_MAPPINGS.find((candidate) => candidate.concept === split.from)
+      expect(post?.balance).toBe(split.orientation)
+      for (const account of accounts(split.ranges)) {
+        expect(post?.ranges.some((range) => account >= range.start && account <= range.end)).toBe(true)
+      }
+    }
+  })
+
+  it('hold no account a sign reclassification moves to another post, so each carves out whole', () => {
+    const moved = SIGN_RECLASSIFICATION_RULES.flatMap((rule) => accounts(rule.ranges))
+    for (const split of K3_SPLITS) {
+      expect(accounts(split.ranges).filter((account) => moved.includes(account))).toEqual([])
+    }
+  })
+})
+
+describe('K3 sums of their own', () => {
+  it('add the posts the K3 list prints under each of them', () => {
     const sums = statementSums(K3_BALANSRAKNING_EGET_KAPITAL_SKULDER, () => 'credit')
-    for (const [total, posts] of Object.entries(K3_SUBTOTAL_POSTS)) {
+    for (const total of ['avsattningarPensioner', 'skulderKreditinstitutLangfristiga', 'skulderKreditinstitutKortfristiga'] as const) {
       const sum = sums.find((candidate) => candidate.total === total)
-      expect(sum?.rows.map((r) => r.concept)).toEqual(posts)
+      expect(groupPosts(K3_BALANSRAKNING_EGET_KAPITAL_SKULDER, total)).toEqual(sum?.rows.map((r) => r.concept))
     }
   })
 })
@@ -214,6 +348,36 @@ describe('buildBrRows with K3 posts', () => {
     expect(k3Rows.filter((r) => r.label === 'Skulder till kreditinstitut')).toHaveLength(1)
     expect(k2Rows.map((r) => r.label)).not.toContain('Summa avsättningar för pensioner och liknande förpliktelser')
     expect(k2Rows.map((r) => r.label)).not.toContain('Summa skulder till kreditinstitut')
+  })
+
+  it('prints the rows of a K3 group whose posts net to 0, as K2 prints them', () => {
+    const year = withRows([row('2410', -10_000), row('2480', 10_000), row('2161', -10_000), row('2196', 10_000)])
+    const base = mapTrialBalancesToK2(year, null)
+    const k3Rows = buildBrRows(toK3Presentation(base, year, null)).equityLiabilities
+    const k2Rows = buildBrRows(base).equityLiabilities
+    const printed = (rows: { label: string; current: number | null }[]) => rows.map((r) => [r.label, r.current])
+    expect(printed(k2Rows)).toEqual(
+      expect.arrayContaining([
+        ['Övriga skulder till kreditinstitut', 10_000],
+        ['Checkräkningskredit', -10_000],
+      ]),
+    )
+    const at = (label: string) => k3Rows.findIndex((r) => r.label === label)
+    expect(printed(k3Rows.slice(at('Kortfristiga skulder'), at('Kortfristiga skulder') + 5))).toEqual([
+      ['Kortfristiga skulder', null],
+      ['Skulder till kreditinstitut', null],
+      ['Checkräkningskredit', -10_000],
+      ['Övriga skulder till kreditinstitut', 10_000],
+      ['Summa skulder till kreditinstitut', 0],
+    ])
+    // The fund carved out against a reserve in debit: the section nets to 0
+    // and still prints both.
+    expect(printed(k3Rows.slice(at('Obeskattade reserver'), at('Summa obeskattade reserver') + 1))).toEqual([
+      ['Obeskattade reserver', null],
+      ['Ersättningsfonder', 10_000],
+      ['Andra obeskattade reserver', -10_000],
+      ['Summa obeskattade reserver', 0],
+    ])
   })
 
   it('prints the posts of a K3 sum the totals do not carry as the section’s own, so none is lost', () => {

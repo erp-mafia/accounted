@@ -18,21 +18,28 @@
  *   - förändring av ersättningsfonder (886x) among the bokslutsdispositioner,
  *     the same list's sheet Kostnadsslagsindelad resultaträkning, row 44.
  *
- * Each new post is carved out of the K2 post that held it: its amount (whole
- * kronor, from the trial balance) moves from the K2 concept to its own, so
- * every subtotal and the balance sheet total stay exactly the mapper's. The
- * K2 mapping itself is never changed, so the K2 document and the K2 iXBRL
- * are unaffected: only a K3 report runs through here. The sums the K3 form
- * prints of its own (K3Subtotals) are added to the mapper's totals.
+ * Each new post is carved out of the K2 post that held it (carve): its
+ * accounts' balance, in whole kronor, moves from the K2 concept to its own,
+ * so every subtotal and the balance sheet total stay exactly the mapper's.
+ * The K2 mapping itself is never changed, so the K2 document and the K2
+ * iXBRL are unaffected: only a K3 report runs through here. The sums the K3
+ * form prints of its own (K3Subtotals) are added to the mapper's totals.
  *
  * Concept keys are the K3 taxonomy names (se-gen-base 2021-10-31: K3 risbs),
  * so the K3 iXBRL (P3) tags them as they stand, including the taxonomy's own
  * spelling AktuellSkattefodran.
  */
 import { roundOre, sumOre } from '@/lib/money'
-import type { K3Subtotals } from '@/lib/bokslut/ixbrl/document/statements'
+import { groupPosts, K3_BALANSRAKNING_EGET_KAPITAL_SKULDER, type K3Subtotals } from '@/lib/bokslut/ixbrl/document/statements'
 import type { ConceptAmount, ConceptAmounts } from '@/lib/bokslut/ixbrl/types'
-import { k2BrPostForAccount, type K2LegalForm, type K2MappingResult, type TrialBalanceRowLike } from '@/lib/bokslut/ixbrl/k2-mapper'
+import {
+  K2_RR_MAPPINGS,
+  k2BrPostForAccount,
+  type K2LegalForm,
+  type K2MappingResult,
+  type TrialBalanceRowLike,
+} from '@/lib/bokslut/ixbrl/k2-mapper'
+import { roundingDifferenceTaker, roundWhole } from '@/lib/bokslut/ixbrl/whole-kronor'
 import { SIGN_RECLASSIFICATION_RULES, selectReclassifiedAccounts } from '@/lib/reports/sign-reclassification'
 import { k2EquityPosts, type EquityPostDefinition } from './equity-specification'
 
@@ -52,7 +59,7 @@ interface Range {
 /** One K3 post carved out of a K2 post. */
 export interface K3Split {
   concept: string
-  /** The K2 concept the balance sits in today. */
+  /** The K2 concept the balance sits in today, whose orientation the split shares. */
   from: string
   orientation: 'debit' | 'credit'
   ranges: readonly Range[]
@@ -117,8 +124,10 @@ export const K3_SPLITS: readonly K3Split[] = [
 ]
 
 /**
- * The K2 posts K3 divides wholly into posts of its own: färdiga varor and
- * handelsvaror between them hold every account of the K2 post (1450-1469).
+ * The K2 posts K3 divides wholly into posts of its own, or presents whole:
+ * färdiga varor and handelsvaror between them hold every account of the K2
+ * post (1450-1469), and the K3 list has the combined post as well (element
+ * list rev 2026-08-31, sheet Balansräkning, rows 37-39).
  */
 const K3_DIVIDED_POSTS: readonly string[] = ['LagerFardigaVarorHandelsvaror']
 
@@ -131,16 +140,6 @@ export const K3_RR_SPLITS: readonly K3Split[] = [
     ranges: [{ start: '8860', end: '8869' }],
   },
 ]
-
-/**
- * The posts each of K3's own sums adds, as the K3 lists print them under it
- * (ixbrl/document/statements.ts, K3Subtotals): ÅRL bilaga 1 C 1 and D 2.
- */
-export const K3_SUBTOTAL_POSTS: Readonly<Record<keyof K3Subtotals, readonly string[]>> = {
-  avsattningarPensioner: ['AvsattningarPensionerLiknandeForpliktelserEnligtLag', 'OvrigaAvsattningarPensionerLiknandeForpliktelser'],
-  skulderKreditinstitutLangfristiga: ['CheckrakningskreditLangfristig', 'OvrigaLangfristigaSkulderKreditinstitut'],
-  skulderKreditinstitutKortfristiga: ['CheckrakningskreditKortfristig', 'OvrigaKortfristigaSkulderKreditinstitut'],
-}
 
 /** Aktuell skattefordran: BAS 1640-1649 with a debit balance. */
 const CURRENT_TAX_RECEIVABLE_RANGES: readonly Range[] = [{ start: '1640', end: '1649' }]
@@ -167,15 +166,16 @@ function net(row: TrialBalanceRowLike): number {
   return roundOre((row.closing_debit || 0) - (row.closing_credit || 0))
 }
 
-/** Whole kronor, as the mapper presents every post; -0 read as 0. */
-function whole(amount: number): number {
-  const rounded = Math.round(roundOre(amount))
-  return rounded === 0 ? 0 : rounded
-}
+type Field = 'current' | 'previous'
 
-function splitAmount(rows: readonly TrialBalanceRowLike[], split: K3Split): number {
-  const debitNet = sumOre(rows.filter((row) => inRanges(row.account_number, split.ranges)).map(net))
-  return whole(split.orientation === 'debit' ? debitNet : -debitNet)
+/** The balance of the accounts `takes` accepts, to the öre, in the orientation given. */
+function balanceOf(
+  rows: readonly TrialBalanceRowLike[],
+  takes: (account: string) => boolean,
+  orientation: K3Split['orientation'],
+): number {
+  const debitNet = sumOre(rows.filter((row) => takes(row.account_number)).map(net))
+  return orientation === 'debit' ? debitNet : roundOre(-debitNet)
 }
 
 /**
@@ -194,10 +194,10 @@ function currentTaxReceivable(rows: readonly TrialBalanceRowLike[]): number {
     const moved = new Set(selectReclassifiedAccounts(rule, balances))
     overpaid = sumOre(rows.filter((row) => moved.has(row.account_number)).map(net))
   }
-  return whole(receivables + overpaid)
+  return roundWhole(receivables + overpaid)
 }
 
-function move(amounts: ConceptAmounts, from: string, to: string, field: 'current' | 'previous', amount: number) {
+function move(amounts: ConceptAmounts, from: string, to: string, field: Field, amount: number) {
   if (amount === 0) return
   const source: ConceptAmount = amounts[from] ?? { current: 0, previous: null }
   const target: ConceptAmount = amounts[to] ?? { current: 0, previous: null }
@@ -205,36 +205,85 @@ function move(amounts: ConceptAmounts, from: string, to: string, field: 'current
   amounts[to] = { ...target, [field]: (target[field] ?? 0) + amount }
 }
 
-/**
- * A K2 post divided wholly into K3 posts (K3_DIVIDED_POSTS): each part takes
- * its accounts' whole kronor, and the K2 post's rounding beyond them (a krona
- * per part at most) goes to the largest part, so nothing is left of the K2
- * post. A part with a sign other than the K2 post's cannot be told apart
- * from it: the post then stays whole, as K2 presents it.
- */
-function divide(br: ConceptAmounts, from: string, rows: readonly TrialBalanceRowLike[], field: 'current' | 'previous') {
-  const total = br[from]?.[field] ?? 0
-  const parts = K3_SPLITS.filter((split) => split.from === from)
-  const amounts = parts.map((part) => splitAmount(rows, part))
-  if (amounts.every((amount) => amount === 0)) return
-  if (amounts.some((amount) => amount !== 0 && Math.sign(amount) !== Math.sign(total))) return
-  const residual = total - amounts.reduce((sum, amount) => sum + amount, 0)
-  if (Math.abs(residual) > parts.length) return
-  const largest = amounts.reduce((best, amount, index) => (Math.abs(amount) > Math.abs(amounts[best]) ? index : best), 0)
-  amounts[largest] += residual
-  parts.forEach((part, index) => move(br, from, part.concept, field, amounts[index]))
+/** The splits by the K2 post they come out of, in the order of the first of each. */
+function bySource(splits: readonly K3Split[]): Array<[string, K3Split[]]> {
+  const sources = new Map<string, K3Split[]>()
+  for (const split of splits) sources.set(split.from, [...(sources.get(split.from) ?? []), split])
+  return [...sources]
 }
 
-/** K3's own sums (K3Subtotals) of the presented balance sheet. */
+/**
+ * One year of a K2 post carved into the K3 posts that come out of it and
+ * what is left of it, whose accounts `holds` names. Each part prints its
+ * accounts' balance in whole kronor (roundWhole, as the mapper rounds every
+ * post); the K2 post's own rounding beyond them goes a krona at a time to
+ * the part the equity specification would give it (roundingDifferenceTaker):
+ * one whose balance has öre and that still prints within a krona of it. A
+ * part booked in whole kronor keeps its amount, a part with no account
+ * behind it prints nothing, and what is left takes the rest, whatever its
+ * sign. A difference larger than rounding (a krona a part), which the
+ * accounts do not explain, stays on the K2 post. The parts add up to the K2
+ * post, so every total is the mapper's.
+ */
+function carve(
+  amounts: ConceptAmounts,
+  from: string,
+  splits: readonly K3Split[],
+  rows: readonly TrialBalanceRowLike[],
+  field: Field,
+  holds: (account: string) => boolean,
+): void {
+  const orientation = splits[0].orientation
+  const inSplit = (account: string) => splits.some((split) => inRanges(account, split.ranges))
+  const exact = [
+    ...splits.map((split) => balanceOf(rows, (account) => inRanges(account, split.ranges), orientation)),
+    balanceOf(rows, (account) => holds(account) && !inSplit(account), orientation),
+  ]
+  const parts = exact.map((amount, key) => ({ key, exact: amount, shown: roundWhole(amount) }))
+  let difference = (amounts[from]?.[field] ?? 0) - parts.reduce((sum, part) => sum + part.shown, 0)
+  if (Math.abs(difference) <= parts.length) {
+    while (difference !== 0) {
+      const step = Math.sign(difference)
+      const taker = roundingDifferenceTaker(parts, step)
+      if (taker === undefined) break
+      parts[taker].shown += step
+      difference -= step
+    }
+  }
+  splits.forEach((split, index) => move(amounts, from, split.concept, field, parts[index].shown))
+}
+
+/**
+ * Whether a year of a K2 post K3 divides wholly (K3_DIVIDED_POSTS) can be
+ * presented as K3's posts: one of them holds a balance, and none has a sign
+ * other than the K2 post's. Otherwise the year alone would keep the
+ * combined post, which toK3Presentation decides once for both years.
+ */
+function dividesYear(br: ConceptAmounts, from: string, rows: readonly TrialBalanceRowLike[], field: Field): boolean {
+  const total = br[from]?.[field] ?? 0
+  const amounts = K3_SPLITS.filter((split) => split.from === from).map((split) =>
+    roundWhole(balanceOf(rows, (account) => inRanges(account, split.ranges), split.orientation)),
+  )
+  return amounts.some((amount) => amount !== 0) && amounts.every((amount) => amount === 0 || Math.sign(amount) === Math.sign(total))
+}
+
+/**
+ * K3's own sums (K3Subtotals) of the presented balance sheet: each adds the
+ * posts the K3 list prints in its group (groupPosts), so the list is the one
+ * place that says which.
+ */
 function k3Subtotals(br: ConceptAmounts, hasPrevious: boolean): K3Subtotals {
-  const sum = (concepts: readonly string[]): ConceptAmount => ({
-    current: concepts.reduce((total, concept) => total + (br[concept]?.current ?? 0), 0),
-    previous: hasPrevious ? concepts.reduce((total, concept) => total + (br[concept]?.previous ?? 0), 0) : null,
-  })
+  const sum = (key: keyof K3Subtotals): ConceptAmount => {
+    const concepts = groupPosts(K3_BALANSRAKNING_EGET_KAPITAL_SKULDER, key)
+    return {
+      current: concepts.reduce((total, concept) => total + (br[concept]?.current ?? 0), 0),
+      previous: hasPrevious ? concepts.reduce((total, concept) => total + (br[concept]?.previous ?? 0), 0) : null,
+    }
+  }
   return {
-    avsattningarPensioner: sum(K3_SUBTOTAL_POSTS.avsattningarPensioner),
-    skulderKreditinstitutLangfristiga: sum(K3_SUBTOTAL_POSTS.skulderKreditinstitutLangfristiga),
-    skulderKreditinstitutKortfristiga: sum(K3_SUBTOTAL_POSTS.skulderKreditinstitutKortfristiga),
+    avsattningarPensioner: sum('avsattningarPensioner'),
+    skulderKreditinstitutLangfristiga: sum('skulderKreditinstitutLangfristiga'),
+    skulderKreditinstitutKortfristiga: sum('skulderKreditinstitutKortfristiga'),
   }
 }
 
@@ -249,9 +298,10 @@ interface YearTrialBalances {
 /**
  * The K2 mapping with K3's own posts. `current` and `previous` are the trial
  * balances the mapping was built from (previous null without a comparison
- * year). Totals are unchanged by construction; a balance sheet split that
- * cannot come out of its K2 post (the post holds less than the split, which
- * only a sign reclassification could cause) is left in place.
+ * year). Every split is carved out of its K2 post (carve), whatever is left
+ * of the post: no sign reclassification touches a split's accounts
+ * (lib/reports/sign-reclassification.ts). Totals are unchanged by
+ * construction.
  */
 export function toK3Presentation(
   mapping: K2MappingResult,
@@ -263,7 +313,7 @@ export function toK3Presentation(
   const br = copy(mapping.br)
   const rr = copy(mapping.rr)
   const hasPrevious = mapping.totals.tillgangar.previous !== null
-  const years: Array<['current' | 'previous', YearTrialBalances]> = [['current', current]]
+  const years: Array<[Field, YearTrialBalances]> = [['current', current]]
   if (previous && hasPrevious) years.push(['previous', previous])
   for (const split of K3_SPLITS) {
     br[split.concept] = { current: 0, previous: hasPrevious ? 0 : null }
@@ -272,22 +322,27 @@ export function toK3Presentation(
   for (const split of K3_RR_SPLITS) {
     rr[split.concept] = { current: 0, previous: hasPrevious ? 0 : null }
   }
+  const legalForm = mapping.legalForm
+  const brHolds = (from: string) => (account: string) => k2BrPostForAccount(account, legalForm) === from
+  const rrHolds = (from: string) => {
+    const ranges = K2_RR_MAPPINGS.find((post) => post.concept === from)?.ranges ?? []
+    return (account: string) => inRanges(account, ranges)
+  }
+  // A divided post is divided in both years or in neither, so the
+  // comparison figures stand against the same posts (ÅRL 3 kap. 5 §): in
+  // both when either year divides.
+  const divided = new Set(
+    K3_DIVIDED_POSTS.filter((from) => years.some(([field, year]) => dividesYear(br, from, year.full, field))),
+  )
   for (const [field, year] of years) {
-    for (const split of K3_SPLITS) {
-      if (K3_DIVIDED_POSTS.includes(split.from)) continue
-      const amount = splitAmount(year.full, split)
-      const available = br[split.from]?.[field] ?? 0
-      // Only what the K2 post actually holds moves (same sign, not more).
-      if (amount === 0 || Math.sign(amount) !== Math.sign(available) || Math.abs(amount) > Math.abs(available)) continue
-      move(br, split.from, split.concept, field, amount)
+    for (const [from, splits] of bySource(K3_SPLITS)) {
+      if (K3_DIVIDED_POSTS.includes(from) && !divided.has(from)) continue
+      carve(br, from, splits, year.full, field, brHolds(from))
     }
-    for (const from of K3_DIVIDED_POSTS) divide(br, from, year.full, field)
     const tax = currentTaxReceivable(year.full)
     const available = br['OvrigaFordringarKortfristiga']?.[field] ?? 0
     if (tax > 0 && available >= tax) move(br, 'OvrigaFordringarKortfristiga', CURRENT_TAX_RECEIVABLE_CONCEPT, field, tax)
-    // The income statement has no sign reclassification (the mapper's are
-    // the balance sheet's), so an income statement split always moves whole.
-    for (const split of K3_RR_SPLITS) move(rr, split.from, split.concept, field, splitAmount(year.preClosing, split))
+    for (const [from, splits] of bySource(K3_RR_SPLITS)) carve(rr, from, splits, year.preClosing, field, rrHolds(from))
   }
   // The K2 nudge to review 2089 under Reservfond does not apply: K3 shows it as its own post.
   const warnings = mapping.warnings.filter((warning) => !warning.startsWith('Fond för utvecklingsutgifter (2089)'))
