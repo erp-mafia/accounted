@@ -26,7 +26,7 @@ function overview(xhtml: string): string {
 /** The table's rows as the reader sees them: a line per row, a cell per th or td, tags stripped. */
 function grid(table: string): string[][] {
   return [...table.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map((row) =>
-    [...row[1].matchAll(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/g)].map((cell) => cell[1].replace(/<[^>]+>/g, '')),
+    [...row[1].matchAll(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/g)].map((cell) => cell[1].split(/<[^>]*>/).join('')),
   )
 }
 
