@@ -7,9 +7,11 @@
  *     person sits on 2393 (långfristig) or 2893 (kortfristig). The loan
  *     itself reports nothing: principal in and out is no income, and an
  *     interest-free loan has no kontrolluppgift at all. Interest paid or
- *     credited on it does (SFL 17 kap. 1-3 §§), unless the person's interest
- *     for the year is under 100 kr (SFL 17 kap. 4 § 2)
- *     (swedish-daily-bookkeeping, references/skattekonto-and-owner.md, 2.4).
+ *     credited on it does (SFL 17 kap. 1-3 §§), whatever the amount: the
+ *     100 kr exception of SFL 17 kap. 4 § 2 is for interest on konton, and a
+ *     loan from the owner is none (Skatteverket, KU20: "Observera att uppgift
+ *     om ränta av annat slag än ränta på konto alltid ska lämnas, oavsett
+ *     belopp.") (swedish-daily-bookkeeping, references/skattekonto-and-owner.md, 2.4).
  *     The company books it on the 8400-8429 räntekostnader in the same
  *     verifikat as the loan account: interest added to the loan
  *     (D 84xx / K 2393), paid with an amortisation (D 2393 + D 84xx /
@@ -20,10 +22,8 @@
  *
  * Interest is summed per calendar year (the inkomstår a kontrolluppgift
  * covers). The caller passes posted verifikat only, without stornos: a
- * reversed verifikat and its storno are no event. The 100 kr floor is per
- * person; the ledger does not say how many lenders there are, so the company
- * total is compared, which can only fire in a case the floor would have let
- * pass, never miss one.
+ * reversed verifikat and its storno are no event. A year whose interest nets
+ * to nothing (booked, then corrected away) is no trigger.
  */
 import { roundOre } from '@/lib/money'
 
@@ -31,8 +31,6 @@ import { roundOre } from '@/lib/money'
 export const OWNER_LOAN_ACCOUNTS = ['2393', '2893'] as const
 /** Outtagen vinstutdelning. */
 export const DIVIDEND_ACCOUNT = '2898'
-/** Interest below this per year needs no kontrolluppgift (SFL 17 kap. 4 § 2). */
-export const KU_INTEREST_FLOOR = 100
 
 /** Räntekostnader 8400-8429, without tax interest (8423) and supplier late interest (8422). */
 export function isOwnerLoanInterestAccount(accountNumber: string): boolean {
@@ -102,7 +100,7 @@ export function kuSignalTriggers(
   const triggers: KuSignalTrigger[] = []
   for (const [year, bucket] of [...interestByYear].sort((a, b) => b[0] - a[0])) {
     const amount = roundOre(bucket.amount)
-    if (amount < KU_INTEREST_FLOOR) continue
+    if (amount <= 0) continue
     triggers.push({
       kind: 'owner_loan_interest',
       year,

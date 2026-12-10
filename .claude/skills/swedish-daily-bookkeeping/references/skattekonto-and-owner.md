@@ -270,7 +270,7 @@ Credit 1930
 
 Repayment of principal is not income to the owner and not a cost to the company. If the loan carries interest, the interest must be marknadsmässig; the company books it to the 8420-series (**8429 Övriga räntekostnader för kortfristiga skulder**) and the owner takes it up in inkomstslaget kapital. Two employer-side obligations follow and are routinely missed:
 
-- **Kontrolluppgift** on the ränteinkomst: SFL 17 kap. 1-3 §§ (not required if the person's total ränta is under 100 kr for the year, 17 kap. 4 § 2).
+- **Kontrolluppgift** on the ränteinkomst: SFL 17 kap. 1-3 §§, whatever the amount. The 100 kr exception in 17 kap. 4 § 2 covers interest on konton only, and a loan from the owner is no konto; Skatteverket: "Observera att uppgift om ränta av annat slag än ränta på konto alltid ska lämnas, oavsett belopp."
 - **Skatteavdrag of 30 %** from the interest: SFL 10 kap. 15 § read with SFL 11 kap. 25 §. Osäkert: the exact KU form number for this is not confirmed against a primary source here; the obligation itself is.
 
 Compare a **kapitaltillskott**, which is not a loan and carries no repayment right: `D 1930 / K 2093 Erhållna aktieägartillskott`. Whether a transfer is a loan or a tillskott is the owner's decision, not an inference: ask.
