@@ -768,16 +768,22 @@ export function computeEquitySpecificationYear(
   const ordered = [...input.entries].sort((a, b) =>
     a.reverses_id && !b.reverses_id ? 1 : !a.reverses_id && b.reverses_id ? -1 : a.entry_date.localeCompare(b.entry_date),
   )
+  const recordedEntries = new Set(input.entries.flatMap((entry) => (entry.recorded_kind ? [entry.id] : [])))
   for (const entry of ordered) {
     const analysis = analyse(entry, posts)
     if (!analysis) continue
     const chosen = overrides[entry.id]
-    // A kind the books record is the verifikat's, whatever the user chose.
-    const recorded = entry.recorded_kind
-    let userKind = !recorded && chosen && (k3 || !K3_ONLY_KINDS.has(chosen)) ? chosen : undefined
     // K3: a storno that undoes its verifikat exactly takes its movements,
     // negated, kind by kind (a year-end transfer can be two of the matrix's rows).
     const reversed = entry.reverses_id ? partsByEntry.get(entry.reverses_id) : undefined
+    // A kind the books record is the verifikat's, whatever the user chose, and
+    // so is the exact storno's of such a verifikat: a choice saved on the storno
+    // would leave the pair apart, one movement on each of two rows.
+    const recorded = entry.recorded_kind
+    const undoesRecorded = Boolean(
+      entry.reverses_id && recordedEntries.has(entry.reverses_id) && reversed && mirrors(analysis, reversed),
+    )
+    let userKind = !recorded && !undoesRecorded && chosen && (k3 || !K3_ONLY_KINDS.has(chosen)) ? chosen : undefined
     const partsAs = (kind: EquityMovementKind | undefined): EntryPart[] =>
       k3 && !kind && reversed && mirrors(analysis, reversed)
         ? reversed.map((part) => ({ ...part, amount: roundOre(-part.amount) }))

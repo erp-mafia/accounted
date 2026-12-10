@@ -1023,6 +1023,52 @@ describe('K3 years: the rows K3\'s eget kapital matrix has of its own', () => {
       expect(spec.unclassified).toEqual([])
     })
 
+    it('nets the storno on the same row also when a choice is saved on both, in the comparison column too', () => {
+      // Chosen while the pair was unclassified, before the books recorded the voucher's kind.
+      const storno = entry([['2091', 0, 50_000], ['2240', 50_000, 0]], {
+        id: 'je-k3-storno',
+        reverses_id: 'je-k3',
+        source_type: 'storno',
+        entry_date: '2026-03-01',
+      })
+      const chosen: Record<string, EquityMovementKind> = {
+        'je-k3': 'ovriga_direkt_mot_eget_kapital',
+        'je-k3-storno': 'ovriga_direkt_mot_eget_kapital',
+      }
+      const spec = k3Year([tb('2091', 200_000, 200_000)], [storno, transitionVoucher()], chosen)
+      expect(movementsOf(spec)).toEqual({})
+      expect(spec.unclassified).toEqual([])
+      expect(spec.user_classified).toBeUndefined()
+
+      const built = buildEquitySpecification({
+        posts: K3_POSTS,
+        current: year([tb('2091', 200_000, 200_000)], [], {
+          fiscal_period_id: 'fp-2027',
+          name: '2027',
+          period_start: '2027-01-01',
+          period_end: '2027-12-31',
+        }),
+        previous: year([tb('2091', 200_000, 200_000)], [storno, transitionVoucher()]),
+        balanceSheet: balanceSheet({ BalanseratResultat: 200_000 }, { BalanseratResultat: 200_000 }),
+        overrides: chosen,
+        rowLabels: 'k3',
+      })
+      expect(built.integrity_issues).toEqual([])
+      expect(movementsOf(built.previous!)).toEqual({})
+      expect(built.kinds).toEqual([])
+    })
+
+    it('keeps the choice saved on the storno of a verifikat whose kind the books do not record', () => {
+      const original = entry([['2091', 50_000, 0], ['2240', 0, 50_000]], { id: 'je-hand' })
+      const storno = entry([['2091', 0, 50_000], ['2240', 50_000, 0]], { id: 'je-hand-storno', reverses_id: 'je-hand', source_type: 'storno' })
+      const spec = k3Year([tb('2091', 200_000, 200_000)], [storno, original], {
+        'je-hand': 'ovriga_direkt_mot_eget_kapital',
+        'je-hand-storno': 'ovriga_direkt_mot_eget_kapital',
+      })
+      expect(movementsOf(spec)).toEqual({})
+      expect(spec.user_classified?.map((entry) => entry.journal_entry_id)).toEqual(['je-hand', 'je-hand-storno'])
+    })
+
     it('shows the rows of the matrix for it, as the K3 document tags them', () => {
       const tbRows = [tb('2081', 25_000, 25_000), tb('2091', 200_000, 150_000)]
       const built = buildEquitySpecification({
