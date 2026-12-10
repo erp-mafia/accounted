@@ -21,7 +21,8 @@ import {
   type TaxonomyConcept,
 } from '../taxonomy/registry'
 import { roundThousands } from '../thousand-kronor'
-import { el, escapeText, formatPercentAbs, formatSekAbs, selfClosing, type Attrs } from './xml'
+import type { PrintText } from './print-model'
+import { el, escapeText, formatPercentAbs, formatSekAbs, paragraphList, selfClosing, type Attrs } from './xml'
 
 interface ContextDef {
   id: string
@@ -57,6 +58,8 @@ export class FactWriter {
   private readonly usedUnits = new Set<string>()
   private readonly hiddenFacts: string[] = []
   private tupleCounter = 0
+  /** Continuations written so far, per concept (continuedText). */
+  private readonly continuations = new Map<string, number>()
 
   constructor(
     private readonly entryPoint: TaxonomyEntryPoint,
@@ -244,6 +247,28 @@ export class FactWriter {
       throw new Error(`Fact ${name}: enumerated concept, emit it with textPlain() so its value is checked`)
     }
     return this.nonNumeric(name, contextRef, innerXhtml, opts)
+  }
+
+  /**
+   * A text fact the page model may divide between pages at its paragraphs
+   * (print-model.ts, textBlocks): the fact holds the paragraphs of its first
+   * page, an ix:continuation those of each page after it (Inline XBRL 1.1,
+   * 4.1). A continuation is named after the concept, <concept>_forts, then
+   * <concept>_forts2 and on, as Bolagsverket's K3 example 3 names those of
+   * its principles, so every id is unique in the document (4.1.2).
+   */
+  continuedText(name: string, contextRef: string, text: string): PrintText {
+    return {
+      paragraphs: paragraphList(text),
+      fact: (inner, continuedAt) =>
+        this.textHtml(name, contextRef, inner, continuedAt === null ? {} : { continuedAt }),
+      continuation: (id, inner, continuedAt) => el('ix:continuation', { id, continuedAt }, inner),
+      continuationId: () => {
+        const count = (this.continuations.get(name) ?? 0) + 1
+        this.continuations.set(name, count)
+        return `${name}_forts${count === 1 ? '' : count}`
+      },
+    }
   }
 
   /** ISO date fact (TA §2.11 format YYYY-MM-DD, no format attribute). */

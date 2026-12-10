@@ -8,6 +8,7 @@
 import type { NoteConceptText } from '@/lib/bokslut/arsredovisning/types'
 import { getConcept, type TaxonomyRegistry } from '../taxonomy/registry'
 import type { FactWriter } from './ix'
+import type { PrintText } from './print-model'
 import { paragraphList, paragraphs } from './xml'
 
 /**
@@ -28,14 +29,17 @@ export function textConceptContext(registry: TaxonomyRegistry, concept: string):
  * one concept are one fact. A part prints untagged when the registry holds
  * no such text concept, or when an earlier part of the note already used
  * its concept: a second fact of a concept in a context with another text is
- * an inconsistent duplicate (Tillämpningsanvisning iXBRL §2.7).
+ * an inconsistent duplicate (Tillämpningsanvisning iXBRL §2.7). With
+ * `continueTexts` a fact is a text the page model may divide between pages
+ * (FactWriter.continuedText).
  */
 export function renderConceptTexts(
   writer: FactWriter,
   registry: TaxonomyRegistry,
   parts: readonly NoteConceptText[],
-): string[] {
-  const out: string[] = []
+  opts: { continueTexts?: boolean } = {},
+): Array<string | PrintText> {
+  const out: Array<string | PrintText> = []
   const used = new Set<string>()
   let start = 0
   while (start < parts.length) {
@@ -49,7 +53,9 @@ export function renderConceptTexts(
     const context = concept && !used.has(concept) ? textConceptContext(registry, concept) : null
     if (concept && context) {
       used.add(concept)
-      out.push(writer.textHtml(concept, context, paragraphs(text)))
+      out.push(
+        opts.continueTexts ? writer.continuedText(concept, context, text) : writer.textHtml(concept, context, paragraphs(text)),
+      )
     } else {
       out.push(...paragraphList(text))
     }

@@ -28,7 +28,9 @@ import {
 } from '@/lib/bokslut/arsredovisning/k2-fixed-asset-note'
 import { k3BrPostForAccount } from '@/lib/bokslut/arsredovisning/k3-presentation'
 import {
+  K3_BALANSRAKNING_EGET_KAPITAL_SKULDER,
   K3_BALANSRAKNING_TILLGANGAR,
+  K3_RESULTATRAKNING,
   k2AssetPostLabel,
   k3AssetPostLabel,
   statementConcepts,
@@ -41,7 +43,8 @@ import {
   type TrialBalanceRowLike,
 } from '../k2-mapper'
 import type { IxbrlArsredovisningInput, K3EquityPost } from '../types'
-import { k3CashFlowFromStatement, k3EquityFromSpecification } from '../k3-adapters'
+import { K3_EQUITY_POSTS, k3CashFlowFromStatement, k3EquityFromSpecification } from '../k3-adapters'
+import { noteBodyOf } from '@/lib/bokslut/arsredovisning/note-concept-texts'
 
 const row = (
   account: string,
@@ -651,5 +654,262 @@ export function makeK3FixedAssetNoteInput(): IxbrlArsredovisningInput {
       fixedAssets: tables,
     },
   ]
+  return input
+}
+
+// ---- a complete K3 report, longer than a sheet wherever it can be --------------
+
+const SENTENCES = [
+  'Bolaget har under året fortsatt att utveckla sin verksamhet inom konsulttjänster och egen programvara.',
+  'Efterfrågan har varit god i samtliga regioner och orderingången har ökat jämfört med föregående räkenskapsår.',
+  'Styrelsen bedömer att bolagets finansiella ställning är god och att likviditeten är tillfredsställande.',
+  'Investeringarna har finansierats med egna medel och med lån från kreditinstitut på marknadsmässiga villkor.',
+]
+
+/** `count` paragraphs of about three printed lines each, numbered so their order can be read back. */
+export function completeProse(subject: string, count: number): string {
+  return Array.from(
+    { length: count },
+    (_, index) => `${subject} ${index + 1}. ${SENTENCES[index % 4]} ${SENTENCES[(index + 1) % 4]}`,
+  ).join('\n\n')
+}
+
+/**
+ * makeK3FixedAssetNoteInput with every page of the report as long as a
+ * company makes it: long texts in the förvaltningsberättelse (tagged and
+ * untagged items, the kontrollbalansräkning, a long comment on the
+ * resultatdisposition), every row of the resultaträkning and the
+ * balansräkning, a kassaflödesanalys with every row in both years, the
+ * equity specification as a statement of its own with a long comment, every
+ * kind of note with long principles, and twelve signers and two revisorer.
+ *
+ * The figures fill rows; they are not a set of books. A statement row the
+ * base fixture leaves empty gets an amount of its own, so a statement's sums
+ * are the base fixture's; only the figures the document repeats (in the
+ * notes, the equity statement, the flerårsöversikt and the
+ * resultatdisposition) are left as they are, so every repeated fact keeps
+ * one value. The kassaflödesanalys adds up within each year.
+ */
+export function makeCompleteK3Input(): IxbrlArsredovisningInput {
+  const input = makeK3FixedAssetNoteInput()
+  const repeated = new Set(K3_EQUITY_POSTS.map((post) => post.concept))
+  const fill = (amounts: IxbrlArsredovisningInput['rr'], concepts: string[]): void => {
+    concepts.forEach((concept, index) => {
+      const amount = amounts[concept]
+      if (repeated.has(concept) || (amount && (amount.current !== 0 || (amount.previous ?? 0) !== 0))) return
+      amounts[concept] = { current: 10_000 + 1_000 * index, previous: 8_000 + 500 * index }
+    })
+  }
+  fill(input.rr, statementConcepts(K3_RESULTATRAKNING))
+  fill(input.br, [
+    ...statementConcepts(K3_BALANSRAKNING_TILLGANGAR),
+    ...statementConcepts(K3_BALANSRAKNING_EGET_KAPITAL_SKULDER),
+  ])
+
+  const fb = input.forvaltningsberattelse
+  fb.allmantOmVerksamheten = completeProse('Verksamheten', 18)
+  fb.vasentligaHandelser = completeProse('Händelse', 11) + '\n\nUnder året:\nny styrelse\nnytt kontor'
+  fb.kontrollbalansrakningUpprattad = true
+  fb.resultatdisposition = { ...fb.resultatdisposition, kommentar: completeProse('Dispositionen', 6) }
+
+  const principles = [
+    { concept: 'RedovisningsVarderingsprinciper', text: completeProse('Princip', 16) },
+    { concept: 'RedovisningsprinciperIntakterTjansteEntreprenaduppdrag', text: completeProse('Intäkter', 4) },
+    { concept: 'RedovisningsprinciperVarulager', text: completeProse('Varulager', 2) },
+    { concept: 'RedovisningsprinciperOffentligaBidrag', text: completeProse('Bidrag', 2) },
+    { concept: 'RedovisningsprinciperOmrakningRedovisningsvaluta', text: completeProse('Valuta', 2) },
+    { concept: 'RedovisningsprinciperUpplysningForstaTillampningK3', text: completeProse('Första tillämpning', 2) },
+    { concept: null, text: completeProse('Övrig princip', 2) },
+  ]
+  const notes: IxbrlArsredovisningInput['noter'] = [
+    ...input.noter.map((note) => {
+      if (note.title === 'Redovisnings- och värderingsprinciper') {
+        return { ...note, body: noteBodyOf(principles), conceptTexts: principles }
+      }
+      if (note.title === 'Långfristiga skulder') return { ...note, body: completeProse('Lånet', 10) }
+      return note
+    }),
+    { number: 0, title: 'Aktiekapital', body: 'Aktiekapital: 25 000 kr.' },
+    {
+      number: 0,
+      title: 'Transaktioner med närstående',
+      body: completeProse('Närstående', 6),
+      concept: 'NotTransaktionerNarstaende',
+    },
+    {
+      number: 0,
+      title: 'Väsentliga händelser efter räkenskapsårets slut',
+      body: completeProse('Efter året', 4),
+      concept: 'NotVasentligaHandelserRakenskapsaretsSlut',
+    },
+    {
+      number: 0,
+      title: 'Exceptionella intäkter och kostnader',
+      body: completeProse('Exceptionell post', 3),
+      concept: 'NotExceptionellaIntakterKostnader',
+    },
+    {
+      number: 0,
+      title: 'Ekonomiska arrangemang som inte redovisas i balansräkningen',
+      body: completeProse('Arrangemang', 2),
+      concept: 'NotEkonomiskaArrangemangInteRedovisasBalansrakningen',
+    },
+    { number: 0, title: 'Rättelse av fel', body: completeProse('Rättelsen', 2), concept: 'NotRattelseFel' },
+    { number: 0, title: 'Lån till ledande befattningshavare', body: completeProse('Lånet till ledningen', 8) },
+    { number: 0, title: 'Övriga upplysningar', body: completeProse('Upplysning', 10) },
+  ]
+  input.noter = notes.map((note, index) => ({ ...note, number: index + 1 }))
+  input.disclosures = { ...input.disclosures, aktiekapitalNot: { aktiekapital: 25_000, antalAktier: 250 } }
+
+  const k3 = input.k3!
+  k3.forvaltningsberattelse = [
+    {
+      concept: 'ViktigaExternaFaktorerPaverkatForetagetStallningResultat',
+      heading: 'Viktiga externa faktorer',
+      text: completeProse('Omvärlden', 6),
+    },
+    { concept: 'SpeciellaOmstandigheterBerorForetaget', heading: 'Speciella omständigheter', text: completeProse('Omständighet', 3) },
+    ...k3.forvaltningsberattelse,
+    {
+      concept: 'VasentligaAndringarAgarstrukturen',
+      heading: 'Väsentliga ändringar i ägarstrukturen',
+      text: completeProse('Ägarförändring', 2),
+    },
+    { concept: null, heading: 'Förväntad framtida utveckling', text: completeProse('Framtiden', 8) },
+  ]
+  k3.equity = k3EquityFromSpecification(
+    {
+      kinds: ['resultatdisposition', 'utdelning', 'aktieagartillskott', 'arets_resultat'],
+      placement: 'separate_statement',
+      current: {
+        posts: [
+          { concept: 'Aktiekapital', label: 'Aktiekapital', bound: true, opening: 25_000, closing: 25_000, movements: {} },
+          {
+            concept: 'BalanseratResultat',
+            label: 'Balanserat resultat',
+            bound: false,
+            opening: 60_000,
+            closing: 100_000,
+            movements: { resultatdisposition: 40_000, utdelning: -20_000, aktieagartillskott: 20_000 },
+          },
+          {
+            concept: 'AretsResultatEgetKapital',
+            label: 'Årets resultat',
+            bound: false,
+            opening: 40_000,
+            closing: 120_000,
+            movements: { resultatdisposition: -40_000, arets_resultat: 120_000 },
+          },
+        ],
+      },
+      previous: K3_EQUITY_PREVIOUS_YEAR,
+      comment: completeProse('Kommentaren', 12),
+    },
+    input.br,
+  )
+  // Every row in both years; each year ties likvida medel (185 000 → 270 000, 110 000 → 185 000).
+  k3.cashFlow = k3CashFlowFromStatement({
+    current: {
+      amounts: {
+        rorelseresultat: 154_340,
+        justeringar_ej_kassaflode: 20_000,
+        erhallen_utdelning: 2_000,
+        erhallen_ranta: 1_000,
+        erlagd_ranta: -4_000,
+        ovriga_finansiella_poster: 500,
+        betald_inkomstskatt: -1_340,
+        forandring_varulager: -7_500,
+        forandring_rorelsefordringar: -50_000,
+        forandring_rorelseskulder: -35_000,
+        ovriga_poster: 5_000,
+        investering_immateriella: -120_000,
+        forsaljning_immateriella: 30_000,
+        investering_materiella: -60_000,
+        forsaljning_materiella: 10_000,
+        investering_finansiella: -20_000,
+        forsaljning_finansiella: 4_000,
+        forandring_kortfristiga_placeringar: -10_000,
+        upptagna_lan: 200_000,
+        amortering_lan: -50_000,
+        forandring_checkrakningskredit: 10_000,
+        nyemission: 30_000,
+        erhallna_aktieagartillskott: 20_000,
+        erhallna_koncernbidrag: 10_000,
+        lamnade_koncernbidrag: -5_000,
+        utbetald_utdelning: -50_000,
+        likvida_medel_ib: 185_000,
+        kursdifferens_likvida_medel: 1_000,
+        likvida_medel_ub: 270_000,
+      },
+      reconciliation: { is_reconciled: true },
+    },
+    previous: {
+      amounts: {
+        rorelseresultat: 62_000,
+        justeringar_ej_kassaflode: 8_000,
+        erhallen_utdelning: 1_000,
+        erhallen_ranta: 500,
+        erlagd_ranta: -2_000,
+        ovriga_finansiella_poster: -500,
+        betald_inkomstskatt: -5_000,
+        forandring_varulager: -2_000,
+        forandring_rorelsefordringar: -10_000,
+        forandring_rorelseskulder: 12_000,
+        ovriga_poster: 1_000,
+        investering_immateriella: -60_000,
+        forsaljning_immateriella: 5_000,
+        investering_materiella: -20_000,
+        forsaljning_materiella: 5_000,
+        investering_finansiella: -10_000,
+        forsaljning_finansiella: 2_000,
+        forandring_kortfristiga_placeringar: -2_000,
+        upptagna_lan: 100_000,
+        amortering_lan: -20_000,
+        forandring_checkrakningskredit: 5_000,
+        nyemission: 10_000,
+        erhallna_aktieagartillskott: 5_000,
+        erhallna_koncernbidrag: 2_000,
+        lamnade_koncernbidrag: -2_000,
+        utbetald_utdelning: -20_000,
+        likvida_medel_ib: 110_000,
+        kursdifferens_likvida_medel: 10_000,
+        likvida_medel_ub: 185_000,
+      },
+      reconciliation: { is_reconciled: true },
+    },
+  })
+
+  const board = [
+    ['Anna', 'Andersson', 'Styrelseordförande'],
+    ['Bertil', 'Berg', 'Styrelseledamot'],
+    ['Cecilia', 'Carlsson', 'Styrelseledamot'],
+    ['David', 'Dahl', 'Styrelseledamot'],
+    ['Eva', 'Ek', 'Styrelseledamot'],
+    ['Fredrik', 'Falk', 'Styrelseledamot'],
+    ['Greta', 'Gustafsson', 'Styrelseledamot'],
+    ['Hans', 'Holm', 'Styrelseledamot'],
+    ['Ingrid', 'Isaksson', 'Arbetstagarrepresentant'],
+    ['Johan', 'Jonsson', 'Arbetstagarrepresentant'],
+    ['Karin', 'Olsson', 'Verkställande direktör'],
+    ['Karl', 'Karlsson', 'Styrelseledamot'],
+  ]
+  input.underskrifter = {
+    ...input.underskrifter,
+    signers: board.map(([firstName, lastName, role], index) => ({
+      firstName,
+      lastName,
+      role,
+      signedDate: `2026-02-${String(10 + index).padStart(2, '0')}`,
+    })),
+  }
+  input.revisorspateckning = {
+    required: true,
+    revisionsbolag: 'Revisionsbyrån AB',
+    opinion: 'unmodified',
+    revisorer: [
+      { firstName: 'Rita', lastName: 'Revisor', titel: 'Auktoriserad revisor', huvudansvarig: true, signedDate: '2026-02-24' },
+      { firstName: 'Rolf', lastName: 'Revisorsson', titel: 'Godkänd revisor', huvudansvarig: false, signedDate: '2026-02-24' },
+    ],
+  }
   return input
 }
