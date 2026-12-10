@@ -174,6 +174,8 @@ interface World {
   identity?: { user_id: string; email_verified_at: string | null } | null
   consumed?: 'ok' | 'spent'
   operationStatus?: string
+  /** The proposal's type, as the commit reads its row: a supplier's new bank details unless named. */
+  operationType?: string
 }
 
 function service(world: World = {}) {
@@ -185,7 +187,9 @@ function service(world: World = {}) {
     },
     bankid_identities: { data: world.identity === undefined ? { user_id: USER_ID, email_verified_at: '2026-01-01T00:00:00Z' } : world.identity },
     bankid_consumed_sessions: () => (world.consumed === 'spent' ? { error: { code: '23505', message: 'duplicate key' } } : { data: null }),
-    pending_operations: { data: { id: OP_ID, company_id: COMPANY_ID, operation_type: 'confirm_supplier_payee', risk_level: 'high', status: world.operationStatus ?? 'pending' } },
+    pending_operations: {
+      data: { id: OP_ID, company_id: COMPANY_ID, operation_type: world.operationType ?? 'confirm_supplier_payee', risk_level: 'high', status: world.operationStatus ?? 'pending' },
+    },
   })
   const linkUpdates = () => db.calls.filter((c) => c.table === 'pending_operation_bankid_links' && c.method === 'update').map((c) => c.args[0] as Record<string, unknown>)
   return { client: db.supabase as never, linkUpdates, calls: db.calls }
@@ -368,20 +372,22 @@ describe('pollBankIdLinkDecision: payments to an account nobody confirmed', () =
     vi.mocked(loadDecisionSubject).mockResolvedValue({ ok: true, subject: paymentsSubject() })
   })
 
-  it('approves the payments as the person whose BankID it is, through the app\'s one approval', async () => {
+  it('approves the payments as the person whose BankID it is, through the app\'s one approval of the payment proposal', async () => {
     provider.pollBankIdSignature.mockResolvedValue(completedSignature('approve', paymentsSubject()))
-    const db = service()
+    const db = service({ operationType: 'approve_payment_orders_new_payee' })
     const answer = await pollBankIdLinkDecision({ service: db.client, link: link(), log }, NOW)
     expect(answer).toEqual({ ok: true, data: { state: 'decided', decision: 'approve', outcome: 'committed', outcome_code: null } })
     expect(commitPendingOperation).toHaveBeenCalledTimes(1)
-    const [, userId, companyId, , options] = vi.mocked(commitPendingOperation).mock.calls[0]!
+    const [, userId, companyId, operation, options] = vi.mocked(commitPendingOperation).mock.calls[0]!
     expect([userId, companyId]).toEqual([USER_ID, COMPANY_ID])
+    // The proposal the commit runs is the payment proposal the link was made for.
+    expect(operation).toMatchObject({ id: OP_ID, operation_type: 'approve_payment_orders_new_payee' })
     expect(options).toMatchObject({ commitMethod: 'user_accept', actor: { type: 'user', userId: USER_ID } })
   })
 
   it.each([
     ['another amount', { amount: 245000 }],
-    ['another account', { payeeKey: 'bank_account:8327:9999999999', payeeAccount: '8327 9999999999' }],
+    ['another account', { payeeKey: 'bank_account:8327:9999999999', payeeAccountInText: '8327, konto som slutar på 9999' }],
     ['another payee', { payeeName: 'Anställd Två' }],
     ['another paying account', { cashAccountId: '99999999-9999-4999-8999-999999999999' }],
     ['another day', { executionDate: '2026-12-11' }],

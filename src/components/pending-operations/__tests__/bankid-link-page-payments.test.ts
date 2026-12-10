@@ -25,6 +25,7 @@ const payment = (id: string, name: string, account: string, reason: 'new_account
   execution_date: '2026-12-11',
   invoice_number: null,
   paying_account: { name: 'Main account', bank_name: 'SEB', iban: 'SE45 **** 7466' },
+  paying_account_ordinal: null,
   ...extra,
 })
 
@@ -46,6 +47,8 @@ const DATA: PaymentsLinkPageData = {
     // An employee's account arrives masked (describeBankIdLink): only Att göra shows it in full, to whoever may decide it.
     payment('55555555-5555-4555-8555-555555555552', 'Alex Example', '6000-****6789', 'first_salary', 28000, { account_in_full: false }),
   ],
+  // Both payments are paid from the same cash account (describeBankIdLink decides it: namePayingAccounts).
+  paying_account_shared: true,
   total_amount: 40500,
   currency: 'SEK',
 }
@@ -80,11 +83,52 @@ describe('the BankID link page of payments to an account nobody confirmed', () =
     }
   })
 
+  it('names one paying account once, below the list', () => {
+    const text = visibleText(html('en')).join(' | ')
+    expect(text).toContain('Paid from | Main account SEB SE45 **** 7466')
+    expect(text).not.toContain('from Main account')
+  })
+
   it('names the paying account on each payment when they are paid from more than one', () => {
-    const data = { ...DATA, payments: [DATA.payments[0]!, { ...DATA.payments[1]!, paying_account: { name: 'Payroll account', bank_name: 'SEB', iban: 'SE45 **** 7466' } }] }
+    const data = {
+      ...DATA,
+      paying_account_shared: false,
+      payments: [DATA.payments[0]!, { ...DATA.payments[1]!, paying_account: { name: 'Payroll account', bank_name: 'SEB', iban: 'SE45 **** 7466' } }],
+    }
     const text = visibleText(html('en', data)).join(' | ')
     expect(text).toContain('from Main account SEB SE45 **** 7466')
     expect(text).toContain('from Payroll account SEB SE45 **** 7466')
+    expect(text).not.toContain('Paid from')
+  })
+
+  it('names two accounts that read alike on each payment by the numbers the server gives, never as one, in both languages', () => {
+    // As describeBankIdLink sends two distinct accounts with the same name, bank and last four: masked, numbered by first appearance.
+    const alike = { name: 'Main account', bank_name: 'SEB', iban: 'SE45 **** 7466' }
+    const data = {
+      ...DATA,
+      paying_account_shared: false,
+      payments: DATA.payments.map((p, i) => ({ ...p, paying_account: alike, paying_account_ordinal: i + 1 })),
+    }
+    const en = visibleText(html('en', data)).join(' | ')
+    expect(en).toContain('from Main account SEB SE45 **** 7466, account 1')
+    expect(en).toContain('from Main account SEB SE45 **** 7466, account 2')
+    expect(en).not.toContain('Paid from')
+    const sv = visibleText(html('sv', data)).join(' | ')
+    expect(sv).toContain('från Main account SEB SE45 **** 7466, konto 1')
+    expect(sv).toContain('från Main account SEB SE45 **** 7466, konto 2')
+    expect(sv).not.toContain('Betalas från')
+  })
+
+  it('numbers two accounts whose payments state no IBAN the same way, by name alone', () => {
+    const unnamed = { name: 'Main account', bank_name: 'SEB', iban: null }
+    const data = {
+      ...DATA,
+      paying_account_shared: false,
+      payments: DATA.payments.map((p, i) => ({ ...p, paying_account: unnamed, paying_account_ordinal: i + 1 })),
+    }
+    const text = visibleText(html('en', data)).join(' | ')
+    expect(text).toContain('from Main account SEB, account 1')
+    expect(text).toContain('from Main account SEB, account 2')
   })
 
   it('keeps the payments, and a payee named in the heading, out of session replays', () => {

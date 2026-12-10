@@ -339,13 +339,57 @@ function amountText(amount: number, currency: string): string {
  * account, which the name, the bank and the last four tell apart, and the
  * signature binds its IBAN in full (signedPayments: paying_iban).
  */
-function payingAccountText(order: PaymentDecisionOrder): string {
+function payingAccountText(order: PaymentDecisionOrder, ordinal?: number): string {
   const iban = markdownSafe((order.payingIban ?? '').replace(/\s+/g, ''))
   const lastFour = iban.length >= 4 ? `(slutar på ${iban.slice(-4)})` : null
-  return (
+  const text =
     [shortName(order.payingAccount.name, ''), shortName(order.payingAccount.bank_name, ''), lastFour].filter(Boolean).join(' ') ||
     'okänt konto'
-  )
+  return ordinal ? `${text}, konto ${ordinal}` : text
+}
+
+/**
+ * How the paying accounts of a person's approval are named, in the BankID
+ * text and on the page alike: once, below the payments, when every payment
+ * is paid from the same account, else on each payment. An account here is
+ * what the signature binds for the paying side, the cash account and the
+ * IBAN its payment debits (paidFrom): a draft keeps the IBAN of the moment it
+ * was made, so two drafts of one cash account can debit two IBANs after the
+ * account's IBAN was corrected. A paying account reads as its name, bank and
+ * the last four characters of its IBAN; where two distinct accounts in one
+ * approval read the same that way, each is told apart by a number in the
+ * order it first appears ("konto 1", "konto 2"), never by more of its IBAN:
+ * a paying account can be an enskild firma owner's private account, and a
+ * personkonto IBAN carries the personnummer. The signature binds each cash
+ * account and its IBAN in full either way.
+ */
+export interface PayingAccountsNaming {
+  /** Every payment is paid from the same cash account and IBAN, so it is named once. */
+  shared: boolean
+  /** For a payment whose paying account reads like another account in the approval: its number, by first appearance. */
+  ordinal: ReadonlyMap<string, number>
+}
+
+/** The paying side as the signature binds it (signedPayments: cash account, paying_iban). */
+function paidFrom(order: PaymentDecisionOrder): string {
+  return `${order.cashAccountId ?? ''}|${(order.payingIban ?? '').replace(/\s+/g, '').toUpperCase()}`
+}
+
+export function namePayingAccounts(orders: readonly PaymentDecisionOrder[]): PayingAccountsNaming {
+  // The accounts that read alike, in the order they first appear.
+  const accountsByName = new Map<string, string[]>()
+  for (const o of orders) {
+    const name = payingAccountText(o)
+    const accounts = accountsByName.get(name) ?? []
+    if (!accounts.includes(paidFrom(o))) accounts.push(paidFrom(o))
+    accountsByName.set(name, accounts)
+  }
+  const ordinal = new Map<string, number>()
+  for (const o of orders) {
+    const accounts = accountsByName.get(payingAccountText(o)) ?? []
+    if (accounts.length > 1) ordinal.set(o.paymentOrderId, accounts.indexOf(paidFrom(o)) + 1)
+  }
+  return { shared: new Set(orders.map(paidFrom)).size <= 1, ordinal }
 }
 
 /**
@@ -353,22 +397,23 @@ function payingAccountText(order: PaymentDecisionOrder): string {
  * text here): the decision, the company and each payment with its payee, its
  * account (an employee's by its last four digits: anyone holding the link
  * can read this text before their standing is checked), its amount and its
- * day, then the paying account (on each line when the payments are paid from
- * more than one). One approval confirms one account (ordersByPayeeAccount),
- * so the text names it in the singular.
+ * day, then the paying account, named as namePayingAccounts decides. One
+ * approval confirms one account (ordersByPayeeAccount), so the text names it
+ * in the singular.
  * Text from people passes markdownSafe, and a long name is cut (NAME_MAX).
  */
 function paymentsVisibleText(subject: PaymentOrdersDecisionSubject, decision: BankIdLinkDecision): string {
   const company = shortName(subject.companyName, 'företaget')
   const one = subject.orders.length === 1
-  const paying = [...new Set(subject.orders.map((o) => payingAccountText(o)))]
-  const perLine = paying.length > 1
+  const naming = namePayingAccounts(subject.orders)
+  const paying = (o: PaymentDecisionOrder) => payingAccountText(o, naming.ordinal.get(o.paymentOrderId))
+  const perLine = !naming.shared
   const lines = subject.orders.map((o) => {
     const parts = [
       `${shortName(o.payeeName, 'mottagaren')}: ${o.payeeAccountInText ?? 'konto saknas'}`,
       amountText(o.amount, o.currency),
       o.executionDate,
-      perLine ? `från ${payingAccountText(o)}` : null,
+      perLine ? `från ${paying(o)}` : null,
     ]
     return `+ ${parts.filter(Boolean).join(', ')}`
   })
@@ -379,7 +424,7 @@ function paymentsVisibleText(subject: PaymentOrdersDecisionSubject, decision: Ba
       `Jag har kontrollerat kontot och godkänner att ${company} betalar:`,
       '',
       ...lines,
-      ...(perLine ? [] : [`+ Från: ${paying[0] ?? 'okänt konto'}`]),
+      ...(perLine ? [] : [`+ Från: ${subject.orders[0] ? paying(subject.orders[0]) : 'okänt konto'}`]),
     ].join('\n')
   }
   return [
@@ -572,12 +617,21 @@ export interface BankIdLinkPagePayment {
   currency: string
   execution_date: string | null
   invoice_number: string | null
+  /** The account it is paid from, its IBAN masked. */
   paying_account: PayingAccount
+  /**
+   * Where the paying account reads like another account in this approval:
+   * its number by first appearance, which tells them apart (namePayingAccounts);
+   * else null.
+   */
+  paying_account_ordinal: number | null
 }
 
 export interface PaymentsLinkPageData extends BankIdLinkPageBase {
   kind: 'payment_orders'
   payments: BankIdLinkPagePayment[]
+  /** Every payment is paid from the same cash account and IBAN: the page names it once, below the list (namePayingAccounts). */
+  paying_account_shared: boolean
   total_amount: number | null
   currency: string | null
 }
@@ -621,6 +675,7 @@ export async function describeBankIdLink(service: SupabaseClient, link: BankIdLi
     last_error_code: link.decided_at ? null : link.last_error_code,
   }
   if (subject.kind === 'payment_orders') {
+    const naming = namePayingAccounts(subject.orders)
     return {
       ...base,
       kind: 'payment_orders',
@@ -635,7 +690,9 @@ export async function describeBankIdLink(service: SupabaseClient, link: BankIdLi
         execution_date: o.executionDate,
         invoice_number: o.invoiceNumber,
         paying_account: o.payingAccount,
+        paying_account_ordinal: naming.ordinal.get(o.paymentOrderId) ?? null,
       })),
+      paying_account_shared: naming.shared,
       total_amount: subject.totalAmount,
       currency: subject.currency,
     }

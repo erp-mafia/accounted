@@ -23007,6 +23007,7 @@
     "payments_from": "from {account}",
     "payments_account_in_app": "The whole account number is shown in Accounted under To do to those who may approve",
     "payments_paying_fallback": "The company's bank account",
+    "payments_paying_numbered": "{account}, account {number}",
     "payments_check_advice": "Check the account with the payee on a phone number or address you already have, never through the invoice or the email it came with. A new or changed account is the most common way to trick a company into paying the wrong account.",
     "payments_signing_approve_one": "You approve the payment to {payee}, account {account}.",
     "payments_signing_approve": "You approve {count} payments to the account on the page.",

@@ -106,9 +106,16 @@ function payingAccountText(account: PaymentsLinkPageData['payments'][number]['pa
  */
 function PaymentsFacts({ data, day }: { data: PaymentsLinkPageData; day: (iso: string) => string }) {
   const t = useTranslations('bankid_link_page')
-  // One paying account is named once, below the list; several, on each payment.
-  const paying = [...new Set(data.payments.map((p) => payingAccountText(p.paying_account)))]
-  const perPayment = paying.length > 1
+  // Named once, below the list, when every payment is paid from the same cash
+  // account; else on each payment. The server decides it by the account, not
+  // by its name (namePayingAccounts), so two accounts that read alike are
+  // never shown as one.
+  const perPayment = !data.paying_account_shared
+  // Numbered where it reads like another account in the approval (paying_account_ordinal).
+  const payingLabel = (p: PaymentsLinkPageData['payments'][number]) => {
+    const text = payingAccountText(p.paying_account) || t('payments_paying_fallback')
+    return p.paying_account_ordinal ? t('payments_paying_numbered', { account: text, number: p.paying_account_ordinal }) : text
+  }
   return (
     <>
       <ul className="mt-5 border-t-hairline text-sm" data-ph-mask="">
@@ -125,7 +132,7 @@ function PaymentsFacts({ data, day }: { data: PaymentsLinkPageData; day: (iso: s
                   t(`payments_reason_${p.reason}`),
                   p.execution_date ? t('payments_day', { date: day(p.execution_date) }) : null,
                   p.invoice_number ? t('payments_invoice', { number: p.invoice_number }) : null,
-                  perPayment ? t('payments_from', { account: payingAccountText(p.paying_account) || t('payments_paying_fallback') }) : null,
+                  perPayment ? t('payments_from', { account: payingLabel(p) }) : null,
                 ]
                   .filter(Boolean)
                   .join(' · ')}
@@ -145,7 +152,9 @@ function PaymentsFacts({ data, day }: { data: PaymentsLinkPageData; day: (iso: s
           </span>
         </div>
       )}
-      {!perPayment && <StandaloneFacts rows={[{ key: 'from', label: t('payments_fact_from'), value: paying[0] || t('payments_paying_fallback') }]} />}
+      {!perPayment && (
+        <StandaloneFacts rows={[{ key: 'from', label: t('payments_fact_from'), value: data.payments[0] ? payingLabel(data.payments[0]) : t('payments_paying_fallback') }]} />
+      )}
     </>
   )
 }

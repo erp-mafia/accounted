@@ -23007,6 +23007,7 @@
     "payments_from": "från {account}",
     "payments_account_in_app": "Hela kontonumret visas i Accounted under Att göra för den som får godkänna",
     "payments_paying_fallback": "Företagets bankkonto",
+    "payments_paying_numbered": "{account}, konto {number}",
     "payments_check_advice": "Kontrollera kontot med mottagaren på ett telefonnummer eller en adress du redan har, aldrig via fakturan eller mejlet den kom med. Ett nytt eller ändrat konto är det vanligaste sättet att lura ett företag att betala till fel konto.",
     "payments_signing_approve_one": "Du godkänner betalningen till {payee}, konto {account}.",
     "payments_signing_approve": "Du godkänner {count} betalningar till kontot på sidan.",
