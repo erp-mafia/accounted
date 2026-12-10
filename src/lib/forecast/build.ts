@@ -226,7 +226,7 @@ export async function collectForecastFlows(
   if (taxInputs) {
     caveats.push(...taxInputs.caveats)
     const charges = taxCharges({ ...taxInputs, salaryBasis, window })
-    const available = roundOre(taxInputs.saldo + skattekontoPaymentsInFlight(queue.skattekontoOrders, taxInputs.snapshotFetchedAtMs))
+    const available = roundOre(taxInputs.saldo + skattekontoPaymentsInFlight(queue.skattekontoOrders, taxInputs.snapshotFetchedAtMs, Date.now(), taxInputs.skattekontoCredits ?? null))
     // A skattekonto in debt asks for the money now, before any new charge.
     const debt: TaxCharge[] =
       available < 0

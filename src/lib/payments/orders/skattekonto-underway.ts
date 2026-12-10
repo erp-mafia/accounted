@@ -5,7 +5,8 @@
  * on the server (lib/worklist/categories.ts), the Skattekonto page's own
  * shortfall line in the browser, and the two must never disagree.
  */
-import { sumOre } from '@/lib/money'
+import { roundOre, sumOre } from '@/lib/money'
+import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { isKeptInStoppedSigning, SIGNING_FINISHED_BATCH_STATUSES, UNANSWERED_SIGNING_MINUTES } from './status'
 
 /**
@@ -15,7 +16,7 @@ import { isKeptInStoppedSigning, SIGNING_FINISHED_BATCH_STATUSES, UNANSWERED_SIG
  */
 export const SKATTEKONTO_PAYMENT_UNDERWAY_STATUSES = ['approved', 'submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted'] as const
 
-/** The statuses to read: the ones on their way, and executed (counted only after the saldo was fetched). */
+/** The statuses to read: the ones on their way, and executed (counted until Skatteverket books the deposit). */
 export const SKATTEKONTO_PAYMENT_COVER_STATUSES = [...SKATTEKONTO_PAYMENT_UNDERWAY_STATUSES, 'executed'] as const
 
 const UNDERWAY: ReadonlySet<string> = new Set(SKATTEKONTO_PAYMENT_UNDERWAY_STATUSES)
@@ -88,25 +89,89 @@ export function isSkattekontoPaymentUnderway(
 }
 
 /**
+ * A deposit Skatteverket has booked on the skattekonto: a skattekonto_transactions
+ * row with status 'booked' and a positive belopp_skatteverket ("Inbetalning
+ * bokförd 261106"). Rows of any sign may be passed; only deposits are read.
+ */
+export interface SkattekontoCredit {
+  transaktionsdatum: string
+  belopp_skatteverket: number | string
+}
+
+/**
+ * Calendar days after the bank executed a payment within which Skatteverket
+ * books it on the skattekonto (it books a Bankgiro deposit days after the
+ * bank day: one executed 2026-11-06 was booked 2026-11-11). Past the window
+ * the payment is taken to be in the saldo whether or not its deposit was
+ * seen, so a deposit the sync never brought cannot hide a shortfall for long.
+ */
+export const SKATTEKONTO_CREDIT_WINDOW_DAYS = 10
+
+/**
+ * Whether an executed order is young enough that its deposit may still be
+ * missing from the saldo: executed less than SKATTEKONTO_CREDIT_WINDOW_DAYS
+ * ago (Stockholm days). A reader asks for the booked deposits only when one is.
+ */
+export function mayAwaitSkattekontoCredit(order: Pick<SkattekontoPaymentOrderCover, 'status' | 'executed_at'>, nowMs: number): boolean {
+  if (order.status !== 'executed' || order.executed_at === null) return false
+  const executedMs = Date.parse(order.executed_at)
+  if (!Number.isFinite(executedMs)) return false
+  return addDaysIso(todayIsoStockholm(new Date(executedMs)), SKATTEKONTO_CREDIT_WINDOW_DAYS) > todayIsoStockholm(new Date(nowMs))
+}
+
+/**
+ * The executed orders Skatteverket has not booked yet. Each booked deposit
+ * answers one order: same amount to the öre, booked on or after the
+ * Stockholm day the bank executed it; the orders are matched oldest first.
+ */
+function executedNotYetCredited(
+  orders: readonly SkattekontoPaymentOrderCover[],
+  credits: readonly SkattekontoCredit[],
+  nowMs: number,
+): SkattekontoPaymentOrderCover[] {
+  const unused = credits
+    .map((c) => ({ day: c.transaktionsdatum, amount: roundOre(Number(c.belopp_skatteverket)), used: false }))
+    .filter((c) => c.amount > 0)
+  const executed = orders
+    .filter((o) => mayAwaitSkattekontoCredit(o, nowMs))
+    .sort((a, b) => Date.parse(a.executed_at!) - Date.parse(b.executed_at!))
+  const waiting: SkattekontoPaymentOrderCover[] = []
+  for (const order of executed) {
+    const executedDay = todayIsoStockholm(new Date(Date.parse(order.executed_at!)))
+    const amount = roundOre(Number(order.amount))
+    const credit = unused.find((c) => !c.used && c.amount === amount && c.day >= executedDay)
+    if (credit) credit.used = true
+    else waiting.push(order)
+  }
+  return waiting
+}
+
+/**
  * Every order on its way to the bank (approved up to accepted, a signing
  * nobody finished only while it can, never one a stopped signing kept at the
- * bank unsigned: isSkattekontoPaymentUnderway) covers its
- * amount, and so does every one the bank executed after the saldo was
- * fetched. A draft nobody approved pays nothing. Without a snapshot
- * (fetchedAtMs null) only the orders on their way count, since nothing tells
- * whether an executed one already reached the charge the company reads.
+ * bank unsigned: isSkattekontoPaymentUnderway) covers its amount. So does an
+ * executed one the saldo does not show yet: one executed after the saldo was
+ * fetched, and, when the booked rows of the skattekonto are given (`credits`),
+ * one Skatteverket has not booked a deposit for (executedNotYetCredited):
+ * the bank executes on the payment day and Skatteverket books the deposit
+ * days later, so a saldo fetched in between still lacks it. A draft nobody
+ * approved pays nothing. Without a snapshot (fetchedAtMs null) only the
+ * orders on their way count, since nothing tells whether an executed one
+ * already reached the charge the company reads.
  */
 export function skattekontoPaymentsCovering(
   orders: readonly SkattekontoPaymentOrderCover[],
   fetchedAtMs: number | null,
   nowMs: number = Date.now(),
+  credits?: readonly SkattekontoCredit[] | null,
 ): number {
-  const covering = orders.filter(
-    (order) =>
-      isSkattekontoPaymentUnderway(order, nowMs) ||
-      (order.status === 'executed' && fetchedAtMs !== null && order.executed_at !== null && Date.parse(order.executed_at) > fetchedAtMs),
+  const underway = orders.filter((order) => isSkattekontoPaymentUnderway(order, nowMs))
+  if (fetchedAtMs === null) return sumOre(underway.map((order) => Number(order.amount)))
+  const afterFetch = orders.filter(
+    (order) => order.status === 'executed' && order.executed_at !== null && Date.parse(order.executed_at) > fetchedAtMs,
   )
-  return sumOre(covering.map((order) => Number(order.amount)))
+  const notCredited = credits ? executedNotYetCredited(orders, credits, nowMs).filter((order) => !afterFetch.includes(order)) : []
+  return sumOre([...underway, ...afterFetch, ...notCredited].map((order) => Number(order.amount)))
 }
 
 /**
