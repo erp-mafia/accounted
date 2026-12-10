@@ -229,7 +229,7 @@ export const ku31StatusGet = defineOperation({
       'KU31_UNBOOKED_DIVIDEND: a dividend with a betalningsdag in the year is only decided; book or cancel it first.',
       'KU31_LEDGER_PAYOUT: a payout on 2898 in the year (ledger_payouts) has no recipients; gnubok_record_ledger_dividend stages who received it, starting from the aktiebok\'s split (or Bolaget, Kapital in Accounted).',
     ],
-    example: { response: { data: { income_year: 2026, deadline: '2027-01-31', ready: false, blockers: [{ code: 'KU31_FAMANS_UNANSWERED', message_sv: 'Svara på om bolaget är ett fåmansföretag...' }] }, meta: META } },
+    example: { response: { data: { income_year: 2026, deadline: '2027-02-01', ready: false, blockers: [{ code: 'KU31_FAMANS_UNANSWERED', message_sv: 'Svara på om bolaget är ett fåmansföretag...' }] }, meta: META } },
   },
   input: z.object({ income_year: z.coerce.number().int().min(2000).max(2099).describe('The inkomstår, e.g. 2026.') }),
   output: Ku31StatusOut,

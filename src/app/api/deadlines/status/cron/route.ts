@@ -17,7 +17,7 @@ export const maxDuration = 300
 export const GET = withServiceCronContext('cron.deadlines_status', async (_request, ctx) => {
   const supabase = ctx.supabase
 
-  let ku31: { year: number; raised: number; failed: number } | null = null
+  let ku31: { year: number; raised: number; moved: number; failed: number } | null = null
   try {
     ku31 = await raiseLedgerKu31Deadlines(supabase, todayIsoStockholm())
   } catch (error) {
@@ -31,6 +31,7 @@ export const GET = withServiceCronContext('cron.deadlines_status', async (_reque
     newlyOverdue: result.newlyOverdue,
     newlyActionNeeded: result.newlyActionNeeded,
     ku31RemindersRaised: ku31?.raised ?? null,
+    ku31RemindersMoved: ku31?.moved ?? null,
     ku31RemindersFailed: ku31?.failed ?? null,
   })
 

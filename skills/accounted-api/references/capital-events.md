@@ -630,7 +630,7 @@ Example response `200`:
 {
   "data": {
     "income_year": 2026,
-    "deadline": "2027-01-31",
+    "deadline": "2027-02-01",
     "ready": false,
     "blockers": [
       {

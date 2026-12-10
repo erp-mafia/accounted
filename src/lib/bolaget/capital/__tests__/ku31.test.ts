@@ -147,7 +147,8 @@ describe('loadKu31Status', () => {
     expect(status.recipients).toEqual([
       expect.objectContaining({ party_id: ANNA, amount: 61_001.25, reported_amount: 61_001, reported: true, reason: null, identity: 'XXXXXXXX-1231' }),
     ])
-    expect(status.deadline).toBe('2027-01-31')
+    // 31 January 2027 is a Sunday: the last day is Monday 1 February (lag 1930:173 2 §).
+    expect(status.deadline).toBe('2027-02-01')
     expect(status.famansforetag_derivation.derived).toBe(true)
     expect(status.blockers).toEqual([])
     expect(status.ready).toBe(true)

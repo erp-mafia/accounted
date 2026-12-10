@@ -1450,6 +1450,27 @@ function getMonthLabel(month: number, year: number): string {
 }
 
 /**
+ * The last day (YYYY-MM-DD) kontrolluppgifter (KU10, KU20, KU31) for
+ * `incomeYear` may reach Skatteverket: the kontrolluppgifter row's date, 31
+ * January the year after ("senast den 31 januari närmast följande
+ * kalenderår", SFL 24 kap. 1 §), moved to the next banking day as the row is
+ * ("får åtgärden vidtas nästa vardag", lag 1930:173 2 §). Read from the
+ * config above, so the Bolaget KU31 reminder, the KU31 and KU20 status and
+ * the deadline list never disagree: 31 January 2027 is a Sunday, so
+ * inkomstår 2026 is due Monday 1 February 2027.
+ */
+export function getKontrolluppgifterLastDay(incomeYear: number): string {
+  const config = TAX_DEADLINE_CONFIGS.find((c) => c.type === 'kontrolluppgifter')!
+  // The generator reads no settings: kontrolluppgifter follow the income year.
+  const instance = config
+    .generateDates(incomeYear + 1, {} as CompanySettingsForDeadlines)
+    .find((i) => i.period === `${incomeYear}`)!
+  // Local noon: the day never shifts whatever the process time zone is.
+  const due = getNextBankingDay(new Date(instance.year, instance.month, instance.day, 12))
+  return `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}`
+}
+
+/**
  * Get all applicable deadline configs for given company settings.
  *
  * When the recorded fiscal periods prove when the company's bookkeeping

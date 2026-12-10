@@ -83,5 +83,9 @@ export async function writeSystemDeadline(
       status_changed_at: recompute ? now : undefined,
     })
     .eq('id', row.id)
+    // The row was read before this write: a person who completed or
+    // dismissed it since keeps it as they left it.
+    .eq('is_completed', false)
+    .is('dismissed_at', null)
   if (error) throw new Error(`deadline update failed: ${error.message}`)
 }

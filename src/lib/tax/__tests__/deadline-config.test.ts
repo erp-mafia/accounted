@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { TAX_DEADLINE_CONFIGS, getAgiPaymentDueDate, getApplicableDeadlineConfigs, groupedBeskattningsarEndMonth } from '../deadline-config'
+import { TAX_DEADLINE_CONFIGS, getAgiPaymentDueDate, getApplicableDeadlineConfigs, getKontrolluppgifterLastDay, groupedBeskattningsarEndMonth } from '../deadline-config'
 import type { CompanySettingsForDeadlines, DeadlineInstance } from '../deadline-config'
 import { adjustDeadlineToNextBankingDay } from '../swedish-holidays'
 import { formatDateISO } from '@/lib/calendar/utils'
@@ -327,6 +327,22 @@ describe('kontrolluppgifter: 31 January (SFL 24 kap. 1 §)', () => {
       fiscal_year_start_month: 7,
     }))
     expect(dates[0]).toMatchObject({ day: 31, month: 0, year: 2027, period: '2026' })
+  })
+})
+
+describe('getKontrolluppgifterLastDay: the kontrolluppgifter row date on a banking day (lag 1930:173 2 §)', () => {
+  it('moves a Saturday or Sunday to the Monday and keeps a weekday', () => {
+    expect(getKontrolluppgifterLastDay(2026)).toBe('2027-02-01') // Sunday 31 January 2027
+    expect(getKontrolluppgifterLastDay(2025)).toBe('2026-02-02') // Saturday 31 January 2026
+    expect(getKontrolluppgifterLastDay(2023)).toBe('2024-01-31') // Wednesday
+  })
+
+  it('is the day the generator moves the kontrolluppgifter row to', () => {
+    for (const incomeYear of [2023, 2024, 2025, 2026, 2027, 2028]) {
+      const [row] = getConfig('kontrolluppgifter').generateDates(incomeYear + 1, makeSettings({ kontrolluppgifter_enabled: true }))
+      const moved = adjustDeadlineToNextBankingDay(new Date(row.year, row.month, row.day))
+      expect(getKontrolluppgifterLastDay(incomeYear), `${incomeYear}`).toBe(formatDateISO(moved))
+    }
   })
 })
 
