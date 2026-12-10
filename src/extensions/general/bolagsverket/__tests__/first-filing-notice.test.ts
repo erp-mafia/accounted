@@ -18,17 +18,29 @@ vi.mock('@/lib/auth/api-keys', () => ({
 }))
 
 import { isSelfHosted } from '@/lib/env/public-flags'
-import { FIRST_FILING_MAIL_WAIT_MS, noticeFirstProdFiling, type FirstFilingUpload } from '../lib/first-filing-notice'
+import {
+  FIRST_FILING_MAIL_WAIT_MS,
+  firstFilingNotice,
+  noticeFirstProdFiling,
+  type FirstFilingUpload,
+} from '../lib/first-filing-notice'
+import { K2_AB_RISBS_2024_09_12, K3_AB_RISBS_2021_10_31 } from '@/lib/bokslut/ixbrl/taxonomy/entry-points'
 
 interface Answers {
   claim?: { error: { code?: string; message: string } | null }
   company?: { data?: unknown; error?: unknown }
+  /** The annual_report_versions row the upload names. */
+  version?: { data?: unknown; error?: unknown }
 }
 
-/** A service client: the claim insert and the company read answer as given, every call recorded. */
+/**
+ * A service client: the claim insert, the version read and the company read
+ * answer as given, every call and filter recorded.
+ */
 function makeClient(answers: Answers = {}) {
   const inserts: Array<{ table: string; row: unknown }> = []
   const reads: string[] = []
+  const filters: Array<{ table: string; column: string; value: unknown }> = []
   const client = {
     from(table: string) {
       return {
@@ -38,16 +50,20 @@ function makeClient(answers: Answers = {}) {
         },
         select() {
           reads.push(table)
+          const answer = table === 'annual_report_versions' ? answers.version : answers.company
           const chain = {
-            eq: () => chain,
-            maybeSingle: async () => ({ data: null, error: null, ...answers.company }),
+            eq: (column: string, value: unknown) => {
+              filters.push({ table, column, value })
+              return chain
+            },
+            maybeSingle: async () => ({ data: null, error: null, ...answer }),
           }
           return chain
         },
       }
     },
   }
-  return { client: client as never, inserts, reads }
+  return { client: client as never, inserts, reads, filters }
 }
 
 function makeLog() {
@@ -60,9 +76,31 @@ const upload: FirstFilingUpload = {
   companyId: 'company-1',
   handlingTyp: 'arsredovisning_komplett',
   idnummer: 'BV-123',
+  fiscalPeriodId: 'period-1',
+  annualReportVersionId: 'version-1',
 }
 
 const company = { data: { name: 'Exempel AB', org_number: '5566778899' } }
+
+/** A version the server locked (finalized_at is set by the lock alone). */
+const locked = (entryPoint: string) => ({
+  data: { entry_point: entryPoint, finalized_at: '2026-03-02T09:00:00Z' },
+})
+const lockedK2 = locked(K2_AB_RISBS_2024_09_12.id)
+const lockedK3 = locked(K3_AB_RISBS_2021_10_31.id)
+
+describe('firstFilingNotice', () => {
+  it('keeps the notice K2 always had, and gives K3 its own, read from the entry point', () => {
+    expect(firstFilingNotice(K2_AB_RISBS_2024_09_12.id)).toBe('first_prod_filing')
+    expect(firstFilingNotice(K3_AB_RISBS_2021_10_31.id)).toBe('first_prod_filing_k3')
+  })
+
+  it('falls back to K2\'s notice for an entry point it does not know, or none', () => {
+    expect(firstFilingNotice(null)).toBe('first_prod_filing')
+    expect(firstFilingNotice('')).toBe('first_prod_filing')
+    expect(firstFilingNotice('se-ar-rar-2020-12-01')).toBe('first_prod_filing')
+  })
+})
 
 describe('noticeFirstProdFiling', () => {
   beforeEach(() => {
@@ -77,7 +115,7 @@ describe('noticeFirstProdFiling', () => {
   })
 
   it('claims the notice and tells the team about the first production upload', async () => {
-    const { client, inserts } = makeClient({ company })
+    const { client, inserts } = makeClient({ company, version: lockedK2 })
 
     const result = await noticeFirstProdFiling(upload, makeLog(), client)
 
@@ -94,17 +132,86 @@ describe('noticeFirstProdFiling', () => {
     expect(mail.text).toContain('Idnummer hos Bolagsverket: BV-123')
   })
 
-  it('sends nothing when the notice was already claimed, and reads no company', async () => {
-    const { client, reads } = makeClient({
+  it('claims the K3 notice for the first upload of a locked K3 version and says so in the mail', async () => {
+    const { client, inserts, filters } = makeClient({ company, version: lockedK3 })
+
+    const result = await noticeFirstProdFiling(upload, makeLog(), client)
+
+    expect(result).toBe('sent')
+    expect(inserts).toEqual([
+      { table: 'bolagsverket_team_notices', row: { notice: 'first_prod_filing_k3', submission_id: 'sub-1' } },
+    ])
+    // Read across companies by the service client: the company and the year are matched.
+    expect(filters.filter((filter) => filter.table === 'annual_report_versions')).toEqual([
+      { table: 'annual_report_versions', column: 'id', value: 'version-1' },
+      { table: 'annual_report_versions', column: 'company_id', value: 'company-1' },
+      { table: 'annual_report_versions', column: 'fiscal_period_id', value: 'period-1' },
+    ])
+    const mail = sendEmail.mock.calls[0][0]
+    expect(mail.subject).toBe('[accounted] Första skarpa K3-inlämningen till Bolagsverket')
+    expect(mail.text).toContain('Den första skarpa inlämningen av en K3-årsredovisning till Bolagsverket har gått iväg.')
+    expect(mail.text).toContain('Idnummer hos Bolagsverket: BV-123')
+  })
+
+  it('sends nothing for a K3 upload once the K3 notice is claimed', async () => {
+    const { client, inserts } = makeClient({
       claim: { error: { code: '23505', message: 'duplicate key value violates unique constraint' } },
       company,
+      version: lockedK3,
     })
 
     const result = await noticeFirstProdFiling(upload, makeLog(), client)
 
     expect(result).toBe('not_first')
-    expect(reads).toEqual([])
+    expect(inserts).toEqual([
+      { table: 'bolagsverket_team_notices', row: { notice: 'first_prod_filing_k3', submission_id: 'sub-1' } },
+    ])
     expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it('sends nothing when the notice was already claimed, and reads no company', async () => {
+    const { client, reads } = makeClient({
+      claim: { error: { code: '23505', message: 'duplicate key value violates unique constraint' } },
+      company,
+      version: lockedK2,
+    })
+
+    const result = await noticeFirstProdFiling(upload, makeLog(), client)
+
+    expect(result).toBe('not_first')
+    expect(reads).toEqual(['annual_report_versions'])
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  // A company member may write a submission row naming any version of their
+  // year, and may insert a draft version, but only the server lock sets
+  // finalized_at: an unlocked K3 version picks K2's notice, as before.
+  it.each([
+    ['a K3 draft nobody locked', { version: { data: { entry_point: K3_AB_RISBS_2021_10_31.id, finalized_at: null } } }, upload],
+    ['a version not found for the company and year', { version: { data: null } }, upload],
+    ['no version named', {}, { ...upload, annualReportVersionId: null }],
+  ] as const)('claims K2\'s notice for %s', async (_case, answers, named) => {
+    const { client, inserts, reads } = makeClient({ company, ...answers })
+
+    expect(await noticeFirstProdFiling(named, makeLog(), client)).toBe('sent')
+    expect(inserts).toEqual([
+      { table: 'bolagsverket_team_notices', row: { notice: 'first_prod_filing', submission_id: 'sub-1' } },
+    ])
+    expect(reads).toEqual(named.annualReportVersionId ? ['annual_report_versions', 'companies'] : ['companies'])
+    expect(sendEmail.mock.calls[0][0].subject).toBe('[accounted] Första skarpa inlämningen till Bolagsverket')
+  })
+
+  it('claims nothing and sends nothing when the version cannot be read, and logs the submission', async () => {
+    const log = makeLog()
+    const { client, inserts } = makeClient({ company, version: { data: null, error: { message: 'statement timeout' } } })
+
+    expect(await noticeFirstProdFiling(upload, log, client)).toBe('failed')
+    expect(inserts).toEqual([])
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect(log.error).toHaveBeenCalledWith(
+      expect.stringContaining('could not claim or send'),
+      expect.objectContaining({ alert: true, submissionId: 'sub-1', error: 'statement timeout' }),
+    )
   })
 
   it('sends without a claim while the claim table is not there yet', async () => {

@@ -1,5 +1,5 @@
 import { flagEnabled } from '@/lib/env/public-flags'
-import { k3IxbrlEnabled } from '@/lib/bokslut/ixbrl/k3-release'
+import { k3IxbrlEnabledFor, k3IxbrlReleased } from '@/lib/bokslut/ixbrl/k3-release'
 import {
   isEntityType,
   preparesArsredovisning,
@@ -38,11 +38,14 @@ const FORM_NOT_PREPARED_REASON =
  * an årsredovisning, so a förening must not be offered an AB-shaped PDF or
  * iXBRL just because its period closed. `entityType` is the raw model value;
  * an unknown form is treated as not prepared, never as an aktiebolag.
+ * `companyId` is the report's company, whose own K3 switch is read (null: the
+ * release flags alone).
  */
 export function getAnnualReportCapabilities(
   entityType: string,
   framework: AnnualReportFramework,
   eligibility?: AnnualReportEligibilityResult,
+  companyId: string | null = null,
 ): AnnualReportCapabilities {
   const releaseGateOpen = flagEnabled(process.env.NEXT_PUBLIC_BOLAGSVERKET_FILING_ENABLED)
   const formPrepared = isEntityType(entityType) && preparesArsredovisning(entityType)
@@ -50,15 +53,21 @@ export function getAnnualReportCapabilities(
   // ekonomisk förening) files the PDF package on paper.
   const formHasTaxonomy = formPrepared && supportsIxbrl(entityType)
   // K3 joins only behind its own default-off flag (NEXT_PUBLIC_K3_IXBRL_ENABLED,
-  // lib/bokslut/ixbrl/k3-release.ts), on top of the release gate below.
-  const frameworkHasDocument = framework === 'k2' || (framework === 'k3' && k3IxbrlEnabled())
+  // lib/bokslut/ixbrl/k3-release.ts) or the company's K3 switch, for a form
+  // the K3 document is built for, on top of the release gate below.
+  const frameworkHasDocument =
+    framework === 'k2' || (framework === 'k3' && k3IxbrlEnabledFor(entityType, companyId))
   const ixbrlEnabled = formHasTaxonomy && frameworkHasDocument
+  // Direct filing of K3 reads the release flags alone: the company's K3
+  // switch builds and offers the document but never files it.
+  const filingDocument = ixbrlEnabled && (framework === 'k2' || k3IxbrlReleased())
   const eligible = eligibility?.digital_filing_eligible ?? false
-  // K3 goes on paper once its release flag is on, and only for the form its
-  // document is built for, the aktiebolag (k3-release.ts): a
-  // bostadsrättsförening's or ekonomisk förening's K3 document is not finished.
+  // K3 goes on paper once its release flag (or the company's K3 switch) is
+  // on, and only for the form its document is built for, the aktiebolag
+  // (k3-release.ts): a bostadsrättsförening's or ekonomisk förening's K3
+  // document is not finished.
   const k3FormSupported = formPrepared && k3DocumentCoversForm(entityType)
-  const paperEnabled = formPrepared && (framework === 'k2' || k3ArsredovisningReleasedFor(entityType))
+  const paperEnabled = formPrepared && (framework === 'k2' || k3ArsredovisningReleasedFor(entityType, companyId))
   return {
     paper: {
       enabled: paperEnabled,
@@ -82,13 +91,13 @@ export function getAnnualReportCapabilities(
             : 'Accounted skapar ännu inget iXBRL-dokument för K3-årsredovisningar.',
     },
     connected_filing: {
-      enabled: releaseGateOpen && ixbrlEnabled && eligible,
+      enabled: releaseGateOpen && filingDocument && eligible,
       release_gate_open: releaseGateOpen,
       reason: !releaseGateOpen
         ? 'Direktinlämning öppnas först efter avtal, certifikat och godkänd acceptanstest.'
         : !formPrepared
           ? FORM_NOT_PREPARED_REASON
-          : !ixbrlEnabled
+          : !filingDocument
             ? !formHasTaxonomy
               ? 'Direktinlämning stöds ännu endast för aktiebolag.'
               : 'Direktinlämning av K3-årsredovisningar är ännu inte öppnad.'

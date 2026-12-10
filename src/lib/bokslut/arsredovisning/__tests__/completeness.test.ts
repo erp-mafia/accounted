@@ -319,6 +319,27 @@ describe('validateAnnualReportCompleteness', () => {
       expect(validateAnnualReportCompleteness(k3Value()).issues.map((issue) => issue.code)).toContain('AR-K3-DRAFT-ONLY')
     })
 
+    it('drops it, with the flag off, for the company the K3 switch names (the profile\'s company) and no other', () => {
+      vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', '')
+      vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', 'company-1')
+      const switched = validateAnnualReportCompleteness(k3Value())
+      expect(switched.issues.map((issue) => issue.code)).not.toContain('AR-K3-DRAFT-ONLY')
+      expect(switched.ok).toBe(true)
+
+      const other = k3Value()
+      other.profile = { ...other.profile, company_id: 'company-2' }
+      expect(validateAnnualReportCompleteness(other).issues.map((issue) => issue.code)).toContain('AR-K3-DRAFT-ONLY')
+    })
+
+    it('keeps it for a switched-on förening, whose K3 document is not built', () => {
+      vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', '')
+      vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', 'company-1')
+      const value = k3Value()
+      value.report.company = { ...value.report.company, entity_type: 'ekonomisk_forening' }
+      const issue = validateAnnualReportCompleteness(value).issues.find((item) => item.code === 'AR-K3-DRAFT-ONLY')
+      expect(issue?.message).toContain('byggt för aktiebolag')
+    })
+
     it('blocks an open disclosure requirement and a report the matrix never saw', () => {
       vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', 'true')
       const value = k3Value()

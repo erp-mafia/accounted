@@ -36,7 +36,7 @@ import {
   type CanonicalAnnualReport,
 } from './compliance-types'
 import { buildIxbrlInput, type BuildIxbrlOptions } from '@/lib/bokslut/ixbrl/build-input'
-import { k3IxbrlEnabled } from '@/lib/bokslut/ixbrl/k3-release'
+import { k3IxbrlEnabledFor } from '@/lib/bokslut/ixbrl/k3-release'
 import { resolveMedelantalAnstallda } from '@/lib/salary/medelantal'
 import { getMedelantalOverride } from './narrative-service'
 
@@ -315,8 +315,9 @@ export async function buildCanonicalAnnualReport(
   applyCashFlowOmission(report, eligibility, metrics, profile)
   if (report.accounting_framework === 'k3') {
     // Released only for the form the K3 document is built for (the
-    // aktiebolag): any other form's K3 document stays watermarked.
-    report.k3_release = k3ArsredovisningReleasedFor(report.company.entity_type) ? 'final' : 'review_draft'
+    // aktiebolag): any other form's K3 document stays watermarked. The
+    // release flag or the company's own K3 switch releases it.
+    report.k3_release = k3ArsredovisningReleasedFor(report.company.entity_type, companyId) ? 'final' : 'review_draft'
     if (k3 && firstYear) applyK3Disclosures(report, k3, eligibility, profile, firstYear)
   }
   const disclosures = disclosureState(report)
@@ -331,9 +332,12 @@ export async function buildCanonicalAnnualReport(
   })
 
   let ixbrl = null
-  // K3 gets its iXBRL input only while the K3 document is switched on
-  // (lib/bokslut/ixbrl/k3-release.ts); off, a K3 version freezes no iXBRL.
-  const ixbrlFramework = report.accounting_framework === 'k2' || k3IxbrlEnabled()
+  // K3 gets its iXBRL input only while the K3 document is switched on for
+  // the company, and for a form it is built for
+  // (lib/bokslut/ixbrl/k3-release.ts); otherwise a K3 version freezes no
+  // iXBRL.
+  const ixbrlFramework =
+    report.accounting_framework === 'k2' || k3IxbrlEnabledFor(report.company.entity_type, companyId)
   if (ixbrlFramework && options.includeIxbrl !== false) {
     ixbrl = await buildIxbrlInput(supabase, companyId, fiscalPeriodId, {
       undertecknare: options.undertecknare,

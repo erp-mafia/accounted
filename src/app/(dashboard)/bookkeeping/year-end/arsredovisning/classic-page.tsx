@@ -1148,6 +1148,7 @@ export default function ArsredovisningPage() {
         periodStart={data.fiscal_period.period_start}
         periodEnd={data.fiscal_period.period_end}
         framework={data.accounting_framework}
+        k3Release={data.k3_release}
         hasUnsavedNarrative={hasUnsavedNarrative}
         narrativeRevision={narrativeRevision}
         refreshKey={complianceRefresh}

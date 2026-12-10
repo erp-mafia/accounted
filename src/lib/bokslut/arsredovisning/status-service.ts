@@ -216,7 +216,7 @@ export async function getArsredovisningStatus(
       ? { signing_request_id: latestRequest.signing_request_id, status: latestRequest.state, expires_at: latestRequest.expires_at }
       : null
     const digitalFilingEligible = Boolean(model.eligibility.digital_filing_eligible)
-    const connectedFiling = getAnnualReportCapabilities(model.entity_type, model.report.accounting_framework, model.eligibility).connected_filing
+    const connectedFiling = getAnnualReportCapabilities(model.entity_type, model.report.accounting_framework, model.eligibility, model.company_id).connected_filing
 
     const next = arsredovisningNextStep({
       workflow,

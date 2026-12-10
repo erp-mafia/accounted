@@ -10,6 +10,8 @@ import { isAgentsPageEnabled } from '@/lib/agent-skills/flag'
 import { isSupportAssistantEnabled } from '@/lib/agent/support/rollout'
 import { arkivBrainRollout, isArkivBrainEnabled, isArkivSectionEnabled } from '@/lib/arkiv/flag'
 import { bankFeedPilotAdmits, reachesUncoveredBanks } from '@/lib/bank-feed/door'
+import { k3ArsredovisningEnabled } from '@/lib/bokslut/arsredovisning/k3-release'
+import { k3IxbrlEnabled } from '@/lib/bokslut/ixbrl/k3-release'
 import { isPilotCompany, readCollectionsEnv } from '@/lib/collections/flags'
 import { isDigitalMailboxEnabled } from '@/lib/digital-mailboxes/providers'
 import { isAgentPictureEnabled } from '@/lib/env/agent-picture-switch'
@@ -57,6 +59,7 @@ beforeEach(() => {
     'SIGNING_ENABLED', 'SIGNING_ARSREDOVISNING_ENABLED', 'OPENPAYMENTS_COMPANY_IDS', 'OPENPAYMENTS_CROSS_BORDER_COMPANY_IDS',
     'OPENPAYMENTS_READING_COMPANY_IDS', 'OPENPAYMENTS_UNCOVERED_PILOT_COMPANY_IDS', 'COLLECTIONS_PILOT_COMPANIES',
     'QUESTION_REPLY_READER_COMPANY_IDS', 'ANNUAL_REPORT_FLOW_COMPANY_IDS', 'NEXT_PUBLIC_SELF_HOSTED',
+    'K3_ARSREDOVISNING_COMPANY_IDS', 'NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', 'NEXT_PUBLIC_K3_IXBRL_ENABLED',
   ]) {
     vi.stubEnv(name, '')
   }
@@ -89,6 +92,8 @@ const simple: Array<[CompanyFeatureKey, (companyId: string) => boolean]> = [
   ['digital_mailbox', (id) => isDigitalMailboxEnabled(id)],
   ['signing', (id) => signingEnabledFor(id)],
   ['annual_report_flow', (id) => isAnnualReportFlowEnabled(id)],
+  ['k3_arsredovisning', (id) => k3ArsredovisningEnabled(id)],
+  ['k3_arsredovisning', (id) => k3IxbrlEnabled(id)],
   ['open_payments_cross_border', (id) => crossBorderPaymentsAdmitted(id)],
   ['open_payments_uncovered_banks', (id) => reachesUncoveredBanks(id)],
   ['open_payments_reading', (id) => bankFeedPilotAdmits(id) === 'yes'],

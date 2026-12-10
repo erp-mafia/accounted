@@ -601,6 +601,43 @@ describe('annual report profile and version enforcement', () => {
     ).rejects.toThrow()
   })
 
+  // The Bolagsverket first-filing notice takes a version's framework only
+  // once finalized_at is set (first-filing-notice.ts): a member can neither
+  // write a locked version nor lock a draft of their own.
+  it('lets no member write a locked version or set finalized_at on a draft', async () => {
+    const owner = await seedCompany()
+    await expect(
+      withUserContext(owner.userId, (client) =>
+        client.query(
+          `INSERT INTO public.annual_report_versions
+             (company_id, fiscal_period_id, user_id, version_number, schema_version, framework, status,
+              report_data, content_hash, taxonomy_version, entry_point, finalized_at, finalized_by)
+           VALUES ($1, $2, $3, 1, '1.0', 'k3', 'ready_for_signature', '{}'::jsonb, $4,
+                   '2021-10-31', 'k3-ab-risbs-2021-10-31', now(), $3)`,
+          [owner.companyId, owner.fiscalPeriodId, owner.userId, 'f'.repeat(64)],
+        ),
+      ),
+    ).rejects.toThrow(/row-level security/i)
+
+    const draft = await createVersion(owner)
+    for (const set of [
+      `finalized_at = now()`,
+      `status = 'ready_for_signature', finalized_at = now(), finalized_by = auth.uid()`,
+      `status = 'signed', finalized_at = now()`,
+    ]) {
+      await expect(
+        withUserContext(owner.userId, (client) =>
+          client.query(`UPDATE public.annual_report_versions SET ${set} WHERE id = $1`, [draft.rows[0].id]),
+        ),
+      ).rejects.toThrow()
+    }
+    const after = await getPool().query<{ status: string; finalized_at: string | null }>(
+      `SELECT status, finalized_at FROM public.annual_report_versions WHERE id = $1`,
+      [draft.rows[0].id],
+    )
+    expect(after.rows[0]).toEqual({ status: 'draft', finalized_at: null })
+  })
+
   it('requires version-bound signature evidence and freezes signed rows', async () => {
     const owner = await seedCompany()
     const signatureId = randomUUID()

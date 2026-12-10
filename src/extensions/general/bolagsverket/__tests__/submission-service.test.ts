@@ -538,6 +538,40 @@ describe('submitArsredovisning', () => {
     }
   })
 
+  it('does not file a K3 version for a company its own K3 switch names while the K3 flags are off', async () => {
+    vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', '')
+    vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', '')
+    vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', submitParams.companyId)
+    try {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: { org_number: '556000-1111' }, error: null })
+      enqueue({
+        data: {
+          id: 'version-k3',
+          status: 'signed',
+          ixbrl_data: makeK3Input(),
+          entry_point: 'k3-ab-risbs-2021-10-31',
+          taxonomy_version: '2021-10-31',
+          // Eligible as if frozen so: the kill switch still holds.
+          validation_summary: eligibleValidation,
+        },
+        error: null,
+      })
+      const client = makeClientMock()
+      await expect(
+        submitArsredovisning(
+          { supabase: supabase as never, client, appUrl: 'https://app.test', log: makeLog() },
+          submitParams,
+        ),
+      ).rejects.toMatchObject({ code: 'BOLAGSVERKET_K3_FILING_CLOSED', details: { annual_report_version_id: 'version-k3' } })
+      const mock = client as unknown as Record<string, ReturnType<typeof vi.fn>>
+      expect(mock.kontrollera).not.toHaveBeenCalled()
+      expect(mock.lamnaIn).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('requires the certificate signer to match the immutable version', async () => {
     const { supabase } = makeRecordingSupabase([
       { data: { org_number: '5560001111' } },
@@ -779,6 +813,9 @@ describe('submitArsredovisning', () => {
         companyId: submitParams.companyId,
         handlingTyp: 'arsredovisning_komplett',
         idnummer: '49679',
+        // The version it files picks the framework's notice (first-filing-notice.ts).
+        fiscalPeriodId: 'period-1',
+        annualReportVersionId: 'version-1',
       }),
       expect.anything(),
     )
@@ -955,7 +992,7 @@ describe('the revisor package: kompletteras and the separate revisionsberättels
   it("uploads the revisor's file as revisionsberattelse, signed by the revisor, archived first", async () => {
     const { supabase, updates, inserts } = makeRecordingSupabase([
       { data: { org_number: '5560001111' } },
-      { data: [{ id: 'sub-ar', annual_report_version_id: 'version-1', status: 'inkommen' }] },
+      { data: [{ id: 'sub-ar', annual_report_version_id: 'version-1', status: 'inkommen', entry_point: 'k3-ab-risbs-2021-10-31' }] },
       { data: [] }, // no open revisionsberättelse
       {}, // Arelle validation run
       { data: { id: 'acc-1' } },
@@ -993,6 +1030,20 @@ describe('the revisor package: kompletteras and the separate revisionsberättels
       status: 'passed',
       artifact_hash: createHash('sha256').update(RB_XHTML).digest('hex'),
     })
+    // The notice gets the version the årsredovisning row names, never the
+    // row's own entry point: a company member may write that row, so the
+    // notice reads the version and takes its framework only once the server
+    // locked it (first-filing-notice.ts).
+    expect(noticeFirstProdFiling).toHaveBeenCalledWith(
+      expect.objectContaining({
+        submissionId: 'sub-rb',
+        handlingTyp: 'revisionsberattelse',
+        fiscalPeriodId: 'period-1',
+        annualReportVersionId: 'version-1',
+      }),
+      expect.anything(),
+    )
+    expect(vi.mocked(noticeFirstProdFiling).mock.calls[0][0]).not.toHaveProperty('entryPoint')
   })
 
   it.each([
