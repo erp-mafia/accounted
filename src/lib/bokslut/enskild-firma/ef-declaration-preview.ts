@@ -13,6 +13,7 @@ import {
   type EfFondState,
 } from './periodiseringsfond-ef'
 import { calculateExpansionsfondChange } from './expansionsfond-calculator'
+import { calculatePensionssparande } from './pensionssparande-calculator'
 import type { EfDeclarationItem, EfNeRutor, EfOvrigUppgift } from './types'
 
 export interface EfDeclarationPreviewInput {
@@ -42,6 +43,12 @@ export interface EfDeclarationPreviewInput {
   expansionsfondExistingBalance?: number
   expansionsfondDesiredChange?: number
   /**
+   * NE R38: egna pensionspremier eller inbetalning på pensionssparkonto, as
+   * the owner paid them. Booked as an eget uttag, so the books cannot give
+   * it. R39 is 24,26 % of it; neither is allowed for passive verksamhet.
+   */
+  pensionPremiums?: number
+  /**
    * The company's legal form when the caller already resolved it (the
    * readiness aggregator); saves the companies read. Never a guess: an
    * invalid hint falls back to companies.entity_type.
@@ -66,7 +73,7 @@ export class EfDeclarationNotApplicableError extends Error {
 }
 
 export interface EfDeclarationFigures {
-  /** The cards, in the order of the form: R30/R31, R32, R34, R36/R37, R43. */
+  /** The cards, in the order of the form: R30/R31, R32, R34, R36/R37, R38, R43. */
   items: EfDeclarationItem[]
   /**
    * Every earlier fund the caller entered, oldest first, with its last year
@@ -74,7 +81,7 @@ export interface EfDeclarationFigures {
    * `items`; an `optional` one stays unless the owner chooses otherwise.
    */
   pfondFonder: EfFondState[]
-  /** NE-bilaga sida 2 from R29 to R43, whole kronor. */
+  /** NE-bilaga sida 2 from R12 to R43, whole kronor. */
   rutor: EfNeRutor
   /** The Övriga uppgifter the form asks for in this case (its footnotes 4 and 5). */
   ovrigaUppgifter: EfOvrigUppgift[]
@@ -138,6 +145,7 @@ function mandatoryAteforing(fonder: EfExistingFond[], fiscalYear: number): EfDec
  *   R32 återföring of earlier periodiseringsfonder
  *   R33 = R29 - R30 + R31 + R32; R34 at most 30 % of R33
  *   R35 = R33 - R34; R36 at most R35 and the 125,94 % room, R37 minskning
+ *   R38 the owner's pension savings, R39 24,26 % of R38
  *   R42 = R35 - R36 + R37 - R38 - R39 + R40 - R41; R43 a schablon of R42
  */
 export function buildEfDeclarationFigures(
@@ -202,9 +210,13 @@ export function buildEfDeclarationFigures(
   if (expansionsfond.item) items.push(expansionsfond.item)
   const { r36, r37 } = expansionsfond
 
+  const pension = calculatePensionssparande({ amount: input.pensionPremiums, category: input.category })
+  if (pension.item) items.push(pension.item)
+  const { r38, r39 } = pension
+
   const r40 = Math.max(0, truncateToWholeKronor(input.priorYearSchablonavdrag ?? 0))
   const r41 = truncateToWholeKronor(input.priorYearActualCharged ?? 0)
-  const r42 = r35 - r36 + r37 + r40 - r41
+  const r42 = r35 - r36 + r37 - r38 - r39 + r40 - r41
   const egenavgifter = calculateEgenavgifter({ surplusBeforeEgenavgifter: r42, category: input.category })
   items.push(egenavgifter)
   const r43 = egenavgifter.amount
@@ -236,7 +248,7 @@ export function buildEfDeclarationFigures(
   return {
     items,
     pfondFonder: classifyEfPfonder(fonder, fiscalYear),
-    rutor: { R12: r12, R13: r13, R14: r14, R29: r29, R30: r30, R31: r31, R32: r32, R33: r33, R34: r34, R35: r35, R36: r36, R37: r37, R40: r40, R41: r41, R42: r42, R43: r43 },
+    rutor: { R12: r12, R13: r13, R14: r14, R29: r29, R30: r30, R31: r31, R32: r32, R33: r33, R34: r34, R35: r35, R36: r36, R37: r37, R38: r38, R39: r39, R40: r40, R41: r41, R42: r42, R43: r43 },
     ovrigaUppgifter,
     warnings,
   }

@@ -5193,6 +5193,7 @@ export const EfDeclarationPreviewQuerySchema = z.object({
   pfondExistingFonder: emptyStringAsUndefined(efPfondFonderParam),
   expansionsfondExistingBalance: emptyStringAsUndefined(z.coerce.number().nonnegative()),
   expansionsfondDesiredChange: emptyStringAsUndefined(z.coerce.number()),
+  pensionPremiums: emptyStringAsUndefined(z.coerce.number().nonnegative()),
 })
 
 /** Semesterskuld: as of a fiscal period's end (period_id) or Dec 31 of `year`. */

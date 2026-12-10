@@ -13,6 +13,7 @@ export type EfDeclarationKind =
   | 'periodiseringsfond_ateforing'
   | 'expansionsfond_avsattning'
   | 'expansionsfond_ateforing'
+  | 'pensionssparande'
 
 export interface EfDeclarationItem {
   kind: EfDeclarationKind
@@ -37,7 +38,8 @@ export interface EfDeclarationItem {
  * R33 = R29 - R30 + R31 + R32, R35 = R33 - R34,
  * R42 = R35 - R36 + R37 - R38 - R39 + R40 - R41. R12 is the booked result
  * (R11); R13 and R14 are read from the BAS accounts the chart names as not
- * deductible and not taxable; R15-R28 and R38-R39 are not computed (0).
+ * deductible and not taxable; R38 is the owner's own pension savings, R39
+ * 24,26 % of it; R15-R28 are not computed (0).
  */
 export interface EfNeRutor {
   /** Bokfört resultat, carried over from R11. */
@@ -55,6 +57,10 @@ export interface EfNeRutor {
   R35: number
   R36: number
   R37: number
+  /** Egna pensionspremier eller inbetalning på pensionssparkonto (the owner's figure). */
+  R38: number
+  /** Särskild löneskatt på pensionssparavdrag i R38: 24,26 % of R38. */
+  R39: number
   R40: number
   R41: number
   R42: number
@@ -70,6 +76,12 @@ export const EF_NE_BOOKED_ROWS: ReadonlyArray<{ ruta: 'R12' | 'R13' | 'R14'; lab
   { ruta: 'R12', label: 'Bokfört resultat', sum: true },
   { ruta: 'R13', label: 'Bokförda kostnader som inte ska dras av' },
   { ruta: 'R14', label: 'Bokförda intäkter som inte ska tas upp' },
+]
+
+/** R38 and R39 as the form names them (SKV 2161), Swedish in every locale. */
+export const EF_NE_PENSION_ROWS: ReadonlyArray<{ ruta: 'R38' | 'R39'; label: string }> = [
+  { ruta: 'R38', label: 'Egna pensionspremier eller inbetalning på pensionssparkonto som dras av i näringsverksamheten' },
+  { ruta: 'R39', label: 'Särskild löneskatt på pensionssparavdrag i R38' },
 ]
 
 /**

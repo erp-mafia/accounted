@@ -39,6 +39,8 @@ export const NeDeclarationInputsSchema = z
       .optional(),
     expansionsfondExistingBalance: z.number().finite().nonnegative().optional(),
     expansionsfondDesiredChange: z.number().finite().optional(),
+    /** NE R38, the owner's own pension savings: this year's figure, never carried. */
+    pensionPremiums: z.number().finite().nonnegative().optional(),
   })
   .strict()
 

@@ -30748,7 +30748,7 @@ export const tools: McpTool[] = [
     keywords: ['ne-bilaga', 'enskild firma', 'inkomstdeklaration'],
     title: 'Preview EF Declaration (NE-bilaga)',
     description:
-      'Read-only EF declaration preview: egenavgifter schablonavdrag, räntefördelning, periodiseringsfond, expansionsfond. All declaration-only, never booked.',
+      'EF declaration preview: egenavgifter schablonavdrag, räntefördelning, periodiseringsfond, expansionsfond, pensionssparavdrag. Never booked.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -30757,7 +30757,7 @@ export const tools: McpTool[] = [
         category: {
           type: 'string',
           enum: ['full', 'pensioner', 'passive'],
-          description: 'Egenavgifter category: defaults to "full"',
+          description: 'Egenavgifter category, default full',
         },
         kapitalunderlag: { type: 'number', description: 'Räntefördelning, SKV 2196 incl. sparat belopp' },
         sparat_fordelningsbelopp: { type: 'number', minimum: 0 },
@@ -30769,7 +30769,7 @@ export const tools: McpTool[] = [
           type: 'array',
           maxItems: 10,
           description:
-            'Earlier periodiseringsfonder (NE R34 per avsättningsår), from the owner: an enskild firma never books them. A fund in its sixth year is återförd (R32); pfondFonder lists the rest.',
+            'Earlier periodiseringsfonder (NE R34 per avsättningsår); an enskild firma never books them. A sixth-year fund is återförd (R32); pfondFonder lists the rest.',
           items: {
             type: 'object',
             additionalProperties: false,
@@ -30782,6 +30782,7 @@ export const tools: McpTool[] = [
         },
         expansionsfond_existing_balance: { type: 'number' },
         expansionsfond_desired_change: { type: 'number' },
+        pension_premiums: { type: 'number', minimum: 0 },
       },
       required: ['fiscal_period_id'],
     },
@@ -30807,6 +30808,7 @@ export const tools: McpTool[] = [
           : undefined,
         expansionsfondExistingBalance: args.expansionsfond_existing_balance as number | undefined,
         expansionsfondDesiredChange: args.expansionsfond_desired_change as number | undefined,
+        pensionPremiums: args.pension_premiums as number | undefined,
       })
     },
   },

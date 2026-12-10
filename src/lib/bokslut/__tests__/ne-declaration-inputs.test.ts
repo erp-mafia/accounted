@@ -23,7 +23,7 @@ import {
   saveNeDeclarationInputs,
 } from '../enskild-firma/declaration-inputs'
 
-const RUTOR = { R12: 300_000, R13: 0, R14: 0, R29: 300_000, R30: 0, R31: 0, R32: 20_000, R33: 320_000, R34: 50_000, R35: 270_000, R36: 30_000, R37: 0, R40: 55_000, R41: 60_000, R42: 235_000, R43: 58_750 }
+const RUTOR = { R12: 300_000, R13: 0, R14: 0, R29: 300_000, R30: 0, R31: 0, R32: 20_000, R33: 320_000, R34: 50_000, R35: 270_000, R36: 30_000, R37: 0, R38: 0, R39: 0, R40: 55_000, R41: 60_000, R42: 235_000, R43: 58_750 }
 
 function preview(over: Partial<EfDeclarationPreview> = {}): EfDeclarationPreview {
   return {
@@ -65,9 +65,9 @@ describe('carriedInputs: what last year hands on', () => {
     })
   })
 
-  it('carries nothing that last year did not have, and never R41 or a kapitalunderlag', () => {
+  it('carries nothing that last year did not have, and never R41, R38 or a kapitalunderlag', () => {
     const carried = carriedInputs(
-      {},
+      { pensionPremiums: 50_000 },
       preview({ pfondFonder: [], rutor: { ...RUTOR, R34: 0, R36: 0, R43: 0 }, ovrigaUppgifter: [] }),
       2024,
     )
