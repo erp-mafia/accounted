@@ -54,6 +54,12 @@ const k3FirstYearMock = vi.fn()
 vi.mock('@/lib/bokslut/arsredovisning/k3-first-year', () => ({
   loadK3FirstYearTransition: (...args: unknown[]) => k3FirstYearMock(...args),
 }))
+// What the K3 årsredovisning would refuse in the year's deferred tax, read
+// in the database (covered in k3-first-year-deferred-tax.test.ts).
+const k3DeferredTaxMock = vi.fn()
+vi.mock('@/lib/bokslut/arsredovisning/k3-deferred-tax', () => ({
+  loadK3DeferredTaxRefusals: (...args: unknown[]) => k3DeferredTaxMock(...args),
+}))
 
 import { buildBokslutReadinessReport } from '../readiness-aggregator'
 import { computeEfDeclarationPreview } from '@/lib/bokslut/enskild-firma/ef-declaration-preview'
@@ -61,7 +67,8 @@ import { validateYearEndReadiness } from '@/lib/core/bookkeeping/year-end-servic
 import { getReconciliationStatus } from '@/lib/reconciliation/bank-reconciliation'
 import { generateARReconciliation } from '@/lib/reports/ar-reconciliation'
 import { generateReconciliation as generateAPReconciliation } from '@/lib/reports/supplier-reconciliation'
-import { k3TransitionIssue } from '@/lib/bokslut/arsredovisning/eligibility'
+import { k3DeferredTaxIssues, k3TransitionIssue } from '@/lib/bokslut/arsredovisning/eligibility'
+import type { K3DeferredTaxState } from '@/lib/bokslut/arsredovisning/k3-deferred-tax'
 import type { K3TransitionForYear } from '@/lib/bokslut/k3-transition/transition-service'
 
 const CASH_ACCOUNT_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
@@ -194,6 +201,7 @@ beforeEach(() => {
   vi.mocked(generateAPReconciliation).mockResolvedValue(AP_CLEAN)
   frameworkMock.mockResolvedValue('k2')
   k3FirstYearMock.mockResolvedValue({ firstYear: 'not_first', transition: null, issue: null })
+  k3DeferredTaxMock.mockResolvedValue([])
 })
 
 describe('buildBokslutReadinessReport', () => {
@@ -852,6 +860,79 @@ describe('buildBokslutReadinessReport: the transition to K3', () => {
     expect(k3FirstYearMock).not.toHaveBeenCalled()
 
     k3FirstYearMock.mockRejectedValueOnce(new Error('down'))
+    const failed = await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1')
+    expect(reminderOf(failed)).toBeUndefined()
+    expect(failed.ready).toBe(true)
+  })
+})
+
+describe('buildBokslutReadinessReport: the deferred tax of a K3 year', () => {
+  const supabase = (period: typeof PERIOD = PERIOD) =>
+    makeSupabase({ period: { data: period, error: null }, settings: { data: { entity_type: 'aktiebolag' }, error: null } })
+  // The decision as the årsredovisning reads it (eligibility.ts): the
+  // transition's 20 600 kr on 2240 and no inputs saved for the year.
+  const notComputed: K3DeferredTaxState = {
+    balanceSheet: { liability: 20_600, asset: 0 },
+    basis: 'none',
+    computed: 0,
+    access: { lockedThrough: null, year: null },
+    withoutTaxPlan: [],
+    laterTaxPlan: [],
+  }
+  const refusalsOf = (deferredTax: K3DeferredTaxState) =>
+    k3DeferredTaxIssues({ has_other_temporary_differences: false }, { deferredTax, temporaryDifferenceHints: [] })
+  const reminderOf = (report: Awaited<ReturnType<typeof buildBokslutReadinessReport>>) =>
+    report.reminders.find((r) => r.code === 'k3_deferred_tax')
+
+  beforeEach(() => {
+    vi.mocked(validateYearEndReadiness).mockResolvedValue(baseValidation())
+    vi.mocked(getReconciliationStatus).mockResolvedValue(RECON_CLEAN as never)
+    listAccountsMock.mockResolvedValue([])
+    frameworkMock.mockResolvedValue('k3')
+  })
+
+  it('warns after the transition with what the årsredovisning would refuse and how the step answers it, reading the framework once', async () => {
+    const [refusal] = refusalsOf(notComputed)
+    k3FirstYearMock.mockResolvedValueOnce({ firstYear: 'after_k2', transition: null, issue: k3TransitionIssue(null) })
+    k3DeferredTaxMock.mockResolvedValueOnce([refusal])
+
+    const report = await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1')
+
+    expect(report.reminders.map((r) => r.code).slice(0, 2)).toEqual(['k3_transition_missing', 'k3_deferred_tax'])
+    expect(reminderOf(report)).toEqual({
+      code: 'k3_deferred_tax',
+      severity: 'warning',
+      message: `${refusal.message} ${refusal.remediation} Gör det innan räkenskapsåret stängs: årsredovisningen enligt K3 kräver det.`,
+    })
+    expect(refusal.code).toBe('AR-K3-DEFERRED-TAX-NOT-COMPUTED')
+    expect(reminderOf(report)?.message).toMatch(/under Uppskjuten skatt i steget Dispositioner/)
+    expect(k3DeferredTaxMock).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      expect.objectContaining({ id: 'fp-1', period_start: PERIOD.period_start, period_end: PERIOD.period_end }),
+    )
+    expect(frameworkMock).toHaveBeenCalledTimes(1)
+    // A warning, never a blocker.
+    expect(report.ready).toBe(true)
+    expect(report.blockers).toEqual([])
+  })
+
+  it('stays silent when nothing would be refused, reads nothing for a K2 year or a closed year, and a failed read costs only the reminder', async () => {
+    expect(reminderOf(await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1'))).toBeUndefined()
+
+    k3DeferredTaxMock.mockClear()
+    k3DeferredTaxMock.mockResolvedValue(refusalsOf(notComputed))
+    frameworkMock.mockResolvedValueOnce('k2')
+    expect(reminderOf(await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1'))).toBeUndefined()
+    expect(k3DeferredTaxMock).not.toHaveBeenCalled()
+
+    const closed = await buildBokslutReadinessReport(supabase({ ...PERIOD, is_closed: true }), 'company-1', 'user-1', 'fp-1')
+    expect(reminderOf(closed)).toBeUndefined()
+    const locked = await buildBokslutReadinessReport(supabase({ ...PERIOD, locked_at: '2026-03-01T00:00:00Z' } as never), 'company-1', 'user-1', 'fp-1')
+    expect(reminderOf(locked)).toBeUndefined()
+    expect(k3DeferredTaxMock).not.toHaveBeenCalled()
+
+    k3DeferredTaxMock.mockRejectedValueOnce(new Error('down'))
     const failed = await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1')
     expect(reminderOf(failed)).toBeUndefined()
     expect(failed.ready).toBe(true)

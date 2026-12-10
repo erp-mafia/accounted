@@ -465,12 +465,14 @@ function throughTheStep(
  * step now, the way out names each gate and who opens it. An unanswered
  * question stays a blocker, with the hints to check. Without the K3 inputs
  * only the profile is read: AR-K3-FIRST-YEAR-UNKNOWN already fails the year
- * closed.
+ * closed. A first K3 year after K2 is held the same way: its balance sheet
+ * carries the transition's opening deferred tax as well, which the step
+ * measures the year's change from (k3-deferred-tax.ts).
  */
 function deferredTaxIssues(
   issues: AnnualReportComplianceIssue[],
-  profile: AnnualReportProfile,
-  k3: K3ScopeInput | undefined,
+  profile: Pick<AnnualReportProfile, 'has_other_temporary_differences'>,
+  k3: Pick<K3ScopeInput, 'deferredTax' | 'temporaryDifferenceHints'> | undefined,
 ): void {
   const deferredTax = k3?.deferredTax
   const yes = profile.has_other_temporary_differences === true
@@ -547,6 +549,21 @@ function deferredTaxIssues(
       ),
     )
   }
+}
+
+/**
+ * The K3 årsredovisning's findings on the year's uppskjuten skatt
+ * (deferredTaxIssues), as a list: the one decision behind them. The
+ * årsredovisning blocks on it (k3ScopeIssues) and the bokslut warns on it
+ * before the close (k3-deferred-tax.ts, loadK3DeferredTaxRefusals).
+ */
+export function k3DeferredTaxIssues(
+  profile: Pick<AnnualReportProfile, 'has_other_temporary_differences'>,
+  k3: Pick<K3ScopeInput, 'deferredTax' | 'temporaryDifferenceHints'>,
+): AnnualReportComplianceIssue[] {
+  const issues: AnnualReportComplianceIssue[] = []
+  deferredTaxIssues(issues, profile, k3)
+  return issues
 }
 
 /**

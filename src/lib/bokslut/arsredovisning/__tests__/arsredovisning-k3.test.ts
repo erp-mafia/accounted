@@ -3407,21 +3407,24 @@ describe('buildArsredovisningData: comparison year never closed in the books (cr
       source_id: null,
       reverses_id: null,
       correction_of_id: null,
+      // An adjustment of 12 500 kr with its opening deferred tax on 2240
+      // (20,6 %, 2 575 kr), so 9 925 kr reaches equity (K3 35.11).
       lines: [
         { id: 'l5', account_number: '1790', debit_amount: 12_500, credit_amount: 0 },
-        { id: 'l6', account_number: '2091', debit_amount: 0, credit_amount: 12_500 },
+        { id: 'l6', account_number: '2091', debit_amount: 0, credit_amount: 9_925 },
+        { id: 'l7', account_number: '2240', debit_amount: 0, credit_amount: 2_575 },
       ],
     }
     const equityEntries = [...EQUITY_ENTRIES, transitionVoucher]
     const row = {
       id: 'transition-1',
       fiscal_period_id: 'fp1',
-      deferred_tax_relief: true,
+      deferred_tax_relief: false,
       relief_rules: ['35.22'],
       changed_principles: 'Byggnader skrivs av per komponent.',
       journal_entry_id: 'je-k3',
-      opening_deferred_tax: 0,
-      deferred_tax_items: [],
+      opening_deferred_tax: 2_575,
+      deferred_tax_items: [{ kind: 'manual', label: 'Pågående arbeten', carrying_amount: 12_500, tax_value: 0, temporary_difference: 12_500, tax_rate: 0.206, deferred_tax: 2_575 }],
       committed_at: '2025-02-01T00:00:00Z',
       journal_entry: { status: 'posted' },
     }
@@ -3442,7 +3445,7 @@ describe('buildArsredovisningData: comparison year never closed in the books (cr
     const spec = read.data.equity_specification!
     expect(spec.current.unclassified).toEqual([])
     expect(spec.current.posts.find((post) => post.concept === 'BalanseratResultat')?.movements).toMatchObject({
-      andrad_redovisningsprincip: 12_500,
+      andrad_redovisningsprincip: 9_925,
     })
     expect(read.k3?.facts.equityKinds).toContain('andrad_redovisningsprincip')
     expect(read.k3?.facts.transition).toEqual({
@@ -3451,7 +3454,7 @@ describe('buildArsredovisningData: comparison year never closed in the books (cr
       year_name: null,
       committed: true,
       journal_entry_id: 'je-k3',
-      deferred_tax_relief: true,
+      deferred_tax_relief: false,
       relief_rules: ['35.22'],
       changed_principles: 'Byggnader skrivs av per komponent.',
     })
