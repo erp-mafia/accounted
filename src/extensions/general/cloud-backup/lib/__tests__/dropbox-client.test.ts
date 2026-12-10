@@ -288,8 +288,11 @@ describe('a Dropbox upload that never answers, under an execution deadline', () 
           init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true })
         })
     )
+    // Headroom for the upload to reach its request before the deadline: with
+    // 20 ms, a loaded CI runner passed the deadline first, the upload stopped
+    // before asking, and the request count read 0.
     await expect(
-      withExecutionDeadline(Date.now() + 20, 'test', () =>
+      withExecutionDeadline(Date.now() + 1000, 'test', () =>
         uploadDropboxFile('at', '/Bolag/Arkiv 2024.zip', fileOf(new ArrayBuffer(8)))
       )
     ).rejects.toBeInstanceOf(ExecutionBudgetExceeded)
