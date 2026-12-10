@@ -18,6 +18,7 @@
  */
 import { z } from 'zod'
 import { DEFAULT_LIMIT, MAX_LIMIT, decodeDefaultCursor, nextCursorFromPage } from '@/lib/api/v1/pagination'
+import { getActor } from '@/lib/bookkeeping/actor-context'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getCanonicalAppOrigin } from '@/lib/domains/trusted-app-origin'
 import { isoDateSchema } from '@/lib/invariants/zod'
@@ -29,6 +30,7 @@ import {
 } from '@/lib/payments/orders/availability'
 import { PAYMENTS_PAGE_PATH } from '@/lib/payments/orders/page-path'
 import { VERIFICATION_STATES } from '@/lib/payments/orders/verification-state'
+import { isAgentConnection } from '@/lib/auth/api-keys'
 import { agentMayApprove, approvePaymentOrders, bankDayFor, cancelPaymentOrder, unapprovePaymentOrders } from '@/lib/payments/orders/lifecycle'
 import {
   invoiceNumberOf,
@@ -889,6 +891,55 @@ async function orderStatusPreview(ctx: OperationContext, orderIds: string[]): Pr
   }
 }
 
+/**
+ * Whether the request came through an agent connection: the OAuth token an
+ * MCP client holds (credentialActor: mcp_oauth), which reaches REST v1 too;
+ * withApiV1 runs the handler as that actor. Its approval follows the rule of
+ * gnubok_approve_payment_orders: it never confirms an account, and approves
+ * only what agentMayApprove passes. A key a person created for an integration
+ * (api_key) and a service account's key approve as before.
+ */
+function viaAgentConnection(): boolean {
+  return isAgentConnection(getActor())
+}
+
+/** An agent connection's account confirmation, refused before the operation reads or writes anything. */
+function agentConfirmsPayee(orderIds: string[]): OperationOutcome<never> {
+  return {
+    ok: false,
+    code: 'PAYMENT_ORDERS_PAYEE_CONFIRMATION_NEEDS_PERSON',
+    details: { approve_in_app: paymentsPageUrl(orderIds) },
+  }
+}
+
+/** A payment as an agent's approval is checked before it is made (agentApprovalRefusal). */
+type AgentApprovalRow = Pick<
+  PaymentOrderRow,
+  | 'id'
+  | 'status'
+  | 'supplier_invoice_id'
+  | 'payee_check'
+  | 'payee_name'
+  | 'payee_type'
+  | 'payee_bankgiro'
+  | 'payee_plusgiro'
+  | 'payee_clearing'
+  | 'payee_account'
+  | 'payee_iban'
+  | 'payee_source'
+>
+
+/** The payments an agent connection's dry run checks (agentApprovalRefusal). */
+async function readAgentApprovalRows(ctx: OperationContext, orderIds: string[]): Promise<AgentApprovalRow[]> {
+  const { data, error } = await ctx.supabase
+    .from('payment_orders')
+    .select('id, status, supplier_invoice_id, payee_check, payee_name, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_source')
+    .eq('company_id', ctx.companyId)
+    .in('id', orderIds)
+  if (error) throw error
+  return (data ?? []) as AgentApprovalRow[]
+}
+
 export const paymentOrdersApprove = defineOperation({
   id: 'payment-orders.approve',
   kind: 'write',
@@ -901,6 +952,11 @@ export const paymentOrdersApprove = defineOperation({
       'Moves draft orders to approved: the attestation that these invoices are to be paid, from this account, to these payees. ' +
       'An order to an account that is new for the supplier or differs from the supplier card (payee.check new or changed) needs ' +
       'its invoice named in confirmed_payee_invoice_ids: one confirmation per invoice, never one flag for a whole selection. ' +
+      'Only a person confirms an account. With an agent connection\'s token (the OAuth token of an MCP connection, which this API ' +
+      'also takes) the approval follows gnubok_approve_payment_orders: it approves payments to an account paid before (payee.check ' +
+      'known, as a payment in to the skattekonto always is) and nothing else. A payment to a new or changed account, or to an ' +
+      'employee account no salary was paid to yet (payee.check unchecked), is refused, and a request that names ' +
+      'confirmed_payee_invoice_ids is refused before any payment is read or changed. ' +
       'Nothing reaches the bank: signing with BankID happens on the Betalningar page, by a person. All or nothing: a draft that ' +
       'changed meanwhile fails the request. Undo with POST /payment-orders/unapprove. ' +
       'Accounted records the key\'s user as the approver. When the call relays an approval made in your own system (a client ' +
@@ -911,7 +967,9 @@ export const paymentOrdersApprove = defineOperation({
       'your own system (name them in approval_note), before signing in Accounted.',
     doNotUseFor: 'Signing (only a person signs, in Accounted) or preparing (POST /payment-orders).',
     pitfalls: [
-      'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED: details.invoices lists the invoices whose account must be confirmed; resend with them in confirmed_payee_invoice_ids after checking the account.',
+      'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED, with a key a person created: details.orders lists the payments whose account must be confirmed (id, supplier_invoice_id, payee_check new or changed). Resend with their supplier_invoice_id in confirmed_payee_invoice_ids after a person has checked the account; a payment without an invoice (a manual payment) is approved by a person on Betalningar.',
+      'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED, with an agent connection\'s token (an OAuth token, as an MCP client holds), answers as gnubok_approve_payment_orders does: details.orders (payment_order_id, supplier_invoice_id, payee_check) lists the payments to an account no person has confirmed (new, changed or unchecked), details.accounts (payee_account, payee_name, payment_order_ids) groups them by account, and details.approve_in_app is the Betalningar page with them. Stage gnubok_request_payment_approval once per account (a person approves with their own BankID through its link, or under Att göra) or have a person approve them on Betalningar, and approve the rest here without them.',
+      'PAYMENT_ORDERS_PAYEE_CONFIRMATION_NEEDS_PERSON (403): the token is an agent connection\'s and the request named confirmed_payee_invoice_ids. Only a person confirms an account: send the approval without them, as above. A key a person created, and a service account\'s key, approve and confirm as before.',
       'PAYMENT_ORDERS_WRONG_STATUS: an order is no longer a draft (details.orders); reload and select again.',
       'SKATTEKONTO_PAYMENT_DAY_TAKEN: a skattekonto draft whose day passed would move onto a day that already has an open skattekonto payment; cancel it and prepare it again (the amount is added to that day\'s payment).',
       'Over MCP, gnubok_approve_payment_orders stages the same approval for orders to an account paid before (payee.check known) or in to the skattekonto; it never confirms an account. gnubok_request_payment_approval stages the approval of the others, one account per proposal, which only a person gives, with their own BankID or in Accounted.',
@@ -927,7 +985,10 @@ export const paymentOrdersApprove = defineOperation({
       .array(z.string().uuid())
       .max(100)
       .optional()
-      .describe('Supplier invoice ids whose payee account the person checked; required for every order with payee.check new or changed.'),
+      .describe(
+        'Supplier invoice ids whose payee account the person checked; required for every order with payee.check new or changed. ' +
+          'A person\'s key only: an agent connection\'s token is refused (PAYMENT_ORDERS_PAYEE_CONFIRMATION_NEEDS_PERSON).',
+      ),
     approval_note: ApprovalNoteSchema.optional().describe(
       `Who approved in your own system when this call relays their approval, e.g. the person who attested in your portal. One line, at most ${APPROVAL_NOTE_MAX_LENGTH} characters. ` +
         'Kept in each payment\'s history and shown on the Betalningar page; the key\'s user stays the approver on record.',
@@ -942,16 +1003,34 @@ export const paymentOrdersApprove = defineOperation({
     'PAYMENT_ORDER_NOT_FOUND',
     'PAYMENT_ORDERS_WRONG_STATUS',
     'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED',
+    'PAYMENT_ORDERS_PAYEE_CONFIRMATION_NEEDS_PERSON',
     'SKATTEKONTO_PAYMENT_DAY_TAKEN',
   ],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/payment-orders/approve' },
   run: async (ctx, input, { dryRun }) => {
-    if (dryRun) return { ok: true, dryRun: true, preview: await orderStatusPreview(ctx, input.payment_order_ids) }
+    const byAgent = viaAgentConnection()
+    if (byAgent && input.confirmed_payee_invoice_ids?.length) return agentConfirmsPayee(input.payment_order_ids)
+    if (dryRun) {
+      // An agent connection's preview never promises an approval it would be
+      // refused: it answers what the commit would, in the commit's order.
+      if (byAgent) {
+        const ids = [...new Set(input.payment_order_ids)]
+        const refusal = agentApprovalRefusal(ids, await readAgentApprovalRows(ctx, ids))
+        if (refusal) return refusal
+      }
+      return { ok: true, dryRun: true, preview: await orderStatusPreview(ctx, input.payment_order_ids) }
+    }
     const outcome = await approvePaymentOrders(ctx, {
       orderIds: input.payment_order_ids,
       confirmedPayeeInvoiceIds: input.confirmed_payee_invoice_ids,
       approvalNote: input.approval_note,
+      byAgent,
     })
+    // The refusal gnubok_approve_payment_orders answers, with the proposals that ask a person.
+    if (byAgent && !outcome.ok && outcome.code === 'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED') {
+      const orders = (outcome.details?.orders ?? []) as Array<{ id: string; supplier_invoice_id: string | null; payee_check: string }>
+      return personConfirmsPayee(orders, (outcome.details?.accounts ?? []) as PayeeAccountGroup[])
+    }
     if (!outcome.ok || outcome.dryRun) return outcome
     return {
       ok: true,
@@ -1003,6 +1082,25 @@ function personConfirmsPayee(
       args: { payment_order_ids: first },
     },
   }
+}
+
+/**
+ * An agent's approval checked before it is made, in the order its commit
+ * (approvePaymentOrders with byAgent) checks it: every payment found, every
+ * one still a draft, then every one to an account agentMayApprove passes.
+ * Null when the approval would go through. The staging of
+ * gnubok_approve_payment_orders and the dry run of an agent connection's
+ * POST /payment-orders/approve ask it.
+ */
+function agentApprovalRefusal(ids: readonly string[], rows: readonly AgentApprovalRow[]): OperationOutcome<never> | null {
+  const missing = ids.filter((id) => !rows.some((row) => row.id === id))
+  if (missing.length > 0) return { ok: false, code: 'PAYMENT_ORDER_NOT_FOUND', details: { missing } }
+  const notDraft = rows.filter((row) => row.status !== 'draft')
+  if (notDraft.length > 0) {
+    return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS', details: { orders: notDraft.map((o) => ({ id: o.id, status: o.status })) } }
+  }
+  const waiting = rows.filter((row) => !agentMayApprove(row))
+  return waiting.length > 0 ? personConfirmsPayee(waiting, payeeAccountGroups(waiting)) : null
 }
 
 /**
@@ -1143,14 +1241,8 @@ export const paymentOrdersAttest = defineOperation({
         .in('id', ids)
       if (error) return { ok: false, code: 'INTERNAL_ERROR', error }
       const rows = (data ?? []) as unknown as OrderSelectRow[]
-      const missing = ids.filter((id) => !rows.some((row) => row.id === id))
-      if (missing.length > 0) return { ok: false, code: 'PAYMENT_ORDER_NOT_FOUND', details: { missing } }
-      const notDraft = rows.filter((row) => row.status !== 'draft')
-      if (notDraft.length > 0) {
-        return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS', details: { orders: notDraft.map((o) => ({ id: o.id, status: o.status })) } }
-      }
-      const waiting = rows.filter((row) => !agentMayApprove(row))
-      if (waiting.length > 0) return personConfirmsPayee(waiting, payeeAccountGroups(waiting))
+      const refusal = agentApprovalRefusal(ids, rows)
+      if (refusal) return refusal
       const orders = rows.map(toOrderOut)
       const currencies = new Set(orders.map((o) => o.currency))
       const today = todayIsoStockholm()

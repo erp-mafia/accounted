@@ -53,6 +53,7 @@ registerEndpoint({
     'A staging write scope together with pending_operations:approve needs acknowledge_sod: true (409 API_KEY_SOD_CONFLICT otherwise).',
     'At most 5 live keys per account (409 SERVICE_ACCOUNT_KEY_LIMIT). A revoked account takes no new key (409 SERVICE_ACCOUNT_REVOKED); a suspended one neither (403 SERVICE_ACCOUNT_SUSPENDED).',
     'When the sponsor stops being an owner or admin, the key is refused at every call with 403 SERVICE_ACCOUNT_SUSPENDED until the role is restored. While the company is archived it is refused with the same code, whatever the role.',
+    'An agent connection (an OAuth token, as an MCP client holds) never mints a key (403 SERVICE_ACCOUNT_NEEDS_PERSON, nothing written): the key would act as the service account, beyond what the agent may do. A person mints it, with an API key of their own.',
   ],
   example: {
     request: { scopes: ['invoices:read', 'invoices:write'] },
@@ -76,6 +77,7 @@ registerEndpoint({
     errorCodes: [
       ...SERVICE_ACCOUNT_GATE_ERROR_CODES,
       'VALIDATION_ERROR',
+      'SERVICE_ACCOUNT_NEEDS_PERSON',
       'SERVICE_ACCOUNT_NOT_FOUND',
       'SERVICE_ACCOUNT_REVOKED',
       'SERVICE_ACCOUNT_SCOPE_NOT_HELD',

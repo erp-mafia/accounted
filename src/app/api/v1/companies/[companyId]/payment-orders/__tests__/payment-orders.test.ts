@@ -42,7 +42,7 @@ vi.mock('@/lib/entitlements/multi-user', async () => {
 const writer = vi.hoisted(() => ({ client: null as unknown }))
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => writer.client }))
 
-import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { validateApiKey, createServiceClientNoCookies, OAUTH_MCP_KEY_NAME } from '@/lib/auth/api-keys'
 import {
   registerPaymentInitiationProvider,
   resetPaymentInitiationProviders,
@@ -437,6 +437,203 @@ describe('POST /payment-orders/approve and /unapprove', () => {
     )
     expect(res.status).toBe(200)
     expect((await res.json()).data.unapproved_payment_order_ids).toEqual([ORDER_ID])
+  })
+})
+
+/**
+ * An agent connection on v1: the OAuth token an MCP client holds, which
+ * credentialActor names mcp_oauth. Its approval follows the rule of
+ * gnubok_approve_payment_orders: only payments to an account paid before,
+ * never a confirmation (refused before any payment is read or written). A key
+ * a person created and a service account's key approve and confirm as before.
+ */
+describe('POST /payment-orders/approve from an agent connection', () => {
+  const KEY = { userId: 'user-1', companyId: COMPANY_ID, scopes: ['suppliers:read', 'suppliers:write'], mode: 'live' }
+  /** An OAuth key told by its client alone: it does not carry the reserved name. */
+  const NAMED_CONNECTOR = { ...KEY, apiKeyId: 'ak_named', apiKeyName: 'Claude', client: 'claude' }
+  const AGENT_CONNECTIONS: Array<[string, Record<string, unknown>]> = [
+    ['a built-in connector', { ...KEY, apiKeyId: 'ak_oauth', apiKeyName: OAUTH_MCP_KEY_NAME, client: 'claude' }],
+    ['a partner client', { ...KEY, apiKeyId: 'ak_partner', apiKeyName: OAUTH_MCP_KEY_NAME, client: 'partner:example' }],
+    ['an OAuth key older than the client column', { ...KEY, apiKeyId: 'ak_legacy', apiKeyName: OAUTH_MCP_KEY_NAME }],
+    ['a connector key named other than the reserved name', NAMED_CONNECTOR],
+  ]
+  const AGENT = AGENT_CONNECTIONS[0][1]
+  const ORDER_B = 'b2222222-2222-4222-8222-222222222222'
+  const INVOICE_B = '22222222-2222-4222-8222-222222222222'
+  const PERSON_KEYS: Array<[string, Record<string, unknown>]> = [
+    ['a key a person created', { ...KEY, apiKeyId: 'ak_1', apiKeyName: 'CI key' }],
+    ['a service account\'s key', { ...KEY, apiKeyId: 'ak_sa', apiKeyName: 'Synk', serviceAccount: { id: 'sa-1', name: 'Synk' } }],
+  ]
+  /** A salary payment to an employee account no salary has been paid to yet. */
+  const UNCHECKED = orderRow({
+    purpose: 'salary',
+    supplier_invoice_id: null,
+    supplier_invoice: null,
+    payee_type: 'bank_account',
+    payee_bankgiro: null,
+    payee_clearing: '8327',
+    payee_account: '9876543210',
+    payee_name: 'Anna Berg',
+    payee_source: 'employee',
+    payee_check: 'unchecked',
+    reference_type: 'message',
+    reference: 'Lön oktober',
+  })
+  const approve = (body: unknown, query = '') =>
+    approveOrders(request(`${BASE}/approve${query}`, { method: 'POST', body: JSON.stringify(body) }), companyParams)
+  /** Every read or write of the payment orders and their history. */
+  const ordersTouched = (c: ReturnType<typeof client>) =>
+    c.calls.filter((call) => call.table === 'payment_orders' || call.table === 'payment_order_events')
+  /** Every write of the payment orders and their history. */
+  const ordersWritten = (c: ReturnType<typeof client>) =>
+    c.calls.filter(
+      (call) =>
+        (call.table === 'payment_orders' && call.method === 'update') ||
+        (call.table === 'payment_order_events' && call.method === 'insert'),
+    )
+  const approvedOrder = (c: ReturnType<typeof client>) =>
+    c.calls.find((call) => call.table === 'payment_orders' && call.method === 'update' && (call.args[0] as { status?: string }).status === 'approved')
+
+  it.each([
+    ['a new account', orderRow({ payee_check: 'new' }), 'new'],
+    ['a changed account', orderRow({ payee_check: 'changed' }), 'changed'],
+    ['an employee account no salary was paid to yet', UNCHECKED, 'unchecked'],
+  ])('refuses an agent connection\'s approval of a payment to %s, as gnubok_approve_payment_orders does, and writes nothing', async (_label, row, check) => {
+    mockValidate.mockResolvedValue(AGENT)
+    const c = client({ payment_orders: { data: [row], error: null } })
+    const res = await approve({ payment_order_ids: [ORDER_ID] })
+    expect(res.status).toBe(409)
+    const { error } = await res.json()
+    expect(error.code).toBe('PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED')
+    expect(error.details.orders).toEqual([expect.objectContaining({ payment_order_id: ORDER_ID, payee_check: check })])
+    expect(error.details.accounts).toEqual([expect.objectContaining({ payment_order_ids: [ORDER_ID] })])
+    expect(error.details.approve_in_app).toContain(`/payments?orders=${ORDER_ID}`)
+    expect(error.message_en).toContain('gnubok_request_payment_approval')
+    expect(ordersWritten(c)).toEqual([])
+  })
+
+  it.each([
+    ['new', orderRow({ id: ORDER_B, supplier_invoice_id: INVOICE_B, payee_check: 'new' })],
+    ['unchecked', { ...UNCHECKED, id: ORDER_B }],
+  ])('refuses a selection with one account paid before and one %s, writing nothing, not even the one paid before', async (check, other) => {
+    mockValidate.mockResolvedValue(AGENT)
+    const c = client({ payment_orders: { data: [orderRow(), other], error: null } })
+    const res = await approve({ payment_order_ids: [ORDER_ID, ORDER_B] })
+    expect(res.status).toBe(409)
+    const { error } = await res.json()
+    expect(error.code).toBe('PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED')
+    expect(error.details.orders).toEqual([expect.objectContaining({ payment_order_id: ORDER_B, payee_check: check })])
+    expect(ordersWritten(c)).toEqual([])
+  })
+
+  it('treats a connector key named other than the reserved name as an agent connection', async () => {
+    mockValidate.mockResolvedValue(NAMED_CONNECTOR)
+    const c = client({ payment_orders: { data: [orderRow({ payee_check: 'new' })], error: null } })
+    const res = await approve({ payment_order_ids: [ORDER_ID] })
+    expect(res.status).toBe(409)
+    const { error } = await res.json()
+    expect(error.code).toBe('PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED')
+    expect(error.details.accounts).toEqual([expect.objectContaining({ payment_order_ids: [ORDER_ID] })])
+    expect(ordersWritten(c)).toEqual([])
+  })
+
+  it.each([
+    ['a payment that is not found', [orderRow({ payee_check: 'new' })], [ORDER_ID, ORDER_B], 404, 'PAYMENT_ORDER_NOT_FOUND'],
+    ['a payment that is no longer a draft', [orderRow({ payee_check: 'new', status: 'approved' })], [ORDER_ID], 409, 'PAYMENT_ORDERS_WRONG_STATUS'],
+  ])('answers %s before the account, on the dry run as on the commit', async (_label, rows, ids, status, code) => {
+    mockValidate.mockResolvedValue(AGENT)
+    for (const query of ['?dry_run=true', '']) {
+      const c = client({ payment_orders: { data: rows, error: null } })
+      const res = await approve({ payment_order_ids: ids }, query)
+      expect(res.status, query).toBe(status)
+      expect((await res.json()).error.code, query).toBe(code)
+      expect(ordersWritten(c)).toEqual([])
+    }
+  })
+
+  it('refuses it on a dry run too, with the employee account masked', async () => {
+    mockValidate.mockResolvedValue(AGENT)
+    const c = client({ payment_orders: { data: [UNCHECKED], error: null } })
+    const res = await approve({ payment_order_ids: [ORDER_ID] }, '?dry_run=true')
+    expect(res.status).toBe(409)
+    const body = await res.json()
+    expect(body.error.code).toBe('PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED')
+    expect(body.error.details.orders).toEqual([expect.objectContaining({ payment_order_id: ORDER_ID, payee_check: 'unchecked' })])
+    expect(JSON.stringify(body)).not.toContain('9876543210')
+    expect(ordersWritten(c)).toEqual([])
+  })
+
+  it.each(PERSON_KEYS)('lets %s approve a payment to an employee account no salary was paid to yet, as before', async (_label, key) => {
+    mockValidate.mockResolvedValue(key)
+    const c = client({ payment_orders: { data: [UNCHECKED], error: null } })
+    const res = await approve({ payment_order_ids: [ORDER_ID] })
+    expect(res.status).toBe(200)
+    expect((await res.json()).data.approved_payment_order_ids).toEqual([ORDER_ID])
+    expect(approvedOrder(c)).toBeDefined()
+  })
+
+  it.each(AGENT_CONNECTIONS)('refuses a payee confirmation from %s before any payment is read or written', async (_label, key) => {
+    mockValidate.mockResolvedValue(key)
+    const c = client({ payment_orders: { data: [orderRow({ payee_check: 'new' })], error: null } })
+    const res = await approve({ payment_order_ids: [ORDER_ID], confirmed_payee_invoice_ids: [INVOICE_A] })
+    expect(res.status).toBe(403)
+    const { error } = await res.json()
+    expect(error.code).toBe('PAYMENT_ORDERS_PAYEE_CONFIRMATION_NEEDS_PERSON')
+    expect(error.message).toContain('gnubok_request_payment_approval')
+    expect(error.message_en).toContain('gnubok_request_payment_approval')
+    expect(error.message_en).toContain('Betalningar')
+    expect(error.details.approve_in_app).toContain(`/payments?orders=${ORDER_ID}`)
+    expect(ordersTouched(c)).toEqual([])
+  })
+
+  it('refuses it on a dry run too, so no preview promises the write', async () => {
+    mockValidate.mockResolvedValue(AGENT)
+    const c = client({ payment_orders: { data: [orderRow({ payee_check: 'new' })], error: null } })
+    const res = await approve({ payment_order_ids: [ORDER_ID], confirmed_payee_invoice_ids: [INVOICE_A] }, '?dry_run=true')
+    expect(res.status).toBe(403)
+    expect((await res.json()).error.code).toBe('PAYMENT_ORDERS_PAYEE_CONFIRMATION_NEEDS_PERSON')
+    expect(ordersTouched(c)).toEqual([])
+  })
+
+  it.each([
+    ['without confirmations', {}],
+    ['with an empty confirmation list', { confirmed_payee_invoice_ids: [] }],
+  ])('approves payments to an account paid before %s', async (_label, extra) => {
+    mockValidate.mockResolvedValue(AGENT)
+    const c = client({ payment_orders: { data: [orderRow()], error: null } })
+    const res = await approve({ payment_order_ids: [ORDER_ID], ...extra })
+    expect(res.status).toBe(200)
+    expect((await res.json()).data.approved_payment_order_ids).toEqual([ORDER_ID])
+    expect(approvedOrder(c)).toBeDefined()
+  })
+
+  it.each(PERSON_KEYS)('lets %s confirm a new account as before', async (_label, key) => {
+    mockValidate.mockResolvedValue(key)
+    const c = client({ payment_orders: { data: [orderRow({ payee_check: 'new' })], error: null } })
+    const res = await approve({ payment_order_ids: [ORDER_ID], confirmed_payee_invoice_ids: [INVOICE_A] })
+    expect(res.status).toBe(200)
+    expect((await res.json()).data.approved_payment_order_ids).toEqual([ORDER_ID])
+    const insert = c.calls.find((call) => call.table === 'payment_order_events' && call.method === 'insert')
+    expect(insert?.args[0]).toEqual([
+      expect.objectContaining({ event_type: 'approved', detail: expect.objectContaining({ confirmed_payee: 'new' }) }),
+    ])
+  })
+
+  it('401 when the token is rejected, before any payment is read', async () => {
+    mockValidate.mockResolvedValue({ error: 'Invalid API key', status: 401 })
+    const c = client({ payment_orders: { data: [orderRow({ payee_check: 'new' })], error: null } })
+    const res = await approve({ payment_order_ids: [ORDER_ID], confirmed_payee_invoice_ids: [INVOICE_A] })
+    expect(res.status).toBe(401)
+    expect(ordersTouched(c)).toEqual([])
+  })
+
+  it('400 on a malformed confirmation from an agent connection, before the refusal', async () => {
+    mockValidate.mockResolvedValue(AGENT)
+    const c = client({ payment_orders: { data: [orderRow({ payee_check: 'new' })], error: null } })
+    const res = await approve({ payment_order_ids: [ORDER_ID], confirmed_payee_invoice_ids: ['not-an-id'] })
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.code).toBe('VALIDATION_ERROR')
+    expect(ordersTouched(c)).toEqual([])
   })
 })
 

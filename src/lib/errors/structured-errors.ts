@@ -10405,6 +10405,21 @@ const SERVICE_ACCOUNT: Record<string, StructuredErrorEntry> = {
     message_en: "A service account's key cannot manage service accounts. Use a key that belongs to a person.",
     retryable: false,
   },
+  // An agent connection (the OAuth token of an MCP connection) asked to create
+  // a service account or mint its key (lib/service-accounts/service.ts): a
+  // minted key would act as the service account, beyond what the agent may do.
+  SERVICE_ACCOUNT_NEEDS_PERSON: {
+    httpStatus: 403,
+    message_sv:
+      'En agent skapar aldrig tjänstekonton eller nycklar. Det gör en ägare eller administratör, med en egen API-nyckel från Agenter > Koppla en agent i Accounted.',
+    message_en:
+      'An agent never creates service accounts or keys. An owner or admin does, with an API key of their own from Agents > Connect an agent in Accounted.',
+    retryable: false,
+    remediation: {
+      description:
+        'The request came with an agent connection\'s token; nothing was written. Tell the user that a person creates the service account and mints its key, with an API key they created themselves. Do not retry with this connection.',
+    },
+  },
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -14664,6 +14679,22 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Kontot har inte bekräftats för leverantören än, eller skiljer sig från kontot på leverantörskortet. Kontrollera kontot och bekräfta det för varje faktura innan du godkänner.',
     message_en: 'The account has not been confirmed for the supplier yet, or differs from the one on the supplier card. Check it and confirm it for each invoice before approving.',
+  },
+  // An agent connection (the OAuth token of an MCP connection) named
+  // confirmed_payee_invoice_ids on POST /api/v1/.../payment-orders/approve:
+  // confirming an account is a person's word that it is right, over every door.
+  PAYMENT_ORDERS_PAYEE_CONFIRMATION_NEEDS_PERSON: {
+    httpStatus: 403,
+    message_sv:
+      'Ett nytt eller ändrat konto bekräftas av en person, aldrig av en agent. Föreslå godkännandet med gnubok_request_payment_approval, så godkänner personen betalningarna med sitt BankID via länken eller under Att göra, eller låt personen godkänna dem under Betalningar i Accounted.',
+    message_en:
+      'A person confirms a new or changed account, never an agent. Stage gnubok_request_payment_approval, and the person approves the payments with their own BankID through its link or under Att göra, or have the person approve them on Betalningar in Accounted.',
+    retryable: false,
+    remediation: {
+      description:
+        'The request came with an agent connection\'s token and named confirmed_payee_invoice_ids; no payment was read or changed. Approve the payments to accounts paid before (payee.check known) without confirmed_payee_invoice_ids. For the others stage gnubok_request_payment_approval once per account, with that account\'s payment_order_ids: a person approves each with their own BankID through its link, or in Accounted under Att göra. Or hand the person details.approve_in_app, the Betalningar page with these payments.',
+      tool: 'gnubok_request_payment_approval',
+    },
   },
   // A manual payment (Ny betalning under Betalningar): payee, counter account and paying account.
   MANUAL_PAYMENT_PAYEE_INVALID: {
