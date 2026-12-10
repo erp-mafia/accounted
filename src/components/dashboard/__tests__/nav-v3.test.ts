@@ -375,7 +375,7 @@ describe('the tree', () => {
     const company = NAV_V3_AREAS.find((a) => a.id === 'company')!
     const nav = sv.nav as Record<string, string>
     expect(company.groups.map((g) => g.items.map((item) => nav[item.labelKey]))).toEqual([
-      ['Översikt', 'Motparter'],
+      ['Översikt', 'Koncern', 'Motparter'],
       ['Avtal', 'Aktiebok', 'Styrelse', 'Möten', 'Kapital', 'Ägarskatt'],
     ])
     for (const tab of BOLAGET_TABS) {

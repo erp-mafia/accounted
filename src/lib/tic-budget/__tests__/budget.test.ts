@@ -94,12 +94,12 @@ describe('reserveTicCall', () => {
 
   it('allows when the RPC allows, threading purpose, caps and cycle', async () => {
     const { client, rpc } = clientWith({ data: { ok: true, total_calls: 12 } })
-    await expect(reserveTicCall({ purpose: 'composer' }, client, NOW)).resolves.toEqual({ ok: true })
+    await expect(reserveTicCall({ purpose: 'group_tree' }, client, NOW)).resolves.toEqual({ ok: true })
     expect(rpc).toHaveBeenCalledWith('reserve_external_call', {
       p_provider: 'tic',
       p_cycle_start: '2026-10-22',
-      p_purpose: 'composer',
-      p_purpose_cap: 1200,
+      p_purpose: 'group_tree',
+      p_purpose_cap: 400,
       p_total_cap: 2500,
       p_subject: null,
       p_subject_day_cap: null,

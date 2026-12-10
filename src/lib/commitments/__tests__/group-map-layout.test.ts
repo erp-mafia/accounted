@@ -1,0 +1,72 @@
+/** Where the Koncern page draws the map (lib/commitments/group-map-layout.ts). */
+import { describe, expect, it } from 'vitest'
+import { CARD_H, CARD_W, layoutGroupMap } from '../group-map-layout'
+
+const nodes = [
+  { key: 'person:erik', name: 'Erik' },
+  { key: 'org:1', name: 'Holding' },
+  { key: 'org:2', name: 'Konsult' },
+  { key: 'org:3', name: 'ApS' },
+  { key: 'org:4', name: 'Design' },
+]
+const edges = [
+  { key: 'e1', owner: 'person:erik', owned: 'org:1', majority: false },
+  { key: 'e2', owner: 'org:1', owned: 'org:2', majority: true },
+  { key: 'e3', owner: 'org:1', owned: 'org:3', majority: true },
+  { key: 'e4', owner: 'person:erik', owned: 'org:4', majority: false },
+]
+
+describe('layoutGroupMap', () => {
+  const layout = layoutGroupMap(nodes, edges)
+  const at = (k: string) => layout.nodes.find((n) => n.key === k)!
+
+  it('puts owners above what they own', () => {
+    expect(at('person:erik').level).toBe(0)
+    expect(at('org:1').level).toBe(1)
+    expect(at('org:2').level).toBe(2)
+    expect(at('org:2').y).toBeGreaterThan(at('org:1').y)
+  })
+
+  it('never lets two cards overlap', () => {
+    for (const a of layout.nodes) {
+      for (const b of layout.nodes) {
+        if (a.key === b.key) continue
+        const overlap = a.x < b.x + CARD_W && a.x + CARD_W > b.x && a.y < b.y + CARD_H && a.y + CARD_H > b.y
+        expect(overlap, `${a.key} and ${b.key}`).toBe(false)
+      }
+    }
+  })
+
+  it('centres an owner over what it owns', () => {
+    const kids = [at('org:2'), at('org:3')]
+    const middle = (Math.min(...kids.map((k) => k.x)) + Math.max(...kids.map((k) => k.x))) / 2
+    expect(at('org:1').x).toBe(Math.round(middle))
+  })
+
+  it('draws a group band around a parent and its majority holdings only', () => {
+    expect(layout.bands).toHaveLength(1)
+    const band = layout.bands[0]!
+    expect(band.key).toBe('org:1')
+    for (const k of ['org:1', 'org:2', 'org:3']) {
+      const p = at(k)
+      expect(p.x).toBeGreaterThanOrEqual(band.x)
+      expect(p.x + CARD_W).toBeLessThanOrEqual(band.x + band.w)
+    }
+  })
+
+  it('ends every line on the top edge of the company it owns', () => {
+    for (const e of layout.edges) {
+      const owned = edges.find((x) => x.key === e.key)!.owned
+      const last = e.segments[e.segments.length - 1]!
+      expect(last[3]).toBe(at(owned).y)
+    }
+  })
+
+  it('survives a cycle', () => {
+    const out = layoutGroupMap([{ key: 'a', name: 'A' }, { key: 'b', name: 'B' }], [
+      { key: 'ab', owner: 'a', owned: 'b', majority: true },
+      { key: 'ba', owner: 'b', owned: 'a', majority: true },
+    ])
+    expect(out.nodes).toHaveLength(2)
+  })
+})

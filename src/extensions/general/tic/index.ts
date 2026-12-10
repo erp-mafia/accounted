@@ -20,8 +20,10 @@ import {
 } from './lib/bankid-flow-cookie'
 import { lookupCompanyByOrgNumber, lookupCompanyOutcome, searchCompaniesForLookup } from './lib/lookup'
 import { buildCompanyProfile } from './lib/profile'
+import { fetchOwnershipTreeOutcome } from './lib/ownership-tree'
 import { toTicCallPurpose } from '@/lib/tic-budget/budget'
 import { COMPANY_SEARCH_MIN_CHARS, LOOKUP_COMPANY_SERVICE } from '@/lib/company-lookup/types'
+import { OWNERSHIP_TREE_SERVICE, type OwnershipTreeRequest } from '@/lib/commitments/ownership-tree'
 import type { RegistryHint } from '@/lib/company-lookup/types'
 import { createScbClient } from '@/lib/parties/scb/client'
 import { isScbConfigured, scbConfigFromEnv } from '@/lib/parties/scb/config'
@@ -525,7 +527,8 @@ export const ticExtension: Extension = {
   // (lib/agent/composer/tic-fetch) reads the company profile here. The BankID
   // signing ceremony (lib/signing/bankid-provider) starts and polls sign
   // sessions here. The organisationsnummer lookup the v1 API serves
-  // (lib/company-lookup/registry-lookup.ts) asks here.
+  // (lib/company-lookup/registry-lookup.ts) asks here. The group map's
+  // ownership tree (lib/commitments/ownership-tree.ts) asks here.
   services: {
     // opts.purpose: what the Lens calls are charged to (lib/tic-budget).
     fetchCompanyProfile: (orgNumber: string, opts?: { purpose?: unknown }) =>
@@ -534,6 +537,9 @@ export const ticExtension: Extension = {
       }),
     [LOOKUP_COMPANY_SERVICE]: (orgNumber: string, charge?: { purpose?: unknown; subject?: unknown }) =>
       lookupCompanyOutcome(orgNumber, charge),
+    // The group map's public ownership tree (lib/commitments/ownership-tree.ts).
+    [OWNERSHIP_TREE_SERVICE]: (request: OwnershipTreeRequest, charge?: { purpose?: unknown; subject?: unknown }) =>
+      fetchOwnershipTreeOutcome(request, charge),
     ...bankIdSigningServices,
   },
 

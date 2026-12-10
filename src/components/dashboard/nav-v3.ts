@@ -384,6 +384,8 @@ export const NAV_V3_AREAS: NavV3Area[] = [
       {
         items: [
           { href: '/bolaget', module: 'corporate', labelKey: 'v3_overview', icon: BuildingOfficeIcon, requiresBolagetHub: true },
+          // The group map: the companies and who owns them (lib/commitments/group-map.ts), gated like Avtal.
+          { href: '/bolaget/koncern', module: 'corporate', labelKey: 'v3_group', icon: RectangleGroupIcon, requiresCommitments: true },
           { href: '/parties', module: 'parties', labelKey: 'v2_parties', icon: UsersIcon },
         ],
       },

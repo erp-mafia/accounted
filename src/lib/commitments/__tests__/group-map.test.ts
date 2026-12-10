@@ -1,0 +1,129 @@
+/**
+ * The group map's merge (lib/commitments/group-map.ts): which source a link
+ * shows, when a link is public only, how nodes from the books and the public
+ * trees become one, and what a firm's team keeps.
+ */
+import { describe, expect, it } from 'vitest'
+import { mergeGroupMap, treeCandidates, type MapCompany, type MergeInput } from '../group-map'
+import type { SavedOwnershipTree } from '../ownership-tree'
+
+const holding: MapCompany = { id: 'c-holding', name: 'Exempel Holding AB', org_number: '559000-1000', entity_type: 'aktiebolag', provider_company_id: '111' }
+const konsult: MapCompany = { id: 'c-konsult', name: 'Exempel Konsult AB', org_number: '5590001111', entity_type: 'aktiebolag', provider_company_id: null }
+const firm: MapCompany = { id: 'c-ef', name: 'Erik Exempel Foto', org_number: '199001011234', entity_type: 'enskild_firma', provider_company_id: null }
+
+function input(over: Partial<MergeInput> = {}): MergeInput {
+  return {
+    companies: [holding, konsult],
+    memberCompanies: [holding, konsult],
+    activeCompanyId: holding.id,
+    holders: [],
+    groupLinks: [],
+    trees: [],
+    onlyActiveComponent: false,
+    ...over,
+  }
+}
+
+const tree = (companyId: string, edges: SavedOwnershipTree['tree']['edges'], nodes: SavedOwnershipTree['tree']['nodes'], fetchedAt = '2026-12-01T10:00:00Z'): SavedOwnershipTree => ({
+  company_id: companyId,
+  fetched_at: fetchedAt,
+  tree: { nodes, edges },
+})
+
+describe('mergeGroupMap', () => {
+  it('shows the aktiebok share over the public one, and keeps both as sources', () => {
+    const map = mergeGroupMap(input({
+      holders: [{ company_id: konsult.id, name: 'Exempel Holding AB', kind: 'company', org_number: '5590001000', capital_pct: 100, votes_pct: 100, shares: 500 }],
+      trees: [tree(holding.id, [{ owner: 'org:5590001000', owned: 'org:5590001111', capital_pct: 60, shares: null, band: null, source: 'AnnualReport', as_of: '2025-06-30' }], [
+        { key: 'org:5590001000', kind: 'company', name: 'EXEMPEL HOLDING AB', org_number: '5590001000', country: 'SE' },
+        { key: 'org:5590001111', kind: 'company', name: 'EXEMPEL KONSULT AB', org_number: '5590001111', country: 'SE' },
+      ])],
+    }))
+    expect(map.edges).toHaveLength(1)
+    const edge = map.edges[0]!
+    expect(edge.capital_pct).toBe(100)
+    expect(edge.public_only).toBe(false)
+    expect(edge.sources.map((s) => s.kind)).toEqual(['aktiebok', 'public'])
+    // A company in Accounted keeps the name it has here.
+    expect(map.nodes.find((n) => n.key === 'org:5590001000')?.name).toBe('Exempel Holding AB')
+    expect(map.nodes.find((n) => n.key === 'org:5590001111')?.company_id).toBe(konsult.id)
+  })
+
+  it('marks a link only the public registers name as public only, with the band when that is all they say', () => {
+    const map = mergeGroupMap(input({
+      trees: [tree(holding.id, [{ owner: 'person:erik exempel', owned: 'org:5590001000', capital_pct: null, shares: null, band: 'Mer än 50 procent', source: 'Bolagsverket', as_of: null }], [
+        { key: 'person:erik exempel', kind: 'person', name: 'Erik Exempel', org_number: null, country: null },
+        { key: 'org:5590001000', kind: 'company', name: 'Exempel Holding AB', org_number: '5590001000', country: 'SE' },
+      ])],
+    }))
+    const edge = map.edges[0]!
+    expect(edge.public_only).toBe(true)
+    expect(edge.band).toBe('Mer än 50 procent')
+    expect(edge.capital_pct).toBeNull()
+  })
+
+  it('merges an aktiebok holder and a public owner of the same name into one person', () => {
+    const map = mergeGroupMap(input({
+      holders: [{ company_id: holding.id, name: 'Erik  Exempel', kind: 'person', org_number: null, capital_pct: 100, votes_pct: 100, shares: 1000 }],
+      trees: [tree(holding.id, [{ owner: 'person:erik exempel', owned: 'org:5590001000', capital_pct: null, shares: 1000, band: null, source: 'Minutes', as_of: '2025-09-22' }], [
+        { key: 'person:erik exempel', kind: 'person', name: 'Erik Exempel', org_number: null, country: null },
+      ])],
+    }))
+    expect(map.nodes.filter((n) => n.kind === 'person')).toHaveLength(1)
+    expect(map.edges).toHaveLength(1)
+    expect(map.edges[0]!.sources).toHaveLength(2)
+  })
+
+  it('draws a group link from the company that holds it, parent above, subsidiary below', () => {
+    const map = mergeGroupMap(input({
+      groupLinks: [
+        { id: 'gl-1', company_id: holding.id, relation: 'subsidiary', counterparty_name: 'Exempel ApS', counterparty_org_number: null, ownership_percent: 100, voting_percent: 100, valid_from: '2026-11-02' },
+        { id: 'gl-2', company_id: konsult.id, relation: 'parent', counterparty_name: 'Exempel Holding AB', counterparty_org_number: '559000-1000', ownership_percent: 100, voting_percent: 100, valid_from: null },
+      ],
+    }))
+    const aps = map.edges.find((e) => e.owned === 'name:exempel aps')
+    expect(aps?.owner).toBe('org:5590001000')
+    expect(aps?.sources[0]).toMatchObject({ kind: 'group_link', group_link_id: 'gl-1', company_id: holding.id })
+    expect(map.edges.find((e) => e.owner === 'org:5590001000' && e.owned === 'org:5590001111')).toBeDefined()
+  })
+
+  it('never keys or shows a sole trader by its number, which is a personnummer', () => {
+    const map = mergeGroupMap(input({ companies: [holding, firm], memberCompanies: [holding, firm] }))
+    const node = map.nodes.find((n) => n.company_id === firm.id)!
+    expect(node.key).toBe('company:c-ef')
+    expect(node.org_number).toBeNull()
+    expect(JSON.stringify(map)).not.toContain('199001011234')
+  })
+
+  it('keeps one public source per link when two saved trees both reach it', () => {
+    const edge = { owner: 'org:5590001000', owned: 'org:5590001111', capital_pct: 100, shares: null, band: null, source: 'AnnualReport', as_of: null }
+    const nodes = [{ key: 'org:5590001000', kind: 'company' as const, name: 'H', org_number: '5590001000', country: 'SE' }, { key: 'org:5590001111', kind: 'company' as const, name: 'K', org_number: '5590001111', country: 'SE' }]
+    const map = mergeGroupMap(input({ trees: [tree(holding.id, [edge], nodes), tree(konsult.id, [edge], nodes, '2026-11-01T10:00:00Z')] }))
+    expect(map.edges[0]!.sources).toHaveLength(1)
+    expect(map.public_fetched_at).toBe('2026-11-01T10:00:00Z')
+  })
+
+  it('in a firm\'s team keeps only what links to the active company', () => {
+    const other: MapCompany = { id: 'c-client', name: 'Klient AB', org_number: '5590009999', entity_type: 'aktiebolag', provider_company_id: null }
+    const map = mergeGroupMap(input({
+      companies: [holding, konsult, other],
+      memberCompanies: [holding, konsult, other],
+      holders: [{ company_id: konsult.id, name: 'Exempel Holding AB', kind: 'company', org_number: '5590001000', capital_pct: 100, votes_pct: 100, shares: 500 }],
+      onlyActiveComponent: true,
+    }))
+    expect(map.nodes.map((n) => n.company_id).sort()).toEqual([holding.id, konsult.id].sort())
+  })
+
+  it('marks the active company', () => {
+    const map = mergeGroupMap(input())
+    expect(map.nodes.find((n) => n.active)?.company_id).toBe(holding.id)
+  })
+})
+
+describe('treeCandidates', () => {
+  it('takes the legal persons that keep an aktiebok, the active company first', () => {
+    const out = treeCandidates([konsult, firm, holding], holding.id)
+    expect(out.map((c) => c.company_id)).toEqual([holding.id, konsult.id])
+    expect(out[0]).toEqual({ company_id: holding.id, org_number: '5590001000', provider_company_id: '111' })
+  })
+})

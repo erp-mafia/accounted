@@ -7,6 +7,7 @@ import type {
   TICRepresentatives,
   TICCompanyStatusEntry,
   TICBeneficialOwnerResponse,
+  TICOwnershipTreeNode,
 } from './tic-types'
 import { swedishNumberKind } from '@/lib/invariants/org-number'
 import { expandPersonnummerTo12 } from '@/lib/invariants/personal-number-shape'
@@ -340,6 +341,25 @@ export async function getBeneficialOwners(
 ): Promise<TICBeneficialOwnerResponse | null> {
   return ticApiFetch<TICBeneficialOwnerResponse>(
     `/companies/${companyId}/beneficial-owners`,
+    ctx,
+  )
+}
+
+/** How far the ownership tree reaches up and down from the company: a holding over a holding is depth 2. */
+export const OWNERSHIP_TREE_MAX_DEPTH = 4
+
+/**
+ * The company's ownership tree, owners up and holdings down, current links
+ * only, in one call (Lens `ownership-tree`). The answer carries
+ * beneficial owners' personnummer: callers map it with
+ * lib/ownership-tree.ts, which reads only names, links and shares.
+ */
+export async function getOwnershipTree(
+  companyId: number,
+  ctx: TicCallContext = {},
+): Promise<TICOwnershipTreeNode | null> {
+  return ticApiFetch<TICOwnershipTreeNode>(
+    `/companies/${companyId}/ownership-tree?direction=both&maxDepth=${OWNERSHIP_TREE_MAX_DEPTH}&currentOnly=true`,
     ctx,
   )
 }
