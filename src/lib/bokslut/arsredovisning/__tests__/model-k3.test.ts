@@ -165,6 +165,53 @@ describe('applyK3Disclosures', () => {
     expect(value.noter[3].body).toBe('Inga väsentliga händelser har inträffat efter räkenskapsårets slut.')
   })
 
+  it('slots the matrix\'s notes where their post or subject belongs, not last (ÅRL 5 kap. 3 §, K3 8.2)', () => {
+    const value = report()
+    // The builder's notes, in the order it writes them.
+    value.noter = [
+      { number: 1, title: 'Redovisnings- och värderingsprinciper', body: 'Årsredovisningen är upprättad enligt K3.', key: 'redovisningsprinciper' },
+      { number: 2, title: 'Aktiekapital', body: 'Aktiekapital: 25 000 kr.' },
+      { number: 3, title: 'Medelantal anställda', body: '2' },
+      { number: 4, title: 'Långfristiga skulder', body: 'Inga.' },
+      { number: 5, title: 'Eventualförpliktelser', body: 'Inga.' },
+      { number: 6, title: 'Ställda säkerheter', body: 'Inga.' },
+      { number: 7, title: 'Koncernförhållanden', body: 'Moderföretag: Moderbolaget AB.' },
+    ]
+    applyK3Disclosures(
+      value,
+      context({
+        'pr.varulager': { choice: 'fifo' },
+        'not.rattelse': { applies: true, text: 'Ett fel har rättats.' },
+        'not.jamforelsetal': { applies: true, text: 'Jämförelsebeloppet har anpassats.' },
+        'not.exceptionella_poster': { applies: true, text: 'En försäkringsersättning.' },
+        'not.lan_ledande': { applies: true, text: 'Lån till verkställande direktören.' },
+        'not.koncernataganden': { applies: true, text: 'Borgen för ett dotterföretag.' },
+        'not.arrangemang': { applies: true, text: 'Ett avtal om leverans.' },
+        'not.handelser_efter_balansdagen': { applies: false },
+      }),
+      eligibility('smaller'),
+      profile,
+      'not_first',
+    )
+    expect(value.noter.map((note) => [note.number, note.title])).toEqual([
+      [1, 'Redovisnings- och värderingsprinciper'],
+      [2, 'Jämförelsetal'],
+      [3, 'Medelantal anställda'],
+      [4, 'Exceptionella intäkter och kostnader'],
+      [5, 'Lån till ledande befattningshavare'],
+      [6, 'Aktiekapital'],
+      [7, 'Långfristiga skulder'],
+      [8, 'Ställda säkerheter'],
+      [9, 'Eventualförpliktelser'],
+      [10, 'Åtaganden till förmån för koncernföretag m.fl.'],
+      [11, 'Koncernförhållanden'],
+      [12, 'Väsentliga händelser efter balansdagen'],
+      [13, 'Ekonomiska arrangemang som inte redovisas i balansräkningen'],
+      [14, 'Rättelse av fel'],
+    ])
+    expect(value.noter.find((note) => note.title === 'Rättelse av fel')?.body).toBe('Ett fel har rättats.')
+  })
+
   it('carries each principle and note with its taxonomy concept, the text unchanged', () => {
     const value = report()
     value.noter[0].conceptTexts = [{ concept: 'RedovisningsVarderingsprinciper', text: 'Årsredovisningen är upprättad enligt K3.' }]
