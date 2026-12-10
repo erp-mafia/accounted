@@ -1,14 +1,15 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import type { VoucherMovements } from '@/lib/reports/kassaflodesanalys-statement'
+import type { CashFlowK3TransitionEntry } from '@/lib/reports/cash-flow-k3-transition'
 
 /**
  * The journal reads of the kassaflödesanalys. Its balances come from
  * generateTrialBalance; what account totals cannot keep is which movements
  * happened together in one voucher, and that is all these reads are for: the
- * income-tax bridge's 2510 evidence (cash-flow-tax.ts) and the statement's
+ * income-tax bridge's 2510 evidence (cash-flow-tax.ts), the statement's
  * gross split of loans and acquisitions and its exchange differences on
- * likvida medel.
+ * likvida medel, and the verifikat the transition to K3 booked.
  */
 
 /**
@@ -69,4 +70,53 @@ export async function fetchVoucherMovements(
     groups.set(key, group)
   }
   return [...groups.values()]
+}
+
+/** A line of a verifikat as the trial balance sums it. */
+export interface CashFlowEntryLine {
+  account_number: string
+  debit_amount: number
+  credit_amount: number
+}
+
+/**
+ * The verifikat the transition to K3 booked in the year, among the entries
+ * `scope` reads: the ones on the transition date that `booked` recognises
+ * (the transition's own recogniser, lib/reports/cash-flow-k3-transition.ts),
+ * and every storno of them, whatever day it carries (a storno is never
+ * reversed in its turn, engine.ts). Their ids and lines; none when the
+ * transition booked nothing in the year. Read only when the transition date
+ * falls in the year.
+ */
+export async function fetchK3TransitionVouchers(
+  supabase: SupabaseClient,
+  companyId: string,
+  fiscalPeriodId: string,
+  scope: CashFlowEntryScope,
+  transitionDate: string,
+  booked: (entry: CashFlowK3TransitionEntry) => boolean,
+): Promise<{ entryIds: string[]; lines: CashFlowEntryLine[] }> {
+  type Line = CashFlowEntryLine & { journal_entry_id: string; entry?: CashFlowK3TransitionEntry }
+  const lineColumns = 'journal_entry_id, account_number, debit_amount, credit_amount'
+  const onTheDay = await fetchEntryLines<Line>({
+    supabase,
+    entryColumns: 'id, entry_date, source_type, description',
+    lineColumns,
+    attachEntriesAs: 'entry',
+    filterEntries: (query) =>
+      scopeCashFlowEntries(query, companyId, fiscalPeriodId, scope).eq('entry_date', transitionDate),
+  })
+  const transitionLines = onTheDay.filter((line) => line.entry !== undefined && booked(line.entry))
+  const bookedIds = [...new Set(transitionLines.map((line) => line.journal_entry_id))]
+  if (bookedIds.length === 0) return { entryIds: [], lines: [] }
+  const stornos = await fetchEntryLines<Line>({
+    supabase,
+    lineColumns,
+    attachEntriesAs: null,
+    filterEntries: (query) => scopeCashFlowEntries(query, companyId, fiscalPeriodId, scope).in('reverses_id', bookedIds),
+  })
+  return {
+    entryIds: [...bookedIds, ...new Set(stornos.map((line) => line.journal_entry_id))],
+    lines: [...transitionLines, ...stornos],
+  }
 }

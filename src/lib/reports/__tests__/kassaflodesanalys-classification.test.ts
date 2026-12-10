@@ -49,6 +49,8 @@ function makeClient(entries: Entry[], opening: Line[], periodStart = '2026-01-01
     for (const method of ['select', 'eq', 'neq', 'in', 'not', 'order']) builder[method] = () => builder
     builder.range = (start: number, end: number) => { bounds = [start, end]; return builder }
     builder.single = async () => result()
+    // k3_transitions: no transition to K3 made.
+    builder.maybeSingle = async () => ({ data: null, error: null })
     builder.then = (resolve: (value: ReturnType<typeof result>) => void) => resolve(result())
     return builder
   })
