@@ -1,12 +1,7 @@
 'use client'
 
-import { useState } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
-import { K3DisclosureEditor, PREVIOUS_EQUITY_SECTION_ID } from '@/components/bokslut/K3DisclosureEditor'
-import {
-  PREVIOUS_YEAR_EQUITY_UNSTATED_CODE,
-  PREVIOUS_YEAR_EQUITY_UNTIED_CODE,
-} from '@/lib/bokslut/arsredovisning/balance-file-equity'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -29,11 +24,26 @@ import {
   type OwnNoteText,
   type ParentCompanyFields,
 } from '@/lib/bokslut/arsredovisning/flow/notes-questions'
+import {
+  k3DeviationSource,
+  k3NoteBlockKeys,
+  k3NoteConfirmation,
+  k3NoteQuestionPlaces,
+  k3QuestionAnchor,
+  k3QuestionFor,
+  k3Questions,
+  k3TextShown,
+  type K3NotePlace,
+  type K3QuestionHeld,
+} from '@/lib/bokslut/arsredovisning/flow/k3-questions'
 import { isValidParentCompanyIdentifier } from '@/lib/bokslut/arsredovisning/parent-company-identifier'
+import type { DisclosureEvaluation } from '@/lib/bokslut/arsredovisning/disclosures'
 import type { NoteEntry } from '@/lib/bokslut/arsredovisning/types'
 import { parseAmountInput } from '@/lib/money'
 import { cn } from '@/lib/utils'
 import { useAnnualReportFlow } from '../flow-context'
+import { useK3Answers } from '../k3-answers'
+import { K3LeasingSource, K3NoteConfirmation, K3Question, k3LeasingHref, scrollToAnchor } from '../k3-questions'
 import {
   sameTrimmed,
   useNarrativeSave,
@@ -80,20 +90,27 @@ function sameAmount(a: string, b: string): boolean {
  * print in (ställda säkerheter, eventualförpliktelser, långfristiga skulder;
  * the parent company under "Fler upplysningar", where it becomes a note only
  * on a Ja). Every answer and text saves itself through the narrative route,
- * the same save the one-page årsredovisning makes. A K3 year adds the K3
- * disclosure questions and the note texts the company may write itself.
+ * the same save the one-page årsredovisning makes. A K3 year asks its K3
+ * disclosure questions here as well (flow/k3-questions.ts): the principles in
+ * note 1, the confirmations on ställda säkerheter and eventualförpliktelser
+ * with the question of the same note, every other note's in the note it
+ * prints, else under "Fler upplysningar"; and it offers the note texts the
+ * company may write itself.
  */
 export function NotesStep() {
   const t = useTranslations('annualReportFlow.notes')
-  const { report, issues, tried, canWrite, lockedTitle, lockingVersion, reload, readFailed } = useAnnualReportFlow()
+  const tK3 = useTranslations('annualReportFlow.k3_questions')
+  const { report, issues, tried, canWrite, lockedTitle, lockingVersion, readFailed } = useAnnualReportFlow()
   const { save, saveNoteText, saving } = useNarrativeSave()
+  const k3 = useK3Answers(report.disclosures.disclosure_answers)
   const answers = notesAnswers(report)
   // The answer last picked here, until the report reads the same: a Ja still
   // waiting for its text is not stored as an answer.
   const { picked, pick, undo } = usePickedAnswers<NotesQuestionKey, boolean>()
   const [invalid, setInvalid] = useState<{ debt?: boolean; org?: boolean; employees?: boolean }>({})
-  const [k3Dirty, setK3Dirty] = useState(false)
   const [editingNote, setEditingNote] = useState<{ key: string; text: string } | null>(null)
+  // The K3 questions typed in since the step opened: each stays where it stood (k3NoteQuestionPlaces).
+  const [k3Held, setK3Held] = useState<readonly K3QuestionHeld[]>([])
   // A registered årsredovisning is frozen (the narrative route refuses it).
   const editable = canWrite && lockingVersion?.status !== 'registered'
   const lockTitle = editable ? undefined : lockedTitle
@@ -207,6 +224,50 @@ export function NotesStep() {
   // the text edited here leaves them out (ownNoteText).
   const paragraphs = principleParagraphs(report)
 
+  // The K3 questions this step asks (none for K2), each in one place.
+  const k3Evaluations = report.accounting_framework === 'k3' ? report.k3_disclosures : undefined
+  const k3Principles = k3Questions(k3Evaluations, 'principles')
+  const k3Notes = k3Questions(k3Evaluations, 'note')
+  const k3Confirmations = {
+    securities_pledged: k3NoteConfirmation(k3Evaluations, 'securities_pledged'),
+    contingent_liabilities: k3NoteConfirmation(k3Evaluations, 'contingent_liabilities'),
+  }
+  const k3Asked = [
+    ...k3Principles,
+    ...k3Notes,
+    ...[k3Confirmations.securities_pledged, k3Confirmations.contingent_liabilities].filter(
+      (evaluation): evaluation is DisclosureEvaluation => evaluation !== null,
+    ),
+  ]
+  const k3Places = k3NoteQuestionPlaces(k3Notes, report.noter, k3Held)
+  const noteKeys = k3NoteBlockKeys(report.noter)
+  const notePlace = (note: NoteEntry, index: number): K3NotePlace => ({
+    key: noteKeys[index],
+    number: note.number,
+    title: note.title,
+    index,
+  })
+  // Where leases are kept, under note 1 beside the principles, while the register is on.
+  const leasingHref = k3Evaluations ? k3LeasingHref() : null
+  /** A K3 question, under the note it stands in (`place`) or with the other questions (null). */
+  const k3Question = (evaluation: DisclosureEvaluation, place: K3NotePlace | null) => (
+    <K3Question
+      key={evaluation.id}
+      evaluation={evaluation}
+      k3={k3}
+      editable={editable}
+      lockTitle={lockTitle}
+      tried={tried.has('notes')}
+      inNote={place !== null}
+      onTyping={() =>
+        setK3Held((current) =>
+          current.some((held) => held.id === evaluation.id) ? current : [...current, { id: evaluation.id, note: place }],
+        )
+      }
+      className={place ? 'sm:pl-[54px]' : undefined}
+    />
+  )
+
   // The editor closes once the text it held when the button was clicked is
   // saved. Text typed while the save ran stays open, for Klar to save. While
   // the newest read failed, the report may hold an older text than the one
@@ -276,6 +337,25 @@ export function NotesStep() {
           register ? registerNo : inNote ? null : <div className={FIELD_NOTE}>{t('prints_none')}</div>
         ) : null}
       </FlowQuestion>
+    )
+  }
+
+  // K3 asks too how the note states what it lists: right under the question of the same note.
+  const withK3Confirmation = (key: TextKey, question: ReactNode, inNote: boolean) => {
+    const confirmation = k3Confirmations[key]
+    if (!confirmation) return question
+    return (
+      <Fragment key={key}>
+        {question}
+        <K3NoteConfirmation
+          evaluation={confirmation}
+          k3={k3}
+          editable={editable}
+          lockTitle={lockTitle}
+          tried={tried.has('notes')}
+          className={inNote ? 'sm:pl-[54px]' : undefined}
+        />
+      </Fragment>
     )
   }
 
@@ -413,27 +493,68 @@ export function NotesStep() {
   )
 
   // The question a note carries, shown under its text.
-  const questionIn = (note: NoteEntry) => {
+  const questionIn = (note: NoteEntry, index: number) => {
     switch (noteSubject(note)) {
+      case 'principles':
+        // K3: the principles the books cannot tell, and where leases are kept.
+        return k3Principles.length > 0 || leasingHref ? (
+          <>
+            {k3Principles.map((evaluation) => k3Question(evaluation, notePlace(note, index)))}
+            {leasingHref ? <K3LeasingSource href={leasingHref} className="sm:pl-[54px]" /> : null}
+          </>
+        ) : null
       case 'average_employees':
         return employeesQuestion
       case 'long_term_debt':
         return debtQuestion(true)
       case 'securities_pledged':
-        return textQuestion('securities_pledged', securities, true)
+        return withK3Confirmation('securities_pledged', textQuestion('securities_pledged', securities, true), true)
       case 'contingent_liabilities':
-        return textQuestion('contingent_liabilities', contingent, true)
-      default:
-        return null
+        return withK3Confirmation('contingent_liabilities', textQuestion('contingent_liabilities', contingent, true), true)
+      default: {
+        // K3: a note the matrix prints carries its question.
+        const k3Carried = k3Places.inNotes[index]
+        return k3Carried ? k3Question(k3Carried, notePlace(note, index)) : null
+      }
     }
   }
 
+  /**
+   * The notes' blocks with a stand-in for each note a save took away while
+   * its K3 question was typed in under it: the note's block, title and
+   * question where the note stood, until the step is left
+   * (k3NoteQuestionPlaces), so the question keeps its field and the focus.
+   */
+  const withStandIns = (blocks: ReactNode[]): ReactNode[] => {
+    const out = [...blocks]
+    for (const { evaluation, ...place } of k3Places.standIns) {
+      out.splice(
+        Math.min(place.index, out.length),
+        0,
+        <div key={place.key} className="pt-4">
+          <div className="flex items-baseline gap-2.5">
+            <span className="w-11 shrink-0 text-xs font-medium text-muted-foreground">
+              {t('note_number', { n: place.number })}
+            </span>
+            <span className="min-w-0 text-[13px] font-medium text-strong">{place.title}</span>
+          </div>
+          {/* Where the note's text stood: the question keeps its place in the block. */}
+          {null}
+          {k3Question(evaluation, place)}
+        </div>,
+      )
+    }
+    return out
+  }
+
   const printed = new Set(report.noter.map(noteSubject))
-  const k3Codes = new Set((report.k3_disclosures ?? []).map((evaluation) => evaluation.code))
+  const k3AskedCodes = new Set(k3Asked.map((evaluation) => evaluation.code))
   // Questions this step has no control for: listed with where to answer them.
-  const listed = issues.notes.questions.filter((issue) => !isNotesQuestionCode(issue.code) && !k3Codes.has(issue.code))
-  // A field shows only under its Ja (medelantal only in its note), and only a
-  // field on screen holds the step back: a hidden one is saved by the next Ja.
+  const listed = issues.notes.questions.filter((issue) => !isNotesQuestionCode(issue.code) && !k3AskedCodes.has(issue.code))
+  // A field shows only under its Ja (medelantal only in its note, a K3 text
+  // only where its answer takes one), and only a field on screen holds the
+  // step back: a hidden one is saved by the next Ja, or by the K3 question's
+  // next save.
   const shown = [
     answerOf('securities_pledged') === true ? securities : null,
     answerOf('contingent_liabilities') === true ? contingent : null,
@@ -441,8 +562,9 @@ export function NotesStep() {
     answerOf('parent_company') === true ? parent : null,
     printed.has('average_employees') ? employees : null,
   ]
-  const dirty = shown.some((field) => field?.dirty)
-  const failed = shown.some((field) => field?.failed)
+  const k3Shown = k3Asked.filter((evaluation) => k3TextShown(evaluation, k3.answerOf(evaluation.id))).map((evaluation) => evaluation.id)
+  const dirty = shown.some((field) => field?.dirty) || k3.dirtyIn(k3Shown)
+  const failed = shown.some((field) => field?.failed) || k3.failedIn(k3Shown)
   const marked = Boolean(invalid.debt || invalid.org || invalid.employees)
   const questionCount = issues.notes.questions.length
 
@@ -452,27 +574,31 @@ export function NotesStep() {
       {questionCount > 0 ? <p className={FIELD_NOTE}>{t('questions_left', { count: questionCount })}</p> : null}
       <FlowStepIssues
         issues={issues.notes.deviations}
-        // The comparison year's movements in equity are stated in the K3
-        // editor below (flow/issues.ts places them here).
-        actionFor={(issue) =>
-          issue.code === PREVIOUS_YEAR_EQUITY_UNSTATED_CODE || issue.code === PREVIOUS_YEAR_EQUITY_UNTIED_CODE
-            ? {
-                label: t('previous_equity_action'),
-                onClick: () => document.getElementById(PREVIOUS_EQUITY_SECTION_ID)?.scrollIntoView({ block: 'start' }),
-              }
+        // K3: the asset register the fixed-asset note is made from, and the
+        // question whose answer stops the document, to change a mistaken one.
+        actionFor={(issue) => {
+          const source = k3DeviationSource(issue.code)
+          if (source) return { label: tK3(`source.${source.source}`), href: source.href }
+          const asked = k3QuestionFor(k3Asked, issue.code)
+          return asked
+            ? { label: tK3('to_question'), onClick: () => scrollToAnchor(k3QuestionAnchor(asked.id)) }
             : undefined
-        }
+        }}
       />
 
       <div className="border-t-hairline">
-        {report.noter.map((note) => {
-          const question = questionIn(note)
+        {withStandIns(report.noter.map((note, index) => {
+          const question = questionIn(note, index)
           const source = noteSource(note, answers)
           const own = editable ? ownNoteText(note, paragraphs) : null
           const key = own ? note.key : undefined
           const editing = key && editingNote?.key === key ? editingNote : null
           return (
-            <div key={`${note.number}-${note.title}`} className={cn('pt-4', !question && 'border-b-hairline pb-4')}>
+            <div
+              // A K2 year keeps the key it had before the K3 questions.
+              key={k3Evaluations ? noteKeys[index] : `${note.number}-${note.title}`}
+              className={cn('pt-4', !question && 'border-b-hairline pb-4')}
+            >
               <div className="flex items-baseline gap-2.5">
                 <span className="w-11 shrink-0 text-xs font-medium text-muted-foreground">
                   {t('note_number', { n: note.number })}
@@ -526,57 +652,41 @@ export function NotesStep() {
               {question}
             </div>
           )
-        })}
+        }))}
       </div>
 
       <FlowSection title={t('more')}>
         <p className={FIELD_NOTE}>{t('more_help')}</p>
         <div>
           {printed.has('long_term_debt') ? null : debtQuestion(false)}
-          {printed.has('securities_pledged') ? null : textQuestion('securities_pledged', securities, false)}
-          {printed.has('contingent_liabilities') ? null : textQuestion('contingent_liabilities', contingent, false)}
+          {printed.has('securities_pledged')
+            ? null
+            : withK3Confirmation('securities_pledged', textQuestion('securities_pledged', securities, false), false)}
+          {printed.has('contingent_liabilities')
+            ? null
+            : withK3Confirmation('contingent_liabilities', textQuestion('contingent_liabilities', contingent, false), false)}
           {parentQuestion()}
+          {/* K3: the principles, should note 1 be missing, and the questions of the notes not printed. */}
+          {printed.has('principles') ? null : k3Principles.map((evaluation) => k3Question(evaluation, null))}
+          {k3Places.apart.map((evaluation) => k3Question(evaluation, null))}
         </div>
       </FlowSection>
-
-      {report.accounting_framework === 'k3' && report.k3_disclosures ? (
-        // A registered year is frozen: the editor's controls are disabled with the rest.
-        <fieldset disabled={!editable} title={lockTitle} className="min-w-0">
-          <K3DisclosureEditor
-            periodId={report.fiscal_period.id}
-            evaluations={report.k3_disclosures}
-            answers={report.disclosures.disclosure_answers ?? {}}
-            equityYear={report.equity_specification?.current ?? null}
-            equityOverrides={report.disclosures.equity_movement_overrides ?? {}}
-            equityStatementSeparate={report.disclosures.equity_statement_separate ?? false}
-            previousEquityYear={report.equity_specification?.previous ?? null}
-            previousYearMovements={report.disclosures.previous_year_equity_movements}
-            // The refresh joins the shell's reads (read-order.ts): a text save's read
-            // that started before it and comes back after it is not shown, so the K3
-            // answers on screen never go back to the ones from before this save.
-            onSaved={() => void reload()}
-            onDirtyChange={setK3Dirty}
-          />
-        </fieldset>
-      ) : null}
 
       <FlowStepQuestions step="notes" issues={listed} />
 
       <FlowFooter
         step="notes"
-        disabled={saving || dirty || k3Dirty || editingNote !== null}
+        disabled={saving || dirty || editingNote !== null}
         note={
           editingNote
             ? t('own_text.finish_first')
-            : k3Dirty
-              ? t('k3_unsaved')
-              : failed
-                ? marked
-                  ? t('not_saved')
-                  : t('not_saved_retry')
-                : saving || dirty
-                  ? t('saving')
-                  : undefined
+            : failed
+              ? marked
+                ? t('not_saved')
+                : t('not_saved_retry')
+              : saving || dirty
+                ? t('saving')
+                : undefined
         }
       />
     </div>

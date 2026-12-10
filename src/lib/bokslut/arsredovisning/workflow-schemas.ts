@@ -294,7 +294,32 @@ export function narrativeRule(value: NarrativeRuleInput, ctx: z.RefinementCtx): 
   }
 }
 
-export const NarrativeUpdateSchema = z.object(narrativeShape).strict().superRefine(narrativeRule)
+/**
+ * K3 answers changed field by field, by requirement id: a field sent
+ * replaces that field of the stored answer, null clears it, a field not sent
+ * stays as stored (workflow-service.ts). The nine steps save a Ja, a choice
+ * or a text this way, so a save never sends back a field another view or an
+ * agent changed after the step read it. The dashboard's door only: the
+ * one-page view, the v1 API and MCP send whole answers (disclosure_answers).
+ */
+const disclosureAnswerFields = z
+  .partialRecord(
+    z.enum(DISCLOSURE_IDS),
+    z
+      .object({
+        applies: z.boolean().nullable().optional(),
+        text: sanitizedText(8000).nullable().optional(),
+        choice: z.string().max(64).nullable().optional(),
+        confirmed: z.boolean().nullable().optional(),
+      })
+      .strict(),
+  )
+  .optional()
+
+export const NarrativeUpdateSchema = z
+  .object({ ...narrativeShape, disclosure_answer_fields: disclosureAnswerFields })
+  .strict()
+  .superRefine(narrativeRule)
 export type NarrativeUpdateInput = z.infer<typeof NarrativeUpdateSchema>
 
 /**

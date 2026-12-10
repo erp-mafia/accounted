@@ -12,6 +12,7 @@ import type { AnnualReportComplianceIssue, AnnualReportProfile, AnnualReportVers
 import type { ArsredovisningData } from '../types'
 import { fingerprintOf } from './fingerprint'
 import { issuesByFlowStep, outsideSupport, requiredQuestions, type FlowIssueReport } from './issues'
+import { k3AnswersByStep } from './k3-questions'
 import {
   ANNUAL_REPORT_APPROVABLE_STEP_KEYS,
   ANNUAL_REPORT_FLOW_STEP_KEYS,
@@ -94,7 +95,8 @@ export function flowStepContent(key: ApprovableStepKey, input: FlowContentInput)
     case 'notes':
       return {
         notes: report.noter.map((note) => ({ number: note.number, title: note.title, body: note.body })),
-        disclosures: report.disclosures,
+        // A K3 answer Förvaltningsberättelse asks is that step's (k3AnswersByStep); a K2 year's disclosures are all here.
+        disclosures: k3AnswersByStep(report.disclosures).notes,
       }
     case 'directors_report':
       return {
@@ -106,6 +108,8 @@ export function flowStepContent(key: ApprovableStepKey, input: FlowContentInput)
         member_disclosures: fb.member_disclosures ?? null,
         equity_specification: report.equity_specification ?? null,
         k3_texts: report.k3_forvaltningsberattelse ?? null,
+        // K3 only: the answers the step asks. Absent for K2, so its content reads as before.
+        k3_answers: k3AnswersByStep(report.disclosures).directorsReport,
       }
   }
 }

@@ -21,7 +21,24 @@ import {
   type StatedEquityRows,
   type StatedEquityTarget,
 } from '../balance-file-equity'
-import type { DisclosureAnswer, DisclosureAnswers, DisclosureEvaluation, DisclosureProducer } from './types'
+import type {
+  DisclosureAnswer,
+  DisclosureAnswers,
+  DisclosureEvaluation,
+  DisclosurePlacement,
+  DisclosureProducer,
+} from './types'
+
+/**
+ * The step of the nine-step årsredovisning that asks a question of the
+ * editor: the one that prints its answer. Förvaltningsberättelse for what
+ * the förvaltningsberättelse prints, the equity classifications included;
+ * Noter for the principles in note 1 and for the notes. The one-page view
+ * asks them all in the editor itself.
+ */
+export function k3QuestionStep(placement: DisclosurePlacement): 'directors_report' | 'notes' {
+  return placement === 'management_report' ? 'directors_report' : 'notes'
+}
 
 /**
  * The requirement whose verifikat the editor's equity section classifies:

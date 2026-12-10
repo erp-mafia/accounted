@@ -29,7 +29,11 @@ vi.mock('@/lib/auth/require-write', () => ({
   requireWritePermission: (...args: unknown[]) => requireWriteMock(...args),
 }))
 
+// The comparison year's rows are tied against the report: only those tests read it.
+vi.mock('@/lib/bokslut/arsredovisning/model', () => ({ buildCanonicalAnnualReport: vi.fn() }))
+
 import { GET, POST } from '../route'
+import { buildCanonicalAnnualReport } from '@/lib/bokslut/arsredovisning/model'
 
 const idParams = { params: Promise.resolve({ id: PERIOD_1 }) }
 
@@ -347,5 +351,132 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/arsredovisning/narrative', (
     )
     expect(status).toBe(409)
     expect(body.error.code).toBe('ARSREDOVISNING_REGISTERED')
+  })
+})
+
+describe('POST narrative: what the nine steps send leaves the rest of the stored answers', () => {
+  const postReq = (body: unknown) => createMockRequest('/x', { method: 'POST', body })
+  const stored = (fields: Record<string, unknown>) => ({ data: { ...narrativeRow, ...fields, updated_at: 'x' } })
+  /** A merged save: the ownership check, the registration check, the read it merges into, the write, the confirmation. */
+  const mergedSave = (enqueue: (result: { data?: unknown }) => void, row: { data: unknown }) => {
+    enqueue({ data: { id: PERIOD_1 } })
+    enqueue({ data: null })
+    enqueue(row)
+    enqueue({ data: narrativeRow })
+    enqueue({ data: null })
+  }
+
+  it('returns 400 for a malformed field change, and writes nothing', async () => {
+    for (const fields of [
+      { 'okand.fraga': { applies: true } },
+      { 'fb.agare': { applies: 'ja' } },
+      { 'fb.agare': { svar: true } },
+      { 'fb.agare': { text: 'x'.repeat(8001) } },
+      { 'fb.agare': null },
+    ]) {
+      const { findCall } = setupSupabase()
+      expect((await POST(postReq({ disclosure_answer_fields: fields }), idParams)).status).toBe(400)
+      expect(findCall('arsredovisning_narratives', 'update')).toBeUndefined()
+    }
+  })
+
+  it('returns 404 when the period does not belong to the company', async () => {
+    const { enqueue } = setupSupabase()
+    enqueue({ data: null }) // fiscal_periods ownership check
+    const res = await POST(postReq({ disclosure_answer_fields: { 'fb.agare': { applies: false } } }), idParams)
+    expect(res.status).toBe(404)
+  })
+
+  it('changes only the fields sent: a Nej keeps a text another view changed since the step read it', async () => {
+    const { enqueue, findCall, calls } = setupSupabase()
+    mergedSave(
+      enqueue,
+      stored({
+        disclosure_answers: {
+          'fb.agare': { applies: true, text: 'Ägare B.' },
+          'not.handelser_efter_balansdagen': { applies: true, text: 'Händelse.' },
+          'pr.varulager': { choice: 'fifo' },
+        },
+      }),
+    )
+    const res = await POST(
+      postReq({
+        disclosure_answer_fields: {
+          'fb.agare': { applies: false },
+          'fb.agarstruktur': { text: 'Struktur C.' },
+          'not.handelser_efter_balansdagen': { applies: null, text: null },
+        },
+      }),
+      idParams,
+    )
+    expect(res.status).toBe(200)
+    // Written on the row the merge was made from only.
+    expect(calls).toContainEqual({ table: 'arsredovisning_narratives', method: 'eq', args: ['updated_at', 'x'] })
+    expect((findCall('arsredovisning_narratives', 'update')?.[0] as { disclosure_answers: unknown }).disclosure_answers).toEqual({
+      'fb.agare': { applies: false, text: 'Ägare B.' },
+      'fb.agarstruktur': { text: 'Struktur C.' },
+      'pr.varulager': { choice: 'fifo' },
+    })
+  })
+
+  it("keeps the one-page view's whole answers: an answer sent without its text clears it, null removes the answer", async () => {
+    const { enqueue, findCall } = setupSupabase()
+    mergedSave(
+      enqueue,
+      stored({
+        disclosure_answers: {
+          'fb.agare': { applies: true, text: 'Ägare.' },
+          'not.handelser_efter_balansdagen': { applies: true, text: 'Händelse.' },
+        },
+      }),
+    )
+    const res = await POST(
+      postReq({ disclosure_answers: { 'fb.agare': { applies: true }, 'not.handelser_efter_balansdagen': null } }),
+      idParams,
+    )
+    expect(res.status).toBe(200)
+    expect((findCall('arsredovisning_narratives', 'update')?.[0] as { disclosure_answers: unknown }).disclosure_answers).toEqual({
+      'fb.agare': { applies: true },
+    })
+  })
+
+  it("keeps a comparison-year post another editor stated: a save names only the posts it changes", async () => {
+    vi.mocked(buildCanonicalAnnualReport).mockResolvedValue({
+      report: {
+        equity_specification: {
+          previous: {
+            balance_file: {
+              posts: [
+                { concept: 'Aktiekapital', label: 'Aktiekapital', unexplained: 5_000, unexplained_exact: 5_000 },
+                { concept: 'BalanseratResultat', label: 'Balanserat resultat', unexplained: -2_000, unexplained_exact: -2_000 },
+              ],
+            },
+          },
+        },
+      },
+    } as never)
+    const rows = {
+      previous_year_equity_movements: {
+        Aktiekapital: { nyemission: 5_000 },
+        BalanseratResultat: { andrad_redovisningsprincip: -2_000 },
+      },
+    }
+    const { enqueue, findCall } = setupSupabase()
+    enqueue({ data: { id: PERIOD_1 } }) // fiscal_periods ownership check
+    enqueue({ data: null }) // no registrerad submission
+    enqueue(stored(rows)) // the rows the save is tied with
+    enqueue({ data: { fiscal_period_id: PERIOD_1, framework: 'k3', source: 'user' } }) // a K3 year
+    enqueue(stored(rows)) // the read the save merges into
+    enqueue({ data: narrativeRow }) // the write
+    enqueue({ data: null }) // clear narrative confirmation
+    const res = await POST(
+      postReq({ previous_year_equity_movements: { BalanseratResultat: { utdelning: -2_000, andrad_redovisningsprincip: null } } }),
+      idParams,
+    )
+    expect(res.status).toBe(200)
+    expect(
+      (findCall('arsredovisning_narratives', 'update')?.[0] as { previous_year_equity_movements: unknown })
+        .previous_year_equity_movements,
+    ).toEqual({ Aktiekapital: { nyemission: 5_000 }, BalanseratResultat: { utdelning: -2_000 } })
   })
 })

@@ -155,3 +155,10 @@ export function statedEquityRowsTie(target: StatedEquityTarget | undefined, rows
  */
 export const PREVIOUS_YEAR_EQUITY_UNSTATED_CODE = 'AR-K3-EQUITY-PREVIOUS-YEAR-UNSTATED'
 export const PREVIOUS_YEAR_EQUITY_UNTIED_CODE = 'AR-K3-EQUITY-PREVIOUS-YEAR-UNTIED'
+
+/**
+ * Where those codes tell the one-page view to state the rows: in its K3
+ * editor. The nine steps state them in Förvaltningsberättelse and name that
+ * place instead (flow/issues.ts, inFlowTerms).
+ */
+export const PREVIOUS_YEAR_EQUITY_STATED_ON_ONE_PAGE = 'under K3-upplysningarna: Jämförelseårets förändringar i eget kapital'

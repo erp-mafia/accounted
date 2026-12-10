@@ -7,8 +7,6 @@
  * step is what confirms it. A suggestion never replaces what the person
  * wrote.
  */
-import { editableDisclosures } from '../disclosures/editor-model'
-import type { DisclosureEvaluation } from '../disclosures/types'
 
 /**
  * The completeness issues the step's two text fields answer (completeness.ts):
@@ -79,17 +77,4 @@ export const DIRECTORS_REPORT_TEXT_MAX_LENGTH = 4000
 export function withImportantEventWithin(current: string, suggestion: ImportantEventSuggestion): string | null {
   const next = withImportantEvent(current, suggestion)
   return next.length > DIRECTORS_REPORT_TEXT_MAX_LENGTH ? null : next
-}
-
-/**
- * The K3 questions for the förvaltningsberättelse still unanswered. The K3
- * editor in steg 6 asks them with the other K3 questions
- * (editableDisclosures), so steg 7 sends the person there.
- */
-export function openK3ManagementReportQuestions(
-  evaluations: readonly DisclosureEvaluation[] | undefined,
-): DisclosureEvaluation[] {
-  return editableDisclosures(evaluations ?? []).filter(
-    (evaluation) => evaluation.placement === 'management_report' && evaluation.status === 'missing',
-  )
 }
