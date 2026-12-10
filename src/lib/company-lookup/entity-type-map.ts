@@ -47,7 +47,7 @@ const EKONOMISK_FORENING_VALUES = new Set<string>([
 ])
 
 /**
- * Bostadsrättsförening: an ekonomisk förening by law (BRL 1 kap. 2 §) with
+ * Bostadsrättsförening: an ekonomisk förening by law (BRL 1 kap. 1 §) with
  * its own equity, framework (K3 kapitel 38) and filings, so never mapped to
  * ekonomisk_forening. Behind its creation flag the journey stops on it
  * through mapSetupEntityType returning null for it.

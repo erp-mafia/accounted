@@ -4,7 +4,7 @@ Status: research, 2026-09-15, building on the ekonomisk förening design (`docs/
 
 ## Executive summary
 
-A bostadsrättsförening (BRF) is an ekonomisk förening whose purpose is to grant its members bostadsrätt in the association's buildings (BRL 1 kap. 2 §). Everything the ekonomisk förening branch delivers (juridisk-person tax mechanics, member capital under bundet eget kapital, föreningsstämma, revisor, Bolagsverket filing at seven months) carries over. What makes a BRF materially different, and why it cannot be "an ekonomisk förening with a checkbox":
+A bostadsrättsförening (BRF) is an ekonomisk förening whose purpose is to grant its members bostadsrätt in the association's buildings (BRL 1 kap. 1 §). Everything the ekonomisk förening branch delivers (juridisk-person tax mechanics, member capital under bundet eget kapital, föreningsstämma, revisor, Bolagsverket filing at seven months) carries over. What makes a BRF materially different, and why it cannot be "an ekonomisk förening with a checkbox":
 
 1. **Tax.** An äkta BRF is a privatbostadsföretag (IL 2 kap. 17 §) and is not taxed on its property income at all (IL 39 kap. 25 §): årsavgifter, hyror and räntekostnader on the property never reach the tax base. Only capital income outside the property and non-property activities are taxed. An oäkta BRF is taxed like any ekonomisk förening plus uttagsbeskattning on below-market member fees with KU31 to members. The INK2S adjustment set is therefore the inverse of the EF branch: for an äkta BRF almost the whole result is exempt (SKV 2195 helper form, INK2S 4.3c/4.5c/4.6b/4.9/4.14a/4.17).
 2. **Accounting framework.** From financial years beginning after 2025-12-31 every BRF must apply K3 (BFN decision 2025-06-16, new K3 chapter 38). K2 is closed to BRFs. Component depreciation of the building (K3 17.4 with 38.10) is mandatory, and a kassaflödesanalys is mandatory for every BRF regardless of size (ÅRL 2 kap. 1 §). Accounted's K3 document is today a "granskningsutkast" with paper filing disabled, so BRF support is a K3-quality project, not a K2 adapter.
@@ -17,7 +17,7 @@ A bostadsrättsförening (BRF) is an ekonomisk förening whose purpose is to gra
 
 | Area | Rule | What it requires |
 |---|---|---|
-| Legal form | BRL (1991:614) 1 kap. 2 §, EFL (2018:672) applies subsidiarily | A BRF is an ekonomisk förening; must be registered with Bolagsverket |
+| Legal form | BRL (1991:614) 1 kap. 1 §, EFL (2018:672) applies subsidiarily | A BRF is an ekonomisk förening; must be registered with Bolagsverket |
 | Ekonomisk plan | BRL 3 kap.; Boverket allmänna råd 1995:6; from 2024-01-01 a teknisk underhållsplan for 50 years is attached | No upplåtelse before a plan intygad by two Boverket-approved intygsgivare is registered at Bolagsverket |
 | Fees | BRL 7 kap. 14 § | Insats, årsavgift; upplåtelseavgift, överlåtelseavgift, pantsättningsavgift and andrahandsupplåtelseavgift only if the stadgar allow; andrahandsupplåtelseavgift capped at 10 % of prisbasbeloppet per year |
 | Registers | BRL 9 kap. 8 § (medlemsförteckning), 9 to 10 §§ (lägenhetsförteckning: beteckning, belägenhet, rumsantal, plan registration date, bostadsrättshavare, insats; pantsättning noted at once; överlåtelseavtal attached), 11 § (public extract) | Statutory registers the association must keep and expose |

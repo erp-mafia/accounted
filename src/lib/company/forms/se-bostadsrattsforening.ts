@@ -3,7 +3,7 @@ import { SE_EKONOMISK_FORENING } from './se-ekonomisk-forening'
 
 /**
  * Bostadsrättsförening: an ekonomisk förening whose purpose is to grant its
- * members bostadsrätt (BRL 1 kap. 2 §), so the profile starts from the
+ * members bostadsrätt (BRL 1 kap. 1 §), so the profile starts from the
  * ekonomisk förening's and states only what differs. Members, not owners;
  * the result closes to 2099 and carries to 2098; bundet eget kapital is the
  * members' insatser (2083) and the fond för yttre underhåll (2088), its own

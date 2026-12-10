@@ -17772,7 +17772,7 @@
   },
   "ink3_underlag": {
     "help": "Underlaget visar vad som ska stå i varje ruta på INK3R, INK3S och INK3SUF. Balansräkningen och kolumnen Enligt redovisningen hämtas ur bokföringen. Kolumnen Som ska tas upp/dras av byggs av hur du klassar intäkts- och kostnadskontona. Du kan ändra varje ruta utom summorna.",
-    "filing_note": "Underlag för Skatteverkets e-tjänst Inkomstdeklaration 2, 3 och 4. Du skriver in beloppen i e-tjänsten och skriver under deklarationens första sida där. Inget skickas härifrån och ingen fil lämnas in.",
+    "filing_note": "Underlag för Skatteverkets e-tjänst Inkomstdeklaration 2, 3 och 4: du skriver in beloppen där. Direkt i e-tjänsten kan bara den som är registrerad som ensam firmatecknare hos Skatteverket eller Bolagsverket skriva under (anmälan till Skatteverket på blankett SKV 4801). Ett deklarationsombud skickar deklarationen vidare till Mina sidor, där ombudet eller en ensam firmatecknare skriver under; en deklaration med särskild uppgift (INK3SUF) får bara en ensam firmatecknare skriva under. Deklarationen kan också lämnas på papper (SKV 2003) till Inläsningscentralen, Inkomstdeklaration 3, FE 8000, 107 75 Stockholm, med första sidan underskriven av behörig firmatecknare. Inget skickas härifrån och ingen fil lämnas in.",
     "period_line": "{company} · {year} · Beskattningsperiod {period}",
     "org_number": "Org.nr {orgNumber}",
     "allmannyttig_label": "Är föreningen allmännyttig?",

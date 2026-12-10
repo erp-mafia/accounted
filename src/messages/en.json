@@ -17772,7 +17772,7 @@
   },
   "ink3_underlag": {
     "help": "The underlag shows what goes in each ruta of INK3R, INK3S and INK3SUF. The balance sheet and the Enligt redovisningen column come from the books. The Som ska tas upp/dras av column follows how you classify the income and cost accounts. You can change every ruta except the totals.",
-    "filing_note": "Underlag for Skatteverket's e-service Inkomstdeklaration 2, 3 och 4. You type the amounts into the e-service and sign the return's first page there. Nothing is sent from here and no file is filed.",
+    "filing_note": "Underlag for Skatteverket's e-service Inkomstdeklaration 2, 3 och 4: you type the amounts in there. Directly in the e-service only a person registered as ensam firmatecknare (sole authorised signatory) with Skatteverket or Bolagsverket can sign (register with Skatteverket on form SKV 4801). A deklarationsombud passes the return on to Mina sidor, where the ombud or a sole authorised signatory signs it; a return with a särskild uppgift (INK3SUF) can only be signed by a sole authorised signatory. The return can also be filed on paper (SKV 2003) to Inläsningscentralen, Inkomstdeklaration 3, FE 8000, 107 75 Stockholm, with the first page signed by an authorised signatory. Nothing is sent from here and no file is filed.",
     "period_line": "{company} · {year} · Tax period {period}",
     "org_number": "Org. no. {orgNumber}",
     "allmannyttig_label": "Is the association allmännyttig (public benefit)?",
