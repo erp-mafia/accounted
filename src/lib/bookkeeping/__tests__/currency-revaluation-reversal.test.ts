@@ -80,8 +80,10 @@ const { fetchExchangeRate } = await import('@/lib/currency/riksbanken')
 const { reverseEntry } = await import('@/lib/bookkeeping/engine')
 const {
   executeCurrencyRevaluation,
+  hasPostedBalansdagRevaluation,
   monthEndHalvesLeftStanding,
   monthEndRevaluationStands,
+  pendingBalansdagRevaluation,
   readYearRevaluations,
   revaluationReversalLines,
   revaluationsTurnedBackInYear,
@@ -555,6 +557,23 @@ describe('readYearRevaluations', () => {
       operation: 'check_existing_revaluation',
       pgCode: '57014',
     })
+  })
+})
+
+describe('hasPostedBalansdagRevaluation', () => {
+  it("takes no month end's revaluation for the year's own, so the close's revaluation stays pending until it is posted", async () => {
+    const sb = fakeSupabase() as never
+    const fy2025 = { id: FY_2025.id, period_end: '2025-12-31' }
+    monthEndPair('june', '2025-06-30', 200)
+
+    expect(await hasPostedBalansdagRevaluation(sb, COMPANY, FY_2025.id)).toBe(false)
+    const pending = await pendingBalansdagRevaluation(sb, COMPANY, fy2025)
+    expect(pending?.items[0]).toMatchObject({ original_rate: ORIGINAL_RATE, closing_rate: 11.5, difference_sek: 500 })
+
+    await executeCurrencyRevaluation(sb, COMPANY, '2025-12-31', FY_2025.id, USER)
+
+    expect(await hasPostedBalansdagRevaluation(sb, COMPANY, FY_2025.id)).toBe(true)
+    expect(await pendingBalansdagRevaluation(sb, COMPANY, fy2025)).toBeNull()
   })
 })
 

@@ -826,28 +826,24 @@ export async function stornoMonthEndHalvesLeftStanding(
 /**
  * Whether the fiscal year has its own balansdag revaluation posted: a posted
  * currency_revaluation verifikat in the year that is not the återföring of
- * the previous year's (source_id set, syncCurrencyRevaluationReversals). The
- * close posts it once (executeCurrencyRevaluation); its storno, as a
- * reopened year makes, takes it back.
+ * the previous year's (source_id set, syncCurrencyRevaluationReversals), and
+ * not a month end's revaluation, which an återföring of the same year names,
+ * posted or stornoed (currency-revaluation-monthly.ts). The close posts it
+ * once (executeCurrencyRevaluation); its storno, as a reopened year makes,
+ * takes it back.
  */
 export async function hasPostedBalansdagRevaluation(
   supabase: SupabaseClient,
   companyId: string,
   fiscalPeriodId: string
 ): Promise<boolean> {
-  const { count, error } = await supabase
-    .from('journal_entries')
-    .select('id', { count: 'exact', head: true })
-    .eq('company_id', companyId)
-    .eq('fiscal_period_id', fiscalPeriodId)
-    .eq('source_type', 'currency_revaluation')
-    .eq('status', 'posted')
-    .is('source_id', null)
+  return postedBalansdagRevaluationIn(await readYearRevaluations(supabase, companyId, fiscalPeriodId))
+}
 
-  if (error) {
-    throw new BookkeepingDatabaseError('check_existing_revaluation', error.message)
-  }
-  return (count ?? 0) > 0
+/** hasPostedBalansdagRevaluation over the year's revaluations, as readYearRevaluations reads them. Pure. */
+function postedBalansdagRevaluationIn(rows: YearRevaluationRow[]): boolean {
+  const monthEnds = revaluationsTurnedBackInYear(rows)
+  return rows.some((row) => row.status === 'posted' && row.source_id == null && !monthEnds.has(row.id))
 }
 
 /**
@@ -904,8 +900,7 @@ export async function executeCurrencyRevaluation(
   // and neither is a month end's revaluation, which an återföring of the same
   // year names, posted or stornoed (currency-revaluation-monthly.ts).
   const rows = await readYearRevaluations(supabase, companyId, fiscalPeriodId)
-  const monthEnds = revaluationsTurnedBackInYear(rows)
-  if (rows.some((row) => row.status === 'posted' && row.source_id == null && !monthEnds.has(row.id))) {
+  if (postedBalansdagRevaluationIn(rows)) {
     throw new CurrencyRevaluationAlreadyExistsError()
   }
 
