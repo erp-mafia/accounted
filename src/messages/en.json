@@ -3089,6 +3089,7 @@
     "bulk_select_row": "Select invoice for payment file",
     "in_batch_chip": "In payment file",
     "bank_payment_unsigned_chip": "Awaiting signature",
+    "bank_payment_unsigned_link_title": "Go to Payments",
     "payment_files_link": "Payment files",
     "section_awaiting": "Awaiting payment ({count})",
     "section_settled": "Paid and settled ({count})",
