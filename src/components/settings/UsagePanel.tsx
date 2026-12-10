@@ -115,7 +115,13 @@ export function UsagePanel() {
       {offered.length > 0 && (
         <SettingsGroup className="mt-6" label={t('usage_charges_label')} help={t('usage_charges_help')}>
           {offered.map((line) => (
-            <UsageChargeRow key={line.kind} line={line} paying={usage.paying} starting={usage.subscription_starting === true} />
+            <UsageChargeRow
+              key={line.kind}
+              line={line}
+              paying={usage.paying}
+              starting={usage.subscription_starting === true}
+              onOpened={() => setReloadKey((k) => k + 1)}
+            />
           ))}
         </SettingsGroup>
       )}
@@ -128,10 +134,10 @@ export function UsagePanel() {
  * open at its price since a date. Nobody paying for the company (a trial)
  * stops it at what is included, and the row says so instead: that a
  * subscription is needed, or that more opens once the subscription started
- * during the trial has its first charge. Bank payments
- * ask through their own request, which also asks how many a month.
+ * during the trial has its first charge. Bank payments open at once
+ * through their own dialog, at the price it states.
  */
-function UsageChargeRow({ line, paying, starting }: { line: CompanyUsageLine; paying: boolean; starting: boolean }) {
+function UsageChargeRow({ line, paying, starting, onOpened }: { line: CompanyUsageLine; paying: boolean; starting: boolean; onOpened: () => void }) {
   const t = useTranslations('settings_billing')
   const { role } = useCompany()
   const { canWrite, lockedTitle } = useViewerLock()
@@ -139,6 +145,8 @@ function UsageChargeRow({ line, paying, starting }: { line: CompanyUsageLine; pa
   const [requesting, setRequesting] = useState(false)
   const price = formatCurrency((line.unit_price_ore ?? 0) / 100)
   const canRequest = paying && !line.accepted && role !== null
+  // Bank payments open at once for a company that pays (lib/payments/allowance.ts); every other kind is asked for.
+  const opensItself = line.kind === 'bank_payment'
   // A kind included once stops at its amount in all, not at what this month has left of it.
   const included = line.included_once ?? line.included ?? 0
 
@@ -151,18 +159,20 @@ function UsageChargeRow({ line, paying, starting }: { line: CompanyUsageLine; pa
             : t('usage_charge_needs_subscription', { included, price })
           : line.accepted && line.accepted_at
             ? t('usage_charge_on', { price, included, date: formatDateLong(line.accepted_at) })
-            : t('usage_charge_off', { included, price })}
+            : opensItself && included > 0
+              ? t('usage_charge_off_open', { included, price })
+              : t('usage_charge_off', { included, price })}
       </SettingsRowNote>
       {canRequest && (
         <SettingsRowEnd>
           <Button variant="outline" onClick={() => setRequesting(true)} disabled={!canWrite} title={lockedTitle}>
-            {t('usage_charge_request')}
+            {opensItself ? t('usage_charge_open') : t('usage_charge_request')}
           </Button>
         </SettingsRowEnd>
       )}
       {requesting &&
         (line.kind === 'bank_payment' ? (
-          <RequestMorePaymentsDialog included={line.included} onOpenChange={setRequesting} />
+          <RequestMorePaymentsDialog included={line.included} offer={{ unitPriceOre: line.unit_price_ore ?? 0 }} onOpenChange={setRequesting} onOpened={onOpened} />
         ) : (
           <UsageLimitDialog
             kind={line.kind}

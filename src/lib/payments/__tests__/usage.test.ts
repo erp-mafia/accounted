@@ -109,6 +109,7 @@ describe('getBankPaymentsUsage', () => {
       subscription_starting: false,
       unit_price_ore: 200,
       remaining_payments: 7,
+      payments_waiting: 0,
       extra_payments: 0,
       extra_accounts: 0,
     })
@@ -136,6 +137,19 @@ describe('getBankPaymentsUsage', () => {
     expect(usage.payments_sent).toBe(2)
     expect(usage.accounts_used).toBe(1)
     expect(usage.remaining_payments).toBe(8)
+  })
+
+  it('counts the payments approved and waiting for a signature, from any month, apart from what remains', async () => {
+    const db = createTableMockSupabase({
+      payment_orders: (calls) =>
+        calls.some((c) => c.method === 'eq' && c.args[0] === 'status') ? { count: 10 } : { data: [{ id: 'o1', cash_account_id: 'a1' }] },
+    })
+    const usage = await getBankPaymentsUsage(db.supabase as unknown as SupabaseClient, 'c0000000-0000-4000-8000-000000000001', '2026-10')
+    expect(usage).toMatchObject({ payments_sent: 1, remaining_payments: 9, payments_waiting: 10 })
+    // Approved and not yet at the bank: no month filter, so last month's unsigned orders still wait.
+    const waitingRead = db.findCalls('payment_orders', 'eq')
+    expect(waitingRead).toContainEqual(['status', 'approved'])
+    expect(db.findCalls('payment_orders', 'is')).toContainEqual(['provider_payment_id', null])
   })
 
   it('counts a payment in the month it was sent to the bank, not the month it was drafted (#127)', async () => {

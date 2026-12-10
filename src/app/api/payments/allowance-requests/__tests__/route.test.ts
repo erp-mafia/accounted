@@ -47,8 +47,13 @@ describe('POST /api/payments/allowance-requests', () => {
     expect(mail.sendEmail).not.toHaveBeenCalled()
   })
 
+  it('takes no number: opening the charge needs none, and a request stores none', async () => {
+    const response = await post({})
+    expect(response.status).toBe(201)
+    expect(state.db.payloads('bank_payment_allowance_requests', 'insert')).toEqual([expect.objectContaining({ monthly_payments_wanted: null, message: null })])
+  })
+
   it.each([
-    ['no number', {}],
     ['a number below one', { monthly_payments_wanted: 0 }],
     ['a fraction', { monthly_payments_wanted: 12.5 }],
     ['a message that is too long', { monthly_payments_wanted: 40, message: 'x'.repeat(2001) }],

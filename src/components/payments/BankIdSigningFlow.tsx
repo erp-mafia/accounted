@@ -305,6 +305,11 @@ export function BankIdSigningFlow({
     setUsage((current) => withIncludedPayments(current, included))
     setAllowance((current) => withIncludedRefusal(current, included))
   }, [])
+  // The charge opened from the allowance line: the refusal no longer holds, and the server's usage replaces the read one.
+  const chargeOpened = useCallback((next: BankPaymentsUsage | null) => {
+    if (next) setUsage(next)
+    setAllowance(null)
+  }, [])
   const total = useMemo(() => orders.reduce((sum, o) => sum + Number(o.amount), 0), [orders])
   const currency = orders[0]?.currency ?? 'SEK'
   // The other signatory is named by their own number, whoever holds the screen.
@@ -703,7 +708,7 @@ export function BankIdSigningFlow({
           </AttnLine>
         )}
         {refusal === 'redirect' && <AttnLine>{t('signing_redirect_unsupported')}</AttnLine>}
-        <BankPaymentsAllowanceLine usage={usage} count={orders.length} refusal={allowance} canRequest={Boolean(client.usage)} onIncluded={raiseIncluded} />
+        <BankPaymentsAllowanceLine usage={usage} count={orders.length} refusal={allowance} canRequest={Boolean(client.usage)} onIncluded={raiseIncluded} onOpened={chargeOpened} />
         <DialogFooter>
           {closeButton}
           <Button variant="outline" onClick={() => begin(other)} loading={busy && method === other} disabled={disabled}>
@@ -804,7 +809,7 @@ export function BankIdSigningFlow({
         {!waiting && (failure || signing.status === 'created') && (
           <div className="space-y-3">
             {allowance ? (
-              <BankPaymentsAllowanceLine usage={usage} count={signing.orders.length} refusal={allowance} canRequest={Boolean(client.usage)} onIncluded={raiseIncluded} />
+              <BankPaymentsAllowanceLine usage={usage} count={signing.orders.length} refusal={allowance} canRequest={Boolean(client.usage)} onIncluded={raiseIncluded} onOpened={chargeOpened} />
             ) : (
               <AttnLine>
                 {permanent && failure ? (providerCodeText(t, failure) ?? t('signing_failed_permanent', { code: failure })) : (providerCodeText(t, failure) ?? t('signing_failed'))}
