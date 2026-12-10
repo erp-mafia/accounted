@@ -261,6 +261,29 @@ export async function bolagsskattOnLedger(
   companyId: string,
   fiscalPeriodId: string,
 ): Promise<number> {
+  return (await bolagsskattComputationOnLedger(supabase, companyId, fiscalPeriodId)).amount
+}
+
+/**
+ * The year's closing underskott on the ledger as it stands, no proposal
+ * pending (closingDeficitOf): the loss carried forward the year-end's
+ * deferred tax recognises when it posts, computed the same way the POST
+ * computes it before postDeferredTax. Read without the year's own
+ * bokslutsverifikation (readYearResult), so a closed year gives the same.
+ */
+export async function closingDeficitOnLedger(
+  supabase: SupabaseClient,
+  companyId: string,
+  fiscalPeriodId: string,
+): Promise<number> {
+  return closingDeficitOf(await bolagsskattComputationOnLedger(supabase, companyId, fiscalPeriodId))
+}
+
+async function bolagsskattComputationOnLedger(
+  supabase: SupabaseClient,
+  companyId: string,
+  fiscalPeriodId: string,
+): Promise<ProposedDisposition> {
   const { data: period, error } = await supabase
     .from('fiscal_periods')
     .select('id, period_start, period_end, opening_balance_entry_id')
@@ -274,7 +297,7 @@ export async function bolagsskattOnLedger(
     pendingResultEffect: 0,
     schablonintaktAmount: ateforingDispositions(state).schablonintaktAmount,
     uppraekningAmount: fondUppraekning(state).amount,
-  }).amount
+  })
 }
 
 /**

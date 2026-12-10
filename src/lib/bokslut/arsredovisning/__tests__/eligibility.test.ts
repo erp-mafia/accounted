@@ -7,8 +7,11 @@ import type { K3DeferredTaxState } from '../k3-deferred-tax'
 import en from '@/messages/en.json'
 import sv from '@/messages/sv.json'
 
-/** No deferred tax in the books or the posted items, and every building on its tax plan. */
-const NO_DEFERRED_TAX: K3DeferredTaxState = { balanceSheet: 0, items: 0, booked: false, withoutTaxPlan: [] }
+/**
+ * An open year with no deferred tax on the balance sheet, inputs saved that
+ * compute to nothing, and every building on its tax plan.
+ */
+const NO_DEFERRED_TAX: K3DeferredTaxState = { balanceSheet: 0, basis: 'inputs', computed: 0, yearOpen: true, withoutTaxPlan: [] }
 
 const metrics = {
   current: { employees: 2, balance_sheet_total: 1_000_000, net_revenue: 2_000_000 },
@@ -478,19 +481,21 @@ describe('the K3 scope checks (fail closed)', () => {
     expect(codes(evaluate({ k3: { ...k3, firstYear: 'new_company' } }))).not.toContain('AR-K3-FIRST-YEAR-UNKNOWN')
   })
 
-  it('accepts deferred tax the year-end computed and posted, whatever the answer', () => {
-    const deferredTax = { balanceSheet: 41_200, items: 41_200, booked: true, withoutTaxPlan: [] }
-    expect(evaluate({ k3: { ...k3, deferredTax } }).issues).toEqual([])
+  it('accepts deferred tax the year-end computed for the year, whatever the answer', () => {
+    const posted: K3DeferredTaxState = { ...NO_DEFERRED_TAX, balanceSheet: 41_200, basis: 'posted', computed: 41_200 }
+    expect(evaluate({ k3: { ...k3, deferredTax: posted } }).issues).toEqual([])
     const yes = { ...k3Profile(), has_other_temporary_differences: true }
-    expect(evaluate({ profile: yes, k3: { ...k3, deferredTax } }).issues).toEqual([])
-    // A skattefordran on an underskott, to the öre.
-    const asset = { balanceSheet: -2_543.07, items: -2_543.07, booked: true, withoutTaxPlan: [] }
+    expect(evaluate({ profile: yes, k3: { ...k3, deferredTax: posted } }).issues).toEqual([])
+    // A skattefordran on an underskott, to the öre, from the year's saved inputs.
+    const asset: K3DeferredTaxState = { ...NO_DEFERRED_TAX, balanceSheet: -2_543.07, computed: -2_543.07 }
     expect(evaluate({ k3: { ...k3, deferredTax: asset } }).issues).toEqual([])
+    // Inputs that compute to nothing answer a yes: an underskott not judged usable (K3 29.29).
+    expect(evaluate({ profile: yes }).issues).toEqual([])
   })
 
-  it('blocks deferred tax in the balance sheet the posted items do not add up to (K3 29.19)', () => {
-    // Booked by hand or imported: no computation stands behind it.
-    const imported = evaluate({ k3: { ...k3, deferredTax: { balanceSheet: 12_000, items: 0, booked: true, withoutTaxPlan: [] } } })
+  it('blocks deferred tax in the balance sheet the computation does not close at (K3 29.19, 29.25)', () => {
+    // Booked by hand or imported, and this year's inputs say otherwise.
+    const imported = evaluate({ k3: { ...k3, deferredTax: { ...NO_DEFERRED_TAX, balanceSheet: 12_000 } } })
     const issue = imported.issues.find((i) => i.code === 'AR-K3-DEFERRED-TAX-MISMATCH')
     expect(issue?.severity).toBe('error')
     expect(issue?.section).toBe('scope')
@@ -500,14 +505,48 @@ describe('the K3 scope checks (fail closed)', () => {
     // posts on, so a balance elsewhere is moved there before, not counted twice.
     expect(issue?.message).not.toMatch(/2240|1370|8940/)
     expect(issue?.remediation).toMatch(/konto 2240 och 1370, så uppskjuten skatt på ett annat konto behöver först flyttas dit/)
-    // A skattefordran the year-end no longer stands behind, and one öre apart.
-    const asset = evaluate({ k3: { ...k3, deferredTax: { balanceSheet: -5_000, items: 0, booked: true, withoutTaxPlan: [] } } })
+    expect(issue?.remediation).toMatch(/Uppskjuten skatt i steget Dispositioner/)
+    // A skattefordran the year no longer stands behind, and one öre apart.
+    const asset = evaluate({ k3: { ...k3, deferredTax: { ...NO_DEFERRED_TAX, balanceSheet: -5_000 } } })
     expect(asset.issues.find((i) => i.code === 'AR-K3-DEFERRED-TAX-MISMATCH')?.message).toMatch(/skattefordran 5\s000\skr/)
-    const ore = evaluate({ k3: { ...k3, deferredTax: { balanceSheet: 100.01, items: 100, booked: true, withoutTaxPlan: [] } } })
+    const ore = evaluate({ k3: { ...k3, deferredTax: { ...NO_DEFERRED_TAX, balanceSheet: 100.01, computed: 100 } } })
     expect(codes(ore)).toContain('AR-K3-DEFERRED-TAX-MISMATCH')
+    // Changed after the year's own posting: the way out goes through a storno.
+    const afterPosting = evaluate({
+      k3: { ...k3, deferredTax: { ...NO_DEFERRED_TAX, basis: 'posted', balanceSheet: 50_000, computed: 41_200 } },
+    })
+    expect(afterPosting.issues.find((i) => i.code === 'AR-K3-DEFERRED-TAX-MISMATCH')?.remediation).toMatch(/storno/)
   })
 
-  it('blocks real property whose tax plan does not reach the year (K3 29.14)', () => {
+  it('blocks a balance or a yes with nothing computed for the year (K3 29.19 a, 29.30)', () => {
+    const none: K3DeferredTaxState = { ...NO_DEFERRED_TAX, basis: 'none' }
+    // Nothing on the balance sheet and no yes: nothing to compute.
+    expect(evaluate({ k3: { ...k3, deferredTax: none } }).issues).toEqual([])
+    const balance = evaluate({ k3: { ...k3, deferredTax: { ...none, balanceSheet: 10_300, computed: 0 } } })
+    expect(codes(balance)).toEqual(['AR-K3-DEFERRED-TAX-NOT-COMPUTED'])
+    expect(balance.issues[0].message).toMatch(/skatteskuld 10\s300\skr/)
+    expect(balance.issues[0].remediation).toMatch(/Uppskjuten skatt i steget Dispositioner/)
+    const yes = evaluate({ profile: { ...k3Profile(), has_other_temporary_differences: true }, k3: { ...k3, deferredTax: none } })
+    expect(yes.issues).toHaveLength(1)
+    expect(yes.issues[0]).toMatchObject({ code: 'AR-K3-DEFERRED-TAX-NOT-COMPUTED', severity: 'error', section: 'scope' })
+    expect(yes.issues[0].message).toMatch(/K3 29\.19 a/)
+    // The retired refusal and the retired warning are gone for good.
+    expect(codes(yes)).not.toContain('AR-K3-TEMPORARY-DIFFERENCES-UNSUPPORTED')
+    expect(codes(yes)).not.toContain('AR-K3-DEFERRED-TAX-NOT-BOOKED')
+  })
+
+  it('sends a year that no longer takes the step to be opened again first', () => {
+    const closed: K3DeferredTaxState = { ...NO_DEFERRED_TAX, basis: 'none', balanceSheet: 10_300, yearOpen: false }
+    const notComputed = evaluate({ k3: { ...k3, deferredTax: closed } }).issues[0]
+    expect(notComputed.code).toBe('AR-K3-DEFERRED-TAX-NOT-COMPUTED')
+    expect(notComputed.remediation).toMatch(/^Räkenskapsåret är stängt eller låst, så öppna det först igen under Räkenskapsår/)
+    expect(notComputed.remediation).toMatch(/Gör sedan bokslutet för året\.$/)
+    const mismatch = evaluate({ k3: { ...k3, deferredTax: { ...closed, basis: 'inputs' } } }).issues[0]
+    expect(mismatch.code).toBe('AR-K3-DEFERRED-TAX-MISMATCH')
+    expect(mismatch.remediation).toMatch(/Öppna igen/)
+  })
+
+  it('blocks real property waiting on a tax plan (K3 29.14)', () => {
     const result = evaluate({
       k3: { ...k3, deferredTax: { ...NO_DEFERRED_TAX, withoutTaxPlan: ['Kontorshuset', 'Parkeringen'] } },
     })
@@ -515,15 +554,11 @@ describe('the K3 scope checks (fail closed)', () => {
     expect(issue?.severity).toBe('error')
     expect(issue?.message).toContain('Kontorshuset, Parkeringen')
     expect(issue?.message).toMatch(/K3 29\.14/)
-  })
-
-  it('leads a yes with nothing booked to the year-end deferred tax, without blocking', () => {
-    const yes = evaluate({ profile: { ...k3Profile(), has_other_temporary_differences: true } })
-    expect(yes.issues).toHaveLength(1)
-    expect(yes.issues[0]).toMatchObject({ code: 'AR-K3-DEFERRED-TAX-NOT-BOOKED', severity: 'warning', section: 'scope' })
-    expect(yes.issues[0].remediation).toMatch(/Uppskjuten skatt i steget Dispositioner/)
-    // The retired refusal is gone for good.
-    expect(codes(yes)).not.toContain('AR-K3-TEMPORARY-DIFFERENCES-UNSUPPORTED')
+    // Already posted for the year without it: the way out reposts.
+    const posted = evaluate({
+      k3: { ...k3, deferredTax: { ...NO_DEFERRED_TAX, basis: 'posted', withoutTaxPlan: ['Kontorshuset'] } },
+    })
+    expect(posted.issues.find((i) => i.code === 'AR-K3-TAX-PLAN-MISSING')?.remediation).toMatch(/storno/)
   })
 
   it('asks the question when unanswered, with the hints to check', () => {

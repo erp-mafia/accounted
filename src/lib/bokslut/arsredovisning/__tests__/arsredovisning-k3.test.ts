@@ -99,7 +99,7 @@ function makeSupabase(opts: {
   sieFiles?: Record<string, string>
   /** More columns of the year's narrative row (a narrative is read when set). */
   narrativeFields?: Record<string, unknown>
-  /** deferred_tax_items rows, as postedDeferredTaxByKind reads them; none unless planted. */
+  /** deferred_tax_items rows, as postedDeferredTax reads them; none unless planted. */
   deferredTaxItems?: unknown[]
 }): ChainableMock {
   const from = vi.fn((table: string) => {
@@ -138,7 +138,7 @@ function makeSupabase(opts: {
       }
     }
     if (table === 'deferred_tax_items') {
-      // postedDeferredTaxByKind: select().eq(company_id).order(id), paged
+      // postedDeferredTax: select().eq(company_id).order(id), paged
       // (pageReadsThroughTheMock).
       const query = {
         select: () => query,
@@ -742,7 +742,7 @@ describe('buildArsredovisningData: K3', () => {
     )
   }
 
-  it('hands the K3 scope checks the deferred tax of the balance sheet and of the posted items', async () => {
+  it("hands the K3 scope checks the deferred tax of the balance sheet and of the year's own posting", async () => {
     pageReadsThroughTheMock()
     const supabase = makeSupabase({
       accountingFramework: 'k3',
@@ -758,10 +758,10 @@ describe('buildArsredovisningData: K3', () => {
     })
     // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
     const build = await buildArsredovisningReport(supabase, 'co1', 'fp1')
-    expect(build.k3?.deferredTax).toEqual({ balanceSheet: 70_600, items: 70_600, booked: true, withoutTaxPlan: [] })
+    expect(build.k3?.deferredTax).toEqual({ balanceSheet: 70_600, basis: 'posted', computed: 70_600, yearOpen: true, withoutTaxPlan: [] })
   })
 
-  it('reads a skattefordran the year-end did not post as one no computation stands behind', async () => {
+  it('reads a skattefordran with neither a posting nor inputs for the year as one nothing was computed for', async () => {
     mockedTrialBalance.mockResolvedValue({
       rows: [
         {
@@ -782,7 +782,7 @@ describe('buildArsredovisningData: K3', () => {
     })
     // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
     const build = await buildArsredovisningReport(makeSupabase({ accountingFramework: 'k3' }), 'co1', 'fp1')
-    expect(build.k3?.deferredTax).toEqual({ balanceSheet: -40_900, items: 0, booked: true, withoutTaxPlan: [] })
+    expect(build.k3?.deferredTax).toEqual({ balanceSheet: -40_900, basis: 'none', computed: 0, yearOpen: true, withoutTaxPlan: [] })
   })
 
   it('names a building in the register whose tax plan does not reach the year', async () => {

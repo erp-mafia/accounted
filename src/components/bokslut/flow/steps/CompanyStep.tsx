@@ -188,9 +188,13 @@ export function CompanyStep() {
     if (code.startsWith('AR-FISCAL-PERIOD-')) return { label: t('action_fiscal_year'), href: FISCAL_YEAR_SETTINGS }
     // Every other K2 finding on this step is a reason the company may not use K2.
     if (code.startsWith('AR-K2-')) return { label: t('action_framework'), href: BOOKKEEPING_SETTINGS }
-    // The year-end computes and posts the deferred tax; the register holds the tax plans.
-    if (code === 'AR-K3-DEFERRED-TAX-MISMATCH' || code === 'AR-K3-DEFERRED-TAX-NOT-BOOKED') {
-      return { label: t('action_bokslut'), href: `/bookkeeping/year-end?period=${encodeURIComponent(periodId)}` }
+    // The year-end computes and posts the deferred tax, in a year that is
+    // still open; a closed year is opened again under Räkenskapsår first.
+    // The register holds the tax plans.
+    if (code === 'AR-K3-DEFERRED-TAX-NOT-COMPUTED' || code === 'AR-K3-DEFERRED-TAX-MISMATCH') {
+      return report.result_pending_close
+        ? { label: t('action_bokslut'), href: `/bookkeeping/year-end?period=${encodeURIComponent(periodId)}` }
+        : { label: t('action_reopen_year'), href: FISCAL_YEAR_SETTINGS }
     }
     if (code === 'AR-K3-TAX-PLAN-MISSING') return { label: t('action_assets'), href: ASSET_REGISTER }
     return undefined

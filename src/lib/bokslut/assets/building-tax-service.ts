@@ -18,6 +18,7 @@ import {
   deductedBeforePlanOf,
   isTaxRealProperty,
   realPropertyOnTaxPlan,
+  realPropertyWithoutTaxPlan,
   takesTaxPlan,
   taxPlanForYear,
   taxValueAt,
@@ -234,6 +235,40 @@ async function taxPlanReachesFrom(supabase: SupabaseClient, companyId: string): 
     .sort()
   const last = done[done.length - 1]
   return last ? addDaysIso(last, 1) : null
+}
+
+/**
+ * A plan stated now reaches the fiscal year (taxPlanReachesFrom): neither
+ * the year nor a later one is closed, locked or behind the company lock
+ * date. Such a year still takes the year-end's inputs and postings too.
+ */
+export async function taxPlanReachesYear(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: Pick<FiscalPeriod, 'period_start'>,
+): Promise<boolean> {
+  const from = await taxPlanReachesFrom(supabase, companyId)
+  return from === null || from <= period.period_start
+}
+
+/**
+ * The real property the K3 deferred tax waits on a tax plan for: held on
+ * the balansdag without a plan for the year (realPropertyWithoutTaxPlan),
+ * in a year a plan stated now still reaches. A year no plan can reach any
+ * more keeps the declaration it was filed with: without a plan it had no
+ * INK2S 4.9 adjustment for the asset (loadBuildingTaxAdjustment), so the
+ * book depreciation stood as the deduction and there is no plan left to
+ * wait for.
+ */
+export async function realPropertyAwaitingTaxPlan<A extends Asset>(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: Pick<FiscalPeriod, 'period_start' | 'period_end'>,
+  assets: readonly A[],
+): Promise<A[]> {
+  const planless = realPropertyWithoutTaxPlan(assets, period)
+  if (planless.length === 0) return []
+  return (await taxPlanReachesYear(supabase, companyId, period)) ? planless : []
 }
 
 /**

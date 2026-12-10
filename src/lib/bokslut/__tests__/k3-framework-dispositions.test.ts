@@ -34,6 +34,7 @@ vi.mock('@/lib/bokslut/reserves/overavskrivningar-calculator', () => ({
 }))
 
 import { buildDispositionsProposal } from '../dispositions-proposal-builder'
+import { deferredTaxWithoutTaxPlanWarning } from '../tax-provision/deferred-tax-service'
 import { readYearResult } from '@/lib/bokslut/tax-provision/result-before-tax'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { calculateOveravskrivningar } from '@/lib/bokslut/reserves/overavskrivningar-calculator'
@@ -50,6 +51,10 @@ function makeSupabase(opts: {
   periodiseringsfondRows?: Array<{ account_number: string; cohort_year: number; balance: number; must_return_this_year: boolean }>
   /** The K3 deferred tax inputs of the year. */
   deferredTaxAssessment?: { loss_recognised: boolean; loss_reason: string | null; manual_items: unknown[] }
+  /** The register (listAssets); none unless planted. */
+  assets?: unknown[]
+  /** The company lock date (company_settings.bookkeeping_locked_through). */
+  lockedThrough?: string
 }): ChainableMock {
   const periodEnd = opts.periodEnd ?? '2026-12-31'
   // The builder makes several .from(...) queries. We respond per-table.
@@ -58,6 +63,12 @@ function makeSupabase(opts: {
       return {
         select: () => ({
           eq: () => ({
+            // The company's years, as the tax plan's reach reads them: this one, open.
+            then: (resolve: (v: unknown) => void) =>
+              resolve({
+                data: [{ period_end: periodEnd, is_closed: false, locked_at: null, closing_entry_id: null }],
+                error: null,
+              }),
             eq: () => ({
               // The builder's own period read.
               single: () =>
@@ -72,7 +83,10 @@ function makeSupabase(opts: {
                 }),
               // The deferred tax step reads the year's period the same way.
               maybeSingle: () =>
-                Promise.resolve({ data: { closing_entry_id: null }, error: null }),
+                Promise.resolve({
+                  data: { id: 'fp1', period_start: '2026-01-01', period_end: periodEnd, closing_entry_id: null },
+                  error: null,
+                }),
             }),
           }),
         }),
@@ -84,7 +98,7 @@ function makeSupabase(opts: {
           eq: () => ({
             maybeSingle: () =>
               Promise.resolve({
-                data: { entity_type: opts.entityType },
+                data: { entity_type: opts.entityType, bookkeeping_locked_through: opts.lockedThrough ?? null },
                 error: null,
               }),
           }),
@@ -103,6 +117,17 @@ function makeSupabase(opts: {
           }),
         }),
       }
+    }
+    if (table === 'assets' && opts.assets) {
+      // listAssets: select().eq().order().order().range(), awaited.
+      const result = { data: opts.assets, error: null }
+      const handler: ProxyHandler<object> = {
+        get(_t, prop) {
+          if (prop === 'then') return (resolve: (v: unknown) => void) => resolve(result)
+          return () => new Proxy({}, handler)
+        },
+      }
+      return new Proxy({}, handler)
     }
     if (table === 'deferred_tax_assessments') {
       const chain = {
@@ -287,6 +312,53 @@ describe('buildDispositionsProposal: K3 framework', () => {
     expect(deferred?.amount).toBe(20_600)
     expect(deferred?.lines.map((l) => l.account_number).sort()).toEqual(['1370', '8940'])
     expect(result.deferredTax?.items.map((item) => item.kind)).toEqual(['loss_carryforward'])
+  })
+
+  // C6: a building without a tax plan is left out of the deferred tax (its
+  // tax value is unknown, K3 29.14), so the year-end says so before anything
+  // is booked, while a plan stated now still reaches the year.
+  it('warns that real property without a tax plan is left out of the deferred tax, while a plan can still reach the year', async () => {
+    const lagerhuset = {
+      id: 'b-1',
+      name: 'Lagerhuset',
+      category: 'building',
+      acquisition_date: '2020-01-01',
+      acquisition_cost: 1_000_000,
+      disposed_at: null,
+      components: [],
+      value_adjustments: [],
+      k3_components: null,
+      tax_depreciation_rate: null,
+      tax_depreciation_from: null,
+      tax_primary_allowance: false,
+      tax_plan_applies_from: null,
+    }
+    const open = await buildDispositionsProposal(
+      makeSupabase({ entityType: 'aktiebolag', accountingFramework: 'k3', assets: [lagerhuset] }) as unknown as Parameters<
+        typeof buildDispositionsProposal
+      >[0],
+      'co',
+      'fp1',
+    )
+    expect(open.deferredTax?.withoutTaxPlan).toEqual(['Lagerhuset'])
+    expect(open.warnings).toContain(deferredTaxWithoutTaxPlanWarning(['Lagerhuset']))
+    const warning = (open.warnings ?? []).find((text) => text.includes('Lagerhuset'))
+    expect(warning).toMatch(/K3 29\.14/)
+    expect(warning).toMatch(/under Anläggningstillgångar innan dispositionerna bokförs/)
+    // Behind the company lock date a plan stated now reaches only a later
+    // year: the year keeps its declaration, and nothing waits on a plan.
+    const locked = await buildDispositionsProposal(
+      makeSupabase({
+        entityType: 'aktiebolag',
+        accountingFramework: 'k3',
+        assets: [lagerhuset],
+        lockedThrough: '2026-12-31',
+      }) as unknown as Parameters<typeof buildDispositionsProposal>[0],
+      'co',
+      'fp1',
+    )
+    expect(locked.deferredTax?.withoutTaxPlan).toEqual([])
+    expect((locked.warnings ?? []).some((text) => text.includes('Lagerhuset'))).toBe(false)
   })
 
   it('does NOT add an uppskjuten_skatt proposal for K2 aktiebolag', async () => {
