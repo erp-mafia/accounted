@@ -158,6 +158,7 @@ import {
   paymentOrdersGet,
   paymentOrdersList,
   paymentOrdersPrepare,
+  paymentOrdersRequestApproval,
   paymentOrdersUnapprove,
   paymentsAvailability,
   paymentsSigningLink,
@@ -491,6 +492,8 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   paymentOrdersApprove,
   // MCP only, staged: an agent approves drafts to accounts paid before (v1 keeps payment-orders.approve)
   paymentOrdersAttest,
+  // MCP only, staged: a person approves drafts to an account nobody confirmed, with BankID or in the app
+  paymentOrdersRequestApproval,
   paymentOrdersUnapprove,
   paymentOrdersCancel,
   // Bankgiro Lookup (premium, behind OPENPAYMENTS_BANKGIRO_LOOKUP): reads only.

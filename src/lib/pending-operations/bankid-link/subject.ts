@@ -1,17 +1,42 @@
 /**
  * What a BankID link decides, read fresh on every request: the proposal, the
- * company and, for a supplier's new bank details (confirm_supplier_payee),
- * the supplier, the invoice and both accounts in full, as Accounted's own
- * invoice page shows them (payeeKeyLabel). The page, the text the BankID app
- * shows and the data the signature binds are all built from this, so the
- * person approves exactly what is true when they sign (./decide.ts refuses a
- * signature of anything else).
+ * company, and what deciding it means today. For a supplier's new bank
+ * details (confirm_supplier_payee): the supplier, the invoice and both
+ * accounts in full, as Accounted's own invoice page shows them
+ * (payeeKeyLabel). For draft bank payments to an account nobody confirmed
+ * (approve_payment_orders_new_payee): each payment's payee, account, amount,
+ * currency, paying account and day, as the payment orders hold them; an
+ * employee's account never in full to anyone holding the link, on the page
+ * or in the BankID text (masksPayeeAccount), as on Betalningar. The page, the
+ * text the BankID app shows and the data the signature binds are all built
+ * from this, so the person approves exactly what is true when they sign
+ * (./decide.ts refuses a signature of anything else); the signature binds
+ * every account in full.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { todayIsoStockholm } from '@/lib/dates/iso'
+import { isUuid } from '@/lib/invariants/uuid'
+import { roundOre } from '@/lib/money'
+import { bankDayFor, changedSinceStaged, type StagedOrderPin } from '@/lib/payments/orders/lifecycle'
+import {
+  invoiceNumberOf,
+  masksPayeeAccount,
+  ordersByPayeeAccount,
+  payeeAccountInBankIdText,
+  payeeAccountShown,
+  payingAccountOf,
+  PERSON_PAYMENT_APPROVAL_TYPE,
+  personApprovalReason,
+  readPersonApprovalOrders,
+  type PayingAccount,
+  type PersonApprovalOrderRow,
+  type PersonApprovalReason,
+} from '@/lib/payments/orders/person-approval'
+import { paymentOrderPayeeKey } from '@/lib/payments/payee-change'
 import { readInvoicePayee } from '@/lib/payments/payee-alerts'
 import { markdownSafe } from '@/lib/signing/visible-data'
 import { signingSenderBrand } from '@/lib/signing/brand'
-import { isUuid } from '@/lib/invariants/uuid'
+import { formatCurrency } from '@/lib/utils'
 import { servesBankIdLink, type BankIdLinkDecision, type BankIdLinkRow } from './links'
 
 export interface BankIdLinkOperation {
@@ -28,12 +53,21 @@ export interface BankIdLinkOperation {
 
 const OPERATION_COLUMNS = 'id, company_id, operation_type, status, params, created_at, actor_type, actor_label, user_id'
 
-/** Why a link can decide nothing (more): the proposal moved on, or there is nothing left to decide. */
-export type BankIdLinkClosedReason = 'approved' | 'rejected' | 'nothing_to_decide' | 'other'
+/**
+ * Why a link can decide nothing (more): the proposal moved on, there is
+ * nothing left to decide, or what it proposes changed since it was staged.
+ */
+export type BankIdLinkClosedReason = 'approved' | 'rejected' | 'nothing_to_decide' | 'changed' | 'other'
 
-export interface PayeeDecisionSubject {
+interface DecisionSubjectBase {
   operation: BankIdLinkOperation
   companyName: string
+  /** Null while the link can decide; else why not. */
+  closed: BankIdLinkClosedReason | null
+}
+
+export interface PayeeDecisionSubject extends DecisionSubjectBase {
+  kind: 'supplier_payee'
   /** The invoice and the supplier it is from now: the signature binds both. */
   supplierInvoiceId: string | null
   supplierId: string | null
@@ -51,14 +85,74 @@ export interface PayeeDecisionSubject {
   invoiceAccountKey: string | null
   /** The proposal puts the account on the supplier card (update_supplier_card, default yes). */
   updatesSupplierCard: boolean
-  /** Null while the link can decide; else why not. */
-  closed: BankIdLinkClosedReason | null
 }
 
-type SubjectRead = { ok: true; subject: PayeeDecisionSubject } | { ok: false; reason: 'operation_missing' }
+/** One payment of a person's approval, as the payment order holds it now. */
+export interface PaymentDecisionOrder {
+  paymentOrderId: string
+  supplierInvoiceId: string | null
+  invoiceNumber: string | null
+  payeeName: string
+  /**
+   * The account as the BankID text names it (payeeAccountInBankIdText):
+   * anyone holding the link can read that text, so an employee's by its
+   * clearing number and last four digits, without asterisks; any other in
+   * full.
+   */
+  payeeAccountInText: string | null
+  /**
+   * The account as the page shows it to anyone holding the link: an
+   * employee's masked as every agent read masks it (payeeAccountShown), any
+   * other in full.
+   */
+  payeeAccountOnPage: string | null
+  /** False for an employee's account, which the link never shows in full: the page says where it is shown whole. */
+  accountInFull: boolean
+  /** The account as a key, in full: what the signature binds. */
+  payeeKey: string | null
+  payeeCheck: string
+  reason: PersonApprovalReason
+  amount: number
+  currency: string
+  cashAccountId: string | null
+  /** The paying account as the page names it (the IBAN masked). */
+  payingAccount: PayingAccount
+  /** The paying account's IBAN in full: the signature binds it, the BankID text names its last four digits. */
+  payingIban: string | null
+  /**
+   * The day it is paid on: for a draft awaiting the decision, the banking day
+   * it gets when approved today (bankDayFor); once approved or further, the
+   * day the order holds, which the approval already moved.
+   */
+  executionDate: string | null
+}
+
+export interface PaymentOrdersDecisionSubject extends DecisionSubjectBase {
+  kind: 'payment_orders'
+  /** In the order the proposal names them; only those found. */
+  orders: PaymentDecisionOrder[]
+  /** Null when the payments are in more than one currency. */
+  totalAmount: number | null
+  currency: string | null
+}
+
+export type DecisionSubject = PayeeDecisionSubject | PaymentOrdersDecisionSubject
+
+type SubjectRead = { ok: true; subject: DecisionSubject } | { ok: false; reason: 'operation_missing' }
+
+/** How a proposal that is no longer pending closes its link; null while it is pending. */
+function closedByStatus(status: string): BankIdLinkClosedReason | null {
+  if (status === 'committed') return 'approved'
+  if (status === 'rejected') return 'rejected'
+  return status === 'pending' ? null : 'other'
+}
 
 /** The proposal behind a link and what deciding it means today. */
-export async function loadDecisionSubject(service: SupabaseClient, link: Pick<BankIdLinkRow, 'company_id' | 'pending_operation_id'>): Promise<SubjectRead> {
+export async function loadDecisionSubject(
+  service: SupabaseClient,
+  link: Pick<BankIdLinkRow, 'company_id' | 'pending_operation_id'>,
+  now: number = Date.now(),
+): Promise<SubjectRead> {
   const [{ data: opRow, error: opError }, { data: companyRow, error: companyError }] = await Promise.all([
     service.from('pending_operations').select(OPERATION_COLUMNS).eq('id', link.pending_operation_id).eq('company_id', link.company_id).maybeSingle(),
     service.from('companies').select('name').eq('id', link.company_id).maybeSingle(),
@@ -68,9 +162,22 @@ export async function loadDecisionSubject(service: SupabaseClient, link: Pick<Ba
   const operation = (opRow as BankIdLinkOperation | null) ?? null
   if (!operation) return { ok: false, reason: 'operation_missing' }
   const companyName = (companyRow as { name: string | null } | null)?.name?.trim() || 'Företaget'
+  if (operation.operation_type === PERSON_PAYMENT_APPROVAL_TYPE) {
+    return { ok: true, subject: await loadPaymentOrdersSubject(service, link.company_id, operation, companyName, now) }
+  }
+  return { ok: true, subject: await loadPayeeSubject(service, link.company_id, operation, companyName) }
+}
+
+async function loadPayeeSubject(
+  service: SupabaseClient,
+  companyId: string,
+  operation: BankIdLinkOperation,
+  companyName: string,
+): Promise<PayeeDecisionSubject> {
   const params = operation.params ?? {}
   const supplierInvoiceId = params.supplier_invoice_id
   const empty: PayeeDecisionSubject = {
+    kind: 'supplier_payee',
     operation,
     companyName,
     supplierInvoiceId: null,
@@ -87,19 +194,19 @@ export async function loadDecisionSubject(service: SupabaseClient, link: Pick<Ba
     updatesSupplierCard: params.update_supplier_card !== false,
     closed: 'other',
   }
-  if (!servesBankIdLink(operation.operation_type) || !isUuid(supplierInvoiceId)) return { ok: true, subject: empty }
+  if (!servesBankIdLink(operation.operation_type) || !isUuid(supplierInvoiceId)) return empty
 
   const [read, { data: invoiceRow, error: invoiceError }] = await Promise.all([
-    readInvoicePayee(service, link.company_id, supplierInvoiceId),
+    readInvoicePayee(service, companyId, supplierInvoiceId),
     service
       .from('supplier_invoices')
       .select('supplier_invoice_number, arrival_number, total, currency, due_date')
       .eq('id', supplierInvoiceId)
-      .eq('company_id', link.company_id)
+      .eq('company_id', companyId)
       .maybeSingle(),
   ])
   if (invoiceError) throw invoiceError
-  if (!read.ok) return { ok: true, subject: empty }
+  if (!read.ok) return empty
   const view = read.view
   const invoice = invoiceRow as {
     supplier_invoice_number: string | null
@@ -109,35 +216,94 @@ export async function loadDecisionSubject(service: SupabaseClient, link: Pick<Ba
     due_date: string | null
   } | null
   const decidable = Boolean(view.alert && view.new_payee_key)
-  const closed: BankIdLinkClosedReason | null =
-    operation.status === 'committed'
-      ? 'approved'
-      : operation.status === 'rejected'
-        ? 'rejected'
-        : operation.status !== 'pending'
-          ? 'other'
-          : decidable
-            ? null
-            : 'nothing_to_decide'
   return {
-    ok: true,
-    subject: {
-      operation,
-      companyName,
-      supplierInvoiceId,
-      supplierId: view.supplier_id,
-      supplierName: view.supplier_name,
-      invoiceNumber: invoice?.supplier_invoice_number?.trim() || null,
-      arrivalNumber: invoice?.arrival_number ?? null,
-      total: invoice?.total == null ? null : Number(invoice.total),
-      currency: invoice?.currency || 'SEK',
-      dueDate: invoice?.due_date ?? null,
-      cardAccount: view.old_payee,
-      invoiceAccount: view.new_payee,
-      invoiceAccountKey: view.new_payee_key,
-      updatesSupplierCard: params.update_supplier_card !== false,
-      closed,
-    },
+    kind: 'supplier_payee',
+    operation,
+    companyName,
+    supplierInvoiceId,
+    supplierId: view.supplier_id,
+    supplierName: view.supplier_name,
+    invoiceNumber: invoice?.supplier_invoice_number?.trim() || null,
+    arrivalNumber: invoice?.arrival_number ?? null,
+    total: invoice?.total == null ? null : Number(invoice.total),
+    currency: invoice?.currency || 'SEK',
+    dueDate: invoice?.due_date ?? null,
+    cardAccount: view.old_payee,
+    invoiceAccount: view.new_payee,
+    invoiceAccountKey: view.new_payee_key,
+    updatesSupplierCard: params.update_supplier_card !== false,
+    closed: closedByStatus(operation.status) ?? (decidable ? null : 'nothing_to_decide'),
+  }
+}
+
+/** The pins a proposal was staged with (payment-orders.request-approval's pinParams); null when it carries none. */
+function stagedPins(params: Record<string, unknown>): StagedOrderPin[] | null {
+  const pins = params.expected_orders
+  if (!Array.isArray(pins)) return null
+  return pins.filter((pin): pin is StagedOrderPin => pin !== null && typeof pin === 'object' && typeof (pin as StagedOrderPin).payment_order_id === 'string')
+}
+
+/**
+ * The payments of a person's approval as their orders hold them now. Closed
+ * when an order is gone or no longer a draft (the approval is all or
+ * nothing), when one changed since staging or would get another banking day
+ * than the one the proposal showed (changedSinceStaged), and when they go to
+ * more than one account (ordersByPayeeAccount), since the text says the
+ * person checked the account: the commit refuses all of those, so a person
+ * never signs what it would refuse.
+ */
+async function loadPaymentOrdersSubject(
+  service: SupabaseClient,
+  companyId: string,
+  operation: BankIdLinkOperation,
+  companyName: string,
+  now: number,
+): Promise<PaymentOrdersDecisionSubject> {
+  const params = operation.params ?? {}
+  const ids = Array.isArray(params.payment_order_ids) ? [...new Set(params.payment_order_ids.filter(isUuid))] : []
+  const empty: PaymentOrdersDecisionSubject = { kind: 'payment_orders', operation, companyName, orders: [], totalAmount: null, currency: null, closed: 'other' }
+  if (ids.length === 0) return empty
+  const { rows, error } = await readPersonApprovalOrders(service, companyId, ids)
+  if (error) throw error
+  const byId = new Map(rows.map((row) => [row.id, row]))
+  const found = ids.map((id) => byId.get(id)).filter((row): row is PersonApprovalOrderRow => row !== undefined)
+  const today = todayIsoStockholm(new Date(now))
+  const orders = found.map((row): PaymentDecisionOrder => ({
+    paymentOrderId: row.id,
+    supplierInvoiceId: row.supplier_invoice_id,
+    invoiceNumber: invoiceNumberOf(row),
+    payeeName: row.payee_name,
+    payeeAccountInText: payeeAccountInBankIdText(row),
+    payeeAccountOnPage: payeeAccountShown(row),
+    accountInFull: !masksPayeeAccount(row),
+    payeeKey: paymentOrderPayeeKey(row),
+    payeeCheck: row.payee_check,
+    reason: personApprovalReason(row),
+    amount: roundOre(Number(row.amount)),
+    currency: row.currency,
+    cashAccountId: row.cash_account_id,
+    payingAccount: payingAccountOf(row.debtor_snapshot),
+    payingIban: row.debtor_snapshot?.iban ?? null,
+    executionDate: row.status === 'draft' ? bankDayFor(row.requested_execution_date, today) : row.requested_execution_date,
+  }))
+  const currencies = new Set(orders.map((o) => o.currency))
+  const pins = stagedPins(params)
+  const pending = closedByStatus(operation.status)
+  const closed: BankIdLinkClosedReason | null =
+    pending ??
+    (found.length !== ids.length || found.some((row) => row.status !== 'draft')
+      ? 'nothing_to_decide'
+      : !pins || changedSinceStaged(found, pins, today).length > 0 || ordersByPayeeAccount(found).length > 1
+        ? 'changed'
+        : null)
+  return {
+    kind: 'payment_orders',
+    operation,
+    companyName,
+    orders,
+    totalAmount: currencies.size === 1 ? roundOre(orders.reduce((sum, o) => sum + o.amount, 0)) : null,
+    currency: currencies.size === 1 ? orders[0]!.currency : null,
+    closed,
   }
 }
 
@@ -148,11 +314,91 @@ function invoiceReference(subject: PayeeDecisionSubject): string {
 }
 
 /**
- * What the BankID app shows (simpleMarkdownV1, Swedish like every BankID
- * text here): the decision, the supplier, the company and both accounts in
- * full. Text from people passes markdownSafe.
+ * At most this many characters of a name in the BankID text: a name typed in
+ * by someone never pushes the list of payments past what BankID takes
+ * (40,000 characters of userVisibleData after base64).
  */
-export function decisionVisibleText(subject: PayeeDecisionSubject, decision: BankIdLinkDecision): string {
+const NAME_MAX = 80
+
+function shortName(value: string | null | undefined, fallback: string): string {
+  const safe = markdownSafe(value ?? '')
+  if (!safe) return fallback
+  return safe.length > NAME_MAX ? `${safe.slice(0, NAME_MAX - 1).trimEnd()}…` : safe
+}
+
+/** An amount as the BankID text writes it ("12 345,67 kr"), with plain spaces. */
+function amountText(amount: number, currency: string): string {
+  return formatCurrency(amount, currency).replace(/[\u00a0\u202f]/g, ' ').replace(/\u2212/g, '-')
+}
+
+/**
+ * The paying account in the BankID text: its name, its bank and the last four
+ * characters of its IBAN ("Företagskonto SEB (slutar på 7466)"). Never the
+ * masked IBAN the page shows: an asterisk starts formatting in
+ * simpleMarkdownV1 (lib/signing/visible-data.ts). It is the company's own
+ * account, which the name, the bank and the last four tell apart, and the
+ * signature binds its IBAN in full (signedPayments: paying_iban).
+ */
+function payingAccountText(order: PaymentDecisionOrder): string {
+  const iban = markdownSafe((order.payingIban ?? '').replace(/\s+/g, ''))
+  const lastFour = iban.length >= 4 ? `(slutar på ${iban.slice(-4)})` : null
+  return (
+    [shortName(order.payingAccount.name, ''), shortName(order.payingAccount.bank_name, ''), lastFour].filter(Boolean).join(' ') ||
+    'okänt konto'
+  )
+}
+
+/**
+ * What the BankID app shows (simpleMarkdownV1, Swedish like every BankID
+ * text here): the decision, the company and each payment with its payee, its
+ * account (an employee's by its last four digits: anyone holding the link
+ * can read this text before their standing is checked), its amount and its
+ * day, then the paying account (on each line when the payments are paid from
+ * more than one). One approval confirms one account (ordersByPayeeAccount),
+ * so the text names it in the singular.
+ * Text from people passes markdownSafe, and a long name is cut (NAME_MAX).
+ */
+function paymentsVisibleText(subject: PaymentOrdersDecisionSubject, decision: BankIdLinkDecision): string {
+  const company = shortName(subject.companyName, 'företaget')
+  const one = subject.orders.length === 1
+  const paying = [...new Set(subject.orders.map((o) => payingAccountText(o)))]
+  const perLine = paying.length > 1
+  const lines = subject.orders.map((o) => {
+    const parts = [
+      `${shortName(o.payeeName, 'mottagaren')}: ${o.payeeAccountInText ?? 'konto saknas'}`,
+      amountText(o.amount, o.currency),
+      o.executionDate,
+      perLine ? `från ${payingAccountText(o)}` : null,
+    ]
+    return `+ ${parts.filter(Boolean).join(', ')}`
+  })
+  if (decision === 'approve') {
+    return [
+      one ? '# Godkänn betalning till obekräftat konto' : '# Godkänn betalningar till obekräftat konto',
+      '',
+      `Jag har kontrollerat kontot och godkänner att ${company} betalar:`,
+      '',
+      ...lines,
+      ...(perLine ? [] : [`+ Från: ${paying[0] ?? 'okänt konto'}`]),
+    ].join('\n')
+  }
+  return [
+    one ? '# Avvisa betalning till obekräftat konto' : '# Avvisa betalningar till obekräftat konto',
+    '',
+    `Jag avvisar förslaget att godkänna ${one ? 'betalningen' : 'betalningarna'} från ${company}. Inget godkänns.`,
+    '',
+    ...lines,
+  ].join('\n')
+}
+
+/**
+ * What the BankID app shows (simpleMarkdownV1, Swedish like every BankID
+ * text here): the decision and what it decides, a supplier's accounts in
+ * full and an employee's by its last four digits. Text from people passes
+ * markdownSafe.
+ */
+export function decisionVisibleText(subject: DecisionSubject, decision: BankIdLinkDecision): string {
+  if (subject.kind === 'payment_orders') return paymentsVisibleText(subject, decision)
   const supplier = markdownSafe(subject.supplierName) || 'leverantören'
   const company = markdownSafe(subject.companyName)
   const account = subject.invoiceAccount ?? ''
@@ -180,13 +426,48 @@ export function decisionVisibleText(subject: PayeeDecisionSubject, decision: Ban
 }
 
 /**
- * The data the signature carries unseen (userNonVisibleData): the link, the
- * proposal, the decision, the invoice, its supplier and both accounts, by
- * identity (the names in the visible text are display). Rebuilt from the
- * state when the signature comes back and again just before the commit: a
- * signature made while anything here was different binds nothing.
+ * The payments a signature binds, each by identity: the order, its invoice,
+ * the payee, the account as a key, what the account check said, the amount,
+ * the currency, the paying account and its IBAN, and the day. In the order of
+ * the ids, so the same payments always read the same.
  */
-export function decisionPayload(link: Pick<BankIdLinkRow, 'id'>, subject: PayeeDecisionSubject, decision: BankIdLinkDecision): string {
+function signedPayments(orders: readonly PaymentDecisionOrder[]) {
+  return [...orders]
+    .sort((a, b) => (a.paymentOrderId < b.paymentOrderId ? -1 : a.paymentOrderId > b.paymentOrderId ? 1 : 0))
+    .map((o) => ({
+      order: o.paymentOrderId,
+      invoice: o.supplierInvoiceId,
+      payee: o.payeeName,
+      account: o.payeeKey,
+      check: o.payeeCheck,
+      amount: o.amount,
+      currency: o.currency,
+      paying_account: o.cashAccountId,
+      paying_iban: o.payingIban,
+      day: o.executionDate,
+    }))
+}
+
+/**
+ * The data the signature carries unseen (userNonVisibleData): the link, the
+ * proposal, the decision and what it decides by identity (the names in the
+ * visible text are display): for a supplier's new bank details the invoice,
+ * its supplier and both accounts; for payments each payment as it is
+ * (signedPayments). Rebuilt from the state when the signature comes back and
+ * again just before the commit: a signature made while anything here was
+ * different binds nothing.
+ */
+export function decisionPayload(link: Pick<BankIdLinkRow, 'id'>, subject: DecisionSubject, decision: BankIdLinkDecision): string {
+  if (subject.kind === 'payment_orders') {
+    return JSON.stringify({
+      v: 1,
+      kind: 'accounted.pending_operation_decision',
+      link: link.id,
+      operation: subject.operation.id,
+      decision,
+      payments: signedPayments(subject.orders),
+    })
+  }
   return JSON.stringify({
     v: 1,
     kind: 'accounted.pending_operation_decision',
@@ -235,7 +516,7 @@ export interface BankIdLinkProposer {
   person_name: string | null
 }
 
-export interface BankIdLinkPageData {
+interface BankIdLinkPageBase {
   company_name: string
   /** The company's own logo, or null: the page draws its initials. */
   logo_url: string | null
@@ -247,15 +528,6 @@ export interface BankIdLinkPageData {
   /** open: a decision can be made; decided: this link made it; closed: the proposal moved on, or nothing is left to decide. */
   state: 'open' | 'decided' | 'closed'
   closed_reason: BankIdLinkClosedReason | null
-  supplier_name: string
-  invoice_number: string | null
-  arrival_number: number | null
-  total: number | null
-  currency: string
-  due_date: string | null
-  card_account: string | null
-  invoice_account: string | null
-  updates_supplier_card: boolean
   decision: {
     decision: BankIdLinkDecision
     /** Null while the decision is still being written (the page reads it again shortly). */
@@ -269,9 +541,52 @@ export interface BankIdLinkPageData {
   last_error_code: string | null
 }
 
+export interface PayeeLinkPageData extends BankIdLinkPageBase {
+  kind: 'supplier_payee'
+  supplier_name: string
+  invoice_number: string | null
+  arrival_number: number | null
+  total: number | null
+  currency: string
+  due_date: string | null
+  card_account: string | null
+  invoice_account: string | null
+  updates_supplier_card: boolean
+}
+
+/** One payment as the person's page shows it: the account, what it is for and why a person confirms it. */
+export interface BankIdLinkPagePayment {
+  payment_order_id: string
+  payee_name: string
+  /**
+   * The account: in full, except an employee's, masked as every agent read
+   * masks it, since anyone holding the link reads the page (and the BankID
+   * text, which names it by its last four digits too). Accounted shows it in
+   * full on Att göra to whoever may decide it.
+   */
+  payee_account: string | null
+  /** False when payee_account is masked: the page says where the whole number is shown. */
+  account_in_full: boolean
+  reason: PersonApprovalReason
+  amount: number
+  currency: string
+  execution_date: string | null
+  invoice_number: string | null
+  paying_account: PayingAccount
+}
+
+export interface PaymentsLinkPageData extends BankIdLinkPageBase {
+  kind: 'payment_orders'
+  payments: BankIdLinkPagePayment[]
+  total_amount: number | null
+  currency: string | null
+}
+
+export type BankIdLinkPageData = PayeeLinkPageData | PaymentsLinkPageData
+
 /** The person's page. A full name only (never an e-mail address) for whoever the agent acted for. */
 export async function describeBankIdLink(service: SupabaseClient, link: BankIdLinkRow, now: number = Date.now()): Promise<BankIdLinkPageData | null> {
-  const read = await loadDecisionSubject(service, link)
+  const read = await loadDecisionSubject(service, link, now)
   if (!read.ok) return null
   const { subject } = read
   const [brand, { data: profile }, { data: evidenceRow }] = await Promise.all([
@@ -286,7 +601,7 @@ export async function describeBankIdLink(service: SupabaseClient, link: BankIdLi
   const evidence = (evidenceRow as { evidence?: { given_name?: unknown; surname?: unknown } | null } | null)?.evidence ?? null
   const bankIdName = evidence ? [evidence.given_name, evidence.surname].filter((part): part is string => typeof part === 'string' && part.trim().length > 0).join(' ') : ''
   const settled = link.decided_at && link.decision ? settledOutcome(link, subject.operation.status, now) : null
-  return {
+  const base: BankIdLinkPageBase = {
     company_name: subject.companyName,
     logo_url: brand.logoUrl,
     platform_name: brand.platformName,
@@ -299,6 +614,35 @@ export async function describeBankIdLink(service: SupabaseClient, link: BankIdLi
     expires_at: link.expires_at,
     state: link.decided_at ? 'decided' : subject.closed ? 'closed' : 'open',
     closed_reason: link.decided_at ? null : subject.closed,
+    decision:
+      link.decided_at && link.decision
+        ? { decision: link.decision, outcome: settled?.outcome ?? null, outcome_code: settled?.code ?? null, decided_at: link.decided_at, name: bankIdName || null }
+        : null,
+    last_error_code: link.decided_at ? null : link.last_error_code,
+  }
+  if (subject.kind === 'payment_orders') {
+    return {
+      ...base,
+      kind: 'payment_orders',
+      payments: subject.orders.map((o) => ({
+        payment_order_id: o.paymentOrderId,
+        payee_name: o.payeeName,
+        payee_account: o.payeeAccountOnPage,
+        account_in_full: o.accountInFull,
+        reason: o.reason,
+        amount: o.amount,
+        currency: o.currency,
+        execution_date: o.executionDate,
+        invoice_number: o.invoiceNumber,
+        paying_account: o.payingAccount,
+      })),
+      total_amount: subject.totalAmount,
+      currency: subject.currency,
+    }
+  }
+  return {
+    ...base,
+    kind: 'supplier_payee',
     supplier_name: subject.supplierName,
     invoice_number: subject.invoiceNumber,
     arrival_number: subject.arrivalNumber,
@@ -308,10 +652,5 @@ export async function describeBankIdLink(service: SupabaseClient, link: BankIdLi
     card_account: subject.cardAccount,
     invoice_account: subject.invoiceAccount,
     updates_supplier_card: subject.updatesSupplierCard,
-    decision:
-      link.decided_at && link.decision
-        ? { decision: link.decision, outcome: settled?.outcome ?? null, outcome_code: settled?.code ?? null, decided_at: link.decided_at, name: bankIdName || null }
-        : null,
-    last_error_code: link.decided_at ? null : link.last_error_code,
   }
 }

@@ -27,6 +27,7 @@ import { proposalNumberLabel } from '@/components/pending-operations/ProposalNum
 import { useProposalTitle } from '@/components/pending-operations/proposal-title'
 import { operationTypeFromToolName } from '@/lib/pending-operations/tool-name'
 import { cannotBeUndone } from '@/lib/pending-operations/risk-tiers'
+import { approvesInCard, PersonApprovalElsewhere } from './person-approval-elsewhere'
 
 // Inline approval card for an agent-staged pending_operation.
 //
@@ -156,6 +157,11 @@ export default function ApprovalCard({
   // other hydrated type silently lost its specialized preview.
   const previewOperationType =
     operationType ?? (toolName ? operationTypeFromToolName(toolName) : '')
+  // A person's approval of payments to an unconfirmed account is approved in
+  // Att göra, where the account shows in full to whoever may decide it, or
+  // with BankID through its link: not here. A live card's type comes from
+  // the staging tool's name, which approvesInCard recognises too.
+  const approvableHere = approvesInCard(previewOperationType)
 
   const final = cannotBeUndone(previewOperationType, riskLevel)
   const requiresTextConfirm = final
@@ -394,7 +400,7 @@ export default function ApprovalCard({
         </div>
       )}
 
-      {requiresTextConfirm && (
+      {requiresTextConfirm && approvableHere && (
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-xs text-destructive">
             <ExclamationTriangleIcon className="h-3.5 w-3.5" />
@@ -506,16 +512,19 @@ export default function ApprovalCard({
         </div>
       ) : (
         <>
+          {!approvableHere && <PersonApprovalElsewhere operationId={operationId} />}
           <div className="flex gap-2">
-            <Button
-              onClick={handleCommit}
-              disabled={!canWrite || isBusy || !canCommit}
-              title={lockedTitle}
-              loading={state === 'committing'}
-              className="flex-1"
-            >
-              Godkänn
-            </Button>
+            {approvableHere && (
+              <Button
+                onClick={handleCommit}
+                disabled={!canWrite || isBusy || !canCommit}
+                title={lockedTitle}
+                loading={state === 'committing'}
+                className="flex-1"
+              >
+                Godkänn
+              </Button>
+            )}
             <Button
               variant="outline"
               onClick={() => setShowRejectForm(true)}

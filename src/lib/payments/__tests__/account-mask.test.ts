@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { maskIban, maskPayeeAccount } from '../account-mask'
+import { maskIban, maskPayeeAccount, payeeAccountEnding } from '../account-mask'
 import { maskPayeeAccount as reExported } from '../bank-account'
 
 describe('maskIban', () => {
@@ -19,5 +19,13 @@ describe('maskPayeeAccount', () => {
   it('is the one the payment code reads from bank-account.ts', () => {
     expect(reExported).toBe(maskPayeeAccount)
     expect(maskPayeeAccount('6000', '123456789')).toBe('6000-****6789')
+  })
+})
+
+describe('payeeAccountEnding', () => {
+  it('is the part maskPayeeAccount shows, read however the number is written, with nothing starred', () => {
+    expect(payeeAccountEnding('6000', '123456789')).toEqual({ clearing: '6000', lastFour: '6789' })
+    expect(payeeAccountEnding('8327-9', '12 345 678-9')).toEqual({ clearing: '83279', lastFour: '6789' })
+    expect(maskPayeeAccount('8327-9', '12 345 678-9')).toBe('83279-****6789')
   })
 })

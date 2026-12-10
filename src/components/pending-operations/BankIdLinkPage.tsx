@@ -29,7 +29,7 @@ import { SigningClientError, signingErrorBody, signingErrorCode } from '@/compon
 import { attributionWordsFrom, formatActorAttribution } from '@/lib/attribution/format-actor'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import type { BankIdLinkDecision } from '@/lib/pending-operations/bankid-link/links'
-import type { BankIdLinkPageData } from '@/lib/pending-operations/bankid-link/subject'
+import type { BankIdLinkClosedReason, BankIdLinkPageData, PaymentsLinkPageData } from '@/lib/pending-operations/bankid-link/subject'
 import { formatCurrency } from '@/lib/utils'
 import { createBankIdLinkClient } from './bankid-link-client'
 
@@ -84,6 +84,72 @@ function codeKey(code: string | null): string | null {
   }
 }
 
+/** The copy of a closed link: the payments' own where they differ, else the shared. */
+function closedKeys(kind: BankIdLinkPageData['kind'], reason: BankIdLinkClosedReason): { title: string; body: string } {
+  if (kind === 'payment_orders' && (reason === 'approved' || reason === 'rejected' || reason === 'nothing_to_decide')) {
+    return { title: `payments_closed_${reason}_title`, body: `payments_closed_${reason}_body` }
+  }
+  return { title: `closed_${reason}_title`, body: `closed_${reason}_body` }
+}
+
+/** A paying account as the page names it (the IBAN masked); empty when the payment states none. */
+function payingAccountText(account: PaymentsLinkPageData['payments'][number]['paying_account']): string {
+  return [account.name, account.bank_name, account.iban].filter(Boolean).join(' ')
+}
+
+/**
+ * The payments of a person's approval, each with its account (what the
+ * person confirms: in full, except an employee's, which anyone holding the
+ * link sees masked, here and in the BankID text, and Accounted shows whole on
+ * Att göra to whoever may decide it), why a person approves it, the day and
+ * the invoice; then the total and the account they are paid from.
+ */
+function PaymentsFacts({ data, day }: { data: PaymentsLinkPageData; day: (iso: string) => string }) {
+  const t = useTranslations('bankid_link_page')
+  // One paying account is named once, below the list; several, on each payment.
+  const paying = [...new Set(data.payments.map((p) => payingAccountText(p.paying_account)))]
+  const perPayment = paying.length > 1
+  return (
+    <>
+      <ul className="mt-5 border-t-hairline text-sm" data-ph-mask="">
+        {data.payments.map((p) => (
+          <li key={p.payment_order_id} className="flex items-start justify-between gap-4 border-b-hairline py-2">
+            <span className="min-w-0">
+              <span className="block break-words">{p.payee_name || t('payments_payee_fallback')}</span>
+              <span translate="no" className="block break-all font-medium tabular-nums text-strong">
+                {p.payee_account ?? t('payments_no_account')}
+              </span>
+              {!p.account_in_full && <span className="block text-xs text-muted-foreground">{t('payments_account_in_app')}</span>}
+              <span className="block text-xs text-muted-foreground">
+                {[
+                  t(`payments_reason_${p.reason}`),
+                  p.execution_date ? t('payments_day', { date: day(p.execution_date) }) : null,
+                  p.invoice_number ? t('payments_invoice', { number: p.invoice_number }) : null,
+                  perPayment ? t('payments_from', { account: payingAccountText(p.paying_account) || t('payments_paying_fallback') }) : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            </span>
+            <span translate="no" className="shrink-0 tabular-nums">
+              {formatCurrency(p.amount, p.currency)}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {data.payments.length > 1 && data.total_amount != null && (
+        <div className="flex items-center justify-between border-b-hairline py-2 text-sm" data-ph-mask="">
+          <span className="font-medium text-strong">{t('payments_total')}</span>
+          <span translate="no" className="font-medium tabular-nums text-strong">
+            {formatCurrency(data.total_amount, data.currency)}
+          </span>
+        </div>
+      )}
+      {!perPayment && <StandaloneFacts rows={[{ key: 'from', label: t('payments_fact_from'), value: paying[0] || t('payments_paying_fallback') }]} />}
+    </>
+  )
+}
+
 export interface BankIdLinkPageProps {
   token: string
   /** What the server read for this request (lib/pending-operations/bankid-link/subject.ts describeBankIdLink). */
@@ -92,15 +158,17 @@ export interface BankIdLinkPageProps {
 
 /**
  * The page a person opens from a proposal's BankID link, without signing in:
- * a supplier's new bank details as the proposal holds them (the supplier,
- * the invoice, the account on the supplier card and the one the invoice
- * states, both in full), the advice to check the account with the supplier
- * on a known channel, then approve or reject, each with the person's own
- * BankID (the animated QR, or the BankID app on this device). The decision
- * counts only when the BankID belongs to someone who may approve the
- * proposal; anyone else is told so and nothing is decided. End states: the
- * decision made here, a proposal decided elsewhere or with nothing left to
- * decide, and a link that no longer opens.
+ * what the proposal decides as it is now, either a supplier's new bank
+ * details (the supplier, the invoice, the account on the supplier card and
+ * the one the invoice states, both in full) or draft bank payments to an
+ * account nobody confirmed (each payee, the account, an employee's masked,
+ * why a person approves it, the amount, the day, the paying account); the
+ * advice to check each account with the payee on a known channel, then
+ * approve or reject, each with the person's own BankID (the animated QR, or
+ * the BankID app on this device). The decision counts only when the BankID belongs to someone
+ * who may approve the proposal; anyone else is told so and nothing is
+ * decided. End states: the decision made here, a proposal decided elsewhere,
+ * changed or with nothing left to decide, and a link that no longer opens.
  */
 export function BankIdLinkPage({ token, initial }: BankIdLinkPageProps) {
   const t = useTranslations('bankid_link_page')
@@ -126,8 +194,12 @@ export function BankIdLinkPage({ token, initial }: BankIdLinkPageProps) {
   const moment = (iso: string) => format.dateTime(new Date(iso), { dateStyle: 'long', timeStyle: 'short' })
   const day = (iso: string) => format.dateTime(new Date(iso), { dateStyle: 'long' })
   const platform = data.platform_name
-  const supplier = data.supplier_name || t('supplier_fallback')
-  const account = data.invoice_account ?? ''
+  const payments = data.kind === 'payment_orders' ? data : null
+  const onePayment = payments?.payments.length === 1 ? payments.payments[0] : null
+  // Who is paid and to which account, as the heading and the BankID dialog name them.
+  const supplier = data.kind === 'supplier_payee' ? data.supplier_name || t('supplier_fallback') : ''
+  const payee = onePayment ? onePayment.payee_name || t('payments_payee_fallback') : supplier
+  const account = data.kind === 'supplier_payee' ? (data.invoice_account ?? '') : (onePayment?.payee_account ?? '')
 
   // Only the newest read counts: an older answer never replaces newer details or ends `stale`.
   const reads = useRef(0)
@@ -269,26 +341,31 @@ export function BankIdLinkPage({ token, initial }: BankIdLinkPageProps) {
     },
     attributionWordsFrom((key, values) => tAttribution(key, values)),
   )
-  const invoiceLabel = data.invoice_number ?? (data.arrival_number != null ? t('invoice_arrival', { number: String(data.arrival_number) }) : null)
-
-  const facts = (
-    <StandaloneFacts
-      className="mt-5"
-      rows={[
-        { key: 'supplier', label: t('fact_supplier'), value: supplier },
-        invoiceLabel ? { key: 'invoice', label: t('fact_invoice'), value: invoiceLabel } : null,
-        data.total != null ? { key: 'amount', label: t('fact_amount'), value: formatCurrency(data.total, data.currency) } : null,
-        data.due_date ? { key: 'due', label: t('fact_due'), value: day(data.due_date) } : null,
-        { key: 'card', label: t('fact_card_account'), value: data.card_account ?? t('no_card_account') },
-        {
-          key: 'invoice_account',
-          label: t('fact_invoice_account'),
-          value: <span className="font-medium text-strong">{account}</span>,
-        },
-        { key: 'updates_card', label: t('fact_updates_card'), value: data.updates_supplier_card ? t('yes') : t('no') },
-      ]}
-    />
-  )
+  let facts: React.ReactNode
+  if (data.kind === 'payment_orders') {
+    facts = <PaymentsFacts data={data} day={day} />
+  } else {
+    const invoiceLabel = data.invoice_number ?? (data.arrival_number != null ? t('invoice_arrival', { number: String(data.arrival_number) }) : null)
+    facts = (
+      <StandaloneFacts
+        className="mt-5"
+        rows={[
+          { key: 'supplier', label: t('fact_supplier'), value: supplier },
+          invoiceLabel ? { key: 'invoice', label: t('fact_invoice'), value: invoiceLabel } : null,
+          data.total != null ? { key: 'amount', label: t('fact_amount'), value: formatCurrency(data.total, data.currency) } : null,
+          data.due_date ? { key: 'due', label: t('fact_due'), value: day(data.due_date) } : null,
+          { key: 'card', label: t('fact_card_account'), value: data.card_account ?? t('no_card_account') },
+          {
+            key: 'invoice_account',
+            label: t('fact_invoice_account'),
+            value: <span className="font-medium text-strong">{account}</span>,
+          },
+          { key: 'updates_card', label: t('fact_updates_card'), value: data.updates_supplier_card ? t('yes') : t('no') },
+        ]}
+      />
+    )
+  }
+  const count = payments?.payments.length ?? 0
 
   let body: React.ReactNode
   if (stage.kind === 'link_gone') {
@@ -302,14 +379,22 @@ export function BankIdLinkPage({ token, initial }: BankIdLinkPageProps) {
     const by = decided.name ? t('decided_by', { name: decided.name, date: moment(decided.decided_at) }) : t('decided_at', { date: moment(decided.decided_at) })
     if (decided.outcome === 'committed') {
       body = (
-        <StandaloneOutcome className="mt-5 border-t-hairline pt-4" mark={<StatusGlyph tone="ok" size={16} />} title={t('done_approved_title')}>
-          <span data-ph-mask="">{t('done_approved_body')} {by}</span>
+        <StandaloneOutcome
+          className="mt-5 border-t-hairline pt-4"
+          mark={<StatusGlyph tone="ok" size={16} />}
+          title={payments ? t('payments_done_approved_title', { count }) : t('done_approved_title')}
+        >
+          <span data-ph-mask="">
+            {payments ? t('payments_done_approved_body', { platform }) : t('done_approved_body')} {by}
+          </span>
         </StandaloneOutcome>
       )
     } else if (decided.outcome === 'rejected') {
       body = (
         <StandaloneOutcome className="mt-5 border-t-hairline pt-4" mark={<StatusGlyph tone="ok" size={16} />} title={t('done_rejected_title')}>
-          <span data-ph-mask="">{t('done_rejected_body')} {by}</span>
+          <span data-ph-mask="">
+            {payments ? t('payments_done_rejected_body') : t('done_rejected_body')} {by}
+          </span>
         </StandaloneOutcome>
       )
     } else if (decided.outcome === null) {
@@ -326,16 +411,16 @@ export function BankIdLinkPage({ token, initial }: BankIdLinkPageProps) {
       )
     }
   } else if (data.state === 'closed') {
-    const reason = data.closed_reason ?? 'other'
+    const keys = closedKeys(data.kind, data.closed_reason ?? 'other')
     body = (
-      <StandaloneOutcome className="mt-5 border-t-hairline pt-4" title={t(`closed_${reason}_title`)}>
-        {t(`closed_${reason}_body`, { platform })}
+      <StandaloneOutcome className="mt-5 border-t-hairline pt-4" title={t(keys.title)}>
+        {t(keys.body, { platform })}
       </StandaloneOutcome>
     )
   } else {
     body = (
       <section className="mt-5 flex flex-col gap-3">
-        <p className="text-sm text-foreground">{t('check_advice')}</p>
+        <p className="text-sm text-foreground">{payments ? t('payments_check_advice') : t('check_advice')}</p>
         {stage.kind === 'failed' && (
           <p role="alert" className="text-sm text-destructive">
             {failureText(stage.failure)}
@@ -366,9 +451,24 @@ export function BankIdLinkPage({ token, initial }: BankIdLinkPageProps) {
       <StandaloneFrom name={data.company_name} logo={data.logo_url} via={tSigning('via', { platform })} />
       <StandaloneHeading
         className="mt-5"
-        eyebrow={t('eyebrow')}
-        title={t('title', { supplier })}
-        sub={<span data-ph-mask="">{t('sub', { proposer, supplier, date: day(data.proposed_at) })}</span>}
+        eyebrow={payments ? t('payments_eyebrow') : t('eyebrow')}
+        title={
+          payments ? (
+            onePayment ? (
+              // The payee may be a person (an employee's salary): kept out of session replays.
+              <span data-ph-mask="">{t('payments_title_one', { payee })}</span>
+            ) : (
+              t('payments_title', { count })
+            )
+          ) : (
+            t('title', { supplier })
+          )
+        }
+        sub={
+          <span data-ph-mask="">
+            {payments ? t('payments_sub', { proposer, date: day(data.proposed_at) }) : t('sub', { proposer, supplier, date: day(data.proposed_at) })}
+          </span>
+        }
       />
       {facts}
       {body}
@@ -387,7 +487,15 @@ export function BankIdLinkPage({ token, initial }: BankIdLinkPageProps) {
                 <DialogTitle className="text-xl">{tSigning('signing_title')}</DialogTitle>
               </div>
               <DialogDescription className="text-[13px]" data-ph-mask="">
-                {stage.decision === 'approve' ? t('signing_approve', { supplier, account }) : t('signing_reject', { supplier, account })}
+                {payments
+                  ? stage.decision === 'approve'
+                    ? onePayment
+                      ? t('payments_signing_approve_one', { payee, account })
+                      : t('payments_signing_approve', { count })
+                    : t('payments_signing_reject')
+                  : stage.decision === 'approve'
+                    ? t('signing_approve', { supplier, account })
+                    : t('signing_reject', { supplier, account })}
               </DialogDescription>
               {method === 'qr' && !scanned && <BankIdQrCode qrStartToken={stage.session.qrStartToken} qrStartSecret={stage.session.qrStartSecret} />}
               <p className="text-[13px]" role="status" aria-live="polite">

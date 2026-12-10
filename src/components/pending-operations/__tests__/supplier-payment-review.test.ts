@@ -20,6 +20,7 @@ import { OperationPreview } from '../OperationPreview'
 import { ReviewAmount } from '../ProposalReview'
 import { headlineAmount } from '../review-model'
 import { SupplierPayeeList, stagedSupplierPayees } from '@/components/payments/SupplierPayeeList'
+import { stagedPersonApproval } from '@/components/payments/PersonApprovalPayeeList'
 
 /** One line of the dry run of lib/payments/orders/prepare.ts, as staging stores it. */
 const line = (id: string, supplier: string, amount: number, payee: Record<string, string>, currency = 'SEK') => ({
@@ -252,5 +253,65 @@ describe("an agent's staged approval of bank payments (approve_payment_orders), 
     expect(text).toContain(money(1200, 'EUR'))
     expect(page).not.toContain('1234 5678 9012')
     expect(page).not.toContain('DE00123456789012345678')
+  })
+})
+
+describe("a person's approval of payments to an account nobody confirmed (approve_payment_orders_new_payee), as they review it", () => {
+  /** One payment of the dry run of gnubok_request_payment_approval, its account as the approval queue lists it for the person who decides. */
+  const payment = (id: string, name: string, account: string, reason: string, amount: number, extra: Record<string, unknown> = {}) => ({
+    payment_order_id: id,
+    supplier_invoice_id: null,
+    invoice_number: null,
+    payee_name: name,
+    payee_account: account,
+    reason,
+    amount,
+    currency: 'SEK',
+    requested_execution_date: '2026-12-11',
+    execution_date: '2026-12-11',
+    cash_account_id: '22222222-2222-4222-8222-222222222222',
+    paying_account: { name: 'Main account', bank_name: 'SEB', iban: 'SE35 **** 0003' },
+    ...extra,
+  })
+  const PREVIEW = {
+    payment_orders: [
+      payment('55555555-5555-4555-8555-555555555551', 'Northwind Traders', 'BG 9020-0007', 'changed_account', 12500, { invoice_number: 'INV-7' }),
+      payment('55555555-5555-4555-8555-555555555552', 'Alex Example', '6000 123456789', 'first_salary', 28000),
+      payment('55555555-5555-4555-8555-555555555553', 'Contoso Ltd', 'PG 12345-6', 'new_account', 899),
+    ],
+    order_count: 3,
+    total_amount: 41399,
+    currency: 'SEK',
+  }
+  const page = (locale: 'sv' | 'en', preview: Record<string, unknown> = PREVIEW) =>
+    renderInLocale(
+      createElement(OperationPreview, { op: { operation_type: 'approve_payment_orders_new_payee', preview_data: preview }, detail: true, template: false }),
+      locale,
+    )
+
+  it('lists each payee with the account they confirm in full, why a person approves it, the day, the paying account and the total', () => {
+    for (const locale of ['sv', 'en'] as const) {
+      const text = visibleText(page(locale)).join(' | ')
+      for (const shown of ['Northwind Traders', 'BG 9020-0007', 'Alex Example', '6000 123456789', 'Contoso Ltd', 'PG 12345-6', 'SE35 **** 0003', 'INV-7']) {
+        expect(text).toContain(shown)
+      }
+      expect(text).toContain(money(12500))
+      expect(text).toContain(money(41399))
+      expect(text).toContain(locale === 'sv' ? 'Första lönen hit' : 'First salary here')
+      expect(text).toContain(locale === 'sv' ? 'Annat konto än på kortet' : 'Not the account on the card')
+    }
+    // Kept out of session replays: the list holds an employee's account in full.
+    expect(page('en')).toMatch(/data-ph-mask=""/)
+  })
+
+  it('reads nothing Swedish under the English catalogue but the data it pays', () => {
+    expect(visibleText(page('en')).filter((text) => looksSwedish(text))).toEqual([])
+  })
+
+  it('keeps the plain review when a payment does not state its account whole', () => {
+    const partial = { ...PREVIEW, payment_orders: [{ ...PREVIEW.payment_orders[0], payee_account: null }] }
+    expect(stagedPersonApproval(partial)).toBeNull()
+    expect(stagedPersonApproval({ payment_orders: [{ ...PREVIEW.payment_orders[0], reason: 'whatever' }] })).toBeNull()
+    expect(stagedPersonApproval(PREVIEW)?.payments.map((p) => p.payee_account)).toEqual(['BG 9020-0007', '6000 123456789', 'PG 12345-6'])
   })
 })

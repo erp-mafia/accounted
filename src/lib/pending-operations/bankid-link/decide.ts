@@ -6,10 +6,11 @@
  * poll that sees the signing complete is the one that decides.
  *
  * The link alone grants nothing. The poll that sees a completed signature:
- *   1. checks that it binds this link, this proposal, this decision, the
- *      invoice, its supplier and both accounts as they are now (./subject.ts),
- *      so a signature made while anything changed decides nothing (checked
- *      again just before the commit);
+ *   1. checks that it binds this link, this proposal, this decision and
+ *      what it decides as it is now (./subject.ts: the invoice, its supplier
+ *      and both accounts; or each payment's payee, account, amount, paying
+ *      account and day), so a signature made while anything changed decides
+ *      nothing (checked again just before the commit);
  *   2. finds the person's own account by the personnummer hash of their
  *      BankID login (bankid_identities, a proven address), in the app: the
  *      personnummer is never logged or answered, and kept in no field of its
@@ -101,6 +102,13 @@ export type ApprovalStanding = 'may_approve' | 'not_member' | 'read_only' | 'dor
  * today: a membership of a company that is not archived, a role that keeps
  * the books (a viewer reads, an invoicer invoices), and a seat that is not
  * dormant. The same gates the app's approval route passes.
+ *
+ * Role and seat only, as the app's payment approval checks today. When
+ * per-person permissions are enforced (lib/permissions/shadow.ts runs them in
+ * shadow mode; lib/permissions/doors.ts files this link door, /api/godkann,
+ * under OUTSIDE.link), this check must also read the person's payment
+ * permission (payments.prepare in lib/permissions/catalog.ts), or a member
+ * without payment rights approves payments with BankID through the link.
  */
 export async function approvalStanding(service: SupabaseClient, companyId: string, userId: string): Promise<ApprovalStanding> {
   const membership = await readLiveMembership(service, userId, companyId)
@@ -215,9 +223,9 @@ type Decided = { outcome: 'committed' | 'rejected' | 'refused'; code: string | n
 
 /**
  * Approve the proposal as the person: the app's single approval, its approval
- * record with BankID as the way. The proposal is read again first: when the
- * invoice, its supplier or an account is no longer what the signature binds
- * (`signedPayload`), nothing is approved.
+ * record with BankID as the way. The proposal is read again first: when what
+ * it decides (the invoice, its supplier and accounts, or the payments) is no
+ * longer what the signature binds (`signedPayload`), nothing is approved.
  */
 async function approveAsPerson(scope: BankIdLinkScope, userId: string, signedPayload: string): Promise<Decided> {
   const { service, link, log } = scope

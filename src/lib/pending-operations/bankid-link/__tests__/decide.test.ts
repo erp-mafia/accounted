@@ -33,7 +33,14 @@ import { recordAppApproval } from '@/lib/pending-operations/record-app-approval'
 import { rejectPendingOperations } from '@/lib/pending-operations/reject'
 import { cancelBankIdLinkDecision, pollBankIdLinkDecision, startBankIdLinkDecision } from '../decide'
 import type { BankIdLinkDecision, BankIdLinkRow } from '../links'
-import { decisionPayload, decisionVisibleText, loadDecisionSubject, type PayeeDecisionSubject } from '../subject'
+import {
+  decisionPayload,
+  decisionVisibleText,
+  loadDecisionSubject,
+  type DecisionSubject,
+  type PayeeDecisionSubject,
+  type PaymentOrdersDecisionSubject,
+} from '../subject'
 
 const COMPANY_ID = '11111111-1111-4111-8111-111111111111'
 const USER_ID = '22222222-2222-4222-8222-222222222222'
@@ -66,6 +73,7 @@ function link(overrides: Partial<BankIdLinkRow> = {}): BankIdLinkRow {
 
 function subject(overrides: Partial<PayeeDecisionSubject> = {}): PayeeDecisionSubject {
   return {
+    kind: 'supplier_payee',
     operation: {
       id: OP_ID,
       company_id: COMPANY_ID,
@@ -95,13 +103,56 @@ function subject(overrides: Partial<PayeeDecisionSubject> = {}): PayeeDecisionSu
   }
 }
 
+/** A person's approval of draft payments to an account nobody confirmed, as its orders hold them now. */
+function paymentsSubject(overrides: Partial<PaymentOrdersDecisionSubject> = {}): PaymentOrdersDecisionSubject {
+  return {
+    kind: 'payment_orders',
+    operation: {
+      id: OP_ID,
+      company_id: COMPANY_ID,
+      operation_type: 'approve_payment_orders_new_payee',
+      status: 'pending',
+      params: { payment_order_ids: ['77777777-7777-4777-8777-77777777777a'] },
+      created_at: '2026-12-07T09:00:00.000Z',
+      actor_type: 'mcp_oauth',
+      actor_label: 'Claude',
+      user_id: USER_ID,
+    },
+    companyName: 'Exempelbolaget AB',
+    orders: [
+      {
+        paymentOrderId: '77777777-7777-4777-8777-77777777777a',
+        supplierInvoiceId: null,
+        invoiceNumber: null,
+        payeeName: 'Anställd Ett',
+        payeeAccountInText: '8327, konto som slutar på 7890',
+        payeeAccountOnPage: '8327-****7890',
+        accountInFull: false,
+        payeeKey: 'bank_account:8327:1234567890',
+        payeeCheck: 'unchecked',
+        reason: 'first_salary',
+        amount: 24500,
+        currency: 'SEK',
+        cashAccountId: '88888888-8888-4888-8888-888888888888',
+        payingAccount: { name: 'Företagskonto', bank_name: 'SEB', iban: 'SE45 **** 7466' },
+        payingIban: 'SE4550000000058398257466',
+        executionDate: '2026-12-10',
+      },
+    ],
+    totalAmount: 24500,
+    currency: 'SEK',
+    closed: null,
+    ...overrides,
+  }
+}
+
 /** A signature XML carrying the visible text and the payload, as BankID returns it (base64 of XML with base64 fields). */
 function signatureXml(visible: string, payload: string): string {
   const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64')
   return b64(`<Signature><bankIdSignedData><usrVisibleData charset="UTF-8">${b64(visible)}</usrVisibleData><usrNonVisibleData>${b64(payload)}</usrNonVisibleData></bankIdSignedData></Signature>`)
 }
 
-function completedSignature(decision: BankIdLinkDecision, payloadSubject: PayeeDecisionSubject = subject()) {
+function completedSignature(decision: BankIdLinkDecision, payloadSubject: DecisionSubject = subject()) {
   return {
     ok: true,
     data: {
@@ -310,6 +361,57 @@ describe('pollBankIdLinkDecision', () => {
   })
 })
 
+describe('pollBankIdLinkDecision: payments to an account nobody confirmed', () => {
+  const changedOrder = (changes: Partial<PaymentOrdersDecisionSubject['orders'][number]>) => paymentsSubject({ orders: [{ ...paymentsSubject().orders[0]!, ...changes }] })
+
+  beforeEach(() => {
+    vi.mocked(loadDecisionSubject).mockResolvedValue({ ok: true, subject: paymentsSubject() })
+  })
+
+  it('approves the payments as the person whose BankID it is, through the app\'s one approval', async () => {
+    provider.pollBankIdSignature.mockResolvedValue(completedSignature('approve', paymentsSubject()))
+    const db = service()
+    const answer = await pollBankIdLinkDecision({ service: db.client, link: link(), log }, NOW)
+    expect(answer).toEqual({ ok: true, data: { state: 'decided', decision: 'approve', outcome: 'committed', outcome_code: null } })
+    expect(commitPendingOperation).toHaveBeenCalledTimes(1)
+    const [, userId, companyId, , options] = vi.mocked(commitPendingOperation).mock.calls[0]!
+    expect([userId, companyId]).toEqual([USER_ID, COMPANY_ID])
+    expect(options).toMatchObject({ commitMethod: 'user_accept', actor: { type: 'user', userId: USER_ID } })
+  })
+
+  it.each([
+    ['another amount', { amount: 245000 }],
+    ['another account', { payeeKey: 'bank_account:8327:9999999999', payeeAccount: '8327 9999999999' }],
+    ['another payee', { payeeName: 'Anställd Två' }],
+    ['another paying account', { cashAccountId: '99999999-9999-4999-8999-999999999999' }],
+    ['another day', { executionDate: '2026-12-11' }],
+  ])('decides nothing with a signature made while a payment had %s', async (_case, changes) => {
+    provider.pollBankIdSignature.mockResolvedValue(completedSignature('approve', changedOrder(changes)))
+    const answer = await pollBankIdLinkDecision({ service: service().client, link: link(), log }, NOW)
+    expect(answer).toEqual({ ok: false, code: 'BANKID_LINK_CHANGED' })
+    expect(commitPendingOperation).not.toHaveBeenCalled()
+  })
+
+  it('approves nothing when a payment changes between the signature check and the commit', async () => {
+    provider.pollBankIdSignature.mockResolvedValue(completedSignature('approve', paymentsSubject()))
+    vi.mocked(loadDecisionSubject)
+      .mockResolvedValueOnce({ ok: true, subject: paymentsSubject() })
+      .mockResolvedValueOnce({ ok: true, subject: changedOrder({ payeeKey: 'bank_account:8327:9999999999' }) })
+    const db = service()
+    const answer = await pollBankIdLinkDecision({ service: db.client, link: link(), log }, NOW)
+    expect(commitPendingOperation).not.toHaveBeenCalled()
+    expect(answer).toEqual({ ok: true, data: { state: 'decided', decision: 'approve', outcome: 'refused', outcome_code: 'BANKID_LINK_CHANGED' } })
+  })
+
+  it('refuses someone who may not approve proposals, on payments as on any proposal', async () => {
+    provider.pollBankIdSignature.mockResolvedValue(completedSignature('approve', paymentsSubject()))
+    vi.mocked(readLiveMembership).mockResolvedValue({ role: 'viewer' } as never)
+    const answer = await pollBankIdLinkDecision({ service: service().client, link: link(), log }, NOW)
+    expect(answer).toEqual({ ok: false, code: 'BANKID_LINK_NOT_ALLOWED' })
+    expect(commitPendingOperation).not.toHaveBeenCalled()
+  })
+})
+
 describe('cancelBankIdLinkDecision', () => {
   it('stops the signing it names, however the time is written', async () => {
     const db = service()
@@ -372,6 +474,38 @@ describe('startBankIdLinkDecision', () => {
     expect(JSON.parse(input.userNonVisibleData)).toMatchObject({ link: LINK_ID, operation: OP_ID, decision: 'approve', invoice_account: 'bankgiro:90200007' })
     expect(input.personalNumber).toBeUndefined()
     expect(db.linkUpdates()[0]).toMatchObject({ bankid_session_id: 'session-2', bankid_decision: 'approve' })
+  })
+
+  it('asks BankID to sign payments with an employee\'s account by its last four digits in the text and in full in the data it binds', async () => {
+    vi.mocked(loadDecisionSubject).mockResolvedValue({ ok: true, subject: paymentsSubject() })
+    provider.startBankIdSignature.mockResolvedValue({
+      ok: true,
+      data: { sessionId: 'session-2', autoStartToken: 'auto', qrStartToken: 'qr', qrStartSecret: 'secret', expiresAt: '2026-12-08T10:05:00Z' },
+    })
+    const answer = await startBankIdLinkDecision(
+      { service: service().client, link: link({ bankid_session_id: null, bankid_session_started_at: null, bankid_decision: null }), log },
+      { decision: 'approve', endUserIp: '192.0.2.1', now: NOW },
+    )
+    expect(answer).toMatchObject({ ok: true })
+    const input = provider.startBankIdSignature.mock.calls[0]![0]
+    // Anyone holding the link can start this and read the text in their BankID app before their standing is checked.
+    expect(input.userVisibleData).toContain('+ Anställd Ett: 8327, konto som slutar på 7890, 24 500 kr, 2026-12-10')
+    expect(input.userVisibleData).not.toContain('1234567890')
+    expect(JSON.parse(input.userNonVisibleData)).toMatchObject({
+      operation: OP_ID,
+      decision: 'approve',
+      payments: [{ account: 'bank_account:8327:1234567890', amount: 24500, day: '2026-12-10', paying_iban: 'SE4550000000058398257466' }],
+    })
+  })
+
+  it('refuses payments that changed since staging', async () => {
+    vi.mocked(loadDecisionSubject).mockResolvedValue({ ok: true, subject: paymentsSubject({ closed: 'changed' }) })
+    const answer = await startBankIdLinkDecision(
+      { service: service().client, link: link({ bankid_session_id: null, bankid_session_started_at: null }), log },
+      { decision: 'approve', endUserIp: '192.0.2.1', now: NOW },
+    )
+    expect(answer).toEqual({ ok: false, code: 'BANKID_LINK_CLOSED' })
+    expect(provider.startBankIdSignature).not.toHaveBeenCalled()
   })
 
   it('refuses a proposal with nothing left to decide', async () => {
