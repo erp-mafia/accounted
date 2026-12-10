@@ -231,16 +231,20 @@ describe("line rättelse of a month end's currency revaluation pair (pg-real)", 
 
   it("strikes as before a currency_revaluation without the month end's shape", async () => {
     const w = await world()
+    // A revaluation on a day that is no month end, an återföring on a day that is no month's first.
+    const midMonth = await postRevaluation(w, { fiscalPeriodId: w.fp2026, entryDate: '2026-06-15' })
+    const lateReversal = await postRevaluation(w, { fiscalPeriodId: w.fp2026, entryDate: '2026-07-02', turnsBack: midMonth.id })
     // The year-end close's pair: the balansdag, and the next year's first day.
+    // Posted after the mid-month one is turned back: a fiscal year's own
+    // revaluation is posted once (refuse_second_year_currency_revaluation,
+    // 20261210184511), and the mid-month one is the year's own until an
+    // återföring of the year names it.
     const closing = await postRevaluation(w, { fiscalPeriodId: w.fp2026, entryDate: '2026-12-31' })
     const closingReversal = await postRevaluation(w, {
       fiscalPeriodId: w.fp2027,
       entryDate: '2027-01-01',
       turnsBack: closing.id,
     })
-    // A revaluation on a day that is no month end, an återföring on a day that is no month's first.
-    const midMonth = await postRevaluation(w, { fiscalPeriodId: w.fp2026, entryDate: '2026-06-15' })
-    const lateReversal = await postRevaluation(w, { fiscalPeriodId: w.fp2026, entryDate: '2026-07-02', turnsBack: midMonth.id })
 
     for (const entry of [closing, closingReversal, midMonth, lateReversal]) {
       const { rows } = await strike(w, entry)
@@ -251,12 +255,15 @@ describe("line rättelse of a month end's currency revaluation pair (pg-real)", 
 
   it('strikes as before a revaluation on a month end that no återföring turns back', async () => {
     const w = await world()
+    // An återföring of another revaluation, on another day, makes it none.
+    // Posted first: a fiscal year's own revaluation is posted once
+    // (refuse_second_year_currency_revaluation, 20261210184511), and the
+    // other one is the year's own until its återföring names it.
+    const other = await postRevaluation(w, { fiscalPeriodId: w.fp2026, entryDate: '2026-05-15' })
+    await postRevaluation(w, { fiscalPeriodId: w.fp2026, entryDate: '2026-07-01', turnsBack: other.id })
     // As the year's revaluation run on a mid-year date posts it (v1
     // as_of_date, MCP closing_date): the shape of a revaluation, no pair.
     const alone = await postRevaluation(w, { fiscalPeriodId: w.fp2026, entryDate: '2026-06-30' })
-    // An återföring of another revaluation, on another day, makes it none.
-    const other = await postRevaluation(w, { fiscalPeriodId: w.fp2026, entryDate: '2026-05-15' })
-    await postRevaluation(w, { fiscalPeriodId: w.fp2026, entryDate: '2026-07-01', turnsBack: other.id })
 
     const { rows } = await strike(w, alone)
     expect(rows[0]!.result).toMatchObject({ struck_count: 1, added_count: 1 })

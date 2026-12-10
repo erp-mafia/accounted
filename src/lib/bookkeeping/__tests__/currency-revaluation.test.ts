@@ -67,6 +67,7 @@ const {
   previewCurrencyRevaluation,
   executeCurrencyRevaluation,
 } = await import('../currency-revaluation')
+const { BookkeepingDatabaseError, CurrencyRevaluationAlreadyExistsError } = await import('../errors')
 
 /**
  * Price the given currencies. Anything not listed resolves to null, which is
@@ -963,6 +964,35 @@ describe('currency-revaluation', () => {
       ).rejects.toThrow('Currency revaluation already exists for this period')
 
       expect(mockedCreateEntry).not.toHaveBeenCalled()
+    })
+
+    it('answers the database refusing a second one, posted by another request after this one read the year, as already existing', async () => {
+      const eurInvoice = makeInvoice({ status: 'sent', currency: 'EUR', exchange_rate: 11.0, total: 1000, invoice_number: 'F-001' })
+      mockRates({ EUR: 11.5 })
+      const supabase = createFullMockSupabase({ invoices: [eurInvoice], existingRevaluation: false })
+      // refuse_second_year_currency_revaluation, as the engine's commit answers it.
+      mockedCreateEntry.mockRejectedValueOnce(
+        new BookkeepingDatabaseError('commit_entry', 'CURRENCY_REVALUATION_ALREADY_EXISTS', 'PT409'),
+      )
+
+      const refused = await executeCurrencyRevaluation(supabase, 'company-1', '2024-12-31', 'period-1').catch(
+        (error: unknown) => error,
+      )
+
+      expect(refused).toBeInstanceOf(CurrencyRevaluationAlreadyExistsError)
+      expect(getErrorMessage(refused)).toBe('En valutaomvärdering finns redan för denna period.')
+    })
+
+    it('passes any other refusal of the posting on as it came', async () => {
+      const eurInvoice = makeInvoice({ status: 'sent', currency: 'EUR', exchange_rate: 11.0, total: 1000, invoice_number: 'F-001' })
+      mockRates({ EUR: 11.5 })
+      const supabase = createFullMockSupabase({ invoices: [eurInvoice], existingRevaluation: false })
+      const otherConflict = new BookkeepingDatabaseError('commit_entry', 'FX_MONTHLY_REVALUATION_EXISTS', 'PT409')
+      const locked = new BookkeepingDatabaseError('commit_entry', 'Bookkeeping is locked through 2024-12-31', '23514')
+      mockedCreateEntry.mockRejectedValueOnce(otherConflict).mockRejectedValueOnce(locked)
+
+      await expect(executeCurrencyRevaluation(supabase, 'company-1', '2024-12-31', 'period-1')).rejects.toBe(otherConflict)
+      await expect(executeCurrencyRevaluation(supabase, 'company-1', '2024-12-31', 'period-1')).rejects.toBe(locked)
     })
 
     it('values the balansdag over month ends turned back in the year and the previous year\'s återföring', async () => {

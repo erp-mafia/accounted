@@ -25,6 +25,7 @@ import {
 import {
   BookkeepingDatabaseError,
   CannotReverseNonPostedError,
+  CURRENCY_REVALUATION_ALREADY_EXISTS,
   CurrencyRevaluationAlreadyExistsError,
   EntryAlreadyReversedError,
   MonthlyRevaluationHalfStandsError,
@@ -830,7 +831,9 @@ export async function stornoMonthEndHalvesLeftStanding(
  * not a month end's revaluation, which an återföring of the same year names,
  * posted or stornoed (currency-revaluation-monthly.ts). The close posts it
  * once (executeCurrencyRevaluation); its storno, as a reopened year makes,
- * takes it back.
+ * takes it back. The database holds the same rule where the verifikat is
+ * posted (refuse_second_year_currency_revaluation, migration
+ * 20261210184511): a change to the one is a change to the other.
  */
 export async function hasPostedBalansdagRevaluation(
   supabase: SupabaseClient,
@@ -883,7 +886,14 @@ export async function pendingBalansdagRevaluation(
  * the way out is its storno on its own date.
  *
  * Returns null if no foreign-currency items exist.
- * Throws if a revaluation entry already exists for this period (idempotency).
+ * Throws CurrencyRevaluationAlreadyExistsError if the year has its own
+ * revaluation posted (idempotency). The read below cannot see a request that
+ * has read the year and not yet posted (a double click on the year-end close,
+ * two tabs, the close beside the v1 door), so the rule is held where the
+ * verifikat is posted: refuse_second_year_currency_revaluation (migration
+ * 20261210184511) refuses a second one under the company lock, and the
+ * request that commits second gets the same error, with no voucher number
+ * drawn and its draft cancelled.
  * Throws ClosingRateUnavailableError if any required balansdagen rate is
  * missing: this entry must never be computed from an estimated rate.
  */
@@ -948,28 +958,48 @@ export async function executeCurrencyRevaluation(
     return null
   }
 
-  const entry = await postingPort.postJournalEntry({
-    supabase,
-    companyId,
-    userId: userId ?? companyId,
-    event: () =>
-      currencyRevaluationBusinessEvent({
-        fiscalPeriodId,
-        closingDate,
-        netEffect: preview.netEffect,
-        linkBasis: linkBasisColumns('user_created'),
-      }),
-    input: {
-      fiscal_period_id: fiscalPeriodId,
-      entry_date: closingDate,
-      description: `Omvärdering utländsk valuta ${closingDate}`,
-      source_type: 'currency_revaluation',
-      voucher_series: 'A',
-      lines: preview.lines,
-    },
-  })
+  let entry: JournalEntry
+  try {
+    entry = await postingPort.postJournalEntry({
+      supabase,
+      companyId,
+      userId: userId ?? companyId,
+      event: () =>
+        currencyRevaluationBusinessEvent({
+          fiscalPeriodId,
+          closingDate,
+          netEffect: preview.netEffect,
+          linkBasis: linkBasisColumns('user_created'),
+        }),
+      input: {
+        fiscal_period_id: fiscalPeriodId,
+        entry_date: closingDate,
+        description: `Omvärdering utländsk valuta ${closingDate}`,
+        source_type: 'currency_revaluation',
+        voucher_series: 'A',
+        lines: preview.lines,
+      },
+    })
+  } catch (err) {
+    // Another request posted the year's own after this one read the year.
+    if (isSecondYearRevaluationRefusal(err)) throw new CurrencyRevaluationAlreadyExistsError()
+    throw err
+  }
 
   return { entry, preview }
+}
+
+/**
+ * Whether the database refused the posting because the fiscal year has its
+ * own currency revaluation posted already (refuse_second_year_currency_revaluation:
+ * PT409 CURRENCY_REVALUATION_ALREADY_EXISTS, raised under the company lock).
+ */
+function isSecondYearRevaluationRefusal(err: unknown): boolean {
+  return (
+    err instanceof BookkeepingDatabaseError &&
+    err.pgCode === 'PT409' &&
+    err.cause === CURRENCY_REVALUATION_ALREADY_EXISTS
+  )
 }
 
 /** A revaluation's lines as the återföring reads them back from the ledger. */
