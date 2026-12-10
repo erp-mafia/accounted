@@ -6445,7 +6445,7 @@
     "tax_deadlines_label": "Skattedeadlines",
     "tax_deadlines_help": "Moms, F-skatt, deklarationer",
     "invoices_label": "Fakturor",
-    "invoices_help": "Förfallodatum för fakturor"
+    "invoices_help": "Förfallodatum för obetalda fakturor"
   },
   "tx_inbox_card": {
     "book": "Bokför",

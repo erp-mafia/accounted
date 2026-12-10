@@ -1,5 +1,4 @@
-import { excludeCreditNotes } from '@/lib/bookkeeping/credit-note-state'
-import { OWED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
+import { filterOwedInvoices } from '@/lib/invoices/overdue'
 import { createServiceRoleClient } from '@/lib/supabase/service-client'
 import { NextResponse } from 'next/server'
 import { generateCalendarFeed } from '@/lib/calendar/ics-generator'
@@ -119,22 +118,22 @@ export async function GET(
         { dedupeBy: (row) => row.id }
       ),
 
-      // Invoices with a real due date to remind about: drafts, cancelled and
-      // credited invoices have no payable due date and would leak
-      // speculative amounts into the subscriber's calendar. Neither has a
-      // credit note: it is never owed, whatever its status (crm#1435).
+      // Invoices with a due date left to remind about: the ones the customer
+      // still owes on (filterOwedInvoices). A paid invoice leaves the calendar
+      // with its payment: it stayed on its due date with reminders three days
+      // and one day before (crm#2769). Drafts, cancelled and credited
+      // invoices have no payable due date and would leak speculative amounts
+      // into the subscriber's calendar; a credit note is never owed, whatever
+      // its status (crm#1435); a quote's due_date only mirrors its expiry, and
+      // proformas and delivery notes are not owed.
       feed.include_invoices
         ? fetchAllRows<Invoice>(
             ({ from, to }) =>
-              excludeCreditNotes(
+              filterOwedInvoices(
                 supabase
                   .from('invoices')
                   .select('*, customer:customers(*)')
-                  .eq('company_id', feed.company_id)
-                  .in('status', [...OWED_INVOICE_STATUSES, 'paid'])
-                  // A quote's due_date only mirrors its expiry; it is not a
-                  // payment date. Proformas and delivery notes are not owed.
-                  .eq('document_type', 'invoice'),
+                  .eq('company_id', feed.company_id),
               )
                 .gte('due_date', startStr)
                 .lte('due_date', endStr)
