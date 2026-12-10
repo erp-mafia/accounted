@@ -43,6 +43,7 @@ import {
   buildArsredovisningData, buildArsredovisningReport, resolveMedelantalNote,
   K3_CASH_FLOW_FAILED_WARNING, K3_CASH_FLOW_TAX_ALLOCATION_WARNING,
 } from '../build-data'
+import { balanceFileEquityIssues } from '../equity-specification'
 import { generateIncomeStatement } from '@/lib/reports/income-statement'
 import { generateBalanceSheet } from '@/lib/reports/balance-sheet'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
@@ -95,6 +96,8 @@ function makeSupabase(opts: {
   sieImports?: unknown[]
   /** The archived SIE files by storage path. */
   sieFiles?: Record<string, string>
+  /** More columns of the year's narrative row (a narrative is read when set). */
+  narrativeFields?: Record<string, unknown>
 }): ChainableMock {
   const from = vi.fn((table: string) => {
     if (table === 'sie_imports') {
@@ -243,8 +246,9 @@ function makeSupabase(opts: {
                   ? Promise.resolve({ data: null, error: { message: opts.narrativeError, code: '08006' } })
                   : Promise.resolve({
                   data:
-                    opts.agmDate || opts.medelantalOverride != null || opts.noteOverrides || opts.omitCashFlow || opts.fixedAssetNoteRows || opts.disclosureAnswers
+                    opts.agmDate || opts.medelantalOverride != null || opts.noteOverrides || opts.omitCashFlow || opts.fixedAssetNoteRows || opts.disclosureAnswers || opts.narrativeFields
                       ? {
+                          ...(opts.narrativeFields ?? {}),
                           ...(opts.disclosureAnswers ? { disclosure_answers: opts.disclosureAnswers } : {}),
                           note_overrides: opts.noteOverrides ?? {},
                           fixed_asset_note_rows: opts.fixedAssetNoteRows ?? {},
@@ -3232,6 +3236,150 @@ describe('buildArsredovisningData: comparison year from an SIE balance file', ()
     expect(data.warnings).toContain(
       'Räkenskapsåret 2024 har bara ingående balanser i Accounted, så dess belopp visar årets ingående balanser och ett resultat på 0 kr. Den importerade SIE-filen (saldo-2024.se, saldo-2024.se) kan inte användas i stället: flera importer ligger kvar för året. Bokför året eller importera det med verifikationer innan årsredovisningen lämnas in.',
     )
+  })
+
+  describe("the comparison year's changes in equity (K3 prints them, K2 does not)", () => {
+    // 2024 in a balance file with what moved its equity: 2023's result of
+    // 30 000 (#RES -1) balanced in ny räkning, a dividend of 12 000 paid from
+    // 2091, an aktieägartillskott of 10 000 on 2093, a nyemission of 5 000,
+    // and the year's result of 40 000 closed to 2099 (8999).
+    const EQUITY_FILE = [
+      '#FLAGGA 0', '#PROGRAM "Fortnox" 3.0', '#SIETYP 4', '#FNAMN "Testbolaget AB"', '#RAR 0 20240101 20241231',
+      '#RAR -1 20230101 20231231',
+      '#KONTO 1910 "Bank"', '#KONTO 2081 "Aktiekapital"', '#KONTO 2091 "Balanserad vinst"',
+      '#KONTO 2093 "Erhållna aktieägartillskott"', '#KONTO 2099 "Årets resultat"', '#KONTO 3010 "Försäljning"',
+      '#KONTO 5010 "Lokalhyra"', '#KONTO 8999 "Årets resultat"',
+      '#IB 0 1910 85000.00', '#IB 0 2081 -20000.00', '#IB 0 2091 -35000.00', '#IB 0 2099 -30000.00',
+      '#UB 0 1910 128000.00', '#UB 0 2081 -25000.00', '#UB 0 2091 -53000.00', '#UB 0 2093 -10000.00',
+      '#UB 0 2099 -40000.00',
+      '#RES 0 3010 -100000.00', '#RES 0 5010 60000.00', '#RES 0 8999 40000.00',
+      '#RES -1 3010 -80000.00', '#RES -1 5010 50000.00', '#RES -1 8999 30000.00',
+    ].join('\n')
+    const EQUITY_HASH = createHash('sha256').update(EQUITY_FILE).digest('hex')
+    const EQUITY_PATH = `co1/sie-jobs/${EQUITY_HASH}.se`
+    const EQUITY_IMPORT = {
+      ...IMPORT,
+      file_storage_path: EQUITY_PATH,
+      file_hash: EQUITY_HASH,
+      manifest: {
+        input: {
+          sourceHash: EQUITY_HASH,
+          mappings: ['1910', '2081', '2091', '2093', '2099', '3010', '5010', '8999'].map((account) => ({
+            sourceAccount: account, sourceName: account, targetAccount: account === '1910' ? '1930' : account,
+            targetName: account, confidence: 1, matchType: 'exact', isOverride: false,
+          })),
+        },
+      },
+    }
+    const EQUITY_IB: TrialBalanceRow[] = [
+      ['1930', 'Bank', 85_000, 0],
+      ['2081', 'Aktiekapital', 0, 20_000],
+      ['2091', 'Balanserad vinst', 0, 35_000],
+      ['2099', 'Årets resultat', 0, 30_000],
+    ].map(([account_number, account_name, debit, credit]) => ({
+      account_number: account_number as string,
+      account_name: account_name as string,
+      account_class: Number((account_number as string)[0]),
+      opening_debit: debit as number,
+      opening_credit: credit as number,
+      period_debit: 0,
+      period_credit: 0,
+      closing_debit: debit as number,
+      closing_credit: credit as number,
+    }))
+    const STATED = {
+      Aktiekapital: { nyemission: 5_000 },
+      BalanseratResultat: { utdelning: -12_000, aktieagartillskott: 10_000 },
+    }
+    const build = async (accountingFramework: 'k2' | 'k3', narrativeFields: Record<string, unknown>) => {
+      const supabase = makeSupabase({
+        accountingFramework, previousPeriodId: 'fp0', sieImports: [EQUITY_IMPORT], sieFiles: { [EQUITY_PATH]: EQUITY_FILE },
+        narrativeFields,
+      })
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      return buildArsredovisningData(supabase, 'co1', 'fp1')
+    }
+    const movementsOf = (year: { posts: Array<{ concept: string; movements: object }> } | null | undefined) =>
+      Object.fromEntries((year?.posts ?? []).map((post) => [post.concept, post.movements]))
+    const comparisonWarnings = (warnings: string[]) => warnings.filter((w) => w.includes('(2024)'))
+
+    beforeEach(() => {
+      mockedTrialBalance.mockImplementation(async (_client, _companyId, periodId, opts) => ({
+        rows:
+          periodId === 'fp0'
+            ? EQUITY_IB
+            : (opts.closingEntry === 'include' ? CURRENT.full : CURRENT.preClosing).map((r) => ({
+                ...r,
+                account_class: Number(r.account_number[0]),
+                opening_debit: 0,
+                opening_credit: 0,
+                period_debit: 0,
+                period_credit: 0,
+              })),
+        totalDebit: 0,
+        totalCredit: 0,
+        isBalanced: true,
+      }))
+    })
+
+    it("K3: derives the year's result and the disposition from the file, and asks for the rest per post", async () => {
+      const data = await build('k3', { equity_statement_separate: true })
+      const previous = data.equity_specification?.previous
+      expect(movementsOf(previous)).toEqual({
+        Aktiekapital: { ovrigt: 5_000 },
+        BalanseratResultat: { resultatdisposition: 30_000, ovrigt: -2_000 },
+        AretsResultatEgetKapital: { resultatdisposition: -30_000, arets_resultat: 40_000 },
+      })
+      expect(previous?.balance_file?.posts.map((post) => [post.concept, post.unexplained])).toEqual([
+        ['Aktiekapital', 5_000],
+        ['BalanseratResultat', -2_000],
+      ])
+      // One coded issue per post (completeness.ts raises them, the nine steps show them in Noter), no report warning.
+      expect(comparisonWarnings(data.warnings)).toEqual([])
+      const issues = balanceFileEquityIssues(data.equity_specification)
+      expect(issues.map((issue) => issue.code)).toEqual(['AR-K3-EQUITY-PREVIOUS-YEAR-UNSTATED', 'AR-K3-EQUITY-PREVIOUS-YEAR-UNSTATED'])
+      expect(issues[0].message).toContain('Aktiekapital (2024): 5\u00a0000 kr av årets förändring framgår inte av SIE-filen')
+      expect(issues[1].message).toContain('Balanserat resultat (2024): \u22122\u00a0000 kr av årets förändring framgår inte av SIE-filen')
+      expect(issues[1].remediation).toContain('Jämförelseårets förändringar i eget kapital')
+      expect(data.disclosures).not.toHaveProperty('previous_year_equity_movements')
+    })
+
+    it('K3: shows the stated movements once each post ties, with nothing left to warn about', async () => {
+      const data = await build('k3', { equity_statement_separate: true, previous_year_equity_movements: STATED })
+      expect(movementsOf(data.equity_specification?.previous)).toEqual({
+        Aktiekapital: { nyemission: 5_000 },
+        BalanseratResultat: { resultatdisposition: 30_000, utdelning: -12_000, aktieagartillskott: 10_000 },
+        AretsResultatEgetKapital: { resultatdisposition: -30_000, arets_resultat: 40_000 },
+      })
+      expect(comparisonWarnings(data.warnings)).toEqual([])
+      expect(balanceFileEquityIssues(data.equity_specification)).toEqual([])
+      expect(data.disclosures.previous_year_equity_movements).toEqual(STATED)
+    })
+
+    it('K3: raises nothing of the comparison year while the specification sits in the förvaltningsberättelse', async () => {
+      const data = await build('k3', { equity_statement_separate: false })
+      expect(comparisonWarnings(data.warnings)).toEqual([])
+      expect(balanceFileEquityIssues(data.equity_specification)).toEqual([])
+      expect(data.equity_specification?.previous?.balance_file?.posts).toHaveLength(2)
+    })
+
+    it('K2 (pin: K2 output does not change): reads the year as before and ignores stated movements', async () => {
+      const data = await build('k2', { previous_year_equity_movements: STATED })
+      const previous = data.equity_specification?.previous
+      expect(movementsOf(previous)).toEqual({
+        Aktiekapital: { ovrigt: 5_000 },
+        BalanseratResultat: { ovrigt: 28_000 },
+        AretsResultatEgetKapital: { ovrigt: 10_000 },
+      })
+      expect(previous).not.toHaveProperty('balance_file')
+      expect(balanceFileEquityIssues(data.equity_specification)).toEqual([])
+      expect(comparisonWarnings(data.warnings)).toEqual([
+        'Aktiekapital (2024): 5\u00a0000 kr av årets förändring kunde inte knytas till något verifikat och visas som Övriga förändringar. Kontrollera bokföringen av eget kapital.',
+        'Balanserat resultat (2024): 28\u00a0000 kr av årets förändring kunde inte knytas till något verifikat och visas som Övriga förändringar. Kontrollera bokföringen av eget kapital.',
+        'Årets resultat (2024): 10\u00a0000 kr av årets förändring kunde inte knytas till något verifikat och visas som Övriga förändringar. Kontrollera bokföringen av eget kapital.',
+      ])
+      expect(data.disclosures).not.toHaveProperty('previous_year_equity_movements')
+    })
   })
 
   it("tells K3's size class (eligibility.ts) when the year's figures are not its own", async () => {

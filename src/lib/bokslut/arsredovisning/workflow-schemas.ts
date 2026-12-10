@@ -33,10 +33,12 @@ import {
   statedRowIssue,
   type FixedAssetStatedRow,
 } from './k2-fixed-asset-note'
+import { STATED_EQUITY_KINDS, STATED_EQUITY_POSTS, statedEquityAmountIssue } from './balance-file-equity'
 
 /** Every requirement id of the disclosure matrix (disclosures/index.ts). */
 const DISCLOSURE_IDS = DISCLOSURE_REQUIREMENTS.map((requirement) => requirement.id) as [string, ...string[]]
 const EQUITY_KINDS = [...USER_CLASSIFIABLE_KINDS] as [string, ...string[]]
+const STATED_KINDS = [...STATED_EQUITY_KINDS] as [string, ...string[]]
 
 // Strip non-printable control characters that would corrupt PDF output or
 // mislead a human reader of the årsredovisning. Whitelist printable ASCII
@@ -226,6 +228,21 @@ export const narrativeShape = {
     .describe(
       'Anläggningstillgångar note (K2 and K3): the rows neither the anläggningsregister nor the ledger can tell apart, per balance sheet post (for example MaskinerAndraTekniskaAnlaggningar; BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten only for a K3 year) and row, whole SEK, positive as the taxonomy names the row: cost.omrakningsdifferenser (raises anskaffningsvärden), depreciation.omrakningsdifferenser (lowers accumulated avskrivningar), and for nedskrivningar booked on the post\'s write-down accounts outside the register: impairment.fusion (taken over, never negative), impairment.forsaljningar (left with an asset sold or scrapped, never negative), impairment.omklassificeringar and impairment.omrakningsdifferenser (lower accumulated nedskrivningar). K3 only, on BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten: k2.cost.omrakningsdifferenser and k2.depreciation.omrakningsdifferenser, the part of the omräkningsdifferenser stated on KoncessionerPatentLicenserVarumarkenLiknandeRattigheter in all K2 years together that is on accounts 1010-1019, positive as on those rows (it can exceed their total or have the other sign); each row on its own replaces the register\'s placement of its amounts for every K2 year and holds for the later years until one states it again, 0 included; needed only when the register cannot tell. Everything else in the note comes from the register, where each asset says how it was acquired (acquisition_type). Merged per row: a row sent replaces that row, null removes a row, a post or everything.',
     ),
+  // K3: the comparison year's movements in equity that an SIE balance file
+  // cannot show (balance-file-equity.ts), per equity post. Merged per row
+  // like fixed_asset_note_rows; each post must tie (workflow-service.ts).
+  previous_year_equity_movements: z
+    .partialRecord(
+      z.enum(STATED_EQUITY_POSTS),
+      z
+        .partialRecord(z.enum(STATED_KINDS), z.number().min(-1_000_000_000_000).max(1_000_000_000_000).nullable())
+        .nullable(),
+    )
+    .nullable()
+    .optional()
+    .describe(
+      'K3, a comparison year read from an SIE balance file: the movements in equity the file cannot show, per equity post (for example BalanseratResultat) and kind (utdelning, aktieagartillskott, nyemission, ...), whole SEK, an increase of the post positive (a dividend negative). Each post\'s rows must sum to within less than 1 SEK of what the file does not show of its change, to the öre (equity_specification.previous.balance_file.posts[].unexplained_exact). Merged per row: a row sent replaces that row, null removes a row, a post or everything.',
+    ),
   // The flerårsöversikt in thousands of kronor, K2 and K3 alike: the PDF
   // prints and the iXBRL document tags (scale 3) nettoomsättning and resultat
   // efter finansiella poster in tkr. Everything else stays in whole kronor.
@@ -239,6 +256,7 @@ type NarrativeRuleInput = {
   agm_disposition_outcome?: 'proposal_approved' | 'alternative_decision' | null
   agm_disposition_decision?: string | null
   fixed_asset_note_rows?: Partial<Record<string, Partial<Record<string, number | null>> | null>> | null
+  previous_year_equity_movements?: Partial<Record<string, Partial<Record<string, number | null>> | null>> | null
 }
 
 export function narrativeRule(value: NarrativeRuleInput, ctx: z.RefinementCtx): void {
@@ -265,6 +283,13 @@ export function narrativeRule(value: NarrativeRuleInput, ctx: z.RefinementCtx): 
                 statedRowIssue('cost.omrakningsdifferenser', amount)
             : statedRowIssue(row as FixedAssetStatedRow, amount)
       if (issue) ctx.addIssue({ code: 'custom', path: ['fixed_asset_note_rows', post, row], message: issue })
+    }
+  }
+  // The specification prints whole kronor: an amount with öre is refused, never rounded.
+  for (const [post, rows] of Object.entries(value.previous_year_equity_movements ?? {})) {
+    for (const [kind, amount] of Object.entries(rows ?? {})) {
+      const issue = typeof amount === 'number' ? statedEquityAmountIssue(amount) : null
+      if (issue) ctx.addIssue({ code: 'custom', path: ['previous_year_equity_movements', post, kind], message: issue })
     }
   }
 }

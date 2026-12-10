@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { SIEJobMappingsSchema } from '@/lib/api/schemas'
+import { isAretsResultatAccount, isResultatkonto } from '@/lib/bookkeeping/bas-data/result-accounts'
 import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
 import { mappingsToMap } from '@/lib/import/account-mapper'
 import type { SIEJob } from '@/lib/import/sie-job-contract'
@@ -26,9 +27,19 @@ export interface BalanceFileYearPair {
   preClosing: TrialBalanceRow[]
 }
 
+/**
+ * The results the file states: the year's (#RES 0) and the year before's
+ * (#RES -1), credit-positive (a profit > 0).
+ */
+export interface BalanceFileYearResults {
+  current: number
+  /** Null when the file has no #RES for the year before. */
+  previous: number | null
+}
+
 /** What the year's import gives: its figures, why it cannot, or a failed read. */
 export type BalanceFileYearReading =
-  | { kind: 'read'; filename: string; pair: BalanceFileYearPair }
+  | { kind: 'read'; filename: string; pair: BalanceFileYearPair; results: BalanceFileYearResults }
   | { kind: 'not_used'; filename: string; reason: string }
   | { kind: 'failed'; filename: string }
 
@@ -158,6 +169,39 @@ export function balanceFileYearTrialBalance(
   return { pair: { full: rows, preClosing: rows } }
 }
 
+/**
+ * The results the file states for the year and the year before: each year's
+ * #RES on the resultatkonton (SIE 4C, #RES: "Kreditsaldo anges med negativt
+ * belopp. Årsnr anges med 0 för innevarande år och -1 för föregående år"),
+ * mapped as the import mapped the file (an account it did not map keeps its
+ * number), less 8990-8999, which only move the result to equity
+ * (isAretsResultatAccount). The year's own is the result the comparison
+ * column shows: the trial balance above moves the result accounts by the
+ * same #RES 0, mapped. A file without #RES 0 is a year without result, as
+ * a dormant year is. The year before's is null when the file has no #RES -1:
+ * SIE 4C lets a file leave the year before out when there is none (its table
+ * of record types, note †) and leaves out zero saldon (5.17), so the file
+ * cannot tell a year without result from no year.
+ */
+export function balanceFileYearResults(
+  parsed: ParsedSIEFile,
+  accountMap: ReadonlyMap<string, string>,
+): BalanceFileYearResults {
+  const resultOf = (yearIndex: number): number | null => {
+    const balances = parsed.resultBalances.filter((b) => b.yearIndex === yearIndex)
+    if (balances.length === 0) return null
+    const debit = sumOre(
+      balances.flatMap((b) => {
+        const account = accountMap.get(b.account) ?? b.account
+        return isResultatkonto(account) && !isAretsResultatAccount(account) ? [b.amount] : []
+      }),
+    )
+    const result = roundOre(-debit)
+    return result === 0 ? 0 : result
+  }
+  return { current: resultOf(0) ?? 0, previous: resultOf(-1) }
+}
+
 interface ImportRow {
   id: string
   company_id: string
@@ -215,9 +259,10 @@ export async function loadBalanceFileYears(
       // A file without #RAR has the year the import gave it, as the import read it.
       applySIEFiscalYear(parsed, input.fiscalYear)
       const differenceAccount = row.manifest?.openingBalanceDifferenceAccount
+      const accountMap = mappingsToMap(mappings.data as AccountMapping[])
       const result = balanceFileYearTrialBalance(
         parsed,
-        mappingsToMap(mappings.data as AccountMapping[]),
+        accountMap,
         year.booksRows,
         year,
         typeof differenceAccount === 'string' ? differenceAccount : undefined,
@@ -225,7 +270,7 @@ export async function loadBalanceFileYears(
       found.set(
         year.periodId,
         'pair' in result
-          ? { kind: 'read', filename, pair: result.pair }
+          ? { kind: 'read', filename, pair: result.pair, results: balanceFileYearResults(parsed, accountMap) }
           : { kind: 'not_used', filename, reason: result.refusal },
       )
     } catch (err) {

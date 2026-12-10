@@ -103,20 +103,23 @@ export function FlowStepQuestions({
 
 /**
  * A step's findings (amber): each deviation with what to do about it, as
- * the one-page årsredovisning shows them.
+ * the one-page årsredovisning shows them, and the step's control for it
+ * when the step has one (`actionFor`).
  */
 export function FlowStepIssues({
   issues,
+  actionFor,
   className,
 }: {
   issues: readonly AnnualReportComplianceIssue[]
+  actionFor?: (issue: AnnualReportComplianceIssue) => React.ComponentProps<typeof AttnLine>['action']
   className?: string
 }) {
   if (issues.length === 0) return null
   return (
     <div className={cn('space-y-2', className)}>
       {issues.map((issue, i) => (
-        <AttnLine key={`${issue.code}-${i}`}>
+        <AttnLine key={`${issue.code}-${i}`} action={actionFor?.(issue)}>
           {issue.remediation ? `${issue.message} ${issue.remediation}` : issue.message}
         </AttnLine>
       ))}

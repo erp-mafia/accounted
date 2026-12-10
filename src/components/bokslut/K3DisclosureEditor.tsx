@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { Checkbox } from '@/components/ui/checkbox'
 import { HelpPopover } from '@/components/ui/help-popover'
+import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import {
@@ -29,9 +30,17 @@ import {
   equityOverridesPatch,
   lossCoverChoice,
   overridesAfterRead,
+  previousYearEquityEdit,
+  statedEquityAfterRead,
+  statedEquityBaseAfterSave,
+  statedEquityDraft,
+  statedEquityKindsFor,
+  statedEquityPostStatus,
+  statedEquityPostsAsked,
   takesText,
   withLossCoverChoice,
   type LossCoverChoice,
+  type StatedEquityDraftRow,
 } from '@/lib/bokslut/arsredovisning/disclosures/editor-model'
 import type {
   DisclosureAnswer,
@@ -45,6 +54,12 @@ import {
   type EquityMovementKind,
 } from '@/lib/bokslut/arsredovisning/equity-kinds'
 import type { EquitySpecificationYear } from '@/lib/bokslut/arsredovisning/equity-specification'
+import type { PreviousYearEquityMovements } from '@/lib/bokslut/arsredovisning/balance-file-equity'
+
+const NO_STATED_MOVEMENTS: PreviousYearEquityMovements = {}
+
+/** The comparison year's stated movements in equity, for a step to bring into view. */
+export const PREVIOUS_EQUITY_SECTION_ID = 'k3d-previous-equity'
 
 const SECTION_HEADING_CLASS = 'font-sans text-xs font-medium text-muted-foreground'
 
@@ -55,6 +70,10 @@ interface K3DisclosureEditorProps {
   equityYear: EquitySpecificationYear | null
   equityOverrides: Readonly<Record<string, EquityMovementKind>>
   equityStatementSeparate: boolean
+  /** The comparison year's specification: its balance_file lists the posts whose movements are asked for. */
+  previousEquityYear?: EquitySpecificationYear | null
+  /** The comparison year's stated movements in equity, as saved (balance-file-equity.ts). */
+  previousYearMovements?: PreviousYearEquityMovements
   /** After a save: the narrative's new updated_at, so the page refreshes the document and the check. */
   onSaved: (updatedAt: string | null) => void
   onDirtyChange?: (dirty: boolean) => void
@@ -74,6 +93,8 @@ export function K3DisclosureEditor({
   equityYear,
   equityOverrides,
   equityStatementSeparate,
+  previousEquityYear = null,
+  previousYearMovements = NO_STATED_MOVEMENTS,
   onSaved,
   onDirtyChange,
 }: K3DisclosureEditorProps) {
@@ -83,22 +104,31 @@ export function K3DisclosureEditor({
   const [draft, setDraft] = useState<Record<string, DisclosureAnswer | undefined>>(answers)
   const [draftOverrides, setDraftOverrides] = useState<Record<string, EquityMovementKind | undefined>>(equityOverrides)
   const [separate, setSeparate] = useState(equityStatementSeparate)
+  const [draftStated, setDraftStated] = useState<Record<string, readonly StatedEquityDraftRow[] | undefined>>(() =>
+    statedEquityDraft(previousYearMovements),
+  )
   const [saving, setSaving] = useState(false)
   // What the answers were last read as, or what the last save sent: an answer
   // changed since is the person's, and the next read keeps it.
-  const base = useRef({ answers: draft, overrides: draftOverrides, separate })
+  const base = useRef({ answers: draft, overrides: draftOverrides, separate, stated: previousYearMovements })
 
   // A saved answer comes back with the refreshed document: start over from
   // it, keeping what was changed since it was sent (typed after Spara, before
   // the refresh landed) or since the answers were last read.
-  const savedKey = JSON.stringify([answers, equityOverrides, equityStatementSeparate])
+  const savedKey = JSON.stringify([answers, equityOverrides, equityStatementSeparate, previousYearMovements])
   useEffect(() => {
     const since = base.current
-    base.current = { answers, overrides: equityOverrides, separate: equityStatementSeparate }
+    base.current = {
+      answers,
+      overrides: equityOverrides,
+      separate: equityStatementSeparate,
+      stated: previousYearMovements,
+    }
     setDraft((current) => answersAfterRead(answers, current, since.answers))
     setDraftOverrides((current) => overridesAfterRead(equityOverrides, current, since.overrides))
     setSeparate((current) => (current !== since.separate ? current : equityStatementSeparate))
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- savedKey carries the three props
+    setDraftStated((current) => statedEquityAfterRead(previousYearMovements, current, since.stated))
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- savedKey carries the four props
   }, [savedKey])
 
   const answersPatch = useMemo(() => disclosureAnswersPatch(answers, draft), [answers, draft])
@@ -106,10 +136,21 @@ export function K3DisclosureEditor({
     () => equityOverridesPatch(equityOverrides, draftOverrides),
     [equityOverrides, draftOverrides],
   )
+  // The comparison year's movements the SIE balance file cannot show: asked
+  // for only while the specification is its own statement, the one place
+  // the document prints that year.
+  const filePosts = previousEquityYear?.balance_file?.posts ?? []
+  const askedPosts = statedEquityPostsAsked(filePosts, previousYearMovements)
+  const showStated = separate && askedPosts.length > 0
+  const statedEdit = showStated
+    ? previousYearEquityEdit(previousYearMovements, draftStated, filePosts)
+    : { patch: {}, blocked: [] }
   const dirty =
     Object.keys(answersPatch).length > 0
     || Object.keys(overridesPatch).length > 0
     || separate !== equityStatementSeparate
+    || Object.keys(statedEdit.patch).length > 0
+    || statedEdit.blocked.length > 0
   useEffect(() => {
     onDirtyChange?.(dirty)
   }, [dirty, onDirtyChange])
@@ -122,6 +163,15 @@ export function K3DisclosureEditor({
 
   const setAnswer = (id: string, change: Partial<DisclosureAnswer>) =>
     setDraft((current) => ({ ...current, [id]: { ...(current[id] ?? {}), ...change } }))
+  const setStatedRow = (post: string, index: number, change: Partial<StatedEquityDraftRow>) =>
+    setDraftStated((current) => ({
+      ...current,
+      [post]: (current[post] ?? []).map((row, i) => (i === index ? { ...row, ...change } : row)),
+    }))
+  const addStatedRow = (post: string) =>
+    setDraftStated((current) => ({ ...current, [post]: [...(current[post] ?? []), { kind: '', amount: '' }] }))
+  const removeStatedRow = (post: string, index: number) =>
+    setDraftStated((current) => ({ ...current, [post]: (current[post] ?? []).filter((_, i) => i !== index) }))
 
   const save = async () => {
     setSaving(true)
@@ -133,6 +183,7 @@ export function K3DisclosureEditor({
           ...(Object.keys(answersPatch).length > 0 ? { disclosure_answers: answersPatch } : {}),
           ...(Object.keys(overridesPatch).length > 0 ? { equity_movement_overrides: overridesPatch } : {}),
           ...(separate !== equityStatementSeparate ? { equity_statement_separate: separate } : {}),
+          ...(Object.keys(statedEdit.patch).length > 0 ? { previous_year_equity_movements: statedEdit.patch } : {}),
         }),
       })
       const body = await response.json()
@@ -144,6 +195,7 @@ export function K3DisclosureEditor({
         answers: baseAfterSave(since.answers, draft, answersPatch),
         overrides: baseAfterSave(since.overrides, draftOverrides, overridesPatch),
         separate: separate !== equityStatementSeparate ? separate : since.separate,
+        stated: statedEquityBaseAfterSave(since.stated, statedEdit.patch),
       }
       toast({ title: t('saved') })
       onSaved(typeof body.data?.updated_at === 'string' ? body.data.updated_at : null)
@@ -351,8 +403,78 @@ export function K3DisclosureEditor({
         {t('equity_separate')}
       </label>
 
+      {showStated && (
+        <div id={PREVIOUS_EQUITY_SECTION_ID} className="space-y-4">
+          <p className="text-sm font-medium">{t('previous_equity_title')}</p>
+          <p className="text-xs text-muted-foreground">{t('previous_equity_description')}</p>
+          {askedPosts.map((post) => {
+            const rows = draftStated[post.concept] ?? []
+            const { status, sum } = statedEquityPostStatus(post, rows)
+            const kinds = statedEquityKindsFor(post.concept, rows)
+            return (
+              <div key={post.concept} className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-sm">{post.label}</p>
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {t('previous_equity_unexplained', { amount: formatCurrency(post.unexplained_exact) })}
+                  </span>
+                  {status === 'unreadable' ? (
+                    <Badge variant="warning">{t('previous_equity_unreadable')}</Badge>
+                  ) : status === 'open' ? (
+                    <Badge variant="warning">{t('previous_equity_open', { sum: formatCurrency(sum) })}</Badge>
+                  ) : (
+                    rows.length > 0 && <span className="text-xs text-muted-foreground">{t('previous_equity_ties')}</span>
+                  )}
+                </div>
+                {rows.map((row, index) => (
+                  <div key={index} className="grid gap-2 md:grid-cols-[minmax(0,1fr)_10rem_auto] md:items-center">
+                    <Select
+                      value={row.kind}
+                      onValueChange={(next) => setStatedRow(post.concept, index, { kind: next as StatedEquityDraftRow['kind'] })}
+                    >
+                      <SelectTrigger aria-label={t('equity_kind_label')}>
+                        <SelectValue placeholder={t('choose')} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {kinds.map((kind) => (
+                          <SelectItem key={kind} value={kind}>
+                            {equityMovementLabel(kind, 'k3')}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Input
+                      inputMode="numeric"
+                      className="tabular-nums"
+                      aria-label={t('previous_equity_amount_label')}
+                      value={row.amount}
+                      onChange={(event) => setStatedRow(post.concept, index, { amount: event.target.value })}
+                    />
+                    <Button type="button" variant="ghost" onClick={() => removeStatedRow(post.concept, index)}>
+                      {t('previous_equity_remove')}
+                    </Button>
+                  </div>
+                ))}
+                <Button type="button" variant="outline" onClick={() => addStatedRow(post.concept)}>
+                  {t('previous_equity_add')}
+                </Button>
+              </div>
+            )
+          })}
+          {statedEdit.blocked.length > 0 && (
+            <p className="text-xs text-muted-foreground">{t('previous_equity_blocked')}</p>
+          )}
+        </div>
+      )}
+
       <div>
-        <Button type="button" onClick={() => void save()} loading={saving} disabled={!canWrite || !dirty} title={lockedTitle}>
+        <Button
+          type="button"
+          onClick={() => void save()}
+          loading={saving}
+          disabled={!canWrite || !dirty || statedEdit.blocked.length > 0}
+          title={lockedTitle}
+        >
           {t('save')}
         </Button>
       </div>

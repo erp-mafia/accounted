@@ -28,6 +28,7 @@ import {
 } from '@/lib/bokslut/ixbrl/document/statements'
 import { buildBrRows, buildRrRows } from './statement-rows'
 import { holdsOnlyOpeningBalances, loadBalanceFileYears } from './balance-file-year'
+import { normalizePreviousYearEquityMovements } from './balance-file-equity'
 import { getNarrative, listFixedAssetNoteRows, type NarrativeRow } from './narrative-service'
 import { formatPdfKronor } from './pdf-format'
 import { dispositionText } from './disposition-text'
@@ -480,6 +481,14 @@ export async function buildArsredovisningReport(
   const balanceSheetMapping = k3Presentation ?? mapping
 
   const egen_kapital_changes = buildEquityChanges(mapping)
+  // K3: a comparison year read from an SIE balance file has no verifikat;
+  // its specification reads the results the file states and the movements
+  // the user stated for it (balance-file-equity.ts). A K2 report prints the
+  // year alone and reads neither.
+  const previousFileYear = k3Presentation && prevPeriodRow ? balanceFileYears.get(prevPeriodRow.id) : undefined
+  const previousYearMovements = k3Presentation
+    ? normalizePreviousYearEquityMovements(narrative?.previous_year_equity_movements)
+    : {}
   // ÅRL 6 kap. 2 § andra stycket, K3 6.3: the changes in equity from the
   // year's verifikat, tied to the balance sheet below. One builder for K2
   // and K3 (equity-specification.ts); the K2 iXBRL equity table reads it too.
@@ -487,7 +496,13 @@ export async function buildArsredovisningReport(
     posts: k3Presentation ? k3EquityPosts(legalForm) : k2EquityPosts(legalForm),
     current: { period, tbRows: tbFull.rows },
     previous: prevPeriodRow && previousTb
-      ? { period: prevPeriodRow, tbRows: previousTb.full as TrialBalanceRow[] }
+      ? {
+          period: prevPeriodRow,
+          tbRows: previousTb.full as TrialBalanceRow[],
+          ...(previousFileYear?.kind === 'read'
+            ? { balanceFile: { result: previousFileYear.results.current, previousResult: previousFileYear.results.previous } }
+            : {}),
+        }
       : null,
     balanceSheet: balanceSheetMapping,
     currentYearDerived: Boolean(mapping.currentYearDerived),
@@ -500,6 +515,7 @@ export async function buildArsredovisningReport(
     rowLabels: accountingFramework,
     // K3: the user's comment on the changes, the text of the requirement's answer.
     comment: accountingFramework === 'k3' ? k3DisclosureAnswers(narrative)[EQUITY_REQUIREMENT_ID]?.text : null,
+    previousYearMovements,
   })
   const memberDisclosures = isForening ? memberDisclosuresFrom(narrative) : null
   const proposedDividend = narrative?.proposed_dividend ?? 0
@@ -828,6 +844,8 @@ export async function buildArsredovisningReport(
             disclosure_answers: k3DisclosureAnswers(narrative),
             equity_movement_overrides: equityMovementOverridesFrom(narrative?.equity_movement_overrides),
             equity_statement_separate: narrative?.equity_statement_separate ?? false,
+            // Only when stated, so the content hash of every other K3 report is unchanged.
+            ...(Object.keys(previousYearMovements).length > 0 ? { previous_year_equity_movements: previousYearMovements } : {}),
           }
         : {}),
       confirmations: {

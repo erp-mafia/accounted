@@ -342,6 +342,32 @@ describe('validateAnnualReportCompleteness', () => {
       expect(issue?.message).toContain('byggt för aktiebolag')
     })
 
+    it("raises what is left to state of a comparison year read from an SIE balance file, as a warning per post", () => {
+      const value = k3Value()
+      const posts = [
+        { concept: 'Aktiekapital', label: 'Aktiekapital', unexplained: 5_000, unexplained_exact: 5_000 },
+        { concept: 'BalanseratResultat', label: 'Balanserat resultat', unexplained: -5_000, unexplained_exact: -5_000, stated: { sum: -10_000, ties: false } },
+        { concept: 'Overkursfond', label: 'Fri överkursfond', unexplained: 3_000, unexplained_exact: 3_000, stated: { sum: 3_000, ties: true } },
+        // Less than a krona is rounding: nothing to state.
+        { concept: 'Reservfond', label: 'Reservfond', unexplained: 1, unexplained_exact: 0.6 },
+      ]
+      const withSpecification = (placement: 'separate_statement' | 'management_report') => {
+        value.report.equity_specification = {
+          placement,
+          integrity_issues: [],
+          current: { name: '2025', posts: [], totals: { opening: 0, movements: {}, closing: 0 } },
+          previous: { name: '2024', posts: [], totals: { opening: 0, movements: {}, closing: 0 }, balance_file: { posts } },
+        } as unknown as ArsredovisningData['equity_specification']
+        return validateAnnualReportCompleteness(value).issues.filter((issue) => issue.code.startsWith('AR-K3-EQUITY-PREVIOUS-YEAR-'))
+      }
+      expect(withSpecification('separate_statement')).toEqual([
+        expect.objectContaining({ code: 'AR-K3-EQUITY-PREVIOUS-YEAR-UNSTATED', severity: 'warning', section: 'statements' }),
+        expect.objectContaining({ code: 'AR-K3-EQUITY-PREVIOUS-YEAR-UNTIED', severity: 'warning', section: 'statements' }),
+      ])
+      // The document prints the comparison year only in a statement of its own.
+      expect(withSpecification('management_report')).toEqual([])
+    })
+
     it('blocks an open disclosure requirement and a report the matrix never saw', () => {
       vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', 'true')
       const value = k3Value()

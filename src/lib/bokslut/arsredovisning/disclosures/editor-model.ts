@@ -2,8 +2,25 @@
  * What the K3 disclosure editor shows and sends, pure so the rules are
  * tested once (the component renders them).
  */
+import { parseAmountInput } from '@/lib/money'
 import type { EquityMovementKind } from '../equity-kinds'
-import type { EquitySpecificationYear, LossCoverTransfer, UnclassifiedEquityEntry } from '../equity-specification'
+import type {
+  BalanceFileEquityPost,
+  EquitySpecificationYear,
+  LossCoverTransfer,
+  UnclassifiedEquityEntry,
+} from '../equity-specification'
+import {
+  STATED_EQUITY_KINDS,
+  mergePreviousYearEquityMovements,
+  statedEquityAmountIssue,
+  statedEquityRowsSum,
+  statedEquityRowsTie,
+  type PreviousYearEquityMovements,
+  type StatedEquityPost,
+  type StatedEquityRows,
+  type StatedEquityTarget,
+} from '../balance-file-equity'
 import type { DisclosureAnswer, DisclosureAnswers, DisclosureEvaluation, DisclosureProducer } from './types'
 
 /**
@@ -193,4 +210,174 @@ export function withLossCoverChoice(
   choice: LossCoverChoice,
 ): Record<string, EquityMovementKind | undefined> {
   return { ...draft, [id]: choice === 'tackning_forlust' ? 'tackning_forlust' : undefined }
+}
+
+/**
+ * A row of the comparison year's movements in equity as the editor holds
+ * it (balance-file-equity.ts): the kind chosen and the amount as typed.
+ */
+export interface StatedEquityDraftRow {
+  kind: EquityMovementKind | ''
+  amount: string
+}
+
+/** The editor's rows per equity post (concept). */
+export type StatedEquityDraft = Readonly<Record<string, readonly StatedEquityDraftRow[] | undefined>>
+
+/** The stored rows as the editor's rows. */
+export function statedEquityDraft(saved: PreviousYearEquityMovements): Record<string, StatedEquityDraftRow[]> {
+  return Object.fromEntries(
+    Object.entries(saved).map(([post, rows]) => [
+      post,
+      Object.entries(rows ?? {}).map(([kind, amount]) => ({ kind: kind as EquityMovementKind, amount: String(amount) })),
+    ]),
+  )
+}
+
+/**
+ * A post's editor rows as stated rows, a blank row skipped and a zero
+ * amount left out; null while a row cannot be read: a kind without a
+ * whole-krona amount, an amount without a kind, or a kind twice.
+ */
+export function statedEquityRowsOf(rows: readonly StatedEquityDraftRow[] | undefined): StatedEquityRows | null {
+  const out: StatedEquityRows = {}
+  const seen = new Set<string>()
+  for (const row of rows ?? []) {
+    if (!row.kind && row.amount.trim() === '') continue
+    const amount = parseAmountInput(row.amount)
+    if (!row.kind || amount === null || statedEquityAmountIssue(amount) || seen.has(row.kind)) return null
+    seen.add(row.kind)
+    if (amount !== 0) out[row.kind] = amount
+  }
+  return out
+}
+
+/**
+ * The posts the editor offers a dividend on (statedEquityKindsFor). In its
+ * row Utdelning, K3's eget kapital matrix
+ * (forandring-eget-kapital-k3-k3k-20211031-ab_rev20260831.xlsx, sheet
+ * Förändring EK K3 ÅR) has a cell for Fri överkursfond ("Minskning av fri
+ * överkursfond vid utdelning"), Balanserat resultat ("Minskning av
+ * balanserat resultat vid utdelning") and Årets resultat ("Minskning av
+ * periodens resultat vid utdelning"), besides the column that joins the
+ * last two and the total. The editor offers the first two.
+ */
+const DIVIDEND_POSTS: ReadonlySet<string> = new Set(['Overkursfond', 'BalanseratResultat'])
+
+/**
+ * The kinds the editor offers for a post's rows. A dividend is not offered
+ * on Årets resultat: the K3 example årsredovisningar on taxonomier.se
+ * balance last year's result in ny räkning and pay the dividend from
+ * Balanserat resultat (Exempel 1 and 1c), and the comparison year's
+ * balansering is read from the file (equity-specification.ts). A kind a row
+ * already holds stays offered, so a row stated through the API, which takes
+ * a dividend on any post, still shows what it is.
+ */
+export function statedEquityKindsFor(
+  post: string,
+  rows: readonly StatedEquityDraftRow[] | undefined,
+): EquityMovementKind[] {
+  return STATED_EQUITY_KINDS.filter(
+    (kind) => kind !== 'utdelning' || DIVIDEND_POSTS.has(post) || (rows ?? []).some((row) => row.kind === kind),
+  )
+}
+
+/**
+ * The posts the editor asks about: each that the file leaves a krona or more
+ * of its change unshown (no rows tie to it: balance-file-equity.ts
+ * statedEquityRowsTie), and each with rows saved, so they can be changed or
+ * taken away. Less than a krona is rounding, with nothing to state.
+ */
+export function statedEquityPostsAsked(
+  posts: readonly BalanceFileEquityPost[],
+  saved: PreviousYearEquityMovements,
+): BalanceFileEquityPost[] {
+  return posts.filter((post) => saved[post.concept as StatedEquityPost] !== undefined || !statedEquityRowsTie(post, undefined))
+}
+
+/**
+ * How a post's rows stand against what the file does not show of its
+ * change: they tie (balance-file-equity.ts statedEquityRowsTie), they do not
+ * yet (with their sum), or a row cannot be read.
+ */
+export function statedEquityPostStatus(
+  target: StatedEquityTarget,
+  rows: readonly StatedEquityDraftRow[] | undefined,
+): { status: 'ties' | 'open' | 'unreadable'; sum: number } {
+  const stated = statedEquityRowsOf(rows)
+  if (!stated) return { status: 'unreadable', sum: 0 }
+  return { status: statedEquityRowsTie(target, stated) ? 'ties' : 'open', sum: statedEquityRowsSum(stated) }
+}
+
+/** Whether a post's editor rows say something else than `saved` (an unreadable row always does). */
+function statedPostChanged(saved: StatedEquityRows | undefined, rows: readonly StatedEquityDraftRow[] | undefined): boolean {
+  const stated = statedEquityRowsOf(rows)
+  return stated === null || !same(sortedRows(stated), sortedRows(saved ?? {}))
+}
+
+function sortedRows(rows: StatedEquityRows): Array<[string, number | undefined]> {
+  return Object.entries(rows).sort(([a], [b]) => a.localeCompare(b))
+}
+
+/**
+ * What a save of the stated rows sends, and what keeps it from being sent.
+ * Each post whose rows changed is sent whole: every row it has, null for
+ * each saved row it no longer has, or null when none is left, so the server
+ * ties the post as the editor shows it (workflow-service.ts). A changed post
+ * whose rows cannot be read, or do not sum to what the file does not show
+ * of its change, blocks the save.
+ */
+export function previousYearEquityEdit(
+  saved: PreviousYearEquityMovements,
+  draft: StatedEquityDraft,
+  posts: readonly BalanceFileEquityPost[],
+): { patch: Record<string, Record<string, number | null> | null>; blocked: string[] } {
+  const patch: Record<string, Record<string, number | null> | null> = {}
+  const blocked: string[] = []
+  for (const post of new Set([...Object.keys(saved), ...Object.keys(draft)])) {
+    const before = saved[post as StatedEquityPost]
+    const rows = draft[post]
+    if (!statedPostChanged(before, rows)) continue
+    const stated = statedEquityRowsOf(rows)
+    const target = posts.find((p) => p.concept === post)
+    if (!stated || (Object.keys(stated).length > 0 && !statedEquityRowsTie(target, stated))) {
+      blocked.push(post)
+      continue
+    }
+    if (Object.keys(stated).length === 0) {
+      patch[post] = null
+      continue
+    }
+    const sent: Record<string, number | null> = {}
+    for (const kind of Object.keys(before ?? {})) sent[kind] = null
+    Object.assign(sent, stated)
+    patch[post] = sent
+  }
+  return { patch, blocked }
+}
+
+/**
+ * The stated rows on screen once the stored ones are read again, as
+ * answersAfterRead: a post changed since `base` (what the last save sent,
+ * or the rows last read) stays as the person left it; every other post
+ * reads as stored.
+ */
+export function statedEquityAfterRead(
+  stored: PreviousYearEquityMovements,
+  draft: StatedEquityDraft,
+  base: PreviousYearEquityMovements,
+): Record<string, readonly StatedEquityDraftRow[] | undefined> {
+  const next: Record<string, readonly StatedEquityDraftRow[] | undefined> = statedEquityDraft(stored)
+  for (const post of new Set([...Object.keys(base), ...Object.keys(draft)])) {
+    if (statedPostChanged(base[post as StatedEquityPost], draft[post])) next[post] = draft[post]
+  }
+  return next
+}
+
+/** What the stated rows count as read once a save is stored: the posts it sent as sent, the rest as last read. */
+export function statedEquityBaseAfterSave(
+  base: PreviousYearEquityMovements,
+  patch: Readonly<Record<string, Record<string, number | null> | null>>,
+): PreviousYearEquityMovements {
+  return Object.keys(patch).length > 0 ? mergePreviousYearEquityMovements(base, patch) : base
 }

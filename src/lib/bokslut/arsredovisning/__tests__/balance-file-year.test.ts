@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
+  balanceFileYearResults,
   balanceFileYearTrialBalance,
   holdsOnlyOpeningBalances,
   loadBalanceFileYears,
@@ -125,6 +126,36 @@ describe('balanceFileYearTrialBalance', () => {
   })
 })
 
+describe('balanceFileYearResults', () => {
+  it("reads the year's and the year before's result from #RES, credit-positive, without the transfer to 2099", () => {
+    // Closed in the source system: 8999 against 2099 nets the result accounts to zero.
+    const content = file(IB, UB, ['#UB 0 2099 -40000.00'], RES, [
+      '#RES 0 8999 40000.00',
+      '#RES -1 3010 -90000.00',
+      '#RES -1 5010 30000.00',
+      '#RES -1 8999 60000.00',
+    ])
+    expect(balanceFileYearResults(parseSIEFile(content), ACCOUNT_MAP)).toEqual({ current: 40_000, previous: 60_000 })
+  })
+
+  it('reads a loss as negative, and no year before when the file has no #RES -1', () => {
+    const content = file(IB, ['#UB 0 1910 75000.00', '#UB 0 2081 -25000.00', '#UB 0 2091 -60000.00'], ['#RES 0 5010 10000.00'])
+    expect(balanceFileYearResults(parseSIEFile(content), ACCOUNT_MAP)).toEqual({ current: -10_000, previous: null })
+  })
+
+  it('reads the accounts as the import mapped them, and an account it did not map by its own number', () => {
+    // 3011 is mapped onto 3010; 8990, mapped onto itself, only moves the result.
+    const content = file(IB, UB, ['#RES 0 3011 -100000.00', '#RES 0 5010 60000.00', '#RES 0 8990 40000.00', '#RES -1 6110 5000.00'])
+    const map = new Map([...ACCOUNT_MAP, ['3011', '3010'], ['8990', '8990']])
+    expect(balanceFileYearResults(parseSIEFile(content), map)).toEqual({ current: 40_000, previous: -5_000 })
+  })
+
+  it('is a year without result when the file has no #RES', () => {
+    const dormant = file(IB, ['#UB 0 1910 85000.00', '#UB 0 2081 -25000.00', '#UB 0 2091 -60000.00'])
+    expect(balanceFileYearResults(parseSIEFile(dormant), ACCOUNT_MAP)).toEqual({ current: 0, previous: null })
+  })
+})
+
 describe('loadBalanceFileYears', () => {
   const CONTENT = file(IB, UB, RES)
   const HASH = createHash('sha256').update(CONTENT).digest('hex')
@@ -168,6 +199,8 @@ describe('loadBalanceFileYears', () => {
     expect(reading).toMatchObject({ kind: 'read', filename: 'saldo-2024.se' })
     if (reading?.kind !== 'read') throw new Error('not read')
     expect(net(reading.pair.full.find((r) => r.account_number === '1930'))).toBe(185_000)
+    // The results the file states, for the specification of changes in equity.
+    expect(reading.results).toEqual({ current: 40_000, previous: null })
     expect(download).toHaveBeenCalledWith(PATH)
     expect(calls).toContainEqual(['company_id', 'co1'])
     expect(calls).toContainEqual(['status', 'completed'])

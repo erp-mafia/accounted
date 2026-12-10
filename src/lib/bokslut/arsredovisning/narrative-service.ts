@@ -20,6 +20,7 @@ import type { NoteOverrides } from './note-overrides'
 import type { DisclosureAnswers } from './disclosures/types'
 import type { EquityMovementKind } from './equity-kinds'
 import { normalizeFixedAssetNoteRows, type FixedAssetNoteRows } from './k2-fixed-asset-note'
+import type { PreviousYearEquityMovements } from './balance-file-equity'
 import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 
 /** The user's classification of equity verifikat, by journal entry id. */
@@ -94,6 +95,9 @@ export interface NarrativeOverrides {
   /** State the flerårsöversikt's amounts in thousands of kronor (tkr) in
    *  the PDF and the iXBRL document; the statements stay in whole kronor. */
   flerarsoversikt_tkr: boolean
+  /** K3: the comparison year's movements in equity that an SIE balance file
+   *  cannot show, per post and row in whole kronor (balance-file-equity.ts). */
+  previous_year_equity_movements: PreviousYearEquityMovements
 }
 
 /**
@@ -144,6 +148,8 @@ export interface NarrativeRow {
   fixed_asset_note_rows?: FixedAssetNoteRows
   /** Absent until the column's migration has run (NEWER_COLUMNS). */
   flerarsoversikt_tkr?: boolean
+  /** Absent until the column's migration has run (NEWER_COLUMNS). */
+  previous_year_equity_movements?: PreviousYearEquityMovements
   updated_at: string
 }
 
@@ -174,6 +180,8 @@ const NEWER_COLUMNS: Array<{ column: string; needs: (payload: Record<string, unk
   // false is what a database without the column holds: only a save that
   // turns tkr on needs it.
   { column: 'flerarsoversikt_tkr', needs: (payload) => payload.flerarsoversikt_tkr === true },
+  // A save that names the stated movements needs the column, as above.
+  { column: 'previous_year_equity_movements', needs: (payload) => 'previous_year_equity_movements' in payload },
 ]
 
 const newerColumns = (count: number): string[] => NEWER_COLUMNS.slice(0, count).map((newer) => newer.column)

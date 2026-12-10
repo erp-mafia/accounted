@@ -13,6 +13,7 @@ import type {
 import { cashFlowOmissionIssues } from './cash-flow-omission'
 import { cashFlowContentIssues } from './cash-flow-content'
 import { disclosureIssues } from './disclosures'
+import { balanceFileEquityIssues } from './equity-specification'
 import { k3ArsredovisningEnabled, k3DocumentCoversForm } from './k3-release'
 import { normalizeOrgNumber } from '@/lib/company-lookup/normalize-org-number'
 import { isEntityType, requiresAuditorRegardlessOfSize, requiresHousingKeyRatios } from '@/lib/company/entity-type'
@@ -502,6 +503,12 @@ export function validateAnnualReportCompleteness(
         // load is the way to have it checked, there is no button to rebuild.
         'Ladda om sidan så kontrolleras upplysningarna igen. Kontakta supporten om felet kvarstår.',
       )
+    }
+    // A comparison year read from an SIE balance file: what is left to state
+    // of its changes in equity (equity-specification.ts), shown in the nine
+    // steps where the rows are stated (flow/issues.ts).
+    for (const issue of balanceFileEquityIssues(report.equity_specification)) {
+      push(issues, issue.code, 'warning', 'statements', issue.message, issue.remediation)
     }
     // The K3 document is released only for the form it is built for (the
     // aktiebolag, k3-release.ts): for any other form it stays a

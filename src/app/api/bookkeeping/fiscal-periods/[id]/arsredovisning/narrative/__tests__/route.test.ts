@@ -253,6 +253,14 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/arsredovisning/narrative', (
     ).not.toHaveProperty('vasentliga_handelser_efter_balansdagen')
   })
 
+  it("returns 400 for a stated movement of the comparison year's equity with öre, or of a row that is not stated", async () => {
+    // The ties against the report are the service's (the v1 narrative tests run them through a door).
+    for (const rows of [{ BalanseratResultat: { utdelning: -100.5 } }, { BalanseratResultat: { ovrigt: 100 } }, { Kassa: { utdelning: -1 } }]) {
+      setupSupabase()
+      expect((await POST(postReq({ previous_year_equity_movements: rows }), idParams)).status).toBe(400)
+    }
+  })
+
   it('returns 400 when flerarsoversikt_tkr is not a boolean', async () => {
     for (const value of ['tkr', 1, null]) {
       setupSupabase()
@@ -278,11 +286,14 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/arsredovisning/narrative', (
 
   it('saves the texts in the minutes before the flerarsoversikt_tkr column exists', async () => {
     // The editor sends the choice with every save. Off is what a database
-    // without the column holds, so the save goes through without it.
+    // without the column holds, so the save goes through without it (and
+    // without the column after it, which such a database lacks too).
     const { enqueue, findCalls } = setupSupabase()
     enqueue({ data: { id: PERIOD_1 } }) // fiscal_periods ownership check
     enqueue({ data: null }) // no registrerad submission
-    enqueue({ error: Object.assign(new Error("Could not find the 'flerarsoversikt_tkr' column"), { code: 'PGRST204' }) })
+    const missing = Object.assign(new Error("Could not find the 'flerarsoversikt_tkr' column"), { code: 'PGRST204' })
+    enqueue({ error: missing })
+    enqueue({ error: missing }) // without previous_year_equity_movements
     enqueue({ data: { ...narrativeRow, description: 'Ny text.' } }) // upsert without the column
     enqueue({ data: null }) // clear narrative confirmation
     const { status, body } = await parseJsonResponse<{ data: typeof narrativeRow }>(
@@ -291,9 +302,9 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/arsredovisning/narrative', (
     expect(status).toBe(200)
     expect(body.data.description).toBe('Ny text.')
     const writes = findCalls('arsredovisning_narratives', 'upsert').map((args) => args[0])
-    expect(writes).toHaveLength(2)
-    expect(writes[1]).toMatchObject({ description: 'Ny text.' })
-    expect(writes[1]).not.toHaveProperty('flerarsoversikt_tkr')
+    expect(writes).toHaveLength(3)
+    expect(writes[2]).toMatchObject({ description: 'Ny text.' })
+    expect(writes[2]).not.toHaveProperty('flerarsoversikt_tkr')
   })
 
   it('returns 400 when the payload contains an unknown field', async () => {

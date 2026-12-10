@@ -2,7 +2,11 @@
 
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
-import { K3DisclosureEditor } from '@/components/bokslut/K3DisclosureEditor'
+import { K3DisclosureEditor, PREVIOUS_EQUITY_SECTION_ID } from '@/components/bokslut/K3DisclosureEditor'
+import {
+  PREVIOUS_YEAR_EQUITY_UNSTATED_CODE,
+  PREVIOUS_YEAR_EQUITY_UNTIED_CODE,
+} from '@/lib/bokslut/arsredovisning/balance-file-equity'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -446,7 +450,19 @@ export function NotesStep() {
     <div className="space-y-6">
       <FlowStepHead step="notes" lead={t('lead')} />
       {questionCount > 0 ? <p className={FIELD_NOTE}>{t('questions_left', { count: questionCount })}</p> : null}
-      <FlowStepIssues issues={issues.notes.deviations} />
+      <FlowStepIssues
+        issues={issues.notes.deviations}
+        // The comparison year's movements in equity are stated in the K3
+        // editor below (flow/issues.ts places them here).
+        actionFor={(issue) =>
+          issue.code === PREVIOUS_YEAR_EQUITY_UNSTATED_CODE || issue.code === PREVIOUS_YEAR_EQUITY_UNTIED_CODE
+            ? {
+                label: t('previous_equity_action'),
+                onClick: () => document.getElementById(PREVIOUS_EQUITY_SECTION_ID)?.scrollIntoView({ block: 'start' }),
+              }
+            : undefined
+        }
+      />
 
       <div className="border-t-hairline">
         {report.noter.map((note) => {
@@ -533,6 +549,8 @@ export function NotesStep() {
             equityYear={report.equity_specification?.current ?? null}
             equityOverrides={report.disclosures.equity_movement_overrides ?? {}}
             equityStatementSeparate={report.disclosures.equity_statement_separate ?? false}
+            previousEquityYear={report.equity_specification?.previous ?? null}
+            previousYearMovements={report.disclosures.previous_year_equity_movements}
             // The refresh joins the shell's reads (read-order.ts): a text save's read
             // that started before it and comes back after it is not shown, so the K3
             // answers on screen never go back to the ones from before this save.
