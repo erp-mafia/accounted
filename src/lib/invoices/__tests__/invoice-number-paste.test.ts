@@ -112,6 +112,27 @@ describe('resolvePastedReferences', () => {
     ])
   })
 
+  it("names a received self-billing invoice by the customer's number or its digits, never by an OCR of it", () => {
+    // Our own invoice_number is null; we never printed an OCR for the customer's number.
+    const selfBilled = inv('sb', null, { externalNumber: 'SB-2263' })
+    const refs = parseInvoicePaste(['SB-2263', '2263', generateOcrReference('2263')].join('\n')).references
+    expect(resolvePastedReferences(refs, [selfBilled], 'customer').map((r) => (r.kind === 'one' ? r.invoice.id : r.kind))).toEqual([
+      'sb',
+      'sb',
+      'none',
+    ])
+  })
+
+  it("never lets a customer's number take a pasted OCR of an invoice of ours", () => {
+    // The customer's system chose a number equal to our invoice 1234's OCR.
+    const ocr = generateOcrReference('1234')
+    const ours = inv('ours', '1234')
+    const theirs = inv('theirs', null, { externalNumber: ocr, state: 'paid' })
+    expect(resolvePastedReferences(parseInvoicePaste(ocr).references, [ours, theirs], 'customer')).toEqual([
+      { kind: 'one', invoice: ours },
+    ])
+  })
+
   it('reports a supplier invoice number two suppliers share as ambiguous, never picks one', () => {
     const invoices = [inv('s1', 'A-100'), inv('s2', 'A-100'), inv('s3', 'B-7', { paymentReference: '55512340' })]
     const resolved = resolvePastedReferences(parseInvoicePaste('A-100\n55512340').references, invoices, 'supplier')

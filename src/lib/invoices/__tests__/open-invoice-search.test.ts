@@ -9,7 +9,7 @@ import {
   searchOpenInvoices,
   searchOpenSupplierInvoices,
 } from '../open-invoice-search'
-import { closedLookupNumbers, parseInvoicePaste } from '../invoice-number-paste'
+import { closedLookupNumbers, parseInvoicePaste, resolvePastedReferences } from '../invoice-number-paste'
 import {
   MATCHABLE_INVOICE_STATUSES,
   MATCHABLE_SUPPLIER_INVOICE_STATUSES,
@@ -259,6 +259,7 @@ describe('loadInvoicesForPaste', () => {
     enqueue({ data: [customerRow('open-1', '1001'), customerRow('part-1', '1003', { status: 'partially_paid' })] })
     enqueue({ data: [customerRow('paid-1', '1002', { status: 'paid', remaining_amount: 0 })] })
     enqueue({ data: [] })
+    enqueue({ data: [] })
 
     const { invoices, capped } = await loadInvoicesForPaste(
       client,
@@ -286,6 +287,7 @@ describe('loadInvoicesForPaste', () => {
     expect(findCalls('invoices', 'in')).toEqual([
       ['status', [...MATCHABLE_INVOICE_STATUSES]],
       ['invoice_number', ['1001', '1002', '1003']],
+      ['external_invoice_number', ['1001', '1002', '1003']],
     ])
     // The status-leak guard runs on the open invoice the paste names, not the partially paid one.
     expect(findCalls('invoice_payments', 'in')).toEqual([['invoice_id', ['open-1']]])
@@ -294,6 +296,7 @@ describe('loadInvoicesForPaste', () => {
   it('counts an open-looking invoice that already has a payment voucher as paid', async () => {
     enqueue({ data: [customerRow('leak', '1001')] })
     enqueue({ data: [] })
+    enqueue({ data: [] })
     enqueue({ data: [{ invoice_id: 'leak' }] })
 
     const { invoices } = await loadInvoicesForPaste(client, 'company-1', 'customer', parseInvoicePaste('1001').references)
@@ -301,8 +304,28 @@ describe('loadInvoicesForPaste', () => {
     expect(invoices.map((i) => [i.id, i.state])).toEqual([['leak', 'paid']])
   })
 
+  it("resolves a received self-billing invoice by the customer's number, open or paid", async () => {
+    // invoice_number is null by design; the number is the customer's.
+    enqueue({ data: [customerRow('sb-open', null as unknown as string, { external_invoice_number: 'SB-118' })] })
+    enqueue({ data: [] })
+    enqueue({ data: [customerRow('sb-paid', null as unknown as string, { external_invoice_number: 'SB-117', status: 'paid', remaining_amount: 0 })] })
+    enqueue({ data: [] })
+
+    const references = parseInvoicePaste('SB-118\nSB-117').references
+    const { invoices } = await loadInvoicesForPaste(client, 'company-1', 'customer', references)
+
+    expect(invoices.map((i) => [i.id, i.state, i.label])).toEqual([
+      ['sb-open', 'open', 'SB-118'],
+      ['sb-paid', 'paid', 'SB-117'],
+    ])
+    expect(resolvePastedReferences(references, invoices, 'customer').map((r) => (r.kind === 'one' ? r.invoice.id : r.kind))).toEqual([
+      'sb-open',
+      'sb-paid',
+    ])
+  })
+
   it('looks the named numbers up in slices of 100, so a long paste never becomes one oversized query', async () => {
-    for (let i = 0; i < 4; i++) enqueue({ data: [] })
+    for (let i = 0; i < 7; i++) enqueue({ data: [] })
     const references = parseInvoicePaste(Array.from({ length: 250 }, (_, i) => String(50000 + i)).join('\n')).references
 
     await loadInvoicesForPaste(client, 'company-1', 'customer', references)
