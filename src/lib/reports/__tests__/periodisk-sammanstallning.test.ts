@@ -543,6 +543,38 @@ describe('generatePeriodiskSammanstallning', () => {
     expect(report.warnings).toEqual([])
   })
 
+  it('rounds the combined value by its öre, not by its binary sum', async () => {
+    // 15 319,77 + 11 564,97 + 256,76 = 27 141,50 kr, 27 142 in whole kronor;
+    // summed as binary floats it is 27 141,499999999996.
+    results = [
+      {
+        data: [
+          entryEU('inv1', [lineEU('3308', 15319.77)]),
+          entryEU('inv2', [lineEU('3308', 11564.97)]),
+          entryEU('inv3', [lineEU('3308', 256.76)]),
+        ],
+        error: null,
+      },
+      { data: [invDE('inv1'), invDE('inv2'), invDE('inv3')], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    expect(report.rows).toEqual([expect.objectContaining({ services: 27142 })])
+  })
+
+  it('two cards whose numbers the file writes alike are one line, a stray semicolon included', async () => {
+    results = [
+      { data: [entryEU('inv-a', [lineEU('3308', 1000)]), entryEU('inv-b', [lineEU('3308', 2000)])], error: null },
+      { data: [invDE('inv-a', 'cust-a', 'Card A'), invDE('inv-b', 'cust-b', 'Card B', 'DE123456789;')], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    const text = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('latin1')
+    expect(text.split('\r\n').filter((line) => line.startsWith('DE'))).toEqual(['DE123456789;;;3000;'])
+  })
+
   it('cards without a VAT number keep a row each: there is no number to sum them under', async () => {
     const noVat = (invoiceId: string, customerId: string): InvoiceFx => ({
       id: invoiceId,
@@ -1363,6 +1395,40 @@ describe('storno and rättelse chains (#2351)', () => {
     ])
     const text = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('latin1')
     expect(text.split('\r\n')[2]).toBe('DE123456789;;;5000;')
+  })
+
+  it('öre that two rättelser of earlier goods sales move add up to a goods amount in the file: the quarter still raises the goods check', async () => {
+    // Each rättelse alone is no sale, but their 0,60 kr is 1 kr of goods in
+    // the buyer's row, and the file writes it.
+    results = [
+      {
+        data: [
+          entryStorno('je-storno-1', 'je-old-1', [lineCredit('3108', 1000)], { entry_date: '2025-06-03' }),
+          { ...entryCorrection('je-correction-1', 'je-old-1', [lineEU('3108', 1000.3)]), entry_date: '2025-06-03' },
+          entryStorno('je-storno-2', 'je-old-2', [lineCredit('3108', 2000)], { entry_date: '2025-06-04' }),
+          { ...entryCorrection('je-correction-2', 'je-old-2', [lineEU('3108', 2000.3)]), entry_date: '2025-06-04' },
+          entryEU('inv-services', [lineEU('3308', 5000)]),
+        ],
+        error: null,
+      },
+      { data: [], error: null }, // invoices by journal_entry_id
+      { data: [], error: null }, // invoice_payments
+      {
+        data: [
+          { id: 'je-old-1', source_type: 'invoice_created', source_id: 'inv-goods-1', reverses_id: null, correction_of_id: null },
+          { id: 'je-old-2', source_type: 'invoice_created', source_id: 'inv-goods-2', reverses_id: null, correction_of_id: null },
+        ],
+        error: null,
+      }, // journal_entries by id: the earlier originals
+      { data: [invDE('inv-goods-1'), invDE('inv-goods-2'), invDE('inv-services')], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'quarterly', 2025, 2)
+
+    expect(report.rows).toEqual([
+      expect.objectContaining({ goods: 1, services: 5000, booked: { services: true, goods: false, triangulation: false } }),
+    ])
+    expect(report.warnings.map((w) => w.code)).toEqual(['GOODS_SOLD_WITH_QUARTERLY_PERIOD'])
   })
 
   it('a sale its own storno takes out raises no MISSING_VAT_NUMBER: the card has no row to file', async () => {

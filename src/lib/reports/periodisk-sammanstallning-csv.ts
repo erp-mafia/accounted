@@ -166,11 +166,24 @@ function csvField(value: string): string {
   return value.replace(/[;\r\n]/g, ' ').trim()
 }
 
+/**
+ * The buyer's VAT number as a row of the file carries it: country code and
+ * number. One line per such string, so the report keys its rows by it too.
+ */
+export function psFileVatNumber(row: Pick<PsRow, 'country' | 'vatNumber'>): string {
+  return csvField(`${row.country}${row.vatNumber}`)
+}
+
 /** An amount field: the whole kronor, 0 when the column's sales net to 0 kr, empty when it had none. */
 function amountField(row: PsRow, column: 'goods' | 'triangulation' | 'services'): string {
   const amount = row[column]
   if (Number.isFinite(amount) && amount !== 0) return String(Math.trunc(amount))
   return row.booked[column] ? '0' : ''
+}
+
+/** Whether the file writes this column for the row: an amount, or the 0 of sales that net to 0 kr. */
+export function psColumnInFile(row: PsRow, column: 'goods' | 'triangulation' | 'services'): boolean {
+  return amountField(row, column) !== ''
 }
 
 export function buildPeriodiskSammanstallningCsv(
@@ -218,7 +231,7 @@ export function buildPeriodiskSammanstallningCsv(
     // generator lists no such row, but a row could be passed in manually).
     if (amounts.every((field) => field === '')) continue
 
-    lines.push([csvField(`${row.country}${row.vatNumber}`), ...amounts, ''].join(';'))
+    lines.push([psFileVatNumber(row), ...amounts, ''].join(';'))
   }
 
   // CRLF line endings, ISO-8859-1 encoded.

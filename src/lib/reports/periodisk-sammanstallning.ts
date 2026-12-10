@@ -19,6 +19,7 @@ import {
 import { fetchDynamicVatAccounts } from './vat-revenue-accounts'
 import { normalizeCountryCode } from '@/lib/vat/country-codes'
 import { roundOre } from '@/lib/money'
+import { psColumnInFile, psFileVatNumber } from './periodisk-sammanstallning-csv'
 
 /**
  * Periodisk sammanställning (EC Sales List / SKV 5740).
@@ -350,8 +351,13 @@ export function normalizeVatNumber(raw: string | null | undefined): string {
   return stripped
 }
 
-function round(value: number): number {
-  return Math.round(value)
+/**
+ * Whole kronor, as the file takes them ("Ange inte ören"): to the öre first
+ * (roundOre), so a sum of öre amounts rounds by its decimal value, not its
+ * binary one (15 319,77 + 11 564,97 + 256,76 kr is 27 142, not 27 141).
+ */
+function wholeKronor(value: number): number {
+  return Math.round(roundOre(value))
 }
 
 /** Voucher label for messages ("A123"), or the id when the entry has none. */
@@ -863,7 +869,7 @@ interface Accumulator {
  * and a rättelse that moves a sale by öre is no sale either.
  */
 function chainCounts(net: number): boolean {
-  return round(roundOre(net)) !== 0
+  return wholeKronor(net) !== 0
 }
 
 /** Whether a column had a sale or a kreditfaktura: a chain of its that counts. */
@@ -1150,24 +1156,6 @@ export async function generatePeriodiskSammanstallning(
 
   warnings.push(...(await declaredUnattributedWarnings(supabase, companyId, start, end, ledger, unattributed)))
 
-  // Goods-sold-with-quarterly-period: blocking under SFL 35 kap. 2 §.
-  // Companies selling goods intra-EU must file PS monthly; a quarterly filing
-  // is structurally non-compliant and must not be exportable as CSV. Only the
-  // goods the file would carry count, by the rule its columns are booked by:
-  // a goods sale its own storno or rättelse takes out is no sale, one with a
-  // kreditfaktura is (its 0 is in the file).
-  const goodsInFile = Array.from(accumulators.values())
-    .some((acc) => chainsBooked(acc.chainNets.goods) || chainsBooked(acc.chainNets.triangulation))
-  if (goodsInFile && periodType === 'quarterly') {
-    warnings.push({
-      level: 'error',
-      code: 'GOODS_SOLD_WITH_QUARTERLY_PERIOD',
-      message:
-        'Du har varuförsäljning i perioden. Periodisk sammanställning för varor ska ' +
-        'rapporteras månadsvis (35 kap. 2 § SFL). Byt period eller kontakta Skatteverket.',
-    })
-  }
-
   // Round and sort. A buyer whose sales in the period net to 0 kr (a sale and
   // its kreditfaktura) keeps its row, with 0 in the columns that had sales:
   // "Om det sammanlagda beloppet blir 0 kronor anger du 0" (Skatteverket,
@@ -1201,14 +1189,30 @@ export async function generatePeriodiskSammanstallning(
     rows.push({
       country: acc.country,
       vatNumber: acc.vatNumber,
-      services: round(acc.services),
-      goods: round(acc.goods),
-      triangulation: round(acc.triangulation),
+      services: wholeKronor(acc.services),
+      goods: wholeKronor(acc.goods),
+      triangulation: wholeKronor(acc.triangulation),
       booked,
       customerId: customers[0]?.id ?? null,
       customerName: customers[0]?.name ?? null,
       customers,
       hasBlockingIssue: acc.blocking,
+    })
+  }
+
+  // Goods-sold-with-quarterly-period: blocking under SFL 35 kap. 2 §.
+  // Companies selling goods intra-EU must file PS monthly; a quarterly filing
+  // is structurally non-compliant and must not be exportable as CSV. Asked of
+  // the columns the file writes (psColumnInFile), so a goods sale its own
+  // storno or rättelse takes out is no goods sale, while one with a
+  // kreditfaktura is (its 0 is in the file).
+  if (periodType === 'quarterly' && rows.some((row) => psColumnInFile(row, 'goods') || psColumnInFile(row, 'triangulation'))) {
+    warnings.push({
+      level: 'error',
+      code: 'GOODS_SOLD_WITH_QUARTERLY_PERIOD',
+      message:
+        'Du har varuförsäljning i perioden. Periodisk sammanställning för varor ska ' +
+        'rapporteras månadsvis (35 kap. 2 § SFL). Byt period eller kontakta Skatteverket.',
     })
   }
 
@@ -1250,9 +1254,9 @@ export async function generatePeriodiskSammanstallning(
 
 /**
  * Adds a posting to the row it is filed on: the buyer's VAT number as the
- * file writes it, country code and number, so customer cards that share one
- * are one row with one sum per column, rounded once ("Varje VAT-nummer får
- * bara förekomma en gång i den periodiska sammanställningen. Du ska för varje
+ * file writes it (psFileVatNumber), so customer cards that share one are one
+ * row with one sum per column, rounded once ("Varje VAT-nummer får bara
+ * förekomma en gång i den periodiska sammanställningen. Du ska för varje
  * köpare ange det sammanlagda värdet [...]", Skatteverket, "Periodisk
  * sammanställning för varor och tjänster"). A card without a country or a
  * VAT number has no number to file under and keeps a row of its own.
@@ -1268,7 +1272,7 @@ function bucketRow(
   chain: string,
 ): Accumulator {
   const key = country !== '??' && vatNumber !== '??'
-    ? `vat:${country}${vatNumber}`
+    ? `vat:${psFileVatNumber({ country, vatNumber })}`
     : `card:${country}|${vatNumber}|${customer?.id ?? ''}`
   let acc = map.get(key)
   if (!acc) {
