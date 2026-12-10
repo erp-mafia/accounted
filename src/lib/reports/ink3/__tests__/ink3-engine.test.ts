@@ -142,7 +142,7 @@ describe('INK3R taxable column from the per-account treatment', () => {
       inputs: {
         ...CLASSIFIED,
         accountTreatments: { ...CLASSIFIED.accountTreatments, '6110': 'exempt' },
-        fieldOverrides: { '8771': 30_000 },
+        fieldOverrides: { '8771': 30_000, '8822': true },
       },
     })
     expect(field(r, '8771')).toMatchObject({ value: 30_000, computed: 0, source: 'override', needsInput: false })
@@ -440,5 +440,95 @@ describe('INK3R income rows 6.2 and 6.3', () => {
     const unrelated = run({ preClosingRows: tb(BOOKS), inputs: { ...NO_INPUTS, fieldOverrides: { '8653': 100_000 } } })
     expect(unrelated.warnings.join(' ')).not.toMatch(/sparat belopp/)
     expect(run({ preClosingRows: tb(BOOKS) }).warnings.join(' ')).not.toMatch(/sparat belopp/)
+  })
+})
+
+describe('an allmännyttig förening with only tax-exempt activity', () => {
+  const ALL_EXEMPT: Ink3Inputs = {
+    allmannyttig: true,
+    accountTreatments: { '3010': 'exempt', '3990': 'exempt', '4010': 'exempt', '5010': 'exempt', '6110': 'exempt' },
+    fieldOverrides: { '8822': true },
+  }
+
+  it('files INK3SUF alone, prefilled from the books, and leaves INK3R and INK3S out', () => {
+    const r = run({ inputs: ALL_EXEMPT })
+    expect(r.blanketter).toEqual(['INK3SUF'])
+    expect(r.filing).toEqual({ '8640': 42_000, '8629': 120_000, '8822': 'X' })
+    expect(field(r, '8640')).toMatchObject({ value: 42_000, source: 'books', needsInput: false })
+    expect(field(r, '8629').accounts.map((a) => a.accountNumber)).toEqual(['3010'])
+    // INK3R is still computed for the screen, just not filed.
+    expect(field(r, '8650').value).toBe(42_000)
+    expect(r.complete).toBe(true)
+  })
+
+  it('is not complete until an ändamål is ticked', () => {
+    const r = run({ inputs: { ...ALL_EXEMPT, fieldOverrides: {} } })
+    expect(r.complete).toBe(false)
+    expect(r.warnings).toContain('Kryssa i föreningens ändamål enligt stadgarna på särskild uppgift (INK3SUF).')
+  })
+
+  it.each([
+    ['a taxable account', { inputs: { ...ALL_EXEMPT, accountTreatments: { ...ALL_EXEMPT.accountTreatments, '3010': 'taxable' as const } } }],
+    ['a shared account', { inputs: { ...ALL_EXEMPT, accountTreatments: { ...ALL_EXEMPT.accountTreatments, '5010': 'shared' as const } } }],
+    ['an account not yet classified', { inputs: { ...ALL_EXEMPT, accountTreatments: { '3010': 'exempt' as const } } }],
+    ['an amount entered on INK3S', { inputs: { ...ALL_EXEMPT, fieldOverrides: { '8822': true, '8689': 1_000 } } }],
+    ['a periodiseringsfond', { fonder: [{ opening_balance: 10_000, balance: 10_000 } as unknown as ExistingFond] }],
+  ])('files INK3R and INK3S as well with %s', (_name, overrides) => {
+    const r = run({ inputs: ALL_EXEMPT, ...overrides } as Partial<Ink3EngineInput>)
+    expect(r.blanketter).toEqual(['INK3R', 'INK3S', 'INK3SUF'])
+    expect(r.filing['8650']).toBe(42_000)
+  })
+
+  it('files INK3R and INK3S when the förening enters serviceavgifter on 6.2: they are always taxed', () => {
+    const r = run({ inputs: { ...ALL_EXEMPT, fieldOverrides: { '8822': true, '8651': 1_000 } } })
+    expect(r.blanketter).toEqual(['INK3R', 'INK3S', 'INK3SUF'])
+    expect(r.filing['8651']).toBe(1_000)
+    // Nothing entered, or 0, leaves the exempt-only filing as it is.
+    expect(run({ inputs: { ...ALL_EXEMPT, fieldOverrides: { '8822': true, '8651': 0 } } }).blanketter).toEqual(['INK3SUF'])
+  })
+
+  it('files INK3R and INK3S without INK3SUF when the förening is not allmännyttig', () => {
+    const r = run({ inputs: { ...ALL_EXEMPT, allmannyttig: false } })
+    expect(r.blanketter).toEqual(['INK3R', 'INK3S'])
+    expect(r.filing['8640']).toBeUndefined()
+    expect(r.filing['8822']).toBeUndefined()
+    expect(r.complete).toBe(true)
+  })
+})
+
+describe('INK3SUF amounts from the exempt accounts', () => {
+  const BOOKS = { ...PRE_CLOSING, '3987': -30_000, '3993': -8_000, '6110': 14_000 + 38_000 }
+
+  it('takes 4.2 from the exempt gåvor och bidrag only and waits on a shared one', () => {
+    const r = run({
+      preClosingRows: tb(BOOKS),
+      inputs: { allmannyttig: true, accountTreatments: { '3987': 'exempt', '3993': 'taxable', '3010': 'shared' }, fieldOverrides: { '8822': true } },
+    })
+    expect(field(r, '8641')).toMatchObject({ value: 30_000, source: 'books', needsInput: false })
+    expect(field(r, '8629')).toMatchObject({ needsInput: true, needsInputReason: 'shared_account' })
+    expect(field(r, '8640').value).toBe(42_000)
+  })
+
+  it('waits on an account not yet classified, and lets the user\'s figure replace the prefill', () => {
+    const waiting = run({ preClosingRows: tb(BOOKS), inputs: { allmannyttig: true, accountTreatments: {}, fieldOverrides: {} } })
+    expect(field(waiting, '8641')).toMatchObject({ needsInput: true, needsInputReason: 'unclassified_account' })
+    const entered = run({ preClosingRows: tb(BOOKS), inputs: { allmannyttig: true, accountTreatments: {}, fieldOverrides: { '8641': 25_000 } } })
+    expect(field(entered, '8641')).toMatchObject({ value: 25_000, computed: 0, source: 'override', needsInput: false })
+  })
+
+  it('sums the exempt accounts before the öre are dropped, as the INK3R ruta does', () => {
+    // Two exempt sales of 10,60 kr: 6.4 is 21 kr, and so is 4.5, not 10 + 10.
+    const books = { '1930': 50_000, '3010': -10.6, '3020': -10.6 }
+    const r = run({ preClosingRows: tb(books), inputs: { allmannyttig: true, accountTreatments: { '3010': 'exempt', '3020': 'exempt' }, fieldOverrides: { '8822': true } } })
+    expect(field(r, '8653').value).toBe(21)
+    expect(field(r, '8629').value).toBe(21)
+  })
+
+  it('never counts a 4.x ruta that waits while INK3SUF is not filed', () => {
+    const r = run({ preClosingRows: tb(BOOKS), inputs: { ...CLASSIFIED, allmannyttig: false } })
+    expect(field(r, '8641').needsInput).toBe(true)
+    const filedWaiting = r.fields.filter((f) => f.needsInput && f.blankett !== 'INK3SUF').length
+    expect(filedWaiting).toBeLessThan(r.fields.filter((f) => f.needsInput).length)
+    expect(r.warnings).toContain(`${filedWaiting} rutor behöver din bedömning: konton som är delade eller inte klassade, eller ett belopp som inte kan räknas fram.`)
   })
 })

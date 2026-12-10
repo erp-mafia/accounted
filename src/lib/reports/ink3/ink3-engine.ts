@@ -20,7 +20,7 @@ import {
   type ExistingFond,
 } from '@/lib/bokslut/reserves/periodiseringsfond-service'
 import type { TrialBalanceRow } from '@/types'
-import { ink3Beskattningsperiod, resolveInk3FieldTable, type Ink3FieldTable } from './field-table'
+import { ink3Beskattningsperiod, resolveInk3FieldTable, type Ink3Blankett, type Ink3FieldTable } from './field-table'
 import {
   INK3R_COMPANY_COUPLED_INCOME_CODES,
   INK3R_SERVICE_FEES,
@@ -36,6 +36,7 @@ import {
   INK3S_CARRIED_RESULT,
   INK3S_PFOND_SCHABLON,
   INK3S_SURPLUS,
+  INK3SUF_FROM_INK3R,
 } from './layout'
 import { loadInk3Inputs } from './inputs'
 import type {
@@ -70,11 +71,16 @@ import type {
  *   - 6.20, 6.21, 7.1, 7.2, 7.9 and 7.10 are the blankett's own sums.
  *   - 7.5a: the schablonintäkt on the periodiseringsfonder at the start of the
  *     year, from the same service and rate table as INK2S 4.6a.
- *   - Everything else on INK3S, and all of INK3SUF, is entered by the user.
+ *   - INK3SUF 4.1, 4.2 and 4.5: the exempt accounts of INK3R 6.1, 6.3 and
+ *     6.4, the rows Skatteverket defines in the same words (INK3SUF_FROM_INK3R).
+ *   - Everything else on INK3S and INK3SUF is entered by the user.
  *   - Any ruta except the sums can be overridden.
  *
  * Whether the förening is allmännyttig is the user's statement, never the
- * product's; it decides only whether INK3SUF belongs in the underlag.
+ * product's. It decides whether INK3SUF is filed, and with the per-account
+ * treatment whether INK3R and INK3S are: an allmännyttig förening with only
+ * tax-exempt activity files the first page and INK3SUF alone (Skatteverket,
+ * "Deklarera och betala skatt i en ideell förening eller ett trossamfund").
  */
 
 export class Ink3WrongLegalFormError extends Error {
@@ -175,6 +181,7 @@ export interface Ink3EngineResult {
   totals: Ink3Underlag['totals']
   complete: boolean
   sufApplicable: boolean
+  blanketter: Ink3Blankett[]
   warnings: string[]
 }
 
@@ -243,10 +250,18 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
   // ── Books: balance sheet and the bookkeeping column ──────────────────
   const bookSums = new Map<string, number>()
   const bookLines = new Map<string, Ink3AccountLine[]>()
+  // The same lines before the öre are dropped, for the INK3SUF rutor that
+  // sum them again (INK3SUF_FROM_INK3R): a sum of truncated lines can fall
+  // short of the INK3R ruta it comes from.
+  const bookRawLines = new Map<string, Array<{ accountNumber: string; accountName: string; amount: number; treatment: Ink3Treatment | null }>>()
+  const addToBook = (code: string, line: { accountNumber: string; accountName: string; amount: number; treatment: Ink3Treatment | null }) => {
+    addTo(bookSums, bookLines, code, line)
+    bookRawLines.set(code, [...(bookRawLines.get(code) ?? []), line])
+  }
   const assets = new Set(layout.assetCodes)
   for (const [code, list] of balanceContributions) {
     for (const c of list) {
-      addTo(bookSums, bookLines, code, {
+      addToBook(code, {
         accountNumber: c.accountNumber,
         accountName: c.accountName,
         amount: assets.has(code) ? c.balance : -c.balance,
@@ -284,7 +299,7 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
       const amount = signOf.get(code) === '-' ? account.balance : -account.balance
       const twin = layout.taxableTwin.get(code) ?? null
       const line = { accountNumber: account.accountNumber, accountName: account.accountName, amount, treatment: twin ? treatment : null }
-      addTo(bookSums, bookLines, code, line)
+      addToBook(code, line)
       if (twin && alwaysTaxable) {
         addTo(taxSums, taxLines, twin, line)
       } else if (twin) {
@@ -311,7 +326,7 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
       : `${rutaOf(group.plusCode)}/${rutaOf(group.minusCode)}`
     for (const m of group.members) {
       const treatment = inputs.accountTreatments[m.accountNumber] ?? null
-      addTo(bookSums, bookLines, bookCode, {
+      addToBook(bookCode, {
         accountNumber: m.accountNumber,
         accountName: m.accountName,
         amount: toPlus ? -m.balance : m.balance,
@@ -336,6 +351,23 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
             treatment: 'taxable',
           })
         }
+      }
+    }
+  }
+
+  // ── INK3SUF from the exempt accounts (INK3SUF_FROM_INK3R) ────────────
+  const sufSources = new Map(INK3SUF_FROM_INK3R.filter(([suf, book]) => table.byCode.has(suf) && table.byCode.has(book)))
+  const sufSums = new Map<string, number>()
+  const sufLines = new Map<string, Ink3AccountLine[]>()
+  const sufWaiting = new Map<string, Ink3NeedsInputReason>()
+  for (const [sufCode, bookCode] of sufSources) {
+    // 6.1 has no taxable column: medlemsavgifter are never taxed.
+    const exemptByLaw = !layout.taxableTwin.get(bookCode)
+    for (const line of bookRawLines.get(bookCode) ?? []) {
+      if (exemptByLaw || line.treatment === 'exempt') addTo(sufSums, sufLines, sufCode, line)
+      else if (line.treatment === null) sufWaiting.set(sufCode, 'unclassified_account')
+      else if (line.treatment === 'shared' && sufWaiting.get(sufCode) !== 'unclassified_account') {
+        sufWaiting.set(sufCode, 'shared_account')
       }
     }
   }
@@ -417,6 +449,11 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
       computed = schablon
       source = 'computed'
       waiting = schablon === null ? 'not_computable' : null
+    } else if (sufSources.has(def.code)) {
+      computed = truncateToWholeKronor(sufSums.get(def.code) ?? 0)
+      accounts = sufLines.get(def.code) ?? []
+      source = 'books'
+      waiting = sufWaiting.get(def.code) ?? null
     } else if (INK3_DERIVED_CODES.has(def.code)) {
       source = 'computed'
       computed = 0 // filled below, once the parts are known
@@ -552,7 +589,36 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
   }
 
   const sufApplicable = inputs.allmannyttig === true
-  const waitingFields = [...fields.values()].filter((f) => f.needsInput)
+  // Taxable activity: an account in the taxable column (6.2 always), an
+  // account not classified exempt, periodiseringsfonder, or an amount the
+  // user entered on INK3S, in the taxable column or on 6.2 (serviceavgifter
+  // are always taxed). Until every account is classified the answer is not
+  // known, so INK3R and INK3S stay.
+  const serviceFees = fields.get(INK3R_SERVICE_FEES)?.value
+  const taxableActivity =
+    [...taxLines.values()].some((lines) => lines.length > 0)
+    || (typeof serviceFees === 'number' && serviceFees !== 0)
+    || classifiable.some((a) => a.treatment !== 'exempt')
+    || input.fonder.some((f) => f.opening_balance > 0)
+    || [...fields.values()].some(
+      (f) =>
+        (f.blankett === 'INK3S' || f.column === 'skattepliktig')
+        && (f.source === 'input' || f.source === 'override')
+        && typeof f.value === 'number'
+        && f.value !== 0,
+    )
+  // "Om föreningen eller trossamfundet uppfyller kraven för att vara
+  // allmännyttig och bara har skattefri verksamhet ska du bara lämna in
+  // bilagan särskild uppgift tillsammans med deklarationens första sida."
+  const onlyExemptActivity = sufApplicable && !taxableActivity
+  const blanketter: Ink3Blankett[] = onlyExemptActivity
+    ? ['INK3SUF']
+    : sufApplicable
+      ? ['INK3R', 'INK3S', 'INK3SUF']
+      : ['INK3R', 'INK3S']
+  const filed = (field: Ink3Field) => blanketter.includes(field.blankett)
+
+  const waitingFields = [...fields.values()].filter((f) => f.needsInput && filed(f))
   if (waitingFields.length > 0) {
     warnings.push(
       `${waitingFields.length} ${waitingFields.length === 1 ? 'ruta behöver' : 'rutor behöver'} din bedömning: konton som är delade eller inte klassade, eller ett belopp som inte kan räknas fram.`,
@@ -562,9 +628,18 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
     warnings.push('Ange om föreningen är allmännyttig. Bedömningen är föreningens egen; den avgör om INK3SUF ska lämnas.')
   }
 
+  // INK3SUF: "Här fyller du i föreningen eller trossamfundets ändamål enligt
+  // stadgarna. Du kan fylla i ett eller flera alternativ."
+  const purposeStated = table.fields.some(
+    (f) => f.blankett === 'INK3SUF' && f.datatyp === 'Str_X' && fields.get(f.code)?.value === true,
+  )
+  if (sufApplicable && !purposeStated) {
+    warnings.push('Kryssa i föreningens ändamål enligt stadgarna på särskild uppgift (INK3SUF).')
+  }
+
   const filing: Record<string, number | string> = {}
   for (const field of fields.values()) {
-    if (field.blankett === 'INK3SUF' && !sufApplicable) continue
+    if (!filed(field)) continue
     if (typeof field.value === 'number' && field.value !== 0) filing[field.code] = field.value
     else if (field.value === true) filing[field.code] = 'X'
     else if (typeof field.value === 'string' && field.value.trim() !== '') filing[field.code] = field.value
@@ -583,8 +658,9 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
       taxableResult,
       taxableSurplus,
     },
-    complete: inputs.allmannyttig !== null && waitingFields.length === 0,
+    complete: inputs.allmannyttig !== null && waitingFields.length === 0 && (!sufApplicable || purposeStated),
     sufApplicable,
+    blanketter,
     warnings,
   }
 }
@@ -663,6 +739,7 @@ export async function generateInk3Underlag(
     },
     allmannyttig: inputs.allmannyttig,
     sufApplicable: result.sufApplicable,
+    blanketter: result.blanketter,
     fields: result.fields,
     filing: result.filing,
     accounts: result.accounts,

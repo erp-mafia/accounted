@@ -231,6 +231,10 @@ export function INK3UnderlagView({ periodId }: { periodId: string }) {
       />
     ) : null
 
+  // A bilaga the förening does not file keeps its figures on screen, marked.
+  const sectionTitle = (title: string, blankett: 'INK3R' | 'INK3S') =>
+    data.blanketter.includes(blankett) ? title : `${title} (${t('not_filed')})`
+
   return (
     <div className={`space-y-8 transition-opacity duration-150 ${loading ? 'opacity-60' : ''}`}>
       <ReportExportMenu
@@ -274,6 +278,9 @@ export function INK3UnderlagView({ periodId }: { periodId: string }) {
             </a>
           </p>
         </div>
+        {!data.blanketter.includes('INK3R') && (
+          <p className="text-[13px] leading-6 text-foreground">{t('exempt_only_note')}</p>
+        )}
         {saveError && (
           <div role="alert" className="flex items-start gap-2 text-sm text-destructive">
             <ExclamationCircleIcon className="mt-1 h-4 w-4 shrink-0" />
@@ -365,11 +372,11 @@ export function INK3UnderlagView({ periodId }: { periodId: string }) {
         )}
       </Section>
 
-      <Section title={t('section_assets')}>
+      <Section title={sectionTitle(t('section_assets'), 'INK3R')}>
         <FieldTable fields={sections.assets} valueCell={valueCell} total={{ label: t('total_assets'), amount: data.totals.totalAssets }} />
       </Section>
 
-      <Section title={t('section_equity')}>
+      <Section title={sectionTitle(t('section_equity'), 'INK3R')}>
         <FieldTable
           fields={sections.equityLiabilities}
           valueCell={valueCell}
@@ -377,7 +384,7 @@ export function INK3UnderlagView({ periodId }: { periodId: string }) {
         />
       </Section>
 
-      <Section title={t('section_income')}>
+      <Section title={sectionTitle(t('section_income'), 'INK3R')}>
         <p className="mb-3 text-xs leading-5 text-muted-foreground">{t('income_rows_note')}</p>
         <Table>
           <TableHeader>
@@ -417,7 +424,7 @@ export function INK3UnderlagView({ periodId }: { periodId: string }) {
         </Table>
       </Section>
 
-      <Section title={t('section_ink3s')}>
+      <Section title={sectionTitle(t('section_ink3s'), 'INK3S')}>
         <FieldTable fields={sections.ink3s} valueCell={valueCell} />
       </Section>
 

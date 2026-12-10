@@ -95,6 +95,13 @@ export interface Ink3Underlag {
   allmannyttig: boolean | null
   /** INK3SUF belongs in the underlag only when the user states the förening is allmännyttig. */
   sufApplicable: boolean
+  /**
+   * The bilagor the förening files with the first page. INK3SUF only when it
+   * is allmännyttig; INK3R and INK3S only when it has taxable activity or it
+   * is not yet known (an account not classified): an allmännyttig förening
+   * with only tax-exempt activity files INK3SUF alone.
+   */
+  blanketter: Ink3Blankett[]
   /** Every field of the pinned table, in Skatteverket's order (INK3R, INK3S, INK3SUF). */
   fields: Ink3Field[]
   /**
@@ -115,7 +122,10 @@ export interface Ink3Underlag {
     /** 7.9 minus 7.10: överskott positive, underskott negative. */
     taxableSurplus: number
   }
-  /** True when the allmännyttig statement is made and no field waits for input. */
+  /**
+   * True when the allmännyttig statement is made, no field of a filed bilaga
+   * waits for input, and INK3SUF, when filed, names at least one ändamål.
+   */
   complete: boolean
   warnings: string[]
 }
