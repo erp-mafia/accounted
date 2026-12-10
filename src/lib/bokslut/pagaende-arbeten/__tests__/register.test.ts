@@ -15,7 +15,9 @@ import { ContractRevenueRefusedError } from '@/lib/bookkeeping/errors'
 import {
   ContractRevenueError,
   bookContractRevenueYear,
-  contractRevenueOnBalansdag,
+  bookedContractRevenueYear,
+  contractRevenueOfYear,
+  currentContractRevenueYear,
   deleteContractRevenueSettings,
   previewContractRevenueYear,
   saveContractRevenueSettings,
@@ -267,35 +269,80 @@ describe('previewContractRevenueYear', () => {
   })
 })
 
-// What the årsredovisning's principle for pågående uppdrag reads (K3 23.29).
-describe('contractRevenueOnBalansdag', () => {
-  const read = () => contractRevenueOnBalansdag(mock.supabase as never, 'company-1', '2026-12-31')
-
-  it('gives the uppdrag stated for the balansdag, with the method and the measures of those in progress', async () => {
-    mock.enqueueMany([
-      { data: SETTINGS },
-      {
-        data: [
-          contract(),
-          contract({ id: 'c2', name: 'Fasad', grade_method: 'fysisk' }),
-          contract({ id: 'c3', name: 'Klar', grade_method: 'undersokning', substantially_complete: true }),
-          contract({ id: 'c4', name: 'Löpande', kind: 'lopande_rakning' }),
-          contract({ id: 'c5', name: 'Tak', figures_as_of: '2025-12-31', grade_method: 'undersokning' }),
-        ],
-      },
+describe('bookedContractRevenueYear', () => {
+  it('reads the year as its latest booking holds it, the jsonb amounts as numbers', async () => {
+    mock.enqueue({
+      data: [
+        {
+          method: 'successiv',
+          balansdag: '2026-12-31',
+          contracts: [{ id: 'c1', name: 'Ombyggnad', kind: 'fast_pris', fakturerat: '300000.00', innehallna_belopp: '0' }],
+          positions: [{ id: 'c1', name: 'Ombyggnad', upparbetad_intakt: '500000.00', netto: '200000.00', befarad_forlust: 0 }],
+        },
+      ],
+    })
+    const year = await bookedContractRevenueYear(mock.supabase as never, 'company-1', 'period-1')
+    expect(year).toMatchObject({
+      method: 'successiv',
+      balansdag: '2026-12-31',
+      contracts: [{ id: 'c1', fakturerat: 300_000, innehallna_belopp: 0 }],
+      positions: [{ id: 'c1', upparbetad_intakt: 500_000, netto: 200_000 }],
+    })
+    expect(mock.findCalls('contract_revenue_bookings', 'eq')).toEqual([
+      ['company_id', 'company-1'],
+      ['fiscal_period_id', 'period-1'],
     ])
-    const register = await read()
-    expect(register?.contracts.map((c) => c.id)).toEqual(['c1', 'c2', 'c3', 'c4'])
-    expect(register?.disclosures.principle).toBe('successiv')
-    // c3 is väsentligen fullgjort and c5 stated for another day: neither measure is in use.
-    expect(register?.disclosures.completionMethods).toEqual(['utgifter', 'fysisk'])
-    expect(postingPort.draftJournalEntry).not.toHaveBeenCalled()
+    expect(mock.findCall('contract_revenue_bookings', 'order')).toEqual(['created_at', { ascending: false }])
+    expect(mock.findCall('contract_revenue_bookings', 'limit')).toEqual([1])
   })
 
-  it('is null without a method, or without an uppdrag stated for the balansdag', async () => {
-    mock.enqueueMany([{ data: null }, { data: [contract()] }])
-    expect(await read()).toBeNull()
-    mock.enqueueMany([{ data: SETTINGS }, { data: [contract({ figures_as_of: '2025-12-31' })] }])
-    expect(await read()).toBeNull()
+  it('is null when the register booked nothing for the year', async () => {
+    mock.enqueue({ data: [] })
+    expect(await bookedContractRevenueYear(mock.supabase as never, 'company-1', 'period-1')).toBeNull()
+  })
+
+  it('throws a failed read rather than reading it as no booking', async () => {
+    mock.enqueue({ error: { message: 'timeout' } })
+    await expect(bookedContractRevenueYear(mock.supabase as never, 'company-1', 'period-1')).rejects.toMatchObject({ message: 'timeout' })
   })
 })
+
+describe('currentContractRevenueYear', () => {
+  const current = () => currentContractRevenueYear(mock.supabase as never, 'company-1', '2026-12-31')
+
+  it('computes the year from the figures as they stand when every uppdrag is stated for the balansdag', async () => {
+    mock.enqueueMany([{ data: SETTINGS }, { data: [contract()] }])
+    expect(await current()).toMatchObject({
+      method: 'successiv',
+      balansdag: '2026-12-31',
+      contracts: [{ id: 'c1', fakturerat: 300_000 }],
+      positions: [{ id: 'c1', upparbetad_intakt: 500_000, netto: 200_000 }],
+    })
+  })
+
+  it('is null without a method or an uppdrag, with an uppdrag stated for another day, or with an open issue', async () => {
+    mock.enqueueMany([{ data: null }, { data: [contract()] }])
+    expect(await current()).toBeNull()
+    mock.enqueueMany([{ data: SETTINGS }, { data: [] }])
+    expect(await current()).toBeNull()
+    mock.enqueueMany([{ data: SETTINGS }, { data: [contract(), contract({ id: 'c2', figures_as_of: '2027-06-30' })] }])
+    expect(await current()).toBeNull()
+    // No färdigställandegrad: the year cannot be booked from these figures.
+    mock.enqueueMany([{ data: SETTINGS }, { data: [contract({ grade_method: 'undersokning', stated_grade: null })] }])
+    expect(await current()).toBeNull()
+  })
+})
+
+describe('contractRevenueOfYear', () => {
+  it('reads the latest booking of the fiscal year and the figures as they stand for its balansdag', async () => {
+    mock.enqueueMany([{ data: [] }, { data: SETTINGS }, { data: [contract()] }])
+    const year = await contractRevenueOfYear(mock.supabase as never, 'company-1', { id: 'period-1', end: '2026-12-31' })
+    expect(year.booked).toBeNull()
+    expect(year.current?.positions).toMatchObject([{ id: 'c1', netto: 200_000 }])
+    expect(mock.findCalls('contract_revenue_bookings', 'eq')).toEqual([
+      ['company_id', 'company-1'],
+      ['fiscal_period_id', 'period-1'],
+    ])
+  })
+})
+

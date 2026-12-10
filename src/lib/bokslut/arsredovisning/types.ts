@@ -6,6 +6,7 @@ import type { PreviousYearEquityMovements } from './balance-file-equity'
 import type { DisclosureAnswers, DisclosureEvaluation, K3FirstYearStatus } from './disclosures/types'
 import type { PreviousYearGap } from './eligibility'
 import type { FixedAssetNoteTable } from './k2-fixed-asset-note'
+import type { NoteFigures } from './note-figures'
 
 /**
  * A förvaltningsberättelse text the K3 disclosure matrix adds, with the K3
@@ -104,6 +105,13 @@ export interface NoteEntry {
    * it no longer is (the user replaced the text), the parts no longer apply.
    */
   conceptTexts?: NoteConceptText[]
+  /**
+   * K3: a note of figures (note-figures.ts): the iXBRL document tags each
+   * row and the comment with its concept; the body is the same rows and
+   * comment as text. Absent on every other note and on versions locked
+   * before it existed.
+   */
+  figures?: NoteFigures
 }
 
 /** A part of a note's text and the taxonomy concept it is tagged with (null: none, printed untagged). */

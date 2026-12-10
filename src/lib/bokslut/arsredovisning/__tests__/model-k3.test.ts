@@ -258,6 +258,57 @@ describe('applyK3Disclosures', () => {
     expect(value.noter[2].concept).toBe('RedovisningsprinciperUpplysningForstaTillampningK3')
   })
 
+  it('prints a voluntary note on leasing only when the company gives it, as a note of figures in K3\'s order', () => {
+    const financeLeases = {
+      yearsBooked: true,
+      posts: [{ post: 'InventarierVerktygInstallationer', label: 'Inventarier, verktyg och installationer', amount: 66_316.05 }],
+    }
+    const apply = (answers: K3BuildContext['answers']) => {
+      const value = report()
+      applyK3Disclosures(
+        value,
+        { ...context({ 'pr.varulager': { choice: 'fifo' }, 'not.handelser_efter_balansdagen': { applies: false }, ...answers }), facts: { ...facts, financeLeases } },
+        eligibility('smaller'),
+        profile,
+        'not_first',
+      )
+      return value
+    }
+    const titles = (value: Report) => value.noter.map((note) => note.title)
+    expect(titles(apply({}))).not.toContain('Operationella leasingavtal')
+    expect(titles(apply({}))).not.toContain('Finansiella leasingavtal')
+
+    const given = apply({
+      'not.operationella_leasingavtal': {
+        applies: true,
+        amounts: { inom_ett_ar: 100_000, mellan_ett_och_fem_ar: 250_000, senare_an_fem_ar: 0 },
+      },
+      'not.finansiella_leasingavtal': { applies: true },
+    })
+    expect(given.noter.map((note) => [note.number, note.title])).toEqual([
+      [1, 'Redovisnings- och värderingsprinciper'],
+      [2, 'Operationella leasingavtal'],
+      [3, 'Medelantal anställda'],
+      [4, 'Finansiella leasingavtal'],
+      [5, 'Väsentliga händelser efter balansdagen'],
+    ])
+    const operational = given.noter[1]
+    expect(operational.concept).toBe('NotOperationellaLeasingavtalLeasetagare')
+    expect(operational.figures?.rows.at(-1)).toEqual({
+      kind: 'amount',
+      label: 'Summa',
+      concept: 'OperationellaLeasingavtalLeasetagareFramtidaMinimileaseavgifter',
+      amount: 350_000,
+      sum: true,
+    })
+    expect(given.noter[3].figures?.rows[1]).toEqual({
+      kind: 'amount',
+      label: 'Inventarier, verktyg och installationer',
+      concept: 'FinansiellaLeasingavtalLeasetagareInventarierVerktygInstallationer',
+      amount: 66_316.05,
+    })
+  })
+
   it('carries each principle and note with its taxonomy concept, the text unchanged', () => {
     const value = report()
     value.noter[0].conceptTexts = [{ concept: 'RedovisningsVarderingsprinciper', text: 'Årsredovisningen är upprättad enligt K3.' }]

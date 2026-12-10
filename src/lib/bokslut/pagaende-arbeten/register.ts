@@ -7,7 +7,9 @@ import {
   DEFAULT_CONTRACT_REVENUE_ACCOUNTS,
   computeContractRevenue,
   type ContractInput,
+  type ContractPosition,
   type ContractRevenueAccounts,
+  type ContractRevenueMethod,
   type ContractRevenueResult,
 } from './calculator'
 import {
@@ -17,7 +19,6 @@ import {
   fetchRegisterBalances,
   unregisteredBalances,
 } from './posting'
-import { contractRevenueDisclosures, type ContractRevenueDisclosures } from './disclosures'
 import type { ContractRevenueSettings, ContractRevenueYearPreview, ContractRow, ContractRowInput } from './types'
 
 export type { ContractRevenueSettings, ContractRevenueYearPreview, ContractRow, ContractRowInput } from './types'
@@ -200,23 +201,82 @@ export async function listContracts(supabase: SupabaseClient, companyId: string)
 }
 
 /**
- * The register as the årsredovisning of the year ending on balansdag reads it
- * (K3 23.29): the uppdrag stated for that day and what the notes disclose of
- * them under the chosen method. Null when no method is chosen or no uppdrag
- * is stated for the day; the year's report then asks.
+ * A year of the register as the årsredovisning reads it: as booked
+ * (bookedContractRevenueYear), or as its figures stand
+ * (currentContractRevenueYear).
  */
-export async function contractRevenueOnBalansdag(
+export interface ContractRevenueYearFigures {
+  method: ContractRevenueMethod
+  balansdag: string
+  /** Every uppdrag as stated for the balansdag. */
+  contracts: ContractInput[]
+  /** Each uppdrag's position on the balansdag. */
+  positions: ContractPosition[]
+}
+
+/**
+ * The year as the register last booked it: the latest adjustment posted for
+ * the fiscal year (contract_revenue_bookings holds one row per posted
+ * verifikat, each with every uppdrag as stated for the balansdag and the
+ * positions it was computed from, so the latest holds the year's positions).
+ * Null when the register booked nothing for the year. A booking reversed
+ * since is still listed: the reader holds the positions against the books.
+ */
+export async function bookedContractRevenueYear(
+  supabase: SupabaseClient,
+  companyId: string,
+  fiscalPeriodId: string,
+): Promise<ContractRevenueYearFigures | null> {
+  const { data, error } = await supabase
+    .from('contract_revenue_bookings')
+    .select('method, balansdag, contracts, positions')
+    .eq('company_id', companyId)
+    .eq('fiscal_period_id', fiscalPeriodId)
+    .order('created_at', { ascending: false })
+    .limit(1)
+  if (error) throw error
+  const row = ((data ?? []) as Array<{
+    method: ContractRevenueMethod
+    balansdag: string
+    contracts: ContractInput[]
+    positions: ContractPosition[]
+  }>)[0]
+  if (!row) return null
+  return {
+    method: row.method,
+    balansdag: row.balansdag,
+    contracts: row.contracts.map((contract) => ({
+      ...contract,
+      fakturerat: Number(contract.fakturerat),
+      innehallna_belopp: Number(contract.innehallna_belopp),
+    })),
+    positions: row.positions.map((position) => ({
+      ...position,
+      upparbetad_intakt: Number(position.upparbetad_intakt),
+      netto: Number(position.netto),
+    })),
+  }
+}
+
+/**
+ * The year as the register's figures stand, when they are the year's own:
+ * a method is chosen, every uppdrag is stated for the balansdag
+ * (statedOnOtherDay) and the calculation has no open issue, as the booking
+ * of the year requires (bookContractRevenueYear). Null otherwise. A
+ * restatement that leaves each net unchanged books nothing, so the figures
+ * can be newer than the latest booking while the books still hold them.
+ */
+export async function currentContractRevenueYear(
   supabase: SupabaseClient,
   companyId: string,
   balansdag: string,
-): Promise<{ contracts: ContractInput[]; disclosures: ContractRevenueDisclosures } | null> {
+): Promise<ContractRevenueYearFigures | null> {
   const [settings, rows] = await Promise.all([
     getContractRevenueSettings(supabase, companyId),
     listContracts(supabase, companyId),
   ])
-  const stated = rows.filter((row) => row.figures_as_of === balansdag)
-  if (!settings || stated.length === 0) return null
-  const contracts = stated.map(contractFromRow)
+  if (!settings || rows.length === 0 || statedOnOtherDay({ rows, balansdag }).length > 0) return null
+  const contracts = rows.map(contractFromRow)
   // The positions do not depend on the ledger, so no balances are read.
   const result = computeContractRevenue(
     settings.method,
@@ -224,7 +284,26 @@ export async function contractRevenueOnBalansdag(
     { ...DEFAULT_CONTRACT_REVENUE_ACCOUNTS, revenueAdjustment: settings.revenue_account },
     {},
   )
-  return { contracts, disclosures: contractRevenueDisclosures(result, contracts) }
+  if (result.issues.length > 0) return null
+  return { method: settings.method, balansdag, contracts, positions: result.positions }
+}
+
+/**
+ * The register's year as the årsredovisning reads it: the latest booking of
+ * the fiscal year and the figures as they stand. The notes take the figures
+ * when they tie to the books, the booking otherwise
+ * (arsredovisning/k3-contract-revenue-notes.ts).
+ */
+export async function contractRevenueOfYear(
+  supabase: SupabaseClient,
+  companyId: string,
+  year: { id: string; end: string },
+): Promise<{ booked: ContractRevenueYearFigures | null; current: ContractRevenueYearFigures | null }> {
+  const [booked, current] = await Promise.all([
+    bookedContractRevenueYear(supabase, companyId, year.id),
+    currentContractRevenueYear(supabase, companyId, year.end),
+  ])
+  return { booked, current }
 }
 
 export async function createContract(
@@ -331,7 +410,7 @@ async function loadYear(supabase: SupabaseClient, companyId: string, fiscalPerio
   }
 }
 
-const statedOnOtherDay = (year: ContractRevenueYear) =>
+const statedOnOtherDay = (year: Pick<ContractRevenueYear, 'rows' | 'balansdag'>) =>
   year.rows.filter((row) => row.figures_as_of !== year.balansdag).map((row) => row.name)
 
 function namedIssues(year: ContractRevenueYear, result: ContractRevenueResult) {

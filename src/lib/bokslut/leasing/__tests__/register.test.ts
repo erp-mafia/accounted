@@ -22,6 +22,10 @@ import { FinanceLeaseRefusedError } from '@/lib/bookkeeping/errors'
 import {
   FinanceLeaseError,
   bookFinanceLeaseYear,
+  capitalisedFinanceLeases,
+  capitalisedFinanceLeasesOfYear,
+  capitalisedInYear,
+  leasedAssetsOutsideRegister,
   createFinanceLease,
   deleteFinanceLease,
   type FinanceLeaseRow,
@@ -569,5 +573,198 @@ describe('deleteFinanceLease', () => {
     mock.enqueue({ data: null })
     await expect(remove()).rejects.toMatchObject({ code: 'FINANCE_LEASE_NOT_FOUND' })
     expect(mock.findCall('finance_leases', 'delete')).toBeUndefined()
+  })
+})
+
+describe('capitalisedFinanceLeases', () => {
+  // Grävmaskin from 2026-01-01: the present value 99 474,08 kr of three
+  // yearly payments of 40 000 kr at 10 %, depreciated over the 36 months.
+  const booked = lease({ initial_entry_id: 'je-start' })
+
+  it('holds a lease whose start the register booked, at its carrying amount on the balansdag', () => {
+    expect(capitalisedFinanceLeases([booked], '2026-01-01', '2026-12-31')).toEqual([{ row: booked, carrying: 66_316.05 }])
+    expect(capitalisedFinanceLeases([booked], '2027-01-01', '2027-12-31')).toEqual([{ row: booked, carrying: 33_158.03 }])
+  })
+
+  it('holds a lease while its term runs, its asset depreciated to nothing included', () => {
+    // The last payment falls due 2029-01-01: on 2028-12-31 the lease runs.
+    expect(capitalisedFinanceLeases([booked], '2028-01-01', '2028-12-31')).toEqual([{ row: booked, carrying: 0 }])
+  })
+
+  it('holds no lease with its start unbooked, begun after the balansdag, or whose term has ended by it', () => {
+    expect(capitalisedFinanceLeases([lease()], '2026-01-01', '2026-12-31')).toEqual([])
+    expect(capitalisedFinanceLeases([booked], '2025-01-01', '2025-12-31')).toEqual([])
+    expect(capitalisedFinanceLeases([booked], '2029-01-01', '2029-12-31')).toEqual([])
+  })
+
+  it('holds no lease whose term has ended, even when the asset passed to the company and is still depreciated', () => {
+    // Ownership passes at the end of the term: depreciated over 60 months, 20 % is left on 2029-12-31.
+    const owned = lease({ initial_entry_id: 'je-start', ownership_transfers: true })
+    expect(capitalisedFinanceLeases([owned], '2028-01-01', '2028-12-31').map((held) => held.carrying)).toEqual([39_789.63])
+    expect(capitalisedFinanceLeases([owned], '2029-01-01', '2029-12-31')).toEqual([])
+  })
+
+  it('holds no lease whose term ended during the year, though the lease ran in it', () => {
+    // From 2025-07-01 for 36 months: the term ends 2028-07-01 and the asset passes to the company.
+    const owned = lease({ initial_entry_id: 'je-start', ownership_transfers: true, start_date: '2025-07-01' })
+    expect(capitalisedFinanceLeases([owned], '2027-01-01', '2027-12-31')).toHaveLength(1)
+    expect(capitalisedFinanceLeases([owned], '2028-01-01', '2028-12-31')).toEqual([])
+    expect(capitalisedInYear([owned], '2028-01-01', '2028-12-31')).toBe(true)
+  })
+})
+
+describe('capitalisedInYear', () => {
+  const booked = lease({ initial_entry_id: 'je-start' })
+
+  it('holds a lease the register booked that ran at some time in the year, the year its term ends in included', () => {
+    expect(capitalisedInYear([booked], '2026-01-01', '2026-12-31')).toBe(true)
+    // The term ends 2029-01-01: the lease runs through 2028-12-31, also in a year that goes on past it.
+    expect(capitalisedInYear([booked], '2028-01-01', '2028-12-31')).toBe(true)
+    expect(capitalisedInYear([booked], '2028-07-01', '2029-06-30')).toBe(true)
+  })
+
+  it('holds no lease with its start unbooked, begun after the year, or ended before it', () => {
+    expect(capitalisedInYear([lease()], '2026-01-01', '2026-12-31')).toBe(false)
+    expect(capitalisedInYear([booked], '2025-01-01', '2025-12-31')).toBe(false)
+    expect(capitalisedInYear([booked], '2029-01-01', '2029-12-31')).toBe(false)
+  })
+})
+
+describe('leasedAssetsOutsideRegister', () => {
+  const balance = (account: string, debit: number, credit = 0) => ({ account_number: account, closing_debit: debit, closing_credit: credit })
+  // The register debited 1227 with the Grävmaskin's initial asset, 99 474,08 kr.
+  const booked = lease({ initial_entry_id: 'je-start' })
+
+  it('gives what 1217 and 1227 hold beyond the initial assets the register booked on them', () => {
+    expect(leasedAssetsOutsideRegister([balance('1227', 180_000), balance('1229', 0, 36_000)], [], '2026-12-31')).toEqual([
+      { account: '1227', amount: 180_000 },
+    ])
+    expect(leasedAssetsOutsideRegister([balance('1217', 50_000), balance('1227', 279_474.08)], [booked], '2026-12-31')).toEqual([
+      { account: '1217', amount: 50_000 },
+      { account: '1227', amount: 180_000 },
+    ])
+  })
+
+  it('finds nothing when the register booked all of it, a lease whose term has ended included', () => {
+    expect(leasedAssetsOutsideRegister([balance('1227', 99_474.08)], [booked], '2026-12-31')).toEqual([])
+    expect(leasedAssetsOutsideRegister([balance('1227', 99_474.08)], [booked], '2030-12-31')).toEqual([])
+  })
+
+  it('counts no register lease whose start is unbooked or after the balansdag, and reads no other account', () => {
+    expect(leasedAssetsOutsideRegister([balance('1227', 99_474.08)], [lease()], '2026-12-31')).toEqual([
+      { account: '1227', amount: 99_474.08 },
+    ])
+    expect(leasedAssetsOutsideRegister([balance('1227', 99_474.08)], [booked], '2025-12-31')).toEqual([
+      { account: '1227', amount: 99_474.08 },
+    ])
+    expect(leasedAssetsOutsideRegister([balance('1220', 180_000), balance('1227', 0)], [], '2026-12-31')).toEqual([])
+  })
+
+  it('gives the whole balance when the account holds less than the register booked on it', () => {
+    // 60 000 kr of the start moved off 1227, and 40 000 kr of another asset booked on it.
+    expect(leasedAssetsOutsideRegister([balance('1227', 79_474.08)], [booked], '2026-12-31')).toEqual([
+      { account: '1227', amount: 79_474.08 },
+    ])
+  })
+})
+
+describe('capitalisedFinanceLeasesOfYear', () => {
+  const year = { id: 'period-1', start: '2026-01-01', end: '2026-12-31' }
+
+  it('says whether the register booked the year, as only then the carrying amounts are the books\'', async () => {
+    mock.enqueueMany([
+      { data: [lease({ initial_entry_id: 'je-start' })] },
+      { data: { finance_lease_capitalisation: true } },
+      { data: [{ id: 'je-start', status: 'posted' }] },
+      { data: [{ id: 'period-1' }] },
+      { data: [{ fiscal_period_id: 'period-1', journal_entry_id: 'je-2026' }] },
+      { data: [{ id: 'je-2026', status: 'posted' }] },
+    ])
+    const result = await capitalisedFinanceLeasesOfYear(mock.supabase as never, 'company-1', year, [])
+    expect(result.leases.map((capitalised) => capitalised.carrying)).toEqual([66_316.05])
+    expect(result.yearsBooked).toBe(true)
+    expect(result.inYear).toBe(true)
+    expect(result.capitalisationChosen).toBe(true)
+    expect(mock.findCalls('finance_lease_postings', 'in')).toEqual([['fiscal_period_id', ['period-1']]])
+
+    mock.enqueueMany([
+      { data: [lease({ initial_entry_id: 'je-start' })] },
+      { data: null },
+      { data: [{ id: 'je-start', status: 'posted' }] },
+      { data: [{ id: 'period-1' }] },
+      { data: [] },
+    ])
+    expect((await capitalisedFinanceLeasesOfYear(mock.supabase as never, 'company-1', year, [])).yearsBooked).toBe(false)
+  })
+
+  it('asks every year since the earliest lease began to be booked, as each holds its depreciation', async () => {
+    // The Grävmaskin began 2026-01-01; in 2027 the register must have booked 2026 and 2027.
+    const year2027 = { id: 'period-2', start: '2027-01-01', end: '2027-12-31' }
+    const years = { data: [{ id: 'period-1' }, { id: 'period-2' }] }
+    const start = { data: [{ id: 'je-start', status: 'posted' }] }
+    mock.enqueueMany([
+      { data: [lease({ initial_entry_id: 'je-start' })] },
+      { data: null },
+      start,
+      years,
+      { data: [{ fiscal_period_id: 'period-2', journal_entry_id: 'je-2027' }] },
+      { data: [{ id: 'je-2027', status: 'posted' }] },
+    ])
+    expect((await capitalisedFinanceLeasesOfYear(mock.supabase as never, 'company-1', year2027, [])).yearsBooked).toBe(false)
+    expect(mock.findCalls('fiscal_periods', 'lte')).toEqual([['period_start', '2027-12-31']])
+    expect(mock.findCalls('fiscal_periods', 'gte')).toEqual([['period_end', '2026-01-01']])
+
+    mock.enqueueMany([
+      { data: [lease({ initial_entry_id: 'je-start' })] },
+      { data: null },
+      start,
+      years,
+      {
+        data: [
+          { fiscal_period_id: 'period-1', journal_entry_id: 'je-2026' },
+          { fiscal_period_id: 'period-2', journal_entry_id: 'je-2027' },
+        ],
+      },
+      { data: [{ id: 'je-2026', status: 'posted' }, { id: 'je-2027', status: 'posted' }] },
+    ])
+    expect((await capitalisedFinanceLeasesOfYear(mock.supabase as never, 'company-1', year2027, [])).yearsBooked).toBe(true)
+  })
+
+  // A storno keeps the posting row and the lease's initial_entry_id: the
+  // reversed verifikat no longer carries the year, nor the start.
+  it('reads a year whose verifikat was reversed as not booked, and a reversed start as not booked', async () => {
+    mock.enqueueMany([
+      { data: [lease({ initial_entry_id: 'je-start' })] },
+      { data: null },
+      { data: [{ id: 'je-start', status: 'posted' }] },
+      { data: [{ id: 'period-1' }] },
+      { data: [{ fiscal_period_id: 'period-1', journal_entry_id: 'je-2026' }] },
+      { data: [{ id: 'je-2026', status: 'reversed' }] },
+    ])
+    expect((await capitalisedFinanceLeasesOfYear(mock.supabase as never, 'company-1', year, [])).yearsBooked).toBe(false)
+
+    mock.enqueueMany([
+      { data: [lease({ initial_entry_id: 'je-start' })] },
+      { data: null },
+      { data: [{ id: 'je-start', status: 'reversed' }] },
+    ])
+    const books = [{ account_number: '1227', closing_debit: 99_474.08, closing_credit: 0 }]
+    const reversedStart = await capitalisedFinanceLeasesOfYear(mock.supabase as never, 'company-1', year, books)
+    expect(reversedStart.leases).toEqual([])
+    expect(reversedStart.yearsBooked).toBe(false)
+    expect(reversedStart.outsideRegister).toEqual([{ account: '1227', amount: 99_474.08 }])
+  })
+
+  it('reads no postings when the register holds no capitalised lease, and the leased assets in the books either way', async () => {
+    mock.enqueueMany([{ data: [lease()] }, { data: { finance_lease_capitalisation: false } }])
+    const books = [{ account_number: '1227', closing_debit: 180_000, closing_credit: 0 }]
+    expect(await capitalisedFinanceLeasesOfYear(mock.supabase as never, 'company-1', year, books)).toEqual({
+      leases: [],
+      yearsBooked: false,
+      inYear: false,
+      outsideRegister: [{ account: '1227', amount: 180_000 }],
+      capitalisationChosen: false,
+    })
+    expect(mock.findCall('finance_lease_postings', 'select')).toBeUndefined()
   })
 })

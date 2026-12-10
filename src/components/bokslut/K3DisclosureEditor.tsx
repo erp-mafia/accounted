@@ -21,7 +21,9 @@ import { useToast } from '@/components/ui/use-toast'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import {
+  amountFieldText,
   answersAfterRead,
+  typedAmountsAfterRead,
   baseAfterSave,
   contentApplies,
   disclosureAnswersPatch,
@@ -38,6 +40,7 @@ import {
   statedEquityPostStatus,
   statedEquityPostsAsked,
   takesText,
+  withAmountText,
   withLossCoverChoice,
   type LossCoverChoice,
   type StatedEquityDraftRow,
@@ -107,6 +110,9 @@ export function K3DisclosureEditor({
   const [draftStated, setDraftStated] = useState<Record<string, readonly StatedEquityDraftRow[] | undefined>>(() =>
     statedEquityDraft(previousYearMovements),
   )
+  // An amount field's text as typed, keyed requirement id and amount key: an
+  // amount enters the answer once it reads as one (withAmountText).
+  const [typedAmounts, setTypedAmounts] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
   // What the answers were last read as, or what the last save sent: an answer
   // changed since is the person's, and the next read keeps it.
@@ -124,7 +130,9 @@ export function K3DisclosureEditor({
       separate: equityStatementSeparate,
       stated: previousYearMovements,
     }
-    setDraft((current) => answersAfterRead(answers, current, since.answers))
+    const nextDraft = answersAfterRead(answers, draft, since.answers)
+    setDraft(nextDraft)
+    setTypedAmounts((current) => typedAmountsAfterRead(current, nextDraft))
     setDraftOverrides((current) => overridesAfterRead(equityOverrides, current, since.overrides))
     setSeparate((current) => (current !== since.separate ? current : equityStatementSeparate))
     setDraftStated((current) => statedEquityAfterRead(previousYearMovements, current, since.stated))
@@ -145,17 +153,28 @@ export function K3DisclosureEditor({
   const statedEdit = showStated
     ? previousYearEquityEdit(previousYearMovements, draftStated, filePosts)
     : { patch: {}, blocked: [] }
+  const amountKey = (id: string, key: string) => `${id}|${key}`
+  const amountUnreadable = (id: string, key: string) => {
+    const typed = typedAmounts[amountKey(id, key)]
+    return typed !== undefined && withAmountText(draft[id], key, typed) === null
+  }
   const dirty =
     Object.keys(answersPatch).length > 0
     || Object.keys(overridesPatch).length > 0
     || separate !== equityStatementSeparate
     || Object.keys(statedEdit.patch).length > 0
     || statedEdit.blocked.length > 0
-  useEffect(() => {
-    onDirtyChange?.(dirty)
-  }, [dirty, onDirtyChange])
 
   const editable = editableDisclosures(evaluations)
+  // An amount that does not read as one blocks the save while its field
+  // shows, and holds the step as unsaved: the answer does not carry it.
+  const unreadableAmounts = editable.some(
+    (e) => contentApplies(e, draft[e.id]) && (e.amounts ?? []).some((field) => amountUnreadable(e.id, field.key)),
+  )
+  const unsaved = dirty || unreadableAmounts
+  useEffect(() => {
+    onDirtyChange?.(unsaved)
+  }, [unsaved, onDirtyChange])
   const unsupported = evaluations.filter((e) => e.status === 'unsupported')
   // Verifikat still to classify, those already classified so the choice can be changed,
   // and the transfers that may be stated as täckning av förlust.
@@ -163,6 +182,13 @@ export function K3DisclosureEditor({
 
   const setAnswer = (id: string, change: Partial<DisclosureAnswer>) =>
     setDraft((current) => ({ ...current, [id]: { ...(current[id] ?? {}), ...change } }))
+  const setAmount = (id: string, key: string, text: string) => {
+    setTypedAmounts((current) => ({ ...current, [amountKey(id, key)]: text }))
+    setDraft((current) => {
+      const next = withAmountText(current[id], key, text)
+      return next ? { ...current, [id]: next } : current
+    })
+  }
   const setStatedRow = (post: string, index: number, change: Partial<StatedEquityDraftRow>) =>
     setDraftStated((current) => ({
       ...current,
@@ -240,6 +266,7 @@ export function K3DisclosureEditor({
               <div key={e.id} className="space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="text-sm font-medium">{e.title}</p>
+                  {e.voluntary && <Badge variant="outline">{t('voluntary')}</Badge>}
                   {e.status === 'missing' && <Badge variant="warning">{t('status_missing')}</Badge>}
                   <span className="text-xs text-muted-foreground">{e.sources.join(', ')}</span>
                 </div>
@@ -284,6 +311,30 @@ export function K3DisclosureEditor({
                       </SelectContent>
                     </Select>
                     {choice?.text && <p className="text-xs text-muted-foreground">{choice.text}</p>}
+                  </div>
+                )}
+
+                {showContent && e.amounts && e.amounts.length > 0 && (
+                  <div className="grid gap-3 md:grid-cols-2">
+                    {e.amounts.map((field) => {
+                      const unreadable = amountUnreadable(e.id, field.key)
+                      return (
+                        <div key={field.key} className="space-y-1">
+                          <Label htmlFor={`k3d-${e.id}-amount-${field.key}`}>
+                            {field.required ? field.label : t('amount_optional', { label: field.label })}
+                          </Label>
+                          <Input
+                            id={`k3d-${e.id}-amount-${field.key}`}
+                            inputMode="decimal"
+                            className="tabular-nums"
+                            value={amountFieldText(answer, field.key, typedAmounts[amountKey(e.id, field.key)])}
+                            onChange={(event) => setAmount(e.id, field.key, event.target.value)}
+                            aria-invalid={unreadable || undefined}
+                          />
+                          {unreadable && <p className="text-xs text-destructive">{t('amount_unreadable')}</p>}
+                        </div>
+                      )
+                    })}
                   </div>
                 )}
 
@@ -472,7 +523,7 @@ export function K3DisclosureEditor({
           type="button"
           onClick={() => void save()}
           loading={saving}
-          disabled={!canWrite || !dirty || statedEdit.blocked.length > 0}
+          disabled={!canWrite || !dirty || statedEdit.blocked.length > 0 || unreadableAmounts}
           title={lockedTitle}
         >
           {t('save')}

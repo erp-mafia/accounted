@@ -24,7 +24,12 @@ export interface ContractRevenueDisclosures {
     fakturerade_belopp: number
     innehallna_belopp: number
   }
-  /** ÅRL 5:5: the gross amounts behind the net assets and the net liabilities. */
+  /**
+   * ÅRL 5:5: the gross amounts behind the net assets and the net
+   * liabilities, over every position as computeContractRevenue books them
+   * on 1620 and 2450 (an uppdrag marked väsentligen fullgjort included), so
+   * they tie to the booked balances.
+   */
   nettedGross: {
     assets: { upparbetat: number; fakturerat: number }
     liabilities: { upparbetat: number; fakturerat: number }
@@ -36,7 +41,7 @@ export interface ContractRevenueDisclosures {
 const ore = (value: number) => roundOre(value) || 0
 
 export function contractRevenueDisclosures(
-  result: ContractRevenueResult,
+  result: Pick<ContractRevenueResult, 'method' | 'positions'>,
   contracts: readonly ContractInput[],
 ): ContractRevenueDisclosures {
   const byId = new Map(contracts.map((contract) => [contract.id, contract]))
@@ -48,8 +53,8 @@ export function contractRevenueDisclosures(
       .map((contract) => contract.fardigstallandegrad_metod),
   )
   const sum = (values: number[]) => ore(values.reduce((total, value) => total + value, 0))
-  const assets = inProgress.filter((position) => position.netto > 0)
-  const liabilities = inProgress.filter((position) => position.netto < 0)
+  const assets = result.positions.filter((position) => position.netto > 0)
+  const liabilities = result.positions.filter((position) => position.netto < 0)
   const invoiced = (id: string) => byId.get(id)?.fakturerat ?? 0
   return {
     principle: result.method,

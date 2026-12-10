@@ -9,11 +9,14 @@ import { cancelDraftEntry } from '@/lib/bookkeeping/engine'
 import { FinanceLeaseRefusedError } from '@/lib/bookkeeping/errors'
 import { accountRutaFor } from '@/lib/bookkeeping/import-vat-base'
 import { fetchDynamicVatAccounts } from '@/lib/reports/vat-revenue-accounts'
-import type { AccountingFramework, JournalEntry } from '@/types'
+import { roundOre } from '@/lib/money'
+import type { AccountingFramework, JournalEntry, TrialBalanceRow } from '@/types'
 import {
   accruedInterestAt,
   initialRecognitionLines,
+  leaseEndDate,
   leaseSchedule,
+  leaseYear,
   type FinanceLease,
   type LeaseAccounts,
   type LeaseLine,
@@ -139,6 +142,199 @@ export async function listFinanceLeases(supabase: SupabaseClient, companyId: str
     .order('start_date', { ascending: true })
   if (error) throw error
   return (data ?? []) as unknown as FinanceLeaseRow[]
+}
+
+/** A finansiellt leasingavtal capitalised on a balansdag (capitalisedFinanceLeases). */
+export interface CapitalisedFinanceLease {
+  row: FinanceLeaseRow
+  /** The asset's carrying amount on the balansdag, as the register's bookings leave it (20.11). */
+  carrying: number
+}
+
+/**
+ * The one definition of a capitalised finansiellt leasingavtal on a
+ * balansdag: one the register holds whose start is booked (initial_entry_id:
+ * the asset and the liability are in the books, K3 20.5) and that runs on
+ * the balansdag: it began on or before it and its term ends after it
+ * (leaseEndDate). The carrying amount is the asset's after depreciation over
+ * the lease term or the useful life (20.11). A lease whose term has ended is
+ * no longer leased, even when the asset passed to the company and is still
+ * depreciated. The note on finansiella leasingavtal reads it
+ * (disclosures/k3-leasing.ts).
+ */
+export function capitalisedFinanceLeases(
+  rows: readonly FinanceLeaseRow[],
+  periodStart: string,
+  periodEnd: string,
+): CapitalisedFinanceLease[] {
+  return rows.flatMap((row) => {
+    if (!row.initial_entry_id || row.start_date > periodEnd) return []
+    const lease = leaseFromRow(row)
+    if (leaseEndDate(lease) <= periodEnd) return []
+    return [{ row, carrying: leaseYear(lease, leaseSchedule(lease), periodStart, periodEnd).closingAsset }]
+  })
+}
+
+/**
+ * The register capitalised a finansiellt leasingavtal that ran at some time
+ * in the year: its start is booked, it began on or before the year's end and
+ * its term ends after the year's start. The year's principle on leasing
+ * then says the company capitalises its finansiella leasingavtal.
+ */
+export function capitalisedInYear(rows: readonly FinanceLeaseRow[], periodStart: string, periodEnd: string): boolean {
+  return rows.some(
+    (row) => Boolean(row.initial_entry_id) && row.start_date <= periodEnd && leaseEndDate(leaseFromRow(row)) > periodStart,
+  )
+}
+
+/**
+ * BAS 2026's accounts for assets leased under finansiella leasingavtal: 1217
+ * Finansiellt leasade maskiner and 1227 Finansiellt leasade inventarier
+ * (bookkeeping/bas-data/class-1-assets.ts). Their accumulated depreciation
+ * shares 1219 and 1229 with the assets the company owns.
+ */
+export const LEASED_ASSET_ACCOUNTS: readonly string[] = ['1217', '1227']
+
+/** What a BAS leased-asset account holds on a balansdag beyond the register's bookings (leasedAssetsOutsideRegister). */
+export interface LeasedAssetOutsideRegister {
+  account: string
+  /** Kronor, debit positive. */
+  amount: number
+}
+
+type LeasedAssetBalanceRow = Pick<TrialBalanceRow, 'account_number' | 'closing_debit' | 'closing_credit'>
+
+/**
+ * The one definition of a capitalised finansiellt leasingavtal in the books
+ * that the register did not book: what a BAS leased-asset account
+ * (LEASED_ASSET_ACCOUNTS) holds on the balansdag beyond the initial asset of
+ * each lease on it whose start the register booked, since the register
+ * debits the account with that amount and never moves it off. Per account,
+ * debit positive; accounts with nothing beyond the register are left out.
+ */
+export function leasedAssetsOutsideRegister(
+  rows: readonly LeasedAssetBalanceRow[],
+  registerRows: readonly FinanceLeaseRow[],
+  periodEnd: string,
+): LeasedAssetOutsideRegister[] {
+  return LEASED_ASSET_ACCOUNTS.flatMap((account) => {
+    const onBooks = rows
+      .filter((row) => row.account_number === account)
+      .reduce((sum, row) => sum + (row.closing_debit || 0) - (row.closing_credit || 0), 0)
+    const booked = registerRows
+      .filter((row) => row.asset_account === account && row.initial_entry_id && row.start_date <= periodEnd)
+      .reduce((sum, row) => sum + leaseSchedule(leaseFromRow(row)).initialAsset, 0)
+    // Less on the account than the register booked: the register no longer
+    // explains the account, so none of its balance is netted against it,
+    // and a booking moved off cannot hide another asset on it.
+    const outside = roundOre(onBooks >= booked ? onBooks - booked : onBooks)
+    return outside > 0 ? [{ account, amount: outside }] : []
+  })
+}
+
+/**
+ * Whether the register booked every financial year from the one the
+ * earliest lease began in through this one (finance_lease_postings: one row
+ * per booked year, gone with its verifikat). Only then is each year's
+ * depreciation in the books, and the carrying amounts the books' own.
+ */
+async function leaseYearsBooked(
+  supabase: SupabaseClient,
+  companyId: string,
+  since: string,
+  year: { id: string; end: string },
+): Promise<boolean> {
+  const { data: periods, error } = await supabase
+    .from('fiscal_periods')
+    .select('id')
+    .eq('company_id', companyId)
+    .lte('period_start', year.end)
+    .gte('period_end', since)
+  if (error) throw error
+  const ids = [...new Set([year.id, ...((periods ?? []) as Array<{ id: string }>).map((period) => period.id)])]
+  const { data: postings, error: postingsError } = await supabase
+    .from('finance_lease_postings')
+    .select('fiscal_period_id, journal_entry_id')
+    .eq('company_id', companyId)
+    .in('fiscal_period_id', ids)
+  if (postingsError) throw postingsError
+  const rows = (postings ?? []) as Array<{ fiscal_period_id: string; journal_entry_id: string | null }>
+  // A year's verifikat reversed by storno keeps its posting row (it goes
+  // only with a deleted verifikat): that year's depreciation is no longer in
+  // the books.
+  const standing = await standingEntryIds(
+    supabase,
+    companyId,
+    rows.map((posting) => posting.journal_entry_id).filter((id): id is string => Boolean(id)),
+  )
+  const booked = new Set(
+    rows
+      .filter((posting) => !posting.journal_entry_id || standing.has(posting.journal_entry_id))
+      .map((posting) => posting.fiscal_period_id),
+  )
+  return ids.every((id) => booked.has(id))
+}
+
+/** Of these verifikat, the ones posted and not reversed. */
+async function standingEntryIds(supabase: SupabaseClient, companyId: string, ids: readonly string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set()
+  const { data, error } = await supabase
+    .from('journal_entries')
+    .select('id, status')
+    .eq('company_id', companyId)
+    .in('id', [...new Set(ids)])
+  if (error) throw error
+  return new Set(
+    ((data ?? []) as Array<{ id: string; status: string }>).filter((entry) => entry.status === 'posted').map((entry) => entry.id),
+  )
+}
+
+/**
+ * The register in a financial year, as the årsredovisning reads it: its
+ * leases capitalised on the balansdag (capitalisedFinanceLeases), whether
+ * it booked this year and every year before it since those leases began
+ * (leaseYearsBooked: only then are the carrying amounts the books' own),
+ * whether it capitalised a lease that ran in the year (capitalisedInYear),
+ * the leased assets in the year's books it did not book
+ * (leasedAssetsOutsideRegister), and whether the company chose to take up
+ * its finansiella leasingavtal as tillgång and skuld, against the relief of
+ * K3 20.29 (financeLeaseCapitalisationChosen).
+ */
+export async function capitalisedFinanceLeasesOfYear(
+  supabase: SupabaseClient,
+  companyId: string,
+  year: { id: string; start: string; end: string },
+  books: readonly LeasedAssetBalanceRow[],
+): Promise<{
+  leases: CapitalisedFinanceLease[]
+  yearsBooked: boolean
+  inYear: boolean
+  outsideRegister: LeasedAssetOutsideRegister[]
+  capitalisationChosen: boolean
+}> {
+  const [listed, capitalisationChosen] = await Promise.all([
+    listFinanceLeases(supabase, companyId),
+    financeLeaseCapitalisationChosen(supabase, companyId),
+  ])
+  // A start reversed by storno is not booked: its lease is read as one
+  // whose start the register has not booked.
+  const startsStanding = await standingEntryIds(
+    supabase,
+    companyId,
+    listed.map((row) => row.initial_entry_id).filter((id): id is string => Boolean(id)),
+  )
+  const rows = listed.map((row) =>
+    row.initial_entry_id && !startsStanding.has(row.initial_entry_id) ? { ...row, initial_entry_id: null } : row,
+  )
+  const leases = capitalisedFinanceLeases(rows, year.start, year.end)
+  const read = {
+    inYear: capitalisedInYear(rows, year.start, year.end),
+    outsideRegister: leasedAssetsOutsideRegister(books, rows, year.end),
+    capitalisationChosen,
+  }
+  if (leases.length === 0) return { leases, yearsBooked: false, ...read }
+  const since = leases.reduce((earliest, lease) => (lease.row.start_date < earliest ? lease.row.start_date : earliest), year.end)
+  return { leases, yearsBooked: await leaseYearsBooked(supabase, companyId, since, year), ...read }
 }
 
 export async function getFinanceLease(

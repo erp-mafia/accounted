@@ -13,16 +13,14 @@ import { k3BrPostForAccount, toK3Presentation } from '../k3-presentation'
 import { mapTrialBalancesToK2, type TrialBalanceRowLike } from '@/lib/bokslut/ixbrl/k2-mapper'
 import type { Asset, AssetComponent } from '@/types'
 
-/** Default: no komponentavskrivning, no leased assets. */
+/** Default: no komponentavskrivning. */
 function principles(
   overrides: Partial<{
     hasComponents: boolean
-    hasCapitalizedLease: boolean
   }> = {},
 ) {
   return buildK3RedovisningsPrinciper({
     hasComponents: false,
-    hasCapitalizedLease: false,
     ...overrides,
   })
 }
@@ -35,7 +33,6 @@ describe('buildK3RedovisningsPrinciper', () => {
     expect(note.body).toContain('BFNAR 2012:1')
     expect(note.body).toContain('Aktuell skatt')
     expect(note.body).toContain('Uppskjuten skatt')
-    expect(note.body).toContain('Leasing')
     expect(note.body).toContain('Finansiella instrument')
   })
 
@@ -90,46 +87,24 @@ describe('buildK3RedovisningsPrinciper', () => {
     expect(note.body).not.toMatch(/balansräkningsmetoden/)
   })
 
-  it('puts the tax paragraphs between the asset principles and Leasing', () => {
+  it('puts the tax paragraphs between the asset principles and Finansiella instrument', () => {
     const paragraphs = principles({ hasComponents: true }).body.split('\n\n')
     const at = (prefix: string) => paragraphs.findIndex((paragraph) => paragraph.startsWith(prefix))
     expect(at('Komponentavskrivning:')).toBeLessThan(at('Aktuell skatt:'))
     expect(at('Aktuell skatt:')).toBeLessThan(at('Uppskjuten skatt:'))
-    expect(at('Uppskjuten skatt:')).toBeLessThan(at('Leasing:'))
+    expect(at('Uppskjuten skatt:')).toBeLessThan(at('Finansiella instrument:'))
   })
 
-  it('describes leasing as expensed operational leases under the K3 20.29 juridisk-person exemption', () => {
-    const note = principles()
-    expect(note.body).toContain('operationella leasingavtal')
-    expect(note.body).toContain('kostnadsförs linjärt')
-    // The blanket operational treatment is only available to a juridisk
-    // person (K3 punkt 20.29); it is not the general K3 rule, so the note
-    // must state the basis it relies on.
-    expect(note.body).toContain('juridisk person')
-    expect(note.body).toContain('K3 punkt 20.29')
-    // It must NOT assert anything about the entity's group obligations: the
-    // same document emits a Koncernforhallanden note when a parent is set.
-    expect(note.body).not.toMatch(/koncernredovisning upprättas inte/)
-    // No code capitalizes leases, so the note must not assert that finance
-    // leases are recognized as assets with a corresponding liability.
-    expect(note.body).not.toMatch(/anläggningstillgång med motsvarande skuld/)
-  })
-
-  it('drops the blanket operational claim when the books carry leased assets', () => {
-    const note = principles({ hasCapitalizedLease: true })
-    // A balansrakning carrying an anlaggningskonto the company's own chart
-    // names as leased contradicts "samtliga leasingavtal redovisas som
-    // operationella", so that claim and the 20.29 basis for it must both
-    // disappear; the paragraph describes what is booked instead.
-    expect(note.body).not.toMatch(/Samtliga leasingavtal/)
-    expect(note.body).not.toMatch(/20\.29/)
-    expect(note.body).toContain('leasade tillgångar')
-    expect(note.body).toContain('kostnadsförs linjärt')
+  it('leaves leasing to the disclosure matrix, which knows the books, the register and the answer', () => {
+    // disclosures/k3-leasing.ts (pr.leasing, pr.leasing_bokforing) appends
+    // the paragraph to this note (applyK3Disclosures).
+    expect(principles().body).not.toMatch(/Leasing/)
+    expect(principles().conceptTexts?.some((part) => part.concept === 'RedovisningsprinciperLeasing')).toBe(false)
   })
 
   it('says mark is not depreciated when the books hold mark, and only then', () => {
     expect(principles().body).not.toContain('Mark skrivs inte av.')
-    expect(buildK3RedovisningsPrinciper({ hasComponents: false, hasCapitalizedLease: false, holdsLand: true }).body).toContain(
+    expect(buildK3RedovisningsPrinciper({ hasComponents: false, holdsLand: true }).body).toContain(
       'Avskrivning sker linjärt över tillgångens bedömda nyttjandeperiod. Mark skrivs inte av.',
     )
   })
@@ -154,14 +129,13 @@ describe('buildK3RedovisningsPrinciper', () => {
       ['RedovisningsprinciperAvskrivningMateriellaAnlaggningstillgangar', 'Komponentavskrivning: Materiella'],
       ['RedovisningsprinciperSkatter', 'Aktuell skatt:'],
       ['RedovisningsprinciperSkatter', 'Uppskjuten skatt:'],
-      ['RedovisningsprinciperLeasing', 'Leasing: Samtliga'],
       ['RedovisningsprinciperFinansiellaInstrument', 'Finansiella instrument:'],
     ])
     expect(note.body).toBe(note.conceptTexts?.map((part) => part.text).join('\n\n'))
   })
 
   it('tags the framework and the general valuation sentence as the general principles and the depreciation of materiella anläggningstillgångar with its own concept, as K3 example 3 does', () => {
-    const note = buildK3RedovisningsPrinciper({ hasComponents: false, hasCapitalizedLease: false, holdsLand: true })
+    const note = buildK3RedovisningsPrinciper({ hasComponents: false, holdsLand: true })
     const textsOf = (concept: string) =>
       note.conceptTexts?.filter((part) => part.concept === concept).map((part) => part.text)
     expect(textsOf('RedovisningsVarderingsprinciper')).toEqual([
@@ -174,7 +148,7 @@ describe('buildK3RedovisningsPrinciper', () => {
   })
 
   it('carries aktuell and uppskjuten skatt as its two Skatter parts, side by side, whatever the books hold', () => {
-    const note = principles({ hasCapitalizedLease: true })
+    const note = principles({ hasComponents: true })
     expect(note.conceptTexts?.filter((part) => part.concept === 'RedovisningsprinciperSkatter').map((part) => part.text)).toEqual([
       K3_CURRENT_TAX_PRINCIPLE,
       K3_DEFERRED_TAX_PRINCIPLE,
@@ -194,7 +168,6 @@ describe('the finansiella instrument principle (K3 kapitel 11)', () => {
   const paragraph = (held?: Partial<FinancialInstrumentHoldings>) =>
     buildK3RedovisningsPrinciper({
       hasComponents: false,
-      hasCapitalizedLease: false,
       ...(held ? { financialInstruments: { ...none, ...held } } : {}),
     }).conceptTexts?.find((part) => part.concept === 'RedovisningsprinciperFinansiellaInstrument')?.text
 

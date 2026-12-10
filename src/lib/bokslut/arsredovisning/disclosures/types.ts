@@ -17,6 +17,7 @@
  *     a missing field means "not known from the books".
  */
 import type { AccountingFramework } from '@/types'
+import type { NoteFigures } from '../note-figures'
 import type { DisclosureFacts } from './facts'
 
 export type DisclosureSize = 'smaller' | 'larger'
@@ -43,9 +44,23 @@ export interface DisclosureAnswer {
   choice?: string | null
   /** The user confirmed the statement. */
   confirmed?: boolean
+  /** Amounts in kronor, by the key of the requirement's amount field. */
+  amounts?: Readonly<Record<string, number>> | null
 }
 
 export type DisclosureAnswers = Readonly<Record<string, DisclosureAnswer>>
+
+/** An amount the user states for a requirement (its `amounts`), printed and tagged in its note. */
+export interface DisclosureAmountField {
+  /** Stable key of the amount in the answer, never renamed once shipped. */
+  key: string
+  /** The row label, as printed. */
+  label: string
+  /** The K3 taxonomy concept the amount is tagged with. */
+  concept: string
+  /** The note cannot be given without it. */
+  required: boolean
+}
 
 export interface DisclosureChoice {
   value: string
@@ -107,6 +122,14 @@ export interface DisclosureRequirement {
   /** The statement the user confirms (confirmed requirements). */
   confirmation?: string
   choices?: readonly DisclosureChoice[]
+  /** The amounts the user states (typed requirements): the required ones make its content. */
+  amounts?: readonly DisclosureAmountField[]
+  /**
+   * The law does not ask it of the company: a choice. Unanswered it is met
+   * and prints nothing; once the user says it applies, it is met only with
+   * its content.
+   */
+  voluntary?: boolean
   applicability: (ctx: DisclosureContext) => DisclosureApplicability
   /** A fact-based hint shown with the question. */
   hint?: (ctx: DisclosureContext) => string | null
@@ -118,6 +141,8 @@ export interface DisclosureRequirement {
   satisfiedByFacts?: (ctx: DisclosureContext) => boolean
   /** The document text when met; null prints nothing. */
   render?: (ctx: DisclosureContext, answer: DisclosureAnswer) => string | null
+  /** The note's figures when met (note-figures.ts): its table and comment, each tagged in iXBRL. */
+  figures?: (ctx: DisclosureContext, answer: DisclosureAnswer) => NoteFigures | null
   /** The text printed when the user answered that it does not apply (null: nothing). */
   renderNone?: string | null
   /**
@@ -169,6 +194,12 @@ export interface DisclosureEvaluation {
   hint: string | null
   /** Met by an existing field or check (the matrix lists it, the editor does not ask). */
   existing: string | null
+  /** A choice of the company's, not asked of it by law (the requirement's `voluntary`); absent otherwise. */
+  voluntary?: true
+  /** The amounts the user states (the requirement's `amounts`); absent when it has none. */
+  amounts?: readonly DisclosureAmountField[]
+  /** The note's figures when met and the requirement has them; absent otherwise. */
+  figures?: NoteFigures
   /**
    * A question or text met from the books, a register or a setting instead
    * (satisfiedByFacts) on a requirement that applies without asking: the

@@ -13,6 +13,7 @@
 import type { AccountingFramework } from '@/types'
 import type { AnnualReportComplianceIssue } from '../compliance-types'
 import { answeredInK3Editor } from './editor-model'
+import { K3_LEASING_REQUIREMENTS } from './k3-leasing'
 import { K3_MINDRE_REQUIREMENTS } from './k3-mindre'
 import type {
   DisclosureAnswer,
@@ -24,10 +25,17 @@ import type {
 } from './types'
 
 export type * from './types'
-export { collectDisclosureFacts, temporaryDifferenceSignals, type DisclosureFacts } from './facts'
+export { collectDisclosureFacts, temporaryDifferenceSignals, type DisclosureFacts, type FinanceLeaseFact, type LeasedAssetsFact } from './facts'
 
 /** Every requirement the product knows, in document order within each placement. */
-export const DISCLOSURE_REQUIREMENTS: readonly DisclosureRequirement[] = [...K3_MINDRE_REQUIREMENTS]
+// The key ratio definitions close note 1, as in Bolagsverket's K3 example 1:
+// the leasing principles come before them.
+const closesNoteOne = (requirement: DisclosureRequirement) => requirement.id === 'pr.nyckeltal'
+export const DISCLOSURE_REQUIREMENTS: readonly DisclosureRequirement[] = [
+  ...K3_MINDRE_REQUIREMENTS.filter((requirement) => !closesNoteOne(requirement)),
+  ...K3_LEASING_REQUIREMENTS,
+  ...K3_MINDRE_REQUIREMENTS.filter(closesNoteOne),
+]
 
 /**
  * The completeness codes the person settles in the K3 editor
@@ -56,6 +64,10 @@ function contentGiven(requirement: DisclosureRequirement, answer: DisclosureAnsw
   if (requirement.producer === 'generated') return requirement.satisfiedByFacts?.(ctx) ?? true
   if (requirement.satisfiedByFacts?.(ctx)) return true
   if (requirement.producer === 'confirmed') return answer.confirmed === true
+  // typed with amounts: the required amounts; the text is the user's own addition.
+  if (requirement.amounts && requirement.amounts.length > 0) {
+    return requirement.amounts.every((field) => !field.required || typeof answer.amounts?.[field.key] === 'number')
+  }
   // typed: a choice (one that prints no text of its own also needs the
   // typed text), or the typed text.
   if (requirement.choices && requirement.choices.length > 0) {
@@ -85,6 +97,8 @@ export function evaluateRequirement(requirement: DisclosureRequirement, ctx: Dis
     choices: requirement.choices ?? [],
     hint: requirement.hint?.(ctx) ?? null,
     existing: requirement.existing ?? null,
+    ...(requirement.voluntary ? { voluntary: true as const } : {}),
+    ...(requirement.amounts ? { amounts: requirement.amounts } : {}),
   }
   if (applicability === 'not_applicable') {
     return { ...base, status: 'not_applicable', content: null, message: null }
@@ -96,6 +110,8 @@ export function evaluateRequirement(requirement: DisclosureRequirement, ctx: Dis
   if (requirement.existing) return { ...base, status: 'met', content: null, message: null }
   if (applicability === 'ask') {
     if (answer.applies === null || answer.applies === undefined) {
+      // Unanswered, a voluntary disclosure is one the company does not give.
+      if (requirement.voluntary) return { ...base, status: 'met', content: null, message: null }
       return { ...base, status: 'missing', content: null, message: requirement.missingMessage }
     }
     if (answer.applies === false) {
@@ -108,6 +124,7 @@ export function evaluateRequirement(requirement: DisclosureRequirement, ctx: Dis
   if (!contentGiven(requirement, answer, ctx)) {
     return { ...base, status: 'missing', content: null, message: requirement.missingMessage }
   }
+  const figures = requirement.figures?.(ctx, answer) ?? null
   // Only where nothing is asked: an 'ask' requirement keeps its question in
   // the editor, or the answer that it applies could not be taken back.
   const fromFacts =
@@ -117,6 +134,7 @@ export function evaluateRequirement(requirement: DisclosureRequirement, ctx: Dis
     status: 'met',
     content: requirement.render?.(ctx, answer) ?? null,
     message: null,
+    ...(figures ? { figures } : {}),
     ...(fromFacts ? { from_facts: true as const } : {}),
   }
 }
@@ -148,10 +166,11 @@ export function disclosureIssues(evaluations: readonly DisclosureEvaluation[]): 
     }))
 }
 
-/** Stored answers, keeping only known ids and the four answer fields. */
+/** Stored answers, keeping only known ids, the answer fields and the amounts each requirement asks for. */
 export function normalizeDisclosureAnswers(value: unknown): DisclosureAnswers {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
   const known = new Set(DISCLOSURE_REQUIREMENTS.map((r) => r.id))
+  const amountFields = new Map(DISCLOSURE_REQUIREMENTS.map((r) => [r.id, r.amounts ?? []]))
   const out: Record<string, DisclosureAnswer> = {}
   for (const [id, raw] of Object.entries(value as Record<string, unknown>)) {
     if (!known.has(id) || !raw || typeof raw !== 'object') continue
@@ -161,6 +180,13 @@ export function normalizeDisclosureAnswers(value: unknown): DisclosureAnswers {
     if (typeof answer.text === 'string' && answer.text.trim()) normalized.text = answer.text
     if (typeof answer.choice === 'string' && answer.choice) normalized.choice = answer.choice
     if (answer.confirmed === true) normalized.confirmed = true
+    const stated = answer.amounts && typeof answer.amounts === 'object' ? (answer.amounts as Record<string, unknown>) : {}
+    const amounts: Record<string, number> = {}
+    for (const field of amountFields.get(id) ?? []) {
+      const amount = stated[field.key]
+      if (typeof amount === 'number' && Number.isFinite(amount)) amounts[field.key] = amount
+    }
+    if (Object.keys(amounts).length > 0) normalized.amounts = amounts
     if (Object.keys(normalized).length > 0) out[id] = normalized
   }
   return out

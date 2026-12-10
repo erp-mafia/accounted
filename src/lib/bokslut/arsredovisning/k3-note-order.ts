@@ -1,4 +1,5 @@
 import { DISCLOSURE_REQUIREMENTS } from './disclosures'
+import { ACCRUED_REVENUE_NOTE_TITLE, BILLED_IN_ADVANCE_NOTE_TITLE } from './k3-contract-revenue-notes'
 import type { NoteEntry } from './types'
 
 /**
@@ -50,6 +51,7 @@ const K3_NOTE_ORDER: readonly K3NoteSlot[] = [
   { note: 'Avskrivningar' },
 
   // c) Upplysningar till resultaträkningen.
+  { requirement: 'not.operationella_leasingavtal' }, // NotOperationellaLeasingavtalLeasetagare
   { note: 'Medelantal anställda' }, // MedelantaletAnstallda, in NotPersonal
   { requirement: 'not.exceptionella_poster' }, // NotExceptionellaIntakterKostnader
 
@@ -57,12 +59,15 @@ const K3_NOTE_ORDER: readonly K3NoteSlot[] = [
   // stands at its first.
   { note: 'Anläggningstillgångar' }, // the immateriella and materiella posts
   { note: 'Nedskrivningar av anläggningstillgångar' }, // the same posts
+  { requirement: 'not.finansiella_leasingavtal' }, // NotFinansiellaLeasingavtalLeasetagare
   { note: 'Finansiella anläggningstillgångar' }, // from NotAndelarKoncernforetag
   { requirement: 'not.verkligt_varde' }, // NotFinansiellaInstrumentVarderadeVerkligtVarde
   { requirement: 'not.lan_ledande' }, // NotLanSakerheterAtagandenFormanLedandeBefattningshavare
+  { note: ACCRUED_REVENUE_NOTE_TITLE }, // NotUpparbetadEjFaktureradIntakt
   { note: 'Aktiekapital' }, // NotUpplysningAktiekapital
   { requirement: 'not.uppskrivningsfond' }, // NotUppskrivningsfond
   { note: 'Långfristiga skulder' }, // NotLangfristigaSkulder
+  { note: BILLED_IN_ADVANCE_NOTE_TITLE }, // NotFaktureradEjUpparbetadIntakt
   // The notes on no single post close the notes on the balansräkning, in
   // the order of ÅRL 5 kap. 14, 15 and 16 §§: NotStalldaSakerheter,
   // NotEventualforpliktelser, then the åtaganden for koncernföretag m.fl.

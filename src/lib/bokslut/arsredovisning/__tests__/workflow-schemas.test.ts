@@ -68,3 +68,25 @@ describe('the ekonomisk förening amounts', () => {
     expect(NarrativeUpdateSchema.parse({ insatser_repayable_next_year: null }).insatser_repayable_next_year).toBeNull()
   })
 })
+
+describe('the amounts of a K3 disclosure answer', () => {
+  const parse = (amounts: unknown) =>
+    NarrativeUpdateSchema.safeParse({ disclosure_answers: { 'not.operationella_leasingavtal': { applies: true, amounts } } })
+
+  it('takes kronor of zero or more by the key of the amount field', () => {
+    const parsed = parse({ inom_ett_ar: 120_000, mellan_ett_och_fem_ar: 360_000.5, senare_an_fem_ar: 0 })
+    expect(parsed.success).toBe(true)
+    expect(parsed.data?.disclosure_answers?.['not.operationella_leasingavtal']?.amounts).toEqual({
+      inom_ett_ar: 120_000,
+      mellan_ett_och_fem_ar: 360_000.5,
+      senare_an_fem_ar: 0,
+    })
+    expect(parse(null).success).toBe(true)
+  })
+
+  it('refuses a negative amount, text for an amount and a key that is no field name', () => {
+    expect(parse({ inom_ett_ar: -1 }).success).toBe(false)
+    expect(parse({ inom_ett_ar: '120000' }).success).toBe(false)
+    expect(parse({ 'Inom ett år': 1 }).success).toBe(false)
+  })
+})

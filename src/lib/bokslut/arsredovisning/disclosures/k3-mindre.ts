@@ -557,10 +557,11 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     // The pågående arbeten register holds the method and each uppdrag's
     // kind and measure: when it states uppdrag for the balansdag the
     // principle is read from it and nothing is asked (one source per
-    // answer). Without it, pågående arbete in the balance sheet asks.
+    // answer). Without it, pågående arbete in the books or the register's
+    // year asks.
     applicability: (ctx) => (ctx.facts.contractRevenue || ctx.facts.contractsInProgress !== 0 ? 'applies' : 'not_applicable'),
     satisfiedByFacts: (ctx) => Boolean(ctx.facts.contractRevenue),
-    hint: () => 'Balansräkningen har pågående arbete för annans räkning.',
+    hint: () => 'Bokföringen eller registret över pågående arbeten har pågående uppdrag.',
     render: (ctx, answer) => {
       const runningAccountStated = runningAccountRevenueStated(ctx)
       if (ctx.facts.contractRevenue) return contractPrincipleFromRegister(ctx.facts.contractRevenue, runningAccountStated)
@@ -839,24 +840,14 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
   {
     id: 'pr.ovriga_principer',
     code: 'AR-K3-PRINCIPLES-OTHER',
-    title: 'Leasing, skatter och finansiella instrument',
-    sources: [
-      'K3 8.3 andra stycket',
-      'K3 20.29',
-      'K3 29.3',
-      'K3 29.4',
-      'K3 29.9',
-      'K3 29.37',
-      'K3 11.13',
-      'K3 11.24',
-      'ÅRL 4 kap. 9 §',
-    ],
+    title: 'Skatter och finansiella instrument',
+    sources: ['K3 8.3 andra stycket', 'K3 29.3', 'K3 29.4', 'K3 29.9', 'K3 29.37', 'K3 11.13', 'K3 11.24', 'ÅRL 4 kap. 9 §'],
     frameworks: K3,
     sizes: ALL_SIZES,
     placement: 'principles',
     producer: 'generated',
     existing:
-      'Not 1 (buildK3RedovisningsPrinciper: leasing enligt 20.29, aktuell och uppskjuten skatt, de finansiella instrument bokföringen har enligt kapitel 11)',
+      'Not 1 (buildK3RedovisningsPrinciper: aktuell och uppskjuten skatt, de finansiella instrument bokföringen har enligt kapitel 11)',
     applicability: () => 'applies',
     missingMessage: 'Redovisningsprinciperna saknas.',
   },
