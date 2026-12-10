@@ -56,7 +56,8 @@ function run(overrides: Partial<Ink3EngineInput> = {}) {
     preClosingRows: tb(PRE_CLOSING),
     closingAccount: '2069',
     fonder: [],
-    closingYear: 2026,
+    periodStart: '2026-01-01',
+    periodEnd: '2026-12-31',
     isClosed: true,
     hasLinkedClosingEntry: true,
     ...overrides,
@@ -209,11 +210,35 @@ describe('INK3S', () => {
     expect(field(r, '8688')).toMatchObject({ value: 2_550, computed: 2_550, source: 'computed', needsInput: false })
   })
 
+  it.each([
+    ['an 18-month first year', '2025-07-01', '2026-12-31', 3_825, /18 månader/],
+    ['a 6-month last year', '2026-07-01', '2026-12-31', 1_275, /6 månader/],
+    ['a brutet 12-month year', '2025-07-01', '2026-06-30', 2_550, null],
+  ])('adjusts 7.5a for %s (IL 30 kap. 6 a § andra stycket)', (_name, periodStart, periodEnd, expected, warning) => {
+    const fonder: ExistingFond[] = [
+      { account_number: '2125', cohort_year: 2025, balance: 100_000, opening_balance: 100_000, must_return_this_year: false },
+    ]
+    const r = run({ inputs: CLASSIFIED, fonder, periodStart, periodEnd })
+    // 100 000 kr x the rate of the year the räkenskapsår ends in (2026: 2,55 %) x months / 12.
+    expect(field(r, '8688')).toMatchObject({ value: expected, source: 'computed', needsInput: false })
+    if (warning) expect(r.warnings.join(' ')).toMatch(warning)
+    else expect(r.warnings.join(' ')).not.toMatch(/justerad/)
+  })
+
+  it('leaves 7.5a to the user for a year that does not start and end on a month boundary', () => {
+    const fonder: ExistingFond[] = [
+      { account_number: '2125', cohort_year: 2025, balance: 100_000, opening_balance: 100_000, must_return_this_year: false },
+    ]
+    const r = run({ inputs: CLASSIFIED, fonder, periodStart: '2026-01-15', periodEnd: '2026-12-31' })
+    expect(field(r, '8688')).toMatchObject({ value: null, needsInput: true, needsInputReason: 'not_computable' })
+    expect(r.warnings.join(' ')).toMatch(/första dagen i en månad/)
+  })
+
   it('asks for 7.5a when the year has no rate, and for 7.5c when a fond was returned', () => {
     const fonder: ExistingFond[] = [
       { account_number: '2120', cohort_year: 2020, balance: 0, opening_balance: 10_000, must_return_this_year: true },
     ]
-    const r = run({ fonder, closingYear: 2031 })
+    const r = run({ fonder, periodStart: '2031-01-01', periodEnd: '2031-12-31' })
     expect(field(r, '8688')).toMatchObject({ value: null, needsInput: true, needsInputReason: 'not_computable' })
     expect(r.warnings.join(' ')).toMatch(/7\.5a/)
     expect(r.warnings.join(' ')).toMatch(/7\.5c/)
@@ -321,8 +346,8 @@ describe('INK3 on the 2025P4 edition', () => {
       { account_number: '2124', cohort_year: 2024, balance: 100_000, opening_balance: 100_000, must_return_this_year: false },
     ]
     // A räkenskapsår ending in 2025 (2025P4): SLR 2024-11-30 = 1,96 %.
-    expect(field(run({ table: table2025P4, inputs, fonder, closingYear: 2025 }), '8688').value).toBe(1_960)
+    expect(field(run({ table: table2025P4, inputs, fonder, periodStart: '2025-01-01', periodEnd: '2025-12-31' }), '8688').value).toBe(1_960)
     // One ending in 2026 before September (2026P1-2026P3): 2,55 %.
-    expect(field(run({ table: table2025P4, inputs, fonder, closingYear: 2026 }), '8688').value).toBe(2_550)
+    expect(field(run({ table: table2025P4, inputs, fonder, periodStart: '2025-07-01', periodEnd: '2026-06-30' }), '8688').value).toBe(2_550)
   })
 })

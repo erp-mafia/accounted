@@ -58,7 +58,7 @@ const PERIODISERINGSFOND_MAPPING = INK2R_ACCOUNT_MAPPINGS.find((m) => m.sruCode 
 const LEFT_OUT = `Räkna ut schablonintäkten själv: SRU-filen saknar punkt 4.6a, och punkt 4.15/4.16 och 1.1/1.2 här är utan den. ${fileInEtjanstInstead('schablonintäkten i punkt 4.6a')}`
 
 /** The current wording of IL 30 kap. 6 a § applies to years starting from here (SFS 2018:1206). */
-const FIRST_START_OF_CURRENT_RULE = '2019-01-01'
+export const FIRST_START_OF_CURRENT_RULE = '2019-01-01'
 
 /** BFL 3 kap. 3 §: a räkenskapsår is at most eighteen months. */
 const MAX_MONTHS = 18
@@ -86,8 +86,9 @@ export function wholeMonthsInTaxYear(periodStart: string, periodEnd: string): nu
 /**
  * base x rate x months / 12 in whole kronor, öre dropped. Integer math in öre
  * and basis points, so no float product can land just under a whole krona.
+ * Shared with INK3S 7.5a (lib/reports/ink3), the same rule for a förening.
  */
-function schablonintaktWholeKronor(base: number, rate: number, months: number): number {
+export function schablonintaktWholeKronor(base: number, rate: number, months: number): number {
   const baseOre = Math.round(base * 100)
   const rateBasisPoints = Math.round(rate * 10_000)
   // öre x (basis points / 10 000) x (months / 12) / 100 öre per krona.

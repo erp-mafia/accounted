@@ -1,6 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
-import { sumOre, truncateToWholeKronor, wholeKronaPercentage } from '@/lib/money'
+import { sumOre, truncateToWholeKronor } from '@/lib/money'
+import {
+  FIRST_START_OF_CURRENT_RULE,
+  schablonintaktWholeKronor,
+  wholeMonthsInTaxYear,
+} from '@/lib/reports/ink2/schablonintakt'
 import {
   SIGN_RECLASSIFICATION_RULES,
   selectReclassifiedAccounts,
@@ -146,8 +151,12 @@ export interface Ink3EngineInput {
   closingAccount: string
   /** Periodiseringsfonder with their opening balances, for 7.5a. */
   fonder: ExistingFond[]
-  /** The calendar year the räkenskapsår ends in: keys the schablonintäkt rate. */
-  closingYear: number
+  /**
+   * The räkenskapsår, YYYY-MM-DD. The year it ends in keys the schablonintäkt
+   * rate; its length in months adjusts the schablonintäkt (IL 30 kap. 6 a §).
+   */
+  periodStart: string
+  periodEnd: string
   isClosed: boolean
   hasLinkedClosingEntry: boolean
 }
@@ -328,17 +337,40 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
   const taxableTwins = new Set([...layout.taxableTwin.values()].filter((c): c is string => c !== null))
   const bookCodes = new Set([...layout.assetCodes, ...layout.equityLiabilityCodes, ...layout.incomeStatement.map((r) => r.code)])
 
-  // 7.5a: schablonintäkt on the fonder at the start of the year.
+  // 7.5a: schablonintäkt on the fonder at the start of the year, "justeras i
+  // motsvarande mån" for a year longer or shorter than twelve months (IL 30
+  // kap. 6 a § andra stycket). The rate, the whole-month count and the
+  // arithmetic are INK2S 4.6a's (lib/reports/ink2/schablonintakt.ts), with
+  // its fail-closed cases: the ruta waits for the user's figure instead.
   let schablon: number | null
+  const closingYear = parseInt(input.periodEnd.slice(0, 4), 10)
+  const base = sumOre(input.fonder.map((f) => Math.max(0, f.opening_balance)))
+  const months = wholeMonthsInTaxYear(input.periodStart, input.periodEnd)
   try {
-    const rate = resolveSchablonintaktRate(input.closingYear, input.fonder)
-    const base = sumOre(input.fonder.map((f) => Math.max(0, f.opening_balance)))
-    schablon = rate === 0 ? 0 : wholeKronaPercentage(base, rate * 100)
+    const rate = resolveSchablonintaktRate(closingYear, input.fonder)
+    if (rate === 0) {
+      schablon = 0
+    } else if (months === null) {
+      schablon = null
+      warnings.push(
+        'Schablonintäkten på periodiseringsfonder räknas bara ut när räkenskapsåret börjar den första dagen i en månad, slutar den sista dagen i en månad och är högst 18 månader. Ange beloppet i ruta 7.5a själv.',
+      )
+    } else if (input.periodStart < FIRST_START_OF_CURRENT_RULE) {
+      schablon = null
+      warnings.push('Schablonintäkten räknas inte ut för räkenskapsår som började före 2019. Ange beloppet i ruta 7.5a själv.')
+    } else {
+      schablon = schablonintaktWholeKronor(base, rate, months)
+      if (months !== 12 && schablon > 0) {
+        warnings.push(
+          `Schablonintäkten i ruta 7.5a är justerad för ett räkenskapsår på ${months} månader (${months}/12 av helårsbeloppet). Kontrollera beloppet.`,
+        )
+      }
+    }
   } catch (err) {
     if (!(err instanceof SchablonintaktRateNotConfiguredError)) throw err
     schablon = null
     warnings.push(
-      `Räntesatsen för schablonintäkt på periodiseringsfonder för ${input.closingYear} är inte inlagd. Ange beloppet i ruta 7.5a själv.`,
+      `Räntesatsen för schablonintäkt på periodiseringsfonder för ${closingYear} är inte inlagd. Ange beloppet i ruta 7.5a själv.`,
     )
   }
   if (input.fonder.some((f) => f.balance < f.opening_balance - 0.005)) {
@@ -564,7 +596,8 @@ export async function generateInk3Underlag(
     preClosingRows: preClosing.rows,
     closingAccount: resultClosingAccounts(entityType).closing,
     fonder,
-    closingYear: parseInt((period.period_end as string).slice(0, 4), 10),
+    periodStart: period.period_start as string,
+    periodEnd: period.period_end as string,
     isClosed: Boolean(period.is_closed),
     hasLinkedClosingEntry: Boolean(period.closing_entry_id),
   })
