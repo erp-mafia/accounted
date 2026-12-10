@@ -16349,6 +16349,10 @@
     "open_ink2": "Inkomstdeklaration (INK2)",
     "open_ne": "NE-bilaga"
   },
+  "yearEndClosedYears": {
+    "title": "Stängda räkenskapsår",
+    "dates": "{start} till {end}"
+  },
   "efDeclaration": {
     "pension_premiums_label": "Egna pensionspremier och inbetalning på pensionssparkonto (R38)",
     "pension_premiums_help": "Bokförs som eget uttag. Förs även till Inkomstdeklaration 1 punkt 10.6. Inte vid passiv näringsverksamhet.",
