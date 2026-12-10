@@ -187,7 +187,7 @@ describe('loadK3TransitionForYear: the transition as a year\'s årsredovisning r
         data: transitionRow({
           committed_at: '2026-02-01T00:00:00Z',
           journal_entry_id: 'je-k3',
-          journal_entry: { status: 'posted' },
+          journal_entry: { status: 'posted', entry_date: PERIOD.period_start },
           deferred_tax_relief: true,
           relief_rules: ['35.22'],
           changed_principles: 'Byggnader skrivs av per komponent.',
@@ -200,9 +200,38 @@ describe('loadK3TransitionForYear: the transition as a year\'s årsredovisning r
       year_name: null,
       committed: true,
       journal_entry_id: 'je-k3',
+      voucher_date: PERIOD.period_start,
+      transition_date: PERIOD.period_start,
       deferred_tax_relief: true,
       relief_rules: ['35.22'],
       changed_principles: 'Byggnader skrivs av per komponent.',
+    })
+  })
+
+  it('reads the date its voucher carries now, against the transition date, the first day of the year (K3 35.7)', async () => {
+    // An inline rättelse of the voucher's date moved it to the middle of the year.
+    enqueueMany([
+      {
+        data: transitionRow({
+          committed_at: '2026-02-01T00:00:00Z',
+          journal_entry_id: 'je-k3',
+          journal_entry: { status: 'posted', entry_date: '2026-07-01' },
+        }),
+      },
+    ])
+    expect(await loadK3TransitionForYear(supabase as never, 'company-1', YEAR)).toMatchObject({
+      committed: true,
+      voucher_date: '2026-07-01',
+      transition_date: PERIOD.period_start,
+    })
+    // Committed with nothing to book: no voucher, no date of its own.
+    reset()
+    enqueueMany([{ data: transitionRow({ committed_at: '2026-02-01T00:00:00Z', journal_entry_id: null }) }])
+    expect(await loadK3TransitionForYear(supabase as never, 'company-1', YEAR)).toMatchObject({
+      committed: true,
+      journal_entry_id: null,
+      voucher_date: null,
+      transition_date: PERIOD.period_start,
     })
   })
 
@@ -229,6 +258,7 @@ describe('loadK3TransitionForYear: the transition as a year\'s årsredovisning r
       year_name: '2024',
       committed: true,
       journal_entry_id: null,
+      transition_date: '2024-01-01',
     })
     reset()
     const later = { ...PERIOD, id: 'period-2027', name: '2027', period_start: '2027-01-01', period_end: '2027-12-31' }

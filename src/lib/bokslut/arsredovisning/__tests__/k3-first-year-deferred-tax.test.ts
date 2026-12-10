@@ -51,7 +51,7 @@ function transitionRow(relief: boolean) {
           journal_entry_id: TRANSITION.id,
           opening_deferred_tax: 20_600,
           deferred_tax_items: [{ kind: 'manual', label: 'Byggnad', carrying_amount: 1_100_000, tax_value: 1_000_000, temporary_difference: 100_000, tax_rate: 0.206, deferred_tax: 20_600 }],
-          journal_entry: { status: 'posted' },
+          journal_entry: { status: 'posted', entry_date: FY2026.period_start },
         }),
   }
 }
@@ -131,7 +131,10 @@ async function scopeIssues(supabase: ReturnType<typeof books>, skatteskuld: numb
       firstYear: 'after_k2',
       temporaryDifferenceHints: [],
       deferredTax,
-      transition: { this_year: true, earlier: false, year_name: null, committed: true, deferred_tax_relief: relief },
+      transition: {
+        this_year: true, earlier: false, year_name: null, committed: true, journal_entry_id: relief ? null : TRANSITION.id,
+        voucher_date: relief ? null : FY2026.period_start, transition_date: FY2026.period_start, deferred_tax_relief: relief,
+      },
     },
   })
   return { deferredTax, issues }

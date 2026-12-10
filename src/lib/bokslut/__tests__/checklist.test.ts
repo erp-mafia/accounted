@@ -154,7 +154,10 @@ describe('K3 steps', () => {
       const list = await buildBokslutChecklist(supabase as never, COMPANY, USER, 'fy-2026', { readiness: null })
       return list!.items.find((i) => i.key === 'k3_transition')!
     }
-    const booked = { this_year: true, earlier: false, year_name: null, committed: true, journal_entry_id: 'je-1', deferred_tax_relief: false, relief_rules: [], changed_principles: '' }
+    const booked = {
+      this_year: true, earlier: false, year_name: null, committed: true, journal_entry_id: 'je-1', voucher_date: '2026-01-01', transition_date: '2026-01-01',
+      deferred_tax_relief: false, relief_rules: [], changed_principles: '',
+    }
 
     expect(await build({ firstYear: 'after_k2', transition: null, issue: k3TransitionIssue(null) })).toMatchObject({ auto_state: 'open', effective_state: 'open' })
     expect(await build({ firstYear: 'after_k2', transition: booked, issue: k3TransitionIssue(booked) })).toMatchObject({ auto_state: 'done', effective_state: 'done' })

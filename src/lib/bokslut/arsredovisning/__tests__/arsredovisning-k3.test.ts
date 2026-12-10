@@ -54,6 +54,7 @@ import { CashFlowTaxAllocationError } from '@/lib/reports/cash-flow-tax'
 import { listAssets } from '@/lib/bokslut/assets/asset-service'
 import { k3NoteOrder } from '../k3-note-order'
 import { TRANSITION_DESCRIPTION } from '@/lib/bokslut/k3-transition/transition'
+import { k3TransitionIssue } from '../eligibility'
 import type { TrialBalanceRowLike } from '@/lib/bokslut/ixbrl/k2-mapper'
 import { CURRENT, PREVIOUS } from '@/lib/bokslut/ixbrl/__tests__/fixtures'
 import type { TrialBalanceRow } from '@/types'
@@ -3454,7 +3455,7 @@ describe('buildArsredovisningData: comparison year never closed in the books (cr
       opening_deferred_tax: 2_575,
       deferred_tax_items: [{ kind: 'manual', label: 'Pågående arbeten', carrying_amount: 12_500, tax_value: 0, temporary_difference: 12_500, tax_rate: 0.206, deferred_tax: 2_575 }],
       committed_at: '2025-02-01T00:00:00Z',
-      journal_entry: { status: 'posted' },
+      journal_entry: { status: 'posted', entry_date: '2025-01-01' },
     }
     const build = (k3Transition: Record<string, unknown> | null, accountingFramework: 'k2' | 'k3' = 'k3') =>
       buildArsredovisningReport(
@@ -3482,15 +3483,42 @@ describe('buildArsredovisningData: comparison year never closed in the books (cr
       year_name: null,
       committed: true,
       journal_entry_id: 'je-k3',
+      voucher_date: '2025-01-01',
+      transition_date: '2025-01-01',
       deferred_tax_relief: false,
       relief_rules: ['35.22'],
       changed_principles: 'Byggnader skrivs av per komponent.',
     })
+    expect(k3TransitionIssue(read.k3!.facts.transition)).toBeNull()
 
     // A K2 report reads no transition: the verifikat reads as it did.
     const k2 = await build(row, 'k2')
     expect(k2.k3 ?? null).toBeNull()
     expect(k2.data.equity_specification!.current.posts.some((post) => 'andrad_redovisningsprincip' in post.movements)).toBe(false)
+
+    // Its voucher moved to 1 July by an inline rättelse of its date: no
+    // adjustment of the opening balance, and the year waits for a storno and
+    // the transition booked again (K3 35.7 andra stycket, 35.11).
+    const movedVoucher = { ...transitionVoucher, entry_date: '2025-07-01' }
+    const moved = await buildArsredovisningReport(
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      makeSupabase({
+        accountingFramework: 'k3',
+        previousPeriodId: 'fp0',
+        equityEntries: [...EQUITY_ENTRIES, movedVoucher],
+        k3Transition: { ...row, journal_entry: { status: 'posted', entry_date: '2025-07-01' } },
+      }),
+      'co1',
+      'fp1',
+    )
+    const movedSpec = moved.data.equity_specification!
+    expect(movedSpec.current.unclassified.map((entry) => entry.journal_entry_id)).toEqual(['je-k3'])
+    expect(movedSpec.current.posts.some((post) => 'andrad_redovisningsprincip' in post.movements)).toBe(false)
+    expect(moved.k3?.facts.transition).toMatchObject({ committed: true, voucher_date: '2025-07-01', transition_date: '2025-01-01' })
+    const waits = k3TransitionIssue(moved.k3!.facts.transition)
+    expect(waits).toMatchObject({ code: 'AR-K3-TRANSITION-MISSING', severity: 'error', section: 'scope' })
+    expect(waits?.message).toMatch(/verifikat daterat 2025-07-01, men övergången görs per räkenskapsårets första dag, 2025-01-01 \(K3 punkt 35\.7 andra stycket\)/)
+    expect(waits?.remediation).toBe('Vänd verifikatet med storno och bokför sedan övergången på nytt i bokslutet, steg Kontroll.')
   })
 
   it('K3: reads a transition reversed and booked again as one change of principle, its first voucher and that storno netting to nothing (K3 35.11)', async () => {
@@ -3534,7 +3562,7 @@ describe('buildArsredovisningData: comparison year never closed in the books (cr
       opening_deferred_tax: 2_575,
       deferred_tax_items: [{ kind: 'manual', label: 'Pågående arbeten', carrying_amount: 12_500, tax_value: 0, temporary_difference: 12_500, tax_rate: 0.206, deferred_tax: 2_575 }],
       committed_at: '2025-03-01T00:00:00Z',
-      journal_entry: { status: 'posted' },
+      journal_entry: { status: 'posted', entry_date: '2025-01-01' },
     }
     const report = await buildArsredovisningReport(
       // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient

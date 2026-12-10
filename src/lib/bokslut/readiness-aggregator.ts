@@ -311,8 +311,9 @@ async function startPeriodChecks(
       if (!(await openK3YearRead)) return null
       const { transition, issue } = await loadK3FirstYearTransition(supabase, companyId, period)
       if (issue?.code !== 'AR-K3-TRANSITION-MISSING') return null
-      // Made on another year: how to move it is the årsredovisning's remediation.
-      const moveIt = transition && !transition.this_year ? issue.remediation : null
+      // Made on another year, or booked with a voucher dated another day than
+      // the transition date: how to put it right is the årsredovisning's remediation.
+      const moveIt = transition && (!transition.this_year || transition.committed) ? issue.remediation : null
       return {
         code: 'k3_transition_missing',
         severity: 'warning',

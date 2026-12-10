@@ -170,7 +170,10 @@ export interface K3ScopeInput {
    * (facts.ts transition); null when none is started. Absent reads as none,
    * so a first K3 year after K2 fails closed.
    */
-  transition?: Pick<K3TransitionForYear, 'this_year' | 'earlier' | 'year_name' | 'committed' | 'deferred_tax_relief'> | null
+  transition?: Pick<
+    K3TransitionForYear,
+    'this_year' | 'earlier' | 'year_name' | 'committed' | 'journal_entry_id' | 'voucher_date' | 'transition_date' | 'deferred_tax_relief'
+  > | null
 }
 
 export interface EvaluateAnnualReportEligibilityInput {
@@ -223,6 +226,11 @@ const PREVIOUS_YEAR_WITHOUT_FIGURES: Record<'missing' | PreviousYearGap, { reaso
  * states (35.31, 35.33). Not started, not booked (a storno of its voucher
  * opens it again) or made on another year, the year waits for it
  * (AR-K3-TRANSITION-MISSING); it is made in the bokslut's Kontroll step.
+ * Booked, its voucher counts only on the transition date: one dated another
+ * day since (an inline rättelse of its date) is no adjustment of the
+ * opening balance (35.11), and the year waits for it to be reversed and the
+ * transition booked again. One committed with nothing to book has no
+ * voucher, and stands.
  * A transition committed on an earlier year means the company went back to
  * K2 and now applies K3 again (35.1 andra stycket), which Accounted does not
  * support: the transition is made once per company (k3_transitions).
@@ -232,9 +240,22 @@ const PREVIOUS_YEAR_WITHOUT_FIGURES: Record<'missing' | PreviousYearGap, { reaso
  * bokslut warns on it before the close (k3-first-year.ts).
  */
 export function k3TransitionIssue(
-  transition: Pick<K3TransitionForYear, 'this_year' | 'earlier' | 'year_name' | 'committed'> | null | undefined,
+  transition:
+    | Pick<K3TransitionForYear, 'this_year' | 'earlier' | 'year_name' | 'committed' | 'journal_entry_id' | 'voucher_date' | 'transition_date'>
+    | null
+    | undefined,
 ): AnnualReportComplianceIssue | null {
-  if (transition?.this_year && transition.committed) return null
+  const firstYear = 'Föregående räkenskapsår upprättades enligt K2, så det här är första året bolaget tillämpar K3.'
+  if (transition?.this_year && transition.committed) {
+    if (transition.journal_entry_id === null || transition.voucher_date === transition.transition_date) return null
+    const dated = transition.voucher_date ? ` daterat ${transition.voucher_date}` : ''
+    const firstDay = transition.transition_date ? `, ${transition.transition_date}` : ''
+    return issue(
+      'AR-K3-TRANSITION-MISSING',
+      `${firstYear} Övergången till K3 (K3 kapitel 35) är bokförd med ett verifikat${dated}, men övergången görs per räkenskapsårets första dag${firstDay} (K3 punkt 35.7 andra stycket). Ett verifikat med ett annat datum redovisas inte som en justering av ingående balans.`,
+      'Vänd verifikatet med storno och bokför sedan övergången på nytt i bokslutet, steg Kontroll.',
+    )
+  }
   const otherYear = transition?.year_name ? `räkenskapsåret ${transition.year_name}` : 'ett annat räkenskapsår'
   if (transition && !transition.this_year && transition.earlier && transition.committed) {
     return issue(
@@ -243,7 +264,6 @@ export function k3TransitionIssue(
       'Upprätta årsredovisningen med redovisningskonsult eller revisor.',
     )
   }
-  const firstYear = 'Föregående räkenskapsår upprättades enligt K2, så det här är första året bolaget tillämpar K3.'
   if (transition && !transition.this_year) {
     return issue(
       'AR-K3-TRANSITION-MISSING',

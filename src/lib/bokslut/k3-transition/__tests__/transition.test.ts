@@ -63,8 +63,13 @@ describe('appliedReliefRules', () => {
 })
 
 describe('isK3TransitionVoucher', () => {
-  const transition = { journal_entry_id: 'je-k3-again' }
-  const voucher = (id: string, source_type: string, description: string | null) => ({ id, source_type, description })
+  const transition = { journal_entry_id: 'je-k3-again', transition_date: '2026-01-01' }
+  const voucher = (id: string, source_type: string, description: string | null, entry_date = '2026-01-01') => ({
+    id,
+    source_type,
+    description,
+    entry_date,
+  })
 
   it('reads every voucher the transition booked: the one it records, and one booked before it and reversed since', () => {
     // Committed again after a storno, the transition records only the new voucher.
@@ -79,6 +84,14 @@ describe('isK3TransitionVoucher', () => {
     expect(isK3TransitionVoucher(voucher('je-manual', 'manual', TRANSITION_DESCRIPTION), transition)).toBe(false)
     // The storno takes the kind of what it reverses (equity-specification.ts).
     expect(isK3TransitionVoucher(voucher('je-storno', 'storno', `Storno: ${TRANSITION_DESCRIPTION}`), transition)).toBe(false)
+  })
+
+  it('reads none dated another day than the transition date, the first day of the first K3 year (K3 35.7, 35.11)', () => {
+    // An inline rättelse of the date moved it to the middle of the year.
+    expect(isK3TransitionVoucher(voucher('je-k3-again', 'system', TRANSITION_DESCRIPTION, '2026-07-01'), transition)).toBe(false)
+    expect(isK3TransitionVoucher(voucher('je-k3-first', 'system', TRANSITION_DESCRIPTION, '2026-07-01'), transition)).toBe(false)
+    // A transition whose year cannot be read has no date to hold its vouchers to.
+    expect(isK3TransitionVoucher(voucher('je-k3-again', 'system', TRANSITION_DESCRIPTION), { ...transition, transition_date: null })).toBe(false)
   })
 })
 

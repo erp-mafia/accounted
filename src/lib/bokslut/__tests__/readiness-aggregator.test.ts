@@ -786,6 +786,8 @@ describe('buildBokslutReadinessReport: the transition to K3', () => {
     year_name: null,
     committed: false,
     journal_entry_id: null,
+    voucher_date: null,
+    transition_date: '2026-01-01',
     deferred_tax_relief: false,
     relief_rules: [],
     changed_principles: '',
@@ -836,6 +838,18 @@ describe('buildBokslutReadinessReport: the transition to K3', () => {
     expect(elsewhere?.message).toMatch(/registrerad för räkenskapsåret 2026, inte för det här\. Övergången görs för det första året/)
     expect(elsewhere?.message).toMatch(/Ta bort den i det årets bokslut/)
     expect(elsewhere?.message?.endsWith('årsredovisningen enligt K3 kräver den.')).toBe(true)
+  })
+
+  it('says of a transition whose voucher is dated another day since that it is reversed and booked again', async () => {
+    k3FirstYearMock.mockResolvedValueOnce(afterK2(transition({ committed: true, journal_entry_id: 'je-k3', voucher_date: '2026-07-01' })))
+    const moved = reminderOf(await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1'))
+    expect(moved).toEqual({
+      code: 'k3_transition_missing',
+      severity: 'warning',
+      message:
+        'Föregående räkenskapsår upprättades enligt K2, så det här är första året bolaget tillämpar K3. Övergången till K3 (K3 kapitel 35) är bokförd med ett verifikat daterat 2026-07-01, men övergången görs per räkenskapsårets första dag, 2026-01-01 (K3 punkt 35.7 andra stycket). Ett verifikat med ett annat datum redovisas inte som en justering av ingående balans. Vänd verifikatet med storno och bokför sedan övergången på nytt i bokslutet, steg Kontroll. Bokför övergången innan räkenskapsåret stängs: årsredovisningen enligt K3 kräver den.',
+      href: '/bookkeeping/year-end?period=fp-1#k3-overgang',
+    })
   })
 
   it('stays silent once the transition is booked, outside a first year after K2, and on a return to K3', async () => {
@@ -923,7 +937,9 @@ describe('buildBokslutReadinessReport: the deferred tax of a K3 year', () => {
     const computedOnly: K3DeferredTaxState = {
       ...notComputed, balanceSheet: { liability: 0, asset: 0 }, basis: 'inputs', computed: 18_540, withoutTaxPlan: ['Kontorshuset'],
     }
-    const relief = { this_year: true, earlier: false, year_name: null, committed: true, deferred_tax_relief: true }
+    const relief = {
+      this_year: true, earlier: false, year_name: null, committed: true, journal_entry_id: null, voucher_date: null, transition_date: '2026-01-01', deferred_tax_relief: true,
+    }
     const refusals = k3DeferredTaxIssues({ has_other_temporary_differences: true }, { deferredTax: computedOnly, temporaryDifferenceHints: [], transition: relief })
     expect(refusals.map((refusal) => refusal.code)).toEqual(['AR-K3-DEFERRED-TAX-RELIEF-UNSUPPORTED'])
     const [outside] = refusals

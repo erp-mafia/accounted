@@ -342,6 +342,8 @@ describe('the K3 disclosure matrix', () => {
       year_name: null,
       committed: true,
       journal_entry_id: 'je-k3',
+      voucher_date: '2026-01-01',
+      transition_date: '2026-01-01',
       deferred_tax_relief: false,
       relief_rules: [],
       changed_principles: '  Byggnader skrivs av per komponent.  ',

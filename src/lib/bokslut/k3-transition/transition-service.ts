@@ -80,26 +80,31 @@ export interface K3TransitionState {
   assets: TransitionSplitCandidate[]
 }
 
+type StoredVoucher = { status: string; entry_date?: string | null }
+
 type StoredRow = Omit<K3TransitionRow, 'opening_deferred_tax'> & {
   opening_deferred_tax: number | string
-  journal_entry: { status: string } | { status: string }[] | null
+  journal_entry: StoredVoucher | StoredVoucher[] | null
+}
+
+function storedVoucher(row: StoredRow): StoredVoucher | null {
+  return (Array.isArray(row.journal_entry) ? row.journal_entry[0] : row.journal_entry) ?? null
 }
 
 function isCommitted(row: StoredRow): boolean {
   if (!row.committed_at) return false
   if (!row.journal_entry_id) return true
-  const entry = Array.isArray(row.journal_entry) ? row.journal_entry[0] : row.journal_entry
-  return entry?.status === 'posted'
+  return storedVoucher(row)?.status === 'posted'
 }
 
 async function loadRow(
   supabase: SupabaseClient,
   companyId: string,
-): Promise<{ row: K3TransitionRow; committed: boolean } | null> {
+): Promise<{ row: K3TransitionRow; committed: boolean; voucherDate: string | null } | null> {
   const { data, error } = await supabase
     .from('k3_transitions')
     .select(
-      'id, fiscal_period_id, deferred_tax_relief, relief_rules, changed_principles, journal_entry_id, opening_deferred_tax, deferred_tax_items, committed_at, journal_entry:journal_entries!k3_transitions_journal_entry_id_fkey(status)',
+      'id, fiscal_period_id, deferred_tax_relief, relief_rules, changed_principles, journal_entry_id, opening_deferred_tax, deferred_tax_items, committed_at, journal_entry:journal_entries!k3_transitions_journal_entry_id_fkey(status, entry_date)',
     )
     .eq('company_id', companyId)
     .maybeSingle()
@@ -115,6 +120,7 @@ async function loadRow(
       deferred_tax_items: Array.isArray(rest.deferred_tax_items) ? rest.deferred_tax_items : [],
     },
     committed: isCommitted(stored),
+    voucherDate: stored.journal_entry_id ? storedVoucher(stored)?.entry_date ?? null : null,
   }
 }
 
@@ -159,6 +165,14 @@ export interface K3TransitionForYear {
   committed: boolean
   /** Its voucher, posted or reversed since (null: none booked). */
   journal_entry_id: string | null
+  /** The date its voucher carries now (null: none booked). */
+  voucher_date: string | null
+  /**
+   * The transition date: the first day of its first K3 year (35.7 andra
+   * stycket), the day its vouchers are booked on. Null when that year
+   * cannot be read.
+   */
+  transition_date: string | null
   /** The 35.27 relief: no deferred tax in the opening balance. */
   deferred_tax_relief: boolean
   /** The other relief rules applied (35.31). */
@@ -175,7 +189,7 @@ export async function loadK3TransitionForYear(
 ): Promise<K3TransitionForYear | null> {
   const loaded = await loadRow(supabase, companyId)
   if (!loaded) return null
-  const { row, committed } = loaded
+  const { row, committed, voucherDate } = loaded
   const thisYear = row.fiscal_period_id === year.id
   const period = thisYear ? null : await loadPeriod(supabase, companyId, row.fiscal_period_id)
   return {
@@ -184,6 +198,8 @@ export async function loadK3TransitionForYear(
     year_name: period?.name ?? null,
     committed,
     journal_entry_id: row.journal_entry_id,
+    voucher_date: voucherDate,
+    transition_date: thisYear ? year.period_start : period?.period_start ?? null,
     deferred_tax_relief: row.deferred_tax_relief,
     relief_rules: row.relief_rules,
     changed_principles: row.changed_principles,

@@ -120,11 +120,19 @@ export const TRANSITION_DESCRIPTION = 'Övergång till K3 (BFNAR 2012:1 kap. 35)
  * reverses (equity-specification.ts), so the pair nets to nothing. A
  * description changed since by an inline rättelse is not recognised: that
  * voucher is left for the person to classify (AR-K3-EQUITY-UNCLASSIFIED).
+ *
+ * Only on the transition date: the differences go against equity in the
+ * opening balance (35.11), as of the first day of the first K3 year (35.7
+ * andra stycket), the day the transition books them on. A voucher dated
+ * another day since (an inline rättelse of its date) is not read as the
+ * transition, and the year waits for it to be reversed and the transition
+ * booked again (eligibility.ts, k3TransitionIssue).
  */
 export function isK3TransitionVoucher(
-  entry: { id: string; source_type: string | null; description: string | null },
-  transition: { journal_entry_id: string | null },
+  entry: { id: string; source_type: string | null; description: string | null; entry_date: string },
+  transition: { journal_entry_id: string | null; transition_date: string | null },
 ): boolean {
+  if (entry.entry_date !== transition.transition_date) return false
   return entry.id === transition.journal_entry_id
     || (entry.source_type === 'system' && entry.description === TRANSITION_DESCRIPTION)
 }

@@ -359,10 +359,12 @@ describe('a K3 check that finds the year outside what the K3 document covers', (
     // year (a return to K3 after K2).
     const transitions: Transition[] = [
       null,
-      { this_year: true, earlier: false, year_name: null, committed: false, deferred_tax_relief: false },
-      { this_year: true, earlier: false, year_name: null, committed: true, deferred_tax_relief: false },
-      { this_year: true, earlier: false, year_name: null, committed: true, deferred_tax_relief: true },
-      { this_year: false, earlier: true, year_name: '2023', committed: true, deferred_tax_relief: false },
+      { this_year: true, earlier: false, year_name: null, committed: false, journal_entry_id: null, voucher_date: null, transition_date: '2026-01-01', deferred_tax_relief: false },
+      { this_year: true, earlier: false, year_name: null, committed: true, journal_entry_id: 'je-k3', voucher_date: '2026-01-01', transition_date: '2026-01-01', deferred_tax_relief: false },
+      { this_year: true, earlier: false, year_name: null, committed: true, journal_entry_id: 'je-k3', voucher_date: '2026-01-01', transition_date: '2026-01-01', deferred_tax_relief: true },
+      // Booked, its voucher dated another day since: put right in Accounted.
+      { this_year: true, earlier: false, year_name: null, committed: true, journal_entry_id: 'je-k3', voucher_date: '2026-07-01', transition_date: '2026-01-01', deferred_tax_relief: false },
+      { this_year: false, earlier: true, year_name: '2023', committed: true, journal_entry_id: 'je-k3', voucher_date: '2023-01-01', transition_date: '2023-01-01', deferred_tax_relief: false },
     ]
     const inputs = profiles.map((profile) => year(profile, sizes[0], 'not_first', noDeferredTax))
     for (const metrics of sizes) {
