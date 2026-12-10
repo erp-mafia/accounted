@@ -147,9 +147,11 @@ export const K2_KONCESSIONER_SPLIT_POST: FixedAssetNotePost = 'BalanseradeUtgift
  * replaces that placement of its amounts for every K2 year
  * (carriedIntoK3Year), so it includes what the register placed, and it
  * holds for the year that states it and the years after, until a later
- * year states it again; 0 is a statement too (k2KoncessionerSplit). For
- * each K2 year the part on 1010-1019 lies between 0 and what the year
- * stated (k2KoncessionerSplitOutside).
+ * year states it again; 0 is a statement too (k2KoncessionerSplit). A
+ * nonzero row with no K2 year's omräkningsdifferens to split is refused
+ * (k2KoncessionerSplitWithoutK2Amounts); one that places the amounts wrong
+ * shows in each post's tie to its books, or in its parts when its value
+ * still ties (fixedAssetGrossOpeningDifferences).
  */
 export const K2_KONCESSIONER_SPLIT_ROWS = ['k2.cost.omrakningsdifferenser', 'k2.depreciation.omrakningsdifferenser'] as const
 
@@ -450,12 +452,8 @@ export interface K2KoncessionerTranslation {
   stated: StatedTranslation
   /** What the register placed of it, per K3 post: the rows no split row states. */
   placed: Partial<Record<FixedAssetNotePost, StatedTranslation>>
-  /**
-   * What a split row can hold: for each K2 year the part on 1010-1019 lies
-   * between 0 and what the year stated, so the row lies between the sums of
-   * those bounds (k2KoncessionerSplitOutside).
-   */
-  range: Record<keyof StatedTranslation, { low: number; high: number }>
+  /** How many K2 years stated an omräkningsdifferens there: with none, a split row has nothing to split. */
+  years: number
 }
 
 /** The split rows that hold for a K3 year (k2KoncessionerSplit): a row no year states is absent. */
@@ -499,9 +497,10 @@ export function k2KoncessionerSplit(
  * placement of its amounts for every K2 year, one rule for all of them:
  * that part of all K2 years' rows on koncessioner lands on balanserade
  * utgifter, the rest on koncessioner. `fromK2` gives the total, what the
- * register placed of it, which a split row must account for too, and what
- * a split row can hold. A K2 year's rows on the K3-only post, stored while
- * the year was K3, were never in its report and are not carried.
+ * register placed of it, which a split row must account for too, and how
+ * many K2 years stated such a row. A K2 year's rows on the K3-only post,
+ * stored while the year was K3, were never in its report and are not
+ * carried.
  */
 export function carriedIntoK3Year(
   earlierYears: readonly EarlierYearRows[],
@@ -515,7 +514,7 @@ export function carriedIntoK3Year(
   const stated: StatedTranslation = { cost: 0, depreciation: 0 }
   const placed: Partial<Record<FixedAssetNotePost, StatedTranslation>> = {}
   const unplaced: StatedTranslation = { cost: 0, depreciation: 0 }
-  const range: K2KoncessionerTranslation['range'] = { cost: { low: 0, high: 0 }, depreciation: { low: 0, high: 0 } }
+  let stating = 0
   const add = (sum: StatedTranslation, cost: number, depreciation: number) => {
     sum.cost = roundOre(sum.cost + cost)
     sum.depreciation = roundOre(sum.depreciation + depreciation)
@@ -541,12 +540,7 @@ export function carriedIntoK3Year(
     const depreciation = koncessioner['depreciation.omrakningsdifferenser'] ?? 0
     years.push({ ...rows, [K2_KONCESSIONER]: { ...koncessioner, ...translation(0, 0) } })
     add(stated, cost, depreciation)
-    for (const [key, amount] of [['cost', cost], ['depreciation', depreciation]] as const) {
-      range[key] = {
-        low: roundOre(range[key].low + Math.min(0, amount)),
-        high: roundOre(range[key].high + Math.max(0, amount)),
-      }
-    }
+    if (cost !== 0 || depreciation !== 0) stating += 1
     // The register places each row no split row states.
     const own = {
       cost: split.cost === undefined ? cost : 0,
@@ -572,42 +566,36 @@ export function carriedIntoK3Year(
   return {
     carried: carriedFromEarlierYears(years, K3_FIXED_ASSET_NOTE_POSTS),
     unplaced: unplaced.cost !== 0 || unplaced.depreciation !== 0 ? unplaced : null,
-    fromK2: { stated, placed, range },
+    fromK2: { stated, placed, years: stating },
   }
 }
 
-/** A split row the K2 years cannot hold (K2KoncessionerTranslation.range), with the bounds it must lie between. */
-export interface K2KoncessionerSplitOutside {
+/** A split row stated while no K2 year stated an omräkningsdifferens on koncessioner (k2KoncessionerSplitWithoutK2Amounts). */
+export interface K2KoncessionerSplitWithoutAmounts {
   row: K2KoncessionerSplitRow
-  /** The omräkningsdifferenser the row splits: 'cost' (anskaffningsvärden) or 'depreciation' (avskrivningar). */
-  of: keyof StatedTranslation
   amount: number
-  low: number
-  high: number
 }
 
 /**
- * The split rows the K2 years cannot hold: the part on 1010-1019 of what a
- * K2 year stated on koncessioner lies between 0 and what it stated, so a
- * row beyond the sum of those bounds is not that part of anything, and
- * with nothing stated only 0 is. Without this, a cost row and a
- * depreciation row that cancel in the post's value would move amounts no
- * year stated between the posts while each post still ties. The bound
- * takes a year's omräkningsdifferenser on 1010-1019 and on the other
- * accounts to go the same way, as they do for assets in one currency.
+ * The nonzero split rows when no K2 year stated an omräkningsdifferens on
+ * koncessioner: such a row places amounts no year stated, and a cost row and
+ * a depreciation row that cancel in a post's value leave each post tied to
+ * its books. With K2 amounts to split, a row is not bounded by them: a K2
+ * year's part on 1010-1019 can be larger than what it stated, or of the
+ * other sign, when its amounts on the other accounts go the other way. A
+ * row that places them wrong shows in each post's tie to its books, or in
+ * the post's parts when its value still ties
+ * (fixedAssetGrossOpeningDifferences).
  */
-export function k2KoncessionerSplitOutside(
+export function k2KoncessionerSplitWithoutK2Amounts(
   split: K2KoncessionerSplit,
-  fromK2: Pick<K2KoncessionerTranslation, 'range'>,
-): K2KoncessionerSplitOutside[] {
-  const outside: K2KoncessionerSplitOutside[] = []
-  for (const [of, row] of SPLIT_ROW_OF) {
+  fromK2: Pick<K2KoncessionerTranslation, 'years'>,
+): K2KoncessionerSplitWithoutAmounts[] {
+  if (fromK2.years > 0) return []
+  return SPLIT_ROW_OF.flatMap(([of, row]) => {
     const amount = split[of]
-    if (amount === undefined) continue
-    const { low, high } = fromK2.range[of]
-    if (amount < low || amount > high) outside.push({ row, of, amount, low, high })
-  }
-  return outside
+    return amount === undefined || amount === 0 ? [] : [{ row, amount }]
+  })
 }
 
 /** What a post's write-down accounts hold beyond the register (ledger-fixed-asset-notes.ts), positive amounts. */
@@ -954,6 +942,55 @@ export function fixedAssetOpeningCarrying(table: FixedAssetNoteTable): number {
       return sum + (block.contra ? -opening : opening)
     }, 0),
   )
+}
+
+/** What a post's accounts held at the start of the year, gross (grossOpeningsByPost in ledger-fixed-asset-notes.ts). */
+export interface GrossOpening {
+  cost: number
+  /** Null when one of the post's accounts holds avskrivningar and nedskrivningar together. */
+  depreciation: number | null
+  impairment: number | null
+  /** Avskrivningar and nedskrivningar together. */
+  contra: number
+}
+
+/** A part of a table's opening balance that differs from the books (fixedAssetGrossOpeningDifferences). */
+export interface FixedAssetGrossOpeningDifference {
+  /** 'contra': avskrivningar and nedskrivningar together, when the books cannot tell them apart. */
+  part: FixedAssetBlockKey | 'contra'
+  note: number
+  books: number
+}
+
+/**
+ * The parts of a table's opening balance that differ from the books by more
+ * than the krona the tie-out allows: anskaffningsvärden, avskrivningar and
+ * nedskrivningar, each against the post's accounts of that kind at the start
+ * of the year, or the last two together when one account holds both. A post
+ * whose opening value ties can still differ in its parts, for causes its
+ * value cannot tell apart: the note puts an amount in the wrong part (split
+ * rows that move anskaffningsvärden and avskrivningar between two posts by
+ * amounts that cancel in each), or the books hold it in another part than
+ * the note does (avskrivningar booked on the anskaffningskonto).
+ */
+export function fixedAssetGrossOpeningDifferences(
+  table: FixedAssetNoteTable,
+  books: GrossOpening,
+): FixedAssetGrossOpeningDifference[] {
+  const openingOf = (key: FixedAssetBlockKey) =>
+    table.blocks.find((block) => block.key === key)?.rows.find((row) => row.kind === 'opening')?.amount ?? 0
+  const differences: FixedAssetGrossOpeningDifference[] = []
+  const compare = (part: FixedAssetGrossOpeningDifference['part'], note: number, onBooks: number) => {
+    if (Math.abs(note - onBooks) > 1) differences.push({ part, note: roundOre(note), books: roundOre(onBooks) })
+  }
+  compare('cost', openingOf('cost'), books.cost)
+  if (books.depreciation !== null && books.impairment !== null) {
+    compare('depreciation', openingOf('depreciation'), books.depreciation)
+    compare('impairment', openingOf('impairment'), books.impairment)
+  } else {
+    compare('contra', openingOf('depreciation') + openingOf('impairment'), books.contra)
+  }
+  return differences
 }
 
 /**

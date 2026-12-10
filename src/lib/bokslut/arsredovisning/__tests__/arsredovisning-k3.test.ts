@@ -1745,7 +1745,7 @@ describe('buildArsredovisningData: write-downs in the anläggningar note (ÅRL 5
         expect(warning).toMatch(/sammanlagt anskaffningsvärden 8\s000 kr\./)
         expect(warning).toMatch(/Efter anläggningsregistret visas anskaffningsvärden 3\s000 kr på posten Balanserade utgifter för utvecklingsarbeten och liknande arbeten\./)
         expect(warning).toMatch(/För anskaffningsvärden 5\s000 kr visar anläggningsregistret inte/)
-        expect(warning).toContain('med raden k2.cost.omrakningsdifferenser och samma tecken som K2-årens rader.')
+        expect(warning).toContain('med raden k2.cost.omrakningsdifferenser, där ett positivt belopp betyder detsamma som på K2-årens rader.')
         expect(warning).toContain('Raden ersätter placeringen efter anläggningsregistret för alla K2-år')
         expect(fixedAssetErrors(unplaced)).not.toEqual([])
 
@@ -1840,19 +1840,14 @@ describe('buildArsredovisningData: write-downs in the anläggningar note (ÅRL 5
         expect(fixedAssetErrors(data)).toEqual([])
       })
 
-      it('refuses split rows the K2 years cannot hold, which no tie to the books can see, and says what to do', async () => {
+      it('refuses a split row when no K2 year stated an omräkningsdifferens to split, which no tie to the books can see, and says what to do', async () => {
         // The books hold no omräkningsdifferens and no K2 year stated one.
         const booksWithout = [ledgerRow('1012', 100_000), ledgerRow('1019', -20_000, 0, 10_000)]
         plantLedger(booksWithout, [program], YEARS)
-        const build = (rows: Record<string, Record<string, number>>, k2Rows?: Record<string, Record<string, number>>) =>
+        const build = (rows: Record<string, Record<string, number>>) =>
           buildArsredovisningData(
             // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
-            makeSupabase({
-              accountingFramework: 'k3',
-              frameworkByPeriod: { fp0: 'k2', fp1: 'k3' },
-              fixedAssetNoteRows: rows,
-              ...(k2Rows ? { fixedAssetNoteRowsByPeriod: { fp0: k2Rows } } : {}),
-            }),
+            makeSupabase({ accountingFramework: 'k3', frameworkByPeriod: { fp0: 'k2', fp1: 'k3' }, fixedAssetNoteRows: rows }),
             'co1',
             'fp1',
           )
@@ -1860,20 +1855,89 @@ describe('buildArsredovisningData: write-downs in the anläggningar note (ÅRL 5
         // Two rows that cancel in the post's value: each post still ties.
         const cancelling = await build({ [DEVELOPMENT]: { 'k2.cost.omrakningsdifferenser': 5_000, 'k2.depreciation.omrakningsdifferenser': -5_000 } })
         expect(fixedAssetErrors(cancelling)).toEqual([
-          'Anläggningsnoten: raden k2.cost.omrakningsdifferenser på posten Balanserade utgifter för utvecklingsarbeten och liknande arbeten anger 5\u00a0000 kr, men inget år som redovisades enligt K2 angav omräkningsdifferenser för anskaffningsvärden på posten Koncessioner, patent, licenser, varumärken samt liknande rättigheter. Raden fördelar bara sådana belopp: ange den med 0 för året.',
-          'Anläggningsnoten: raden k2.depreciation.omrakningsdifferenser på posten Balanserade utgifter för utvecklingsarbeten och liknande arbeten anger -5\u00a0000 kr, men inget år som redovisades enligt K2 angav omräkningsdifferenser för avskrivningar på posten Koncessioner, patent, licenser, varumärken samt liknande rättigheter. Raden fördelar bara sådana belopp: ange den med 0 för året.',
+          'Anläggningsnoten: raden k2.cost.omrakningsdifferenser på posten Balanserade utgifter för utvecklingsarbeten och liknande arbeten anger 5\u00a0000 kr, men inget år som redovisades enligt K2 angav omräkningsdifferenser på posten Koncessioner, patent, licenser, varumärken samt liknande rättigheter. Raden fördelar bara sådana belopp: ta bort den för året eller ange den med 0.',
+          'Anläggningsnoten: raden k2.depreciation.omrakningsdifferenser på posten Balanserade utgifter för utvecklingsarbeten och liknande arbeten anger -5\u00a0000 kr, men inget år som redovisades enligt K2 angav omräkningsdifferenser på posten Koncessioner, patent, licenser, varumärken samt liknande rättigheter. Raden fördelar bara sådana belopp: ta bort den för året eller ange den med 0.',
         ])
         const zero = await build({ [DEVELOPMENT]: { 'k2.cost.omrakningsdifferenser': 0, 'k2.depreciation.omrakningsdifferenser': 0 } })
         expect(fixedAssetErrors(zero)).toEqual([])
+        expect(fixedAssetWarnings(zero)).toEqual([])
+      })
 
-        // More than the K2 year stated.
-        plantLedger(programBooks, [program], YEARS)
-        const beyond = await build({ [DEVELOPMENT]: { 'k2.cost.omrakningsdifferenser': 6_000 } }, STATED_IN_K2_YEAR)
-        expect(fixedAssetErrors(beyond)).toContainEqual(
-          'Anläggningsnoten: raden k2.cost.omrakningsdifferenser på posten Balanserade utgifter för utvecklingsarbeten och liknande arbeten anger 6\u00a0000 kr. Den anger den del av K2-årens omräkningsdifferenser för anskaffningsvärden på posten Koncessioner, patent, licenser, varumärken samt liknande rättigheter som ligger på konto 1010-1019, och för varje K2-år ligger den delen mellan 0 och det året angav, sammanlagt mellan 0 kr och 5\u00a0000 kr. Rätta raden för året så att den ligger där.',
-        )
-        const within = await build({ [DEVELOPMENT]: { 'k2.cost.omrakningsdifferenser': 5_000 } }, STATED_IN_K2_YEAR)
-        expect(fixedAssetErrors(within)).toEqual([])
+      describe('split rows whose posts tie on value: the parts against the books', () => {
+        // 2024 (K2) held the program on 1012 and the licence on 1020, so the
+        // register cannot tell where its koncessioner rows belong.
+        const DEVELOPMENT = 'BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten'
+        const build = (stated: Record<string, number>, split: Record<string, number>) =>
+          buildArsredovisningData(
+            // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+            makeSupabase({
+              accountingFramework: 'k3',
+              frameworkByPeriod: { fp0: 'k2', fp1: 'k3' },
+              fixedAssetNoteRowsByPeriod: { fp0: { KoncessionerPatentLicenserVarumarkenLiknandeRattigheter: stated } },
+              fixedAssetNoteRows: { [DEVELOPMENT]: split },
+            }),
+            'co1',
+            'fp1',
+          )
+        const plain = (texts: string[]) => texts.map((text) => text.replace(/\u00a0/g, ' '))
+
+        // 2024 stated anskaffningsvärden +5 000 and avskrivningar -1 000 on
+        // koncessioner: 1012 +2 000 and 1019 400 more, the rest on 1020 and 1029.
+        const plantWithBothRows = () =>
+          plantLedger(
+            [
+              ledgerRow('1012', 102_000),
+              ledgerRow('1019', -20_400, 0, 10_000),
+              ledgerRow('1020', 103_000),
+              ledgerRow('1029', -50_600, 0, 10_000),
+            ],
+            [program, licence],
+            YEARS,
+          )
+        const STATED = { 'cost.omrakningsdifferenser': 5_000, 'depreciation.omrakningsdifferenser': -1_000 }
+
+        it('warns, without blocking, when a split ties each post on value but not its parts', async () => {
+          plantWithBothRows()
+          // 1 600 and 0: each post's value is right, its anskaffningsvärden and avskrivningar are not.
+          const data = await build(STATED, { 'k2.cost.omrakningsdifferenser': 1_600, 'k2.depreciation.omrakningsdifferenser': 0 })
+          expect(noteOf(data)?.fixedAssets?.map((table) => [table.post, table.carrying])).toEqual([
+            [DEVELOPMENT, 71_600],
+            ['KoncessionerPatentLicenserVarumarkenLiknandeRattigheter', 42_400],
+          ])
+          expect(fixedAssetErrors(data)).toEqual([])
+          const warnings = plain(fixedAssetWarnings(data))
+          expect(warnings).toHaveLength(2)
+          expect(warnings[0]).toMatch(
+            /^Anläggningsnoten för Balanserade utgifter för utvecklingsarbeten och liknande arbeten: ingående redovisat värde stämmer med bokföringen, men inte dess delar: ingående anskaffningsvärden 101 600 kr mot bokförda 102 000 kr och ingående avskrivningar 20 000 kr mot bokförda 20 400 kr\. /,
+          )
+          expect(warnings[0]).toContain('raderna k2.cost.omrakningsdifferenser och k2.depreciation.omrakningsdifferenser, och delningen kan vara fel')
+          expect(warnings[1]).toMatch(
+            /^Anläggningsnoten för Koncessioner, patent, licenser, varumärken samt liknande rättigheter: ingående redovisat värde stämmer med bokföringen, men inte dess delar: ingående anskaffningsvärden 103 400 kr mot bokförda 103 000 kr och ingående avskrivningar 51 000 kr mot bokförda 50 600 kr\. /,
+          )
+        })
+
+        it('says nothing when the split is the books\' own: 2 000 and -400', async () => {
+          plantWithBothRows()
+          const data = await build(STATED, { 'k2.cost.omrakningsdifferenser': 2_000, 'k2.depreciation.omrakningsdifferenser': -400 })
+          expect(fixedAssetErrors(data)).toEqual([])
+          expect(fixedAssetWarnings(data)).toEqual([])
+        })
+
+        it('takes a part on 1010-1019 of the other sign than the year\'s total, with no block and no warning', async () => {
+          // 2024 stated -1 000: 1012 -3 000 and 1020 +2 000.
+          plantLedger(
+            [ledgerRow('1012', 97_000), ledgerRow('1019', -20_000, 0, 10_000), ledgerRow('1020', 102_000), ledgerRow('1029', -50_000, 0, 10_000)],
+            [program, licence],
+            YEARS,
+          )
+          const data = await build({ 'cost.omrakningsdifferenser': -1_000 }, { 'k2.cost.omrakningsdifferenser': -3_000 })
+          expect(noteOf(data)?.fixedAssets?.map((table) => [table.post, table.carrying])).toEqual([
+            [DEVELOPMENT, 67_000],
+            ['KoncessionerPatentLicenserVarumarkenLiknandeRattigheter', 42_000],
+          ])
+          expect(fixedAssetErrors(data)).toEqual([])
+          expect(fixedAssetWarnings(data)).toEqual([])
+        })
       })
 
       it('does not carry rows on balanserade utgifter that a year now under K2 holds from when it was K3; a year that stayed K3 carries them', async () => {

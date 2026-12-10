@@ -60,8 +60,9 @@ import {
   fixedAssetPostTieOut,
   carriedFromEarlierYears,
   carriedIntoK3Year,
+  fixedAssetGrossOpeningDifferences,
   k2KoncessionerSplit,
-  k2KoncessionerSplitOutside,
+  k2KoncessionerSplitWithoutK2Amounts,
   statedTranslationIssues,
   statedWriteDownIssues,
   unstatedWriteDownReleases,
@@ -71,8 +72,11 @@ import {
   K3_FIXED_ASSET_NOTE_POSTS,
   type CarriedOpening,
   type EarlierYearRows,
+  type FixedAssetGrossOpeningDifference,
   type FixedAssetNotePost,
   type FixedAssetNoteRows,
+  type FixedAssetNoteTable,
+  type GrossOpening,
   type StatedTranslation,
 } from './k2-fixed-asset-note'
 import {
@@ -97,6 +101,7 @@ import {
   buildFinancialFixedAssetsNote,
   buildTangibleImpairmentNote,
   grossMovementsByPost,
+  grossOpeningsByPost,
   hasBothWriteDownMovements,
   tangibleImpairmentBalance,
   withoutInternalMovements,
@@ -1152,12 +1157,14 @@ function rollforwardTieOut(
  * register's assets on koncessioner's accounts that year (those held at
  * some point in it). Each split row, this year's or the latest earlier
  * year's that states it (k2KoncessionerSplit), replaces that placement of
- * its amounts for every K2 year, and one the K2 years cannot hold blocks
- * the document. What the register cannot place stays on koncessioner, with
- * a warning that gives the whole of what the K2 years stated there, what
- * the register placed of it and how to state the split: the tie of each
- * post to its books (fixedAssetPostTieOut) blocks the document while an
- * amount is on the wrong post.
+ * its amounts for every K2 year; a nonzero one with no K2 year's amounts to
+ * split blocks the document. What the register cannot place stays on
+ * koncessioner, with a warning that gives the whole of what the K2 years
+ * stated there, what the register placed of it and how to state the split:
+ * the tie of each post to its books (fixedAssetPostTieOut) blocks the
+ * document while an amount is on the wrong post. `translatedPosts` are the
+ * two posts the K2 years' amounts land on, whose parts are then compared
+ * with the books (fixedAssetGrossOpeningDifferences).
  */
 async function carriedFromYearsBeforeK3Year(
   supabase: SupabaseClient,
@@ -1171,7 +1178,12 @@ async function carriedFromYearsBeforeK3Year(
     /** The K3 balance sheet post of a BAS account. */
     postOfAccount: (account: string) => string | null
   },
-): Promise<{ carried: Map<FixedAssetNotePost, CarriedOpening>; warnings: string[]; errors: string[] }> {
+): Promise<{
+  carried: Map<FixedAssetNotePost, CarriedOpening>
+  warnings: string[]
+  errors: string[]
+  translatedPosts: FixedAssetNotePost[]
+}> {
   const splitOff = new Set<string>([K2_KONCESSIONER, K2_KONCESSIONER_SPLIT_POST])
   const years: EarlierYearRows[] = await Promise.all(
     input.earlier.map(async ({ period, rows }): Promise<EarlierYearRows> => {
@@ -1193,13 +1205,12 @@ async function carriedFromYearsBeforeK3Year(
   const { carried, unplaced, fromK2 } = carriedIntoK3Year(years, split)
   const labelOf = (post: FixedAssetNotePost) => k3AssetPostLabel(post) ?? post
   const what = { cost: 'anskaffningsvärden', depreciation: 'avskrivningar' } as const
-  // A split row is the part on 1010-1019 of what the K2 years stated: one
-  // they cannot hold places amounts no year stated, which each post's tie
-  // to its books cannot see when the two rows cancel in its value.
-  const errors = k2KoncessionerSplitOutside(split, fromK2).map(({ row, of, amount, low, high }) =>
-    low === 0 && high === 0
-      ? `Anläggningsnoten: raden ${row} på posten ${labelOf(K2_KONCESSIONER_SPLIT_POST)} anger ${formatPdfKronor(amount)} kr, men inget år som redovisades enligt K2 angav omräkningsdifferenser för ${what[of]} på posten ${labelOf(K2_KONCESSIONER)}. Raden fördelar bara sådana belopp: ange den med 0 för året.`
-      : `Anläggningsnoten: raden ${row} på posten ${labelOf(K2_KONCESSIONER_SPLIT_POST)} anger ${formatPdfKronor(amount)} kr. Den anger den del av K2-årens omräkningsdifferenser för ${what[of]} på posten ${labelOf(K2_KONCESSIONER)} som ligger på konto 1010-1019, och för varje K2-år ligger den delen mellan 0 och det året angav, sammanlagt mellan ${formatPdfKronor(low)} kr och ${formatPdfKronor(high)} kr. Rätta raden för året så att den ligger där.`,
+  // A split row is a part of what the K2 years stated: with nothing stated,
+  // it places amounts no year stated, which each post's tie to its books
+  // cannot see when the two rows cancel in its value.
+  const errors = k2KoncessionerSplitWithoutK2Amounts(split, fromK2).map(
+    ({ row, amount }) =>
+      `Anläggningsnoten: raden ${row} på posten ${labelOf(K2_KONCESSIONER_SPLIT_POST)} anger ${formatPdfKronor(amount)} kr, men inget år som redovisades enligt K2 angav omräkningsdifferenser på posten ${labelOf(K2_KONCESSIONER)}. Raden fördelar bara sådana belopp: ta bort den för året eller ange den med 0.`,
   )
   const warnings: string[] = []
   if (unplaced) {
@@ -1226,12 +1237,49 @@ async function carriedFromYearsBeforeK3Year(
         `Enligt K3 är konto 1010-1019 en egen post, ${labelOf(K2_KONCESSIONER_SPLIT_POST)}.`,
         ...(placed.length > 0 ? [`Efter anläggningsregistret visas ${placed.join(' och ')}.`] : []),
         `För ${amountsOf(unplaced)} visar anläggningsregistret inte vilken av de två posterna beloppen hör till, och de visas på posten ${labelOf(K2_KONCESSIONER)}.`,
-        `Ange den del av samtliga K2-års ${needed.map((of) => what[of]).join(' och ')} som ligger på konto 1010-1019 på posten ${labelOf(K2_KONCESSIONER_SPLIT_POST)}, med ${rows.length === 1 ? 'raden' : 'raderna'} ${rows.join(' och ')} och samma tecken som K2-årens rader.`,
+        `Ange den del av samtliga K2-års ${needed.map((of) => what[of]).join(' och ')} som ligger på konto 1010-1019 på posten ${labelOf(K2_KONCESSIONER_SPLIT_POST)}, med ${rows.length === 1 ? 'raden' : 'raderna'} ${rows.join(' och ')}, där ett positivt belopp betyder detsamma som på K2-årens rader. Delen kan vara större än K2-årens belopp, eller ha andra tecknet, om de andra kontona på posten ${labelOf(K2_KONCESSIONER)} gick åt andra hållet.`,
         `${rows.length === 1 ? 'Raden' : 'Var och en av raderna'} ersätter placeringen efter anläggningsregistret för alla K2-år och ska därför innehålla hela den delen, även det som anläggningsregistret redan placerat.`,
       ].join(' '),
     )
   }
-  return { carried, warnings, errors }
+  const translatedPosts = fromK2.years > 0 ? [K2_KONCESSIONER_SPLIT_POST, K2_KONCESSIONER] : []
+  return { carried, warnings, errors, translatedPosts }
+}
+
+const GROSS_PART_LABEL: Record<FixedAssetGrossOpeningDifference['part'], string> = {
+  cost: 'anskaffningsvärden',
+  depreciation: 'avskrivningar',
+  impairment: 'nedskrivningar',
+  contra: 'av- och nedskrivningar',
+}
+
+/**
+ * A K3 year's posts that the K2 years' omräkningsdifferenser on koncessioner
+ * land on (carriedFromYearsBeforeK3Year), each tied to its books on value,
+ * whose opening anskaffningsvärden, avskrivningar or nedskrivningar still
+ * differ from the books (fixedAssetGrossOpeningDifferences): the split
+ * between the two posts may be wrong.
+ */
+function k2TranslationOpeningWarnings(
+  tables: readonly FixedAssetNoteTable[],
+  booksAtOpening: (post: string) => GrossOpening,
+): string[] {
+  const labelOf = (post: FixedAssetNotePost) => k3AssetPostLabel(post) ?? post
+  return tables.flatMap((table) => {
+    if (table.post === null) return []
+    const parts = fixedAssetGrossOpeningDifferences(table, booksAtOpening(table.post)).map(
+      ({ part, note, books }) => `ingående ${GROSS_PART_LABEL[part]} ${formatPdfKronor(note)} kr mot bokförda ${formatPdfKronor(books)} kr`,
+    )
+    if (parts.length === 0) return []
+    const listed = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} och ${parts[parts.length - 1]}`
+    return [
+      [
+        `Anläggningsnoten för ${table.label}: ingående redovisat värde stämmer med bokföringen, men inte dess delar: ${listed}.`,
+        `K2-årens omräkningsdifferenser på posten ${labelOf(K2_KONCESSIONER)} delas mellan den posten och posten ${labelOf(K2_KONCESSIONER_SPLIT_POST)} efter anläggningsregistret eller raderna k2.cost.omrakningsdifferenser och k2.depreciation.omrakningsdifferenser, och delningen kan vara fel: kontrollera raderna, eller ange dem om de saknas.`,
+        'Ligger en del på ett annat slags konto i bokföringen än i noten, till exempel avskrivningar på anskaffningskontot, stämmer posten bara på redovisat värde, och då beror skillnaden inte på delningen.',
+      ].join(' '),
+    ]
+  })
 }
 
 /**
@@ -1310,6 +1358,7 @@ async function fixedAssetTablesNote(
     .sort((a, b) => a.period_start.localeCompare(b.period_start))
   const statedByPeriod = earlierPeriods.length > 0 ? await listFixedAssetNoteRows(supabase, companyId, notePosts) : null
   let carried: Map<FixedAssetNotePost, CarriedOpening>
+  let translatedPosts: readonly string[] = []
   if (year.underK3) {
     const k3 = await carriedFromYearsBeforeK3Year(supabase, companyId, {
       earlier: earlierPeriods.flatMap((earlier) => {
@@ -1321,6 +1370,7 @@ async function fixedAssetTablesNote(
       postOfAccount,
     })
     carried = k3.carried
+    translatedPosts = k3.translatedPosts
     warnings.push(...k3.warnings)
     errors.push(...k3.errors)
   } else {
@@ -1384,12 +1434,15 @@ async function fixedAssetTablesNote(
             : (row.closing_debit || 0) - (row.closing_credit || 0)),
         0,
       )
-    const booked = (at: 'opening' | 'closing') => (post: string) => {
-      // Less what the ledger note discloses for the post, when its
-      // write-downs beyond the register could not go in the table.
-      const inLedgerNote = postRowsOf(post).filter((row) => !inTables.has(row.account_number))
-      return roundOre(onBooks(post, at) - tangibleImpairmentBalance(inLedgerNote, registeredWriteDowns, at))
-    }
+    // What the ledger note discloses for a post (net debit), when its
+    // write-downs beyond the register could not go in the table.
+    const inLedgerNote = (post: string, at: 'opening' | 'closing') =>
+      tangibleImpairmentBalance(
+        postRowsOf(post).filter((row) => !inTables.has(row.account_number)),
+        registeredWriteDowns,
+        at,
+      )
+    const booked = (at: 'opening' | 'closing') => (post: string) => roundOre(onBooks(post, at) - inLedgerNote(post, at))
     // A post whose figures a user stated, this year or in one before it.
     const statedPosts = new Set<string>([...postsWithStatedRows(statedRows), ...carried.keys()])
     const perPost = fixedAssetPostTieOut(fixedAssetTables, statedPosts, {
@@ -1397,6 +1450,14 @@ async function fixedAssetTablesNote(
       closing: booked('closing'),
     })
     errors.push(...perPost.errors)
+    // What each of a post's accounts holds (ledger-fixed-asset-notes.ts).
+    const registerAccounts = {
+      // Mark is never depreciated: the account its row names holds no avskrivningar.
+      accumulated: new Set(
+        assets.filter((asset) => asset.useful_life_months > 0).map((asset) => asset.bas_accumulated_account),
+      ),
+      writeDown: new Set(registeredWriteDowns.keys()),
+    }
     // A stated omräkningsdifferens must be booked on the post's anskaffnings-
     // or avskrivningskonton. The tie of the post's value cannot see two rows
     // that cancel, so the posts that tie are checked block by block.
@@ -1404,13 +1465,7 @@ async function fixedAssetTablesNote(
       ...statedTranslationIssues(
         fixedAssetTables.filter((table) => table.post === null || !perPost.untiedPosts.has(table.post)),
         statedRows,
-        grossMovementsByPost(tbFullRows, postOfAccount, {
-          // Mark is never depreciated: the account its row names holds no avskrivningar.
-          accumulated: new Set(
-            assets.filter((asset) => asset.useful_life_months > 0).map((asset) => asset.bas_accumulated_account),
-          ),
-          writeDown: new Set(registeredWriteDowns.keys()),
-        }),
+        grossMovementsByPost(tbFullRows, postOfAccount, registerAccounts),
         notePosts,
       ),
     )
@@ -1437,6 +1492,28 @@ async function fixedAssetTablesNote(
           labelOfPost,
         ),
       )
+      // The K2 years' omräkningsdifferenser on koncessioner, split between
+      // two posts, can be split wrong by amounts that cancel in each post's
+      // value: the parts of a post that ties say so. A warning, not a block:
+      // books that hold avskrivningar on the anskaffningskonto tie on value only.
+      const checked = fixedAssetTables.filter(
+        (table) => table.post !== null && translatedPosts.includes(table.post) && !perPost.untiedPosts.has(table.post),
+      )
+      if (checked.length > 0) {
+        const grossOpenings = grossOpeningsByPost(tbFullRows, postOfAccount, registerAccounts)
+        warnings.push(
+          ...k2TranslationOpeningWarnings(checked, (post) => {
+            const books = grossOpenings.get(post) ?? { cost: 0, depreciation: 0, impairment: 0, contra: 0 }
+            // Less what the ledger note discloses, as for the post's value (a net debit).
+            const ledgerNote = inLedgerNote(post, 'opening')
+            return {
+              ...books,
+              impairment: books.impairment === null ? null : roundOre(books.impairment + ledgerNote),
+              contra: roundOre(books.contra + ledgerNote),
+            }
+          }),
+        )
+      }
     }
     // A debit on the write-down accounts beyond the register prints as an
     // återföring unless a stated row says it left with an asset: say so.

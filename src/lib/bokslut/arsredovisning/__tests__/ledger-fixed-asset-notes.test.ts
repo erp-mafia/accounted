@@ -3,6 +3,7 @@ import {
   buildFinancialFixedAssetsNote,
   buildTangibleImpairmentNote,
   grossMovementsByPost,
+  grossOpeningsByPost,
   hasBothWriteDownMovements,
   tangibleImpairmentBalance,
   withoutInternalMovements,
@@ -229,6 +230,39 @@ describe('grossMovementsByPost', () => {
     })
     const combined = [row('1229', 'Ackumulerade av- och nedskrivningar på inventarier', -30_000, 0, 12_000)]
     expect(grossMovementsByPost(combined, postOf, none).get('Inventarier')).toEqual({ cost: 0, depreciation: null })
+  })
+})
+
+describe('grossOpeningsByPost', () => {
+  const postOf = (account: string) => (account >= '1100' && account < '1200' ? 'ByggnaderMark' : account >= '1200' && account < '1300' ? 'Inventarier' : null)
+  const none = { accumulated: new Set<string>(), writeDown: new Set<string>() }
+
+  it('splits a post\'s balances at the start of the year as grossMovementsByPost splits its movements, with the write-down accounts on their own', () => {
+    const rows = [
+      row('1110', 'Byggnader', 1_000_000, 80_000, 30_000),
+      row('1119', 'Ackumulerade avskrivningar på byggnader', -200_000, 5_000, 45_000),
+      row('1118', 'Ackumulerade nedskrivningar på byggnader', -50_000, 0, 10_000),
+      row('1930', 'Företagskonto', 100_000, 500, 0),
+    ]
+    expect(grossOpeningsByPost(rows, postOf, none)).toEqual(
+      new Map([['ByggnaderMark', { cost: 1_000_000, depreciation: 200_000, impairment: 50_000, contra: 250_000 }]]),
+    )
+  })
+
+  it('reads the register\'s accounts as grossMovementsByPost does, and gives only the sum of an account that holds both', () => {
+    const rows = [
+      row('1220', 'Inventarier', 60_000, 8_000, 0),
+      row('1225', 'Värdeminskning inventarier', -12_000, 0, 15_000),
+      row('1226', 'Värdejustering inventarier', -4_000, 0, 0),
+    ]
+    expect(grossOpeningsByPost(rows, postOf, { accumulated: new Set(['1225']), writeDown: new Set(['1226']) }).get('Inventarier')).toEqual({
+      cost: 60_000,
+      depreciation: 12_000,
+      impairment: 4_000,
+      contra: 16_000,
+    })
+    const combined = [row('1220', 'Inventarier', 60_000, 0, 0), row('1229', 'Ackumulerade av- och nedskrivningar på inventarier', -30_000, 0, 12_000)]
+    expect(grossOpeningsByPost(combined, postOf, none).get('Inventarier')).toEqual({ cost: 60_000, depreciation: null, impairment: null, contra: 30_000 })
   })
 })
 
