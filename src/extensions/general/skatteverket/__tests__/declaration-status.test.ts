@@ -419,6 +419,35 @@ describe('fetchVatDeclarationStatus', () => {
       expect(mockSettingsSet).not.toHaveBeenCalled()
     })
 
+    // The MCP status tool reads the answer as the Moms panel reads
+    // /declaration/submitted: the list with the lock beside it.
+    it('answers with the lock, so its reader can tell the correction from the filing it corrects', async () => {
+      mockSettingsGet.mockResolvedValue(locked({ lockedAt: '2026-11-20T09:00:00.000Z', kvittenserAtLock: ['K-original'] }))
+      const filed = [inlamnadUppgift('K-original', '2026-11-12T08:00:00Z', '202610')]
+      mockSkvRequestWithAuth.mockResolvedValueOnce(skvJson(200, filed))
+      const result = await fetchVatDeclarationStatus(supabase, 'user-1', 'company-1', {
+        periodType: 'monthly', year: 2026, period: 10, state: 'submitted',
+      })
+      expect(result).toEqual({
+        ok: true,
+        redovisare: '165560000167',
+        redovisningsperiod: '202610',
+        submitted: filed,
+        decided: null,
+        lock: { lockedAt: '2026-11-20T09:00:00.000Z', kvittenserAtLock: ['K-original'] },
+      })
+    })
+
+    it('answers with no lock when the app has none for the period', async () => {
+      mockSettingsGet.mockResolvedValue(null)
+      mockSkvRequestWithAuth.mockResolvedValueOnce(skvJson(200, RAML_INLAMNAT_GET))
+      const result = await fetchVatDeclarationStatus(supabase, 'user-1', 'company-1', {
+        periodType: 'monthly', year: 2026, period: 10, state: 'submitted',
+      })
+      expect(result).toMatchObject({ ok: true, submitted: RAML_INLAMNAT_GET })
+      expect(result).not.toHaveProperty('lock')
+    })
+
     it('a beslut alone also confirms it', async () => {
       mockSettingsGet.mockResolvedValue(locked())
       mockSkvRequestWithAuth.mockResolvedValueOnce(skvJson(200, { beslut: 'X' }))
