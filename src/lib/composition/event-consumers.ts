@@ -17,6 +17,7 @@
  * kept fresh by consumer-index.test.ts).
  */
 import { handleSupplierInvoiceRetroMatch } from '@/lib/invoices/supplier-invoice-handler'
+import { handleCustomerInvoiceRetroMatch } from '@/lib/invoices/customer-invoice-retro-match'
 import { unlearnOnCorrection, unlearnOnReversal } from '@/lib/bookkeeping/handlers/unlearn-on-reversal'
 import { moveTaxAccountRowsOnCorrection } from '@/lib/skatteverket/handlers/tax-row-follows-correction'
 import { cancelAccrualsOnOriginReversal } from '@/lib/bookkeeping/handlers/cancel-accruals-on-origin-reversal'
@@ -42,6 +43,15 @@ export const EVENT_CONSUMERS: readonly EventConsumer[] = Object.freeze([
     owner: 'supplier-invoices',
     eventTypes: ['supplier_invoice.registered', 'supplier_invoice.approved'],
     handle: (event) => handleSupplierInvoiceRetroMatch(event.payload),
+  }),
+  // The customer side: a customer invoice that becomes matchable (sent, or a
+  // received self-billing invoice registered as sent) is matched against the
+  // income rows that arrived before it (a proposal; it never books).
+  eventConsumer({
+    id: 'customer-invoice-retro-match',
+    owner: 'invoicing',
+    eventTypes: ['invoice.created', 'invoice.sent'],
+    handle: (event) => handleCustomerInvoiceRetroMatch(event.payload),
   }),
   // A reversed or corrected bank booking takes back the counterpart template it taught.
   eventConsumer({
