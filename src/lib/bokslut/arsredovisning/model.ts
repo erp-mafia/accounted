@@ -19,6 +19,7 @@ import {
 } from './disclosures'
 import { k3ArsredovisningReleasedFor } from './k3-release'
 import { orderK3Notes } from './k3-note-order'
+import { applyNoteReferences } from './note-references'
 import { currentConceptTexts, noteBodyOf } from './note-concept-texts'
 import type { NoteEntry } from './types'
 import { listSignatureRequests } from './signature-service'
@@ -163,8 +164,8 @@ export function applyCashFlowOmission(
  * förvaltningsberättelse sections, the principle paragraphs (appended to
  * note 1, also after a user's own text for the note: the matrix answer is
  * where they are edited) and the notes. The matrix's notes take their place
- * in K3's note order and every note is renumbered (k3-note-order.ts); nothing
- * references a note by number. The kassaflödesanalys's
+ * in K3's note order and every note is renumbered (k3-note-order.ts); the
+ * statements read the numbers after that (applyNoteReferences). The kassaflödesanalys's
  * paragraph comes first among the principle paragraphs, when the document
  * keeps the statement (applyCashFlowOmission runs before): it follows the
  * statement, not an answer. flow/notes-questions.ts principleParagraphs
@@ -306,6 +307,9 @@ export async function buildCanonicalAnnualReport(
     report.k3_release = k3ArsredovisningReleasedFor(report.company.entity_type, companyId) ? 'final' : 'review_draft'
     if (k3 && firstYear) applyK3Disclosures(report, k3, eligibility, profile, firstYear)
   }
+  // The notes stand in their final order and numbering: the statement lines
+  // they are about name them in the Not column (note-references.ts).
+  applyNoteReferences(report, built.statements)
   const disclosures = disclosureState(report)
   let validation = validateAnnualReportCompleteness({
     report,

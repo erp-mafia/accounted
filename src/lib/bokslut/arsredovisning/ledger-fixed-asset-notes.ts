@@ -92,6 +92,7 @@ export function buildFinancialFixedAssetsNote(rows: readonly Row[], noteNumber: 
   )
   if (financial.length === 0) return null
   const blocks: string[] = []
+  const posts: string[] = []
   for (const mapping of K2_BR_MAPPINGS) {
     const label = POST_LABELS[mapping.concept]
     if (!label) continue
@@ -118,9 +119,10 @@ export function buildFinancialFixedAssetsNote(rows: readonly Row[], noteNumber: 
     }
     lines.push(`  Utgående redovisat värde: ${fmt(cost.closing + impairment.closing)}`)
     blocks.push(lines.join('\n'))
+    posts.push(mapping.concept)
   }
   if (blocks.length === 0) return null
-  return { number: noteNumber, title: 'Finansiella anläggningstillgångar', body: blocks.join('\n\n') }
+  return { number: noteNumber, title: 'Finansiella anläggningstillgångar', body: blocks.join('\n\n'), posts }
 }
 
 /**
@@ -173,6 +175,7 @@ function isTangibleImpairmentAccount(row: Row): boolean {
 
 /** One write-down account's nedskrivningar booked outside the register (positive amounts). */
 interface OutsideRegister {
+  account: string
   name: string
   opening: number
   written: number
@@ -192,12 +195,12 @@ function outsideRegister(rows: readonly Row[], registered: RegisteredWriteDowns)
     if (!isTangibleImpairmentAccount(row)) continue
     const remainder = remainderOf(row, registered)
     if (isNothing(remainder) || !addsUpAsWriteDown(remainder)) continue
-    out.push({ name: row.account_name, ...remainder })
+    out.push({ account: row.account_number, name: row.account_name, ...remainder })
   }
   return out
 }
 
-type Remainder = Omit<OutsideRegister, 'name'>
+type Remainder = Omit<OutsideRegister, 'account' | 'name'>
 
 const emptyRow = (account: string): Row => ({
   account_number: account,
@@ -503,14 +506,18 @@ export function tangibleImpairmentBalance(
 /**
  * The note on nedskrivningar of immateriella and materiella
  * anläggningstillgångar booked outside the register, or null without any.
+ * `postOfAccount` names the balance sheet post of each write-down account:
+ * the posts the note is about (NoteEntry.posts).
  */
 export function buildTangibleImpairmentNote(
   rows: readonly Row[],
   noteNumber: number,
   registered: RegisteredWriteDowns = new Map(),
+  postOfAccount?: (account: string) => string | null,
 ): NoteEntry | null {
   const outside = outsideRegister(rows, registered)
   if (outside.length === 0) return null
+  const posts = [...new Set(outside.flatMap((row) => postOfAccount?.(row.account) ?? []))]
   const blocks = outside.map((row) =>
     [
       row.name,
@@ -532,5 +539,6 @@ export function buildTangibleImpairmentNote(
         : []),
       blocks.join('\n\n'),
     ].join('\n'),
+    ...(posts.length > 0 ? { posts } : {}),
   }
 }

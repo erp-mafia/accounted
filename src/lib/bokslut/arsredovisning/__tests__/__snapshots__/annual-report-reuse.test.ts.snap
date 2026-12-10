@@ -744,6 +744,14 @@ exports[`annual report over a ledger: aktiebolag > builds the canonical model, i
       "current": 0,
       "previous": 0,
     },
+    "noteReferences": {
+      "Aktiekapital": [
+        2,
+      ],
+      "OvrigaExternaKostnader": [
+        3,
+      ],
+    },
     "noter": [
       {
         "body": "Årsredovisningen är upprättad i enlighet med Årsredovisningslagen och Bokföringsnämndens allmänna råd BFNAR 2016:10 Årsredovisning i mindre företag (K2).",
@@ -1153,6 +1161,9 @@ exports[`annual report over a ledger: aktiebolag > builds the canonical model, i
           "current": 25000,
           "indent": 2,
           "label": "Aktiekapital",
+          "notes": [
+            2,
+          ],
           "previous": 25000,
           "semantic_key": "balance_sheet_share_capital",
         },
@@ -1488,6 +1499,9 @@ exports[`annual report over a ledger: aktiebolag > builds the canonical model, i
         "current": -3124,
         "indent": 1,
         "label": "Övriga externa kostnader",
+        "notes": [
+          3,
+        ],
         "previous": -3124,
       },
       {
@@ -2071,6 +2085,14 @@ exports[`annual report over a ledger: aktiebolag > builds the iXBRL input on its
   "medelantalAnstallda": {
     "current": 0,
     "previous": 0,
+  },
+  "noteReferences": {
+    "Aktiekapital": [
+      2,
+    ],
+    "OvrigaExternaKostnader": [
+      3,
+    ],
   },
   "noter": [
     {

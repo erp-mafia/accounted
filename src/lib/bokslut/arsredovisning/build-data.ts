@@ -1793,6 +1793,7 @@ async function buildK2Noter(
     fixedAssetNote.ledgerNoteRows,
     notes.length + 1,
     fixedAssetNote.registeredWriteDowns,
+    (account) => k2BrPostForAccount(account, legalForm),
   )
   if (impairmentNote) notes.push(impairmentNote)
 
@@ -2103,6 +2104,7 @@ async function buildK3Noter(
     fixedAssetNote.ledgerNoteRows,
     notes.length + 1,
     fixedAssetNote.registeredWriteDowns,
+    postOfAccount,
   )
   if (impairmentNote) notes.push(impairmentNote)
   const financialNote = buildFinancialFixedAssetsNote(tbFullRows, notes.length + 1)

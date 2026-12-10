@@ -298,23 +298,30 @@ export function generateK3IxbrlDocument(input: IxbrlArsredovisningInput): Genera
     pages.push(...paginate(blocks))
   }
 
+  // The statements' Not column (note-references.ts): absent on a version
+  // locked before it existed, which prints the three columns it had.
+  const notes = input.noteReferences
+
   // ====== Resultaträkning ======
   {
     const head = statementHead(
       'Resultaträkning (kr)',
       fmtRange(input.period.start, input.period.end),
       input.previousPeriod ? fmtRange(input.previousPeriod.start, input.previousPeriod.end) : '',
+      { notes: Boolean(notes) },
     )
-    const rows = renderStatementRows(writer, K3_RESULTATRAKNING, rr, input.totals, yearCtx).filter(Boolean)
+    const rows = renderStatementRows(writer, K3_RESULTATRAKNING, rr, input.totals, yearCtx, notes).filter(Boolean)
     pages.push(...divideTable(el('h2', {}, 'Resultaträkning'), head, rows))
   }
 
   // ====== Balansräkning ======
   {
     const head = (title: string): string =>
-      statementHead(title, input.period.end, input.previousPeriod ? input.previousPeriod.end : '')
-    const assetRows = renderStatementRows(writer, K3_BALANSRAKNING_TILLGANGAR, br, input.totals, balCtx)
-    const eqRows = renderStatementRows(writer, K3_BALANSRAKNING_EGET_KAPITAL_SKULDER, br, input.totals, balCtx)
+      statementHead(title, input.period.end, input.previousPeriod ? input.previousPeriod.end : '', {
+        notes: Boolean(notes),
+      })
+    const assetRows = renderStatementRows(writer, K3_BALANSRAKNING_TILLGANGAR, br, input.totals, balCtx, notes)
+    const eqRows = renderStatementRows(writer, K3_BALANSRAKNING_EGET_KAPITAL_SKULDER, br, input.totals, balCtx, notes)
     pages.push(
       ...divideTable(el('h2', {}, 'Balansräkning'), head('Balansräkning: Tillgångar (kr)'), assetRows.filter(Boolean)),
       ...divideTable(

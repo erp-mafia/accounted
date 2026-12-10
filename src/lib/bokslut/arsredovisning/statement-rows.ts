@@ -30,13 +30,43 @@ import {
 import type { K2MappingResult } from '@/lib/bokslut/ixbrl/k2-mapper'
 import { k3ConceptAmounts } from '@/lib/bokslut/ixbrl/k3-adapters'
 import type { ConceptAmounts } from '@/lib/bokslut/ixbrl/types'
+import type { NoteReferences } from './note-references'
 import type { StatementRow } from './types'
 
-type StatementMapping = Pick<K2MappingResult, 'rr' | 'br' | 'totals'> &
+export type StatementMapping = Pick<K2MappingResult, 'rr' | 'br' | 'totals'> &
   Partial<Pick<K2MappingResult, 'legalForm'>> & {
     /** 'k3': the mapping carries K3's own posts (k3-presentation.ts). Absent for K2. */
     presentation?: 'k3'
   }
+
+/** One statement list and the concept-keyed amounts it prints. */
+export interface StatementList {
+  nodes: readonly StatementNode[]
+  amounts: ConceptAmounts
+}
+
+/**
+ * The three lists the PDF prints for a mapping, in the framework's own
+ * posts and concept names: the resultaträkning, the assets, and the equity
+ * and liabilities in the company's equity layout.
+ */
+export function statementLists(mapping: StatementMapping): {
+  resultatrakning: StatementList
+  assets: StatementList
+  equityLiabilities: StatementList
+} {
+  const k3 = mapping.presentation === 'k3'
+  const { rr, br } = conceptAmounts(mapping)
+  const equity = k3 ? K3_BALANSRAKNING_EGET_KAPITAL_SKULDER : K2_BALANSRAKNING_EGET_KAPITAL_SKULDER
+  return {
+    resultatrakning: { nodes: k3 ? K3_RESULTATRAKNING : K2_RESULTATRAKNING, amounts: rr },
+    assets: { nodes: k3 ? K3_BALANSRAKNING_TILLGANGAR : K2_BALANSRAKNING_TILLGANGAR, amounts: br },
+    equityLiabilities: {
+      nodes: mapping.legalForm === 'ekonomisk_forening' ? foreningEquityAndLiabilities(equity) : equity,
+      amounts: br,
+    },
+  }
+}
 
 /** Rows whose legal meaning other checks read, keyed by concept, never by label. */
 const SEMANTIC_KEYS: Readonly<Record<string, StatementRow['semantic_key']>> = {
@@ -49,9 +79,14 @@ const SEMANTIC_KEYS: Readonly<Record<string, StatementRow['semantic_key']>> = {
 
 /**
  * The PDF's rows of one list. A section sets its posts one step in; a
- * subsection two steps, its sum one, and that sum closes it.
+ * subsection two steps, its sum one, and that sum closes it. A line a note
+ * is about carries the note's number (`references`, note-references.ts).
  */
-function statementRows(mapping: StatementMapping, nodes: readonly StatementNode[], amounts: ConceptAmounts): StatementRow[] {
+function statementRows(
+  mapping: StatementMapping,
+  { nodes, amounts }: StatementList,
+  references: NoteReferences = {},
+): StatementRow[] {
   // The mapper leaves `previous` null on every concept when the company has no
   // previous fiscal year; any concept with a number means a jämförelseår exists.
   const hasPrevious = mapping.totals.tillgangar.previous !== null
@@ -66,6 +101,7 @@ function statementRows(mapping: StatementMapping, nodes: readonly StatementNode[
     if (isTotal) inSubsection = false
     const sign = row.displayMinus ? -1 : 1
     const semanticKey = SEMANTIC_KEYS[row.concept]
+    const notes = references[row.concept]
     return {
       label: row.label,
       current: sign * row.amount.current,
@@ -73,6 +109,7 @@ function statementRows(mapping: StatementMapping, nodes: readonly StatementNode[
       ...(semanticKey ? { semantic_key: semanticKey } : {}),
       ...(isTotal ? { is_total: true } : {}),
       ...(indent ? { indent } : {}),
+      ...(notes && notes.length > 0 ? { notes: [...notes] } : {}),
     }
   })
 }
@@ -83,25 +120,21 @@ function conceptAmounts(mapping: StatementMapping): Pick<StatementMapping, 'rr' 
 }
 
 /** Resultaträkning: kostnadsslagsindelad per ÅRL bilaga 2, in uppställningsform order. */
-export function buildRrRows(mapping: StatementMapping): StatementRow[] {
-  const nodes = mapping.presentation === 'k3' ? K3_RESULTATRAKNING : K2_RESULTATRAKNING
-  return statementRows(mapping, nodes, conceptAmounts(mapping).rr)
+export function buildRrRows(mapping: StatementMapping, references?: NoteReferences): StatementRow[] {
+  return statementRows(mapping, statementLists(mapping).resultatrakning, references)
 }
 
 /** Balansräkning per ÅRL bilaga 1, in the company's equity layout. */
-export function buildBrRows(mapping: StatementMapping): {
+export function buildBrRows(
+  mapping: StatementMapping,
+  references?: NoteReferences,
+): {
   assets: StatementRow[]
   equityLiabilities: StatementRow[]
 } {
-  const k3 = mapping.presentation === 'k3'
-  const { br } = conceptAmounts(mapping)
-  const equity = k3 ? K3_BALANSRAKNING_EGET_KAPITAL_SKULDER : K2_BALANSRAKNING_EGET_KAPITAL_SKULDER
+  const lists = statementLists(mapping)
   return {
-    assets: statementRows(mapping, k3 ? K3_BALANSRAKNING_TILLGANGAR : K2_BALANSRAKNING_TILLGANGAR, br),
-    equityLiabilities: statementRows(
-      mapping,
-      mapping.legalForm === 'ekonomisk_forening' ? foreningEquityAndLiabilities(equity) : equity,
-      br,
-    ),
+    assets: statementRows(mapping, lists.assets, references),
+    equityLiabilities: statementRows(mapping, lists.equityLiabilities, references),
   }
 }
