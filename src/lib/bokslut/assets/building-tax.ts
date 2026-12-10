@@ -160,6 +160,37 @@ export function realPropertyWithoutTaxPlan<A extends TaxPlanAsset>(assets: reado
   return assets.filter((asset) => takesTaxPlan(asset.category) && heldOn(asset, period.period_end) && taxPlanOf(asset) === null)
 }
 
+/**
+ * The assets that take a tax plan of their own, held on the balansdag, with
+ * a plan stated that does not reach the fiscal year (taxPlanForYear): it was
+ * stated while the year, or a later one, was closed, locked or behind the
+ * lock date, and applies from a later year. The year is computed without
+ * it: no INK2S 4.9 adjustment for the asset (buildingTaxAdjustment) and no
+ * temporary difference on it (realPropertyOnTaxPlan).
+ */
+export function realPropertyWithLaterTaxPlan<A extends TaxPlanAsset>(assets: readonly A[], period: Period): A[] {
+  return assets.filter(
+    (asset) =>
+      takesTaxPlan(asset.category)
+      && heldOn(asset, period.period_end)
+      && taxPlanOf(asset) !== null
+      && taxPlanForYear(asset, period.period_start) === null,
+  )
+}
+
+/**
+ * What the year-end's deferred tax step and the K3 årsredovisning say of
+ * the assets realPropertyWithLaterTaxPlan names, in a year a plan stated now
+ * reaches (reachableRealPropertyWithLaterTaxPlan): a warning, never a block.
+ * A plan removed and stated again takes the reach of the day it is stated
+ * (set_asset_tax_plan_applies_from), so it reaches the year again.
+ */
+export function laterTaxPlanWarning(names: readonly string[]): string {
+  const one = names.length === 1
+  const plan = one ? 'planen' : 'planerna'
+  return `${one ? 'Den skattemässiga avskrivningsplanen' : 'De skattemässiga avskrivningsplanerna'} för ${names.join(', ')} gäller först från ett senare räkenskapsår: ${one ? 'den' : 'de'} angavs när det här räkenskapsåret, eller ett senare, var stängt, låst eller låg bakom låsdatumet. Året räknas därför utan ${plan}, utan justering av avskrivningen i INK2S 4.9 och utan uppskjuten skatt på ${one ? 'tillgången' : 'tillgångarna'}. Ska ${one ? 'planen' : 'en plan'} gälla redan för det här räkenskapsåret tar du bort den under Skattemässig avskrivning på tillgången i Anläggningstillgångar (töm Procent per år och spara) och anger den sedan igen, men bara om årets inkomstdeklaration inte är inlämnad.`
+}
+
 /** Months the plan runs within [start, endInclusive], as a share of 12 a year. */
 function planYears(plan: TaxPlan, start: string, endInclusive: string, cap?: string): number {
   const from = laterIso(start, plan.from)

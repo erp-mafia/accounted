@@ -769,6 +769,7 @@ describe('buildArsredovisningData: K3', () => {
       computed: 0,
       access: { lockedThrough: null, year: null },
       withoutTaxPlan: [],
+      laterTaxPlan: [],
     })
     // The posted items are not what the year is held against.
     expect(supabase.from.mock.calls.map(([table]) => table)).not.toContain('deferred_tax_items')
@@ -801,6 +802,7 @@ describe('buildArsredovisningData: K3', () => {
       computed: 0,
       access: { lockedThrough: null, year: null },
       withoutTaxPlan: [],
+      laterTaxPlan: [],
     })
   })
 

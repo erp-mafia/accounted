@@ -21,6 +21,8 @@ import {
   deferredTaxWithoutTaxPlanWarning,
 } from './tax-provision/deferred-tax-service'
 import { buildDevelopmentFundProposal } from './development-fund'
+import { pendingBalansdagRevaluation } from '@/lib/bookkeeping/currency-revaluation'
+import { laterTaxPlanWarning } from '@/lib/bokslut/assets/building-tax'
 import { explainZeroedTax } from './zeroed-tax'
 import type {
   BolagsskattBasis,
@@ -261,29 +263,71 @@ export async function bolagsskattOnLedger(
   companyId: string,
   fiscalPeriodId: string,
 ): Promise<number> {
-  return (await bolagsskattComputationOnLedger(supabase, companyId, fiscalPeriodId)).amount
+  const { state } = await dispositionStateOnLedger(supabase, companyId, fiscalPeriodId)
+  return bolagsskattDisposition(state, { pendingResultEffect: 0, ...reserveTaxEffects(state) }).amount
 }
 
 /**
- * The year's closing underskott on the ledger as it stands, no proposal
- * pending (closingDeficitOf): the loss carried forward the year-end's
- * deferred tax recognises when it posts, computed the same way the POST
- * computes it before postDeferredTax. Read without the year's own
- * bokslutsverifikation (readYearResult), so a closed year gives the same.
+ * The year's closing underskott as the year-end close leaves it, with no
+ * proposal pending (closingDeficitAfterClose): the loss carried forward the
+ * deferred tax step posts with (the dispositions route) and the one the K3
+ * årsredovisning holds the balance sheet against, before the close and
+ * after it. Read without the year's own bokslutsverifikation
+ * (readYearResult).
  */
 export async function closingDeficitOnLedger(
   supabase: SupabaseClient,
   companyId: string,
   fiscalPeriodId: string,
 ): Promise<number> {
-  return closingDeficitOf(await bolagsskattComputationOnLedger(supabase, companyId, fiscalPeriodId))
+  const { period, state } = await dispositionStateOnLedger(supabase, companyId, fiscalPeriodId)
+  return closingDeficitAfterClose(supabase, companyId, period, state, {
+    pendingResultEffect: 0,
+    ...reserveTaxEffects(state),
+  })
 }
 
-async function bolagsskattComputationOnLedger(
+/**
+ * The year's closing underskott as the year-end close leaves it
+ * (closingDeficitOf): the bolagsskatt computation with `pendingResultEffect`
+ * (dispositions proposed and not posted yet) and the balansdag revaluation
+ * the close posts on the year's result after this step, while it is pending
+ * (pendingBalansdagRevaluation: the preview the close posts from). The
+ * revaluation is part of the taxable result the declaration reads, so the
+ * underskott the deferred tax step proposes and posts is the one the K3
+ * årsredovisning reads once the year is closed. After the close the ledger
+ * holds the revaluation, and a reopen's storno makes it pending again: the
+ * same figure throughout.
+ */
+export async function closingDeficitAfterClose(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: { id: string; period_end: string },
+  state: DispositionState,
+  options: { pendingResultEffect: number; schablonintaktAmount: number; uppraekningAmount?: number },
+): Promise<number> {
+  const revaluation = await pendingBalansdagRevaluation(supabase, companyId, period)
+  return closingDeficitOf(
+    bolagsskattDisposition(state, {
+      ...options,
+      pendingResultEffect: options.pendingResultEffect + (revaluation?.netEffect ?? 0),
+    }),
+  )
+}
+
+/** The schablonintäkt and the 4.6d uppräkning of the fonder as booked, nothing proposed. */
+function reserveTaxEffects(state: DispositionState): { schablonintaktAmount: number; uppraekningAmount: number } {
+  return {
+    schablonintaktAmount: ateforingDispositions(state).schablonintaktAmount,
+    uppraekningAmount: fondUppraekning(state).amount,
+  }
+}
+
+async function dispositionStateOnLedger(
   supabase: SupabaseClient,
   companyId: string,
   fiscalPeriodId: string,
-): Promise<ProposedDisposition> {
+): Promise<{ period: { id: string; period_start: string; period_end: string; opening_balance_entry_id: string | null }; state: DispositionState }> {
   const { data: period, error } = await supabase
     .from('fiscal_periods')
     .select('id, period_start, period_end, opening_balance_entry_id')
@@ -292,12 +336,7 @@ async function bolagsskattComputationOnLedger(
     .single()
   if (error || !period) throw new Error('Fiscal period not found')
   const form = await resolveCompanyEntityType(supabase, companyId)
-  const state = await loadDispositionState(supabase, companyId, period, form)
-  return bolagsskattDisposition(state, {
-    pendingResultEffect: 0,
-    schablonintaktAmount: ateforingDispositions(state).schablonintaktAmount,
-    uppraekningAmount: fondUppraekning(state).amount,
-  })
+  return { period, state: await loadDispositionState(supabase, companyId, period, form) }
 }
 
 /**
@@ -489,12 +528,13 @@ export async function buildDispositionsProposal(
   //   − SLP        (7533, kostnad)
   // Without this, the previewed tax ignores the avsättning (tax too high) and
   // diverges from what the sequential commit books and from ÅR/INK2.
-  const bolagsskatt = bolagsskattDisposition(state, {
+  const bolagsskattOptions = {
     pendingResultEffect:
       ateforingTotal + chosenOveravskrivningarEffect - (chosenAvsattning?.amount ?? 0) - (chosenSlp?.amount ?? 0),
     schablonintaktAmount: ateforing.schablonintaktAmount,
     uppraekningAmount: ateforing.uppraekning.amount,
-  })
+  }
+  const bolagsskatt = bolagsskattDisposition(state, bolagsskattOptions)
   const pending = pendingTaxBaseDispositions({
     ateforing: ateforing.proposals,
     overavskrivningar: overavskrivningar.proposal,
@@ -541,9 +581,10 @@ export async function buildDispositionsProposal(
   // (8940 is income tax: added back with 8900-8989 when booked by hand, and
   // this flow's own posting is year_end, outside the result), and the loss
   // carried forward it may recognise is the bolagsskatt computation's
-  // closing underskott.
+  // closing underskott as the close leaves it, its balansdag revaluation in
+  // it (closingDeficitAfterClose), read only for a K3 year.
   const deferred = await buildDeferredTaxProposal(supabase, companyId, fiscalPeriodId, {
-    closingDeficit: closingDeficitOf(bolagsskatt),
+    closingDeficit: () => closingDeficitAfterClose(supabase, companyId, period, state, bolagsskattOptions),
   })
   if (deferred?.proposal) proposals.push(deferred.proposal)
   if (deferred?.snapshot.needsInputs) {
@@ -553,6 +594,9 @@ export async function buildDispositionsProposal(
   }
   if (deferred && deferred.snapshot.withoutTaxPlan.length > 0) {
     warnings.push(deferredTaxWithoutTaxPlanWarning(deferred.snapshot.withoutTaxPlan))
+  }
+  if (deferred && deferred.snapshot.laterTaxPlan.length > 0) {
+    warnings.push(laterTaxPlanWarning(deferred.snapshot.laterTaxPlan))
   }
 
   // The fond för utvecklingsutgifter (K3, ÅRL 4 kap. 2 §): an equity

@@ -211,7 +211,7 @@ export function CompanyStep() {
     // Every other K2 finding on this step is a reason the company may not use K2.
     if (code.startsWith('AR-K2-')) return { label: t('action_framework'), href: BOOKKEEPING_SETTINGS }
     // The register holds the tax plans.
-    if (code === 'AR-K3-TAX-PLAN-MISSING') return { label: t('action_assets'), href: ASSET_REGISTER }
+    if (code === 'AR-K3-TAX-PLAN-MISSING' || code === 'AR-K3-TAX-PLAN-LATER-YEAR') return { label: t('action_assets'), href: ASSET_REGISTER }
     return undefined
   }
 

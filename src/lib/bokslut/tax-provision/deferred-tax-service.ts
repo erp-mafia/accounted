@@ -45,7 +45,11 @@ import {
 } from './deferred-tax'
 import { deferredTaxPostingYears } from './deferred-tax-postings'
 import { listAssets } from '@/lib/bokslut/assets/asset-service'
-import { loadBuildingTemporaryDifferences, realPropertyAwaitingTaxPlan } from '@/lib/bokslut/assets/building-tax-service'
+import {
+  loadBuildingTemporaryDifferences,
+  reachableRealPropertyWithLaterTaxPlan,
+  realPropertyAwaitingTaxPlan,
+} from '@/lib/bokslut/assets/building-tax-service'
 import type { Asset, FiscalPeriod, JournalEntry } from '@/types'
 
 export const ManualDifferenceSchema = z.object({
@@ -199,7 +203,7 @@ export async function deferredTaxBalances(
 /** What the year's deferred tax is computed from, for the wizard. */
 export interface DeferredTaxSnapshot {
   rate: number
-  /** The year's closing underskott from the bolagsskatt computation. */
+  /** The year's closing underskott from the bolagsskatt computation, as the close leaves it (closingDeficitAfterClose). */
   closingDeficit: number
   assessment: DeferredTaxAssessment
   items: DeferredTaxItem[]
@@ -223,12 +227,20 @@ export interface DeferredTaxSnapshot {
    * årsredovisning refuses the year while any is (eligibility.ts).
    */
   withoutTaxPlan: string[]
+  /**
+   * The same kinds of asset whose stated tax plan starts after the year, in
+   * a year a plan stated now reaches (reachableRealPropertyWithLaterTaxPlan),
+   * by name: the year is computed without the plan. A warning only, in the
+   * year-end and in the K3 årsredovisning (laterTaxPlanWarning).
+   */
+  laterTaxPlan: string[]
 }
 
 /**
  * The year's closing underskott from the bolagsskatt computation: a negative
  * taxable result after the deficit brought forward (INK2S 4.14 a) rolls into
- * the next year (IL 40 kap.).
+ * the next year (IL 40 kap.). The deferred tax reads it as the close leaves
+ * it, through closingDeficitAfterClose.
  */
 export function closingDeficitOf(bolagsskatt: ProposedDisposition | null | undefined): number {
   const taxable = Number((bolagsskatt?.computation as { taxableResult?: unknown } | undefined)?.taxableResult)
@@ -324,10 +336,11 @@ export async function buildDeferredTaxProposal(
   supabase: SupabaseClient,
   companyId: string,
   fiscalPeriodId: string,
-  options: { closingDeficit: number },
+  /** closingDeficit: the year's closing underskott as the close leaves it (closingDeficitAfterClose), read for a K3 year only. */
+  options: { closingDeficit: () => Promise<number> },
 ): Promise<{ proposal: ProposedDisposition | null; snapshot: DeferredTaxSnapshot } | null> {
   if ((await frameworkForYear(supabase, companyId, fiscalPeriodId)) !== 'k3') return null
-  const [{ assessment, saved }, balances, period] = await Promise.all([
+  const [{ assessment, saved }, balances, period, yearDeficit] = await Promise.all([
     readDeferredTaxAssessment(supabase, companyId, fiscalPeriodId),
     deferredTaxBalances(supabase, companyId, fiscalPeriodId),
     supabase
@@ -340,11 +353,13 @@ export async function buildDeferredTaxProposal(
         if (error) throw new Error(`Kunde inte läsa räkenskapsåret: ${error.message}`)
         return data as { id: string; period_start: string; period_end: string } | null
       }),
+    options.closingDeficit(),
   ])
   const assets = period ? await listAssets(supabase, companyId) : []
-  const [{ closingDeficit, items, closing }, awaitingPlan] = await Promise.all([
-    computeDeferredTaxItems(supabase, companyId, period, { assessment, closingDeficit: options.closingDeficit, assets }),
+  const [{ closingDeficit, items, closing }, awaitingPlan, laterPlan] = await Promise.all([
+    computeDeferredTaxItems(supabase, companyId, period, { assessment, closingDeficit: yearDeficit, assets }),
     period ? realPropertyAwaitingTaxPlan(supabase, companyId, period, assets) : Promise.resolve([]),
+    period ? reachableRealPropertyWithLaterTaxPlan(supabase, companyId, period, assets) : Promise.resolve([]),
   ])
   const posting = deferredTaxPosting(balances, closing)
   const ledgerHolds = Math.abs(balances.liability) >= 0.005 || Math.abs(balances.asset) >= 0.005
@@ -358,6 +373,7 @@ export async function buildDeferredTaxProposal(
     change: posting.change,
     needsInputs: !saved && ledgerHolds,
     withoutTaxPlan: awaitingPlan.map((asset) => asset.name),
+    laterTaxPlan: laterPlan.map((asset) => asset.name),
   }
   if (snapshot.needsInputs || posting.lines.length === 0) return { proposal: null, snapshot }
   return {
@@ -394,7 +410,7 @@ export async function postDeferredTax(
   companyId: string,
   userId: string,
   period: { id: string; period_end: string },
-  options: { closingDeficit: number },
+  options: { closingDeficit: () => Promise<number> },
 ): Promise<JournalEntry | null> {
   const built = await buildDeferredTaxProposal(supabase, companyId, period.id, options)
   if (!built) throw new DeferredTaxNotApplicableError()

@@ -127,7 +127,7 @@ describe('k3PreviousYear', () => {
 })
 
 describe('applyK3Disclosures', () => {
-  const deferredTax = { balanceSheet: 0, basis: 'inputs' as const, computed: 0, access: { lockedThrough: null, year: null }, withoutTaxPlan: [] }
+  const deferredTax = { balanceSheet: 0, basis: 'inputs' as const, computed: 0, access: { lockedThrough: null, year: null }, withoutTaxPlan: [], laterTaxPlan: [] }
   const context = (answers: K3BuildContext['answers']): K3BuildContext => ({ facts, answers, previousYear, deferredTax })
 
   it('prints the answers where they belong and renumbers the notes', () => {

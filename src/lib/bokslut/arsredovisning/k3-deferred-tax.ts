@@ -32,7 +32,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
-import { realPropertyAwaitingTaxPlan } from '@/lib/bokslut/assets/building-tax-service'
+import { reachableRealPropertyWithLaterTaxPlan, realPropertyAwaitingTaxPlan } from '@/lib/bokslut/assets/building-tax-service'
 import { periodLockVerdict } from '@/lib/core/bookkeeping/period-status'
 import { closingDeficitOnLedger } from '@/lib/bokslut/dispositions-proposal-builder'
 import { computeDeferredTaxItems, readDeferredTaxAssessment } from '@/lib/bokslut/tax-provision/deferred-tax-service'
@@ -88,6 +88,8 @@ export interface K3DeferredTaxState {
   access: K3DeferredTaxStepAccess
   /** The register's real property held on the balansdag with no tax plan stated, in a year a plan stated now reaches (realPropertyAwaitingTaxPlan), by name. */
   withoutTaxPlan: string[]
+  /** The same, with a tax plan stated that applies from a later year (reachableRealPropertyWithLaterTaxPlan), by name: a warning only. */
+  laterTaxPlan: string[]
 }
 
 type TbRow = Pick<TrialBalanceRow, 'account_number' | 'closing_debit' | 'closing_credit'>
@@ -167,10 +169,10 @@ async function loadDeferredTaxStepAccess(
  * The state for the year: the trial balance and the register as build-data
  * read them, the rest read here. The computation is the step's own
  * (computeDeferredTaxItems) on the inputs saved for the year, or the empty
- * ones; the underskott the bolagsskatt computation closes the year at
- * (closingDeficitOnLedger, as the dispositions route computes it before it
- * posts) is read only when the inputs recognise the loss, the one case the
- * step counts it (deferredTaxItems).
+ * ones; the underskott the year-end close leaves (closingDeficitOnLedger,
+ * the one the dispositions route posts with, its balansdag revaluation in
+ * it before the close and after) is read only when the inputs recognise the
+ * loss, the one case the step counts it (deferredTaxItems).
  */
 export async function loadK3DeferredTaxState(
   supabase: SupabaseClient,
@@ -179,10 +181,11 @@ export async function loadK3DeferredTaxState(
   tbRows: readonly TbRow[],
   assets: readonly Asset[],
 ): Promise<K3DeferredTaxState> {
-  const [postingYears, access, awaitingPlan, { assessment, saved }] = await Promise.all([
+  const [postingYears, access, awaitingPlan, laterPlan, { assessment, saved }] = await Promise.all([
     deferredTaxPostingYears(supabase, companyId),
     loadDeferredTaxStepAccess(supabase, companyId, period),
     realPropertyAwaitingTaxPlan(supabase, companyId, period, assets),
+    reachableRealPropertyWithLaterTaxPlan(supabase, companyId, period, assets),
     readDeferredTaxAssessment(supabase, companyId, period.id),
   ])
   const closingDeficit = assessment.loss_recognised ? await closingDeficitOnLedger(supabase, companyId, period.id) : 0
@@ -193,5 +196,6 @@ export async function loadK3DeferredTaxState(
     computed: closing,
     access,
     withoutTaxPlan: awaitingPlan.map((asset) => asset.name),
+    laterTaxPlan: laterPlan.map((asset) => asset.name),
   }
 }

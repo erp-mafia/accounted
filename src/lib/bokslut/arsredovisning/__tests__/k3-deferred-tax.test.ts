@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRowsMockSupabase } from '@/tests/helpers'
-import { buildingTaxAdjustment } from '@/lib/bokslut/assets/building-tax'
+import { buildingTaxAdjustment, laterTaxPlanWarning } from '@/lib/bokslut/assets/building-tax'
 import { emptyAnnualReportProfile } from '../compliance-types'
 import { evaluateAnnualReportEligibility } from '../eligibility'
 import { deferredTaxOnBalanceSheet, deferredTaxStepAccess, loadK3DeferredTaxState } from '../k3-deferred-tax'
@@ -307,6 +307,7 @@ describe('the K3 scope checks on the books as they stand', () => {
       computed: 10_300,
       access: { lockedThrough: null, year: null },
       withoutTaxPlan: [],
+      laterTaxPlan: [],
     })
     expect(tables()).not.toContain('deferred_tax_items')
     expect(mockTrialBalance).not.toHaveBeenCalled()
@@ -376,23 +377,40 @@ describe('the K3 scope checks on the books as they stand', () => {
     // 2026 was closed when Verkstad's plan was stated, so the database set
     // it to apply from 2027; then 2026 was opened again. 2026 was declared
     // without the plan: nothing waits on one there, and neither its deferred
-    // tax nor its INK2S 4.9 moves. 2027 takes the plan.
+    // tax nor its INK2S 4.9 moves. 2027 takes the plan. Within reach again,
+    // 2026 says so as a warning, never a block.
     it('leaves a year declared without the plan as it was, also once it is opened again, and the next year takes it', async () => {
       const verkstad = building('Verkstad', { tax_plan_applies_from: '2027-01-01' })
       const input = { tb: [{ account: '2240', credit: 10_300 }], inputs: { manual_items: GIVES_10_300 } }
-      expect(await check(input, true, [verkstad])).toEqual([])
+      expect(await check(input, true, [verkstad])).toEqual([
+        expect.objectContaining({ code: 'AR-K3-TAX-PLAN-LATER-YEAR', severity: 'warning' }),
+      ])
       const year = books(input)
       const withPlan = await loadK3DeferredTaxState(year.supabase as never, CO, FY2026, year.tbRows, [verkstad])
       const without = await loadK3DeferredTaxState(books(input).supabase as never, CO, FY2026, year.tbRows, [])
       expect(withPlan.withoutTaxPlan).toEqual([])
+      expect(withPlan.laterTaxPlan).toEqual(['Verkstad'])
       expect(withPlan.computed).toBe(without.computed)
       // INK2S 4.9 of 2026: no adjustment, the book depreciation the deduction.
       expect(buildingTaxAdjustment([{ asset: verkstad, book: 30_000 }], FY2026)).toMatchObject({ net: 0, lines: [{ tax: null }] })
       const next = books({ tb: [] })
       const nextYear = await loadK3DeferredTaxState(next.supabase as never, CO, FY2027, next.tbRows, [verkstad])
       expect(nextYear.withoutTaxPlan).toEqual([])
+      expect(nextYear.laterTaxPlan).toEqual([])
       expect(nextYear.computed).toBeGreaterThan(0)
       expect(buildingTaxAdjustment([{ asset: verkstad, book: 30_000 }], FY2027).lines[0].tax).not.toBeNull()
+    })
+
+    // Auto-lock put 2026 behind the lock date before its bokslut, and
+    // Verkstad's plan was stated then, so it applies from 2027. Once the
+    // lock date moves back, a plan stated now reaches 2026 again: the year
+    // says the plan applies later, as a warning, never a block.
+    it('warns of a plan stated while the year was behind the lock date once the lock date moves back', async () => {
+      const verkstad = building('Verkstad', { tax_plan_applies_from: '2027-01-01' })
+      expect(await check({ tb: [], lockedThrough: '2027-02-28' }, false, [verkstad])).toEqual([])
+      expect(await check({ tb: [], lockedThrough: '2025-12-31' }, false, [verkstad])).toEqual([
+        { code: 'AR-K3-TAX-PLAN-LATER-YEAR', severity: 'warning', section: 'scope', message: laterTaxPlanWarning(['Verkstad']) },
+      ])
     })
 
     it('accepts it in a year a plan can no longer reach: closed, or behind the lock date', async () => {

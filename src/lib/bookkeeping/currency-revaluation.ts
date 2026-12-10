@@ -637,6 +637,49 @@ export function currencyRevaluationBusinessEvent(args: {
 }
 
 /**
+ * Whether the fiscal year has its own balansdag revaluation posted: a posted
+ * currency_revaluation verifikat in the year that is not the återföring of
+ * the previous year's (source_id set, syncCurrencyRevaluationReversals). The
+ * close posts it once (executeCurrencyRevaluation); its storno, as a
+ * reopened year makes, takes it back.
+ */
+export async function hasPostedBalansdagRevaluation(
+  supabase: SupabaseClient,
+  companyId: string,
+  fiscalPeriodId: string
+): Promise<boolean> {
+  const { count, error } = await supabase
+    .from('journal_entries')
+    .select('id', { count: 'exact', head: true })
+    .eq('company_id', companyId)
+    .eq('fiscal_period_id', fiscalPeriodId)
+    .eq('source_type', 'currency_revaluation')
+    .eq('status', 'posted')
+    .is('source_id', null)
+
+  if (error) {
+    throw new BookkeepingDatabaseError('check_existing_revaluation', error.message)
+  }
+  return (count ?? 0) > 0
+}
+
+/**
+ * The balansdag revaluation the year-end close will post on the year's
+ * result (executeYearEndClosing, step 2) while the year has none of its own
+ * posted: the preview the close posts from, read as the year-end preview
+ * reads it. Null once it is posted, the ledger then holding it; a storno of
+ * it (a reopened year) makes it pending again.
+ */
+export async function pendingBalansdagRevaluation(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: { id: string; period_end: string }
+): Promise<CurrencyRevaluationPreviewWithExclusions | null> {
+  if (await hasPostedBalansdagRevaluation(supabase, companyId, period.id)) return null
+  return previewCurrencyRevaluation(supabase, companyId, period.period_end)
+}
+
+/**
  * Execute currency revaluation for a fiscal period.
  * Creates a journal entry with source_type 'currency_revaluation'.
  *
@@ -661,20 +704,7 @@ export async function executeCurrencyRevaluation(
   // Idempotency check: prevent double revaluation. The återföring of the
   // previous year's revaluation (source_id set, see
   // syncCurrencyRevaluationReversals) sits in this year too and is not one.
-  const { count, error: checkError } = await supabase
-    .from('journal_entries')
-    .select('id', { count: 'exact', head: true })
-    .eq('company_id', companyId)
-    .eq('fiscal_period_id', fiscalPeriodId)
-    .eq('source_type', 'currency_revaluation')
-    .eq('status', 'posted')
-    .is('source_id', null)
-
-  if (checkError) {
-    throw new BookkeepingDatabaseError('check_existing_revaluation', checkError.message)
-  }
-
-  if ((count ?? 0) > 0) {
+  if (await hasPostedBalansdagRevaluation(supabase, companyId, fiscalPeriodId)) {
     throw new CurrencyRevaluationAlreadyExistsError()
   }
 

@@ -52,6 +52,13 @@ vi.mock('@/lib/bokslut/tax-provision/deferred-tax-service', async (importOrigina
   postDeferredTax: vi.fn(),
 }))
 
+// The balansdag revaluation the close will post, while it is pending: none
+// unless a test plants one.
+vi.mock('@/lib/bookkeeping/currency-revaluation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bookkeeping/currency-revaluation')>()),
+  pendingBalansdagRevaluation: vi.fn(),
+}))
+
 const requireAuthMock = vi.fn()
 vi.mock('@/lib/auth/require-auth', () => ({
   requireAuth: (...args: unknown[]) => requireAuthMock(...args),
@@ -81,6 +88,7 @@ import {
 import { calculateOveravskrivningar } from '@/lib/bokslut/reserves/overavskrivningar-calculator'
 import { createJournalEntry } from '@/lib/bookkeeping/engine'
 import { postDeferredTax } from '@/lib/bokslut/tax-provision/deferred-tax-service'
+import { pendingBalansdagRevaluation } from '@/lib/bookkeeping/currency-revaluation'
 import { GET, POST, PUT } from '../route'
 
 const idParams = { params: Promise.resolve({ id: 'period-1' }) }
@@ -199,6 +207,7 @@ beforeEach(() => {
     deficitCarryforward: 0,
   })
   vi.mocked(readYearResult).mockResolvedValue({ beforeDispositions: 592_722.21, beforeTax: 592_722.21 })
+  vi.mocked(pendingBalansdagRevaluation).mockResolvedValue(null)
   vi.mocked(getBookedBolagsskatt).mockResolvedValue(0)
   vi.mocked(listExistingPeriodiseringsfonder).mockResolvedValue([])
   vi.mocked(calculateOveravskrivningar).mockResolvedValue({
@@ -896,7 +905,7 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/bokslutsdispositioner', () =
     })
   })
 
-  it('posts the K3 deferred tax on temporary differences last, from the bolagsskatt computation\'s underskott', async () => {
+  it('posts the K3 deferred tax on temporary differences last, from the underskott the close leaves', async () => {
     // Not the removed kind below: uppskjuten_skatt_kap29 is deferred tax on
     // temporary differences and a recognised loss (K3 29.19), never on
     // obeskattade reserver (29.37).
@@ -911,6 +920,9 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/bokslutsdispositioner', () =
       computation: { taxableResult: -100_000 },
     })
     vi.mocked(postDeferredTax).mockResolvedValue({ id: 'entry-deferred' } as Awaited<ReturnType<typeof postDeferredTax>>)
+    // The close will post a balansdag revaluation of -20 000 kr on the result.
+    vi.mocked(pendingBalansdagRevaluation).mockResolvedValue({ netEffect: -20_000 } as Awaited<ReturnType<typeof pendingBalansdagRevaluation>>)
+    vi.mocked(readYearResult).mockResolvedValue({ beforeDispositions: -80_000, beforeTax: -80_000 })
 
     const { status, body } = await parseJsonResponse<{ data: { created: Array<{ kind: string }> } }>(
       await post({ items: [{ kind: 'uppskjuten_skatt_kap29' }, { kind: 'bolagsskatt' }] }),
@@ -923,8 +935,19 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/bokslutsdispositioner', () =
       'company-1',
       'user-1',
       expect.objectContaining({ id: 'period-1', period_end: '2025-12-31' }),
-      { closingDeficit: 100_000 },
+      { closingDeficit: expect.any(Function) },
     )
+    // Read only when the step posts (a K3 year): the bolagsskatt computation
+    // on the year's result with the pending revaluation in it.
+    vi.mocked(calculateBolagsskatt).mockClear()
+    const [, , , , options] = vi.mocked(postDeferredTax).mock.calls[0]
+    await expect(options.closingDeficit()).resolves.toBe(100_000)
+    expect(pendingBalansdagRevaluation).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      expect.objectContaining({ id: 'period-1', period_end: '2025-12-31' }),
+    )
+    expect(calculateBolagsskatt).toHaveBeenCalledWith(expect.objectContaining({ resultBeforeTax: -100_000 }))
   })
 
   it('answers deferred tax that commit_deferred_tax refuses behind a lock as 400 PERIOD_LOCKED, not a 500', async () => {

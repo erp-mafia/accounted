@@ -19,6 +19,7 @@ import type {
 import type { K3FirstYearStatus } from './disclosures/types'
 import type { K3DeferredTaxState, K3DeferredTaxStepAccess } from './k3-deferred-tax'
 import { DEFERRED_TAX_ASSET_ACCOUNT, DEFERRED_TAX_LIABILITY_ACCOUNT } from '@/lib/bokslut/tax-provision/deferred-tax'
+import { laterTaxPlanWarning } from '@/lib/bokslut/assets/building-tax'
 
 const LARGE_COMPANY_THRESHOLDS = {
   employees: 50,
@@ -439,6 +440,16 @@ function deferredTaxIssues(
             + ' En plan som anges efter att räkenskapsåret har stängts, låsts eller hamnat bakom låsdatumet gäller först från ett senare räkenskapsår.',
         ),
       )
+    }
+    // A plan stated that applies from a later year: the year is computed
+    // without it, which may be what the company meant. Said, never a block.
+    if (deferredTax.laterTaxPlan.length > 0) {
+      issues.push({
+        code: 'AR-K3-TAX-PLAN-LATER-YEAR',
+        severity: 'warning',
+        section: 'scope',
+        message: laterTaxPlanWarning(deferredTax.laterTaxPlan),
+      })
     }
   }
   if (profile.has_other_temporary_differences === null) {

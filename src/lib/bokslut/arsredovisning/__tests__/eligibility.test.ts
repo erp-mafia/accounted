@@ -4,6 +4,7 @@ import { emptyAnnualReportProfile, type AnnualReportProfile } from '../complianc
 import { evaluateAnnualReportEligibility } from '../eligibility'
 import { issuesByFlowStep, requiredQuestions } from '../flow/issues'
 import type { K3DeferredTaxState } from '../k3-deferred-tax'
+import { laterTaxPlanWarning } from '@/lib/bokslut/assets/building-tax'
 import en from '@/messages/en.json'
 import sv from '@/messages/sv.json'
 
@@ -17,6 +18,7 @@ const NO_DEFERRED_TAX: K3DeferredTaxState = {
   computed: 0,
   access: { lockedThrough: null, year: null },
   withoutTaxPlan: [],
+  laterTaxPlan: [],
 }
 
 const metrics = {
@@ -614,6 +616,30 @@ describe('the K3 scope checks (fail closed)', () => {
       k3: { ...k3, deferredTax: { ...NO_DEFERRED_TAX, basis: 'posted', withoutTaxPlan: ['Kontorshuset'] } },
     })
     expect(posted.issues.find((i) => i.code === 'AR-K3-TAX-PLAN-MISSING')?.remediation).toMatch(/storno/)
+  })
+
+  it('warns, without blocking, of real property whose tax plan applies from a later year', () => {
+    const result = evaluate({
+      k3: { ...k3, deferredTax: { ...NO_DEFERRED_TAX, laterTaxPlan: ['Kontorshuset'] } },
+    })
+    expect(result.issues).toEqual([
+      {
+        code: 'AR-K3-TAX-PLAN-LATER-YEAR',
+        severity: 'warning',
+        section: 'scope',
+        message: laterTaxPlanWarning(['Kontorshuset']),
+      },
+    ])
+    const [issue] = result.issues
+    expect(issue.message).toMatch(/^Den skattemässiga avskrivningsplanen för Kontorshuset gäller först från ett senare räkenskapsår:/)
+    expect(issue.message).toContain('tar du bort den under Skattemässig avskrivning på tillgången i Anläggningstillgångar (töm Procent per år och spara) och anger den sedan igen, men bara om årets inkomstdeklaration inte är inlämnad.')
+    // A deviation on the company step, nothing the step or the lock waits on.
+    const company = issuesByFlowStep(result.issues).company
+    expect(company.deviations.map((i) => i.code)).toEqual(['AR-K3-TAX-PLAN-LATER-YEAR'])
+    expect(requiredQuestions(company)).toEqual([])
+    expect(laterTaxPlanWarning(['Kontorshuset', 'Parkeringen'])).toMatch(
+      /^De skattemässiga avskrivningsplanerna för Kontorshuset, Parkeringen gäller först från ett senare räkenskapsår: de angavs .* utan uppskjuten skatt på tillgångarna\. Ska en plan gälla/,
+    )
   })
 
   it('asks the question when unanswered, with the hints to check', () => {

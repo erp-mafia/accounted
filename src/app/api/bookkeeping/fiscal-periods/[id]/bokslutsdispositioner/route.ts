@@ -19,12 +19,13 @@ import {
   ateforingDispositions,
   avsattningDisposition,
   bolagsskattDisposition,
+  closingDeficitOnLedger,
   fondUppraekning,
   buildDispositionsProposal,
   loadDispositionState,
 } from '@/lib/bokslut/dispositions-proposal-builder'
 import { TAX_BASE_CHOICE_KINDS, type ProposedDisposition } from '@/lib/bokslut/types'
-import { closingDeficitOf, postDeferredTax } from '@/lib/bokslut/tax-provision/deferred-tax-service'
+import { postDeferredTax } from '@/lib/bokslut/tax-provision/deferred-tax-service'
 import { buildDevelopmentFundProposal } from '@/lib/bokslut/development-fund'
 import type { JournalEntry } from '@/types'
 
@@ -284,15 +285,11 @@ export const POST = withRouteContext(
       for (const item of sortedItems) {
         if (item.kind === 'uppskjuten_skatt_kap29') {
           // Its own posting function: the voucher and the items it was
-          // computed from in one transaction (commit_deferred_tax).
-          const state = await loadDispositionState(supabase, companyId, period)
-          const bolagsskatt = bolagsskattDisposition(state, {
-            pendingResultEffect: 0,
-            schablonintaktAmount: ateforingDispositions(state).schablonintaktAmount,
-            uppraekningAmount: fondUppraekning(state).amount,
-          })
+          // computed from in one transaction (commit_deferred_tax). The
+          // underskott is the one the close leaves, its balansdag
+          // revaluation in it, as the K3 årsredovisning reads it after.
           const entry = await postDeferredTax(supabase, companyId, user.id, period, {
-            closingDeficit: closingDeficitOf(bolagsskatt),
+            closingDeficit: () => closingDeficitOnLedger(supabase, companyId, period.id),
           })
           if (entry) created.push({ kind: item.kind, entry })
           continue

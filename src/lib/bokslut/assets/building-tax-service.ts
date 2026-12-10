@@ -18,6 +18,7 @@ import {
   deductedBeforePlanOf,
   isTaxRealProperty,
   realPropertyOnTaxPlan,
+  realPropertyWithLaterTaxPlan,
   realPropertyWithoutTaxPlan,
   takesTaxPlan,
   taxPlanForYear,
@@ -273,6 +274,27 @@ export async function realPropertyAwaitingTaxPlan<A extends Asset>(
   const planless = realPropertyWithoutTaxPlan(assets, period)
   if (planless.length === 0) return []
   return (await taxPlanReachesYear(supabase, companyId, period)) ? planless : []
+}
+
+/**
+ * The real property whose stated tax plan applies from a later year
+ * (realPropertyWithLaterTaxPlan), in a year a plan stated now reaches: the
+ * one definition for the year-end's warning (buildDeferredTaxProposal) and
+ * the K3 årsredovisning's (k3-deferred-tax.ts), both laterTaxPlanWarning.
+ * The year was out of the plan's reach (closed, locked or behind the lock
+ * date) when the plan was stated and is within reach again, so a plan meant
+ * for it can be removed and stated again. A year still out of reach keeps
+ * the declaration it was filed with, and nothing is said.
+ */
+export async function reachableRealPropertyWithLaterTaxPlan<A extends Asset>(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: Pick<FiscalPeriod, 'period_start' | 'period_end'>,
+  assets: readonly A[],
+): Promise<A[]> {
+  const later = realPropertyWithLaterTaxPlan(assets, period)
+  if (later.length === 0) return []
+  return (await taxPlanReachesYear(supabase, companyId, period)) ? later : []
 }
 
 /**

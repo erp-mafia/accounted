@@ -162,7 +162,7 @@ describe('buildDeferredTaxProposal', () => {
       companies: { data: { accounting_framework: 'k3' } },
       deferred_tax_assessments: { data: { loss_recognised: true, loss_reason: 'Ny storkund', manual_items: [] } },
     })
-    expect(await buildDeferredTaxProposal(k2Year.supabase as never, 'co-1', 'fy-2026', { closingDeficit: 100_000 })).toBeNull()
+    expect(await buildDeferredTaxProposal(k2Year.supabase as never, 'co-1', 'fy-2026', { closingDeficit: async () => 100_000 })).toBeNull()
     await expect(
       saveDeferredTaxAssessment(k2Year.supabase as never, 'co-1', 'user-1', 'fy-2026', {
         loss_recognised: false,
@@ -176,13 +176,17 @@ describe('buildDeferredTaxProposal', () => {
       companies: { data: { accounting_framework: 'k3' } },
       deferred_tax_assessments: { data: { loss_recognised: true, loss_reason: 'Ny storkund', manual_items: [] } },
     })
-    const built = await buildDeferredTaxProposal(k3Year.supabase as never, 'co-1', 'fy-2027', { closingDeficit: 100_000 })
+    const built = await buildDeferredTaxProposal(k3Year.supabase as never, 'co-1', 'fy-2027', { closingDeficit: async () => 100_000 })
     expect(built?.proposal).toMatchObject({ kind: 'uppskjuten_skatt_kap29' })
   })
 
-  it('proposes nothing in a K2 year', async () => {
+  it('proposes nothing in a K2 year, and never reads its underskott', async () => {
     const { supabase } = createTableMockSupabase({ companies: { data: { accounting_framework: 'k2' } } })
-    expect(await buildDeferredTaxProposal(supabase as never, 'co-1', 'fy-2026', { closingDeficit: 100_000 })).toBeNull()
+    // The underskott as the close leaves it reads the balansdag revaluation:
+    // a K2 year's dispositions never do.
+    const closingDeficit = vi.fn(async () => 100_000)
+    expect(await buildDeferredTaxProposal(supabase as never, 'co-1', 'fy-2026', { closingDeficit })).toBeNull()
+    expect(closingDeficit).not.toHaveBeenCalled()
   })
 
   it('proposes the change from what the ledger holds to the computed deferred tax', async () => {
@@ -191,7 +195,7 @@ describe('buildDeferredTaxProposal', () => {
       deferred_tax_assessments: { data: { loss_recognised: true, loss_reason: 'Ny storkund', manual_items: [] } },
     })
     trialBalanceMock.mockResolvedValue(balanceRows([{ account: '1370', debit: 10_000 }]))
-    const built = await buildDeferredTaxProposal(supabase as never, 'co-1', 'fy-2026', { closingDeficit: 100_000 })
+    const built = await buildDeferredTaxProposal(supabase as never, 'co-1', 'fy-2026', { closingDeficit: async () => 100_000 })
     expect(built?.snapshot).toMatchObject({ opening: -10_000, closing: -20_600, change: -10_600, closingDeficit: 100_000 })
     expect(built?.proposal).toMatchObject({ kind: 'uppskjuten_skatt_kap29', amount: 10_600, signedAmount: -10_600 })
     expect(built?.proposal?.lines).toEqual([
@@ -205,7 +209,7 @@ describe('buildDeferredTaxProposal', () => {
       companies: { data: { accounting_framework: 'k3' } },
       deferred_tax_assessments: { data: null },
     })
-    const built = await buildDeferredTaxProposal(supabase as never, 'co-1', 'fy-2026', { closingDeficit: 0 })
+    const built = await buildDeferredTaxProposal(supabase as never, 'co-1', 'fy-2026', { closingDeficit: async () => 0 })
     expect(built).toMatchObject({ proposal: null, snapshot: { items: [], change: 0, needsInputs: false } })
   })
 
@@ -219,7 +223,7 @@ describe('buildDeferredTaxProposal', () => {
       deferred_tax_assessments: { data: null },
     })
     trialBalanceMock.mockResolvedValue(balanceRows([{ account: '2240', credit: 50_000 }]))
-    const built = await buildDeferredTaxProposal(supabase as never, 'co-1', 'fy-2026', { closingDeficit: 0 })
+    const built = await buildDeferredTaxProposal(supabase as never, 'co-1', 'fy-2026', { closingDeficit: async () => 0 })
     expect(built?.proposal).toBeNull()
     expect(built?.snapshot).toMatchObject({ needsInputs: true, opening: 50_000, closing: 0, change: -50_000 })
   })
@@ -230,7 +234,7 @@ describe('buildDeferredTaxProposal', () => {
       deferred_tax_assessments: { data: null },
     })
     trialBalanceMock.mockResolvedValue(balanceRows([{ account: '1370', debit: 20_600 }]))
-    const built = await buildDeferredTaxProposal(supabase as never, 'co-1', 'fy-2026', { closingDeficit: 100_000 })
+    const built = await buildDeferredTaxProposal(supabase as never, 'co-1', 'fy-2026', { closingDeficit: async () => 100_000 })
     expect(built?.proposal).toBeNull()
     expect(built?.snapshot.needsInputs).toBe(true)
   })
@@ -241,7 +245,7 @@ describe('buildDeferredTaxProposal', () => {
       deferred_tax_assessments: { data: { loss_recognised: false, loss_reason: null, manual_items: [] } },
     })
     trialBalanceMock.mockResolvedValue(balanceRows([{ account: '2240', credit: 50_000 }]))
-    const built = await buildDeferredTaxProposal(supabase as never, 'co-1', 'fy-2026', { closingDeficit: 0 })
+    const built = await buildDeferredTaxProposal(supabase as never, 'co-1', 'fy-2026', { closingDeficit: async () => 0 })
     expect(built?.snapshot.needsInputs).toBe(false)
     expect(built?.proposal).toMatchObject({ amount: 50_000, signedAmount: -50_000 })
   })
@@ -282,13 +286,13 @@ describe('real property with no tax plan stated (K3 29.14, 29.15, 29.17)', () =>
     }).supabase
 
   it('names what the year-end leaves out of the deferred tax, and says so before anything is booked', async () => {
-    const built = await buildDeferredTaxProposal(books({ is_closed: false }) as never, 'co-1', 'fy-2026', { closingDeficit: 0 })
+    const built = await buildDeferredTaxProposal(books({ is_closed: false }) as never, 'co-1', 'fy-2026', { closingDeficit: async () => 0 })
     expect(built?.snapshot.withoutTaxPlan).toEqual(['Lagerhus'])
     expect(built?.snapshot.items).toEqual([])
   })
 
   it('names none in a year a plan stated now no longer reaches', async () => {
-    const built = await buildDeferredTaxProposal(books({ is_closed: true }) as never, 'co-1', 'fy-2026', { closingDeficit: 0 })
+    const built = await buildDeferredTaxProposal(books({ is_closed: true }) as never, 'co-1', 'fy-2026', { closingDeficit: async () => 0 })
     expect(built?.snapshot.withoutTaxPlan).toEqual([])
   })
 
@@ -296,9 +300,29 @@ describe('real property with no tax plan stated (K3 29.14, 29.15, 29.17)', () =>
     // Stated while 2026 was closed: the plan applies from 2027, and 2026 was
     // declared without it.
     const stated = { ...asset('Verkstad', 'building', 2), tax_plan_applies_from: '2027-01-01' }
-    const built = await buildDeferredTaxProposal(books({ is_closed: false }, [stated]) as never, 'co-1', 'fy-2026', { closingDeficit: 0 })
+    const built = await buildDeferredTaxProposal(books({ is_closed: false }, [stated]) as never, 'co-1', 'fy-2026', { closingDeficit: async () => 0 })
     expect(built?.snapshot.withoutTaxPlan).toEqual([])
     expect(built?.snapshot.items).toEqual([])
+  })
+
+  it('names, as a warning, a plan stated while the year was behind the lock date once the lock date has moved back', async () => {
+    // Stated while 2026 was behind the lock date: the plan applies from 2027.
+    // The lock date has moved back, so a plan stated now reaches 2026 again.
+    const stated = { ...asset('Verkstad', 'building', 2), tax_plan_applies_from: '2027-01-01' }
+    const built = await buildDeferredTaxProposal(books({ is_closed: false }, [stated]) as never, 'co-1', 'fy-2026', { closingDeficit: async () => 0 })
+    expect(built?.snapshot.laterTaxPlan).toEqual(['Verkstad'])
+    expect(built?.snapshot.withoutTaxPlan).toEqual([])
+    // The year is computed without the plan, as the warning says.
+    expect(built?.snapshot.items).toEqual([])
+  })
+
+  it('names no later plan in a year a plan stated now does not reach, nor one whose plan reaches the year', async () => {
+    const later = { ...asset('Verkstad', 'building', 2), tax_plan_applies_from: '2027-01-01' }
+    const closed = await buildDeferredTaxProposal(books({ is_closed: true }, [later]) as never, 'co-1', 'fy-2026', { closingDeficit: async () => 0 })
+    expect(closed?.snapshot.laterTaxPlan).toEqual([])
+    const reaching = { ...asset('Lagerhus', 'building', 2), tax_plan_applies_from: '2026-01-01' }
+    const open = await buildDeferredTaxProposal(books({ is_closed: false }, [reaching]) as never, 'co-1', 'fy-2026', { closingDeficit: async () => 0 })
+    expect(open?.snapshot.laterTaxPlan).toEqual([])
   })
 
   it('words the warning for one asset and for several', () => {
