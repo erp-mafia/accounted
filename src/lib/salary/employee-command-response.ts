@@ -34,6 +34,8 @@ export function employeeCommandErrorResponse(result: {
       )
     case 'EMPLOYEE_DUPLICATE_PERSONNUMMER':
       return NextResponse.json({ error: 'En anställd med detta personnummer finns redan' }, { status: 409 })
+    case 'EMPLOYEE_NUMBER_TAKEN':
+      return NextResponse.json({ error: getErrorEntry(result.code)?.message_sv, code: result.code }, { status: 409 })
     case 'EMPLOYEE_NOT_FOUND':
       return NextResponse.json({ error: 'Anställd hittades inte' }, { status: 404 })
     default:

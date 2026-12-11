@@ -15083,6 +15083,8 @@
     "form_personnel_category_hint": "Decides the wage accounts: arbetare book on 70xx (7010), tjänstemän on 72xx (7210).",
     "form_fora_fok_id": "Fora code",
     "form_fora_fok_id_hint": "For workers under Avtalspension SAF-LO: FOK followed by six digits, shown on Fora's Mina sidor. Empty = not reported to Fora.",
+    "form_employee_number": "Employee number",
+    "form_employee_number_hint": "The number time reporting systems and payroll files (PAXml) know the employee by. Optional, at most 30 characters.",
     "form_fora_fok_start_date": "Fora code applies from",
     "form_fora_fok_start_date_hint": "The same start date as on Fora's Mina sidor, or the first day of employment for a new hire.",
     "detail_fora_code": "{code} from {date}",

@@ -45,6 +45,7 @@ import {
 import { recordSammaloneregelnKollektivavtal } from '@/lib/salary/sammaloneregeln-kollektivavtal-record'
 import { followEmployeeSalaryInDraftRuns } from '@/lib/salary/run-employees'
 import { changesCalculationInput, invalidateRunCalculation } from '@/lib/salary/invalidate-calculation'
+import { EMPLOYEE_NUMBER_UNIQUE_INDEX, findEmployeesByNumber } from '@/lib/salary/employee-number'
 
 export type EmployeeCommandResult<T> =
   | { ok: true; data: T }
@@ -228,6 +229,48 @@ function issuesRefusal(issues: EmployeeUpdateIssue[]): EmployeeCommandResult<nev
   }
 }
 
+/**
+ * EMPLOYEE_NUMBER_TAKEN when another of the company's employees has the
+ * number, whatever its case: checked before the write so a dry run and a
+ * staged proposal already say so. The unique index decides between two
+ * writes at once (duplicateRefusal).
+ */
+async function employeeNumberRefusal(
+  supabase: SupabaseClient,
+  companyId: string,
+  employeeNumber: unknown,
+  exceptEmployeeId: string | null,
+): Promise<EmployeeCommandResult<never> | null> {
+  if (typeof employeeNumber !== 'string' || employeeNumber === '') return null
+  const found = await findEmployeesByNumber(supabase, companyId, employeeNumber)
+  if (found.error) {
+    return { ok: false, code: 'INTERNAL_ERROR', details: { message: 'employee number lookup failed' }, cause: found.error }
+  }
+  const holder = found.ids.find((id) => id !== exceptEmployeeId)
+  if (!holder) return null
+  return {
+    ok: false,
+    code: 'EMPLOYEE_NUMBER_TAKEN',
+    details: { field: 'employee_number', employee_number: employeeNumber, employee_id: holder },
+  }
+}
+
+/**
+ * The refusal a unique violation (23505) stands for, by the index it names: a
+ * taken anställningsnummer, or (any other index, or none named) the
+ * personnummer the company already has.
+ */
+function duplicateRefusal(error: { constraint?: string }, employeeNumber: unknown): EmployeeCommandResult<never> {
+  if (error.constraint === EMPLOYEE_NUMBER_UNIQUE_INDEX) {
+    return {
+      ok: false,
+      code: 'EMPLOYEE_NUMBER_TAKEN',
+      details: { field: 'employee_number', employee_number: employeeNumber },
+    }
+  }
+  return { ok: false, code: 'EMPLOYEE_DUPLICATE_PERSONNUMMER', details: { field: 'personnummer' } }
+}
+
 async function employmentTypeRefusal(
   supabase: SupabaseClient,
   companyId: string,
@@ -285,6 +328,8 @@ export async function createEmployee(
   if (jamkningIssues.length > 0) return issuesRefusal(jamkningIssues)
   const extraTaxIssues = validateExtraTax(fields)
   if (extraTaxIssues.length > 0) return issuesRefusal(extraTaxIssues)
+  const numberRefusal = await employeeNumberRefusal(supabase, args.companyId, fields.employee_number, null)
+  if (numberRefusal) return numberRefusal
 
   const insert = {
     company_id: args.companyId,
@@ -311,8 +356,8 @@ export async function createEmployee(
       // Matched by constraint name, so a future unique index (an email, say)
       // is not reported as a duplicate personnummer.
       const constraint = (error as { constraint?: string }).constraint
-      if (!constraint || constraint.includes('personnummer')) {
-        return { ok: false, code: 'EMPLOYEE_DUPLICATE_PERSONNUMMER', details: { field: 'personnummer' } }
+      if (constraint === EMPLOYEE_NUMBER_UNIQUE_INDEX || !constraint || constraint.includes('personnummer')) {
+        return duplicateRefusal(error as { constraint?: string }, fields.employee_number)
       }
     }
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message }, cause: error }
@@ -392,6 +437,11 @@ export async function updateEmployee(
   // Non-null only when the confirmation is what lets this update through.
   const keptByKollektivavtal = kollektivavtalConfirmed ? sammaloneregelnDegreeChange(stored, updates) : null
 
+  if ('employee_number' in updates) {
+    const numberRefusal = await employeeNumberRefusal(supabase, args.companyId, updates.employee_number, args.employeeId)
+    if (numberRefusal) return numberRefusal
+  }
+
   if ('employment_type' in updates) {
     // Only when the caller changes it, like the enforce_ef_no_owner_employee
     // trigger (UPDATE OF employment_type): an unrelated edit of a
@@ -431,7 +481,7 @@ export async function updateEmployee(
 
   if (error) {
     if (error.code === '23505') {
-      return { ok: false, code: 'EMPLOYEE_DUPLICATE_PERSONNUMMER', details: { field: 'personnummer' } }
+      return duplicateRefusal(error as { constraint?: string }, updates.employee_number)
     }
     // The CHECK constraint refused the row (#2256): either the merged-state
     // check above passed against a snapshot another request has since

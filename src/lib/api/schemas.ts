@@ -5625,6 +5625,17 @@ const EmployeeSchemaBase = z.object({
   first_name: z.string().min(1).max(200),
   last_name: z.string().min(1).max(200),
   personnummer: z.string().regex(/^\d{12}$/, 'Personnummer måste vara 12 siffror (ÅÅÅÅMMDDNNNN)'),
+  // Anställningsnummer (migration 20261211100000): the key a time system, a
+  // payroll app or a PAXml file (anstid) names the employee by. Trimmed, 1
+  // to 30 characters, no control characters; one per company whatever its
+  // case (EMPLOYEE_NUMBER_TAKEN).
+  employee_number: z
+    .string()
+    .trim()
+    .min(1, 'Anställningsnumret kan inte vara tomt')
+    .max(30, 'Anställningsnumret får vara högst 30 tecken')
+    .regex(/^[^\p{Cc}]+$/u, 'Anställningsnumret får inte innehålla styrtecken')
+    .optional(),
   employment_type: EmploymentTypeSchema.default('employee'),
   personnel_category: PersonnelCategorySchema.default('tjansteman'),
   employment_start: isoDate,
@@ -5805,6 +5816,7 @@ export const CreateEmployeeSchema = EmployeeSchemaBase.superRefine((data, ctx) =
 // needs a salary, A-skatt needs a table, Växa-stöd needs a start date) are
 // checked by every door through lib/salary/employee-update-rules.ts.
 const EmployeeSchemaPatchBase = EmployeeSchemaBase.extend({
+  employee_number: EmployeeSchemaBase.shape.employee_number.nullable(),
   employment_end: EmployeeSchemaBase.shape.employment_end.nullable(),
   monthly_salary: EmployeeSchemaBase.shape.monthly_salary.nullable(),
   hourly_rate: EmployeeSchemaBase.shape.hourly_rate.nullable(),

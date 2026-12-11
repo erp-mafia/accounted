@@ -5594,6 +5594,10 @@ export interface Employee {
   last_name: string
   personnummer: string
   personnummer_last4: string
+  /** Anställningsnummer: the key another system (a time system, a payroll
+   * app, a PAXml anstid) names the employee by; unique per company whatever
+   * its case (migration 20261211100000). Null when none is set. */
+  employee_number?: string | null
   employment_type: EmploymentType
   // Which BAS wage series the employee books on (employment_type 'employee'
   // only): arbetare 70xx, tjänstemän 72xx. lib/salary/account-mapping.ts.

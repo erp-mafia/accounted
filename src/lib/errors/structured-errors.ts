@@ -9497,6 +9497,17 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_sv: 'En anställd med samma personnummer finns redan.',
     message_en: 'An employee with that personnummer already exists.',
   },
+  // employees.employee_number (lib/salary/employee-number.ts): one
+  // anställningsnummer per company whatever its case.
+  EMPLOYEE_NUMBER_TAKEN: {
+    httpStatus: 409,
+    message_sv: 'En annan anställd har redan det anställningsnumret. Välj ett annat nummer, eller ta bort det från den andra anställda först.',
+    message_en: 'Another employee already has that employee number. Choose another number, or remove it from the other employee first.',
+    remediation: {
+      description:
+        'details.employee_id names the employee who has the number. Numbers are compared without regard to case, and an inactive employee keeps theirs.',
+    },
+  },
   // Semesterlagen 16 § andra stycket 3-4 (lib/salary/employee-update-rules.ts):
   // a changed employment_degree moves a sammalöneregeln employee to
   // procentregeln unless a central kollektivavtal deviates (2 a §).

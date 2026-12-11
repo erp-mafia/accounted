@@ -3840,6 +3840,7 @@ describe('UpdateEmployeeSchema clearing optional fields', () => {
     'jamkning_valid_to',
     'extra_tax_amount',
     'extra_tax_percentage',
+    'employee_number',
   ]
 
   it.each(CLEARABLE)('accepts null for %s and keeps it in the parsed patch', (field) => {

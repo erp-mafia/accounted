@@ -161,6 +161,55 @@ describe('gnubok_list_employees: personnummer contract', () => {
   })
 })
 
+describe('gnubok_list_employees: employee_number lookup', () => {
+  it('finds the employee by anställningsnummer whatever its case and returns the number', async () => {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    // The mock hands out results in from() order: the roster query is built
+    // first (1), then findEmployeesByNumber reads the numbered employees (2)
+    // and the roster is narrowed to the matching id before it is awaited.
+    enqueue({
+      data: [
+        {
+          id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+          first_name: 'Anna',
+          last_name: 'Andersson',
+          personnummer: SAMPLE_PERSONNUMMER,
+          employee_number: 'A-17',
+          employment_type: 'employee',
+          is_active: true,
+        },
+      ],
+    })
+    enqueue({
+      data: [
+        { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', employee_number: 'A-17' },
+        { id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', employee_number: 'A-170' },
+      ],
+    })
+
+    const result = (await listEmployees.execute(
+      { employee_number: ' a-17 ' }, 'company-1', 'user-1', supabase as never, { type: 'api_key' },
+    )) as { employees: Array<Record<string, unknown>>; count: number }
+
+    expect(result.count).toBe(1)
+    expect(result.employees[0].employee_number).toBe('A-17')
+    expect(findCall('employees', 'in')).toEqual(['id', ['bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb']])
+  })
+
+  it('returns an empty roster when no employee has the number', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    // 1. the roster query (never awaited), 2. the number lookup.
+    enqueue({ data: [] })
+    enqueue({ data: [{ id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', employee_number: 'A-17' }] })
+
+    const result = (await listEmployees.execute(
+      { employee_number: '99' }, 'company-1', 'user-1', supabase as never, { type: 'api_key' },
+    )) as { employees: unknown[]; count: number }
+
+    expect(result).toEqual({ employees: [], count: 0 })
+  })
+})
+
 describe('gnubok_get_salary_run: personnummer contract', () => {
   it('masks the embedded employee and never returns last4 or ciphertext', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
