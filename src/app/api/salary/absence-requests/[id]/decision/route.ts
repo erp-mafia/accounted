@@ -25,8 +25,12 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * Rejecting writes no days. See lib/salary/absence-requests.ts.
  */
 // The approval claim lapses after 2 minutes, after which a colleague may take
-// it over or reject the report: a request must end well before that, so a
-// slow approval can never write its days after the lapse.
+// it over or reject the report. The database refuses the days' write once the
+// claim is no longer the request's, however late it arrives
+// (salary_absence_days_request_claim_held). Vercel ends a request at
+// maxDuration; a self-hosted `node server.js` enforces no deadline, so the
+// approval also stops on its own once 60 s have passed since it asked for the
+// claim (APPROVAL_WRITE_WINDOW_MS).
 export const maxDuration = 60
 
 export const POST = withRouteContext<Params>(

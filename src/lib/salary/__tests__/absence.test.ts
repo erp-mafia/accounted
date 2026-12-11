@@ -420,6 +420,54 @@ describe('upsertAbsenceRange', () => {
       expect(result).toMatchObject({ ok: false, code: 'ABSENCE_CLAIM_LOST' })
     })
   })
+
+  describe('stillOnTime: asked right before each write', () => {
+    const write = (stillOnTime: () => boolean) =>
+      upsertAbsenceRange(supabase, {
+        companyId: COMPANY_ID,
+        employeeId: EMPLOYEE_ID,
+        from: '2026-03-02',
+        to: '2026-03-03',
+        absenceType: 'sick',
+        stillOnTime,
+      })
+
+    it('writes nothing, not even a run invalidation, once it answers false', async () => {
+      const { invalidateRunCalculation } = await import('@/lib/salary/invalidate-calculation')
+      mock.enqueue({ data: { id: EMPLOYEE_ID } })
+      enqueueNoLockingRuns()
+
+      const result = await write(() => false)
+
+      expect(result).toEqual({ ok: false, code: 'ABSENCE_WRITE_TOO_LATE' })
+      expect(invalidateRunCalculation).not.toHaveBeenCalled()
+      expect(mock.findCall('salary_absence_days', 'upsert')).toBeUndefined()
+    })
+
+    it('asks again after the run invalidation and stops the upsert when time ran out meanwhile', async () => {
+      const { invalidateRunCalculation } = await import('@/lib/salary/invalidate-calculation')
+      mock.enqueue({ data: { id: EMPLOYEE_ID } })
+      enqueueNoLockingRuns()
+      const answers = [true, false]
+
+      const result = await write(() => answers.shift() ?? false)
+
+      expect(result).toEqual({ ok: false, code: 'ABSENCE_WRITE_TOO_LATE' })
+      expect(invalidateRunCalculation).toHaveBeenCalled()
+      expect(mock.findCall('salary_absence_days', 'upsert')).toBeUndefined()
+    })
+
+    it('writes as usual while it answers true', async () => {
+      mock.enqueue({ data: { id: EMPLOYEE_ID } })
+      enqueueNoLockingRuns()
+      mock.enqueue({ data: [] })
+
+      const result = await write(() => true)
+
+      expect(result.ok).toBe(true)
+      expect(mock.findCall('salary_absence_days', 'upsert')).toBeDefined()
+    })
+  })
 })
 
 describe('upsertAbsenceDay', () => {

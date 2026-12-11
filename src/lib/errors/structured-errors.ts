@@ -9366,6 +9366,11 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_sv: 'Perioden innehåller inga vardagar.',
     message_en: 'The period has no weekdays.',
   },
+  EMPLOYEE_ABSENCE_REQUEST_APPROVAL_TIMED_OUT: {
+    httpStatus: 503,
+    message_sv: 'Godkännandet tog för lång tid och avbröts innan dagarna skrevs i kalendern. Försök igen om ett par minuter.',
+    message_en: 'The approval took too long and was stopped before the days were written to the calendar. Try again in a couple of minutes.',
+  },
   EMPLOYEE_ABSENCE_REQUEST_OWN: {
     httpStatus: 403,
     message_sv:

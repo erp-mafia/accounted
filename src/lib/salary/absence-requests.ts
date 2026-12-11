@@ -20,10 +20,12 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { packageStartRefusal } from '@/lib/modules/package-gate'
-import { expandDateRange, listAbsenceDays, upsertAbsenceRange } from './absence'
+import { assertEmployee, expandDateRange, listAbsenceDays, upsertAbsenceRange } from './absence'
 import type { AbsenceType } from './absence-types'
 import type { ResolvedEmployment } from './employee-logins'
 import { withEmployeeNames } from './employee-names'
+import { approvalWriteWindow, failedWriteOutcome } from './report-claim'
+import { defaultDayHours } from './work-schedule'
 
 export type AbsenceRequestResult<T> =
   | { ok: true; data: T }
@@ -264,13 +266,20 @@ async function decisionStep(
  * (salary_absence_days_request_claim_held): a write that arrives after the
  * claim lapsed, or after a colleague took it over or rejected the request,
  * is refused (ABSENCE_CLAIM_LOST, answered as IN_PROGRESS) and writes
- * nothing, however long the request stalled.
+ * nothing, however long the request stalled. Before that, a request that has
+ * spent a minute since asking for the claim stops on its own
+ * (approvalWriteWindow) and answers
+ * EMPLOYEE_ABSENCE_REQUEST_APPROVAL_TIMED_OUT.
+ *
+ * A write that failed may all the same have registered the days, its answer
+ * lost: the database releases no claim whose days are in the calendar as
+ * reported, and the request is approved instead (failedWriteOutcome).
  *
  * A claim that took over a lapsed one is never released: the lapsed claim
  * may have registered the days before its server stopped, or may still be
  * writing them. On a refusal it approves when every day of the request is in
- * the calendar (with the reported hours, when the employee gave hours), and
- * otherwise leaves the request approving and answers the refusal, or
+ * the calendar as reported (registeredRequestDays), and otherwise leaves the
+ * request approving and answers the refusal, or
  * EMPLOYEE_ABSENCE_REQUEST_DAYS_KEPT when the days are there with other
  * hours. Such a request can be rejected once its claim has lapsed too and
  * none of its days is in the calendar; the database checks both under the
@@ -295,6 +304,7 @@ export async function decideAbsenceRequest(
     return { ok: true, data: { id: rejected.data.id, status: 'rejected', days_registered: 0 } }
   }
 
+  const stillOnTime = approvalWriteWindow()
   const claimed = await decisionStep(service, { ...step, action: 'claim' })
   if (!claimed.ok) return claimed
   const request = claimed.data
@@ -307,34 +317,19 @@ export async function decideAbsenceRequest(
     absenceType: request.absence_type,
     hoursPerDay: request.hours_per_day ?? undefined,
     notes: request.note,
+    stillOnTime,
     reportClaim: { reportId: request.id, claimedAt: request.decided_at ?? '' },
   })
-  let daysRegistered: number
-  if (written.ok) {
-    daysRegistered = written.data.count
-  } else {
-    // Someone else holds or decided the request now, or the claim lapsed:
-    // the database refused this claim's write, which wrote nothing.
-    const claimLost = written.code === 'ABSENCE_CLAIM_LOST'
-    const refusal = claimLost ? { ok: false as const, code: 'EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS' } : written
-    if (!request.took_over) {
-      // This claim wrote no day (the upsert is one statement): the request
-      // waits again. Should the release itself fail, the claim lapses on its own.
-      await decisionStep(service, { ...step, action: 'release', claimedAt: request.decided_at })
-      return refusal
-    }
-    // A takeover whose claim the database no longer lets write: nothing was
-    // written by it, and the request is someone else's to finish (a lapsed
-    // own claim is not released either).
-    if (claimLost) return refusal
-    // A takeover: the lapsed claim's days may be in the calendar, so the
-    // request is never released. Approved when every day is there; otherwise
-    // it stays approving and the person sees the refusal, or that the days
-    // already there have other hours and were kept.
-    const present = await registeredRequestDays(supabase, args.companyId, request)
-    if (present.state === 'other_hours') return { ok: false, code: 'EMPLOYEE_ABSENCE_REQUEST_DAYS_KEPT' }
-    if (present.state === 'missing') return refusal
-    daysRegistered = present.count
+  if (!written.ok) {
+    const outcome = await failedWriteOutcome({
+      tookOver: request.took_over === true,
+      claimLost: written.code === 'ABSENCE_CLAIM_LOST',
+      release: () => decisionStep(service, { ...step, action: 'release', claimedAt: request.decided_at }),
+      registeredCode: 'EMPLOYEE_ABSENCE_REQUEST_DAYS_REGISTERED',
+      inCalendar: () => registeredRequestDays(supabase, args.companyId, request),
+    })
+    if (outcome === 'kept') return { ok: false, code: 'EMPLOYEE_ABSENCE_REQUEST_DAYS_KEPT' }
+    if (outcome === 'refuse') return { ...written, code: absenceWriteRefusalCode(written.code) }
   }
 
   const approved = await decisionStep(service, {
@@ -344,25 +339,48 @@ export async function decideAbsenceRequest(
     note: args.note,
   })
   if (!approved.ok) return approved
+  const daysRegistered = written.ok ? written.data.count : requestDates(request).length
   return { ok: true, data: { id: request.id, status: 'approved', days_registered: daysRegistered } }
 }
 
 /**
- * Whether the request's days are in the calendar: its type on each weekday
- * of its range, as upsertAbsenceRange writes them, and with the reported
- * hours when the employee gave hours (without, one scheduled day of the
- * employee at the time of writing, so any hours). registered when every day
- * is there as reported; other_hours when every date is there but a day's
- * hours differ; missing when a date is missing or the read fails. Member's
- * session.
+ * The registry code for a refusal of the days' write: a write stopped past
+ * the claim's deadline and a write whose claim is no longer the request's,
+ * which the registry names for this flow; the rest (register locks, late
+ * days, the 24-hour cap, permissions) are registry codes already.
+ */
+function absenceWriteRefusalCode(code: string): string {
+  if (code === 'ABSENCE_WRITE_TOO_LATE') return 'EMPLOYEE_ABSENCE_REQUEST_APPROVAL_TIMED_OUT'
+  // Someone else holds or decided the request now: this request wrote nothing.
+  if (code === 'ABSENCE_CLAIM_LOST') return 'EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS'
+  return code
+}
+
+/** The dates an approval of the request registers: each weekday of its range, as upsertAbsenceRange writes them. */
+function requestDates(request: DecidedRequest): string[] {
+  return expandDateRange(request.date_from, request.date_to) ?? []
+}
+
+/**
+ * Whether the request's days are in the calendar as an approval writes them:
+ * its type on each of its dates (requestDates), with the reported hours, or
+ * one scheduled day of the employee when they gave none. registered when
+ * every day is there; other when every date is there but a day's hours
+ * differ; missing when a date is missing or a read fails. Member's session.
  */
 async function registeredRequestDays(
   supabase: SupabaseClient,
   companyId: string,
   request: DecidedRequest,
-): Promise<{ state: 'registered'; count: number } | { state: 'other_hours' } | { state: 'missing' }> {
-  const dates = expandDateRange(request.date_from, request.date_to)
-  if (!dates || dates.length === 0) return { state: 'missing' }
+): Promise<'registered' | 'other' | 'missing'> {
+  const dates = requestDates(request)
+  if (dates.length === 0) return 'missing'
+  let hours = request.hours_per_day
+  if (hours == null) {
+    const employee = await assertEmployee(supabase, companyId, request.employee_id)
+    if (!employee.ok) return 'missing'
+    hours = defaultDayHours(employee.data.hours_per_week, employee.data.workdays_per_week)
+  }
   const listed = await listAbsenceDays(supabase, {
     companyId,
     employeeId: request.employee_id,
@@ -370,12 +388,8 @@ async function registeredRequestDays(
     to: request.date_to,
     absenceType: request.absence_type,
   })
-  if (!listed.ok) return { state: 'missing' }
+  if (!listed.ok) return 'missing'
   const hoursOn = new Map(listed.data.map((day) => [day.absence_date, Number(day.hours)]))
-  if (!dates.every((date) => hoursOn.has(date))) return { state: 'missing' }
-  if (request.hours_per_day != null) {
-    const reported = Number(request.hours_per_day)
-    if (!dates.every((date) => hoursOn.get(date) === reported)) return { state: 'other_hours' }
-  }
-  return { state: 'registered', count: dates.length }
+  if (!dates.every((date) => hoursOn.has(date))) return 'missing'
+  return dates.every((date) => hoursOn.get(date) === Number(hours)) ? 'registered' : 'other'
 }
