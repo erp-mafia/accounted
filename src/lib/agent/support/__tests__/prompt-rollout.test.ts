@@ -45,6 +45,11 @@ describe('supportSystemPrompt', () => {
     expect(full).toContain('Hitta ALDRIG på en knapp')
   })
 
+  it('believes a user who says that something is not on the page', () => {
+    expect(full).toContain('Säger användaren att något inte finns på sidan: tro användaren')
+    expect(full).toContain('skriv aldrig att du har kontrollerat sidan eller att det ska finnas där')
+  })
+
   it('answers a question about the bank from the company bank switch block, and says nothing of a switch without it', () => {
     expect(full).toContain('Står blocket "Bankkopplingen" nedan')
     expect(full).toContain('De länkarna får du använda fast de inte står i menyn')
