@@ -118,6 +118,17 @@ async function foreignArticles(
   )
 }
 
+/** The names of the articles the lines are linked to, by id: what a person approving a line can read. */
+async function articleNames(
+  ctx: OperationContext,
+  lines: ReadonlyArray<{ article_id?: string | null }>,
+): Promise<{ names: Map<string, string>; error: unknown }> {
+  const ids = [...new Set(lines.flatMap((line) => line.article_id ?? []))]
+  if (ids.length === 0) return { names: new Map(), error: null }
+  const { data, error } = await ctx.supabase.from('articles').select('id, name').eq('company_id', ctx.companyId).in('id', ids)
+  return { names: new Map(((data ?? []) as Array<{ id: string; name: string }>).map((row) => [row.id, row.name])), error }
+}
+
 /** Price per run excl. VAT: the template lines, text rows aside (they carry no amounts). */
 function totalExclVat(items: ReadonlyArray<{ line_type?: string | null; quantity: unknown; unit_price: unknown }>): number {
   return roundOre(
@@ -698,12 +709,19 @@ export async function updateRecurringSchedule(
       generated_count: current.generated_count,
       ...currentLines,
     }
+    const articles = await articleNames(ctx, oneOffItems ? [...oneOffItems, ...currentLines.one_off_items] : [])
+    if (articles.error) return failed(articles.error)
+    const named = <T extends { article_id?: string | null }>(lines: T[]) =>
+      lines.map((line) => {
+        const name = articles.names.get(line.article_id ?? '')
+        return name ? { ...line, article_name: name } : line
+      })
     return {
       ok: true,
       dryRun: true,
       preview: {
-        current: { ...currentPreview, one_off_revision: revision },
-        changes: { ...changes, ...(oneOffItems ? { one_off_items: oneOffItems } : {}) },
+        current: { ...currentPreview, one_off_items: named(currentLines.one_off_items), one_off_revision: revision },
+        changes: { ...changes, ...(oneOffItems ? { one_off_items: named(oneOffItems) } : {}) },
         proposed: {
           ...currentPreview,
           ...fieldChanges,

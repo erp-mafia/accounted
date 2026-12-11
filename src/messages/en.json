@@ -2837,6 +2837,7 @@
     "preview_change_structured": "Changes",
     "preview_one_off_lines": "On the next invoice only ({date}, excl. VAT)",
     "preview_line_accrue_to_period": "deferred to the period the invoice covers",
+    "preview_line_article": "article {name}",
     "preview_one_off_lines_removed": "One-off lines removed",
     "warning_update_company_settings": "By approving, the company settings change.",
     "warning_update_company_settings_payment": "By approving, the company settings change. The payment details decide where customers pay future invoices.",

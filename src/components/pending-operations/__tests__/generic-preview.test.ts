@@ -469,9 +469,25 @@ describe("a recurring schedule's lines for the next invoice only", () => {
   it.each([
     ['unit', { unit: 'tim' }],
     ['VAT rate', { vat_rate: 6 }],
+    ['article', { article_id: 'a-1' }],
+    ['tag', { dimensions: { '6': 'P001' } }],
   ])('a line with another %s replaces the one that waits', (_case, change) => {
     const html = render('update_recurring_schedule', { current: current([KEY]), changes: { one_off_items: [{ ...KEY, ...change }] }, proposed: {} })
     expect(html).toContain('Engångsrader som tas bort')
+  })
+
+  it('shows the article and the tags of the new line and of the one it replaces', () => {
+    const before = { ...KEY, article_id: 'a-1', article_name: 'Avgift', dimensions: { '6': 'P001' } }
+    const after = { ...KEY, article_id: 'a-2', article_name: 'Deposition', dimensions: { '6': 'P002' } }
+    const html = render('update_recurring_schedule', { current: current([before]), changes: { one_off_items: [after] }, proposed: {} })
+    expect(html).toContain('artikel Deposition · 6: P002')
+    expect(html.indexOf('artikel Avgift · 6: P001')).toBeGreaterThan(html.indexOf('Engångsrader som tas bort'))
+  })
+
+  it('keeps a line stored without an article or a tag', () => {
+    const waiting = [{ ...KEY, article_id: null, dimensions: {} }]
+    const html = render('update_recurring_schedule', { current: current(waiting), changes: { one_off_items: [KEY] }, proposed: {} })
+    expect(html).not.toContain('Engångsrader som tas bort')
   })
 
   it('keeps a line stored without a VAT rate of its own, and a text row stored as zeroes', () => {

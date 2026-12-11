@@ -2,12 +2,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createMockRequest, parseJsonResponse } from '@/tests/helpers'
 
 // Capturing mock: one shared chain whose .single() resolves the schedule row,
-// whose bare await resolves the drafts read, and whose .update() records the
+// whose bare await resolves the issued invoices read, and whose .update() records the
 // payload so tests can assert exactly what gets written.
 const updatePayloads: Record<string, unknown>[] = []
 let scheduleRow: Record<string, unknown> | null = null
 let customerRow: Record<string, unknown> | null = null
-let draftRows: Array<{ id: string }> = []
+let issuedRows: Array<{ id: string }> = []
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const chain: any = {
@@ -20,10 +20,10 @@ const chain: any = {
   insert: () => chain,
   eq: () => chain,
   in: () => chain,
-  limit: () => chain,
+  not: () => chain,
   single: () => Promise.resolve({ data: scheduleRow, error: null }),
   maybeSingle: () => Promise.resolve({ data: customerRow, error: null }),
-  then: (resolve: (v: unknown) => void) => resolve({ data: draftRows, error: null }),
+  then: (resolve: (v: unknown) => void) => resolve({ data: issuedRows, error: null }),
 }
 
 const mockSupabase = {
@@ -537,10 +537,10 @@ describe('PATCH /api/invoices/recurring/[id]: billing period placeholders', () =
       customerRow = { notes: null, period_start: '2026-10-01', items: [{ description: 'Licens' }, oneOff] }
       expect((await PATCH(patchReq({ period_start: null }), params)).status).toBe(400)
       oneOff.one_off_invoice_id = 'inv-1'
-      draftRows = [{ id: 'inv-1' }]
       expect((await PATCH(patchReq({ period_start: null }), params)).status).toBe(400)
-      draftRows = []
+      issuedRows = [{ id: 'inv-1' }]
       expect((await PATCH(patchReq({ period_start: null }), params)).status).toBe(200)
+      issuedRows = []
     }
   })
 

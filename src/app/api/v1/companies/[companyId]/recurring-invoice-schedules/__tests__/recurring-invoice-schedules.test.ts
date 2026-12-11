@@ -507,15 +507,17 @@ describe('PATCH /api/v1/companies/:companyId/recurring-invoice-schedules/:id', (
       const stored = storedSchedule({ period_start: '2026-12-01' })
       const onInvoice = { ...asks, id: 'l-2', sort_order: 0, one_off: true, one_off_invoice_id: 'inv-9' }
       const tables = { recurring_invoice_schedules: { data: { ...stored, items: [...(stored.items as unknown[]), onInvoice] } } }
-      const mock = db({ ...tables, invoices: { data: [{ id: 'inv-9' }] } })
+      // Not among the issued ones: a draft, or one removed since the lines were read.
+      const mock = db({ ...tables, invoices: { data: [] } })
       const res = await patch({ period_start: null })
       expect(res.status).toBe(400)
       expect((await res.json()).error.details.field).toBe('period_start')
       expect(wroteSchedules(mock)).toBe(false)
-      expect(mock.findCalls('invoices', 'eq')).toEqual([['company_id', COMPANY_ID], ['status', 'draft']])
+      expect(mock.findCalls('invoices', 'eq')).toEqual([['company_id', COMPANY_ID]])
       expect(mock.findCalls('invoices', 'in')).toEqual([['id', ['inv-9']]])
-      // Sent since, it frees no line.
-      db({ ...tables, invoices: { data: [] } })
+      expect(mock.findCalls('invoices', 'not')).toEqual([['status', 'in', '(draft,cancelled)']])
+      // Issued, it frees no line.
+      db({ ...tables, invoices: { data: [{ id: 'inv-9' }] } })
       expect((await patch({ period_start: null })).status).toBe(200)
     }
   })

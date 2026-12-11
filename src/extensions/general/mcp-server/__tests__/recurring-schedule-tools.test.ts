@@ -490,6 +490,22 @@ describe('gnubok_update_recurring_schedule: lines for the next invoice only', ()
     expect(staged(changed)).toHaveLength(0)
   })
 
+  it('names the article of each line, the waiting one too, for the person who approves', async () => {
+    const other = '6f1c9a0e-3a57-4d0b-9a55-0c8f4b1d7e21'
+    const waiting = { ...KEY, id: 'l-1', vat_rate: null, sort_order: 0, one_off: true, one_off_invoice_id: null, article_id: other }
+    const mock = db({
+      recurring_invoice_schedules: { data: currentSchedule({ items: [...currentSchedule().items, waiting] }) },
+      articles: { data: [{ id: ARTICLE_ID, name: 'Deposition' }, { id: other, name: 'Avgift' }] },
+    })
+    const result = await run(updateTool(), { schedule_id: SCHEDULE_ID, one_off_items: [{ ...KEY, article_id: ARTICLE_ID }, KEY] }, mock)
+    const preview = result.preview as Record<'current' | 'changes', { one_off_items: Array<{ article_name?: string }> }>
+    expect(preview.changes.one_off_items.map((row) => row.article_name)).toEqual(['Deposition', undefined])
+    expect(preview.current.one_off_items.map((row) => row.article_name)).toEqual(['Avgift'])
+    expect(mock.findCalls('articles', 'eq')).toEqual([['company_id', 'company-1'], ['company_id', 'company-1']])
+    // What is approved is the line as it was sent.
+    expect((staged(mock)[0].params as { one_off_items: unknown[] }).one_off_items).toEqual([{ ...KEY, article_id: ARTICLE_ID }, KEY])
+  })
+
   it('refuses them when the schedule has created an invoice since', async () => {
     const mock = db({ recurring_invoice_schedules: { data: currentSchedule({ generated_count: 5 }) } })
     await expect(

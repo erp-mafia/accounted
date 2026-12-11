@@ -65,6 +65,9 @@ export const DRAFT_LINE_NEEDS_PERIOD_MESSAGE =
  * period_start (a placeholder in its text, or accrue_to_period). Asked before
  * the period is cleared: the draft removed, the line waits again, and the
  * next invoice would have it without a period.
+ *
+ * Only an invoice that was issued keeps its line for good. One cancelled or
+ * gone was a draft removed after `rows` were read, so its line waits already.
  */
 export async function draftLineNeedsPeriod(
   supabase: SupabaseClient,
@@ -78,14 +81,14 @@ export async function draftLineNeedsPeriod(
         periodPlaceholderProblem({ notes: null, itemDescriptions: [String(row.description ?? '')], periodStart: null })),
   )
   if (needing.length === 0) return { needed: false, error: null }
+  const invoiceIds = [...new Set(needing.map((row) => row.one_off_invoice_id))]
   const { data, error } = await supabase
     .from('invoices')
     .select('id')
     .eq('company_id', companyId)
-    .eq('status', 'draft')
-    .in('id', [...new Set(needing.map((row) => row.one_off_invoice_id))])
-    .limit(1)
-  return { needed: (data ?? []).length > 0, error }
+    .in('id', invoiceIds)
+    .not('status', 'in', '(draft,cancelled)')
+  return { needed: (data ?? []).length < invoiceIds.length, error }
 }
 
 /**

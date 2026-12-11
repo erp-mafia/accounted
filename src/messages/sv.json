@@ -2837,6 +2837,7 @@
     "preview_change_structured": "Ändras",
     "preview_one_off_lines": "Endast på nästa faktura ({date}, exkl. moms)",
     "preview_line_accrue_to_period": "periodiseras till fakturans period",
+    "preview_line_article": "artikel {name}",
     "preview_one_off_lines_removed": "Engångsrader som tas bort",
     "warning_update_company_settings": "Genom att klicka godkänn så ändras företagsinställningarna.",
     "warning_update_company_settings_payment": "Genom att klicka godkänn så ändras företagsinställningarna. Betalningsuppgifterna styr vart kunderna betalar kommande fakturor.",

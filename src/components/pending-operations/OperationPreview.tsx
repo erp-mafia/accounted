@@ -169,6 +169,11 @@ interface PreviewInvoiceLine {
   accrual_period_end?: string | null
   /** A recurring schedule's line: periodiserad to the period its invoice covers. */
   accrue_to_period?: boolean
+  /** A recurring schedule's line: the article it is linked to, and its tags. */
+  article_name?: string | null
+  dimensions?: Record<string, string> | null
+  /** The two above, as the line shows them. */
+  assigned?: string
 }
 
 function isPreviewInvoiceLines(value: unknown): value is PreviewInvoiceLine[] {
@@ -183,31 +188,35 @@ function InvoiceLineRows({ items, currency }: { items: PreviewInvoiceLine[]; cur
   return (
     <div className="space-y-1">
       {items.map((item, i) => (
-        <div key={i} className="flex justify-between text-xs">
-          <span className="min-w-0 truncate mr-4">
-            {item.description}
-            {item.line_type === 'text' ? null : ` (${item.quantity} ${item.unit})`}
-            {typeof item.vat_rate === 'number' && item.line_type !== 'text' && (
-              <span className="text-muted-foreground"> · {item.vat_rate} % moms</span>
-            )}
-            {item.revenue_account && (
-              <span className="text-muted-foreground font-mono"> · {item.revenue_account}</span>
-            )}
-            {item.deduction_type && (
-              <span className="text-muted-foreground">
-                {' · '}
-                {isDeductionType(item.deduction_type) ? DEDUCTION_TYPE_LABELS[item.deduction_type].ledger : 'skattereduktion'}
-              </span>
-            )}
-            {item.accrual_period_start && item.accrual_period_end && (
-              <span className="text-muted-foreground"> · periodiseras {item.accrual_period_start} till {item.accrual_period_end}</span>
-            )}
-            {item.accrue_to_period && <span className="text-muted-foreground"> · {t('preview_line_accrue_to_period')}</span>}
-          </span>
-          <span className="font-mono tabular-nums whitespace-nowrap">
-            {item.line_type === 'text' ? '' : money(item.line_total, currency)}
-          </span>
-        </div>
+        <Fragment key={i}>
+          <div className="flex justify-between text-xs">
+            <span className="min-w-0 truncate mr-4">
+              {item.description}
+              {item.line_type === 'text' ? null : ` (${item.quantity} ${item.unit})`}
+              {typeof item.vat_rate === 'number' && item.line_type !== 'text' && (
+                <span className="text-muted-foreground"> · {item.vat_rate} % moms</span>
+              )}
+              {item.revenue_account && (
+                <span className="text-muted-foreground font-mono"> · {item.revenue_account}</span>
+              )}
+              {item.deduction_type && (
+                <span className="text-muted-foreground">
+                  {' · '}
+                  {isDeductionType(item.deduction_type) ? DEDUCTION_TYPE_LABELS[item.deduction_type].ledger : 'skattereduktion'}
+                </span>
+              )}
+              {item.accrual_period_start && item.accrual_period_end && (
+                <span className="text-muted-foreground"> · periodiseras {item.accrual_period_start} till {item.accrual_period_end}</span>
+              )}
+              {item.accrue_to_period && <span className="text-muted-foreground"> · {t('preview_line_accrue_to_period')}</span>}
+            </span>
+            <span className="font-mono tabular-nums whitespace-nowrap">
+              {item.line_type === 'text' ? '' : money(item.line_total, currency)}
+            </span>
+          </div>
+          {/* Not in the row above, which is cut where it does not fit. */}
+          {item.assigned && <div className="text-xs text-muted-foreground">{item.assigned}</div>}
+        </Fragment>
       ))}
     </div>
   )
@@ -1092,13 +1101,29 @@ function RecurringSchedulePreview({ data, detail }: { data: Record<string, unkno
   const lines = changes.one_off_items
   const waiting = isPreviewInvoiceLines(current.one_off_items) ? current.one_off_items : []
   if (!isPreviewInvoiceLines(lines) || lines.length + waiting.length === 0) return <GenericPreview data={data} detail={detail} />
-  const priced = (row: PreviewInvoiceLine) => ({ ...row, line_total: computeLineNet(row.quantity, row.unit_price ?? 0) })
+  const tags = (row: PreviewInvoiceLine) => Object.entries(row.dimensions ?? {}).map(([dim, code]) => `${dim}: ${code}`).sort()
+  const priced = (row: PreviewInvoiceLine) => ({
+    ...row,
+    line_total: computeLineNet(row.quantity, row.unit_price ?? 0),
+    // A text row is saved without either.
+    assigned:
+      row.line_type === 'text' ? '' : [...(row.article_name ? [t('preview_line_article', { name: row.article_name })] : []), ...tags(row)].join(' · '),
+  })
   // What the card shows of a line. A text row is its text: the rest is stored as zeroes.
   const shown = (row: PreviewInvoiceLine) =>
     JSON.stringify(
       row.line_type === 'text'
         ? ['text', row.description]
-        : [row.description, row.quantity, row.unit, row.unit_price, row.vat_rate ?? null, Boolean(row.accrue_to_period)],
+        : [
+            row.description,
+            row.quantity,
+            row.unit,
+            row.unit_price,
+            row.vat_rate ?? null,
+            Boolean(row.accrue_to_period),
+            row.article_id ?? null,
+            tags(row),
+          ],
     )
   // A proposed line keeps one waiting line like it: of two alike, the second comes off.
   const unmatched = [...lines]
