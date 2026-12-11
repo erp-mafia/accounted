@@ -7,6 +7,7 @@
  * - lib/extensions/_generated/sector-definitions.ts
  * - lib/extensions/_generated/enabled-extensions.ts
  * - lib/extensions/_generated/branding-list.ts
+ * - lib/extensions/_generated/page-services.ts
  *
  * Usage:
  *   npx tsx scripts/generate-extension-registry.ts          # Generate files
@@ -58,6 +59,12 @@ export interface Manifest {
    * the web manifest load instead of every extension.
    */
   branding?: boolean
+  /**
+   * Import path of a module that exports `pageServices`, the functions core
+   * calls while it renders a page. The module is part of the page's own
+   * graph, so it imports what it needs and never the extension's entry point.
+   */
+  pageServices?: string
   requiredEnvVars: string[]
   optionalEnvVars: string[]
   npmDependencies: string[]
@@ -232,6 +239,29 @@ export function generateBrandingList(manifests: Manifest[]): string {
   ].join('\n')
 }
 
+/**
+ * What the enabled extensions answer while a page renders, keyed by extension
+ * id. The extension registry answers only once lib/init and every enabled
+ * extension have loaded in the server process, and the first page to ask
+ * would hold its visitor for all of that; these come with the page.
+ */
+export function generatePageServices(manifests: Manifest[]): string {
+  const serving = manifests.filter(m => m.pageServices)
+
+  return [
+    `// AUTO-GENERATED: do not edit. Run \`npm run setup:extensions\` to regenerate.`,
+    `// What the enabled extensions whose manifest names "pageServices" answer`,
+    `// while a page renders, without lib/init or any other extension loaded.`,
+    `import type { Extension } from '../types'`,
+    ...serving.map((m, i) => `import { pageServices as pageServices${i} } from '${m.pageServices}'`),
+    ``,
+    `export const PAGE_SERVICES: Record<string, Extension['services']> = {`,
+    ...serving.map((m, i) => `  '${m.id}': pageServices${i},`),
+    `}`,
+    ``,
+  ].join('\n')
+}
+
 // ── Env var check ────────────────────────────────────────────
 
 function checkEnvVars(manifests: Manifest[]): void {
@@ -317,6 +347,10 @@ function main(): void {
   fs.writeFileSync(
     path.join(OUTPUT_DIR, 'branding-list.ts'),
     generateBrandingList(enabledManifests),
+  )
+  fs.writeFileSync(
+    path.join(OUTPUT_DIR, 'page-services.ts'),
+    generatePageServices(enabledManifests),
   )
 
   // Summary

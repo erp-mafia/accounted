@@ -6,7 +6,16 @@ import { filterOpenDeadlines } from '@/lib/deadlines/open'
 import { formatDate } from '@/lib/utils'
 import type { HemView } from '@/components/dashboard/att-gora-views'
 import { dueStateOf } from '@/components/dashboard/need-model'
-import { countCompletedSieImports, countInboxItems, countTransactions, readActiveBankConnections } from './hem-reads'
+import {
+  asksAboutAgentQuestions,
+  countCompletedSieImports,
+  countInboxItems,
+  countTransactions,
+  readActiveBankConnections,
+  readHemAiConnection,
+  readHemFirstTaskClient,
+  readSkatteverketConnected,
+} from './hem-reads'
 import NewUserChecklist from '@/components/onboarding/NewUserChecklist'
 import {
   getSkatteverketOmbudAppointment,
@@ -14,7 +23,7 @@ import {
   isSkatteverketOmbudEnabled,
 } from '@/lib/skatteverket/ombud-access'
 import AttGoraSection from '@/components/dashboard/AttGoraSection'
-import type { AiClient, AiConnection } from '@/lib/onboarding/ai-clients'
+import { HemAgentQuestions } from '@/components/dashboard/HemAgentQuestions'
 import ResumePane from '@/components/dashboard/ResumePane'
 import { HemNotices } from '@/components/dashboard/HemNotices'
 import {
@@ -152,7 +161,6 @@ export async function HemChecklistSection({
   userId,
   now,
   initialSetup,
-  hasMcpKey,
   vatRegistered,
   momsPeriod,
 }: {
@@ -160,8 +168,6 @@ export async function HemChecklistSection({
   userId: string
   now: Date
   initialSetup: InitialSetupState
-  /** An agent is connected: AiConnection.connected (lib/onboarding/ai-clients). */
-  hasMcpKey: boolean
   vatRegistered: boolean
   momsPeriod: MomsPeriod | null
 }) {
@@ -182,6 +188,7 @@ export async function HemChecklistSection({
     { data: userPreferences },
     skvOmbudEnabled,
     skvOmbudAppointment,
+    aiConnection,
   ] = await Promise.all([
     supabase.from('customers').select('*', { count: 'exact', head: true }).eq('company_id', companyId),
     supabase.from('invoices').select('*', { count: 'exact', head: true }).eq('company_id', companyId),
@@ -246,6 +253,8 @@ export async function HemChecklistSection({
     isSkatteverketOmbudEnabled(),
     // Appointed but not yet in Skatteverket's register: the step says it waits.
     getSkatteverketOmbudAppointment(companyId),
+    // The connect step: done once an agent is connected.
+    readHemAiConnection(userId),
   ])
 
   const connections = (bankConnections ?? []) as BankConnectionRow[]
@@ -284,7 +293,7 @@ export async function HemChecklistSection({
       skvOmbudEnabled={skvOmbudEnabled}
       skvOmbudWaiting={skvOmbudAppointment.state === 'waiting'}
       hasInboxItems={onboardingProgress.hasInboxItems}
-      hasMcpKey={hasMcpKey}
+      hasMcpKey={aiConnection.connected}
       skippedSteps={skippedSetupSteps(userPreferences?.ui_state as UserUiState | null, companyId)}
       vatLine={vatLine}
       unfinishedMove={unfinishedMove({
@@ -308,31 +317,25 @@ export async function HemChecklistSection({
 
 export async function HemPanesSection({
   companyId,
+  userId,
   now,
   setupOpen,
-  hasSkatteverketConnected,
-  aiConnection,
-  firstTaskClient,
   view = 'hem',
   initialStep = null,
-  afterHeadline,
+  checklist,
 }: {
   /** Which face of Att göra to draw (AttGoraSection.view). */
   view?: HemView
   /** Börja: the step to open on. */
   initialStep?: string | null
   /** Hem: Kom igång, drawn under the headline. */
-  afterHeadline?: ReactNode
+  checklist?: ReactNode
   companyId: string
+  userId: string
   now: Date
   setupOpen: boolean
-  hasSkatteverketConnected: boolean
-  /** See AttGoraSection.aiConnection. */
-  aiConnection: AiConnection
-  /** See AttGoraSection.firstTaskClient. */
-  firstTaskClient: AiClient | null
 }) {
-  const { supabase, user } = await getDashboardAuthContext()
+  const { supabase } = await getDashboardAuthContext()
   // Fetched once at the scan cap: the worklist count is the list's length,
   // which the Att göra suggested-matches row shows. Everything else runs in
   // the same wave.
@@ -356,10 +359,10 @@ export async function HemPanesSection({
   const paymentsVerificationPromise = listPaymentsVerificationDue(supabase, companyId, now)
   // And the invoices waiting for this person's attest under the attest
   // policy: one row each, a per-person view of the company's attest count.
-  const attestsDuePromise = user ? listSupplierInvoiceAttestsDue(supabase, companyId, user.id) : Promise.resolve([])
+  const attestsDuePromise = listSupplierInvoiceAttestsDue(supabase, companyId, userId)
   // And the documents waiting for this person's BankID signature: one row
   // each, the count is the list's length.
-  const documentsToSignPromise = user ? listDocumentsToSign(supabase, companyId, user.id, now) : Promise.resolve([])
+  const documentsToSignPromise = listDocumentsToSign(supabase, companyId, userId, now)
   // And for supplier invoices with bank details nobody approved: one row per
   // invoice, the count is the list's length.
   const supplierPayeeChangesPromise = listSupplierPayeeChangesDue(supabase, companyId)
@@ -406,6 +409,10 @@ export async function HemPanesSection({
     paymentsToSign,
     nextDeadlineRes,
     openQuestions,
+    aiConnection,
+    firstTaskClient,
+    hasSkatteverketConnected,
+    asksAboutQuestions,
   ] =
     await Promise.all([
       // Pending-work counts come from lib/worklist: the same source as the
@@ -459,6 +466,10 @@ export async function HemPanesSection({
         : null,
       // The open questions put to the company: none where the list is not switched on.
       countOpenQuestions(supabase, companyId),
+      readHemAiConnection(userId),
+      readHemFirstTaskClient(userId),
+      readSkatteverketConnected(companyId, userId),
+      view === 'hem' ? asksAboutAgentQuestions(companyId, userId) : false,
     ])
 
   // "Empty ledger" only matters while the setup checklist is still open; once
@@ -504,6 +515,20 @@ export async function HemPanesSection({
     !setupOpen &&
     !hasSkatteverketConnected &&
     (await getSkatteverketOmbudAppointment(companyId)).state === 'waiting'
+
+  // The ask whether Accounted's question agent may ask the company, under
+  // the headline before Kom igång: an owner or admin of a company with the
+  // question list switched on that has not answered (asksAboutAgentQuestions;
+  // nothing is read for any other company). Never in front of the page.
+  const afterHeadline =
+    view !== 'hem' ? null : asksAboutQuestions ? (
+      <>
+        <HemAgentQuestions companyId={companyId} filled={!setupOpen} />
+        {checklist}
+      </>
+    ) : (
+      checklist
+    )
 
   const tHem = await getTranslations('hem')
   // A failed read leaves the line out: no deadline is not the same as none found.
