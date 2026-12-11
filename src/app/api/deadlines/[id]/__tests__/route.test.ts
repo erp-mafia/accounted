@@ -7,6 +7,7 @@ import { createMockRequest, parseJsonResponse } from '@/tests/helpers'
 
 // Route path ids are uuids: the route answers its 404 to anything else before it reads.
 const DEADLINE_1 = 'f88a772a-6f47-51b7-a1fc-772f4c4d1096'
+const CUSTOMER_1 = '3c1d9a52-0f4e-4b8a-9d77-5e2a6b1c8f04'
 
 const requireAuthMock = vi.fn()
 vi.mock('@/lib/auth/require-auth', () => ({
@@ -80,6 +81,32 @@ describe('PUT /api/deadlines/[id]', () => {
     })
     const { status } = await parseJsonResponse(await PUT(req, idParams))
     expect(status).toBe(404)
+  })
+
+  it("answers 404 for a customer that is not one of the company's, and changes nothing", async () => {
+    // The lookup finds no such customer; a write after it would answer 200.
+    auth(createCapturingSupabase([{ data: null }, { data: { id: DEADLINE_1 } }]))
+    const req = createMockRequest(`/api/deadlines/${DEADLINE_1}`, {
+      method: 'PUT',
+      body: { title: 'Ring kunden', customer_id: CUSTOMER_1 },
+    })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await PUT(req, idParams))
+    expect(status).toBe(404)
+    expect(body.error.code).toBe('CUSTOMER_NOT_FOUND')
+  })
+
+  it.each([
+    ['the company\'s own customer', CUSTOMER_1, [{ data: { id: CUSTOMER_1 } }]],
+    ['no customer', null, []],
+  ])('saves %s', async (_label, customerId, lookups) => {
+    auth(createCapturingSupabase([...lookups, { data: { id: DEADLINE_1, customer_id: customerId } }]))
+    const req = createMockRequest(`/api/deadlines/${DEADLINE_1}`, {
+      method: 'PUT',
+      body: { customer_id: customerId },
+    })
+    const { status, body } = await parseJsonResponse<{ data: { customer_id: string | null } }>(await PUT(req, idParams))
+    expect(status).toBe(200)
+    expect(body.data.customer_id).toBe(customerId)
   })
 
   it('updates the deadline', async () => {

@@ -96,7 +96,7 @@ async function policyOut(ctx: { supabase: SupabaseClient; companyId: string }) {
   ])
   const projects = Object.entries(policy.project_attesters ?? {})
   const [people, projectNames] = await Promise.all([
-    loadAttestPeople(ctx.supabase, [
+    loadAttestPeople(ctx.supabase, ctx.companyId, [
       ...policy.attesters,
       ...(policy.pre_attesters ?? []),
       ...projects.flatMap(([, ids]) => ids),

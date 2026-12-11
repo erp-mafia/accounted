@@ -38,9 +38,10 @@ function ctx(tables: Record<string, unknown>) {
 
 describe('supplier-invoices.attest-policy.get', () => {
   it('answers the policy with its attesters named and their limits', async () => {
-    const { ctx: c } = ctx({
+    const { mock, ctx: c } = ctx({
       company_attest_policies: { data: { ...POLICY, attesters: [ANNA, BO], two_step_from_sek: '100000.00' } },
       company_attest_limits: { data: [{ user_id: ANNA, max_amount_sek: '50000.00' }] },
+      company_members: { data: [{ user_id: ANNA }] },
       profiles: { data: [{ id: ANNA, email: 'anna@example.se', full_name: 'Anna Ek' }] },
     })
     const outcome = await supplierInvoicesAttestPolicyGet.run(c, {}, { dryRun: false })
@@ -64,6 +65,9 @@ describe('supplier-invoices.attest-policy.get', () => {
       },
     })
     expect(supplierInvoicesAttestPolicyGet.output.safeParse((outcome as { data: unknown }).data).success).toBe(true)
+    // Bo is not one of the company's people (companyPeople): his name is never read.
+    expect(mock.findCalls('company_members', 'eq')).toContainEqual(['company_id', 'c1'])
+    expect(mock.findCall('profiles', 'in')).toEqual(['id', [ANNA]])
   })
 
   it('reads a company without a policy as off', async () => {

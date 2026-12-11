@@ -54,6 +54,7 @@ import { findCardCashAccount } from '@/lib/cash-accounts/load-card-ledgers'
 import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import {
   ensureManualCashAccount,
+  isBankConnectionOfCompany,
   isCashAccountCurrencyMismatch,
   isCashAccountDisabledPayee,
   resolveDefaultCashAccount,
@@ -1937,6 +1938,10 @@ async function commitCreateTransaction(
     if (card.currency.toUpperCase() !== currency.toUpperCase()) {
       return { error: `The company card on ${ledgerAccount} is billed in ${card.currency}, not ${currency}`, status: 400 }
     }
+  }
+
+  if (bankConnectionId && !(await isBankConnectionOfCompany(supabase, companyId, bankConnectionId))) {
+    return { error: 'bank_connection_id is not a bank connection of this company', status: 400 }
   }
 
   // A foreign-currency row must carry its SEK translation from the moment it

@@ -160,7 +160,7 @@ export async function describeAttestLink(service: SupabaseClient, link: AttestLi
     { writer: service },
   )
   if (!state.ok || state.dryRun) throw new Error('Attest state not readable for the link')
-  const people = await loadAttestPeople(service, [invoice.user_id, link.attester_user_id])
+  const people = await loadAttestPeople(service, link.company_id, [invoice.user_id, link.attester_user_id])
   const nameOf = (p: { name: string | null; email: string | null }) => p.name ?? p.email ?? null
   const attest = state.data
   return {

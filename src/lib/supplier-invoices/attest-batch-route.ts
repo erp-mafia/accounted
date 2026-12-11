@@ -194,7 +194,7 @@ export async function describeAttestBatch(
   )
   const invoices = new Map(rows.map((row) => [row.id, row]))
   const actsFor = new Map<string, string>()
-  const people = await loadAttestPeople(service, [
+  const people = await loadAttestPeople(service, companyId, [
     attesterId,
     ...rows.map((i) => i.user_id),
     ...(policy.substitutes ?? []).filter((s) => s.substitute_user_id === attesterId).map((s) => s.user_id),

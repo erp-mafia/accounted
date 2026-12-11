@@ -11,6 +11,44 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isBookkeepingWriterRole } from '@/lib/auth/invoicer-role'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+
+/**
+ * Those of `userIds` who are the company's own people: its members, and
+ * whoever has left it but decided on its invoices while a member (the attest
+ * trail, which only the attest service writes). Only they are named, by
+ * loadAttestPeople and in the mails; anyone else stands as their id.
+ * `decided` are ids the caller read in the trail itself.
+ */
+export async function companyPeople(
+  service: SupabaseClient,
+  companyId: string,
+  userIds: readonly string[],
+  decided: readonly string[] = [],
+): Promise<string[]> {
+  const ids = [...new Set(userIds)].filter(Boolean)
+  const own = new Set(decided)
+  let others = ids.filter((id) => !own.has(id))
+  if (others.length > 0) {
+    const { data, error } = await service.from('company_members').select('user_id').eq('company_id', companyId).in('user_id', others)
+    if (error) throw error
+    for (const row of (data ?? []) as Array<{ user_id: string }>) own.add(row.user_id)
+    others = others.filter((id) => !own.has(id))
+  }
+  if (others.length > 0) {
+    const trail = await fetchAllRows<{ user_id: string }>(({ from, to }) =>
+      service
+        .from('supplier_invoice_attestations')
+        .select('user_id')
+        .eq('company_id', companyId)
+        .in('user_id', others)
+        .order('id', { ascending: true })
+        .range(from, to),
+    )
+    for (const row of trail) own.add(row.user_id)
+  }
+  return ids.filter((id) => own.has(id))
+}
 
 export interface AttestPersonContact {
   email: string | null
@@ -51,7 +89,7 @@ export async function loadAttestAudience(service: SupabaseClient, companyId: str
       for (const row of (teamRows ?? []) as Array<{ user_id: string }>) byraTeam.add(row.user_id)
     }
   }
-  const ids = [...new Set([...userIds, ...writers.keys()])].filter(Boolean)
+  const ids = [...new Set([...(await companyPeople(service, companyId, userIds)), ...writers.keys()])]
   const people = new Map<string, AttestPersonContact>()
   if (ids.length > 0) {
     const { data: profileRows, error: profileError } = await service.from('profiles').select('id, email, full_name').in('id', ids)

@@ -91,6 +91,36 @@ describe('gnubok_create_transactions', () => {
     )
   })
 
+  it("refuses a bank connection that is not one of the company's, staging nothing", async () => {
+    const CONNECTION_ID = '5f0c1f0e-6a3b-4d0c-9b1e-2f6f3a7c8d21'
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: CONNECTION_ID }, error: null }) // row 0: the company's own
+    enqueue({ data: null, error: null }) // row 1: no such connection in the company
+
+    const error = await tool
+      .execute(
+        {
+          transactions: [
+            { date: '2026-11-20', amount: -10, description: 'Kortköp', bank_connection_id: CONNECTION_ID },
+            { date: '2026-11-21', amount: -20, description: 'Kortköp', bank_connection_id: '0b0f6d5c-1c2d-4e3f-8a9b-7c6d5e4f3a2b' },
+          ],
+        },
+        'company-1',
+        'user-1',
+        supabase as never,
+        { type: 'api_key' },
+      )
+      .catch((err: unknown) => err)
+
+    expect(String((error as Error).message)).toMatch(/transactions\[1\].bank_connection_id is not a bank connection of this company/)
+    expect(findCalls('bank_connections', 'eq').filter(([column]) => column === 'company_id')).toEqual([
+      ['company_id', 'company-1'],
+      ['company_id', 'company-1'],
+    ])
+    expect(mockPreview).not.toHaveBeenCalled()
+    expect(findCalls('pending_operations', 'insert')).toHaveLength(0)
+  })
+
   // The approval refuses a row on a ledger whose kassakonto holds another
   // currency (CASH_ACCOUNT_CURRENCY_MISMATCH); staging says so first, so no
   // proposal is made that cannot be approved.

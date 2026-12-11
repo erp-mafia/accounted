@@ -318,10 +318,13 @@ describe('commitPendingOperation: create_transaction through ingestTransactions'
   // cash_account_id NULL, while every bank-feed and bank-file row is bound.
   // Ingest binds a batch by its settlement account's ledger number.
   describe('without ledger_account: the default account in the row currency (crm#1171)', () => {
+    const CONNECTION_ID = '5f0c1f0e-6a3b-4d0c-9b1e-2f6f3a7c8d21'
+
     async function commitWith(cashAccounts: { data: unknown; error: unknown }, params: Record<string, unknown> = {}) {
       mockIngest.mockResolvedValueOnce(ingestResult() as never)
       const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
       enqueue({ data: { id: 'op-7f3a' }, error: null }) // CAS claim
+      if (params.bank_connection_id) enqueue({ data: { id: params.bank_connection_id }, error: null }) // the connection is the company's
       enqueue(cashAccounts) // default cash account lookup
       enqueue({ data: null, error: null }) // dispatcher's update
       const result = await commitPendingOperation(
@@ -364,11 +367,11 @@ describe('commitPendingOperation: create_transaction through ingestTransactions'
         {
           data: [
             { id: 'ca-primary', ledger_account: '1930', is_primary: true, bank_connection_id: 'bc-1' },
-            { id: 'ca-other-bank', ledger_account: '1931', is_primary: false, bank_connection_id: 'bc-2' },
+            { id: 'ca-other-bank', ledger_account: '1931', is_primary: false, bank_connection_id: CONNECTION_ID },
           ],
           error: null,
         },
-        { bank_connection_id: 'bc-2' },
+        { bank_connection_id: CONNECTION_ID },
       )
       expect(bound.settlementAccount).toBe('1931')
 
@@ -376,16 +379,36 @@ describe('commitPendingOperation: create_transaction through ingestTransactions'
         {
           data: [
             { id: 'ca-primary', ledger_account: '1930', is_primary: true, bank_connection_id: 'bc-1' },
-            { id: 'ca-a', ledger_account: '1931', is_primary: false, bank_connection_id: 'bc-2' },
-            { id: 'ca-b', ledger_account: '1932', is_primary: false, bank_connection_id: 'bc-2' },
+            { id: 'ca-a', ledger_account: '1931', is_primary: false, bank_connection_id: CONNECTION_ID },
+            { id: 'ca-b', ledger_account: '1932', is_primary: false, bank_connection_id: CONNECTION_ID },
           ],
           error: null,
         },
-        { bank_connection_id: 'bc-2' },
+        { bank_connection_id: CONNECTION_ID },
       )
       expect(ambiguous.result.status).toBe('committed')
       expect(ambiguous.settlementAccount).toBeUndefined()
       expect(ambiguous.result.data).toMatchObject({ cash_account_id: null })
+    })
+
+    it.each([
+      ['is not one of the company', CONNECTION_ID],
+      ['is no id at all', 'nordea'],
+    ])('refuses a bank connection that %s, storing nothing', async (_label, connectionId) => {
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueue({ data: { id: 'op-7f3a' }, error: null }) // CAS claim
+      enqueue({ data: null, error: null }) // no such connection
+      enqueue({ data: null, error: null }) // dispatcher's update
+      const result = await commitPendingOperation(
+        supabase as never,
+        'user-1',
+        'company-1',
+        makePendingOp({ date: '2026-10-01', amount: -129.5, description: 'AWS', currency: 'SEK', bank_connection_id: connectionId }),
+      )
+      expect(result).toMatchObject({ http_status: 400, error: 'bank_connection_id is not a bank connection of this company' })
+      expect(mockIngest).not.toHaveBeenCalled()
+      // Looked up within the company; what is no id is not looked up at all.
+      expect(findCalls('bank_connections', 'eq')).toEqual(connectionId === CONNECTION_ID ? [['id', CONNECTION_ID], ['company_id', 'company-1']] : [])
     })
 
     it('leaves the row unassigned, and still stores it, when the lookup fails', async () => {
