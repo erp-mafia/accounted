@@ -6,9 +6,12 @@
  *   npm run sim:build                         # the small company
  *   SIM_SCALE=full npm run sim:build          # the nightly company
  *   npm run sim:build -- --until 2024-06-30   # stop partway through its life
+ *   npm run sim:build -- --k3                 # the K3 case instead, and its files (tests/sim/k3/README.md)
+ *   npm run sim:build -- --k3 --files         # its files again, from the company already built
  *
- * Tool logs go to .local/sim/build.log. npm run local:up -- --sim runs this
- * against its own local Supabase instead, naming it in SIM_SUPABASE_URL,
+ * Tool logs go to .local/sim/build.log, the K3 case's to
+ * .local/sim-k3/build.log. npm run local:up -- --sim runs this against its
+ * own local Supabase instead, naming it in SIM_SUPABASE_URL,
  * SIM_SERVICE_ROLE_KEY, SIM_USER_ID and SIM_PERSONNUMMER_KEY.
  *
  * Nothing is read from the environment that could point this at a real
@@ -28,7 +31,8 @@ import { registerScriptInitLoader } from '../lib/register-init-loader'
 registerScriptInitLoader()
 letReactPdfRender()
 
-const DIRECTORY = path.join('.local', 'sim')
+const K3 = process.argv.includes('--k3')
+const DIRECTORY = path.join('.local', K3 ? 'sim-k3' : 'sim')
 const THIS_MACHINE = new Set(['127.0.0.1', 'localhost', 'postgrest'])
 
 /**
@@ -107,14 +111,31 @@ async function main(): Promise<void> {
   const { buildSimCompany } = await import('../../tests/sim/build')
   const { createServiceRoleClient } = await import('../../src/lib/supabase/service-client')
 
-  const userId = process.env.SIM_USER_ID ?? (await prepareToolPgStack())
-  const plan = generateCompany(seed, scale)
-  const key = computeAnswerKey(plan)
   const supabase = createServiceRoleClient(databaseUrl, serviceKey, {
     db: { schema: 'public' },
     realtime: { transport: UnusedRealtimeTransport as never },
     global: { headers: { apikey: serviceKey } },
   })
+  if (K3) {
+    // The case moves a lock's day in its own database (tests/sim/k3/README.md): never one elsewhere.
+    if (!THIS_MACHINE.has(new URL(TOOL_PG_DATABASE_URL).hostname)) throw new Error('refusing a database elsewhere for the K3 case')
+    const { buildK3Company } = await import('../../tests/sim/k3/build')
+    const { K3_STATE_FILE } = await import('../../tests/sim/k3/paths')
+    const { writeK3Files } = await import('../../tests/sim/k3/files')
+    if (!process.argv.includes('--files')) {
+      say('Building the K3 case')
+      const built = await buildK3Company({ supabase, userId: await prepareToolPgStack(), until, onProgress: say })
+      fs.writeFileSync(K3_STATE_FILE, `${JSON.stringify(built, null, 2)}\n`)
+      say(`Built ${built.events} events in ${built.seconds} s: company ${built.companyId}`)
+      if (until) return
+    }
+    for (const file of await writeK3Files(supabase, JSON.parse(fs.readFileSync(K3_STATE_FILE, 'utf8')))) say(`Wrote ${file}`)
+    return
+  }
+
+  const userId = process.env.SIM_USER_ID ?? (await prepareToolPgStack())
+  const plan = generateCompany(seed, scale)
+  const key = computeAnswerKey(plan)
   say(`Building ${scale} company, seed ${seed}: ${plan.events.length} events`)
   const state = await buildSimCompany(plan, key, { supabase, userId, until, onProgress: say })
   if (localUrl) {
