@@ -669,7 +669,8 @@ export function StagedLinesTable({
 // showSeries: false for a toEntryPreview payload, which carries no series;
 // the engine picks it per source type at commit, so defaulting to A here
 // would state a series the verifikat may not get. A payload that states the
-// series the engine will pick (mark_invoice_paid's) shows it. The missing-underlag
+// series the engine will pick (mark_invoice_paid's, a webshop booking's)
+// shows it. The missing-underlag
 // warning (BFL 5 kap 6 §) is read by complianceWarningOf and rendered by
 // OperationPreview above every preview type, not here.
 function VoucherPreview({ data, showSeries = true }: { data: Record<string, unknown>; showSeries?: boolean }) {

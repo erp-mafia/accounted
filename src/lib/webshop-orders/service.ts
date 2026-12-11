@@ -13,7 +13,7 @@
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
 import { assertLinesWellFormed, findFiscalPeriod, validateBalance } from '@/lib/bookkeeping/engine'
-import { toEntryPreview } from '@/lib/bookkeeping/entry-preview'
+import { toEntryPreviewWithSeries } from '@/lib/bookkeeping/entry-preview'
 import {
   AccountsNotInChartError,
   EntryDateOutsideFiscalPeriodError,
@@ -518,7 +518,7 @@ export async function bookWebshopOrderWithLines(
               bank_account: bankRow.accountNumber,
             }
           : {}),
-        journal_entry: toEntryPreview({
+        journal_entry: await toEntryPreviewWithSeries(ctx.supabase, ctx.companyId, {
           fiscal_period_id: fiscalPeriodId,
           entry_date: entryDate,
           description,
