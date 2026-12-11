@@ -250,11 +250,11 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
   type K3Body = { data: { k3_transition_voucher: boolean; delete_block: string | null; is_last_in_series: boolean } }
   const getChain = async () =>
     parseJsonResponse<K3Body>(
-      await GET(createMockRequest('/api/bookkeeping/journal-entries/entry-1/chain'), createMockRouteParams({ id: 'entry-1' })),
+      await GET(createMockRequest('/api/bookkeeping/journal-entries/11111111-1111-4111-8111-111111111111/chain'), createMockRouteParams({ id: '11111111-1111-4111-8111-111111111111' })),
     )
 
   it('flags the verifikat the K3 transition names, read by company and verifikat', async () => {
-    const entry = makeJournalEntry({ id: 'entry-1', status: 'posted', source_type: 'system' })
+    const entry = makeJournalEntry({ id: '11111111-1111-4111-8111-111111111111', status: 'posted', source_type: 'system' })
     const client = buildMockSupabase({ singleResult: entry, k3Transition: { data: { id: 'k3t-1' }, error: null } })
     mockCreateClient.mockResolvedValue(client)
 
@@ -264,7 +264,7 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
     expect(body.data.k3_transition_voucher).toBe(true)
     expect(client.k3Filters).toEqual([
       ['company_id', 'company-1'],
-      ['journal_entry_id', 'entry-1'],
+      ['journal_entry_id', '11111111-1111-4111-8111-111111111111'],
     ])
     // The delete is not one of the SIE blocks: the page reads the flag.
     expect(body.data.is_last_in_series).toBe(true)
@@ -272,7 +272,7 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
   })
 
   it('leaves the flag off for a system verifikat no transition names', async () => {
-    const entry = makeJournalEntry({ id: 'entry-1', status: 'posted', source_type: 'system' })
+    const entry = makeJournalEntry({ id: '11111111-1111-4111-8111-111111111111', status: 'posted', source_type: 'system' })
     mockCreateClient.mockResolvedValue(buildMockSupabase({ singleResult: entry }))
 
     const { body } = await getChain()
@@ -281,7 +281,7 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
   })
 
   it('leaves the flag off for any other verifikat without reading the transition', async () => {
-    const entry = makeJournalEntry({ id: 'entry-1', status: 'posted' })
+    const entry = makeJournalEntry({ id: '11111111-1111-4111-8111-111111111111', status: 'posted' })
     const client = buildMockSupabase({ singleResult: entry, k3Transition: { data: { id: 'k3t-1' }, error: null } })
     mockCreateClient.mockResolvedValue(client)
 
@@ -292,7 +292,7 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
   })
 
   it('answers the page as before when the transition cannot be read, logged as a warning', async () => {
-    const entry = makeJournalEntry({ id: 'entry-1', status: 'posted', source_type: 'system' })
+    const entry = makeJournalEntry({ id: '11111111-1111-4111-8111-111111111111', status: 'posted', source_type: 'system' })
     mockCreateClient.mockResolvedValue(
       buildMockSupabase({ singleResult: entry, k3Transition: { data: null, error: { code: '08006', message: 'connection reset' } } }),
     )

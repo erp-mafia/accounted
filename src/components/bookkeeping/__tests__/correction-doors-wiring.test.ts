@@ -34,7 +34,7 @@ describe('the verifikat page Rätta menu', () => {
   // (k3TransitionRecordsVoucher), and the page offers its text and the
   // storno, says why, and offers no Radera.
   it("offers the K3 transition's verifikat no line rättelse, no new date and no Radera, and says why", () => {
-    expect(PAGE).toContain('setK3TransitionVoucher(data.k3_transition_voucher === true)')
+    expect(PAGE).toContain('detail?.k3_transition_voucher === true')
     expect(PAGE).toMatch(/correctionPaths\(\{[^}]*\n {4}k3TransitionVoucher,\n {2}\}\)/)
     expect(PAGE).toContain("k3TransitionVoucher && paths.storno.includes('reverse')")
     expect(PAGE).toContain("t('correct_menu_k3_transition')")
