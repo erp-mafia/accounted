@@ -39,6 +39,9 @@ const OWNER_LOANS =
 const LATE_DAYS =
   'a late register day names the later salary run that deducts it (carried_to_run_id, 20261125183000), so that run is not deleted on its own; both go in the same companies cascade, where the NO ACTION check runs after the cascade removed the referrer'
 
+const PAY_INPUTS =
+  'a pay input names its pay type (never deleted, only switched off) and, when late, the later salary run that pays it (20261211130000); both go in the same companies cascade, where the NO ACTION check runs after the cascade removed the referrer'
+
 const REFUSED_ON_PURPOSE: Record<string, string> = {
   'arsredovisning_submissions.annual_report_version_id':
     'a filing sent to Bolagsverket; its WORM trail outranks a demo teardown',
@@ -77,6 +80,8 @@ const REFUSED_ON_PURPOSE: Record<string, string> = {
   'owner_loans.related_to_party_id': OWNER_LOANS,
   'salary_absence_days.carried_to_run_id': LATE_DAYS,
   'salary_worked_days.carried_to_run_id': LATE_DAYS,
+  'salary_pay_inputs.carried_to_run_id': PAY_INPUTS,
+  'salary_pay_inputs.pay_type_id': PAY_INPUTS,
   'share_register_events.counterparty_party_id': BOLAGET_REGISTERS,
   'share_register_events.from_party_id': BOLAGET_REGISTERS,
   'share_register_events.share_class_id': BOLAGET_REGISTERS,

@@ -65,6 +65,7 @@ export interface VacationLineInput {
   calculation_source?: unknown
   source_benefit_id?: unknown
   source_recurring_line_id?: unknown
+  source_pay_input_id?: unknown
 }
 
 /**

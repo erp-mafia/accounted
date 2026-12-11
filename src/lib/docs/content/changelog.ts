@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Payroll: pay inputs from other systems (2026-12)
+
+- **New: \`PUT /salary/pay-inputs\`, \`GET /salary/pay-inputs\` and \`DELETE /salary/pay-inputs\`** (2026-12-11, scopes \`payroll:write\` and \`payroll:read\`). A time, staffing or HR system sends what employees are owed as rows of employee (\`employee_id\` or \`employee_number\`), \`pay_type_code\`, \`date\` and \`quantity\` or \`amount\`, up to 1000 per request. The salary run whose avvikelseperiod holds a row's date makes a payslip line of it through the pay type when it is calculated. Sending the same rows again updates them; with \`replace\` the request is the \`source\`'s whole truth for a date window. Every bad row is named at once (400 \`PAY_INPUT_ROWS_REFUSED\`), and the register locks of worked days and absence apply. Additive; the API version date is unchanged.
+
 ### Journal entries: committing a draft checks the lock date (2026-12)
 
 - **Behaviour change: \`POST /journal-entries/{id}/commit\` checks the lock date** (2026-12-11). A draft dated on or before the company lock date (\`bookkeeping_locked_through\`), or in a locked or closed fiscal year, answers \`400 PERIOD_LOCKED\` with \`details.reason\`, on a dry run too, and stays a draft. Give it a later date (\`PATCH /journal-entries/{id}\`) or move the lock, then commit it with a new \`Idempotency-Key\`. The API version date is unchanged.

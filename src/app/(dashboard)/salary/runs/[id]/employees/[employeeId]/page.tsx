@@ -82,6 +82,7 @@ const LINE_ITEM_TYPE_KEYS: Record<SalaryLineItemType, string> = {
 type LineRow = SalaryLineItem & {
   source_recurring_line_id?: string | null
   source_benefit_id?: string | null
+  source_pay_input_id?: string | null
 }
 
 interface DetailResponse {
@@ -92,8 +93,8 @@ interface DetailResponse {
 /**
  * Lines the user may take off a draft payslip: an utlägg line (added with one
  * click on the run page, #2331) and a one-off line added by hand here. Lines
- * the calculation or a recurring line derives are left alone: recalculation
- * would only bring them back.
+ * the calculation, a recurring line or a pay input derives are left alone:
+ * recalculation would only bring them back.
  */
 function isRemovableLine(li: LineRow): boolean {
   if (li.source_expense_claim_id) return true
@@ -105,6 +106,7 @@ function isRemovableLine(li: LineRow): boolean {
     (isManualPayslipLineType(li.item_type) || li.settles_variable_vacation_pay === true) &&
     !li.source_recurring_line_id &&
     !li.source_benefit_id &&
+    !li.source_pay_input_id &&
     !li.calculation_source
   )
 }

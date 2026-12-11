@@ -98,7 +98,7 @@ export function isCalculatedLineType(itemType: unknown): boolean {
  * row, a vacation row derived from vacation days, or the öresavrundning row. Editing or deleting one by hand is undone by
  * the next calculation, which every run needs before it can be booked; the
  * change belongs in the source (absence, worked hours and premium rules, the
- * förmån, the recurring line). run-calculation.ts reads its manual lines as
+ * förmån, the recurring line, the pay input). run-calculation.ts reads its manual lines as
  * exactly the lines this rejects.
  *
  * On a run whose pay lines are taken as given (external-pay-lines.ts) the
@@ -112,6 +112,7 @@ export function isCalculatedLine(
     calculation_source?: unknown
     source_benefit_id?: unknown
     source_recurring_line_id?: unknown
+    source_pay_input_id?: unknown
   },
   options: { externalPayLines?: boolean } = {},
 ): boolean {
@@ -119,6 +120,7 @@ export function isCalculatedLine(
     (!options.externalPayLines && isCalculatedLineType(line.item_type)) ||
     Boolean(line.source_benefit_id) ||
     Boolean(line.source_recurring_line_id) ||
+    Boolean(line.source_pay_input_id) ||
     isAutomaticVacationLine(line) ||
     isDerivedVacationPayLine(line) ||
     line.item_type === 'oresavrundning'
