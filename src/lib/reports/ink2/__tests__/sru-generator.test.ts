@@ -460,3 +460,40 @@ function extractBlock(content: string, blockPrefix: string): string {
   const match = content.match(regex)
   return match ? match[0] : ''
 }
+
+describe('INK2 SRU Generator: 1.16 Underlag för skattereduktion gåva (1581)', () => {
+  const gava = (confirmed: number | null) => ({
+    code: '1581' as const,
+    blankett: 'INK2' as const,
+    ruta: '1.16',
+    label: 'Underlag för skattereduktion gåva',
+    guidance: '',
+    proposal: null,
+    accounts: [],
+    assets: [],
+    withoutPlan: [],
+    confirmed,
+  })
+  const year2026 = (confirmed: number | null) => {
+    const base = makeDeclaration({ confirmedFigures: [gava(confirmed)] })
+    return {
+      ...base,
+      fiscalYear: { ...base.fiscalYear, start: '2026-01-01', end: '2026-12-31' },
+      ink2: { ...base.ink2, '7011': '20260101', '7012': '20261231' },
+      ink2s: { ...base.ink2s, '7011': '20260101', '7012': '20261231' },
+      ink2r: { ...base.ink2r, '7011': '20260101', '7012': '20261231' },
+    } as INK2Declaration
+  }
+
+  it('writes the saved amount on the first page, in the 2026P4 edition', () => {
+    const sru = generateSRUSubmission(year2026(25_000)).blanketterSru
+    expect(extractBlock(sru, 'INK2-')).toContain('#UPPGIFT 1581 25000')
+    expect(extractBlock(sru, 'INK2S')).not.toContain('1581')
+  })
+
+  it('writes nothing for no amount or 0', () => {
+    for (const confirmed of [null, 0]) {
+      expect(generateSRUSubmission(year2026(confirmed)).blanketterSru).not.toContain('#UPPGIFT 1581')
+    }
+  })
+})

@@ -23,7 +23,7 @@ const MAX_AMOUNT = 999_999_999_999
 type Ink2InputRule =
   | { kind: 'box'; twin: string }
   /** Whole kronor within the field's value set (Vardeforrad: Numeriskt_A any sign, Numeriskt_B not negative). */
-  | { kind: 'amount'; min: number; max: number }
+  | { kind: 'amount'; min: number; max: number; /** Said when the amount is above max, for a ceiling the law sets. */ above?: string }
 
 /** The codes a user may enter: a box with its exclusive twin, or an amount and its range. */
 export const INK2_INPUT_CODES = {
@@ -38,6 +38,14 @@ export const INK2_INPUT_CODES = {
   '8026': { kind: 'amount', min: 0, max: MAX_AMOUNT },
   // 4.21 Pensionskostnader, Numeriskt_A.
   '8022': { kind: 'amount', min: -MAX_AMOUNT, max: MAX_AMOUNT },
+  // 1.16 Underlag för skattereduktion gåva (INK2, 2026P4 on, Numeriskt_10):
+  // "Underlaget får uppgå till högst 800 000 kronor för ett kalenderår."
+  '1581': {
+    kind: 'amount',
+    min: 0,
+    max: 800_000,
+    above: 'Underlaget för skattereduktion för gåva får uppgå till högst 800 000 kronor för ett kalenderår.',
+  },
 } as const satisfies Record<string, Ink2InputRule>
 
 export type Ink2InputCode = keyof typeof INK2_INPUT_CODES
@@ -90,6 +98,9 @@ function entryIssue(code: string, value: true | number | null): Ink2InputIssue |
   if (value === null) return null
   if (input.kind === 'amount') {
     if (typeof value === 'number' && Number.isInteger(value) && value >= input.min && value <= input.max) return null
+    if ('above' in input && input.above && typeof value === 'number' && Number.isInteger(value) && value > input.max) {
+      return { code, message: input.above }
+    }
     return {
       code,
       message: input.min < 0 ? `Fältkod ${code} tar ett belopp i hela kronor.` : `Fältkod ${code} tar ett belopp i hela kronor som inte är negativt.`,

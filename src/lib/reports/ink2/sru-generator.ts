@@ -74,6 +74,13 @@ function generateBlanketterSru(declaration: INK2Declaration, now: Date, orgNumbe
   if (declaration.ink2['7133'] > 0) {
     uppgift('INK2', '7133', formatAmount(declaration.ink2['7133']))
   }
+  // Figures the user entered for the first page (1.16 gåva, 1581): only a
+  // confirmed amount above 0, and only in an edition that has the field.
+  for (const figure of declaration.confirmedFigures) {
+    if (figure.blankett === 'INK2' && figure.confirmed !== null && figure.confirmed > 0) {
+      uppgift('INK2', figure.code, formatAmount(figure.confirmed))
+    }
+  }
 
   lines.push('#BLANKETTSLUT')
 
@@ -139,7 +146,7 @@ function generateBlanketterSru(declaration: INK2Declaration, now: Date, orgNumbe
   // Figures the user confirmed (confirmed-figures.ts): only a confirmed,
   // non-zero amount, checked against the edition like every other code.
   for (const figure of declaration.confirmedFigures) {
-    if (figure.confirmed !== null && figure.confirmed !== 0) {
+    if (figure.blankett === 'INK2S' && figure.confirmed !== null && figure.confirmed !== 0) {
       uppgift('INK2S', figure.code, formatAmount(figure.confirmed))
     }
   }

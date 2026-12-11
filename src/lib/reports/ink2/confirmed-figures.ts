@@ -34,18 +34,20 @@ import { isPensionCostAccount } from './pension-cost-accounts'
  *     names them.
  */
 
-export type Ink2ConfirmedFigureCode = '8020' | '8021' | '8026' | '8022'
+export type Ink2ConfirmedFigureCode = '1581' | '8020' | '8021' | '8026' | '8022'
 
 export interface Ink2ConfirmedFigure {
   code: Ink2ConfirmedFigureCode
-  /** The ruta on INK2S, e.g. "4.21". */
+  /** The blankett the figure is filed on: the first page (INK2) or INK2S. */
+  blankett: 'INK2' | 'INK2S'
+  /** The ruta, e.g. "4.21". */
   ruta: string
   /** Skatteverket's label for the ruta. */
   label: string
   /** Skatteverket's wording for what the ruta holds. */
   guidance: string
-  /** From the books, whole kronor. */
-  proposal: number
+  /** From the books, whole kronor; null for a figure the books cannot show (1.16), which the user enters. */
+  proposal: number | null
   /** The accounts behind the proposal. */
   accounts: string[]
   /** The assets whose tax plans are behind the proposal, by name. */
@@ -129,6 +131,7 @@ function realPropertyFigure(
   const building = code === '8020'
   return {
     code,
+    blankett: 'INK2S',
     ruta: building ? '4.17' : '4.18',
     label: building
       ? 'Årets begärda och tidigare års medgivna värdeminskningsavdrag som finns vid beskattningsårets utgång avseende byggnader'
@@ -155,9 +158,28 @@ export function ink2ConfirmedFigures(input: {
   hasShareholders: boolean
   /** The register's buildings and markanläggningar held at the year end (4.17, 4.18). */
   realProperty?: { buildings: RealPropertyDeductions; landImprovements: RealPropertyDeductions }
+  /** The edition of the year has 1.16 Underlag för skattereduktion gåva (1581, 2026P4 on). */
+  hasGavaField?: boolean
 }): Ink2ConfirmedFigure[] {
   const { fieldValues } = input
   const figures: Ink2ConfirmedFigure[] = []
+  if (input.hasGavaField) {
+    // Entered, never proposed: the books do not show which gifts went to a
+    // godkänd gåvomottagare, and the underlag is the calendar year's.
+    figures.push({
+      code: '1581',
+      blankett: 'INK2',
+      ruta: '1.16',
+      label: 'Underlag för skattereduktion gåva',
+      guidance:
+        'Gåvan ska lämnas till en i förväg godkänd gåvomottagare. Gåvan måste vid ett och samma gåvotillfälle uppgå till minst 2 000 kronor för att få räknas in i underlaget för skattereduktionen. Underlaget för skattereduktionen är värdet av gåvor som har betalats under kalenderåret. Det gäller även om gåvogivaren har ett brutet räkenskapsår. Underlaget får uppgå till högst 800 000 kronor för ett kalenderår. Gåvogivaren begär skattereduktion och anger underlaget i den inkomstdeklaration som senast ska lämnas in efter utgången av det kalenderår som gåvan skänktes. Den som lämnar Inkomstdeklaration 2 fyller i underlaget i ruta 1.16. (Skatteverket, Skattereduktion för juridisk person som ger gåvor.) Underlaget förtrycks inte i deklarationen.',
+      proposal: null,
+      accounts: [],
+      assets: [],
+      withoutPlan: [],
+      confirmed: confirmedAmount(fieldValues, '1581'),
+    })
+  }
   for (const figure of [
     realPropertyFigure('8020', input.realProperty?.buildings, fieldValues),
     realPropertyFigure('8021', input.realProperty?.landImprovements, fieldValues),
@@ -168,6 +190,7 @@ export function ink2ConfirmedFigures(input: {
     const loans = aktieagarlanProposal(input.balanceRows)
     figures.push({
       code: '8026',
+      blankett: 'INK2S',
       ruta: '4.20',
       label: 'Lån från aktieägare (fysisk person) vid räkenskapsårets utgång',
       guidance:
@@ -183,6 +206,7 @@ export function ink2ConfirmedFigures(input: {
   figures.push(
     {
       code: '8022',
+      blankett: 'INK2S',
       ruta: '4.21',
       label: 'Pensionskostnader (som ingår i p. 3.8)',
       guidance:
@@ -203,7 +227,8 @@ export function ink2ConfirmedFigures(input: {
  */
 export function confirmedFigureWarnings(figures: readonly Ink2ConfirmedFigure[]): string[] {
   return figures
-    .filter((figure) => figure.confirmed === null && (figure.proposal !== 0 || figure.withoutPlan.length > 0))
+    // An entered figure (no proposal) asks nothing: the books cannot tell whether there is one.
+    .filter((figure) => figure.confirmed === null && figure.proposal !== null && (figure.proposal !== 0 || figure.withoutPlan.length > 0))
     .map((figure) => {
       const source = confirmedFigureSource(figure)
       return [
@@ -214,4 +239,17 @@ export function confirmedFigureWarnings(figures: readonly Ink2ConfirmedFigure[])
         'Bekräfta eller ändra beloppet under Uppgifter att bekräfta; SRU-filen lämnar punkten tom tills dess.',
       ].join(' ')
     })
+}
+
+/**
+ * A räkenskapsår ending in May to August 2026 files on an edition without
+ * 1.16 (1581): Skatteverket, Skattereduktion för juridisk person som ger
+ * gåvor: "Juridiska personer vars räkenskapsår slutar mellan maj-juni samt
+ * juli-augusti 2026 begär skattereduktion genom att lämna en övrig
+ * upplysning i deklarationen". Null for every other year: from 2026P4 the
+ * underlag has its ruta, and before 2026 there is no skattereduktion.
+ */
+export function gavaOvrigUpplysningWarning(periodEnd: string): string | null {
+  if (periodEnd < '2026-05-01' || periodEnd > '2026-08-31') return null
+  return 'Har företaget betalat gåvor till en godkänd gåvomottagare under 2026 begär det skattereduktionen i en övrig upplysning i deklarationen: "Juridiska personer vars räkenskapsår slutar mellan maj-juni samt juli-augusti 2026 begär skattereduktion genom att lämna en övrig upplysning i deklarationen" (Skatteverket). SRU-filen har ingen ruta för underlaget det här året.'
 }

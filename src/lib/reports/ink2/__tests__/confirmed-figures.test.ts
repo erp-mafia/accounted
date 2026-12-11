@@ -4,6 +4,7 @@ import {
   aktieagarlanProposal,
   confirmedFigureSource,
   confirmedFigureWarnings,
+  gavaOvrigUpplysningWarning,
   ink2ConfirmedFigures,
   pensionskostnaderProposal,
   type RealPropertyDeductions,
@@ -132,5 +133,37 @@ describe('4.17 and 4.18 from the tax plans in the register', () => {
     expect(withProperty().map((figure) => figure.code)).toEqual(['8026', '8022'])
     const [kept] = withProperty(none, none, { '8021': 15_000 })
     expect(kept).toMatchObject({ code: '8021', proposal: 0, confirmed: 15_000 })
+  })
+})
+
+describe('1.16 Underlag för skattereduktion gåva (1581)', () => {
+  // Skatteverket: "Den som lämnar Inkomstdeklaration 2 fyller i underlaget i
+  // ruta 1.16." and "Underlaget förtrycks inte" (Skattereduktion för
+  // juridisk person som ger gåvor).
+  const figures = (fieldValues: Record<string, true | number>, hasGavaField: boolean) =>
+    ink2ConfirmedFigures({ incomeStatementRows: [], balanceRows: [], fieldValues, hasShareholders: true, hasGavaField })
+
+  it('is asked on the first page in the editions that have the field, entered, never proposed', () => {
+    const gava = figures({}, true).find((f) => f.code === '1581')
+    expect(gava).toMatchObject({ blankett: 'INK2', ruta: '1.16', proposal: null, confirmed: null })
+    expect(gava?.guidance).toContain('värdet av gåvor som har betalats under kalenderåret')
+    // Which gifts count and which declaration takes a calendar year's gifts, in Skatteverket's words.
+    expect(gava?.guidance).toContain('minst 2 000 kronor')
+    expect(gava?.guidance).toContain('efter utgången av det kalenderår som gåvan skänktes')
+    expect(figures({}, false).some((f) => f.code === '1581')).toBe(false)
+  })
+
+  it('carries the amount the user saved, and asks nothing while none is saved', () => {
+    expect(figures({ '1581': 12_000 }, true).find((f) => f.code === '1581')?.confirmed).toBe(12_000)
+    expect(confirmedFigureWarnings(figures({}, true).filter((f) => f.code === '1581'))).toEqual([])
+  })
+
+  it('says how a year ending May to August 2026 claims it, and nothing for another year', () => {
+    for (const end of ['2026-05-31', '2026-06-30', '2026-07-31', '2026-08-31']) {
+      expect(gavaOvrigUpplysningWarning(end), end).toContain('övrig upplysning')
+    }
+    for (const end of ['2026-04-30', '2026-09-30', '2026-12-31', '2025-12-31']) {
+      expect(gavaOvrigUpplysningWarning(end), end).toBeNull()
+    }
   })
 })
