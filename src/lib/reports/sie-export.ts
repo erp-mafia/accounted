@@ -79,16 +79,19 @@ async function generateSIEExportSnapshot(supabase: SupabaseClient,companyId: str
     throw new Error('Fiscal period not found')
   }
 
+  // Part of the year (chosen dates or series) is a transaction file, SIE 4I:
+  // verifikat alone, which another bookkeeping program adds to a ledger of
+  // its own. The format allows no balance record in it, and the year's #IB
+  // and #UB could not be reached from some of its verifikat anyway.
+  const selection = options.selection ?? null
+
   // The previous fiscal year for #RAR -1 (per SIE spec, both years should be
   // present) and its #IB -1 / #UB -1 / #RES -1 balances below: the year ending
   // the day before this one starts. A year across a gap is not year -1 (its
   // UB is not this year's IB), so the file then announces no previous year.
-  const prevPeriod = await resolvePreviousFiscalPeriod<{
-    id: string
-    period_start: string
-    period_end: string
-    opening_balance_entry_id: string | null
-  }>(supabase, companyId, period, 'id, period_start, period_end, opening_balance_entry_id')
+  const prevPeriod = selection
+    ? null
+    : await resolvePreviousFiscalPeriod<PriorPeriod>(supabase, companyId, period, 'id, period_start, period_end, opening_balance_entry_id')
 
   // Fetch all accounts
   const accounts = await fetchAllRows(({ from, to }) =>
@@ -127,6 +130,11 @@ async function generateSIEExportSnapshot(supabase: SupabaseClient,companyId: str
 
     if (options.exclude_year_end_closing) {
       q = excludeYearEndChain(q, yearEndEntryIds)
+    }
+
+    if (selection) {
+      q = q.gte('entry_date', selection.from_date).lte('entry_date', selection.to_date)
+      if (selection.voucher_series) q = q.in('voucher_series', selection.voucher_series)
     }
 
     // Stable TOTAL order: voucher_series + voucher_number is unique per
@@ -249,12 +257,95 @@ async function generateSIEExportSnapshot(supabase: SupabaseClient,companyId: str
   // IB entry once prior posted activity exists), the compute_prior_opening_
   // balances RPC derives IB from earlier journal lines instead of silently
   // emitting zero #IB records and producing wrong #UB values.
-  const openingBalancesByAccount = new Map<string, number>()
   const { balances: obBalances, obEntryId } = await getOpeningBalances(supabase, companyId, {
     period_start: period.period_start,
     opening_balance_entry_id: period.opening_balance_entry_id ?? null,
   })
 
+  // Exclude the OB entry from VER/TRANS and from movement calculations to
+  // prevent double-counting: it is already represented by the #IB records.
+  // A selection leaves it out too: the receiving ledger has its own IB.
+  const periodEntries = (entries as JournalEntry[])?.filter(e => e.id !== obEntryId) ?? []
+
+  if (!selection) {
+    lines.push(
+      ...(await buildBalanceRecords(supabase, companyId, {
+        period,
+        prevPeriod,
+        chart: (accounts as BASAccount[]) || [],
+        obBalances,
+        periodEntries,
+      })),
+    )
+  }
+
+  // === Journal entries (VER + TRANS) ===
+  for (const entry of periodEntries) {
+    const entryLines = (entry.lines as JournalEntryLine[]) || []
+    const entryDate = dateStringToSIE(entry.entry_date)
+    const series = entry.voucher_series || 'A'
+    const description = escapeQuotes(entry.description)
+
+    lines.push(`#VER "${series}" ${entry.voucher_number} ${entryDate} "${description}"`)
+    lines.push('{')
+
+    for (const line of entryLines) {
+      const amount =
+        line.debit_amount > 0
+          ? line.debit_amount
+          : -line.credit_amount
+
+      const lineDesc = line.line_description
+        ? ` "${escapeQuotes(line.line_description)}"`
+        : ''
+
+      // Build dimension object list for #TRANS from the jsonb map: the
+      // single source of truth. The legacy cost_center/project columns are
+      // derived mirrors of keys '1'/'6' and are no longer read here.
+      const dimParts = lineDimensionEntries(line.dimensions).map(
+        ([dimNo, code]) => `${dimNo} "${escapeQuotes(code)}"`
+      )
+      const objList = dimParts.length > 0 ? `{${dimParts.join(' ')}}` : '{}'
+
+      lines.push(`\t#TRANS ${line.account_number} ${objList} ${formatAmount(amount)} ${entryDate}${lineDesc}`)
+    }
+
+    lines.push('}')
+  }
+
+  return lines.join('\r\n') + '\r\n'
+}
+
+type PriorPeriod = {
+  id: string
+  period_start: string
+  period_end: string
+  opening_balance_entry_id: string | null
+}
+
+/**
+ * The complete file's balance items in SIE 4's record order: #IB, #UB and
+ * #RES of the year, each with the previous year's.
+ */
+async function buildBalanceRecords(
+  supabase: SupabaseClient,
+  companyId: string,
+  {
+    period,
+    prevPeriod,
+    chart,
+    obBalances,
+    periodEntries,
+  }: {
+    period: { id: string; period_end: string }
+    prevPeriod: PriorPeriod | null
+    chart: BASAccount[]
+    obBalances: Awaited<ReturnType<typeof getOpeningBalances>>['balances']
+    periodEntries: JournalEntry[]
+  },
+): Promise<string[]> {
+  const lines: string[] = []
+  const openingBalancesByAccount = new Map<string, number>()
   for (const [accountNumber, { debit, credit }] of obBalances) {
     const amount = Math.round(((Number(debit) || 0) - (Number(credit) || 0)) * 100) / 100
     if (amount === 0) continue
@@ -269,17 +360,13 @@ async function generateSIEExportSnapshot(supabase: SupabaseClient,companyId: str
   // receiver that closes that year itself, while year -1 is already closed and
   // its closing is part of #IB 0. See computePriorYearBalances for the rules.
   const priorYear = prevPeriod
-    ? await computePriorYearBalances(supabase, companyId, prevPeriod, (accounts as BASAccount[]) || [])
+    ? await computePriorYearBalances(supabase, companyId, prevPeriod, chart)
     : null
   if (priorYear) {
     for (const [accountNumber, amount] of priorYear.openingBalances) {
       lines.push(`#IB -1 ${accountNumber} ${formatAmount(amount)}`)
     }
   }
-
-  // Exclude the OB entry from VER/TRANS and from movement calculations to
-  // prevent double-counting: it is already represented by the #IB records above.
-  const periodEntries = (entries as JournalEntry[])?.filter(e => e.id !== obEntryId) ?? []
 
   // === Closing balances (UB for balance sheet, RES for income statement) ===
   // Written with the other balance items, before the verifications, which is
@@ -340,41 +427,7 @@ async function generateSIEExportSnapshot(supabase: SupabaseClient,companyId: str
 
   lines.push(...closingRecords, ...priorClosingRecords, ...resultRecords, ...priorResultRecords)
 
-  // === Journal entries (VER + TRANS) ===
-  for (const entry of periodEntries) {
-    const entryLines = (entry.lines as JournalEntryLine[]) || []
-    const entryDate = dateStringToSIE(entry.entry_date)
-    const series = entry.voucher_series || 'A'
-    const description = escapeQuotes(entry.description)
-
-    lines.push(`#VER "${series}" ${entry.voucher_number} ${entryDate} "${description}"`)
-    lines.push('{')
-
-    for (const line of entryLines) {
-      const amount =
-        line.debit_amount > 0
-          ? line.debit_amount
-          : -line.credit_amount
-
-      const lineDesc = line.line_description
-        ? ` "${escapeQuotes(line.line_description)}"`
-        : ''
-
-      // Build dimension object list for #TRANS from the jsonb map: the
-      // single source of truth. The legacy cost_center/project columns are
-      // derived mirrors of keys '1'/'6' and are no longer read here.
-      const dimParts = lineDimensionEntries(line.dimensions).map(
-        ([dimNo, code]) => `${dimNo} "${escapeQuotes(code)}"`
-      )
-      const objList = dimParts.length > 0 ? `{${dimParts.join(' ')}}` : '{}'
-
-      lines.push(`\t#TRANS ${line.account_number} ${objList} ${formatAmount(amount)} ${entryDate}${lineDesc}`)
-    }
-
-    lines.push('}')
-  }
-
-  return lines.join('\r\n') + '\r\n'
+  return lines
 }
 
 /**

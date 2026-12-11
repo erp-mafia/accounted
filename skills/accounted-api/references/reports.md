@@ -3443,14 +3443,16 @@ Example response `200`:
 **SIE4 export (.se file) for a fiscal period.**
 `scope:reports:read · risk:low · idempotent`
 
-Returns the period's SIE4 export as text/plain UTF-8. Includes #FNAMN / #ORGNR header, #KONTO chart, #IB/#UB opening + closing balances, #RES result-account totals, and every #VER + #TRANS verifikation in the period. The byte stream matches what the dashboard's `/api/reports/sie-export` produces.
+Returns the period's SIE4 export as text/plain UTF-8. Includes #FNAMN / #ORGNR header, #KONTO chart, #IB/#UB opening + closing balances, #RES result-account totals, and every #VER + #TRANS verifikation in the period. The byte stream matches what the dashboard's `/api/reports/sie-export` produces. With `from_date`, `to_date` or `voucher_series` the answer is a transaction file instead (SIE type 4I, `.si`): the header, the chart and only the #VER + #TRANS that match, without #IB/#UB/#RES, for another bookkeeping system to add to a ledger of its own.
 
-**Use when:** Year-end accountant handoff, migration to another bookkeeping system, audit archival, BFL 7 kap räkenskapsinformation backup.
+**Use when:** Year-end accountant handoff, migration to another bookkeeping system, audit archival, BFL 7 kap räkenskapsinformation backup. With dates or series: handing one month at a time to an accountant who keeps the main books in another system.
 **Do not use for:** JSON drilldown of period entries (use /reports/journal-register). Full archive including documents (use /reports/full-archive: not yet on v1).
 
 **Pitfalls:**
 - `period_id` is required.
-- The response is text/plain with Content-Disposition: attachment: clients should treat as a binary download. Filename uses the pattern `export_{period_id}.se`.
+- The response is text/plain with Content-Disposition: attachment: clients should treat as a binary download. Filename uses the pattern `export_{period_id}.se`, or `export_{from_date}_{to_date}_{series}.si` for a selection.
+- A selection is read by verifikationsdatum (#VER date). A verifikat booked or corrected with a date inside a window already handed over is not in that file: lock the period before exporting it. A window without verifikat, or a series the year does not use, answers a file without #VER.
+- The opening balance is never a #VER, in a selection either: the receiving ledger carries its own.
 - The compulsory #FORMAT PC8 tag is always present, but default byte encoding is UTF-8 (the de-facto cloud convention; importers detect encoding from the bytes). Pass `encoding=cp437` for actual CP437 bytes, required by some legacy desktop bookkeeping software.
 - Only `posted` entries are exported; drafts and reversed entries' originals are included but marked accordingly.
 
@@ -3458,6 +3460,9 @@ Returns the period's SIE4 export as text/plain UTF-8. Includes #FNAMN / #ORGNR h
 |---|---|---|---|---|
 | `companyId` | path | `string` | yes |  |
 | `period_id` | query | `string` | yes | Fiscal period id (from GET /fiscal-periods). Required. |
+| `from_date` | query | `string` | no | YYYY-MM-DD, inside the fiscal period. Omit with to_date for the whole period. |
+| `to_date` | query | `string` | no | YYYY-MM-DD, inside the fiscal period and not before from_date. |
+| `voucher_series` | query | `string` | no | One verifikationsserie or several, separated by commas, e.g. B or B,C. Default: every series. |
 | `exclude_closing` | query | `string` | no | true leaves the year-end closing verifikat (source_type year_end) out of the #VER records, for importing into a system that books its own closing. Default: included. Archive the default, complete export. |
 | `encoding` | query | `string` | no | cp437 returns CP437 bytes for legacy desktop importers. Default: UTF-8. |
 
