@@ -151,7 +151,7 @@ export default function SkattekontoPage() {
     createClient()
       .from('payment_orders')
       .select(
-        'amount, status, requested_execution_date, executed_at, provider_payment_id, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at)',
+        'amount, status, requested_execution_date, executed_at, provider_payment_id, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at, created_at)',
       )
       .eq('company_id', companyId)
       .eq('purpose', 'skattekonto')

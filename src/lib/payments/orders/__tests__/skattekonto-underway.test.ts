@@ -7,6 +7,7 @@ import {
   skattekontoPaymentsCovering,
   type SkattekontoCredit,
   type SkattekontoPaymentOrderCover,
+  type SkattekontoPaymentSigning,
 } from '../skattekonto-underway'
 
 const FETCHED = Date.parse('2026-10-16T05:00:00Z')
@@ -127,9 +128,7 @@ describe('skattekontoPaymentsCovering', () => {
       expect(covering([kept], null, NOW)).toBe(0)
     })
 
-    it('leaves every other payment of a stopped signing, and an unsigned one that can still be signed, as they count today', () => {
-      // A signing nobody is in: Signera igen signs it, as an approved one is signed.
-      expect(covering([{ ...kept, signing: { ...stopped, status: 'created' } }], FETCHED, NOW)).toBe(7500)
+    it('leaves every other payment of a stopped signing as it counts today', () => {
       // Not at the bank yet, or its create's answer lost (settled with Hantera): not the kept reading.
       expect(covering([{ ...kept, provider_payment_id: null }], FETCHED, NOW)).toBe(7500)
       expect(covering([{ ...kept, outcome_unknown_at: '2026-10-09T09:00:00Z' }], FETCHED, NOW)).toBe(7500)
@@ -137,6 +136,51 @@ describe('skattekontoPaymentsCovering', () => {
       expect(covering([{ ...kept, status: 'accepted' }], FETCHED, NOW)).toBe(7500)
       expect(covering([{ ...kept, status: 'executed', executed_at: '2026-10-16T08:00:00Z' }], FETCHED, NOW)).toBe(7500)
     })
+  })
+})
+
+describe('skattekontoPaymentsCovering: a payment at the bank unsigned with nobody in its signing', () => {
+  // Betalningar offers Signera igen on it (isSignableAgain), and nothing else
+  // asks anyone to: the order is submitted, its payment received at the bank
+  // (RCVD), its signing created.
+  const unsigned = (signing: Omit<SkattekontoPaymentSigning, 'status'>, overrides: Partial<SkattekontoPaymentOrderCover> = {}) => ({
+    amount: '7500.00',
+    status: 'submitted',
+    executed_at: null,
+    provider_payment_id: 'pay-1',
+    outcome_unknown_at: null,
+    batch_id: 'signing-1',
+    signing: { status: 'created', ...signing },
+    ...overrides,
+  })
+  /** The bank refused the start, so no BankID of the signing ever began. */
+  const neverStarted = (minutes: number) => ({ signing_started_at: null, created_at: minutesBefore(minutes) })
+  /** Its BankID began and the bank never said how it ended: the status sync put the payment back to submitted. */
+  const neverAnswered = (minutes: number) => ({ signing_started_at: minutesBefore(minutes), created_at: minutesBefore(minutes + 1) })
+
+  it.each([
+    ['the bank refused to start its BankID', neverStarted],
+    ['the bank never said how its BankID ended', neverAnswered],
+  ])('covers nothing once the signing is UNANSWERED_SIGNING_MINUTES old, so the shortfall shows again (%s)', (_why, made) => {
+    expect(covering([unsigned(made(UNANSWERED_SIGNING_MINUTES - 1))], FETCHED, NOW)).toBe(7500)
+    expect(covering([unsigned(made(UNANSWERED_SIGNING_MINUTES))], FETCHED, NOW)).toBe(0)
+    // The day after, as the reported payments stood.
+    expect(covering([unsigned(made(18 * 60))], FETCHED, NOW)).toBe(0)
+    expect(covering([unsigned(made(18 * 60))], null, NOW)).toBe(0)
+    expect(covering([unsigned(made(18 * 60), { signing: [{ status: 'created', ...made(18 * 60) }] })], FETCHED, NOW)).toBe(0)
+  })
+
+  it('counts again while a new BankID of it is open, and once it is signed', () => {
+    const again = (status: string, signingStatus: string) =>
+      unsigned(neverStarted(18 * 60), { status, signing: { status: signingStatus, signing_started_at: minutesBefore(1), created_at: minutesBefore(18 * 60) } })
+    expect(covering([again('awaiting_signature', 'awaiting_signature')], FETCHED, NOW)).toBe(7500)
+    expect(covering([again('awaiting_signature', 'signed')], FETCHED, NOW)).toBe(7500)
+    expect(covering([again('accepted', 'signed')], FETCHED, NOW)).toBe(7500)
+  })
+
+  it('keeps counting one that is on its way to the bank, or whose answer from the bank was lost, whatever its age', () => {
+    expect(covering([unsigned(neverStarted(18 * 60), { provider_payment_id: null })], FETCHED, NOW)).toBe(7500)
+    expect(covering([unsigned(neverStarted(18 * 60), { outcome_unknown_at: minutesBefore(18 * 60) })], FETCHED, NOW)).toBe(7500)
   })
 })
 

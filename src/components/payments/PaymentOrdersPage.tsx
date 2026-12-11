@@ -37,6 +37,7 @@ import {
   byPaymentDay,
   canCancel,
   debitTotals,
+  listedStatus,
   needsResolution,
   PAYMENT_ORDER_SECTIONS,
   PAYMENT_ORDER_STATUS_BADGE,
@@ -565,7 +566,8 @@ export function PaymentOrdersPage() {
                   </thead>
                   <tbody className="stagger-enter">
                     {rows.map((order) => {
-                      const variant = PAYMENT_ORDER_STATUS_BADGE[order.status]
+                      const shownStatus = listedStatus(order)
+                      const variant = PAYMENT_ORDER_STATUS_BADGE[shownStatus]
                       const held = needsResolution(order)
                       const silentSince = bankSilentSince(order)
                       const checked = selected.has(order.id)
@@ -602,10 +604,10 @@ export function PaymentOrdersPage() {
                             </Badge>
                           ) : variant ? (
                             <Badge variant={variant} className="font-normal">
-                              {order.sign_second ? tStatus('status_awaiting_second_signer_here') : statusLabel(order.status)}
+                              {order.sign_second ? tStatus('status_awaiting_second_signer_here') : statusLabel(shownStatus)}
                             </Badge>
                           ) : (
-                            <span className="text-muted-foreground">{statusLabel(order.status)}</span>
+                            <span className="text-muted-foreground">{statusLabel(shownStatus)}</span>
                           )}
                           {order.approval_note && (
                             <span className="ml-2 inline-block max-w-[16rem] truncate align-bottom text-xs text-muted-foreground" title={order.approval_note} data-ph-mask="">

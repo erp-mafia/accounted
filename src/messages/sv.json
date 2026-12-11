@@ -17512,7 +17512,7 @@
     "due_hint": "Dragningen {date} är {charge}. På skattekontot saknas {missing}.",
     "date_moved": "Flyttad från {from} till närmaste bankdag som banken tar emot.",
     "late": "Betalningsdagen är samma dag som dragningen {date} eller senare. Skatteverket tar ut kostnadsränta på det som saknas på skattekontot.",
-    "already_in_payment": "En betalning till Skatteverket samma dag är redan signerad eller hos banken. Välj en annan betalningsdag, så blir det en egen betalning.",
+    "already_in_payment": "Det finns redan en betalning till Skatteverket den dagen. Är den inte signerad, signera eller avbryt den under Betalningar. Är den signerad, välj en annan betalningsdag, så blir det en egen betalning.",
     "nothing_due": "Det finns inget att betala in just nu. Ange ett belopp om du vill betala in ändå.",
     "ocr_missing": "OCR-numret till skattekontot saknas. Lägg in företagets organisationsnummer eller koppla Skatteverket så hämtas det.",
     "merges_into": "Läggs ihop med betalningen på {amount} som redan är förberedd för {date}. Totalt {total}, som du godkänner och signerar.",

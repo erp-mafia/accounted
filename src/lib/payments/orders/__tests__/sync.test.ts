@@ -468,10 +468,20 @@ describe('syncPaymentOrderStatuses', () => {
         registerPaymentInitiationProvider(provider)
         const orders = [order('o1', { purpose: 'skattekonto', supplier_invoice_id: null })]
         const signing = held(orders, minutesAgo(8 * 24 * 60))
+        // What Hem, the payment dialog, the Skattekonto page and the forecast read: the order with its signing.
+        const cover = () =>
+          skattekontoPaymentsCovering(
+            orders.map((o) => ({ ...o, signing: { status: signing.status, signing_started_at: signing.signing_started_at, created_at: signing.created_at } })),
+            null,
+            null,
+          )
+        expect(cover()).toBe(0)
 
         const result = await run()
 
         expect(result).toMatchObject({ abandoned: 1, signedLate: 0, moved: 0 })
+        // Back in submitted it is as unsigned as it was: the skattekonto is not covered again.
+        expect(cover()).toBe(0)
         expect(provider.pollSigning).toHaveBeenCalledTimes(1)
         expect(provider.cancelPayment).not.toHaveBeenCalled()
         expect(db.findCalls('rpc:release_payment_order', 'rpc')).toEqual([])

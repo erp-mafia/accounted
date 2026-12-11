@@ -17512,7 +17512,7 @@
     "due_hint": "Skatteverket draws {charge} on {date}. The tax account lacks {missing}.",
     "date_moved": "Moved from {from} to the nearest banking day the bank accepts.",
     "late": "The payment date is on or after the draw on {date}. Skatteverket charges interest on what is missing from the tax account.",
-    "already_in_payment": "A payment to Skatteverket on the same day is already signed or at the bank. Pick another payment day to make it a payment of its own.",
+    "already_in_payment": "There is already a payment to Skatteverket on that day. If it is not signed, sign or cancel it under Payments. If it is signed, pick another payment day to make it a payment of its own.",
     "nothing_due": "Nothing needs paying in right now. Enter an amount to pay in anyway.",
     "ocr_missing": "The OCR number for the tax account is missing. Add the company's organisation number or connect Skatteverket to fetch it.",
     "merges_into": "Added to the payment of {amount} already prepared for {date}. Total {total}, which you approve and sign.",
