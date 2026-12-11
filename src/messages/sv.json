@@ -25243,7 +25243,16 @@
     "operation_open_voucher": "Visa verifikat",
     "undo": "Ångra",
     "undo_failed": "Det gick inte att ångra.",
-    "action_failed": "Det gick inte att spara."
+    "action_failed": "Det gick inte att spara.",
+    "asked_by": "Från {name}",
+    "ask": "Ställ en fråga",
+    "ask_title": "Ställ en fråga till företaget",
+    "ask_label": "Frågan, med dina egna ord",
+    "ask_about_label": "Gäller",
+    "ask_about_remove": "Ta bort kopplingen",
+    "ask_consequence": "Företaget ser frågan som ställd av {name}.",
+    "ask_send": "Skicka frågan",
+    "ask_failed": "Det gick inte att skicka frågan."
   },
   "formation": {
     "meta_title": "Starta aktiebolag",

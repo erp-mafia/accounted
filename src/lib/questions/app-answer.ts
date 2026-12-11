@@ -34,13 +34,15 @@ import { isCompanyQuestionsEnabled } from '@/lib/env/company-questions-switch'
 import { isUuid } from '@/lib/invariants/uuid'
 import { createLogger } from '@/lib/logger'
 import { answerQuestion, closeQuestion } from './answer'
+import { byraAskerOf } from './byra-asker'
+import { fileByraQuestion } from './file'
 import { answerAsGiven, answerFactContent, type AnswerLocale } from './answer-fact'
 import { emitQuestionEvent } from './events'
 import { evidenceLines, type EvidenceLine } from './evidence-lines'
 import { listQuestions, listSettledQuestions } from './list'
 import { questionOperations, type QuestionOperation } from './operations'
 import { assertCompanyQuestionsOn, questionNotFound, readQuestionRow, toQuestion, type QuestionRow } from './rows'
-import { QUESTION_LIMITS, type CompanyQuestion, type QuestionOption } from './types'
+import { BYRA_ASKER_TYPE, QUESTION_LIMITS, type CompanyQuestion, type QuestionOption } from './types'
 
 const log = createLogger('questions')
 
@@ -104,6 +106,11 @@ export interface AppQuestion {
   options: QuestionOption[]
   evidence: EvidenceLine[]
   asked_at: string
+  /**
+   * On an open or answered question a person at the company's accounting
+   * firm asked: the firm's name. Absent on every other.
+   */
+  asked_by?: string
   /** Set on an answered question; absent on every other. */
   answered?: AppAnswered
   /** Set on a question closed as settled; absent on every other. */
@@ -114,6 +121,11 @@ export interface AppQuestion {
    * linked. Absent on an open one.
    */
   operations?: AppOperation[]
+}
+
+/** `asked_by` on a question a person at the accounting firm asked (the firm's name); nothing on every other. */
+function byraAsker(question: CompanyQuestion): { asked_by?: string } {
+  return question.asker_type === BYRA_ASKER_TYPE && question.asked_by ? { asked_by: question.asked_by } : {}
 }
 
 /** The source_ref of the fact a person's answer saves. */
@@ -136,6 +148,7 @@ export async function listAppQuestions(supabase: SupabaseClient, companyId: stri
     options: question.options,
     evidence: lines[index] ?? [],
     asked_at: question.created_at,
+    ...byraAsker(question),
   }))
 }
 
@@ -186,6 +199,7 @@ export async function listAppAnsweredQuestions(supabase: SupabaseClient, company
     options: question.options,
     evidence: lines[index] ?? [],
     asked_at: question.created_at,
+    ...byraAsker(question),
     answered: { answer: answerAsGiven(question), answered_at: question.answered_at },
   }))
 }
@@ -230,6 +244,51 @@ export async function listQuestionPage(supabase: SupabaseClient, companyId: stri
   const ended = [...answered, ...settled]
   const operations = await linkedOperations(supabase, companyId, ended)
   return [...open, ...ended.map((question) => ({ ...question, operations: operations.get(question.question_id) ?? [] }))]
+}
+
+export interface AskAsByraInput {
+  companyId: string
+  /** The person who asks. */
+  userId: string
+  /** The question in plain words. */
+  question: unknown
+  /** The one transaction or document it is about, as { kind, id }, if any. */
+  about?: unknown
+}
+
+/**
+ * A person at the company's accounting firm puts a question to the company
+ * (fileByraQuestion), and gets it back as the page lists it. Refuses with
+ * COMPANY_QUESTION_ASKER_NOT_BYRA unless the person asks for the company's
+ * accounting firm (byraAskerOf). `admin` is the service role: it reads the
+ * membership and the team, and alone writes company_questions.
+ */
+export async function askAsByra(admin: SupabaseClient, input: AskAsByraInput): Promise<AppQuestion> {
+  assertCompanyQuestionsOn(input.companyId)
+  const asker = await byraAskerOf(admin, input.companyId, input.userId)
+  if (!asker) {
+    throw codedRefusal(
+      'COMPANY_QUESTION_ASKER_NOT_BYRA',
+      'Only a person at the company\'s accounting firm, a member through the firm\'s team, puts a question to the company here.',
+    )
+  }
+  const filed = await fileByraQuestion(admin, {
+    companyId: input.companyId,
+    question: input.question,
+    about: input.about,
+    userId: input.userId,
+    byraName: asker.byraName,
+  })
+  const [lines] = await evidenceLines(admin, input.companyId, [filed.evidence])
+  return {
+    question_id: filed.question_id,
+    question: filed.question,
+    why: filed.why,
+    options: filed.options,
+    evidence: lines ?? [],
+    asked_at: filed.created_at,
+    asked_by: asker.byraName,
+  }
 }
 
 /**

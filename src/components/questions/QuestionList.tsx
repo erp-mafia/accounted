@@ -7,6 +7,7 @@ import { EllipsisHorizontalIcon } from '@/components/icons'
 import { operationLabel } from '@/components/pending-operations/vocabulary'
 import { ATTN_ACTION_CLASS } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogConsequence, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { LIST_BLEED_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
@@ -35,6 +36,19 @@ import {
 
 /** The longest answer in the person's own words (APP_ANSWER_MAX in lib/questions/app-answer.ts). */
 const OWN_WORDS_MAX = 1000
+
+/** The longest question (QUESTION_LIMITS.maxText in lib/questions/types.ts). */
+const QUESTION_MAX = 500
+
+/**
+ * What a person at the company's accounting firm may ask with: the firm's
+ * name, which the company is shown as the asker, and the record `?about=`
+ * pinned the question to, if any.
+ */
+export interface QuestionAsk {
+  byraName: string
+  about: EvidenceLine | null
+}
 
 /** The id of the label over the answered questions, which names their section. */
 const ANSWERED_LABEL_ID = 'questions-answered-label'
@@ -110,6 +124,123 @@ function OperationRows({ lines, t }: { lines: OperationLine[]; t: T }) {
   )
 }
 
+/** Who asked, under the question: shown for a question a person at the accounting firm asked. */
+function AskedBy({ name, t }: { name: string | null | undefined; t: T }) {
+  if (!name) return null
+  return (
+    <p className="text-xs text-muted-foreground" data-ph-mask="">
+      {t('asked_by', { name })}
+    </p>
+  )
+}
+
+/**
+ * The accounting firm's way to ask: a dialog with the question in plain
+ * words and, when the page was opened about a record, that record, which can
+ * be taken off. The footer says who the company sees as the asker.
+ */
+function AskDialog({
+  ask,
+  open,
+  onOpenChange,
+  onAsked,
+  t,
+}: {
+  ask: QuestionAsk
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onAsked: (question: AppQuestion) => void
+  t: T
+}) {
+  const locale = useLocale() === 'en' ? 'en' : 'sv'
+  const [text, setText] = useState('')
+  const [about, setAbout] = useState<EvidenceLine | null>(ask.about)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const question = text.trim()
+
+  const submit = async () => {
+    if (!question) return
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await fetch('/api/questions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question, ...(about ? { about: { kind: about.kind, id: about.id } } : {}) }),
+      })
+      if (!res.ok) {
+        notifySessionExpired(res)
+        setError((await getResponseErrorMessage(res, undefined, locale)) || t('ask_failed'))
+        return
+      }
+      const body = (await res.json()) as { data?: AppQuestion }
+      if (body.data) onAsked(body.data)
+      setText('')
+      onOpenChange(false)
+    } catch {
+      setError(t('ask_failed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t('ask_title')}</DialogTitle>
+        </DialogHeader>
+        <form
+          id="ask-question"
+          className="space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void submit()
+          }}
+        >
+          <Textarea
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            maxLength={QUESTION_MAX}
+            rows={3}
+            aria-label={t('ask_label')}
+            placeholder={t('ask_label')}
+            autoFocus
+          />
+          {about && (
+            <div className="space-y-1">
+              <div className="text-xs font-medium text-muted-foreground">{t('ask_about_label')}</div>
+              <ul className="-mx-2 border-t-hairline">
+                <EvidenceRow line={about} t={t} />
+              </ul>
+              <Button type="button" variant="ghost" onClick={() => setAbout(null)}>
+                {t('ask_about_remove')}
+              </Button>
+            </div>
+          )}
+          {error && (
+            <p role="alert" className="text-[13px] text-destructive">
+              {error}
+            </p>
+          )}
+        </form>
+        <DialogFooter>
+          <DialogConsequence>
+            <span data-ph-mask="">{t('ask_consequence', { name: ask.byraName })}</span>
+          </DialogConsequence>
+          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            {t('cancel')}
+          </Button>
+          <Button type="submit" form="ask-question" disabled={!question} loading={busy}>
+            {t('ask_send')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 function QuestionBlock({
   item,
   canWrite,
@@ -136,6 +267,7 @@ function QuestionBlock({
         <h2 className="text-[13px] text-foreground" data-ph-mask="">
           {question.question}
         </h2>
+        <AskedBy name={question.asked_by} t={t} />
         {ended.answer && (
           <p className="text-[13px] text-muted-foreground" data-ph-mask="">
             {t('you_answered', { answer: ended.answer })}
@@ -196,9 +328,12 @@ function QuestionBlock({
 
   return (
     <li className="space-y-3 border-b-hairline px-2 py-4">
-      <h2 className="text-[13px] font-medium text-strong" data-ph-mask="">
-        {question.question}
-      </h2>
+      <div className="space-y-0.5">
+        <h2 className="text-[13px] font-medium text-strong" data-ph-mask="">
+          {question.question}
+        </h2>
+        <AskedBy name={question.asked_by} t={t} />
+      </div>
       {question.evidence.length > 0 && (
         <ul aria-label={t('evidence_label')} className="-mx-2 border-t-hairline">
           {question.evidence.map((line) => (
@@ -292,12 +427,17 @@ function QuestionBlock({
  * the same operation lines. `initial` is null when the server could not read
  * the list.
  */
-export function QuestionList({ initial }: { initial: AppQuestion[] | null }) {
+export function QuestionList({ initial, ask = null }: { initial: AppQuestion[] | null; ask?: QuestionAsk | null }) {
   const t = useTranslations('questions')
   const locale = useLocale() === 'en' ? 'en' : 'sv'
   const { canWrite } = useViewerLock()
   const [items, setItems] = useState<QuestionItem[] | null>(() => (initial ? listItems(initial) : null))
   const [loading, setLoading] = useState(false)
+  // Opened at once when the page came about a record: that is why the firm came here.
+  const [asking, setAsking] = useState(() => Boolean(ask?.about))
+  const onAsked = useCallback((question: AppQuestion) => {
+    setItems((current) => [...listItems([question]), ...(current ?? [])])
+  }, [])
 
   const patch = useCallback((id: string, change: Partial<QuestionItem>) => {
     setItems((current) => current?.map((item) => (item.question.question_id === id ? { ...item, ...change } : item)) ?? null)
@@ -386,7 +526,15 @@ export function QuestionList({ initial }: { initial: AppQuestion[] | null }) {
             <p>{t('help')}</p>
           </HelpPopover>
         }
+        action={
+          ask && canWrite ? (
+            <Button size="toolbar" onClick={() => setAsking(true)}>
+              {t('ask')}
+            </Button>
+          ) : undefined
+        }
       />
+      {ask && canWrite && <AskDialog ask={ask} open={asking} onOpenChange={setAsking} onAsked={onAsked} t={t} />}
       {items === null || sections === null ? (
         <LoadError onRetry={() => void reload()} className={loading ? 'opacity-60' : undefined} />
       ) : items.length === 0 ? (

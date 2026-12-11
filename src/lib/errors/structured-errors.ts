@@ -16818,6 +16818,14 @@ const COMPANY_QUESTIONS: Record<string, StructuredErrorEntry> = {
     message_en: 'This question has already been put to the company.',
     retryable: false,
   },
+  // Asking on the question page is for a person at the company's accounting
+  // firm (lib/questions/byra-asker.ts).
+  COMPANY_QUESTION_ASKER_NOT_BYRA: {
+    httpStatus: 403,
+    message_sv: 'Bara byrån som sköter företagets bokföring kan ställa frågor här.',
+    message_en: 'Only the accounting firm that keeps the company\'s books can ask questions here.',
+    retryable: false,
+  },
   COMPANY_QUESTION_NOT_FOUND: {
     httpStatus: 404,
     message_sv: 'Frågan hittades inte.',
