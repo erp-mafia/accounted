@@ -26,6 +26,7 @@ import { PRE_APPROVAL_STATUSES } from './calculation-state'
 import { runDeviationWindow, type RunDeviationSource } from './deviation-period'
 import type { ResolvedEmployment } from './employee-logins'
 import { withEmployeeNames } from './employee-names'
+import { approvalWriteWindow, failedWriteOutcome } from './report-claim'
 import { listWorkedDays, upsertWorkedDays, type WorkedDayInput } from './worked-days'
 
 export type WorkedHoursReportResult<T> =
@@ -282,9 +283,10 @@ async function decisionStep(
  * (a run already read the date, or the day's worked and absence hours would
  * pass 24), or a total of hours set on an open run for the period
  * (periodTotalRefusal), releases the claim, so the report waits again and
- * keeps no day. A failure that is no refusal (INTERNAL_ERROR, a lost answer
- * included) may have written the day: when the day is in the calendar as
- * reported, the report is approved instead of released.
+ * keeps no day. A write that failed may all the same have registered the
+ * day, its answer lost: the database releases no claim whose day is in the
+ * calendar as reported, and the report is approved instead
+ * (failedWriteOutcome).
  *
  * The day's write names the claim (upsertWorkedDays reportClaim), and the
  * database lets it through only while the claim is still the report's, in
@@ -292,9 +294,9 @@ async function decisionStep(
  * (salary_worked_days_report_claim_held): a write that arrives after a
  * colleague took the claim over or rejected the report is refused
  * (WORKED_DAYS_CLAIM_LOST, answered as IN_PROGRESS) and writes nothing,
- * however long the request stalled. Before that, a request that has spent
- * APPROVAL_WRITE_WINDOW_MS since asking for the claim stops on its own and
- * answers EMPLOYEE_WORKED_HOURS_REPORT_APPROVAL_TIMED_OUT.
+ * however long the request stalled. Before that, a request that has spent a
+ * minute since asking for the claim stops on its own (approvalWriteWindow)
+ * and answers EMPLOYEE_WORKED_HOURS_REPORT_APPROVAL_TIMED_OUT.
  *
  * A claim that took over a lapsed one is never released: the lapsed claim
  * may have registered the day before its server stopped. On a refusal it
@@ -324,9 +326,7 @@ export async function decideWorkedHoursReport(
     return { ok: true, data: { id: rejected.data.id, status: 'rejected', days_registered: 0 } }
   }
 
-  // Started before the claim is asked for, so the claim's own time in the
-  // database is never earlier than this clock's start.
-  const claimAskedAt = performance.now()
+  const stillOnTime = approvalWriteWindow()
   const claimed = await decisionStep(service, { ...step, action: 'claim' })
   if (!claimed.ok) return claimed
   const report = claimed.data
@@ -348,40 +348,19 @@ export async function decideWorkedHoursReport(
         employeeId: report.employee_id,
         days: [dayFromReport(report)],
         keepOmitted: true,
-        stillOnTime: () => performance.now() - claimAskedAt < APPROVAL_WRITE_WINDOW_MS,
+        stillOnTime,
         reportClaim: { reportId: report.id, claimedAt: report.decided_at ?? '' },
       })))
   if (!written.ok) {
-    const refusal = { ok: false as const, code: workedDaysRefusalCode(written.code), details: written.details }
-    if (!report.took_over) {
-      // A refusal wrote no day (the upsert is one statement): the report
-      // waits again. A failure without a refusal may have written it, an
-      // answer that never came back included: then the report is approved
-      // when its day is in the calendar as reported, so a report that waits
-      // again (and can be rejected) never has its day there. Should the
-      // release itself fail, the claim lapses on its own.
-      // Only a failed upsert may have written: a failed read before it never sent one.
-      const mayHaveWritten = stored.ok && totalSet === null && written.code === 'INTERNAL_ERROR'
-      if (!mayHaveWritten || (await registeredReportDay(supabase, args.companyId, report)) !== 'registered') {
-        const released = await decisionStep(service, { ...step, action: 'release', claimedAt: report.decided_at })
-        // The database releases no claim whose day is in the calendar as
-        // reported (a write still under way when the calendar was read can
-        // have registered it since): then the report is approved.
-        if (released.ok || released.code !== 'EMPLOYEE_WORKED_HOURS_REPORT_DAY_REGISTERED') return refusal
-      }
-    } else {
-      // The database refused the write because this takeover's claim is no
-      // longer the report's: nothing was written by it, and the report is
-      // someone else's to finish (a lapsed own claim is not released either).
-      if (written.code === 'WORKED_DAYS_CLAIM_LOST') return refusal
-      // A takeover: the lapsed claim's day may be in the calendar, so the
-      // report is never released. Approved when the day is there as reported;
-      // otherwise it stays approving and the person sees the refusal, or that
-      // the day already there has other hours and was kept.
-      const present = await registeredReportDay(supabase, args.companyId, report)
-      if (present === 'other') return { ok: false, code: 'EMPLOYEE_WORKED_HOURS_REPORT_DAY_KEPT' }
-      if (present === 'missing') return refusal
-    }
+    const outcome = await failedWriteOutcome({
+      tookOver: report.took_over === true,
+      claimLost: written.code === 'WORKED_DAYS_CLAIM_LOST',
+      release: () => decisionStep(service, { ...step, action: 'release', claimedAt: report.decided_at }),
+      registeredCode: 'EMPLOYEE_WORKED_HOURS_REPORT_DAY_REGISTERED',
+      inCalendar: () => registeredReportDay(supabase, args.companyId, report),
+    })
+    if (outcome === 'kept') return { ok: false, code: 'EMPLOYEE_WORKED_HOURS_REPORT_DAY_KEPT' }
+    if (outcome === 'refuse') return { ok: false, code: workedDaysRefusalCode(written.code), details: written.details }
   }
 
   const approved = await decisionStep(service, {
@@ -412,16 +391,6 @@ function dayFromReport(report: DecidedReport): WorkedDayInput {
     ...(report.note != null ? { notes: report.note } : {}),
   }
 }
-
-/**
- * How long after asking for the claim an approval may still send its day's
- * write: half the two minutes after which the database lets a colleague take
- * the claim over (decide_employee_worked_hours_report), as Vercel's
- * maxDuration on the route; a self-hosted server enforces no deadline of its
- * own. An early stop only: the database refuses a write whose claim was
- * taken over (salary_worked_days_report_claim_held).
- */
-export const APPROVAL_WRITE_WINDOW_MS = 60_000
 
 /**
  * A refusal when an open run (draft or review) whose avvikelseperiod holds

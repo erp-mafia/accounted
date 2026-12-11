@@ -16,6 +16,7 @@ import {
   withdrawAbsenceRequest,
 } from '@/lib/salary/absence-requests'
 import { upsertAbsenceRange } from '@/lib/salary/absence'
+import { APPROVAL_WRITE_WINDOW_MS } from '@/lib/salary/report-claim'
 import { packageStartRefusal } from '@/lib/modules/package-gate'
 
 vi.mock('@/lib/salary/absence', async (original) => ({
@@ -228,10 +229,68 @@ describe('decideAbsenceRequest', () => {
       absenceType: 'sick',
       hoursPerDay: undefined,
       notes: 'Feber',
+      stillOnTime: expect.any(Function),
       // The write names its claim: the database lets it through only while the claim is the request's.
       reportClaim: { reportId: REQUEST_ID, claimedAt: CLAIMED_AT },
     })
     expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('approve', { p_claimed_at: CLAIMED_AT }))
+  })
+
+  it('writes the days only within a minute of asking for the claim', async () => {
+    const now = vi.spyOn(performance, 'now')
+    try {
+      now.mockReturnValue(1_000)
+      service.enqueue({ data: claimed })
+      vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: true, data: { count: 2, hours_per_day: 8, days: [] } })
+      service.enqueue({ data: { ...claimed, status: 'approved' } })
+      await decideAbsenceRequest(client, serviceClient, args('approve'))
+      const stillOnTime = vi.mocked(upsertAbsenceRange).mock.calls[0][1].stillOnTime!
+      now.mockReturnValue(1_000 + APPROVAL_WRITE_WINDOW_MS - 1)
+      expect(stillOnTime()).toBe(true)
+      now.mockReturnValue(1_000 + APPROVAL_WRITE_WINDOW_MS)
+      expect(stillOnTime()).toBe(false)
+    } finally {
+      now.mockRestore()
+    }
+  })
+
+  it('a write stopped past that minute releases the claim, writes no day and says the approval timed out', async () => {
+    service.enqueue({ data: claimed })
+    vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: false, code: 'ABSENCE_WRITE_TOO_LATE' })
+    service.enqueue({ data: { ...claimed, status: 'pending', decided_at: null } })
+    const result = await decideAbsenceRequest(client, serviceClient, args('approve'))
+    expect(result).toEqual({ ok: false, code: 'EMPLOYEE_ABSENCE_REQUEST_APPROVAL_TIMED_OUT' })
+    expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('release', { p_claimed_at: CLAIMED_AT }))
+    expect(service.supabase.rpc).toHaveBeenCalledTimes(2)
+  })
+
+  it('a write whose answer was lost approves the request when the database says its days are in the calendar', async () => {
+    service.enqueue({ data: claimed })
+    vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({
+      ok: false,
+      code: 'INTERNAL_ERROR',
+      details: { message: 'TypeError: fetch failed' },
+    })
+    service.enqueue({
+      data: null,
+      error: { message: 'EMPLOYEE_ABSENCE_REQUEST_DAYS_REGISTERED: the reported days are in the calendar; approve the request' },
+    })
+    service.enqueue({ data: { ...claimed, status: 'approved' } })
+    const result = await decideAbsenceRequest(client, serviceClient, args('approve', 'Krya på dig'))
+    // Both weekdays of the range.
+    expect(result).toEqual({ ok: true, data: { id: REQUEST_ID, status: 'approved', days_registered: 2 } })
+    expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('release', { p_claimed_at: CLAIMED_AT }))
+    expect(service.supabase.rpc).toHaveBeenNthCalledWith(3, ...step('approve', { p_claimed_at: CLAIMED_AT, p_note: 'Krya på dig' }))
+  })
+
+  it('a write whose answer was lost and that left no day releases the claim and answers the failure', async () => {
+    service.enqueue({ data: claimed })
+    vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: false, code: 'INTERNAL_ERROR', details: { message: 'TypeError: fetch failed' } })
+    service.enqueue({ data: { ...claimed, status: 'pending', decided_at: null } })
+    const result = await decideAbsenceRequest(client, serviceClient, args('approve'))
+    expect(result).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' })
+    expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('release', { p_claimed_at: CLAIMED_AT }))
+    expect(service.supabase.rpc).toHaveBeenCalledTimes(2)
   })
 
   it('a write the database refused because the claim is no longer this one releases it and answers IN_PROGRESS', async () => {
@@ -303,11 +362,14 @@ describe('decideAbsenceRequest', () => {
       details: { salary_run_id: 'run-1' },
     }
     const day = (absence_date: string) => ({ id: `day-${absence_date}`, absence_date, absence_type: 'sick', hours: 8 })
+    const employee = { id: EMPLOYEE_ID, hours_per_week: 40, workdays_per_week: 5 }
 
     it('is never released: with every day of the request in the calendar it approves', async () => {
       service.enqueue({ data: takenOver })
       vi.mocked(upsertAbsenceRange).mockResolvedValueOnce(refusal)
-      mock.enqueue({ data: { id: EMPLOYEE_ID, hours_per_week: 40, workdays_per_week: 5 } })
+      // No reported hours: the employee's schedule says how many a day holds.
+      mock.enqueue({ data: employee })
+      mock.enqueue({ data: employee })
       mock.enqueue({ data: [day('2026-12-07'), day('2026-12-08')] })
       service.enqueue({ data: { ...takenOver, status: 'approved' } })
       const result = await decideAbsenceRequest(client, serviceClient, args('approve'))
@@ -324,7 +386,8 @@ describe('decideAbsenceRequest', () => {
     it('is never released: with a day missing it stays approving and answers the refusal', async () => {
       service.enqueue({ data: takenOver })
       vi.mocked(upsertAbsenceRange).mockResolvedValueOnce(refusal)
-      mock.enqueue({ data: { id: EMPLOYEE_ID, hours_per_week: 40, workdays_per_week: 5 } })
+      mock.enqueue({ data: employee })
+      mock.enqueue({ data: employee })
       mock.enqueue({ data: [day('2026-12-07')] })
       const result = await decideAbsenceRequest(client, serviceClient, args('approve'))
       expect(result).toEqual(refusal)
@@ -354,7 +417,7 @@ describe('decideAbsenceRequest', () => {
     it('with reported hours, approves when every day carries them', async () => {
       service.enqueue({ data: { ...takenOver, hours_per_day: 4 } })
       vi.mocked(upsertAbsenceRange).mockResolvedValueOnce(refusal)
-      mock.enqueue({ data: { id: EMPLOYEE_ID, hours_per_week: 40, workdays_per_week: 5 } })
+      mock.enqueue({ data: employee })
       mock.enqueue({ data: [{ ...day('2026-12-07'), hours: 4 }, { ...day('2026-12-08'), hours: 4 }] })
       service.enqueue({ data: { ...takenOver, hours_per_day: 4, status: 'approved' } })
       const result = await decideAbsenceRequest(client, serviceClient, args('approve'))
@@ -364,11 +427,38 @@ describe('decideAbsenceRequest', () => {
     it('with reported hours the days there do not carry, keeps the days, stays approving and says so', async () => {
       service.enqueue({ data: { ...takenOver, hours_per_day: 4 } })
       vi.mocked(upsertAbsenceRange).mockResolvedValueOnce(refusal)
-      mock.enqueue({ data: { id: EMPLOYEE_ID, hours_per_week: 40, workdays_per_week: 5 } })
+      mock.enqueue({ data: employee })
       mock.enqueue({ data: [{ ...day('2026-12-07'), hours: 4 }, day('2026-12-08')] })
       const result = await decideAbsenceRequest(client, serviceClient, args('approve'))
       expect(result).toEqual({ ok: false, code: 'EMPLOYEE_ABSENCE_REQUEST_DAYS_KEPT' })
       expect(service.supabase.rpc).toHaveBeenCalledTimes(1)
+    })
+
+    it('without reported hours, approves whole scheduled days and keeps any other, also past its minute', async () => {
+      for (const failure of [refusal, { ok: false as const, code: 'ABSENCE_WRITE_TOO_LATE' }]) {
+        // Eight hours over two workdays: a scheduled day is four.
+        const partTime = { ...employee, hours_per_week: 8, workdays_per_week: 2 }
+        service.enqueue({ data: takenOver })
+        vi.mocked(upsertAbsenceRange).mockResolvedValueOnce(failure)
+        mock.enqueue({ data: partTime })
+        mock.enqueue({ data: partTime })
+        mock.enqueue({ data: [{ ...day('2026-12-07'), hours: '4.00' }, { ...day('2026-12-08'), hours: '4.00' }] })
+        service.enqueue({ data: { ...takenOver, status: 'approved' } })
+        expect(await decideAbsenceRequest(client, serviceClient, args('approve'))).toEqual({
+          ok: true,
+          data: { id: REQUEST_ID, status: 'approved', days_registered: 2 },
+        })
+
+        service.enqueue({ data: takenOver })
+        vi.mocked(upsertAbsenceRange).mockResolvedValueOnce(failure)
+        mock.enqueue({ data: partTime })
+        mock.enqueue({ data: partTime })
+        mock.enqueue({ data: [{ ...day('2026-12-07'), hours: '2.00' }, { ...day('2026-12-08'), hours: '4.00' }] })
+        expect(await decideAbsenceRequest(client, serviceClient, args('approve'))).toEqual({
+          ok: false,
+          code: 'EMPLOYEE_ABSENCE_REQUEST_DAYS_KEPT',
+        })
+      }
     })
 
     it('a reject the database refuses because days of the report are in the calendar answers DAYS_REGISTERED', async () => {
