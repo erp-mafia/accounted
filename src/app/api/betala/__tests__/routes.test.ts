@@ -189,6 +189,23 @@ describe('GET /api/betala/:token', () => {
     expect(body.data.orders).toHaveLength(2)
     expect(JSON.stringify(body)).not.toContain(token)
   })
+
+  it("shows an employee's account as Betalningar does and a supplier's in full: the link needs no login and may be forwarded", async () => {
+    // A Nordea personkonto number is the holder's personnummer.
+    const personkonto = '9001012385'
+    const token = freshToken()
+    db.setTable('payment_signing_links', { data: link() })
+    db.setTable('payment_orders', {
+      data: [
+        orderRow(O1, { payee_type: 'bank_account', payee_bankgiro: null, payee_clearing: '3300', payee_account: personkonto, payee_name: 'Anna Exempel', payee_source: 'employee', reference_type: 'message', reference: 'Lön 2026-10' }),
+        orderRow(O2, { payee_type: 'bank_account', payee_bankgiro: null, payee_clearing: '6000', payee_account: '123456789', payee_source: 'supplier', reference_type: 'message', reference: 'F-1001' }),
+      ],
+    })
+    const { status, body } = await parseJsonResponse<{ data: { orders: Array<{ payee_label: string }> } }>(await basket(createMockRequest(`/api/betala/${token}`), tokenParams(token)))
+    expect(status).toBe(200)
+    expect(body.data.orders.map((o) => o.payee_label)).toEqual(['3300-****2385', '6000 123456789'])
+    expect(JSON.stringify(body)).not.toContain(personkonto)
+  })
 })
 
 describe('POST /api/betala/:token/signing', () => {

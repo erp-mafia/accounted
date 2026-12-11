@@ -38,9 +38,11 @@ import { createLogger } from '@/lib/logger'
 import { sumOre } from '@/lib/money'
 import { COMPANY_ADMIN_ROLES } from '@/lib/operations/access'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import { maskPayeeAccount } from '@/lib/payments/account-mask'
 import { formatPayeeLabel } from '@/lib/payments/supplier-payee'
 import { createServiceClient } from '@/lib/supabase/server'
 import type { DebtorSnapshot } from './debtor'
+import { masksPayeeAccount } from './person-approval'
 import type { SkattekontoPaymentWarning } from './prepare-skattekonto'
 import { OPEN_SKATTEKONTO_ORDER_STATUSES, skattekontoOrdersDuplicates } from './skattekonto-day'
 import type { PaymentOrderStatus } from './status'
@@ -108,6 +110,7 @@ type LinkOrderRow = Pick<
   | 'payee_account'
   | 'payee_iban'
   | 'payee_name'
+  | 'payee_source'
   | 'reference_type'
   | 'reference'
   | 'outcome_unknown_at'
@@ -116,7 +119,7 @@ type LinkOrderRow = Pick<
 > & { debtor_snapshot: Partial<DebtorSnapshot> | null }
 
 const ORDER_COLUMNS =
-  'id, user_id, status, batch_id, amount, currency, cash_account_id, requested_execution_date, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_name, reference_type, reference, outcome_unknown_at, created_at, purpose, debtor_snapshot'
+  'id, user_id, status, batch_id, amount, currency, cash_account_id, requested_execution_date, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_name, payee_source, reference_type, reference, outcome_unknown_at, created_at, purpose, debtor_snapshot'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -512,6 +515,7 @@ export function linkState(
 export interface SigningLinkPageOrder {
   payment_order_id: string
   payee_name: string
+  /** The account paid (payeeLabelOf): an employee's as Betalningar shows it, any other in full. */
   payee_label: string
   amount: number
   currency: string
@@ -547,6 +551,13 @@ export interface SigningLinkPageData {
   possible_duplicates: SkattekontoPaymentWarning[]
 }
 
+/**
+ * The account a payment goes to, as the page shows it. An employee's shows as
+ * Betalningar shows it, the clearing number and the last four digits
+ * (masksPayeeAccount): a personkonto number is the holder's personnummer, and
+ * the link needs no login and may be forwarded. Display only: the bank gets
+ * the account in full, from the order itself (signing.ts).
+ */
 function payeeLabelOf(order: LinkOrderRow): string {
   switch (order.payee_type) {
     case 'bankgiro':
@@ -554,6 +565,7 @@ function payeeLabelOf(order: LinkOrderRow): string {
     case 'plusgiro':
       return order.payee_plusgiro ? formatPayeeLabel({ type: 'plusgiro', plusgiro: order.payee_plusgiro }) : ''
     case 'bank_account':
+      if (masksPayeeAccount(order)) return maskPayeeAccount(order.payee_clearing, order.payee_account)
       return formatPayeeLabel({ type: 'bank_account', clearing: order.payee_clearing ?? '', account: order.payee_account ?? '' })
     case 'iban':
       return order.payee_iban ?? ''
