@@ -378,6 +378,21 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send-peppol', () => {
       expect(transport.submit).toHaveBeenCalled()
     })
 
+    it('sends past the standard cap of 10 a month once the charge is open', async () => {
+      vi.stubEnv('USAGE_BILLING_KINDS', 'peppol_send')
+      mockServiceClient.mockReturnValue(
+        sendClient({
+          peppol_access: { data: { ...ACCESS.data, max_sends: 10 }, error: null },
+          peppol_deliveries: [{ data: null, error: null, count: 10 }, UNSTAMPED_COUNT, { data: null, error: null, count: 10 }],
+          usage_consents: accepted,
+          company_subscriptions: paying,
+        }),
+      )
+      const res = await send()
+      expect(res.status).toBe(201)
+      expect(transport.submit).toHaveBeenCalled()
+    })
+
     it('a subscription waiting for its first charge pays like an active one: stopped at the included amount until the charge is open, then sends', async () => {
       vi.stubEnv('USAGE_BILLING_KINDS', 'peppol_send')
       const trial = { data: { status: 'trialing', stripe_customer_id: 'cus_1', stripe_subscription_id: 'sub_1' }, error: null }
