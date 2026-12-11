@@ -43,6 +43,8 @@ export interface ExtensionDefinition {
   dataPattern: ExtensionDataPattern
   readsCoreTables?: string[]
   hasOwnData?: boolean
+  /** It has a page of its own, /e/<sector>/<slug> (the manifest's `workspace`). */
+  hasWorkspace?: boolean
   quickAction?: QuickActionDefinition
   /** Notice shown when enabling: e.g. external subscription requirement */
   subscriptionNotice?: string
