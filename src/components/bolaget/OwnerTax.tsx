@@ -25,11 +25,13 @@ import { DEFAULT_LOAN_ACCOUNTS, LOAN_EXCEPTIONS, LOAN_RELATIONS, type LoanDirect
 import type { K10OwnerView, K10YearView } from '@/lib/bolaget/owner-tax/k10'
 import type { OwnerLoanView, OwnerLoansView, SpecialListRow } from '@/lib/bolaget/owner-tax/loans-view'
 import type { Ku20Status } from '@/lib/bolaget/owner-tax/ku20'
+import type { RegisterParty } from '@/lib/bolaget/types'
 import type { BoardLoansNote } from '@/lib/bolaget/owner-tax/arl-note'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { ownerTaxOpeningYear } from '@/lib/bolaget/capital/filing-year'
-import { filingGapList, filingGaps, KU20_ANSWERED_UNDER_KAPITAL, KU20_GAP_KEYS } from './filing-gaps'
+import { filingGapList, filingGaps, KU20_ANSWERED_UNDER_KAPITAL, KU20_GAP_KEYS, KU20_PARTICULARS_CODES } from './filing-gaps'
 import { KuWithdrawals } from './KuWithdrawals'
+import { PersonDetailsDialog } from './PersonDetailsDialog'
 
 type FormState = Record<string, string>
 type Preview = Record<string, unknown>
@@ -40,6 +42,8 @@ interface PageData {
   loans: OwnerLoansView
   special_list: SpecialListRow[]
   ku20: Ku20Status
+  /** Each KU20 recipient's name, identity and address, for an owner or admin (empty for others). */
+  ku20_people?: RegisterParty[]
   board_note: BoardLoansNote
   can_download_ku20: boolean
 }
@@ -108,6 +112,10 @@ export function OwnerTax() {
   const [loadFailed, setLoadFailed] = useState(false)
   const [dataYear, setDataYear] = useState<number | null>(null)
   const [people, setPeople] = useState<Person[]>([])
+  // The parties an entry of the aktiebok names: a changed name of theirs is noted there.
+  const [aktiebokParties, setAktiebokParties] = useState<ReadonlySet<string>>(new Set())
+  // The KU20 recipient whose particulars are being completed: any lender, in the aktiebok or not.
+  const [ku20Person, setKu20Person] = useState<RegisterParty | null>(null)
   const [busy, setBusy] = useState(false)
   const [preview, setPreview] = useState<Preview | null>(null)
 
@@ -135,7 +143,11 @@ export function OwnerTax() {
       setDataYear(year)
       setLoadFailed(false)
       const reg = await register.json().catch(() => ({}))
-      if (register.ok) setPeople(((reg.data?.people ?? []) as Person[]).map((p) => ({ party_id: p.party_id, name: p.name, kind: p.kind })))
+      if (register.ok) {
+        setPeople(((reg.data?.people ?? []) as Person[]).map((p) => ({ party_id: p.party_id, name: p.name, kind: p.kind })))
+        const entries = (reg.data?.events ?? []) as Array<{ from_party_id: string | null; to_party_id: string | null; counterparty_party_id: string | null }>
+        setAktiebokParties(new Set(entries.flatMap((e) => [e.from_party_id, e.to_party_id, e.counterparty_party_id]).filter((id): id is string => Boolean(id))))
+      }
     } catch {
       setLoadFailed(true)
     } finally {
@@ -422,6 +434,23 @@ export function OwnerTax() {
   if (!data) return <div className="space-y-8">{header}</div>
 
   const { k10, loans, ku20 } = data
+  // A KU20 recipient's particulars are completed from its row, whether or not the aktiebok names the lender.
+  const ku20People = new Map((data.ku20_people ?? []).map((p) => [p.party_id, p]))
+  const ku20MissingDetails = new Set(ku20.blockers.filter((b) => KU20_PARTICULARS_CODES.has(b.code)).map((b) => b.party_id))
+  const openKu20Person = (r: { party_id: string; name: string }) =>
+    setKu20Person(
+      ku20People.get(r.party_id) ?? {
+        party_id: r.party_id,
+        name: r.name,
+        kind: 'person',
+        org_number: null,
+        personnummer_masked: null,
+        foreign_id_masked: null,
+        birth_date: null,
+        address: null,
+        email: null,
+      },
+    )
   const field = (state: FormState, set: (s: FormState) => void, key: string, id: string) => ({
     id,
     value: state[key] ?? '',
@@ -669,20 +698,34 @@ export function OwnerTax() {
                 <th className={cn(TH_CLASS, 'text-right')}>{t('col_interest')}</th>
                 <th className={cn(TH_CLASS, 'text-right')}>{t('col_tax')}</th>
                 <th className={TH_CLASS}>{t('col_delagare')}</th>
+                {data.can_download_ku20 && <th className={TH_CLASS} />}
               </tr>
             </thead>
             <tbody>
               {ku20.recipients.map((r) => (
-                <tr key={r.party_id} className="hover:bg-secondary/35">
+                <tr key={r.party_id} className="group hover:bg-secondary/35">
                   <td className={TD_CLASS} data-ph-mask="">
                     {r.name}
                     {r.identity ? <span className="ml-2 text-muted-foreground tabular-nums">{r.identity}</span> : null}
+                    {ku20MissingDetails.has(r.party_id) && (
+                      <Badge variant="outline" className="ml-2">
+                        {t('ku20_details_missing')}
+                      </Badge>
+                    )}
                   </td>
                   <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{formatRowAmount(r.reported_interest)}</td>
                   <td className={cn(TD_CLASS, 'text-right tabular-nums')}>
                     {r.expected_tax !== r.tax_withheld ? <Badge variant="warning">{formatRowAmount(r.reported_tax)}</Badge> : formatRowAmount(r.reported_tax)}
                   </td>
                   <td className={cn(TD_CLASS, 'text-muted-foreground')}>{r.delagare ? t('yes') : t('no')}</td>
+                  {/* The one form for a person's particulars (PATCH /api/bolaget/people), the same as under Aktiebok. */}
+                  {data.can_download_ku20 && (
+                    <td className={ROW_ACTIONS_TD}>
+                      <Button variant="row" onClick={() => openKu20Person(r)}>
+                        {t('ku20_details')}
+                      </Button>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -1064,6 +1107,14 @@ export function OwnerTax() {
           {footer(() => setInterest(null), () => void submitInterest(true), () => void submitInterest(false), t('save'))}
         </DialogContent>
       </Dialog>
+
+      <PersonDetailsDialog
+        person={ku20Person}
+        hint={t('ku20_person_hint')}
+        nameChangeNoted={Boolean(ku20Person && aktiebokParties.has(ku20Person.party_id))}
+        onClose={() => setKu20Person(null)}
+        onSaved={load}
+      />
     </div>
   )
 }

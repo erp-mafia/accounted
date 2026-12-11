@@ -30,6 +30,10 @@ vi.mock('@/lib/bolaget/owner-tax/ku20', async (importOriginal) => ({
   generateKu20Statements: vi.fn(),
 }))
 vi.mock('@/lib/bolaget/capital/ku-statements-pdf', () => ({ renderKuStatementsPdf: vi.fn().mockResolvedValue(Buffer.from('%PDF-ku20')) }))
+vi.mock('@/lib/bolaget/people', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bolaget/people')>()),
+  loadRegisterParties: vi.fn().mockResolvedValue(new Map()),
+}))
 vi.mock('@/lib/bolaget/owner-tax/loans', () => ({ createOwnerLoan: vi.fn(), updateOwnerLoan: vi.fn(), setLoanInterest: vi.fn() }))
 vi.mock('@/lib/bolaget/owner-tax/loans-view', () => ({ loadOwnerLoansView: vi.fn(), loadBoardLoansNote: vi.fn(), specialList: vi.fn().mockReturnValue([]) }))
 vi.mock('@/lib/bolaget/owner-tax/pdf', () => ({
@@ -43,6 +47,7 @@ import { bolagetGate } from '@/lib/bolaget/gate'
 import { loadK10Year, saveK10Inputs } from '@/lib/bolaget/owner-tax/k10'
 import { generateKu20File, generateKu20Statements, loadKu20Status } from '@/lib/bolaget/owner-tax/ku20'
 import { renderKuStatementsPdf } from '@/lib/bolaget/capital/ku-statements-pdf'
+import { loadRegisterParties } from '@/lib/bolaget/people'
 import { createOwnerLoan, setLoanInterest, updateOwnerLoan } from '@/lib/bolaget/owner-tax/loans'
 import { loadBoardLoansNote, loadOwnerLoansView } from '@/lib/bolaget/owner-tax/loans-view'
 import { renderK10UnderlagPdf } from '@/lib/bolaget/owner-tax/pdf'
@@ -135,6 +140,43 @@ describe('GET /api/bolaget/owner-tax', () => {
 
     const forOwner = (await (await getPage(req('/api/bolaget/owner-tax?year=2026', undefined, 'GET'), noParams)).json()).data
     expect(forOwner.ku20.blockers).toEqual([expect.objectContaining({ code: 'KU20_TIN_MISSING' })])
+  })
+
+  it('gives an owner or admin the particulars of every KU20 recipient, also one the aktiebok does not name, and a member none', async () => {
+    vi.mocked(loadK10Year).mockResolvedValue(K10_VIEW as never)
+    vi.mocked(loadOwnerLoansView).mockResolvedValue({ as_of: '2026-10-29', loans: [], reconciliation: [], flagged: 0, ledger_flagged: 0 })
+    vi.mocked(loadBoardLoansNote).mockResolvedValue({ balance_date: '2026-12-31', applicable: false } as never)
+    vi.mocked(loadKu20Status).mockResolvedValue({
+      income_year: 2026,
+      recipients: [{ party_id: ANNA, name: 'Anna Ek' }],
+      blockers: [{ code: 'KU20_TIN_MISSING', party_id: ANNA, message_sv: 'Anna Ek bor utomlands: ...' }],
+      ready: false,
+    } as never)
+    const anna = {
+      party_id: ANNA,
+      name: 'Anna Ek',
+      kind: 'person',
+      org_number: null,
+      personnummer_masked: 'XXXXXXXX-1231',
+      foreign_id_masked: null,
+      birth_date: null,
+      address: { line1: 'Storgata 1', line2: null, postal_code: '0155', city: 'Oslo', country: 'NO' },
+      email: null,
+      tin_masked: null,
+      tin_country: null,
+    }
+    vi.mocked(loadRegisterParties).mockResolvedValue(new Map([[ANNA, anna]]) as never)
+
+    const forOwner = (await (await getPage(req('/api/bolaget/owner-tax?year=2026', undefined, 'GET'), noParams)).json()).data
+    expect(forOwner.ku20_people).toEqual([anna])
+    expect(vi.mocked(loadRegisterParties).mock.calls[0]).toEqual(['company-1', [ANNA]])
+
+    vi.mocked(loadRegisterParties).mockClear()
+    vi.mocked(getCompanyRole).mockResolvedValueOnce({ ok: true, role: 'member' } as never)
+    const forMember = (await (await getPage(req('/api/bolaget/owner-tax?year=2026', undefined, 'GET'), noParams)).json()).data
+    expect(forMember.ku20_people).toEqual([])
+    expect(loadRegisterParties).not.toHaveBeenCalled()
+    expect(JSON.stringify(forMember)).not.toContain('Oslo')
   })
 
   it('without a year, reads the year the page opens on: last year in January', async () => {

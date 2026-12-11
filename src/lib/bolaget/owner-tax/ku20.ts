@@ -21,7 +21,7 @@ import { sumOre, roundOre, truncateToWholeKronor } from '@/lib/money'
 import { getKontrolluppgifterLastDay } from '@/lib/tax/deadline-config'
 import { requireCompanyAdmin } from '@/lib/operations/access'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
-import { carriedRecipients, companyIdentity, KU31_PROGRAM_NAME, kuNameAndAddress, kuRecipientIdentity, loadKu31Settings, stockholmTimestamp, unreadablePersonnummer, unreadableWithdrawal } from '../capital/ku31'
+import { carriedRecipients, companyIdentity, KU20_PARTICULARS_WHERE, KU31_PROGRAM_NAME, kuNameAndAddress, kuRecipientIdentity, loadKu31Settings, stockholmTimestamp, unreadablePersonnummer, unreadableWithdrawal } from '../capital/ku31'
 import { loadKuBorttag, loadKuWithdrawals, recordKuFile, type KuWithdrawal } from '../capital/ku-file-identifiers'
 import { ku20Statements, type KuStatementsPdfData } from '../capital/ku-statements'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -136,7 +136,7 @@ export async function loadKu20Status(ctx: OperationContext, year: number): Promi
   }
   for (const r of recipients) {
     if (r.reason === 'personnummer_missing') {
-      blockers.push({ code: 'KU20_PERSONNUMMER_MISSING', party_id: r.party_id, message_sv: `${r.name || 'En mottagare'} saknar personnummer. Lägg till det under Bolaget, Aktiebok (personens uppgifter).` })
+      blockers.push({ code: 'KU20_PERSONNUMMER_MISSING', party_id: r.party_id, message_sv: `${r.name || 'En mottagare'} saknar personnummer. Lägg till det ${KU20_PARTICULARS_WHERE}.` })
     }
     // The same checks the file makes (validateKu20File), so the status is
     // never ready for a file that would be refused.
@@ -151,21 +151,21 @@ export async function loadKu20Status(ctx: OperationContext, year: number): Promi
       // The name and address as the file states them, checked as the file checks them.
       const complete = kuNameAndAddressComplete(kuNameAndAddress(r.name, p))
       if (!complete.name) {
-        blockers.push({ code: 'KU20_NAME_ABROAD_MISSING', party_id: r.party_id, message_sv: `${r.name || 'En mottagare'} bor utomlands: kontrolluppgiften ska ange för- och efternamn. Skriv hela namnet under Bolaget, Aktiebok.` })
+        blockers.push({ code: 'KU20_NAME_ABROAD_MISSING', party_id: r.party_id, message_sv: `${r.name || 'En mottagare'} bor utomlands: kontrolluppgiften ska ange för- och efternamn. Skriv hela namnet ${KU20_PARTICULARS_WHERE}.` })
       }
       if (!complete.address) {
-        blockers.push({ code: 'KU20_ADDRESS_ABROAD_MISSING', party_id: r.party_id, message_sv: `${r.name || 'En mottagare'} bor utomlands: kontrolluppgiften ska ange gatuadress och postort (högst 50 tecken var), postnummer (högst 9 tecken) och land. Fyll i adressen under Bolaget, Aktiebok (personens uppgifter).` })
+        blockers.push({ code: 'KU20_ADDRESS_ABROAD_MISSING', party_id: r.party_id, message_sv: `${r.name || 'En mottagare'} bor utomlands: kontrolluppgiften ska ange gatuadress och postort (högst 50 tecken var), postnummer (högst 9 tecken) och land. Fyll i adressen ${KU20_PARTICULARS_WHERE}.` })
       }
       if (!isKuLandskod(countries.get(r.party_id))) {
-        blockers.push({ code: 'KU20_COUNTRY_INVALID', party_id: r.party_id, message_sv: `${r.name || 'En mottagare'}: landet i adressen finns inte bland Skatteverkets landskoder. Välj landet under Bolaget, Aktiebok (personens uppgifter).` })
+        blockers.push({ code: 'KU20_COUNTRY_INVALID', party_id: r.party_id, message_sv: `${r.name || 'En mottagare'}: landet i adressen finns inte bland Skatteverkets landskoder. Välj landet ${KU20_PARTICULARS_WHERE}.` })
       }
       if (!p?.tin_masked) {
-        blockers.push({ code: 'KU20_TIN_MISSING', party_id: r.party_id, message_sv: `${r.name || 'En mottagare'} bor utomlands: kontrolluppgiften ska ange det utländska skatteregistreringsnumret (TIN) och landet som utfärdat det. Fyll i dem under Bolaget, Aktiebok (personens uppgifter).` })
+        blockers.push({ code: 'KU20_TIN_MISSING', party_id: r.party_id, message_sv: `${r.name || 'En mottagare'} bor utomlands: kontrolluppgiften ska ange det utländska skatteregistreringsnumret (TIN) och landet som utfärdat det. Fyll i dem ${KU20_PARTICULARS_WHERE}.` })
       }
     }
     // A TIN goes in the file with the country that issued it (controls 045, 066).
     if (p?.tin_masked && !isKuLandskod(p.tin_country)) {
-      blockers.push({ code: 'KU20_TIN_COUNTRY_MISSING', party_id: r.party_id, message_sv: `${r.name || 'En mottagare'} har ett utländskt skatteregistreringsnummer (TIN) utan landet som utfärdat det. Välj landet under Bolaget, Aktiebok (personens uppgifter).` })
+      blockers.push({ code: 'KU20_TIN_COUNTRY_MISSING', party_id: r.party_id, message_sv: `${r.name || 'En mottagare'} har ett utländskt skatteregistreringsnummer (TIN) utan landet som utfärdat det. Välj landet ${KU20_PARTICULARS_WHERE}.` })
     }
     if (r.tax_withheld !== r.expected_tax) {
       warnings.push({ code: 'KU20_WITHHOLDING_EXPECTED', party_id: r.party_id, message_sv: `${r.name}: bolaget gör skatteavdrag med 30 % på ränta till en fysisk person (${r.expected_tax} kr, 10 kap. 15 § SFL), registrerat är ${r.tax_withheld} kr. Inget avdrag görs för den som är begränsat skattskyldig.` })
@@ -259,7 +259,7 @@ export function ku20StatusForMember(status: Ku20Status): Ku20Status {
     if (completing.has(key)) continue
     completing.add(key)
     const name = status.recipients.find((r) => r.party_id === b.party_id)?.name
-    blockers.push({ code: 'KU20_PERSON_DETAILS_MISSING', party_id: b.party_id, message_sv: `${name || 'En mottagare'}: personens uppgifter under Bolaget, Aktiebok behöver kompletteras innan filen kan skapas. Det gör en ägare eller administratör.` })
+    blockers.push({ code: 'KU20_PERSON_DETAILS_MISSING', party_id: b.party_id, message_sv: `${name || 'En mottagare'}: mottagarens uppgifter ${KU20_PARTICULARS_WHERE} behöver kompletteras innan filen kan skapas. Det gör en ägare eller administratör.` })
   }
   return { ...status, blockers }
 }

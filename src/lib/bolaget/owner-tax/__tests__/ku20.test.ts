@@ -223,6 +223,23 @@ describe('KU20 for a lender living abroad', () => {
     expect(ku20StatusForMember(other).blockers).toEqual(other.blockers)
   })
 
+  it('sends every lender to the KU20 row for the particulars, not to the aktiebok, which names only holders', async () => {
+    setup(8_000)
+    lenderAbroad({ ...OSLO, line1: null }, { tin_masked: null, tin_country: null }, 'Anna')
+    vi.mocked(loadRegisterParties).mockImplementation(async (_c, ids) =>
+      new Map((ids as string[]).map((id) => [id, { party_id: id, name: 'Anna', kind: 'person', org_number: null, personnummer_masked: null, foreign_id_masked: null, birth_date: null, address: { ...OSLO, line1: null }, email: null, tin_masked: null, tin_country: null }])) as never,
+    )
+    const status = await loadKu20Status(ctx, 2026)
+    expect(status.blockers.map((b) => b.code)).toEqual(['KU20_PERSONNUMMER_MISSING', 'KU20_NAME_ABROAD_MISSING', 'KU20_ADDRESS_ABROAD_MISSING', 'KU20_TIN_MISSING'])
+    for (const b of status.blockers) {
+      expect(b.message_sv).toContain('under Bolaget, Ägarskatt (Uppgifter på mottagarens rad under KU20)')
+      expect(b.message_sv).not.toContain('Aktiebok')
+    }
+    // A member reads the same place, without where the lender lives.
+    const forMember = ku20StatusForMember(status)
+    expect(forMember.blockers.find((b) => b.code === 'KU20_PERSON_DETAILS_MISSING')?.message_sv).toContain('Uppgifter på mottagarens rad under KU20')
+  })
+
   it('asks for the country of a TIN also for a lender in Sweden, as the file does', async () => {
     setup(8_000)
     lenderAbroad(null, { tin_masked: 'XXXXXXX2345', tin_country: null })

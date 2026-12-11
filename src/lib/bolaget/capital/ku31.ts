@@ -385,13 +385,21 @@ export function kuNameAndAddress(name: string, party: RegisterParty | undefined)
   }
 }
 
+/**
+ * Where a KU20 recipient's particulars are completed: Uppgifter on the
+ * recipient's row under KU20, for every lender, also one the aktiebok does
+ * not name (the same form as a holder's under Aktiebok).
+ */
+export const KU20_PARTICULARS_WHERE = 'under Bolaget, Ägarskatt (Uppgifter på mottagarens rad under KU20)'
+
 /** The refusal when a recipient's personnummer does not read (KU31 or KU20). */
 export function unreadablePersonnummer(form: 'KU31' | 'KU20', r: { party_id: string; name: string }): Extract<OperationOutcome<never>, { ok: false }> {
   return {
     ok: false,
     code: `${form}_NOT_READY`,
     details: { blockers: [{ code: `${form}_PERSONNUMMER_MISSING`, party_id: r.party_id }] },
-    messageSv: `${r.name || 'En mottagare'} saknar ett läsbart personnummer. Ange det igen under Bolaget, Aktiebok.`,
+    // A KU31 recipient is a holder (Aktiebok); a KU20 lender need not be one.
+    messageSv: `${r.name || 'En mottagare'} saknar ett läsbart personnummer. Ange det igen ${form === 'KU20' ? KU20_PARTICULARS_WHERE : 'under Bolaget, Aktiebok'}.`,
   }
 }
 
