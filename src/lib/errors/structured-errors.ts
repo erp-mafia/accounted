@@ -15002,6 +15002,27 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Ange personnumret för den som signerar med BankID.',
     message_en: 'Enter the personal identity number of the person signing with BankID.',
   },
+  // A private bank agreement paid through a self-hosted installation's
+  // connector key (buildPartyContext in lib/payments/orders/party.ts): the
+  // connector service reaches it only with the BankID of the person the
+  // company's number belongs to, so a typed number whose ten digits are
+  // someone else's is refused before anything is written or created at the bank.
+  PAYMENT_SIGNER_NOT_ACCOUNT_HOLDER: {
+    httpStatus: 400,
+    message_sv: 'Kontot är ägarens privatkonto. Bara ägaren kan signera betalningen med BankID: ange ägarens personnummer.',
+    message_en: 'The account is the owner\'s private account. Only the owner can sign the payment with BankID: enter the owner\'s personal identity number.',
+  },
+  // The same installation, when the owner of the private agreement cannot be
+  // read from the company's details (readAccountOwner in
+  // lib/bank-feed/private-account-holder.ts): the two stored legal forms
+  // disagree, the form's number is not a personnummer, or the stored number is
+  // no living person's. Refused before the claim, since the service would
+  // refuse the signing and the orders would fail for good.
+  PAYMENT_PRIVATE_ACCOUNT_OWNER_UNKNOWN: {
+    httpStatus: 400,
+    message_sv: 'Betalningen görs från ett privat bankavtal, och vem som äger avtalet går inte att läsa ut av företagets uppgifter. Kontrollera företagsform och organisationsnummer under Inställningar, Företaget, Företagsuppgifter och försök igen.',
+    message_en: 'The payment is made from a private bank agreement, and who owns the agreement cannot be read from the company\'s details. Check the legal form and the organisation number under Settings, Company, Company details and try again.',
+  },
   // Same cause and way out as BANK_CONSENT_ORG_NUMBER_MISSING, for a payment.
   PAYMENT_ORG_NUMBER_MISSING: {
     httpStatus: 400,

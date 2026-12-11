@@ -20661,6 +20661,7 @@
     "method_qr_other_device": "BankID on another device",
     "qr_label": "QR code for BankID",
     "signing_qr_hint": "Open the BankID app and scan the QR code.",
+    "signing_account_holder_signs": "The account is the owner's private account: the owner's BankID has to sign.",
     "steps_intro": "The bank signs in several steps, each with its own QR code. Keep the BankID app ready between steps.",
     "step_heading": "Step {n}",
     "step_identify": "identify yourself. Scan the QR code and approve the login in the BankID app.",

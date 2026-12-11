@@ -20661,6 +20661,7 @@
     "method_qr_other_device": "BankID på en annan enhet",
     "qr_label": "QR-kod för BankID",
     "signing_qr_hint": "Öppna BankID-appen och skanna QR-koden.",
+    "signing_account_holder_signs": "Kontot är ägarens privatkonto: det är ägarens BankID som ska signera.",
     "steps_intro": "Banken signerar i flera steg med varsin QR-kod. Håll BankID-appen redo mellan stegen.",
     "step_heading": "Steg {n}",
     "step_identify": "identifiera dig. Skanna QR-koden och godkänn inloggningen i BankID-appen.",

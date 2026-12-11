@@ -88,7 +88,8 @@ import { applyProviderState } from './apply-state'
 import { isBankConfirming } from './status'
 import { recordVerificationCheck } from './verification-record'
 import { verificationRequiredFor } from './readiness'
-import { buildPartyContext, type SignerInput } from './party'
+import { buildPartyContext, ownerSignsAccount, type SignerInput } from './party'
+import { paymentAccountContext } from './debtor'
 import { cancelForClosedInvoice, endFailedSigning, releasePaymentOrder, stopSigningOrders, unpayableOrders, type StoppedSigning } from './release'
 import { secondSignatureHere, secondSignatureViaApi } from './second-signature'
 import { logPaymentOrderEvents, sanitizedProviderMessage, signingTargetOf, type PaymentOrderBatchRow, type PaymentOrderBatchStatus, type PaymentOrderRow } from './types'
@@ -145,6 +146,14 @@ export interface SigningView {
    * otherwise, and when the bank kept a payment (a person looks first).
    */
   sign_anew: string[]
+  /**
+   * On the answer of a signing start or restart, and on the signing a refused
+   * start left (details.signing): the bank waits for the BankID of the holder
+   * of a private account, and the person at the screen is not known to be the
+   * holder (party.ts, holderSigns), so the screen says whose BankID completes
+   * the signing. Never a personal number. Absent everywhere else.
+   */
+  account_holder_signs?: boolean
   /** bank_confirming: signed, and the bank has not confirmed it yet (isBankConfirming). Nothing is left to sign. */
   orders: Array<{ id: string; status: string; provider_status: string | null; outcome_unknown: boolean; bank_confirming: boolean }>
 }
@@ -1108,10 +1117,18 @@ export async function startPaymentSigning(
   // started at the same moment can pass it by a few payments, accepted.
   const overCap = await bankPaymentsAllowanceRefusal(createServiceClient(), ctx.companyId, ids)
   if (overCap) return overCap
+  // Where the owner alone signs a private agreement (party.ts), who signs is
+  // settled before anything is written: a typed number that is not the
+  // owner's, or an owner that cannot be read, is refused before an order is
+  // moved to a bank day. Everywhere else the party follows the move, as before.
+  const settled = ownerSignsAccount(paymentAccountContext(previewOrders[0]!.debtor_snapshot.psu_type))
+    ? await buildPartyContext(ctx, previewOrders[0]!, input.signer, { requireSigner: true })
+    : null
+  if (settled && !settled.ok) return settled.outcome
   const reattested = await reattestWithBankDay(ctx, previewOrders, input.today ?? todayIsoStockholm())
   if (!reattested.ok) return reattested
 
-  const built = await buildPartyContext(ctx, previewOrders[0]!, input.signer, { requireSigner: true })
+  const built = settled ?? (await buildPartyContext(ctx, previewOrders[0]!, input.signer, { requireSigner: true }))
   if (!built.ok) return built.outcome
 
   // Before anything is claimed: how this bank signs (or that it cannot), and
@@ -1163,9 +1180,21 @@ export async function startPaymentSigning(
   }
 
   const started = await sendAndSign(ctx, provider, party.ctx, { batch: claimed.batch, orders: claimed.orders }, plan.method, ret)
-  if (!started.ok) return withSigningAsItStands(ctx, claimed.batch.id, started)
-  await rememberTypedSigner(ctx, input.signer)
-  return started
+  if (!started.ok) return withSigningAsItStands(ctx, claimed.batch.id, started, built.holderSigns)
+  // The owner's number is never remembered as the acting person's own (party.ts, typedIsOwner).
+  if (!built.typedIsOwner) await rememberTypedSigner(ctx, input.signer)
+  return sayingWhoSigns(started, built)
+}
+
+/**
+ * A signing start's or restart's answer, saying that only the holder's BankID
+ * completes the signing when the party said so (party.ts, holderSigns): the
+ * one fact the screen needs to tell whoever holds it whose BankID the bank
+ * waits for.
+ */
+function sayingWhoSigns(outcome: OperationOutcome<SigningView>, party: { holderSigns: boolean }): OperationOutcome<SigningView> {
+  if (!party.holderSigns || !outcome.ok || outcome.dryRun) return outcome
+  return { ...outcome, data: { ...outcome.data, account_holder_signs: true } }
 }
 
 /**
@@ -1178,7 +1207,7 @@ export async function startPaymentSigning(
  * same start. A released order leaves the signing: with none left in it, the
  * refusal stays as it was, and the same start may be tried again.
  */
-async function withSigningAsItStands(ctx: OperationContext, batchId: string, refusal: SigningRefusal): Promise<SigningRefusal> {
+async function withSigningAsItStands(ctx: OperationContext, batchId: string, refusal: SigningRefusal, holderSigns = false): Promise<SigningRefusal> {
   let loaded
   try {
     loaded = await loadBatch(createServiceClient(), ctx.companyId, batchId)
@@ -1188,7 +1217,9 @@ async function withSigningAsItStands(ctx: OperationContext, batchId: string, ref
   }
   if (!loaded || loaded.orders.length === 0) return refusal
   const providerCode = typeof refusal.details?.provider_code === 'string' ? refusal.details.provider_code : null
-  return { ...refusal, details: { ...(refusal.details ?? {}), signing: view(loaded.batch, loaded.orders, null, providerCode) } }
+  const left = view(loaded.batch, loaded.orders, null, providerCode)
+  // The signing it left is signed again from the same screen: it keeps who signs (sayingWhoSigns).
+  return { ...refusal, details: { ...(refusal.details ?? {}), signing: holderSigns ? { ...left, account_holder_signs: true } : left } }
 }
 
 /**
@@ -1263,7 +1294,7 @@ export async function restartPaymentSigning(
   // it is cancelled at the bank and created again under a new quote, as after
   // an expired signing (a cancel the bank does not confirm holds it for a person).
   if (waiting.some((order) => abroadQuoteLapsed(order, Date.now()))) {
-    return recreateAfterExpiredSigning(ctx, provider, party.ctx, batch, plan.method, ret, { ok: false, code: 'PAYMENT_ABROAD_QUOTE_EXPIRED' })
+    return sayingWhoSigns(await recreateAfterExpiredSigning(ctx, provider, party.ctx, batch, plan.method, ret, { ok: false, code: 'PAYMENT_ABROAD_QUOTE_EXPIRED' }), built)
   }
 
   const unpayable = await unpayableOrders(writer, waiting)
@@ -1326,11 +1357,11 @@ export async function restartPaymentSigning(
     next = withBasket.batch
   }
   const started = await beginSca(ctx, provider, party.ctx, next, plan.method, ret)
-  if (started.ok) return started
+  if (started.ok) return sayingWhoSigns(started, built)
   // The payments had an authorisation before (this signing started once) and
   // the bank refuses to start another on them: they are recreated.
   if (batch.provider_authorisation_id && isStaleAuthorisationRefusal(started)) {
-    return recreateAfterExpiredSigning(ctx, provider, party.ctx, next, plan.method, ret, started)
+    return sayingWhoSigns(await recreateAfterExpiredSigning(ctx, provider, party.ctx, next, plan.method, ret, started), built)
   }
   if (started.details?.authorisation_exists !== true) return started
   // It refuses for one that is not made anew that way. While the start that
@@ -1507,9 +1538,9 @@ export async function startSecondSignature(
 
   // The other signatory signs with their own number, typed or on file; the
   // payments' own calls keep the PSU-ID they were created with.
-  const signing = await buildPartyContext(ctx, waiting[0]!, input.signer, { requireSigner: true })
+  const signing = await buildPartyContext(ctx, waiting[0]!, input.signer, { requireSigner: true, otherSignatory: true })
   if (!signing.ok) return signing.outcome
-  const owner = await buildPartyContext(ctx, waiting[0]!, input.signer, { batchId: batch.id })
+  const owner = await buildPartyContext(ctx, waiting[0]!, input.signer, { batchId: batch.id, otherSignatory: true })
   if (!owner.ok) return owner.outcome
   // That kept number names the first signatory, and the bank waits for another
   // (both are 12 digits: every source goes through normalizeSignerPersonalNumber).
@@ -1695,7 +1726,7 @@ async function pollSecondSignature(
   const authorisationId = batch.provider_authorisation_id as string
   const target = signingTargetOf(batch, orders)
   if (!target) return { ok: false, code: 'PAYMENT_SIGNING_NOT_ACTIVE' }
-  const signing = await buildPartyContext(ctx, orders[0]!, signer)
+  const signing = await buildPartyContext(ctx, orders[0]!, signer, { otherSignatory: true })
   if (!signing.ok) return signing.outcome
 
   let progress
@@ -1724,7 +1755,7 @@ async function pollSecondSignature(
     return { ok: true, data: view(batch, orders, null, code) }
   }
 
-  const owner = await buildPartyContext(ctx, orders[0]!, signer, { batchId: batch.id })
+  const owner = await buildPartyContext(ctx, orders[0]!, signer, { batchId: batch.id, otherSignatory: true })
   if (!owner.ok) return owner.outcome
   const statuses: string[] = []
   for (const order of orders) {
