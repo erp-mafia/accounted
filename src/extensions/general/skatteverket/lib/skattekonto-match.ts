@@ -1,13 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { StoredSkattekontoTransaction } from '../types'
-import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { resolveSkattekontoAccount, type SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
 import { assertSkattekontoInBooks } from '@/lib/company/skattekonto-in-books'
-import { loadCancelledEntryIds } from '@/lib/skatteverket/skattekonto-cancelled-entries'
+import { findCancelledEntryIds, loadLiveSkattekontoEntries } from '@/lib/skatteverket/skattekonto-cancelled-entries'
 import { fetchLiveLedgerSettlements } from '@/lib/reconciliation/ledger-settlement-store'
 import {
   evaluateSkattekontoLink,
@@ -51,13 +50,6 @@ const MAX_COMBINED_POOL = 10
  * (findGroupMatchCandidates) has no such bound: its rows are the user's own.
  */
 const COMPANION_WINDOW_DAYS = DATE_WINDOW_DAYS
-/**
- * Only a live verifikat carries an event: a reversed one is gone and a
- * cancelled draft (an abandoned or failed booking keeps its lines) never
- * reached the ledger, so neither may be proposed nor block a booking.
- */
-const LIVE_ENTRY_STATUSES = ['draft', 'posted']
-
 export class SkattekontoMatchError extends Error {
   constructor(
     message: string,
@@ -318,53 +310,18 @@ function periodKey(year: number, month: number): string {
 }
 
 /** The skattekonto-account lines of one candidate entry plus the SKV rows already linked to it. */
-type EntryHead = {
-  id: string
-  voucher_number: number | null
-  voucher_series: string | null
-  entry_date: string
-  description: string
-  status: 'draft' | 'posted' | 'reversed'
-  company_id: string
-}
-type LineRow = { debit_amount: number; credit_amount: number; journal_entries: EntryHead }
-type EntryView = {
-  entry: EntryHead
+export type EntryView = {
+  entry: {
+    id: string
+    voucher_number: number | null
+    voucher_series: string | null
+    entry_date: string
+    description: string
+    status: 'draft' | 'posted'
+  }
   lines: Array<{ account_number: string; debit_amount: number; credit_amount: number }>
   /** Amounts of SKV rows already linked to this entry. */
   linked: number[]
-}
-
-function buildEntryViews(
-  lines: LineRow[],
-  linkedRows: Array<{ journal_entry_id: string | null; belopp_skatteverket?: number | string | null }>,
-  /** Never a candidate: cancelled (loadCancelledEntryIds) or settled (loadSettledEntryIds). */
-  excluded: Set<string>,
-  account: SkattekontoLedgerAccount,
-): Map<string, EntryView> {
-  const views = new Map<string, EntryView>()
-  for (const line of lines) {
-    const e = line.journal_entries
-    if (excluded.has(e.id)) continue
-    let view = views.get(e.id)
-    if (!view) {
-      view = { entry: e, lines: [], linked: [] }
-      views.set(e.id, view)
-    }
-    view.lines.push({
-      account_number: account,
-      debit_amount: roundOre(Number(line.debit_amount)),
-      credit_amount: roundOre(Number(line.credit_amount)),
-    })
-  }
-  for (const r of linkedRows) {
-    if (!r.journal_entry_id) continue
-    const view = views.get(r.journal_entry_id)
-    // A linked row whose amount is unreadable makes the entry unusable for a
-    // group check (NaN never settles), which is the safe direction.
-    if (view) view.linked.push(Number(r.belopp_skatteverket))
-  }
-  return views
 }
 
 /**
@@ -387,17 +344,60 @@ async function loadSettledEntryIds(
   return new Set(members.map(m => m.journal_entry_id))
 }
 
-/** Cancelled and settled verifikat together: what buildEntryViews leaves out. */
-async function loadExcludedEntryIds(
+/**
+ * The verifikat a row may be weighed against, by id: the live ones on the
+ * skattekonto account dated in [from, to], each with its lines there and the
+ * rows already linked to it. Cancelled verifikat (a storno pair,
+ * lib/skatteverket/skattekonto-cancelled-entries.ts) and settled ones
+ * (loadSettledEntryIds) are never among them. The bulk matcher and both twin
+ * searches read through here, so they never disagree on what is open. Throws
+ * when a read fails; each caller decides what that means. Exported for its
+ * test, which compares it with the reads it replaced.
+ */
+export async function loadEntryViews(
   supabase: SupabaseClient,
   companyId: string,
   from: string,
   to: string,
   account: SkattekontoLedgerAccount,
-): Promise<Set<string>> {
-  const cancelled = await loadCancelledEntryIds(supabase, companyId, from, to, account)
-  const settled = await loadSettledEntryIds(supabase, companyId, account)
-  return new Set([...cancelled, ...settled])
+): Promise<Map<string, EntryView>> {
+  const entries = await loadLiveSkattekontoEntries(supabase, companyId, from, to, account)
+  const cancelled = findCancelledEntryIds(entries)
+  const views = new Map<string, EntryView>()
+  for (const e of entries) {
+    // The read looks further for the other half of a storno pair.
+    if (e.entry_date < from || e.entry_date > to || cancelled.has(e.id)) continue
+    views.set(e.id, {
+      entry: {
+        id: e.id,
+        voucher_number: e.voucher_number ?? null,
+        voucher_series: e.voucher_series ?? null,
+        entry_date: e.entry_date,
+        description: e.description ?? '',
+        status: e.status,
+      },
+      lines: e.lines
+        .filter(l => l.account_number === account)
+        .map(l => ({
+          account_number: account,
+          debit_amount: roundOre(Number(l.debit_amount)),
+          credit_amount: roundOre(Number(l.credit_amount)),
+        })),
+      linked: [],
+    })
+  }
+  if (views.size === 0) return views
+
+  for (const r of await readLinkedSkvRows(supabase, companyId, Array.from(views.keys()))) {
+    // A linked row whose amount is unreadable makes the entry unusable for a
+    // group check (NaN never settles), which is the safe direction.
+    if (r.journal_entry_id) views.get(r.journal_entry_id)?.linked.push(Number(r.belopp_skatteverket))
+  }
+  // After the links: a row split over several verifikat is linked to one of
+  // them before the settlement that holds the others is written
+  // (lib/reconciliation/skattekonto-split.ts).
+  for (const id of await loadSettledEntryIds(supabase, companyId, account)) views.delete(id)
+  return views
 }
 
 /** First day of the AGI period every row names, or null when they disagree or name none. */
@@ -623,44 +623,6 @@ export async function findMatchSuggestionsBulkOrNull(
   const from = widest < addDays(dates[0], -DATE_WINDOW_DAYS) ? widest : addDays(dates[0], -DATE_WINDOW_DAYS)
   const to = addDays(dates[dates.length - 1], DATE_WINDOW_DAYS)
 
-  // Driven from the journal_entries side (lib/bookkeeping/entry-lines.ts):
-  // the scope filters used to sit on a `journal_entries!inner` embed, which
-  // PostgREST compiles into a correlated LATERAL join that walks the ENTIRE
-  // journal_entry_lines table across all tenants. The parent is reattached
-  // under the same `journal_entries` key, so the candidate build is unchanged.
-  let lines: LineRow[]
-  try {
-    lines = await fetchEntryLines<LineRow>({
-      supabase,
-      entryColumns: 'id, voucher_number, voucher_series, entry_date, description, status, company_id',
-      lineColumns: 'debit_amount, credit_amount',
-      filterEntries: (q: EntryLinesQuery) =>
-        q
-          .eq('company_id', companyId)
-          .gte('entry_date', from)
-          .lte('entry_date', to)
-          .in('status', LIVE_ENTRY_STATUSES),
-      filterLines: (q: EntryLinesQuery) => q.eq('account_number', account),
-    })
-  } catch {
-    // Unchanged posture: a candidate-search failure yields no answer.
-    return null
-  }
-
-  // SKV rows already linked to a candidate entry, with their amounts: an
-  // entry with links is only a candidate for a row that the group check
-  // still accepts together with them.
-  // The window holds every verifikat on the account since the oldest open
-  // row, more ids than the gateway takes in one URL (readLinkedSkvRows).
-  const candidateEntryIds = Array.from(new Set(lines.map(l => l.journal_entries.id)))
-  let linked: LinkedSkvRow[]
-  try {
-    linked = await readLinkedSkvRows(supabase, companyId, candidateEntryIds)
-  } catch {
-    // Read as "none linked", a taken verifikat would be proposed again.
-    return null
-  }
-
   // AGI period extraction across the batch.
   const periods: Array<{ year: number; month: number }> = []
   const periodByRowId = new Map<string, string>()
@@ -671,24 +633,19 @@ export async function findMatchSuggestionsBulkOrNull(
     periods.push(period)
     periodByRowId.set(row.id, periodKey(period.year, period.month))
   }
-  const agiIndex = await loadAgiEntryIndex(supabase, companyId, periods)
 
-  let excluded: Set<string>
+  let entryViews: Map<string, EntryView>
+  let agiIndex: Map<string, AgiEntryLookup>
   try {
-    excluded = candidateEntryIds.length
-      ? await loadExcludedEntryIds(supabase, companyId, from, to, account)
-      : new Set()
+    ;[entryViews, agiIndex] = await Promise.all([
+      loadEntryViews(supabase, companyId, from, to, account),
+      loadAgiEntryIndex(supabase, companyId, periods),
+    ])
   } catch {
-    // Without the storno and settlement checks no candidate is safe to propose.
+    // A verifikat whose links, storno or settlement could not be read is not
+    // safe to propose: no answer.
     return null
   }
-
-  const entryViews = buildEntryViews(
-    lines,
-    (linked ?? []) as Array<{ journal_entry_id: string | null; belopp_skatteverket?: number | string | null }>,
-    excluded,
-    account,
-  )
 
   // Candidates per row, then a one-to-one assignment across rows: two rows
   // that each see "exactly one candidate" must not both be proposed the same
@@ -1052,45 +1009,15 @@ export async function findGroupMatchCandidates(
   const { from, to } = groupMatchWindow(rows)
   const account = skattekontoAccount ?? (await resolveSkattekontoAccount(supabase, companyId))
 
-  let lines: LineRow[]
+  let views: Map<string, EntryView>
   try {
-    lines = await fetchEntryLines<LineRow>({
-      supabase,
-      entryColumns: 'id, voucher_number, voucher_series, entry_date, description, status, company_id',
-      lineColumns: 'debit_amount, credit_amount',
-      filterEntries: (q: EntryLinesQuery) =>
-        q
-          .eq('company_id', companyId)
-          .gte('entry_date', from)
-          .lte('entry_date', to)
-          .in('status', LIVE_ENTRY_STATUSES),
-      filterLines: (q: EntryLinesQuery) => q.eq('account_number', account),
-    })
-  } catch (err) {
-    throw searchFailed(err)
-  }
-  if (lines.length === 0) return { candidates: [] }
-
-  // Rows already linked to a candidate entry join the group check. A failed
-  // read throws: treating a linked entry as unlinked would offer a link the
-  // write then refuses.
-  const entryIds = Array.from(new Set(lines.map(l => l.journal_entries.id)))
-  let linked: LinkedSkvRow[]
-  try {
-    linked = await readLinkedSkvRows(supabase, companyId, entryIds)
-  } catch (err) {
-    throw searchFailed(err)
-  }
-
-  let excluded: Set<string>
-  try {
-    excluded = await loadExcludedEntryIds(supabase, companyId, from, to, account)
+    views = await loadEntryViews(supabase, companyId, from, to, account)
   } catch (err) {
     throw searchFailed(err)
   }
 
   const candidates: SkattekontoMatchCandidate[] = []
-  for (const view of buildEntryViews(lines, linked, excluded, account).values()) {
+  for (const view of views.values()) {
     const settles = groupSettlesEntry(view.lines, [...view.linked, ...belopps], account)
     if (!settles.ok) continue
     const e = view.entry
@@ -1353,39 +1280,17 @@ async function searchLedgerTwinWindow(
     if (!to || reach.to > to) to = reach.to
   }
 
-  // Every 1630 line of the entries in the window; the amount test runs in
-  // memory because a combined or joined candidate does not carry the row's
-  // amount on any line. The scope sits on the journal_entries side (see
-  // lib/bookkeeping/entry-lines.ts for why an !inner embed is not used).
-  let typedRows: LineRow[]
+  // Every live verifikat on the account in the window; the amount test runs
+  // in memory because a combined or joined candidate does not carry the row's
+  // amount on any line. A failed read throws: treating a linked or cancelled
+  // entry as open would invent a twin.
+  let views: Map<string, EntryView>
   try {
-    typedRows = await fetchEntryLines<LineRow>({
-      supabase,
-      entryColumns: 'id, voucher_number, voucher_series, entry_date, description, status, company_id',
-      lineColumns: 'debit_amount, credit_amount',
-      filterEntries: (q: EntryLinesQuery) =>
-        q
-          .eq('company_id', companyId)
-          .gte('entry_date', from)
-          .lte('entry_date', to)
-          .in('status', LIVE_ENTRY_STATUSES),
-      filterLines: (q: EntryLinesQuery) => q.eq('account_number', account),
-    })
+    views = await loadEntryViews(supabase, companyId, from, to, account)
   } catch (err) {
     throw searchFailed(err)
   }
-
-  if (typedRows.length === 0) return out
-
-  // Rows already linked to a candidate entry, with their amounts. A failed
-  // read throws: treating a linked entry as unlinked would invent a twin.
-  const candidateEntryIds = Array.from(new Set(typedRows.map(r => r.journal_entries.id)))
-  let linked: LinkedSkvRow[]
-  try {
-    linked = await readLinkedSkvRows(supabase, companyId, candidateEntryIds)
-  } catch (err) {
-    throw searchFailed(err)
-  }
+  if (views.size === 0) return out
 
   // AGI-linked entries for every period the probes name.
   const periodKeyByProbe = new Map<string, string>()
@@ -1433,14 +1338,6 @@ async function searchLedgerTwinWindow(
     openByDate.set(c.transaktionsdatum, list)
   }
 
-  let excluded: Set<string>
-  try {
-    excluded = await loadExcludedEntryIds(supabase, companyId, from, to, account)
-  } catch (err) {
-    throw searchFailed(err)
-  }
-
-  const views = buildEntryViews(typedRows, linked, excluded, account)
   const mixedCompanions = mixedGroupCompanions(probes, openByDate, views, account)
 
   for (const p of probes) {

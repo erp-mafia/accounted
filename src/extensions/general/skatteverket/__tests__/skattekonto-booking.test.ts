@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 
 // The company's skattekonto account (lib/skatteverket/skattekonto-account.ts):
 // 1630 here, what every company resolved to before the setting existed.
@@ -656,6 +656,39 @@ describe('guessCounterAccount: the avgift draw clears the account the liability 
     ])
 
     expect(row.booking_suggestion).toMatchObject({ account: '2730', label: 'Arbetsgivaravgifter' })
+  })
+
+  it('asks for every event date of the list at once, one read per date', async () => {
+    const dates = ['2026-08-12', '2026-09-14', '2026-10-12']
+    // Every read waits until all three are asked for: read one after another, the first never answers.
+    let reads = 0
+    let release = () => {}
+    const allAsked = new Promise<void>((resolve) => (release = resolve))
+    const { supabase } = createTableMockSupabase({
+      skattekonto_rules: { data: SEED_RULES },
+      company_settings: { data: { entity_type: 'aktiebolag', employer_registered: true } },
+      journal_entries: async () => {
+        reads += 1
+        if (reads === dates.length) release()
+        await allAsked
+        return { data: [liabilityBooking('2730')] }
+      },
+    })
+
+    const rows = await attachBookingSuggestions(
+      supabase as unknown as SupabaseClient,
+      'company-1',
+      [...dates, dates[0]].map((transaktionsdatum) => ({
+        transaktionstext: drawText,
+        belopp_skatteverket: -22319,
+        journal_entry_id: null,
+        status: 'booked',
+        transaktionsdatum,
+      })),
+    )
+
+    expect(rows.map((r) => r.booking_suggestion?.account)).toEqual(['2730', '2730', '2730', '2730'])
+    expect(reads).toBe(3)
   })
 })
 

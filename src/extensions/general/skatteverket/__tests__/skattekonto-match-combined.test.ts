@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
+import { enqueueLedger, ledgerWindows, type LedgerEntry as E } from './ledger-read-fixture'
 import {
   combinedMatchWindow,
   findLedgerTwinCandidates,
@@ -34,60 +35,6 @@ vi.mock('@/lib/skatteverket/skattekonto-account', async (importOriginal) => ({
  */
 
 const COMPANY = 'company-1'
-type Enqueue = (r: { data?: unknown; error?: unknown }) => void
-
-interface E {
-  id: string
-  voucher: number
-  date: string
-  /** All lines: [account, debit, credit]. */
-  lines: Array<[string, number, number]>
-  description?: string
-}
-
-function head(e: E) {
-  return {
-    id: e.id,
-    voucher_number: e.voucher,
-    voucher_series: 'A',
-    entry_date: e.date,
-    description: e.description ?? `Verifikat ${e.voucher}`,
-    status: 'posted',
-    company_id: COMPANY,
-    reverses_id: null,
-    reversed_by_id: null,
-  }
-}
-
-/** The candidate read: 1630 lines of the entries in the window (entries page, then lines page). */
-function enqueueCandidateLines(enqueue: Enqueue, entries: E[]) {
-  enqueue({ data: entries.map(head) })
-  if (entries.length === 0) return
-  enqueue({
-    data: entries.flatMap((e, i) =>
-      e.lines
-        .filter(([acc]) => acc === '1630')
-        .map(([, d, c], j) => ({ id: `l-${i}-${j}`, journal_entry_id: e.id, debit_amount: d, credit_amount: c })),
-    ),
-  })
-}
-
-/** The storno check: 1630 entries around the window, their 1630 lines, then ALL their lines. */
-function enqueueCancellationRead(enqueue: Enqueue, entries: E[]) {
-  enqueueCandidateLines(enqueue, entries)
-  if (entries.length === 0) return
-  enqueue({
-    data: entries.flatMap((e, i) =>
-      e.lines.map(([account_number, d, c], j) => ({
-        id: `a-${i}-${j}`,
-        journal_entry_id: e.id,
-        account_number,
-        debit_amount: d,
-        credit_amount: c,
-      })),
-    ),
-  })
-}
 
 const A157: E = { id: 'a157', voucher: 157, date: '2026-07-13', lines: [['1630', 0, 12225], ['2710', 4521, 0], ['2731', 7704, 0]] }
 const A177: E = { id: 'a177', voucher: 177, date: '2026-07-13', lines: [['1630', 0, 7704], ['2940', 7704, 0]] }
@@ -113,10 +60,8 @@ describe('combinedMatchWindow', () => {
 describe('findMatchSuggestionsBulk: combined + storno', () => {
   it('proposes the combined AGI voucher for both events and never the reversed one', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [A157, A177, A178])
-    enqueue({ data: [] }) // none linked
+    enqueueLedger(supabase, enqueue, [A157, A177, A178])
     enqueue({ data: [] }) // agi_declarations
-    enqueueCancellationRead(enqueue, [A157, A177, A178])
 
     const result = await findMatchSuggestionsBulk(supabase as never, COMPANY, [TAX_JUNE, FEE_JUNE])
 
@@ -133,17 +78,15 @@ describe('findMatchSuggestionsBulk: combined + storno', () => {
       { id: 'tax-may', transaktionsdatum: '2026-06-12', transaktionstext: 'Avdragen skatt maj 2026', belopp_skatteverket: -16223, journal_entry_id: null },
       { id: 'fee-may', transaktionsdatum: '2026-06-12', transaktionstext: 'Arbetsgivaravgift maj 2026', belopp_skatteverket: -23414, journal_entry_id: null },
     ]
-    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [a121])
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueueLedger(supabase, enqueue, [a121])
     enqueue({ data: [] })
-    enqueue({ data: [] })
-    enqueueCancellationRead(enqueue, [a121])
 
     const result = await findMatchSuggestionsBulk(supabase as never, COMPANY, rows)
 
     expect(result.get('tax-may')?.journal_entry_id).toBe('a121')
     expect(result.get('fee-may')?.journal_entry_id).toBe('a121')
-    expect(findCalls('journal_entries', 'gte')[0]).toEqual(['entry_date', '2026-05-01'])
+    expect(ledgerWindows(supabase)[0].from).toBe('2026-05-01')
   })
 
   it('does not bridge a long gap when the events name no AGI period', async () => {
@@ -153,9 +96,7 @@ describe('findMatchSuggestionsBulk: combined + storno', () => {
       { id: 'x2', transaktionsdatum: '2026-06-12', transaktionstext: 'Debiterad preliminärskatt', belopp_skatteverket: -2000, journal_entry_id: null },
     ]
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [a121])
-    enqueue({ data: [] })
-    enqueueCancellationRead(enqueue, [a121])
+    enqueueLedger(supabase, enqueue, [a121])
 
     const result = await findMatchSuggestionsBulk(supabase as never, COMPANY, rows)
     expect(result.size).toBe(0)
@@ -168,19 +109,14 @@ describe('findMatchSuggestionsBulk: combined + storno', () => {
       { ...FEE_JUNE, transaktionstext: 'Avgift' },
     ]
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [A157, twin])
-    enqueue({ data: [] })
-    enqueueCancellationRead(enqueue, [A157, twin])
+    enqueueLedger(supabase, enqueue, [A157, twin])
 
     const result = await findMatchSuggestionsBulk(supabase as never, COMPANY, rows)
     expect(result.size).toBe(0)
   })
 
-  it('proposes nothing when the storno check cannot be read', async () => {
+  it('proposes nothing when the ledger cannot be read', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [A177])
-    enqueue({ data: [] })
-    enqueue({ data: [] })
     enqueue({ data: null, error: { message: 'timeout' } })
 
     const result = await findMatchSuggestionsBulk(supabase as never, COMPANY, [FEE_JUNE])
@@ -192,11 +128,9 @@ describe('findMatchCandidates: combined, joined, storno', () => {
   it('lists the combined voucher with the companion event and hides the storno pair', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { ...TAX_JUNE, company_id: COMPANY, status: 'booked' } })
-    enqueueCandidateLines(enqueue, [A157, A177, A178])
-    enqueue({ data: [] }) // none linked
+    enqueueLedger(supabase, enqueue, [A157, A177, A178])
     enqueue({ data: [] }) // agi_declarations
     enqueue({ data: [FEE_JUNE] }) // companions
-    enqueueCancellationRead(enqueue, [A157, A177, A178])
 
     const { candidates } = await findMatchCandidates(supabase as never, COMPANY, 'skv-tax')
 
@@ -209,10 +143,8 @@ describe('findMatchCandidates: combined, joined, storno', () => {
     const both: E = { id: 'pay', voucher: 50, date: '2026-03-12', lines: [['1630', 10000, 0], ['1630', 0, 10000], ['1930', 0, 10000], ['2518', 10000, 0]] }
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { id: 'debit', company_id: COMPANY, transaktionsdatum: '2026-03-12', transaktionstext: 'Debiterad preliminärskatt', belopp_skatteverket: -10000, journal_entry_id: null, status: 'booked' } })
-    enqueueCandidateLines(enqueue, [both])
-    enqueue({ data: [{ journal_entry_id: 'pay', belopp_skatteverket: 10000 }] })
+    enqueueLedger(supabase, enqueue, [both], { linked: { data: [{ journal_entry_id: 'pay', belopp_skatteverket: 10000 }] } })
     enqueue({ data: [] }) // companions
-    enqueueCancellationRead(enqueue, [both])
 
     const { candidates } = await findMatchCandidates(supabase as never, COMPANY, 'debit')
     expect(candidates).toHaveLength(1)
@@ -297,21 +229,17 @@ describe('crm#1004: same-day rows of both signs against one net 1630 line', () =
 
   async function bulk(rows: Row[], entries: E[]) {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, entries)
-    enqueue({ data: [] }) // none linked
+    enqueueLedger(supabase, enqueue, entries)
     if (rows.some((r) => parseAgiPeriod(r.transaktionstext))) enqueue({ data: [] }) // agi_declarations
-    enqueueCancellationRead(enqueue, entries)
     return findMatchSuggestionsBulk(supabase as never, COMPANY, rows)
   }
 
   async function candidatesFor(probe: Row, dayRows: Row[], entries: E[]) {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { ...probe, company_id: COMPANY, status: 'booked' } })
-    enqueueCandidateLines(enqueue, entries)
-    enqueue({ data: [] }) // none linked
+    enqueueLedger(supabase, enqueue, entries)
     if (parseAgiPeriod(probe.transaktionstext)) enqueue({ data: [] }) // agi_declarations
     enqueue({ data: dayRows }) // the day's open rows
-    enqueueCancellationRead(enqueue, entries)
     return (await findMatchCandidates(supabase as never, COMPANY, probe.id)).candidates
   }
 
@@ -347,11 +275,9 @@ describe('crm#1004: same-day rows of both signs against one net 1630 line', () =
     // The booking guard's batch search: booking any of the three would put
     // the event on 1630 a second time.
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [NET])
-    enqueue({ data: [] }) // none linked
+    enqueueLedger(supabase, enqueue, [NET])
     enqueue({ data: [] }) // agi_declarations
     enqueue({ data: [PAY, TAX, FEE] })
-    enqueueCancellationRead(enqueue, [NET])
     const twins = await findLedgerTwinCandidates(supabase as never, COMPANY, [PAY, TAX, FEE])
     expect(companions(twins.get('pay')?.[0])).toEqual(['fee', 'tax'])
     expect(companions(twins.get('fee')?.[0])).toEqual(['pay', 'tax'])
@@ -468,11 +394,9 @@ describe('crm#1147: one row of a group, searched from the single-row dialog', ()
   ) {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { ...probe, company_id: COMPANY, status: 'booked' } })
-    enqueueCandidateLines(enqueue, entries)
-    enqueue({ data: linked })
+    enqueueLedger(supabase, enqueue, entries, { linked: { data: linked } })
     if (parseAgiPeriod(probe.transaktionstext)) enqueue({ data: [] }) // agi_declarations
     enqueue({ data: openRows }) // open rows around the probe
-    enqueueCancellationRead(enqueue, entries)
     return (await findMatchCandidates(supabase as never, COMPANY, probe.id)).candidates
   }
 
@@ -522,11 +446,9 @@ describe('crm#1147: one row of a group, searched from the single-row dialog', ()
   it('reads the open rows of the 14 days around the searched row, settled and unlinked only', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: { ...TAX, company_id: COMPANY, status: 'booked' } })
-    enqueueCandidateLines(enqueue, [PAYROLL])
-    enqueue({ data: [] }) // none linked
+    enqueueLedger(supabase, enqueue, [PAYROLL])
     enqueue({ data: [] }) // agi_declarations
     enqueue({ data: [TAX, FEE_LATER] })
-    enqueueCancellationRead(enqueue, [PAYROLL])
 
     await findMatchCandidates(supabase as never, COMPANY, 'tax')
 
@@ -536,8 +458,7 @@ describe('crm#1147: one row of a group, searched from the single-row dialog', ()
     expect(findCalls('skattekonto_transactions', 'eq')).toContainEqual(['is_ignored', false])
     // The verifikat read covers what a group with such a row can reach: back
     // to the row's AGI month, and 14 days past a row 14 days later.
-    expect(findCalls('journal_entries', 'gte')[0]).toEqual(['entry_date', '2026-08-01'])
-    expect(findCalls('journal_entries', 'lte')[0]).toEqual(['entry_date', '2026-10-12'])
+    expect(ledgerWindows(supabase)).toEqual([{ from: '2026-08-01', to: '2026-10-12' }])
   })
 
   it('gives both rows the same answer when the voucher lies more than 14 days from one of them', async () => {
@@ -599,11 +520,9 @@ describe('crm#1147: one row of a group, searched from the single-row dialog', ()
 
   it('is the booking guard\'s answer too: booking either row would put the debitering on 1630 twice', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [PAYROLL])
-    enqueue({ data: PAYMENT_LINKED })
+    enqueueLedger(supabase, enqueue, [PAYROLL], { linked: { data: PAYMENT_LINKED } })
     enqueue({ data: [] }) // agi_declarations
     enqueue({ data: [TAX, FEE_LATER] })
-    enqueueCancellationRead(enqueue, [PAYROLL])
 
     const twins = await findLedgerTwinCandidates(supabase as never, COMPANY, [TAX, FEE_LATER])
     expect(companions(twins.get('tax')?.[0])).toEqual(['fee'])

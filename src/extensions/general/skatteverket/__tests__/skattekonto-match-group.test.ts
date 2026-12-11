@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
+import { enqueueLedger, ledgerWindows, type Enqueue, type LedgerEntry as E, type LedgerMock } from './ledger-read-fixture'
 import { findGroupMatchCandidates, matchSkattekontoToEntry } from '../lib/skattekonto-match'
 
 // The company's skattekonto account (lib/skatteverket/skattekonto-account.ts):
@@ -26,60 +27,6 @@ vi.mock('@/lib/skatteverket/skattekonto-account', async (importOriginal) => ({
  */
 
 const COMPANY = 'company-1'
-type Enqueue = (r: { data?: unknown; error?: unknown }) => void
-
-interface E {
-  id: string
-  voucher: number
-  date: string
-  /** All lines: [account, debit, credit]. */
-  lines: Array<[string, number, number]>
-  description?: string
-}
-
-function head(e: E) {
-  return {
-    id: e.id,
-    voucher_number: e.voucher,
-    voucher_series: 'A',
-    entry_date: e.date,
-    description: e.description ?? `Verifikat ${e.voucher}`,
-    status: 'posted',
-    company_id: COMPANY,
-    reverses_id: null,
-    reversed_by_id: null,
-  }
-}
-
-/** The candidate read: 1630 lines of the entries in the window (entries page, then lines page). */
-function enqueueCandidateLines(enqueue: Enqueue, entries: E[]) {
-  enqueue({ data: entries.map(head) })
-  if (entries.length === 0) return
-  enqueue({
-    data: entries.flatMap((e, i) =>
-      e.lines
-        .filter(([acc]) => acc === '1630')
-        .map(([, d, c], j) => ({ id: `l-${i}-${j}`, journal_entry_id: e.id, debit_amount: d, credit_amount: c })),
-    ),
-  })
-}
-
-/** The storno check: 1630 entries around the window, their 1630 lines, then ALL their lines. */
-function enqueueCancellationRead(enqueue: Enqueue, entries: E[]) {
-  enqueueCandidateLines(enqueue, entries)
-  if (entries.length === 0) return
-  enqueue({
-    data: entries.flatMap((e, i) =>
-      e.lines.map(([account_number, d, c], j) => ({
-        id: `a-${i}-${j}`,
-        journal_entry_id: e.id,
-        account_number,
-        debit_amount: d,
-        credit_amount: c,
-      })),
-    ),
-  })
-}
 
 interface Row {
   id: string
@@ -104,18 +51,16 @@ function row(id: string, date: string, belopp: number, extra: Partial<Row> = {})
   }
 }
 
-/** A complete search: the rows, the window's 1630 entries, the links on them, the storno check. */
+/** A complete search: the rows, the window's 1630 entries, the links on them. */
 function enqueueSearch(
+  supabase: LedgerMock,
   enqueue: Enqueue,
   rows: Row[],
   entries: E[],
   linked: Array<{ journal_entry_id: string; belopp_skatteverket: number }> = [],
 ) {
   enqueue({ data: rows })
-  enqueueCandidateLines(enqueue, entries)
-  if (entries.length === 0) return
-  enqueue({ data: linked })
-  enqueueCancellationRead(enqueue, entries)
+  enqueueLedger(supabase, enqueue, entries, { linked: { data: linked } })
 }
 
 const INTEREST = row('interest', '2026-04-04', 1000, { transaktionstext: 'Intäktsränta' })
@@ -142,7 +87,7 @@ describe('findGroupMatchCandidates', () => {
     },
   ])('matches the voucher that netted $label', async ({ rows, entry, amount }) => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueSearch(enqueue, rows, [entry, OTHER_INTEREST])
+    enqueueSearch(supabase, enqueue, rows, [entry, OTHER_INTEREST])
 
     const { candidates } = await findGroupMatchCandidates(supabase as never, COMPANY, rows.map((r) => r.id))
 
@@ -159,14 +104,13 @@ describe('findGroupMatchCandidates', () => {
   it('accepts rows on different dates and reads from 14 days before the first to 14 days after the last', async () => {
     const rows = [row('jan5', '2026-01-05', 500), row('jan20', '2026-01-20', 300)]
     const yearEnd: E = { id: 'sum', voucher: 9, date: '2026-01-31', lines: [['1630', 800, 0], ['8314', 0, 800]] }
-    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
-    enqueueSearch(enqueue, rows, [yearEnd])
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueueSearch(supabase, enqueue, rows, [yearEnd])
 
     const { candidates } = await findGroupMatchCandidates(supabase as never, COMPANY, ['jan5', 'jan20'])
 
     expect(candidates.map((c) => c.journal_entry_id)).toEqual(['sum'])
-    expect(findCalls('journal_entries', 'gte')[0]).toEqual(['entry_date', '2025-12-22'])
-    expect(findCalls('journal_entries', 'lte')[0]).toEqual(['entry_date', '2026-02-03'])
+    expect(ledgerWindows(supabase)).toEqual([{ from: '2025-12-22', to: '2026-02-03' }])
   })
 
   it('widens the window to the declaration month every row names', async () => {
@@ -175,30 +119,30 @@ describe('findGroupMatchCandidates', () => {
       row('fee-may', '2026-06-12', -23414, { transaktionstext: 'Arbetsgivaravgift maj 2026' }),
     ]
     const a121: E = { id: 'a121', voucher: 121, date: '2026-05-12', lines: [['1630', 0, 39637], ['2710', 16223, 0], ['2731', 23414, 0]] }
-    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
-    enqueueSearch(enqueue, rows, [a121])
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueueSearch(supabase, enqueue, rows, [a121])
 
     const { candidates } = await findGroupMatchCandidates(supabase as never, COMPANY, ['tax-may', 'fee-may'])
 
     expect(candidates).toHaveLength(1)
     expect(candidates[0]).toMatchObject({ journal_entry_id: 'a121', matched_amount: 39637, matched_side: 'credit' })
-    expect(findCalls('journal_entries', 'gte')[0]).toEqual(['entry_date', '2026-05-01'])
+    expect(ledgerWindows(supabase)[0].from).toBe('2026-05-01')
   })
 
   it('offers nothing when no voucher carries the exact sum', async () => {
     const rows = [row('x', '2026-01-05', 500), row('y', '2026-01-05', 300)]
     const close: E = { id: 'close', voucher: 3, date: '2026-01-05', lines: [['1630', 799, 0], ['8314', 0, 799]] }
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueSearch(enqueue, rows, [close])
+    enqueueSearch(supabase, enqueue, rows, [close])
 
     const { candidates } = await findGroupMatchCandidates(supabase as never, COMPANY, ['x', 'y'])
     expect(candidates).toEqual([])
   })
 
-  it('offers nothing without reading links or storno pairs when the window holds no 1630 entry', async () => {
+  it('offers nothing without reading links when the window holds no 1630 entry', async () => {
     const rows = [INTEREST, CORRECTION]
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
-    enqueueSearch(enqueue, rows, [])
+    enqueueSearch(supabase, enqueue, rows, [])
 
     const { candidates } = await findGroupMatchCandidates(supabase as never, COMPANY, ['interest', 'correction'])
     expect(candidates).toEqual([])
@@ -210,7 +154,7 @@ describe('findGroupMatchCandidates', () => {
     const agi: E = { id: 'agi', voucher: 70, date: '2026-03-12', lines: [['1630', 0, 10000], ['2710', 4000, 0], ['2731', 6000, 0]] }
     const rows = [row('part1', '2026-03-12', -2500), row('part2', '2026-03-12', -3500)]
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueSearch(enqueue, rows, [agi], [{ journal_entry_id: 'agi', belopp_skatteverket: -4000 }])
+    enqueueSearch(supabase, enqueue, rows, [agi], [{ journal_entry_id: 'agi', belopp_skatteverket: -4000 }])
 
     const { candidates } = await findGroupMatchCandidates(supabase as never, COMPANY, ['part1', 'part2'])
 
@@ -229,7 +173,7 @@ describe('findGroupMatchCandidates', () => {
     }
     const rows = [row('p1', '2026-07-13', -4000), row('p2', '2026-07-13', -3704)]
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueSearch(enqueue, rows, [a177, a178])
+    enqueueSearch(supabase, enqueue, rows, [a177, a178])
 
     const { candidates } = await findGroupMatchCandidates(supabase as never, COMPANY, ['p1', 'p2'])
     expect(candidates).toEqual([])
@@ -241,17 +185,15 @@ describe('findGroupMatchCandidates', () => {
     const nearLow: E = { id: 'near-low', voucher: 11, date: '2026-01-04', lines: [['1630', 800, 0]] }
     const nearHigh: E = { id: 'near-high', voucher: 12, date: '2026-01-06', lines: [['1630', 800, 0]] }
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueSearch(enqueue, rows, [later, nearLow, nearHigh])
+    enqueueSearch(supabase, enqueue, rows, [later, nearLow, nearHigh])
 
     const { candidates } = await findGroupMatchCandidates(supabase as never, COMPANY, ['x', 'y'])
     expect(candidates.map((c) => c.journal_entry_id)).toEqual(['near-high', 'near-low', 'later'])
   })
 
-  it('throws a search error, not an empty list, when the storno check cannot be read', async () => {
+  it('throws a search error, not an empty list, when the ledger cannot be read', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: [INTEREST, CORRECTION] })
-    enqueueCandidateLines(enqueue, [NET_INTEREST])
-    enqueue({ data: [] }) // links
     enqueue({ data: null, error: { message: 'timeout' } })
 
     const err = await findGroupMatchCandidates(supabase as never, COMPANY, ['interest', 'correction']).catch((e) => e)
@@ -293,6 +235,7 @@ describe('findGroupMatchCandidates', () => {
       ).rejects.toMatchObject({ name: 'SkattekontoMatchError', code })
       // Refused before the ledger is read.
       expect(findCalls('journal_entries', 'select')).toHaveLength(0)
+      expect(supabase.rpc).not.toHaveBeenCalled()
     })
   })
 })

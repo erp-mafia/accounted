@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
+import { enqueueLedger, ledgerWindows, type LedgerEntry as E } from './ledger-read-fixture'
 import {
   clusterProbesByWindow,
   findLedgerTwinCandidates,
@@ -24,60 +25,6 @@ vi.mock('@/lib/skatteverket/skattekonto-account', async (importOriginal) => ({
  */
 
 const COMPANY = 'company-1'
-type Enqueue = (r: { data?: unknown; error?: unknown }) => void
-
-interface E {
-  id: string
-  voucher: number
-  date: string
-  /** All lines: [account, debit, credit]. */
-  lines: Array<[string, number, number]>
-  description?: string
-}
-
-function head(e: E) {
-  return {
-    id: e.id,
-    voucher_number: e.voucher,
-    voucher_series: 'A',
-    entry_date: e.date,
-    description: e.description ?? `Verifikat ${e.voucher}`,
-    status: 'posted',
-    company_id: COMPANY,
-    reverses_id: null,
-    reversed_by_id: null,
-  }
-}
-
-/** The candidate read: 1630 lines of the entries in the window (entries page, then lines page). */
-function enqueueCandidateLines(enqueue: Enqueue, entries: E[]) {
-  enqueue({ data: entries.map(head) })
-  if (entries.length === 0) return
-  enqueue({
-    data: entries.flatMap((e, i) =>
-      e.lines
-        .filter(([acc]) => acc === '1630')
-        .map(([, d, c], j) => ({ id: `l-${i}-${j}`, journal_entry_id: e.id, debit_amount: d, credit_amount: c })),
-    ),
-  })
-}
-
-/** The storno check: 1630 entries around the window, their 1630 lines, then ALL their lines. */
-function enqueueCancellationRead(enqueue: Enqueue, entries: E[]) {
-  enqueueCandidateLines(enqueue, entries)
-  if (entries.length === 0) return
-  enqueue({
-    data: entries.flatMap((e, i) =>
-      e.lines.map(([account_number, d, c], j) => ({
-        id: `a-${i}-${j}`,
-        journal_entry_id: e.id,
-        account_number,
-        debit_amount: d,
-        credit_amount: c,
-      })),
-    ),
-  })
-}
 
 function skv(id: string, belopp: number, datum = '2026-02-01', text = 'Kostnadsränta') {
   return { id, transaktionsdatum: datum, transaktionstext: text, belopp_skatteverket: belopp, journal_entry_id: null }
@@ -90,11 +37,9 @@ const IMP_B: E = { id: 'imp-b', voucher: 186, date: '2026-02-01', lines: [['1630
 describe('findLedgerTwinCandidates', () => {
   it('answers every row from one read of the window: a twin for one, nothing for the other', async () => {
     const payment: E = { id: 'pay', voucher: 190, date: '2026-02-10', lines: [['1630', 5794, 0], ['1930', 0, 5794]] }
-    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [IMP_A, payment])
-    enqueue({ data: [] }) // none linked
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueueLedger(supabase, enqueue, [IMP_A, payment])
     enqueue({ data: [] }) // open rows on the probes' dates
-    enqueueCancellationRead(enqueue, [IMP_A, payment])
 
     const out = await findLedgerTwinCandidates(supabase as never, COMPANY, [
       skv('interest', -1),
@@ -106,16 +51,14 @@ describe('findLedgerTwinCandidates', () => {
     expect(out.get('interest')?.[0]).toMatchObject({ voucher_number: 185, matched_side: 'credit', matched_amount: 1 })
     expect(out.get('refund')).toEqual([])
     expect(out.get('pay-in')?.map((c) => c.journal_entry_id)).toEqual(['pay'])
-    // One entries read for all three rows.
-    expect(findCalls('journal_entries', 'gte')).toHaveLength(2) // candidate read + storno read
+    // One ledger read for all three rows.
+    expect(ledgerWindows(supabase)).toHaveLength(1)
   })
 
   it('never counts an entry already linked to another row', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [IMP_A])
-    enqueue({ data: [{ journal_entry_id: 'imp-a', belopp_skatteverket: -1 }] }) // linked to an earlier row
+    enqueueLedger(supabase, enqueue, [IMP_A], { linked: { data: [{ journal_entry_id: 'imp-a', belopp_skatteverket: -1 }] } })
     enqueue({ data: [] })
-    enqueueCancellationRead(enqueue, [IMP_A])
 
     const out = await findLedgerTwinCandidates(supabase as never, COMPANY, [skv('interest', -1)])
     expect(out.get('interest')).toEqual([])
@@ -130,10 +73,8 @@ describe('findLedgerTwinCandidates', () => {
       description: 'Korrigering av ver.nr. A185',
     }
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [IMP_A, correction])
+    enqueueLedger(supabase, enqueue, [IMP_A, correction])
     enqueue({ data: [] })
-    enqueue({ data: [] })
-    enqueueCancellationRead(enqueue, [IMP_A, correction])
 
     const out = await findLedgerTwinCandidates(supabase as never, COMPANY, [skv('interest', -1)])
     expect(out.get('interest')).toEqual([])
@@ -141,10 +82,11 @@ describe('findLedgerTwinCandidates', () => {
 
   it('reads live verifikat only: a cancelled draft (an abandoned booking keeps its lines) is no twin', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [])
+    enqueueLedger(supabase, enqueue, [])
 
     await findLedgerTwinCandidates(supabase as never, COMPANY, [skv('interest', -1)])
-    expect(findCalls('journal_entries', 'in')).toContainEqual(['status', ['draft', 'posted']])
+    expect(supabase.rpc.mock.calls.map(([, args]) => args.p_statuses)).toEqual([['posted', 'reversed']])
+    expect(findCalls('journal_entries', 'in')).toEqual([['status', ['draft']]])
     expect(findCalls('journal_entries', 'neq')).toEqual([])
   })
 
@@ -153,23 +95,18 @@ describe('findLedgerTwinCandidates', () => {
     const apr: E = { id: 'imp-apr', voucher: 202, date: '2026-04-06', lines: [['1630', 0, 1], ['8423', 1, 0]] }
     // Carries the April row together with a second open April row (1 + 2 kr).
     const aprBoth: E = { id: 'imp-apr-both', voucher: 203, date: '2026-04-06', lines: [['1630', 0, 3], ['8423', 3, 0]] }
-    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    const { supabase, enqueue } = createQueuedMockSupabase()
     // January's window read ...
-    enqueueCandidateLines(enqueue, [jan])
-    enqueue({ data: [] }) // none linked
+    enqueueLedger(supabase, enqueue, [jan])
     enqueue({ data: [{ ...skv('p-jan', -1, '2026-01-05'), status: 'booked' }] }) // open rows that day
-    enqueueCancellationRead(enqueue, [jan])
-    enqueue({ data: [] }) // no live settlement on 1630 (issue #50)
     // ... then April's.
-    enqueueCandidateLines(enqueue, [apr, aprBoth])
-    enqueue({ data: [] })
+    enqueueLedger(supabase, enqueue, [apr, aprBoth])
     enqueue({
       data: [
         { ...skv('p-apr', -1, '2026-04-06'), status: 'booked' },
         { ...skv('c-apr', -2, '2026-04-06', 'Förseningsavgift'), status: 'booked' },
       ],
     })
-    enqueueCancellationRead(enqueue, [apr, aprBoth])
 
     const out = await findLedgerTwinCandidates(supabase as never, COMPANY, [
       skv('p-apr', -1, '2026-04-06'),
@@ -179,8 +116,7 @@ describe('findLedgerTwinCandidates', () => {
     // Each month reads its own window (28 days back: a row's group may hold
     // a row 14 days earlier, whose verifikat may lie 14 days before that);
     // nothing in between is read.
-    const candidateReads = findCalls('journal_entries', 'gte').filter((_, i) => i % 2 === 0)
-    expect(candidateReads).toEqual([['entry_date', '2025-12-08'], ['entry_date', '2026-03-09']])
+    expect(ledgerWindows(supabase).map((w) => w.from)).toEqual(['2025-12-08', '2026-03-09'])
     expect(out.get('p-jan')?.map((c) => c.journal_entry_id)).toEqual(['imp-jan'])
     expect(out.get('p-apr')?.map((c) => c.journal_entry_id).sort()).toEqual(['imp-apr', 'imp-apr-both'])
     const combined = out.get('p-apr')?.find((c) => c.journal_entry_id === 'imp-apr-both')
@@ -188,9 +124,9 @@ describe('findLedgerTwinCandidates', () => {
   })
 
   it('never reads the span between rows years apart: work follows the rows, not the batch span', async () => {
-    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, []) // 2023 window: no 1630 entries
-    enqueueCandidateLines(enqueue, []) // 2026 window: no 1630 entries
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueueLedger(supabase, enqueue, []) // 2023 window: no 1630 entries
+    enqueueLedger(supabase, enqueue, []) // 2026 window: no 1630 entries
 
     const out = await findLedgerTwinCandidates(supabase as never, COMPANY, [
       skv('old', -1, '2023-01-10'),
@@ -198,8 +134,10 @@ describe('findLedgerTwinCandidates', () => {
     ])
 
     expect(out).toEqual(new Map([['old', []], ['new', []]]))
-    expect(findCalls('journal_entries', 'gte')).toEqual([['entry_date', '2022-12-13'], ['entry_date', '2025-12-13']])
-    expect(findCalls('journal_entries', 'lte')).toEqual([['entry_date', '2023-02-07'], ['entry_date', '2026-02-07']])
+    expect(ledgerWindows(supabase)).toEqual([
+      { from: '2022-12-13', to: '2023-02-07' },
+      { from: '2025-12-13', to: '2026-02-07' },
+    ])
   })
 
   it('does not let opposite-sign rows of the day crowd a same-sign companion out of the combined pool', async () => {
@@ -211,10 +149,8 @@ describe('findLedgerTwinCandidates', () => {
       status: 'booked',
     }))
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [both])
-    enqueue({ data: [] })
+    enqueueLedger(supabase, enqueue, [both])
     enqueue({ data: [...refunds, { ...skv('z-fee', -2, '2026-02-01', 'Förseningsavgift'), status: 'booked' }] })
-    enqueueCancellationRead(enqueue, [both])
 
     const out = await findLedgerTwinCandidates(supabase as never, COMPANY, [skv('interest', -1)])
     expect(out.get('interest')?.[0]?.combined_with?.map((c) => c.id)).toEqual(['z-fee'])
@@ -226,10 +162,8 @@ describe('findLedgerTwinCandidates', () => {
     const first: E = { id: 'imp-5a', voucher: 185, date: '2026-02-01', lines: [['1630', 0, 5], ['8423', 5, 0]] }
     const second: E = { id: 'imp-5b', voucher: 186, date: '2026-02-05', lines: [['1630', 0, 5], ['8423', 5, 0]] }
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [first, second])
+    enqueueLedger(supabase, enqueue, [first, second])
     enqueue({ data: [] })
-    enqueue({ data: [] })
-    enqueueCancellationRead(enqueue, [first, second])
 
     const twins = await findSkattekontoLedgerTwins(supabase as never, COMPANY, [skv('five', -5)])
 
@@ -241,17 +175,18 @@ describe('findLedgerTwinCandidates', () => {
 
   it('returns an empty list per row, after one read, when the window has no 1630 entries', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [])
+    enqueueLedger(supabase, enqueue, [])
 
     const out = await findLedgerTwinCandidates(supabase as never, COMPANY, [skv('a', -1), skv('b', -8)])
     expect(out).toEqual(new Map([['a', []], ['b', []]]))
-    expect(supabase.from).toHaveBeenCalledTimes(1)
+    expect(ledgerWindows(supabase)).toHaveLength(1)
+    // No links, settlements, companions or AGI entries are read for an empty window.
+    expect(supabase.from.mock.calls.map(([table]) => table)).toEqual(['journal_entries'])
   })
 
   it('fails closed when the link read fails: a linked entry must never pass for a twin', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [IMP_A])
-    enqueue({ data: null, error: { message: 'timeout' } })
+    enqueueLedger(supabase, enqueue, [IMP_A], { linked: { error: { message: 'timeout' } } })
 
     await expect(
       findLedgerTwinCandidates(supabase as never, COMPANY, [skv('interest', -1)]),
@@ -284,10 +219,8 @@ describe('findLedgerTwinCandidatesForIds', () => {
   it('reads the open rows, then searches them', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: [skv('interest', -1)] }) // open rows for the ids
-    enqueueCandidateLines(enqueue, [IMP_A])
+    enqueueLedger(supabase, enqueue, [IMP_A])
     enqueue({ data: [] })
-    enqueue({ data: [] })
-    enqueueCancellationRead(enqueue, [IMP_A])
 
     const out = await findLedgerTwinCandidatesForIds(supabase as never, COMPANY, ['interest', 'booked-row'])
     expect(out.get('interest')?.map((c) => c.journal_entry_id)).toEqual(['imp-a'])
@@ -307,9 +240,7 @@ describe('findLedgerTwinCandidatesForIds', () => {
 describe('findMatchSuggestionsBulk: interchangeable identical rows', () => {
   it('pairs two identical rows with two identical imported verifikat one to one', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [IMP_A, IMP_B])
-    enqueue({ data: [] }) // none linked
-    enqueueCancellationRead(enqueue, [IMP_A, IMP_B])
+    enqueueLedger(supabase, enqueue, [IMP_A, IMP_B])
 
     const out = await findMatchSuggestionsBulk(supabase as never, COMPANY, [skv('r1', -1), skv('r2', -1)])
 
@@ -320,9 +251,7 @@ describe('findMatchSuggestionsBulk: interchangeable identical rows', () => {
   it('also pairs them when the verifikat sit on different dates inside the window', async () => {
     const later: E = { ...IMP_B, date: '2026-02-04' }
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [IMP_A, later])
-    enqueue({ data: [] })
-    enqueueCancellationRead(enqueue, [IMP_A, later])
+    enqueueLedger(supabase, enqueue, [IMP_A, later])
 
     const out = await findMatchSuggestionsBulk(supabase as never, COMPANY, [skv('r1', -1), skv('r2', -1)])
     expect(new Set([out.get('r1')?.journal_entry_id, out.get('r2')?.journal_entry_id])).toEqual(
@@ -332,18 +261,17 @@ describe('findMatchSuggestionsBulk: interchangeable identical rows', () => {
 
   it('proposes live verifikat only, the same set the booking guard reads', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [])
+    enqueueLedger(supabase, enqueue, [])
 
     await findMatchSuggestionsBulk(supabase as never, COMPANY, [skv('r1', -1)])
-    expect(findCalls('journal_entries', 'in')).toContainEqual(['status', ['draft', 'posted']])
+    expect(supabase.rpc.mock.calls.map(([, args]) => args.p_statuses)).toEqual([['posted', 'reversed']])
+    expect(findCalls('journal_entries', 'in')).toEqual([['status', ['draft']]])
   })
 
   it('leaves one row against two verifikat on different dates unproposed (genuinely ambiguous)', async () => {
     const later: E = { ...IMP_B, date: '2026-02-05' }
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [IMP_A, later])
-    enqueue({ data: [] })
-    enqueueCancellationRead(enqueue, [IMP_A, later])
+    enqueueLedger(supabase, enqueue, [IMP_A, later])
 
     const out = await findMatchSuggestionsBulk(supabase as never, COMPANY, [skv('r1', -1)])
     expect(out.size).toBe(0)
@@ -352,9 +280,7 @@ describe('findMatchSuggestionsBulk: interchangeable identical rows', () => {
   it('leaves an existing combined proposal alone: the pairing only fills rows nothing else proposed', async () => {
     const both: E = { id: 'imp-both', voucher: 188, date: '2026-02-01', lines: [['1630', 0, 2], ['8423', 2, 0]] }
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [IMP_A, IMP_B, both])
-    enqueue({ data: [] })
-    enqueueCancellationRead(enqueue, [IMP_A, IMP_B, both])
+    enqueueLedger(supabase, enqueue, [IMP_A, IMP_B, both])
 
     const out = await findMatchSuggestionsBulk(supabase as never, COMPANY, [skv('r1', -1), skv('r2', -1)])
     expect(out.get('r1')?.journal_entry_id).toBe('imp-both')
@@ -364,9 +290,7 @@ describe('findMatchSuggestionsBulk: interchangeable identical rows', () => {
 
   it('does not pair rows whose texts differ: they are not interchangeable', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [IMP_A, IMP_B])
-    enqueue({ data: [] })
-    enqueueCancellationRead(enqueue, [IMP_A, IMP_B])
+    enqueueLedger(supabase, enqueue, [IMP_A, IMP_B])
 
     const out = await findMatchSuggestionsBulk(supabase as never, COMPANY, [
       skv('r1', -1, '2026-02-01', 'Kostnadsränta'),
@@ -377,9 +301,7 @@ describe('findMatchSuggestionsBulk: interchangeable identical rows', () => {
 
   it('does not pair them when another open row also wants one of the verifikat', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [IMP_A, IMP_B])
-    enqueue({ data: [] })
-    enqueueCancellationRead(enqueue, [IMP_A, IMP_B])
+    enqueueLedger(supabase, enqueue, [IMP_A, IMP_B])
 
     const out = await findMatchSuggestionsBulk(supabase as never, COMPANY, [
       skv('r1', -1),
@@ -393,24 +315,10 @@ describe('findMatchSuggestionsBulk: interchangeable identical rows', () => {
 
 // PH 175: an enskild firma whose imported books run the skattekonto on 2012.
 describe('ledger twins on 2012', () => {
-  it('finds the imported verifikat on 2012 and reads only 2012 lines', async () => {
+  it('finds the imported verifikat on 2012 and looks on 2012 only', async () => {
     const fskatt: E = { id: 'imp-f', voucher: 12, date: '2026-02-12', lines: [['2012', 3000, 0], ['1930', 0, 3000]] }
-    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
-    enqueue({ data: [head(fskatt)] })
-    enqueue({ data: [{ id: 'l-f', journal_entry_id: fskatt.id, debit_amount: 3000, credit_amount: 0 }] })
-    enqueue({ data: [] }) // none linked
-    enqueue({ data: [] }) // open rows on the probes' dates
-    enqueue({ data: [head(fskatt)] }) // storno read: entries
-    enqueue({ data: [{ id: 'l-f2', journal_entry_id: fskatt.id, debit_amount: 3000, credit_amount: 0 }] })
-    enqueue({
-      data: fskatt.lines.map(([account_number, d, c], j) => ({
-        id: `a-${j}`,
-        journal_entry_id: fskatt.id,
-        account_number,
-        debit_amount: d,
-        credit_amount: c,
-      })),
-    })
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueueLedger(supabase, enqueue, [fskatt])
 
     const out = await findLedgerTwinCandidates(
       supabase as never,
@@ -420,9 +328,7 @@ describe('ledger twins on 2012', () => {
     )
 
     expect(out.get('pay-in')?.map((c) => c.journal_entry_id)).toEqual(['imp-f'])
-    const accountFilters = findCalls('journal_entry_lines', 'eq').filter(([column]) => column === 'account_number')
-    expect(accountFilters.length).toBeGreaterThan(0)
-    expect(accountFilters.every(([, value]) => value === '2012')).toBe(true)
+    expect(supabase.rpc.mock.calls.map(([, args]) => args.p_accounts)).toEqual([['2012']])
     expect(ledgerTwinMessage(out.get('pay-in') ?? [], { account: '2012' })).toContain('på konto 2012')
   })
 })

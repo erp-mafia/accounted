@@ -1700,7 +1700,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
       companies: LIMITED_COMPANY,
     },
     // No 1630 verifikat in the window: the ledger-twin guard lets it through.
-    empty: ['journal_entries'],
+    empty: ['journal_entries', 'rpc:get_entries_with_account_lines'],
   },
   gnubok_book_skattekonto_rows: {
     rows: {
@@ -1709,7 +1709,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
       companies: LIMITED_COMPANY,
     },
     // No 1630 verifikat in the window: the ledger-twin guard lets it through.
-    empty: ['journal_entries'],
+    empty: ['journal_entries', 'rpc:get_entries_with_account_lines'],
   },
   // The credit side depends on the legal form (enskild firma owner trips
   // credit 2018), so the preview reads companies.entity_type.

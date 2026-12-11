@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
+import { enqueueLedger, type Enqueue, type LedgerEntry, type LedgerMock } from './ledger-read-fixture'
 import { findMatchSuggestionsBulk } from '../lib/skattekonto-match'
 
 // The company's skattekonto account (lib/skatteverket/skattekonto-account.ts):
@@ -33,22 +34,26 @@ function lineRow(opts: {
   }
 }
 
-/** Two-step entry-lines pages: parents first, then the lines keyed by entry id. */
+/** The ledger read's answer: the verifikat `rows` are lines of, each with those lines on 1630. */
 function enqueueLines(
-  enqueue: (r: { data?: unknown; error?: unknown }) => void,
+  supabase: LedgerMock,
+  enqueue: Enqueue,
   rows: ReturnType<typeof lineRow>[],
+  answers: Parameters<typeof enqueueLedger>[3] = {},
 ) {
-  const entries = [...new Map(rows.map((r) => [r.journal_entries.id, r.journal_entries])).values()]
-  enqueue({ data: entries })
-  if (entries.length === 0) return
-  enqueue({
-    data: rows.map((r, i) => ({
-      id: `line-${String(i).padStart(4, '0')}`,
-      journal_entry_id: r.journal_entries.id,
-      debit_amount: r.debit_amount,
-      credit_amount: r.credit_amount,
-    })),
-  })
+  const entries = new Map<string, LedgerEntry>()
+  for (const { debit_amount, credit_amount, journal_entries: e } of rows) {
+    const entry = entries.get(e.id) ?? {
+      id: e.id,
+      voucher: e.voucher_number,
+      date: e.entry_date,
+      description: e.description,
+      lines: [],
+    }
+    entry.lines.push(['1630', debit_amount, credit_amount])
+    entries.set(e.id, entry)
+  }
+  enqueueLedger(supabase, enqueue, [...entries.values()], answers)
 }
 
 function row(id: string, belopp: number, datum = '2026-08-12', text = 'Inbetalning bokförd') {
@@ -58,8 +63,7 @@ function row(id: string, belopp: number, datum = '2026-08-12', text = 'Inbetalni
 describe('findMatchSuggestionsBulk: one-to-one assignment and split-line fallback', () => {
   it('never proposes the same verifikat to two rows', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueLines(enqueue, [lineRow({ entryId: 'E1', debit: 5000 })])
-    enqueue({ data: [] }) // already-linked check
+    enqueueLines(supabase, enqueue, [lineRow({ entryId: 'E1', debit: 5000 })])
 
     const out = await findMatchSuggestionsBulk(supabase as never, COMPANY, [
       row('r1', 5000),
@@ -73,8 +77,7 @@ describe('findMatchSuggestionsBulk: one-to-one assignment and split-line fallbac
 
   it('assigns the nearer-dated row first when rows compete for one entry', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueLines(enqueue, [lineRow({ entryId: 'E1', debit: 5000, entryDate: '2026-08-20' })])
-    enqueue({ data: [] })
+    enqueueLines(supabase, enqueue, [lineRow({ entryId: 'E1', debit: 5000, entryDate: '2026-08-20' })])
 
     const out = await findMatchSuggestionsBulk(supabase as never, COMPANY, [
       row('r-early', 5000, '2026-08-10'),
@@ -88,11 +91,10 @@ describe('findMatchSuggestionsBulk: one-to-one assignment and split-line fallbac
 
   it('proposes an entry whose 1630 lines net to the amount when no single line does', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueLines(enqueue, [
+    enqueueLines(supabase, enqueue, [
       lineRow({ entryId: 'E2', debit: 3000 }),
       lineRow({ entryId: 'E2', debit: 2000 }),
     ])
-    enqueue({ data: [] })
 
     const out = await findMatchSuggestionsBulk(supabase as never, COMPANY, [row('r1', 5000)])
 
@@ -106,12 +108,11 @@ describe('findMatchSuggestionsBulk: one-to-one assignment and split-line fallbac
 
   it('a single-line exact match outranks a split-line one', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueLines(enqueue, [
+    enqueueLines(supabase, enqueue, [
       lineRow({ entryId: 'E1', debit: 5000 }),
       lineRow({ entryId: 'E2', debit: 3000 }),
       lineRow({ entryId: 'E2', debit: 2000 }),
     ])
-    enqueue({ data: [] })
 
     const out = await findMatchSuggestionsBulk(supabase as never, COMPANY, [row('r1', 5000)])
     expect(out.get('r1')?.journal_entry_id).toBe('E1')
@@ -120,8 +121,7 @@ describe('findMatchSuggestionsBulk: one-to-one assignment and split-line fallbac
 
   it('two exact candidates for one row stay ambiguous (no proposal)', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueLines(enqueue, [lineRow({ entryId: 'E1', debit: 5000 }), lineRow({ entryId: 'E2', debit: 5000 })])
-    enqueue({ data: [] })
+    enqueueLines(supabase, enqueue, [lineRow({ entryId: 'E1', debit: 5000 }), lineRow({ entryId: 'E2', debit: 5000 })])
 
     const out = await findMatchSuggestionsBulk(supabase as never, COMPANY, [row('r1', 5000)])
     expect(out.size).toBe(0)
@@ -129,8 +129,11 @@ describe('findMatchSuggestionsBulk: one-to-one assignment and split-line fallbac
 
   it('a credit-side row matches credit lines only', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueLines(enqueue, [lineRow({ entryId: 'E1', debit: 5447 }), lineRow({ entryId: 'E2', credit: 5447 })])
-    enqueue({ data: [] })
+    // Of different days, or the two would be an imported storno pair.
+    enqueueLines(supabase, enqueue, [
+      lineRow({ entryId: 'E1', debit: 5447, entryDate: '2026-08-10' }),
+      lineRow({ entryId: 'E2', credit: 5447, entryDate: '2026-08-11' }),
+    ])
 
     const out = await findMatchSuggestionsBulk(supabase as never, COMPANY, [row('r1', -5447)])
     expect(out.get('r1')?.journal_entry_id).toBe('E2')
