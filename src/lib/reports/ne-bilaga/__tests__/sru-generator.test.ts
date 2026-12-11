@@ -338,3 +338,27 @@ describe('NE sida 2 after R29: only the figures the owner confirmed', () => {
     }
   })
 })
+
+describe('NE sida 1 uppgifter: only as the owner answered them', () => {
+  it('writes verksamhetens art, passiv, vanligt årsbokslut and the uppdragstagare answer', () => {
+    const declaration: NEDeclaration = {
+      ...makeDeclaration(),
+      sida1: { verksamhetensArt: 'Datakonsult', passiv: true, vanligtArsbokslut: true, uppdragstagare: true },
+    }
+    const { blanketterSru } = generateNESRUSubmission(declaration)
+    expect(blanketterSru).toContain('#UPPGIFT 7020 Datakonsult')
+    expect(blanketterSru).toContain('#UPPGIFT 7021 X')
+    expect(blanketterSru).toContain('#UPPGIFT 7023 X')
+    expect(blanketterSru).toContain('#UPPGIFT 8046 X')
+    expect(blanketterSru).not.toContain('#UPPGIFT 8047')
+    expect(validateNeBlanketterSru(blanketterSru).isValid).toBe(true)
+  })
+
+  it('writes nej for no uppdragstagare, nothing for förenklat, and nothing unanswered', () => {
+    const answered = generateNESRUSubmission({ ...makeDeclaration(), sida1: { passiv: false, vanligtArsbokslut: false, uppdragstagare: false } })
+    expect(answered.blanketterSru).toContain('#UPPGIFT 8047 X')
+    expect(answered.blanketterSru).not.toMatch(/#UPPGIFT (7020|7021|7023|8046) /)
+    const unanswered = generateNESRUSubmission({ ...makeDeclaration(), sida1: { passiv: false } })
+    expect(unanswered.blanketterSru).not.toMatch(/#UPPGIFT (7020|7021|7023|8046|8047) /)
+  })
+})

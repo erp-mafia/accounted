@@ -116,6 +116,12 @@ function generateBlanketterSru(declaration: NEDeclaration, now: Date, identity12
   lines.push(`#UPPGIFT ${FISCAL_START_CODE} ${dateStringToSRU(declaration.fiscalYear.start)}`)
   lines.push(`#UPPGIFT ${FISCAL_END_CODE} ${dateStringToSRU(declaration.fiscalYear.end)}`)
 
+  // Allmänna uppgifter (sida 1), only as the owner answered them.
+  const sida1 = declaration.sida1
+  if (sida1?.verksamhetensArt) lines.push(`#UPPGIFT 7020 ${sruText(sida1.verksamhetensArt)}`)
+  if (sida1?.passiv) lines.push('#UPPGIFT 7021 X')
+  if (sida1?.vanligtArsbokslut === true) lines.push('#UPPGIFT 7023 X')
+
   // Balansräkning B1-B16, then rutor R1-R11, R12 (the result carried to
   // sida 2) and R13/R14, in the field table's order: non-zero values only
   // (zero/empty fields must be omitted). Sida 2 R15-R28 and R44-R48 are
@@ -154,6 +160,9 @@ function generateBlanketterSru(declaration: NEDeclaration, now: Date, identity12
       lines.push(`#UPPGIFT ${NE_SIDA2_FIELD_CODES[ruta]} ${formatAmount(amount)}`)
     }
   }
+  // Uppdragstagare ja (8046) or nej (8047): one of the two, never both.
+  if (sida1?.uppdragstagare === true) lines.push('#UPPGIFT 8046 X')
+  if (sida1?.uppdragstagare === false) lines.push('#UPPGIFT 8047 X')
 
   lines.push('#BLANKETTSLUT')
   lines.push('#FIL_SLUT')

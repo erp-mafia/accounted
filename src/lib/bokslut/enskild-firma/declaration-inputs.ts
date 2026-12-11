@@ -49,6 +49,19 @@ export const NeDeclarationInputsSchema = z
      * (ne-sida2-confirmed.ts).
      */
     confirmedSida2: z.partialRecord(z.enum(NE_SIDA2_RUTOR as [NeSida2Ruta, ...NeSida2Ruta[]]), z.number().int()).optional(),
+    /** NE sida 1, Verksamhetens art (fält 7020, Str_80): a short description. */
+    verksamhetensArt: z.string().trim().min(1).max(80).regex(/^[^<>]*$/).optional(),
+    /**
+     * NE sida 1, fält 7023 "Jag har inte tillämpat reglerna om förenklat
+     * årsbokslut": true for a vanligt årsbokslut, false for a förenklat one.
+     * Absent: not answered. The owner's answer, never assumed.
+     */
+    vanligtArsbokslut: z.boolean().optional(),
+    /**
+     * NE sida 1, fält 8046 (ja) or 8047 (nej): an uppdragstagare sakkunnig
+     * inom bokföringsområdet helped make the årsbokslut. Absent: not answered.
+     */
+    uppdragstagare: z.boolean().optional(),
   })
   .strict()
 
