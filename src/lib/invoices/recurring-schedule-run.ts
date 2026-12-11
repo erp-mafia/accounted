@@ -22,6 +22,7 @@ import {
   RecurringRecordNotLandedError,
   type ExecuteResult,
 } from '@/lib/invoices/recurring-schedule-service'
+import { oneOffLinesAsRead } from '@/lib/invoices/recurring-schedule-items'
 import { advancePeriodStart } from '@/lib/invoices/recurring-placeholders'
 import { runDateAfterEnd } from '@/lib/invoices/recurring-run-date'
 import {
@@ -203,6 +204,12 @@ export async function runRecurringSchedule(
 
   let result: ExecuteResult
   try {
+    // An edit of the one-off lines saved between the caller's read and the
+    // claim: the run is given back, and the next one reads that edit whole.
+    // One made from before the claim is refused by now.
+    const lines = await oneOffLinesAsRead(supabase, schedule.id, schedule.items)
+    if (lines.error) throw new Error(`failed to read the schedule's lines: ${lines.error.message}`)
+    if (!lines.asRead) throw new Error('schemats engångsrader ändrades när körningen startade')
     result = await executeRecurringSchedule(supabase, schedule, now, {
       suppressAutoSend,
       service,

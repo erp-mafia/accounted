@@ -24,13 +24,20 @@
  *   - an end_date (the last day a run may create an invoice) is not before
  *     the first run, and an active schedule's next run is not after it
  *     (runDateAfterEnd): the hourly run pauses a schedule at its end, so an
- *     active schedule past it would only pause at its next run date.
+ *     active schedule past it would only pause at its next run date;
+ *   - one-off lines go on the schedule's next invoice and no other, checked
+ *     like its template lines, and change through `one_off_items` alone. A
+ *     change read or proposed before the schedule created another invoice is
+ *     refused (expected_generated_count): it would bill their lines again. So
+ *     is one made from other one-off lines than wait now
+ *     (expected_one_off_revision): it would take them off.
  *
  * The dashboard routes (app/api/invoices/recurring) keep their own envelope
  * and enforce the same rules with the same helpers (recurring-run-date,
  * recurring-schedule-items, apply-recurring-schedule-update). A dry run reads
  * and checks; it writes nothing.
  */
+import { createHash } from 'node:crypto'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import type { z } from 'zod'
 import type { UpdateRecurringScheduleObjectSchema } from '@/lib/api/schemas'
@@ -48,19 +55,31 @@ import {
   rollNextRunDateForward,
 } from './recurring-schedule-service'
 import {
+  DRAFT_LINE_NEEDS_PERIOD_MESSAGE,
   RECURRING_ARTICLE_INVALID_MESSAGE,
+  draftLineNeedsPeriod,
   findForeignRecurringArticleIds,
   insertRecurringScheduleItems,
+  splitScheduleLines,
   toRecurringScheduleItemRow,
   toRecurringScheduleRow,
   type RecurringScheduleCreateInput,
+  type RecurringScheduleItemInput,
 } from './recurring-schedule-items'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
 export type CreateRecurringScheduleInput = RecurringScheduleCreateInput
 export type RecurringScheduleChanges = z.output<typeof UpdateRecurringScheduleObjectSchema>
-export type UpdateRecurringScheduleInput = RecurringScheduleChanges & { schedule_id: string }
+export type UpdateRecurringScheduleInput = RecurringScheduleChanges & {
+  schedule_id: string
+  /** The lines for the next invoice only; replaces the ones waiting. */
+  one_off_items?: RecurringScheduleItemInput[]
+  /** The generated_count the change was made from. */
+  expected_generated_count?: number
+  /** The one_off_revision the change was made from. */
+  expected_one_off_revision?: string
+}
 
 /** A database failure, its SQLSTATE kept (a statement timeout is still answered as retryable). */
 function failed(error: unknown): Failure {
@@ -97,6 +116,17 @@ async function foreignArticles(
     RECURRING_ARTICLE_INVALID_MESSAGE,
     { article_ids: invalidArticleIds },
   )
+}
+
+/** The names of the articles the lines are linked to, by id: what a person approving a line can read. */
+async function articleNames(
+  ctx: OperationContext,
+  lines: ReadonlyArray<{ article_id?: string | null }>,
+): Promise<{ names: Map<string, string>; error: unknown }> {
+  const ids = [...new Set(lines.flatMap((line) => line.article_id ?? []))]
+  if (ids.length === 0) return { names: new Map(), error: null }
+  const { data, error } = await ctx.supabase.from('articles').select('id, name').eq('company_id', ctx.companyId).in('id', ids)
+  return { names: new Map(((data ?? []) as Array<{ id: string; name: string }>).map((row) => [row.id, row.name])), error }
 }
 
 /** Price per run excl. VAT: the template lines, text rows aside (they carry no amounts). */
@@ -136,17 +166,21 @@ export interface RecurringScheduleListed {
   generated_count: number
   monthly_total_excl_vat: number
   default_dimensions: Record<string, string>
-  items: Array<{
-    line_type: string
-    description: string
-    quantity: number
-    unit: string
-    unit_price: number
-    vat_rate: number | null
-    dimensions: Record<string, string>
-    article_id: string | null
-    accrue_to_period: boolean
-  }>
+  items: RecurringScheduleLineListed[]
+  one_off_items: RecurringScheduleLineListed[]
+  one_off_revision: string
+}
+
+interface RecurringScheduleLineListed {
+  line_type: string
+  description: string
+  quantity: number
+  unit: string
+  unit_price: number
+  vat_rate: number | null
+  dimensions: Record<string, string>
+  article_id: string | null
+  accrue_to_period: boolean
 }
 
 export interface RecurringSchedulePage {
@@ -159,23 +193,53 @@ export interface RecurringSchedulePage {
 
 type ScheduleRow = Record<string, unknown> & { items?: Array<Record<string, unknown>> | null }
 
-/** A schedule's lines in their order, as every door shows them. */
-function orderedItems(row: { items?: Array<Record<string, unknown>> | null }): RecurringScheduleListed['items'] {
-  return (row.items ?? [])
-    .slice()
-    .sort((a, b) => Number(a.sort_order) - Number(b.sort_order))
-    .map((it) => ({
-      line_type: (it.line_type as string | undefined) ?? 'product',
-      description: it.description as string,
-      quantity: it.quantity as number,
-      unit: it.unit as string,
-      unit_price: it.unit_price as number,
-      vat_rate: (it.vat_rate as number | null | undefined) ?? null,
-      dimensions: (it.dimensions as Record<string, string> | null | undefined) ?? {},
-      // '*' on the line join: article_id is absent until migration 20261101003800.
-      article_id: (it.article_id as string | null | undefined) ?? null,
-      accrue_to_period: it.accrue_to_period === true,
-    }))
+/** A schedule's lines in their order, as every door shows them: its template, and the one-off lines waiting. */
+function listedLines(
+  row: { items?: Array<Record<string, unknown>> | null },
+): Pick<RecurringScheduleListed, 'items' | 'one_off_items'> {
+  const listed = (it: Record<string, unknown>): RecurringScheduleLineListed => ({
+    line_type: (it.line_type as string | undefined) ?? 'product',
+    description: it.description as string,
+    quantity: it.quantity as number,
+    unit: it.unit as string,
+    unit_price: it.unit_price as number,
+    vat_rate: (it.vat_rate as number | null | undefined) ?? null,
+    dimensions: (it.dimensions as Record<string, string> | null | undefined) ?? {},
+    // '*' on the line join: article_id is absent until migration 20261101003800.
+    article_id: (it.article_id as string | null | undefined) ?? null,
+    accrue_to_period: it.accrue_to_period === true,
+  })
+  const { template, oneOff } = splitScheduleLines(row.items)
+  return { items: template.map(listed), one_off_items: oneOff.map(listed) }
+}
+
+/** The stored rows of the one-off lines waiting, by id. */
+function waitingOneOffIds(row: { items?: Array<Record<string, unknown>> | null }): string[] {
+  return splitScheduleLines(row.items).oneOff.map((line) => String(line.id))
+}
+
+/** The stored rows of the one-off lines an invoice has billed, by id. */
+function billedOneOffIds(row: { items?: Array<Record<string, unknown>> | null }): string[] {
+  return (row.items ?? []).filter((line) => line.one_off_invoice_id).map((line) => String(line.id))
+}
+
+/**
+ * Which one-off lines wait and which are billed: another value as soon as one
+ * is added, replaced, billed or freed. The billed ones count, or a line added
+ * and billed since would give back the value from before it.
+ */
+function oneOffRevision(row: { items?: Array<Record<string, unknown>> | null }): string {
+  const lines = [waitingOneOffIds(row), billedOneOffIds(row)].map((ids) => ids.sort().join(',')).join('|')
+  return createHash('sha256').update(lines).digest('hex').slice(0, 16)
+}
+
+/** The refusal of a change made before a run, or from other one-off lines than the ones waiting. */
+function oneOffLinesChanged(): Failure {
+  return refused(
+    'expected_one_off_revision',
+    'En körning av schemat har startat, eller så har dess engångsrader ändrats, sedan förslaget gjordes. En rad som lagts till kan då försvinna, eller en rad hamna på fel faktura. Inget ändrades. Gör ett nytt förslag.',
+    'A run of the schedule has started, or its one-off lines have changed, since it was read, so the change could remove a line added since, or bill one on the wrong invoice. Nothing was changed: read the schedule again and send every line its next invoice should have.',
+  )
 }
 
 /**
@@ -205,7 +269,7 @@ export async function listRecurringSchedules(
 
   const rows = (data ?? []) as ScheduleRow[]
   const schedules = rows.slice(0, limit).map((row): RecurringScheduleListed => {
-    const items = orderedItems(row)
+    const lines = listedLines(row)
     return {
       recurring_schedule_id: row.id as string,
       name: row.name as string,
@@ -225,9 +289,10 @@ export async function listRecurringSchedules(
       last_invoice_id: (row.last_invoice_id as string | null | undefined) ?? null,
       last_run_warning: (row.last_run_warning as string | null | undefined) ?? null,
       generated_count: (row.generated_count as number | undefined) ?? 0,
-      monthly_total_excl_vat: totalExclVat(items),
+      monthly_total_excl_vat: totalExclVat(lines.items),
       default_dimensions: (row.default_dimensions as Record<string, string> | null | undefined) ?? {},
-      items,
+      ...lines,
+      one_off_revision: oneOffRevision(row),
     }
   })
   const hasMore = count == null ? rows.length > limit : offset + schedules.length < count
@@ -390,6 +455,7 @@ export interface RecurringScheduleUpdated {
   updated_fields: string[]
   items_replaced: boolean
   item_count?: number
+  one_off_item_count?: number
   next_run_date?: string
 }
 
@@ -414,7 +480,7 @@ const CHANGE_FIELDS = [
   'items',
 ] as const
 
-/** The changes an update names: every field given, nothing else. */
+/** The changes an update names: every field given, nothing else (the one-off lines stand beside them). */
 export function scheduleChanges(input: UpdateRecurringScheduleInput): RecurringScheduleChanges {
   const changes: Record<string, unknown> = {}
   for (const field of CHANGE_FIELDS) {
@@ -441,6 +507,8 @@ interface CurrentSchedule {
   default_dimensions: Record<string, string> | null
   next_run_date: string
   end_date: string | null
+  last_run_at: string | null
+  generated_count: number
   customer: { name?: string | null; email?: string | null } | null
   items: Array<Record<string, unknown>> | null
 }
@@ -448,7 +516,7 @@ interface CurrentSchedule {
 /**
  * Change a schedule: the header fields, and the lines replaced as a whole
  * when `items` is given (apply-recurring-schedule-update.ts compensates both
- * writes on failure). The dry run previews the schedule as it stands, the
+ * writes on failure, or saves them as one with the one-off lines). The dry run previews the schedule as it stands, the
  * changes and the schedule as it would be.
  */
 export async function updateRecurringSchedule(
@@ -460,11 +528,12 @@ export async function updateRecurringSchedule(
   const scheduleId = input.schedule_id
   const changes = scheduleChanges(input)
   const { items, ...fieldChanges } = changes
+  const oneOffItems = input.one_off_items
 
   const { data, error } = await supabase
     .from('recurring_invoice_schedules')
     .select(
-      'id, name, status, customer_id, day_of_month, interval_months, send_hour, payment_terms_days, currency, your_reference, our_reference, notes, period_start, auto_send, default_dimensions, next_run_date, end_date, customer:customers(name, email), items:recurring_invoice_schedule_items(*)',
+      'id, name, status, customer_id, day_of_month, interval_months, send_hour, payment_terms_days, currency, your_reference, our_reference, notes, period_start, auto_send, default_dimensions, next_run_date, end_date, last_run_at, generated_count, customer:customers(name, email), items:recurring_invoice_schedule_items(*)',
     )
     .eq('id', scheduleId)
     .eq('company_id', companyId)
@@ -473,19 +542,33 @@ export async function updateRecurringSchedule(
   if (!data) return SCHEDULE_NOT_FOUND
   const current = data as unknown as CurrentSchedule
 
-  if (items) {
-    const articles = await foreignArticles(ctx, items)
+  if (input.expected_generated_count !== undefined && input.expected_generated_count !== current.generated_count) {
+    return refused(
+      'expected_generated_count',
+      'Schemat har skapat en faktura sedan förslaget gjordes, så raderna för nästa faktura kan redan vara fakturerade. Inget ändrades. Gör ett nytt förslag.',
+      `The schedule has created an invoice since (generated_count is ${current.generated_count}), so its one-off lines may already be billed. Nothing was changed: read the schedule again and send the lines its next invoice should have.`,
+    )
+  }
+
+  const currentLines = listedLines(current)
+  const revision = oneOffRevision(current)
+  if (input.expected_one_off_revision !== undefined && input.expected_one_off_revision !== revision) {
+    return oneOffLinesChanged()
+  }
+
+  if (items || oneOffItems) {
+    const articles = await foreignArticles(ctx, [...(items ?? []), ...(oneOffItems ?? [])])
     if (articles) return articles
   }
 
   // Period placeholders in the texts that will be in effect, and lines that
   // will periodisera, need a period_start in effect: a change may touch the
   // notes only.
-  const effectiveItems = items ?? current.items ?? []
+  const effectiveItems = [...(items ?? currentLines.items), ...(oneOffItems ?? currentLines.one_off_items)]
   const periodStart = fieldChanges.period_start !== undefined ? fieldChanges.period_start : current.period_start
   const periodProblem = periodPlaceholderProblem({
     notes: fieldChanges.notes !== undefined ? fieldChanges.notes : current.notes,
-    itemDescriptions: effectiveItems.map((item) => item.description as string | null | undefined),
+    itemDescriptions: effectiveItems.map((item) => item.description),
     periodStart,
   })
   if (periodProblem) {
@@ -502,6 +585,17 @@ export async function updateRecurringSchedule(
       accrualProblem,
       'A line has accrue_to_period but no period_start is in effect: set period_start, or drop accrue_to_period.',
     )
+  }
+  if (fieldChanges.period_start === null && current.period_start) {
+    const draftLine = await draftLineNeedsPeriod(supabase, companyId, current.items)
+    if (draftLine.error) return failed(draftLine.error)
+    if (draftLine.needed) {
+      return refused(
+        'period_start',
+        DRAFT_LINE_NEEDS_PERIOD_MESSAGE,
+        'A draft invoice of the schedule has a one-off line that needs period_start, and would leave it waiting without one if it is removed. First send the draft, or remove both the draft and the line (one_off_items).',
+      )
+    }
   }
 
   // A schedule that sends by itself needs the email of the customer it bills;
@@ -594,7 +688,6 @@ export async function updateRecurringSchedule(
   }
 
   if (dryRun) {
-    const currentItems = orderedItems(current)
     const currentPreview = {
       recurring_schedule_id: current.id,
       name: current.name,
@@ -613,26 +706,51 @@ export async function updateRecurringSchedule(
       default_dimensions: current.default_dimensions ?? {},
       next_run_date: current.next_run_date,
       end_date: current.end_date ?? null,
-      items: currentItems,
+      generated_count: current.generated_count,
+      ...currentLines,
     }
+    const articles = await articleNames(ctx, oneOffItems ? [...oneOffItems, ...currentLines.one_off_items] : [])
+    if (articles.error) return failed(articles.error)
+    const named = <T extends { article_id?: string | null }>(lines: T[]) =>
+      lines.map((line) => {
+        const name = articles.names.get(line.article_id ?? '')
+        return name ? { ...line, article_name: name } : line
+      })
     return {
       ok: true,
       dryRun: true,
       preview: {
-        current: currentPreview,
-        changes,
+        current: { ...currentPreview, one_off_items: named(currentLines.one_off_items), one_off_revision: revision },
+        changes: { ...changes, ...(oneOffItems ? { one_off_items: named(oneOffItems) } : {}) },
         proposed: {
           ...currentPreview,
           ...fieldChanges,
           ...(targetCustomerName !== undefined ? { customer_name: targetCustomerName } : {}),
           ...(updateRow.next_run_date !== undefined ? { next_run_date: updateRow.next_run_date } : {}),
           ...(items ? { items } : {}),
+          ...(oneOffItems ? { one_off_items: oneOffItems } : {}),
         },
       },
     }
   }
 
-  const result = await applyRecurringScheduleUpdate(supabase, { scheduleId, companyId, fields: updateRow, items, log: ctx.log })
+  const result = await applyRecurringScheduleUpdate(supabase, {
+    scheduleId,
+    companyId,
+    fields: updateRow,
+    items,
+    ...(oneOffItems
+      ? {
+          oneOff: {
+            items: oneOffItems,
+            replaces: waitingOneOffIds(current),
+            billed: billedOneOffIds(current),
+            lastRunAt: current.last_run_at ?? null,
+          },
+        }
+      : {}),
+    log: ctx.log,
+  })
   if (!result.ok) {
     if (result.stage !== 'header' && (!result.itemsRestored || !result.headerRestored)) {
       // The compensation did not apply in full: say the schedule may be half
@@ -651,7 +769,7 @@ export async function updateRecurringSchedule(
         details: { stage: result.stage, items_restored: result.itemsRestored, header_restored: result.headerRestored },
       }
     }
-    return failed(result.error)
+    return result.stage === 'one_off_changed' ? oneOffLinesChanged() : failed(result.error)
   }
 
   return {
@@ -662,6 +780,7 @@ export async function updateRecurringSchedule(
       updated_fields: Object.keys(updateRow),
       items_replaced: Boolean(items),
       ...(items ? { item_count: items.length } : {}),
+      ...(oneOffItems ? { one_off_item_count: oneOffItems.length } : {}),
       ...(updateRow.next_run_date !== undefined ? { next_run_date: updateRow.next_run_date as string } : {}),
     },
   }

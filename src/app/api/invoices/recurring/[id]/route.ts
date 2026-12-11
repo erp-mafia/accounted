@@ -6,8 +6,12 @@ import { periodPlaceholderProblem } from '@/lib/invoices/recurring-placeholders'
 import { accrualPeriodProblem } from '@/lib/invoices/recurring-accrual'
 import { applyRecurringScheduleUpdate } from '@/lib/invoices/apply-recurring-schedule-update'
 import {
+  DRAFT_LINE_NEEDS_PERIOD_MESSAGE,
   RECURRING_ARTICLE_INVALID_MESSAGE,
+  draftLineNeedsPeriod,
   findForeignRecurringArticleIds,
+  splitScheduleLines,
+  withTemplateItems,
 } from '@/lib/invoices/recurring-schedule-items'
 import {
   computeInitialRunDate,
@@ -36,7 +40,7 @@ export const GET = withRouteContext(
         { status: 404 },
       )
     }
-    return NextResponse.json({ data })
+    return NextResponse.json({ data: withTemplateItems(data) })
   },
 )
 
@@ -267,15 +271,24 @@ export const PATCH = withRouteContext(
           { status: 404 },
         )
       }
-      const storedItems = (stored.items as Array<{ description: string; accrue_to_period?: boolean }> | null) ?? []
-      const effectiveItems = items ?? storedItems
+      const storedItems = stored.items as Array<{ description: string; accrue_to_period?: boolean }> | null
+      const { template, oneOff } = splitScheduleLines(storedItems)
+      const effectiveItems = [...(items ?? template), ...oneOff]
       const periodStart = input.period_start !== undefined ? input.period_start : stored.period_start
-      const problem =
+      let problem =
         periodPlaceholderProblem({
           notes: input.notes !== undefined ? input.notes : stored.notes,
           itemDescriptions: effectiveItems.map((item) => item.description),
           periodStart,
         }) ?? accrualPeriodProblem({ items: effectiveItems, periodStart })
+      if (!problem && stored.period_start && !periodStart) {
+        const draftLine = await draftLineNeedsPeriod(supabase, companyId, storedItems)
+        if (draftLine.error) {
+          log.error('failed to read the drafts of the schedule', draftLine.error)
+          return errorResponse(draftLine.error, log, { requestId })
+        }
+        if (draftLine.needed) problem = DRAFT_LINE_NEEDS_PERIOD_MESSAGE
+      }
       if (problem) {
         return NextResponse.json(
           {
@@ -370,7 +383,7 @@ export const PATCH = withRouteContext(
       .eq('company_id', companyId)
       .single()
 
-    return NextResponse.json({ data: complete })
+    return NextResponse.json({ data: complete ? withTemplateItems(complete) : complete })
   },
   { requireWrite: true },
 )

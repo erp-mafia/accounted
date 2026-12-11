@@ -2900,30 +2900,33 @@ async function prepareBulkBookDimensions(
 /**
  * Resolve-don't-select for a recurring schedule's tags (prepareInput of
  * recurring-invoice-schedules.create and .update): a value in
- * default_dimensions or a line's dimensions may be a code or a name, and the
- * operation takes codes. A line whose bag comes out empty is staged without
- * one; an explicit {} default_dimensions on an update stays the replace that
- * clears every tag.
+ * default_dimensions or a line's dimensions (one_off_items included) may be a
+ * code or a name, and the operation takes codes. A line whose bag comes out
+ * empty is staged without one; an explicit {} default_dimensions on an update
+ * stays the replace that clears every tag.
  */
 async function prepareRecurringScheduleDimensions(
   args: Record<string, unknown>,
   { supabase, companyId }: { supabase: SupabaseClient; companyId: string },
 ): Promise<{ args: Record<string, unknown>; preview?: Record<string, unknown> }> {
-  const lines = Array.isArray(args.items) ? (args.items as unknown[]) : null
+  const lists = ['items', 'one_off_items'].filter((list) => Array.isArray(args[list]))
   const defaults = parseDimensionsArg(args.default_dimensions, 'default_dimensions')
-  const lineBags = (lines ?? []).map((line, i) =>
-    parseDimensionsArg((line as Record<string, unknown> | null)?.dimensions, `items[${i}].dimensions`),
+  const lineBags = lists.flatMap((list) =>
+    (args[list] as unknown[]).map((line, i) =>
+      parseDimensionsArg((line as Record<string, unknown> | null)?.dimensions, `${list}[${i}].dimensions`),
+    ),
   )
   if (!defaults && lineBags.every((bag) => bag === undefined)) return { args }
   const { bags, resolutions } = await resolveDimensionBags(supabase, companyId, [defaults, ...lineBags])
   const [resolvedDefaults, ...resolvedLines] = bags
   const prepared: Record<string, unknown> = { ...args }
   if (defaults) prepared.default_dimensions = resolvedDefaults
-  if (lines) {
-    prepared.items = lines.map((line, i) => {
+  let next = 0
+  for (const list of lists) {
+    prepared[list] = (args[list] as unknown[]).map((line) => {
+      const bag = resolvedLines[next++]
       if (typeof line !== 'object' || line === null) return line
       const { dimensions: _raw, ...rest } = line as Record<string, unknown>
-      const bag = resolvedLines[i]
       return bag && Object.keys(bag).length > 0 ? { ...rest, dimensions: bag } : rest
     })
   }

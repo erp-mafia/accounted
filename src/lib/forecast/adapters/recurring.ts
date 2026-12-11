@@ -9,12 +9,13 @@
  * The amount follows the cron's own rule (recurring-schedule-service.ts): the
  * line nets, VAT at the line's rate when the customer's VAT treatment admits
  * it and the customer's default otherwise, none when the company is not
- * VAT-registered. Text rows carry no amount. SEK schedules only (v1).
+ * VAT-registered. Text rows carry no amount, and one-off lines go on the next
+ * run alone. SEK schedules only (v1).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { computeLineNet, computeLineVat } from '@/lib/bookkeeping/invoice-line-amounts'
-import { isTextLine } from '@/lib/invoices/recurring-schedule-items'
+import { isTextLine, splitScheduleLines, type ScheduleLineMarks } from '@/lib/invoices/recurring-schedule-items'
 import { projectRunDates, runDateAfterEnd } from '@/lib/invoices/recurring-run-date'
 import { getArticleVatRateAdoptionSet, getVatRules } from '@/lib/invoices/vat-rules'
 import { roundOre } from '@/lib/money'
@@ -38,11 +39,11 @@ export interface RecurringScheduleRow {
     country: string | null
     services_supplied_abroad?: boolean | null
   } | null
-  items: Array<{ line_type?: string | null; quantity: number | string; unit_price: number | string; vat_rate: number | string | null }>
+  items: Array<ScheduleLineMarks & { line_type?: string | null; quantity: number | string; unit_price: number | string; vat_rate: number | string | null }>
 }
 
-/** The invoice total one run of the schedule creates. */
-export function recurringRunTotal(schedule: RecurringScheduleRow, vatRegistered: boolean): number {
+/** The invoice total one run of the schedule creates: the next run bills its one-off lines too. */
+export function recurringRunTotal(schedule: RecurringScheduleRow, vatRegistered: boolean, nextRun = false): number {
   const customer = schedule.customer
   if (!customer) return 0
   const rules = getVatRules(customer.customer_type, customer.vat_number_validated === true, customer.country, customer.services_supplied_abroad)
@@ -53,7 +54,8 @@ export function recurringRunTotal(schedule: RecurringScheduleRow, vatRegistered:
     customer.services_supplied_abroad,
   )
   let total = 0
-  for (const item of schedule.items) {
+  const { template, oneOff } = splitScheduleLines(schedule.items)
+  for (const item of nextRun ? [...template, ...oneOff] : template) {
     if (isTextLine(item)) continue
     const net = computeLineNet(Number(item.quantity), Number(item.unit_price))
     const stored = item.vat_rate == null ? null : Number(item.vat_rate)
@@ -76,11 +78,13 @@ export function recurringFlows(
       continue
     }
     const total = recurringRunTotal(s, vatRegistered)
-    if (total <= 0) continue
+    const nextTotal = recurringRunTotal(s, vatRegistered, true)
     // A run whose day passed is sent by the next cron tick: it is due from today.
     const runs = projectRunDates(s.next_run_date, s.day_of_month, Math.max(1, s.interval_months), 24)
-    for (const run of runs) {
+    for (const [index, run] of runs.entries()) {
       if (runDateAfterEnd(run, s.end_date)) break
+      const amount = index === 0 ? nextTotal : total
+      if (amount <= 0) continue
       const sent = run < window.today ? window.today : run
       const due = invoiceDueDate(sent, s.payment_terms_days)
       if (due > window.end) break
@@ -88,7 +92,7 @@ export function recurringFlows(
       flows.push({
         date: due,
         direction: 'in',
-        amount: total,
+        amount,
         kind: 'derived',
         source: 'recurring_invoice',
         estimate: false,
@@ -118,7 +122,7 @@ export async function loadRecurringSchedules(
     supabase
       .from('recurring_invoice_schedules')
       .select(
-        'id, name, day_of_month, interval_months, payment_terms_days, currency, next_run_date, end_date, customer:customers(name, customer_type, vat_number_validated, country, services_supplied_abroad), items:recurring_invoice_schedule_items(line_type, quantity, unit_price, vat_rate)',
+        'id, name, day_of_month, interval_months, payment_terms_days, currency, next_run_date, end_date, customer:customers(name, customer_type, vat_number_validated, country, services_supplied_abroad), items:recurring_invoice_schedule_items(*)',
       )
       .eq('company_id', companyId)
       .eq('status', 'active'),

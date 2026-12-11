@@ -549,6 +549,20 @@ describe('recurring invoices', () => {
     expect(r.caveats.map((c) => c.code)).toEqual(['FOREIGN_CURRENCY_SCHEDULES_LEFT_OUT'])
   })
 
+  it('counts the lines for the next invoice only on the next run, and one an invoice has billed on none', () => {
+    const oneOff = schedule({
+      items: [
+        { quantity: 2, unit_price: 500, vat_rate: 25 },
+        { quantity: 1, unit_price: 400, vat_rate: 25, one_off: true, one_off_invoice_id: null },
+        { quantity: 1, unit_price: 9999, vat_rate: 25, one_off: true, one_off_invoice_id: 'inv-1' },
+      ],
+    })
+    expect(recurringFlows([oneOff], true, WINDOW).flows.map((f) => [f.date, f.amount])).toEqual([
+      ['2026-12-01', 1750],
+      ['2026-12-31', 1250],
+    ])
+  })
+
   it('expects no run after the schedule\'s end date: a run on the end date still bills', () => {
     const r = recurringFlows([schedule({ end_date: '2026-11-01' })], true, WINDOW)
     expect(r.flows.map((f) => f.date)).toEqual(['2026-12-01'])
