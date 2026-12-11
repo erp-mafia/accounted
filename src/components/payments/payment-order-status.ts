@@ -23,6 +23,16 @@ export const PAYMENT_ORDER_STATUS_BADGE: Partial<Record<PaymentOrderStatus, Stat
   cancelled: 'secondary',
 }
 
+/**
+ * The status a Betalningar row reads as. A payment that waits at the bank
+ * unsigned with nobody in its signing (sign_again, beside which the row
+ * offers Signera igen) is not on its way: the bank pays nothing unsigned, so
+ * it reads as waiting for its signature and not as I betalning.
+ */
+export function listedStatus(order: { status: PaymentOrderStatus; sign_again?: boolean }): PaymentOrderStatus {
+  return order.sign_again ? 'awaiting_signature' : order.status
+}
+
 /** The Betalningar page sections, in reading order. */
 export type PaymentOrderSection = 'to_approve' | 'to_sign' | 'in_progress' | 'planned' | 'paid' | 'closed'
 

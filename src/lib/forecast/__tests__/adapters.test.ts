@@ -300,11 +300,30 @@ describe('payment queue and supplier invoices', () => {
     expect(skattekontoPaymentsInFlight(queue.skattekontoOrders, null, now)).toBe(700)
   })
 
-  it('reads with every order on its way what tells a payment a stopped signing kept at the bank: without it, the payment would count', async () => {
+  it('lets a skattekonto payment nobody signed at the bank pay nothing once its signing is old, as Hem counts it', () => {
+    const now = Date.parse('2026-10-28T10:00:00Z')
+    const unsigned = (id: string, minutes: number) =>
+      order({
+        id,
+        purpose: 'skattekonto',
+        status: 'submitted',
+        supplier_invoice_id: null,
+        amount: 7500,
+        provider_payment_id: `pay-${id}`,
+        batch_id: `signing-${id}`,
+        // The bank refused to start its BankID.
+        signing: { status: 'created', signing_started_at: null, created_at: new Date(now - minutes * 60_000).toISOString() },
+      })
+    const queue = paymentOrderFlows([unsigned('old', 18 * 60), unsigned('new', 5)], WINDOW, new Map(), now)
+    expect(queue.flows.map((f) => f.ref?.id)).toEqual(['new'])
+    expect(skattekontoPaymentsInFlight(queue.skattekontoOrders, null, now)).toBe(7500)
+  })
+
+  it('reads with every order on its way what tells a payment nobody signed at the bank: without it, the payment would count', async () => {
     const { supabase, findCalls } = createTableMockSupabase({ payment_orders: { data: [] } })
     await loadPaymentOrders(supabase as never, 'company-1', TODAY)
     const [live] = findCalls('payment_orders', 'select').map(([columns]) => String(columns))
-    for (const column of ['provider_payment_id', 'outcome_unknown_at', 'batch_id', 'signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at)']) {
+    for (const column of ['provider_payment_id', 'outcome_unknown_at', 'batch_id', 'signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at, created_at)']) {
       expect(live).toContain(column)
     }
   })

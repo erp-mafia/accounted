@@ -1433,7 +1433,7 @@ describe('listSkattekontoPaymentDue', () => {
       ['approved', 'submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted', 'executed'],
     ])
     expect(findCall('payment_orders', 'select')).toEqual([
-      'amount, status, requested_execution_date, executed_at, provider_payment_id, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at)',
+      'amount, status, requested_execution_date, executed_at, provider_payment_id, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at, created_at)',
     ])
   })
 
@@ -1473,6 +1473,35 @@ describe('listSkattekontoPaymentDue', () => {
           outcome_unknown_at: null,
           batch_id: 'signing-1',
           signing: { status: 'failed', signing_started_at: '2026-08-31T08:00:00Z' },
+        },
+      ],
+    })
+    enqueue({ data: company })
+    enqueue({ data: null })
+    const due = await listSkattekontoPaymentDue(supabase, COMPANY, TODAY)
+    expect(due).toMatchObject({ due: '2026-09-12', charge: 27500, balance: 20000, amount: 7500 })
+  })
+
+  it('asks again for the whole shortfall when the bank never let its payment be signed and nobody has signed it since: it is not on its way', async () => {
+    // Made for exactly the shortfall yesterday. The bank took the payment and
+    // refused to start its BankID, so the order stays submitted with its
+    // payment id in a signing nobody is in (isSignableAgain).
+    const yesterday = new Date(Date.now() - 18 * 60 * 60_000).toISOString()
+    enqueue({
+      data: [{ transaktionsdatum: '2026-09-12', forfallodatum: '2026-09-12', belopp_skatteverket: -27500 }],
+    })
+    enqueue(snapshot(20000))
+    enqueue({
+      data: [
+        {
+          amount: '7500.00',
+          status: 'submitted',
+          requested_execution_date: '2026-09-11',
+          executed_at: null,
+          provider_payment_id: 'pay-1',
+          outcome_unknown_at: null,
+          batch_id: 'signing-1',
+          signing: { status: 'created', signing_started_at: null, created_at: yesterday },
         },
       ],
     })
