@@ -201,7 +201,6 @@ import {
   expectedNumberSuffix,
   refundEntryPreview,
   sentDocumentKind,
-  stagedVoucherSeries,
 } from './invoice-stage-preview'
 import {
   describeRefundFailure,
@@ -932,7 +931,7 @@ import {
   type SkattekontoLedgerAccount,
 } from '@/lib/skatteverket/skattekonto-account'
 import { assertSkattekontoInBooks } from '@/lib/company/skattekonto-in-books'
-import { toEntryPreview, type EntryPreview } from '@/lib/bookkeeping/entry-preview'
+import { stagedVoucherSeries, toEntryPreview, type EntryPreview } from '@/lib/bookkeeping/entry-preview'
 import { agiReportingPeriod, formatAgiPeriodCompact, formatAgiPeriodDashed } from '@/lib/salary/agi/reporting-period'
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
 import { resolveUserEmail } from '@/lib/pending-operations/api-approval'

@@ -14,12 +14,18 @@
  * `originalAmounts`: a line that will store an amount in another currency
  * then says so, as the posted line does. The other dry runs answer as they
  * always have.
+ *
+ * A dry run whose series the approver cannot guess (a webshop booking: the
+ * store's payment method may name one) previews with
+ * toEntryPreviewWithSeries, which states it.
  */
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { withBankLegCurrency } from './bank-booking-context'
 import { isLedgerCurrency } from './currency-utils'
 import { validateBalance } from './engine'
 import { storedLineValues } from './line-balance'
-import type { CreateJournalEntryInput } from '@/types'
+import { resolveDefaultSeriesForSource, type VoucherSeriesMap } from './voucher-series-resolver'
+import type { CreateJournalEntryInput, JournalEntrySourceType } from '@/types'
 
 export interface EntryPreviewLine {
   account_number: string
@@ -47,6 +53,8 @@ export interface EntryPreview {
   total_credit: number
   balanced: boolean
   note: string
+  /** The verifikationsserie the verifikat will be numbered in. Only on a preview made with toEntryPreviewWithSeries. */
+  voucher_series?: string
 }
 
 export const ENTRY_PREVIEW_NOTE =
@@ -111,4 +119,42 @@ export function toEntryPreview(input: EntryPreviewInput, options: EntryPreviewOp
     balanced: balance.valid,
     note: ENTRY_PREVIEW_NOTE,
   }
+}
+
+/**
+ * The verifikationsserie the engine numbers a verifikat of this source type
+ * in when its caller names none, as createDraftEntry resolves it: the
+ * company's per-type setting through resolveDefaultSeriesForSource, 'A'
+ * without one. null when the setting could not be read, so a preview never
+ * states a series the verifikat may not get.
+ */
+export async function stagedVoucherSeries(
+  supabase: SupabaseClient,
+  companyId: string,
+  sourceType: JournalEntrySourceType,
+): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('company_settings')
+    .select('default_voucher_series_per_source_type')
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (error) return null
+  return resolveDefaultSeriesForSource(
+    data as { default_voucher_series_per_source_type?: VoucherSeriesMap | null } | null,
+    sourceType,
+  )
+}
+
+/**
+ * The preview with the verifikationsserie stated: the one the input names,
+ * else the engine's for the source type (stagedVoucherSeries). `input` is
+ * what the commit hands the engine, so both read the same series.
+ */
+export async function toEntryPreviewWithSeries(
+  supabase: SupabaseClient,
+  companyId: string,
+  input: EntryPreviewInput,
+): Promise<EntryPreview> {
+  const series = input.voucher_series || (await stagedVoucherSeries(supabase, companyId, input.source_type))
+  return { ...toEntryPreview(input), ...(series ? { voucher_series: series } : {}) }
 }

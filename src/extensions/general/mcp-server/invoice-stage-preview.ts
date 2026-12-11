@@ -26,7 +26,7 @@
  *     with a note.
  *   - mark paid, the series: the payment names the
  *     verifikationsserie the engine gives its source type
- *     (resolveDefaultSeriesForSource over the company's per-type setting),
+ *     (stagedVoucherSeries over the company's per-type setting),
  *     so the approver sees it before the verifikat is posted.
  *   - send by email, the addresses it goes to (the customer's, and the
  *     company's and the customer's fixed copies): a domain DNS says takes no
@@ -39,9 +39,9 @@ import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { booksInvoicesOnIssue } from '@/lib/bookkeeping/booking-mode'
 import { buildInvoiceCashLines, buildInvoicePaymentLines } from '@/lib/bookkeeping/invoice-entries'
+import { stagedVoucherSeries } from '@/lib/bookkeeping/entry-preview'
 import { carriedSekOf } from '@/lib/bookkeeping/ledger-carried-sek'
 import { resolveInvoicePaymentSourceType } from '@/lib/bookkeeping/propose-payment-lines'
-import { resolveDefaultSeriesForSource, type VoucherSeriesMap } from '@/lib/bookkeeping/voucher-series-resolver'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { dbError } from '@/lib/errors/db-error'
 import { RECIPIENT_DOMAIN_TIMEOUT_MS, checkRecipientDomain, recipientDomainOf } from '@/lib/email/recipient-domain'
@@ -64,7 +64,6 @@ import type {
   DeductionType,
   Invoice,
   InvoiceItem,
-  JournalEntrySourceType,
   VatTreatment,
 } from '@/types'
 import { stagedTitle, type StagedTitle } from '@/lib/pending-operations/staged-title'
@@ -141,30 +140,6 @@ function entryPreviewOf(lines: CreateJournalEntryLineInput[]): NonNullable<MarkP
     total_debit: roundOre(previewLines.reduce((sum, l) => sum + l.debit_amount, 0)),
     total_credit: roundOre(previewLines.reduce((sum, l) => sum + l.credit_amount, 0)),
   }
-}
-
-/**
- * The verifikationsserie the engine numbers a verifikat of this source type
- * in when its caller names none, as createDraftEntry resolves it: the
- * company's per-type setting through resolveDefaultSeriesForSource, 'A'
- * without one. null when the setting could not be read, so a preview never
- * states a series the verifikat may not get.
- */
-export async function stagedVoucherSeries(
-  supabase: SupabaseClient,
-  companyId: string,
-  sourceType: JournalEntrySourceType,
-): Promise<string | null> {
-  const { data, error } = await supabase
-    .from('company_settings')
-    .select('default_voucher_series_per_source_type')
-    .eq('company_id', companyId)
-    .maybeSingle()
-  if (error) return null
-  return resolveDefaultSeriesForSource(
-    data as { default_voucher_series_per_source_type?: VoucherSeriesMap | null } | null,
-    sourceType,
-  )
 }
 
 /** "debit 1930 / credit 3001, 2611": the accounts an entry touches, read off its lines. */

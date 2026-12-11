@@ -166,6 +166,24 @@ describe('the generic approval card', () => {
     expect(html).toMatch(/Serie<\/[a-z]+>.*?>C</)
   })
 
+  it('names the series a webshop booking states, beside the date and text of its verifikat', () => {
+    const journal_entry = {
+      entry_date: '2026-10-14',
+      description: 'Dagsförsäljning 2026-10-14 Butiken (shopify_payments)',
+      lines: [
+        { account_number: '1686', debit_amount: 125, credit_amount: 0, line_description: null },
+        { account_number: '3001', debit_amount: 0, credit_amount: 100, line_description: null },
+        { account_number: '2611', debit_amount: 0, credit_amount: 25, line_description: null },
+      ],
+      total_debit: 125,
+      total_credit: 125,
+    }
+    const html = render('book_webshop_day', { journal_entry: { ...journal_entry, voucher_series: 'O' } })
+    expect(html).toContain('2026-10-14')
+    expect(html).toMatch(/Serie<\/[a-z]+>.*?>O</)
+    expect(render('book_webshop_day', { journal_entry })).not.toContain('Serie')
+  })
+
   it('says there is no detailed preview rather than showing an empty box', () => {
     const html = render('some_operation', { some_new_field: 'internal', id: '44444444-4444-4444-8444-444444444444' })
     expect(html).toContain('Förslaget har ingen detaljerad förhandsvisning')
