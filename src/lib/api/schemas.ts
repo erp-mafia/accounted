@@ -83,6 +83,7 @@ import {
   validateExtraTax,
 } from '@/lib/salary/extra-tax'
 import { VACATION_DAYS_MINIMUM, vacationDaysBelowMinimum } from '@/lib/salary/employee-update-rules'
+import { AGI_TEXT50_MAX, AGI_TEXT50_PATTERN, workplaceAnswerIssue } from '@/lib/salary/agi/workplace'
 import { SalaryCalculationPolicySchema } from '@/lib/salary/calculation-policy'
 import {
   RECURRING_LINE_ITEM_TYPES,
@@ -5625,6 +5626,14 @@ export const UpdateSalaryPayTypeSchema = z.object({
 })
 
 // Base employee object (no refinements, safe for .partial())
+/** AGI TEXT50 (fält 245, 246): 1 to 50 characters, not only spaces, no < or >. */
+const WorkplaceTextSchema = z
+  .string()
+  .trim()
+  .min(1, 'Ange adressen eller lämna fältet tomt')
+  .max(AGI_TEXT50_MAX, 'Högst 50 tecken (arbetsgivardeklarationens gräns)')
+  .regex(AGI_TEXT50_PATTERN, 'Adressen får inte innehålla < eller >')
+
 const EmployeeSchemaBase = z.object({
   first_name: z.string().min(1).max(200),
   last_name: z.string().min(1).max(200),
@@ -5699,9 +5708,22 @@ const EmployeeSchemaBase = z.object({
   // Dimensions PR8: bag applied to the employee's P&L cost lines when a
   // salary run is booked. {} clears (the UI always sends the field).
   default_dimensions: DimensionsBagSchema.optional(),
+  // Arbetsplatsens adress (AGI fält 245 and 246; SFL 26 kap. 19 a § första
+  // stycket 7; migration 20261211104417): the street and ort of the
+  // employee's one tjänsteställe, both or neither (kontroller S_186, S_187),
+  // TEXT50. workplace_several: several tjänsteställen, so no address. Which
+  // is the employer's to say; neither is "not answered".
+  workplace_street: WorkplaceTextSchema.optional(),
+  workplace_city: WorkplaceTextSchema.optional(),
+  workplace_several: z.boolean().default(false),
+  // Arbetsställenummer (AGI fält 060, from SCB): for an employer with more
+  // than one arbetsställe.
+  arbetsstallenummer: z.number().int('Arbetsställenumret är ett heltal').min(0).max(99999, 'Arbetsställenumret är högst 99999').optional(),
 })
 
 export const CreateEmployeeSchema = EmployeeSchemaBase.superRefine((data, ctx) => {
+  const workplaceIssue = workplaceAnswerIssue(data)
+  if (workplaceIssue) ctx.addIssue({ code: z.ZodIssueCode.custom, ...workplaceIssue })
   // Salary amount required based on salary_type
   if (data.salary_type === 'monthly' && (data.monthly_salary === undefined || data.monthly_salary === null || data.monthly_salary <= 0)) {
     ctx.addIssue({
@@ -5821,6 +5843,10 @@ export const CreateEmployeeSchema = EmployeeSchemaBase.superRefine((data, ctx) =
 // checked by every door through lib/salary/employee-update-rules.ts.
 const EmployeeSchemaPatchBase = EmployeeSchemaBase.extend({
   employee_number: EmployeeSchemaBase.shape.employee_number.nullable(),
+  workplace_street: EmployeeSchemaBase.shape.workplace_street.nullable(),
+  workplace_city: EmployeeSchemaBase.shape.workplace_city.nullable(),
+  workplace_several: z.boolean(),
+  arbetsstallenummer: EmployeeSchemaBase.shape.arbetsstallenummer.nullable(),
   employment_end: EmployeeSchemaBase.shape.employment_end.nullable(),
   monthly_salary: EmployeeSchemaBase.shape.monthly_salary.nullable(),
   hourly_rate: EmployeeSchemaBase.shape.hourly_rate.nullable(),

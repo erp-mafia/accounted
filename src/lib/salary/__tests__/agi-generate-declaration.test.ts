@@ -2770,3 +2770,48 @@ describe("generateAgiDeclaration: a filed month's rättelse carries no frånvaro
     expect(findCall('agi_declarations', 'insert')).toEqual([expect.objectContaining({ xml_content: result.xml })])
   })
 })
+
+describe('generateAgiDeclaration: where the employee works (fält 245, 246, 060)', () => {
+  const WORKING_AT = {
+    ...REGULAR_ROW,
+    employee: { ...REGULAR_ROW.employee, workplace_street: 'Storgatan 1', workplace_city: 'Sundsvall', workplace_several: false, arbetsstallenummer: 4711 },
+  }
+
+  it('states the tjänsteställe the employer answered on the individuppgift', async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueHappyPath(enqueueMany, [WORKING_AT])
+    const result = await generateAgiDeclaration({ supabase: supabase as never, ...ARGS })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const iu = iuBlockFor(result.xml, '199001011234')
+    expect(iu).toContain('<gem:ArbetsplatsensGatuadress faltkod="245">Storgatan 1</gem:ArbetsplatsensGatuadress>')
+    expect(iu).toContain('<gem:ArbetsplatsensOrt faltkod="246">Sundsvall</gem:ArbetsplatsensOrt>')
+    expect(iu).toContain('<gem:Arbetsstallenummer faltkod="060">4711</gem:Arbetsstallenummer>')
+    expect(String(findCall('salary_run_employees', 'select')?.[0])).toContain('workplace_street')
+  })
+
+  it('reads the roster without the columns before their migration (42703), with nothing stated', async () => {
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: RUN },
+      { data: COMPANY },
+      { data: SETTINGS },
+      { data: PROFILE },
+      { data: null, error: { code: '42703', message: 'column employees_1.workplace_street does not exist' } },
+      { data: [REGULAR_ROW] },
+      { data: [] }, // salary_absence_days
+      { data: [] }, // salary_absence_days: late days carried to the run
+      { data: null }, // agi_declarations maybeSingle
+      { data: [] }, // salary_runs: no other live run paid out in the month
+      { data: { id: 'agi-1' } }, // agi_declarations insert
+      { data: null }, // salary_runs update
+    ])
+    const result = await generateAgiDeclaration({ supabase: supabase as never, ...ARGS })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.xml).not.toMatch(/Arbetsplatsens|Arbetsstallenummer/)
+    const rosterReads = findCalls('salary_run_employees', 'select').map((args) => String(args[0]))
+    expect(rosterReads).toHaveLength(2)
+    expect(rosterReads[1]).not.toContain('workplace_street')
+  })
+})

@@ -193,3 +193,26 @@ describe('AGIKontrolleraIUSchema: an F-skatt payee\'s IU in FK123-FK128 (#91)', 
     expect(parsed.error.issues[0].code).toBe('unrecognized_keys')
   })
 })
+
+describe('AGIKontrolleraIUSchema: where the employee works (FK245, FK246, FK060)', () => {
+  it('takes the arbetsplats street and ort together, and an arbetsställenummer', () => {
+    expect(
+      AGIKontrolleraIUSchema.safeParse({ ...IU, arbetsplatsensGatuadress: 'Storgatan 1', arbetsplatsensOrt: 'Sundsvall', arbetsstallenummer: 4711 }).success,
+    ).toBe(true)
+  })
+
+  it('refuses one without the other (kontroll S_186, S_187)', () => {
+    for (const half of [{ arbetsplatsensGatuadress: 'Storgatan 1' }, { arbetsplatsensOrt: 'Sundsvall' }]) {
+      const parsed = AGIKontrolleraIUSchema.safeParse({ ...IU, ...half })
+      expect(parsed.success).toBe(false)
+      if (parsed.success) return
+      expect(parsed.error.issues[0].message).toContain('S_186')
+    }
+  })
+
+  it('holds the address to TEXT50 and the number to 0-99999', () => {
+    expect(AGIKontrolleraIUSchema.safeParse({ ...IU, arbetsplatsensGatuadress: 'x'.repeat(51), arbetsplatsensOrt: 'Sundsvall' }).success).toBe(false)
+    expect(AGIKontrolleraIUSchema.safeParse({ ...IU, arbetsplatsensGatuadress: '<a>', arbetsplatsensOrt: 'Sundsvall' }).success).toBe(false)
+    expect(AGIKontrolleraIUSchema.safeParse({ ...IU, arbetsstallenummer: 100000 }).success).toBe(false)
+  })
+})
