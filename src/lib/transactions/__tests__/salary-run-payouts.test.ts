@@ -178,6 +178,23 @@ describe('findSalaryRunPayouts', () => {
       expect(mock.supabase.from).not.toHaveBeenCalledWith('payment_orders')
     })
 
+    it("keeps a booked run's link when the payments cannot be read", async () => {
+      const september = { ...paidRun, id: 'run-09', period_month: 9 }
+      mock.enqueueMany([
+        { data: [run, september] },
+        { data: [entry] },
+        { data: [netLeg] },
+        { data: [] },
+        { data: [] },
+        { data: [{ id: 'ca-1930', ledger_account: '1930' }] },
+        { error: { message: 'boom' } }, // payment_orders
+      ])
+      const { links, to_book } = await findSalaryRunPayouts(supabase, COMPANY, [payout(), payout({ id: 'other', amount: -100 })])
+      expect(mock.supabase.from).toHaveBeenCalledWith('payment_orders')
+      expect([...links.keys()]).toEqual(['tx-pay'])
+      expect(to_book.size).toBe(0)
+    })
+
     it('is offered the link instead once the run is booked', async () => {
       bookedRunReads(mock)
       const { links, to_book } = await findSalaryRunPayouts(supabase, COMPANY, [payout()])

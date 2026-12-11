@@ -13,8 +13,9 @@
  * refusal.
  *
  * A run paid through the bank and not booked yet has no verifikat to link:
- * its row leads to the run, which is booked there, and the link is offered
- * after that. Such a row is known by the run's own bank payment
+ * its row leads to the run, which is booked there first. After that the row
+ * is offered the link, when it pays the run's whole net pay (one of several
+ * employees' rows does not). Such a row is known by the run's own bank payment
  * (payment_orders), since its text may name nobody.
  *
  * Proposals only, read only, and only for salary runs: a run's verifikat is
@@ -29,10 +30,14 @@ import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { debitInExecutionWindow } from '@/lib/dates/debit-window'
 import { addDaysIso } from '@/lib/dates/iso'
+import { toError } from '@/lib/errors/to-error'
+import { createLogger } from '@/lib/logger'
 import { equalOre } from '@/lib/money'
 import type { PaymentOrderRow } from '@/lib/payments/orders/types'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { Transaction } from '@/types'
+
+const log = createLogger('salary-run-payouts')
 
 /** The window, in days either side, a payout may sit from the run's payment date. */
 export const SALARY_PAYOUT_WINDOW_DAYS = 7
@@ -155,7 +160,13 @@ export async function findSalaryRunPayouts(
   }
 
   const links = await findBookedRunPayouts(supabase, companyId, asked, runs)
-  const to_book = await findRunsToBook(supabase, companyId, asked.filter((tx) => !links.has(tx.id)), runs)
+  // The links stand on their own: a failed read of the payments costs only to_book.
+  const to_book = await findRunsToBook(supabase, companyId, asked.filter((tx) => !links.has(tx.id)), runs).catch(
+    (err: unknown) => {
+      log.warn('salary payments read failed; the links stand', { error: toError(err).message })
+      return new Map<string, SalaryRunToBook>()
+    },
+  )
   return { links, to_book, without_run }
 }
 

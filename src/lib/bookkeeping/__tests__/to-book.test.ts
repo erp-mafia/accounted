@@ -282,9 +282,10 @@ describe('a bank row the product already has a match for', () => {
     expect(pickToBookSuggestion('x', { ...everything, invoices: new Map(), supplierInvoices: new Map() })?.kind).toBe('rot_rut')
     const { salary, salaryToBook, vouchers, ledger } = everything
     expect(pickToBookSuggestion('x', { salary, salaryToBook, vouchers, ledger })?.kind).toBe('salary')
-    expect(pickToBookSuggestion('x', { salaryToBook, vouchers, ledger })?.kind).toBe('salary_to_book')
-    expect(pickToBookSuggestion('x', { vouchers: everything.vouchers, ledger: everything.ledger })?.kind).toBe('voucher')
-    expect(pickToBookSuggestion('x', { ledger: everything.ledger })?.kind).toBe('ledger')
+    // A verifikat that explains the row may be the salary booked by hand: it goes before the run to book.
+    expect(pickToBookSuggestion('x', { salaryToBook, vouchers, ledger })?.kind).toBe('voucher')
+    expect(pickToBookSuggestion('x', { salaryToBook, ledger })?.kind).toBe('ledger')
+    expect(pickToBookSuggestion('x', { salaryToBook })?.kind).toBe('salary_to_book')
     expect(pickToBookSuggestion('other', everything)).toBeNull()
     expect(pickToBookSuggestion('x', {})).toBeNull()
   })

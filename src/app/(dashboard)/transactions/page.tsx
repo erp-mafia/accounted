@@ -375,10 +375,11 @@ export default function TransactionsPage() {
   const salaryPayoutFor = (tx: TransactionWithInvoice): SalaryRunPayout | undefined =>
     tx.journal_entry_id ? undefined : salaryPayouts[tx.id]
   // The rows that pay a salary run nobody has booked yet: the run is booked
-  // first, then the row is matched to its verifikat.
+  // first, then the row is matched to its verifikat. Not a row a verifikat is
+  // suggested for: that may be the salary, booked by hand.
   const [salaryRunsToBook, setSalaryRunsToBook] = useState<Record<string, SalaryRunToBook>>({})
   const salaryRunToBookFor = (tx: TransactionWithInvoice): SalaryRunToBook | undefined =>
-    tx.journal_entry_id ? undefined : salaryRunsToBook[tx.id]
+    tx.journal_entry_id || tx.potential_voucher ? undefined : salaryRunsToBook[tx.id]
   const openSalaryRun = (run: SalaryRunToBook) => router.push(salaryRunHref(run))
   // The company's one-click switch, read with the proposals. Until it has
   // arrived no row books without its review.

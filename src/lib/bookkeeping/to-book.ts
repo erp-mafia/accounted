@@ -155,8 +155,10 @@ export interface ToBookSuggestionSources {
 /**
  * The one suggestion a bank row shows. The order is the one Bankrader's row
  * uses for its button: an invoice before a ROT/RUT payout before an utlägg
- * repayment before a salary run (booked before one to book), then the
- * verifikat suggestions.
+ * repayment before a booked salary run, then the verifikat suggestions. A
+ * salary run to book comes last: a verifikat that already explains the row
+ * may be that salary, booked by hand, and booking the run as well would
+ * count it twice.
  */
 export function pickToBookSuggestion(transactionId: string, found: ToBookSuggestionSources): ToBookSuggestion | null {
   const invoice = found.invoices?.get(transactionId)
@@ -168,11 +170,11 @@ export function pickToBookSuggestion(transactionId: string, found: ToBookSuggest
   if (payout) return { kind: 'expense_payout', name: payout.name }
   const salary = found.salary?.get(transactionId)
   if (salary) return { kind: 'salary', journalEntryId: salary.journalEntryId, period: salary.period }
-  const salaryToBook = found.salaryToBook?.get(transactionId)
-  if (salaryToBook) return { kind: 'salary_to_book', href: salaryToBook.href, period: salaryToBook.period }
   const voucher = found.vouchers?.get(transactionId)
   if (voucher) return { kind: 'voucher', journalEntryId: voucher.journalEntryId, voucher: voucher.voucher }
   if (found.ledger?.has(transactionId)) return { kind: 'ledger' }
+  const salaryToBook = found.salaryToBook?.get(transactionId)
+  if (salaryToBook) return { kind: 'salary_to_book', href: salaryToBook.href, period: salaryToBook.period }
   return null
 }
 
