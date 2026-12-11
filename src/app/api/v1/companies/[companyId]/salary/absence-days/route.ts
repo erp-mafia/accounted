@@ -34,7 +34,13 @@ const ListFilters = z.object({
   to: saneIsoDateSchema.optional().describe('YYYY-MM-DD. Only days on or before this date.'),
 })
 
-const ListQuery = ListFilters.extend({ ...PaginationQueryShape, ...UpdatedSinceQueryShape })
+const ListQuery = ListFilters.extend({
+  ...PaginationQueryShape,
+  // The shared description says to match a returned row by its id; a day removed and registered again has a new one.
+  updated_since: UpdatedSinceQueryShape.updated_since.describe(
+    'ISO 8601 timestamp. Return only days added or changed at or after it, ordered by updated_at then id (oldest change first) instead of the default order. Store the updated_at of the last row you received and pass it back minus a safety margin of a few minutes, and replace the copy you hold of each returned day by its employee_id, absence_date and absence_type.',
+  ),
+})
 
 /** What a request must satisfy: the documented filters, and a period that is not backwards. */
 const ListRequest = ListFilters.refine((v) => !v.from || !v.to || v.from <= v.to, {
@@ -56,6 +62,7 @@ registerEndpoint({
   pitfalls: [
     'A removed day does not appear in ?updated_since: its row is gone. Read a period (?from and ?to, without updated_since) to the last page now and then, and drop every day you hold in it that was not returned. A day whose absence type was changed is one day removed and one added.',
     'A day is identified by employee_id, absence_date and absence_type: one date can carry several rows with different types (e.g. half-day sick + half-day vab).',
+    'Vacation is not an absence type: vacation days are lines on the payslip and never appear here, so a day that is not in the list does not mean the employee works.',
     'Days of inactive employees are included.',
   ],
   example: {

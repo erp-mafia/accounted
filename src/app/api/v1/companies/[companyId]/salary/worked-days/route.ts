@@ -32,7 +32,13 @@ const ListFilters = z.object({
   to: saneIsoDateSchema.optional().describe('YYYY-MM-DD. Only days on or before this date.'),
 })
 
-const ListQuery = ListFilters.extend({ ...PaginationQueryShape, ...UpdatedSinceQueryShape })
+const ListQuery = ListFilters.extend({
+  ...PaginationQueryShape,
+  // The shared description says to match a returned row by its id; a worked day keeps its date, not its id.
+  updated_since: UpdatedSinceQueryShape.updated_since.describe(
+    'ISO 8601 timestamp. Return only days added or changed at or after it, ordered by updated_at then id (oldest change first) instead of the default order. Store the updated_at of the last row you received and pass it back minus a safety margin of a few minutes, and replace the copy you hold of each returned day by its employee_id and work_date.',
+  ),
+})
 
 /** What a request must satisfy: the documented filters, and a period that is not backwards. */
 const ListRequest = ListFilters.refine((v) => !v.from || !v.to || v.from <= v.to, {

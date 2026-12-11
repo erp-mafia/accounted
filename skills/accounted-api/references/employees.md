@@ -2277,6 +2277,7 @@ Returns per-day absence rows (sick, vab, parental, ...) for all employees, each 
 **Pitfalls:**
 - A removed day does not appear in ?updated_since: its row is gone. Read a period (?from and ?to, without updated_since) to the last page now and then, and drop every day you hold in it that was not returned. A day whose absence type was changed is one day removed and one added.
 - A day is identified by employee_id, absence_date and absence_type: one date can carry several rows with different types (e.g. half-day sick + half-day vab).
+- Vacation is not an absence type: vacation days are lines on the payslip and never appear here, so a day that is not in the list does not mean the employee works.
 - Days of inactive employees are included.
 
 | Parameter | In | Type | Required | Notes |
@@ -2288,7 +2289,7 @@ Returns per-day absence rows (sick, vab, parental, ...) for all employees, each 
 | `to` | query | `string` | no | YYYY-MM-DD. Only days on or before this date. |
 | `cursor` | query | `string` | no | Opaque cursor from the previous page's meta.next_cursor. Omit for the first page. |
 | `limit` | query | `number` | no | Page size, 1-100 (default 50). Larger values are clamped to 100. |
-| `updated_since` | query | `string` | no | ISO 8601 timestamp. Return only rows created or changed at or after it, ordered by updated_at then id (oldest change first) instead of the default order. Store the updated_at of the last row you received and pass it back minus a safety margin of a few minutes, and replace the copy you hold of each returned row by its id: a row returned again inside the margin can carry the same updated_at with newer embedded data, such as invoice lines written just after the invoice. |
+| `updated_since` | query | `string` | no | ISO 8601 timestamp. Return only days added or changed at or after it, ordered by updated_at then id (oldest change first) instead of the default order. Store the updated_at of the last row you received and pass it back minus a safety margin of a few minutes, and replace the copy you hold of each returned day by its employee_id, absence_date and absence_type. |
 
 Response `200`:
 ```ts
@@ -3449,7 +3450,7 @@ Returns the per-day worked-hours rows (tidrapport) for all employees, each with 
 | `to` | query | `string` | no | YYYY-MM-DD. Only days on or before this date. |
 | `cursor` | query | `string` | no | Opaque cursor from the previous page's meta.next_cursor. Omit for the first page. |
 | `limit` | query | `number` | no | Page size, 1-100 (default 50). Larger values are clamped to 100. |
-| `updated_since` | query | `string` | no | ISO 8601 timestamp. Return only rows created or changed at or after it, ordered by updated_at then id (oldest change first) instead of the default order. Store the updated_at of the last row you received and pass it back minus a safety margin of a few minutes, and replace the copy you hold of each returned row by its id: a row returned again inside the margin can carry the same updated_at with newer embedded data, such as invoice lines written just after the invoice. |
+| `updated_since` | query | `string` | no | ISO 8601 timestamp. Return only days added or changed at or after it, ordered by updated_at then id (oldest change first) instead of the default order. Store the updated_at of the last row you received and pass it back minus a safety margin of a few minutes, and replace the copy you hold of each returned day by its employee_id and work_date. |
 
 Response `200`:
 ```ts

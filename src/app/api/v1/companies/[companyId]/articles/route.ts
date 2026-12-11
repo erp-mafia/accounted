@@ -165,16 +165,16 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/articles',
   summary: 'Create an article (artikel).',
   description:
-    'Adds one article to the article register. Requires Idempotency-Key (UUID). Supports ?dry_run=true for input validation without committing: the preview is the would-be article with id and timestamps null, and article_number null unless you send one. Only name and price_excl_vat are required; the rest defaults to type tjanst, unit st, vat_rate 25 and currency SEK, and the article number is assigned when you send none.',
+    'Adds one article to the article register. Requires Idempotency-Key (UUID). Supports ?dry_run=true for input validation without committing: the preview is the would-be article with id and timestamps null, and article_number null unless you send one. Only name and price_excl_vat are required; the rest defaults to type tjanst, unit st, vat_rate 25 and currency SEK, and the article number is assigned when you send none. If assigning it fails, the article is still created and answers article_number null.',
   useWhen:
     'A connected system sells something that is not in the article register yet and needs an article_id to put on invoice lines.',
   doNotUseFor:
     'Changing or deactivating an article (in the app, or over MCP). Putting an article on an invoice (POST …/invoices with items[].article_id).',
   pitfalls: [
     'Idempotency-Key is mandatory: calls without it return 400 VALIDATION_ERROR.',
-    'Read the register first (GET …/articles?include_inactive=true): two articles may share a name, only article_number is unique. A number already taken answers 409 ARTICLE_DUPLICATE_NUMBER on the create; the dry run does not check it.',
+    'Read the register first (GET …/articles?include_inactive=true, scope invoices:read): two articles may share a name, only article_number is unique. A number already taken answers 409 ARTICLE_DUPLICATE_NUMBER on the create; the dry run does not check it.',
     'price_excl_vat always excludes VAT, and is in the article\'s own currency.',
-    'revenue_account is optional: without it the account follows the VAT treatment of the invoice. An account of class 1-3 that is not active in the chart answers 400 ACCOUNTS_NOT_IN_CHART; any other account 400 ARTICLE_REVENUE_ACCOUNT_INVALID.',
+    'revenue_account is optional: without it the account follows the VAT treatment of the invoice. An account of class 1-3 that is not active in the chart answers 400 ACCOUNTS_NOT_IN_CHART; a number of class 1-3 that is neither in the chart nor in BAS answers 400 ARTICLE_REVENUE_ACCOUNT_INVALID; anything that is not a four-digit account of class 1-3 is a 400 VALIDATION_ERROR.',
     'housework_type takes a ROT/RUT arbetstypskod (e.g. BYGG, STAD), a grön teknik installation type, or bare ROT or RUT; any other value is a 400.',
   ],
   example: {
@@ -189,7 +189,7 @@ registerEndpoint({
     response: {
       data: {
         id: '0e9c…',
-        article_number: 'A-0002',
+        article_number: '2',
         name: 'Hemstädning',
         name_en: null,
         type: 'tjanst',
