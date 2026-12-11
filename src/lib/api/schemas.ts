@@ -146,6 +146,7 @@ import {
   mentionsPeriodPlaceholder,
   PERIOD_PLACEHOLDER_REQUIRES_START_MESSAGE,
 } from '@/lib/invoices/recurring-placeholders'
+import { accrualPeriodProblem } from '@/lib/invoices/recurring-accrual'
 import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
 import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-quantity'
 import { amountOnlyIssueField, amountOnlyLineIssue, AMOUNT_ONLY_LINE_MESSAGES } from '@/lib/invoices/amount-only-line'
@@ -1372,8 +1373,21 @@ export const RecurringScheduleItemSchema = z
     // belongs to the company; the spawn copies it onto the invoice line with
     // the article's number and revenue account. Ignored on text rows.
     article_id: uuid.nullable().optional(),
+    // Every generated invoice periodiserar this line to the billing period
+    // it covers: the schedule's period_start and interval_months
+    // (lib/invoices/recurring-accrual.ts).
+    accrue_to_period: z.boolean().optional(),
   })
   .superRefine((item, ctx) => {
+    if (item.accrue_to_period) {
+      for (const refusal of invoiceLineAccrualRefusals(item)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['accrue_to_period'],
+          message: ACCRUAL_LINE_REFUSAL_MESSAGES[refusal],
+        })
+      }
+    }
     if (item.line_type === 'text') return
     if (item.description.trim().length === 0) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['description'], message: 'Item description is required' })
@@ -1449,6 +1463,10 @@ export function refineCreateRecurringSchedule(
       path: ['period_start'],
       message: PERIOD_PLACEHOLDER_REQUIRES_START_MESSAGE,
     })
+  }
+  const accrualProblem = accrualPeriodProblem({ items: data.items, periodStart: data.period_start })
+  if (accrualProblem) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['period_start'], message: accrualProblem })
   }
 }
 

@@ -3,6 +3,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { UpdateRecurringScheduleSchema } from '@/lib/api/schemas'
 import { periodPlaceholderProblem } from '@/lib/invoices/recurring-placeholders'
+import { accrualPeriodProblem } from '@/lib/invoices/recurring-accrual'
 import { applyRecurringScheduleUpdate } from '@/lib/invoices/apply-recurring-schedule-update'
 import {
   RECURRING_ARTICLE_INVALID_MESSAGE,
@@ -249,13 +250,14 @@ export const PATCH = withRouteContext(
       }
     }
 
-    // Period placeholders ({periodstart} ...) need a period_start in effect
-    // after this update. A partial update may only touch notes, so merge
-    // with the stored row before deciding.
+    // Period placeholders ({periodstart} ...) and lines with
+    // accrue_to_period need a period_start in effect after this update. A
+    // partial update may only touch notes, so merge with the stored row
+    // before deciding.
     if (items !== undefined || input.notes !== undefined || input.period_start !== undefined) {
       const { data: stored } = await supabase
         .from('recurring_invoice_schedules')
-        .select('notes, period_start, items:recurring_invoice_schedule_items(description)')
+        .select('notes, period_start, items:recurring_invoice_schedule_items(*)')
         .eq('id', id)
         .eq('company_id', companyId)
         .maybeSingle()
@@ -265,12 +267,15 @@ export const PATCH = withRouteContext(
           { status: 404 },
         )
       }
-      const storedItems = (stored.items as Array<{ description: string }> | null) ?? []
-      const problem = periodPlaceholderProblem({
-        notes: input.notes !== undefined ? input.notes : stored.notes,
-        itemDescriptions: (items ?? storedItems).map((item) => item.description),
-        periodStart: input.period_start !== undefined ? input.period_start : stored.period_start,
-      })
+      const storedItems = (stored.items as Array<{ description: string; accrue_to_period?: boolean }> | null) ?? []
+      const effectiveItems = items ?? storedItems
+      const periodStart = input.period_start !== undefined ? input.period_start : stored.period_start
+      const problem =
+        periodPlaceholderProblem({
+          notes: input.notes !== undefined ? input.notes : stored.notes,
+          itemDescriptions: effectiveItems.map((item) => item.description),
+          periodStart,
+        }) ?? accrualPeriodProblem({ items: effectiveItems, periodStart })
       if (problem) {
         return NextResponse.json(
           {
