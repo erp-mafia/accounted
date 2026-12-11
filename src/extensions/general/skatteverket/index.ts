@@ -2473,51 +2473,48 @@ export const skatteverketExtension: Extension = {
         const includeIgnored =
           includeIgnoredParam === '1' || includeIgnoredParam === 'true'
 
-        // Paged, id as the unique tiebreaker: past 1,000 rows the oldest
-        // fell out of every bucket.
+        // Read at once, none needs another:
+        //   * the rows, paged with id as the unique tiebreaker: past 1,000
+        //     rows the oldest fell out of every bucket;
+        //   * whether the books run the skattekonto at all
+        //     (lib/company/skattekonto-in-books.ts). Outside them the rows
+        //     are shown as they stand at Skatteverket: no row is work, so no
+        //     booking or match suggestion and no opening balance to read;
+        //   * the skattekonto's ledger account (1630, or 2012 for an enskild
+        //     firma that runs it there): the suggestions below and the
+        //     page's labels use it.
         let rows: StoredSkattekontoTransaction[]
+        let inBooks: boolean
+        let skattekontoAccount: SkattekontoLedgerAccount
         try {
-          rows = await fetchAllRows<StoredSkattekontoTransaction>(({ from: rangeFrom, to: rangeTo }) => {
-            let query = ctx.supabase
-              .from('skattekonto_transactions')
-              .select('*')
-              .eq('company_id', ctx.companyId)
-              .order('transaktionsdatum', { ascending: false })
-              .order('id', { ascending: true })
+          ;[rows, inBooks, skattekontoAccount] = await Promise.all([
+            fetchAllRows<StoredSkattekontoTransaction>(({ from: rangeFrom, to: rangeTo }) => {
+              let query = ctx.supabase
+                .from('skattekonto_transactions')
+                .select('*')
+                .eq('company_id', ctx.companyId)
+                .order('transaktionsdatum', { ascending: false })
+                .order('id', { ascending: true })
 
-            if (from) query = query.gte('transaktionsdatum', from)
+              if (from) query = query.gte('transaktionsdatum', from)
 
-            return query.range(rangeFrom, rangeTo)
-          })
+              return query.range(rangeFrom, rangeTo)
+            }),
+            readSkattekontoInBooksOrDefault(ctx.supabase, ctx.companyId, (error) =>
+              log.warn('skattekonto in-books read failed; rows show as work', {
+                companyId: ctx.companyId,
+                error: error instanceof Error ? error.message : String(error),
+              }),
+            ),
+            resolveSkattekontoAccount(ctx.supabase, ctx.companyId),
+          ])
         } catch (error) {
-          log.error('skattekonto transactions read failed', toError(error))
+          log.error('skattekonto list read failed', toError(error))
           return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 })
         }
 
         const today = todayIsoStockholm()
         const { booked, overdue, upcoming, ignored } = splitTransactions(rows, today)
-
-        // Whether the books run the skattekonto at all
-        // (lib/company/skattekonto-in-books.ts). Outside them the rows
-        // are shown as they stand at Skatteverket: no row is work, so no
-        // booking or match suggestion and no opening balance to read.
-        const inBooks = await readSkattekontoInBooksOrDefault(ctx.supabase, ctx.companyId, (error) =>
-          log.warn('skattekonto in-books read failed; rows show as work', {
-            companyId: ctx.companyId,
-            error: error instanceof Error ? error.message : String(error),
-          }),
-        )
-
-        // The skattekonto's ledger account (1630, or 2012 for an enskild
-        // firma that runs it there): the suggestions below and the page's
-        // labels use it.
-        let skattekontoAccount: SkattekontoLedgerAccount
-        try {
-          skattekontoAccount = await resolveSkattekontoAccount(ctx.supabase, ctx.companyId)
-        } catch (error) {
-          log.error('skattekonto account read failed', toError(error))
-          return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 })
-        }
 
         if (!inBooks) {
           return NextResponse.json({
@@ -2534,49 +2531,14 @@ export const skatteverketExtension: Extension = {
           })
         }
 
-        // Enrich obokförda rader with a single-best-candidate suggestion.
-        // Only attached when there's exactly one match: avoids the UI
-        // confidently pointing at the wrong verifikat.
-        const suggestions = await findMatchSuggestionsBulk(
-          ctx.supabase,
-          ctx.companyId,
-          booked.map(r => ({
-            id: r.id,
-            transaktionsdatum: r.transaktionsdatum,
-            transaktionstext: r.transaktionstext,
-            belopp_skatteverket: Number(r.belopp_skatteverket),
-            journal_entry_id: r.journal_entry_id,
-          })),
-          skattekontoAccount,
-        )
-
-        // Deterministic booking suggestion per unbooked row (one hoisted
-        // rules fetch): the UI shows what "Bokför" will do and uses it to
-        // decide bulk-booking eligibility.
-        const withBookingSuggestions = await attachBookingSuggestions(
-          ctx.supabase,
-          ctx.companyId,
-          booked,
-          skattekontoAccount,
-        )
-
-        const bookedEnriched = withBookingSuggestions.map(r => ({
-          ...r,
-          match_suggestion: suggestions.get(r.id) ?? null,
-        }))
-
         // The date of the ingående balans on the skattekonto account: an
         // unbooked row dated before it is carried by the IB and is no work
         // (isOpenSkattekontoRow, crm#2010). Read only when such a row can
         // exist. Unreadable: null, so every unbooked row shows as work.
-        const firstRowDate = booked.reduce<string | null>(
-          (first, r) => (first === null || r.transaktionsdatum < first ? r.transaktionsdatum : first),
-          null,
-        )
-        let openingBalanceDate: string | null = null
-        if (firstRowDate) {
+        const readOpeningBalanceDate = async (): Promise<string | null> => {
+          if (booked.length === 0) return null
           try {
-            openingBalanceDate = await readSkattekontoOpeningDate(ctx.supabase, ctx.companyId, {
+            return await readSkattekontoOpeningDate(ctx.supabase, ctx.companyId, {
               account: skattekontoAccount,
               through: today,
             })
@@ -2585,8 +2547,37 @@ export const skatteverketExtension: Extension = {
               companyId: ctx.companyId,
               error: error instanceof Error ? error.message : String(error),
             })
+            return null
           }
         }
+
+        const [suggestions, withBookingSuggestions, openingBalanceDate] = await Promise.all([
+          // Enrich obokförda rader with a single-best-candidate suggestion.
+          // Only attached when there's exactly one match: avoids the UI
+          // confidently pointing at the wrong verifikat.
+          findMatchSuggestionsBulk(
+            ctx.supabase,
+            ctx.companyId,
+            booked.map(r => ({
+              id: r.id,
+              transaktionsdatum: r.transaktionsdatum,
+              transaktionstext: r.transaktionstext,
+              belopp_skatteverket: Number(r.belopp_skatteverket),
+              journal_entry_id: r.journal_entry_id,
+            })),
+            skattekontoAccount,
+          ),
+          // Deterministic booking suggestion per unbooked row (one hoisted
+          // rules fetch): the UI shows what "Bokför" will do and uses it to
+          // decide bulk-booking eligibility.
+          attachBookingSuggestions(ctx.supabase, ctx.companyId, booked, skattekontoAccount),
+          readOpeningBalanceDate(),
+        ])
+
+        const bookedEnriched = withBookingSuggestions.map(r => ({
+          ...r,
+          match_suggestion: suggestions.get(r.id) ?? null,
+        }))
 
         return NextResponse.json({
           data: {
