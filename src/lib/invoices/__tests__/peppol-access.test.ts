@@ -5,6 +5,7 @@ import {
   checkPeppolSendPermission,
   countPeppolSends,
   getPeppolAccessSummary,
+  PEPPOL_SENDS_SAFETY_CEILING,
   peppolConnectionState,
   peppolReceivingOn,
   peppolSendPeriodStart,
@@ -94,10 +95,10 @@ describe('the standard monthly cap once the charge for more is open', () => {
     data: [{ company_id: 'company-1', kind: 'peppol_send', unit_price_ore: unitPriceOre, included: 10, accepted_by: 'user-0', accepted_at: '2026-12-01T08:00:00Z' }],
     error: null,
   })
-  /** Ten sent this month by a company with the cap, open charges and subscription given, in the order they are read. */
-  function tenSent(overrides: Partial<PeppolAccessRow>, consents: { data: unknown[]; error: null }, subscription: 'active' | 'past_due' = 'active') {
+  /** Ten (or `sent`) sent this month by a company with the cap, open charges and subscription given, in the order they are read. */
+  function tenSent(overrides: Partial<PeppolAccessRow>, consents: { data: unknown[]; error: null }, subscription: 'active' | 'past_due' = 'active', sent = 10) {
     enqueue({ data: row(overrides), error: null })
-    enqueue({ data: null, error: null, count: 10 })
+    enqueue({ data: null, error: null, count: sent })
     enqueue({ data: null, error: null, count: 0 })
     enqueue(consents)
     enqueue({ data: { status: subscription, stripe_customer_id: 'cus_1', stripe_subscription_id: 'sub_1' }, error: null })
@@ -124,16 +125,21 @@ describe('the standard monthly cap once the charge for more is open', () => {
 
   it('no longer stops at 10 once it is open, at the price of a company with Peppol in its plan and of one with the add-on', async () => {
     tenSent({ max_sends: PEPPOL_MONTHLY_SENDS, included_in_plan: true }, consent(100))
-    expect(await check()).toEqual({ ok: true, remaining: null })
+    expect(await check()).toEqual({ ok: true, remaining: PEPPOL_SENDS_SAFETY_CEILING - 10 })
     reset()
     tenSent({ max_sends: PEPPOL_MONTHLY_SENDS, included_in_plan: false }, consent(200))
-    expect(await check()).toEqual({ ok: true, remaining: null })
+    expect(await check()).toEqual({ ok: true, remaining: PEPPOL_SENDS_SAFETY_CEILING - 10 })
   })
 
-  it('shows no cap once it is open, so the editor and a bulk send plan past 10', async () => {
+  it('shows the safety ceiling once it is open, so the editor and a bulk send plan past 10', async () => {
     tenSent({ max_sends: PEPPOL_MONTHLY_SENDS }, consent(100))
     expect(await getPeppolAccessSummary({ supabase: service, service, companyId: 'company-1' }))
-      .toMatchObject({ send_enabled: true, max_sends: null, sent_count: 10, remaining_sends: null })
+      .toMatchObject({ send_enabled: true, max_sends: PEPPOL_SENDS_SAFETY_CEILING, sent_count: 10, remaining_sends: PEPPOL_SENDS_SAFETY_CEILING - 10 })
+  })
+
+  it('stops at the safety ceiling', async () => {
+    tenSent({ max_sends: PEPPOL_MONTHLY_SENDS }, consent(100), 'active', PEPPOL_SENDS_SAFETY_CEILING)
+    expect(await check()).toMatchObject({ ok: false, code: 'PEPPOL_SEND_LIMIT_REACHED', summary: { max_sends: PEPPOL_SENDS_SAFETY_CEILING, remaining_sends: 0 } })
   })
 
   it('still stops when the charge was opened at less than today\'s price', async () => {

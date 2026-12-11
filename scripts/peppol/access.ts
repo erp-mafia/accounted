@@ -107,7 +107,7 @@ async function main(): Promise<void> {
       const maxSends = maxSendsRaw === null ? undefined : (maxSendsRaw === '' || maxSendsRaw === 'none' ? null : Number.parseInt(maxSendsRaw, 10))
       if (maxSends !== undefined && maxSends !== null && !Number.isFinite(maxSends)) throw new Error('--max-sends expects a number or "none"')
       if (maxSends === USAGE_PRICES.peppol_send.includedPerMonth && (await readOpenConsents(service, companyId)).has('peppol_send')) {
-        throw new Error(`--max-sends ${maxSends} would not stop this company: its charge for more is open. Close it (usage_consents.revoked_at) to stop at ${maxSends}.`)
+        throw new Error(`--max-sends ${maxSends} would not stop this company: its charge for more is open. To stop at ${maxSends}, close it (usage_consents.revoked_at) after the billing run on the 1st: what was sent above ${maxSends} before that run is billed only while it is open.`)
       }
       const row = await setPeppolAccess({
         service,

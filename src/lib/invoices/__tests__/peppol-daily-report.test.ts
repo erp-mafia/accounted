@@ -17,6 +17,7 @@ import {
   renderPeppolDailyReport,
   sendPeppolDailyReport,
 } from '@/lib/invoices/peppol-daily-report'
+import { PEPPOL_SENDS_SAFETY_CEILING } from '@/lib/invoices/peppol-access'
 
 const NOW = new Date('2026-10-19T05:00:00.000Z')
 
@@ -156,7 +157,7 @@ describe('buildPeppolDailyReport', () => {
       mock.setTable('usage_consents', {
         data: [{ company_id: 'company-1', kind: 'peppol_send', unit_price_ore: 100, included: 10, accepted_by: 'user-0', accepted_at: '2026-10-02T08:00:00Z' }],
       })
-      expect(await month()).toEqual([{ companyId: 'company-1', sent: 10, max: null }])
+      expect(await month()).toEqual([{ companyId: 'company-1', sent: 10, max: PEPPOL_SENDS_SAFETY_CEILING }])
     } finally {
       vi.unstubAllEnvs()
     }

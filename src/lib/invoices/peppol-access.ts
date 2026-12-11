@@ -161,12 +161,21 @@ export function peppolConnectionState(
 }
 
 /**
+ * The hard monthly stop for a company on the standard cap once the charge for
+ * more is open: a guard against a runaway loop, not a price limit, like
+ * BANK_PAYMENTS_SAFETY_CEILING. A company that sends more has its own cap set
+ * by the operators.
+ */
+export const PEPPOL_SENDS_SAFETY_CEILING = 500
+
+/**
  * The row with the cap that holds this month. The standard cap, what a month
- * includes, stops nothing once the charge for more is open for a company with
- * a payer (usage_consents): the usage stop (lib/usage/gate.ts) passes the
- * sends above it and the monthly close bills them. A cap the operators set to
- * anything else holds whether the charge is open or not; to stop at the
- * included amount again they close the charge.
+ * includes, gives way to PEPPOL_SENDS_SAFETY_CEILING once the charge for more
+ * is open for a company with a payer (usage_consents): the usage stop
+ * (lib/usage/gate.ts) passes the sends above it and the monthly close bills
+ * them. A cap the operators set to anything else holds whether the charge is
+ * open or not; to stop at the included amount again they close the charge,
+ * after the close on the 1st: it bills only a charge that is still open.
  */
 export async function withMonthlyCap<T extends Pick<PeppolAccessRow, 'company_id' | 'max_sends' | 'included_in_plan'>>(
   service: SupabaseClient,
@@ -176,7 +185,7 @@ export async function withMonthlyCap<T extends Pick<PeppolAccessRow, 'company_id
   const price = unitPriceOreFor('peppol_send', { peppolInPlan: peppolIncludedInPlan(row) })
   const consent = (await readOpenConsents(service, row.company_id)).get('peppol_send')
   if (!consentCovers(consent, 'peppol_send', price)) return row
-  return (await readCompanyPays(service, row.company_id)) ? { ...row, max_sends: null } : row
+  return (await readCompanyPays(service, row.company_id)) ? { ...row, max_sends: PEPPOL_SENDS_SAFETY_CEILING } : row
 }
 
 export async function getPeppolAccessSummary(args: {
