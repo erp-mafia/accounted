@@ -12605,7 +12605,19 @@
     "col_price": "Pris exkl. moms",
     "col_vat": "Moms",
     "activate_and_save": "Aktivera och spara",
-    "count_footer": "{count, plural, one {1 artikel} other {# artiklar}}"
+    "count_footer": "{count, plural, one {1 artikel} other {# artiklar}}",
+    "bulk_select_row": "Välj {name}",
+    "bulk_selected": "{count, plural, one {artikel vald} other {artiklar valda}}",
+    "bulk_select_all": "Markera alla ({count})",
+    "bulk_clear": "Rensa",
+    "bulk_remove": "Ta bort",
+    "bulk_remove_confirm_title": "Ta bort {count, plural, one {1 artikel} other {# artiklar}}?",
+    "bulk_remove_confirm_body": "{count, plural, one {Artikeln och dess artikelnummer tas bort permanent. Har den använts på en faktura ligger den kvar.} other {Artiklarna och deras artikelnummer tas bort permanent. De som har använts på en faktura ligger kvar.}}",
+    "bulk_removed": "{count, plural, one {1 artikel togs bort} other {# artiklar togs bort}}",
+    "bulk_removed_none": "Inga artiklar togs bort",
+    "bulk_remove_in_use": "{count, plural, one {1 artikel har använts på en faktura och ligger kvar: {names}. Öppna och inaktivera den i stället.} other {# artiklar har använts på fakturor och ligger kvar: {names}. Öppna och inaktivera dem i stället.}}",
+    "bulk_remove_names_more": "{names} och {more} till",
+    "bulk_remove_failed": "{count, plural, one {1 artikel kunde inte tas bort.} other {# artiklar kunde inte tas bort.}}"
   },
   "article_detail": {
     "edit": "Redigera",

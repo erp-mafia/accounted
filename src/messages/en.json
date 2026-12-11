@@ -12605,7 +12605,19 @@
     "col_price": "Price excl. VAT",
     "col_vat": "VAT",
     "activate_and_save": "Activate and save",
-    "count_footer": "{count, plural, one {1 article} other {# articles}}"
+    "count_footer": "{count, plural, one {1 article} other {# articles}}",
+    "bulk_select_row": "Select {name}",
+    "bulk_selected": "{count, plural, one {article selected} other {articles selected}}",
+    "bulk_select_all": "Select all ({count})",
+    "bulk_clear": "Clear",
+    "bulk_remove": "Delete",
+    "bulk_remove_confirm_title": "Delete {count, plural, one {1 article} other {# articles}}?",
+    "bulk_remove_confirm_body": "{count, plural, one {The article and its article number are permanently deleted. If it has been used on an invoice it is kept.} other {The articles and their article numbers are permanently deleted. Those used on an invoice are kept.}}",
+    "bulk_removed": "{count, plural, one {1 article was deleted} other {# articles were deleted}}",
+    "bulk_removed_none": "No articles were deleted",
+    "bulk_remove_in_use": "{count, plural, one {1 article has been used on an invoice and is kept: {names}. Open it and deactivate it instead.} other {# articles have been used on invoices and are kept: {names}. Open and deactivate them instead.}}",
+    "bulk_remove_names_more": "{names} and {more} more",
+    "bulk_remove_failed": "{count, plural, one {1 article could not be deleted.} other {# articles could not be deleted.}}"
   },
   "article_detail": {
     "edit": "Edit",

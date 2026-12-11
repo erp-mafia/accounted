@@ -14,8 +14,9 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { AttnLine } from '@/components/ui/attn-line'
 import { ListPageSkeleton } from '@/components/common/ListPageSkeleton'
-import { TD_CLASS, SHOW_MORE_STEP, ShowMoreFooter, SortableTh } from '@/components/ui/dry-table'
+import { TD_CLASS, TH_CLASS, RowSelectCheckbox, SHOW_MORE_STEP, ShowMoreFooter, SortableTh } from '@/components/ui/dry-table'
 import { useUrlSort } from '@/lib/hooks/use-url-sort'
+import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { CubeIcon, LockClosedIcon, PlusIcon } from '@/components/icons'
@@ -27,6 +28,7 @@ import {
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import { RegisterActionsMenu } from '@/components/import/RegisterActionsMenu'
+import { RemoveArticlesBar } from '@/components/articles/RemoveArticlesBar'
 import { cn, formatRowAmount } from '@/lib/utils'
 import { compareArticles } from '@/lib/articles/sort'
 import {
@@ -209,6 +211,16 @@ function ArticlesPageInner() {
     return arr
   }, [filteredArticles, sortColumn, sortDir])
   const visibleArticles = sortedArticles.slice(0, visibleCount)
+  // The rows Ta bort acts on: select-all takes the whole filtered register, a
+  // shift-click range walks the rows on screen, and a row the search or the
+  // currency scope hides leaves the selection (useBulkSelection).
+  const selection = useBulkSelection(
+    sortedArticles.map((article) => article.id),
+    { rangeIds: visibleArticles.map((article) => article.id) },
+  )
+  const { selectedIds, toggle: toggleSelect } = selection
+  // onCheckedChange has no event: the click says whether shift was held.
+  const shiftHeld = useRef(false)
   // No article at all, active or not: the first-time EmptyState stands alone,
   // with no toolbar, as there is nothing to filter (design.md convention 17).
   // A search without hits keeps the toolbar, so it can be cleared.
@@ -338,6 +350,7 @@ function ArticlesPageInner() {
             <table className="w-full border-collapse text-[13px]">
               <thead>
                 <tr>
+                  {canWrite && <th className={cn(TH_CLASS, 'w-[26px] !pl-1')} aria-hidden="true"></th>}
                   <SortableTh direction={sortColumn === 'article_number' ? sortDir : null} onSort={() => updateSort('article_number')} label={t('col_number')} />
                   <SortableTh direction={sortColumn === 'name' ? sortDir : null} onSort={() => updateSort('name')} label={t('col_name')} className="w-full" />
                   <SortableTh direction={sortColumn === 'type' ? sortDir : null} onSort={() => updateSort('type')} label={t('col_type')} className="hidden md:table-cell" />
@@ -350,9 +363,29 @@ function ArticlesPageInner() {
                 {visibleArticles.map((article) => (
                   <tr
                     key={article.id}
-                    className="group cursor-pointer transition-colors duration-150 hover:bg-secondary/35"
+                    className={cn(
+                      'group cursor-pointer transition-colors duration-150 hover:bg-secondary/35',
+                      selectedIds.has(article.id) && 'bg-secondary/40',
+                    )}
                     onClick={() => router.push(`/articles/${article.id}`)}
                   >
+                    {/* Hover-revealed selection checkbox (supplier-invoices shape). */}
+                    {canWrite && (
+                      <td
+                        className={cn(TD_CLASS, 'w-[26px] !pl-1 py-[9px] select-none')}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <RowSelectCheckbox
+                          checked={selectedIds.has(article.id)}
+                          revealed={selectedIds.size > 0}
+                          onClick={(e) => {
+                            shiftHeld.current = e.shiftKey
+                          }}
+                          onCheckedChange={() => toggleSelect(article.id, shiftHeld.current)}
+                          aria-label={t('bulk_select_row', { name: article.name })}
+                        />
+                      </td>
+                    )}
                     <td className={cn(TD_CLASS, 'whitespace-nowrap tabular-nums text-muted-foreground')}>
                       {article.article_number || '-'}
                     </td>
@@ -403,6 +436,16 @@ function ArticlesPageInner() {
             onMore={() => setVisibleCount((count) => count + SHOW_MORE_STEP)}
           />
         </>
+      )}
+
+      {/* Outside the list: removing the last article empties it, and the
+          confirm still has to close. */}
+      {canWrite && (
+        <RemoveArticlesBar
+          selection={selection}
+          articles={sortedArticles}
+          onRemoved={() => invalidateReferenceData('ref:articles')}
+        />
       )}
 
       <ActivateAccountsDialog
