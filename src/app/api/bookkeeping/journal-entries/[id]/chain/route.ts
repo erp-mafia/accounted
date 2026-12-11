@@ -1,10 +1,12 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { readSieDeleteBlock, type SieDeleteBlock } from '@/lib/core/bookkeeping/voucher-delete-guard'
+import { k3TransitionRecordsVoucher } from '@/lib/core/bookkeeping/k3-transition-voucher'
+import { toError } from '@/lib/errors/to-error'
 
 export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
   'bookkeeping.journal_entry.chain',
-  async (_request, { supabase, companyId }, { params }) => {
+  async (_request, { supabase, companyId, log }, { params }) => {
   const { id } = await params
 
   // Fetch the requested entry with lines
@@ -129,8 +131,26 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
     deleteBlock = await readSieDeleteBlock(supabase, companyId, entry, original)
   }
 
+  // The verifikat a booked transition to K3 was posted with: the database
+  // keeps its lines and its date and never deletes it, so the page offers
+  // neither and points to the storno. Every other verifikat answers false
+  // with no read. A failed read leaves the page offering what it did before
+  // and the refusal to the database.
+  let k3TransitionVoucher = false
+  try {
+    k3TransitionVoucher = await k3TransitionRecordsVoucher(supabase, companyId, entry)
+  } catch (err) {
+    log.warn('failed to read the K3 transition for the verifikat page', { entryId: id, error: toError(err).message })
+  }
+
   return NextResponse.json({
-    data: { entry, chain, is_last_in_series: isLastInSeries, delete_block: deleteBlock },
+    data: {
+      entry,
+      chain,
+      is_last_in_series: isLastInSeries,
+      delete_block: deleteBlock,
+      k3_transition_voucher: k3TransitionVoucher,
+    },
   })
   },
 )

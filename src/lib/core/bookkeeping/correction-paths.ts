@@ -27,6 +27,10 @@
  * per projekt), since a generic correction leaves the period pointing at the
  * stornoed IB.
  *
+ * The verifikat a booked transition to K3 was posted with keeps its lines
+ * and its date (k3TransitionRecordsVoucher): inside it only its text is
+ * corrected, and a storno opens the transition again.
+ *
  * The period verdict is the period-status answer for the verifikat's date
  * (resolvePeriodStatusForDate). Unknown (not read yet, or the read failed)
  * counts as not open, as that answer itself fails closed.
@@ -50,6 +54,14 @@ export interface CorrectionPathInput {
   stornoed: boolean
   /** The period verdict for the verifikat's date; null while unknown. */
   periodStatus: PeriodStatusValue | null
+  /**
+   * The verifikat a booked transition to K3 was posted with
+   * (k3TransitionRecordsVoucher): its lines are never struck inline, and its
+   * date stays (the text rättelse keeps it). A door that does not read the
+   * transition (the verifikat list) leaves it out and offers what it offered
+   * before; the database refuses it there.
+   */
+  k3TransitionVoucher?: boolean
 }
 
 export interface CorrectionPaths {
@@ -61,11 +73,17 @@ export interface CorrectionPaths {
 
 const NONE: CorrectionPaths = { inline: [], storno: [] }
 
-export function correctionPaths({ status, source_type, stornoed, periodStatus }: CorrectionPathInput): CorrectionPaths {
+export function correctionPaths({
+  status,
+  source_type,
+  stornoed,
+  periodStatus,
+  k3TransitionVoucher = false,
+}: CorrectionPathInput): CorrectionPaths {
   if (status !== 'posted' || source_type === 'storno' || source_type === 'opening_balance' || stornoed) return NONE
 
   if (periodStatus === 'open') {
-    const inline: InlineCorrectionPath[] = LINE_RATTELSE_EXCLUDED_SOURCES.includes(source_type)
+    const inline: InlineCorrectionPath[] = LINE_RATTELSE_EXCLUDED_SOURCES.includes(source_type) || k3TransitionVoucher
       ? ['correct_metadata']
       : ['strike_lines', 'correct_metadata']
     return { inline, storno: ['correct_lines', 'correct_date', 'reverse'] }
