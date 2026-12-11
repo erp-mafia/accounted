@@ -50,6 +50,7 @@ import { readVatRefusal, SKV_SERVICE_FAILING_SV, type VatRefusal, type VatRefusa
 import { awaitingSignatureOf } from './lib/submission-state'
 import { lockedSubmissionState } from './lib/vat-lock-state'
 import { vatLockOf } from '@/lib/skatteverket/inlamnat'
+import { readKontrollResultat } from '@/lib/skatteverket/kontroll'
 import {
   agiRunTarget,
   createAgiSigningLink,
@@ -1568,8 +1569,20 @@ export const skatteverketExtension: Extension = {
             return vatRefusalResponse(response, 'validate')
           }
 
-          const data = await response.json()
-          return NextResponse.json({ data })
+          // Kontrollera answers the kontrollresultat itself (status and
+          // resultat at the top level, RAML 200_kontrollresultat.raml). The
+          // panel reads { kontrollResultat }, as from the utkast answer.
+          const kontrollResultat = readKontrollResultat(await response.json().catch(() => null))
+          if (!kontrollResultat) {
+            // Read as no findings, an answer we cannot read would tell the
+            // person Skatteverket had no objections.
+            ctx.log.error('VAT validate answer unreadable', { redovisningsperiod })
+            return NextResponse.json(
+              { error: 'Skatteverkets svar på kontrollen gick inte att läsa. Försök igen om en stund.' },
+              { status: 502 }
+            )
+          }
+          return NextResponse.json({ data: { kontrollResultat } })
         } catch (err) {
           return handleSkvError(err)
         }
@@ -1638,7 +1651,7 @@ export const skatteverketExtension: Extension = {
               status: 'draft_saved',
               redovisare,
               redovisningsperiod,
-              kontrollresultat: data.kontrollresultat,
+              kontrollresultat: readKontrollResultat(data),
               updatedAt: new Date().toISOString(),
             })
           )

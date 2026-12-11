@@ -375,7 +375,8 @@ describe('routes: exactly one row per outbound call, with its label', () => {
       name: 'VAT check',
       method: 'POST', path: '/declaration/validate', url: '/declaration/validate',
       body: { periodType: 'monthly', year: 2026, period: 6 },
-      answer: () => json(200, { kontrollResultat: { resultat: [] } }),
+      // Kontrollera answers the kontrollresultat itself (RAML 200_kontrollresultat.raml).
+      answer: () => json(200, { status: 'OK', resultat: [] }),
       endpoint: 'declaration/validate',
       scope: { agRegistreradId: REDOVISARE, redovisningsperiod: PERIOD },
     },
@@ -483,8 +484,8 @@ describe('routes: exactly one row per outbound call, with its label', () => {
 
   it('one-click VAT submit: four calls, four rows, none labelled declaration/submit', async () => {
     answers = [
-      json(200, { kontrollResultat: { resultat: [] } }),
-      json(200, { kontrollResultat: { resultat: [] } }),
+      json(200, { status: 'OK', resultat: [] }), // kontrollera
+      json(200, { kontrollResultat: { status: 'OK', resultat: [] } }), // utkast
       json(200, { signeringsLank: 'https://skv.test/sign' }),
       new Response('', { status: 404 }),
     ]
