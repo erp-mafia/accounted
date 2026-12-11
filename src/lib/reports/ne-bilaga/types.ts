@@ -145,6 +145,9 @@ export interface NEDeclaration {
   // figures still equal to what the preview gives (lib/bokslut/enskild-firma/
   // ne-sida2-confirmed.ts); absent or empty: none, and the file stops at R14.
   sida2Confirmed?: Array<{ ruta: NeSida2Ruta; amount: number }>
+  // Sida 1 uppgifter as the owner answered them in the year-end step (fält
+  // 7020, 7021, 7023, 8046/8047); absent: not read, and the file has none.
+  sida1?: NESida1Answers
   // Company info for SRU (orgNumber for enskild firma is the owner's personnummer)
   companyInfo: {
     companyName: string
@@ -174,3 +177,17 @@ export interface SRUSubmission {
   generatedAt: string
 }
 
+/**
+ * NE sida 1 uppgifter the owner gives (Skatteverket's NE, Allmänna
+ * uppgifter): never assumed, so an unanswered one is left out of the file.
+ */
+export interface NESida1Answers {
+  /** Fält 7020 Verksamhetens art, at most 80 characters. */
+  verksamhetensArt?: string
+  /** Fält 7021: the owner chose passiv näringsverksamhet as the egenavgift category. */
+  passiv: boolean
+  /** Fält 7023: true, a vanligt årsbokslut (X); false, förenklat (empty); absent, not answered. */
+  vanligtArsbokslut?: boolean
+  /** Fält 8046 (true) or 8047 (false): an uppdragstagare helped; absent, not answered. */
+  uppdragstagare?: boolean
+}
