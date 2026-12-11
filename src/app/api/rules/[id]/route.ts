@@ -5,8 +5,10 @@ import { validateBody } from '@/lib/api/validate'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { UUID_RE } from '@/lib/invariants/uuid'
 import { getRule, listRuleMatches, readPausedReason, updateRule } from '@/lib/rules/service'
-import { PAUSED_REASON_MAX, USER_SETTABLE_MODES } from '@/lib/rules/model'
-import { readRuleTrackRecord, type RuleTrackRecord } from '@/lib/rules/track-record'
+import { APP_SETTABLE_MODES, PAUSED_REASON_MAX } from '@/lib/rules/model'
+import { readRuleRecentDecisions, readRuleTrackRecord, readRuleVersion, type RuleTrackRecord } from '@/lib/rules/track-record'
+import { ruleEarnsAutopilot, type AutopilotEarned } from '@/lib/rules/autopilot-gate'
+import { companyAdminRequiredResponse, isCompanyAdmin } from '@/lib/auth/require-write'
 import { readDirectBookingSettings } from '@/lib/transactions/direct-booking-settings'
 
 type Params = { params: Promise<{ id: string }> }
@@ -18,7 +20,8 @@ type Params = { params: Promise<{ id: string }> }
  * the rule's track record from the decision receipts (null when it could not
  * be read: the page shows the rule without it). A paused rule carries why it
  * was paused (rule.paused_reason; null when none was given or it could not
- * be read).
+ * be read). autopilot: whether the rule has earned booking on its own
+ * (lib/rules/autopilot-gate.ts), null when its decisions could not be read.
  */
 export const GET = withRouteContext<Params>('rule.get', async (_request, { supabase, companyId, log }, { params }) => {
   const { id } = await params
@@ -26,7 +29,7 @@ export const GET = withRouteContext<Params>('rule.get', async (_request, { supab
   try {
     const rule = await getRule(supabase, companyId, id)
     if (!rule) return NextResponse.json({ error: 'Regeln finns inte' }, { status: 404 })
-    const [matches, direct_booking, track_record, paused_reason] = await Promise.all([
+    const [matches, direct_booking, track_record, paused_reason, decisions] = await Promise.all([
       listRuleMatches(supabase, companyId, rule),
       readDirectBookingSettings(supabase, companyId),
       readRuleTrackRecord(supabase, companyId, id).catch((error: unknown): RuleTrackRecord | null => {
@@ -39,16 +42,23 @@ export const GET = withRouteContext<Params>('rule.get', async (_request, { supab
             return null
           })
         : null,
+      readRuleRecentDecisions(supabase, companyId, id).catch((error: unknown) => {
+        log.warn('rule decisions read failed', { error: error instanceof Error ? error.message : String(error) })
+        return null
+      }),
     ])
-    return NextResponse.json({ data: { rule: { ...rule, paused_reason }, matches, direct_booking, track_record } })
+    const autopilot: AutopilotEarned | null = decisions ? ruleEarnsAutopilot(decisions, track_record?.version ?? null) : null
+    return NextResponse.json({ data: { rule: { ...rule, paused_reason }, matches, direct_booking, track_record, autopilot } })
   } catch (error) {
     return NextResponse.json({ error: getUserErrorMessage(error) }, { status: 500 })
   }
 })
 
-// 'auto' is on the ladder but not settable yet: the autopilot tier (rule-driven
-// auto-commit under the autonomy envelope) ships separately. Until then a rule
-// only moves between propose and paused.
+// 'auto' (the rule books matching bank lines on its own, lib/rules/autopilot.ts)
+// is set here only, by an owner or admin, from propose, while the rule has
+// earned it; an agent's operation stops at propose and paused. The database
+// holds the owner-or-admin half too (categorization_templates_auto_mode_guard,
+// migration 20261207114000), for a member writing through the Data API.
 const PatchSchema = z
   .object({
     mode: z.enum(['propose', 'paused', 'auto', 'proposed']).optional(),
@@ -80,24 +90,49 @@ const PatchSchema = z
 /**
  * PATCH /api/rules/[id]
  * Move a rule on the ladder, or set whether it always asks for a review.
- * Body: { mode?: 'propose' | 'paused', paused_reason?: string,
+ * Body: { mode?: 'propose' | 'paused' | 'auto', paused_reason?: string,
  * always_review?: boolean }, mode or always_review at least. Pausing takes
- * why, 1 to 200 characters.
+ * why, 1 to 200 characters. 'auto' takes an owner or admin (403), a rule
+ * that proposes today (409 RULE_AUTOPILOT_NOT_FROM_MODE) and one that has
+ * earned it (409 RULE_AUTOPILOT_NOT_EARNED, with the gate's verdict).
  */
 export const PATCH = withRouteContext<Params>(
   'rule.update',
-  async (request, { supabase, companyId }, { params }) => {
+  async (request, { supabase, companyId, log, requestId }, { params }) => {
     const { id } = await params
     if (!UUID_RE.test(id)) return NextResponse.json({ error: 'Ogiltigt id' }, { status: 400 })
     const parsed = await validateBody(request, PatchSchema)
     if (!parsed.success) return parsed.response
-    if (parsed.data.mode !== undefined && !USER_SETTABLE_MODES.includes(parsed.data.mode)) {
-      return NextResponse.json(
-        { error: 'Läget "bokför själv" kommer med autopiloten. Just nu kan en regel föreslå eller vara pausad.' },
-        { status: 400 },
-      )
+    if (parsed.data.mode !== undefined && !APP_SETTABLE_MODES.includes(parsed.data.mode)) {
+      return NextResponse.json({ error: 'En regel kan föreslå, bokföra själv eller vara pausad.' }, { status: 400 })
     }
     try {
+      if (parsed.data.mode === 'auto') {
+        if (!(await isCompanyAdmin(supabase, companyId))) return companyAdminRequiredResponse(log, requestId)
+        const current = await getRule(supabase, companyId, id)
+        if (!current) return NextResponse.json({ error: 'Regeln finns inte' }, { status: 404 })
+        if (current.mode !== 'propose' && current.mode !== 'auto') {
+          return NextResponse.json(
+            { error: 'Regeln behöver föreslå innan den kan bokföra själv.', code: 'RULE_AUTOPILOT_NOT_FROM_MODE' },
+            { status: 409 },
+          )
+        }
+        const [decisions, version] = await Promise.all([
+          readRuleRecentDecisions(supabase, companyId, id),
+          readRuleVersion(supabase, companyId, id),
+        ])
+        const verdict = ruleEarnsAutopilot(decisions, version)
+        if (!verdict.earned) {
+          return NextResponse.json(
+            {
+              error: 'Regeln har inte bokförts rätt tillräckligt många gånger i rad för att bokföra själv.',
+              code: 'RULE_AUTOPILOT_NOT_EARNED',
+              details: verdict,
+            },
+            { status: 409 },
+          )
+        }
+      }
       const rule = await updateRule(supabase, companyId, id, parsed.data)
       if (!rule) return NextResponse.json({ error: 'Regeln finns inte' }, { status: 404 })
       return NextResponse.json({ data: rule })

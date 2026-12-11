@@ -1929,6 +1929,18 @@ describe('auditRowToEvent: behandlingsregler', () => {
       }),
     )!
     expect(paused.details).toEqual(['Aktiv: Ja → Nej', 'Skäl till paus: (tomt) → Fel konto'])
+
+    // Letting the rule book on its own is a dated change of a behandlingsregel.
+    const auto = auditRowToEvent(
+      auditRow({
+        table_name: 'categorization_templates',
+        action: 'UPDATE',
+        old_state: { counterparty_name: 'Spotify AB', is_active: true, mode: 'propose' },
+        new_state: { counterparty_name: 'Spotify AB', is_active: true, mode: 'auto' },
+      }),
+    )!
+    expect(auto).toMatchObject({ code: 'categorization_template.updated', object: 'Spotify AB' })
+    expect(auto.details).toEqual(['Läge: Föreslår → Bokför själv'])
   })
 
   it('salary_payroll_config: statutory constants are BFN\'s own automatkontering example', () => {

@@ -182,7 +182,7 @@ export const counterpartyTemplatesUpdate = defineOperation({
     doNotUseFor: 'Correcting a booking already made (gnubok_correct_entry), or renaming a rule (gnubok_rename_counterparty_template).',
     pitfalls: [
       'At least one of mode and always_review must be sent.',
-      'mode takes propose or paused only; booking on its own (auto) is not settable.',
+      'mode takes propose or paused only: booking on its own (auto) is an owner\'s or admin\'s yes on the rule\'s page in Accounted, once the rule has earned it, never set by an agent.',
       'An id of another company, or none, answers COUNTERPARTY_TEMPLATE_NOT_FOUND.',
     ],
     example: {

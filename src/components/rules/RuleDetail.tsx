@@ -5,6 +5,7 @@ import Link from 'next/link'
 import useSWR from 'swr'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { PageHeader } from '@/components/ui/page-header'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { LoadError, NotFoundState } from '@/components/ui/empty-state'
@@ -24,6 +25,7 @@ import {
 } from '@/lib/rules/model'
 import type { RuleMatch } from '@/lib/rules/service'
 import type { RuleTrackRecord } from '@/lib/rules/track-record'
+import type { AutopilotEarned } from '@/lib/rules/autopilot-gate'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { DIRECT_BOOKING_ON, type DirectBookingSettings } from '@/lib/transactions/direct-booking'
 import { useViewerLock } from '@/components/ui/viewer-lock'
@@ -38,6 +40,8 @@ interface Payload {
   direct_booking?: DirectBookingSettings
   /** Null when it could not be read; absent from an older server. */
   track_record?: RuleTrackRecord | null
+  /** Whether the rule has earned booking on its own; null when unread, absent from an older server. */
+  autopilot?: AutopilotEarned | null
 }
 
 async function fetchRule(url: string): Promise<Payload> {
@@ -56,8 +60,9 @@ function Pill({ children }: { children: React.ReactNode }) {
  * the rule as, a test run over the last 12 months on request, this year's
  * matches, and the side with origin, trust and links. One primary action:
  * pause, which asks why, or resume; a paused rule says why above the ladder.
- * The auto step is shown on the ladder and explained; it becomes reachable
- * with the autopilot tier.
+ * The auto step: once the rule has earned it (lib/rules/autopilot-gate.ts),
+ * an owner or admin lets it book on its own after a confirmation that says
+ * what it will do; the matches it booked itself are marked below.
  */
 export default function RuleDetail({ id }: { id: string }) {
   const t = useTranslations('rules')
@@ -67,11 +72,13 @@ export default function RuleDetail({ id }: { id: string }) {
   const { data, isLoading, error, mutate } = useSWR<Payload>(`/api/rules/${id}`, fetchRule)
   const [busy, setBusy] = useState(false)
   const [pausing, setPausing] = useState(false)
+  const [allowingAuto, setAllowingAuto] = useState(false)
   const { canWrite } = useCanWrite()
   const { lockedTitle } = useViewerLock()
   const testRun = useRuleTestRun(id)
 
   async function setMode(mode: RuleMode) {
+    const before = data?.rule.mode
     setBusy(true)
     try {
       const res = await fetch(`/api/rules/${id}`, {
@@ -84,7 +91,16 @@ export default function RuleDetail({ id }: { id: string }) {
         toast({ title: t('toast_failed'), description: getErrorMessage(body, { statusCode: res.status }), variant: 'destructive' })
         return
       }
-      toast({ title: mode === 'paused' ? t('toast_paused') : t('toast_resumed') })
+      toast({
+        title:
+          mode === 'paused'
+            ? t('toast_paused')
+            : mode === 'auto'
+              ? t('toast_auto_on')
+              : before === 'auto'
+                ? t('toast_auto_off')
+                : t('toast_resumed'),
+      })
       await mutate()
     } finally {
       setBusy(false)
@@ -135,6 +151,8 @@ export default function RuleDetail({ id }: { id: string }) {
   const { rule, matches } = data
   const step = ruleStep(rule.mode)
   const remaining = hitsUntilAuto(rule)
+  const autopilot = data.autopilot ?? null
+  const earned = autopilot?.earned === true
   const when = ruleWhen(rule)
   const then = ruleThen(rule)
   const dir = when.find((w) => w.kind === 'direction')?.value
@@ -154,7 +172,7 @@ export default function RuleDetail({ id }: { id: string }) {
     rule.mode === 'paused'
       ? t('step_paused', { date: rule.paused_at ? formatDate(rule.paused_at) : '' })
       : t('step_propose', { hits: rule.occurrence_count, corrections: rule.corrections }),
-    rule.mode === 'auto' ? t('step_auto_on') : t('step_auto_soon'),
+    rule.mode === 'auto' ? t('step_auto_on') : earned ? t('step_auto_ready') : t('step_auto_soon'),
   ]
 
   return (
@@ -173,6 +191,17 @@ export default function RuleDetail({ id }: { id: string }) {
             </Button>
           )
         }
+      />
+      <ConfirmDialog
+        open={allowingAuto}
+        onOpenChange={setAllowingAuto}
+        title={t('auto_confirm_title')}
+        description={t('auto_confirm_body', {
+          counterparty: counterpartyTitle(rule.counterparty_name),
+          account: accountLabel(then[0].value),
+        })}
+        confirmLabel={t('auto_turn_on')}
+        onConfirm={() => setMode('auto')}
       />
       <PauseRuleDialog
         open={pausing}
@@ -262,8 +291,9 @@ export default function RuleDetail({ id }: { id: string }) {
                 matches.map((m) => (
                   <tr key={m.id}>
                     <td className={cn(TD_CLASS, '!pl-0 whitespace-nowrap date-figures text-muted-foreground')}>{formatDate(m.date)}</td>
-                    <td className={cn(TD_CLASS, 'max-w-0 truncate')} data-ph-mask>
-                      {m.description}
+                    <td className={cn(TD_CLASS, 'max-w-0 truncate')}>
+                      <span data-ph-mask>{m.description}</span>
+                      {m.booked_by_rule && <span className="ml-2 text-xs text-muted-foreground">{t('booked_by_rule')}</span>}
                     </td>
                     <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums', m.amount > 0 && 'text-success')}>
                       {formatRowAmount(m.amount, m.currency)}
@@ -317,15 +347,15 @@ export default function RuleDetail({ id }: { id: string }) {
             <Kv
               k={t('next_label')}
               v={
-                rule.mode === 'paused'
-                  ? t('next_paused')
-                  : rule.vat_treatment === 'unknown'
-                    ? t('next_vat_unknown')
-                    : rule.mode === 'auto'
-                      ? t('next_auto_on')
-                      : remaining > 0
-                        ? t('next_auto', { count: remaining })
-                        : t('next_ready')
+                <NextStep
+                  rule={rule}
+                  autopilot={autopilot}
+                  remaining={remaining}
+                  disabled={!canWrite || busy}
+                  lockedTitle={lockedTitle}
+                  onAllow={() => setAllowingAuto(true)}
+                  onStop={() => void setMode('propose')}
+                />
               }
             />
           </Section>
@@ -336,6 +366,58 @@ export default function RuleDetail({ id }: { id: string }) {
           </Section>
         </aside>
       </div>
+    </>
+  )
+}
+
+/**
+ * The rule's next step on the ladder, and the one button that takes it: let
+ * an earned rule book on its own, or stop one that does. A rule on 'auto'
+ * whose evidence no longer holds says how far it is from booking again.
+ * Without the gate's verdict (an older server, an unread record) the hit
+ * count stands in, as before.
+ */
+function NextStep({
+  rule,
+  autopilot,
+  remaining,
+  disabled,
+  lockedTitle,
+  onAllow,
+  onStop,
+}: {
+  rule: RuleRow
+  autopilot: AutopilotEarned | null
+  remaining: number
+  disabled: boolean
+  lockedTitle?: string
+  onAllow: () => void
+  onStop: () => void
+}) {
+  const t = useTranslations('rules')
+  if (rule.mode === 'paused') return <>{t('next_paused')}</>
+  if (rule.vat_treatment === 'unknown') return <>{t('next_vat_unknown')}</>
+  if (rule.mode === 'auto') {
+    return (
+      <>
+        <span className="block">
+          {autopilot && !autopilot.earned ? t('next_auto_on_waiting', { count: autopilot.needed }) : t('next_auto_on')}
+        </span>
+        <Button size="toolbar" variant="outline" className="mt-1.5" disabled={disabled} title={lockedTitle} onClick={onStop}>
+          {t('auto_turn_off')}
+        </Button>
+      </>
+    )
+  }
+  if (rule.mode !== 'propose') return <>{t('next_auto', { count: remaining })}</>
+  if (!autopilot) return <>{t('next_auto_unread')}</>
+  if (!autopilot.earned) return <>{t('next_auto', { count: autopilot.needed })}</>
+  return (
+    <>
+      <span className="block">{t('next_ready', { count: autopilot.decided })}</span>
+      <Button size="toolbar" className="mt-1.5" disabled={disabled} title={lockedTitle} onClick={onAllow}>
+        {t('auto_turn_on')}
+      </Button>
     </>
   )
 }

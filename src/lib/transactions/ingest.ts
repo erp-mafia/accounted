@@ -35,6 +35,7 @@ import { physicalAccountKey, reenableIfUnused, resolveDefaultCashAccount, sameCa
 import type { Transaction, RawTransaction, IngestResult, IngestOptions, IngestSkipReason, IngestSkippedRow, SupplierInvoice, Currency, ExchangeRate } from '@/types'
 import { MATCHABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import { linkBasisColumns } from '@/lib/links/stamp'
+import { autoBookByRule, companyHasAutoRule, ruleAutopilotEnabled } from '@/lib/rules/autopilot'
 
 /**
  * Sentinel for a (date, öre) bucket whose incoming rows carry more than one
@@ -1276,6 +1277,8 @@ export async function ingestTransactions(
   // were skipped; `hinted`: a weak hint, the next passes still ran; `failed`:
   // the pass threw and the batch went on.
   const passHits: Record<string, { explained: number; hinted: number; failed: number }> = {}
+  /** Whether the company has a rule on 'auto', read once per batch on the first row that asks. */
+  let hasAutoRule: Promise<boolean> | null = null
   const tallyPass = (pass: string, outcome: 'explained' | 'hinted' | 'failed') => {
     const hits = (passHits[pass] ??= { explained: 0, hinted: 0, failed: 0 })
     hits[outcome]++
@@ -1921,6 +1924,23 @@ export async function ingestTransactions(
     // lib/composition/ingest-matchers.ts). A row one of them explains skips
     // the mapping engine.
     if (await matchers.match({ tx: newTransaction as Transaction, raw, reread: false })) continue
+
+    // 3b. A rule a person set to book on its own (the rules ladder's 'auto'),
+    // when it has earned it and the row looks like its earlier lines
+    // (lib/rules/autopilot.ts). Only a bank connection's sync: a file import
+    // or a hand-entered row is someone's own work. A row it does not book
+    // keeps the suggestion it gets today.
+    if (options?.bankRoute && !options.skipAutoCategorization && ruleAutopilotEnabled()) {
+      hasAutoRule ??= companyHasAutoRule(supabase, companyId)
+      if (await hasAutoRule) {
+        const byRule = await autoBookByRule(supabase, companyId, userId, newTransaction as Transaction, { log })
+        if (byRule.booked) {
+          result.auto_categorized++
+          tallyPass('rule-autopilot', 'explained')
+          continue
+        }
+      }
+    }
 
     // 4. Evaluate mapping rules for auto-categorization
     // Production-disabled: auto-booking only runs in local dev (and tests).

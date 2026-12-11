@@ -1,0 +1,207 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { BookingProposal } from '@/lib/bookkeeping/proposal'
+import type { CommitActor } from '@/lib/bookkeeping/actor-context'
+import type { RuleDecision } from '../autopilot-gate'
+
+const snapshotSuggestionsMock = vi.fn()
+const readRuleRecentDecisionsMock = vi.fn()
+const categorizeTransactionMock = vi.fn()
+const filedWarningMock = vi.fn()
+const actors: CommitActor[] = []
+
+vi.mock('@/lib/suggestion-log/record', () => ({
+  snapshotSuggestions: (...args: unknown[]) => snapshotSuggestionsMock(...args),
+}))
+vi.mock('../track-record', () => ({
+  readRuleRecentDecisions: (...args: unknown[]) => readRuleRecentDecisionsMock(...args),
+}))
+vi.mock('@/lib/transactions/categorize-core', () => ({
+  categorizeTransaction: (...args: unknown[]) => categorizeTransactionMock(...args),
+}))
+vi.mock('@/lib/transactions/filed-vat-categorize', () => ({
+  filedPeriodCategorizeWarning: (...args: unknown[]) => filedWarningMock(...args),
+}))
+vi.mock('@/lib/bookkeeping/actor-context-node', () => ({
+  runWithActor: (actor: CommitActor, fn: () => Promise<unknown>) => {
+    actors.push(actor)
+    return fn()
+  },
+}))
+
+import { autoBookByRule, companyHasAutoRule, ruleAutopilotEnabled } from '../autopilot'
+import { RULE_AUTOPILOT_ACTOR_LABEL } from '../model'
+import { createQueuedMockSupabase } from '@/tests/helpers'
+
+const RULE = '11111111-1111-4111-8111-111111111111'
+const TX = { id: 'tx-1', amount: -499 }
+
+function ruleProposal(overrides: Partial<BookingProposal> = {}): BookingProposal {
+  return {
+    template_id: `counterparty:${RULE}`,
+    source: 'counterparty',
+    booking: { kind: 'counterparty', counterparty_template_id: RULE },
+    name_sv: 'Google Cloud',
+    name_en: 'Google Cloud',
+    group: 'counterparty',
+    debit_account: '6540',
+    credit_account: '1930',
+    confidence: 0.9,
+    description_sv: '',
+    risk_level: 'LOW',
+    requires_review: false,
+    vat_treatment: 'standard_25',
+    seen_count: 12,
+    rule_mode: 'auto',
+    template_version: 2,
+    rule_own: true,
+    ...overrides,
+  } as BookingProposal
+}
+
+function snapshotWith(proposals: BookingProposal[], directBooking: { enabled: boolean } | null = { enabled: true }) {
+  return { companyId: 'company-1', directBooking: directBooking ?? undefined, byTransaction: new Map([[TX.id, { proposals, read: null, documentId: null, inputHash: null }]]) }
+}
+
+const clean = (n: number, amount = -499, version: number | null = 2): RuleDecision[] =>
+  Array.from({ length: n }, () => ({ asProposed: true, amount, version }))
+
+const { supabase } = createQueuedMockSupabase()
+const book = () => autoBookByRule(supabase as never, 'company-1', 'user-1', TX)
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  actors.length = 0
+  snapshotSuggestionsMock.mockResolvedValue(snapshotWith([ruleProposal()]))
+  readRuleRecentDecisionsMock.mockResolvedValue(clean(6))
+  filedWarningMock.mockResolvedValue(null)
+  categorizeTransactionMock.mockResolvedValue({ ok: true, dryRun: false, booked: { journal_entry_id: 'je-1', journal_entry_created: true } })
+})
+
+describe('autoBookByRule', () => {
+  it('books the line exactly as its one click would, as the system actor under the rule’s label', async () => {
+    expect(await book()).toEqual({ booked: true, journalEntryId: 'je-1', templateId: RULE })
+    const [, userId, companyId, txId, input, options] = categorizeTransactionMock.mock.calls[0]
+    expect([userId, companyId, txId]).toEqual(['user-1', 'company-1', 'tx-1'])
+    expect(input).toEqual({ is_business: true, counterparty_template_id: RULE, proposal_id: `counterparty:${RULE}`, review_shown: false })
+    expect(options).toMatchObject({ onBooked: 'refuse', withoutReview: true })
+    // The snapshot the decision was made on is the one the booking records.
+    expect(options.suggestionSnapshot).toBe(await snapshotSuggestionsMock.mock.results[0].value)
+    expect(actors).toEqual([{ type: 'system', label: RULE_AUTOPILOT_ACTOR_LABEL, userId: 'user-1', withoutReview: true }])
+    expect(readRuleRecentDecisionsMock).toHaveBeenCalledWith(supabase, 'company-1', RULE)
+  })
+
+  it('carries the rule’s dimensions', async () => {
+    snapshotSuggestionsMock.mockResolvedValue(snapshotWith([ruleProposal({ default_dimensions: { '1': 'ST' } })]))
+    await book()
+    expect(categorizeTransactionMock.mock.calls[0][4]).toMatchObject({ dimensions: { '1': 'ST' } })
+  })
+
+  it('leaves a line whose first suggestion is not a rule on auto', async () => {
+    snapshotSuggestionsMock.mockResolvedValue(snapshotWith([ruleProposal({ rule_mode: 'propose' })]))
+    expect(await book()).toEqual({ booked: false, reason: 'no_auto_rule' })
+    snapshotSuggestionsMock.mockResolvedValue(snapshotWith([ruleProposal({ source: 'catalog' }), ruleProposal()]))
+    expect(await book()).toEqual({ booked: false, reason: 'no_auto_rule' })
+    snapshotSuggestionsMock.mockResolvedValue(snapshotWith([]))
+    expect(await book()).toEqual({ booked: false, reason: 'no_auto_rule' })
+    expect(categorizeTransactionMock).not.toHaveBeenCalled()
+  })
+
+  it('leaves a line whose snapshot failed', async () => {
+    snapshotSuggestionsMock.mockResolvedValue(snapshotWith([ruleProposal()], null))
+    expect(await book()).toEqual({ booked: false, reason: 'no_snapshot' })
+  })
+
+  it('honours the company’s and the rule’s say before any evidence', async () => {
+    snapshotSuggestionsMock.mockResolvedValue(snapshotWith([ruleProposal()], { enabled: false }))
+    expect(await book()).toMatchObject({ booked: false, reason: 'review_company_off' })
+    snapshotSuggestionsMock.mockResolvedValue(snapshotWith([ruleProposal({ rule_always_review: true })]))
+    expect(await book()).toMatchObject({ booked: false, reason: 'review_rule_always_review' })
+    snapshotSuggestionsMock.mockResolvedValue(snapshotWith([ruleProposal({ review_blocked: true })]))
+    expect(await book()).toMatchObject({ booked: false, reason: 'review_booking_blocked' })
+    snapshotSuggestionsMock.mockResolvedValue(snapshotWith([ruleProposal({ contested: true })]))
+    expect(await book()).toMatchObject({ booked: false, reason: 'review_evidence' })
+    expect(readRuleRecentDecisionsMock).not.toHaveBeenCalled()
+    expect(categorizeTransactionMock).not.toHaveBeenCalled()
+  })
+
+  it('leaves a line when the rule has not earned it', async () => {
+    readRuleRecentDecisionsMock.mockResolvedValue([{ asProposed: false, amount: -499, version: 2 }, ...clean(6)])
+    expect(await book()).toEqual({ booked: false, reason: 'not_earned_not_clean', templateId: RULE })
+    readRuleRecentDecisionsMock.mockResolvedValue(clean(3))
+    expect(await book()).toEqual({ booked: false, reason: 'not_earned_too_few', templateId: RULE })
+    // Decisions on an earlier version of the rule do not vouch for this one.
+    readRuleRecentDecisionsMock.mockResolvedValue(clean(6, -499, 1))
+    expect(await book()).toMatchObject({ booked: false, reason: 'not_earned_not_clean' })
+    expect(categorizeTransactionMock).not.toHaveBeenCalled()
+  })
+
+  it('leaves a line that does not look like the ones it earned it on', async () => {
+    readRuleRecentDecisionsMock.mockResolvedValue(clean(6, -100))
+    expect(await book()).toEqual({ booked: false, reason: 'line_amount', templateId: RULE })
+    readRuleRecentDecisionsMock.mockResolvedValue(clean(6, 499))
+    expect(await book()).toEqual({ booked: false, reason: 'line_direction', templateId: RULE })
+    expect(categorizeTransactionMock).not.toHaveBeenCalled()
+  })
+
+  it('leaves a line dated in a momsperiod whose declaration is filed', async () => {
+    filedWarningMock.mockResolvedValue({ code: 'VAT_PERIOD_FILED' })
+    expect(await book()).toEqual({ booked: false, reason: 'filed_vat_period', templateId: RULE })
+    expect(categorizeTransactionMock).not.toHaveBeenCalled()
+  })
+
+  it('reports a refusal of the booking path as a line left alone', async () => {
+    categorizeTransactionMock.mockResolvedValue({ ok: false, code: 'TX_CATEGORIZE_POSSIBLE_DUPLICATE' })
+    expect(await book()).toEqual({ booked: false, reason: 'refused_TX_CATEGORIZE_POSSIBLE_DUPLICATE', templateId: RULE })
+  })
+
+  it('never throws: a failure is a line that keeps its suggestion', async () => {
+    readRuleRecentDecisionsMock.mockRejectedValue(new Error('timeout'))
+    expect(await book()).toEqual({ booked: false, reason: 'failed' })
+  })
+})
+
+describe('companyHasAutoRule', () => {
+  const queued = createQueuedMockSupabase()
+  beforeEach(() => queued.reset())
+
+  it('asks for one active rule on auto of the company', async () => {
+    queued.enqueue({ data: [{ id: RULE }] })
+    expect(await companyHasAutoRule(queued.supabase as never, 'company-1')).toBe(true)
+    expect(queued.findCalls('categorization_templates', 'eq')).toEqual([
+      ['company_id', 'company-1'],
+      ['mode', 'auto'],
+      ['is_active', true],
+    ])
+  })
+
+  it('answers no when there is none, and when it cannot tell', async () => {
+    queued.enqueue({ data: [] })
+    expect(await companyHasAutoRule(queued.supabase as never, 'company-1')).toBe(false)
+    queued.enqueue({ error: { message: 'timeout' } })
+    expect(await companyHasAutoRule(queued.supabase as never, 'company-1')).toBe(false)
+  })
+
+  it('never throws into the sync around it: a client that cannot run the read is no', async () => {
+    const broken = { from: () => ({ select: () => { throw new TypeError('not a function') } }) }
+    await expect(companyHasAutoRule(broken as never, 'company-1')).resolves.toBe(false)
+  })
+})
+
+describe('ruleAutopilotEnabled', () => {
+  it('is on unless switched off', () => {
+    const before = process.env.RULE_AUTOPILOT
+    try {
+      delete process.env.RULE_AUTOPILOT
+      expect(ruleAutopilotEnabled()).toBe(true)
+      for (const off of ['off', '0', 'false', ' OFF ']) {
+        process.env.RULE_AUTOPILOT = off
+        expect(ruleAutopilotEnabled()).toBe(false)
+      }
+      process.env.RULE_AUTOPILOT = 'on'
+      expect(ruleAutopilotEnabled()).toBe(true)
+    } finally {
+      if (before === undefined) delete process.env.RULE_AUTOPILOT
+      else process.env.RULE_AUTOPILOT = before
+    }
+  })
+})

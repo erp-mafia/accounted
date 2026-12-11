@@ -1761,6 +1761,11 @@ export async function insertOrUpdateTemplate(
           // Rules ladder: a changed proposal is a correction the Regler page
           // shows next to the hit count (migration 20260907121500).
           corrections: (existing.corrections ?? 0) + 1,
+          // A rule that booked on its own ('auto') now books other accounts
+          // or other moms: a person allowed the old booking, not this one.
+          // It goes back to proposing until someone allows it again
+          // (lib/rules/autopilot.ts).
+          ...(existing.mode === 'auto' ? { mode: 'propose' } : {}),
           // A booking that teaches a pair (no pattern) replaces a pattern too:
           // kept, the pattern went on replaying the accounts and moms the
           // booking had just corrected, since a pattern never reads the

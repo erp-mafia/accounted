@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { toCounterpartyTemplateId } from '@/lib/bookkeeping/counterparty-template-format'
+import { AUTOPILOT_WINDOW, type RuleDecision } from './autopilot-gate'
 
 /**
  * A rule's track record: of the bank lines where the rule was the first
@@ -102,4 +103,79 @@ export async function readRuleTrackRecord(
   const version = typeof raw === 'number' ? raw : null
   const rows = (decisions.data ?? []) as TopSuggestionRow[]
   return trackRecordFrom(rows, templateId, version, rows.length >= TRACK_RECORD_WINDOW)
+}
+
+/** One decided bank line as readRuleRecentDecisions reads it. */
+export interface RecentDecisionRow {
+  top: unknown
+  transaction?: unknown
+}
+
+/**
+ * The rows' decisions on the rule, newest first, in the shape the autopilot
+ * gate reads (lib/rules/autopilot-gate.ts). A row whose first suggestion is
+ * another rule's is left out. Pure.
+ */
+export function ruleDecisionsFrom(rows: readonly RecentDecisionRow[], templateId: string): RuleDecision[] {
+  const sourceId = toCounterpartyTemplateId(templateId)
+  const out: RuleDecision[] = []
+  for (const row of rows) {
+    const top = row.top
+    if (!isObject(top) || top.source_id !== sourceId) continue
+    const evidence = isObject(top.evidence) ? top.evidence : null
+    const tx = isObject(row.transaction) ? row.transaction : null
+    const amount = tx ? Number(tx.amount) : NaN
+    out.push({
+      asProposed: top.matches_final === true,
+      amount: Number.isFinite(amount) ? amount : null,
+      version: typeof evidence?.template_version === 'number' ? evidence.template_version : null,
+    })
+  }
+  return out
+}
+
+/**
+ * The newest decisions on one rule of the company that a person or an agent
+ * made (the autopilot gate's window): bank lines decided with the rule first,
+ * dismissals left out, and the ones the rule booked on its own left out as
+ * well (actor 'system'), so the rule never vouches for itself. Each with the
+ * bank line's amount.
+ */
+export async function readRuleRecentDecisions(
+  supabase: SupabaseClient,
+  companyId: string,
+  templateId: string,
+): Promise<RuleDecision[]> {
+  const { data, error } = await supabase
+    .from('suggestion_log')
+    .select('top:suggestions->0, transaction:transactions(amount)')
+    .eq('company_id', companyId)
+    .eq('kind', 'bank_line')
+    .neq('outcome', 'dismissed')
+    .neq('actor_type', 'system')
+    .eq('suggestions->0->>source_id', toCounterpartyTemplateId(templateId))
+    .order('created_at', { ascending: false })
+    .limit(AUTOPILOT_WINDOW)
+  if (error) throw error
+  return ruleDecisionsFrom((data ?? []) as RecentDecisionRow[], templateId)
+}
+
+/**
+ * The rule's current version (categorization_templates.version), for the
+ * gate; null before migration 20261128110000 has run. Any other failure
+ * throws: an unread version must not let decisions on another version vouch.
+ */
+export async function readRuleVersion(supabase: SupabaseClient, companyId: string, templateId: string): Promise<number | null> {
+  const { data, error } = await supabase
+    .from('categorization_templates')
+    .select('version')
+    .eq('company_id', companyId)
+    .eq('id', templateId)
+    .maybeSingle()
+  if (error) {
+    if (error.code === UNDEFINED_COLUMN) return null
+    throw error
+  }
+  const raw = (data as { version?: unknown } | null)?.version
+  return typeof raw === 'number' ? raw : null
 }
