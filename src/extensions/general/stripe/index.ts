@@ -90,7 +90,8 @@ export const stripeFeed: FeedConnectorSpec<StripeConnection, StripeTransactionSy
  * Auto-creates a Stripe Payment Link when an invoice is sent, and imports the
  * account's balance transactions into the transactions inbox as a bank feed
  * for the Stripe balance (1686, or the account the company chose for it:
- * lib/balance-account-routes.ts). Feed-only by decision 2026-07-24: nothing
+ * lib/balance-account-routes.ts), with each payout's report archived as its
+ * underlag (lib/payout-reports.ts). Feed-only by decision 2026-07-24: nothing
  * is auto-booked.
  *
  * Required environment variables:

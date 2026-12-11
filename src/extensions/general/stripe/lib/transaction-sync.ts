@@ -217,7 +217,7 @@ export const STRIPE_HISTORY_TOO_LARGE_MESSAGE =
 const DEADLINE_PAGE_OPTIONS = { timeout: 25_000, maxNetworkRetries: 1 } as const
 
 /** A Stripe call's options: bounded by DEADLINE_PAGE_OPTIONS under a deadline. */
-function withDeadlineBounds(requestOptions: Stripe.RequestOptions, deadlineMs: number | undefined): Stripe.RequestOptions {
+export function withDeadlineBounds(requestOptions: Stripe.RequestOptions, deadlineMs: number | undefined): Stripe.RequestOptions {
   return deadlineMs === undefined ? requestOptions : { ...requestOptions, ...DEADLINE_PAGE_OPTIONS }
 }
 /**
@@ -294,7 +294,7 @@ export interface StripeTransactionSyncSummary {
  * that day, not to the UTC day before it (which can be another month or
  * fiscal year, and another daily samlingsverifikat).
  */
-function isoDate(epochSeconds: number): string {
+export function isoDate(epochSeconds: number): string {
   return todayIsoStockholm(new Date(epochSeconds * 1000))
 }
 
@@ -387,7 +387,7 @@ function buyerCountries(txn: BalanceTxnLike): { billing_country: string | null; 
  * creation), so the same transaction always derives the same description:
  * important because the content-dedup bridge keys off it.
  */
-function describeBalanceTxn(txn: BalanceTxnLike): string {
+export function describeBalanceTxn(txn: BalanceTxnLike): string {
   switch (txn.type) {
     case 'charge':
     case 'payment': {
