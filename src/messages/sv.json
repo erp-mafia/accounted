@@ -10799,7 +10799,7 @@
     "correct_menu": "Rätta",
     "correct_menu_year_closed": "Året är stängt med bokslut, så inget kan ändras i det. Rätta rader bokför stornot och det rättade verifikatet i första öppna period, med hänvisning till det här verifikatet, som står kvar oförändrat. Är årsredovisningen inte undertecknad, fastställd eller inskickad kan företagets ägare i stället öppna året igen under Inställningar → Bokföring → Räkenskapsår.",
     "correct_menu_period_filed": "Momsdeklarationen för {period} är redan inlämnad ({date}). Ändrar rättelsen underlaget för den kan deklarationen behöva rättas.",
-    "correct_menu_k3_transition": "Verifikatet bokför övergången till K3, så dess rader och datum rättas inte i verifikatet, bara texten. Vill du ändra övergången väljer du Återför (storno): då öppnas den igen och kan bokföras på nytt under Bokslut.",
+    "correct_menu_k3_transition": "Verifikatet bokför övergången till K3, så bara dess text rättas: raderna och datumet ändras varken i verifikatet eller med ett ändringsverifikat. Vill du ändra övergången väljer du Återför (storno): då öppnas den igen och kan bokföras på nytt under Bokslut.",
     "correct_metadata_date_k3_transition": "Verifikatet bokför övergången till K3 och behåller övergångsdagen. Återför det med storno för att ändra övergången.",
     "recordate_period_filed": "Momsdeklarationen för {period} är redan inlämnad ({date}). Ändrar flytten underlaget för den kan deklarationen behöva rättas.",
     "correct_lines": "Rätta rader (ändringsverifikat)",
