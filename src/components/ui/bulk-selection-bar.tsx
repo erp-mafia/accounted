@@ -1,6 +1,6 @@
 'use client'
 
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { FloatingBulkBar } from '@/components/ui/floating-bulk-bar'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import type { BulkSelection } from '@/lib/hooks/use-bulk-selection'
@@ -21,6 +21,8 @@ interface BulkSelectionBarProps {
   busy?: boolean
   /** The list's own actions, between the count and the select links. */
   children: ReactNode
+  /** The bar itself, for a panel that opens above it (AnchoredPanel). */
+  barRef?: Ref<HTMLDivElement>
 }
 
 /**
@@ -36,11 +38,12 @@ export function BulkSelectionBar({
   clearLabel,
   busy = false,
   children,
+  barRef,
 }: BulkSelectionBarProps) {
   const count = selection.selectedIds.size
   if (count === 0) return null
   return (
-    <FloatingBulkBar>
+    <FloatingBulkBar ref={barRef}>
       <span className="whitespace-nowrap">
         <strong className="font-semibold tabular-nums">{count}</strong> {countLabel}
       </span>
