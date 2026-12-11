@@ -148,7 +148,12 @@ export function paymentOrderFlows(
   return { flows, coverage, skattekontoOrders: orders.filter((o) => o.purpose === 'skattekonto'), caveats }
 }
 
-/** What the skattekonto payments add to the saldo the charges are drawn from (see skattekontoPaymentsCovering). */
+/**
+ * What the skattekonto payments add to the saldo the charges are drawn from
+ * (see skattekontoPaymentsCovering). Every payment on its way, whatever its
+ * day: each is an outflow of its own here, so one that goes out after the
+ * charge it pays late must still meet it, or the forecast counts it twice.
+ */
 export function skattekontoPaymentsInFlight(
   orders: readonly PaymentOrderRow[],
   snapshotFetchedAtMs: number | null,
@@ -157,6 +162,7 @@ export function skattekontoPaymentsInFlight(
 ): number {
   return skattekontoPaymentsCovering(
     orders.filter((o) => isLedgerCurrency(o.currency)),
+    null,
     snapshotFetchedAtMs,
     nowMs,
     credits,
