@@ -360,7 +360,11 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 // whose payload holds only the fields the patch names, so an untouched
 // column keeps its value. The pay type insert is an object literal and is
 // checked.
-const UNRESOLVED_CEILING = 467
+// 468 (2026-12-11): +1 for the pay-input register's upsert
+// (lib/salary/pay-inputs.ts): one statement for every row of a request,
+// mapped from the resolved rows like the worked-days upsert, so a retry
+// converges in one write. Its columns are literals in that one mapping.
+const UNRESOLVED_CEILING = 468
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change

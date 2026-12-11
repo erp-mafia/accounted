@@ -69,6 +69,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { effectiveRow } from './effective-figures'
 import { refreshRunEmployeeSalaryType, runMonthlySalaryFor } from './base-salary-line'
 import { isBaseSalaryDisplayLine, payslipLineFlags, type PayslipLineFlags } from './line-item-roles'
+import { loadCompanyPayTypes, pricePayInput, type PayInputPayType } from './pay-inputs'
 import { computePriorYtd, loadOpeningBalances } from './ytd'
 import { dailyDivisor, degreeAdjustedMonthlySalary, scheduledHoursPerDay } from './work-schedule'
 import { paidDaysPerDayOff } from './vacation-net-days'
@@ -151,6 +152,26 @@ interface BenefitRow {
   description: string
   monthly_value: number
 }
+/** A row of the pay-input register as the calculation reads it (lib/salary/pay-inputs.ts). */
+interface PayInputCalcRow {
+  id: string
+  employee_id: string
+  pay_type_id: string
+  input_date: string
+  quantity: number | string | null
+  unit_price: number | string | null
+  amount: number | string | null
+  description: string | null
+  dimensions: Record<string, string> | null
+  carried_to_run_id: string | null
+}
+
+function numberOrNull(value: number | string | null): number | null {
+  if (value === null) return null
+  const n = Number(value)
+  return Number.isFinite(n) ? n : null
+}
+
 interface RecurringRow {
   id: string
   employee_id: string
@@ -586,7 +607,7 @@ export async function runSalaryCalculation(
   } catch (err) {
     return { ok: false, code: 'DATABASE_ERROR', details: { reason: err instanceof Error ? err.message : String(err) } }
   }
-  const [absenceLoad, workedLoad, benefitsLoad, recurringLoad, variablePayLoad, procentregelnBasisLoad] = await Promise.allSettled([
+  const [absenceLoad, workedLoad, benefitsLoad, recurringLoad, variablePayLoad, procentregelnBasisLoad, payInputLoad] = await Promise.allSettled([
     loadRunAbsence(supabase, {
       companyId,
       employeeIds,
@@ -686,6 +707,51 @@ export async function runSalaryCalculation(
           to: currentVacationYearStart,
           excludeRunId: id,
         }),
+    // Pay inputs (lib/salary/pay-inputs.ts): the roster's rows dated in the
+    // window and every employee's rows carried here, read like worked days,
+    // with the company's pay types that price them. Given lines carry every
+    // pay, so nobody's inputs are priced.
+    payLinesAsGiven
+      ? Promise.resolve({ rows: [] as PayInputCalcRow[], payTypes: [] as PayInputPayType[] })
+      : Promise.all([
+          employeeIds.length === 0
+            ? Promise.resolve<PayInputCalcRow[]>([])
+            : fetchAllRows<PayInputCalcRow>(({ from, to }) =>
+                supabase
+                  .from('salary_pay_inputs')
+                  .select('id, employee_id, pay_type_id, input_date, quantity, unit_price, amount, description, dimensions, carried_to_run_id')
+                  .eq('company_id', companyId)
+                  .in('employee_id', employeeIds)
+                  .gte('input_date', deviation.start)
+                  .lte('input_date', deviation.end)
+                  // Registration order within an employee; id makes it total for paging.
+                  .order('employee_id')
+                  .order('input_date')
+                  .order('id')
+                  .range(from, to),
+              ),
+          fetchAllRows<PayInputCalcRow>(({ from, to }) =>
+            supabase
+              .from('salary_pay_inputs')
+              .select('id, employee_id, pay_type_id, input_date, quantity, unit_price, amount, description, dimensions, carried_to_run_id')
+              .eq('company_id', companyId)
+              .in('carried_to_run_id', readerRunIds)
+              .order('employee_id')
+              .order('input_date')
+              .order('id')
+              .range(from, to),
+          ),
+          loadCompanyPayTypes(supabase, companyId),
+        ]).then(([windowRows, lateRows, payTypes]) => {
+          if (!payTypes.ok) throw payTypes.error
+          return {
+            rows: [
+              ...windowRows.filter((row) => registerRowReadByRun(row, readerRunIds, true)),
+              ...lateRows.filter((row) => row.input_date < deviation.start || row.input_date > deviation.end),
+            ],
+            payTypes: payTypes.payTypes,
+          }
+        }),
   ])
   if (absenceLoad.status === 'rejected') throw absenceLoad.reason
   if (workedLoad.status === 'rejected') return databaseError(workedLoad.reason)
@@ -693,6 +759,9 @@ export async function runSalaryCalculation(
   if (recurringLoad.status === 'rejected') return databaseError(recurringLoad.reason)
   if (variablePayLoad.status === 'rejected') return databaseError(variablePayLoad.reason)
   if (procentregelnBasisLoad.status === 'rejected') return databaseError(procentregelnBasisLoad.reason)
+  if (payInputLoad.status === 'rejected') return databaseError(payInputLoad.reason)
+  const payInputsByEmployee = groupByEmployee(payInputLoad.value.rows)
+  const payTypeById = new Map(payInputLoad.value.payTypes.map((payType) => [payType.id, payType]))
   const absenceByEmployee = absenceLoad.value
   const workedDaysByEmployee = groupByEmployee(workedLoad.value)
 
@@ -707,6 +776,11 @@ export async function runSalaryCalculation(
   for (const [employeeId, rows] of workedDaysByEmployee) {
     if (onRun.has(employeeId)) continue
     const late = rows.filter((d) => d.carried_to_run_id).map((d) => d.work_date)
+    if (late.length > 0) strandedDates.set(employeeId, [...(strandedDates.get(employeeId) ?? []), ...late])
+  }
+  for (const [employeeId, rows] of payInputsByEmployee) {
+    if (onRun.has(employeeId)) continue
+    const late = rows.filter((row) => row.carried_to_run_id).map((row) => row.input_date)
     if (late.length > 0) strandedDates.set(employeeId, [...(strandedDates.get(employeeId) ?? []), ...late])
   }
   if (strandedDates.size > 0) {
@@ -1096,6 +1170,56 @@ export async function runSalaryCalculation(
       }
     })
 
+    // 8d4. Pay inputs (lib/salary/pay-inputs.ts): one row per input the run
+    //      reads, through its pay type, priced by the rule the writer
+    //      checked: its amount, else quantity x its price or the pay type's.
+    //      Same lifecycle as the recurring rows (deleted by back-link,
+    //      derived again), so a changed input or pay type shows at the next
+    //      calculation. An input from an earlier period carried here names
+    //      its date. One the rule no longer prices (its pay type was changed
+    //      since) refuses the calculation by name. Nothing is written yet.
+    const derivedPayInputRows: Array<Record<string, unknown> & { item_type: SalaryLineItemType; amount: number; description: string } & PayslipLineFlags> = []
+    for (const [idx, input] of (payInputsByEmployee.get(emp.id) ?? []).entries()) {
+      const payType = payTypeById.get(input.pay_type_id)
+      const priced = payType
+        ? pricePayInput(
+            { quantity: numberOrNull(input.quantity), unit_price: numberOrNull(input.unit_price), amount: numberOrNull(input.amount) },
+            payType,
+          )
+        : null
+      if (!payType || !priced || !priced.ok) {
+        return {
+          ok: false,
+          code: 'PAY_INPUT_NOT_PRICEABLE',
+          details: {
+            employee_id: emp.id,
+            employee_name: employeeName,
+            salary_pay_input_id: input.id,
+            date: input.input_date,
+            reason: priced && !priced.ok ? priced.reason : 'pay_type_unknown',
+            message: priced && !priced.ok ? priced.message : 'Lönearten raden pekar på finns inte längre.',
+          },
+        }
+      }
+      const text = input.description ?? payType.name
+      const late = input.input_date < deviation.start || input.input_date > deviation.end
+      derivedPayInputRows.push({
+        salary_run_employee_id: sre.id,
+        company_id: companyId,
+        item_type: priced.itemType,
+        description: late ? `${text} (${input.input_date})` : text,
+        quantity: priced.quantity,
+        unit_price: priced.unitPrice,
+        amount: priced.amount,
+        ...payslipLineFlags(priced.itemType),
+        account_number: payType.account_number,
+        dimensions: input.dimensions ?? {},
+        pay_type_id: payType.id,
+        sort_order: 150 + idx,
+        source_pay_input_id: input.id,
+      })
+    }
+
     // 8c. Derived absence rows. A line whose days include late days names
     //     their dates, so the payslip shows why an earlier month's absence is
     //     deducted here (lib/salary/late-days.ts).
@@ -1226,6 +1350,7 @@ export async function runSalaryCalculation(
         ...derivedBenefitRows,
         ...derivedPremiumRows,
         ...derivedRecurringRows.filter((row) => !isTextRow(row)),
+        ...derivedPayInputRows,
       ].map(engineLine),
     ]
 
@@ -1408,7 +1533,7 @@ export async function runSalaryCalculation(
     doubleBenefitAdjustments.push(
       ...describeDoubleBenefitAdjustments(
         `${emp.first_name} ${emp.last_name}`,
-        collectDescribedLines((sre.line_items || []) as Array<Record<string, unknown>>, derivedRecurringRows),
+        collectDescribedLines((sre.line_items || []) as Array<Record<string, unknown>>, derivedRecurringRows, derivedPayInputRows),
         benefitResolution.benefits,
       ),
     )
@@ -1615,6 +1740,7 @@ export async function runSalaryCalculation(
       ...hourlyLineRows,
       ...derivedBenefitRows,
       ...derivedRecurringRows,
+      ...derivedPayInputRows,
       ...absenceRows,
       ...derivedPremiumRows,
       ...vacationCompensationRows,
@@ -1718,7 +1844,7 @@ export async function runSalaryCalculation(
 
   // 9c. Delete every row the calculation derives, for the whole roster: the
   //     calculated absence and premium types and the öresavrundning row, the
-  //     förmån and recurring rows (by back-link), every row carrying the
+  //     förmån, recurring and pay-input rows (by back-link), every row carrying the
   //     engine's provenance (its semesterersättning row and the vacation rows
   //     priced from vacation days: calculation_source is only ever written by
   //     the calculation, NULL is manual), and the Timlön rows the loop
@@ -1748,6 +1874,12 @@ export async function runSalaryCalculation(
             .in('salary_run_employee_id', rosterRowIds)
             .eq('company_id', companyId)
             .not('source_recurring_line_id', 'is', null),
+          supabase
+            .from('salary_line_items')
+            .delete()
+            .in('salary_run_employee_id', rosterRowIds)
+            .eq('company_id', companyId)
+            .not('source_pay_input_id', 'is', null),
           supabase
             .from('salary_line_items')
             .delete()

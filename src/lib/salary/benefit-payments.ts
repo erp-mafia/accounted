@@ -163,17 +163,18 @@ export interface DescribedLine extends BenefitLine {
 
 /**
  * The payslip's rows as the warning sees them: hand-entered rows from the
- * stored set plus the recurring rows just derived from the register. Stored
- * rows with a register back-link are skipped, the fresh derivation replaces
- * them (run-calculation steps 8d and 8d3).
+ * stored set plus the recurring rows and pay-input rows just derived from
+ * their registers. Stored rows with a register back-link are skipped, the
+ * fresh derivation replaces them (run-calculation steps 8d, 8d3 and 8d4).
  */
 export function collectDescribedLines(
   storedRows: ReadonlyArray<Record<string, unknown>>,
   derivedRecurringRows: ReadonlyArray<{ item_type: string; amount: number; description?: string | null }>,
+  derivedPayInputRows: ReadonlyArray<{ item_type: string; amount: number; description?: string | null }> = [],
 ): DescribedLine[] {
   return [
     ...storedRows
-      .filter((li) => !li.source_benefit_id && !li.source_recurring_line_id)
+      .filter((li) => !li.source_benefit_id && !li.source_recurring_line_id && !li.source_pay_input_id)
       .map((li) => ({
         itemType: li.item_type as string,
         amount: li.amount as number,
@@ -185,6 +186,12 @@ export function collectDescribedLines(
       amount: row.amount,
       description: row.description ?? '',
       fromRecurringLine: true,
+    })),
+    ...derivedPayInputRows.map((row) => ({
+      itemType: row.item_type,
+      amount: row.amount,
+      description: row.description ?? '',
+      fromRecurringLine: false,
     })),
   ]
 }

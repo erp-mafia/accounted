@@ -190,6 +190,8 @@ import '@/app/api/v1/companies/[companyId]/salary/vacation-year-close/route'
 import '@/app/api/v1/companies/[companyId]/salary/settings/route'
 import '@/app/api/v1/companies/[companyId]/salary/absence-days/route'
 import '@/app/api/v1/companies/[companyId]/salary/worked-days/route'
+// Payroll phase 0(c): pay inputs from other systems (lib/salary/pay-inputs.ts).
+import '@/app/api/v1/companies/[companyId]/salary/pay-inputs/route'
 import '@/app/api/v1/companies/[companyId]/salary/fora-report/route'
 import '@/app/api/v1/companies/[companyId]/salary/vacation-liability/reconcile/route'
 import '@/app/api/v1/companies/[companyId]/employees/[id]/worked-days/route'

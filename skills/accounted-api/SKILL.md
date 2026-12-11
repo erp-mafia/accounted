@@ -8,7 +8,7 @@ description: >-
   transactions and reconciliation, payroll (lön), VAT/moms and financial
   reports, SIE import/export, documents, webhooks. Covers auth with
   gnubok_sk_ API keys, conventions (dry-run, idempotency, cursor
-  pagination, scopes), and all 526 endpoints.
+  pagination, scopes), and all 529 endpoints.
 ---
 
 <!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. Regenerate with `npm run apiskill:generate`. -->
@@ -225,7 +225,7 @@ call can undo it, e.g. invoice credit).
 
 ## Endpoint index
 
-API version `2026-05-12`, 526 operations. Paths are shown without
+API version `2026-05-12`, 529 operations. Paths are shown without
 their `/api/v1` prefix (full base URL: `https://app.accounted.se/api/v1`).
 
 ### Core (25)
@@ -675,7 +675,7 @@ POST /companies/{companyId}/webshop-orders/book-day : Book a store's orders and 
 GET /companies/{companyId}/webshop-orders/oss-underlag : Underlag for the OSS declaration (unionsordningen): a quarter's sales to consumers in other EU countries, per country and VAT rate, in euro [scope:reports:read risk:low idempotent]
 ```
 
-### Employees (40)
+### Employees (43)
 
 Full detail: [references/employees.md](references/employees.md)
 
@@ -708,6 +708,9 @@ POST /companies/{companyId}/mileage-trips : Log a körjournal trip (mileage log 
 POST /companies/{companyId}/mileage-trips/book : Book milersättning for a period: every draft körjournal trip in it as one verifikat [scope:bookkeeping:write risk:medium idempotent dry-run]
 GET /companies/{companyId}/salary/absence-days : List every employee's absence days [scope:payroll:read risk:low idempotent]
 GET /companies/{companyId}/salary/fora-report : The Fora monthly report for a payment month: each coded worker, their FOK code and the pay Fora is told about [scope:payroll:read risk:low idempotent]
+GET /companies/{companyId}/salary/pay-inputs : List the company's pay inputs [scope:payroll:read risk:low idempotent]
+PUT /companies/{companyId}/salary/pay-inputs : Send pay inputs (OB, overtime, bonus, traktamente) for any employees [scope:payroll:write risk:low idempotent dry-run reversible]
+DELETE /companies/{companyId}/salary/pay-inputs : Delete one source's pay inputs in a date window [scope:payroll:write risk:low idempotent dry-run]
 GET /companies/{companyId}/salary/pay-types : List the company pay types (löneartsregister) [scope:payroll:read risk:low idempotent]
 POST /companies/{companyId}/salary/pay-types : Create a company pay type (löneart) [scope:payroll:write risk:low idempotent dry-run reversible]
 PATCH /companies/{companyId}/salary/pay-types/{id} : Update a company pay type [scope:payroll:write risk:low idempotent dry-run reversible]

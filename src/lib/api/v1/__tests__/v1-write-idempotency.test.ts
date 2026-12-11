@@ -89,6 +89,15 @@ const KEY_OPTIONAL_WRITES: Record<string, RetryExemption> = {
     kind: 'idempotent',
     reason: 'Deletes the days in the range: a repeat finds nothing left to delete.',
   },
+  'PUT /api/v1/companies/:companyId/salary/pay-inputs': {
+    kind: 'idempotent',
+    reason:
+      'Upsert on the natural key (employee, date, pay type, source, external_ref); with replace, the same window converges on the same rows: a repeat writes the same register.',
+  },
+  'DELETE /api/v1/companies/:companyId/salary/pay-inputs': {
+    kind: 'idempotent',
+    reason: "Deletes one source's rows in the window: a repeat finds nothing left to delete.",
+  },
   'PUT /api/v1/companies/:companyId/employees/:id/opening-balances': {
     kind: 'idempotent',
     reason: 'Full-replace upsert of one employee\'s cutover balances: a repeat writes the same values.',

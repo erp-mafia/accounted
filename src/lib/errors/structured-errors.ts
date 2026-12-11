@@ -9094,6 +9094,46 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_en: 'The pay type\'s item_type cannot change once payslip lines use it. Create a new pay type with a new code and switch the old one off.',
     retryable: false,
   },
+  // The pay-input register (lib/salary/pay-inputs.ts): every refused row of
+  // a request at once, so an import shows all its bad rows.
+  PAY_INPUT_ROWS_REFUSED: {
+    httpStatus: 400,
+    message_sv:
+      'Några rader i löneunderlaget kunde inte tas emot: en okänd anställd eller löneart, en avstängd löneart, en löneart som lönekörningen räknar fram själv, ett saknat pris eller samma rad två gånger. Inget sparades.',
+    message_en:
+      'Some pay input rows were refused: an unknown employee or pay type, a pay type switched off, a pay type on a line type the salary run derives itself, a missing price, or the same row twice. Nothing was stored.',
+    remediation: {
+      description:
+        'details.rows lists each refused row by its index in rows, with field, reason (employee_not_found, pay_type_unknown, pay_type_inactive, pay_type_not_allowed, price_missing, amount_sign, duplicate_row, outside_replace_window) and a message. Fix those rows and send the request again: nothing was stored.',
+    },
+    retryable: false,
+  },
+  // A pay input the calculation cannot price any more: its pay type was moved
+  // onto a line type a pay input may not carry after the row was sent.
+  PAY_INPUT_NOT_PRICEABLE: {
+    httpStatus: 422,
+    message_sv:
+      'Lönekörningen kan inte räknas: en rad i löneunderlaget pekar på en löneart som inte längre kan prissätta den. Ändra lönearten tillbaka, eller ta bort raden ur löneunderlaget.',
+    message_en:
+      'The salary run cannot be calculated: a pay input names a pay type that can no longer price it. Change the pay type back, or delete the input.',
+    remediation: {
+      description:
+        'details names the employee, the input (salary_pay_input_id), its date, the reason and a message. Delete the input (DELETE /salary/pay-inputs for its source and date) or send it again on another pay type, then calculate again.',
+    },
+    retryable: false,
+  },
+  // A pay input a payslip line on a run past draft still names: the run moved
+  // on between the lock check and the delete.
+  PAY_INPUT_IN_USE: {
+    httpStatus: 409,
+    message_sv: 'Raden i löneunderlaget används av en lönekörning som har gått vidare och kan inte tas bort.',
+    message_en: 'The pay input is used by a salary run that has moved on, and cannot be deleted.',
+    remediation: {
+      description:
+        'A run in review, approved, paid or booked read the row. Revert the run to draft to change it, or settle a difference on the next run.',
+    },
+    retryable: false,
+  },
   PAY_TYPE_UNKNOWN: {
     httpStatus: 400,
     message_sv: 'Raden anger en löneart som inte finns i företaget.',

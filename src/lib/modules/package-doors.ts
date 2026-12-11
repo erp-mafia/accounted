@@ -676,6 +676,10 @@ const PAYROLL: PackageDoors = {
     'POST /api/v1/companies/:companyId/salary-runs/:id/generate-agi',
     'PATCH /api/v1/companies/:companyId/salary-runs/:id/lines/:lineId',
     'POST /api/v1/companies/:companyId/salary-runs/:id/payment-file',
+    // Pay inputs another system sends (lib/salary/pay-inputs.ts): a register
+    // write like the absence and worked-days PUTs.
+    'DELETE /api/v1/companies/:companyId/salary/pay-inputs',
+    'PUT /api/v1/companies/:companyId/salary/pay-inputs',
     'POST /api/v1/companies/:companyId/salary/premium-rules',
     'DELETE /api/v1/companies/:companyId/salary/premium-rules/:id',
     'PATCH /api/v1/companies/:companyId/salary/premium-rules/:id',

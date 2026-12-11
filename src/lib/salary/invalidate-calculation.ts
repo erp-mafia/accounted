@@ -49,6 +49,8 @@ export type CalculationInputWrite =
   /** One employee's days in the absence or worked-hours register. */
   | { employeeId: string; absenceDays: DateRange }
   | { employeeId: string; workedDays: DateRange }
+  /** One employee's rows in the pay-input register (lib/salary/pay-inputs.ts). */
+  | { employeeId: string; payInputs: DateRange }
   /** One employee on the runs their late days are carried to (lib/salary/late-days.ts). */
   | { employeeId: string; salaryRunIds: string[] }
   /** Every run of the company: a shift premium rule. */
@@ -69,7 +71,7 @@ type OpenRun = RunDeviationSource & { id: string; calculation_params: Record<str
 
 /**
  * Whether the run reads the days, the way run-calculation.ts does. Worked days
- * come from the deviation window alone, and so do later absence days: a
+ * and pay inputs come from the deviation window alone, and so do later absence days: a
  * company on the previous month's deviations registers this month's days while
  * the run that pays them out waits for approval, and those must leave it
  * current. Earlier absence reaches a run: sick days decide the sjuklöneperiod
@@ -81,6 +83,7 @@ type OpenRun = RunDeviationSource & { id: string; calculation_params: Record<str
 function runReadsDays(run: OpenRun, write: CalculationInputWrite): boolean {
   const window = runDeviationWindow(run)
   if ('workedDays' in write) return write.workedDays.from <= window.end && write.workedDays.to >= window.start
+  if ('payInputs' in write) return write.payInputs.from <= window.end && write.payInputs.to >= window.start
   if ('absenceDays' in write) {
     const policy = SalaryCalculationPolicySchema.safeParse(run.calculation_params?.salary_calculation_policy ?? {}).data
     const readsAhead = policy?.long_leave === 'calendar_after_five_workdays' && policy.leave_context === 'all_registered'

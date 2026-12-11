@@ -1939,7 +1939,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // a booked run to correct, an approved run to mark paid. The previews read
   // and never write.
   gnubok_add_salary_run_employee: { empty: ['salary_run_employees'] },
-  gnubok_remove_salary_run_employee: { empty: ['salary_absence_days', 'salary_worked_days'] },
+  gnubok_remove_salary_run_employee: { empty: ['salary_absence_days', 'salary_worked_days', 'salary_pay_inputs'] },
   gnubok_delete_payslip_line: { rows: { salary_line_items: { salary_run_employee: { salary_run_id: SOME_UUID } } } },
   gnubok_correct_salary_run: {
     rows: { salary_runs: { status: 'booked', period_year: 2026, period_month: 5, payment_date: '2026-05-25', salary_entry_id: SOME_UUID } },

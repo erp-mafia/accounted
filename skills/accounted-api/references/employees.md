@@ -2424,6 +2424,236 @@ Example response `200`:
 
 ---
 
+### `GET /api/v1/companies/{companyId}/salary/pay-inputs`
+
+**List the company's pay inputs.**
+`scope:payroll:read · risk:low · idempotent`
+
+Returns the rows of the pay-input register (löneunderlag from other systems): employee_id, pay type, date, quantity, price or amount, dimensions, source and external_ref, in created-first order, cursor-paginated. Narrow with ?employee_id, ?source, ?from and ?to. With ?updated_since it returns only the rows added or changed at or after the timestamp, oldest change first.
+
+**Use when:** Checking what a time or HR system has sent before a salary run is calculated, or reconciling it with the sender.
+**Do not use for:** The pay itself: the payslip lines a run made from the rows are on the run after POST /salary-runs/{id}/calculate. Absence and worked hours: GET /salary/absence-days and GET /salary/worked-days.
+
+**Pitfalls:**
+- A deleted row does not appear in ?updated_since: read a period (?from and ?to) to find what is gone.
+- unit_price null means the pay type's default price applies when the run is calculated, so a changed pay type price changes an uncalculated row.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `employee_id` | query | `string` | no | Only this employee's rows. Default: every employee's. |
+| `source` | query | `string` | no | Who sends the rows, e.g. "planday" or "paxml": the rows of one source are kept apart from another's, and replace only touches its own. Default "api". |
+| `from` | query | `string` | no | YYYY-MM-DD. Only rows dated on or after this date. |
+| `to` | query | `string` | no | YYYY-MM-DD. Only rows dated on or before this date. |
+| `cursor` | query | `string` | no | Opaque cursor from the previous page's meta.next_cursor. Omit for the first page. |
+| `limit` | query | `number` | no | Page size, 1-100 (default 50). Larger values are clamped to 100. |
+| `updated_since` | query | `string` | no | ISO 8601 timestamp. Return only rows created or changed at or after it, ordered by updated_at then id (oldest change first) instead of the default order. Store the updated_at of the last row you received and pass it back minus a safety margin of a few minutes, and replace the copy you hold of each returned row by its id: a row returned again inside the margin can carry the same updated_at with newer embedded data, such as invoice lines written just after the invoice. |
+
+Response `200`:
+```ts
+{
+  data: { salary_pay_input_id: string, employee_id: string, pay_type_id: string, pay_type_code: string | null, date: string, quantity: number | null, unit_price: number | null, amount: number | null, description: string | null, dimensions: Record<string, string>, source: string, external_ref: string | null, carried_to_run_id: string | null, created_at: string, updated_at: string }[],
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": [
+    {
+      "salary_pay_input_id": "pi_7c1e…",
+      "employee_id": "a8f1…",
+      "pay_type_id": "pt_3b0d…",
+      "pay_type_code": "OB1",
+      "date": "2026-11-14",
+      "quantity": 6.5,
+      "unit_price": null,
+      "amount": null,
+      "description": null,
+      "dimensions": {
+        "1": "100"
+      },
+      "source": "planday",
+      "external_ref": null,
+      "carried_to_run_id": null,
+      "created_at": "2026-11-30T16:02:00Z",
+      "updated_at": "2026-11-30T16:02:00Z"
+    }
+  ],
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12",
+    "next_cursor": null
+  }
+}
+```
+
+---
+
+### `PUT /api/v1/companies/{companyId}/salary/pay-inputs`
+
+**Send pay inputs (OB, overtime, bonus, traktamente) for any employees.**
+`scope:payroll:write · risk:low · idempotent · dry-run · reversible`
+
+Stores up to 1000 rows of employee (employee_id or employee_number), pay_type_code, date and quantity or amount. The salary run whose avvikelseperiod holds a row's date makes a payslip line of it through the pay type when it is calculated: amount as sent, else quantity x unit_price, else x the pay type's default price. One row per employee, date, pay type, source and external_ref: sending the same rows again updates them, never adds a second copy. With replace, the request is the source's whole truth for the window: the source's other rows dated in it are deleted, for every employee.
+
+**Use when:** A time, staffing or HR system sends what employees are owed for a period: OB or overtime hours already sorted into pay types, mertid, a bonus, traktamente, a lunch deduction.
+**Do not use for:** Absence (sick, VAB, parental leave): PUT /employees/{id}/absence. Worked hours with shift times that premium rules price: PUT /employees/{id}/worked-days. Finished payslip lines: a run created with external_pay_lines, then POST /salary-runs/{id}/employees/{employeeId}/lines. A pay type that does not exist yet: POST /salary/pay-types first.
+
+**Pitfalls:**
+- Every row is checked before anything is stored: 400 PAY_INPUT_ROWS_REFUSED lists each bad row by its index in rows (details.rows[]: index, field, reason, message), and nothing is written.
+- A pay type built on a line type the run derives itself (sick pay, VAB, parental leave, OB and overtime by premium rule) or prices by its own rules (monthly_salary, vacation, semesterersättning, a förmån repayment) is refused (reason pay_type_not_allowed): send OB and overtime hours on a pay type over overtime or other, priced by its default price or unit_price.
+- A row with a quantity needs a price: unit_price or the pay type's default price, else reason price_missing. A deduction type (bruttolöneavdrag, nettolöneavdrag) is stored negative whatever the sign of the quantity.
+- Two rows of one employee, date and pay type need different external_ref, or they are refused as duplicate_row: sum them, or tell them apart.
+- source keeps senders apart: replace and DELETE touch only the source they name. Without source the rows are "api".
+- Rows a salary run that is already calculated (review), approved, paid or booked has read are locked: 409 SALARY_REGISTER_DATES_LOCKED_BY_RUN naming the run and the employee (details.employee_id), nothing written, dry runs included. A run reads a row through its avvikelseperiod (deviation_period_start..deviation_period_end). Draft runs never lock. A new row on a date a paid, booked or declared run read (details.reason late_day_needs_later_run) is a late row: send it with carried_to_run_id = the next ordinary run that is neither paid nor declared (details.later_salary_run), a draft with the employee on it, which pays it and names its date on the payslip.
+- Storing rows does not recalculate a draft run; it clears its calculation. Call POST /salary-runs/{id}/calculate afterwards.
+- A run whose pay lines are given (external_pay_lines) reads no pay inputs.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+
+Request body:
+```ts
+{
+  source?: string,
+  rows: { employee_id?: string, employee_number?: string, pay_type_code: string, date: string, quantity?: number, unit_price?: number, amount?: number, description?: string, dimensions?: Record<string, string>, external_ref?: string }[],
+  replace?: { from: string, to: string },
+  carried_to_run_id?: string
+}
+```
+
+Example request:
+```json
+{
+  "source": "planday",
+  "replace": {
+    "from": "2026-11-01",
+    "to": "2026-11-30"
+  },
+  "rows": [
+    {
+      "employee_number": "117",
+      "pay_type_code": "OB1",
+      "date": "2026-11-14",
+      "quantity": 6.5,
+      "dimensions": {
+        "1": "100"
+      }
+    },
+    {
+      "employee_number": "117",
+      "pay_type_code": "BONUS",
+      "date": "2026-11-30",
+      "amount": 2500
+    }
+  ]
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    count: number,
+    deleted_count: number,
+    rows: { salary_pay_input_id: string, employee_id: string, pay_type_id: string, pay_type_code: string | null, date: string, quantity: number | null, unit_price: number | null, amount: number | null, description: string | null, dimensions: Record<string, string>, source: string, external_ref: string | null, carried_to_run_id: string | null, created_at: string, updated_at: string } | { employee_id: string, pay_type_code: string, date: string, quantity: number | null, unit_price: number | null, amount: number, description: string, dimensions: Record<string, string>, source: string, external_ref: string | null, carried_to_run_id: string | null }[]
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "count": 2,
+    "deleted_count": 0,
+    "rows": []
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `DELETE /api/v1/companies/{companyId}/salary/pay-inputs`
+
+**Delete one source's pay inputs in a date window.**
+`scope:payroll:write · risk:low · idempotent · dry-run`
+
+Deletes the rows the named ?source sent dated between ?from and ?to (inclusive), for every employee or one (?employee_id). Returns deleted_count (200, not 204).
+
+**Use when:** A sender pushed a period to the wrong company or with the wrong codes and wants a clean window before sending it again.
+**Do not use for:** Correcting a row: send it again (PUT), or send the whole period with replace.
+
+**Pitfalls:**
+- deleted_count: 0 with a 200 means nothing matched: not an error.
+- A row a salary run that is already calculated (review), approved, paid or booked reads is not deleted: 409 SALARY_REGISTER_DATES_LOCKED_BY_RUN naming the run and the employee (details.employee_id), nothing deleted, dry runs included. Draft runs never lock.
+- Lines a draft run made from the rows go with them; call POST /salary-runs/{id}/calculate again.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `source` | query | `string` | yes | The source whose rows go. Required: one sender never deletes another's. |
+| `employee_id` | query | `string` | no | Only this employee's rows. Default: every employee's. |
+| `from` | query | `string` | yes | YYYY-MM-DD. First day (inclusive). |
+| `to` | query | `string` | yes | YYYY-MM-DD. Last day (inclusive), not before from. |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+
+Response `200`:
+```ts
+{
+  data: { deleted_count: number },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "deleted_count": 14
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `GET /api/v1/companies/{companyId}/salary/pay-types`
 
 **List the company pay types (löneartsregister).**

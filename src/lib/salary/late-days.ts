@@ -146,7 +146,7 @@ const HAND_DEDUCTION_ITEM_TYPES: readonly string[] = ['gross_deduction_other', '
 
 /**
  * A payslip line that is a deduction typed by hand: a negative Bruttolöneavdrag
- * or Korrigering that no förmån or recurring line wrote. The correction a late
+ * or Korrigering that no förmån, recurring line or pay input wrote. The correction a late
  * day is carried to copies it from the paid run, so the calculation names it:
  * left in place, it deducts the same days a second time.
  */
@@ -155,13 +155,15 @@ export function isHandDeductionLine(line: {
   amount?: unknown
   source_benefit_id?: unknown
   source_recurring_line_id?: unknown
+  source_pay_input_id?: unknown
 }): boolean {
   return (
     typeof line.item_type === 'string' &&
     HAND_DEDUCTION_ITEM_TYPES.includes(line.item_type) &&
     Number(line.amount) < 0 &&
     !line.source_benefit_id &&
-    !line.source_recurring_line_id
+    !line.source_recurring_line_id &&
+    !line.source_pay_input_id
   )
 }
 
@@ -181,7 +183,7 @@ export async function paidRunHasHandDeduction(
 ): Promise<{ ok: true; found: boolean } | { ok: false; message: string }> {
   const { data, error } = await supabase
     .from('salary_run_employees')
-    .select('id, line_items:salary_line_items(item_type, amount, source_benefit_id, source_recurring_line_id)')
+    .select('id, line_items:salary_line_items(item_type, amount, source_benefit_id, source_recurring_line_id, source_pay_input_id)')
     .eq('company_id', companyId)
     .eq('salary_run_id', paidRunId)
     .eq('employee_id', employeeId)
@@ -253,7 +255,7 @@ export async function lateDaysCarriedTo(
   runIds: readonly string[],
 ): Promise<{ ok: true; dates: string[] } | { ok: false; message: string }> {
   if (runIds.length === 0) return { ok: true, dates: [] }
-  const [absence, worked] = await Promise.all([
+  const [absence, worked, payInputs] = await Promise.all([
     supabase
       .from('salary_absence_days')
       .select('absence_date')
@@ -266,12 +268,20 @@ export async function lateDaysCarriedTo(
       .eq('company_id', companyId)
       .eq('employee_id', employeeId)
       .in('carried_to_run_id', [...runIds]),
+    // Pay inputs carried here (lib/salary/pay-inputs.ts) are paid by this run alone too.
+    supabase
+      .from('salary_pay_inputs')
+      .select('input_date')
+      .eq('company_id', companyId)
+      .eq('employee_id', employeeId)
+      .in('carried_to_run_id', [...runIds]),
   ])
-  const error = absence.error ?? worked.error
+  const error = absence.error ?? worked.error ?? payInputs.error
   if (error) return { ok: false, message: error.message }
   const dates = [
     ...((absence.data ?? []) as Array<{ absence_date: string }>).map((row) => row.absence_date),
     ...((worked.data ?? []) as Array<{ work_date: string }>).map((row) => row.work_date),
+    ...((payInputs.data ?? []) as Array<{ input_date: string }>).map((row) => row.input_date),
   ]
   return { ok: true, dates: [...new Set(dates)].sort() }
 }

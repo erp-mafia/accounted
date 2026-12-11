@@ -260,7 +260,7 @@ export async function resolveRunEmployee(
 }
 
 /** The columns that say whether the calculation owns a line (not part of the row callers see). */
-const PROVENANCE_COLUMNS = 'calculation_source, source_benefit_id, source_recurring_line_id'
+const PROVENANCE_COLUMNS = 'calculation_source, source_benefit_id, source_recurring_line_id, source_pay_input_id'
 
 /**
  * Load a line and verify it belongs to the given run (via its sre), and say
@@ -289,6 +289,7 @@ async function loadLineInRun(
         calculation_source?: string | null
         source_benefit_id?: string | null
         source_recurring_line_id?: string | null
+        source_pay_input_id?: string | null
       })
     | null
   if (!row || row.salary_run_employee?.salary_run_id !== salaryRunId) {
@@ -299,6 +300,7 @@ async function loadLineInRun(
     calculation_source,
     source_benefit_id,
     source_recurring_line_id,
+    source_pay_input_id,
     ...line
   } = row
   const calculated = isCalculatedLine(
@@ -307,6 +309,7 @@ async function loadLineInRun(
       calculation_source,
       source_benefit_id,
       source_recurring_line_id,
+      source_pay_input_id,
     },
     { externalPayLines },
   )
