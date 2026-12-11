@@ -212,7 +212,10 @@ describe('gnubok_link_supplier_invoice_to_voucher: a stated share', () => {
     )
 
     expect(error).toMatchObject({ code: 'LINK_SI_VOUCHER_CURRENCY_MISMATCH', retryable: false })
-    expect(error!.message_en).toContain('call again without amount')
+    // The reason comes before the fallback is judged, so the retry is
+    // promised only for a candidate the finder marked.
+    expect(error!.message_en).toContain('if the candidate shows whole_remainder: true, call again without amount')
+    expect(error!.message_en).toContain('Otherwise link a voucher booked in the invoice currency')
     expect(error!.message_en).toContain('whole remainder')
     expect(findCall('pending_operations', 'insert')).toBeUndefined()
   })
