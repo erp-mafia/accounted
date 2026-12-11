@@ -1,16 +1,23 @@
 /**
  * tasks/get and tasks/cancel answer only the connection that created the
- * task: the same key, and under a pin or an allowlist only a task of a
- * company the connection reaches. Any other task, one the same person
- * started from another connection included, answers as an unknown id: a
- * task's result is whatever the tool returned for its company.
+ * task, while it still reaches the task's company: the same key, under a pin
+ * or an allowlist only a task of a company the connection reaches, and only
+ * while the person is a live member there (not removed, the company not
+ * archived, the seat not paused by the multi-user gate) whose role may use
+ * the task's tool, as a call to that company would need. A task past its
+ * expires_at is gone even before the sweep deletes it. Any other task, one
+ * the same person started from another connection included, answers as an
+ * unknown id: a task's result is whatever the tool returned for its company.
  *
- * The mcp_tasks double applies every eq and in filter a read or an update
+ * The mcp_tasks double applies every eq, in and gt filter a read or an update
  * sends, and an update changes the rows it matches, so a filter left out
- * shows as another connection's task read or cancelled.
+ * shows as another connection's task read or cancelled. The company_members
+ * double applies the archived filter on the embedded company, as PostgREST
+ * does.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { eventBus } from '@/lib/events/bus'
+import { getMultiUserState } from '@/lib/entitlements/multi-user'
 import { createRowsMockSupabase, type TableMockResolver } from '@/tests/helpers'
 
 const mocks = vi.hoisted(() => ({
@@ -57,7 +64,13 @@ const TASK = {
 
 type Row = Record<string, unknown>
 
-function task(id: string, companyId: string, apiKeyId: string, status: 'working' | 'completed'): Row {
+function task(
+  id: string,
+  companyId: string,
+  apiKeyId: string,
+  status: 'working' | 'completed',
+  options: { expiresInMs?: number } = {},
+): Row {
   return {
     id,
     company_id: companyId,
@@ -70,12 +83,13 @@ function task(id: string, companyId: string, apiKeyId: string, status: 'working'
     error: null,
     poll_interval_ms: 2000,
     ttl_ms: 3600000,
-    // A minute in: neither expired nor abandoned.
+    // A minute in: neither expired nor abandoned, unless the case says so.
     created_at: new Date(Date.now() - 60_000).toISOString(),
+    expires_at: new Date(Date.now() + (options.expiresInMs ?? 59 * 60_000)).toISOString(),
   }
 }
 
-/** mcp_tasks answering from rows: eq and in narrow, single answers one, update changes what matched. */
+/** mcp_tasks answering from rows: eq, in and gt narrow, single answers one, update changes what matched. */
 function tasksTable(rows: Row[]): TableMockResolver {
   return (chain) => {
     const matched = rows.filter((row) =>
@@ -83,6 +97,7 @@ function tasksTable(rows: Row[]): TableMockResolver {
         const [column, value] = args as [string, unknown]
         if (method === 'eq') return row[column] === value
         if (method === 'in') return (value as unknown[]).includes(row[column])
+        if (method === 'gt') return String(row[column]) > String(value)
         return true
       }),
     )
@@ -98,16 +113,42 @@ function tasksTable(rows: Row[]): TableMockResolver {
   }
 }
 
-function serviceClientWith(rows: Row[]) {
-  const db = createRowsMockSupabase({
-    company_members: [HOME, SECOND].map((companyId) => ({
-      id: `m-${companyId}`,
-      user_id: USER_ID,
-      company_id: companyId,
-      role: 'owner',
-      companies: { id: companyId, name: companyId === HOME ? 'Hem AB' : 'Andra AB', archived_at: null, company_settings: null },
-    })),
-  })
+/** How the person's membership in a company differs from a live owner's; a company left out has none. */
+type Membership = { role?: string; archivedAt?: string }
+
+/** company_members as PostgREST answers it: eq on columns, the archived filter on the embedded company. */
+function membersTable(memberships: Record<string, Membership>): TableMockResolver {
+  const rows: Row[] = Object.entries(memberships).map(([companyId, stated]) => ({
+    id: `m-${companyId}`,
+    user_id: USER_ID,
+    company_id: companyId,
+    role: stated.role ?? 'owner',
+    companies: {
+      id: companyId,
+      name: companyId === HOME ? 'Hem AB' : 'Andra AB',
+      archived_at: stated.archivedAt ?? null,
+      company_settings: null,
+    },
+  }))
+  return (chain) => {
+    let out = rows.filter((row) =>
+      chain.every(({ method, args }) => {
+        const [column, value] = args as [string, unknown]
+        if (method === 'eq') return row[column] === value
+        if (method === 'is' && column === 'companies.archived_at') return ((row.companies as Row).archived_at ?? null) === value
+        return true
+      }),
+    )
+    const range = chain.find(({ method }) => method === 'range')
+    if (range) out = out.slice(Number(range.args[0]), Number(range.args[1]) + 1)
+    if (chain.some(({ method }) => method === 'single' || method === 'maybeSingle')) return { data: out[0] ?? null, error: null }
+    return { data: out, error: null }
+  }
+}
+
+function serviceClientWith(rows: Row[], memberships: Record<string, Membership> = { [HOME]: {}, [SECOND]: {} }) {
+  const db = createRowsMockSupabase({})
+  db.setTable('company_members', membersTable(memberships))
   db.setTable('mcp_tasks', tasksTable(rows))
   mocks.serviceClient = db.supabase
 }
@@ -131,6 +172,11 @@ beforeEach(() => {
   vi.clearAllMocks()
   eventBus.clear()
   mocks.key = { apiKeyId: 'key-own', allowedCompanyIds: null }
+  vi.mocked(getMultiUserState).mockResolvedValue({ state: 'entitled', graceEndsAt: null })
+})
+
+afterEach(() => {
+  vi.unstubAllEnvs()
 })
 
 describe('tasks/get answers only the connection that created the task', () => {
@@ -165,6 +211,68 @@ describe('tasks/get answers only the connection that created the task', () => {
   })
 })
 
+/**
+ * The person's own task in SECOND, which the connection reaches by its key:
+ * without a restriction, and with an allowlist that still names SECOND.
+ */
+const REACHES_SECOND: Array<[string, string[] | null]> = [
+  ['a key that reaches every membership', null],
+  ['a key whose allowlist still names the company', [HOME, SECOND]],
+]
+
+/** How the person may have lost the task's company since the task started. */
+const LOST_SECOND: Array<[string, Record<string, Membership>, boolean]> = [
+  ['the person was removed from the company', { [HOME]: {} }, false],
+  ['the company was archived', { [HOME]: {}, [SECOND]: { archivedAt: '2026-12-01T10:00:00.000Z' } }, false],
+  ['the seat gate pauses the person there', { [HOME]: {}, [SECOND]: { role: 'member' } }, true],
+  // The task's tool (gnubok_audit_package) needs reports:read, outside the invoicing-only role's scopes.
+  ['the person now holds a role whose scopes leave out the task tool', { [HOME]: {}, [SECOND]: { role: 'invoicer' } }, false],
+]
+
+describe('tasks/get answers a task in a company the person no longer reaches as an unknown id', () => {
+  describe.each(REACHES_SECOND)('with %s', (_key, allowedCompanyIds) => {
+    it.each(LOST_SECOND)('when %s', async (_lost, memberships, paused) => {
+      mocks.key = { apiKeyId: 'key-own', allowedCompanyIds }
+      if (paused) {
+        vi.stubEnv('MULTI_USER_SEAT_GATE', 'true')
+        vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'false')
+        vi.mocked(getMultiUserState).mockImplementation(async (_supabase, companyId) => ({
+          state: companyId === SECOND ? 'frozen' : 'entitled',
+          graceEndsAt: null,
+        }))
+      }
+      serviceClientWith([task(TASK.ownSecond, SECOND, 'key-own', 'completed')], memberships)
+
+      const lost = await call('tasks/get', TASK.ownSecond)
+      expect(lost.result).toBeUndefined()
+      expect(lost.error).toEqual(notFound(TASK.ownSecond))
+    })
+
+    it.each(['owner', 'viewer'])('still answers it to a live member whose role uses the task tool (%s)', async (role) => {
+      mocks.key = { apiKeyId: 'key-own', allowedCompanyIds }
+      serviceClientWith([task(TASK.ownSecond, SECOND, 'key-own', 'completed')], { [HOME]: {}, [SECOND]: { role } })
+
+      expect((await call('tasks/get', TASK.ownSecond)).result).toMatchObject({
+        taskId: TASK.ownSecond,
+        status: 'completed',
+        result: { content: [{ text: `export of ${SECOND}` }] },
+      })
+    })
+  })
+
+  it('answers an expired task as an unknown id before the sweep has deleted it', async () => {
+    serviceClientWith([
+      task(TASK.ownHome, HOME, 'key-own', 'completed', { expiresInMs: -1_000 }),
+      task(TASK.ownSecond, SECOND, 'key-own', 'completed'),
+    ])
+
+    const expired = await call('tasks/get', TASK.ownHome)
+    expect(expired.result).toBeUndefined()
+    expect(expired.error).toEqual(notFound(TASK.ownHome))
+    expect((await call('tasks/get', TASK.ownSecond)).result).toMatchObject({ taskId: TASK.ownSecond, status: 'completed' })
+  })
+})
+
 describe('tasks/cancel cancels only the connection that created the task', () => {
   it("leaves another connection's task working, answered as an unknown id is, and cancels its own", async () => {
     const rows = [task(TASK.ownHome, HOME, 'key-own', 'working'), task(TASK.otherKeyHome, HOME, 'key-other', 'working')]
@@ -187,5 +295,33 @@ describe('tasks/cancel cancels only the connection that created the task', () =>
     expect(rows[1].status).toBe('working')
     await call('tasks/cancel', TASK.ownHome, { pin: HOME })
     expect(rows[0].status).toBe('cancelled')
+  })
+
+  it.each(LOST_SECOND)('leaves its own task working, answered as an unknown id is, when %s', async (_lost, memberships, paused) => {
+    if (paused) {
+      vi.stubEnv('MULTI_USER_SEAT_GATE', 'true')
+      vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'false')
+      vi.mocked(getMultiUserState).mockImplementation(async (_supabase, companyId) => ({
+        state: companyId === SECOND ? 'frozen' : 'entitled',
+        graceEndsAt: null,
+      }))
+    }
+    const rows = [task(TASK.ownSecond, SECOND, 'key-own', 'working')]
+    serviceClientWith(rows, memberships)
+
+    const unknown = await call('tasks/cancel', TASK.unknown)
+    const lost = await call('tasks/cancel', TASK.ownSecond)
+    expect(lost).toEqual(unknown)
+    expect(rows[0].status).toBe('working')
+  })
+
+  it('leaves an expired task as it is, answered as an unknown id is', async () => {
+    const rows = [task(TASK.ownHome, HOME, 'key-own', 'working', { expiresInMs: -1_000 })]
+    serviceClientWith(rows)
+
+    const unknown = await call('tasks/cancel', TASK.unknown)
+    const expired = await call('tasks/cancel', TASK.ownHome)
+    expect(expired).toEqual(unknown)
+    expect(rows[0].status).toBe('working')
   })
 })
