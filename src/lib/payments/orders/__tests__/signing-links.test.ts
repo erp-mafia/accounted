@@ -61,6 +61,30 @@ function linkRow(overrides: Partial<PaymentSigningLinkRow> = {}): PaymentSigning
 
 const inserted = () => db.payloads('payment_signing_links', 'insert') as Array<Record<string, unknown>>
 
+/** A Nordea personkonto number: the holder's personnummer, after clearing 3300. */
+const PERSONKONTO = '9001012385'
+
+/** An employee's net pay, to the account on the employee card. */
+function employeeOrder(id: string) {
+  return order(id, {
+    purpose: 'salary',
+    supplier_invoice_id: null,
+    salary_run_id: 'run-1',
+    employee_id: `emp-${id}`,
+    payee_type: 'bank_account',
+    payee_bankgiro: null,
+    payee_clearing: '3300',
+    payee_account: PERSONKONTO,
+    payee_name: 'Anna Exempel',
+    payee_source: 'employee',
+    reference_type: 'message',
+    reference: 'Lön 2026-10',
+  })
+}
+
+/** A supplier paid to a bank account. */
+const SUPPLIER_ACCOUNT = { payee_type: 'bank_account', payee_bankgiro: null, payee_clearing: '6000', payee_account: '123456789', payee_source: 'supplier', reference_type: 'message', reference: 'F-1001' } as const
+
 beforeEach(() => {
   vi.clearAllMocks()
   db = createTableMockSupabase({
@@ -117,6 +141,17 @@ describe('issuePaymentSigningLink', () => {
     const failed = await issuePaymentSigningLink(ctx, { orderIds: ['o1', 'o2'], recipientEmail: 'anna@example.se' })
     expect(failed.ok && !failed.dryRun && failed.data.email_sent).toBe(false)
     expect(failed.ok && !failed.dryRun && failed.data.url).toContain('/betala/')
+  })
+
+  it("mails the number of payments and the total, never an employee's account", async () => {
+    db.setTable('payment_orders', { data: [employeeOrder('o1'), employeeOrder('o2')] })
+    db.setTable('payment_signing_links', [{ data: [] }, { data: { id: LINK_ID } }, { data: null }])
+    const result = await issuePaymentSigningLink(ctx, { orderIds: ['o1', 'o2'], recipientEmail: 'anna@example.se' })
+    expect(result.ok && !result.dryRun && result.data.email_sent).toBe(true)
+    // The mail is made from these alone (send-payment-signing-request.ts), and it may be forwarded with the link.
+    const [params] = mail.sendPaymentSigningRequestMail.mock.calls[0]!
+    expect(params).toMatchObject({ orderCount: 2, totalAmount: 1475 })
+    expect(JSON.stringify(params)).not.toContain(PERSONKONTO)
   })
 
   it('covers approved orders only', async () => {
@@ -394,6 +429,20 @@ describe('describePaymentSigningLink', () => {
       expect.objectContaining({ payment_order_id: 'o2', payee_label: '3300 1234567', reference_type: 'message', reference: 'F-1001' }),
     ])
     expect(JSON.stringify(page)).not.toContain('SE3550000000054910000003')
+  })
+
+  it("shows an employee's account as Betalningar does, the clearing number and the last four digits, and a supplier's in full", async () => {
+    db.setTable('payment_orders', { data: [employeeOrder('o1'), order('o2', SUPPLIER_ACCOUNT)] })
+    const page = await describePaymentSigningLink(db.supabase as never, linkRow())
+    expect(page.orders).toEqual([
+      expect.objectContaining({ payment_order_id: 'o1', payee_name: 'Anna Exempel', payee_label: '3300-****2385', reference: 'Lön 2026-10' }),
+      expect.objectContaining({ payment_order_id: 'o2', payee_label: '6000 123456789' }),
+    ])
+    // Nothing a link holder reads carries the personnummer the personkonto number is.
+    expect(JSON.stringify(page)).not.toContain(PERSONKONTO)
+    expect(JSON.stringify(page)).not.toContain(PERSONKONTO.slice(0, 6))
+    // The table mock answers every column: the read itself must name the one the mask is decided by.
+    expect(db.findCall('payment_orders', 'select')?.[0]).toContain('payee_source')
   })
 
   it('names, for the payments to the skattekonto in the basket, the other payments of their amount, each other among them', async () => {

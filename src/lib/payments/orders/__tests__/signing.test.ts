@@ -611,6 +611,35 @@ describe('startPaymentSigning', () => {
     expect(instruction).toMatchObject({ payee: { type: 'bank_account', ...expected } })
   })
 
+  it("sends an employee's account to the bank in full: only what people read of it is masked", async () => {
+    const provider = fakeProvider({ createPayment: vi.fn().mockRejectedValue(new PaymentProviderError('busy', 'RATE_LIMITED', true, 429)) })
+    registerPaymentInitiationProvider(provider)
+    const single = batch({ signing_target: 'payment', order_count: 1 })
+    // A Nordea personkonto: clearing 3300 and the holder's personnummer.
+    const payee = {
+      purpose: 'salary' as const,
+      supplier_invoice_id: null,
+      salary_run_id: 'run-1',
+      employee_id: 'emp-o1',
+      payee_type: 'bank_account' as const,
+      payee_bankgiro: null,
+      payee_clearing: '3300',
+      payee_account: '9001012385',
+      payee_name: 'Anna Exempel',
+      payee_source: 'employee' as const,
+      reference_type: 'message' as const,
+      reference: 'Lön 2026-10',
+    }
+    db.setTable('payment_orders', [{ data: [order('o1', payee)] }, { data: [{ id: 'o1' }] }, { data: [] }])
+    db.setTable('rpc:claim_payment_orders_for_signing', { data: { ok: true, batch: single, orders: [claimedOrder('o1', payee)] } })
+    db.setTable('payment_order_batches', { data: single })
+
+    await startPaymentSigning(ctx, { orderIds: ['o1'], method: 'qr', signer: SIGNER })
+
+    const instruction = (provider.createPayment as ReturnType<typeof vi.fn>).mock.calls[0]![1]
+    expect(instruction).toMatchObject({ payee: { type: 'bank_account', clearing: '3300', account: '9001012385', name: 'Anna Exempel' } })
+  })
+
   it('releases, never fails, an order whose create failed before it reached the bank', async () => {
     const provider = fakeProvider({ createPayment: vi.fn().mockRejectedValue(new PaymentProviderError('busy', 'RATE_LIMITED', true, 429)) })
     registerPaymentInitiationProvider(provider)
