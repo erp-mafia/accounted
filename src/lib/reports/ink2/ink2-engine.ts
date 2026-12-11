@@ -40,7 +40,7 @@ import { computeSarskildLoneskattUnderlag } from './sarskild-loneskatt-underlag'
 import { priorYearDeficit, priorYearDeficitWarning } from './prior-year-deficit'
 import { bolagsskattOn } from './corporate-tax'
 
-import { isEntityType, usesInk2 } from '@/lib/company/entity-type'
+import { isEntityType, keepsShareRegister, usesInk2 } from '@/lib/company/entity-type'
 import { arsredovisningUpplysningarFrom } from './arsredovisning-upplysningar'
 import { confirmedFigureWarnings, ink2ConfirmedFigures } from './confirmed-figures'
 import { loadInk2Inputs } from './inputs'
@@ -354,8 +354,13 @@ export async function generateINK2Declaration(
   const warnings: string[] = []
   const upplysningar = arsredovisningUpplysningarFrom(inputs)
   warnings.push(...upplysningar.warnings)
-  // INK2S figures the user confirms (4.21): proposed from the income statement.
-  const confirmedFigures = ink2ConfirmedFigures(preClosingTrialBalance.rows, inputs.fieldValues)
+  // INK2S figures the user confirms (4.20, 4.21): proposed from the books.
+  const confirmedFigures = ink2ConfirmedFigures({
+    incomeStatementRows: preClosingTrialBalance.rows,
+    balanceRows: closedTrialBalance.rows,
+    fieldValues: inputs.fieldValues,
+    hasShareholders: keepsShareRegister(entityType),
+  })
   warnings.push(...confirmedFigureWarnings(confirmedFigures))
   // The warnings that also refuse the SRU file (see INK2Declaration.sruBlockers).
   const sruBlockers: string[] = []

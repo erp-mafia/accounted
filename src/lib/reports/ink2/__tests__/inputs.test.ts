@@ -41,6 +41,13 @@ describe('validateInk2Inputs', () => {
     ])
   })
 
+  it('takes 4.20 (8026) as whole kronor that are not negative (Numeriskt_B)', () => {
+    expect(validateInk2Inputs({ '8026': 150_000 })).toEqual([])
+    expect(validateInk2Inputs({ '8026': -1 })).toEqual([
+      { code: '8026', message: 'Fältkod 8026 tar ett belopp i hela kronor som inte är negativt.' },
+    ])
+  })
+
   it('takes 4.21 (8022) as whole kronor of any sign, and refuses a box or öre there', () => {
     expect(validateInk2Inputs({ '8022': 12_000 })).toEqual([])
     expect(validateInk2Inputs({ '8022': -500 })).toEqual([])

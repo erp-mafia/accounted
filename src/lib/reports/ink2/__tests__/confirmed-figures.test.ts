@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TrialBalanceRow } from '@/types'
-import { confirmedFigureWarnings, ink2ConfirmedFigures, pensionskostnaderProposal } from '../confirmed-figures'
+import { aktieagarlanProposal, confirmedFigureWarnings, ink2ConfirmedFigures, pensionskostnaderProposal } from '../confirmed-figures'
 
 /**
  * INK2S 4.21 Pensionskostnader (8022): "Vid punkt 4.21 ska du ange företagets
@@ -39,27 +39,53 @@ describe('pensionskostnaderProposal', () => {
   })
 })
 
-describe('ink2ConfirmedFigures and their warnings', () => {
-  const rows = [row('7411', 24_000)]
+describe('aktieagarlanProposal (4.20)', () => {
+  it('takes the year-end credit balance of 2393 and 2893 (SKV 294 punkt 4.20)', () => {
+    const rows = [row('2393', -100_000), row('2893', -50_000.4), row('2440', -30_000), row('1930', 180_000)]
+    expect(aktieagarlanProposal(rows)).toEqual({ amount: 150_000, accounts: ['2393', '2893'] })
+  })
 
-  it('proposes 4.21 from the books and files nothing until it is confirmed', () => {
-    const [figure] = ink2ConfirmedFigures(rows, {})
-    expect(figure).toMatchObject({ code: '8022', ruta: '4.21', proposal: 24_000, accounts: ['7411'], confirmed: null })
-    expect(figure.guidance).toContain('Du ska dock inte ta med den särskilda löneskatten')
-    expect(confirmedFigureWarnings([figure])).toEqual([
+  it('is 0 when the accounts are not a debt to the owner', () => {
+    expect(aktieagarlanProposal([row('2893', 5_000)])).toEqual({ amount: 0, accounts: ['2893'] })
+    expect(aktieagarlanProposal([row('2440', -30_000)])).toEqual({ amount: 0, accounts: [] })
+  })
+})
+
+function figures(fieldValues: Record<string, number> = {}, hasShareholders = true) {
+  return ink2ConfirmedFigures({
+    incomeStatementRows: [row('7411', 24_000)],
+    balanceRows: [row('2893', -40_000)],
+    fieldValues,
+    hasShareholders,
+  })
+}
+
+describe('ink2ConfirmedFigures and their warnings', () => {
+  it('proposes 4.20 and 4.21 from the books, in ruta order, and files nothing until they are confirmed', () => {
+    const [loans, pension] = figures()
+    expect(loans).toMatchObject({ code: '8026', ruta: '4.20', proposal: 40_000, accounts: ['2893'], confirmed: null })
+    expect(pension).toMatchObject({ code: '8022', ruta: '4.21', proposal: 24_000, accounts: ['7411'], confirmed: null })
+    expect(pension.guidance).toContain('Du ska dock inte ta med den särskilda löneskatten')
+    expect(confirmedFigureWarnings([loans, pension])).toEqual([
+      'Punkt 4.20 Lån från aktieägare (fysisk person) vid räkenskapsårets utgång är inte bekräftad. Bokföringen ger 40000 kr (konto 2893). Bekräfta eller ändra beloppet under Uppgifter att bekräfta; SRU-filen lämnar punkten tom tills dess.',
       'Punkt 4.21 Pensionskostnader (som ingår i p. 3.8) är inte bekräftad. Bokföringen ger 24000 kr (konto 7411). Bekräfta eller ändra beloppet under Uppgifter att bekräfta; SRU-filen lämnar punkten tom tills dess.',
     ])
   })
 
   it('carries a confirmed or changed amount, also 0, and then warns no more', () => {
-    for (const confirmed of [24_000, 20_000, 0]) {
-      const figures = ink2ConfirmedFigures(rows, { '8022': confirmed })
-      expect(figures[0].confirmed).toBe(confirmed)
-      expect(confirmedFigureWarnings(figures)).toEqual([])
+    for (const confirmed of [40_000, 25_000, 0]) {
+      const result = figures({ '8026': confirmed, '8022': confirmed })
+      expect(result.map((figure) => figure.confirmed)).toEqual([confirmed, confirmed])
+      expect(confirmedFigureWarnings(result)).toEqual([])
     }
   })
 
+  it('asks 4.20 only of a form with aktieägare', () => {
+    expect(figures({}, false).map((figure) => figure.code)).toEqual(['8022'])
+  })
+
   it('does not warn when the books give nothing to confirm', () => {
-    expect(confirmedFigureWarnings(ink2ConfirmedFigures([], {}))).toEqual([])
+    const empty = ink2ConfirmedFigures({ incomeStatementRows: [], balanceRows: [], fieldValues: {}, hasShareholders: true })
+    expect(confirmedFigureWarnings(empty)).toEqual([])
   })
 })

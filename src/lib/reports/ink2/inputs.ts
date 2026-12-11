@@ -31,6 +31,8 @@ export const INK2_INPUT_CODES = {
   '8041': { kind: 'box', twin: '8040' },
   '8044': { kind: 'box', twin: '8045' },
   '8045': { kind: 'box', twin: '8044' },
+  // 4.20 Lån från aktieägare (fysisk person), Numeriskt_B.
+  '8026': { kind: 'amount', min: 0, max: MAX_AMOUNT },
   // 4.21 Pensionskostnader, Numeriskt_A.
   '8022': { kind: 'amount', min: -MAX_AMOUNT, max: MAX_AMOUNT },
 } as const satisfies Record<string, Ink2InputRule>
