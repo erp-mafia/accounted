@@ -257,6 +257,15 @@ describe('a bank row the product already has a match for', () => {
     expect(toBookListHref('suggested')).toBe('/att-bokfora?visa=att-matcha')
   })
 
+  it('opens the salary run on a row that pays one nobody has booked, never the booking screen', () => {
+    const run = { href: '/salary/runs/run-1', period: '2026-10' }
+    const [toBook] = buildToBookRows([bank({ id: 'lon' })], [], [], { salaryToBook: new Map([['lon', run]]) })
+    expect(toBook.suggestion).toEqual({ kind: 'salary_to_book', ...run })
+    expect(toBookRowDoor(toBook)).toBe('salary_run')
+    expect(opensInBookingScreen(toBook)).toBe(false)
+    expect(suggestedJournalEntryId(toBook)).toBeNull()
+  })
+
   it('names one suggestion per row, in the order Bankrader uses for its button', () => {
     const everything = {
       invoices: new Map([['x', { number: '7' }]]),
@@ -264,15 +273,19 @@ describe('a bank row the product already has a match for', () => {
       rotRut: new Set(['x']),
       expensePayouts: new Map([['x', { name: null }]]),
       salary: new Map([['x', { journalEntryId: 'je-1', period: '2026-09' }]]),
+      salaryToBook: new Map([['x', { href: '/salary/runs/run-1', period: '2026-09' }]]),
       vouchers: new Map([['x', { journalEntryId: 'je-2', voucher: 'A2' }]]),
       ledger: new Set(['x']),
     }
     expect(pickToBookSuggestion('x', everything)?.kind).toBe('invoice')
     expect(pickToBookSuggestion('x', { ...everything, invoices: new Map() })?.kind).toBe('supplier_invoice')
     expect(pickToBookSuggestion('x', { ...everything, invoices: new Map(), supplierInvoices: new Map() })?.kind).toBe('rot_rut')
-    expect(pickToBookSuggestion('x', { salary: everything.salary, vouchers: everything.vouchers, ledger: everything.ledger })?.kind).toBe('salary')
-    expect(pickToBookSuggestion('x', { vouchers: everything.vouchers, ledger: everything.ledger })?.kind).toBe('voucher')
-    expect(pickToBookSuggestion('x', { ledger: everything.ledger })?.kind).toBe('ledger')
+    const { salary, salaryToBook, vouchers, ledger } = everything
+    expect(pickToBookSuggestion('x', { salary, salaryToBook, vouchers, ledger })?.kind).toBe('salary')
+    // A verifikat that explains the row may be the salary booked by hand: it goes before the run to book.
+    expect(pickToBookSuggestion('x', { salaryToBook, vouchers, ledger })?.kind).toBe('voucher')
+    expect(pickToBookSuggestion('x', { salaryToBook, ledger })?.kind).toBe('ledger')
+    expect(pickToBookSuggestion('x', { salaryToBook })?.kind).toBe('salary_to_book')
     expect(pickToBookSuggestion('other', everything)).toBeNull()
     expect(pickToBookSuggestion('x', {})).toBeNull()
   })

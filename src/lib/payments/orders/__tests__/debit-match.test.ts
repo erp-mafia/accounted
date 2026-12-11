@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Transaction } from '@/types'
-import { debitInExecutionWindow, debitNamesPayee, findOrderForDebit, type OrderDebit } from '../debit-match'
+import { debitNamesPayee, findOrderForDebit, type OrderDebit } from '../debit-match'
 import { ARCIM, arcimDebit, arcimOrder } from './fixtures'
 
 function debitOf(row: Transaction): OrderDebit {
@@ -109,15 +109,6 @@ describe('findOrderForDebit', () => {
 
   it('answers null for no candidates', () => {
     expect(findOrderForDebit(SWEDBANK, [])).toBeNull()
-  })
-})
-
-describe('debitInExecutionWindow', () => {
-  it('is inclusive at both ends', () => {
-    const order = { requested_execution_date: '2026-10-13' }
-    expect(debitInExecutionWindow({ ...BARE, date: '2026-10-12', value_date: null }, order)).toBe(true)
-    expect(debitInExecutionWindow({ ...BARE, date: '2026-10-16', value_date: null }, order)).toBe(true)
-    expect(debitInExecutionWindow({ ...BARE, date: '2026-10-17', value_date: null }, order)).toBe(false)
   })
 })
 

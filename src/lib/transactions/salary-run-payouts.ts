@@ -1,6 +1,7 @@
 /**
- * Which open bank rows pay out a booked salary run's net pay, and which pay
- * salary with no booked run near them (crm#1462).
+ * Which open bank rows pay out a booked salary run's net pay, which pay a run
+ * that is paid but not booked yet, and which pay salary with no booked run
+ * near them (crm#1462).
  *
  * A booked salary run's salary verifikat credits the company's bank account
  * with the run's total net pay (lib/salary/salary-entries.ts,
@@ -10,6 +11,12 @@
  * counts the salary twice; the categorize door refuses that duplicate
  * (detectLedgerDuplicateVoucher), but nothing offered the link before the
  * refusal.
+ *
+ * A run paid through the bank and not booked yet has no verifikat to link:
+ * its row leads to the run, which is booked there first. After that the row
+ * is offered the link, when it pays the run's whole net pay (one of several
+ * employees' rows does not). Such a row is known by the run's own bank payment
+ * (payment_orders), since its text may name nobody.
  *
  * Proposals only, read only, and only for salary runs: a run's verifikat is
  * the one voucher whose bank leg is known to be a payout, so naming it never
@@ -21,8 +28,16 @@ import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { debitInExecutionWindow } from '@/lib/dates/debit-window'
 import { addDaysIso } from '@/lib/dates/iso'
+import { toError } from '@/lib/errors/to-error'
+import { createLogger } from '@/lib/logger'
+import { equalOre } from '@/lib/money'
+import type { PaymentOrderRow } from '@/lib/payments/orders/types'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { Transaction } from '@/types'
+
+const log = createLogger('salary-run-payouts')
 
 /** The window, in days either side, a payout may sit from the run's payment date. */
 export const SALARY_PAYOUT_WINDOW_DAYS = 7
@@ -38,15 +53,42 @@ export interface SalaryRunPayout {
   period: string
 }
 
+/** A run the bank has paid and nobody has booked yet. */
+export interface SalaryRunToBook {
+  salary_run_id: string
+  /** The run's period, "2026-10". */
+  period: string
+}
+
+/** Where a run is read and booked. */
+export function salaryRunHref(run: SalaryRunToBook): string {
+  return `/salary/runs/${run.salary_run_id}`
+}
+
 export interface SalaryRunPayouts {
   /** Open outbound rows that pay out a booked run's net pay, by transaction id. */
   links: Map<string, SalaryRunPayout>
+  /** Open outbound rows that are a bank payment of a run not booked yet, by transaction id: the run is booked first. */
+  to_book: Map<string, SalaryRunToBook>
   /**
    * Open outbound rows with no salary run (booked or not) paid within the
    * window, in a company that has active employees: a row booked as net
    * salary there should wait for the run.
    */
   without_run: Set<string>
+}
+
+interface RunRow {
+  id: string
+  status: string
+  period_year: number
+  period_month: number
+  payment_date: string
+  salary_entry_id: string | null
+}
+
+function periodOf(run: Pick<RunRow, 'period_year' | 'period_month'>): string {
+  return `${run.period_year}-${String(run.period_month).padStart(2, '0')}`
 }
 
 type AskedRow = Pick<Transaction, 'id' | 'date' | 'amount' | 'journal_entry_id' | 'is_ignored' | 'cash_account_id'> & {
@@ -71,11 +113,12 @@ function isOpenPayoutCandidate(tx: AskedRow): boolean {
 
 /**
  * The salary-run payouts among `transactions`. Reads nothing when no row is
- * an open outbound row in the ledger currency; otherwise one salary_runs read, and the
- * verifikat, lines, links and cash accounts only when a booked run sits in
- * the window. `withoutRunFor` names the rows to check for a missing run (the
- * ones a net-salary booking was proposed for); the employee count is read
- * only when one of them has no run nearby.
+ * an open outbound row in the ledger currency; otherwise one salary_runs
+ * read, the verifikat, lines, links and cash accounts only when a booked run
+ * sits in the window, and the bank payments only when a paid one does.
+ * `withoutRunFor` names the rows to check for a missing run (the ones a
+ * net-salary booking was proposed for); the employee count is read only when
+ * one of them has no run nearby.
  */
 export async function findSalaryRunPayouts(
   supabase: SupabaseDataClient,
@@ -83,10 +126,9 @@ export async function findSalaryRunPayouts(
   transactions: readonly AskedRow[],
   withoutRunFor: ReadonlySet<string> = new Set(),
 ): Promise<SalaryRunPayouts> {
-  const links = new Map<string, SalaryRunPayout>()
   const without_run = new Set<string>()
   const asked = transactions.filter(isOpenPayoutCandidate)
-  if (asked.length === 0) return { links, without_run }
+  if (asked.length === 0) return { links: new Map(), to_book: new Map(), without_run }
 
   const dates = asked.map((t) => t.date).sort()
   const from = addDaysIso(dates[0], -SALARY_PAYOUT_WINDOW_DAYS)
@@ -94,18 +136,12 @@ export async function findSalaryRunPayouts(
 
   const { data: runRows, error: runError } = await supabase
     .from('salary_runs')
-    .select('id, period_year, period_month, payment_date, salary_entry_id')
+    .select('id, status, period_year, period_month, payment_date, salary_entry_id')
     .eq('company_id', companyId)
     .gte('payment_date', from)
     .lte('payment_date', to)
   if (runError) throw runError
-  const runs = (runRows ?? []) as Array<{
-    id: string
-    period_year: number
-    period_month: number
-    payment_date: string
-    salary_entry_id: string | null
-  }>
+  const runs = (runRows ?? []) as RunRow[]
 
   // A row asked about that has no run of any status paid near it.
   const lonely = asked.filter(
@@ -123,8 +159,27 @@ export async function findSalaryRunPayouts(
     if ((count ?? 0) > 0) for (const tx of lonely) without_run.add(tx.id)
   }
 
+  const links = await findBookedRunPayouts(supabase, companyId, asked, runs)
+  // The links stand on their own: a failed read of the payments costs only to_book.
+  const to_book = await findRunsToBook(supabase, companyId, asked.filter((tx) => !links.has(tx.id)), runs).catch(
+    (err: unknown) => {
+      log.warn('salary payments read failed; the links stand', { error: toError(err).message })
+      return new Map<string, SalaryRunToBook>()
+    },
+  )
+  return { links, to_book, without_run }
+}
+
+/** The rows a booked run's verifikat pays out, by transaction id. */
+async function findBookedRunPayouts(
+  supabase: SupabaseDataClient,
+  companyId: string,
+  asked: readonly AskedRow[],
+  runs: readonly RunRow[],
+): Promise<Map<string, SalaryRunPayout>> {
+  const links = new Map<string, SalaryRunPayout>()
   const booked = runs.filter((r): r is typeof r & { salary_entry_id: string } => !!r.salary_entry_id)
-  if (booked.length === 0) return { links, without_run }
+  if (booked.length === 0) return links
   const entryIds = booked.map((r) => r.salary_entry_id)
   const cashAccountIds = Array.from(new Set(asked.flatMap((t) => (t.cash_account_id ? [t.cash_account_id] : []))))
 
@@ -192,11 +247,63 @@ export async function findSalaryRunPayouts(
       salary_run_id: run.id,
       voucher: entry.voucher_number ? formatVoucher(entry) : null,
       entry_date: entry.entry_date,
-      period: `${run.period_year}-${String(run.period_month).padStart(2, '0')}`,
+      period: periodOf(run),
     })
     taken.add(entry.id)
   }
-  return { links, without_run }
+  return links
+}
+
+/**
+ * The rows that are a bank payment of a run marked paid and not booked yet,
+ * by transaction id. The payment is the evidence (one executed order per
+ * employee, so a run of several employees has several rows): the row the bank
+ * feed linked it to, else one that moves the same öre from the account it
+ * was paid from, in the days its debit may land on. One payment, one row.
+ */
+async function findRunsToBook(
+  supabase: SupabaseDataClient,
+  companyId: string,
+  asked: readonly AskedRow[],
+  runs: readonly RunRow[],
+): Promise<Map<string, SalaryRunToBook>> {
+  const toBook = new Map<string, SalaryRunToBook>()
+  const unbooked = new Map(runs.filter((r) => r.status === 'paid' && !r.salary_entry_id).map((r) => [r.id, r]))
+  if (unbooked.size === 0 || asked.length === 0) return toBook
+
+  type Payment = Pick<
+    PaymentOrderRow,
+    'id' | 'amount' | 'cash_account_id' | 'requested_execution_date' | 'matched_transaction_id'
+  > & { salary_run_id: string }
+  const payments = await fetchAllRows<Payment>(({ from, to }) =>
+    supabase
+      .from('payment_orders')
+      .select('id, amount, cash_account_id, requested_execution_date, matched_transaction_id, salary_run_id')
+      .eq('company_id', companyId)
+      .eq('purpose', 'salary')
+      .eq('status', 'executed')
+      .in('salary_run_id', [...unbooked.keys()])
+      .order('id', { ascending: true })
+      .range(from, to),
+  )
+  const isPaymentOf = (tx: AskedRow, payment: Payment): boolean =>
+    tx.cash_account_id === payment.cash_account_id &&
+    equalOre(-Number(tx.amount), Number(payment.amount)) &&
+    debitInExecutionWindow(tx, payment)
+  const linkedFirst = [
+    ...payments.filter((p) => p.matched_transaction_id),
+    ...payments.filter((p) => !p.matched_transaction_id),
+  ]
+  for (const payment of linkedFirst) {
+    const paidOn = payment.requested_execution_date
+    const row = asked
+      .filter((tx) => !toBook.has(tx.id))
+      .filter((tx) => (payment.matched_transaction_id ? tx.id === payment.matched_transaction_id : isPaymentOf(tx, payment)))
+      .sort((a, b) => dayDistance(a.date, paidOn) - dayDistance(b.date, paidOn) || a.id.localeCompare(b.id))[0]
+    const run = unbooked.get(payment.salary_run_id)
+    if (row && run) toBook.set(row.id, { salary_run_id: run.id, period: periodOf(run) })
+  }
+  return toBook
 }
 
 /** The hint on a net-salary proposal for a row no salary run is paid near (MCP, Swedish like `why`). */
