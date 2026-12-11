@@ -18,6 +18,7 @@ import { currentUsagePeriod } from '@/lib/payments/usage'
 import { getSupportRecipientEmail } from '@/lib/support'
 import { countCompanyUsage, countCompanyWaitingUsage } from './counters'
 import { formatOre, USAGE_INVOICE_LABELS, USAGE_PRICES, type UsageKind } from './kinds'
+import { openUsageRequestedAt } from './open-request'
 import { readCompanyPayer } from './paying'
 import { companyUnitPriceOre } from './peppol-addon'
 
@@ -47,18 +48,8 @@ export async function requestMoreUsage(
   now: Date = new Date(),
 ): Promise<OperationOutcome<UsageRequestCreated>> {
   const since = new Date(now.getTime() - USAGE_REQUEST_WINDOW_MS).toISOString()
-  const { data: open, error: openError } = await service
-    .from('usage_requests')
-    .select('id, created_at')
-    .eq('company_id', actor.companyId)
-    .eq('kind', input.kind)
-    .is('handled_at', null)
-    .gte('created_at', since)
-    .order('created_at', { ascending: false })
-    .limit(1)
-  if (openError) throw openError
-  const pending = ((open ?? []) as Array<{ id: string; created_at: string }>)[0]
-  if (pending) return { ok: false, code: 'USAGE_REQUEST_OPEN', details: { requested_at: pending.created_at } }
+  const requestedAt = await openUsageRequestedAt(service, actor.companyId, input.kind, since)
+  if (requestedAt) return { ok: false, code: 'USAGE_REQUEST_OPEN', details: { requested_at: requestedAt } }
 
   const emailService = await getEmailService()
   if (!emailService.isConfigured()) {

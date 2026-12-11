@@ -24868,6 +24868,7 @@
   "usage_limit": {
     "title": "{included, plural, =0 {{service} costs {price} each} other {{service}: the # included are used up}}",
     "body": "{included, plural, =0 {Each one costs {price} excl. VAT.} other {Each one more costs {price} excl. VAT.}} Send a request and we open it for more. It is then added to the subscription's invoice in arrears.",
+    "body_requested": "Your request from {date} is waiting for us to open it. {included, plural, =0 {Each one costs {price} excl. VAT.} other {Each one more costs {price} excl. VAT.}} It is then added to the subscription's invoice in arrears.",
     "waiting": "{waiting, plural, one {# document waiting for signatures counts} other {# documents waiting for signatures count}} against what is included. A document that is declined, cancelled or expires gives its place back.",
     "message_label": "Message (optional)",
     "message_placeholder": "Roughly how many do you need?",
