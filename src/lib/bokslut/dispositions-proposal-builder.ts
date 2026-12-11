@@ -295,7 +295,9 @@ export async function closingDeficitOnLedger(
  * (closingDeficitOf): the bolagsskatt computation with `pendingResultEffect`
  * (dispositions proposed and not posted yet) and the balansdag revaluation
  * the close posts on the year's result after this step, while it is pending
- * (pendingBalansdagRevaluation: the preview the close posts from). The
+ * (pendingBalansdagRevaluation: the preview the close posts from, and the
+ * result effect of the stornoes it posts before it for the halves of month
+ * end pairs left standing alone). The
  * revaluation is part of the taxable result the declaration reads, so the
  * underskott the deferred tax step proposes and posts is the one the K3
  * årsredovisning reads once the year is closed. After the close the ledger
@@ -315,7 +317,8 @@ export async function closingDeficitAfterClose(
   return closingDeficitOf(
     bolagsskattDisposition(state, {
       ...options,
-      pendingResultEffect: options.pendingResultEffect + (revaluation?.netEffect ?? 0),
+      pendingResultEffect:
+        options.pendingResultEffect + (revaluation?.netEffect ?? 0) + (revaluation?.monthEndRepairResultEffect ?? 0),
     }),
   )
 }

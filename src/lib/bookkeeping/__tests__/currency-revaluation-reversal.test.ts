@@ -77,7 +77,7 @@ vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn() }))
 vi.mock('@/lib/currency/riksbanken', () => ({ fetchExchangeRate: vi.fn() }))
 
 const { fetchExchangeRate } = await import('@/lib/currency/riksbanken')
-const { reverseEntry } = await import('@/lib/bookkeeping/engine')
+const { createJournalEntry, reverseEntry } = await import('@/lib/bookkeeping/engine')
 const {
   executeCurrencyRevaluation,
   hasPostedBalansdagRevaluation,
@@ -90,7 +90,9 @@ const {
   stornoMonthEndHalvesLeftStanding,
   syncCurrencyRevaluationReversals,
 } = await import('../currency-revaluation')
-const { CannotReverseNonPostedError } = await import('@/lib/bookkeeping/errors')
+const { CannotReverseNonPostedError, CurrencyRevaluationAlreadyExistsError, EntryAlreadyReversedError } = await import(
+  '@/lib/bookkeeping/errors'
+)
 
 /**
  * The PostgREST surface the revaluation and the återföring read, evaluated
@@ -415,6 +417,43 @@ describe('a month end\'s revaluation and its återföring in the same year', () 
     expect(balance('1510', FY_2025.id)).toBe(sek(AMOUNT_EUR * RATES['2025-12-31']))
   })
 
+  it('a repair storno answered as already reversed while the half still stands: nothing is valued', async () => {
+    const sb = fakeSupabase() as never
+    const june = monthEndPair('june', '2025-06-30', 200)
+    await reverseEntry(sb, COMPANY, USER, june.revaluation.id)
+    vi.mocked(createJournalEntry).mockClear()
+    // The engine cancelled its storno after a write it could not confirm and
+    // answers as for a storno another request made first.
+    vi.mocked(reverseEntry).mockRejectedValueOnce(new EntryAlreadyReversedError())
+
+    await expect(executeCurrencyRevaluation(sb, COMPANY, '2025-12-31', FY_2025.id, USER)).rejects.toBeInstanceOf(
+      EntryAlreadyReversedError,
+    )
+
+    // The återföring still stands alone, so the balansdag is not valued beside it.
+    expect(june.reversal.status).toBe('posted')
+    expect(vi.mocked(createJournalEntry)).not.toHaveBeenCalled()
+  })
+
+  it("pendingBalansdagRevaluation counts the result of the close's storno of a half left alone, apart from the valuation", async () => {
+    const sb = fakeSupabase() as never
+    const fy2025 = { id: FY_2025.id, period_end: '2025-12-31' }
+    const june = monthEndPair('june', '2025-06-30', 200)
+    // A pair standing whole is stornoed by nobody: nothing to count.
+    expect(await pendingBalansdagRevaluation(sb, COMPANY, fy2025)).toMatchObject({ netEffect: 500, monthEndRepairResultEffect: 0 })
+
+    // June's revaluation stornoed by hand: its återföring alone takes 200 kr off the result,
+    // and the close's storno of it on the balansdag puts them back.
+    await reverseEntry(sb, COMPANY, USER, june.revaluation.id)
+    const pending = await pendingBalansdagRevaluation(sb, COMPANY, fy2025)
+    expect(pending).toMatchObject({ netEffect: 500, monthEndRepairResultEffect: 200 })
+
+    // What the close then books on the result: the valuation and the storno.
+    const before = fxResult(FY_2025.id)
+    await executeCurrencyRevaluation(sb, COMPANY, '2025-12-31', FY_2025.id, USER)
+    expect(sek(fxResult(FY_2025.id) - before)).toBe(sek(pending!.netEffect + pending!.monthEndRepairResultEffect))
+  })
+
   it('revaluationsTurnedBackInYear names the revaluations an återföring of the same rows turns back', () => {
     expect(
       revaluationsTurnedBackInYear([
@@ -455,20 +494,53 @@ describe('a month end\'s revaluation and its återföring in the same year', () 
     expect(monthEndHalvesLeftStanding([])).toEqual([])
   })
 
-  it('monthEndRevaluationStands: a month end is booked while any half of its pair stands', () => {
-    const pair = (status: string, reversalStatus: string | null) => [
-      row('june', null, status, '2025-06-30'),
-      ...(reversalStatus ? [row('june-reversal', 'june', reversalStatus, '2025-07-01')] : []),
+  /** A half as readYearRevaluations reads it: stornoed on a date, or null while it stands. */
+  const half = (id: string, source_id: string | null, entry_date: string, stornoed_on: string | null) => ({
+    ...row(id, source_id, stornoed_on ? 'reversed' : 'posted', entry_date),
+    stornoed_on,
+  })
+
+  it('monthEndRevaluationStands: a month end is booked until its pair is stornoed whole, each half on its own date', () => {
+    const pair = (stornoedOn: string | null, reversalStornoedOn?: string | null) => [
+      half('june', null, '2025-06-30', stornoedOn),
+      ...(reversalStornoedOn === undefined ? [] : [half('june-reversal', 'june', '2025-07-01', reversalStornoedOn)]),
     ]
-    expect(monthEndRevaluationStands(pair('posted', 'posted'), '2025-06-30')).toBe(true)
-    expect(monthEndRevaluationStands(pair('reversed', 'posted'), '2025-06-30')).toBe(true)
-    expect(monthEndRevaluationStands(pair('posted', 'reversed'), '2025-06-30')).toBe(true)
+    expect(monthEndRevaluationStands(pair(null, null), '2025-06-30')).toBe(true)
+    expect(monthEndRevaluationStands(pair('2025-06-30', null), '2025-06-30')).toBe(true)
+    expect(monthEndRevaluationStands(pair(null, '2025-07-01'), '2025-06-30')).toBe(true)
     // The storno that was the återföring before it was its own verifikat.
-    expect(monthEndRevaluationStands(pair('reversed', null), '2025-06-30')).toBe(true)
-    // Stornoed whole: the month end can be booked again.
-    expect(monthEndRevaluationStands(pair('reversed', 'reversed'), '2025-06-30')).toBe(false)
-    expect(monthEndRevaluationStands(pair('posted', 'posted'), '2025-07-31')).toBe(false)
+    expect(monthEndRevaluationStands(pair('2025-07-01'), '2025-06-30')).toBe(true)
+    // A half stornoed on the balansdag, as the year's revaluation stornoes a
+    // half left alone, kept its effect until then: the month end stays booked.
+    expect(monthEndRevaluationStands(pair('2025-06-30', '2025-12-31'), '2025-06-30')).toBe(true)
+    expect(monthEndRevaluationStands(pair('2025-12-31', '2025-07-01'), '2025-06-30')).toBe(true)
+    // Stornoed whole on its own dates: the month end can be booked again.
+    expect(monthEndRevaluationStands(pair('2025-06-30', '2025-07-01'), '2025-06-30')).toBe(false)
+    expect(monthEndRevaluationStands(pair(null, null), '2025-07-31')).toBe(false)
     expect(monthEndRevaluationStands([], '2025-06-30')).toBe(false)
+  })
+
+  it('monthEndHalvesLeftStanding counts a storno from its commit, before its half is marked reversed', () => {
+    const rows = [
+      { ...row('june', null, 'posted', '2025-06-30'), stornoed_on: '2025-06-30' },
+      half('june-reversal', 'june', '2025-07-01', null),
+    ]
+    expect(monthEndHalvesLeftStanding(rows)).toEqual([{ monthEnd: '2025-06-30', entry: rows[1] }])
+  })
+
+  it("the year valued on a month end whose pair stands there: that day's valuation is booked already", async () => {
+    const sb = fakeSupabase() as never
+    monthEndPair('june', '2025-06-30', 200)
+
+    // v1 as_of_date, MCP closing_date: refused before anything is read or written.
+    await expect(executeCurrencyRevaluation(sb, COMPANY, '2025-06-30', FY_2025.id, USER)).rejects.toBeInstanceOf(
+      CurrencyRevaluationAlreadyExistsError,
+    )
+    // From the återföring on, the month is turned back: the day is the
+    // valuation's own (the invoice here is booked in November, so nothing is
+    // open to value on it).
+    await expect(executeCurrencyRevaluation(sb, COMPANY, '2025-07-15', FY_2025.id, USER)).resolves.toBeNull()
+    expect(vi.mocked(createJournalEntry)).not.toHaveBeenCalled()
   })
 
   it('stornoMonthEndHalvesLeftStanding: its own date without `on`, one month end with `monthEnd`, a half after `on` left', async () => {
@@ -504,9 +576,31 @@ describe('a month end\'s revaluation and its återföring in the same year', () 
     const june = monthEndPair('june', '2025-06-30', 200)
     await reverseEntry(sb, COMPANY, USER, june.revaluation.id)
     const rows = await readYearRevaluations(sb, COMPANY, FY_2025.id)
-    vi.mocked(reverseEntry).mockRejectedValueOnce(new CannotReverseNonPostedError('reversed'))
+    // Another request stornoes the återföring on its own date first.
+    const stornoFirst = vi.mocked(reverseEntry).getMockImplementation()!
+    vi.mocked(reverseEntry).mockImplementationOnce(async (...args) => {
+      await stornoFirst(...args)
+      throw new CannotReverseNonPostedError('reversed')
+    })
 
     expect(await stornoMonthEndHalvesLeftStanding(sb, COMPANY, USER, rows)).toEqual([])
+    expect(june.reversal.status).toBe('reversed')
+  })
+
+  it('stornoMonthEndHalvesLeftStanding does not take a storno dated after the day it needs as done', async () => {
+    const sb = fakeSupabase() as never
+    const june = monthEndPair('june', '2025-06-30', 200)
+    await reverseEntry(sb, COMPANY, USER, june.revaluation.id)
+    const rows = await readYearRevaluations(sb, COMPANY, FY_2025.id)
+    // Another request stornoed the återföring on the balansdag; the month end
+    // booked again needs it gone from its own date on.
+    const stornoFirst = vi.mocked(reverseEntry).getMockImplementation()!
+    vi.mocked(reverseEntry).mockImplementationOnce(async (supabase, companyId, userId, entryId) => {
+      await stornoFirst(supabase, companyId, userId, entryId, '2025-12-31')
+      throw new EntryAlreadyReversedError()
+    })
+
+    await expect(stornoMonthEndHalvesLeftStanding(sb, COMPANY, USER, rows)).rejects.toBeInstanceOf(EntryAlreadyReversedError)
   })
 })
 

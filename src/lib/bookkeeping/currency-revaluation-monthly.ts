@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { addDaysIso } from '@/lib/dates/iso'
+import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { postingPort } from '@/lib/posting/port'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { cancelDraftEntry } from '@/lib/bookkeeping/engine'
@@ -9,6 +9,7 @@ import {
   TargetPeriodClosedError,
   TargetPeriodLockedError,
 } from '@/lib/bookkeeping/errors'
+import { voucherStornoBusinessEvent } from '@/lib/bookkeeping/ledger-business-events'
 import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-status'
 import { createLogger } from '@/lib/logger'
 import type { JournalEntry } from '@/types'
@@ -23,6 +24,7 @@ import {
   revaluationReversalLines,
   stornoMonthEndHalvesLeftStanding,
   type CurrencyRevaluationPreviewWithExclusions,
+  type YearRevaluationRow,
 } from './currency-revaluation'
 import { isMonthEnd } from './month-end-revaluation-shape'
 
@@ -64,14 +66,17 @@ const log = createLogger('bookkeeping.currency-revaluation-monthly')
  * in the same year (revaluationsTurnedBackInYear).
  *
  * The pair stands or goes whole. When one half has been stornoed by hand,
- * the other is stornoed too (stornoMonthEndHalvesLeftStanding): here, on its
- * own date, before the month end is booked again; and by the year's
- * revaluation, on the balansdag, before the balansdag is valued. A pair
- * stornoed whole leaves the month end free to be booked again. Either door
- * stornoes only once nothing is left to refuse on, here also every date the
- * run writes on: a refused run posts nothing. A half is never corrected on
- * its own (MonthlyRevaluationCorrectionRefusedError), and a storno of one by
- * hand keeps its own date (MonthlyRevaluationStornoRefusedError).
+ * the other is stornoed too: here, on its own date, in the transaction that
+ * posts the new pair (the storno's draft handed to
+ * commit_monthly_currency_revaluation, which posts it first), so a pair
+ * refused or failed takes the storno back with it; and by the year's
+ * revaluation, on the balansdag, before the balansdag is valued
+ * (stornoMonthEndHalvesLeftStanding). A pair stornoed whole, each half on
+ * its own date, leaves the month end free to be booked again. Every date
+ * the run writes on is asked first: a refused run posts nothing. A half is
+ * never corrected on its own (MonthlyRevaluationCorrectionRefusedError),
+ * and a storno of one by hand keeps its own date
+ * (MonthlyRevaluationStornoRefusedError).
  *
  * The balansdag itself is refused here: the year-end close values it and
  * keeps it (ÅRL 4 kap. 13 §).
@@ -132,64 +137,123 @@ export async function executeMonthlyCurrencyRevaluation(
   if (periodError || !period) throw new BookkeepingDatabaseError('check_existing_revaluation', periodError?.message ?? 'not found')
   assertMonthEndInsidePeriod(monthEnd, period.period_start, period.period_end)
 
-  // One revaluation per month end while any half of its pair stands
-  // (monthEndRevaluationStands), judged as the year will stand once the half
-  // a storno by hand left alone is stornoed too: a month undone by stornoing
-  // either half can be booked again. Read here to answer at once;
-  // commit_monthly_currency_revaluation reads it again under the company
-  // lock, in the transaction that posts, which is the claim.
-  const year = await readYearRevaluations(supabase, companyId, fiscalPeriodId)
-  const leftAlone = new Set(
-    monthEndHalvesLeftStanding(year).filter((half) => half.monthEnd === monthEnd).map((half) => half.entry.id),
+  let preview: CurrencyRevaluationPreviewWithExclusions | undefined
+  for (let attempt = 1; ; attempt += 1) {
+    // One revaluation per month end while its pair leaves anything in the
+    // ledger (monthEndRevaluationStands), judged as the year will stand once
+    // the halves a storno by hand left alone are stornoed too, each on its
+    // own date: a month undone by stornoing either half can be booked again.
+    // Read here to answer at once; commit_monthly_currency_revaluation reads
+    // it again under the company lock, in the transaction that posts, which
+    // is the claim.
+    const year = await readYearRevaluations(supabase, companyId, fiscalPeriodId)
+    const leftAlone = monthEndHalvesLeftStanding(year)
+      .filter((half) => half.monthEnd === monthEnd)
+      .map((half) => half.entry)
+    const leftAloneIds = new Set(leftAlone.map((entry) => entry.id))
+    const inStep = year.map((row) =>
+      leftAloneIds.has(row.id) ? { ...row, status: 'reversed', stornoed_on: row.entry_date } : row,
+    )
+    if (monthEndRevaluationStands(inStep, monthEnd)) throw monthEndBooked(monthEnd)
+
+    if (preview === undefined) {
+      const scope = await requireFxExposureScope(supabase, companyId)
+      // The invoices only: valuing the valutakonton is the balansdag's (see
+      // previewCurrencyRevaluation's cashAccounts).
+      preview = await previewCurrencyRevaluation(supabase, companyId, monthEnd, { scope, cashAccounts: false })
+      if (preview.missingClosingRates.length > 0) throw new ClosingRateUnavailableError(preview.missingClosingRates)
+    }
+
+    // Every date the run writes on takes a write before anything is
+    // written, so a refused run posts nothing: the storno of each half left
+    // alone, on its own date, and the new pair, on the month end and the day
+    // after.
+    const booksPair = preview.items.length > 0 && preview.lines.length > 0
+    await assertRunDatesTakeWrites(supabase, companyId, [
+      ...leftAlone.map((entry) => entry.entry_date),
+      ...(booksPair ? [monthEnd, addDaysIso(monthEnd, 1)] : []),
+    ])
+
+    // Nothing open to value: the halves left alone go, each on its own date.
+    if (!booksPair) {
+      await stornoMonthEndHalvesLeftStanding(supabase, companyId, userId, year, { monthEnd })
+      return null
+    }
+
+    try {
+      const { entry, reversal } = await bookMonthEndPair(supabase, companyId, userId, fiscalPeriodId, monthEnd, preview, leftAlone)
+      return { entry, reversal, preview }
+    } catch (err) {
+      if (err instanceof MonthlyCurrencyRevaluationExistsError) throw monthEndBooked(monthEnd)
+      // The pair changed between the read above and the claim: read again.
+      if (attempt < PAIR_ATTEMPTS && isPairChangedRefusal(err)) continue
+      throw err
+    }
+  }
+}
+
+/** How many times the run reads the year again when the pair changed under it. */
+const PAIR_ATTEMPTS = 3
+
+/**
+ * commit_monthly_currency_revaluation's refusal of storno drafts that are
+ * not the halves of the month end's pair left standing alone, as read
+ * under its company lock: the pair changed since the run read the year
+ * (FX_MONTHLY_REVALUATION_PAIR_CHANGED, migration 20261210162917).
+ */
+function isPairChangedRefusal(err: unknown): boolean {
+  return (
+    err instanceof BookkeepingDatabaseError &&
+    err.pgCode === 'PT409' &&
+    err.cause === 'FX_MONTHLY_REVALUATION_PAIR_CHANGED'
   )
-  const inStep = year.map((row) => (leftAlone.has(row.id) ? { ...row, status: 'reversed' } : row))
-  if (monthEndRevaluationStands(inStep, monthEnd)) throw monthEndBooked(monthEnd)
+}
 
-  const scope = await requireFxExposureScope(supabase, companyId)
-  // The invoices only: valuing the valutakonton is the balansdag's (see
-  // previewCurrencyRevaluation's cashAccounts).
-  const preview = await previewCurrencyRevaluation(supabase, companyId, monthEnd, { scope, cashAccounts: false })
-  if (preview.missingClosingRates.length > 0) throw new ClosingRateUnavailableError(preview.missingClosingRates)
-
-  // Every date the run writes on takes a write before anything is posted, so
-  // a refused run posts nothing: the storno of the half left alone, on its
-  // own date, and the new pair, on the month end and the day after.
-  const booksPair = preview.items.length > 0 && preview.lines.length > 0
-  await assertRunDatesTakeWrites(supabase, companyId, [
-    ...year.filter((row) => leftAlone.has(row.id)).map((row) => row.entry_date),
-    ...(booksPair ? [monthEnd, addDaysIso(monthEnd, 1)] : []),
-  ])
-
-  // Nothing left to refuse on: the half left alone goes, on its own date,
-  // also when nothing is open to value.
-  await stornoMonthEndHalvesLeftStanding(supabase, companyId, userId, year, { monthEnd })
-  if (!booksPair) return null
-
+/**
+ * Drafts the month end's revaluation, its återföring of the next day and
+ * the storno of each half of the month end's old pair left standing alone,
+ * on its own date, and posts them all in one transaction
+ * (commit_monthly_currency_revaluation): the stornoes first, then the pair.
+ * The pair is drafted first, so a draft that cannot be made (an account no
+ * longer active) stops the run before any storno is drafted. A draft that
+ * fails, and every draft the door refuses, leaves the drafts cancelled:
+ * none holds a number.
+ */
+async function bookMonthEndPair(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  fiscalPeriodId: string,
+  monthEnd: string,
+  preview: CurrencyRevaluationPreviewWithExclusions,
+  leftAlone: YearRevaluationRow[],
+): Promise<{ entry: JournalEntry; reversal: JournalEntry }> {
   const linkBasis = linkBasisColumns('user_created')
-  const revaluationDraft = await postingPort.draftJournalEntry({
-    supabase,
-    companyId,
-    userId,
-    event: () => currencyRevaluationBusinessEvent({
-      fiscalPeriodId,
-      closingDate: monthEnd,
-      netEffect: preview.netEffect,
-      linkBasis,
-    }),
-    input: {
-      fiscal_period_id: fiscalPeriodId,
-      entry_date: monthEnd,
-      description: `Omvärdering utländsk valuta ${monthEnd} (månadsskifte)`,
-      source_type: 'currency_revaluation',
-      voucher_series: 'A',
-      lines: preview.lines,
-    },
-  })
-
   const reversalDate = addDaysIso(monthEnd, 1)
-  let reversalDraft: JournalEntry
+  const drafts: JournalEntry[] = []
+  let pair: { revaluation: JournalEntry; reversal: JournalEntry; repairs: JournalEntry[] }
   try {
-    reversalDraft = await postingPort.draftJournalEntry({
+    const revaluation = await postingPort.draftJournalEntry({
+      supabase,
+      companyId,
+      userId,
+      event: () => currencyRevaluationBusinessEvent({
+        fiscalPeriodId,
+        closingDate: monthEnd,
+        netEffect: preview.netEffect,
+        linkBasis,
+      }),
+      input: {
+        fiscal_period_id: fiscalPeriodId,
+        entry_date: monthEnd,
+        description: `Omvärdering utländsk valuta ${monthEnd} (månadsskifte)`,
+        source_type: 'currency_revaluation',
+        voucher_series: 'A',
+        lines: preview.lines,
+      },
+    })
+    drafts.push(revaluation)
+    const reversal = await postingPort.draftJournalEntry({
       supabase,
       companyId,
       userId,
@@ -204,37 +268,49 @@ export async function executeMonthlyCurrencyRevaluation(
         entry_date: reversalDate,
         description: `Återföring omvärdering utländsk valuta ${monthEnd} (månadsskifte)`,
         source_type: 'currency_revaluation',
-        source_id: revaluationDraft.id,
+        source_id: revaluation.id,
         voucher_series: 'A',
         lines: revaluationReversalLines(preview.lines),
       },
     })
-  } catch (err) {
-    // No återföring, so no revaluation either: the draft holds no number.
-    await cancelDraftEntry(supabase, companyId, userId, revaluationDraft.id).catch((cancelError: unknown) => {
-      log.error('monthly revaluation draft left behind after its återföring failed', cancelError as Error, {
-        operation: 'commit_monthly_currency_revaluation.cleanup',
+    drafts.push(reversal)
+    const repairs: JournalEntry[] = []
+    for (const half of leftAlone) {
+      const repair = await postingPort.reverseJournalEntry({
+        supabase,
         companyId,
-        entityType: 'journal_entry',
-        entityId: revaluationDraft.id,
+        userId,
+        entryId: half.id,
+        options: { monthEndPairRepairDraft: true },
+        event: () => voucherStornoBusinessEvent({ entryId: half.id, occurredOn: todayIsoStockholm(), linkBasis }),
+        role: 'reversal',
       })
-    })
+      drafts.push(repair)
+      repairs.push(repair)
+    }
+    pair = { revaluation, reversal, repairs }
+  } catch (err) {
+    // No pair, so no storno either: the drafts hold no number.
+    for (const draft of drafts) {
+      await cancelDraftEntry(supabase, companyId, userId, draft.id).catch((cancelError: unknown) => {
+        log.error('monthly revaluation draft left behind after another draft of the run failed', cancelError as Error, {
+          operation: 'commit_monthly_currency_revaluation.cleanup',
+          companyId,
+          entityType: 'journal_entry',
+          entityId: draft.id,
+        })
+      })
+    }
     throw err
   }
 
-  try {
-    const { entry, reversal } = await postingPort.commitSqlPosting({
-      supabase,
-      companyId,
-      userId,
-      fn: 'commit_monthly_currency_revaluation',
-      args: [{ revaluation: revaluationDraft, reversal: reversalDraft }],
-    })
-    return { entry, reversal, preview }
-  } catch (err) {
-    if (err instanceof MonthlyCurrencyRevaluationExistsError) throw monthEndBooked(monthEnd)
-    throw err
-  }
+  return postingPort.commitSqlPosting({
+    supabase,
+    companyId,
+    userId,
+    fn: 'commit_monthly_currency_revaluation',
+    args: [pair],
+  })
 }
 
 /**

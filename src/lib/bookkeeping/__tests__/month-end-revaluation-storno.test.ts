@@ -17,16 +17,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { reverseEntry } from '../engine'
 import { correctEntry, recordateEntry } from '@/lib/core/bookkeeping/storno-service'
-import { MonthlyRevaluationCorrectionRefusedError, MonthlyRevaluationStornoRefusedError } from '../errors'
+import { EntryAlreadyReversedError, MonthlyRevaluationCorrectionRefusedError, MonthlyRevaluationStornoRefusedError } from '../errors'
 
 type Row = Record<string, unknown>
+
+type RpcError = { message: string; code?: string; details?: string; hint?: string }
 
 /**
  * Table-routed mock: a read answers the table's rows that match its eq, in,
  * lte and gte filters (a column the row lacks matches); every insert, update and
- * RPC is recorded, and an RPC fails, so a test reads how far the engine got.
+ * RPC is recorded, and an RPC fails (with `rpcError` for the storno of a
+ * half), so a test reads how far the engine got.
  */
-function makeSupabase(tables: Record<string, Row[]>) {
+function makeSupabase(tables: Record<string, Row[]>, rpcError: RpcError = { message: 'stop here' }) {
   const writes: string[] = []
   const from = vi.fn((table: string) => {
     const filters: Array<(row: Row) => boolean> = []
@@ -60,11 +63,11 @@ function makeSupabase(tables: Record<string, Row[]>) {
     b.then = (resolve: (value: unknown) => void) => resolve({ data: rows(), error: null })
     return b
   })
-  const rpc = vi.fn(async (fn: string) => {
+  const rpc = vi.fn(async (fn: string, _args?: Record<string, unknown>) => {
     writes.push(`rpc:${fn}`)
-    return { data: null, error: { message: 'stop here' } }
+    return { data: null, error: fn === 'commit_month_end_revaluation_half_storno' ? rpcError : { message: 'stop here' } }
   })
-  return { supabase: { from, rpc } as never, writes }
+  return { supabase: { from, rpc } as never, writes, rpc }
 }
 
 const FY_2026 = {
@@ -108,8 +111,9 @@ const JUNE_BACK = revaluation({
 })
 
 /** The books of one year with June's pair, the lock date at `lockedThrough`. */
-function books(lockedThrough: string | null, entries: Row[] = [JUNE, JUNE_BACK]) {
-  return makeSupabase({
+function books(lockedThrough: string | null, entries: Row[] = [JUNE, JUNE_BACK], rpcError?: RpcError) {
+  return makeSupabase(
+    {
     journal_entries: entries,
     fiscal_periods: [FY_2026],
     company_settings: [{ company_id: 'company-1', bookkeeping_locked_through: lockedThrough, lock_date: null }],
@@ -117,7 +121,9 @@ function books(lockedThrough: string | null, entries: Row[] = [JUNE, JUNE_BACK])
       { id: 'acc-1510', account_number: '1510', is_active: true },
       { id: 'acc-3960', account_number: '3960', is_active: true },
     ],
-  })
+    },
+    rpcError,
+  )
 }
 
 const refusal = (promise: Promise<unknown>) => promise.then(() => null, (error: unknown) => error)
@@ -198,6 +204,89 @@ describe('reverseEntry on half of a month end currency revaluation pair', () => 
 
     expect(err).not.toBeInstanceOf(MonthlyRevaluationStornoRefusedError)
     expect(writes[0]).toMatch(/^(rpc:|journal_entries\.insert)/)
+  })
+})
+
+describe('the storno of half of a month end currency revaluation pair is posted and marked in one transaction', () => {
+  it('goes through commit_month_end_revaluation_half_storno, never the generic commit and a mark of its own', async () => {
+    const { supabase, writes, rpc } = books(null)
+
+    await refusal(reverseEntry(supabase, 'company-1', 'user-1', 'june'))
+
+    expect(writes).toContain('rpc:commit_month_end_revaluation_half_storno')
+    expect(writes).not.toContain('rpc:commit_journal_entry')
+    expect(writes).not.toContain('journal_entries.update')
+    expect(rpc.mock.calls.find(([fn]) => fn === 'commit_month_end_revaluation_half_storno')?.[1]).toMatchObject({
+      p_company_id: 'company-1',
+      p_balansdag: false,
+    })
+  })
+
+  it("the year's revaluation on its balansdag asks for its repair by name", async () => {
+    const { supabase, rpc } = books(null, [{ ...JUNE, status: 'reversed' }, JUNE_BACK])
+
+    await refusal(reverseEntry(supabase, 'company-1', 'user-1', 'june-back', '2026-12-31', { monthEndPairRepair: true }))
+
+    expect(rpc.mock.calls.find(([fn]) => fn === 'commit_month_end_revaluation_half_storno')?.[1]).toMatchObject({
+      p_balansdag: true,
+    })
+  })
+
+  it('answers the date rules as the function read them under its locks, by name', async () => {
+    // A lock date saved over the month end after reverseEntry asked.
+    const { supabase } = books(null, [JUNE, JUNE_BACK], {
+      code: 'PT409',
+      message: 'FX_MONTHLY_REVALUATION_STORNO_REFUSED',
+      details: 'month_end_locked',
+      hint: '2026-06-30',
+    })
+
+    const err = await refusal(reverseEntry(supabase, 'company-1', 'user-1', 'june-back'))
+
+    expect(err).toBeInstanceOf(MonthlyRevaluationStornoRefusedError)
+    expect(err).toMatchObject({ journalEntryId: 'june-back', reason: 'month_end_locked', entryDate: '2026-07-01', date: '2026-06-30' })
+  })
+
+  it('answers a half another storno took back first as already reversed, and cancels its own draft', async () => {
+    const { supabase, writes } = books(null, [JUNE, JUNE_BACK], {
+      code: 'PT409',
+      message: 'FX_MONTHLY_REVALUATION_HALF_STORNOED',
+      details: 'june',
+    })
+
+    const err = await refusal(reverseEntry(supabase, 'company-1', 'user-1', 'june'))
+
+    expect(err).toBeInstanceOf(EntryAlreadyReversedError)
+    expect(writes).toContain('rpc:cancel_orphaned_entry')
+  })
+
+  it('a storno of any other verifikat goes through the generic commit as before', async () => {
+    const midMonth = revaluation({ id: 'mid-june', entry_date: '2026-06-15' })
+    const { supabase, writes } = books(null, [midMonth])
+
+    await refusal(reverseEntry(supabase, 'company-1', 'user-1', 'mid-june'))
+
+    expect(writes).toContain('rpc:commit_journal_entry')
+    expect(writes).not.toContain('rpc:commit_month_end_revaluation_half_storno')
+  })
+
+  it('monthEndPairRepairDraft returns the storno as a draft: nothing is committed', async () => {
+    const { supabase, writes } = books(null, [{ ...JUNE, status: 'reversed' }, JUNE_BACK])
+
+    await reverseEntry(supabase, 'company-1', 'user-1', 'june-back', undefined, { monthEndPairRepairDraft: true })
+
+    expect(writes).toContain('journal_entries.insert')
+    expect(writes.filter((write) => write.startsWith('rpc:'))).toEqual([])
+  })
+
+  it('monthEndPairRepairDraft is refused for a verifikat that is no half, before any write', async () => {
+    const midMonth = revaluation({ id: 'mid-june', entry_date: '2026-06-15' })
+    const { supabase, writes } = books(null, [midMonth])
+
+    await expect(
+      reverseEntry(supabase, 'company-1', 'user-1', 'mid-june', undefined, { monthEndPairRepairDraft: true }),
+    ).rejects.toThrow('monthEndPairRepairDraft')
+    expect(writes).toEqual([])
   })
 })
 

@@ -2,6 +2,8 @@ import { isKronorCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils
 import { OWED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
+import { chunk } from '@/lib/utils'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { fxDifferenceLine } from '@/lib/bookkeeping/ore-rounding'
 import {
@@ -672,21 +674,28 @@ export function revaluationsTurnedBackInYear(rows: RevaluationSourceRow[]): Set<
 export interface YearRevaluationRow extends RevaluationSourceRow {
   status: string
   entry_date: string
+  /**
+   * The date of the posted storno that reverses it, the earliest if there
+   * were more; null or absent when none does. A storno counts from its
+   * commit, also before its original is marked reversed.
+   */
+  stornoed_on?: string | null
 }
 
 /**
  * The year's currency_revaluation verifikat that are booked: posted, or
- * stornoed since (reversed). A draft or a cancelled one is not. Every page
- * is read (fetchAllRows) in a stable order, by date and then id, so a pair
- * is never judged with one half cut off by PostgREST's row cap, and the
- * halves left standing are stornoed in date order.
+ * stornoed since (reversed), each with the date of its posted storno. A
+ * draft or a cancelled one is not. Every page is read (fetchAllRows) in a
+ * stable order, by date and then id, so a pair is never judged with one
+ * half cut off by PostgREST's row cap, and the halves left standing are
+ * stornoed in date order.
  */
 export async function readYearRevaluations(
   supabase: SupabaseClient,
   companyId: string,
   fiscalPeriodId: string,
 ): Promise<YearRevaluationRow[]> {
-  return readRevaluationPages<YearRevaluationRow>(({ from, to }) =>
+  const rows = await readRevaluationPages<YearRevaluationRow>(({ from, to }) =>
     supabase
       .from('journal_entries')
       .select('id, source_id, status, entry_date')
@@ -698,6 +707,46 @@ export async function readYearRevaluations(
       .order('id', { ascending: true })
       .range(from, to),
   )
+  if (rows.length === 0) return rows
+  const stornoedOn = await postedStornoDates(supabase, companyId, rows.map((row) => row.id))
+  return rows.map((row) => ({ ...row, stornoed_on: stornoedOn.get(row.id) ?? null }))
+}
+
+/**
+ * The date of the posted storno that reverses each of `entryIds`, the
+ * earliest if there were more (source_type storno, reverses_id). The ids go
+ * in slices of ID_READ_CHUNK; every page is read.
+ */
+async function postedStornoDates(
+  supabase: SupabaseClient,
+  companyId: string,
+  entryIds: string[],
+): Promise<Map<string, string>> {
+  const earliest = new Map<string, string>()
+  for (const slice of chunk(entryIds, ID_READ_CHUNK)) {
+    const stornos = await readRevaluationPages<{ id: string; reverses_id: string; entry_date: string }>(({ from, to }) =>
+      supabase
+        .from('journal_entries')
+        .select('id, reverses_id, entry_date')
+        .eq('company_id', companyId)
+        .eq('source_type', 'storno')
+        .eq('status', 'posted')
+        .in('reverses_id', slice)
+        .order('entry_date', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to),
+    )
+    for (const storno of stornos) {
+      const known = earliest.get(storno.reverses_id)
+      if (known === undefined || storno.entry_date < known) earliest.set(storno.reverses_id, storno.entry_date)
+    }
+  }
+  return earliest
+}
+
+/** Whether a verifikat of the year still stands: posted, and no posted storno reverses it. Pure. */
+function revaluationRowStands(row: YearRevaluationRow): boolean {
+  return row.status === 'posted' && row.stornoed_on == null
 }
 
 /**
@@ -727,7 +776,10 @@ async function readRevaluationPages<T extends { id: string }>(
  * stornoed. Either keeps the month end's valuation, or its opposite, in the
  * ledger after the month is over, where the balansdag revaluation, measured
  * from the original rate again, values the same items once more. A pair is a
- * revaluation and the återföringar of the same year that name it. Pure.
+ * revaluation and the återföringar of the same year that name it; a
+ * verifikat stands while it is posted and no posted storno reverses it
+ * (stornoed_on). month_end_revaluation_halves_left_standing reads the same
+ * in SQL (migration 20261210162917). Pure.
  */
 export function monthEndHalvesLeftStanding(
   rows: YearRevaluationRow[],
@@ -742,11 +794,11 @@ export function monthEndHalvesLeftStanding(
   const standing: Array<{ monthEnd: string; entry: YearRevaluationRow }> = []
   for (const [revaluationId, reversals] of reversalsOf) {
     const revaluation = byId.get(revaluationId) as YearRevaluationRow
-    const postedReversals = reversals.filter((row) => row.status === 'posted')
+    const standingReversals = reversals.filter(revaluationRowStands)
     const monthEnd = revaluation.entry_date
-    if (revaluation.status !== 'posted') {
-      for (const entry of postedReversals) standing.push({ monthEnd, entry })
-    } else if (postedReversals.length === 0) {
+    if (!revaluationRowStands(revaluation)) {
+      for (const entry of standingReversals) standing.push({ monthEnd, entry })
+    } else if (standingReversals.length === 0) {
       standing.push({ monthEnd, entry: revaluation })
     }
   }
@@ -755,19 +807,23 @@ export function monthEndHalvesLeftStanding(
 
 /**
  * Whether a revaluation dated `monthEnd` stands in the year, so the month
- * end is booked: one that is posted, or stornoed while an återföring of it is
- * still posted, or stornoed with no återföring of its own (the shape from
- * before the återföring was its own verifikat, when the storno itself turned
- * the month back). Only a pair stornoed whole leaves the month end free to be
- * booked again. commit_monthly_currency_revaluation reads the same rule under
- * the company lock. Pure.
+ * end is booked: judged by what the pair leaves in the ledger on each day.
+ * The month end is free again only when the revaluation and every
+ * återföring of it are stornoed, each on its own date (stornoed_on). A
+ * storno dated later, as the year's revaluation stornoes a half left alone
+ * on the balansdag, leaves the half's effect in the ledger until then, so a
+ * new pair would count the month twice in that time. A revaluation stornoed
+ * with no återföring of its own (the shape from before the återföring was
+ * its own verifikat, when the storno itself turned the month back) stands
+ * too. commit_monthly_currency_revaluation reads the same rule under the
+ * company lock (migration 20261210162917). Pure.
  */
 export function monthEndRevaluationStands(rows: YearRevaluationRow[], monthEnd: string): boolean {
+  const stornoedOnItsOwnDate = (row: YearRevaluationRow) => row.stornoed_on === row.entry_date
   return rows.some((row) => {
     if (row.source_id != null || row.entry_date !== monthEnd) return false
-    if (row.status === 'posted') return true
     const reversals = rows.filter((other) => other.source_id === row.id)
-    return reversals.length === 0 || reversals.some((other) => other.status === 'posted')
+    return !(stornoedOnItsOwnDate(row) && reversals.length > 0 && reversals.every(stornoedOnItsOwnDate))
   })
 }
 
@@ -787,9 +843,13 @@ export function monthEndRevaluationStands(rows: YearRevaluationRow[], monthEnd: 
  * engine's monthEndPairRepair): every other storno of one keeps it.
  * Without `on` each storno is dated its own verifikat's date, the engine's
  * default (a month end booked again). `monthEnd` keeps it to that month
- * end's pair.
+ * end's pair. Each storno and the mark on its half are posted in one
+ * transaction (commit_month_end_revaluation_half_storno).
  *
- * A storno another request made first counts as done. Returns the ids of the
+ * A storno another request made first counts as done only when a posted
+ * storno is read to take the half back by the date this one would have:
+ * the engine answers a storno it posted and then had to cancel as already
+ * reversed too, and the half still stands then. Returns the ids of the
  * verifikat stornoed here.
  */
 export async function stornoMonthEndHalvesLeftStanding(
@@ -815,12 +875,19 @@ export async function stornoMonthEndHalvesLeftStanding(
         role: 'reversal',
       })
     } catch (err) {
-      if (err instanceof CannotReverseNonPostedError || err instanceof EntryAlreadyReversedError) continue
-      throw err
+      if (!(err instanceof CannotReverseNonPostedError || err instanceof EntryAlreadyReversedError)) throw err
+      if (!(await stornoedBy(supabase, companyId, entry.id, options.on ?? entry.entry_date))) throw err
+      continue
     }
     stornoed.push(entry.id)
   }
   return stornoed
+}
+
+/** Whether a posted storno dated `date` or earlier reverses the verifikat. */
+async function stornoedBy(supabase: SupabaseClient, companyId: string, entryId: string, date: string): Promise<boolean> {
+  const stornoedOn = (await postedStornoDates(supabase, companyId, [entryId])).get(entryId)
+  return stornoedOn !== undefined && stornoedOn <= date
 }
 
 /**
@@ -840,26 +907,98 @@ export async function hasPostedBalansdagRevaluation(
   return postedBalansdagRevaluationIn(await readYearRevaluations(supabase, companyId, fiscalPeriodId))
 }
 
-/** hasPostedBalansdagRevaluation over the year's revaluations, as readYearRevaluations reads them. Pure. */
-function postedBalansdagRevaluationIn(rows: YearRevaluationRow[]): boolean {
+/**
+ * hasPostedBalansdagRevaluation over the year's revaluations, as
+ * readYearRevaluations reads them, for a valuation on `onDate` (the
+ * balansdag when absent). A month end's revaluation is the month's, not the
+ * year's, except on a day its pair stands: on or after the month end and
+ * before its återföring, which on a month end is the month end itself (the
+ * year's revaluation on a mid-year date, v1 as_of_date or MCP closing_date).
+ * There it is the valuation of that day already. Pure.
+ */
+function postedBalansdagRevaluationIn(rows: YearRevaluationRow[], onDate?: string): boolean {
   const monthEnds = revaluationsTurnedBackInYear(rows)
-  return rows.some((row) => row.status === 'posted' && row.source_id == null && !monthEnds.has(row.id))
+  const pairStandsOn = (revaluation: YearRevaluationRow) =>
+    onDate !== undefined &&
+    revaluation.entry_date <= onDate &&
+    !rows.some((row) => row.source_id === revaluation.id && row.entry_date <= onDate)
+  return rows.some(
+    (row) => row.status === 'posted' && row.source_id == null && (!monthEnds.has(row.id) || pairStandsOn(row)),
+  )
+}
+
+/** The balansdag revaluation the close will post, as pendingBalansdagRevaluation answers it. */
+export type PendingBalansdagRevaluation = CurrencyRevaluationPreviewWithExclusions & {
+  /**
+   * What the close's stornoes of the halves of month-end pairs left
+   * standing alone on or before the balansdag do to the year's result
+   * (stornoMonthEndHalvesLeftStanding, before the valuation is posted):
+   * each storno turns its half's lines back, so its effect is the half's
+   * with the sign turned. Apart from the valuation's own lines and netEffect,
+   * as the close posts each storno as a verifikat of its own. 0 while every
+   * pair stands whole.
+   */
+  monthEndRepairResultEffect: number
 }
 
 /**
  * The balansdag revaluation the year-end close will post on the year's
  * result (executeYearEndClosing, step 2) while the year has none of its own
  * posted: the preview the close posts from, read as the year-end preview
- * reads it. Null once it is posted, the ledger then holding it; a storno of
- * it (a reopened year) makes it pending again.
+ * reads it, with the result effect of the stornoes the close posts before
+ * it (monthEndRepairResultEffect). Null once it is posted, the ledger then
+ * holding it; a storno of it (a reopened year) makes it pending again.
  */
 export async function pendingBalansdagRevaluation(
   supabase: SupabaseClient,
   companyId: string,
   period: { id: string; period_end: string }
-): Promise<CurrencyRevaluationPreviewWithExclusions | null> {
-  if (await hasPostedBalansdagRevaluation(supabase, companyId, period.id)) return null
-  return previewCurrencyRevaluation(supabase, companyId, period.period_end)
+): Promise<PendingBalansdagRevaluation | null> {
+  const rows = await readYearRevaluations(supabase, companyId, period.id)
+  if (postedBalansdagRevaluationIn(rows)) return null
+  const preview = await previewCurrencyRevaluation(supabase, companyId, period.period_end)
+  return {
+    ...preview,
+    monthEndRepairResultEffect: await monthEndRepairResultEffect(supabase, companyId, rows, period.period_end),
+  }
+}
+
+/**
+ * What the stornoes of the halves of month-end pairs left standing alone on
+ * or before `onDate` do to the result: each half's result effect
+ * (resultEffect) with the sign turned, summed. Reads the halves' lines only
+ * when there is one.
+ */
+async function monthEndRepairResultEffect(
+  supabase: SupabaseClient,
+  companyId: string,
+  rows: YearRevaluationRow[],
+  onDate: string,
+): Promise<number> {
+  const halfIds = monthEndHalvesLeftStanding(rows)
+    .filter(({ entry }) => entry.entry_date <= onDate)
+    .map(({ entry }) => entry.id)
+  if (halfIds.length === 0) return 0
+  const { data, error } = await supabase
+    .from('journal_entries')
+    .select('id, lines:journal_entry_lines(account_number, debit_amount, credit_amount)')
+    .eq('company_id', companyId)
+    .in('id', halfIds)
+  if (error) throw new BookkeepingDatabaseError('load_month_end_revaluation_pair', error.message, error.code)
+  const halves = (data ?? []) as Array<{ id: string; lines: PostedRevaluationLine[] | null }>
+  if (halves.length !== halfIds.length) {
+    throw new BookkeepingDatabaseError('load_month_end_revaluation_pair', 'a half of a month end pair was not found')
+  }
+  let effect = 0
+  for (const half of halves) {
+    const lines = (half.lines ?? []).map((line) => ({
+      account_number: line.account_number,
+      debit_amount: Number(line.debit_amount) || 0,
+      credit_amount: Number(line.credit_amount) || 0,
+    }))
+    effect -= resultEffect(lines)
+  }
+  return roundOre(effect)
 }
 
 /**
@@ -880,7 +1019,12 @@ export async function pendingBalansdagRevaluation(
  * and 17.8). Only on the balansdag, the fiscal year's last day: on another
  * day (v1 as_of_date, MCP closing_date) a half standing alone on or before it
  * refuses the run before any write (MonthlyRevaluationHalfStandsError), and
- * the way out is its storno on its own date.
+ * the way out is its storno on its own date. A half a storno by hand leaves
+ * alone after the year was read is caught where the valuation is posted:
+ * commit_journal_entry refuses it beside the half, under the company lock
+ * (refuse_revaluation_beside_month_end_half, migration 20261210162917), and
+ * the run reads the year again, so the half is stornoed first on the
+ * balansdag and named on another day.
  *
  * Returns null if no foreign-currency items exist.
  * Throws if a revaluation entry already exists for this period (idempotency).
@@ -894,82 +1038,113 @@ export async function executeCurrencyRevaluation(
   fiscalPeriodId: string,
   userId?: string
 ): Promise<CurrencyRevaluationResultWithExclusions | null> {
-  // Idempotency check: prevent double revaluation. The återföring of the
-  // previous year's revaluation (source_id set, see
-  // syncCurrencyRevaluationReversals) sits in this year too and is not one,
-  // and neither is a month end's revaluation, which an återföring of the same
-  // year names, posted or stornoed (currency-revaluation-monthly.ts).
-  const rows = await readYearRevaluations(supabase, companyId, fiscalPeriodId)
-  if (postedBalansdagRevaluationIn(rows)) {
-    throw new CurrencyRevaluationAlreadyExistsError()
-  }
-
-  // A half of a month end's pair left standing alone on or before the day
-  // valued is stornoed off its own date only on the balansdag of its fiscal
-  // year, below. On another day the run would value the items beside the
-  // month end's valuation or its opposite, so it is refused before any write.
-  const halvesInReach = monthEndHalvesLeftStanding(rows).filter(({ entry }) => entry.entry_date <= closingDate)
-  if (halvesInReach.length > 0) {
-    const { data: period, error: periodError } = await supabase
-      .from('fiscal_periods')
-      .select('period_end')
-      .eq('id', fiscalPeriodId)
-      .eq('company_id', companyId)
-      .maybeSingle()
-    if (periodError) {
-      throw new BookkeepingDatabaseError('load_month_end_revaluation_pair', periodError.message, periodError.code)
+  let preview: CurrencyRevaluationPreviewWithExclusions | undefined
+  for (let attempt = 1; ; attempt += 1) {
+    // Idempotency check: prevent double revaluation. The återföring of the
+    // previous year's revaluation (source_id set, see
+    // syncCurrencyRevaluationReversals) sits in this year too and is not one,
+    // and neither is a month end's revaluation, which an återföring of the
+    // same year names, posted or stornoed (currency-revaluation-monthly.ts),
+    // unless its pair stands on the day valued.
+    const rows = await readYearRevaluations(supabase, companyId, fiscalPeriodId)
+    if (postedBalansdagRevaluationIn(rows, closingDate)) {
+      throw new CurrencyRevaluationAlreadyExistsError()
     }
-    if ((period as { period_end: string } | null)?.period_end !== closingDate) {
-      const { entry, monthEnd } = halvesInReach[0]!
-      throw new MonthlyRevaluationHalfStandsError(entry.id, entry.entry_date, monthEnd, closingDate)
+
+    // A half of a month end's pair left standing alone on or before the day
+    // valued is stornoed off its own date only on the balansdag of its
+    // fiscal year, below. On another day the run would value the items
+    // beside the month end's valuation or its opposite, so it is refused
+    // before any write.
+    const halvesInReach = monthEndHalvesLeftStanding(rows).filter(({ entry }) => entry.entry_date <= closingDate)
+    if (halvesInReach.length > 0) {
+      const { data: period, error: periodError } = await supabase
+        .from('fiscal_periods')
+        .select('period_end')
+        .eq('id', fiscalPeriodId)
+        .eq('company_id', companyId)
+        .maybeSingle()
+      if (periodError) {
+        throw new BookkeepingDatabaseError('load_month_end_revaluation_pair', periodError.message, periodError.code)
+      }
+      if ((period as { period_end: string } | null)?.period_end !== closingDate) {
+        const { entry, monthEnd } = halvesInReach[0]!
+        throw new MonthlyRevaluationHalfStandsError(entry.id, entry.entry_date, monthEnd, closingDate)
+      }
+    }
+
+    if (preview === undefined) {
+      const scope = await requireFxExposureScope(supabase, companyId)
+      preview = await previewCurrencyRevaluation(supabase, companyId, closingDate, { scope })
+
+      // Refuse before anything is posted. Checked ahead of the empty-preview
+      // shortcut on purpose: when every currency lacks a closing rate the
+      // item list is also empty, and returning null there would report
+      // "nothing to revalue" for what is really "we could not value it". A
+      // partial post is refused too: it would understate the FX result on
+      // 3960/7960 while looking like a complete balansdagen valuation (ÅRL 4
+      // kap. 13 §).
+      if (preview.missingClosingRates.length > 0) {
+        throw new ClosingRateUnavailableError(preview.missingClosingRates)
+      }
+    }
+
+    // A month end's pair with one half stornoed by hand: the other half is
+    // stornoed on this balansdag (another day was refused above), also when
+    // nothing is left to value, since it stays on 1510/2440 after the items
+    // are paid. A refused storno stops the valuation before it is posted.
+    await stornoMonthEndHalvesLeftStanding(supabase, companyId, userId ?? companyId, rows, { on: closingDate })
+
+    if (preview.items.length === 0 || preview.lines.length === 0) {
+      return null
+    }
+
+    const netEffect = preview.netEffect
+    try {
+      const entry = await postingPort.postJournalEntry({
+        supabase,
+        companyId,
+        userId: userId ?? companyId,
+        event: () =>
+          currencyRevaluationBusinessEvent({
+            fiscalPeriodId,
+            closingDate,
+            netEffect,
+            linkBasis: linkBasisColumns('user_created'),
+          }),
+        input: {
+          fiscal_period_id: fiscalPeriodId,
+          entry_date: closingDate,
+          description: `Omvärdering utländsk valuta ${closingDate}`,
+          source_type: 'currency_revaluation',
+          voucher_series: 'A',
+          lines: preview.lines,
+        },
+      })
+      return { entry, preview }
+    } catch (err) {
+      // A half left standing alone since the year was read: the valuation
+      // was refused beside it and its draft cancelled. Read the year again.
+      if (attempt < VALUATION_ATTEMPTS && isRefusedBesideMonthEndHalf(err)) continue
+      throw err
     }
   }
+}
 
-  const scope = await requireFxExposureScope(supabase, companyId)
-  const preview = await previewCurrencyRevaluation(supabase, companyId, closingDate, { scope })
+/** How many times the year's revaluation reads the year again after a half was left alone beside it. */
+const VALUATION_ATTEMPTS = 3
 
-  // Refuse before anything is posted. Checked ahead of the empty-preview
-  // shortcut on purpose: when every currency lacks a closing rate the item
-  // list is also empty, and returning null there would report "nothing to
-  // revalue" for what is really "we could not value it". A partial post is
-  // refused too: it would understate the FX result on 3960/7960 while looking
-  // like a complete balansdagen valuation (ÅRL 4 kap. 13 §).
-  if (preview.missingClosingRates.length > 0) {
-    throw new ClosingRateUnavailableError(preview.missingClosingRates)
-  }
-
-  // A month end's pair with one half stornoed by hand: the other half is
-  // stornoed on this balansdag (another day was refused above), also when
-  // nothing is left to value, since it stays on 1510/2440 after the items
-  // are paid. A refused storno stops the valuation before it is posted.
-  await stornoMonthEndHalvesLeftStanding(supabase, companyId, userId ?? companyId, rows, { on: closingDate })
-
-  if (preview.items.length === 0 || preview.lines.length === 0) {
-    return null
-  }
-
-  const entry = await postingPort.postJournalEntry({
-    supabase,
-    companyId,
-    userId: userId ?? companyId,
-    event: () =>
-      currencyRevaluationBusinessEvent({
-        fiscalPeriodId,
-        closingDate,
-        netEffect: preview.netEffect,
-        linkBasis: linkBasisColumns('user_created'),
-      }),
-    input: {
-      fiscal_period_id: fiscalPeriodId,
-      entry_date: closingDate,
-      description: `Omvärdering utländsk valuta ${closingDate}`,
-      source_type: 'currency_revaluation',
-      voucher_series: 'A',
-      lines: preview.lines,
-    },
-  })
-
-  return { entry, preview }
+/**
+ * commit_journal_entry's refusal of a valuation beside half of a month end's
+ * pair left standing alone (refuse_revaluation_beside_month_end_half,
+ * migration 20261210162917), as createJournalEntry carries it.
+ */
+function isRefusedBesideMonthEndHalf(err: unknown): boolean {
+  return (
+    err instanceof BookkeepingDatabaseError &&
+    err.pgCode === 'PT409' &&
+    err.cause === 'FX_MONTHLY_REVALUATION_HALF_STANDS'
+  )
 }
 
 /** A revaluation's lines as the återföring reads them back from the ledger. */

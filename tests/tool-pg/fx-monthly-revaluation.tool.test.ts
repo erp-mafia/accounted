@@ -44,6 +44,8 @@ import {
 } from '@/lib/bookkeeping/currency-revaluation-monthly'
 import { commitEntry, reverseEntry } from '@/lib/bookkeeping/engine'
 import {
+  AccountsNotInChartError,
+  CurrencyRevaluationAlreadyExistsError,
   MonthlyRevaluationCorrectionRefusedError,
   MonthlyRevaluationHalfStandsError,
   MonthlyRevaluationPostedInPairError,
@@ -434,9 +436,11 @@ describe('the monthly currency revaluation, over a real PostgREST', () => {
     expect(synced).toMatchObject({ stornoed: [] })
     expect(synced.posted.map((e) => e.source_id)).toEqual([balansdag!.entry.id])
 
-    // The pair is stornoed whole: the month end can be booked again.
-    const again = await executeMonthlyCurrencyRevaluation(client, seed.companyId, seed.fiscalPeriodId, MONTH_END, seed.userId)
-    expect(again?.entry.entry_date).toBe(MONTH_END)
+    // The återföring's storno is dated the balansdag: from 1 July until then
+    // it still turns June back, so June is not booked again in this year.
+    await expect(
+      executeMonthlyCurrencyRevaluation(client, seed.companyId, seed.fiscalPeriodId, MONTH_END, seed.userId),
+    ).rejects.toMatchObject({ code: 'FX_MONTHLY_REVALUATION_EXISTS' })
     expect(await balance(seed.companyId, '1510')).toBe(1000)
   })
 
@@ -748,5 +752,132 @@ describe('the monthly currency revaluation, over a real PostgREST', () => {
     await expect(
       executeMonthlyCurrencyRevaluation(client, seed.companyId, seed.fiscalPeriodId, MONTH_END, seed.userId),
     ).resolves.toMatchObject({ entry: { entry_date: MONTH_END } })
+  })
+})
+
+describe('a month end pair kept whole across its dates, its locks and the requests around it', () => {
+  it('a month end whose återföring the balansdag stornoed is not booked again: the old återföring still turns June back until the balansdag', async () => {
+    const seed = await companyWithEuroInvoice()
+    const client = createToolPgClient()
+    const june = await executeMonthlyCurrencyRevaluation(client, seed.companyId, seed.fiscalPeriodId, MONTH_END, seed.userId)
+    await reverseEntry(client, seed.companyId, seed.userId, june!.entry.id)
+    // The balansdag's run, the year left open (the v1 as_of_date on the balansdag).
+    await executeCurrencyRevaluation(client, seed.companyId, '2026-12-31', seed.fiscalPeriodId, seed.userId)
+    expect(await stornoOf(seed.companyId, june!.reversal.id)).toMatchObject({ entry_date: '2026-12-31' })
+    const before = await ledger(seed.companyId)
+
+    const again = await executeMonthlyCurrencyRevaluation(client, seed.companyId, seed.fiscalPeriodId, MONTH_END, seed.userId).catch(
+      (e: unknown) => e,
+    )
+
+    expect(again).toBeInstanceOf(MonthlyRevaluationError)
+    expect(again).toMatchObject({ code: 'FX_MONTHLY_REVALUATION_EXISTS' })
+    expect(await ledger(seed.companyId)).toEqual(before)
+    expect(await ledger(seed.companyId, ['draft'])).toEqual([])
+    // From 1 July to the balansdag the old återföring alone turns June back: once.
+    expect(await balance(seed.companyId, '1510', '2026-09-30')).toBe(-625)
+  })
+
+  it('a month end whose revaluation the balansdag stornoed is not booked again: the old revaluation still values June until the balansdag', async () => {
+    const seed = await companyWithEuroInvoice()
+    const client = createToolPgClient()
+    const june = await executeMonthlyCurrencyRevaluation(client, seed.companyId, seed.fiscalPeriodId, MONTH_END, seed.userId)
+    await reverseEntry(client, seed.companyId, seed.userId, june!.reversal.id)
+    await executeCurrencyRevaluation(client, seed.companyId, '2026-12-31', seed.fiscalPeriodId, seed.userId)
+    expect(await stornoOf(seed.companyId, june!.entry.id)).toMatchObject({ entry_date: '2026-12-31' })
+    const before = await ledger(seed.companyId)
+
+    const again = await executeMonthlyCurrencyRevaluation(client, seed.companyId, seed.fiscalPeriodId, MONTH_END, seed.userId).catch(
+      (e: unknown) => e,
+    )
+
+    expect(again).toMatchObject({ code: 'FX_MONTHLY_REVALUATION_EXISTS' })
+    expect(await ledger(seed.companyId)).toEqual(before)
+    // June 30 valued once.
+    expect(await balance(seed.companyId, '1510', MONTH_END)).toBe(625)
+  })
+
+  it("the year's revaluation on a month end whose pair stands is the month end's valuation already: refused, nothing posted", async () => {
+    const seed = await companyWithEuroInvoice()
+    const client = createToolPgClient()
+    await executeMonthlyCurrencyRevaluation(client, seed.companyId, seed.fiscalPeriodId, MONTH_END, seed.userId)
+    const before = await ledger(seed.companyId)
+
+    // As the v1 as_of_date and the MCP closing_date run it, on the month end itself.
+    const refused = await executeCurrencyRevaluation(client, seed.companyId, MONTH_END, seed.fiscalPeriodId, seed.userId).catch(
+      (e: unknown) => e,
+    )
+
+    expect(refused).toBeInstanceOf(CurrencyRevaluationAlreadyExistsError)
+    expect(await ledger(seed.companyId)).toEqual(before)
+    expect(await ledger(seed.companyId, ['draft'])).toEqual([])
+    expect(await balance(seed.companyId, '1510', MONTH_END)).toBe(625)
+  })
+
+  it('a storno of a half made by hand while the balansdag is valued, after the run read the year: the run sees it and stornoes the other half', async () => {
+    const seed = await companyWithEuroInvoice()
+    const client = createToolPgClient()
+    const june = await executeMonthlyCurrencyRevaluation(client, seed.companyId, seed.fiscalPeriodId, MONTH_END, seed.userId)
+    // The run reads the year (the pair whole), then stops at its first write.
+    const held = heldWriter()
+    const run = executeCurrencyRevaluation(held.client, seed.companyId, '2026-12-31', seed.fiscalPeriodId, seed.userId)
+    await held.atWrite
+    // In that window the revaluation is stornoed by hand, on its own date.
+    await reverseEntry(client, seed.companyId, seed.userId, june!.entry.id)
+    held.release()
+    const balansdag = await run
+
+    expect(balansdag?.entry.entry_date).toBe('2026-12-31')
+    // The återföring the storno left alone is stornoed on the balansdag too.
+    expect(await stornoOf(seed.companyId, june!.reversal.id)).toMatchObject({ entry_date: '2026-12-31', status: 'posted' })
+    // 1 250 EUR at 11,80 against 11,00: 1 000 kr, the valuation's alone.
+    expect(await balance(seed.companyId, '1510')).toBe(1000)
+    expect(await balance(seed.companyId, '3960')).toBe(-1000)
+    expect(await ledger(seed.companyId, ['draft'])).toEqual([])
+  })
+
+  it('a month end booked again with 3960 made inactive since: refused before anything is posted, the half left alone still stands', async () => {
+    const seed = await companyWithEuroInvoice()
+    const client = createToolPgClient()
+    const june = await executeMonthlyCurrencyRevaluation(client, seed.companyId, seed.fiscalPeriodId, MONTH_END, seed.userId)
+    await reverseEntry(client, seed.companyId, seed.userId, june!.entry.id)
+    await getPool().query(
+      `UPDATE public.chart_of_accounts SET is_active = false WHERE company_id = $1 AND account_number = '3960'`,
+      [seed.companyId],
+    )
+    const before = await ledger(seed.companyId)
+    const numbers = await lastVoucherNumber(seed)
+
+    const refused = await executeMonthlyCurrencyRevaluation(client, seed.companyId, seed.fiscalPeriodId, MONTH_END, seed.userId).catch(
+      (e: unknown) => e,
+    )
+
+    expect(refused).toBeInstanceOf(AccountsNotInChartError)
+    // The återföring left alone is not stornoed: the run posts all of it or nothing.
+    expect(await stornoOf(seed.companyId, june!.reversal.id)).toBeUndefined()
+    expect(await ledger(seed.companyId)).toEqual(before)
+    expect(await lastVoucherNumber(seed)).toBe(numbers)
+  })
+
+  it("a lock date saved over the month end while the återföring's storno is on its way: the storno is refused, the pair stands whole", async () => {
+    const seed = await companyWithEuroInvoice()
+    const client = createToolPgClient()
+    const june = await executeMonthlyCurrencyRevaluation(client, seed.companyId, seed.fiscalPeriodId, MONTH_END, seed.userId)
+    // The storno passes its checks (the month end open), then stops at its first write.
+    const held = heldWriter()
+    const storno = reverseEntry(held.client, seed.companyId, seed.userId, june!.reversal.id)
+    await held.atWrite
+    // The books are locked through the month end in that window.
+    await setLockDate(seed.companyId, MONTH_END)
+    held.release()
+    const refused = await storno.catch((e: unknown) => e)
+
+    expect(refused).toBeInstanceOf(MonthlyRevaluationStornoRefusedError)
+    expect(refused).toMatchObject({ reason: 'month_end_locked', entryDate: NEXT_DAY, date: MONTH_END })
+    expect(await stornoOf(seed.companyId, june!.reversal.id)).toBeUndefined()
+    expect((await ledger(seed.companyId)).map((e) => e.status)).toEqual(['posted', 'posted'])
+    expect(await ledger(seed.companyId, ['draft'])).toEqual([])
+    // The pair nets to zero across the month end.
+    expect(await balance(seed.companyId, '1510', NEXT_DAY)).toBe(0)
   })
 })

@@ -194,7 +194,9 @@ export interface ReverseJournalEntryRequest {
    * lib/collections/rebook.ts only; salaryRunCorrection:
    * lib/salary/correct-run.ts only; expenseClaimRemoval: deleteExpenseClaim
    * in lib/expenses/expense-claims-service.ts only; monthEndPairRepair: the
-   * balansdag revaluation's stornoMonthEndHalvesLeftStanding only).
+   * balansdag revaluation's stornoMonthEndHalvesLeftStanding only;
+   * monthEndPairRepairDraft: executeMonthlyCurrencyRevaluation only, which
+   * gets the storno back as an unposted draft).
    */
   options?: {
     allowDeepChain?: boolean
@@ -202,6 +204,7 @@ export interface ReverseJournalEntryRequest {
     salaryRunCorrection?: boolean
     expenseClaimRemoval?: boolean
     monthEndPairRepair?: boolean
+    monthEndPairRepairDraft?: boolean
   }
   /** What the storno is to the event; 'reversal' when absent. */
   role?: Extract<BusinessEventEntryRole, 'reversal' | 'correction'>

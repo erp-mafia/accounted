@@ -7,6 +7,13 @@ import { insertAuthUser, seedCompany } from './fixtures'
 /**
  * Migration 20261210021500: a month end's currency revaluation and its
  * återföring of the next day are posted together, once per month end.
+ * Migration 20261210162917 keeps the pair whole around it: the halves left
+ * standing alone are stornoed in the transaction that posts the new pair,
+ * the fiscal year is read under a share lock, a month end is free again
+ * only when its pair is stornoed whole on its own dates, the storno of a
+ * half is posted and marked in one transaction
+ * (commit_month_end_revaluation_half_storno), and no other valuation is
+ * posted beside a half left alone (refuse_revaluation_beside_month_end_half).
  *
  * The monthly revaluation (lib/bookkeeping/currency-revaluation-monthly.ts)
  * posted the revaluation, then reversed it with a storno in a second request:
@@ -89,12 +96,52 @@ const COMMIT_SQL = `SELECT * FROM public.commit_monthly_currency_revaluation(
   $1::uuid, $2::uuid, $3::uuid, NULL::text, NULL::text, NULL::text
 )`
 
-function commitPair(runner: { query: PoolClient['query'] }, seed: Seed, pair: { revaluation: string; reversal: string }) {
-  return runner.query<{ revaluation_voucher_number: number; reversal_voucher_number: number }>(COMMIT_SQL, [
-    seed.companyId,
-    pair.revaluation,
-    pair.reversal,
-  ])
+const COMMIT_WITH_REPAIRS_SQL = `SELECT * FROM public.commit_monthly_currency_revaluation(
+  $1::uuid, $2::uuid, $3::uuid, NULL::text, NULL::text, NULL::text, $4::uuid[]
+)`
+
+function commitPair(
+  runner: { query: PoolClient['query'] },
+  seed: Seed,
+  pair: { revaluation: string; reversal: string },
+  repairs?: string[],
+) {
+  return runner.query<{ revaluation_voucher_number: number; reversal_voucher_number: number }>(
+    repairs === undefined ? COMMIT_SQL : COMMIT_WITH_REPAIRS_SQL,
+    repairs === undefined ? [seed.companyId, pair.revaluation, pair.reversal] : [seed.companyId, pair.revaluation, pair.reversal, repairs],
+  )
+}
+
+/**
+ * What reverseEntry() drafts for a storno: every line on the other side, in
+ * the original's year and series, dated its own date unless `date` is given.
+ * Left a draft.
+ */
+async function insertStornoDraft(seed: Seed, entryId: string, date?: string): Promise<string> {
+  const stornoId = randomUUID()
+  await getPool().query(
+    `INSERT INTO public.journal_entries
+       (id, user_id, company_id, fiscal_period_id, voucher_number, voucher_series,
+        entry_date, description, source_type, source_id, status, reverses_id)
+     SELECT $1, $2, company_id, fiscal_period_id, 0, voucher_series,
+            coalesce($4::date, entry_date), 'Makulering', 'storno', source_id, 'draft', id
+       FROM public.journal_entries WHERE id = $3`,
+    [stornoId, seed.userId, entryId, date ?? null],
+  )
+  await getPool().query(
+    `INSERT INTO public.journal_entry_lines (journal_entry_id, account_number, debit_amount, credit_amount)
+     SELECT $1, account_number, credit_amount, debit_amount FROM public.journal_entry_lines WHERE journal_entry_id = $2`,
+    [stornoId, entryId],
+  )
+  return stornoId
+}
+
+const HALF_STORNO_SQL = `SELECT public.commit_month_end_revaluation_half_storno(
+  $1::uuid, $2::uuid, $3::boolean, NULL::text, NULL::text, NULL::text
+) AS voucher_number`
+
+function commitHalfStorno(runner: { query: PoolClient['query'] }, seed: Seed, stornoId: string, balansdag = false) {
+  return runner.query<{ voucher_number: number }>(HALF_STORNO_SQL, [seed.companyId, stornoId, balansdag])
 }
 
 async function entryState(entryId: string) {
@@ -135,8 +182,13 @@ async function postedRevaluations(seed: Seed): Promise<string[]> {
 
 let stornoNumber = 900
 
-/** What reverseEntry() writes: a posted storno, every line on the other side, then the original reversed. */
-async function storno(seed: Seed, entryId: string): Promise<void> {
+/**
+ * What reverseEntry() writes: a posted storno, every line on the other side,
+ * dated the original's own date unless `date` is given, then the original
+ * reversed unless `mark` is false (a storno committed, its original not
+ * marked yet).
+ */
+async function storno(seed: Seed, entryId: string, options: { date?: string; mark?: boolean } = {}): Promise<void> {
   const stornoId = randomUUID()
   const client = await getPool().connect()
   // A failed statement leaves the transaction aborted: it is rolled back
@@ -149,9 +201,9 @@ async function storno(seed: Seed, entryId: string): Promise<void> {
       `INSERT INTO public.journal_entries
          (id, user_id, company_id, fiscal_period_id, voucher_number, voucher_series,
           entry_date, description, source_type, status, reverses_id)
-       SELECT $1, $2, $3, $4, $5, 'Z', entry_date, 'Makulering', 'storno', 'draft', id
+       SELECT $1, $2, $3, $4, $5, 'Z', coalesce($7::date, entry_date), 'Makulering', 'storno', 'draft', id
          FROM public.journal_entries WHERE id = $6`,
-      [stornoId, seed.userId, seed.companyId, seed.fiscalPeriodId, ++stornoNumber, entryId],
+      [stornoId, seed.userId, seed.companyId, seed.fiscalPeriodId, ++stornoNumber, entryId, options.date ?? null],
     )
     await client.query(
       `INSERT INTO public.journal_entry_lines (journal_entry_id, account_number, debit_amount, credit_amount)
@@ -168,6 +220,7 @@ async function storno(seed: Seed, entryId: string): Promise<void> {
   } finally {
     client.release(discard)
   }
+  if (options.mark === false) return
   await getPool().query(
     `UPDATE public.journal_entries SET status = 'reversed', reversed_by_id = $2 WHERE id = $1`,
     [entryId, stornoId],
@@ -206,6 +259,27 @@ async function waitUntilBlockedOnLock(pid: number, pending: Promise<unknown>, ma
 async function backendPid(client: PoolClient): Promise<number> {
   const { rows } = await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
   return rows[0].pid
+}
+
+/**
+ * `count` clients of their own for one test, each checked out inside the
+ * cleanup: whatever fails, every client checked out is rolled back and
+ * released, and one that cannot roll back is discarded, so the pool closes.
+ */
+async function withClients<T>(count: number, body: (clients: PoolClient[]) => Promise<T>): Promise<T> {
+  const clients: PoolClient[] = []
+  try {
+    for (let i = 0; i < count; i += 1) clients.push(await getClient())
+    return await body(clients)
+  } finally {
+    for (const client of clients) {
+      let discard = false
+      await client.query('ROLLBACK').catch(() => {
+        discard = true
+      })
+      client.release(discard)
+    }
+  }
 }
 
 describe('commit_monthly_currency_revaluation: the pair in one transaction', () => {
@@ -297,11 +371,116 @@ describe('commit_monthly_currency_revaluation: one pair per month end', () => {
   it.each([
     ['its revaluation stornoed and its återföring standing', 'revaluation'],
     ['its återföring stornoed and its revaluation standing', 'reversal'],
-  ] as const)('and one for a month end with %s', async (_shape, half) => {
+  ] as const)('and one for a month end with %s, unless the other half is stornoed with it', async (_shape, half) => {
     const seed = await seedCompany()
     const first = await insertPair(seed)
     await commitPair(getPool(), seed, first)
     await storno(seed, first[half])
+    const after = await lastVoucherNumber(seed)
+
+    // The half left alone is not handed over with the pair: the pair the
+    // caller read is not the one under the lock.
+    const second = await insertPair(seed)
+    await expect(commitPair(getPool(), seed, second)).rejects.toMatchObject({
+      code: 'PT409',
+      message: 'FX_MONTHLY_REVALUATION_PAIR_CHANGED',
+    })
+
+    expect(await pairState(second)).toEqual(DRAFTS)
+    expect(await lastVoucherNumber(seed)).toBe(after)
+  })
+
+  it.each([
+    ['a revaluation stornoed by hand', 'revaluation', 'reversal'],
+    ['an återföring stornoed by hand', 'reversal', 'revaluation'],
+  ] as const)('after %s the other half is stornoed on its own date and the new pair posted, in one transaction', async (_shape, stornoed, leftAlone) => {
+    const seed = await seedCompany()
+    const first = await insertPair(seed)
+    await commitPair(getPool(), seed, first)
+    await storno(seed, first[stornoed])
+    const after = await lastVoucherNumber(seed)
+
+    const repair = await insertStornoDraft(seed, first[leftAlone])
+    const second = await insertPair(seed)
+    const { rows } = await commitPair(getPool(), seed, second, [repair])
+
+    // The storno first, then the pair.
+    expect(rows).toEqual([{ revaluation_voucher_number: after + 2, reversal_voucher_number: after + 3 }])
+    expect(await entryState(repair)).toEqual({ status: 'posted', voucher_number: after + 1 })
+    const { rows: marked } = await getPool().query<{ status: string; reversed_by_id: string }>(
+      `SELECT status, reversed_by_id::text AS reversed_by_id FROM public.journal_entries WHERE id = $1`,
+      [first[leftAlone]],
+    )
+    expect(marked[0]).toEqual({ status: 'reversed', reversed_by_id: repair })
+    expect(await postedRevaluations(seed)).toEqual([second.revaluation, second.reversal])
+  })
+
+  it('a pair that cannot be posted takes the storno of the half left alone back with it', async () => {
+    const seed = await seedCompany()
+    const first = await insertPair(seed)
+    await commitPair(getPool(), seed, first)
+    await storno(seed, first.revaluation)
+    const after = await lastVoucherNumber(seed)
+    const repair = await insertStornoDraft(seed, first.reversal)
+    const second = await insertPair(seed)
+    // Anything that refuses the new återföring after the storno is posted.
+    const fn = `pg_test_fx_monthly_${second.reversal.replace(/-/g, '')}`
+    await getPool().query(`
+      CREATE OR REPLACE FUNCTION public.${fn}() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.id = '${second.reversal}'::uuid AND NEW.status = 'posted' THEN
+          RAISE EXCEPTION 'the återföring cannot be posted' USING ERRCODE = 'P0001';
+        END IF;
+        RETURN NEW;
+      END; $$;
+      CREATE TRIGGER ${fn} BEFORE UPDATE ON public.journal_entries
+        FOR EACH ROW EXECUTE FUNCTION public.${fn}();`)
+    try {
+      await expect(commitPair(getPool(), seed, second, [repair])).rejects.toMatchObject({ code: 'P0001' })
+    } finally {
+      await getPool().query(`DROP TRIGGER IF EXISTS ${fn} ON public.journal_entries; DROP FUNCTION IF EXISTS public.${fn}();`)
+    }
+
+    expect(await entryState(repair)).toEqual({ status: 'draft', voucher_number: 0 })
+    expect(await entryState(first.reversal)).toEqual({ status: 'posted', voucher_number: 2 })
+    expect(await pairState(second)).toEqual(DRAFTS)
+    expect(await lastVoucherNumber(seed)).toBe(after)
+  })
+
+  it.each([
+    { name: 'a storno of a half that stands with its pair', shape: 'whole' },
+    { name: 'the storno of the half left alone handed over twice', shape: 'twice' },
+    { name: 'a storno of the half left alone dated another day', shape: 'dated' },
+  ] as const)('$name is refused and nothing is posted', async ({ shape }) => {
+    const seed = await seedCompany()
+    const first = await insertPair(seed)
+    await commitPair(getPool(), seed, first)
+    if (shape !== 'whole') await storno(seed, first.revaluation)
+    const after = await lastVoucherNumber(seed)
+    const repair = await insertStornoDraft(seed, first.reversal, shape === 'dated' ? '2026-07-15' : undefined)
+    const second = await insertPair(seed)
+
+    await expect(commitPair(getPool(), seed, second, shape === 'twice' ? [repair, repair] : [repair])).rejects.toMatchObject(
+      shape === 'dated'
+        ? { code: 'PT409', message: 'FX_MONTHLY_REVALUATION_STORNO_REFUSED' }
+        : { code: 'PT409', message: 'FX_MONTHLY_REVALUATION_PAIR_CHANGED' },
+    )
+    expect(await entryState(repair)).toEqual({ status: 'draft', voucher_number: 0 })
+    expect(await pairState(second)).toEqual(DRAFTS)
+    expect(await lastVoucherNumber(seed)).toBe(after)
+  })
+
+  it.each([
+    ['its återföring on the balansdag', 'reversal'],
+    ['its revaluation on the balansdag', 'revaluation'],
+  ] as const)('a pair stornoed whole with %s still counts the month until then: booked', async (_shape, late) => {
+    const seed = await seedCompany()
+    const first = await insertPair(seed)
+    await commitPair(getPool(), seed, first)
+    // One half by hand on its own date, the other by the year's revaluation
+    // on the balansdag, as it stornoes a half left alone.
+    await storno(seed, first[late === 'reversal' ? 'revaluation' : 'reversal'])
+    await storno(seed, first[late], { date: '2026-12-31' })
     const after = await lastVoucherNumber(seed)
 
     const second = await insertPair(seed)
@@ -309,7 +488,6 @@ describe('commit_monthly_currency_revaluation: one pair per month end', () => {
       code: 'PT409',
       message: 'FX_MONTHLY_REVALUATION_EXISTS',
     })
-
     expect(await pairState(second)).toEqual(DRAFTS)
     expect(await lastVoucherNumber(seed)).toBe(after)
   })
@@ -352,9 +530,7 @@ describe('commit_monthly_currency_revaluation: one pair per month end', () => {
     const firstPair = await insertPair(seed)
     const secondPair = await insertPair(seed)
     const before = await lastVoucherNumber(seed)
-    const first = await getClient()
-    const second = await getClient()
-    try {
+    await withClients(2, async ([first, second]) => {
       await first.query('BEGIN')
       await commitPair(first, seed, firstPair)
 
@@ -367,11 +543,7 @@ describe('commit_monthly_currency_revaluation: one pair per month end', () => {
       await first.query('COMMIT')
 
       expect(await pending).toMatchObject({ code: 'PT409', message: 'FX_MONTHLY_REVALUATION_EXISTS' })
-    } finally {
-      await first.query('ROLLBACK').catch(() => {})
-      first.release()
-      second.release()
-    }
+    })
 
     expect(await postedRevaluations(seed)).toEqual([firstPair.revaluation, firstPair.reversal])
     expect(await pairState(secondPair)).toEqual(DRAFTS)
@@ -382,9 +554,7 @@ describe('commit_monthly_currency_revaluation: one pair per month end', () => {
     const seed = await seedCompany()
     const firstPair = await insertPair(seed)
     const secondPair = await insertPair(seed)
-    const first = await getClient()
-    const second = await getClient()
-    try {
+    await withClients(2, async ([first, second]) => {
       await first.query('BEGIN')
       await commitPair(first, seed, firstPair)
 
@@ -402,11 +572,7 @@ describe('commit_monthly_currency_revaluation: one pair per month end', () => {
       const outcome = await pending
       if (outcome instanceof Error) throw outcome
       expect(outcome.rows).toEqual([{ revaluation_voucher_number: 1, reversal_voucher_number: 2 }])
-    } finally {
-      await first.query('ROLLBACK').catch(() => {})
-      first.release()
-      second.release()
-    }
+    })
 
     expect(await pairState(firstPair)).toEqual(DRAFTS)
     expect(await postedRevaluations(seed)).toEqual([secondPair.revaluation, secondPair.reversal])
@@ -523,10 +689,7 @@ describe('commit_monthly_currency_revaluation: a lock date saved during the run'
     const seed = await seedCompany()
     const pair = await insertPair(seed)
     await settingsWithoutLockDate(seed)
-    const holder = await getClient()
-    const runner = await getClient()
-    const saver = await getClient()
-    try {
+    await withClients(3, async ([holder, runner, saver]) => {
       // The function locks the återföring draft after it has read the lock
       // date: a hold on that row stops the run between its read and its writes.
       await holder.query('BEGIN')
@@ -547,12 +710,7 @@ describe('commit_monthly_currency_revaluation: a lock date saved during the run'
       const saved = await save
       if (saved instanceof Error) throw saved
       expect(saved.rowCount).toBe(1)
-    } finally {
-      await holder.query('ROLLBACK').catch(() => {})
-      holder.release()
-      runner.release()
-      saver.release()
-    }
+    })
 
     // The pair was posted before the lock date took effect, which then stands.
     expect(await pairState(pair)).toEqual([
@@ -566,9 +724,7 @@ describe('commit_monthly_currency_revaluation: a lock date saved during the run'
     const seed = await seedCompany()
     const pair = await insertPair(seed)
     await settingsWithoutLockDate(seed)
-    const saver = await getClient()
-    const runner = await getClient()
-    try {
+    await withClients(2, async ([saver, runner]) => {
       await saver.query('BEGIN')
       await saver.query(SAVE_LOCK_DATE, [seed.companyId, MONTH_END])
       const runnerPid = await backendPid(runner)
@@ -577,14 +733,405 @@ describe('commit_monthly_currency_revaluation: a lock date saved during the run'
 
       await saver.query('COMMIT')
       expect(await run).toMatchObject({ code: '23514', message: `Bookkeeping is locked through ${MONTH_END}` })
-    } finally {
-      await saver.query('ROLLBACK').catch(() => {})
-      saver.release()
-      runner.release()
-    }
+    })
 
     expect(await pairState(pair)).toEqual(DRAFTS)
     expect(await lastVoucherNumber(seed)).toBe(0)
+  })
+})
+
+describe('commit_monthly_currency_revaluation: a period lock saved during the run', () => {
+  // lockPeriod writes locked_at with a plain update. The function reads the
+  // year's row under a share lock held until the pair is committed, so a lock
+  // waits for the pair and the pair is never posted into a year locked
+  // before it was committed.
+  const LOCK_PERIOD = `UPDATE public.fiscal_periods SET locked_at = now() WHERE id = $1`
+
+  it('a lock saved after the run read the year waits until the pair is committed', async () => {
+    const seed = await seedCompany()
+    const pair = await insertPair(seed)
+    await withClients(2, async ([runner, locker]) => {
+      await runner.query('BEGIN')
+      await commitPair(runner, seed, pair)
+
+      const lockerPid = await backendPid(locker)
+      const lock = locker.query(LOCK_PERIOD, [seed.fiscalPeriodId]).then(
+        (result) => result,
+        (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
+      )
+      await waitUntilBlockedOnLock(lockerPid, lock)
+
+      await runner.query('COMMIT')
+      const locked = await lock
+      if (locked instanceof Error) throw locked
+      expect(locked.rowCount).toBe(1)
+    })
+
+    // The pair was committed before the lock, which then stands.
+    expect(await pairState(pair)).toEqual([
+      { status: 'posted', voucher_number: 1 },
+      { status: 'posted', voucher_number: 2 },
+    ])
+  })
+
+  it('a run that meets a lock in flight waits for it, reads the locked year and is refused', async () => {
+    const seed = await seedCompany()
+    const pair = await insertPair(seed)
+    await withClients(2, async ([locker, runner]) => {
+      await locker.query('BEGIN')
+      await locker.query(LOCK_PERIOD, [seed.fiscalPeriodId])
+      const runnerPid = await backendPid(runner)
+      const run = commitPair(runner, seed, pair).then(
+        (result) => result,
+        (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
+      )
+      await waitUntilBlockedOnLock(runnerPid, run)
+
+      await locker.query('COMMIT')
+      expect(await run).toMatchObject({
+        code: '23514',
+        message: 'Cannot post a currency revaluation in a locked or closed fiscal period',
+      })
+    })
+
+    expect(await pairState(pair)).toEqual(DRAFTS)
+    expect(await lastVoucherNumber(seed)).toBe(0)
+  })
+})
+
+describe('commit_month_end_revaluation_half_storno: the storno of a half, posted and marked together', () => {
+  async function half(entryId: string) {
+    const { rows } = await getPool().query<{ status: string; reversed_by_id: string | null }>(
+      `SELECT status, reversed_by_id::text AS reversed_by_id FROM public.journal_entries WHERE id = $1`,
+      [entryId],
+    )
+    return rows[0] ?? null
+  }
+
+  async function saveLockDate(seed: Seed, date: string | null): Promise<void> {
+    await getPool().query(
+      `INSERT INTO public.company_settings (company_id, user_id, bookkeeping_locked_through)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (company_id) DO UPDATE SET bookkeeping_locked_through = EXCLUDED.bookkeeping_locked_through`,
+      [seed.companyId, seed.userId, date],
+    )
+  }
+
+  const settle = <T>(promise: Promise<T>): Promise<T | Error> =>
+    promise.then(
+      (result) => result,
+      (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
+    )
+
+  it('posts the storno on the half\'s own date and marks the half reversed by it', async () => {
+    const seed = await seedCompany()
+    const pair = await insertPair(seed)
+    await commitPair(getPool(), seed, pair)
+    const stornoId = await insertStornoDraft(seed, pair.revaluation)
+
+    const { rows } = await commitHalfStorno(getPool(), seed, stornoId)
+
+    expect(rows).toEqual([{ voucher_number: 3 }])
+    expect(await entryState(stornoId)).toEqual({ status: 'posted', voucher_number: 3 })
+    expect(await half(pair.revaluation)).toEqual({ status: 'reversed', reversed_by_id: stornoId })
+  })
+
+  it('someone outside the company is refused, and the storno and its half stay as they were', async () => {
+    const seed = await seedCompany()
+    const pair = await insertPair(seed)
+    await commitPair(getPool(), seed, pair)
+    const stornoId = await insertStornoDraft(seed, pair.revaluation)
+    const stranger = await insertAuthUser()
+
+    await expect(withUserContext(stranger, (client) => commitHalfStorno(client, seed, stornoId))).rejects.toMatchObject({
+      code: '42501',
+    })
+    expect(await entryState(stornoId)).toEqual({ status: 'draft', voucher_number: 0 })
+    expect(await half(pair.revaluation)).toEqual({ status: 'posted', reversed_by_id: null })
+  })
+
+  it('a failure after the storno is posted takes the storno back: no storno stands with its half unmarked', async () => {
+    const seed = await seedCompany()
+    const pair = await insertPair(seed)
+    await commitPair(getPool(), seed, pair)
+    const stornoId = await insertStornoDraft(seed, pair.revaluation)
+    // Anything that refuses the mark after the storno is posted.
+    const fn = `pg_test_fx_half_${stornoId.replace(/-/g, '')}`
+    await getPool().query(`
+      CREATE OR REPLACE FUNCTION public.${fn}() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.id = '${pair.revaluation}'::uuid AND NEW.status = 'reversed' THEN
+          RAISE EXCEPTION 'the half cannot be marked' USING ERRCODE = 'P0001';
+        END IF;
+        RETURN NEW;
+      END; $$;
+      CREATE TRIGGER ${fn} BEFORE UPDATE ON public.journal_entries
+        FOR EACH ROW EXECUTE FUNCTION public.${fn}();`)
+    try {
+      await expect(commitHalfStorno(getPool(), seed, stornoId)).rejects.toMatchObject({ code: 'P0001' })
+    } finally {
+      await getPool().query(`DROP TRIGGER IF EXISTS ${fn} ON public.journal_entries; DROP FUNCTION IF EXISTS public.${fn}();`)
+    }
+
+    expect(await entryState(stornoId)).toEqual({ status: 'draft', voucher_number: 0 })
+    expect(await half(pair.revaluation)).toEqual({ status: 'posted', reversed_by_id: null })
+    expect(await lastVoucherNumber(seed)).toBe(2)
+  })
+
+  it('refuses a storno dated another day by name, and writes nothing', async () => {
+    const seed = await seedCompany()
+    const pair = await insertPair(seed)
+    await commitPair(getPool(), seed, pair)
+    const stornoId = await insertStornoDraft(seed, pair.revaluation, '2026-07-15')
+
+    await expect(commitHalfStorno(getPool(), seed, stornoId)).rejects.toMatchObject({
+      code: 'PT409',
+      message: 'FX_MONTHLY_REVALUATION_STORNO_REFUSED',
+      detail: 'own_date_only',
+      hint: '2026-07-15',
+    })
+    expect(await entryState(stornoId)).toEqual({ status: 'draft', voucher_number: 0 })
+    expect(await half(pair.revaluation)).toEqual({ status: 'posted', reversed_by_id: null })
+  })
+
+  it('refuses the återföring\'s storno while its revaluation stands on a month end behind the lock date', async () => {
+    const seed = await seedCompany()
+    const pair = await insertPair(seed)
+    await commitPair(getPool(), seed, pair)
+    const stornoId = await insertStornoDraft(seed, pair.reversal)
+    await saveLockDate(seed, MONTH_END)
+
+    await expect(commitHalfStorno(getPool(), seed, stornoId)).rejects.toMatchObject({
+      code: 'PT409',
+      message: 'FX_MONTHLY_REVALUATION_STORNO_REFUSED',
+      detail: 'month_end_locked',
+      hint: MONTH_END,
+    })
+    expect(await entryState(stornoId)).toEqual({ status: 'draft', voucher_number: 0 })
+    expect(await half(pair.reversal)).toEqual({ status: 'posted', reversed_by_id: null })
+  })
+
+  it('a lock date saved in flight is waited for and read: the återföring\'s storno is refused', async () => {
+    const seed = await seedCompany()
+    const pair = await insertPair(seed)
+    await commitPair(getPool(), seed, pair)
+    const stornoId = await insertStornoDraft(seed, pair.reversal)
+    await saveLockDate(seed, null)
+
+    await withClients(2, async ([saver, runner]) => {
+      await saver.query('BEGIN')
+      await saver.query(`UPDATE public.company_settings SET bookkeeping_locked_through = $2 WHERE company_id = $1`, [
+        seed.companyId,
+        MONTH_END,
+      ])
+      const runnerPid = await backendPid(runner)
+      const run = settle(commitHalfStorno(runner, seed, stornoId))
+      await waitUntilBlockedOnLock(runnerPid, run)
+
+      await saver.query('COMMIT')
+      expect(await run).toMatchObject({ code: 'PT409', detail: 'month_end_locked' })
+    })
+
+    expect(await entryState(stornoId)).toEqual({ status: 'draft', voucher_number: 0 })
+    expect(await half(pair.reversal)).toEqual({ status: 'posted', reversed_by_id: null })
+  })
+
+  it('a lock date saved after the storno read it waits until the storno is posted', async () => {
+    const seed = await seedCompany()
+    const pair = await insertPair(seed)
+    await commitPair(getPool(), seed, pair)
+    const stornoId = await insertStornoDraft(seed, pair.reversal)
+    await saveLockDate(seed, null)
+
+    await withClients(2, async ([runner, saver]) => {
+      await runner.query('BEGIN')
+      await commitHalfStorno(runner, seed, stornoId)
+      const saverPid = await backendPid(saver)
+      const save = settle(
+        saver.query(`UPDATE public.company_settings SET bookkeeping_locked_through = $2 WHERE company_id = $1`, [
+          seed.companyId,
+          MONTH_END,
+        ]),
+      )
+      await waitUntilBlockedOnLock(saverPid, save)
+
+      await runner.query('COMMIT')
+      const saved = await save
+      if (saved instanceof Error) throw saved
+      expect(saved.rowCount).toBe(1)
+    })
+
+    expect(await entryState(stornoId)).toEqual({ status: 'posted', voucher_number: 3 })
+    expect(await half(pair.reversal)).toEqual({ status: 'reversed', reversed_by_id: stornoId })
+  })
+
+  it('refuses a half stornoed already, by name', async () => {
+    const seed = await seedCompany()
+    const pair = await insertPair(seed)
+    await commitPair(getPool(), seed, pair)
+    const stornoId = await insertStornoDraft(seed, pair.revaluation)
+    await storno(seed, pair.revaluation)
+
+    await expect(commitHalfStorno(getPool(), seed, stornoId)).rejects.toMatchObject({
+      code: 'PT409',
+      message: 'FX_MONTHLY_REVALUATION_HALF_STORNOED',
+    })
+    expect(await entryState(stornoId)).toEqual({ status: 'draft', voucher_number: 0 })
+  })
+
+  it('refuses a storno that does not turn the half back account for account', async () => {
+    const seed = await seedCompany()
+    const pair = await insertPair(seed)
+    await commitPair(getPool(), seed, pair)
+    const stornoId = await insertStornoDraft(seed, pair.revaluation)
+    await getPool().query(
+      `UPDATE public.journal_entry_lines SET debit_amount = debit_amount - 1 WHERE journal_entry_id = $1 AND debit_amount > 0`,
+      [stornoId],
+    )
+    await getPool().query(
+      `UPDATE public.journal_entry_lines SET credit_amount = credit_amount - 1 WHERE journal_entry_id = $1 AND credit_amount > 0`,
+      [stornoId],
+    )
+
+    await expect(commitHalfStorno(getPool(), seed, stornoId)).rejects.toMatchObject({ code: '23514' })
+    expect(await entryState(stornoId)).toEqual({ status: 'draft', voucher_number: 0 })
+  })
+
+  it('refuses a verifikat that is no half of a month end pair', async () => {
+    const seed = await seedCompany()
+    // A revaluation on a month end that nothing turns back: the year's
+    // revaluation on a mid-year date posts one.
+    const lone = await insertDraft(seed, {
+      date: MONTH_END,
+      description: 'Omvärdering utländsk valuta',
+      sourceId: null,
+      lines: [['1510', 625, 0], ['3960', 0, 625]],
+    })
+    await getPool().query('SELECT * FROM public.commit_journal_entry($1, $2)', [seed.companyId, lone])
+    const stornoId = await insertStornoDraft(seed, lone)
+
+    await expect(commitHalfStorno(getPool(), seed, stornoId)).rejects.toMatchObject({ code: '22023' })
+    expect(await entryState(stornoId)).toEqual({ status: 'draft', voucher_number: 0 })
+  })
+
+  it('on the balansdag: a half left standing alone only, dated the fiscal year\'s last day', async () => {
+    const seed = await seedCompany()
+    const pair = await insertPair(seed)
+    await commitPair(getPool(), seed, pair)
+
+    // The pair stands whole: no half of it is the balansdag's to storno.
+    const early = await insertStornoDraft(seed, pair.reversal, '2026-12-31')
+    await expect(commitHalfStorno(getPool(), seed, early, true)).rejects.toMatchObject({
+      code: 'PT409',
+      message: 'FX_MONTHLY_REVALUATION_PAIR_CHANGED',
+    })
+    expect(await entryState(early)).toEqual({ status: 'draft', voucher_number: 0 })
+
+    // Its revaluation stornoed by hand: the återföring stands alone.
+    await storno(seed, pair.revaluation)
+    const midYear = await insertStornoDraft(seed, pair.reversal, '2026-09-30')
+    await expect(commitHalfStorno(getPool(), seed, midYear, true)).rejects.toMatchObject({ code: '22023' })
+    const { rows } = await commitHalfStorno(getPool(), seed, early, true)
+
+    expect(rows).toEqual([{ voucher_number: 3 }])
+    expect(await half(pair.reversal)).toEqual({ status: 'reversed', reversed_by_id: early })
+  })
+})
+
+describe('refuse_revaluation_beside_month_end_half: no valuation beside a half left alone', () => {
+  /** A valuation of the year, as executeCurrencyRevaluation drafts it, then committed. */
+  async function postValuation(seed: Seed, date: string) {
+    const id = await insertDraft(seed, {
+      date,
+      description: `Omvärdering utländsk valuta ${date}`,
+      sourceId: null,
+      lines: [['1510', 1000, 0], ['3960', 0, 1000]],
+    })
+    return { id, posted: getPool().query('SELECT * FROM public.commit_journal_entry($1, $2)', [seed.companyId, id]) }
+  }
+
+  it('the balansdag is not valued while a half dated before it stands alone', async () => {
+    const seed = await seedCompany()
+    const pair = await insertPair(seed)
+    await commitPair(getPool(), seed, pair)
+    await storno(seed, pair.revaluation)
+    const after = await lastVoucherNumber(seed)
+
+    const valuation = await postValuation(seed, '2026-12-31')
+    await expect(valuation.posted).rejects.toMatchObject({
+      code: 'PT409',
+      message: 'FX_MONTHLY_REVALUATION_HALF_STANDS',
+      detail: pair.reversal,
+    })
+    expect(await entryState(valuation.id)).toEqual({ status: 'draft', voucher_number: 0 })
+    expect(await lastVoucherNumber(seed)).toBe(after)
+  })
+
+  it('a storno counts from its commit, before its half is marked reversed', async () => {
+    const seed = await seedCompany()
+    const pair = await insertPair(seed)
+    await commitPair(getPool(), seed, pair)
+    await storno(seed, pair.revaluation, { mark: false })
+
+    const valuation = await postValuation(seed, '2026-12-31')
+    await expect(valuation.posted).rejects.toMatchObject({ code: 'PT409', detail: pair.reversal })
+  })
+
+  it('a pair standing whole, or stornoed whole, is no half: the valuation is posted', async () => {
+    const seed = await seedCompany()
+    const june = await insertPair(seed)
+    await commitPair(getPool(), seed, june)
+    const july = await insertPair(seed, { monthEnd: '2026-07-31' })
+    await commitPair(getPool(), seed, july)
+    await storno(seed, july.revaluation)
+    await storno(seed, july.reversal)
+
+    const valuation = await postValuation(seed, '2026-12-31')
+    await expect(valuation.posted).resolves.toMatchObject({ rows: [{ voucher_number: 5 }] })
+  })
+
+  it('a valuation on a month end whose pair stands whole is refused: that day is valued already', async () => {
+    const seed = await seedCompany()
+    const pair = await insertPair(seed)
+    await commitPair(getPool(), seed, pair)
+    const after = await lastVoucherNumber(seed)
+
+    // The year's revaluation on the month end itself (v1 as_of_date, MCP
+    // closing_date), drafted before the pair was posted.
+    const valuation = await postValuation(seed, '2026-06-30')
+    await expect(valuation.posted).rejects.toMatchObject({
+      code: 'PT409',
+      message: 'FX_MONTHLY_REVALUATION_HALF_STANDS',
+      detail: pair.revaluation,
+    })
+    expect(await entryState(valuation.id)).toEqual({ status: 'draft', voucher_number: 0 })
+    expect(await lastVoucherNumber(seed)).toBe(after)
+
+    // The day after, the återföring has turned the month back: valued.
+    const next = await postValuation(seed, '2026-07-01')
+    await expect(next.posted).resolves.toMatchObject({ rows: [{ voucher_number: after + 1 }] })
+  })
+
+  it('a half dated after the valuation is none of its concern', async () => {
+    const seed = await seedCompany()
+    const pair = await insertPair(seed)
+    await commitPair(getPool(), seed, pair)
+    await storno(seed, pair.revaluation)
+
+    // The year's revaluation on a mid-year date before the återföring left alone.
+    const valuation = await postValuation(seed, '2026-05-31')
+    await expect(valuation.posted).resolves.toMatchObject({ rows: [{ voucher_number: 3 }] })
+  })
+
+  it('another month end\'s pair is the month\'s, not a valuation of the year: it is posted beside the half', async () => {
+    const seed = await seedCompany()
+    const june = await insertPair(seed)
+    await commitPair(getPool(), seed, june)
+    await storno(seed, june.revaluation)
+
+    const july = await insertPair(seed, { monthEnd: '2026-07-31' })
+    const { rows } = await commitPair(getPool(), seed, july)
+    expect(rows).toEqual([{ revaluation_voucher_number: 3, reversal_voucher_number: 4 }])
   })
 })
 
