@@ -64,6 +64,7 @@ import { tools } from '../server'
 import { vatCheckFingerprint } from '@/lib/vat/check-reviews'
 import { runVatDeclarationChecks } from '@/lib/reports/vat-declaration-checks'
 import { withRcBasisGapFindings } from '@/lib/reports/vat-filing-gate'
+import { RAML_KONTROLLERA_POST } from '@/tests/fixtures/skatteverket-momsdeklaration'
 
 const validate = tools.find((t) => t.name === 'gnubok_vat_declaration_validate')!
 
@@ -121,7 +122,9 @@ const INCOMPLETE = makeRutor({ ruta05: 10000, ruta10: 2500, ruta30: 1250, ruta48
 const ARGS = { period_type: 'monthly', year: 2026, period: 1 }
 const supabase = {} as never
 
-function skvOk(body: unknown = { kontrollResultat: { status: 'OK', resultat: [] } }) {
+// Kontrollera answers the kontrollresultat itself, status and resultat at the
+// top level (RAML 1.0.25, 200_kontrollresultat.raml).
+function skvOk(body: unknown = { status: 'OK', resultat: [] }) {
   mockSkvRequest.mockResolvedValue({ ok: true, status: 200, json: async () => body })
 }
 
@@ -333,12 +336,7 @@ describe('gnubok_vat_declaration_validate', () => {
 
   it('arithmetic_ok is false when Skatteverket returns an ERROR, independently of completeness', async () => {
     setDeclaration(CLEAN)
-    skvOk({
-      kontrollResultat: {
-        status: 'ERROR',
-        resultat: [{ kod: '49', status: 'ERROR', beskrivning: 'Summa moms stämmer inte' }],
-      },
-    })
+    skvOk(RAML_KONTROLLERA_POST)
 
     const result = await run()
 
@@ -347,9 +345,9 @@ describe('gnubok_vat_declaration_validate', () => {
     expect(result.summary).toMatch(/1 fel/)
   })
 
-  it('reads an unwrapped kontrollresultat body too (no silent all-clear on a shape change)', async () => {
+  it('reads a kontrollresultat nested under kontrollResultat too (no silent all-clear on a shape change)', async () => {
     setDeclaration(CLEAN)
-    skvOk({ status: 'ERROR', resultat: [{ kod: '20', status: 'ERROR', beskrivning: 'fel' }] })
+    skvOk({ kontrollResultat: { status: 'ERROR', resultat: [{ kod: '20', status: 'ERROR', beskrivning: 'fel' }] } })
 
     const result = await run()
 
