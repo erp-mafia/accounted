@@ -66,6 +66,15 @@ describe('ticBudgetCaps', () => {
     expect(caps.cycleResetDay).toBe(22)
   })
 
+  it('reserves nothing for the removed assistant build: the lookups people ask for have its calls, in the same total', () => {
+    const { total, onboardingReserve, purpose } = ticBudgetCaps()
+    expect({ total, onboardingReserve, purpose }).toEqual({
+      total: 3000,
+      onboardingReserve: 500,
+      purpose: { onboarding_lookup: null, refresh: 1000, mcp_lookup: 700, profile: 200, other: 200 },
+    })
+  })
+
   it('reads env overrides and ignores garbage', () => {
     vi.stubEnv('TIC_MONTHLY_CALL_BUDGET', '5000')
     vi.stubEnv('TIC_BUDGET_CAP_MCP_LOOKUP', '50')
@@ -81,7 +90,7 @@ describe('ticBudgetCaps', () => {
 
 describe('toTicCallPurpose', () => {
   it('keeps a known purpose and maps anything else to other', () => {
-    expect(toTicCallPurpose('composer')).toBe('composer')
+    expect(toTicCallPurpose('refresh')).toBe('refresh')
     expect(toTicCallPurpose('scrape')).toBe('other')
     expect(toTicCallPurpose(undefined)).toBe('other')
   })
@@ -94,12 +103,12 @@ describe('reserveTicCall', () => {
 
   it('allows when the RPC allows, threading purpose, caps and cycle', async () => {
     const { client, rpc } = clientWith({ data: { ok: true, total_calls: 12 } })
-    await expect(reserveTicCall({ purpose: 'composer' }, client, NOW)).resolves.toEqual({ ok: true })
+    await expect(reserveTicCall({ purpose: 'refresh' }, client, NOW)).resolves.toEqual({ ok: true })
     expect(rpc).toHaveBeenCalledWith('reserve_external_call', {
       p_provider: 'tic',
       p_cycle_start: '2026-10-22',
-      p_purpose: 'composer',
-      p_purpose_cap: 1200,
+      p_purpose: 'refresh',
+      p_purpose_cap: 1000,
       p_total_cap: 2500,
       p_subject: null,
       p_subject_day_cap: null,
@@ -129,7 +138,7 @@ describe('reserveTicCall', () => {
       expect.objectContaining({ p_purpose: 'mcp_lookup', p_subject: 'key-1', p_subject_day_cap: 20 }),
     )
 
-    await reserveTicCall({ purpose: 'composer', subject: 'key-1' }, client, NOW)
+    await reserveTicCall({ purpose: 'refresh', subject: 'key-1' }, client, NOW)
     expect(rpc).toHaveBeenLastCalledWith(
       'reserve_external_call',
       expect.objectContaining({ p_subject: null, p_subject_day_cap: null }),
@@ -151,23 +160,23 @@ describe('reserveTicCall', () => {
 
   it('fails open with a warning when the RPC is not deployed yet', async () => {
     const { client } = clientWith({ error: { code: 'PGRST202', message: 'Could not find the function' } })
-    await expect(reserveTicCall({ purpose: 'composer' }, client, NOW)).resolves.toEqual({
+    await expect(reserveTicCall({ purpose: 'refresh' }, client, NOW)).resolves.toEqual({
       ok: true,
       failedOpen: true,
     })
     expect(logs.warn).toHaveBeenCalledWith(
       'tic budget rpc missing, call allowed (fail open)',
-      expect.objectContaining({ code: 'PGRST202', purpose: 'composer' }),
+      expect.objectContaining({ code: 'PGRST202', purpose: 'refresh' }),
     )
   })
 
   it('fails open when the RPC throws or no database is configured', async () => {
     const { client } = clientWith(new Error('fetch failed'))
-    await expect(reserveTicCall({ purpose: 'composer' }, client, NOW)).resolves.toEqual({
+    await expect(reserveTicCall({ purpose: 'refresh' }, client, NOW)).resolves.toEqual({
       ok: true,
       failedOpen: true,
     })
-    await expect(reserveTicCall({ purpose: 'composer' }, null, NOW)).resolves.toEqual({
+    await expect(reserveTicCall({ purpose: 'refresh' }, null, NOW)).resolves.toEqual({
       ok: true,
       failedOpen: true,
     })
