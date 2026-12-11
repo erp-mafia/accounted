@@ -193,7 +193,7 @@ export function FocusDecision({
   // pay_doc: pay from the document, nothing registered; owner: book it as paid with the owner's own money;
   // account: book it as paid from a company card or another account with no bank feed (paidFrom);
   // plan_editor: the one verifikat one click would book, opened in the editor with the plan's lines.
-  const [open, setOpen] = useState<null | 'invoice' | 'settle' | 'pay' | 'pay_doc' | 'match' | 'book' | 'owner' | 'account' | 'editor' | 'plan_editor'>(null)
+  const [open, setOpen] = useState<null | 'invoice' | 'credit' | 'settle' | 'pay' | 'pay_doc' | 'match' | 'book' | 'owner' | 'account' | 'editor' | 'plan_editor'>(null)
   const [paidFrom, setPaidFrom] = useState<InkorgPaymentAccount | null>(null)
   const plan = bookingPlan?.plan ?? null
   const planLines = plan?.lines.length ? plan.lines : null
@@ -762,6 +762,7 @@ export function FocusDecision({
             itemId={item.id}
             extracted={(data ?? null) as Record<string, unknown> | null}
             onCredited={() => onDone({ leaves: true })}
+            onRegisterOwn={() => setOpen('credit')}
             onFieldsUpdated={() => void onDone({ leaves: false })}
           />
         </ReadOnlyLock>
@@ -818,7 +819,7 @@ export function FocusDecision({
       )}
 
       <NewSupplierInvoiceDialog
-        open={open === 'invoice' || open === 'settle' || open === 'pay'}
+        open={open === 'invoice' || open === 'settle' || open === 'pay' || open === 'credit'}
         onOpenChange={(next) => {
           if (!next) setOpen(null)
         }}
@@ -828,9 +829,12 @@ export function FocusDecision({
         settleWith={open === 'settle' ? settleWith : null}
         // The account of what was bought, as one click would book it, on every line the reading gives.
         prefillAccount={plan?.costAccount ?? null}
+        asCredit={open === 'credit'}
         onCreated={async (invoiceId) => {
           const mode = open
           setOpen(null)
+          // On to the credit's own page, where it is set off against the supplier's invoices.
+          if (mode === 'credit' && invoiceId) router.push(`/supplier-invoices/${invoiceId}`)
           await onDone(mode === 'pay' ? { leaves: true, payInBank: { inboxItemId: item.id, supplierInvoiceId: invoiceId ?? null } } : { leaves: true })
         }}
       />

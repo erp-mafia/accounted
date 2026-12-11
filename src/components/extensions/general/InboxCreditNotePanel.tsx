@@ -17,24 +17,27 @@ import { formatCurrency, formatDate } from '@/lib/utils'
 import { readBankHeldPaymentSentences } from '@/components/payments/BankHeldPaymentNotes'
 
 /**
- * The Underlag rail for a supplier's credit note (issue #2980). A credit note
- * is never registered as a payable of its own: it credits the invoice it
- * references, through the same Kreditera the invoice page offers, dated on
+ * The Underlag rail for a supplier's credit note (issue #2980). It credits the
+ * invoice it references, through the same Kreditera the invoice page offers, dated on
  * the credit note and with its document as underlag. The panel shows which
- * invoice that is, lets the person pick when several (or none) fit, and says
- * so plainly when the credit note covers only part of the invoice, since
- * Kreditera always takes the whole invoice.
+ * invoice that is, and lets the person pick when several (or none) fit. A
+ * credit note that fits no whole invoice (Kreditera always takes the whole
+ * one) is registered on its own instead, with its amounts below zero, and set
+ * off against the supplier's open invoices from its page.
  */
 export function InboxCreditNotePanel({
   itemId,
   extracted,
   onCredited,
+  onRegisterOwn,
   onFieldsUpdated,
 }: {
   itemId: string
   /** The item's reading: the rail re-asks when it changes (a corrected total). */
   extracted: Record<string, unknown> | null
   onCredited: () => Promise<void> | void
+  /** Opens the registration form with the credit note as a supplier invoice below zero. */
+  onRegisterOwn: () => void
   /** Called with the new reading after "not a credit note". */
   onFieldsUpdated: (data: Record<string, unknown>) => void
 }) {
@@ -44,6 +47,8 @@ export function InboxCreditNotePanel({
   const { toast } = useToast()
   const { dialogProps, confirm } = useDestructiveConfirm()
   const [target, setTarget] = useState<CreditTargetResolution | null>(null)
+  // Whether the company can register the credit note on its own and set it off (canRegisterOwnCredit).
+  const [registersOwn, setRegistersOwn] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
   // Bumped by "Försök igen" to read the credit target again.
   const [attempt, setAttempt] = useState(0)
@@ -61,14 +66,19 @@ export function InboxCreditNotePanel({
   useEffect(() => {
     let cancelled = false
     setTarget(null)
+    setRegistersOwn(false)
     setLoadFailed(false)
     setPicked('')
     ;(async () => {
       try {
         const res = await fetch(`/api/extensions/ext/invoice-inbox/items/${itemId}/credit-target`)
         if (!res.ok) throw new Error(String(res.status))
-        const json = (await res.json()) as { data?: { credit_target?: CreditTargetResolution | null } }
-        if (!cancelled) setTarget(json.data?.credit_target ?? null)
+        const json = (await res.json()) as {
+          data?: { credit_target?: CreditTargetResolution | null; registers_own?: boolean }
+        }
+        if (cancelled) return
+        setTarget(json.data?.credit_target ?? null)
+        setRegistersOwn(json.data?.registers_own === true)
       } catch {
         if (!cancelled) setLoadFailed(true)
       }
@@ -202,7 +212,7 @@ export function InboxCreditNotePanel({
   } else if (target.status === 'partial' && target.invoice) {
     body = (
       <AttnLine>
-        {t('credit_note_partial', {
+        {t(registersOwn ? 'credit_note_partial_own' : 'credit_note_partial', {
           number: numberOf(target.invoice),
           credit: formatCurrency(target.credit_total ?? 0, target.invoice.currency),
           total: amountOf(target.invoice),
@@ -249,13 +259,23 @@ export function InboxCreditNotePanel({
       </>
     )
   } else {
-    body = <p className="text-[13px] text-muted-foreground">{t('credit_note_none')}</p>
+    body = <p className="text-[13px] text-muted-foreground">{t(registersOwn ? 'credit_note_none_own' : 'credit_note_none')}</p>
   }
+
+  // Kreditera takes one whole invoice: whatever is not that is registered on
+  // its own. Not when the invoice it references is credited already.
+  const offersOwn = registersOwn && target != null && target.status !== 'matched' && target.status !== 'already_credited'
+  const ownIsTheWay = target?.status === 'partial' || (target?.status === 'none' && target.candidates.length === 0)
 
   return (
     <div className="space-y-2">
       <p className="text-[13px] font-medium">{t('credit_note_title')}</p>
       {body}
+      {offersOwn && (
+        <Button className="w-full" variant={ownIsTheWay ? 'default' : 'outline'} disabled={busy} onClick={onRegisterOwn}>
+          {t('credit_note_register_own')}
+        </Button>
+      )}
       {negativeAmounts ? (
         <p className="text-xs text-muted-foreground">{t('credit_note_negative_hint')}</p>
       ) : (

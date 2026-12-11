@@ -102,6 +102,7 @@ import {
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { resolveInboxKind } from '@/lib/documents/inbox-kind'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
+import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { readDuplicateNumberHolder } from '@/lib/supplier-invoices/duplicate-lookup'
 import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
@@ -450,6 +451,13 @@ export async function convertInboxItemToSupplierInvoice(
      * approval, whose lines are what was approved.
      */
     statedPeriodDefault?: boolean
+    /**
+     * A person registers a supplier's credit note on its own, as a supplier
+     * invoice below zero, because it credits no whole registered invoice
+     * (issue #2980 is the credit that does). Set by the editor's door only:
+     * an agent's credit note is still handed to Kreditera or to a person.
+     */
+    ownCredit?: boolean
   } = {},
 ): Promise<OperationOutcome<ConvertInboxItemResult>> {
   const { supabase, companyId, userId, log } = ctx
@@ -495,7 +503,7 @@ export async function convertInboxItemToSupplierInvoice(
     code: 'INBOX_ITEM_IS_CREDIT_NOTE',
     details: { credit_target: await resolveInboxCreditTarget(supabase, companyId, item, { supplierId: body.supplier_id }) },
   })
-  if (resolveInboxKind(item) === 'credit_note') return creditNoteRefusal()
+  if (!options.ownCredit && resolveInboxKind(item) === 'credit_note') return creditNoteRefusal()
   // The other half of this purchase is booked already: registering it would book the purchase twice.
   const pairBooked = await refuseWhenPairBooked(supabase, companyId, inboxItemId)
   if (pairBooked) return { ok: false, code: pairBooked.code, details: pairBooked.details, messageSv: pairBooked.messageSv }
@@ -742,8 +750,14 @@ export async function convertInboxItemToSupplierInvoice(
       : body.notes.trim() || null
 
   // Below zero it credits something, however the document was read: a credit
-  // note is never a payable of its own (issue #2980).
-  if (total < 0 || subtotal < 0 || (options.approvedTotal ?? 0) < 0) return creditNoteRefusal()
+  // note is never a payable (issue #2980). Registered on its own it is below
+  // zero, or it would be one.
+  const belowZero = total < 0 || subtotal < 0 || (options.approvedTotal ?? 0) < 0
+  if (options.ownCredit) {
+    if (!isCreditNoteDocument({ total })) return { ok: false, code: 'SI_OWN_CREDIT_NOT_NEGATIVE', details: { total } }
+  } else if (belowZero) {
+    return creditNoteRefusal()
+  }
 
   // Whether confirming posts the registration verifikat: the dry run says
   // what the commit below does.

@@ -231,6 +231,11 @@ export interface NewSupplierInvoiceFormProps {
    */
   prefillAccount?: string | null
   /**
+   * With an inbox item: a supplier's credit note registered on its own, so
+   * the amounts its reading gives are put in the form below zero.
+   */
+  asCredit?: boolean
+  /**
    * Dialog mode, without an inbox item: told the document id of the file
    * dropped into Underlag once it is stored (null when it is removed), so
    * the dialog can show it beside the form. Pass a stable function.
@@ -245,6 +250,7 @@ export default function NewSupplierInvoiceForm({
   onCreated,
   onCancel,
   prefillAccount = null,
+  asCredit = false,
   onUnderlagDocument,
 }: NewSupplierInvoiceFormProps = {}) {
   const router = useRouter()
@@ -580,6 +586,7 @@ export default function NewSupplierInvoiceForm({
     onInvoiceTotal: handleInvoiceTotalPrefilled,
     onInvoiceVat: handleInvoiceVatPrefilled,
     prefillAccount,
+    asCredit,
     vatRegistered,
     reverseCharge: watchedReverseCharge,
     items: watchedItems,
@@ -1915,7 +1922,7 @@ export default function NewSupplierInvoiceForm({
   }
 
   function buildPayload(data: FormData) {
-    return buildSupplierInvoicePayload(data, {
+    const payload = buildSupplierInvoicePayload(data, {
       inboxItemId: effectiveInboxItemId,
       uploadedDocumentId,
       oreRounding,
@@ -1925,6 +1932,8 @@ export default function NewSupplierInvoiceForm({
       statedVat,
       chartVatTreatments,
     })
+    // Says so to the convert endpoint, which otherwise refuses a credit note.
+    return asCredit ? { ...payload, own_credit: true } : payload
   }
 
   // An upload that went through the inbox pipeline submits through the same
@@ -1976,6 +1985,7 @@ export default function NewSupplierInvoiceForm({
     buildPayload,
     reset,
     finishCreate,
+    opensCreated: asCredit,
     documentUploadInProgress,
     documentUploadFailed,
     showNoPeriodWarning,
@@ -2415,20 +2425,23 @@ export default function NewSupplierInvoiceForm({
               {/* Vem betalade? The same control as the Underlag pane: the
                   answer decides the credit account (2440, the bank line or a
                   person's liability) and the primary action in the footer. */}
-              <Controller
-                name="payer"
-                control={control}
-                render={({ field }) => (
-                  <PayerChoiceSelect
-                    id="si-payer"
-                    value={field.value}
-                    onChange={field.onChange}
-                    accountingMethod={accountingMethod}
-                    disabled={selfBilled}
-                    labelClassName="text-xs font-normal text-muted-foreground"
-                  />
-                )}
-              />
+              {/* Nobody has paid a credit note: it is set off from its own page. */}
+              {!asCredit && (
+                <Controller
+                  name="payer"
+                  control={control}
+                  render={({ field }) => (
+                    <PayerChoiceSelect
+                      id="si-payer"
+                      value={field.value}
+                      onChange={field.onChange}
+                      accountingMethod={accountingMethod}
+                      disabled={selfBilled}
+                      labelClassName="text-xs font-normal text-muted-foreground"
+                    />
+                  )}
+                />
+              )}
               {settleWith && inboxItemId && watchedPayer === 'company' && (
                 <p data-ph-mask="" className="text-xs text-muted-foreground">
                   {t('settle_with_bank_row', {

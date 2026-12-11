@@ -444,6 +444,7 @@ const SUPPLIER_INVOICES_AND_PAYMENTS: PackageDoors = {
     'POST /api/supplier-invoices/:id/mark-paid',
     'POST /api/supplier-invoices/:id/payee',
     'POST /api/supplier-invoices/:id/reject',
+    'POST /api/supplier-invoices/:id/setoff',
     'POST /api/supplier-invoices/:id/uncredit',
     'POST /api/supplier-invoices/:id/unlink-voucher',
     'PUT /api/supplier-invoices/attest-policy',
