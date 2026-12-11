@@ -282,12 +282,13 @@ describe('POST /api/v1/companies/:companyId/articles', () => {
     expect(body.error.code).toBe('ARTICLE_DUPLICATE_NUMBER')
   })
 
-  it('refuses a revenue account outside classes 1-3 with 400, before any write', async () => {
-    const { findCalls } = mount({ chart_of_accounts: { data: { account_class: 5, is_active: true } } })
+  it('refuses a revenue account that is in neither the chart nor BAS with 400, before any write', async () => {
+    const { findCalls } = mount({ chart_of_accounts: { data: null } })
 
-    const { status } = await post({ ...NEW_ARTICLE, revenue_account: '5410' })
+    const { status, body } = await post({ ...NEW_ARTICLE, revenue_account: '3777' })
 
     expect(status).toBe(400)
+    expect(body.error.code).toBe('ARTICLE_REVENUE_ACCOUNT_INVALID')
     expect(findCalls('articles', 'insert')).toEqual([])
   })
 
@@ -306,6 +307,7 @@ describe('POST /api/v1/companies/:companyId/articles', () => {
     ['no price', { name: 'Hemstädning' }],
     ['a negative price', { name: 'Hemstädning', price_excl_vat: -1 }],
     ['an unknown housework type', { ...NEW_ARTICLE, housework_type: 'HOVERING' }],
+    ['a revenue account outside classes 1-3', { ...NEW_ARTICLE, revenue_account: '5410' }],
   ])('refuses %s with 400', async (_what, sent) => {
     const { findCalls } = mount()
     const { status, body } = await post(sent)

@@ -804,6 +804,37 @@ const CHANGE_FEED_ENDPOINTS: Array<Pick<ListEndpointCase, 'name' | 'segment' | '
   },
 ]
 
+// Reading a period to the last page without updated_since is how a caller finds
+// the days that were removed, so the two registers' default order is walked too.
+describe.each(CHANGE_FEED_ENDPOINTS.filter((e) => e.segment.startsWith('salary/')))(
+  'GET /api/v1/companies/:companyId/$name default order',
+  (endpoint) => {
+    it('walks every row exactly once, oldest first, and terminates', async () => {
+      const rows = withUpdatedAt(endpoint.rows())
+      mockServiceClient.mockReturnValue(makeKeysetSupabase({ company_members: MEMBERSHIP, [endpoint.table]: rows }))
+      const seen: string[] = []
+      let cursor: string | undefined
+      let pages = 0
+
+      while (pages < 20) {
+        pages++
+        const query = cursor ? `limit=2&cursor=${encodeURIComponent(cursor)}` : 'limit=2'
+        const { status, page } = await fetchPage(endpoint as ListEndpointCase, query)
+        expect(status).toBe(200)
+        seen.push(...page.ids)
+        cursor = page.nextCursor
+        if (!cursor) break
+      }
+
+      const oldestFirst = [...rows].sort(
+        (a, b) => cmp(a.created_at, b.created_at) || cmp(a.id, b.id),
+      )
+      expect(pages).toBe(4) // 7 rows at limit=2
+      expect(seen).toEqual(oldestFirst.map((row) => row.id))
+    })
+  },
+)
+
 describe.each(CHANGE_FEED_ENDPOINTS)('GET /api/v1/companies/:companyId/$name?updated_since', (endpoint) => {
   const asCase = endpoint as ListEndpointCase
 
