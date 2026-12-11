@@ -266,10 +266,7 @@ export function bolagsverketErrorDetail(err: unknown): {
 } {
   const error = err instanceof Error ? err.message : String(err)
   if (!(err instanceof BolagsverketApiError)) return { error }
-  // A subscription request carries the webhook's auth secret: should an answer
-  // ever echo the request, the secret is masked before it reaches a log.
-  const upstreamBody = err.body.replace(/("authKey"\s*:\s*")[^"]*"/gi, '$1[redacted]"').slice(0, 500)
-  return { error, upstreamStatus: err.status, felkod: extractFelkod(err.body), upstreamBody }
+  return { error, upstreamStatus: err.status, felkod: extractFelkod(err.body), upstreamBody: err.body.slice(0, 500) }
 }
 
 function mapError(status: number, body: string): BolagsverketApiError {
@@ -419,9 +416,16 @@ export class BolagsverketClient {
    * in the `auth` header of each delivery; a body naming it `auth` is refused.
    */
   async createSubscription(url: string, orgnr: string, authKey: string): Promise<void> {
-    await requestJson(this.config, 'POST', this.url('hantera-arsredovisningsprenumerationer/v2.0', '/handelseprenumeration/'), {
-      prenumerationer: [{ url, orgnr, authKey }],
-    })
+    try {
+      await requestJson(this.config, 'POST', this.url('hantera-arsredovisningsprenumerationer/v2.0', '/handelseprenumeration/'), {
+        prenumerationer: [{ url, orgnr, authKey }],
+      })
+    } catch (err) {
+      if (!(err instanceof BolagsverketApiError)) throw err
+      // The answer is logged (bolagsverketErrorDetail): should it echo the
+      // request, the secret leaves this call masked, however it is quoted.
+      throw new BolagsverketApiError(err.message, err.status, err.body.replaceAll(authKey, '[redacted]'))
+    }
   }
 
   async deleteSubscription(url: string, orgnr: string): Promise<void> {
