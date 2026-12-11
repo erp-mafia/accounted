@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
+  loadAccumulatedTaxDeductions,
   loadBuildingTaxAdjustment,
   loadTaxAdjustmentSnapshot,
   MEMBERSHIP_FEE_ACCOUNT,
@@ -300,7 +301,7 @@ export async function generateINK2Declaration(
 
   // The balance sheet reads the closed books, the income statement the
   // pre-closing books. See the module docblock for why the two differ.
-  const [taxAdjustments, closedTrialBalance, preClosingTrialBalance, buildingTax, chartAccounts, inputs] =
+  const [taxAdjustments, closedTrialBalance, preClosingTrialBalance, buildingTax, chartAccounts, inputs, realProperty] =
     await Promise.all([
       loadTaxAdjustmentSnapshot(supabase, companyId, fiscalPeriodId, entityType),
       generateTrialBalance(supabase, companyId, fiscalPeriodId, { closingEntry: 'include' }),
@@ -320,6 +321,8 @@ export async function generateINK2Declaration(
       // What the company states that the books cannot show: the
       // upplysningar (8040-8045) and the confirmed INK2S figures.
       loadInk2Inputs(supabase, companyId, fiscalPeriodId),
+      // INK2S 4.17 and 4.18: the deductions on the register's tax plans.
+      loadAccumulatedTaxDeductions(supabase, companyId, period as FiscalPeriod),
     ])
 
   const balanceSheetBalances = toSignedBalances(closedTrialBalance.rows)
@@ -354,12 +357,13 @@ export async function generateINK2Declaration(
   const warnings: string[] = []
   const upplysningar = arsredovisningUpplysningarFrom(inputs)
   warnings.push(...upplysningar.warnings)
-  // INK2S figures the user confirms (4.20, 4.21): proposed from the books.
+  // INK2S figures the user confirms (4.17, 4.18, 4.20, 4.21): proposed from the books.
   const confirmedFigures = ink2ConfirmedFigures({
     incomeStatementRows: preClosingTrialBalance.rows,
     balanceRows: closedTrialBalance.rows,
     fieldValues: inputs.fieldValues,
     hasShareholders: keepsShareRegister(entityType),
+    realProperty,
   })
   warnings.push(...confirmedFigureWarnings(confirmedFigures))
   // The warnings that also refuse the SRU file (see INK2Declaration.sruBlockers).

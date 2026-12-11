@@ -10,6 +10,7 @@ vi.mock('../asset-chart-accounts', () => ({
 
 const {
   AssetTaxPlanLockedError,
+  loadAccumulatedTaxDeductions,
   loadBuildingTaxAdjustment,
   loadBuildingTemporaryDifferences,
   reachableRealPropertyWithLaterTaxPlan,
@@ -293,5 +294,46 @@ describe('a tax plan the year can still take', () => {
     const reaching = years(CLOSED_2025)
     expect(await reachableRealPropertyWithLaterTaxPlan(reaching.supabase as never, 'co', Y2026, [building({ tax_depreciation_rate: 2, tax_plan_applies_from: '2026-01-01' })])).toEqual([])
     expect(reaching.tables()).toEqual([])
+  })
+})
+
+describe('loadAccumulatedTaxDeductions (INK2S 4.17 and 4.18)', () => {
+  // SKV 294: "företagets sammanlagda värdeminskningsavdrag som skett fram
+  // till beskattningsårets utgång och som ska återföras när byggnaden säljs".
+  const Y2026 = { id: 'fp-2026', period_start: '2026-01-01', period_end: '2026-12-31' }
+
+  function register(assets: Asset[]) {
+    return createTableMockSupabase({ assets: { data: assets } }).supabase as never
+  }
+
+  it('sums what the plans deducted through the year end, per category', async () => {
+    const result = await loadAccumulatedTaxDeductions(
+      register([
+        // 2 % of 1 000 000 a year, 2020-2026: 7 x 20 000.
+        building({ id: 'b-1', name: 'Kontorshus', tax_depreciation_rate: 2 }),
+        // 5 % of 200 000 a year, 2025-2026: 2 x 10 000.
+        building({ id: 'm-1', name: 'Parkering', category: 'land_improvement', acquisition_date: '2025-01-01', acquisition_cost: 200_000, tax_depreciation_rate: 5 }),
+      ]),
+      'co',
+      Y2026,
+    )
+    expect(result.buildings).toEqual({ amount: 140_000, assets: ['Kontorshus'], withoutPlan: [] })
+    expect(result.landImprovements).toEqual({ amount: 20_000, assets: ['Parkering'], withoutPlan: [] })
+  })
+
+  it('names a held building without a plan and leaves out what left the register, a leasehold improvement and mark', async () => {
+    const result = await loadAccumulatedTaxDeductions(
+      register([
+        building({ id: 'b-2', name: 'Lagret' }),
+        building({ id: 'b-3', name: 'Såld', tax_depreciation_rate: 2, disposed_at: '2026-06-30' }),
+        building({ id: 'l-1', name: 'Ombyggnad', category: 'leasehold_improvement', tax_depreciation_rate: 5 }),
+        building({ id: 'g-1', name: 'Tomt', category: 'land' }),
+        building({ id: 'b-4', name: 'Nästa år', tax_depreciation_rate: 2, acquisition_date: '2027-02-01' }),
+      ]),
+      'co',
+      Y2026,
+    )
+    expect(result.buildings).toEqual({ amount: 0, assets: [], withoutPlan: ['Lagret'] })
+    expect(result.landImprovements).toEqual({ amount: 0, assets: [], withoutPlan: [] })
   })
 })

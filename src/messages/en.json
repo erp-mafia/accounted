@@ -14333,6 +14333,8 @@
     "ink2_confirm_title": "Figures to confirm",
     "ink2_confirm_intro": "These points on INK2S are proposed from the books the way Skatteverket describes them. The SRU file includes only an amount you have confirmed or changed.",
     "ink2_confirm_proposal": "Proposed from the books: {amount}",
+    "ink2_confirm_from_plans": "{count, plural, one {the tax plan} other {the tax plans}} for {names}",
+    "ink2_confirm_without_plan": "The proposal leaves out {names}, which {count, plural, one {has} other {have}} no tax plan in the asset register.",
     "ink2_confirm_save": "Confirm",
     "ink2_confirm_update": "Save change",
     "ink2_confirm_unconfirmed": "Not confirmed: the SRU file leaves the point empty.",
