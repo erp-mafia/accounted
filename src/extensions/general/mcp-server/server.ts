@@ -286,6 +286,7 @@ import { dimensionFilterPartialView } from '@/lib/reports/dimension-filter'
 // `ruta48 === 0` test.
 import { resolveAgentWorklist, verifikatNextStepKinds, type NextStepKind, type VerifikatErrandRow } from '@/lib/receipt-hunt/agent-worklist'
 import { isSkatteverketEnabled } from '@/lib/skatteverket/enabled'
+import { kontrollErrorCount, readKontrollResultat } from '@/lib/skatteverket/kontroll'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { chunk, formatAmount } from '@/lib/utils'
 import { ID_READ_CHUNK, readInSlices } from '@/lib/supabase/read-in-slices'
@@ -3817,33 +3818,6 @@ function skattekontoDuplicateNote(twins: SkattekontoLedgerTwin[], skattekontoAcc
     .map((t) => (t.voucher_number ? formatVoucher(t) : `draft ${t.entry_date}`))
     .join(', ')
   return `DUPLICATE_OVERRIDE: verifikat ${refs} already carry this event on ${skattekontoAccount}. Approving books it a second time; approve only if the event really happened twice, otherwise reject and link the row instead.`
-}
-
-/**
- * Count ERROR-level findings in a /kontrollera response body.
- *
- * Skatteverket wraps them in `kontrollResultat.resultat` (Momsdeklaration
- * v1.0.24 RAML, note SKV's mixed casing); the bare `resultat` fallback exists
- * so an unwrapped body can never silently read as "no errors". Same convention
- * as the shipped filing chain (skatteverket/lib/vat-submit.ts).
- *
- * A green count here means the ARITHMETIC is consistent. It is not a statement
- * about whether the declaration reflects the books: see the module header of
- * lib/reports/vat-declaration-checks.ts.
- */
-function countSkvKontrollErrors(body: unknown): number {
-  if (!body || typeof body !== 'object') return 0
-  const root = body as Record<string, unknown>
-  const wrapped = root.kontrollResultat as Record<string, unknown> | undefined
-  const findings = (wrapped?.resultat ?? root.resultat) as unknown
-  const list = Array.isArray(findings) ? findings : []
-  const errors = list.filter(
-    (f) => (f as { status?: string } | null)?.status === 'ERROR'
-  ).length
-  if (errors > 0) return errors
-  // A top-level status of ERROR with no itemised findings still means rejected.
-  const status = (wrapped?.status ?? root.status) as string | undefined
-  return status === 'ERROR' ? 1 : 0
 }
 
 /** YYYYMM → last day of that month as yyyy-MM-dd (for dateForPeriodCheck). */
@@ -23319,7 +23293,10 @@ export const tools: McpTool[] = [
         )
         if (!res.ok) throw await skvKontrolleraRefusal(res)
         const kontrollresultat = await res.json()
-        const skvErrors = countSkvKontrollErrors(kontrollresultat)
+        // A green count means the ARITHMETIC is consistent, not that the
+        // declaration reflects the books: see the module header of
+        // lib/reports/vat-declaration-checks.ts.
+        const skvErrors = kontrollErrorCount(readKontrollResultat(kontrollresultat))
         const arithmeticOk = skvErrors === 0
         const errorCount = completenessChecks.filter((c) => c.status === 'ERROR').length
         const warningCount = completenessChecks.filter((c) => c.status === 'WARNING' && !c.review).length

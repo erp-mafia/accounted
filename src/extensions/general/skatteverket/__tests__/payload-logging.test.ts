@@ -71,6 +71,7 @@ import { skatteverketExtension } from '../index'
 import { asSkvUnavailable } from '../lib/api-client'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { NO_ANSWER } from './skv-no-answer-fixture'
+import { RAML_UTKAST_POST } from '@/tests/fixtures/skatteverket-momsdeklaration'
 
 /**
  * The write-role gate reads company_members; this caller is a member. The
@@ -161,10 +162,12 @@ describe('Skatteverket routes never log the declaration payload or the redovisar
   const vatBody = { periodType: 'monthly', year: 2026, period: 6 }
 
   it.each(['/declaration/validate', '/declaration/draft'])('%s logs nothing personal on success', async (path) => {
+    // Kontrollera answers the kontrollresultat at the top level, the utkast
+    // answer nests it (RAML 200_kontrollresultat.raml, 200_utkastPOST.raml).
     mockSkvRequest.mockResolvedValue({
       ok: true,
       status: 200,
-      json: async () => ({ kontrollresultat: { resultat: [] } }),
+      json: async () => (path === '/declaration/validate' ? { status: 'OK', resultat: [] } : RAML_UTKAST_POST),
     })
     const ctx = makeContext()
 

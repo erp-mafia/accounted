@@ -21,7 +21,8 @@
  */
 import { BOX_LABELS, type MomsBox } from '@/lib/vat/moms-box-mapping'
 import { maskPersonnummerInText } from '@/lib/salary/personnummer-format'
-import type { SkatteverketKontroll, SkatteverketKontrollResultat } from '../types'
+import { kontrollErrors, readKontrollResultat } from '@/lib/skatteverket/kontroll'
+import type { SkatteverketKontrollResultat } from '../types'
 import { MOMSUPPGIFT_FIELD_BY_RUTA } from './mappers'
 
 /** The call that was refused. */
@@ -144,18 +145,13 @@ function boxesNamedIn(texts: Array<string | undefined>): VatRefusalBox[] {
   return [...found].sort().map((ruta) => ({ ruta, label: BOX_LABELS[ruta] }))
 }
 
-function kontrollErrors(kontrollresultat: unknown): SkatteverketKontroll[] {
-  const resultat = (kontrollresultat as SkatteverketKontrollResultat | null | undefined)?.resultat
-  return Array.isArray(resultat) ? resultat.filter((k) => k?.status === 'ERROR') : []
-}
-
 /**
  * Skatteverket's ERROR findings as one sentence. A `kod` that is a box number
  * gets our name for the box; any other kod is written as Skatteverket sent it.
  * Null when there are none.
  */
 export function describeKontrollErrors(kontrollresultat: unknown): string | null {
-  const errors = kontrollErrors(kontrollresultat)
+  const errors = kontrollErrors(readKontrollResultat(kontrollresultat))
   if (errors.length === 0) return null
   const shown = errors.slice(0, KONTROLL_MAX).map((k) => {
     const kod = typeof k.kod === 'string' ? k.kod.trim() : ''

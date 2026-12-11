@@ -6,6 +6,8 @@
  * definition momsdeklaration 1.0.25 (library 1.0.38).
  */
 
+import type { SkvKontrollResultat } from '@/lib/skatteverket/kontroll'
+
 /** Momsuppgift payload: maps 1:1 to SKV 4700 boxes */
 export interface SkatteverketMomsuppgift {
   momspliktigForsaljning?: number       // Box 05
@@ -40,24 +42,19 @@ export interface SkatteverketMomsuppgift {
 }
 
 /**
- * Validation result from Skatteverket /kontrollera or /utkast.
- * Field names match Momsdeklaration v1.0.24 RAML: note SKV's mixed casing
- * on `kontrollResultat` and `signeringsLank`.
+ * Skatteverket's kontrollresultat and its findings. /kontrollera answers it at
+ * the top level, /utkast and /las nest it under `kontrollResultat` (note SKV's
+ * mixed casing there and on `signeringsLank`): read it with
+ * readKontrollResultat (lib/skatteverket/kontroll.ts), the types' one home.
  */
-export interface SkatteverketKontrollResultat {
-  status?: 'OK' | 'WARNING' | 'ERROR'
-  resultat?: SkatteverketKontroll[]
-}
-
-export interface SkatteverketKontroll {
-  kod: string             // e.g. "49"
-  status: 'ERROR' | 'WARNING'
-  beskrivning: string
-}
+export type {
+  SkvKontrollResultat as SkatteverketKontrollResultat,
+  SkvKontroll as SkatteverketKontroll,
+} from '@/lib/skatteverket/kontroll'
 
 /** Response from saving a draft */
 export interface SkatteverketUtkastResponse {
-  kontrollResultat?: SkatteverketKontrollResultat
+  kontrollResultat?: SkvKontrollResultat
   signeringsLank?: string
   locked?: boolean
 }
