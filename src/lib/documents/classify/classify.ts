@@ -80,32 +80,33 @@ export const NO_PAGES_RESULT = 'skipped: no_pages'
  * outside the three is `ask`, so a person decides whether the document
  * belongs to the company. A label that differs only in case or surrounding
  * space is the listed value. A missing or non-text field is left alone: that
- * is no answer, and inventing one would hide it. `raw` holds what was
- * replaced, for the log.
+ * is no answer, and inventing one would hide it. `replacedChars` holds how
+ * long each replaced label was, for the log, which never gets the label.
  */
-export function normaliseClassification(value: unknown): { value: unknown; raw: { doc_type?: string; relevance?: string } } {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return { value, raw: {} }
+export function normaliseClassification(value: unknown): { value: unknown; replacedChars: { doc_type?: number; relevance?: number } } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { value, replacedChars: {} }
   const out: Record<string, unknown> = { ...(value as Record<string, unknown>) }
-  const raw: { doc_type?: string; relevance?: string } = {}
+  const replacedChars: { doc_type?: number; relevance?: number } = {}
   if (typeof out.doc_type === 'string') {
-    const folded = out.doc_type.trim().toLowerCase()
+    const label = out.doc_type.trim()
+    const folded = label.toLowerCase()
     if (isDocType(folded)) out.doc_type = folded
     else {
-      raw.doc_type = out.doc_type
+      replacedChars.doc_type = out.doc_type.length
       out.doc_type = 'other'
       const suggested = typeof out.suggested_type === 'string' ? out.suggested_type.trim() : ''
-      if (!suggested) out.suggested_type = raw.doc_type.trim() || null
+      if (!suggested) out.suggested_type = label || null
     }
   }
   if (typeof out.relevance === 'string') {
     const folded = out.relevance.trim().toLowerCase()
     if ((RELEVANCE as readonly string[]).includes(folded)) out.relevance = folded
     else {
-      raw.relevance = out.relevance
+      replacedChars.relevance = out.relevance.length
       out.relevance = 'ask'
     }
   }
-  return { value: out, raw }
+  return { value: out, replacedChars }
 }
 
 export interface CompanyIdentity {
@@ -272,15 +273,16 @@ export async function classifyDocument(supabase: SupabaseClient, documentId: str
       schema: { name: 'classify_document', description: 'The classification of one document.', jsonSchema: CLASSIFICATION_JSON_SCHEMA },
     })
     model = result.model
-    const { value, raw } = normaliseClassification(result.value)
-    if (raw.doc_type !== undefined || raw.relevance !== undefined) log.warn('classification normalised', { doc: documentId, raw_doc_type: raw.doc_type ?? null, raw_relevance: raw.relevance ?? null })
+    const { value, replacedChars } = normaliseClassification(result.value)
     const parsed = Classification.safeParse(value)
+    if (Object.keys(replacedChars).length > 0) log.warn('classification normalised', { doc: documentId, doc_type: parsed.data?.doc_type ?? null, relevance: parsed.data?.relevance ?? null, replaced_chars: replacedChars })
     if (!parsed.success) return { status: 'error', reason: `${SCHEMA_MISMATCH}: ${parsed.error.issues.map((i) => i.path.join('.') + ' ' + i.message).join('; ')}` }
     classification = parsed.data
   } catch (err) {
     // The company switched AI off: nothing to retry until it switches back.
     if (isAiSwitchedOffError(err)) return { status: 'skipped', reason: 'ai_switched_off' }
-    const reason = err instanceof Error ? err.message : String(err)
+    // A SyntaxError quotes the answer it could not parse, and the reason is logged here and by the queue.
+    const reason = err instanceof SyntaxError ? 'the answer was not JSON' : err instanceof Error ? err.message : String(err)
     log.warn('classify failed', { doc: documentId, reason })
     // The queue waits out a provider outage instead of spending the job's attempts on it.
     if (classifyExtractionError(err) === 'provider_unavailable') return { status: 'error', reason: `${PROVIDER_UNAVAILABLE}: ${reason.slice(0, 300)}` }
