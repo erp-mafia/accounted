@@ -66,6 +66,15 @@ describe('foreignPaymentMessage', () => {
     expect(foreignPaymentMessage({ payment_reference: 'x'.repeat(200), supplier_invoice_number: null })).toHaveLength(140)
     expect(foreignPaymentMessage({ payment_reference: null, supplier_invoice_number: null })).toBe('')
   })
+
+  it('names a text the bank would refuse as too short, under six characters, as the invoice it is', () => {
+    expect(foreignPaymentMessage({ payment_reference: null, supplier_invoice_number: '12345' })).toBe('Invoice 12345')
+    expect(foreignPaymentMessage({ payment_reference: ' 4711 ', supplier_invoice_number: '2026-118' })).toBe('Invoice 4711')
+    expect(foreignPaymentMessage({ payment_reference: null, supplier_invoice_number: '7' })).toBe('Invoice 7')
+    // Six are taken as they are.
+    expect(foreignPaymentMessage({ payment_reference: null, supplier_invoice_number: '123456' })).toBe('123456')
+    expect(foreignPaymentMessage({ payment_reference: 'RF18 53', supplier_invoice_number: null })).toBe('RF18 53')
+  })
 })
 
 describe('evaluateForeignInvoiceForBank', () => {
@@ -100,6 +109,13 @@ describe('evaluateForeignInvoiceForBank', () => {
     expect(evaluateForeignInvoiceForBank({ ...invoice, exchange_rate: null }, card, options)).toMatchObject({ eligible: false, reason: 'abroad_rate_missing' })
     const justOver = Math.ceil((ABROAD_PAYMENT_SEK_LIMIT + 1) / 11.07)
     expect(evaluateForeignInvoiceForBank({ ...invoice, remaining_amount: justOver }, card, options)).toMatchObject({ eligible: false, reason: 'abroad_over_reporting_limit' })
+  })
+
+  it('sends a short invoice number as a message the bank takes, and leaves a payment at home with the bare number', () => {
+    const short = { ...invoice, payment_reference: null, supplier_invoice_number: '12345' }
+    expect(evaluateForeignInvoiceForBank(short, card, options)).toMatchObject({ eligible: true, message: 'Invoice 12345' })
+    const atHome = { bankgiro: '5050-1055', plusgiro: null, bank_account: null, city: 'Solna' }
+    expect(evaluateInvoiceForBatch({ ...short, currency: 'SEK' }, atHome, options)).toMatchObject({ eligible: true, reference: { type: 'invoice_number', value: '12345' } })
   })
 
   it('leaves the payment file as it was: another currency stays foreign_currency there', () => {

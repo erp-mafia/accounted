@@ -150,16 +150,22 @@ export function resolveForeignPayee(supplier: ForeignPayeeSource): ForeignPayeeR
 /** The longest message a payment abroad carries to the payee (the provider's unstructured remittance). */
 export const FOREIGN_MESSAGE_MAX = 140
 
+/** The shortest one: the provider refuses a payment abroad with fewer characters (FORMAT_ERROR). A payment at home has no such limit. */
+export const FOREIGN_MESSAGE_MIN = 6
+
 /**
  * The message a payment abroad carries: the invoice's payment reference as
  * the supplier wrote it (an RF creditor reference, or their own), else the
  * supplier's invoice number; trimmed, at most FOREIGN_MESSAGE_MAX
- * characters. A Swedish OCR has no meaning abroad, so nothing is checked
- * against Luhn. Empty when the invoice states neither.
+ * characters. One shorter than FOREIGN_MESSAGE_MIN is named as the invoice
+ * it pays, in English for a payee abroad: "Invoice 12345". A Swedish OCR has
+ * no meaning abroad, so nothing is checked against Luhn. Empty when the
+ * invoice states neither.
  */
 export function foreignPaymentMessage(invoice: PaymentReferenceSource): string {
-  const text = cardText(invoice.payment_reference) || cardText(invoice.supplier_invoice_number)
-  return [...text.normalize('NFC')].slice(0, FOREIGN_MESSAGE_MAX).join('').trimEnd()
+  const text = [...(cardText(invoice.payment_reference) || cardText(invoice.supplier_invoice_number)).normalize('NFC')]
+  if (text.length > 0 && text.length < FOREIGN_MESSAGE_MIN) return `Invoice ${text.join('')}`
+  return text.slice(0, FOREIGN_MESSAGE_MAX).join('').trimEnd()
 }
 
 /** A foreign payee for previews: the IBAN in groups of four and the BIC. */
