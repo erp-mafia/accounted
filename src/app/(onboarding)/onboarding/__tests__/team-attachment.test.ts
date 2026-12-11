@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createMockSupabase } from '@/tests/helpers'
 
-vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn() }))
+vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(), createServiceClient: vi.fn() }))
 vi.mock('next/headers', () => ({
   cookies: vi.fn(async () => ({ get: () => undefined })),
   headers: vi.fn(async () => new Headers()),
@@ -19,7 +19,7 @@ vi.mock('@/lib/company/context', () => ({ setActiveCompany: vi.fn() }))
 vi.mock('@/lib/parties/scb/config', () => ({ isScbConfigured: () => false }))
 vi.mock('@/components/onboarding/journey/OnboardingJourney', () => ({ default: () => null }))
 
-import { createClient } from '@/lib/supabase/server'
+import { createClient, createServiceClient } from '@/lib/supabase/server'
 import OnboardingPage from '../page'
 
 function setup(ensuredTeamId: string | null) {
@@ -36,6 +36,7 @@ function setup(ensuredTeamId: string | null) {
     auth: { getUser: vi.fn(async () => ({ data: { user: { id: 'user-1', email: null } } })) },
   }
   vi.mocked(createClient).mockResolvedValue(client as never)
+  vi.mocked(createServiceClient).mockReturnValue(client as never)
   return { client, rpc }
 }
 
