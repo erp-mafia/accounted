@@ -1453,7 +1453,12 @@ describe('reverseEntry: orphan reversal cleanup goes through the gated door', ()
   }
   const reversal = { id: 'reversal-1', reverses_id: 'entry-1', source_type: 'storno' }
 
-  function setup(opts: { postError?: { message: string }; casData?: unknown[] }) {
+  function setup(opts: {
+    postError?: { message: string }
+    casData?: unknown[]
+    /** The unattended ceiling's read of the storno draft in its company (.maybeSingle), for a key with a ceiling. */
+    ceilingReadError?: { message: string; code: string }
+  }) {
     let jeCall = 0
     const jeResults = [
       { data: original, error: null }, // fetch original (.single)
@@ -1475,6 +1480,7 @@ describe('reverseEntry: orphan reversal cleanup goes through the gated door', ()
         if (table === 'journal_entries') {
           const b: Record<string, unknown> = {}
           for (const m of ['select', 'eq', 'in', 'insert']) b[m] = vi.fn().mockReturnValue(b)
+          b.maybeSingle = vi.fn().mockImplementation(async () => ({ data: null, error: opts.ceilingReadError ?? null }))
           b.update = vi.fn().mockImplementation((payload: unknown) => {
             jeUpdates.push(payload)
             return b
@@ -1541,6 +1547,24 @@ describe('reverseEntry: orphan reversal cleanup goes through the gated door', ()
     expect(jeUpdates).not.toContainEqual({ status: 'cancelled' })
     expect(lineDeletes).toHaveLength(0)
   })
+
+  it('cancels the storno draft and posts nothing when the ceiling cannot read it: no voucher number is drawn', async () => {
+    const timeout = { message: 'canceling statement due to statement timeout', code: '57014' }
+    const { supabase, jeUpdates, lineDeletes } = setup({ ceilingReadError: timeout })
+    const key = { type: 'api_key' as const, label: 'Bokföringsrobot', unattendedCommitLimit: 10000 }
+
+    const refused = runWithActor(key, () => reverseEntry(supabase as never, 'company-1', 'user-1', 'entry-1'))
+
+    await expect(refused).rejects.toBeInstanceOf(BookkeepingDatabaseError)
+    await expect(refused).rejects.toMatchObject({ operation: 'post_reversal_entry', pgCode: '57014' })
+    // The draft is cancelled through the gated door, as on any refused post,
+    // and commit_journal_entry (the only call that draws a number) never ran.
+    expect(supabase.rpc).toHaveBeenCalledWith('cancel_orphaned_entry', expectedRpcArgs)
+    expect(supabase.rpc).not.toHaveBeenCalledWith('commit_journal_entry', expect.anything())
+    expect(jeUpdates).not.toContainEqual({ status: 'cancelled' })
+    expect(jeUpdates).not.toContainEqual(expect.objectContaining({ status: 'reversed' }))
+    expect(lineDeletes).toHaveLength(0)
+  })
 })
 
 // WHO on a storno or rättelse: the new verifikat is posted through
@@ -1593,6 +1617,25 @@ describe('commitStornoOrCorrectionDraft', () => {
     const { error } = await commitStornoOrCorrectionDraft(supabase as never, 'company-1', 'storno-1')
 
     expect(error).toEqual({ message: 'unbalanced', code: '23514' })
+  })
+
+  it("returns a failed read for the key's ceiling instead of throwing, before the RPC", async () => {
+    const lookup: Record<string, unknown> = {}
+    for (const m of ['select', 'eq']) lookup[m] = vi.fn(() => lookup)
+    lookup.maybeSingle = vi.fn().mockResolvedValue({
+      data: null,
+      error: { message: 'canceling statement due to statement timeout', code: '57014' },
+    })
+    const supabase = { ...rpcClient(), from: vi.fn(() => lookup) }
+
+    const result = runWithActor({ type: 'api_key', label: 'Bokföringsrobot', unattendedCommitLimit: 10000 }, () =>
+      commitStornoOrCorrectionDraft(supabase as never, 'company-1', 'storno-1'),
+    )
+
+    await expect(result).resolves.toMatchObject({
+      error: { message: 'canceling statement due to statement timeout', code: '57014' },
+    })
+    expect(supabase.rpc).not.toHaveBeenCalled()
   })
 })
 

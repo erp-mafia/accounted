@@ -144,6 +144,16 @@ function bankRowsClient() {
     data: (draftDebits.get(argOf(calls, 'journal_entry_id') as string) ?? []).map((debit_amount, i) => ({ id: `line-${i}`, debit_amount })),
     error: null,
   })
+  // The stubbed generator's draft, read back by id in the company: commitEntry
+  // refuses an id the company does not hold, and the ceiling reads the lines
+  // only of an entry the company holds.
+  const entries: TableMockResolver = (calls) => {
+    const id = argOf(calls, 'id') as string | undefined
+    const company = argOf(calls, 'company_id')
+    const oneRow = calls.some((c) => c.method === 'maybeSingle' || c.method === 'single')
+    const found = oneRow && id !== undefined && draftDebits.has(id) && (company === undefined || company === COMPANY_ID)
+    return { data: found ? { id, company_id: COMPANY_ID, status: 'draft', source_type: 'bank_transaction' } : null, error: null }
+  }
   const fiscalPeriods: TableMockResolver = (calls) =>
     calls.some((c) => c.method === 'limit')
       ? { data: [{ id: 'period-1' }], error: null }
@@ -152,6 +162,7 @@ function bankRowsClient() {
     company_members: OWNER,
     company_settings: { data: { entity_type: 'enskild_firma' }, error: null },
     transactions,
+    journal_entries: entries,
     journal_entry_lines: lines,
     fiscal_periods: fiscalPeriods,
   })

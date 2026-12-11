@@ -30,6 +30,7 @@
  * Isomorphic like engine.ts, which imports it.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { dbError } from '@/lib/errors/db-error'
 import { roundOre } from '@/lib/money'
 import { unattendedCeiling } from '@/lib/pending-operations/unattended-limit'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -73,8 +74,31 @@ export function assertLinesWithinUnattendedCeiling(
   if (refusal) throw refusal
 }
 
-/** An entry's amount (a draft's, or the original a storno reverses), read from its lines. */
-export async function entryDebitTotal(supabase: SupabaseClient, entryId: string): Promise<number> {
+/**
+ * An entry and the company that must hold it, named so the two ids cannot
+ * change places unnoticed: both are strings.
+ */
+interface CompanyEntry {
+  companyId: string
+  entryId: string
+}
+
+/**
+ * An entry's amount (a draft's, or the original a storno reverses), read from
+ * its lines. Only an entry of `companyId` is read: journal_entry_lines has no
+ * company_id, so the entry is looked up in the company first, and an entry
+ * the company does not hold has no lines here (0). The door's own not-found
+ * answers such an id; this sum never states another company's amount.
+ */
+export async function entryDebitTotal(supabase: SupabaseClient, { companyId, entryId }: CompanyEntry): Promise<number> {
+  const { data: entry, error } = await supabase
+    .from('journal_entries')
+    .select('id')
+    .eq('id', entryId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (error) throw dbError(error, null)
+  if (!entry) return 0
   const lines = await fetchAllRows<{ id: string; debit_amount: number | null }>(
     ({ from, to }) =>
       supabase
@@ -97,9 +121,9 @@ export async function entryDebitTotal(supabase: SupabaseClient, entryId: string)
  */
 export async function entryUnattendedCeilingRefusal(
   supabase: SupabaseClient,
-  entryId: string,
+  entry: CompanyEntry,
   actor: CommitActor | undefined = getActor(),
 ): Promise<UnattendedCommitLimitExceededError | null> {
   if (actorUnattendedCeiling(actor) === null) return null
-  return unattendedCeilingRefusal(await entryDebitTotal(supabase, entryId), actor)
+  return unattendedCeilingRefusal(await entryDebitTotal(supabase, entry), actor)
 }

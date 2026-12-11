@@ -920,6 +920,10 @@ export async function cancelDraftEntry(
  * is an API key with an unattended ceiling commits nothing above it
  * (UnattendedCommitLimitExceededError, ./unattended-ceiling.ts).
  *
+ * A draft the company does not hold is refused as not found
+ * (JournalEntryNotFoundError, the doors' 404) before anything else is read
+ * for it.
+ *
  * Event: the RPC itself writes the journal_entry.committed row to event_log,
  * in the commit transaction (migration 20261016001100), so the event cannot
  * be lost between the commit and the emit. The emit below still drives the
@@ -954,8 +958,10 @@ export async function commitEntry(
   if (headerError) {
     throw new BookkeepingDatabaseError('commit_entry', headerError.message, headerError.code)
   }
-  // A draft that is not found falls through: the RPC answers it as it always has.
-  const sourceType = (header as { source_type?: string | null } | null)?.source_type
+  // Not this company's: refused before the unattended ceiling sums its lines,
+  // the dimension rules read them or the commit RPC is called.
+  if (!header) throw new JournalEntryNotFoundError()
+  const sourceType = (header as { source_type?: string | null }).source_type
   if (sourceType === 'accrual') {
     throw new AccrualDraftPostedByScheduleError(entryId)
   }
@@ -1044,7 +1050,7 @@ async function postDraftEntry(
 
   // An API key's unattended ceiling (./unattended-ceiling.ts): before the
   // number is drawn, so a refusal leaves the draft a draft.
-  const overCeiling = await entryUnattendedCeilingRefusal(supabase, entryId, actor)
+  const overCeiling = await entryUnattendedCeilingRefusal(supabase, { companyId, entryId }, actor)
   if (overCeiling) throw overCeiling
 
   // Mandatory dimension rules (dimensions PR10): 'required' rules bite when
@@ -1179,7 +1185,9 @@ async function postDraftEntry(
  * Returns the RPC error instead of throwing, so each caller keeps its own
  * cleanup and error translation. A draft above the acting API key's
  * unattended ceiling is not committed: the error is then the typed
- * UnattendedCommitLimitExceededError, which the callers rethrow as it is.
+ * UnattendedCommitLimitExceededError, which the callers rethrow as it is. A
+ * failed read for the ceiling (the draft or its lines) is returned the same
+ * way, before the RPC: the caller cancels the draft and no number is drawn.
  */
 export async function commitStornoOrCorrectionDraft(
   supabase: SupabaseClient,
@@ -1187,7 +1195,20 @@ export async function commitStornoOrCorrectionDraft(
   entryId: string,
 ): Promise<{ error: { message: string; code?: string } | null }> {
   const actor = getActor()
-  const overCeiling = await entryUnattendedCeilingRefusal(supabase, entryId, actor)
+  let overCeiling: UnattendedCommitLimitExceededError | null
+  try {
+    overCeiling = await entryUnattendedCeilingRefusal(supabase, { companyId, entryId }, actor)
+  } catch (readError) {
+    const error = readError instanceof Error ? readError : new Error(String(readError))
+    logWriteFailure('unattended ceiling read failed for a storno or rättelse draft', error, {
+      operation: 'commit_storno_or_correction',
+      companyId,
+      entityType: 'journal_entry',
+      entityId: entryId,
+      pgCode: (readError as { code?: string } | null)?.code,
+    })
+    return { error }
+  }
   if (overCeiling) return { error: overCeiling }
   const { error } = await supabase.rpc('commit_journal_entry', {
     p_company_id: companyId,
@@ -1246,7 +1267,7 @@ export async function commitAssetDisposal(
 ): Promise<JournalEntry | null> {
   const actor = getActor()
   // The caller cancels its draft on a throw, as on any refusal below.
-  const overCeiling = entryId ? await entryUnattendedCeilingRefusal(supabase, entryId, actor) : null
+  const overCeiling = entryId ? await entryUnattendedCeilingRefusal(supabase, { companyId, entryId }, actor) : null
   if (overCeiling) throw overCeiling
   const { error } = await supabase.rpc('commit_asset_disposal', {
     p_company_id: companyId,
@@ -1412,7 +1433,7 @@ export async function commitAssetDepreciation(
 ): Promise<{ entry: JournalEntry; scheduleId: string }> {
   const actor = getActor()
 
-  const overCeiling = await entryUnattendedCeilingRefusal(supabase, draft.id, actor)
+  const overCeiling = await entryUnattendedCeilingRefusal(supabase, { companyId, entryId: draft.id }, actor)
   if (overCeiling) {
     // Never strand the draft: cancelled as on any refusal of the RPC below.
     await supabase
@@ -1853,7 +1874,7 @@ export async function commitMonthlyCurrencyRevaluation(
 
   const actor = getActor()
   for (const draftId of draftIds) {
-    const overCeiling = await entryUnattendedCeilingRefusal(supabase, draftId, actor)
+    const overCeiling = await entryUnattendedCeilingRefusal(supabase, { companyId, entryId: draftId }, actor)
     if (overCeiling) {
       await cancelDrafts()
       throw overCeiling
@@ -2003,7 +2024,7 @@ async function commitAccrualDraft(
 ): Promise<AccrualCommit> {
   const actor = getActor()
 
-  const overCeiling = await entryUnattendedCeilingRefusal(supabase, draftId, actor)
+  const overCeiling = await entryUnattendedCeilingRefusal(supabase, { companyId, entryId: draftId }, actor)
   if (overCeiling) {
     await cancelRefusedSqlDraft(supabase, companyId, draftId, fn)
     throw overCeiling
