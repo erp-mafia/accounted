@@ -55,7 +55,9 @@ import {
   rollNextRunDateForward,
 } from './recurring-schedule-service'
 import {
+  DRAFT_LINE_NEEDS_PERIOD_MESSAGE,
   RECURRING_ARTICLE_INVALID_MESSAGE,
+  draftLineNeedsPeriod,
   findForeignRecurringArticleIds,
   insertRecurringScheduleItems,
   splitScheduleLines,
@@ -503,7 +505,7 @@ interface CurrentSchedule {
 /**
  * Change a schedule: the header fields, and the lines replaced as a whole
  * when `items` is given (apply-recurring-schedule-update.ts compensates both
- * writes on failure). The dry run previews the schedule as it stands, the
+ * writes on failure, or saves them as one with the one-off lines). The dry run previews the schedule as it stands, the
  * changes and the schedule as it would be.
  */
 export async function updateRecurringSchedule(
@@ -572,6 +574,17 @@ export async function updateRecurringSchedule(
       accrualProblem,
       'A line has accrue_to_period but no period_start is in effect: set period_start, or drop accrue_to_period.',
     )
+  }
+  if (fieldChanges.period_start === null && current.period_start) {
+    const draftLine = await draftLineNeedsPeriod(supabase, companyId, current.items)
+    if (draftLine.error) return failed(draftLine.error)
+    if (draftLine.needed) {
+      return refused(
+        'period_start',
+        DRAFT_LINE_NEEDS_PERIOD_MESSAGE,
+        'A draft invoice of the schedule has a one-off line that needs period_start, and would leave it waiting without one if it is removed. First send the draft, or remove both the draft and the line (one_off_items).',
+      )
+    }
   }
 
   // A schedule that sends by itself needs the email of the customer it bills;

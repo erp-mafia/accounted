@@ -29,24 +29,21 @@ import { createLogger } from '@/lib/logger'
  * An unreadable header snapshot fails before the header UPDATE: no write
  * happens once it is known that it could not be undone.
  *
- * An edit of one-off lines swaps them, and saves its header fields, first and
- * in one transaction in the database (replace_recurring_one_off_lines,
- * migration 20261211010217), and only from the lines the caller read
- * (`oneOff.replaces`, `oneOff.billed`) while no run has claimed or recorded
- * the schedule since (`oneOff.lastRunAt`). When a run has, or another edit
- * changed the lines in between, the edit is refused as 'one_off_changed'
- * before anything is written: saved anyway, a line could be billed twice or
- * miss the invoice it was meant for, and an undo could reach what the other
- * edit saved. A swap is not undone when the
- * template after it fails, since a run may have billed its lines: the answer
- * is then itemsRestored = false.
+ * An edit of one-off lines is saved whole, header fields and template lines
+ * too, in one transaction in the database (replace_recurring_one_off_lines,
+ * migration 20261211010217), with nothing to compensate, and only from the
+ * lines the caller read (`oneOff.replaces`, `oneOff.billed`) while no run has
+ * claimed or recorded the schedule since (`oneOff.lastRunAt`). When a run has,
+ * or another edit changed the lines in between, it is refused as
+ * 'one_off_changed' and nothing is written: saved anyway, a line could be
+ * billed twice or miss the invoice it was meant for.
  *
  * Tenancy: `recurring_invoice_schedule_items` has no company_id, so the item
  * DELETE/INSERT can only be scoped by `schedule_id`, and the commit executor
  * runs this on a service-role client with RLS off. The helper therefore proves
  * ownership itself: whenever `items` is provided it first reads the header row
- * filtered by BOTH id and company_id, and a miss aborts before anything is
- * written. Callers should still 404 on their own beforehand (they own the
+ * filtered by BOTH id and company_id (with one-off lines, the database function
+ * does), and a miss aborts before anything is written. Callers should still 404 on their own beforehand (they own the
  * user-facing not-found shape), but a caller that forgets cannot reach another
  * tenant's rows through here.
  *
@@ -75,7 +72,8 @@ export type ApplyRecurringScheduleUpdateResult =
       ok: false
       /**
        * one_off_changed: a run has started, or other one-off lines waited
-       * than the edit was made from. one_off_swap: the swap failed.
+       * than the edit was made from. one_off_swap: the database could not
+       * save the edit of them.
        */
       stage: 'one_off_changed' | 'one_off_swap' | 'items_delete' | 'items_insert'
       error: PostgrestError
@@ -106,8 +104,36 @@ export async function applyRecurringScheduleUpdate(
 ): Promise<ApplyRecurringScheduleUpdateResult> {
   const { scheduleId, companyId, fields, items, oneOff, log = moduleLog } = opts
   const hasFields = Object.keys(fields).length > 0
-  const replacesLines = items !== undefined || oneOff !== undefined
-  if (!hasFields && !replacesLines) return { ok: true }
+
+  if (oneOff) {
+    const toRow = (item: RecurringScheduleItemInput, idx: number) => toRecurringScheduleItemRow(scheduleId, item, idx)
+    const { data: saved, error } = await supabase.rpc('replace_recurring_one_off_lines', {
+      p_company_id: companyId,
+      p_schedule_id: scheduleId,
+      p_last_run_at: oneOff.lastRunAt,
+      p_waiting: oneOff.replaces,
+      p_billed: oneOff.billed,
+      p_lines: oneOff.items.map(toRow),
+      p_template: items ? items.map(toRow) : null,
+      p_fields: fields,
+    })
+    if (error) {
+      const refused = databaseRefused(error)
+      return { ok: false, stage: 'one_off_swap', error, itemsRestored: refused, headerRestored: refused || !hasFields }
+    }
+    if (!saved) {
+      return {
+        ok: false,
+        stage: 'one_off_changed',
+        error: asPostgrestError('The one-off lines changed while the edit was saved', 'RECURRING_ONE_OFF_LINES_CHANGED'),
+        itemsRestored: true,
+        headerRestored: true,
+      }
+    }
+    return { ok: true }
+  }
+
+  if (!hasFields && !items) return { ok: true }
 
   // Read the header row up front whenever the items are replaced. It does two
   // jobs at once:
@@ -118,7 +144,7 @@ export async function applyRecurringScheduleUpdate(
   // A header-only edit needs neither (its single UPDATE is company-scoped and
   // nothing after it can fail), so that path keeps its one round trip.
   let headerSnapshot: Record<string, unknown> | null = null
-  if (replacesLines) {
+  if (items) {
     // select('*') on purpose: the restore must be able to put back every
     // column named in `fields`, including ones added to the update schema after
     // this function was written, so an explicit list here would silently fail
@@ -150,31 +176,7 @@ export async function applyRecurringScheduleUpdate(
   }
 
   let headerStamp: string | null = null
-  if (oneOff) {
-    const { data: stamp, error } = await supabase.rpc('replace_recurring_one_off_lines', {
-      p_company_id: companyId,
-      p_schedule_id: scheduleId,
-      p_last_run_at: oneOff.lastRunAt,
-      p_waiting: oneOff.replaces,
-      p_billed: oneOff.billed,
-      p_lines: oneOff.items.map((item, idx) => toRecurringScheduleItemRow(scheduleId, item, idx)),
-      p_fields: fields,
-    })
-    if (error) {
-      const refused = databaseRefused(error)
-      return { ok: false, stage: 'one_off_swap', error, itemsRestored: refused, headerRestored: refused || !hasFields }
-    }
-    if (!stamp) {
-      return {
-        ok: false,
-        stage: 'one_off_changed',
-        error: asPostgrestError('The one-off lines changed while the edit was saved', 'RECURRING_ONE_OFF_LINES_CHANGED'),
-        itemsRestored: true,
-        headerRestored: true,
-      }
-    }
-    headerStamp = String(stamp)
-  } else if (hasFields) {
+  if (hasFields) {
     const { data: updated, error: updateError } = await supabase
       .from('recurring_invoice_schedules')
       .update(fields)
@@ -192,8 +194,7 @@ export async function applyRecurringScheduleUpdate(
 
   if (!items) return { ok: true }
 
-  // Template lines alone: the one-off lines, waiting or billed, are the
-  // database's to swap.
+  // Template lines alone: this edit names no one-off line.
   const removeTemplate = (marked: boolean) => {
     const removal = supabase.from('recurring_invoice_schedule_items').delete().eq('schedule_id', scheduleId)
     return (marked ? removal.eq('one_off', false) : removal).select('*')
@@ -220,7 +221,7 @@ export async function applyRecurringScheduleUpdate(
       ok: false,
       stage: 'items_delete',
       error: deleteError,
-      itemsRestored: !oneOff && databaseRefused(deleteError),
+      itemsRestored: databaseRefused(deleteError),
       headerRestored,
     }
   }
@@ -234,7 +235,7 @@ export async function applyRecurringScheduleUpdate(
   const { error: insertError } = await insertRecurringScheduleItems(supabase, itemRows)
 
   if (insertError) {
-    let itemsRestored = !oneOff
+    let itemsRestored = true
     // An INSERT that answered an error may have landed (a lost connection),
     // and the previous lines beside it would bill both.
     const { error: takeBackError } = await supabase

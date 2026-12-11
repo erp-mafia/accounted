@@ -2,11 +2,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createMockRequest, parseJsonResponse } from '@/tests/helpers'
 
 // Capturing mock: one shared chain whose .single() resolves the schedule row,
-// whose bare await resolves { error: null }, and whose .update() records the
+// whose bare await resolves the drafts read, and whose .update() records the
 // payload so tests can assert exactly what gets written.
 const updatePayloads: Record<string, unknown>[] = []
 let scheduleRow: Record<string, unknown> | null = null
 let customerRow: Record<string, unknown> | null = null
+let draftRows: Array<{ id: string }> = []
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const chain: any = {
@@ -18,9 +19,11 @@ const chain: any = {
   delete: () => chain,
   insert: () => chain,
   eq: () => chain,
+  in: () => chain,
+  limit: () => chain,
   single: () => Promise.resolve({ data: scheduleRow, error: null }),
   maybeSingle: () => Promise.resolve({ data: customerRow, error: null }),
-  then: (resolve: (v: unknown) => void) => resolve({ error: null }),
+  then: (resolve: (v: unknown) => void) => resolve({ data: draftRows, error: null }),
 }
 
 const mockSupabase = {
@@ -528,12 +531,15 @@ describe('PATCH /api/invoices/recurring/[id]: billing period placeholders', () =
     expect(updatePayloads[0]).toMatchObject({ notes: 'Period {periodstart}', period_start: '2026-10-01' })
   })
 
-  it('counts a line that waits for the next invoice among the stored texts, and not one an invoice has billed', async () => {
+  it('counts a line that waits for the next invoice among the stored texts, and one on a draft, and not one an invoice has billed', async () => {
     for (const asks of [{ description: 'Avser {periodstart}' }, { description: 'Nyckel', accrue_to_period: true }]) {
       const oneOff = { ...asks, one_off: true, one_off_invoice_id: null as string | null }
       customerRow = { notes: null, period_start: '2026-10-01', items: [{ description: 'Licens' }, oneOff] }
       expect((await PATCH(patchReq({ period_start: null }), params)).status).toBe(400)
       oneOff.one_off_invoice_id = 'inv-1'
+      draftRows = [{ id: 'inv-1' }]
+      expect((await PATCH(patchReq({ period_start: null }), params)).status).toBe(400)
+      draftRows = []
       expect((await PATCH(patchReq({ period_start: null }), params)).status).toBe(200)
     }
   })

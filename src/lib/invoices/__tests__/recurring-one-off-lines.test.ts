@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase, makeCustomer, type TableMockResult } from '@/tests/helpers'
 import { eventBus } from '@/lib/events/bus'
+import { createLogger } from '@/lib/logger'
 import { applyRecurringScheduleUpdate } from '../apply-recurring-schedule-update'
 import { splitScheduleLines, withTemplateItems } from '../recurring-schedule-items'
+import { runRecurringSchedule } from '../recurring-schedule-run'
 import { executeRecurringSchedule } from '../recurring-schedule-service'
 
 /**
@@ -166,9 +168,82 @@ describe('executeRecurringSchedule', () => {
   })
 })
 
+describe('runRecurringSchedule', () => {
+  const customer = makeCustomer({ id: 'cust-1', language: 'sv' })
+
+  /** A run that read the schedule with `read`, and finds `stored` once it has claimed it. */
+  async function run(read: unknown[], stored: TableMockResult) {
+    const mock = createTableMockSupabase({
+      [SCHEDULES]: { data: [{ id: 'sched-1' }] },
+      [ITEMS]: (calls) => (calls.some((c) => c.method === 'update') ? { data: [{ id: 'key' }] } : stored),
+      customers: { data: customer },
+      company_settings: { data: { vat_registered: true, accounting_method: 'accrual' } },
+      invoices: { data: { id: 'inv-1', invoice_number: null, document_type: 'invoice', customer, items: [] } },
+      invoice_items: { data: null },
+    })
+    const { supabase } = mock
+    const schedule = {
+      id: 'sched-1',
+      company_id: 'company-1',
+      user_id: 'user-1',
+      customer_id: 'cust-1',
+      name: 'Hyra',
+      day_of_month: 5,
+      interval_months: 1,
+      payment_terms_days: 30,
+      currency: 'SEK',
+      notes: null,
+      period_start: null,
+      end_date: null,
+      auto_send: false,
+      status: 'active',
+      next_run_date: '2026-10-05',
+      last_run_at: null,
+      last_run_warning: null,
+      generated_count: 0,
+      items: read,
+    } as unknown as Parameters<typeof runRecurringSchedule>[1]
+    const outcome = await runRecurringSchedule(supabase as unknown as SupabaseClient, schedule, {
+      now: new Date('2026-10-05T06:30:00Z'),
+      suppressAutoSend: true,
+      givenBackWarning: (reason) => `Misslyckades: ${reason}`,
+      log: createLogger('test'),
+    }).catch((err: Error) => err)
+    return { mock, outcome }
+  }
+
+  it.each([
+    ['one was added', [RENT], [RENT, KEY]],
+    ['one was replaced', [RENT, KEY], [RENT, line('key-2', { unit_price: 400, one_off: true })]],
+    ['the only one was removed', [RENT, KEY], [RENT]],
+  ])('bills nothing, and gives the run back, when %s after the schedule was read', async (_case, read, stored) => {
+    const { mock, outcome } = await run(read, { data: stored })
+    expect(outcome).toMatchObject({ message: 'schemats engångsrader ändrades när körningen startade' })
+    expect(mock.tables()).not.toContain('invoices')
+    expect(mock.payloads(SCHEDULES, 'update').at(-1)).toEqual({
+      last_run_at: null,
+      last_run_warning: 'Misslyckades: schemats engångsrader ändrades när körningen startade',
+    })
+  })
+
+  it('so it does when the lines cannot be read', async () => {
+    const { mock, outcome } = await run([RENT], { data: null, error: { message: 'timeout' } })
+    expect(outcome).toMatchObject({ message: expect.stringMatching(/lines: timeout/) })
+    expect(mock.tables()).not.toContain('invoices')
+  })
+
+  it.each([
+    ['the same ones wait', [RENT, KEY, BILLED], [BILLED, KEY, RENT]],
+    ['none does, and the columns do not exist yet', [{ ...RENT, one_off: undefined }], [{ id: 'rent', sort_order: 0 }]],
+  ])('bills as ever when %s', async (_case, read, stored) => {
+    const { mock, outcome } = await run(read, { data: stored })
+    expect(outcome).toMatchObject({ claimed: true, result: { invoiceId: 'inv-1' } })
+    expect(mock.payloads('invoices', 'insert')).toHaveLength(1)
+  })
+})
+
 describe('applyRecurringScheduleUpdate: the template and the one-off lines are two sets', () => {
   const SWAP = 'rpc:replace_recurring_one_off_lines'
-  const SWAPPED_AT = '2026-12-01T10:00:00+00:00'
   const item = (description: string) => ({ description, quantity: 1, unit: 'st', unit_price: 500 })
 
   /**
@@ -178,7 +253,7 @@ describe('applyRecurringScheduleUpdate: the template and the one-off lines are t
   function db({
     removals = [],
     saved = [],
-    swap = { data: SWAPPED_AT },
+    swap = { data: true },
   }: {
     removals?: TableMockResult[]
     saved?: TableMockResult[]
@@ -228,6 +303,7 @@ describe('applyRecurringScheduleUpdate: the template and the one-off lines are t
         p_waiting: ['key'],
         p_billed: ['billed'],
         p_lines: [expect.objectContaining({ description: 'Nyckel', unit_price: 500 })],
+        p_template: null,
         p_fields: { name: 'Ny hyra' },
       },
     ])
@@ -253,16 +329,22 @@ describe('applyRecurringScheduleUpdate: the template and the one-off lines are t
     expect(mock.findCalls(ITEMS, 'eq').filter(([column]) => column === 'one_off')).toHaveLength(1)
   })
 
-  it('both sets at once: the swap comes first', async () => {
-    const mock = db({ removals: [{ data: [RENT] }] })
-    expect(await apply(mock, { items: [item('Ny hyra')], oneOff: KEY_EDIT })).toEqual({ ok: true })
-    expect(inserts(mock).map((rows) => rows.map((row) => row.description))).toEqual([['Ny hyra']])
-    const writes = mock.calls.filter((c) => ['rpc', 'update', 'delete', 'insert'].includes(c.method)).map((c) => c.method)
-    expect(writes).toEqual(['rpc', 'delete', 'insert'])
+  it('both sets and the header at once are one write, so no half of them is ever saved', async () => {
+    const mock = db({})
+    const edit = { fields: { period_start: '2027-01-01' }, items: [item('Ny hyra')], oneOff: KEY_EDIT }
+    expect(await apply(mock, edit)).toEqual({ ok: true })
+    expect(mock.payloads(SWAP, 'rpc')).toEqual([
+      expect.objectContaining({
+        p_lines: [expect.objectContaining({ description: 'Nyckel' })],
+        p_template: [expect.objectContaining({ description: 'Ny hyra', sort_order: 0 })],
+        p_fields: { period_start: '2027-01-01' },
+      }),
+    ])
+    expect(mock.calls.filter((c) => ['rpc', 'update', 'delete', 'insert'].includes(c.method))).toHaveLength(1)
   })
 
   it('writes nothing when other one-off lines wait than the edit was made from, so there is nothing to undo', async () => {
-    const mock = db({ removals: [{ data: [RENT] }], swap: { data: null } })
+    const mock = db({ swap: { data: false } })
     const result = await apply(mock, { fields: { name: 'Ny hyra' }, items: [item('Ny hyra')], oneOff: KEY_EDIT })
     expect(result).toMatchObject({ ok: false, stage: 'one_off_changed', itemsRestored: true, headerRestored: true })
     expect(mock.tables()).not.toContain(ITEMS)
@@ -281,24 +363,5 @@ describe('applyRecurringScheduleUpdate: the template and the one-off lines are t
     expect(await apply(mock, edit)).toEqual({ ok: false, stage: 'one_off_swap', error, itemsRestored, headerRestored: itemsRestored })
     expect(mock.tables()).not.toContain(ITEMS)
     expect(mock.payloads(SCHEDULES, 'update')).toEqual([])
-  })
-
-  const timeout = { code: '57014', message: 'timeout' }
-
-  it('a swap stands when the template after it could not be removed, and the edit is reported as partly saved', async () => {
-    const mock = db({ removals: [{ data: null, error: timeout }] })
-    const result = await apply(mock, { items: [item('Ny hyra')], oneOff: KEY_EDIT })
-    expect(result).toMatchObject({ ok: false, stage: 'items_delete', itemsRestored: false, headerRestored: true })
-    expect(mock.payloads(SWAP, 'rpc')).toHaveLength(1)
-  })
-
-  it('so it does when the template after it could not be saved, and the header is put back as it was', async () => {
-    const mock = db({ removals: [{ data: [RENT] }], saved: [{ data: null, error: timeout }] })
-    const result = await apply(mock, { fields: { name: 'Ny hyra' }, items: [item('Ny hyra')], oneOff: KEY_EDIT })
-    expect(result).toMatchObject({ ok: false, stage: 'items_insert', itemsRestored: false, headerRestored: true })
-    expect(inserts(mock).map((rows) => rows.map((row) => row.description))).toEqual([['Ny hyra'], ['rent']])
-    expect(mock.payloads(SCHEDULES, 'update')).toEqual([{ name: 'Hyra' }])
-    // Only while the row is as the swap left it.
-    expect(mock.findCalls(SCHEDULES, 'eq')).toContainEqual(['updated_at', SWAPPED_AT])
   })
 })

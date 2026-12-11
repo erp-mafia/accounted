@@ -116,12 +116,22 @@ describe('replace_recurring_one_off_lines', () => {
       waiting: string[]
       billed?: string[]
       lines: unknown[]
+      template?: unknown[]
       fields?: Record<string, unknown>
     },
   ) => {
     const { rows } = await client.query<{ swapped: boolean }>(
-      `SELECT public.replace_recurring_one_off_lines($1, $2, $3::timestamptz, $4::uuid[], $5::uuid[], $6::jsonb, $7::jsonb) IS NOT NULL AS swapped`,
-      [edit.companyId, edit.scheduleId, edit.lastRunAt ?? null, edit.waiting, edit.billed ?? [], JSON.stringify(edit.lines), JSON.stringify(edit.fields ?? {})],
+      `SELECT public.replace_recurring_one_off_lines($1, $2, $3::timestamptz, $4::uuid[], $5::uuid[], $6::jsonb, $7::jsonb, $8::jsonb) AS swapped`,
+      [
+        edit.companyId,
+        edit.scheduleId,
+        edit.lastRunAt ?? null,
+        edit.waiting,
+        edit.billed ?? [],
+        JSON.stringify(edit.lines),
+        edit.template ? JSON.stringify(edit.template) : null,
+        JSON.stringify(edit.fields ?? {}),
+      ],
     )
     return rows[0]!.swapped
   }
@@ -156,11 +166,14 @@ describe('replace_recurring_one_off_lines', () => {
   async function meeting<T>(first: (client: PoolClient) => Promise<unknown>, second: (client: PoolClient) => Promise<T>): Promise<T> {
     const a = await getPool().connect()
     const b = await getPool().connect()
+    let settled: Promise<unknown> = Promise.resolve()
     try {
       const { rows } = await b.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
       await a.query('BEGIN')
       await first(a)
       const answer = second(b)
+      // Seen at once: one that fails before it waits is the test's to tell, not an unhandled rejection.
+      settled = Promise.allSettled([answer])
       await vi.waitFor(async () => {
         const blocked = await getPool().query(`SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'`, [
           rows[0]!.pid,
@@ -171,6 +184,7 @@ describe('replace_recurring_one_off_lines', () => {
       return await answer
     } finally {
       await a.query('ROLLBACK').catch(() => {})
+      await settled
       a.release()
       b.release()
     }
@@ -207,6 +221,30 @@ describe('replace_recurring_one_off_lines', () => {
     const fields = { name: "Hyra 'ny'", auto_send: true, notes: null, default_dimensions: { '1': 'A' }, next_run_date: '2027-02-01' }
     expect(await swap(getPool(), { companyId, scheduleId, waiting: [], lines: [given('Nyckel')], fields })).toBe(true)
     expect(await header(scheduleId)).toEqual({ ...before, ...fields })
+  })
+
+  it('saves the template with them when it is given one, and a line it does not accept saves nothing', async () => {
+    const { companyId, scheduleId, invoiceId } = await seed()
+    await addLine(scheduleId, 'Hyra', false)
+    await addLine(scheduleId, 'Parkering', false)
+    const billed = (await addLine(scheduleId, 'Fakturerad', true, invoiceId)).rows[0]!.id
+    const edit = { companyId, scheduleId, waiting: [], billed: [billed], lines: [given('Deposition')], fields: { period_start: '2027-01-01' } }
+    const lines = async () => {
+      const { rows } = await getPool().query<{ description: string; one_off: boolean }>(
+        `SELECT description, one_off FROM public.recurring_invoice_schedule_items WHERE schedule_id = $1 ORDER BY one_off, description`,
+        [scheduleId],
+      )
+      return rows.map((row) => [row.description, row.one_off])
+    }
+
+    const refused = { ...given('Ny hyra'), quantity: 0 }
+    await expect(swap(getPool(), { ...edit, template: [refused] })).rejects.toThrow(/violates check constraint/)
+    expect(await lines()).toEqual([['Hyra', false], ['Parkering', false], ['Fakturerad', true]])
+    const { rows } = await getPool().query(`SELECT period_start FROM public.recurring_invoice_schedules WHERE id = $1`, [scheduleId])
+    expect(rows).toEqual([{ period_start: null }])
+
+    expect(await swap(getPool(), { ...edit, template: [given('Ny hyra')] })).toBe(true)
+    expect(await lines()).toEqual([['Ny hyra', false], ['Deposition', true], ['Fakturerad', true]])
   })
 
   it('a field the schedule does not accept saves nothing, lines included', async () => {

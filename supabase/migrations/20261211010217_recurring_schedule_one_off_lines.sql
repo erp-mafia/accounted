@@ -49,13 +49,13 @@ CREATE TRIGGER release_one_off_lines_on_invoice_cancel
   EXECUTE FUNCTION public.release_one_off_lines_on_invoice_cancel();
 
 -- An edit of the one-off lines: the waiting ones swapped for p_lines (an array
--- of lines as toRecurringScheduleItemRow writes them), and the schedule's own
--- fields in p_fields saved, in one transaction, so no run reads the new lines
--- beside the customer or the status they were not meant for. Answers the
--- schedule's updated_at.
+-- of lines as toRecurringScheduleItemRow writes them), the template's for
+-- p_template (NULL keeps them), and the schedule's own fields in p_fields
+-- saved, in one transaction, so no run reads the new lines beside the customer,
+-- the period or the status they were not meant for.
 --
--- Only when the schedule is as the edit read it, or it answers NULL and writes
--- nothing:
+-- Only when the schedule is as the edit read it, or it answers false and
+-- writes nothing:
 -- - p_last_run_at is still its last_run_at, which a run moves when it claims
 --   the schedule and again when it records its invoice: the lines may have
 --   been meant for that invoice, which is without them;
@@ -75,8 +75,9 @@ CREATE FUNCTION public.replace_recurring_one_off_lines(
   p_waiting uuid[],
   p_billed uuid[],
   p_lines jsonb,
+  p_template jsonb,
   p_fields jsonb
-) RETURNS timestamptz
+) RETURNS boolean
 LANGUAGE plpgsql
 SET search_path = ''
 AS $$
@@ -92,7 +93,7 @@ BEGIN
     RAISE EXCEPTION 'Recurring schedule not found for this company' USING ERRCODE = 'P0002';
   END IF;
   IF v_last_run_at IS DISTINCT FROM p_last_run_at THEN
-    RETURN NULL;
+    RETURN false;
   END IF;
 
   PERFORM 1 FROM public.recurring_invoice_schedule_items
@@ -110,24 +111,30 @@ BEGIN
     FROM public.recurring_invoice_schedule_items
    WHERE schedule_id = p_schedule_id AND one_off;
   IF NOT v_unchanged THEN
-    RETURN NULL;
+    RETURN false;
   END IF;
 
   DELETE FROM public.recurring_invoice_schedule_items
-    WHERE schedule_id = p_schedule_id AND one_off AND one_off_invoice_id IS NULL;
+    WHERE schedule_id = p_schedule_id
+      AND CASE WHEN one_off THEN one_off_invoice_id IS NULL ELSE p_template IS NOT NULL END;
 
   -- Every column by the table's own row type: one the app writes on a line
-  -- and this function does not know of is never dropped.
+  -- and this function does not know of is never dropped. No column default
+  -- applies, so one added later as NOT NULL must be sent by the app.
   INSERT INTO public.recurring_invoice_schedule_items
   SELECT line.*
-    FROM jsonb_array_elements(p_lines) AS given(value),
+    FROM (
+           SELECT value, true AS one_off FROM jsonb_array_elements(p_lines)
+           UNION ALL
+           SELECT value, false FROM jsonb_array_elements(p_template)
+         ) AS given,
          LATERAL jsonb_populate_record(
            NULL::public.recurring_invoice_schedule_items,
            given.value || jsonb_build_object(
              'id', gen_random_uuid(),
              'created_at', now(),
              'schedule_id', p_schedule_id,
-             'one_off', true,
+             'one_off', given.one_off,
              'one_off_invoice_id', NULL
            )
          ) AS line;
@@ -140,7 +147,7 @@ BEGIN
       USING p_fields, p_schedule_id;
   END IF;
 
-  RETURN (SELECT updated_at FROM public.recurring_invoice_schedules WHERE id = p_schedule_id);
+  RETURN true;
 END;
 $$;
 

@@ -1093,15 +1093,17 @@ function RecurringSchedulePreview({ data, detail }: { data: Record<string, unkno
   const waiting = isPreviewInvoiceLines(current.one_off_items) ? current.one_off_items : []
   if (!isPreviewInvoiceLines(lines) || lines.length + waiting.length === 0) return <GenericPreview data={data} detail={detail} />
   const priced = (row: PreviewInvoiceLine) => ({ ...row, line_total: computeLineNet(row.quantity, row.unit_price ?? 0) })
-  const same = (a: PreviewInvoiceLine, b: PreviewInvoiceLine) =>
-    a.description === b.description &&
-    a.quantity === b.quantity &&
-    a.unit_price === b.unit_price &&
-    Boolean(a.accrue_to_period) === Boolean(b.accrue_to_period)
+  // What the card shows of a line. A text row is its text: the rest is stored as zeroes.
+  const shown = (row: PreviewInvoiceLine) =>
+    JSON.stringify(
+      row.line_type === 'text'
+        ? ['text', row.description]
+        : [row.description, row.quantity, row.unit, row.unit_price, row.vat_rate ?? null, Boolean(row.accrue_to_period)],
+    )
   // A proposed line keeps one waiting line like it: of two alike, the second comes off.
   const unmatched = [...lines]
   const removed = waiting.filter((row) => {
-    const kept = unmatched.findIndex((line) => same(line, row))
+    const kept = unmatched.findIndex((line) => shown(line) === shown(row))
     if (kept >= 0) unmatched.splice(kept, 1)
     return kept < 0
   })

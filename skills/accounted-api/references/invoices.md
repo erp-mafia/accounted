@@ -2887,7 +2887,8 @@ Example response `200`:
             "accrue_to_period": false
           }
         ],
-        "one_off_items": []
+        "one_off_items": [],
+        "one_off_revision": "cbe5cfdf7c2118a9"
       }
     ],
     "count": 1,

@@ -8,6 +8,8 @@
 import type { z } from 'zod'
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js'
 import type { CreateRecurringScheduleObjectSchema, RecurringScheduleItemSchema } from '@/lib/api/schemas'
+import { accrualPeriodProblem } from '@/lib/invoices/recurring-accrual'
+import { periodPlaceholderProblem } from '@/lib/invoices/recurring-placeholders'
 
 export type RecurringScheduleLineType = 'product' | 'text'
 
@@ -52,6 +54,38 @@ export function splitScheduleLines<T extends object>(
     template: ordered.filter((row) => !row.one_off),
     oneOff: ordered.filter((row) => row.one_off && !row.one_off_invoice_id),
   }
+}
+
+/** The refusal every door returns for a Periodstart removed while a draft has a line that needs it. */
+export const DRAFT_LINE_NEEDS_PERIOD_MESSAGE =
+  'Ett utkast från schemat har en engångsrad som behöver Periodstart. Skicka utkastet, eller ta bort både utkastet och engångsraden, innan du tar bort Periodstart.'
+
+/**
+ * Whether a draft has one of the schedule's one-off lines that needs a
+ * period_start (a placeholder in its text, or accrue_to_period). Asked before
+ * the period is cleared: the draft removed, the line waits again, and the
+ * next invoice would have it without a period.
+ */
+export async function draftLineNeedsPeriod(
+  supabase: SupabaseClient,
+  companyId: string,
+  rows: ReadonlyArray<{ description?: unknown; accrue_to_period?: unknown } & ScheduleLineMarks> | null | undefined,
+): Promise<{ needed: boolean; error: PostgrestError | null }> {
+  const needing = (rows ?? []).filter(
+    (row) =>
+      row.one_off_invoice_id &&
+      (accrualPeriodProblem({ items: [row], periodStart: null }) ??
+        periodPlaceholderProblem({ notes: null, itemDescriptions: [String(row.description ?? '')], periodStart: null })),
+  )
+  if (needing.length === 0) return { needed: false, error: null }
+  const { data, error } = await supabase
+    .from('invoices')
+    .select('id')
+    .eq('company_id', companyId)
+    .eq('status', 'draft')
+    .in('id', [...new Set(needing.map((row) => row.one_off_invoice_id))])
+    .limit(1)
+  return { needed: (data ?? []).length > 0, error }
 }
 
 /**
@@ -172,6 +206,24 @@ export async function findForeignRecurringArticleIds(
 /** The refusal every door returns for a foreign or unknown article. */
 export const RECURRING_ARTICLE_INVALID_MESSAGE =
   'Article not found in this company: pick one from the article register or drop article_id'
+
+/**
+ * Whether the one-off lines waiting are the ones a run read before it claimed
+ * the schedule. An edit saved in between (the hourly run reads its schedules
+ * once, when it starts) meant its lines, and the customer and the rest it
+ * saved with them, for this very invoice.
+ */
+export async function oneOffLinesAsRead(
+  supabase: SupabaseClient,
+  scheduleId: string,
+  read: ReadonlyArray<ScheduleLineMarks> | null | undefined,
+): Promise<{ asRead: boolean; error: PostgrestError | null }> {
+  const { data, error } = await supabase.from('recurring_invoice_schedule_items').select('*').eq('schedule_id', scheduleId)
+  if (error) return { asRead: false, error }
+  const waiting = (rows: ReadonlyArray<ScheduleLineMarks & { id?: unknown }> | null | undefined) =>
+    splitScheduleLines(rows).oneOff.map((row) => String(row.id)).sort().join()
+  return { asRead: waiting(data) === waiting(read), error: null }
+}
 
 /**
  * A run bills its one-off lines by naming its invoice on them, each only while

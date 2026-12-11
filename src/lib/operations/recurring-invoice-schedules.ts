@@ -219,6 +219,7 @@ const EXAMPLE_SCHEDULE = {
     { line_type: 'product', description: 'Support {månad}', quantity: 1, unit: 'st', unit_price: 5000, vat_rate: null, dimensions: {}, article_id: null, accrue_to_period: false },
   ],
   one_off_items: [],
+  one_off_revision: 'cbe5cfdf7c2118a9',
 }
 
 export const recurringInvoiceSchedulesList = defineOperation({

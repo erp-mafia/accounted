@@ -466,6 +466,21 @@ describe("a recurring schedule's lines for the next invoice only", () => {
     expect(off.indexOf('periodiseras')).toBeGreaterThan(off.indexOf('Engångsrader som tas bort'))
   })
 
+  it.each([
+    ['unit', { unit: 'tim' }],
+    ['VAT rate', { vat_rate: 6 }],
+  ])('a line with another %s replaces the one that waits', (_case, change) => {
+    const html = render('update_recurring_schedule', { current: current([KEY]), changes: { one_off_items: [{ ...KEY, ...change }] }, proposed: {} })
+    expect(html).toContain('Engångsrader som tas bort')
+  })
+
+  it('keeps a line stored without a VAT rate of its own, and a text row stored as zeroes', () => {
+    const text = { line_type: 'text', description: 'Utan zon' }
+    const waiting = [{ ...KEY, line_type: 'product', vat_rate: null }, { ...text, quantity: 0, unit: '', unit_price: 0, vat_rate: null }]
+    const html = render('update_recurring_schedule', { current: current(waiting), changes: { one_off_items: [KEY, { ...text, quantity: 1, unit: 'st', unit_price: 0 }] }, proposed: {} })
+    expect(html).not.toContain('Engångsrader som tas bort')
+  })
+
   it('says which waiting ones the change takes off', () => {
     const html = render('update_recurring_schedule', { current: current([KEY]), changes: { one_off_items: [] }, proposed: {} })
     expect(html).toContain('Engångsrader som tas bort')

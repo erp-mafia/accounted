@@ -24,6 +24,12 @@ vi.mock('@/lib/invoices/recurring-schedule-service', async (importActual) => ({
   executeRecurringSchedule: (...args: unknown[]) => executeRecurringSchedule(...args),
 }))
 
+// The run's own read of its lines, after the claim (pinned in recurring-one-off-lines.test.ts).
+vi.mock('@/lib/invoices/recurring-schedule-items', async (importActual) => ({
+  ...(await importActual<typeof import('@/lib/invoices/recurring-schedule-items')>()),
+  oneOffLinesAsRead: async () => ({ asRead: true, error: null }),
+}))
+
 import { POST } from '../route'
 import { RecurringInvoiceKeptError, RecurringRecordNotLandedError } from '@/lib/invoices/recurring-schedule-service'
 
