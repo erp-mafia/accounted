@@ -1,0 +1,109 @@
+'use client'
+
+import { useState } from 'react'
+import { useLocale, useTranslations } from 'next-intl'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { useCanWrite } from '@/lib/hooks/use-can-write'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
+import { formatWholeKronor } from '@/components/reports/DeclarationRutaRow'
+import type { Ink2ConfirmedFigure } from '@/lib/reports/ink2/confirmed-figures'
+
+/**
+ * The INK2S figures the user confirms or changes (4.21 Pensionskostnader):
+ * Skatteverket's label and wording, the proposal from the books, and the
+ * amount saved in the period's INK2 inputs. The file carries only a saved
+ * amount. Labels and guidance are Skatteverket's and stay Swedish; the
+ * chrome follows the user's language.
+ */
+export function Ink2ConfirmedFigures({
+  periodId,
+  figures,
+  onSaved,
+}: {
+  periodId: string
+  figures: Ink2ConfirmedFigure[]
+  onSaved: () => void
+}) {
+  const t = useTranslations('reports')
+  const locale = useLocale() as ErrorLocale
+  const { canWrite } = useCanWrite()
+  const [drafts, setDrafts] = useState<Record<string, string>>({})
+  const [saving, setSaving] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  if (figures.length === 0) return null
+
+  async function save(figure: Ink2ConfirmedFigure) {
+    const raw = (drafts[figure.code] ?? String(figure.confirmed ?? figure.proposal)).replace(/\s/g, '')
+    const amount = Number(raw)
+    if (!/^-?\d+$/.test(raw) || !Number.isSafeInteger(amount)) {
+      setError(t('ink2_confirm_whole_kronor'))
+      return
+    }
+    setSaving(figure.code)
+    setError(null)
+    try {
+      // A patch: only this figure's code is set, every other saved value stays.
+      const res = await fetch(`/api/reports/ink2/inputs?period_id=${periodId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ field_values: { [figure.code]: amount } }),
+      })
+      if (!res.ok) {
+        const json = await res.json().catch(() => null)
+        setError(getErrorMessage(json?.error ?? json, { locale, fallback: t('ink2_confirm_failed') }))
+        return
+      }
+      onSaved()
+    } catch {
+      // No answer: said where the figure is, with the typed amount kept.
+      setError(t('ink2_confirm_failed'))
+    } finally {
+      setSaving(null)
+    }
+  }
+
+  return (
+    <div className="space-y-3">
+      <p className="font-medium text-foreground">{t('ink2_confirm_title')}</p>
+      <p>{t('ink2_confirm_intro')}</p>
+      {figures.map((figure) => (
+        <div key={figure.code} className="space-y-2 rounded-md border p-3">
+          <p className="text-foreground">
+            {figure.ruta} {figure.label}
+          </p>
+          <p>{figure.guidance}</p>
+          <p>
+            {t('ink2_confirm_proposal', { amount: formatWholeKronor(figure.proposal) })}
+            {figure.accounts.length > 0 && ` (${figure.accounts.join(', ')})`}
+          </p>
+          <div className="flex items-center gap-2">
+            <Input
+              inputMode="numeric"
+              className="w-40 tabular-nums"
+              aria-label={`${figure.ruta} ${figure.label}`}
+              value={drafts[figure.code] ?? String(figure.confirmed ?? figure.proposal)}
+              disabled={!canWrite || saving !== null}
+              onChange={(event) => setDrafts((prev) => ({ ...prev, [figure.code]: event.target.value }))}
+            />
+            <Button
+              type="button"
+              size="toolbar"
+              disabled={!canWrite || saving !== null}
+              onClick={() => void save(figure)}
+            >
+              {figure.confirmed === null ? t('ink2_confirm_save') : t('ink2_confirm_update')}
+            </Button>
+          </div>
+          <p>
+            {figure.confirmed === null
+              ? t('ink2_confirm_unconfirmed')
+              : t('ink2_confirm_confirmed', { amount: formatWholeKronor(figure.confirmed) })}
+          </p>
+        </div>
+      ))}
+      {error && <p className="text-destructive">{error}</p>}
+    </div>
+  )
+}

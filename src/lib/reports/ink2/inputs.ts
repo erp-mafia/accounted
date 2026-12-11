@@ -18,13 +18,22 @@ import { z } from 'zod'
 
 const FIELD_CODE = /^\d{4}$/
 
-/** The codes a user may enter, each with its exclusive twin when it has one. */
+const MAX_AMOUNT = 999_999_999_999
+
+type Ink2InputRule =
+  | { kind: 'box'; twin: string }
+  /** Whole kronor within the field's value set (Vardeforrad: Numeriskt_A any sign, Numeriskt_B not negative). */
+  | { kind: 'amount'; min: number; max: number }
+
+/** The codes a user may enter: a box with its exclusive twin, or an amount and its range. */
 export const INK2_INPUT_CODES = {
-  '8040': { twin: '8041', kind: 'box' },
-  '8041': { twin: '8040', kind: 'box' },
-  '8044': { twin: '8045', kind: 'box' },
-  '8045': { twin: '8044', kind: 'box' },
-} as const
+  '8040': { kind: 'box', twin: '8041' },
+  '8041': { kind: 'box', twin: '8040' },
+  '8044': { kind: 'box', twin: '8045' },
+  '8045': { kind: 'box', twin: '8044' },
+  // 4.21 Pensionskostnader, Numeriskt_A.
+  '8022': { kind: 'amount', min: -MAX_AMOUNT, max: MAX_AMOUNT },
+} as const satisfies Record<string, Ink2InputRule>
 
 export type Ink2InputCode = keyof typeof INK2_INPUT_CODES
 
@@ -69,12 +78,19 @@ export interface Ink2InputIssue {
   message: string
 }
 
-/** One entry of a patch: the code is one a user may enter, and a box is ticked or cleared (null). */
+/** One entry of a patch: the code is one a user may enter, a box is ticked, an amount is in range, or null clears it. */
 function entryIssue(code: string, value: true | number | null): Ink2InputIssue | null {
-  const input = (INK2_INPUT_CODES as Record<string, { twin: string; kind: 'box' }>)[code]
+  const input = (INK2_INPUT_CODES as Record<string, Ink2InputRule>)[code]
   if (!input) return { code, message: `Fältkod ${code} fylls inte i här.` }
-  if (value !== null && input.kind === 'box' && value !== true) return { code, message: `Fältkod ${code} är en kryssruta.` }
-  return null
+  if (value === null) return null
+  if (input.kind === 'amount') {
+    if (typeof value === 'number' && Number.isInteger(value) && value >= input.min && value <= input.max) return null
+    return {
+      code,
+      message: input.min < 0 ? `Fältkod ${code} tar ett belopp i hela kronor.` : `Fältkod ${code} tar ett belopp i hela kronor som inte är negativt.`,
+    }
+  }
+  return value === true ? null : { code, message: `Fältkod ${code} är en kryssruta.` }
 }
 
 /** A patch's entries, each on its own; the pairs are checked on the result (validateInk2Inputs). */
@@ -91,9 +107,9 @@ export function validateInk2Inputs(values: Record<string, true | number>): Ink2I
       issues.push(issue)
       continue
     }
-    const { twin } = (INK2_INPUT_CODES as Record<string, { twin: string }>)[code]
-    if (values[twin] !== undefined && code > twin) {
-      issues.push({ code, message: `Fältkod ${twin} och ${code} kan inte båda vara ikryssade.` })
+    const input = (INK2_INPUT_CODES as Record<string, Ink2InputRule>)[code]
+    if (input.kind === 'box' && values[input.twin] !== undefined && code > input.twin) {
+      issues.push({ code, message: `Fältkod ${input.twin} och ${code} kan inte båda vara ikryssade.` })
     }
   }
   return issues
