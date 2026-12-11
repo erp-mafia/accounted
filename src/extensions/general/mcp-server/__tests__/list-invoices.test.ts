@@ -248,6 +248,7 @@ describe('gnubok_list_invoices: the register-coverage note (crm#1759)', () => {
       // The payment reference of the listed invoices: the company's settings, then the rows' own facts.
       enqueue({ data: null })
       enqueue({ data: [] })
+      enqueue({ data: [] }) // their sent reminders
     }
     enqueue({ data: { pre_register_in_period: false, ...coverage } }) // rpc:get_invoice_register_coverage
     const result = (await listInvoices.execute({}, 'company-1', 'user-1', supabase as never)) as CoverageResult
@@ -322,5 +323,45 @@ describe('gnubok_list_invoices: payment_reference (crm#1886)', () => {
       expect(byId[id], id).toMatchObject({ payment_reference: null, payment_reference_type: null })
     }
     expect(findCalls('invoices', 'in')).toContainEqual(['id', ['inv-sv', 'inv-en']])
+  })
+})
+
+// The reminders sent for each invoice, from the projection the v1 responses
+// use (withInvoiceReminders).
+describe('gnubok_list_invoices: sent reminders', () => {
+  it('returns the latest reminder of each invoice, and none where none was sent', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    const issued = { status: 'sent', due_date: '2026-07-01', ore_rounding: true, deduction_total: 0 }
+    enqueue({
+      data: [
+        invoiceRow({ ...issued, id: 'inv-reminded' }),
+        invoiceRow({ ...issued, id: 'inv-not' }),
+        invoiceRow({ id: 'draft', status: 'draft', invoice_number: null, ore_rounding: true, deduction_total: 0 }),
+      ],
+      count: 3,
+    })
+    enqueue({ data: null }) // company_settings
+    enqueue({ data: [] }) // the payment references' facts
+    enqueue({
+      data: [
+        { invoice_id: 'inv-reminded', reminder_level: 1, sent_at: '2026-07-16T06:00:12+00:00' },
+        { invoice_id: 'inv-reminded', reminder_level: 2, sent_at: '2026-07-31T06:00:12+00:00' },
+      ],
+    })
+
+    const result = (await listInvoices.execute({}, 'company-1', 'user-1', supabase as never)) as ListResult
+    const byId = Object.fromEntries(result.invoices.map((inv) => [inv.id, inv]))
+
+    expect(byId['inv-reminded']).toMatchObject({
+      reminder_level: 2,
+      reminder_sent_at: '2026-07-31T06:00:12+00:00',
+      reminder_count: 2,
+    })
+    for (const id of ['inv-not', 'draft']) {
+      expect(byId[id], id).toMatchObject({ reminder_level: null, reminder_sent_at: null, reminder_count: 0 })
+    }
+    // Drafts are never reminded, so they are not asked about.
+    expect(findCalls('invoice_reminders', 'in')).toEqual([['invoice_id', ['inv-reminded', 'inv-not']]])
+    expect(findCalls('invoice_reminders', 'eq')).toEqual([['company_id', 'company-1'], ['status', 'sent']])
   })
 })

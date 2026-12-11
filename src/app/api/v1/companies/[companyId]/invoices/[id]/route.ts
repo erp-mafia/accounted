@@ -49,6 +49,7 @@ import {
   withPaymentReference,
   type PaymentReferenceRow,
 } from '@/lib/invoices/payment-reference-fields'
+import { INVOICE_REMINDER_PITFALL, withInvoiceReminders } from '@/lib/invoices/reminder-fields'
 import type { Currency, InvoiceDocumentType } from '@/types'
 
 // Allowed PATCH fields for a draft invoice. Excludes customer_id / currency /
@@ -126,6 +127,12 @@ const InvoiceDetail = z.object({
   // out (a draft has no number to build one from).
   payment_reference: z.string().nullable().optional(),
   payment_reference_type: z.enum(['ocr', 'invoice_number']).nullable().optional(),
+  // The reminders Accounted sent for it (lib/invoices/reminder-fields.ts): the
+  // latest one's level (1 to 3) and time, null when none, and how many. On
+  // GET; the draft update leaves them out (a draft is never reminded).
+  reminder_level: z.number().int().nullable().optional(),
+  reminder_sent_at: z.string().nullable().optional(),
+  reminder_count: z.number().int().optional(),
   paid_at: z.string().nullable(),
   created_at: z.string(),
 })
@@ -162,6 +169,7 @@ registerEndpoint({
     'paid_at and remaining_amount can lag behind the latest payment by a few seconds during high-volume reconciliation.',
     'total is the exact invoice total the books carry; amount_to_pay is what the invoice asks the customer for: total after öresavrundning (ore_rounding_amount), minus any ROT/RUT deduction. Reconcile payments against amount_to_pay. A credit note carries the credited invoice\'s rounding choice, so a whole credit has the same ore_rounding_amount with the opposite sign. An issued invoice keeps the rounding it was issued with: a later change of the company setting changes neither field.',
     PAYMENT_REFERENCE_PITFALL,
+    INVOICE_REMINDER_PITFALL,
   ],
   example: {
     response: {
@@ -179,6 +187,9 @@ registerEndpoint({
         remaining_amount: 12500,
         payment_reference: '202600425',
         payment_reference_type: 'ocr',
+        reminder_level: 1,
+        reminder_sent_at: '2026-06-15T06:00:12Z',
+        reminder_count: 1,
         paid_at: null,
         created_at: '2026-05-01T09:14:33Z',
       },
@@ -264,8 +275,9 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
     // crm#1886: the reference its PDF prints, from the projection the list
     // and the MCP reads use.
     const [withReference] = await withPaymentReference(ctx.supabase, ctx.companyId!, [withAmounts])
+    const [withReminders] = await withInvoiceReminders(ctx.supabase, ctx.companyId!, [withReference])
     return ok(
-      { ...withReference, status: effectiveInvoiceStatus(row), quote_status: effectiveQuoteStatus(row) },
+      { ...withReminders, status: effectiveInvoiceStatus(row), quote_status: effectiveQuoteStatus(row) },
       { requestId: ctx.requestId },
     )
   },

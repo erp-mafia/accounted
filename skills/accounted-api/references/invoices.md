@@ -326,6 +326,7 @@ Cursor-paginated invoice list ordered by created_at DESC, id ASC (newest-registe
 - ?updated_since returns invoices whose own row changed: payment, crediting, sending and draft edits all move updated_at. The line items (expand=items) are written just after the invoice row and do not move it, so a page read in between can return an invoice without its new lines; the next read inside your safety margin returns it with them at the same updated_at, so replace the copy you hold by id rather than skipping a row you already have. Three things never show: the reported status turning overdue as the due date passes (compare due_date yourself), the embedded customer fields (follow the customer list's own ?updated_since), and an unnumbered draft deleted outright, which leaves no row behind (a numbered draft is makulerad and does appear).
 - Draft invoices have invoice_number=null until they are sent.
 - payment_reference is the reference the invoice asks the payer to quote, the one its PDF prints; payment_reference_type says how it is built. ocr: the digits of invoice_number followed by a Luhn (10-modulen) check digit, 2 to 25 digits (invoice 2026-0042 gives 202600425). When the company setting invoice_ocr_length_digit is true, Bankgirot's length digit stands before the check digit (202600425 becomes 2026004206), for a bankgiro whose OCR control also checks the length; without it the reference fits a control of the check digit alone. invoice_number: the invoice number as it is, written as the message of the payment. An invoice carries ocr when it is printed in Swedish with a bankgiro or plusgiro and the company has not turned the OCR reference off, otherwise invoice_number; the value follows those settings, as the PDF does. Both are null when the document asks for no payment under a reference: no number yet (a draft), a credit note, a quote, a proforma, a delivery note, an invoice debited by Autogiro. An incoming payment is matched under either form.
+- reminder_level, reminder_sent_at and reminder_count are the payment reminders Accounted emailed for the invoice: the latest one's level (1 to 3) and time, and how many were sent. Level and time are null and the count 0 when none was sent; a paid invoice keeps the ones it got. These reminders add no fee and no interest, so amount_to_pay and remaining_amount are the same with or without them. Sent means the mail was handed over, not that it was read, and a reminder sent by a collections provider is not counted. A new reminder does not move updated_at: read these fields again instead of waiting for the invoice to show under ?updated_since.
 - remaining_amount is what the customer still owes after payments (paid_amount) and the invoice's issued credit notes, never below 0; use status=paid or remaining_amount=0 to filter for closed invoices. A full credit sets it to 0 and the status to credited. A partial credit (POST /invoices/{id}/credit with lines) lowers it by what it credits and keeps the invoice's status; the credit that covers the rest of the total moves it to credited.
 - A credit note is a row of its own with a total below zero. One issued in Accounted stays at status=sent (one imported from another system can be credited), and credited_invoice_id on the detail endpoint names the invoice it credits. status=credited marks the invoice its credit notes cover in full.
 - Ordering is by created_at (registration time), not invoice_date. Backdated invoices therefore appear where they were created, not where their date falls: filter on ?date_from / ?date_to when you care about the business date.
@@ -351,7 +352,7 @@ Cursor-paginated invoice list ordered by created_at DESC, id ASC (newest-registe
 Response `200`:
 ```ts
 {
-  data: { id: string, handle?: string, invoice_number: string | null, external_invoice_number: string | null, is_self_billed: boolean, customer_id: string, customer_name: string, invoice_date: string, due_date: string, status: "draft" | "sent" | "paid" | "partially_paid" | "overdue" | "cancelled" | "credited" | "written_off", document_type: "invoice" | "proforma" | "delivery_note" | "quote", valid_until: string | null, quote_status: "open" | "accepted" | "declined" | "expired" | null, currency: string, subtotal: number, vat_amount: number, total: number, amount_to_pay: number, ore_rounding_amount: number, remaining_amount: number, payment_reference: string | null, payment_reference_type: "ocr" | "invoice_number" | null, paid_at: string | null, created_at: string, updated_at: string }[],
+  data: { id: string, handle?: string, invoice_number: string | null, external_invoice_number: string | null, is_self_billed: boolean, customer_id: string, customer_name: string, invoice_date: string, due_date: string, status: "draft" | "sent" | "paid" | "partially_paid" | "overdue" | "cancelled" | "credited" | "written_off", document_type: "invoice" | "proforma" | "delivery_note" | "quote", valid_until: string | null, quote_status: "open" | "accepted" | "declined" | "expired" | null, currency: string, subtotal: number, vat_amount: number, total: number, amount_to_pay: number, ore_rounding_amount: number, remaining_amount: number, payment_reference: string | null, payment_reference_type: "ocr" | "invoice_number" | null, reminder_level: number | null, reminder_sent_at: string | null, reminder_count: number, paid_at: string | null, created_at: string, updated_at: string }[],
   meta: {
     request_id: string,
     api_version: string,
@@ -386,6 +387,9 @@ Example response `200`:
       "remaining_amount": 12500,
       "payment_reference": "202600425",
       "payment_reference_type": "ocr",
+      "reminder_level": null,
+      "reminder_sent_at": null,
+      "reminder_count": 0,
       "paid_at": null,
       "created_at": "2026-05-01T09:14:33Z"
     }
@@ -577,6 +581,7 @@ Returns the full invoice record with the customer embedded. Pass ?expand=items f
 - paid_at and remaining_amount can lag behind the latest payment by a few seconds during high-volume reconciliation.
 - total is the exact invoice total the books carry; amount_to_pay is what the invoice asks the customer for: total after öresavrundning (ore_rounding_amount), minus any ROT/RUT deduction. Reconcile payments against amount_to_pay. A credit note carries the credited invoice's rounding choice, so a whole credit has the same ore_rounding_amount with the opposite sign. An issued invoice keeps the rounding it was issued with: a later change of the company setting changes neither field.
 - payment_reference is the reference the invoice asks the payer to quote, the one its PDF prints; payment_reference_type says how it is built. ocr: the digits of invoice_number followed by a Luhn (10-modulen) check digit, 2 to 25 digits (invoice 2026-0042 gives 202600425). When the company setting invoice_ocr_length_digit is true, Bankgirot's length digit stands before the check digit (202600425 becomes 2026004206), for a bankgiro whose OCR control also checks the length; without it the reference fits a control of the check digit alone. invoice_number: the invoice number as it is, written as the message of the payment. An invoice carries ocr when it is printed in Swedish with a bankgiro or plusgiro and the company has not turned the OCR reference off, otherwise invoice_number; the value follows those settings, as the PDF does. Both are null when the document asks for no payment under a reference: no number yet (a draft), a credit note, a quote, a proforma, a delivery note, an invoice debited by Autogiro. An incoming payment is matched under either form.
+- reminder_level, reminder_sent_at and reminder_count are the payment reminders Accounted emailed for the invoice: the latest one's level (1 to 3) and time, and how many were sent. Level and time are null and the count 0 when none was sent; a paid invoice keeps the ones it got. These reminders add no fee and no interest, so amount_to_pay and remaining_amount are the same with or without them. Sent means the mail was handed over, not that it was read, and a reminder sent by a collections provider is not counted. A new reminder does not move updated_at: read these fields again instead of waiting for the invoice to show under ?updated_since.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -609,6 +614,9 @@ Response `200`:
     remaining_amount: number,
     payment_reference?: string | null,
     payment_reference_type?: "ocr" | "invoice_number" | null,
+    reminder_level?: number | null,
+    reminder_sent_at?: string | null,
+    reminder_count?: number,
     paid_at: string | null,
     created_at: string
   },
@@ -644,6 +652,9 @@ Example response `200`:
     "remaining_amount": 12500,
     "payment_reference": "202600425",
     "payment_reference_type": "ocr",
+    "reminder_level": 1,
+    "reminder_sent_at": "2026-06-15T06:00:12Z",
+    "reminder_count": 1,
     "paid_at": null,
     "created_at": "2026-05-01T09:14:33Z"
   },
@@ -741,6 +752,9 @@ Response `200`:
     remaining_amount: number,
     payment_reference?: string | null,
     payment_reference_type?: "ocr" | "invoice_number" | null,
+    reminder_level?: number | null,
+    reminder_sent_at?: string | null,
+    reminder_count?: number,
     paid_at: string | null,
     created_at: string
   },
