@@ -4,10 +4,15 @@
 -- Separate transaction: each scan runs under SHARE UPDATE EXCLUSIVE, which
 -- lets reads and writes go on, not under the ACCESS EXCLUSIVE lock of the
 -- preceding migration. VALIDATE CONSTRAINT only reads the rows; nothing is
--- rewritten. journal_entries is a large table, so the statement timeout is
--- lifted for this transaction only (precedent 20261127161101).
-SELECT set_config('lock_timeout', '5s', true);
-SELECT set_config('statement_timeout', '0', true);
+-- rewritten.
+--
+-- journal_entries is a large table, so the statement timeout is lifted while
+-- the keys are validated (precedent 20261127161101). Set for the session and
+-- reset at the end: the settings also hold where each statement of a
+-- migration commits on its own (docs/SELF-HOSTING.md).
+
+SET lock_timeout = '5s';
+SET statement_timeout = 0;
 
 ALTER TABLE public.journal_entries
   VALIDATE CONSTRAINT journal_entries_fiscal_period_id_fkey;
@@ -59,3 +64,6 @@ ALTER TABLE public.contract_revenue_bookings
   VALIDATE CONSTRAINT contract_revenue_bookings_fiscal_period_id_fkey;
 ALTER TABLE public.annual_report_step_approvals
   VALIDATE CONSTRAINT annual_report_step_approvals_fiscal_period_id_fkey;
+
+RESET statement_timeout;
+RESET lock_timeout;
