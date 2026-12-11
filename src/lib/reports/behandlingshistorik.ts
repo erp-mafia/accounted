@@ -472,6 +472,7 @@ const SETTINGS_FIELDS: Record<string, string> = {
   fyllnadsinbetalning_enabled: 'Fyllnadsinbetalning',
   preliminary_tax_monthly: 'Preliminärskatt per månad',
   preliminary_tax_first_due_date: 'Första förfallodag för debiterad preliminärskatt',
+  ink3_exempt_through: 'Befrielse från särskild uppgift till och med',
   entity_type: 'Företagsform',
   org_number: 'Organisationsnummer',
   company_name: 'Företagsnamn',

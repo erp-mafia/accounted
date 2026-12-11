@@ -97,3 +97,51 @@ describe('inkomstdeklaration_ideell_forening', () => {
     expect(dueDates(2028, 7)).toEqual([{ due: '2028-01-17', period: '2026/2027' }])
   })
 })
+
+describe('inkomstdeklaration_ideell_forening while a befrielse from särskild uppgift lasts', () => {
+  // SFL 33 kap. 4 §: "Ett beslut om undantag ska avse en viss tid"; SKV 2501:
+  // "Ni kommer inte att få någon deklaration på fem år om Skatteverket
+  // godkänner er ansökan."
+  const exempt = (through: string | null, startMonth = 1) =>
+    settings({ fiscal_year_start_month: startMonth, ink3_exempt_through: through })
+
+  it('gives no row for a räkenskapsår that ends on or before the last day of the decision', () => {
+    expect(config.generateDates(2027, exempt('2030-12-31'))).toEqual([])
+    expect(config.generateDates(2031, exempt('2030-12-31'))).toEqual([])
+    // Ends on the last day itself.
+    expect(config.generateDates(2027, exempt('2026-12-31'))).toEqual([])
+  })
+
+  it('gives the row again for the first räkenskapsår after it', () => {
+    expect(config.generateDates(2032, exempt('2030-12-31')).map((d) => d.period)).toEqual(['2031'])
+    expect(config.generateDates(2027, exempt('2026-12-30')).map((d) => d.period)).toEqual(['2026'])
+  })
+
+  it('reads the end of a broken räkenskapsår, not the deadline year', () => {
+    // Ends 30 June 2026, due 15 January 2027.
+    expect(config.generateDates(2027, exempt('2026-06-30', 7))).toEqual([])
+    expect(config.generateDates(2027, exempt('2026-06-29', 7)).map((d) => d.period)).toEqual(['2025/2026'])
+  })
+
+  it('changes nothing without a decision', () => {
+    expect(config.generateDates(2027, exempt(null))).toEqual(config.generateDates(2027, settings()))
+  })
+
+  it('reads each räkenskapsår by its own end, also two that share a label after an omläggning', () => {
+    // Ending 31 January 2027 (due 1 December 2027) and 30 June 2027 (due 15
+    // January 2028): both are "2026/2027".
+    const omlaggning = (through: string | null) =>
+      settings({
+        fiscal_year_start_month: 7,
+        ink3_exempt_through: through,
+        fiscal_years: [
+          { start: '2026-02-01', end: '2027-01-31' },
+          { start: '2027-02-01', end: '2027-06-30' },
+        ],
+      })
+    expect(config.generateDates(2027, omlaggning(null)).map((d) => d.period)).toEqual(['2026/2027'])
+    // The decision covers the year ending in January, not the one ending in June.
+    expect(config.generateDates(2027, omlaggning('2027-03-31'))).toEqual([])
+    expect(config.generateDates(2028, omlaggning('2027-03-31')).map((d) => d.period)).toEqual(['2026/2027'])
+  })
+})

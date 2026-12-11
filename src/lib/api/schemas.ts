@@ -4389,6 +4389,10 @@ export const UpdateSettingsSchema = z.object({
   // The first förfallodag in Skatteverket's decision on debiterad
   // preliminärskatt: no F-skatt payment deadline for a month before it.
   preliminary_tax_first_due_date: saneIsoDate.nullable().optional(),
+  // The last day Skatteverket's befrielse from särskild uppgift covers
+  // (SFL 33 kap. 4 §, SKV 2501): no INK3 deadline for a räkenskapsår that
+  // ends on or before it.
+  ink3_exempt_through: saneIsoDate.nullable().optional(),
   // Share capital per Bolagsverket (annual report aktiekapital note).
   aktiekapital: z.number().int('Aktiekapital anges i hela kronor').positive('Aktiekapital måste vara större än 0').nullable().optional(),
   antal_aktier: z.number().int('Antal aktier måste vara ett heltal').positive('Antal aktier måste vara större än 0').nullable().optional(),
