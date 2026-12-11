@@ -9619,6 +9619,7 @@
     "voucher_description": "Sales invoice{numberSpace}{customerSuffix}",
     "credit_voucher_description": "Credit note{numberSpace}{customerSuffix}",
     "explain_cash": "Cash method: bookkeeping happens on payment, not on invoicing.",
+    "explain_eu_sale_cash": "Cash method: a sale to a business in another EU country is still booked when the invoice is sent, because the VAT return and the EC Sales List report it for the invoice's period. The payment is booked against the receivable.",
     "explain_deferred": "Register without booking: the invoice is marked as sent without a voucher. Booking happens in a separate step.",
     "explain_credit_cash": "Cash method: the original invoice is unpaid, so no verifikat is created when the credit note is issued.",
     "explain_quote_email": "The quote is sent as a PDF to {email}. A quote is not booked, so no verifikat is created.",
