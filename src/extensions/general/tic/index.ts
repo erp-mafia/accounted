@@ -1,5 +1,5 @@
 import type { Extension } from '@/lib/extensions/types'
-import { NextResponse } from 'next/server'
+import { NextResponse, after } from 'next/server'
 import {
   startBankIdAuth,
   pollBankIdSession,
@@ -22,7 +22,7 @@ import { lookupCompanyByOrgNumber, lookupCompanyOutcome, searchCompaniesForLooku
 import { buildCompanyProfile } from './lib/profile'
 import { toTicCallPurpose } from '@/lib/tic-budget/budget'
 import { COMPANY_SEARCH_MIN_CHARS, LOOKUP_COMPANY_SERVICE } from '@/lib/company-lookup/types'
-import type { RegistryHint } from '@/lib/company-lookup/types'
+import type { EnrichmentCompanyRole, RegistryHint } from '@/lib/company-lookup/types'
 import { createScbClient } from '@/lib/parties/scb/client'
 import { isScbConfigured, scbConfigFromEnv } from '@/lib/parties/scb/config'
 import { isLegalPersonOrgNumber } from '@/lib/invariants/org-number'
@@ -40,7 +40,7 @@ import { generateAuthPassword } from '@/lib/auth/generated-password'
 import { openBankIdResult, sealBankIdResult } from './lib/bankid-flow-result'
 import { bankIdSigningServices } from './lib/bankid-signing'
 import type { BankIdFlowResult, BankIdFlowState } from './lib/bankid-flow-cookie'
-import type { BankIdUser } from './lib/bankid-types'
+import type { BankIdUser, CompanyRole } from './lib/bankid-types'
 import {
   evaluateBrandSignupGate,
   readInviteTokenFromCookieHeader,
@@ -49,6 +49,7 @@ import { requireAuth } from '@/lib/auth/require-auth'
 import { createServiceClient } from '@/lib/supabase/server'
 import { recordSignupAcceptances } from '@/lib/legal/acceptance'
 import { createLogger } from '@/lib/logger'
+import { sleep } from '@/lib/utils'
 import type { SupabaseClient, User } from '@supabase/supabase-js'
 import crypto from 'crypto'
 
@@ -263,6 +264,60 @@ async function completedUserFor(
   return null
 }
 
+/**
+ * One call of the roles read, made once more when TIC gave no answer (a
+ * timeout, a dropped connection, a 429 or a 5xx). Each call on its own, never
+ * the whole read again: TIC enriches a session once and hands the data out
+ * once, so a call it has answered cannot be repeated.
+ */
+async function askTicTwice<T>(step: 'request' | 'data', call: () => Promise<T>): Promise<T> {
+  try {
+    return await call()
+  } catch (error) {
+    const { statusCode, code }: Partial<TICAPIError> = error instanceof TICAPIError ? error : {}
+    if (statusCode && statusCode < 500 && statusCode !== 429) throw error
+    log.info('enrichment call unanswered, asked once more', { step, statusCode, code })
+    await sleep(2_000)
+    return call()
+  }
+}
+
+/** A role as it is stored: the fields the app knows of one (EnrichmentCompanyRole), none of the others TIC sends. */
+function roleToStore(role: CompanyRole): EnrichmentCompanyRole {
+  return {
+    companyId: role.companyId,
+    companyRegistrationNumber: role.companyRegistrationNumber,
+    legalName: role.legalName,
+    legalEntityType: role.legalEntityType,
+    positionTypes: role.positionTypes,
+    positionDescriptions: role.positionDescriptions,
+    positionStart: role.positionStart,
+    positionEnd: role.positionEnd,
+    companyStatus: role.companyStatus,
+    signatureDescription: role.signatureDescription,
+  }
+}
+
+/** How long the answer to a BankID identification waits for the company roles. */
+const ROLES_WAIT_MS = 3_000
+
+/**
+ * Read the company roles beside the answer to a BankID identification. The
+ * answer waits ROLES_WAIT_MS at most, so that the page it opens mostly finds
+ * them stored, and a slower read runs on after it. Never throws: a sign-in or
+ * a link stands whatever TIC does.
+ */
+async function refreshCompanyRoles(...read: Parameters<typeof fetchAndStoreEnrichment>): Promise<void> {
+  const reading = fetchAndStoreEnrichment(...read)
+  try {
+    // Keeps the instance alive until the read has ended.
+    after(() => reading)
+  } catch {
+    // Outside a request (unit tests, scripts): the read runs on by itself.
+  }
+  await Promise.race([reading, sleep(ROLES_WAIT_MS)])
+}
+
 async function fetchAndStoreEnrichment(
   sessionId: string,
   userId: string,
@@ -278,7 +333,7 @@ async function fetchAndStoreEnrichment(
     // enrichment with body field `error: 'Session not completed'` (HTTP 200,
     // not a real HTTP error). The message is misleading: it does NOT mean
     // the BankID session is incomplete. The hint mapping below catches it.
-    const enrichment = await requestEnrichment(sessionId, ['SPAR', 'CompanyRoles'])
+    const enrichment = await askTicTwice('request', () => requestEnrichment(sessionId, ['SPAR', 'CompanyRoles']))
     log.info('enrichment request returned', {
       status: enrichment.status,
       requestedTypes: enrichment.requestedTypes,
@@ -291,7 +346,10 @@ async function fetchAndStoreEnrichment(
     // capitalized form. Accept both fully and partially completed runs.
     const statusLower = String(enrichment.status ?? '').toLowerCase()
     const isCompleted = statusLower === 'completed' || statusLower === 'partiallycompleted'
-    const usable = isCompleted && enrichment.secureUrl
+    // Partially completed without the roles: TIC could not read them, which is
+    // not the same as the person having none, so what is stored stays.
+    const rolesFailed = statusLower === 'partiallycompleted' && !enrichment.completedTypes?.includes('CompanyRoles')
+    const usable = isCompleted && !rolesFailed && enrichment.secureUrl
     if (!usable) {
       // Log the full response shape (sans secureUrl, time-limited token)
       // so we can diagnose why a real-user enrichment comes back non-usable.
@@ -320,7 +378,7 @@ async function fetchAndStoreEnrichment(
       return
     }
 
-    const enrichmentData = await fetchEnrichmentData(enrichment.secureUrl)
+    const enrichmentData = await askTicTwice('data', () => fetchEnrichmentData(enrichment.secureUrl))
 
     // Log a PII-free snapshot so we can debug the role filter in production.
     // Raw personnummer / names / address values are deliberately omitted:
@@ -346,12 +404,30 @@ async function fetchAndStoreEnrichment(
     // fetchAndStoreEnrichment for why SPAR + personnummer + name are excluded,
     // and why another person's sole-trader firm is dropped.
     const roles = enrichmentData.companyRoles ?? []
-    const companyRoles = ownCompanyRoles(roles, personalNumber)
+    const companyRoles = ownCompanyRoles(roles, personalNumber).map(roleToStore)
     if (companyRoles.length < roles.length) {
       log.info('enrichment dropped sole-trader roles that are not the user\'s own firm', {
         dropped: roles.length - companyRoles.length,
       })
     }
+
+    // The read can end after the request that started it, when this BankID
+    // may no longer be the account's: unlinked, or another one linked. Roles
+    // read for one identity never count for another
+    // (lib/company-lookup/signatory.ts), so then they are not stored.
+    const { data: identity, error: identityError } = await supabase
+      .from('bankid_identities')
+      .select('user_id')
+      .eq('user_id', userId)
+      .eq('personal_number_hash', hashPersonalNumber(personalNumber))
+      .maybeSingle()
+    if (!identity) {
+      log.warn('enrichment dropped: could not see that the BankID is still the account\'s own', {
+        code: identityError?.code,
+      })
+      return
+    }
+
     const { error: upsertError } = await supabase
       .from('bankid_enrichment')
       .upsert({
@@ -1048,7 +1124,7 @@ export const ticExtension: Extension = {
             }
 
             // Refresh enrichment so /select-company sees current Bolagsverket roles.
-            await fetchAndStoreEnrichment(sessionId, existing.user_id, personalNumber, supabase)
+            await refreshCompanyRoles(sessionId, existing.user_id, personalNumber, supabase)
 
             // settle(): the magic link is minted, so the flow is spent. A
             // second tab reaching here would mint another and invalidate this
@@ -1265,7 +1341,7 @@ export const ticExtension: Extension = {
           await recordSignupAcceptances(supabase, userId)
 
           // Enrichment (CompanyRoles): pre-fills /select-company picker.
-          await fetchAndStoreEnrichment(sessionId, userId, personalNumber, supabase)
+          await refreshCompanyRoles(sessionId, userId, personalNumber, supabase)
 
           // settle(): account created and the mail is out. The flow is spent.
           // Same shape as POST /api/auth/signup, so the register page can show
@@ -1465,6 +1541,11 @@ export const ticExtension: Extension = {
           await supabase.auth.admin.updateUserById(userId, {
             app_metadata: { ...priorMeta, bankid_linked: true },
           })
+
+          // Roles count only when read after the link
+          // (lib/company-lookup/signatory.ts). Without this the account has
+          // none until the person next signs in with BankID.
+          await refreshCompanyRoles(sessionId, userId, personalNumber, supabase)
 
           return settle(NextResponse.json({ data: { linked: true } }))
         } catch (error) {
