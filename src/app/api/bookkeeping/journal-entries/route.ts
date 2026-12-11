@@ -28,6 +28,7 @@ import {
 } from '@/lib/bookkeeping/missing-underlag'
 import { MAX_ROWS_PER_REQUEST } from '@/lib/lists/collect-pages'
 import { countUnderlagForJournalEntries } from '@/lib/core/documents/underlag-counts'
+import { k3TransitionVoucherAmong } from '@/lib/core/bookkeeping/k3-transition-voucher'
 import { gateReviewedVatSettlement, reviewedVatSettlementRaceLost } from '@/lib/reports/vat-settlement-booking'
 import { setNoDocumentRequired } from '@/lib/bookkeeping/no-doc-required'
 import type { OperationContext } from '@/lib/operations/types'
@@ -183,10 +184,24 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
       return {}
     }
   }
+  // The verifikat a booked transition to K3 was posted with, when the page
+  // holds it (k3TransitionVoucherAmong): its row offers no line or date
+  // rättelse in an open period, only its text and Återför (correctionPaths).
+  // Best effort: when the read fails the key is left out, the row offers what
+  // it did before and the server refuses what it must.
+  const k3TransitionOf = async (rows: unknown[]) => {
+    try {
+      const id = await k3TransitionVoucherAmong(supabase, companyId, rows as { id: string; source_type?: string | null }[])
+      return id ? { k3_transition_voucher_id: id } : {}
+    } catch (err) {
+      log.warn('K3 transition read for the verifikat list failed', err)
+      return {}
+    }
+  }
   const listResponse = async (data: unknown[] | null, count: number | null) => {
     if (!data || data.length === 0) return NextResponse.json({ data, count })
-    const [reversedBy, counts] = await Promise.all([reversedByOf(data), countsOf(data)])
-    return NextResponse.json({ data, count, ...reversedBy, ...counts })
+    const [reversedBy, counts, k3Transition] = await Promise.all([reversedByOf(data), countsOf(data), k3TransitionOf(data)])
+    return NextResponse.json({ data, count, ...reversedBy, ...counts, ...k3Transition })
   }
   // The rows of a page an RPC resolved to ids, read under the caller's RLS
   // and put back in the page's order (the .in() read has none). In id chunks:
