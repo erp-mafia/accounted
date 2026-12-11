@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 const listOrdersPage = vi.fn()
@@ -210,6 +210,10 @@ beforeEach(() => {
   listOrderTransactions.mockResolvedValue(new Map())
   vi.mocked(upsertWebshopOrders).mockResolvedValue({ ...emptyUpsertResult })
   syncShopifyPayouts.mockResolvedValue({ stored: 0, skipped: 0, scopeMissing: false })
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 describe('frozen external_id formats', () => {
@@ -1316,9 +1320,11 @@ describe('syncShopifyOrders', () => {
 
   it('stops between pages on deadline with the processed pages cursored', async () => {
     const { client, updates } = makeSupabaseMock()
-    const deadlineMs = Date.now() + 150
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const deadlineMs = Date.now() + 60_000
+    // Reading the first page takes the run past its deadline.
     listOrdersPage.mockImplementationOnce(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 200))
+      vi.setSystemTime(deadlineMs + 1)
       return page([makeOrder()], true, 'cursor-1')
     })
 
