@@ -4,9 +4,9 @@
  * customer): what the payment dialog needs before it offers anything.
  */
 
-import { hasSignerOnFile } from '@/lib/auth/bankid-signer'
-import { readAccountOwner } from '@/lib/bank-feed/private-account-holder'
-import { companyOrgNumber } from '@/lib/company/org-number'
+import { hasSignerOnFile, signerPersonalNumberOnFile } from '@/lib/auth/bankid-signer'
+import { accountOwnerKey, certainOwnerNumber } from '@/lib/bank-feed/private-account-holder'
+import { companyOrgNumber, readCompanyOrgNumber } from '@/lib/company/org-number'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import {
   getPaymentInitiationProvider,
@@ -72,20 +72,33 @@ async function openAvailability(ctx: OperationContext): Promise<{ availability: 
 }
 
 /**
- * The accounts, with owner_signs set on each one a payment from which is
- * signed by the company's owner, whom the server names (party.ts,
- * ownerSignsAccount): a private agreement on a self-hosted installation that
- * pays through a connector key, with an owner that can be read. The signing
- * of such a payment asks for no number; one whose owner cannot be read asks,
- * and the signing says what to check. Anywhere else nothing is read and the
- * accounts are returned as they are.
+ * The accounts, marked where a payment from them is signed by the company's
+ * owner alone (party.ts, ownerSignsAccount): a private agreement on a
+ * self-hosted installation that pays through a connector key, for a company
+ * whose number is a person's (accountOwnerKey). Each such account carries
+ * owner_must_sign, so the signing says whose BankID it takes, and
+ * owner_signs only where the server is sure of the owner's twelve digits
+ * without anything typed (certainOwnerNumber, for the person asking): only
+ * then is no number asked for. A company whose number is no person's gets no
+ * mark, and its signing says why it cannot pay from a private agreement.
+ * Anywhere else nothing is read and the accounts are returned as they are.
  */
-export async function withOwnerSigns(ctx: Pick<OperationContext, 'supabase' | 'companyId' | 'log'>, accounts: PayableAccount[]): Promise<PayableAccount[]> {
+export async function withOwnerSigns(ctx: Pick<OperationContext, 'supabase' | 'companyId' | 'userId' | 'log'>, accounts: PayableAccount[]): Promise<PayableAccount[]> {
   if (!accounts.some((account) => ownerSignsAccount(account.account_context))) return accounts
-  const answer = await readAccountOwner(ctx.supabase, ctx.companyId)
-  if (!answer.read) ctx.log.warn("payments availability: the company's number and legal form could not be read, so the signing asks for a number")
-  if (!answer.read || !answer.owner) return accounts
-  return accounts.map((account) => (ownerSignsAccount(account.account_context) ? { ...account, owner_signs: true as const } : account))
+  let ownerKey: string | null
+  let certain: string | null
+  try {
+    ownerKey = accountOwnerKey(await companyOrgNumber(ctx.supabase, ctx.companyId))
+    certain = ownerKey ? await certainOwnerNumber(ownerKey, () => signerPersonalNumberOnFile(ctx.userId), () => readCompanyOrgNumber(ctx.supabase, ctx.companyId)) : null
+  } catch (error) {
+    // The availability still answers: unmarked, the signing asks for a number and decides there.
+    ctx.log.warn("payments availability: the company's number could not be read, so the owner's accounts are not marked", { error: error instanceof Error ? error.message : String(error) })
+    return accounts
+  }
+  if (!ownerKey) return accounts
+  return accounts.map((account) =>
+    ownerSignsAccount(account.account_context) ? { ...account, owner_must_sign: true as const, ...(certain ? { owner_signs: true as const } : {}) } : account,
+  )
 }
 
 export async function getPaymentsAvailability(ctx: OperationContext): Promise<PaymentsAvailability> {

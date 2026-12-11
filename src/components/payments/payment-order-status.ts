@@ -180,6 +180,21 @@ export function saysAccountHolderSigns(view: { status: string; account_holder_si
 }
 
 /**
+ * Whether the signing shows the personnummer field: when no number is known
+ * for the person (signerKnown, signerKnownFor), for another signatory, and
+ * once the server answered a start that it needs one (numberRequired), so a
+ * dialog that guessed wrong never ends where nothing can be typed.
+ */
+export function asksForPersonalNumber(input: { signerKnown: boolean; secondSignature: boolean; numberRequired: boolean }): boolean {
+  return !input.signerKnown || input.secondSignature || input.numberRequired
+}
+
+/** A refused start that says a number is needed: the field is shown, to type it (asksForPersonalNumber). */
+export function refusalAsksForNumber(code: string | null): boolean {
+  return code === 'PAYMENT_SIGNER_PERSONAL_NUMBER_REQUIRED'
+}
+
+/**
  * Codes after which signing again cannot help (the fix is in the online bank
  * or at the provider); mirrors PERMANENT_SIGNING_FAILURES in
  * lib/payments/orders/signing.ts, which is server-only.
