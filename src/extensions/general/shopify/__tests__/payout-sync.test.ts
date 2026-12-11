@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { listPayoutsPage, storeWebshopPayouts } = vi.hoisted(() => ({ listPayoutsPage: vi.fn(), storeWebshopPayouts: vi.fn() }))
 vi.mock('../lib/api-client', () => ({ listPayoutsPage: (...args: unknown[]) => listPayoutsPage(...args) }))
@@ -107,6 +107,10 @@ describe('syncShopifyPayouts', () => {
     storeWebshopPayouts.mockResolvedValue(undefined)
   })
 
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('reads the last weeks\' payouts and stores the paid deposits', async () => {
     listPayoutsPage.mockResolvedValueOnce({ kind: 'page', payouts: [payout(), payout({ legacyResourceId: '2', status: 'SCHEDULED' })], hasNextPage: false, endCursor: null })
     const summary = await syncShopifyPayouts({} as never, {} as never, args, log)
@@ -147,11 +151,13 @@ describe('syncShopifyPayouts', () => {
   })
 
   it('stores nothing when the deadline passes while it reads: the next run reads the payouts again', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const deadlineMs = Date.now() + 60_000
     listPayoutsPage.mockImplementationOnce(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 60))
+      vi.setSystemTime(deadlineMs + 1)
       return { kind: 'page', payouts: [payout()], hasNextPage: true, endCursor: 'c1' }
     })
-    expect(await syncShopifyPayouts({} as never, {} as never, { ...args, deadlineMs: Date.now() + 20 }, log)).toBeUndefined()
+    expect(await syncShopifyPayouts({} as never, {} as never, { ...args, deadlineMs }, log)).toBeUndefined()
     expect(listPayoutsPage).toHaveBeenCalledTimes(1)
     expect(storeWebshopPayouts).not.toHaveBeenCalled()
   })

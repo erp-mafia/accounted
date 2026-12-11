@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 const listOrdersPage = vi.fn()
@@ -236,6 +236,10 @@ beforeEach(() => {
   listOrderRefunds.mockResolvedValue([])
   vi.mocked(upsertWebshopOrders).mockResolvedValue({ ...emptyUpsertResult })
   vi.mocked(removeWebshopOrders).mockResolvedValue({ removed: 0, errors: 0 })
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 describe('frozen external_id formats', () => {
@@ -1322,10 +1326,11 @@ describe('syncWooCommerceOrders', () => {
     const { client, updates } = makeSupabaseMock()
     const refunded = makeOrder({ refunds: [{ id: 77, reason: '', total: '-1.00' }] })
     // The list call itself consumes the whole budget, so the deadline is
-    // comfortably alive at the loop check and expired by the refund loop.
-    const deadlineMs = Date.now() + 200
+    // alive at the loop check and expired by the refund loop.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const deadlineMs = Date.now() + 60_000
     listOrdersPage.mockImplementationOnce(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 250))
+      vi.setSystemTime(deadlineMs + 1)
       return [refunded]
     })
     const summary = await syncWooCommerceOrders(client, makeConnection(), undefined, deadlineMs)
