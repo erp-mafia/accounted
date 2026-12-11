@@ -323,7 +323,7 @@ export async function listCompanyWorkedDays(
     to?: string
     page: { limit: number; cursor: string | null; updatedSince: string | null }
   },
-): Promise<WorkedDaysResult<Array<WorkedDayRow & { employee_id: string }>>> {
+): Promise<{ ok: true; data: Array<WorkedDayRow & { employee_id: string }> } | { ok: false; cause: unknown }> {
   let query = supabase
     .from('salary_worked_days')
     .select('id, employee_id, work_date, hours, start_time, end_time, notes, salary_run_employee_id, carried_to_run_id, created_at, updated_at')
@@ -335,9 +335,7 @@ export async function listCompanyWorkedDays(
   if (args.to) query = query.lte('work_date', args.to)
 
   const { data, error } = await applyListPage(query, { ...args.page, createdAscending: true })
-  if (error) {
-    return { ok: false, code: 'INTERNAL_ERROR', details: dbDetails(error) }
-  }
+  if (error) return { ok: false, cause: error }
   return { ok: true, data: (data ?? []) as unknown as Array<WorkedDayRow & { employee_id: string }> }
 }
 

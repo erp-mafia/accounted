@@ -194,7 +194,7 @@ export async function listCompanyAbsenceDays(
     to?: string
     page: { limit: number; cursor: string | null; updatedSince: string | null }
   },
-): Promise<AbsenceResult<Array<AbsenceDayRow & { employee_id: string }>>> {
+): Promise<{ ok: true; data: Array<AbsenceDayRow & { employee_id: string }> } | { ok: false; cause: unknown }> {
   let query = supabase
     .from('salary_absence_days')
     .select('id, employee_id, absence_date, absence_type, hours, notes, salary_run_employee_id, carried_to_run_id, created_at, updated_at')
@@ -207,9 +207,7 @@ export async function listCompanyAbsenceDays(
   if (args.to) query = query.lte('absence_date', args.to)
 
   const { data, error } = await applyListPage(query, { ...args.page, createdAscending: true })
-  if (error) {
-    return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
-  }
+  if (error) return { ok: false, cause: error }
   return { ok: true, data: (data ?? []) as unknown as Array<AbsenceDayRow & { employee_id: string }> }
 }
 

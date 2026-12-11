@@ -21,7 +21,7 @@ vi.mock('@supabase/supabase-js', async () => {
 })
 
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
-import { createRowsMockSupabase } from '@/tests/helpers'
+import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 import { GET as listAbsenceDays } from '../absence-days/route'
 import { GET as listWorkedDays } from '../worked-days/route'
 
@@ -204,6 +204,18 @@ describe.each(LISTS)('GET /api/v1/companies/:companyId/salary/$segment', ({ segm
   it('answers 404 to a key whose user is not a member of the company', async () => {
     mount([])
     expect((await read()).status).toBe(404)
+  })
+
+  it('answers a read the database gave up on as one to retry, without its text', async () => {
+    const { supabase } = createTableMockSupabase({
+      company_members: { data: MEMBERSHIP[0], error: null },
+      [table]: { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } },
+    })
+    mockServiceClient.mockReturnValue(supabase)
+    const { status, body } = await read()
+    expect(status).toBe(503)
+    expect(body.error.code).toBe('TRANSIENT_ERROR')
+    expect(JSON.stringify(body)).not.toContain('statement timeout')
   })
 })
 

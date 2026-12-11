@@ -19,7 +19,7 @@ import {
 } from '@/lib/api/v1/pagination'
 import { registerEndpoint, listEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
-import { v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
+import { v1ErrorResponse, v1ValidationError } from '@/lib/api/v1/errors'
 import { saneIsoDateSchema } from '@/lib/invariants/zod'
 import { WorkedDayResourceSchema } from '@/lib/salary/register-day-resources'
 import { listCompanyWorkedDays, toWorkedDayResource } from '@/lib/salary/worked-days'
@@ -113,7 +113,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
       to: filters.to,
       page: { limit, cursor, updatedSince: since.value },
     })
-    if (!result.ok) return v1ErrorResponseFromCode(result.code, ctx.log, { requestId: ctx.requestId, details: result.details })
+    if (!result.ok) return v1ErrorResponse(result.cause, ctx.log, { requestId: ctx.requestId })
 
     const { page, nextCursor } = takeListPage(result.data, limit, since.value)
     return paginated(
