@@ -330,7 +330,9 @@ export async function getPeriodiskSammanstallningCsv(
     }
   } catch (err) {
     if (err instanceof PsCsvBuildError && err.reason === 'BLOCKING_WARNINGS') {
-      return { ok: false, code: 'PS_REPORT_CSV_BLOCKED_BY_ERRORS', details: { message: getUserErrorMessage(err) } }
+      // Each finding is the report's own, so the caller sees which customer
+      // or verifikat to correct without reading the report as well.
+      return { ok: false, code: 'PS_REPORT_CSV_BLOCKED_BY_ERRORS', details: { message: getUserErrorMessage(err), errors: err.findings } }
     }
     ctx.log.error('periodisk sammanställning CSV failed', err as Error, { ...input })
     return {

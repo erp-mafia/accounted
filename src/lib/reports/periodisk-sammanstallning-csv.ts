@@ -36,7 +36,7 @@
  * warning. The caller (the file service) answers 400.
  */
 
-import type { PeriodiskSammanstallningReport, PsRow } from './periodisk-sammanstallning'
+import type { PeriodiskSammanstallningReport, PsRow, PsWarning } from './periodisk-sammanstallning'
 
 export interface CsvFilerInfo {
   /** The company's momsregistreringsnummer: SE followed by 12 digits, or the 12 digits alone. */
@@ -55,6 +55,8 @@ export class PsCsvBuildError extends Error {
       | 'INVALID_FILER_INFO'
       | 'INVALID_PERIOD_CODE',
     message: string,
+    /** The findings that stop the file, on BLOCKING_WARNINGS. */
+    public readonly findings: PsWarning[] = [],
   ) {
     super(message)
     this.name = 'PsCsvBuildError'
@@ -201,6 +203,7 @@ export function buildPeriodiskSammanstallningCsv(
     throw new PsCsvBuildError(
       'BLOCKING_WARNINGS',
       `${blockingErrors.length} blockerande fel måste åtgärdas innan CSV kan laddas ner.`,
+      blockingErrors,
     )
   }
 

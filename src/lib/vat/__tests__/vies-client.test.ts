@@ -82,6 +82,12 @@ describe('validateVatFormat', () => {
     expect(validateVatFormat('NL', '123456789A12')).toBe(false)
   })
 
+  it('asks VIES about a Belgian number that opens with 1 (BE1999999999 in its own table)', () => {
+    expect(validateVatFormat('BE', '0123456749')).toBe(true)
+    expect(validateVatFormat('BE', '1000000021')).toBe(true)
+    expect(validateVatFormat('BE', '123456749')).toBe(false)
+  })
+
   it('validates FR format (2 alphanums + 9 digits)', () => {
     expect(validateVatFormat('FR', 'XX999999999')).toBe(true)
     expect(validateVatFormat('FR', '9999999999')).toBe(false) // only 10 chars

@@ -430,6 +430,19 @@ describe('GET /reports/periodisk-sammanstallning and /csv', () => {
     expect((await res.json()).error.code).toBe('PS_REPORT_CSV_BLOCKED_BY_ERRORS')
   })
 
+  it('CSV: the refusal names what stops the file, the customer card included, and leaves out what does not', async () => {
+    useClient({ company_settings: filer })
+    const finding = {
+      level: 'error', code: 'INVALID_VAT_NUMBER', customerId: 'cust-x', customerName: 'Köpare X',
+      message: 'Kund "Köpare X" har VAT-nummer DE12345678, som inte kan stämma: det ska vara DE följt av 9 siffror.',
+      messageEn: 'Customer "Köpare X" has VAT number DE12345678, which cannot be right: it should be DE followed by 9 digits.',
+    }
+    m.ps.mockResolvedValue({ ...report, warnings: [{ level: 'warning', code: 'VIES_UNVALIDATED', message: 'y' }, finding] })
+    const res = await get(getPsCsv, '/reports/periodisk-sammanstallning/csv?period_type=quarterly&year=2026&period=1')
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.details.errors).toEqual([finding])
+  })
+
   it('CSV: 200 with the SKV 574008 file', async () => {
     useClient({ company_settings: filer })
     m.ps.mockResolvedValue(report)

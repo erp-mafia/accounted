@@ -17,7 +17,8 @@ import {
   calculateVatDeclaration,
 } from './vat-declaration'
 import { fetchDynamicVatAccounts } from './vat-revenue-accounts'
-import { normalizeCountryCode } from '@/lib/vat/country-codes'
+import { isEuTradeVatPrefix, normalizeCountryCode, vatNumberCountryPrefix, vatPrefixForCountry } from '@/lib/vat/country-codes'
+import { VAT_NUMBER_FORMATS, type VatNumberFormat } from '@/lib/invariants/vat-number'
 import { roundOre } from '@/lib/money'
 import { psColumnInFile, psFileVatNumber } from './periodisk-sammanstallning-csv'
 
@@ -66,7 +67,7 @@ import { psColumnInFile, psFileVatNumber } from './periodisk-sammanstallning-csv
 export type PsPeriodType = 'monthly' | 'quarterly'
 
 export interface PsRow {
-  country: string              // 2-char, EL for Grekland
+  country: string              // 2-char, the VAT number's own country code (EL for Grekland)
   vatNumber: string            // normalized, no country prefix
   services: number             // typ 3 (account 3308), hela kronor
   goods: number                // typ 1 (account 3108)
@@ -97,6 +98,8 @@ export interface PsRow {
 export type PsWarningCode =
   | 'MISSING_COUNTRY'
   | 'MISSING_VAT_NUMBER'
+  /** A customer card's VAT number that cannot be one from another EU country, whoever holds it. */
+  | 'INVALID_VAT_NUMBER'
   | 'VIES_UNVALIDATED'
   | 'COUNTRY_PREFIX_MISMATCH'
   | 'NON_EU_COUNTRY_ON_EU_ACCOUNT'
@@ -114,7 +117,10 @@ export type PsWarningCode =
 export interface PsWarning {
   level: 'error' | 'warning'
   code: PsWarningCode
+  /** In Swedish. */
   message: string
+  /** The same in English, on a finding that has it. */
+  messageEn?: string
   customerId?: string
   customerName?: string
   invoiceId?: string
@@ -170,11 +176,6 @@ const EU_COUNTRIES = new Set([
   'NL', 'PL', 'PT', 'RO', 'SE', 'SI', 'SK',
 ])
 
-/** Skatteverket uses EL for Greece; ISO uses GR. */
-function toVatCountryCode(iso: string): string {
-  return iso === 'GR' ? 'EL' : iso.toUpperCase()
-}
-
 /**
  * The ISO code of a buyer country this list files without a country
  * warning: a member state other than Sweden, else null. The write path that
@@ -187,11 +188,12 @@ export function psBuyerCountry(country: string | null | undefined): string | nul
 }
 
 /**
- * Whether this list files a sale under the card as its named buyer without
- * a blocking error: a VAT number beyond its country prefix
- * (normalizeVatNumber) and a member state other than Sweden. setEuSaleBuyer
- * names only such a card, and the close check counts a named buyer whose
- * card no longer is one as no buyer.
+ * Whether the card can be the named buyer of a sale on this list: a VAT
+ * number beyond its country prefix (normalizeVatNumber) and a member state
+ * other than Sweden. setEuSaleBuyer names only such a card, and the close
+ * check counts a named buyer whose card no longer is one as no buyer. A
+ * number that cannot be right still names the buyer: it is corrected on the
+ * card, and the list says so (INVALID_VAT_NUMBER).
  */
 export function isPsBuyerCard(card: { country: string | null; vat_number: string | null }): boolean {
   return normalizeVatNumber(card.vat_number) !== '' && psBuyerCountry(card.country) !== null
@@ -335,8 +337,13 @@ interface RawInvoice {
   customer: RawCustomer | null
 }
 
-/** Whitespace, dots, and hyphens in any of their forms: every dash (Pd), the minus sign and the soft hyphen. */
-const VAT_NUMBER_SEPARATORS = /[\s.\p{Pd}\u2212\u00AD]/gu
+/**
+ * Whitespace, dots, hyphens in any of their forms (every dash, Pd, and the
+ * minus sign) and the invisible characters a paste can carry (Cf: the soft
+ * hyphen, a zero-width space, a direction mark), which would make a number
+ * that reads right one that is not.
+ */
+const VAT_NUMBER_SEPARATORS = /[\s.\p{Pd}\p{Cf}\u2212]/gu
 
 /**
  * A buyer VAT number as the file takes it, its country prefix kept: the
@@ -370,6 +377,61 @@ export function normalizeVatNumber(raw: string | null | undefined): string {
   // Skatteverket prefixes are two letters; EL is intentionally treated the same.
   if (/^[A-Z]{2}/.test(stripped)) return stripped.slice(2)
   return stripped
+}
+
+/**
+ * The country code a buyer's VAT number is filed under: the one the number
+ * itself opens with, since that is where it is registered, whatever country
+ * the card's address is in (a Swiss company registered in Germany, Northern
+ * Ireland's XI, Monaco's French numbers). A number typed without one takes
+ * the card's country's. The file never carries a number nobody typed: before,
+ * the card's country replaced whatever two letters the number opened with, so
+ * "GB123456789" on a German card was filed as DE123456789.
+ */
+function filedCountryCode(rawVat: string, isoCountry: string): string {
+  return vatPrefixForCountry(vatNumberCountryPrefix(vatNumberAsFiled(rawVat)) ?? isoCountry)
+}
+
+/**
+ * What every number is held to, and all that is asked of a country code with
+ * no format of its own in VAT_NUMBER_FORMATS (XI): "följd av upp till tolv
+ * tecken. Giltiga tecken är siffrorna 0-9 och bokstäverna A-Z" (Skatteverket,
+ * "Periodisk sammanställning för varor och tjänster"). Past twelve the
+ * e-tjänst refuses the whole file.
+ */
+const ANY_VAT_NUMBER: VatNumberFormat = {
+  pattern: /^[0-9A-Z]{2,12}$/,
+  sv: 'högst 12 siffror och bokstäver',
+  en: 'at most 12 digits and letters',
+}
+
+/**
+ * Why a VAT number, as the file writes it, cannot be a buyer's in another EU
+ * country, in Swedish and English, or null when it can: it opens with the
+ * country code of a member state other than Sweden (or XI), and what follows
+ * has the form that state's numbers have (VAT_NUMBER_FORMATS, which the app
+ * asks before it asks VIES). Only the published form, so a number that can be
+ * right is never held back; whether it is right, VIES answers.
+ */
+function vatNumberFault(code: string, inFile: string, cardCode: string): { sv: string; en: string } | null {
+  const format = (countryCode: string) => VAT_NUMBER_FORMATS[countryCode] ?? ANY_VAT_NUMBER
+  if (isEuTradeVatPrefix(code) && format(code).pattern.test(inFile.slice(code.length))) return null
+
+  // What it should have been: a number of the country it opens with, or of
+  // the card's. Neither is another member state: the buyer is not one to list.
+  const expected = Array.from(new Set([code, cardCode])).filter(isEuTradeVatPrefix)
+  if (expected.length === 0) {
+    return {
+      sv: 'det är inte från ett annat EU-land. Rätta kunden eller bokföringen innan inlämning.',
+      en: 'it is not from another EU country. Correct the customer or the booking before filing.',
+    }
+  }
+  const sv = expected.map((countryCode) => `${countryCode} följt av ${format(countryCode).sv}`).join(', eller ')
+  const en = expected.map((countryCode) => `${countryCode} followed by ${format(countryCode).en}`).join(', or ')
+  return {
+    sv: `det ska vara ${sv}. Rätta numret på kundkortet innan inlämning.`,
+    en: `it should be ${en}. Correct it on the customer card before filing.`,
+  }
 }
 
 /**
@@ -761,14 +823,16 @@ async function declaredUnattributedWarnings(
 }
 
 /**
- * The UNATTRIBUTED_EU_SALE findings of the PS for any date range: the EU
- * sales the momsdeklaration counts in rutor 35, 38 and 39 that no invoice
- * names a buyer for, and no buyer named on the verifikat that the list can
- * file under, with the PS's own severity (error on 35/38, warning on 39).
- * The VAT close check reads them for its momsperiod, a helårsmoms year
- * included, so "can I close" and the PS never disagree (crm#1362).
+ * The PS's findings on any date range that the VAT close check shows for its
+ * momsperiod, a helårsmoms year included, so "can I close" and the PS never
+ * disagree (crm#1362):
+ *   - UNATTRIBUTED_EU_SALE: the EU sales the momsdeklaration counts in rutor
+ *     35, 38 and 39 that no invoice names a buyer for, and no buyer named on
+ *     the verifikat that the list can file under, with the PS's own severity
+ *     (error on 35/38, warning on 39);
+ *   - INVALID_VAT_NUMBER: the customer cards whose VAT number cannot be right.
  */
-export async function findUnattributedEuSales(
+export async function findEuSaleFindings(
   supabase: SupabaseClient,
   companyId: string,
   start: string,
@@ -779,23 +843,17 @@ export async function findUnattributedEuSales(
   // gone, merged past the hops followed, moved to Sweden or outside the EU,
   // or without a VAT number blocks the file in the report, so here the sale
   // has no buyer and the close check says so.
-  if (ledger.buyerByEntry.size > 0) {
-    const { survivorOf, cards } = await namedBuyerCards(supabase, companyId, ledger.buyerByEntry)
-    for (const [entryId, customerId] of Array.from(ledger.buyerByEntry)) {
-      const cardId = survivorOf.get(customerId) ?? null
-      const card = cardId ? cards.get(cardId) : undefined
-      if (!card || !isPsBuyerCard(card)) ledger.buyerByEntry.delete(entryId)
-    }
+  const named = await namedBuyerCards(supabase, companyId, ledger.buyerByEntry)
+  for (const [entryId, customerId] of Array.from(ledger.buyerByEntry)) {
+    const cardId = named.survivorOf.get(customerId) ?? null
+    const card = cardId ? named.cards.get(cardId) : undefined
+    if (!card || !isPsBuyerCard(card)) ledger.buyerByEntry.delete(entryId)
   }
-  const unattributed: Array<FlatLine & { bucket: PsBucket }> = []
-  for (const entry of ledger.entries) {
-    if (!hasNoBuyer(entry, ledger)) continue
-    for (const line of entry.journal_entry_lines ?? []) {
-      const bucket = ledger.accountBuckets.get(line.account_number)
-      if (bucket) unattributed.push({ ...line, entry, bucket })
-    }
-  }
-  return declaredUnattributedWarnings(supabase, companyId, start, end, ledger, unattributed)
+  const { warnings, unattributed } = await fileUnderBuyers(supabase, companyId, ledger, named)
+  return [
+    ...(await declaredUnattributedWarnings(supabase, companyId, start, end, ledger, unattributed)),
+    ...warnings.filter((w) => w.code === 'INVALID_VAT_NUMBER'),
+  ]
 }
 
 /** A merge chain longer than this is followed no further (merges of merges are rare). */
@@ -840,6 +898,11 @@ export async function survivingCustomers(
   return result
 }
 
+interface NamedBuyerCards {
+  survivorOf: Map<string, string | null>
+  cards: Map<string, RawCustomer>
+}
+
 /**
  * The card each buyer named on a verifikat is filed under: its survivor
  * (survivingCustomers; null when the merge chain does not resolve) and that
@@ -849,7 +912,7 @@ async function namedBuyerCards(
   supabase: SupabaseClient,
   companyId: string,
   buyerByEntry: ReadonlyMap<string, string>,
-): Promise<{ survivorOf: Map<string, string | null>; cards: Map<string, RawCustomer> }> {
+): Promise<NamedBuyerCards> {
   const survivorOf = await survivingCustomers(supabase, companyId, new Set(buyerByEntry.values()))
   const survivorIds = new Set(Array.from(survivorOf.values()).filter((id): id is string => id !== null))
   const cards = new Map<string, RawCustomer>()
@@ -920,25 +983,23 @@ interface CardPosting {
 
 const LIST_SV = new Intl.ListFormat('sv', { type: 'conjunction' })
 
-export async function generatePeriodiskSammanstallning(
+/**
+ * The ledger's postings filed under their buyers: the rows as they add up,
+ * what stops a card's row from being filed, and the postings no buyer is
+ * known for. Read for the report and, over its own dates, for the VAT close
+ * check, so the two answer alike.
+ */
+async function fileUnderBuyers(
   supabase: SupabaseClient,
   companyId: string,
-  periodType: PsPeriodType,
-  year: number,
-  period: number,
-): Promise<PeriodiskSammanstallningReport> {
-  if (periodType !== 'monthly' && periodType !== 'quarterly') {
-    throw new Error(`Invalid PS periodType: ${periodType}`)
-  }
-  if (periodType === 'monthly' && (period < 1 || period > 12)) {
-    throw new Error(`Invalid monthly period: ${period}`)
-  }
-  if (periodType === 'quarterly' && (period < 1 || period > 4)) {
-    throw new Error(`Invalid quarterly period: ${period}`)
-  }
-
-  const { start, end } = calculatePeriodDates(periodType, year, period)
-  const ledger = await loadPsLedger(supabase, companyId, start, end)
+  ledger: PsLedger,
+  /** The named buyers' cards, when already read. */
+  named?: NamedBuyerCards,
+): Promise<{
+  accumulators: Map<string, Accumulator>
+  warnings: PsWarning[]
+  unattributed: Array<FlatLine & { bucket: PsBucket }>
+}> {
   const { accountBuckets, entries, invoiceIdsByEntry, buyerByEntry } = ledger
 
   const allInvoiceIds = new Set<string>()
@@ -972,7 +1033,7 @@ export async function generatePeriodiskSammanstallning(
 
   // The buyers named on verifikat no invoice explains, each on the card it
   // was merged into, if any.
-  const { survivorOf, cards: buyerMap } = await namedBuyerCards(supabase, companyId, buyerByEntry)
+  const { survivorOf, cards: buyerMap } = named ?? await namedBuyerCards(supabase, companyId, buyerByEntry)
 
   // One flat line list with its parent entry, in entry-id then line order.
   const lines: FlatLine[] = []
@@ -1062,9 +1123,10 @@ export async function generatePeriodiskSammanstallning(
     // backfill could not map; a name the register knows becomes its code, an
     // unknown one is kept as typed so the warning names it.
     const isoCountry = normalizeCountryCode(customer.country) ?? (customer.country ?? '').trim().toUpperCase()
-    const vatCountry = isoCountry ? toVatCountryCode(isoCountry) : ''
     const rawVat = customer.vat_number ?? ''
     const normalizedVat = normalizeVatNumber(rawVat)
+    const vatCountry = filedCountryCode(rawVat, isoCountry)
+    const cardCountry = vatPrefixForCountry(isoCountry)
 
     // What the file needs from the card and does not have. Raised only if
     // the posting counts on its row, decided once the period is summed.
@@ -1115,6 +1177,12 @@ export async function generatePeriodiskSammanstallning(
       blocking = true
     }
 
+    // Not asked where there is nothing to hold the number to (no country on
+    // the card or the number: MISSING_COUNTRY), nor of a named buyer outside
+    // the EU or in Sweden, where the finding above asks for another buyer.
+    const fault = vatCountry && !(namedBuyerId && !psBuyerCountry(isoCountry))
+      ? vatNumberFault(vatCountry, psFileVatNumber({ country: vatCountry, vatNumber: normalizedVat }), cardCountry)
+      : null
     if (!normalizedVat) {
       findings.push({
         level: 'error',
@@ -1126,26 +1194,33 @@ export async function generatePeriodiskSammanstallning(
         amount: net,
       })
       blocking = true
+    } else if (fault) {
+      // The one finding on the number: a prefix off the country or a missing
+      // VIES check says nothing more about one that cannot be right.
+      findings.push({
+        level: 'error',
+        code: 'INVALID_VAT_NUMBER',
+        message: `Kund "${customer.name}" har VAT-nummer ${rawVat.trim()}, som inte kan stämma: ${fault.sv}`,
+        messageEn: `Customer "${customer.name}" has VAT number ${rawVat.trim()}, which cannot be right: ${fault.en}`,
+        customerId: customer.id,
+        customerName: customer.name,
+      })
+      blocking = true
     } else {
       // VAT prefix check: if the VAT-number as filed starts with a country
-      // code, it must match the customer.country. Skatteverket uses EL for
-      // Greece. Read as filed, so a prefix the separators hid is checked too.
-      const rawUpper = vatNumberAsFiled(rawVat)
-      const prefixMatch = rawUpper.match(/^([A-Z]{2})/)
-      if (prefixMatch && isoCountry) {
-        const expected = toVatCountryCode(isoCountry)
-        if (prefixMatch[1] !== expected) {
-          findings.push({
-            level: 'warning',
-            code: 'COUNTRY_PREFIX_MISMATCH',
-            message:
-              `VAT-nr för "${customer.name}" har prefix ${prefixMatch[1]} men ` +
-              `kunden är registrerad i ${isoCountry}.`,
-            customerId: customer.id,
-            customerName: customer.name,
-            invoiceId: invoice?.id,
-          })
-        }
+      // code, it should match the customer.country. The file carries the
+      // number's own either way, since that is where it is registered.
+      if (isoCountry && vatCountry !== cardCountry) {
+        findings.push({
+          level: 'warning',
+          code: 'COUNTRY_PREFIX_MISMATCH',
+          message:
+            `VAT-nr för "${customer.name}" har prefix ${vatCountry} men ` +
+            `kunden är registrerad i ${isoCountry}.`,
+          customerId: customer.id,
+          customerName: customer.name,
+          invoiceId: invoice?.id,
+        })
       }
 
       const validatedAt = customer.vat_number_validated_at
@@ -1165,7 +1240,7 @@ export async function generatePeriodiskSammanstallning(
       }
     }
 
-    const acc = bucketRow(accumulators, vatCountry || isoCountry || '??', normalizedVat || '??', customer, bucket, net, chain)
+    const acc = bucketRow(accumulators, vatCountry || '??', normalizedVat || '??', customer, bucket, net, chain)
     cardPostings.push({ acc, bucket, chain, cardId: customer.id, findings, blocking })
   }
 
@@ -1173,13 +1248,45 @@ export async function generatePeriodiskSammanstallning(
   // (chainCounts, the rule the row's columns are booked by). One that does
   // not, a booking its own storno or rättelse takes out, is no sale and
   // leaves no row, so it raises nothing about its card and does not make the
-  // card one of the row's customers.
+  // card one of the row's customers. A number that cannot be right is said
+  // once per card, however many sales it has: it is one thing to correct.
+  const numberSaid = new Set<string>()
   for (const posting of cardPostings) {
     if (!chainCounts(posting.acc.chainNets[posting.bucket].get(posting.chain) ?? 0)) continue
-    warnings.push(...posting.findings)
+    for (const finding of posting.findings) {
+      if (finding.code === 'INVALID_VAT_NUMBER') {
+        if (numberSaid.has(posting.cardId)) continue
+        numberSaid.add(posting.cardId)
+      }
+      warnings.push(finding)
+    }
     if (posting.blocking) posting.acc.blocking = true
     posting.acc.counted.add(posting.cardId)
   }
+
+  return { accumulators, warnings, unattributed }
+}
+
+export async function generatePeriodiskSammanstallning(
+  supabase: SupabaseClient,
+  companyId: string,
+  periodType: PsPeriodType,
+  year: number,
+  period: number,
+): Promise<PeriodiskSammanstallningReport> {
+  if (periodType !== 'monthly' && periodType !== 'quarterly') {
+    throw new Error(`Invalid PS periodType: ${periodType}`)
+  }
+  if (periodType === 'monthly' && (period < 1 || period > 12)) {
+    throw new Error(`Invalid monthly period: ${period}`)
+  }
+  if (periodType === 'quarterly' && (period < 1 || period > 4)) {
+    throw new Error(`Invalid quarterly period: ${period}`)
+  }
+
+  const { start, end } = calculatePeriodDates(periodType, year, period)
+  const ledger = await loadPsLedger(supabase, companyId, start, end)
+  const { accumulators, warnings, unattributed } = await fileUnderBuyers(supabase, companyId, ledger)
 
   warnings.push(...(await declaredUnattributedWarnings(supabase, companyId, start, end, ledger, unattributed)))
 
