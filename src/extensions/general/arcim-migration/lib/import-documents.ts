@@ -1059,7 +1059,7 @@ interface ExistingAttachmentRow {
 /**
  * Every document_attachments row of the company, in id order, for the dedup
  * sets each slice builds. Keyset pages: each page is the next thousand ids
- * after the last one read, a range of idx_document_attachments_company_id_id.
+ * after the last one read, a range of document_attachments_company_id_id_key.
  * The offset pages this replaces made every page fetch and sort all of the
  * company's rows again (27 pages of 26 000 rows in 7 300 heap blocks for the
  * largest archive), and a page that met a cold cache passed the 8 s
