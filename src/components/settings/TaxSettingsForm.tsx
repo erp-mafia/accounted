@@ -2,7 +2,7 @@
 
 import { useTranslations } from 'next-intl'
 import { useState } from 'react'
-import { byEntityType, isEntityType } from '@/lib/company/entity-type'
+import { byEntityType, filesIncomeReturn, isEntityType } from '@/lib/company/entity-type'
 import { Switch } from '@/components/ui/switch'
 import { HelpPopover } from '@/components/ui/help-popover'
 import {
@@ -134,6 +134,9 @@ export function TaxSettingsForm({
   // The kontrolluppgifter this form may owe that Accounted does not make,
   // named in the reminder's help with Skatteverket's sentence on when.
   const kuOutside = isEntityType(settings.entity_type) ? kontrolluppgifterOutsideAccounted(settings.entity_type) : []
+  // Befrielse from särskild uppgift (SKV 2501) exists for the forms that
+  // file INK3.
+  const filesInk3 = isEntityType(settings.entity_type) && filesIncomeReturn(settings.entity_type) === 'INK3'
 
   return (
     <div>
@@ -533,6 +536,22 @@ export function TaxSettingsForm({
             className="max-w-44 flex-none tabular-nums"
           />
         </SettingsRow>
+        {filesInk3 && (
+          <SettingsRow
+            label={t('ink3_exempt_through_label')}
+            htmlFor="ink3_exempt_through"
+            help={t('ink3_exempt_through_help')}
+            align="baseline"
+          >
+            <SettingsInput
+              id="ink3_exempt_through"
+              name="ink3_exempt_through"
+              type="date"
+              defaultValue={settings.ink3_exempt_through || ''}
+              className="max-w-44 flex-none tabular-nums"
+            />
+          </SettingsRow>
+        )}
       </SettingsGroup>
 
       {/* Long-tail deadlines: explicit opt-in only */}

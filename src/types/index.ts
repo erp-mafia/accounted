@@ -657,6 +657,12 @@ export interface CompanySettings {
    * month before it. Null: none.
    */
   preliminary_tax_first_due_date?: string | null
+  /**
+   * Last day of Skatteverket's befrielse from särskild uppgift (SFL 33 kap.
+   * 4 §, SKV 2501), YYYY-MM-DD: no INK3 deadline for a räkenskapsår that
+   * ends on or before it. Null: no decision.
+   */
+  ink3_exempt_through?: string | null
 
   // Share capital per Bolagsverket (aktiekapital note in the annual report).
   // Kvotvärde is derived as aktiekapital / antal_aktier, never stored.

@@ -58,6 +58,15 @@ export interface CompanySettingsForDeadlines {
   punktskatt_enabled: boolean
   fyllnadsinbetalning_enabled: boolean
   /**
+   * The last day of the time Skatteverket's decision on befrielse from
+   * särskild uppgift covers (YYYY-MM-DD; SFL 33 kap. 4 §, applied for on
+   * SKV 2501): no Inkomstdeklaration 3 row for a räkenskapsår that ends on
+   * or before it (ink3FilingDates). Null: no decision. Undefined: not
+   * resolved (the generator reads it, tolerating a database that does not
+   * have the column yet).
+   */
+  ink3_exempt_through?: string | null
+  /**
    * Derived, NOT a company_settings column: distinct years with paid ROT/RUT
    * invoices. Populated by the generator from the invoices table (a begäran
    * deadline for year Y only exists when Y actually has ROT/RUT payments,
@@ -642,7 +651,12 @@ function generateAnnualVatDates(
  * fiscal year end month. Shared by the aktiebolag and ekonomisk förening
  * rules: same return, same schedule, form-specific labels.
  */
-function ink2DigitalFilingDates(year: number, settings: CompanySettingsForDeadlines): DeadlineInstance[] {
+function ink2DigitalFilingDates(
+  year: number,
+  settings: CompanySettingsForDeadlines,
+  /** Which räkenskapsår get a row (all when left out), each read by its own end. */
+  includes: (fy: DeadlineFiscalYear) => boolean = () => true,
+): DeadlineInstance[] {
   // Skatteverket digital filing deadline lookup, by the grouped beskattningsår
   // (groupedBeskattningsarEndMonth):
   // FY end Jan-Apr  → Dec 1 same year as FY end
@@ -665,6 +679,7 @@ function ink2DigitalFilingDates(year: number, settings: CompanySettingsForDeadli
   // A deadline in `year` belongs to a räkenskapsår ending in year-1 or year.
   const results: DeadlineInstance[] = []
   for (const fy of fiscalYearsEndingIn([year - 1, year], settings)) {
+    if (!includes(fy)) continue
     const dl = getDeadline(fy.endMonth, fy.endYear)
     if (dl.year === year) {
       const label = getFiscalYearLabel(fy.endMonth, fy.endYear)
@@ -694,7 +709,17 @@ function ink2DigitalFilingDates(year: number, settings: CompanySettingsForDeadli
  * There is no byråanstånd for INK3 (Skatteverket skrivelse 2022-11-02), so
  * no later date exists for a byrå's clients.
  */
-const ink3FilingDates = ink2DigitalFilingDates
+function ink3FilingDates(year: number, settings: CompanySettingsForDeadlines): DeadlineInstance[] {
+  const exemptThrough = settings.ink3_exempt_through ?? null
+  if (!exemptThrough) return ink2DigitalFilingDates(year, settings)
+  // Each räkenskapsår by its own end date, before it becomes a label: a
+  // short year after an omläggning can share its label with the year before.
+  return ink2DigitalFilingDates(
+    year,
+    settings,
+    (fy) => isoDate(fy.endYear, fy.endMonth, lastDayOfMonth(fy.endYear, fy.endMonth)) > exemptThrough,
+  )
+}
 
 /**
  * Seven months after the fiscal year end: the Bolagsverket filing deadline
@@ -1297,6 +1322,14 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
   // Inkomstdeklaration 3 for the form whose return the product prepares as
   // INK3 (ideell förening, lib/reports/ink3). Read from the profile, not the
   // form name, so another INK3 form gets the deadline with its profile.
+  // While Skatteverket's befrielse from särskild uppgift lasts
+  // (ink3_exempt_through, SFL 33 kap. 4 §) the räkenskapsår it covers get no
+  // row: "Föreningen får ingen deklaration på fem år om Skatteverket godkänner
+  // ansökan." (Skatteverket's deklarationsguide). A förening that owes an
+  // inkomstdeklaration under SFL 30 kap. 4 § (taxable income over the
+  // grundavdrag, punkt 2, or underlag for fastighetsskatt, fastighetsavgift,
+  // särskild löneskatt or avkastningsskatt, punkt 4) must still file; the
+  // setting's help text says so.
   {
     type: 'inkomstdeklaration_ideell_forening',
     titleTemplate: 'Inkomstdeklaration 3 {periodLabel}',
