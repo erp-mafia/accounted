@@ -1576,6 +1576,51 @@ describe('generateINK2Declaration: upplysningar om årsredovisningen (INK2S 8040
   })
 })
 
+describe('generateINK2Declaration: 4.21 Pensionskostnader (8022), confirmed by the user', () => {
+  // SKV 294: "Vid punkt 4.21 ska du ange företagets samtliga pensionskostnader.
+  // Du ska dock inte ta med den särskilda löneskatten."
+  const withPension = [
+    ...PRE_CLOSING_ROWS,
+    row('7411', 'Premier för kollektiva pensionsförsäkringar', 12_000),
+    row('7533', 'Särskild löneskatt för pensionskostnader', 2_911),
+  ]
+
+  it('proposes the pension costs without the särskild löneskatt and files nothing until they are confirmed', async () => {
+    stubTrialBalances(CLOSED_ROWS, withPension)
+
+    const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+
+    expect(result.confirmedFigures).toEqual([
+      expect.objectContaining({ code: '8022', proposal: 12_000, accounts: ['7411'], confirmed: null }),
+    ])
+    expect(result.warnings).toContainEqual(
+      expect.stringContaining('Punkt 4.21 Pensionskostnader (som ingår i p. 3.8) är inte bekräftad. Bokföringen ger 12000 kr'),
+    )
+    expect(sruOf(result).blanketterSru).not.toContain('#UPPGIFT 8022 ')
+  })
+
+  it('files the amount the user confirmed or changed', async () => {
+    stubTrialBalances(CLOSED_ROWS, withPension)
+
+    const result = await generateINK2Declaration(
+      anySupabase(makeSupabase({ fieldValues: { '8041': true, '8045': true, '8022': 10_000 } })),
+      COMPANY_ID,
+      PERIOD_ID,
+    )
+
+    expect(result.warnings.join(' ')).not.toContain('Punkt 4.21')
+    expect(sruOf(result).blanketterSru).toContain('#UPPGIFT 8022 10000')
+  })
+
+  it('asks nothing for a year without pension costs', async () => {
+    const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+
+    expect(result.confirmedFigures[0]).toMatchObject({ proposal: 0, confirmed: null })
+    expect(result.warnings.join(' ')).not.toContain('Punkt 4.21')
+    expect(sruOf(result).blanketterSru).not.toContain('#UPPGIFT 8022 ')
+  })
+})
+
 describe('generateINK2Declaration: what the books show the declaration needs outside the file', () => {
   it('warns a company with a building about the pre-filled property underlag, without refusing the file', async () => {
     // 100 000 kr of the bank moved to 1110 Byggnader.

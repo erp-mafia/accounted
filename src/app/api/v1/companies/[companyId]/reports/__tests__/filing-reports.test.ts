@@ -161,6 +161,7 @@ function ink2Declaration() {
     breakdown: {},
     totals: { totalAssets: 1, totalEquityLiabilities: 1, operatingResult: 1, aretsResultat: 1 },
     arsredovisningUpplysningar: { uppdragstagare: null, revision: null },
+    confirmedFigures: [],
     companyInfo: { companyName: 'Testbolaget AB', orgNumber: '556677-8899', entityType: 'aktiebolag', addressLine1: 'Gatan 1', postalCode: '11122', city: 'Stockholm', email: null },
     warnings: [],
     sruBlockers: [],
