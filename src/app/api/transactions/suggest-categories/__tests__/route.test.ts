@@ -45,7 +45,7 @@ vi.mock('@/lib/transactions/salary-run-payouts', async (importActual) => ({
   findSalaryRunPayouts: (...args: unknown[]) => findSalaryRunPayoutsMock(...args),
 }))
 
-const noPayouts = () => ({ links: new Map(), without_run: new Set() })
+const noPayouts = () => ({ links: new Map(), to_book: new Map(), without_run: new Set() })
 
 /** Topology stub mirroring lib/cash-accounts/service: orphan set + per-row context. */
 function topology(
@@ -113,6 +113,7 @@ type Body = {
   template_suggestions: Record<string, Array<{ template_id: string; debit_account: string; credit_account: string }>>
   direct_booking?: { enabled: boolean }
   salary_payouts?: Record<string, { journal_entry_id: string; salary_run_id: string; period: string }>
+  salary_runs_to_book?: Record<string, { salary_run_id: string; period: string }>
 }
 
 const PAYOUT = {
@@ -166,7 +167,7 @@ describe('POST /api/transactions/suggest-categories', () => {
 
     it("names the run's verifikat for a row a booked run pays out, whatever the row's text", async () => {
       enqueuePayoutRow()
-      findSalaryRunPayoutsMock.mockResolvedValue({ links: new Map([[TX_ID, PAYOUT]]), without_run: new Set() })
+      findSalaryRunPayoutsMock.mockResolvedValue({ ...noPayouts(), links: new Map([[TX_ID, PAYOUT]]) })
 
       const { status, body } = await parseJsonResponse<Body>(await POST(request(), emptyParams))
 
@@ -181,9 +182,21 @@ describe('POST /api/transactions/suggest-categories', () => {
       expect(body.template_suggestions).toBeDefined()
     })
 
+    it('names the run for a row that pays one nobody has booked yet', async () => {
+      enqueuePayoutRow()
+      const toBook = { salary_run_id: 'run-1', period: '2026-10' }
+      findSalaryRunPayoutsMock.mockResolvedValue({ ...noPayouts(), to_book: new Map([[TX_ID, toBook]]) })
+
+      const { status, body } = await parseJsonResponse<Body>(await POST(request(), emptyParams))
+
+      expect(status).toBe(200)
+      expect(body.salary_runs_to_book).toEqual({ [TX_ID]: toBook })
+      expect(body.salary_payouts).toEqual({})
+    })
+
     it('names nothing for a row with no cash account: the match names the bank account', async () => {
       enqueuePayoutRow({ cash_account_id: null })
-      findSalaryRunPayoutsMock.mockResolvedValue({ links: new Map([[TX_ID, PAYOUT]]), without_run: new Set() })
+      findSalaryRunPayoutsMock.mockResolvedValue({ ...noPayouts(), links: new Map([[TX_ID, PAYOUT]]) })
 
       const { status, body } = await parseJsonResponse<Body>(await POST(request(), emptyParams))
 
@@ -199,6 +212,7 @@ describe('POST /api/transactions/suggest-categories', () => {
 
       expect(status).toBe(200)
       expect(body.salary_payouts).toEqual({})
+      expect(body.salary_runs_to_book).toEqual({})
       expect(body.template_suggestions[TX_ID]).toBeDefined()
       expect(body.direct_booking).toEqual({ enabled: true })
     })

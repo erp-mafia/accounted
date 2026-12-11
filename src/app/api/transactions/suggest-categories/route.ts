@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { proposeForTransactions } from '@/lib/transactions/propose'
-import { findSalaryRunPayouts, type SalaryRunPayout } from '@/lib/transactions/salary-run-payouts'
+import { findSalaryRunPayouts, type SalaryRunPayout, type SalaryRunToBook } from '@/lib/transactions/salary-run-payouts'
 import type { Transaction } from '@/types'
 import { toError } from '@/lib/errors/to-error'
 
@@ -16,8 +16,9 @@ import { toError } from '@/lib/errors/to-error'
  * the run's verifikat (lib/transactions/salary-run-payouts.ts, the matcher
  * the MCP suggest_categories tool offers its link from): the row is matched
  * to that verifikat, never booked again (crm#1685). Only rows with a cash
- * account, since the match names the bank account. Best effort: the
- * proposals never wait on it.
+ * account, since the match names the bank account. `salary_runs_to_book`
+ * names the rows that pay a run nobody has booked yet, with the run. Best
+ * effort: the proposals never wait on either.
  */
 export const POST = withRouteContext(
   'transaction.suggest_categories',
@@ -56,6 +57,13 @@ export const POST = withRouteContext(
       const payout = payouts?.links.get(tx.id)
       if (payout && tx.cash_account_id) salary_payouts[tx.id] = payout
     }
-    return NextResponse.json({ template_suggestions: proposals, assistant_reads, direct_booking, salary_payouts })
+    const salary_runs_to_book: Record<string, SalaryRunToBook> = Object.fromEntries(payouts?.to_book ?? [])
+    return NextResponse.json({
+      template_suggestions: proposals,
+      assistant_reads,
+      direct_booking,
+      salary_payouts,
+      salary_runs_to_book,
+    })
   },
 )

@@ -149,7 +149,10 @@ function sameAccount(debit: OrderDebit, order: DebitMatchCandidate): boolean {
 }
 
 /** Whether the debit's booking date or value date lies in the order's execution window. */
-export function debitInExecutionWindow(debit: OrderDebit, order: Pick<DebitMatchCandidate, 'requested_execution_date'>): boolean {
+export function debitInExecutionWindow(
+  debit: Pick<OrderDebit, 'date' | 'value_date'>,
+  order: Pick<DebitMatchCandidate, 'requested_execution_date'>,
+): boolean {
   const from = addDaysIso(order.requested_execution_date, -DEBIT_WINDOW_DAYS_BEFORE)
   const to = addDaysIso(order.requested_execution_date, DEBIT_WINDOW_DAYS_AFTER)
   const inWindow = (day: string | null | undefined) => Boolean(day) && (day as string) >= from && (day as string) <= to

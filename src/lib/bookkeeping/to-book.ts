@@ -125,7 +125,9 @@ export type ToBookUnderlag = 'attached' | 'found' | 'missing' | 'document' | 'sk
  * an open customer or supplier invoice the row pays, Skatteverket's ROT/RUT
  * payout, the repayment of a person's utlägg, a booked salary run's net pay,
  * the verifikat the matcher suggests, or verifikat already in the ledger
- * that add up to the row (imported bookkeeping).
+ * that add up to the row (imported bookkeeping). A salary run the bank has
+ * paid and nobody has booked yet (salary_to_book) has no verifikat to match:
+ * the row leads to the run, which is booked first.
  */
 export type ToBookSuggestion =
   | { kind: 'invoice'; number: string | null }
@@ -133,6 +135,7 @@ export type ToBookSuggestion =
   | { kind: 'rot_rut' }
   | { kind: 'expense_payout'; name: string | null }
   | { kind: 'salary'; journalEntryId: string; period: string }
+  | { kind: 'salary_to_book'; href: string; period: string }
   | { kind: 'voucher'; journalEntryId: string; voucher: string }
   | { kind: 'ledger' }
 
@@ -143,6 +146,7 @@ export interface ToBookSuggestionSources {
   rotRut?: ReadonlySet<string>
   expensePayouts?: ReadonlyMap<string, { name: string | null }>
   salary?: ReadonlyMap<string, { journalEntryId: string; period: string }>
+  salaryToBook?: ReadonlyMap<string, { href: string; period: string }>
   vouchers?: ReadonlyMap<string, { journalEntryId: string; voucher: string }>
   /** Rows the ledger already explains (GET /api/transactions/migration-coverage). */
   ledger?: ReadonlySet<string>
@@ -151,7 +155,8 @@ export interface ToBookSuggestionSources {
 /**
  * The one suggestion a bank row shows. The order is the one Bankrader's row
  * uses for its button: an invoice before a ROT/RUT payout before an utlägg
- * repayment before a salary run, then the verifikat suggestions.
+ * repayment before a salary run (booked before one to book), then the
+ * verifikat suggestions.
  */
 export function pickToBookSuggestion(transactionId: string, found: ToBookSuggestionSources): ToBookSuggestion | null {
   const invoice = found.invoices?.get(transactionId)
@@ -163,6 +168,8 @@ export function pickToBookSuggestion(transactionId: string, found: ToBookSuggest
   if (payout) return { kind: 'expense_payout', name: payout.name }
   const salary = found.salary?.get(transactionId)
   if (salary) return { kind: 'salary', journalEntryId: salary.journalEntryId, period: salary.period }
+  const salaryToBook = found.salaryToBook?.get(transactionId)
+  if (salaryToBook) return { kind: 'salary_to_book', href: salaryToBook.href, period: salaryToBook.period }
   const voucher = found.vouchers?.get(transactionId)
   if (voucher) return { kind: 'voucher', journalEntryId: voucher.journalEntryId, voucher: voucher.voucher }
   if (found.ledger?.has(transactionId)) return { kind: 'ledger' }
@@ -356,9 +363,10 @@ export function opensInBookingScreen(row: ToBookRow): boolean {
  * Where a row opens. A bank row with a suggestion opens where that match is
  * confirmed: an invoice, a ROT/RUT payout and an utlägg repayment in
  * Bankrader's match dialogs, a verifikat (a salary run's, the matcher's, or
- * the ledger's own) in the existing-verifikat matcher, here on the list.
+ * the ledger's own) in the existing-verifikat matcher, here on the list. A
+ * salary run to book opens on the run's own page.
  */
-export type ToBookDoor = 'screen' | 'inbox' | 'bank_rows' | 'match_voucher' | 'skattekonto'
+export type ToBookDoor = 'screen' | 'inbox' | 'bank_rows' | 'match_voucher' | 'salary_run' | 'skattekonto'
 
 export function toBookRowDoor(row: ToBookRow): ToBookDoor {
   if (row.kind === 'skattekonto') return 'skattekonto'
@@ -373,6 +381,8 @@ export function toBookRowDoor(row: ToBookRow): ToBookDoor {
     case 'voucher':
     case 'ledger':
       return 'match_voucher'
+    case 'salary_to_book':
+      return 'salary_run'
   }
   return opensInBookingScreen(row) ? 'screen' : 'inbox'
 }

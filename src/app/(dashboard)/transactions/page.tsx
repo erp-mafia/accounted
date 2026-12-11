@@ -97,7 +97,7 @@ import {
   fetchPotentialMatches,
   suggestedMatchDialog,
 } from '@/components/transactions/potential-matches'
-import type { SalaryRunPayout } from '@/lib/transactions/salary-run-payouts'
+import { salaryRunHref, type SalaryRunPayout, type SalaryRunToBook } from '@/lib/transactions/salary-run-payouts'
 import { SuggestionReviewList } from '@/components/transactions/SuggestionReviewList'
 import {
   isSourceFilter,
@@ -374,6 +374,12 @@ export default function TransactionsPage() {
   const [salaryPayouts, setSalaryPayouts] = useState<Record<string, SalaryRunPayout>>({})
   const salaryPayoutFor = (tx: TransactionWithInvoice): SalaryRunPayout | undefined =>
     tx.journal_entry_id ? undefined : salaryPayouts[tx.id]
+  // The rows that pay a salary run nobody has booked yet: the run is booked
+  // first, then the row is matched to its verifikat.
+  const [salaryRunsToBook, setSalaryRunsToBook] = useState<Record<string, SalaryRunToBook>>({})
+  const salaryRunToBookFor = (tx: TransactionWithInvoice): SalaryRunToBook | undefined =>
+    tx.journal_entry_id ? undefined : salaryRunsToBook[tx.id]
+  const openSalaryRun = (run: SalaryRunToBook) => router.push(salaryRunHref(run))
   // The company's one-click switch, read with the proposals. Until it has
   // arrived no row books without its review.
   const [directBooking, setDirectBooking] = useState<DirectBookingSettings | null>(null)
@@ -725,7 +731,7 @@ export default function TransactionsPage() {
     if (tx.potential_supplier_invoice) return t('cat_hint_supplier_invoice')
     if (tx.potential_rot_rut_payout) return t('cat_hint_rot_rut')
     if (tx.potential_expense_payout) return t('cat_hint_expense')
-    const salaryPayout = salaryPayoutFor(tx)
+    const salaryPayout = salaryPayoutFor(tx) ?? salaryRunToBookFor(tx)
     if (salaryPayout) return t('cat_hint_salary_run', { period: salaryPayout.period })
     if (tx.potential_voucher) return t('cat_hint_voucher')
     return null
@@ -1666,6 +1672,7 @@ export default function TransactionsPage() {
         setTemplateSuggestions(data.template_suggestions)
       }
       if (data.salary_payouts) setSalaryPayouts(data.salary_payouts as Record<string, SalaryRunPayout>)
+      if (data.salary_runs_to_book) setSalaryRunsToBook(data.salary_runs_to_book as Record<string, SalaryRunToBook>)
       if (data.direct_booking) setDirectBooking(data.direct_booking as DirectBookingSettings)
       if (data.assistant_reads) Object.assign(assistantReadsRef.current, data.assistant_reads)
     } catch {
@@ -4532,6 +4539,7 @@ export default function TransactionsPage() {
     onSelectAccount: handlePickAccount,
   }
   const templatePickerSalaryPayout = templatePickerTransaction ? salaryPayoutFor(templatePickerTransaction) : undefined
+  const templatePickerSalaryToBook = templatePickerTransaction ? salaryRunToBookFor(templatePickerTransaction) : undefined
   // "Matcha mot befintlig verifikation" on a row a salary run pays out opens
   // with the run's verifikat picked, whichever door opened it.
   const matchVoucherSalaryPayout = matchVoucherTx ? salaryPayoutFor(matchVoucherTx) : undefined
@@ -4552,6 +4560,11 @@ export default function TransactionsPage() {
                 }}
               >
                 {t('dialog_match_salary_run', { period: templatePickerSalaryPayout.period })}
+              </button>
+            )}
+            {templatePickerSalaryToBook && (
+              <button type="button" className={QUIET_LINK_CLASS} onClick={() => openSalaryRun(templatePickerSalaryToBook)}>
+                {t('dialog_book_salary_run', { period: templatePickerSalaryToBook.period })}
               </button>
             )}
             <button type="button" className={QUIET_LINK_CLASS} onClick={handleManualBooking}>
@@ -4948,6 +4961,8 @@ export default function TransactionsPage() {
                         onBookProposal={bookProposal}
                         onOpenBookingScreen={bookingScreen ? openRowOnBookingScreen : undefined}
                         salaryRunPeriod={salaryPayoutFor(item.data)?.period ?? null}
+                        salaryRunToBook={salaryRunToBookFor(item.data) ?? null}
+                        onOpenSalaryRun={openSalaryRun}
                         giroCounterparty={giroCounterpartyFor(item.data)}
                       />
                     ) : (
