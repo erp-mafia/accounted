@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createTranslator } from 'next-intl'
 import sv from '@/messages/sv.json'
 import en from '@/messages/en.json'
-import { filingGapList, filingGaps, KU20_GAP_KEYS, KU31_GAP_KEYS, type FilingIssue } from '../filing-gaps'
+import { filingGapList, filingGaps, KU20_GAP_KEYS, KU20_PARTICULARS_CODES, KU31_GAP_KEYS, type FilingIssue } from '../filing-gaps'
 
 const issue = (code: string, message_sv = `${code} text.`, party_id?: string): FilingIssue => ({ code, message_sv, ...(party_id ? { party_id } : {}) })
 
@@ -71,6 +71,17 @@ describe('the KU31 and KU20 attention sentence', () => {
     }
     for (const lead of namespace === 'bolaget_capital' ? ['ku31_blocked'] : ['ku20_blocked', 'ku20_check']) {
       expect(messages[namespace][lead], lead).toMatch(/\{list\}\.$/)
+    }
+  })
+})
+
+describe('KU20_PARTICULARS_CODES', () => {
+  it("holds the codes about one recipient's own particulars, which the recipient's row completes, and no figure", () => {
+    for (const code of ['KU20_PERSONNUMMER_MISSING', 'KU20_NAME_ABROAD_MISSING', 'KU20_ADDRESS_ABROAD_MISSING', 'KU20_COUNTRY_INVALID', 'KU20_TIN_MISSING', 'KU20_TIN_COUNTRY_MISSING', 'KU20_PERSON_DETAILS_MISSING']) {
+      expect(KU20_PARTICULARS_CODES.has(code)).toBe(true)
+    }
+    for (const code of ['KU20_WITHHOLDING_EXPECTED', 'KU20_CONTACT_MISSING', 'KU20_FAMANS_UNKNOWN', 'KU20_NO_RECIPIENTS']) {
+      expect(KU20_PARTICULARS_CODES.has(code)).toBe(false)
     }
   })
 })

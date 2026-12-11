@@ -13,11 +13,13 @@ import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-import { Dialog, DialogConsequence, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { SlideOver, SlideOverBody, SlideOverContent, SlideOverFooter, SlideOverHeader } from '@/components/ui/slide-over'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { PHONE_HIDDEN, ROW_ACTIONS_TD, SUM_ROW_CLASS, pct } from './register-table'
+import { FooterNote } from './footer-note'
+import { PersonDetailsDialog } from './PersonDetailsDialog'
 import {
   COUNTED_KINDS,
   COUNTERPARTY_KINDS,
@@ -45,7 +47,6 @@ import { useCompany } from '@/contexts/CompanyContext'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { parseAmountInput, parseDecimalInput } from '@/lib/money'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { getCountryOptions } from '@/lib/vat/country-codes'
 import { HOLDER_KINDS, HOLDING_KINDS, SHARE_EVENT_KINDS, TRANSFER_REASONS, type ShareEventKind } from '@/lib/bolaget/types'
 import type { ShareEventView, ShareRegisterView } from '@/lib/bolaget/view'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -74,7 +75,7 @@ interface PageData {
 }
 
 /** The dialog a failed action belongs to: its sentence is shown in that dialog's footer, where the person is. */
-type DialogName = 'event' | 'person' | 'class' | 'capital' | 'avstamning' | 'setup'
+type DialogName = 'event' | 'class' | 'capital' | 'avstamning' | 'setup'
 
 /** What the register holds when its setup is about to be completed (the dry run of POST /api/bolaget/share-register/setup). */
 interface SetupPreview {
@@ -104,19 +105,6 @@ function FieldNote({ error, help }: { error?: string | undefined; help?: string 
     )
   }
   return help ? <p className="text-[12px] leading-4 text-muted-foreground">{help}</p> : null
-}
-
-/** A dialog footer's left side: the sentence of a failed action, or else what the primary will do. */
-function FooterNote({ failure, children }: { failure: string | null; children?: React.ReactNode }) {
-  if (failure) {
-    return (
-      // data-ph-mask: a refusal can name a person.
-      <DialogConsequence role="alert" className="text-destructive" data-ph-mask="">
-        {failure}
-      </DialogConsequence>
-    )
-  }
-  return children ? <DialogConsequence>{children}</DialogConsequence> : null
 }
 
 /**
@@ -252,7 +240,8 @@ export function ShareRegister() {
   const [preview, setPreview] = useState<{ body: Record<string, unknown>; data: EventPreview } | null>(null)
   const [failure, setFailure] = useState<{ where: DialogName; text: string } | null>(null)
   const [busy, setBusy] = useState(false)
-  const [person, setPerson] = useState<(FormState & { party_id: string; name: string }) | null>(null)
+  // The holder whose name, identity and address are being edited (PersonDetailsDialog).
+  const [person, setPerson] = useState<Person | null>(null)
   const [classForm, setClassForm] = useState<(FormState & { share_class_id?: string }) | null>(null)
   // A change of votes per share waiting to be confirmed, with the holders whose share of the votes it moves.
   const [votesConfirm, setVotesConfirm] = useState<{ code: string; before: number; after: number; shares: VoteShare[] } | null>(null)
@@ -297,7 +286,6 @@ export function ShareRegister() {
   const classes = register?.classes ?? []
   const events = data?.events ?? []
   const eventsById = useMemo(() => new Map((data?.events ?? []).map((e) => [e.share_register_event_id, e])), [data])
-  const countryOptions = useMemo(() => getCountryOptions(locale), [locale])
   const today = todayIsoStockholm()
 
   // Today's share total, whatever "Per datum" shows (the reconciliation is always made against today).
@@ -435,72 +423,19 @@ export function ShareRegister() {
   }
 
   function openPerson(partyId: string, name: string) {
-    const p = personById.get(partyId)
-    setFailure(null)
-    setPerson({
-      party_id: partyId,
-      name,
-      new_name: name,
-      org_number: p?.org_number ?? '',
-      org_number_on_file: p?.org_number ?? '',
-      kind: p?.kind ?? 'person',
-      personnummer: '',
-      birth_date: p?.birth_date ?? '',
-      foreign_id: '',
-      address_line1: p?.address?.line1 ?? '',
-      address_line2: p?.address?.line2 ?? '',
-      postal_code: p?.address?.postal_code ?? '',
-      city: p?.address?.city ?? '',
-      country: p?.address?.country ?? '',
-      email: p?.email ?? '',
-      masked: p?.personnummer_masked ?? '',
-      foreign_masked: p?.foreign_id_masked ?? '',
-      tin: '',
-      tin_masked: p?.tin_masked ?? '',
-      tin_country: p?.tin_country ?? '',
-      tin_country_on_file: p?.tin_country ?? '',
-    })
-  }
-
-  async function savePerson() {
-    if (!person) return
-    const newName = person.new_name.trim()
-    if (!newName) {
-      setFailure({ where: 'person', text: t('person_name_required') })
-      return
-    }
-    setFailure(null)
-    setBusy(true)
-    try {
-      const payload: Record<string, unknown> = {
-        // Sent only when changed: a change is entered in the aktiebok as a note.
-        ...(newName !== person.name ? { name: newName } : {}),
-        ...(person.kind === 'company' && person.org_number.trim() !== person.org_number_on_file ? { org_number: person.org_number.trim() || null } : {}),
-        address_line1: person.address_line1,
-        address_line2: person.address_line2,
-        postal_code: person.postal_code,
-        city: person.city,
-        country: person.country || null,
-        email: person.email,
-      }
-      if (person.personnummer.trim()) payload.personnummer = person.personnummer.trim()
-      if (person.birth_date) payload.birth_date = person.birth_date
-      if (person.foreign_id.trim()) payload.foreign_id = person.foreign_id.trim()
-      // The TIN is typed afresh like the personnummer; its country goes with it, or alone when changed.
-      if (person.tin.trim()) payload.tin = person.tin.trim()
-      if (person.tin.trim() || person.tin_country !== person.tin_country_on_file) payload.tin_country = person.tin_country || null
-      const res = await fetch(`/api/bolaget/people/${person.party_id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
-      const body = await res.json().catch(() => ({}))
-      if (!res.ok) return refusal('person', body, t('person_failed'))
-      toast({ title: t('person_saved') })
-      setPerson(null)
-      await load(asOf)
-    } catch {
-      // No answer: said in the dialog, with what was typed still in it.
-      setFailure({ where: 'person', text: t('unreachable_save') })
-    } finally {
-      setBusy(false)
-    }
+    setPerson(
+      personById.get(partyId) ?? {
+        party_id: partyId,
+        name,
+        kind: 'person',
+        org_number: null,
+        personnummer_masked: null,
+        foreign_id_masked: null,
+        birth_date: null,
+        address: null,
+        email: null,
+      },
+    )
   }
 
   function openClass(form: FormState & { share_class_id?: string }) {
@@ -740,8 +675,6 @@ export function ShareRegister() {
   )
   // The drawer waits for today's register like an entry does; when that read failed it says so where the person is.
   const classFailure = failureIn('class') ?? (classForm && !registerIsToday && loadFailed ? t('load_failed') : null)
-  // A country on file that the picker does not offer stays choosable, so opening the dialog never changes it.
-  const storedCountry = person ? personById.get(person.party_id)?.address?.country ?? '' : ''
 
   /** Who an entry is for: somebody picked from the registers, or a new name with its kind. Nobody is preselected. */
   const partyPicker = (form: FormState, which: 'to' | 'counter', label: string) => {
@@ -1463,134 +1396,8 @@ export function ShareRegister() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={Boolean(person)} onOpenChange={(open) => (open || busy ? null : setPerson(null))}>
-        <DialogContent size="form">
-          <DialogHeader>
-            <DialogTitle data-ph-mask="">{person?.name ?? ''}</DialogTitle>
-          </DialogHeader>
-          {person && (
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className={cn('space-y-1', person.kind === 'company' ? '' : 'sm:col-span-2')}>
-                <Label htmlFor="sr-new_name">{t('field_name')}</Label>
-                <Input {...field(person, setPerson as (s: FormState) => void, 'new_name')} maxLength={200} data-ph-mask="" />
-              </div>
-              {person.kind === 'company' && (
-                <div className="space-y-1">
-                  <Label htmlFor="sr-org_number">{t('field_org_number')}</Label>
-                  <Input {...field(person, setPerson as (s: FormState) => void, 'org_number')} maxLength={13} className="tabular-nums" />
-                </div>
-              )}
-              {person.kind === 'person' && (
-                <>
-                  <div className="space-y-1">
-                    <Label htmlFor="sr-personnummer">{t('field_personnummer')}</Label>
-                    <Input
-                      {...field(person, setPerson as (s: FormState) => void, 'personnummer')}
-                      placeholder={person.masked || t('personnummer_placeholder')}
-                      autoComplete="off"
-                      maxLength={13}
-                      className="tabular-nums"
-                      data-ph-mask=""
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="sr-birth_date">{t('field_birth_date')}</Label>
-                    <Input {...field(person, setPerson as (s: FormState) => void, 'birth_date')} type="date" className="tabular-nums" />
-                  </div>
-                </>
-              )}
-              <div className="space-y-1 sm:col-span-2">
-                <Label htmlFor="sr-foreign_id" optional>
-                  {t('field_foreign_id')}
-                </Label>
-                <Input
-                  {...field(person, setPerson as (s: FormState) => void, 'foreign_id')}
-                  placeholder={person.foreign_masked}
-                  autoComplete="off"
-                  maxLength={64}
-                  className="tabular-nums"
-                  data-ph-mask=""
-                />
-              </div>
-              <div className="space-y-1 sm:col-span-2">
-                <Label htmlFor="sr-address_line1">{t('field_address')}</Label>
-                <Input {...field(person, setPerson as (s: FormState) => void, 'address_line1')} maxLength={200} data-ph-mask="" />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="sr-postal_code">{t('field_postal_code')}</Label>
-                <Input {...field(person, setPerson as (s: FormState) => void, 'postal_code')} maxLength={20} className="tabular-nums" />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="sr-city">{t('field_city')}</Label>
-                <Input {...field(person, setPerson as (s: FormState) => void, 'city')} maxLength={100} />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="sr-country">{t('field_country')}</Label>
-                {/* A country is stored as its two-letter code: picked by name, never typed ("Sverige" became "SV"). */}
-                <SettingsSelect {...field(person, setPerson as (s: FormState) => void, 'country')}>
-                  <option value="">{t('country_none')}</option>
-                  {storedCountry && !countryOptions.some((option) => option.code === storedCountry) && <option value={storedCountry}>{storedCountry}</option>}
-                  {countryOptions.map((option) => (
-                    <option key={option.code} value={option.code}>
-                      {locale === 'en' ? option.nameEn : option.name}
-                    </option>
-                  ))}
-                </SettingsSelect>
-              </div>
-              {/* A person living abroad: the kontrolluppgift states the foreign TIN and its country (fields 252 and 076). */}
-              {person.kind === 'person' && ((person.country && person.country !== 'SE') || person.tin_masked) && (
-                <>
-                  <div className="space-y-1">
-                    <Label htmlFor="sr-tin" optional>
-                      {t('field_tin')}
-                    </Label>
-                    <Input
-                      {...field(person, setPerson as (s: FormState) => void, 'tin')}
-                      placeholder={person.tin_masked}
-                      autoComplete="off"
-                      maxLength={20}
-                      className="tabular-nums"
-                      data-ph-mask=""
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="sr-tin_country">{t('field_tin_country')}</Label>
-                    <SettingsSelect {...field(person, setPerson as (s: FormState) => void, 'tin_country')}>
-                      <option value="">{t('country_none')}</option>
-                      {person.tin_country_on_file && !countryOptions.some((option) => option.code === person.tin_country_on_file) && (
-                        <option value={person.tin_country_on_file}>{person.tin_country_on_file}</option>
-                      )}
-                      {countryOptions.map((option) => (
-                        <option key={option.code} value={option.code}>
-                          {locale === 'en' ? option.nameEn : option.name}
-                        </option>
-                      ))}
-                    </SettingsSelect>
-                  </div>
-                  <p className="text-xs text-muted-foreground sm:col-span-2">{t('tin_hint')}</p>
-                </>
-              )}
-              <div className="space-y-1">
-                <Label htmlFor="sr-email">{t('field_email')}</Label>
-                <Input {...field(person, setPerson as (s: FormState) => void, 'email')} type="email" maxLength={254} data-ph-mask="" />
-              </div>
-              <p className="text-xs text-muted-foreground sm:col-span-2">{t('person_hint')}</p>
-            </div>
-          )}
-          <DialogFooter>
-            {/* A changed name or organisationsnummer is entered in the aktiebok by the database: said before the save. */}
-            <FooterNote failure={failureIn('person')}>
-              {person && (person.new_name.trim() !== person.name || (person.kind === 'company' && person.org_number.trim() !== person.org_number_on_file)) ? t('person_name_consequence') : null}
-            </FooterNote>
-            <Button variant="ghost" onClick={() => setPerson(null)} disabled={busy}>
-              {t('cancel')}
-            </Button>
-            <Button onClick={() => void savePerson()} loading={busy}>
-              {t('save')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* Every holder the aktiebok names: a changed name is entered in it as a note. */}
+      <PersonDetailsDialog person={person} hint={t('person_hint')} nameChangeNoted onClose={() => setPerson(null)} onSaved={() => load(asOf)} />
 
       {/* A share class is a small record: added and changed in a drawer over the register (V7 creation forms). */}
       <SlideOver open={Boolean(classForm)} onOpenChange={(open) => (open || busy ? null : setClassForm(null))}>

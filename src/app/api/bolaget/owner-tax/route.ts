@@ -5,6 +5,7 @@ import { bolagetGateResponse, callerIsCompanyAdmin, operationContext } from '@/l
 import { loadK10Year } from '@/lib/bolaget/owner-tax/k10'
 import { ku20StatusForMember, loadKu20Status } from '@/lib/bolaget/owner-tax/ku20'
 import { loadBoardLoansNote, loadOwnerLoansView, specialList } from '@/lib/bolaget/owner-tax/loans-view'
+import { loadRegisterParties } from '@/lib/bolaget/people'
 import { readIncomeYear } from './year'
 
 /** The räkenskapsår that ends in the year (its first day and balance day), else the calendar year. */
@@ -30,6 +31,11 @@ async function fiscalYearEndingIn(ctx: Parameters<typeof operationContext>[0], y
  * KU20 (an owner or admin: the file carries personnummer). Names and masked
  * identities only; where a KU20 recipient lives goes to an owner or admin
  * only (ku20StatusForMember), like the address in the share register.
+ *
+ * ku20_people: each KU20 recipient's name, masked identity, postal address
+ * and masked foreign TIN, for an owner or admin only (empty for others), so
+ * the page completes the particulars of every lender, also one the aktiebok
+ * does not name.
  */
 export const GET = withRouteContext('bolaget.owner_tax_get', async (request, ctx) => {
   const gate = await bolagetGateResponse(ctx)
@@ -45,7 +51,17 @@ export const GET = withRouteContext('bolaget.owner_tax_get', async (request, ctx
     loadBoardLoansNote(op, fiscalYear.end, fiscalYear.start),
     callerIsCompanyAdmin(ctx.supabase, ctx.user.id, ctx.companyId),
   ])
+  const ku20People = isAdmin ? [...(await loadRegisterParties(ctx.companyId, ku20.recipients.map((r) => r.party_id))).values()] : []
   return NextResponse.json({
-    data: { year, k10, loans, special_list: specialList(loans, year), ku20: isAdmin ? ku20 : ku20StatusForMember(ku20), board_note: boardNote, can_download_ku20: isAdmin },
+    data: {
+      year,
+      k10,
+      loans,
+      special_list: specialList(loans, year),
+      ku20: isAdmin ? ku20 : ku20StatusForMember(ku20),
+      ku20_people: ku20People,
+      board_note: boardNote,
+      can_download_ku20: isAdmin,
+    },
   })
 })
