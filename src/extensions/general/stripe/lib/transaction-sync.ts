@@ -217,7 +217,7 @@ export const STRIPE_HISTORY_TOO_LARGE_MESSAGE =
 const DEADLINE_PAGE_OPTIONS = { timeout: 25_000, maxNetworkRetries: 1 } as const
 
 /** A Stripe call's options: bounded by DEADLINE_PAGE_OPTIONS under a deadline. */
-export function withDeadlineBounds(requestOptions: Stripe.RequestOptions, deadlineMs: number | undefined): Stripe.RequestOptions {
+function withDeadlineBounds(requestOptions: Stripe.RequestOptions, deadlineMs: number | undefined): Stripe.RequestOptions {
   return deadlineMs === undefined ? requestOptions : { ...requestOptions, ...DEADLINE_PAGE_OPTIONS }
 }
 /**

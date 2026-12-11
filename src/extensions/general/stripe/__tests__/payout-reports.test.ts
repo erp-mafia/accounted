@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type Stripe from 'stripe'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
-vi.mock('@/lib/core/documents/document-service', () => ({ uploadDocument: vi.fn() }))
+vi.mock('@/lib/core/documents/document-service', () => ({ deleteDocument: vi.fn(), uploadDocument: vi.fn() }))
 vi.mock('@/lib/entitlements/has-capability', () => ({ hasCapability: vi.fn() }))
 vi.mock('@/lib/transactions/inbox-underlag', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/transactions/inbox-underlag')>()
@@ -11,7 +11,7 @@ vi.mock('@/lib/transactions/inbox-underlag', async (importOriginal) => {
 // The PDF itself is payout-report.test.ts's.
 vi.mock('@/lib/webshop-orders/payout-report-underlag', () => ({ renderPayoutReportPdf: vi.fn() }))
 
-import { uploadDocument } from '@/lib/core/documents/document-service'
+import { deleteDocument, uploadDocument } from '@/lib/core/documents/document-service'
 import { hasCapability } from '@/lib/entitlements/has-capability'
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
 import { createLogger } from '@/lib/logger'
@@ -94,7 +94,7 @@ async function run(rows: Row[], tables: Record<string, Row[]> = {}, deadlineMs =
       ...tables,
     },
     [],
-    { answerWrite: () => ({ data: pinAnswer }) },
+    { answerWrite: () => pinAnswer },
   )
   await archiveStripePayoutReports(supabase as unknown as SupabaseClient, stripe, deadlineMs, log)
   const onRows = calls.filter((call) => call.table === 'transactions').map(({ method, args }) => [method, ...args])
@@ -103,8 +103,8 @@ async function run(rows: Row[], tables: Record<string, Row[]> = {}, deadlineMs =
   )
 }
 
-/** The rows the database answers a pin with: none when the row holds a document by then. */
-let pinAnswer: Row[]
+/** What the database answers a pin with: no row when the row holds a document by then. */
+let pinAnswer: { data: Row[] | null; error?: { message: string } }
 
 /** A posted verifikat in an open period. */
 function entry(id: string, overrides: Row = {}): Row {
@@ -122,7 +122,7 @@ function pin(rowId: string): unknown[][] {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  pinAnswer = [{ id: 'row-1' }]
+  pinAnswer = { data: [{ id: 'row-1' }] }
   vi.mocked(hasCapability).mockResolvedValue(true)
   vi.mocked(uploadDocument).mockResolvedValue({ id: 'doc-1' } as Awaited<ReturnType<typeof uploadDocument>>)
   vi.mocked(renderPayoutReportPdf).mockResolvedValue(new ArrayBuffer(8))
@@ -185,6 +185,7 @@ describe('archiveStripePayoutReports', () => {
   it.each([
     ['the company made itself', { automatic: false, reconciliation_status: 'not_applicable' }],
     ['Stripe has not reconciled yet', { reconciliation_status: 'in_progress' }],
+    ['still on its way to the bank', { status: 'in_transit' }],
     ['that failed', { status: 'failed' }],
     ['that was cancelled', { status: 'canceled' }],
     ['in a currency not stated in hundredths', { currency: 'jpy' }],
@@ -285,10 +286,18 @@ describe('archiveStripePayoutReports', () => {
   })
 
   it('leaves a row that got a document of its own meanwhile', async () => {
-    pinAnswer = []
+    pinAnswer = { data: [] }
     await run([payoutRow(1)])
     expect(uploadDocument).toHaveBeenCalledTimes(1)
+    expect(deleteDocument).not.toHaveBeenCalled()
     expect(error).not.toHaveBeenCalled()
+  })
+
+  it('takes a report it could not pin out of the archive again, so that the next night tries it', async () => {
+    pinAnswer = { data: null, error: { message: 'db boom' } }
+    await run([payoutRow(1)])
+    expect(vi.mocked(deleteDocument).mock.calls.map((call) => call.slice(1))).toEqual([['company-1', 'doc-1']])
+    expect(error).toHaveBeenCalledTimes(1)
   })
 
   it('gives up on a payout too large to list in time, and goes on to the next', async () => {
@@ -303,6 +312,12 @@ describe('archiveStripePayoutReports', () => {
 
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not be listed in time'), expect.objectContaining({ payoutId: 'po_1' }))
     expect(pins).toEqual([pin('row-2')])
+  })
+
+  it('gives a slow answer from Stripe no longer than the payout has', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    await run([payoutRow(1)])
+    expect(balanceTransactionsList.mock.calls[0][1]).toEqual({ stripeAccount: 'acct_1', timeout: 10_000, maxNetworkRetries: 0 })
   })
 
   it('stops at the deadline', async () => {
@@ -339,6 +354,17 @@ describe('a report that waits for its verifikat', () => {
     expect(vi.mocked(propagateUnderlagForBookedTransaction).mock.calls.map((call) => call.slice(1))).toEqual([
       ['company-1', 'row-1', 'je-1'],
     ])
+  })
+
+  it('waits for the next night when the time is up', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    payoutsList.mockImplementation(async () => {
+      vi.setSystemTime(Date.now() + 61_000)
+      return { data: [], has_more: false }
+    })
+    await run([reported(1), payoutRow(2, { amount: -492 })], { document_attachments: [report(1)] })
+    expect(payoutsList).toHaveBeenCalledTimes(1)
+    expect(propagateUnderlagForBookedTransaction).not.toHaveBeenCalled()
   })
 
   it('goes onto the verifikat a bulk booking linked the row to', async () => {

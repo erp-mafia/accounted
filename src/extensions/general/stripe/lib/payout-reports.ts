@@ -1,6 +1,6 @@
 import type Stripe from 'stripe'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { uploadDocument } from '@/lib/core/documents/document-service'
+import { deleteDocument, uploadDocument } from '@/lib/core/documents/document-service'
 import { addDaysIso, stockholmWallTimeToUtc, todayIsoStockholm } from '@/lib/dates/iso'
 import { hasCapability } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
@@ -21,7 +21,6 @@ import {
   STRIPE_IMPORT_SOURCE,
   stripeAmountsInHundredths,
   stripeExternalId,
-  withDeadlineBounds,
   type BalanceTxnLike,
 } from './transaction-sync'
 
@@ -48,7 +47,7 @@ import {
  * Left without a report, as before:
  * - a payout the company made itself (manual or instant): Stripe cannot say
  *   which transactions are in it;
- * - a payout that failed or was cancelled;
+ * - a payout that has not gone through: on its way, failed or cancelled;
  * - a row whose verifikat already has underlag, or sits in a closed or locked
  *   period;
  * - a row whose report was archived once and taken off it by a person.
@@ -83,14 +82,21 @@ interface PayoutAmountRow {
   currency: string
 }
 
-/** Every item of a paged Stripe list; null when the deadline came before its end. */
+/**
+ * Every item of a paged Stripe list; null when the deadline came before its
+ * end. A page gets the time that is left and no retry, so a slow answer ends
+ * at the deadline too: it throws, and the next night tries again.
+ */
 async function listAll<T extends { id: string }>(
-  fetchPage: (startingAfter: string | undefined) => Promise<{ data: T[]; has_more: boolean }>,
+  fetchPage: (
+    startingAfter: string | undefined,
+    bounds: Pick<Stripe.RequestOptions, 'timeout' | 'maxNetworkRetries'>,
+  ) => Promise<{ data: T[]; has_more: boolean }>,
   deadlineMs: number,
 ): Promise<T[] | null> {
   const items: T[] = []
-  while (Date.now() < deadlineMs) {
-    const { data, has_more: hasMore } = await fetchPage(items.at(-1)?.id)
+  for (let leftMs = deadlineMs - Date.now(); leftMs > 0; leftMs = deadlineMs - Date.now()) {
+    const { data, has_more: hasMore } = await fetchPage(items.at(-1)?.id, { timeout: leftMs, maxNetworkRetries: 0 })
     items.push(...data)
     if (!hasMore || data.length === 0) return items
   }
@@ -171,13 +177,12 @@ async function rowsWithoutReport(supabase: SupabaseClient, connection: StripeCon
   })
 }
 
-/** Whether Stripe can say what the payout is made of, and it went through. */
+/** Whether Stripe can say what the payout is made of, and it went through: one still on its way can fail. */
 function hasReport(payout: Stripe.Payout): boolean {
   return (
     payout.automatic
     && payout.reconciliation_status === 'completed'
-    && payout.status !== 'failed'
-    && payout.status !== 'canceled'
+    && payout.status === 'paid'
     && stripeAmountsInHundredths(payout.currency)
   )
 }
@@ -242,7 +247,11 @@ async function archiveReport(
     .eq('company_id', companyId)
     .is('document_id', null)
     .select('id')
-  if (pinError) throw new Error(`report ${document.id} could not be pinned: ${pinError.message}`)
+  if (pinError) {
+    // Left in the archive it would read as one a person took off the row (above), and never be tried again.
+    await deleteDocument(supabase, companyId, document.id)
+    throw new Error(`report ${document.id} could not be pinned: ${pinError.message}`)
+  }
   return (pinned ?? []).length > 0
 }
 
@@ -326,16 +335,16 @@ async function archiveForConnection(
   if (rows.length === 0) return 0
   if (!(await hasCapability(supabase, connection.company_id, CAPABILITY.stripe_payments))) return 0
 
-  const options = withDeadlineBounds(connectedAccountOptions(connection.stripe_account_id!), deadlineMs)
+  const options = connectedAccountOptions(connection.stripe_account_id!)
   // A row is dated on the Swedish day of the payout's balance transaction,
   // which Stripe makes when it makes the payout: two days' margin.
   const oldest = rows.reduce((day, row) => (row.date < day ? row.date : day), rows[0].date)
   const since = Math.floor(stockholmWallTimeToUtc(addDaysIso(oldest, -2), '00:00').getTime() / 1000)
   const payouts = await listAll<Stripe.Payout>(
-    (startingAfter) =>
+    (startingAfter, bounds) =>
       stripe.payouts.list(
         { created: { gte: since }, limit: PAGE_SIZE, ...(startingAfter ? { starting_after: startingAfter } : {}) },
-        options,
+        { ...options, ...bounds },
       ),
     deadlineMs,
   )
@@ -361,7 +370,7 @@ async function archiveForConnection(
     const payoutDeadlineMs = Math.min(deadlineMs, Date.now() + PAYOUT_SHARE_MS)
     const listTxns = () =>
       listAll<BalanceTxnLike>(
-        (startingAfter) =>
+        (startingAfter, bounds) =>
           stripe.balanceTransactions.list(
             {
               payout: payout.id,
@@ -369,7 +378,7 @@ async function archiveForConnection(
               expand: ['data.source'],
               ...(startingAfter ? { starting_after: startingAfter } : {}),
             },
-            options,
+            { ...options, ...bounds },
           ),
         payoutDeadlineMs,
       )
@@ -424,7 +433,7 @@ export async function archiveStripePayoutReports(
           Math.min(deadlineMs, Date.now() + CONNECTION_SHARE_MS),
           log,
         )
-        await carryOntoVerifikat(supabase, connection.company_id)
+        if (Date.now() < deadlineMs) await carryOntoVerifikat(supabase, connection.company_id)
       } catch (err) {
         log.error('stripe payout reports failed for connection', err as Error, {
           connectionId: connection.id,
