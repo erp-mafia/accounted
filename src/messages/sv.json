@@ -14132,6 +14132,8 @@
     "vat_year_after_decisions_differs": "Perioden omfattar hela räkenskapsåret, fast Skatteverket har beslutat dess perioder till och med {lastEnd} var för sig. Beslutet för perioden som slutar {end} ({decided}) stämmer inte med bokföringen från {start} ({books}), så perioden har inte kortats.",
     "step_of": "Steg {current} av {total}",
     "vat_filing_prompt": "Har du lämnat in deklarationen på skatteverket.se eller på annat sätt? Markera perioden som inlämnad så öppnar sidan nästa period automatiskt.",
+    "vat_filing_api_draft_editable": "Ett utkast som har lästs in till Eget utrymme kan ändras i Skatteverkets e-tjänst Lämna momsdeklaration, som du når genom att logga in med e-legitimation på Skatteverkets Mina sidor.",
+    "vat_filing_api_audit_log": "Skatteverket auditloggar de förfrågningar som kommer in via API:et och gallrar loggarna enligt Skatteverkets gällande tillämpningsbeslut. Auditloggarna används av Skatteverket för att förebygga och utreda säkerhetsincidenter samt otillbörlig användning.",
     "vat_settings_load_failed": "Kunde inte hämta skatteinställningarna",
     "vat_filing_mark": "Markera som inlämnad",
     "vat_filing_unmark": "Ångra markeringen",
