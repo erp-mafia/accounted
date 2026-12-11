@@ -20199,6 +20199,9 @@
     "kvittens_label": "receipt",
     "earlier_filing_only": "Skatteverket has an earlier declaration on file for the period, but not the one locked for signing. It is filed only when it is signed with BankID."
   },
+  "skv_kontroll": {
+    "warnings_only": "Skatteverket found no errors. The warnings below are reasonableness checks: the figures need not be wrong and the declaration can still be signed, but review them before you file."
+  },
   "skatteverket_ombud": {
     "appoint": "Appoint {appName} as the company's ombud at Skatteverket",
     "appoint_hint": "Skatteverket's e-service opens with the company and {appName} pre-selected. The company's authorized signatories (the owner, for an enskild firma) sign with BankID on its behalf. Then come back here.",
