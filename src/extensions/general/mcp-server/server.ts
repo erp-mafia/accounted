@@ -479,6 +479,7 @@ import {
   isOptionalCompanyTool,
   isScopedTool,
   listAccessibleCompanies,
+  listPendingOperationCompanies,
   noCompanyYetError,
   parseCompanyPin,
   parseScopeArgument,
@@ -30971,10 +30972,12 @@ export const tools: McpTool[] = [
       const keyScopes = Array.isArray(args.__keyScopes) ? (args.__keyScopes as ApiKeyScope[]) : undefined
       const approveFlag = keyScopes ? { can_approve: hasScope(keyScopes, 'pending_operations:approve') } : {}
 
-      // Cross-company listing is bounded to the caller's memberships (the
-      // service role sees everything, so the filter is the authorization).
+      // Cross-company listing is bounded to the caller's memberships where
+      // the role reads pending operations (the service role sees everything,
+      // so the filter is the authorization): a company outside them is not
+      // read, so none of its proposals is listed.
       const accessible = acrossCompanies
-        ? await listAccessibleCompanies(supabase, userId, effectiveCompanyRestriction(actor))
+        ? await listPendingOperationCompanies(supabase, userId, effectiveCompanyRestriction(actor))
         : []
       const accessibleIds = accessible.map((company) => company.company_id)
       const namesById = new Map(accessible.map((company) => [company.company_id, company.name]))
@@ -31158,16 +31161,17 @@ export const tools: McpTool[] = [
         // The service role reads every company, so the companies the read
         // names are the authorization: the pin when the connection has one,
         // else the key's allowlist, and of those only the person's live
-        // memberships, as gnubok_list_pending_operations lists a batch. A
-        // member in any other company is not read, so it is neither committed
-        // nor named, and nothing in the answer counts it.
+        // memberships whose role reads pending operations, as
+        // gnubok_list_pending_operations lists a batch. A member in any other
+        // company is not read, so it is neither committed nor named, and
+        // nothing in the answer counts it.
         const reach = effectiveCompanyRestriction(actor)
         // A failed membership read is not "no company in reach": answered as
         // retryable before the batch is read, so it names nothing and leaves
         // every member pending for the next try.
         let reachable: string[]
         try {
-          reachable = (await listAccessibleCompanies(supabase, userId, reach, { throwOnFailure: true })).map(
+          reachable = (await listPendingOperationCompanies(supabase, userId, reach, { throwOnFailure: true })).map(
             (company) => company.company_id,
           )
         } catch (err) {
@@ -33626,13 +33630,18 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
           // company: route there when the caller did not name one, so the
           // company_id never has to be repeated on the approval. Not under a
           // pin: the company is the pin, and an operation staged elsewhere
-          // is simply not found there.
+          // is simply not found there. Only to a company whose pending
+          // operations the caller reaches: an operation anywhere else runs
+          // for the default company like an unknown id, and is not found
+          // there, so the answer tells nothing about where it lives. One this
+          // connection staged goes to its company whatever the role, so the
+          // role gate there explains the refusal (resolveOperationCompanyId).
           let requestedCompanyId = extracted.requestedCompanyId
           if (requestedCompanyId === undefined && !pinnedCompanyId && isOperationScopedTool(toolName)) {
             // operation_ids approves several of one company: the first names it.
             const namedOperation =
               toolArgs.operation_id ?? (Array.isArray(toolArgs.operation_ids) ? toolArgs.operation_ids[0] : undefined)
-            const fromRow = await resolveOperationCompanyId(supabase, namedOperation)
+            const fromRow = await resolveOperationCompanyId(supabase, namedOperation, { userId, allowedCompanyIds, apiKeyId })
             if (fromRow) {
               requestedCompanyId = fromRow
               companySelection = 'operation'
@@ -33723,7 +33732,8 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
       // companies, names the company it looked in and the others (crm#1953):
       // one answer for the synchronous call and the task below. Not for an
       // approval or rejection that named no company: the dispatcher already
-      // looked the operation up across companies, so no other one holds it.
+      // looked the operation up across the companies whose pending
+      // operations it reaches, so no other one in reach holds it.
       const withOtherCompanies = (refusal: ReturnType<typeof toToolError>) =>
         withOtherCompanyCandidates(refusal, {
           supabase,

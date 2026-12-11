@@ -1,5 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { roleAllowsScope } from '@/lib/auth/invoicer-role'
+// Pure data module: the scope each tool requires, as the dispatcher reads it.
+import { TOOL_SCOPE_MAP } from '@/lib/auth/scope-catalog'
 import { createLogger } from '@/lib/logger'
+import { resolveMcpCompanyContext } from './company-routing'
 
 const log = createLogger('mcp-server/tasks')
 
@@ -116,11 +120,16 @@ export async function createMcpTask(
 }
 
 /**
- * Who reads or cancels a task: the connection that created it. That is the
- * person and the key that started it (mcp_tasks.api_key_id; an OAuth refresh
- * keeps the key's id), and under a pin or an allowlist only a task of a
- * company the connection reaches. A task's result is whatever the tool
- * returned for its company, so another connection's task, the same person's
+ * Who reads or cancels a task: the connection that created it, while it still
+ * reaches the task's company. That is the person and the key that started it
+ * (mcp_tasks.api_key_id; an OAuth refresh keeps the key's id), within the pin
+ * or allowlist the connection has now, and only while the person is a live
+ * member of the task's company, checked as a call to that company is
+ * (resolveMcpCompanyContext: a membership that exists, a company that is not
+ * archived, a seat the multi-user gate does not pause). A task past its
+ * expires_at is gone, whether or not the sweep in createMcpTask has deleted
+ * the row yet. A task's result is whatever the tool returned for its
+ * company, so any other task, another connection's of the same person
  * included, is answered as an unknown one.
  */
 export interface McpTaskOwner {
@@ -131,7 +140,7 @@ export interface McpTaskOwner {
   companies: readonly string[] | null
 }
 
-/** tasks/get: the task as its owner reads it, or null for any other caller and for an unknown id. */
+/** tasks/get: the task as its owner reads it, or null for any other caller and for an unknown or expired id. */
 export async function readOwnMcpTask(
   supabase: SupabaseClient,
   taskId: string,
@@ -144,26 +153,66 @@ export async function readOwnMcpTask(
     .eq('id', taskId)
     .eq('user_id', owner.userId)
     .eq('api_key_id', owner.apiKeyId)
+    .gt('expires_at', new Date().toISOString())
   if (owner.companies) query = query.in('company_id', [...owner.companies])
   const { data } = await query.single()
-  return (data as McpTaskRow | null) ?? null
+  const row = (data as McpTaskRow | null) ?? null
+  if (!row || !(await ownerReachesTaskCompany(supabase, owner, row))) return null
+  return row
 }
 
 /**
  * tasks/cancel: the owner's still-working task becomes cancelled. Any other
- * caller's task is left as it is, and gets the same answer as an unknown id.
+ * caller's task, and one the owner no longer reaches or that has expired, is
+ * left as it is, and gets the same answer as an unknown id.
  */
 export async function cancelOwnMcpTask(supabase: SupabaseClient, taskId: string, owner: McpTaskOwner): Promise<void> {
-  if (!owner.apiKeyId) return
-  let query = supabase
+  const row = await readOwnMcpTask(supabase, taskId, owner)
+  if (!row || !owner.apiKeyId) return
+  await supabase
     .from('mcp_tasks')
     .update({ status: 'cancelled' })
-    .eq('id', taskId)
+    .eq('id', row.id)
     .eq('user_id', owner.userId)
     .eq('api_key_id', owner.apiKeyId)
+    .eq('company_id', row.company_id)
     .eq('status', 'working')
-  if (owner.companies) query = query.in('company_id', [...owner.companies])
-  await query
+    .gt('expires_at', new Date().toISOString())
+}
+
+/**
+ * Does the owner still reach the task's company: a live, unpaused membership
+ * inside the pin or allowlist, whose role may use the task's tool there (the
+ * role's scope rule, roleAllowsScope with the tool's TOOL_SCOPE_MAP scope),
+ * as the dispatcher checks a call to it? A role that could not start the
+ * task now does not read its result either. A refusal and a membership read
+ * that failed both answer no: the task is then answered as an unknown one,
+ * as a failed read of the task itself is.
+ */
+async function ownerReachesTaskCompany(
+  supabase: SupabaseClient,
+  owner: McpTaskOwner,
+  row: McpTaskRow
+): Promise<boolean> {
+  try {
+    const context = await resolveMcpCompanyContext({
+      supabase,
+      userId: owner.userId,
+      defaultCompanyId: null,
+      requestedCompanyId: row.company_id,
+      allowedCompanyIds: owner.companies,
+    })
+    return roleAllowsScope(context.role, TOOL_SCOPE_MAP[row.tool_name])
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code === 'INTERNAL_ERROR') {
+      log.warn('MCP task answered as unknown: the membership in its company could not be read', {
+        taskId: row.id,
+        companyId: row.company_id,
+        reason: error instanceof Error ? error.message : String(error),
+      })
+    }
+    return false
+  }
 }
 
 /**

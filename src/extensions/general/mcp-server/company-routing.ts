@@ -17,6 +17,8 @@ import {
 } from '@/lib/portfolio/scope'
 import type { CompanyRole } from '@/types'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { codedRefusal } from '@/lib/errors/refusal'
+import { toError } from '@/lib/errors/to-error'
 import { createLogger } from '@/lib/logger'
 import { COMPANY_PIN_QUERY_PARAM } from './tool-namespace'
 import { handleAwareInputSchema } from './handle-args'
@@ -142,27 +144,52 @@ export function isOperationScopedTool(toolName: string): boolean {
 }
 
 /**
- * Company of a pending operation, or null when the id is absent, malformed
- * or unknown (the tool itself then answers "not found" for the default
- * company, exactly as before). Never throws: a lookup failure must not turn
- * an approval into a routing error.
+ * Company of a pending operation the caller reaches, or null when the id is
+ * absent, malformed or unknown, or names an operation in a company whose
+ * pending operations the caller does not reach (reachesPendingOperationsOf).
+ * The tool itself then answers "not found" for the default company, so an
+ * operation out of reach is answered exactly as an unknown one: the answer
+ * never tells whether the id exists in a company the caller does not reach.
+ *
+ * An operation this connection staged itself goes to its company whatever
+ * the person's role there (still within the allowlist, a live membership and
+ * an unpaused seat): the caller holds its id already, and the role gate of
+ * that company then explains why approving or withdrawing it is refused,
+ * where "not found" would read as gone and invite staging it again. Staged
+ * by this connection is what the row records and withdraw.ts decides
+ * ownership on: actor_id is the credential that staged it, user_id the
+ * person it acts for.
+ *
+ * A failed read of the operation still routes nothing (the tool then answers
+ * for the default company). A failed read of the membership in its company is
+ * thrown as a retryable TRANSIENT_ERROR: answering "not found" would be wrong
+ * about an operation that exists.
  */
 export async function resolveOperationCompanyId(
   supabase: SupabaseClient,
-  operationId: unknown
+  operationId: unknown,
+  caller: PendingOperationCaller
 ): Promise<string | null> {
   if (typeof operationId !== 'string' || !UUID_PATTERN.test(operationId)) return null
+  let row: { company_id?: unknown; user_id?: unknown; actor_id?: unknown } | null
   try {
     const { data } = await supabase
       .from('pending_operations')
-      .select('company_id')
+      .select('company_id, user_id, actor_id')
       .eq('id', operationId)
       .maybeSingle()
-    const companyId = (data as { company_id?: unknown } | null)?.company_id
-    return typeof companyId === 'string' && UUID_PATTERN.test(companyId) ? companyId : null
+    row = data as typeof row
   } catch {
     return null
   }
+  const companyId = row?.company_id
+  if (typeof companyId !== 'string' || !UUID_PATTERN.test(companyId)) return null
+  const stagedByCaller =
+    typeof caller.apiKeyId === 'string' &&
+    caller.apiKeyId !== '' &&
+    row?.actor_id === caller.apiKeyId &&
+    row?.user_id === caller.userId
+  return (await reachesPendingOperationsOf(supabase, caller, companyId, { anyRole: stagedByCaller })) ? companyId : null
 }
 
 /**
@@ -312,7 +339,8 @@ export function companyEchoPayload(result: unknown, company: CompanyEcho): unkno
 
 /**
  * Companies the caller could have meant, for a NOT_FOUND / FORBIDDEN company
- * answer, and the cross-company pending list: the same set
+ * answer, and (narrowed by role, listPendingOperationCompanies) the
+ * cross-company pending list: the same set
  * gnubok_list_companies returns, reduced to id and name, minus companies the
  * multi-user seat gate pauses for this user (the shared rule,
  * resolveDormantCompanyIds). Best effort: a lookup failure yields an empty
@@ -322,12 +350,19 @@ export function companyEchoPayload(result: unknown, company: CompanyEcho): unkno
  * would read as an answer (the batch approval took a failed read for "nothing
  * left to approve"): the failed membership read is thrown instead. Display
  * names stay best effort either way.
+ *
+ * `roleScope` leaves out the memberships whose role may not use that scope
+ * (roleAllowsScope, lib/auth/invoicer-role.ts), for a caller that reads one
+ * kind of record across companies: the dispatcher's role gate checks only the
+ * company a call runs for, so a read across companies asks the same rule of
+ * every company it names. Without it every membership counts, whatever its
+ * role.
  */
 export async function listAccessibleCompanies(
   supabase: SupabaseClient,
   userId: string,
   allowedCompanyIds?: CompanyAllowlist,
-  options: { throwOnFailure?: boolean } = {}
+  options: { throwOnFailure?: boolean; roleScope?: ApiKeyScope } = {}
 ): Promise<Array<{ company_id: string; name: string }>> {
   try {
     type MembershipRow = {
@@ -347,6 +382,7 @@ export async function listAccessibleCompanies(
       return company &&
         company.archived_at === null &&
         isCompanyAllowed(allowedCompanyIds, company.id) &&
+        (options.roleScope === undefined || roleAllowsScope(membership.role, options.roleScope)) &&
         !dormant.has(membership.company_id)
         ? [company]
         : []
@@ -380,6 +416,82 @@ export async function listAccessibleCompanies(
     if (options.throwOnFailure) throw error
     return []
   }
+}
+
+/**
+ * What a membership's role must allow for its company's pending operations
+ * to be in reach across companies: reading them, the scope of
+ * gnubok_list_pending_operations, asked through the role's one rule
+ * (roleAllowsScope). The invoicing-only role has no pending_operations scope;
+ * a viewer reads them and stays in reach (approving there is refused by the
+ * company's own gate, as before).
+ */
+const PENDING_OPERATIONS_REACH_SCOPE: ApiKeyScope = 'pending_operations:read'
+
+/** Whose reach: the person, the key's allowlist or pin, and the key itself. */
+export interface PendingOperationCaller {
+  userId: string
+  allowedCompanyIds?: CompanyAllowlist
+  /** The connection's credential (pending_operations.actor_id of what it staged); none owns nothing. */
+  apiKeyId?: string | null
+}
+
+/**
+ * The companies whose pending operations this connection reaches across
+ * companies: listAccessibleCompanies (the pin or the key's allowlist, live
+ * memberships, no archived or seat-paused company), and of those only where
+ * the person's role may read pending operations. The cross-company list and
+ * the batch approval read this set, so a proposal in any other company is
+ * never read or named.
+ */
+export function listPendingOperationCompanies(
+  supabase: SupabaseClient,
+  userId: string,
+  allowedCompanyIds?: CompanyAllowlist,
+  options: { throwOnFailure?: boolean } = {}
+): Promise<Array<{ company_id: string; name: string }>> {
+  return listAccessibleCompanies(supabase, userId, allowedCompanyIds, {
+    ...options,
+    roleScope: PENDING_OPERATIONS_REACH_SCOPE,
+  })
+}
+
+/**
+ * listPendingOperationCompanies asked of one company, for routing an
+ * operation id by its company: the gate a call to that company passes
+ * (resolveMcpCompanyContext: the allowlist, a live membership, a seat the
+ * multi-user gate does not pause) and, unless `anyRole` (an operation the
+ * caller staged itself), a role that may read pending operations. Only that
+ * company's membership is read, not every membership with its seat state,
+ * which an approval by id would otherwise pay on every call.
+ *
+ * A refusal answers no. A membership read that failed is logged and thrown as
+ * a retryable TRANSIENT_ERROR: "could not check" is not "no".
+ */
+async function reachesPendingOperationsOf(
+  supabase: SupabaseClient,
+  caller: PendingOperationCaller,
+  companyId: string,
+  options: { anyRole?: boolean } = {}
+): Promise<boolean> {
+  let context: McpCompanyContext
+  try {
+    context = await resolveMcpCompanyContext({
+      supabase,
+      userId: caller.userId,
+      defaultCompanyId: null,
+      requestedCompanyId: companyId,
+      allowedCompanyIds: caller.allowedCompanyIds,
+    })
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code !== 'INTERNAL_ERROR') return false
+    log.error('operation routing: the membership in the operation company could not be read', toError(error), { companyId })
+    throw codedRefusal(
+      'TRANSIENT_ERROR',
+      'The company this operation belongs to could not be checked, so nothing was approved or changed. Repeat the call after a short wait.',
+    )
+  }
+  return options.anyRole === true || roleAllowsScope(context.role, PENDING_OPERATIONS_REACH_SCOPE)
 }
 
 /**
