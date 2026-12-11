@@ -141,17 +141,16 @@ const UpdateInput = UpdateRecurringScheduleObjectSchema.extend({
     .min(0)
     .optional()
     .describe('The generated_count you read. The change is refused when the schedule has created an invoice since, so a one-off line is not billed again. Staging one_off_items fills it in.'),
-  expected_one_off_count: z
-    .number()
-    .int()
-    .min(0)
+  expected_one_off_revision: z
+    .string()
+    .min(1)
     .optional()
-    .describe('How many one_off_items you read. The change is refused when another number waits now, so a line added since is not removed. Staging one_off_items fills it in.'),
+    .describe('The one_off_revision you read. The change is refused when other one-off lines wait now, so a line added since is not removed. Staging one_off_items fills it in.'),
 })
   .strict()
   .superRefine(refineUpdateRecurringSchedule)
   .superRefine((input, ctx) => {
-    const { schedule_id: _id, expected_generated_count: _read, expected_one_off_count: _waiting, ...changes } = input
+    const { schedule_id: _id, expected_generated_count: _read, expected_one_off_revision: _waiting, ...changes } = input
     if (Object.values(changes).every((value) => value === undefined)) {
       ctx.addIssue({ code: 'custom', message: 'At least one schedule field must be supplied' })
     }
@@ -192,6 +191,7 @@ const ListedSchedule = z.object({
   default_dimensions: z.record(z.string(), z.string()).describe('Tags copied onto every invoice the schedule creates.'),
   items: z.array(ListedLine),
   one_off_items: z.array(ListedLine).describe('Lines waiting for the next invoice only, printed after items.'),
+  one_off_revision: z.string().describe('Changes when other one-off lines wait: send it as expected_one_off_revision.'),
 })
 
 const EXAMPLE_SCHEDULE = {
@@ -363,7 +363,7 @@ export const recurringInvoiceSchedulesUpdate = defineOperation({
       'Turning auto_send on, or moving an auto-sending schedule to another customer, needs that customer\'s email address (400, details.field auto_send). Only a proposal that sets auto_send true is high risk; a customer move alone stays medium.',
       'items replaces every line: send the ones to keep too, each with its article_id and accrue_to_period.',
       'one_off_items sent again after the invoice they were for was created puts them on the next invoice too. Send expected_generated_count with them (the generated_count you read): 400 (details.field expected_generated_count) when an invoice was created since.',
-      'one_off_items replaces the lines waiting: send those too. expected_one_off_count (how many you read) answers 400 when another number waits now.',
+      'one_off_items replaces the lines waiting: send those too. expected_one_off_revision (the one_off_revision you read) answers 400 when other lines wait now.',
       'An active schedule whose next run would fall after end_date answers 400 VALIDATION_ERROR (details.field end_date): move end_date later, set it to null, or pause the schedule.',
     ],
     example: {
@@ -407,11 +407,11 @@ export const recurringInvoiceSchedulesUpdate = defineOperation({
       // the second would take the first one's lines off.
       pinParams: (input, preview) => {
         if (input.one_off_items === undefined) return input
-        const read = preview.current as { generated_count?: number; one_off_items?: unknown[] } | undefined
+        const read = preview.current as { generated_count?: number; one_off_revision?: string } | undefined
         return {
           ...input,
           expected_generated_count: input.expected_generated_count ?? read?.generated_count,
-          expected_one_off_count: input.expected_one_off_count ?? read?.one_off_items?.length,
+          expected_one_off_revision: input.expected_one_off_revision ?? read?.one_off_revision,
         }
       },
       // A proposal staged before this operation carries its fields under

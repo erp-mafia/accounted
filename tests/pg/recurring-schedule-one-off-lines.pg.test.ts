@@ -65,6 +65,33 @@ describe('recurring_invoice_schedule_items.one_off', () => {
     expect((await take()).rowCount).toBe(0)
   })
 
+  // What applyRecurringScheduleUpdate relies on: its DELETE answers which lines
+  // it removed, and one the run took a moment before is not among them.
+  it('an edit that meets the run does not remove the line the run took', async () => {
+    const { scheduleId, invoiceId } = await seed()
+    const { rows } = await addLine(scheduleId, 'Nyckel', true)
+    const run = await getPool().connect()
+    const edit = await getPool().connect()
+    try {
+      await run.query('BEGIN')
+      await run.query(`UPDATE public.recurring_invoice_schedule_items SET one_off_invoice_id = $1 WHERE id = $2`, [
+        invoiceId,
+        rows[0]!.id,
+      ])
+      // Waits for the run, whose line it saw as waiting.
+      const removal = edit.query(
+        `DELETE FROM public.recurring_invoice_schedule_items
+          WHERE schedule_id = $1 AND one_off_invoice_id IS NULL AND one_off RETURNING *`,
+        [scheduleId],
+      )
+      await run.query('COMMIT')
+      expect((await removal).rows).toEqual([])
+    } finally {
+      run.release()
+      edit.release()
+    }
+  })
+
   it('deleting the draft that had it makes it wait for the next invoice again', async () => {
     const { scheduleId, invoiceId, companyId } = await seed()
     const { rows } = await addLine(scheduleId, 'Nyckel', true, invoiceId)

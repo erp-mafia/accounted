@@ -2830,7 +2830,7 @@ Response `200`:
 ```ts
 {
   data: {
-    schedules: { recurring_schedule_id: string, name: string, status: "active" | "paused", customer_id: string, customer_name: string | null, day_of_month: number, interval_months: number, send_hour: number, payment_terms_days: number, currency: string, auto_send: boolean, next_run_date: string, end_date: string | null, period_start: string | null, last_run_at: string | null, last_invoice_id: string | null, last_run_warning: string | null, generated_count: number, monthly_total_excl_vat: number, default_dimensions: Record<string, string>, items: { line_type: string, description: string, quantity: number, unit: string, unit_price: number, vat_rate: number | null, dimensions: Record<string, string>, article_id: string | null, accrue_to_period: boolean }[], one_off_items: { line_type: string, description: string, quantity: number, unit: string, unit_price: number, vat_rate: number | null, dimensions: Record<string, string>, article_id: string | null, accrue_to_period: boolean }[] }[],
+    schedules: { recurring_schedule_id: string, name: string, status: "active" | "paused", customer_id: string, customer_name: string | null, day_of_month: number, interval_months: number, send_hour: number, payment_terms_days: number, currency: string, auto_send: boolean, next_run_date: string, end_date: string | null, period_start: string | null, last_run_at: string | null, last_invoice_id: string | null, last_run_warning: string | null, generated_count: number, monthly_total_excl_vat: number, default_dimensions: Record<string, string>, items: { line_type: string, description: string, quantity: number, unit: string, unit_price: number, vat_rate: number | null, dimensions: Record<string, string>, article_id: string | null, accrue_to_period: boolean }[], one_off_items: { line_type: string, description: string, quantity: number, unit: string, unit_price: number, vat_rate: number | null, dimensions: Record<string, string>, article_id: string | null, accrue_to_period: boolean }[], one_off_revision: string }[],
     count: number,
     total_count: number,
     has_more: boolean,
@@ -3036,7 +3036,7 @@ Changes only the fields given; items replaces every line, one_off_items the line
 - Turning auto_send on, or moving an auto-sending schedule to another customer, needs that customer's email address (400, details.field auto_send). Only a proposal that sets auto_send true is high risk; a customer move alone stays medium.
 - items replaces every line: send the ones to keep too, each with its article_id and accrue_to_period.
 - one_off_items sent again after the invoice they were for was created puts them on the next invoice too. Send expected_generated_count with them (the generated_count you read): 400 (details.field expected_generated_count) when an invoice was created since.
-- one_off_items replaces the lines waiting: send those too. expected_one_off_count (how many you read) answers 400 when another number waits now.
+- one_off_items replaces the lines waiting: send those too. expected_one_off_revision (the one_off_revision you read) answers 400 when other lines wait now.
 - An active schedule whose next run would fall after end_date answers 400 VALIDATION_ERROR (details.field end_date): move end_date later, set it to null, or pause the schedule.
 
 | Parameter | In | Type | Required | Notes |
@@ -3068,7 +3068,7 @@ Request body:
   items?: { line_type?: "product" | "text", description: string, quantity: number, unit?: string, unit_price: number, vat_rate?: 0 | 6 | 12 | 25 | null, dimensions?: Record<string, string>, article_id?: string | null, accrue_to_period?: boolean }[],
   one_off_items?: { line_type?: "product" | "text", description: string, quantity: number, unit?: string, unit_price: number, vat_rate?: 0 | 6 | 12 | 25 | null, dimensions?: Record<string, string>, article_id?: string | null, accrue_to_period?: boolean }[],
   expected_generated_count?: number,
-  expected_one_off_count?: number
+  expected_one_off_revision?: string
 }
 ```
 

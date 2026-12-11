@@ -308,7 +308,7 @@ describe('PATCH /api/invoices/recurring/[id] combined edit rollback', () => {
   }
 
   let itemsInsertErrors: (Record<string, unknown> | null)[] = []
-  let itemsSnapshot: Record<string, unknown>[] = []
+  let removedItems: Record<string, unknown>[] = []
   let headerExists = true
   const itemsInserts: Record<string, unknown>[][] = []
   // The company-scoped articles read (accounted#52).
@@ -319,7 +319,7 @@ describe('PATCH /api/invoices/recurring/[id] combined edit rollback', () => {
     updatePayloads.length = 0
     itemsInserts.length = 0
     itemsInsertErrors = []
-    itemsSnapshot = []
+    removedItems = []
     headerExists = true
     articleRows = []
     mockSupabase.auth.getUser.mockResolvedValue({ data: { user: mockUser } })
@@ -361,15 +361,12 @@ describe('PATCH /api/invoices/recurring/[id] combined edit rollback', () => {
         }
       }
       const itemsChain: Record<string, unknown> = {
-        // The snapshot is read through fetchAllRows, hence .order().range().
-        select: () => ({
-          eq: () => ({
-            order: () => ({
-              range: () => Promise.resolve({ data: itemsSnapshot, error: null }),
-            }),
-          }),
-        }),
-        delete: () => ({ eq: () => Promise.resolve({ error: null }) }),
+        // The DELETE answers the rows it removed.
+        delete: () => itemsChain,
+        eq: () => itemsChain,
+        is: () => itemsChain,
+        in: () => Promise.resolve({ error: null }),
+        select: () => Promise.resolve({ data: removedItems, error: null }),
         insert: (rows: Record<string, unknown>[]) => {
           itemsInserts.push(rows)
           const error = itemsInsertErrors[itemsInsertCall] ?? null
@@ -390,7 +387,7 @@ describe('PATCH /api/invoices/recurring/[id] combined edit rollback', () => {
   const items = [{ description: 'Rad A', quantity: 1, unit: 'st', unit_price: 1000 }]
 
   it('restores the prior header fields when the items insert fails', async () => {
-    itemsSnapshot = [storedItem]
+    removedItems = [storedItem]
     itemsInsertErrors = [{ message: 'check violation', code: '23514' }, null]
 
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
@@ -402,13 +399,13 @@ describe('PATCH /api/invoices/recurring/[id] combined edit rollback', () => {
     expect(body.error.code).toBe('VALIDATION_ERROR')
     expect(updatePayloads).toHaveLength(2)
     expect(updatePayloads[1]).toEqual({ name: 'Månadsavgift' })
-    // Items back too: the failed replace, then the snapshot restore.
+    // Items back too: the failed replace, then the removed rows.
     expect(itemsInserts).toHaveLength(2)
     expect(itemsInserts[1][0]).toMatchObject({ description: 'Gammal rad', schedule_id: 's-1' })
   })
 
   it('returns the partial-state error when the items restore also fails', async () => {
-    itemsSnapshot = [storedItem]
+    removedItems = [storedItem]
     itemsInsertErrors = [
       { message: 'check violation', code: '23514' },
       { message: 'restore boom' },
@@ -434,7 +431,7 @@ describe('PATCH /api/invoices/recurring/[id] combined edit rollback', () => {
   it('keeps the dimension bags the editor sends back: the item replace writes exactly them', async () => {
     // The edit dialog re-sends the whole item list on every save, so a bag it
     // carries must land verbatim and an item without one stores {}.
-    itemsSnapshot = [{ ...storedItem, dimensions: { '6': 'P001' } }]
+    removedItems = [{ ...storedItem, dimensions: { '6': 'P001' } }]
 
     const { status } = await parseJsonResponse(
       await PATCH(

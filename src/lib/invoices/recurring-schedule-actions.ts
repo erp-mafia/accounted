@@ -29,14 +29,15 @@
  *     like its template lines, and change through `one_off_items` alone. A
  *     change read or proposed before the schedule created another invoice is
  *     refused (expected_generated_count): it would bill their lines again. So
- *     is one made before other lines were added (expected_one_off_count): it
- *     would take them off.
+ *     is one made from other one-off lines than wait now
+ *     (expected_one_off_revision): it would take them off.
  *
  * The dashboard routes (app/api/invoices/recurring) keep their own envelope
  * and enforce the same rules with the same helpers (recurring-run-date,
  * recurring-schedule-items, apply-recurring-schedule-update). A dry run reads
  * and checks; it writes nothing.
  */
+import { createHash } from 'node:crypto'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import type { z } from 'zod'
 import type { UpdateRecurringScheduleObjectSchema } from '@/lib/api/schemas'
@@ -74,8 +75,8 @@ export type UpdateRecurringScheduleInput = RecurringScheduleChanges & {
   one_off_items?: RecurringScheduleItemInput[]
   /** The generated_count the change was made from. */
   expected_generated_count?: number
-  /** How many one-off lines waited when the change was made. */
-  expected_one_off_count?: number
+  /** The one_off_revision the change was made from. */
+  expected_one_off_revision?: string
 }
 
 /** A database failure, its SQLSTATE kept (a statement timeout is still answered as retryable). */
@@ -154,6 +155,7 @@ export interface RecurringScheduleListed {
   default_dimensions: Record<string, string>
   items: RecurringScheduleLineListed[]
   one_off_items: RecurringScheduleLineListed[]
+  one_off_revision: string
 }
 
 interface RecurringScheduleLineListed {
@@ -196,6 +198,25 @@ function listedLines(
   })
   const { template, oneOff } = splitScheduleLines(row.items)
   return { items: template.map(listed), one_off_items: oneOff.map(listed) }
+}
+
+/** The stored rows of the one-off lines waiting, by id. */
+function waitingOneOffIds(row: { items?: Array<Record<string, unknown>> | null }): string[] {
+  return splitScheduleLines(row.items).oneOff.map((line) => String(line.id))
+}
+
+/** Which one-off lines wait: another value as soon as one is added, replaced, billed or freed. */
+function oneOffRevision(row: { items?: Array<Record<string, unknown>> | null }): string {
+  return createHash('sha256').update(waitingOneOffIds(row).sort().join(',')).digest('hex').slice(0, 16)
+}
+
+/** The refusal of a change made from other one-off lines than the ones waiting. */
+function oneOffLinesChanged(): Failure {
+  return refused(
+    'expected_one_off_revision',
+    'Schemats engångsrader har ändrats sedan förslaget gjordes, så förslaget kan ta bort en rad som lagts till eller fakturera en igen. Inget ändrades. Gör ett nytt förslag.',
+    'Other one-off lines wait on the schedule than when it was read, so the change could remove a line added since, or bill one again. Nothing was changed: read the schedule again and send every line its next invoice should have.',
+  )
 }
 
 /**
@@ -248,6 +269,7 @@ export async function listRecurringSchedules(
       monthly_total_excl_vat: totalExclVat(lines.items),
       default_dimensions: (row.default_dimensions as Record<string, string> | null | undefined) ?? {},
       ...lines,
+      one_off_revision: oneOffRevision(row),
     }
   })
   const hasMore = count == null ? rows.length > limit : offset + schedules.length < count
@@ -505,13 +527,9 @@ export async function updateRecurringSchedule(
   }
 
   const currentLines = listedLines(current)
-  const waiting = currentLines.one_off_items.length
-  if (input.expected_one_off_count !== undefined && input.expected_one_off_count !== waiting) {
-    return refused(
-      'expected_one_off_count',
-      'Schemats engångsrader har ändrats sedan förslaget gjordes, så förslaget kan ta bort en rad som lagts till. Inget ändrades. Gör ett nytt förslag.',
-      `The schedule has ${waiting} one-off lines waiting, not ${input.expected_one_off_count}: the change could remove a line added since. Nothing was changed: read the schedule again and send every line its next invoice should have.`,
-    )
+  const revision = oneOffRevision(current)
+  if (input.expected_one_off_revision !== undefined && input.expected_one_off_revision !== revision) {
+    return oneOffLinesChanged()
   }
 
   if (items || oneOffItems) {
@@ -660,7 +678,7 @@ export async function updateRecurringSchedule(
       ok: true,
       dryRun: true,
       preview: {
-        current: currentPreview,
+        current: { ...currentPreview, one_off_revision: revision },
         changes: { ...changes, ...(oneOffItems ? { one_off_items: oneOffItems } : {}) },
         proposed: {
           ...currentPreview,
@@ -674,7 +692,14 @@ export async function updateRecurringSchedule(
     }
   }
 
-  const result = await applyRecurringScheduleUpdate(supabase, { scheduleId, companyId, fields: updateRow, items, oneOffItems, log: ctx.log })
+  const result = await applyRecurringScheduleUpdate(supabase, {
+    scheduleId,
+    companyId,
+    fields: updateRow,
+    items,
+    ...(oneOffItems ? { oneOff: { items: oneOffItems, replaces: waitingOneOffIds(current) } } : {}),
+    log: ctx.log,
+  })
   if (!result.ok) {
     if (result.stage !== 'header' && (!result.itemsRestored || !result.headerRestored)) {
       // The compensation did not apply in full: say the schedule may be half
@@ -693,7 +718,7 @@ export async function updateRecurringSchedule(
         details: { stage: result.stage, items_restored: result.itemsRestored, header_restored: result.headerRestored },
       }
     }
-    return failed(result.error)
+    return result.stage === 'one_off_changed' ? oneOffLinesChanged() : failed(result.error)
   }
 
   return {

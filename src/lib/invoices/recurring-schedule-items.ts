@@ -15,6 +15,8 @@ export type RecurringScheduleLineType = 'product' | 'text'
 export type RecurringScheduleItemInput = z.output<typeof RecurringScheduleItemSchema>
 
 export interface RecurringScheduleItemRow {
+  /** Named only by an edit, which takes its rows back by it. */
+  id?: string
   schedule_id: string
   sort_order: number
   line_type: RecurringScheduleLineType

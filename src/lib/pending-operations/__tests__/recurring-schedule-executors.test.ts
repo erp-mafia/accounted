@@ -292,8 +292,7 @@ describe('commitPendingOperation: update_recurring_schedule', () => {
       data: [
         { sort_order: 0, description: 'Old', quantity: 1, unit: 'st', unit_price: 100, vat_rate: null },
       ],
-    }) // items snapshot
-    enqueue({ data: null }) // delete old items
+    }) // delete old items
     enqueue({ data: null }) // insert new items
     enqueue({ data: null }) // finalize
 
@@ -321,7 +320,6 @@ describe('commitPendingOperation: update_recurring_schedule', () => {
     expect(supabase.from).toHaveBeenNthCalledWith(3, 'recurring_invoice_schedules')
     expect(supabase.from).toHaveBeenNthCalledWith(4, 'recurring_invoice_schedule_items')
     expect(supabase.from).toHaveBeenNthCalledWith(5, 'recurring_invoice_schedule_items')
-    expect(supabase.from).toHaveBeenNthCalledWith(6, 'recurring_invoice_schedule_items')
   })
 
   it('keeps existing items when items are omitted', async () => {
@@ -548,7 +546,7 @@ describe('commitPendingOperation: update_recurring_schedule', () => {
     name: 'Månadsavgift',
     updated_at: '2026-07-01T00:00:00Z',
   }
-  const snapshotItem = {
+  const storedItem = {
     id: 'item-old-1',
     created_at: '2026-07-01T00:00:00Z',
     schedule_id: SCHEDULE_ID,
@@ -574,9 +572,9 @@ describe('commitPendingOperation: update_recurring_schedule', () => {
     enqueue({ data: fullExistingRow }) // existing schedule
     enqueue({ data: fullExistingRow }) // header snapshot
     enqueue({ data: { updated_at: '2026-07-30T09:00:00.000Z' } }) // header update
-    enqueue({ data: [snapshotItem] }) // items snapshot
-    enqueue({ data: null }) // delete old items
+    enqueue({ data: [storedItem] }) // delete old items
     enqueue({ error: { message: 'items insert failed', code: '23514' } }) // items insert
+    enqueue({ data: null }) // its rows taken back
     enqueue({ data: null }) // items restore insert
     enqueue({ data: [{ id: SCHEDULE_ID }] }) // header restore update
     enqueue({ data: null }) // finalize
@@ -602,9 +600,9 @@ describe('commitPendingOperation: update_recurring_schedule', () => {
     enqueue({ data: fullExistingRow }) // existing schedule
     enqueue({ data: fullExistingRow }) // header snapshot
     enqueue({ data: { updated_at: '2026-07-30T09:00:00.000Z' } }) // header update
-    enqueue({ data: [snapshotItem] }) // items snapshot
-    enqueue({ data: null }) // delete old items
+    enqueue({ data: [storedItem] }) // delete old items
     enqueue({ error: { message: 'items insert failed', code: '23514' } }) // items insert
+    enqueue({ data: null }) // its rows taken back
     enqueue({ error: { message: 'restore boom' } }) // items restore insert fails
     enqueue({ data: [{ id: SCHEDULE_ID }] }) // header restore update
     enqueue({ data: null }) // finalize

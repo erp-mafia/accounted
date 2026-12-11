@@ -450,6 +450,22 @@ describe("a recurring schedule's lines for the next invoice only", () => {
     expect(html).not.toContain('Engångsrader som tas bort')
   })
 
+  it('says that one of two alike comes off', () => {
+    const html = render('update_recurring_schedule', { current: current([KEY, KEY]), changes: { one_off_items: [KEY] }, proposed: {} })
+    expect(html).toContain('Engångsrader som tas bort')
+    expect(html.split('Nyckel (2 st)')).toHaveLength(3)
+  })
+
+  it('says that a line is periodiserad, and that one no longer is', () => {
+    const accrued = { ...KEY, accrue_to_period: true }
+    const on = render('update_recurring_schedule', { current: current([KEY]), changes: { one_off_items: [accrued] }, proposed: {} })
+    expect(on).toContain('periodiseras till fakturans period')
+    expect(on).toContain('Engångsrader som tas bort')
+    const off = render('update_recurring_schedule', { current: current([accrued]), changes: { one_off_items: [KEY] }, proposed: {} })
+    expect(off.split('periodiseras till fakturans period')).toHaveLength(2)
+    expect(off.indexOf('periodiseras')).toBeGreaterThan(off.indexOf('Engångsrader som tas bort'))
+  })
+
   it('says which waiting ones the change takes off', () => {
     const html = render('update_recurring_schedule', { current: current([KEY]), changes: { one_off_items: [] }, proposed: {} })
     expect(html).toContain('Engångsrader som tas bort')

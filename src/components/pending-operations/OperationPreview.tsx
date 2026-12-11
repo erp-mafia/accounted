@@ -167,6 +167,8 @@ interface PreviewInvoiceLine {
   deduction_type?: string | null
   accrual_period_start?: string | null
   accrual_period_end?: string | null
+  /** A recurring schedule's line: periodiserad to the period its invoice covers. */
+  accrue_to_period?: boolean
 }
 
 function isPreviewInvoiceLines(value: unknown): value is PreviewInvoiceLine[] {
@@ -177,6 +179,7 @@ function isPreviewInvoiceLines(value: unknown): value is PreviewInvoiceLine[] {
 }
 
 function InvoiceLineRows({ items, currency }: { items: PreviewInvoiceLine[]; currency: string }) {
+  const t = useTranslations('pending')
   return (
     <div className="space-y-1">
       {items.map((item, i) => (
@@ -199,6 +202,7 @@ function InvoiceLineRows({ items, currency }: { items: PreviewInvoiceLine[]; cur
             {item.accrual_period_start && item.accrual_period_end && (
               <span className="text-muted-foreground"> · periodiseras {item.accrual_period_start} till {item.accrual_period_end}</span>
             )}
+            {item.accrue_to_period && <span className="text-muted-foreground"> · {t('preview_line_accrue_to_period')}</span>}
           </span>
           <span className="font-mono tabular-nums whitespace-nowrap">
             {item.line_type === 'text' ? '' : money(item.line_total, currency)}
@@ -1090,8 +1094,17 @@ function RecurringSchedulePreview({ data, detail }: { data: Record<string, unkno
   if (!isPreviewInvoiceLines(lines) || lines.length + waiting.length === 0) return <GenericPreview data={data} detail={detail} />
   const priced = (row: PreviewInvoiceLine) => ({ ...row, line_total: computeLineNet(row.quantity, row.unit_price ?? 0) })
   const same = (a: PreviewInvoiceLine, b: PreviewInvoiceLine) =>
-    a.description === b.description && a.quantity === b.quantity && a.unit_price === b.unit_price
-  const removed = waiting.filter((row) => !lines.some((line) => same(line, row)))
+    a.description === b.description &&
+    a.quantity === b.quantity &&
+    a.unit_price === b.unit_price &&
+    Boolean(a.accrue_to_period) === Boolean(b.accrue_to_period)
+  // A proposed line keeps one waiting line like it: of two alike, the second comes off.
+  const unmatched = [...lines]
+  const removed = waiting.filter((row) => {
+    const kept = unmatched.findIndex((line) => same(line, row))
+    if (kept >= 0) unmatched.splice(kept, 1)
+    return kept < 0
+  })
   const block = (label: string, rows: PreviewInvoiceLine[]) => (
     <div className="space-y-1">
       <div className="text-xs text-muted-foreground">{label}</div>

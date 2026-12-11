@@ -263,7 +263,7 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
 const RECURRING_SCHEDULE_TYPES: ReadonlySet<string> = new Set(['create_recurring_schedule', 'update_recurring_schedule'])
 
 /** The params of a schedule change that touches its one-off lines alone. */
-const ONE_OFF_LINE_PARAMS: ReadonlySet<string> = new Set(['schedule_id', 'one_off_items', 'expected_generated_count', 'expected_one_off_count'])
+const ONE_OFF_LINE_PARAMS: ReadonlySet<string> = new Set(['schedule_id', 'one_off_items', 'expected_generated_count', 'expected_one_off_revision'])
 
 /** What approving a registration of an already-booked invoice does, per reskontra (crm#1094). */
 const REGISTER_BOOKED_SENTENCE_KEYS: Record<RegisterBookedLedger, string> = {
@@ -335,12 +335,16 @@ export function singleActionWarning(
   }
   // A schedule that emails every run is high risk only by its params; the
   // sentence follows the tier, so it shows exactly when the row is 'high'.
-  if (RECURRING_SCHEDULE_TYPES.has(operationType) && isHighRisk(operationType, params ?? undefined)) {
-    return t('warning_recurring_schedule_auto_send')
-  }
-  // Lines for a schedule's next invoice only: not its invoices from then on.
-  if (operationType === 'update_recurring_schedule' && params?.one_off_items && !Object.keys(params).some((key) => !ONE_OFF_LINE_PARAMS.has(key))) {
-    return t('warning_recurring_schedule_one_off')
+  if (RECURRING_SCHEDULE_TYPES.has(operationType)) {
+    const key = isHighRisk(operationType, params ?? undefined)
+      ? 'warning_recurring_schedule_auto_send'
+      : SINGLE_ACTION_WARNING_KEYS[operationType]
+    if (!params?.one_off_items) return t(key)
+    // Lines for a schedule's next invoice only: not its invoices from then
+    // on, said beside the sentence of the other changes when there are any.
+    return Object.keys(params).every((param) => ONE_OFF_LINE_PARAMS.has(param))
+      ? t('warning_recurring_schedule_one_off')
+      : `${t(key)} ${t('warning_recurring_schedule_one_off_too')}`
   }
   // Payment details steer where customers pay, so the sentence says so only
   // when the settings change touches them (crm#1605).

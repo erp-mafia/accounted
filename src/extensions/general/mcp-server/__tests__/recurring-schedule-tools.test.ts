@@ -459,20 +459,35 @@ describe('gnubok_update_recurring_schedule: lines for the next invoice only', ()
     expect(staged(mock)[0].params).toMatchObject({ schedule_id: SCHEDULE_ID, one_off_items: [KEY], expected_generated_count: 4 })
   })
 
-  it('stages them with the number of lines that waited: the second of two proposals would take the first one\'s off', async () => {
-    const waiting = { ...KEY, description: 'Deposition', vat_rate: null, sort_order: 0, one_off: true, one_off_invoice_id: null }
-    const items = currentSchedule().items
-    const before = db({ recurring_invoice_schedules: { data: currentSchedule({ generated_count: 4 }) } })
-    await run(updateTool(), { schedule_id: SCHEDULE_ID, one_off_items: [KEY] }, before)
-    const params = staged(before)[0].params as Record<string, unknown>
-    expect(params.expected_one_off_count).toBe(0)
+  it.each([
+    ['one was added', [], ['l-2']],
+    // As many as before: a count cannot tell.
+    ['one took the place of another', ['l-1'], ['l-2']],
+    ['one was billed', ['l-1', 'l-2'], ['l-2']],
+  ])('stages them with the lines that waited: the second of two proposals would take the first one\'s off (%s)', async (_case, before, since) => {
+    const waiting = (ids: string[]) =>
+      db({
+        recurring_invoice_schedules: {
+          data: currentSchedule({
+            generated_count: 4,
+            items: [
+              ...currentSchedule().items,
+              ...ids.map((id) => ({ ...KEY, id, vat_rate: null, sort_order: 0, one_off: true, one_off_invoice_id: null })),
+            ],
+          }),
+        },
+      })
+    const proposed = waiting(before)
+    await run(updateTool(), { schedule_id: SCHEDULE_ID, one_off_items: [KEY] }, proposed)
+    const params = staged(proposed)[0].params as Record<string, unknown>
+    expect((await run(updateTool(), params, waiting(before))).staged).toBe(true)
 
-    const after = db({ recurring_invoice_schedules: { data: currentSchedule({ generated_count: 4, items: [...items, waiting] }) } })
-    await expect(run(updateTool(), params, after)).rejects.toMatchObject({
+    const changed = waiting(since)
+    await expect(run(updateTool(), params, changed)).rejects.toMatchObject({
       code: 'VALIDATION_ERROR',
-      details: { field: 'expected_one_off_count' },
+      details: { field: 'expected_one_off_revision' },
     })
-    expect(staged(after)).toHaveLength(0)
+    expect(staged(changed)).toHaveLength(0)
   })
 
   it('refuses them when the schedule has created an invoice since', async () => {
