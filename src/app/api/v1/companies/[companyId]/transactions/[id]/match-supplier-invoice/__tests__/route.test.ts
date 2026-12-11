@@ -47,6 +47,12 @@ vi.mock('@/lib/supplier-invoices/registration-first', () => ({
   })),
 }))
 
+// The payment-day rate is a network read; null falls back to the invoice's own.
+vi.mock('@/lib/currency/riksbanken', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/currency/riksbanken')>()),
+  fetchExchangeRate: vi.fn(async () => null),
+}))
+
 // The ledger duplicate guard runs for real (beforeEach); a test that needs a
 // verifikat already booking the payment answers it here (accounted#58).
 const mockDetectDuplicate = vi.fn()
@@ -69,6 +75,7 @@ import {
   findFiscalPeriod as mockedFindFiscalPeriod,
   reverseEntry as mockedReverseEntry,
 } from '@/lib/bookkeeping/engine'
+import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { eventBus } from '@/lib/events/bus'
 import { POST as matchSupplierInvoice } from '../route'
 import { createTableMockSupabase } from '@/tests/helpers'
@@ -545,6 +552,7 @@ describe('POST /api/v1/companies/:companyId/transactions/:id/match-supplier-invo
 
   // The cash builder used to throw this inside the booking, after the storno.
   it('refuses a rate-less foreign kontantmetoden invoice before reversing the prior categorization', async () => {
+    vi.mocked(fetchExchangeRate).mockResolvedValueOnce({ currency: 'EUR', rate: 11, date: '2026-05-12' })
     const { response, body, writes } = await match({
       transaction: { amount: -1100, journal_entry_id: 'je-categorised' },
       invoice: {
