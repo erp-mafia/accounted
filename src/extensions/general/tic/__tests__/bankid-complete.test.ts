@@ -928,6 +928,7 @@ describe('POST /bankid/complete', () => {
       const { client } = mockServiceClient([
         { data: null }, // pnr lookup → not linked
         { error: null }, // bankid_identities insert OK
+        { data: { user_id: 'new-user-uuid' } }, // still the account's BankID once the roles are in
       ])
 
       // Intercept the bankid_enrichment upsert so we can assert the persisted shape
@@ -1013,6 +1014,7 @@ describe('POST /bankid/complete', () => {
       const { client } = mockServiceClient([
         { data: null }, // pnr lookup → not linked
         { error: null }, // bankid_identities insert OK
+        { data: { user_id: 'new-user-uuid' } }, // still the account's BankID once the roles are in
       ])
       const upsertSpy = vi.fn().mockResolvedValue({ error: null })
       const origFrom = client.from as unknown as ReturnType<typeof vi.fn>

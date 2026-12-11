@@ -11,8 +11,9 @@ import { isCeasedCompanyStatus } from './engagements'
  * belongs to the real company (its mail in a digital mailbox), the person
  * asking has to show they may act for it. The proof is the one a BankID login
  * already brings: TIC's CompanyRoles enrichment of Bolagsverket's register,
- * fetched for the BankID personnummer at every BankID login and stored per
- * user in `bankid_enrichment` (written by the service role only).
+ * fetched for the BankID personnummer at every BankID login, and when BankID
+ * is linked, and stored per user in `bankid_enrichment` (written by the
+ * service role only).
  *
  * The roles count only for a proven link (`email_verified_at`, see
  * lib/company-lookup/own-firm.ts) and only when they were read after the
