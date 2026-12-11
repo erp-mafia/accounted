@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 
 const countMock = vi.hoisted(() => vi.fn())
 const waitingMock = vi.hoisted(() => vi.fn())
@@ -288,6 +288,34 @@ describe('usageGateRefusal with a request that waits for us', () => {
     expect(refusal).toMatchObject({ code: 'USAGE_LIMIT_REACHED' })
     expect(refusal?.details).not.toHaveProperty('requested_at')
     expect(findCall('usage_requests', 'gte')).toEqual(['created_at', '2026-12-08T19:23:33Z'])
+  })
+
+  it('counts a request from before a charge that was closed again as answered, and a later one as waiting', async () => {
+    countMock.mockResolvedValue(0)
+    const closed = { company_id: COMPANY, kind: 'kivra_send', unit_price_ore: 300, included: 0, accepted_by: 'u1', accepted_at: '2026-12-08T19:23:33Z', revoked_at: '2026-12-09T08:00:00Z' }
+    const asked = (created_at: string) => ({ company_id: COMPANY, kind: 'kivra_send', created_at, handled_at: null })
+    const refusal = async (requests: Array<Record<string, unknown>>) => {
+      const { supabase } = createRowsMockSupabase({
+        usage_consents: [closed],
+        company_subscriptions: [{ company_id: COMPANY, ...ACTIVE }],
+        company_settings: [{ company_id: COMPANY, is_sandbox: false }],
+        usage_requests: requests,
+      })
+      return usageGateRefusal(supabase as unknown as SupabaseClient, COMPANY, 'kivra_send', { env })
+    }
+    const before = await refusal([asked('2026-11-26T15:40:50Z')])
+    expect(before).toMatchObject({ code: 'USAGE_LIMIT_REACHED' })
+    expect(before?.details).not.toHaveProperty('requested_at')
+    const after = await refusal([asked('2026-11-26T15:40:50Z'), asked('2026-12-10T09:00:00Z')])
+    expect(after?.details).toMatchObject({ requested_at: '2026-12-10T09:00:00Z' })
+  })
+
+  it('refuses as before when the request cannot be read', async () => {
+    countMock.mockResolvedValue(0)
+    const down = { usage_requests: { data: null, error: { message: 'down', code: '57P03' } } }
+    const refusal = await usageGateRefusal(db([], ACTIVE, down), COMPANY, 'kivra_send', { env })
+    expect(refusal).toMatchObject({ code: 'USAGE_LIMIT_REACHED', messageSv: expect.stringContaining('Begär det under') })
+    expect(refusal?.details).not.toHaveProperty('requested_at')
   })
 
   it('goes ahead once the charge is open, whatever the request says', async () => {

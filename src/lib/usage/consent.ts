@@ -49,6 +49,19 @@ export async function readOpenConsents(db: SupabaseClient, companyId: string): P
   return new Map(rowsOf(data).map((row) => [row.kind, row]))
 }
 
+/** When the company's charge for a kind was last opened, whether or not it has been closed since; null when it never was. Throws on a failed read. */
+export async function readLastOpenedAt(db: SupabaseClient, companyId: string, kind: UsageKind): Promise<string | null> {
+  const { data, error } = await db
+    .from('usage_consents')
+    .select('accepted_at')
+    .eq('company_id', companyId)
+    .eq('kind', kind)
+    .order('accepted_at', { ascending: false })
+    .limit(1)
+  if (error) throw error
+  return ((data ?? []) as Array<{ accepted_at: string }>)[0]?.accepted_at ?? null
+}
+
 /** Open acceptances for many companies (the monthly statements), by company. */
 export async function readOpenConsentsByCompany(db: SupabaseClient, companyIds: string[]): Promise<Map<string, Map<UsageKind, UsageConsent>>> {
   const out = new Map<string, Map<UsageKind, UsageConsent>>()

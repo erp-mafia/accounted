@@ -20,15 +20,18 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { OperationOutcome } from '@/lib/operations/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { createLogger } from '@/lib/logger'
 import { currentUsagePeriod } from '@/lib/payments/usage'
 import { formatDateLong } from '@/lib/utils'
 import { liveAccountKeys, readLiveBankAccounts } from './bank-accounts'
-import { consentCovers, readOpenConsents } from './consent'
+import { consentCovers, readLastOpenedAt, readOpenConsents } from './consent'
 import { countCompanyUsage, countCompanyWaitingUsage } from './counters'
 import { billedUsageKinds, formatOre, USAGE_GAUGE_KINDS, USAGE_INVOICE_LABELS, USAGE_PRICES, USAGE_UNITS_SV, type UsageKind } from './kinds'
 import { openUsageRequestedAt } from './open-request'
 import { readCompanyPayerState } from './paying'
 import { companyUnitPriceOre } from './peppol-addon'
+
+const log = createLogger('usage/gate')
 
 type Refusal = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -111,6 +114,22 @@ export function usageSubscriptionStartingMessage(details: UsageLimitDetails): st
 }
 
 /**
+ * When the request that waits for us was made, or null when none does. One
+ * from before the charge was last opened was answered by it, marked so or
+ * not: since then the price was raised or the charge closed. It only words
+ * the refusal, so a failed read leaves the plain one.
+ */
+async function waitingRequestAt(service: SupabaseClient, companyId: string, kind: UsageKind): Promise<string | null> {
+  try {
+    const openedAt = await readLastOpenedAt(service, companyId, kind)
+    return await openUsageRequestedAt(service, companyId, kind, openedAt ?? undefined)
+  } catch (err) {
+    log.warn('usage request could not be read; the refusal leaves it out', { companyId, kind, reason: (err as { message?: string } | null)?.message ?? String(err) })
+    return null
+  }
+}
+
+/**
  * The refusal for `requested` more units of a kind, or null when they may go
  * ahead. `used` is counted here unless the caller passes it (live bank
  * accounts, which the caller reads around a selection): the month's units,
@@ -151,10 +170,8 @@ export async function usageGateRefusal(
   if (!payer.payer) {
     return { ok: false, code: 'USAGE_SUBSCRIPTION_REQUIRED', details: { ...details }, messageSv: usageSubscriptionRequiredMessage(details) }
   }
-  const consent = (await readOpenConsents(service, companyId)).get(kind)
-  if (consentCovers(consent, kind, unitPrice)) return null
-  // A request from before an open charge was answered by it, marked so or not: the price has been raised since.
-  const requestedAt = await openUsageRequestedAt(service, companyId, kind, consent?.accepted_at)
+  if (consentCovers((await readOpenConsents(service, companyId)).get(kind), kind, unitPrice)) return null
+  const requestedAt = await waitingRequestAt(service, companyId, kind)
   if (!requestedAt) return { ok: false, code: 'USAGE_LIMIT_REACHED', details: { ...details }, messageSv: usageLimitReachedMessage(details) }
   const waitingDetails: UsageLimitDetails = { ...details, requested_at: requestedAt }
   return {
