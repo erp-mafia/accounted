@@ -24,6 +24,10 @@
  * Sidor after the lock. The kvittens is recorded later, through the
  * compare-and-set promotion in agi-kvittens-reconcile.ts.
  *
+ * Uploads to a period that is not signed add up in Eget utrymme, so before a
+ * new underlag the earlier inlämning Accounted read in for the period is
+ * taken out again (removeSupersededInlamning, "Ta bort sparad inlämning").
+ *
  * SkatteverketAuthError propagates to the caller: the route maps it through
  * handleSkvError, the commit service through mapServiceError. Every SKV call
  * writes its own audit row in the transport ('agi/submit' with outcome 'ok'
@@ -32,8 +36,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ExtensionContext } from '@/lib/extensions/types'
 import { sleep } from '@/lib/utils'
-import { agiGetKontrollresultat, agiPostUnderlag, agiSkapaGranskningsunderlag } from './agi-client'
+import { agiGetKontrollresultat, agiPostUnderlag, agiSkapaGranskningsunderlag, agiTaBortSparadInlamning } from './agi-client'
 import { firstAgiKontrollMessage, summarizeAgiKontrollrapport, type AgiKontrollrapportSummary } from './agi-kontrollrapport'
+import { agiInlamningKey, parseTrackedAgiInlamning } from './agi-submission-status'
 import { buildAgiUnderlag, refreshAgiUnderlag } from './declaration-prep'
 
 export interface AgiSubmitChainOptions {
@@ -110,11 +115,70 @@ function flipRunDeclaration(supabase: SupabaseClient, companyId: string, target:
     .in('status', from)
 }
 
+/** Skatteverket's own service failing: the call can be made again later. */
+const SKV_SERVICE_DOWN = new Set([502, 503, 504])
+
+/**
+ * Take the period's earlier inlämning, the one Accounted read into Eget
+ * utrymme and has not seen signed (agiInlamningKey), out again before a new
+ * underlag goes in. Uploads to a period that is not signed add up: "Du kan
+ * välja att ladda upp flera filer med de uppgifter som ska ingå i
+ * arbetsgivardeklarationen ... Du behöver inte ladda upp filerna vid samma
+ * tillfälle" (Teknisk beskrivning 1.1.18.2, 4.2.1), and an individuppgift
+ * only replaces one with the same identity (8.1.3). A person the new
+ * underlag leaves out would otherwise still be in the draft that is signed.
+ *
+ * "Ta bort sparad inlämning" reaches the unsigned draft only. Nothing left
+ * to remove (refused at kontroll, removed in the e-tjänst ("Du kan också
+ * ändra, eller ta bort, uppgifter som du tidigare har sparat i e-tjänsten",
+ * 4.2.2), signed) goes on as removed. Any other answer stops the new
+ * underlag: posting it on top would leave the earlier uppgifter in the
+ * draft. Null when the way is clear.
+ */
+async function removeSupersededInlamning(
+  supabase: SupabaseClient,
+  userId: string,
+  companyId: string,
+  settings: ExtensionContext['settings'],
+  period: string,
+): Promise<AgiStepFailure | null> {
+  const tracked = parseTrackedAgiInlamning(await settings.get<unknown>(agiInlamningKey(period)))
+  if (!tracked) return null
+  const removed = await agiTaBortSparadInlamning(
+    supabase,
+    userId,
+    companyId,
+    tracked.arbetsgivare,
+    tracked.period,
+    tracked.inlamningId,
+  )
+  if (removed.ok) {
+    await settings.clear(agiInlamningKey(period))
+    return null
+  }
+  const serviceDown = SKV_SERVICE_DOWN.has(removed.status)
+  return {
+    ok: false,
+    // Skatteverket's service down reads as it does for the underlag itself:
+    // the commit service then lets the operation wait.
+    code: serviceDown ? 'SKATTEVERKET_SUBMIT_REJECTED' : 'AGI_SUPERSEDED_INLAMNING_NOT_REMOVED',
+    httpStatus: serviceDown ? removed.status : 409,
+    recoverable: serviceDown,
+    error:
+      `Det tidigare AGI-underlaget för ${period.slice(0, 4)}-${period.slice(4)} ligger kvar som utkast hos Skatteverket ` +
+      `och gick inte att ta bort (${removed.error.replace(/[.\s]+$/, '')}). Det nya underlaget skickades därför inte in: ` +
+      'uppgifter ur det tidigare kunde annars följa med när deklarationen signeras. Försök igen om en stund, eller ta ' +
+      'bort utkastet i Skatteverkets e-tjänst Arbetsgivardeklaration och skicka sedan igen.',
+    ...(removed.body?.kod ? { skvKod: removed.body.kod } : {}),
+  }
+}
+
 /**
  * Step 1: bring the run's underlag up to date (refreshAgiUnderlag: an unfiled
  * declaration is regenerated from current data, so a generator fix reaches
- * an XML stored before it), POST it and poll kontrollresultat until it
- * settles. A refusal at kontroll marks the run's declaration rejected and
+ * an XML stored before it), take the period's earlier inlämning out of Eget
+ * utrymme (removeSupersededInlamning), POST it and poll kontrollresultat
+ * until it settles. A refusal at kontroll marks the run's declaration rejected and
  * carries Skatteverket's kontrollsvar. A success says whether the stored
  * XML was replaced (underlagRegenerated).
  */
@@ -143,6 +207,9 @@ export async function submitAgiUnderlag(
   const target: AgiRunTarget = { salaryRunId, arbetsgivare, period, periodYear, periodMonth }
   const scope = { agRegistreradId: arbetsgivare, redovisningsperiod: period }
 
+  const superseded = await removeSupersededInlamning(supabase, userId, companyId, settings, period)
+  if (superseded) return superseded
+
   const submit = await agiPostUnderlag(supabase, userId, companyId, xml, scope)
   if (!submit.ok) {
     return {
@@ -155,6 +222,9 @@ export async function submitAgiUnderlag(
     }
   }
   const inlamningId = submit.data.inlamningId
+  // Tracked until it is signed or taken out again: one refused at kontroll is
+  // not in Eget utrymme, and removing it later answers 404.
+  await settings.set(agiInlamningKey(period), { inlamningId, arbetsgivare, period, salaryRunId, postedAt: new Date().toISOString() })
   await settings.set(
     `agi_submission_${period}`,
     JSON.stringify({ status: 'underlag_submitted', arbetsgivare, period, salaryRunId, inlamningId, updatedAt: new Date().toISOString() }),

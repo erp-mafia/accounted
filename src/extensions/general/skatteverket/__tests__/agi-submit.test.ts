@@ -19,16 +19,25 @@ vi.mock('../lib/agi-client', () => ({
   agiPostUnderlag: vi.fn(),
   agiGetKontrollresultat: vi.fn(),
   agiSkapaGranskningsunderlag: vi.fn(),
+  agiTaBortSparadInlamning: vi.fn(),
 }))
 
 import { createAgiSigningLink, submitAgiChain, submitAgiUnderlag } from '../lib/agi-submit'
 import { buildAgiUnderlag, refreshAgiUnderlag } from '../lib/declaration-prep'
-import { agiGetKontrollresultat, agiPostUnderlag, agiSkapaGranskningsunderlag } from '../lib/agi-client'
+import { agiGetKontrollresultat, agiPostUnderlag, agiSkapaGranskningsunderlag, agiTaBortSparadInlamning } from '../lib/agi-client'
 
-const settings = { get: vi.fn(), set: vi.fn().mockResolvedValue(undefined), clear: vi.fn() } as never
+const settingsMock = { get: vi.fn(), set: vi.fn().mockResolvedValue(undefined), clear: vi.fn() }
+const settings = settingsMock as never
+
+/** The settings writes under one key, in order. */
+function writesTo(key: string): unknown[] {
+  return settingsMock.set.mock.calls.filter(([k]) => k === key).map(([, value]) => value)
+}
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // No inlämning of ours is waiting in Eget utrymme unless a test says so.
+  settingsMock.get.mockResolvedValue(null)
   vi.mocked(refreshAgiUnderlag).mockResolvedValue({ ok: true, outcome: 'unchanged' })
   vi.mocked(buildAgiUnderlag).mockResolvedValue({
     arbetsgivare: '165560000000',
@@ -185,9 +194,9 @@ describe('submitAgiChain', () => {
     await submitAgiChain(supabase as never, 'user-1', 'company-1', settings, 'run-1')
 
     const writes = vi.mocked((settings as unknown as { set: ReturnType<typeof vi.fn> }).set).mock.calls
-    expect(writes.map(([key]) => key)).toEqual(['agi_submission_202606', 'agi_submission_202606'])
-    expect(JSON.parse(writes[0][1] as string)).toMatchObject({ status: 'underlag_submitted', inlamningId: 42 })
-    expect(JSON.parse(writes[1][1] as string)).toMatchObject({
+    expect(writes.map(([key]) => key)).toEqual(['agi_inlamning_202606', 'agi_submission_202606', 'agi_submission_202606'])
+    expect(JSON.parse(writes[1][1] as string)).toMatchObject({ status: 'underlag_submitted', inlamningId: 42 })
+    expect(JSON.parse(writes[2][1] as string)).toMatchObject({
       status: 'underlag_rejected',
       arbetsgivare: '165560000000',
       period: '202606',
@@ -203,9 +212,9 @@ describe('submitAgiChain', () => {
     const result = await submitAgiUnderlag(supabase as never, 'user-1', 'company-1', settings, 'run-1')
 
     expect(result.ok).toBe(true)
-    const writes = vi.mocked((settings as unknown as { set: ReturnType<typeof vi.fn> }).set).mock.calls
+    const writes = writesTo('agi_submission_202606')
     expect(writes).toHaveLength(1)
-    expect(JSON.parse(writes[0][1] as string)).toMatchObject({ status: 'underlag_submitted', salaryRunId: 'run-1' })
+    expect(JSON.parse(writes[0] as string)).toMatchObject({ status: 'underlag_submitted', salaryRunId: 'run-1' })
   })
 
   it('refuses incorrect data at granskning without flipping the declaration', async () => {
@@ -272,5 +281,105 @@ describe('the chain\'s steps on their own', () => {
 
     expect(result).toMatchObject({ ok: false, code: 'SKATTEVERKET_PROCESSING', recoverable: true })
     expect(findCall('agi_declarations', 'update')).toBeUndefined()
+  })
+})
+
+// Uploads to a period that is not signed add up in Eget utrymme (Teknisk
+// beskrivning 1.1.18.2, 4.2.1), so the earlier draft Accounted read in is taken
+// out ("Ta bort sparad inlämning") before a new underlag goes in.
+describe('submitAgiUnderlag: the earlier inlämning leaves Eget utrymme before a new one goes in', () => {
+  const TRACKED = { inlamningId: 41, arbetsgivare: '165560000000', period: '202606', salaryRunId: 'run-1', postedAt: '2026-07-01T08:00:00.000Z' }
+
+  it('removes the tracked inlämning first, then posts and tracks the new one', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    settingsMock.get.mockResolvedValue(TRACKED)
+    vi.mocked(agiTaBortSparadInlamning).mockResolvedValue({ ok: true, status: 200, data: { removed: true } })
+
+    const result = await submitAgiUnderlag(supabase as never, 'user-1', 'company-1', settings, 'run-1')
+
+    expect(result).toMatchObject({ ok: true, inlamningId: 42 })
+    expect(settingsMock.get).toHaveBeenCalledWith('agi_inlamning_202606')
+    expect(agiTaBortSparadInlamning).toHaveBeenCalledWith(supabase, 'user-1', 'company-1', '165560000000', '202606', 41)
+    expect(vi.mocked(agiTaBortSparadInlamning).mock.invocationCallOrder[0])
+      .toBeLessThan(vi.mocked(agiPostUnderlag).mock.invocationCallOrder[0])
+    expect(settingsMock.clear).toHaveBeenCalledWith('agi_inlamning_202606')
+    expect(writesTo('agi_inlamning_202606')).toEqual([
+      { inlamningId: 42, arbetsgivare: '165560000000', period: '202606', salaryRunId: 'run-1', postedAt: expect.any(String) },
+    ])
+  })
+
+  it('goes on when Skatteverket has nothing left to remove (404: refused at kontroll, removed in the e-tjänst, signed)', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    settingsMock.get.mockResolvedValue(TRACKED)
+    vi.mocked(agiTaBortSparadInlamning).mockResolvedValue({ ok: true, status: 404, data: { removed: false } })
+
+    const result = await submitAgiUnderlag(supabase as never, 'user-1', 'company-1', settings, 'run-1')
+
+    expect(result).toMatchObject({ ok: true, inlamningId: 42 })
+    expect(agiPostUnderlag).toHaveBeenCalledTimes(1)
+    expect(settingsMock.clear).toHaveBeenCalledWith('agi_inlamning_202606')
+  })
+
+  it('posts nothing when the earlier inlämning could not be removed, and keeps tracking it', async () => {
+    const { supabase, findCall } = createQueuedMockSupabase()
+    settingsMock.get.mockResolvedValue(TRACKED)
+    vi.mocked(agiTaBortSparadInlamning).mockResolvedValue({
+      ok: false, status: 403, error: 'Användaren saknar behörighet.', body: { kod: 3, meddelandeTillAnvandare: 'Användaren saknar behörighet.' },
+    })
+
+    const result = await submitAgiChain(supabase as never, 'user-1', 'company-1', settings, 'run-1')
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'AGI_SUPERSEDED_INLAMNING_NOT_REMOVED',
+      httpStatus: 409,
+      recoverable: false,
+      skvKod: 3,
+    })
+    expect(result.ok === false && result.error).toContain('(Användaren saknar behörighet)')
+    expect(result.ok === false && result.error).toContain('ta bort utkastet i Skatteverkets e-tjänst Arbetsgivardeklaration')
+    expect(agiPostUnderlag).not.toHaveBeenCalled()
+    expect(agiSkapaGranskningsunderlag).not.toHaveBeenCalled()
+    expect(settingsMock.clear).not.toHaveBeenCalled()
+    expect(settingsMock.set).not.toHaveBeenCalled()
+    expect(findCall('agi_declarations', 'update')).toBeUndefined()
+  })
+
+  it('reads Skatteverket\'s service down at the removal as it reads it at the underlag: recoverable, nothing posted', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    settingsMock.get.mockResolvedValue(TRACKED)
+    vi.mocked(agiTaBortSparadInlamning).mockResolvedValue({ ok: false, status: 503, error: 'Skatteverket svarade med 503' })
+
+    const result = await submitAgiUnderlag(supabase as never, 'user-1', 'company-1', settings, 'run-1')
+
+    expect(result).toMatchObject({ ok: false, code: 'SKATTEVERKET_SUBMIT_REJECTED', httpStatus: 503, recoverable: true })
+    expect(agiPostUnderlag).not.toHaveBeenCalled()
+  })
+
+  it('calls nothing when no inlämning is tracked, or the stored value is not one', async () => {
+    for (const stored of [null, { inlamningId: 'x', arbetsgivare: '165560000000', period: '202606' }, 'agi_inlamning']) {
+      vi.clearAllMocks()
+      settingsMock.get.mockResolvedValue(stored)
+      const { supabase } = createQueuedMockSupabase()
+
+      const result = await submitAgiUnderlag(supabase as never, 'user-1', 'company-1', settings, 'run-1')
+
+      expect(result.ok).toBe(true)
+      expect(agiTaBortSparadInlamning).not.toHaveBeenCalled()
+    }
+  })
+
+  it('removes nothing when the underlag itself cannot be built', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    settingsMock.get.mockResolvedValue(TRACKED)
+    vi.mocked(refreshAgiUnderlag).mockResolvedValue({
+      ok: false, code: 'AGI_INCOMPLETE_DATA', httpStatus: 400, error: 'AGI kräver telefon.',
+    })
+
+    const result = await submitAgiUnderlag(supabase as never, 'user-1', 'company-1', settings, 'run-1')
+
+    expect(result.ok).toBe(false)
+    expect(agiTaBortSparadInlamning).not.toHaveBeenCalled()
+    expect(agiPostUnderlag).not.toHaveBeenCalled()
   })
 })

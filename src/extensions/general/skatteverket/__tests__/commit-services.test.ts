@@ -50,7 +50,7 @@ vi.mock('@/lib/extensions/context-factory', () => ({
     supabase: {rpc:vi.fn().mockResolvedValue({data:'read-lease-token',error:null})},
     companyId: 'company-1',
     userId: 'user-1',
-    settings: { set: vi.fn().mockResolvedValue(undefined) },
+    settings: { get: vi.fn().mockResolvedValue(null), set: vi.fn().mockResolvedValue(undefined), clear: vi.fn().mockResolvedValue(undefined) },
     log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
   }),
 }))
