@@ -4531,7 +4531,7 @@ export const UpdateSettingsSchema = z.object({
     .boolean()
     .optional()
     .describe(
-      'Default true. false: an enskild firma that is not VAT-registered leaves its org number (the personnummer) and the bank-app QR code, which carries it, off invoices and mails to private persons. No effect for other companies or on ROT/RUT/grön teknik invoices. Keep true when selling building services (ML 17 kap. 11 §).',
+      'Default true. false: an enskild firma that is not VAT-registered leaves its org number (the personnummer) and the bank-app QR code, which carries it, off invoices and mails to private persons. No effect for other companies or on ROT/RUT/grön teknik invoices. Keep true when selling building services (ML 17 kap. 11 §), or when a private person pays SEK 10,000 or more a year for work (SFL 10 kap. 12 §).',
     ),
   // Superseded by the fixed invoice layout (company name in Från and the
   // footer on every invoice): still accepted and stored so existing callers
