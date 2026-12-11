@@ -159,8 +159,8 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
   const [periodStatus, setPeriodStatus] = useState<PeriodStatus | null>(null)
   // The entry's own fiscal period closed or locked: the period lock trigger
   // refuses every write to the row, the note included (crm#1234). Not the
-  // company lock date: its trigger fires on entry_date only, so a note
-  // behind it is still saved.
+  // company lock date: it holds a date and a posting, so a note behind it
+  // is still saved.
   const [noteLock, setNoteLock] = useState<'closed' | 'locked' | null>(null)
   // The filed momsperiod the verifikat is dated in, from the same answer: a
   // rättelse, a struck line, a new date or a storno there changes a

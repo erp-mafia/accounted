@@ -7,6 +7,7 @@ import {
   makeJournalEntry,
 } from '@/tests/helpers'
 import { AccrualDraftPostedByScheduleError, BookkeepingDatabaseError, JournalEntryNotBalancedError } from '@/lib/bookkeeping/errors'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
 
 // Route path ids are uuids: the route answers its 404 to anything else before it reads.
 const ENTRY_1 = '017acff0-ac7e-5f8b-99fb-6567a5691e8f'
@@ -181,6 +182,24 @@ describe('POST /api/bookkeeping/journal-entries/[id]/commit', () => {
 
     expect(status).toBe(400)
     expect(body.error.code).toBe('JOURNAL_ENTRY_NOT_BALANCED')
+  })
+
+  it('names the lock date when the draft is dated on or before it', async () => {
+    mockCommitEntry.mockRejectedValue(
+      new BookkeepingDatabaseError(
+        'commit_entry',
+        'Bokföringen är låst t.o.m. 2026-03-31. Kan inte skapa verifikation med datum 2026-03-14.',
+        'P0001',
+      ),
+    )
+
+    const request = createMockRequest(`/api/bookkeeping/journal-entries/${ENTRY_1}/commit`, { method: 'POST' })
+    const response = await POST(request, createMockRouteParams({ id: ENTRY_1 }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('PERIOD_LOCKED')
+    expect(getErrorMessage(body, { context: 'journal_entry' })).toBe('Bokföringen är låst t.o.m. 2026-03-31.')
   })
 
   it('refuses a periodisering draft with 409 and the Swedish reason: only its schedule posts it', async () => {

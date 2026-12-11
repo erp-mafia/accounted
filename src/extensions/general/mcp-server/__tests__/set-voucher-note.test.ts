@@ -148,8 +148,8 @@ describe('gnubok_set_voucher_note: staging behaviour (dry_run)', () => {
       'company-1', 'user-1', supabase as never,
     )) as Staged
 
-    // The company lock date's trigger fires on entry_date only, so a note
-    // behind it still stages; the envelope reports the date's status as is.
+    // The company lock date holds a date and a posting, so a note behind it
+    // still stages; the envelope reports the date's status as is.
     expect(findCalls('fiscal_periods', 'lte')).toContainEqual(['period_start', '2026-03-15'])
     expect(result.period_status).toMatchObject({ period_id: 'fp-1', status: 'locked', lock_date: '2026-03-31' })
   })

@@ -44,9 +44,10 @@ const DRAFT = {
 /**
  * Every table read answers through one Proxy; single-row reads are keyed by
  * table. The `sequence` row stands for voucher_sequences: null means the
- * series has no row yet (nothing committed in it this period).
+ * series has no row yet (nothing committed in it this period). The lock date
+ * is the company's own, null for none.
  */
-function makeSupabase(sequence: { last_number: number } | null) {
+function makeSupabase(sequence: { last_number: number } | null, lockDate: string | null = null) {
   const filters: Array<[string, string, unknown]> = []
   const build = (table: string): unknown => {
     const handler: ProxyHandler<object> = {
@@ -59,6 +60,7 @@ function makeSupabase(sequence: { last_number: number } | null) {
             company_members: { company_id: COMPANY_ID, user_id: 'user-1', role: 'owner' },
             journal_entries: DRAFT,
             voucher_sequences: sequence,
+            company_settings: { bookkeeping_locked_through: lockDate },
           }
           return () => Promise.resolve({ data: rows[table] ?? null, error: null })
         }
@@ -145,5 +147,16 @@ describe('journal-entries.commit: dry run', () => {
     expect(res.status).toBe(200)
     expect(body.data.preview.voucher_number_assigned_on_commit).toBe(1)
     expect(supabase.rpc).not.toHaveBeenCalledWith('next_voucher_number', expect.anything())
+  })
+
+  it('answers a draft behind the lock date as the commit would, with no number', async () => {
+    mockServiceClient.mockReturnValue(makeSupabase({ last_number: 142 }, '2026-08-31'))
+
+    const res = await POST(makeRequest(), routeParams)
+    const body = (await res.json()) as { error: { code: string; details: Record<string, unknown> } }
+
+    expect(res.status).toBe(400)
+    expect(body.error.code).toBe('PERIOD_LOCKED')
+    expect(body.error.details).toMatchObject({ reason: 'company_lock_date_covers', entry_date: '2026-08-31' })
   })
 })

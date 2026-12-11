@@ -229,8 +229,8 @@ async function readPostableDraft(
   }
   const balance = draftBalance(draft)
   if (!balance.valid) throw new JournalEntryNotBalancedError(balance.totalDebit, balance.totalCredit)
-  // At the approval too: the lock date trigger judges a new or a re-dated
-  // entry, so a draft from before the lock would pass it.
+  // At the approval too: the lock can come after the proposal. The database
+  // refuses the posting as well, without the reason.
   const lock = await checkPeriodLock(supabase, companyId, draft.entry_date)
   if (lock.reason === 'lookup_failed') return { ok: false, code: 'BOOKKEEPING_DATABASE_ERROR', returnToPending: true }
   if (lock.locked) {

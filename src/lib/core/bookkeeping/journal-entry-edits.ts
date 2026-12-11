@@ -316,8 +316,8 @@ export function normalizeNote(notes: string | null): string | null {
  * write to a row whose fiscal period is closed or locked, whatever changed
  * (20260608120000 kept it that way on purpose). This is the refusal that
  * trigger reaches, as a code and a sentence about the note, never "a
- * verifikation cannot be created". The company lock date does not apply: its
- * trigger fires on entry_date only, so a note behind it is written.
+ * verifikation cannot be created". The company lock date does not apply: it
+ * holds a date and a posting, so a note behind it is written.
  */
 function notePeriodLocked(
   periodStatus: 'closed' | 'locked' | null,

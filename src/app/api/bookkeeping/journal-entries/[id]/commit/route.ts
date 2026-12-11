@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { CommitJournalEntryDraftSchema } from '@/lib/api/schemas'
-import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
-import { postDraftVoucher } from '@/lib/operations/draft-posting'
+import { bookkeepingErrorResponse } from '@/lib/bookkeeping/errors'
+import { errorResponseFromCode, isLockDateRefusal } from '@/lib/errors/get-structured-error'
+import { postDraftVoucher, type PostDraftResult } from '@/lib/operations/draft-posting'
 
 export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
   'bookkeeping.journal-entry.commit',
@@ -36,17 +37,25 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       .eq('id', id)
       .eq('company_id', companyId)
       .maybeSingle()
-    const posted = await postDraftVoucher({
-      supabase,
-      companyId,
-      userId: user.id,
-      log,
-      entryId: id,
-      draft,
-      acknowledged,
-      commitMethod: 'user_accept',
-      door: 'dashboard_draft_commit',
-    })
+    let posted: PostDraftResult
+    try {
+      posted = await postDraftVoucher({
+        supabase,
+        companyId,
+        userId: user.id,
+        log,
+        entryId: id,
+        draft,
+        acknowledged,
+        commitMethod: 'user_accept',
+        door: 'dashboard_draft_commit',
+      })
+    } catch (err) {
+      // On or before the lock date: the sentence names it, as the voucher form's does.
+      const refused = isLockDateRefusal(err) ? bookkeepingErrorResponse(err) : null
+      if (refused) return refused
+      throw err
+    }
     if (!posted.ok) return errorResponseFromCode(posted.code, log, { details: { ...posted.details }, requestId })
     return NextResponse.json({ data: posted.entry })
   },
