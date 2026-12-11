@@ -31,6 +31,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { applyListPage } from '@/lib/api/v1/pagination'
 import { invalidateRunCalculation } from './invalidate-calculation'
 import { checkRegisterRangeDelete, planRegisterUpsert } from './register-locks'
 import { namingReportClaim, type ReportClaim } from './report-claim'
@@ -176,6 +177,40 @@ export async function listAbsenceDays(
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   }
   return { ok: true, data: (data ?? []) as unknown as AbsenceDayRow[] }
+}
+
+/**
+ * One keyset page of the company's absence days: every employee's unless one
+ * is named, inactive ones included. Answers up to limit + 1 rows; the extra
+ * one says there is a next page.
+ */
+export async function listCompanyAbsenceDays(
+  supabase: SupabaseClient,
+  args: {
+    companyId: string
+    employeeId?: string
+    absenceType?: string
+    from?: string
+    to?: string
+    page: { limit: number; cursor: string | null; updatedSince: string | null }
+  },
+): Promise<AbsenceResult<Array<AbsenceDayRow & { employee_id: string }>>> {
+  let query = supabase
+    .from('salary_absence_days')
+    .select('id, employee_id, absence_date, absence_type, hours, notes, salary_run_employee_id, carried_to_run_id, created_at, updated_at')
+    .eq('company_id', args.companyId)
+    .limit(args.page.limit + 1)
+
+  if (args.employeeId) query = query.eq('employee_id', args.employeeId)
+  if (args.absenceType) query = query.eq('absence_type', args.absenceType)
+  if (args.from) query = query.gte('absence_date', args.from)
+  if (args.to) query = query.lte('absence_date', args.to)
+
+  const { data, error } = await applyListPage(query, { ...args.page, createdAscending: true })
+  if (error) {
+    return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
+  }
+  return { ok: true, data: (data ?? []) as unknown as Array<AbsenceDayRow & { employee_id: string }> }
 }
 
 export async function upsertAbsenceDay(

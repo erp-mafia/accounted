@@ -28,24 +28,11 @@ import {
   upsertAbsenceRange,
 } from '@/lib/salary/absence'
 import { CarriedToRunIdSchema } from '@/lib/salary/late-days'
+import { AbsenceDayResourceSchema, toAbsenceDayResource } from '@/lib/salary/register-day-resources'
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD date format')
 
-const AbsenceDay = z.object({
-  salary_absence_day_id: z.string().uuid(),
-  absence_date: z.string(),
-  absence_type: AbsenceTypeSchema,
-  hours: z.number(),
-  notes: z.string().nullable(),
-  salary_run_employee_id: z.string().uuid().nullable(),
-  carried_to_run_id: z
-    .string()
-    .uuid()
-    .nullable()
-    .describe('The later salary run that settles this day (a late day), or null: the run whose deviation window holds the date.'),
-  created_at: z.string(),
-  updated_at: z.string(),
-})
+const AbsenceDay = AbsenceDayResourceSchema
 
 const RangeQuery = z
   .object({
@@ -65,7 +52,7 @@ registerEndpoint({
   useWhen:
     'You need an employee\'s registered absence: to reconcile with an external time-tracking system, to verify what the salary engine will derive, or to display a calendar.',
   doNotUseFor:
-    'The derived pay impact (karensavdrag, sjuklön lines): that lives on the payslip detail after :calculate. Worked hours for hourly staff: separate register, not on v1 yet.',
+    'The derived pay impact (karensavdrag, sjuklön lines): that lives on the payslip detail after :calculate. Worked hours for hourly staff: GET /employees/{id}/worked-days. All employees, or only what changed: GET /salary/absence-days.',
   pitfalls: [
     'Ranges over 92 days return 400 ABSENCE_RANGE_TOO_LARGE: iterate quarters instead.',
     'A day can carry multiple rows with different absence_type values (e.g. half-day sick + half-day vab).',
@@ -140,10 +127,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
       })
     }
 
-    return ok(
-      result.data.map(({ id: rowId, ...rest }) => ({ salary_absence_day_id: rowId, ...rest })),
-      { requestId: ctx.requestId },
-    )
+    return ok(result.data.map(toAbsenceDayResource), { requestId: ctx.requestId })
   },
 )
 

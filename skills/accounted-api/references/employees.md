@@ -543,7 +543,7 @@ Response `204`.
 Returns per-day absence rows (sick, vab, parental, ...) between ?from and ?to (inclusive, max 92 days). No cursor pagination: the bounded range is the page. Optional ?type filter.
 
 **Use when:** You need an employee's registered absence: to reconcile with an external time-tracking system, to verify what the salary engine will derive, or to display a calendar.
-**Do not use for:** The derived pay impact (karensavdrag, sjuklön lines): that lives on the payslip detail after :calculate. Worked hours for hourly staff: separate register, not on v1 yet.
+**Do not use for:** The derived pay impact (karensavdrag, sjuklön lines): that lives on the payslip detail after :calculate. Worked hours for hourly staff: GET /employees/{id}/worked-days. All employees, or only what changed: GET /salary/absence-days.
 
 **Pitfalls:**
 - Ranges over 92 days return 400 ABSENCE_RANGE_TOO_LARGE: iterate quarters instead.
@@ -1665,7 +1665,7 @@ Example response `200`:
 Returns the per-day worked-hours rows (tidrapport) between ?from and ?to (inclusive, max 92 days): hours, optional shift window (start_time/end_time) and notes. No cursor pagination: the bounded range is the page.
 
 **Use when:** You need what is registered for an hourly employee before running payroll, to reconcile with an external time-tracking system, or to verify the hours the salary engine will pick up.
-**Do not use for:** Absence (sick, vab, parental): GET /employees/{id}/absence. The derived pay (hourly gross, OB lines): that lives on the run after POST /salary-runs/{id}/calculate.
+**Do not use for:** Absence (sick, vab, parental): GET /employees/{id}/absence. The derived pay (hourly gross, OB lines): that lives on the run after POST /salary-runs/{id}/calculate. All employees, or only what changed: GET /salary/worked-days.
 
 **Pitfalls:**
 - Ranges over 92 days return 400 VALIDATION_ERROR with details.max_days = 92: iterate quarters instead.
@@ -2258,6 +2258,75 @@ Example response `200`:
   "meta": {
     "request_id": "req_…",
     "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `GET /api/v1/companies/{companyId}/salary/absence-days`
+
+**List every employee's absence days.**
+`scope:payroll:read · risk:low · idempotent`
+
+Returns per-day absence rows (sick, vab, parental, ...) for all employees, each with its employee_id, in created-first order, cursor-paginated. Narrow with ?employee_id, ?type, ?from and ?to. With ?updated_since it returns only the days added or changed at or after the timestamp, oldest change first.
+
+**Use when:** A connected system (booking, scheduling, time reporting) must follow the absence the office registers in Accounted: one call for the whole company instead of one per employee.
+**Do not use for:** Registering or deleting absence: PUT and DELETE /employees/{id}/absence. The derived pay impact (karensavdrag, sjuklön lines): that lives on the payslip detail after :calculate.
+
+**Pitfalls:**
+- A removed day does not appear in ?updated_since: its row is gone. Read a period (?from and ?to, without updated_since) to the last page now and then, and drop every day you hold in it that was not returned. A day whose absence type was changed is one day removed and one added.
+- A day is identified by employee_id, absence_date and absence_type: one date can carry several rows with different types (e.g. half-day sick + half-day vab).
+- Days of inactive employees are included.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `employee_id` | query | `string` | no | Only this employee's days. Default: every employee's. |
+| `type` | query | `"sick" \| "vab" \| "parental" \| "pregnancy" \| "care_relative" \| "study" \| "unpaid_leave" \| "other_leave"` | no | Only days of this absence type. Default: every type. |
+| `from` | query | `string` | no | YYYY-MM-DD. Only days on or after this date. |
+| `to` | query | `string` | no | YYYY-MM-DD. Only days on or before this date. |
+| `cursor` | query | `string` | no | Opaque cursor from the previous page's meta.next_cursor. Omit for the first page. |
+| `limit` | query | `number` | no | Page size, 1-100 (default 50). Larger values are clamped to 100. |
+| `updated_since` | query | `string` | no | ISO 8601 timestamp. Return only rows created or changed at or after it, ordered by updated_at then id (oldest change first) instead of the default order. Store the updated_at of the last row you received and pass it back minus a safety margin of a few minutes, and replace the copy you hold of each returned row by its id: a row returned again inside the margin can carry the same updated_at with newer embedded data, such as invoice lines written just after the invoice. |
+
+Response `200`:
+```ts
+{
+  data: { salary_absence_day_id: string, absence_date: string, absence_type: "sick" | "vab" | "parental" | "pregnancy" | "care_relative" | "study" | "unpaid_leave" | "other_leave", hours: number, notes: string | null, salary_run_employee_id: string | null, carried_to_run_id: string | null, created_at: string, updated_at: string, employee_id: string }[],
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": [
+    {
+      "salary_absence_day_id": "abs_91d2…",
+      "employee_id": "a8f1…",
+      "absence_date": "2026-03-03",
+      "absence_type": "sick",
+      "hours": 8,
+      "notes": null,
+      "salary_run_employee_id": null,
+      "carried_to_run_id": null,
+      "created_at": "2026-03-03T07:12:00Z",
+      "updated_at": "2026-03-03T07:12:00Z"
+    }
+  ],
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12",
+    "next_cursor": null
   }
 }
 ```
@@ -3351,6 +3420,74 @@ Example response `200`:
   "meta": {
     "request_id": "req_…",
     "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `GET /api/v1/companies/{companyId}/salary/worked-days`
+
+**List every employee's worked days.**
+`scope:payroll:read · risk:low · idempotent`
+
+Returns the per-day worked-hours rows (tidrapport) for all employees, each with its employee_id: hours, optional shift window (start_time/end_time) and notes, in created-first order, cursor-paginated. Narrow with ?employee_id, ?from and ?to. With ?updated_since it returns only the days added or changed at or after the timestamp, oldest change first.
+
+**Use when:** A connected system (booking, scheduling, time reporting) must follow the hours the office registers in Accounted: one call for the whole company instead of one per employee.
+**Do not use for:** Registering or deleting hours: PUT and DELETE /employees/{id}/worked-days. Absence: GET /salary/absence-days. The derived pay (hourly gross, OB lines): that lives on the run after POST /salary-runs/{id}/calculate.
+
+**Pitfalls:**
+- A removed day does not appear in ?updated_since: its row is gone. Read a period (?from and ?to, without updated_since) to the last page now and then, and drop every day you hold in it that was not returned.
+- A day is identified by employee_id and work_date (one row per employee and date), not by salary_worked_day_id: editing a day in the app can store it under a new id.
+- Days of inactive employees are included.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `employee_id` | query | `string` | no | Only this employee's days. Default: every employee's. |
+| `from` | query | `string` | no | YYYY-MM-DD. Only days on or after this date. |
+| `to` | query | `string` | no | YYYY-MM-DD. Only days on or before this date. |
+| `cursor` | query | `string` | no | Opaque cursor from the previous page's meta.next_cursor. Omit for the first page. |
+| `limit` | query | `number` | no | Page size, 1-100 (default 50). Larger values are clamped to 100. |
+| `updated_since` | query | `string` | no | ISO 8601 timestamp. Return only rows created or changed at or after it, ordered by updated_at then id (oldest change first) instead of the default order. Store the updated_at of the last row you received and pass it back minus a safety margin of a few minutes, and replace the copy you hold of each returned row by its id: a row returned again inside the margin can carry the same updated_at with newer embedded data, such as invoice lines written just after the invoice. |
+
+Response `200`:
+```ts
+{
+  data: { salary_worked_day_id: string, work_date: string, hours: number, start_time: string | null, end_time: string | null, notes: string | null, carried_to_run_id: string | null, created_at: string, updated_at: string, employee_id: string }[],
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": [
+    {
+      "salary_worked_day_id": "wd_91d2…",
+      "employee_id": "a8f1…",
+      "work_date": "2026-03-02",
+      "hours": 8,
+      "start_time": "22:00:00",
+      "end_time": "06:00:00",
+      "notes": null,
+      "carried_to_run_id": null,
+      "created_at": "2026-03-02T07:12:00Z",
+      "updated_at": "2026-03-02T07:12:00Z"
+    }
+  ],
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12",
+    "next_cursor": null
   }
 }
 ```

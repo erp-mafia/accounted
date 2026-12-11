@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `523`;
+exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `526`;
 
 exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-keys 1`] = `
 [
@@ -190,10 +190,12 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "GET /api/v1/companies/:companyId/salary-runs/:id/employees/:employeeId",
   "GET /api/v1/companies/:companyId/salary-runs/:id/payment-files",
   "GET /api/v1/companies/:companyId/salary-runs/:id/payslips/:employeeId/pdf",
+  "GET /api/v1/companies/:companyId/salary/absence-days",
   "GET /api/v1/companies/:companyId/salary/fora-report",
   "GET /api/v1/companies/:companyId/salary/pay-types",
   "GET /api/v1/companies/:companyId/salary/premium-rules",
   "GET /api/v1/companies/:companyId/salary/settings",
+  "GET /api/v1/companies/:companyId/salary/worked-days",
   "GET /api/v1/companies/:companyId/securities",
   "GET /api/v1/companies/:companyId/service-accounts",
   "GET /api/v1/companies/:companyId/service-accounts/:id",
@@ -292,6 +294,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "POST /api/v1/companies/:companyId/accrual-schedules/:id/replan",
   "POST /api/v1/companies/:companyId/agreements",
   "POST /api/v1/companies/:companyId/agreements/:id/end",
+  "POST /api/v1/companies/:companyId/articles",
   "POST /api/v1/companies/:companyId/assets",
   "POST /api/v1/companies/:companyId/assets/:id/components/:componentId/replace",
   "POST /api/v1/companies/:companyId/assets/:id/dispose",
@@ -542,11 +545,11 @@ exports[`v1 spec snapshot > matches the recorded module catalogue > endpoint-mod
   "expenses": 8,
   "import": 9,
   "inbox": 14,
-  "invoicing": 44,
+  "invoicing": 45,
   "ledger": 144,
   "parties": 1,
   "payments": 20,
-  "payroll": 61,
+  "payroll": 63,
   "platform": 30,
   "pos": 10,
   "skatteverket": 4,
@@ -561,6 +564,7 @@ exports[`v1 spec snapshot > matches the recorded module catalogue > endpoint-mod
 
 exports[`v1 spec snapshot > matches the recorded scope catalogue > endpoint-scopes 1`] = `
 [
+  "articles:write",
   "authenticated",
   "bookkeeping:write",
   "companies:read",

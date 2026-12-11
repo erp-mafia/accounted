@@ -30,6 +30,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
+import { applyListPage } from '@/lib/api/v1/pagination'
 import { invalidateRunCalculation } from './invalidate-calculation'
 import { CarriedToRunIdSchema } from './late-days'
 import { checkRegisterRangeDelete, planRegisterUpsert } from './register-locks'
@@ -306,6 +307,38 @@ export async function listWorkedDays(
     return { ok: false, code: 'INTERNAL_ERROR', details: dbDetails(error) }
   }
   return { ok: true, data: (data ?? []) as unknown as WorkedDayRow[] }
+}
+
+/**
+ * One keyset page of the company's worked days: every employee's unless one
+ * is named, inactive ones included. Answers up to limit + 1 rows; the extra
+ * one says there is a next page.
+ */
+export async function listCompanyWorkedDays(
+  supabase: SupabaseClient,
+  args: {
+    companyId: string
+    employeeId?: string
+    from?: string
+    to?: string
+    page: { limit: number; cursor: string | null; updatedSince: string | null }
+  },
+): Promise<WorkedDaysResult<Array<WorkedDayRow & { employee_id: string }>>> {
+  let query = supabase
+    .from('salary_worked_days')
+    .select('id, employee_id, work_date, hours, start_time, end_time, notes, salary_run_employee_id, carried_to_run_id, created_at, updated_at')
+    .eq('company_id', args.companyId)
+    .limit(args.page.limit + 1)
+
+  if (args.employeeId) query = query.eq('employee_id', args.employeeId)
+  if (args.from) query = query.gte('work_date', args.from)
+  if (args.to) query = query.lte('work_date', args.to)
+
+  const { data, error } = await applyListPage(query, { ...args.page, createdAscending: true })
+  if (error) {
+    return { ok: false, code: 'INTERNAL_ERROR', details: dbDetails(error) }
+  }
+  return { ok: true, data: (data ?? []) as unknown as Array<WorkedDayRow & { employee_id: string }> }
 }
 
 /**

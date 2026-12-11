@@ -337,6 +337,7 @@ const CUSTOMER_INVOICES: PackageDoors = {
     'PATCH /api/sales-orders/:id',
     'POST /api/sales-orders/:id/deliver',
     'POST /api/sales-orders/:id/transition',
+    'POST /api/v1/companies/:companyId/articles',
     'POST /api/v1/companies/:companyId/customers',
     'DELETE /api/v1/companies/:companyId/customers/:id',
     'PATCH /api/v1/companies/:companyId/customers/:id',
