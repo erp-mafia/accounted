@@ -204,6 +204,7 @@ export const V1_HANDLE_COVERAGE: Readonly<Record<string, HandleDeclaration>> = O
   'assets.update': AST,
   'assets.dispose': { type: 'asset', at: 'asset' },
   'articles.list': { type: 'article', at: 'articles' },
+  'articles.create': { type: 'article' },
 
   // Dimensions
   'dimensions.list': { type: 'dimension', at: 'dimensions' },

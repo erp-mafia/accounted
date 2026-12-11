@@ -8,7 +8,7 @@ description: >-
   transactions and reconciliation, payroll (lön), VAT/moms and financial
   reports, SIE import/export, documents, webhooks. Covers auth with
   gnubok_sk_ API keys, conventions (dry-run, idempotency, cursor
-  pagination, scopes), and all 523 endpoints.
+  pagination, scopes), and all 526 endpoints.
 ---
 
 <!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. Regenerate with `npm run apiskill:generate`. -->
@@ -225,7 +225,7 @@ call can undo it, e.g. invoice credit).
 
 ## Endpoint index
 
-API version `2026-05-12`, 523 operations. Paths are shown without
+API version `2026-05-12`, 526 operations. Paths are shown without
 their `/api/v1` prefix (full base URL: `https://app.accounted.se/api/v1`).
 
 ### Core (25)
@@ -419,12 +419,13 @@ POST /companies/{companyId}/setoffs : Set off (kvitta) an open customer invoice 
 GET /companies/{companyId}/setoffs/counterparty : A counterparty that is both customer and supplier, as one relation: its open customer and supplier invoices, the net per currency and its set-offs [scope:reports:read risk:low idempotent]
 ```
 
-### Customers and articles (9)
+### Customers and articles (10)
 
 Full detail: [references/customers.md](references/customers.md)
 
 ```text
 GET /companies/{companyId}/articles : List the article register (artikelregister) [scope:invoices:read risk:low idempotent]
+POST /companies/{companyId}/articles : Create an article (artikel) [scope:articles:write risk:low idempotent dry-run]
 GET /companies/{companyId}/customers : List customers for a company [scope:customers:read risk:low idempotent]
 POST /companies/{companyId}/customers : Create a customer [scope:customers:write risk:low idempotent dry-run reversible]
 GET /companies/{companyId}/customers/{id} : Retrieve a single customer by id [scope:customers:read risk:low idempotent]
@@ -674,7 +675,7 @@ POST /companies/{companyId}/webshop-orders/book-day : Book a store's orders and 
 GET /companies/{companyId}/webshop-orders/oss-underlag : Underlag for the OSS declaration (unionsordningen): a quarter's sales to consumers in other EU countries, per country and VAT rate, in euro [scope:reports:read risk:low idempotent]
 ```
 
-### Employees (38)
+### Employees (40)
 
 Full detail: [references/employees.md](references/employees.md)
 
@@ -705,6 +706,7 @@ PUT /companies/{companyId}/employees/opening-balances : Bulk-set payroll cutover
 GET /companies/{companyId}/mileage-trips : List körjournal trips (mileage log) with total and unbooked distance [scope:payroll:read risk:low idempotent]
 POST /companies/{companyId}/mileage-trips : Log a körjournal trip (mileage log entry) [scope:payroll:write risk:low idempotent dry-run]
 POST /companies/{companyId}/mileage-trips/book : Book milersättning for a period: every draft körjournal trip in it as one verifikat [scope:bookkeeping:write risk:medium idempotent dry-run]
+GET /companies/{companyId}/salary/absence-days : List every employee's absence days [scope:payroll:read risk:low idempotent]
 GET /companies/{companyId}/salary/fora-report : The Fora monthly report for a payment month: each coded worker, their FOK code and the pay Fora is told about [scope:payroll:read risk:low idempotent]
 GET /companies/{companyId}/salary/pay-types : List the company pay types (löneartsregister) [scope:payroll:read risk:low idempotent]
 POST /companies/{companyId}/salary/pay-types : Create a company pay type (löneart) [scope:payroll:write risk:low idempotent dry-run reversible]
@@ -717,6 +719,7 @@ GET /companies/{companyId}/salary/settings : Get the company payroll settings [s
 PATCH /companies/{companyId}/salary/settings : Partially update the company payroll settings [scope:payroll:write risk:low idempotent dry-run reversible]
 POST /companies/{companyId}/salary/vacation-liability/reconcile : Book the semesterlöneskuld at its computed value on a date: the difference to 2920/2940 as one verifikat [scope:payroll:write risk:medium idempotent dry-run]
 POST /companies/{companyId}/salary/vacation-year-close : Close a vacation year (semesterberedning + arsavslut) [scope:payroll:write risk:high idempotent dry-run]
+GET /companies/{companyId}/salary/worked-days : List every employee's worked days [scope:payroll:read risk:low idempotent]
 ```
 
 ### Salary runs (26)

@@ -2,7 +2,7 @@
 
 # Customers and articles endpoints
 
-The customer register (bulk-create supported, archive via DELETE) and the read-only article register used for invoice line linkage.
+The customer register (bulk-create supported, archive via DELETE) and the article register used for invoice line linkage (list and create).
 
 Conventions (auth, envelope, pagination, dry-run, idempotency, standard errors)
 are in SKILL.md and are not repeated per endpoint.
@@ -15,7 +15,7 @@ are in SKILL.md and are not repeated per endpoint.
 Returns the company's articles ordered by name. Pass ?include_inactive=true to include soft-deactivated articles. Use the returned id as items[].article_id when creating invoices; housework_type carries the ROT/RUT arbetstypskod for service articles, or a grön teknik installation type (INSTALLATION_SOLCELLER, INSTALLATION_LAGRING, INSTALLATION_LADDPUNKT, also on goods), and revenue_account the optional BAS class-3 override.
 
 **Use when:** You need the article catalog before composing invoice lines: to resolve an article_id, read its price/VAT defaults, or find ROT/RUT-tagged service articles (housework_type set).
-**Do not use for:** Creating or editing articles (dashboard-only for now). Invoice line creation itself (POST …/invoices with items[].article_id).
+**Do not use for:** Creating an article (POST …/articles) or editing one (in the app, or over MCP). Invoice line creation itself (POST …/invoices with items[].article_id).
 
 **Pitfalls:**
 - Linking article_id does NOT auto-fill the invoice line: send description, unit_price, vat_rate etc. explicitly on the item (copy them from this response).
@@ -72,6 +72,125 @@ Example response `200`:
         "updated_at": "2026-05-01T09:14:33Z"
       }
     ]
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `POST /api/v1/companies/{companyId}/articles`
+
+**Create an article (artikel).**
+`scope:articles:write · risk:low · idempotent · dry-run`
+
+Adds one article to the article register. Requires Idempotency-Key (UUID). Supports ?dry_run=true for input validation without committing: the preview is the would-be article with id and timestamps null, and article_number null unless you send one. Only name and price_excl_vat are required; the rest defaults to type tjanst, unit st, vat_rate 25 and currency SEK, and the article number is assigned when you send none. If assigning it fails, the article is still created and answers article_number null.
+
+**Use when:** A connected system sells something that is not in the article register yet and needs an article_id to put on invoice lines.
+**Do not use for:** Changing or deactivating an article (in the app, or over MCP). Putting an article on an invoice (POST …/invoices with items[].article_id).
+
+**Pitfalls:**
+- Idempotency-Key is mandatory: calls without it return 400 VALIDATION_ERROR.
+- Read the register first (GET …/articles?include_inactive=true, scope invoices:read): two articles may share a name, only article_number is unique. A number already taken answers 409 ARTICLE_DUPLICATE_NUMBER on the create; the dry run does not check it.
+- price_excl_vat always excludes VAT, and is in the article's own currency.
+- revenue_account is optional: without it the account follows the VAT treatment of the invoice. An account of class 1-3 that is not active in the chart answers 400 ACCOUNTS_NOT_IN_CHART; a number of class 1-3 that is neither in the chart nor in BAS answers 400 ARTICLE_REVENUE_ACCOUNT_INVALID; anything that is not a four-digit account of class 1-3 is a 400 VALIDATION_ERROR.
+- housework_type takes a ROT/RUT arbetstypskod (e.g. BYGG, STAD), a grön teknik installation type, or bare ROT or RUT; any other value is a 400.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+
+Request body:
+```ts
+{
+  name: string,
+  type?: "vara" | "tjanst",
+  unit?: string,
+  price_excl_vat: number,
+  vat_rate?: 0 | 6 | 12 | 25,
+  currency?: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD",
+  revenue_account?: string | null,
+  cost_price?: number | null,
+  ean?: string | null,
+  housework_type?: string | null,
+  name_en?: string | null,
+  notes?: string | null,
+  article_number?: string | null
+}
+```
+
+Example request:
+```json
+{
+  "name": "Hemstädning",
+  "type": "tjanst",
+  "unit": "tim",
+  "price_excl_vat": 400,
+  "vat_rate": 25,
+  "housework_type": "STAD"
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    id: string,
+    handle?: string,
+    article_number: string | null,
+    name: string,
+    name_en: string | null,
+    type: "vara" | "tjanst",
+    unit: string,
+    price_excl_vat: number,
+    currency: string,
+    vat_rate: number,
+    revenue_account: string | null,
+    cost_price: number | null,
+    ean: string | null,
+    housework_type: string | null,
+    notes: string | null,
+    active: boolean,
+    created_at: string,
+    updated_at: string
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "id": "0e9c…",
+    "article_number": "2",
+    "name": "Hemstädning",
+    "name_en": null,
+    "type": "tjanst",
+    "unit": "tim",
+    "price_excl_vat": 400,
+    "currency": "SEK",
+    "vat_rate": 25,
+    "revenue_account": null,
+    "cost_price": null,
+    "ean": null,
+    "housework_type": "STAD",
+    "notes": null,
+    "active": true,
+    "created_at": "2026-05-12T16:00:00Z",
+    "updated_at": "2026-05-12T16:00:00Z"
   },
   "meta": {
     "request_id": "req_…",

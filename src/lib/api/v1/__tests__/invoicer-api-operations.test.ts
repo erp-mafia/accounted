@@ -386,6 +386,7 @@ describe("the v1 endpoints the role's scopes reach", () => {
         // refused in the handler: mark-sent's paid_at_issue
         // (roleMayIssueInvoicePaid), create's is_self_billed and
         // link-credit-note's journal_entry_id (INVOICER_API_INPUT_ROUTES).
+        'articles.create',
         'articles.list',
         'customers.bulk-create',
         'customers.create',

@@ -21,6 +21,7 @@ import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
 import { readV1JsonBody } from '@/lib/api/v1/body'
 import type { Logger } from '@/lib/logger'
+import { WorkedDayResourceSchema } from '@/lib/salary/register-day-resources'
 import {
   ApiWorkedDaysRangeSchema,
   ApiWorkedDaysUpsertSchema,
@@ -56,21 +57,7 @@ function workedDaysError(
   })
 }
 
-const WorkedDay = z.object({
-  salary_worked_day_id: z.string().uuid(),
-  work_date: z.string(),
-  hours: z.number(),
-  start_time: z.string().nullable(),
-  end_time: z.string().nullable(),
-  notes: z.string().nullable(),
-  carried_to_run_id: z
-    .string()
-    .uuid()
-    .nullable()
-    .describe('The later salary run that pays these hours (a late day), or null: the run whose deviation window holds the date.'),
-  created_at: z.string(),
-  updated_at: z.string(),
-})
+const WorkedDay = WorkedDayResourceSchema
 
 const toApiRow = toWorkedDayResource
 
@@ -88,7 +75,7 @@ registerEndpoint({
   useWhen:
     'You need what is registered for an hourly employee before running payroll, to reconcile with an external time-tracking system, or to verify the hours the salary engine will pick up.',
   doNotUseFor:
-    'Absence (sick, vab, parental): GET /employees/{id}/absence. The derived pay (hourly gross, OB lines): that lives on the run after POST /salary-runs/{id}/calculate.',
+    'Absence (sick, vab, parental): GET /employees/{id}/absence. The derived pay (hourly gross, OB lines): that lives on the run after POST /salary-runs/{id}/calculate. All employees, or only what changed: GET /salary/worked-days.',
   pitfalls: [
     'Ranges over 92 days return 400 VALIDATION_ERROR with details.max_days = 92: iterate quarters instead.',
     'POST /salary-runs/{id}/calculate reads these rows by the run\'s deviation window (deviation_period_start..deviation_period_end), not the pay month: register hours on the dates they were worked and check the run\'s window.',
