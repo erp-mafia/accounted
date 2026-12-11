@@ -43,7 +43,7 @@ import { bolagsskattOn } from './corporate-tax'
 
 import { isEntityType, keepsShareRegister, usesInk2 } from '@/lib/company/entity-type'
 import { arsredovisningUpplysningarFrom } from './arsredovisning-upplysningar'
-import { confirmedFigureWarnings, ink2ConfirmedFigures } from './confirmed-figures'
+import { confirmedFigureWarnings, gavaOvrigUpplysningWarning, ink2ConfirmedFigures } from './confirmed-figures'
 import { loadInk2Inputs } from './inputs'
 import { companyIdentityFrom } from '@/lib/company/org-number'
 import { sruSubmitterAddressProblem } from '@/lib/reports/sru/submitter-address'
@@ -357,15 +357,19 @@ export async function generateINK2Declaration(
   const warnings: string[] = []
   const upplysningar = arsredovisningUpplysningarFrom(inputs)
   warnings.push(...upplysningar.warnings)
-  // INK2S figures the user confirms (4.17, 4.18, 4.20, 4.21): proposed from the books.
+  // Figures the user confirms (4.17, 4.18, 4.20, 4.21: proposed from the
+  // books) or enters (1.16 gåva, in the editions that have the field).
   const confirmedFigures = ink2ConfirmedFigures({
     incomeStatementRows: preClosingTrialBalance.rows,
     balanceRows: closedTrialBalance.rows,
     fieldValues: inputs.fieldValues,
     hasShareholders: keepsShareRegister(entityType),
     realProperty,
+    hasGavaField: resolveInk2FieldTable(period.period_end).table.byBlankett.INK2.has('1581'),
   })
   warnings.push(...confirmedFigureWarnings(confirmedFigures))
+  const gavaWarning = gavaOvrigUpplysningWarning(period.period_end)
+  if (gavaWarning) warnings.push(gavaWarning)
   // The warnings that also refuse the SRU file (see INK2Declaration.sruBlockers).
   const sruBlockers: string[] = []
 

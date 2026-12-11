@@ -45,7 +45,7 @@ export function Ink2ConfirmedFigures({
   }
 
   async function save(figure: Ink2ConfirmedFigure) {
-    const raw = (drafts[figure.code] ?? String(figure.confirmed ?? figure.proposal)).replace(/\s/g, '')
+    const raw = (drafts[figure.code] ?? String(figure.confirmed ?? figure.proposal ?? '')).replace(/\s/g, '')
     const amount = Number(raw)
     if (!/^-?\d+$/.test(raw) || !Number.isSafeInteger(amount)) {
       setError(t('ink2_confirm_whole_kronor'))
@@ -84,10 +84,15 @@ export function Ink2ConfirmedFigures({
             {figure.ruta} {figure.label}
           </p>
           <p>{figure.guidance}</p>
-          <p>
-            {t('ink2_confirm_proposal', { amount: formatWholeKronor(figure.proposal) })}
-            {source(figure) && ` (${source(figure)})`}
-          </p>
+          {figure.proposal === null ? (
+            // Entered, not proposed: the books cannot show it (1.16 gåva).
+            <p>{t('ink2_confirm_entered')}</p>
+          ) : (
+            <p>
+              {t('ink2_confirm_proposal', { amount: formatWholeKronor(figure.proposal) })}
+              {source(figure) && ` (${source(figure)})`}
+            </p>
+          )}
           {figure.withoutPlan.length > 0 && (
             <p>
               {t('ink2_confirm_without_plan', { count: figure.withoutPlan.length, names: list(figure.withoutPlan) })}
@@ -98,7 +103,7 @@ export function Ink2ConfirmedFigures({
               inputMode="numeric"
               className="w-40 tabular-nums"
               aria-label={`${figure.ruta} ${figure.label}`}
-              value={drafts[figure.code] ?? String(figure.confirmed ?? figure.proposal)}
+              value={drafts[figure.code] ?? String(figure.confirmed ?? figure.proposal ?? '')}
               disabled={!canWrite || saving !== null}
               onChange={(event) => setDrafts((prev) => ({ ...prev, [figure.code]: event.target.value }))}
             />

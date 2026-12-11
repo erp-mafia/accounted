@@ -134,3 +134,15 @@ describe('loadInk2Inputs', () => {
     await expect(loadInk2Inputs(supabase, 'company-1', 'period-1')).rejects.toThrow('Failed to load INK2 inputs')
   })
 })
+
+describe('1.16 gåva (1581): whole kronor up to the 800 000 kr ceiling', () => {
+  it('takes 0 to 800 000 and names the ceiling above it', async () => {
+    const { validateInk2Inputs } = await import('../inputs')
+    expect(validateInk2Inputs({ '1581': 0 })).toEqual([])
+    expect(validateInk2Inputs({ '1581': 800_000 })).toEqual([])
+    expect(validateInk2Inputs({ '1581': 800_001 })).toEqual([
+      { code: '1581', message: 'Underlaget för skattereduktion för gåva får uppgå till högst 800 000 kronor för ett kalenderår.' },
+    ])
+    expect(validateInk2Inputs({ '1581': -1 })[0]?.message).toContain('inte är negativt')
+  })
+})
