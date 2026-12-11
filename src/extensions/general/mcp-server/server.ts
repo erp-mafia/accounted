@@ -294,6 +294,7 @@ import { expandParty } from '@/lib/parties/party-api'
 import {
   cashAccountCurrencyMismatch,
   findCashAccountCurrencyMismatch,
+  isBankConnectionOfCompany,
   listForCompany as listCashAccountsForCompany,
   resolveDefaultCashAccount,
 } from '@/lib/cash-accounts/service'
@@ -9740,6 +9741,9 @@ export const tools: McpTool[] = [
         // checked at approval (commit.ts); a card is never created here.
         if (ledgerAccount && !CASH_OR_CARD_LEDGER_PATTERN.test(ledgerAccount)) {
           throw badArgument(`transactions.${i}.ledger_account`, `transactions[${i}].ledger_account must be a BAS 19xx cash account (e.g. "1935") or an existing company card's account.`)
+        }
+        if (bankConnectionId && !(await isBankConnectionOfCompany(supabase, companyId, bankConnectionId))) {
+          throw badArgument(`transactions.${i}.bank_connection_id`, `transactions[${i}].bank_connection_id is not a bank connection of this company. Leave it out to store the row on the default bank account.`)
         }
 
         const params = {

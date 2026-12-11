@@ -97,7 +97,7 @@ export async function notifyAttestersOfInvoice(
   if (recipients.length === 0) return result
 
   const [people, { data: prefs }] = await Promise.all([
-    loadAttestPeople(service, [...recipients, invoice.user_id]),
+    loadAttestPeople(service, companyId, [...recipients, invoice.user_id]),
     service.from('notification_settings').select('user_id, attest_request_email_enabled').in('user_id', recipients),
   ])
   const optedOut = new Set(

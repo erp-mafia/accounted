@@ -11,6 +11,47 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isBookkeepingWriterRole } from '@/lib/auth/invoicer-role'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+
+/**
+ * Those of `userIds` who are the company's own people: its members, and
+ * whoever has left it but is in its attest trail, which only the attest
+ * service writes: who decided, and whom a substitute decided for. Only they
+ * are named, by loadAttestPeople and in the mails.
+ */
+export async function companyPeople(service: SupabaseClient, companyId: string, userIds: readonly string[]): Promise<string[]> {
+  const ids = [...new Set(userIds)].filter(Boolean)
+  if (ids.length === 0) return []
+  const { data: members, error } = await service.from('company_members').select('user_id').eq('company_id', companyId).in('user_id', ids)
+  if (error) throw error
+  const own = new Set(((members ?? []) as Array<{ user_id: string }>).map((m) => m.user_id))
+  const others = ids.filter((id) => !own.has(id))
+  if (others.length > 0) {
+    const [decided, decidedFor] = await Promise.all([
+      fetchAllRows<{ user_id: string }>(({ from, to }) =>
+        service
+          .from('supplier_invoice_attestations')
+          .select('user_id')
+          .eq('company_id', companyId)
+          .in('user_id', others)
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+      fetchAllRows<{ on_behalf_of: string }>(({ from, to }) =>
+        service
+          .from('supplier_invoice_attestations')
+          .select('on_behalf_of')
+          .eq('company_id', companyId)
+          .in('on_behalf_of', others)
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+    ])
+    for (const row of decided) own.add(row.user_id)
+    for (const row of decidedFor) own.add(row.on_behalf_of)
+  }
+  return ids.filter((id) => own.has(id))
+}
 
 export interface AttestPersonContact {
   email: string | null
@@ -51,7 +92,7 @@ export async function loadAttestAudience(service: SupabaseClient, companyId: str
       for (const row of (teamRows ?? []) as Array<{ user_id: string }>) byraTeam.add(row.user_id)
     }
   }
-  const ids = [...new Set([...userIds, ...writers.keys()])].filter(Boolean)
+  const ids = [...new Set([...(await companyPeople(service, companyId, userIds)), ...writers.keys()])]
   const people = new Map<string, AttestPersonContact>()
   if (ids.length > 0) {
     const { data: profileRows, error: profileError } = await service.from('profiles').select('id, email, full_name').in('id', ids)

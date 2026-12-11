@@ -95,7 +95,9 @@ describe('loadListAttest', () => {
     expect(result?.get('si-attested')).toEqual({ kind: 'attested', by: 'Kim', at: '2026-11-03T09:00:00Z' })
     expect(user.tables()).not.toContain('supplier_invoice_attestations')
     expect(user.tables()).not.toContain('company_attest_limits')
-    expect(service.tables()).not.toContain('company_members')
+    // The one read of the members is for the name of whoever attested.
+    expect(service.findCalls('company_members', 'in')).toEqual([['user_id', ['kim']]])
+    expect(service.findCalls('company_members', 'select')).toHaveLength(1)
   })
 
   it('answers null for a company without an attest step, and reads nothing more', async () => {

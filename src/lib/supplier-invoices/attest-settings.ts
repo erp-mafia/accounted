@@ -63,7 +63,7 @@ export async function loadAttestSettingsView(
   ])
   if (membersError) throw membersError
   const attesters = ((members ?? []) as Array<{ user_id: string; role: string }>).filter((m) => isAttestRole(m.role))
-  const people = await loadAttestPeople(service, attesters.map((m) => m.user_id))
+  const people = await loadAttestPeople(service, companyId, attesters.map((m) => m.user_id))
   return {
     policy,
     candidates: attesters.map((m) => ({

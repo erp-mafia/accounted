@@ -54,6 +54,7 @@ import { findCardCashAccount } from '@/lib/cash-accounts/load-card-ledgers'
 import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import {
   ensureManualCashAccount,
+  isBankConnectionOfCompany,
   isCashAccountCurrencyMismatch,
   isCashAccountDisabledPayee,
   resolveDefaultCashAccount,
@@ -1936,6 +1937,24 @@ async function commitCreateTransaction(
     }
     if (card.currency.toUpperCase() !== currency.toUpperCase()) {
       return { error: `The company card on ${ledgerAccount} is billed in ${card.currency}, not ${currency}`, status: 400 }
+    }
+  }
+
+  if (bankConnectionId) {
+    let isCompanys: boolean
+    try {
+      isCompanys = await isBankConnectionOfCompany(supabase, companyId, bankConnectionId)
+    } catch (err) {
+      // Before any write: the proposal stays, and the same approval works once the read does.
+      log.error('create_transaction: bank connection lookup failed', err as Error, { companyId, operationId })
+      return {
+        error: 'Bankkopplingen kunde inte läsas, så transaktionen sparades inte. Åtgärden ligger kvar: godkänn den igen om en stund.',
+        status: 503,
+        returnToPending: true,
+      }
+    }
+    if (!isCompanys) {
+      return { error: 'Bankkopplingen i förslaget finns inte i företaget, så transaktionen sparades inte.', status: 400 }
     }
   }
 

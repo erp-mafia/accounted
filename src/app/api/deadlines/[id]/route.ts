@@ -3,6 +3,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { CreateDeadlineSchema } from '@/lib/api/schemas'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { deadlineCustomerRefusal } from '@/lib/deadlines/creation'
 import { removeDeadline } from '@/lib/deadlines/removal'
 import { sessionFailureResponse } from '@/lib/operations/session'
 
@@ -48,7 +49,7 @@ export const PUT = withRouteContext<{ params: Promise<{ id: string }> }>(
   'deadline.update',
   async (request, ctx, { params }) => {
     const { id } = await params
-    const { supabase, companyId, log } = ctx
+    const { supabase, companyId, log, requestId } = ctx
 
     const validation = await validateBody(request, UpdateDeadlineSchema, {
       log,
@@ -70,6 +71,9 @@ export const PUT = withRouteContext<{ params: Promise<{ id: string }> }>(
     if (Object.keys(updateData).length === 0) {
       return NextResponse.json({ error: 'Nothing to update' }, { status: 400 })
     }
+
+    const refusal = await deadlineCustomerRefusal({ supabase, companyId }, body.customer_id)
+    if (refusal) return sessionFailureResponse(refusal, log, requestId)
 
     const { data, error } = await supabase
       .from('deadlines')
