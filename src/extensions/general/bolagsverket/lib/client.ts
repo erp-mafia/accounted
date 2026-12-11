@@ -268,7 +268,7 @@ export function bolagsverketErrorDetail(err: unknown): {
   if (!(err instanceof BolagsverketApiError)) return { error }
   // A subscription request carries the webhook's auth secret: should an answer
   // ever echo the request, the secret is masked before it reaches a log.
-  const upstreamBody = err.body.replace(/("auth"\s*:\s*")[^"]*"/gi, '$1[redacted]"').slice(0, 500)
+  const upstreamBody = err.body.replace(/("authKey"\s*:\s*")[^"]*"/gi, '$1[redacted]"').slice(0, 500)
   return { error, upstreamStatus: err.status, felkod: extractFelkod(err.body), upstreamBody }
 }
 
@@ -413,10 +413,14 @@ export class BolagsverketClient {
 
   // ---- händelser (GUIDE §5.4) ----------------------------------------------
 
-  /** Idempotent: existing (url, orgnr) pair gets its TTL extended 6 months. */
-  async createSubscription(url: string, orgnr: string, auth: string): Promise<void> {
+  /**
+   * Idempotent: existing (url, orgnr) pair gets its TTL extended 6 months.
+   * The secret is named authKey here (at most 40 characters) and comes back
+   * in the `auth` header of each delivery; a body naming it `auth` is refused.
+   */
+  async createSubscription(url: string, orgnr: string, authKey: string): Promise<void> {
     await requestJson(this.config, 'POST', this.url('hantera-arsredovisningsprenumerationer/v2.0', '/handelseprenumeration/'), {
-      prenumerationer: [{ url, orgnr, auth }],
+      prenumerationer: [{ url, orgnr, authKey }],
     })
   }
 
