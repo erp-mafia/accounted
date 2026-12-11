@@ -8,7 +8,8 @@
  * whose subscription waits for its first charge, else with USAGE_LIMIT_REACHED until
  * the company asks for more (requests.ts) and an operator opens the charge for
  * it (a usage_consents row, consent.ts); after that it goes ahead and costs
- * the unit price. A kind that is not billed is never stopped here: its own rules
+ * the unit price. A request that waits for us is said in the refusal, with
+ * its date. A kind that is not billed is never stopped here: its own rules
  * apply as before.
  *
  * Bank payments have their own stop with a safety ceiling
@@ -18,13 +19,19 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { OperationOutcome } from '@/lib/operations/types'
+import { todayIsoStockholm } from '@/lib/dates/iso'
+import { createLogger } from '@/lib/logger'
 import { currentUsagePeriod } from '@/lib/payments/usage'
+import { formatDateLong } from '@/lib/utils'
 import { liveAccountKeys, readLiveBankAccounts } from './bank-accounts'
-import { consentCovers, readOpenConsents } from './consent'
+import { consentCovers, readLastOpenedAt, readOpenConsents } from './consent'
 import { countCompanyUsage, countCompanyWaitingUsage } from './counters'
 import { billedUsageKinds, formatOre, USAGE_GAUGE_KINDS, USAGE_INVOICE_LABELS, USAGE_PRICES, USAGE_UNITS_SV, type UsageKind } from './kinds'
+import { openUsageRequestedAt } from './open-request'
 import { readCompanyPayerState } from './paying'
 import { companyUnitPriceOre } from './peppol-addon'
+
+const log = createLogger('usage/gate')
 
 type Refusal = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -40,6 +47,8 @@ export interface UsageLimitDetails {
   unit_price_ore: number
   /** Documents out for signature holding places (counters.ts countCompanyWaitingUsage); present only when there are any. */
   waiting?: number
+  /** When the company asked for more and still waits for us to open it; present only on USAGE_LIMIT_REACHED with an open request. */
+  requested_at?: string
 }
 
 /**
@@ -76,8 +85,20 @@ function waitingSentence(details: UsageLimitDetails): string {
   return details.waiting ? ' Ett dokument som avböjs, avbryts eller går ut lämnar tillbaka sin plats.' : ''
 }
 
-/** The Swedish refusal at the limit, with the numbers (thrown_message_sv on the code). */
+/** The Stockholm day of a timestamp, as a sentence says it. */
+function dayOf(timestamp: string, locale: 'sv' | 'en'): string {
+  return formatDateLong(todayIsoStockholm(new Date(timestamp)), locale)
+}
+
+/**
+ * The Swedish refusal at the limit, with the numbers (thrown_message_sv on
+ * the code). A company whose request waits is told that, and since when,
+ * instead of being told to ask.
+ */
 export function usageLimitReachedMessage(details: UsageLimitDetails): string {
+  if (details.requested_at) {
+    return `${priceSentence(details)}. Er förfrågan från ${dayOf(details.requested_at, 'sv')} väntar på att vi öppnar.${waitingSentence(details)}`
+  }
   const ask = details.included > 0 ? 'Begär fler' : 'Begär det'
   return `${priceSentence(details)}. ${ask} under Inställningar, Abonnemang, Användning, så öppnar vi.${waitingSentence(details)}`
 }
@@ -90,6 +111,22 @@ export function usageSubscriptionRequiredMessage(details: UsageLimitDetails): st
 /** The refusal for a company whose subscription, started during the trial, waits for its first charge (paying.ts). */
 export function usageSubscriptionStartingMessage(details: UsageLimitDetails): string {
   return `${priceSentence(details)} och går att begära efter abonnemangets första dragning.${waitingSentence(details)}`
+}
+
+/**
+ * When the request that waits for us was made, or null when none does. One
+ * from before the charge was last opened was answered by it, marked so or
+ * not: since then the price was raised or the charge closed. It only words
+ * the refusal, so a failed read leaves the plain one.
+ */
+async function waitingRequestAt(service: SupabaseClient, companyId: string, kind: UsageKind): Promise<string | null> {
+  try {
+    const openedAt = await readLastOpenedAt(service, companyId, kind)
+    return await openUsageRequestedAt(service, companyId, kind, openedAt ?? undefined)
+  } catch (err) {
+    log.warn('usage request could not be read; the refusal leaves it out', { companyId, kind, reason: (err as { message?: string } | null)?.message ?? String(err) })
+    return null
+  }
 }
 
 /**
@@ -134,7 +171,16 @@ export async function usageGateRefusal(
     return { ok: false, code: 'USAGE_SUBSCRIPTION_REQUIRED', details: { ...details }, messageSv: usageSubscriptionRequiredMessage(details) }
   }
   if (consentCovers((await readOpenConsents(service, companyId)).get(kind), kind, unitPrice)) return null
-  return { ok: false, code: 'USAGE_LIMIT_REACHED', details: { ...details }, messageSv: usageLimitReachedMessage(details) }
+  const requestedAt = await waitingRequestAt(service, companyId, kind)
+  if (!requestedAt) return { ok: false, code: 'USAGE_LIMIT_REACHED', details: { ...details }, messageSv: usageLimitReachedMessage(details) }
+  const waitingDetails: UsageLimitDetails = { ...details, requested_at: requestedAt }
+  return {
+    ok: false,
+    code: 'USAGE_LIMIT_REACHED',
+    details: { ...waitingDetails },
+    messageSv: usageLimitReachedMessage(waitingDetails),
+    messageEn: `The included amount is used up. More cost a fee each. Your request from ${dayOf(requestedAt, 'en')} is waiting for us to open it.`,
+  }
 }
 
 /**

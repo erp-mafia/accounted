@@ -153,7 +153,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   // leaves the email link alone, as before the mailboxes.
   const [payslipChannels, setPayslipChannels] = useState<PayslipSendChannel[]>(['email'])
   // A mailbox send stopped at what the month includes: the service to ask for more of.
-  const [payslipCharge, setPayslipCharge] = useState<{ channel: Exclude<PayslipSendChannel, 'email'>; included: number; unitPriceOre: number } | null>(null)
+  const [payslipCharge, setPayslipCharge] = useState<{ channel: Exclude<PayslipSendChannel, 'email'>; included: number; unitPriceOre: number; requestedAt?: string } | null>(null)
   useEffect(() => {
     let cancelled = false
     void fetchActiveSendingProviders().then((providers) => {
@@ -786,9 +786,14 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         }
       } else {
         const result = await res.json().catch(() => ({}))
-        const refused = (result as { error?: { code?: string; details?: { included?: number; unit_price_ore?: number } } }).error
+        const refused = (result as { error?: { code?: string; details?: { included?: number; unit_price_ore?: number; requested_at?: string } } }).error
         if (refused?.code === 'USAGE_LIMIT_REACHED' && channel !== 'email') {
-          setPayslipCharge({ channel, included: refused.details?.included ?? 0, unitPriceOre: refused.details?.unit_price_ore ?? 0 })
+          setPayslipCharge({
+            channel,
+            included: refused.details?.included ?? 0,
+            unitPriceOre: refused.details?.unit_price_ore ?? 0,
+            requestedAt: refused.details?.requested_at,
+          })
           return
         }
         toast({
@@ -1524,6 +1529,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
           kind={`${payslipCharge.channel}_send`}
           included={payslipCharge.included}
           unitPriceOre={payslipCharge.unitPriceOre}
+          requestedAt={payslipCharge.requestedAt}
           open
           onOpenChange={(open) => {
             if (!open) setPayslipCharge(null)

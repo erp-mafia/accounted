@@ -30,6 +30,7 @@ import {
 } from '@/lib/bookkeeping/account-search'
 import { formatAccountWithName } from '@/lib/bookkeeping/client-account-names'
 import { isCounterpartyTemplateId } from '@/lib/bookkeeping/counterparty-template-format'
+import { slateAccount } from '@/lib/bookkeeping/proposal'
 import { convertLibraryToBookingTemplate, LIBRARY_TEMPLATE_PREFIX, isLibraryTemplateId } from '@/lib/bookkeeping/template-library'
 import { GROUP_LABEL_KEYS, GROUP_ORDER, libraryTemplateGroup } from '@/lib/bookkeeping/template-groups'
 import { getAccountName } from '@/lib/bookkeeping/client-account-names'
@@ -659,7 +660,7 @@ export default function TemplatePicker({
                     <DenseRow
                       key={s.template_id}
                       name={s.name_sv}
-                      account={s.line_pattern?.find((lp) => lp.type === 'business')?.account ?? categoryAccount(s.debit_account, s.credit_account)}
+                      account={slateAccount(s)}
                       note={s.description_sv}
                       onClick={() => onSelectCounterparty!(s.template_id)}
                     />

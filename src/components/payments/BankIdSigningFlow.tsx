@@ -73,7 +73,8 @@ export interface SigningOrderSummary {
   currency: string
 }
 
-export type SigningFlowStage = 'method' | 'signing' | 'done'
+/** stopped: no start can reach the payments any more (a refusal's own sentence says what to do), so only closing is left. */
+export type SigningFlowStage = 'method' | 'signing' | 'done' | 'stopped'
 
 /**
  * The three calls the flow makes. The session routes by default; the payment
@@ -184,6 +185,21 @@ export function signingFinished(view: SigningView): boolean {
   )
 }
 
+/** Refusals that say what to do instead of signing: for a session, and on the payment signing link. */
+const SIGNING_OVER_CODES: ReadonlySet<string> = new Set(['PAYMENT_SIGNING_NOT_REPEATABLE', 'PAYMENT_SIGNING_LINK_NOT_REPEATABLE'])
+
+/**
+ * A refused start in words: the bank's own reason where its code has a
+ * sentence, else the server's. Where signing is over for good, what to do
+ * instead (the server's) goes before why.
+ */
+export function refusedStartText(t: Parameters<typeof providerCodeText>[0], error: unknown, locale: ErrorLocale): string {
+  const refused = error instanceof PaymentsClientError ? error : null
+  const details = (refused?.body as { error?: { details?: { provider_code?: string } } } | null | undefined)?.error?.details
+  const reason = refused?.code && SIGNING_OVER_CODES.has(refused.code) ? null : providerCodeText(t, details?.provider_code)
+  return reason ?? getErrorMessage(refused?.body ?? null, { locale })
+}
+
 /** The view a return from the bank's page starts from: the signing waits, and the first poll tells the truth. */
 function resumedView(batchId: string): SigningView {
   return { batch_id: batchId, status: 'awaiting_signature', challenge: null, failure_code: null, step: null, orders: [] }
@@ -241,7 +257,7 @@ export function BankIdSigningFlow({
   const [verificationUrl, setVerificationUrl] = useState<string | null>(null)
   /** Set while the flow was reopened by a return from the bank's own page; cleared by the next start. */
   const [returned, setReturned] = useState<PaymentSigningReturn | null>(resume)
-  /** A refused start that left its payments where no start can reach them (crm#1357): the sentence that says where, in place of the start buttons. */
+  /** The stopped stage: a refused start, or start again, left its payments where no start can reach them (crm#1357), and this sentence says so in place of the start buttons. */
   const [stopped, setStopped] = useState<string | null>(null)
   /** The signing whose poll ended at an answer that asking again cannot change (client.pollEnds). */
   const [pollEndedFor, setPollEndedFor] = useState<string | null>(null)
@@ -396,12 +412,12 @@ export function BankIdSigningFlow({
       const left = signingOfRefusedStart(error)
       if (left) {
         markSentToBank()
-        setSigning(left)
         if (left.status === 'created') {
+          setSigning(left)
           setStage('signing')
           toast({ title: t('signing_start_failed_title'), description: refusalSentence(error), variant: 'destructive' })
         } else {
-          setStopped(refusalSentence(error))
+          stopOn(left, error)
         }
         return
       }
@@ -433,11 +449,15 @@ export function BankIdSigningFlow({
     onSentToBank?.()
   }
 
-  /** A refused start in words: the bank's own refusal code as a sentence when we know it, else the server's. */
   function refusalSentence(error: unknown): string {
-    const body = error instanceof PaymentsClientError ? error.body : null
-    const details = (body as { error?: { details?: { provider_code?: string } } } | null)?.error?.details
-    return providerCodeText(t, details?.provider_code) ?? getErrorMessage(body, { locale })
+    return refusedStartText(t, error, locale)
+  }
+
+  /** No start reaches the payments of this signing any more: what the refusal says stands in place of the buttons. */
+  function stopOn(left: SigningView, error: unknown) {
+    setSigning(left)
+    setStopped(refusalSentence(error))
+    setStage('stopped')
   }
 
   async function restart(chosen: SigningMethod) {
@@ -454,7 +474,10 @@ export function BankIdSigningFlow({
       applyView(view)
     } catch (error) {
       const overCap = allowanceRefusalOf(error)
+      // The bank takes no more BankID on the payments: the same start would only be refused again.
+      const left = signingOfRefusedStart(error)
       if (overCap) setAllowance(overCap)
+      else if (left && left.status !== 'created') stopOn(left, error)
       else fail(t('signing_start_failed_title'), error)
     } finally {
       setBusy(false)
@@ -656,7 +679,7 @@ export function BankIdSigningFlow({
     )
   }
 
-  if (stage === 'method' && stopped) {
+  if (stage === 'stopped') {
     return (
       <div className="space-y-4">
         {bankLine}

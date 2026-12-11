@@ -4,7 +4,8 @@ import type { EnrichmentCompanyRole } from './types'
 /**
  * BankID engagements: the companies a person holds a registered position in,
  * from TIC's CompanyRoles enrichment of Bolagsverket's register. Fetched at
- * every BankID login and stored per user in `bankid_enrichment`.
+ * every BankID login, and when BankID is linked, and stored per user in
+ * `bankid_enrichment`.
  *
  * The register keeps a position for as long as the company keeps it, and a
  * company that is struck off, merged away or dissolved keeps its last board

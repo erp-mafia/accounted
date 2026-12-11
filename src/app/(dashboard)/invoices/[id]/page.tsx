@@ -469,7 +469,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const [isPreparingPeppol, setIsPreparingPeppol] = useState(false)
   const [isSendingPeppol, setIsSendingPeppol] = useState(false)
   // A send stopped at what the month includes: the service to ask for more of.
-  const [usageCharge, setUsageCharge] = useState<{ kind: UsageKind; included: number; unitPriceOre: number } | null>(null)
+  const [usageCharge, setUsageCharge] = useState<{ kind: UsageKind; included: number; unitPriceOre: number; requestedAt?: string } | null>(null)
   const [showPeppolSendDialog, setShowPeppolSendDialog] = useState(false)
   // A file uploading into the Peppol dialog's Bilagor: the send waits (crm#1545).
   const [peppolAttachmentsBusy, setPeppolAttachmentsBusy] = useState(false)
@@ -1575,13 +1575,14 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       })
       const body = (await response.json().catch(() => null)) as {
         data?: { issued?: boolean; journal_entry_id?: string | null }
-        error?: { code?: string; details?: { included?: number; unit_price_ore?: number } }
+        error?: { code?: string; details?: { included?: number; unit_price_ore?: number; requested_at?: string } }
       } | null
       if (body?.error?.code === 'USAGE_LIMIT_REACHED') {
         setUsageCharge({
           kind: `${provider}_send`,
           included: body.error.details?.included ?? 0,
           unitPriceOre: body.error.details?.unit_price_ore ?? 0,
+          requestedAt: body.error.details?.requested_at,
         })
       } else if (!response.ok) {
         toast({
@@ -1625,7 +1626,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       const response = await fetch(`/api/invoices/${invoice.id}/peppol/send`, { method: 'POST' })
       const body = await response.json().catch(() => null) as {
         data?: { already_submitted?: boolean; issuance?: { ok: boolean } | null }
-        error?: { code?: string; message?: string; message_en?: string; details?: { included?: number; unit_price_ore?: number } }
+        error?: { code?: string; message?: string; message_en?: string; details?: { included?: number; unit_price_ore?: number; requested_at?: string } }
       } | null
       if (body?.error?.code === 'USAGE_LIMIT_REACHED') {
         setShowPeppolSendDialog(false)
@@ -1633,6 +1634,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           kind: 'peppol_send',
           included: body.error.details?.included ?? 0,
           unitPriceOre: body.error.details?.unit_price_ore ?? 0,
+          requestedAt: body.error.details?.requested_at,
         })
         return
       }
@@ -3834,6 +3836,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           kind={usageCharge.kind}
           included={usageCharge.included}
           unitPriceOre={usageCharge.unitPriceOre}
+          requestedAt={usageCharge.requestedAt}
           open
           onOpenChange={(open) => {
             if (!open) setUsageCharge(null)

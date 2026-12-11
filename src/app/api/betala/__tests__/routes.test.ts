@@ -335,6 +335,20 @@ describe('POST /api/betala/:token/signing/:id/restart', () => {
     expect(db.payloads('payment_signing_links', 'update')).toEqual([{ batch_id: NEW_BATCH }])
   })
 
+  it('tells the signer whom to ask when the payment cannot be signed again: they have no Betalningar to cancel it on', async () => {
+    const token = freshToken()
+    db.setTable('payment_signing_links', { data: link({ batch_id: BATCH }) })
+    signing.restartPaymentSigning.mockResolvedValue({ ok: false, code: 'PAYMENT_SIGNING_NOT_REPEATABLE', details: { provider_code: 'FORMAT_ERROR', signing: view('failed') } })
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string; details: { signing: unknown } } }>(
+      await restart(post(`/api/betala/${token}/signing/${BATCH}/restart`, { method: 'qr', personal_number: PN }), idParams(token, BATCH)),
+    )
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('PAYMENT_SIGNING_LINK_NOT_REPEATABLE')
+    expect(body.error.message).toBe('Betalningen kan inte signeras igen, och utan signering betalar banken inget. Be den som skickade länken att avbryta betalningen och göra en ny.')
+    // The page stops on it, as the dialog does (signingOfRefusedStart).
+    expect(body.error.details.signing).toEqual(view('failed'))
+  })
+
   it('requires the personnummer and the link\'s own signing', async () => {
     const token = freshToken()
     db.setTable('payment_signing_links', { data: link({ batch_id: BATCH }) })

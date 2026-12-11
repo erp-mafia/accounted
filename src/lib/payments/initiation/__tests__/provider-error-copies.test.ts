@@ -90,6 +90,6 @@ describe('PaymentProviderError across module copies', () => {
     const error = new PaymentProviderError('refused', 'FORMAT_ERROR', false, 422)
 
     expect(Object.keys(error)).not.toContain('accounted.payments.providerError')
-    expect(JSON.parse(JSON.stringify(error))).toEqual({ name: 'PaymentProviderError', code: 'FORMAT_ERROR', retryable: false, httpStatus: 422, outcomeUnknown: false })
+    expect(JSON.parse(JSON.stringify(error))).toEqual({ name: 'PaymentProviderError', code: 'FORMAT_ERROR', retryable: false, httpStatus: 422, outcomeUnknown: false, authorisationExists: false })
   })
 })

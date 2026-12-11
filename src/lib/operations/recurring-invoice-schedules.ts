@@ -59,6 +59,9 @@ const ScheduleLine = RecurringScheduleItemSchema.safeExtend({
   article_id: RecurringScheduleItemSchema.shape.article_id.describe(
     'An article of the company (GET /articles, gnubok_list_articles): the line books to its account and, without vat_rate, at its rate.',
   ),
+  accrue_to_period: RecurringScheduleItemSchema.shape.accrue_to_period.describe(
+    'true: every invoice periodiserar the line to the period it covers (needs period_start), e.g. January rent invoiced in December books as January revenue. Needs faktureringsmetoden, no reverse charge or export, and a period that does not begin before the invoice month; else the invoice is created without it and the schedule says so. Default false.',
+  ),
 })
 
 const C = CreateRecurringScheduleObjectSchema.shape
@@ -80,7 +83,7 @@ const CreateInput = CreateRecurringScheduleObjectSchema.extend({
     'YYYY-MM-DD of the first run; fixes the month phase of a quarterly or yearly schedule (2027-02-15 with interval_months 12 = every February). Must fall on day_of_month (clamped in shorter months) and not be in the past. Omitted: the next occurrence of day_of_month.',
   ),
   period_start: C.period_start.describe(
-    'YYYY-MM-DD, first day of the billing period the first invoice covers; moves on by interval_months after every run. Needed for {periodstart}, {periodslut} and {nästa periodstart}.',
+    'YYYY-MM-DD, first day of the billing period the first invoice covers; moves on by interval_months after every run. Needed for {periodstart}, {periodslut}, {nästa periodstart} and accrue_to_period.',
   ),
   end_date: C.end_date.describe(END_DATE),
   items: z.array(ScheduleLine).min(1, 'At least one item is required').describe('Template lines copied onto every invoice.'),
@@ -106,7 +109,7 @@ const UpdateInput = UpdateRecurringScheduleObjectSchema.extend({
   our_reference: U.our_reference.describe('null clears it.'),
   notes: U.notes.describe(`null clears it. ${PLACEHOLDERS}`),
   period_start: U.period_start.describe(
-    'YYYY-MM-DD, first day of the billing period the NEXT invoice covers; moves on by interval_months after every run. null clears it (the period placeholders may then not be used).',
+    'YYYY-MM-DD, first day of the billing period the NEXT invoice covers; moves on by interval_months after every run. null clears it (the period placeholders and accrue_to_period may then not be used).',
   ),
   end_date: U.end_date.describe(
     'YYYY-MM-DD, the last day a run may create an invoice (inclusive); the run after it creates nothing and pauses the schedule. null removes the end. An active schedule may not end before its next run.',
@@ -125,7 +128,7 @@ const UpdateInput = UpdateRecurringScheduleObjectSchema.extend({
     .array(ScheduleLine)
     .min(1)
     .optional()
-    .describe('Replaces ALL lines (send each back with its article_id); omit to keep them.'),
+    .describe('Replaces ALL lines (send each back with its article_id and accrue_to_period); omit to keep them.'),
 })
   .strict()
   .superRefine(refineUpdateRecurringSchedule)
@@ -145,6 +148,7 @@ const ListedLine = z.object({
   vat_rate: z.number().nullable().describe('null: the customer\'s default rate at each run.'),
   dimensions: z.record(z.string(), z.string()).describe('This line\'s tags; win per key over default_dimensions.'),
   article_id: z.string().uuid().nullable(),
+  accrue_to_period: z.boolean().describe('true: every invoice periodiserar the line to the period it covers.'),
 })
 
 const ListedSchedule = z.object({
@@ -193,7 +197,7 @@ const EXAMPLE_SCHEDULE = {
   monthly_total_excl_vat: 5000,
   default_dimensions: {},
   items: [
-    { line_type: 'product', description: 'Support {månad}', quantity: 1, unit: 'st', unit_price: 5000, vat_rate: null, dimensions: {}, article_id: null },
+    { line_type: 'product', description: 'Support {månad}', quantity: 1, unit: 'st', unit_price: 5000, vat_rate: null, dimensions: {}, article_id: null, accrue_to_period: false },
   ],
 }
 
@@ -210,7 +214,7 @@ export const recurringInvoiceSchedulesList = defineOperation({
     useWhen: 'Before changing a schedule (its recurring_schedule_id and lines), or to see what will be invoiced and when.',
     doNotUseFor: 'The invoices a schedule created (GET /invoices), or a schedule\'s run history in detail.',
     pitfalls: [
-      'Send a line back with its article_id when you replace the lines: a line without it loses the link to its article.',
+      'Send a line back with its article_id and accrue_to_period when you replace the lines: a line without them loses the link to its article and its periodisering.',
       'next_run_date is a day in Europe/Stockholm; the run happens at send_hour that day.',
     ],
     example: { response: { data: { schedules: [EXAMPLE_SCHEDULE], count: 1, total_count: 1, has_more: false }, meta: META } },
@@ -253,7 +257,7 @@ export const recurringInvoiceSchedulesCreate = defineOperation({
     pitfalls: [
       'auto_send true needs a customer with an email address, else 400 VALIDATION_ERROR (details.field auto_send). Its proposal is high risk: approving it lets every run send an invoice.',
       'start_date off the grid (not on day_of_month, clamped) or in the past answers 400 VALIDATION_ERROR (details.field start_date).',
-      'A line\'s article_id must be one of the company\'s articles (400, details.field items); {periodstart}, {periodslut} and {nästa periodstart} need period_start.',
+      'A line\'s article_id must be one of the company\'s articles (400, details.field items); {periodstart}, {periodslut}, {nästa periodstart} and accrue_to_period need period_start.',
       'An end_date before the first run answers 400 VALIDATION_ERROR (details.field end_date).',
       'Over MCP the schedule is always staged: nothing exists until a person approves it.',
     ],
@@ -337,7 +341,7 @@ export const recurringInvoiceSchedulesUpdate = defineOperation({
       'An unknown schedule_id answers 404 RECURRING_SCHEDULE_NOT_FOUND.',
       'next_run_date off the grid of the day_of_month in effect, or not after today, answers 400 VALIDATION_ERROR (details.field next_run_date). A proposal approved after its next_run_date passed rolls it forward on the same grid.',
       'Turning auto_send on, or moving an auto-sending schedule to another customer, needs that customer\'s email address (400, details.field auto_send). Only a proposal that sets auto_send true is high risk; a customer move alone stays medium.',
-      'items replaces every line: send the ones to keep too, each with its article_id.',
+      'items replaces every line: send the ones to keep too, each with its article_id and accrue_to_period.',
       'An active schedule whose next run would fall after end_date answers 400 VALIDATION_ERROR (details.field end_date): move end_date later, set it to null, or pause the schedule.',
     ],
     example: {

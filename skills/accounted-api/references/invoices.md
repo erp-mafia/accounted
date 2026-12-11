@@ -2816,7 +2816,7 @@ Each schedule creates a customer invoice on day_of_month (clamped to the last da
 **Do not use for:** The invoices a schedule created (GET /invoices), or a schedule's run history in detail.
 
 **Pitfalls:**
-- Send a line back with its article_id when you replace the lines: a line without it loses the link to its article.
+- Send a line back with its article_id and accrue_to_period when you replace the lines: a line without them loses the link to its article and its periodisering.
 - next_run_date is a day in Europe/Stockholm; the run happens at send_hour that day.
 
 | Parameter | In | Type | Required | Notes |
@@ -2830,7 +2830,7 @@ Response `200`:
 ```ts
 {
   data: {
-    schedules: { recurring_schedule_id: string, name: string, status: "active" | "paused", customer_id: string, customer_name: string | null, day_of_month: number, interval_months: number, send_hour: number, payment_terms_days: number, currency: string, auto_send: boolean, next_run_date: string, end_date: string | null, period_start: string | null, last_run_at: string | null, last_invoice_id: string | null, last_run_warning: string | null, generated_count: number, monthly_total_excl_vat: number, default_dimensions: Record<string, string>, items: { line_type: string, description: string, quantity: number, unit: string, unit_price: number, vat_rate: number | null, dimensions: Record<string, string>, article_id: string | null }[] }[],
+    schedules: { recurring_schedule_id: string, name: string, status: "active" | "paused", customer_id: string, customer_name: string | null, day_of_month: number, interval_months: number, send_hour: number, payment_terms_days: number, currency: string, auto_send: boolean, next_run_date: string, end_date: string | null, period_start: string | null, last_run_at: string | null, last_invoice_id: string | null, last_run_warning: string | null, generated_count: number, monthly_total_excl_vat: number, default_dimensions: Record<string, string>, items: { line_type: string, description: string, quantity: number, unit: string, unit_price: number, vat_rate: number | null, dimensions: Record<string, string>, article_id: string | null, accrue_to_period: boolean }[] }[],
     count: number,
     total_count: number,
     has_more: boolean,
@@ -2883,7 +2883,8 @@ Example response `200`:
             "unit_price": 5000,
             "vat_rate": null,
             "dimensions": {},
-            "article_id": null
+            "article_id": null,
+            "accrue_to_period": false
           }
         ]
       }
@@ -2914,7 +2915,7 @@ The schedule creates a customer invoice on day_of_month (29-31 clamp to the last
 **Pitfalls:**
 - auto_send true needs a customer with an email address, else 400 VALIDATION_ERROR (details.field auto_send). Its proposal is high risk: approving it lets every run send an invoice.
 - start_date off the grid (not on day_of_month, clamped) or in the past answers 400 VALIDATION_ERROR (details.field start_date).
-- A line's article_id must be one of the company's articles (400, details.field items); {periodstart}, {periodslut} and {nästa periodstart} need period_start.
+- A line's article_id must be one of the company's articles (400, details.field items); {periodstart}, {periodslut}, {nästa periodstart} and accrue_to_period need period_start.
 - An end_date before the first run answers 400 VALIDATION_ERROR (details.field end_date).
 - Over MCP the schedule is always staged: nothing exists until a person approves it.
 
@@ -2942,7 +2943,7 @@ Request body:
   start_date?: string,
   period_start?: string | null,
   end_date?: string | null,
-  items: { line_type?: "product" | "text", description: string, quantity: number, unit?: string, unit_price: number, vat_rate?: 0 | 6 | 12 | 25 | null, dimensions?: Record<string, string>, article_id?: string | null }[]
+  items: { line_type?: "product" | "text", description: string, quantity: number, unit?: string, unit_price: number, vat_rate?: 0 | 6 | 12 | 25 | null, dimensions?: Record<string, string>, article_id?: string | null, accrue_to_period?: boolean }[]
 }
 ```
 
@@ -3032,7 +3033,7 @@ Changes only the fields given; items replaces every line. status paused stops th
 - An unknown schedule_id answers 404 RECURRING_SCHEDULE_NOT_FOUND.
 - next_run_date off the grid of the day_of_month in effect, or not after today, answers 400 VALIDATION_ERROR (details.field next_run_date). A proposal approved after its next_run_date passed rolls it forward on the same grid.
 - Turning auto_send on, or moving an auto-sending schedule to another customer, needs that customer's email address (400, details.field auto_send). Only a proposal that sets auto_send true is high risk; a customer move alone stays medium.
-- items replaces every line: send the ones to keep too, each with its article_id.
+- items replaces every line: send the ones to keep too, each with its article_id and accrue_to_period.
 - An active schedule whose next run would fall after end_date answers 400 VALIDATION_ERROR (details.field end_date): move end_date later, set it to null, or pause the schedule.
 
 | Parameter | In | Type | Required | Notes |
@@ -3061,7 +3062,7 @@ Request body:
   default_dimensions?: Record<string, string>,
   period_start?: string | null,
   end_date?: string | null,
-  items?: { line_type?: "product" | "text", description: string, quantity: number, unit?: string, unit_price: number, vat_rate?: 0 | 6 | 12 | 25 | null, dimensions?: Record<string, string>, article_id?: string | null }[]
+  items?: { line_type?: "product" | "text", description: string, quantity: number, unit?: string, unit_price: number, vat_rate?: 0 | 6 | 12 | 25 | null, dimensions?: Record<string, string>, article_id?: string | null, accrue_to_period?: boolean }[]
 }
 ```
 

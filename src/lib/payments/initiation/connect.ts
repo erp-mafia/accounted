@@ -67,6 +67,22 @@ export function refusalProviderCode(providerCode: string | null, detail: string 
   return providerCode
 }
 
+/**
+ * Open Payments gives a payment, and a signing basket, one authorisation: it
+ * refuses to start a second, under codes it answers other refusals with too
+ * (FORMAT_ERROR, RESOURCE_BLOCKED). Only the text names it: "A Payment
+ * Authorisation already exist for payment <id>.", "Signing basket
+ * authorisation <id> already exists.", "A signing basket authorisation
+ * already exist for basket <id>" (all seen in production, 2026-12). Read
+ * within one message of the detail Connect relays (joined by "; ").
+ */
+const AUTHORISATION_EXISTS = /\bauthori[sz]ation\b[^;]*\balready exists?\b/i
+
+/** Whether a refused signing start says the payment or basket already has its authorisation (AUTHORISATION_EXISTS). */
+function saysAuthorisationExists(detail: string | null, operation: PaymentsOperation): boolean {
+  return operation === 'startSigning' && detail !== null && AUTHORISATION_EXISTS.test(detail)
+}
+
 export interface ConnectPaymentsProviderDeps {
   fetch?: typeof fetch
   timeoutMs?: number
@@ -196,7 +212,14 @@ export function toPaymentProviderError(error: unknown, operation: PaymentsOperat
     case 'CONNECTOR_PAYMENTS_NOT_FOUND':
       return new PaymentProviderError(error.message, PAYMENT_NOT_FOUND, false, status, false)
     case 'CONNECTOR_PAYMENTS_REFUSED':
-      return new PaymentProviderError(error.message, refusalProviderCode(error.providerCode, error.detail, operation) ?? PAYMENT_REFUSED, false, status, false)
+      return new PaymentProviderError(
+        error.message,
+        refusalProviderCode(error.providerCode, error.detail, operation) ?? PAYMENT_REFUSED,
+        false,
+        status,
+        false,
+        saysAuthorisationExists(error.detail, operation),
+      )
     case 'CONNECTOR_PAYMENTS_PROVIDER_FAILED':
     case 'CONNECTOR_RATE_LIMITED':
       return new PaymentProviderError(error.message, error.code, true, status, false)

@@ -587,6 +587,31 @@ describe('toPaymentProviderError', () => {
     expect(toPaymentProviderError(refused, 'startSigning').code).toBe('FORMAT_ERROR')
   })
 
+  describe('a signing start refused because the payment already has one at the bank', () => {
+    const refused = (providerCode: string, detail: string | null) =>
+      new ConnectorCallError('Connector: refused', { code: 'CONNECTOR_PAYMENTS_REFUSED', retryable: false, status: 422, providerCode, detail })
+
+    // The details as Connect relayed them in 2026-12, the bank's ids replaced.
+    it.each([
+      ['FORMAT_ERROR', 'FORMAT_ERROR: A Payment Authorisation already exist for payment 0d1d0000-0000-4000-8000-000000000001.'],
+      ['FORMAT_ERROR', 'FORMAT_ERROR: Signing basket authorisation 0d1d0000-0000-4000-8000-000000000002 already exists.'],
+      ['RESOURCE_BLOCKED', 'RESOURCE_BLOCKED: A signing basket authorisation already exist for basket 0d1d0000-0000-4000-8000-000000000003'],
+    ])('says so beside the code, which other refusals carry too (%s: %s)', (providerCode, detail) => {
+      expect(toPaymentProviderError(refused(providerCode, detail), 'startSigning')).toMatchObject({ code: providerCode, authorisationExists: true, retryable: false, outcomeUnknown: false })
+    })
+
+    it('says nothing of it for any other refusal, or of any other call', () => {
+      const detail = 'FORMAT_ERROR: A Payment Authorisation already exist for payment 0d1d0000-0000-4000-8000-000000000001.'
+      expect(toPaymentProviderError(refused('FORMAT_ERROR', 'FORMAT_ERROR: Invalid PSU-ID'), 'startSigning').authorisationExists).toBe(false)
+      expect(toPaymentProviderError(refused('FORMAT_ERROR', null), 'startSigning').authorisationExists).toBe(false)
+      // Two messages, each about something else: nothing is read across them.
+      expect(toPaymentProviderError(refused('FORMAT_ERROR', 'FORMAT_ERROR: Invalid authorisation; FORMAT_ERROR: The basket already exists'), 'startSigning').authorisationExists).toBe(false)
+      for (const operation of ['createPayment', 'cancelPayment', 'pollSigning', 'paymentStatus'] as const) {
+        expect(toPaymentProviderError(refused('FORMAT_ERROR', detail), operation).authorisationExists, operation).toBe(false)
+      }
+    })
+  })
+
   it('retries later after a provider failure, a rate limit or a bare 5xx', () => {
     for (const code of ['CONNECTOR_PAYMENTS_PROVIDER_FAILED', 'CONNECTOR_RATE_LIMITED', 'HTTP_502', 'HTTP_503', 'HTTP_429']) {
       const error = toPaymentProviderError(call(code, { status: 502 }), 'createPayment')

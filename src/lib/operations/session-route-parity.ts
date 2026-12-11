@@ -499,9 +499,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/arkiv/findings/:id': gap('P3', 'close an Arkiv finding'),
 
   // ── Imports ────────────────────────────────────────────────────────
-  'POST /api/import/sie/parse': covered(['gnubok_sie_preflight']),
-  // The append preview (issue #108): the MCP preflight and staging carry the
-  // same plan; v1 refuses at submit with the same verdicts.
+  'POST /api/import/sie/parse': covered(['gnubok_sie_preflight', `POST ${V}/imports/sie`], 'v1 previews with dry_run'),
+  // The append preview (issue #108): the MCP preflight and staging and the v1
+  // dry run carry the same plan.
   'POST /api/import/sie/append-plan': covered(['gnubok_sie_preflight', 'gnubok_import_sie', `POST ${V}/imports/sie`]),
   'POST /api/import/sie/upload': covered([`POST ${V}/imports/sie/upload`, 'gnubok_create_sie_upload']),
   'POST /api/import/sie/execute': covered([`POST ${V}/imports/sie`, 'gnubok_import_sie']),

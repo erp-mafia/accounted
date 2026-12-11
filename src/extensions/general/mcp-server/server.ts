@@ -770,7 +770,7 @@ import {
   stripeManagedPaymentsProposal,
 } from './stripe-sales'
 import { precedentLinesProposal, withPrecedentLines } from './precedent-lines'
-import { businessAccount, categorizeArgsFor, reverseChargeBoxDispute, reverseChargeBoxNumber, whyTextSv } from '@/lib/bookkeeping/proposal'
+import { businessAccount, categorizeArgsFor, OWN_TRANSFER_HINT_SV, reverseChargeBoxDispute, reverseChargeBoxNumber, whyTextSv } from '@/lib/bookkeeping/proposal'
 import { reviewRequired } from '@/lib/transactions/direct-booking'
 import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
 import {
@@ -15091,6 +15091,7 @@ export const tools: McpTool[] = [
               books_without_review: !reviewRequired(p, direct_booking),
               ...(p.contested ? { contested: true } : {}),
               ...(p.direction_mismatch ? { direction_mismatch: true } : {}),
+              ...(p.transfer_account ? { hint: OWN_TRANSFER_HINT_SV } : {}),
               // A saved fact's account names the facts, as the briefing lists them.
               ...(p.memory_fact_ids ? { memory_fact_ids: p.memory_fact_ids } : {}),
               ...(box

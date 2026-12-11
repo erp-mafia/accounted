@@ -17,6 +17,7 @@ import {
   renderPeppolDailyReport,
   sendPeppolDailyReport,
 } from '@/lib/invoices/peppol-daily-report'
+import { PEPPOL_SENDS_SAFETY_CEILING } from '@/lib/invoices/peppol-access'
 
 const NOW = new Date('2026-10-19T05:00:00.000Z')
 
@@ -136,6 +137,30 @@ describe('buildPeppolDailyReport', () => {
     // The month starts on 1 October in Stockholm.
     expect(sendsQuery.some((c) => c.method === 'gte' && c.args[0] === 'submitted_at' && c.args[1] === '2026-09-30T22:00:00.000Z')).toBe(true)
     expect(sendsQuery.some((c) => c.method === 'gte' && c.args[0] === 'created_at' && c.args[1] === '2026-09-30T22:00:00.000Z')).toBe(true)
+  })
+
+  it('shows no cap reached for a company at the standard cap whose charge for more is open', async () => {
+    vi.stubEnv('USAGE_BILLING_KINDS', 'peppol_send')
+    try {
+      const mock = mockSupabase()
+      mock.setTable('peppol_access', {
+        data: [{ company_id: 'company-1', status: 'enabled', max_sends: 10, requested_at: null, enabled_at: '2026-10-01T08:00:00.000Z', enabled_by: 'anna', disabled_at: null, included_in_plan: true }],
+      })
+      mock.setTable('peppol_deliveries', (calls: ChainCall[]) => {
+        if (has(calls, 'in', 'status') || has(calls, 'is', 'submitted_at')) return { data: [] }
+        return { data: Array.from({ length: 10 }, (_, i) => ({ ...sentDelivery, id: `m-${i}` })) }
+      })
+      mock.setTable('company_subscriptions', { data: { status: 'active', stripe_customer_id: 'cus_1', stripe_subscription_id: 'sub_1' } })
+      const month = async () => (await buildPeppolDailyReport(mock.supabase as unknown as SupabaseClient, NOW)).month
+
+      expect(await month()).toEqual([{ companyId: 'company-1', sent: 10, max: 10 }])
+      mock.setTable('usage_consents', {
+        data: [{ company_id: 'company-1', kind: 'peppol_send', unit_price_ore: 100, included: 10, accepted_by: 'user-0', accepted_at: '2026-10-02T08:00:00Z' }],
+      })
+      expect(await month()).toEqual([{ companyId: 'company-1', sent: 10, max: PEPPOL_SENDS_SAFETY_CEILING }])
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('throws when a query fails, so the run is logged instead of mailing a wrong report', async () => {

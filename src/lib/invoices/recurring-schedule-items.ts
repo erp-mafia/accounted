@@ -25,6 +25,7 @@ export interface RecurringScheduleItemRow {
   vat_rate: number | null
   dimensions: Record<string, string>
   article_id: string | null
+  accrue_to_period: boolean
 }
 
 export function toRecurringScheduleItemRow(
@@ -44,6 +45,7 @@ export function toRecurringScheduleItemRow(
       vat_rate: null,
       dimensions: {},
       article_id: null,
+      accrue_to_period: false,
     }
   }
   return {
@@ -57,6 +59,7 @@ export function toRecurringScheduleItemRow(
     vat_rate: item.vat_rate ?? null,
     dimensions: item.dimensions ?? {},
     article_id: item.article_id ?? null,
+    accrue_to_period: item.accrue_to_period ?? false,
   }
 }
 
@@ -140,14 +143,20 @@ export const RECURRING_ARTICLE_INVALID_MESSAGE =
  * 20261101003800 adds article_id: until then PostgREST refuses the unknown
  * column (PGRST204, 42703), and the lines are written again without it, so a
  * schedule save never fails over the link.
+ *
+ * accrue_to_period (migration 20261211010000) is sent only when a line has
+ * it: until that migration has run, only a save that asks for periodisering
+ * is refused, never saved without it. Left out, the column's default holds.
  */
 export async function insertRecurringScheduleItems(
   supabase: SupabaseClient,
   rows: RecurringScheduleItemRow[],
 ): Promise<{ error: PostgrestError | null }> {
-  const { error } = await supabase.from('recurring_invoice_schedule_items').insert(rows)
-  if (error?.code !== 'PGRST204' && error?.code !== '42703') return { error }
-  const withoutArticle = rows.map(({ article_id: _articleId, ...rest }) => rest)
+  const accrues = rows.some((row) => row.accrue_to_period)
+  const sent = accrues ? rows : rows.map(({ accrue_to_period: _accrueToPeriod, ...rest }) => rest)
+  const { error } = await supabase.from('recurring_invoice_schedule_items').insert(sent)
+  if (accrues || (error?.code !== 'PGRST204' && error?.code !== '42703')) return { error }
+  const withoutArticle = sent.map(({ article_id: _articleId, ...rest }) => rest)
   const retry = await supabase.from('recurring_invoice_schedule_items').insert(withoutArticle)
   return { error: retry.error }
 }

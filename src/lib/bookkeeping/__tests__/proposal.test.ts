@@ -46,6 +46,48 @@ describe('accountProposal', () => {
   })
 })
 
+describe('a transfer between two own accounts', () => {
+  const aside = (over: Partial<BookingProposal> = {}): BookingProposal => ({
+    template_id: 'counterparty:t1',
+    source: 'counterparty',
+    booking: { kind: 'counterparty', counterparty_template_id: 't1' },
+    name_sv: 'Buffert',
+    name_en: 'Buffert',
+    group: 'counterparty',
+    debit_account: '1935',
+    credit_account: '1930',
+    transfer_account: '1935',
+    confidence: 0.8,
+    description_sv: '',
+    risk_level: 'LOW',
+    requires_review: false,
+    ...over,
+  })
+
+  it('is booked on the other account, never the row\'s own, whichever leg it is', () => {
+    expect(businessAccount(aside())).toBe('1935')
+    expect(slateAccount(aside())).toBe('1935')
+    expect(categorizeArgsFor(aside())).toMatchObject({ account_override: '1935', vat_treatment: 'exempt' })
+    const back = aside({ debit_account: '1930', credit_account: '1935' })
+    expect(businessAccount(back)).toBe('1935')
+    expect(categorizeArgsFor(back, undefined)).toMatchObject({ account_override: '1935' })
+  })
+
+  it('an account booking says so when its account is a bank account, and not otherwise', () => {
+    const own = (account: string, amount: number) =>
+      accountProposal({ id: 'x', source: 'precedent', account, label: 'x', category: 'expense_other', vat_treatment: 'exempt', amount })
+    expect(own('1935', -100).transfer_account).toBe('1935')
+    expect(businessAccount(own('1935', -100))).toBe('1935')
+    expect(businessAccount(own('1935', 100))).toBe('1935')
+    expect(own('6110', -100)).not.toHaveProperty('transfer_account')
+  })
+
+  it('the person\'s own account takes its place', () => {
+    expect(businessAccount(withAccount(aside(), '6110', 'standard_25', -100))).toBe('6110')
+    expect(businessAccount(withAccount(aside(), '1940', 'exempt', -100))).toBe('1940')
+  })
+})
+
 describe('withAccount', () => {
   it('turns any proposal into an account booking with the person\'s account and VAT', () => {
     const p = withAccount(proposalFromTemplate(mobile, 'rule'), '6230', 'standard_25', -100)

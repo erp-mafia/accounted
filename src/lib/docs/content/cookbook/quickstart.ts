@@ -29,7 +29,7 @@ Save the \`id\` as \`COMPANY_ID\` for the next steps.
 
 ## 2. Create a customer (dry-run first)
 
-Most writes support \`?dry_run=true\`: the response shows the would-be record without committing. (Not all: imports, period lock, close and year-end, match-invoice, generate-agi and document upload have no dry run and refuse the flag with \`400 VALIDATION_ERROR\`.) Use it in agent test loops to validate inputs before paying the side-effect cost.
+Most writes support \`?dry_run=true\`: the response shows the would-be record without committing. (Not all: bank file imports, period lock, close and year-end, match-invoice, generate-agi and document upload have no dry run and refuse the flag with \`400 VALIDATION_ERROR\`.) Use it in agent test loops to validate inputs before paying the side-effect cost.
 
 \`\`\`bash
 curl "https://app.accounted.se/api/v1/companies/$COMPANY_ID/customers?dry_run=true" \\

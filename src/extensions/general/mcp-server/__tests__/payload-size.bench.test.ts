@@ -1104,6 +1104,9 @@ describe('tools/list payload size guard', () => {
     // 2026-12-10: leave out amount on a whole_remainder candidate, on both
     // link-to-voucher tools, paid for on the same tools (see the full
     // catalog case). Measured 63 143 (main 63 148). Ceiling unchanged.
+    // 2026-12-11: gnubok_bulk_book_transactions says it refuses transfers
+    // between own accounts, paid for in the same description. Measured
+    // 63 145. Ceiling unchanged.
     expect(simple).toBeLessThan(SIMPLE_CATALOG_CEILING)
   })
 

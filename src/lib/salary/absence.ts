@@ -61,7 +61,8 @@ export const ABSENCE_RANGE_MAX_DAYS = 92
 // tests/schema/no-phantom-columns.test.ts can only check column names it can
 // read statically.
 
-async function assertEmployee(
+/** The employee must belong to the company. Answers the schedule a day without stated hours is written by. */
+export async function assertEmployee(
   supabase: SupabaseClient,
   companyId: string,
   employeeId: string,
@@ -262,6 +263,14 @@ export async function upsertAbsenceRange(
     /** Validate + expand only; return the would-be days without writing. */
     dryRun?: boolean
     /**
+     * Asked right before each write is sent, the run invalidation and then
+     * the days: false sends no more, and the call answers
+     * ABSENCE_WRITE_TOO_LATE. A write already sent is not called back. An
+     * approval of reported absence passes its claim's deadline
+     * (lib/salary/absence-requests.ts).
+     */
+    stillOnTime?: () => boolean
+    /**
      * The approval claim on an employee's absence report this write
      * registers the days of. The upsert names it in ABSENCE_CLAIM_HEADER,
      * and the database refuses the write (ABSENCE_CLAIM_LOST) once the claim
@@ -334,6 +343,9 @@ export async function upsertAbsenceRange(
     return { ok: true, data: { count: 0, hours_per_day: hours, days: [] } }
   }
 
+  const tooLate = { ok: false as const, code: 'ABSENCE_WRITE_TOO_LATE' }
+  if (args.stillOnTime && !args.stillOnTime()) return tooLate
+
   const invalidated =
     (await invalidateRunCalculation(supabase, args.companyId, {
       employeeId: args.employeeId,
@@ -345,6 +357,7 @@ export async function upsertAbsenceRange(
     }))
   if (invalidated) return invalidated
 
+  if (args.stillOnTime && !args.stillOnTime()) return tooLate
   // Bulk atomic upsert on the natural-key unique index (employee, date,
   // type). One statement: a retry converges on the same end state, and a
   // rejected write (e.g. the 24h cap on one day) rolls back the whole range

@@ -90,6 +90,26 @@ beforeEach(() => {
   mockSupabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1', email: 'test@test.se' } } })
 })
 
+describe('POST /api/payments/signing/:id/restart on a payment the bank takes no more BankID for', () => {
+  it('says it cannot be signed again and what to do instead, in both languages, with the signing that is over', async () => {
+    const over = { batch_id: BATCH, status: 'failed', challenge: null, failure_code: 'FORMAT_ERROR', step: null, orders: [{ id: ORDER, status: 'submitted', provider_status: 'RCVD', outcome_unknown: false }] }
+    signing.restartPaymentSigning.mockResolvedValue({ ok: false, code: 'PAYMENT_SIGNING_NOT_REPEATABLE', details: { provider_code: 'FORMAT_ERROR', signing: over } })
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string; message_en: string; details: { signing: unknown } } }>(
+      await restartSigning(post(`/api/payments/signing/${BATCH}/restart`, { method: 'qr' }), params),
+    )
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('PAYMENT_SIGNING_NOT_REPEATABLE')
+    expect(body.error.message).toBe('Betalningen kan inte signeras igen, och utan signering betalar banken inget. Gå till Betalningar, klicka på Avbryt vid betalningen och gör sedan en ny betalning.')
+    expect(body.error.message_en).toBe('The payment cannot be signed again, and without a signature the bank pays nothing. Go to Payments, click Cancel next to the payment, then make a new payment.')
+    // The dialog stops on it instead of offering the same start (signingOfRefusedStart).
+    expect(body.error.details.signing).toEqual(over)
+    expect(lines('warn')).toMatch(/PAYMENT_SIGNING_NOT_REPEATABLE.*"provider_code":"FORMAT_ERROR"/)
+    expect(lines('error')).toBe('')
+  })
+})
+
 describe.each(DOORS)('$door', ({ service, call }) => {
   it("answers the bank's refusal as a 422 and logs it at warn with the bank's code", async () => {
     service.mockResolvedValue({ ok: false, code: 'PAYMENT_PROVIDER_REFUSED', details: { provider_code: 'RESOURCE_BLOCKED' } })

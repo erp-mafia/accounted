@@ -17,7 +17,9 @@ vi.mock('@/lib/payments/orders/skattekonto-sources', async (orig) => ({
   resolveSkattekontoSource: mocks.resolveSkattekontoSource,
 }))
 
-import { loadTaxInputs } from '../adapters/tax'
+import { loadTaxInputs, type ReadTax } from '../adapters/tax'
+
+const read: ReadTax = (_source, load) => load()
 
 const WINDOW = { today: '2026-11-30', end: '2026-12-31' }
 
@@ -87,7 +89,7 @@ const vatResolved = () =>
 
 describe('loadTaxInputs, ended VAT periods only', () => {
   it('computes every moms period due inside the window by default, the running one too', async () => {
-    const inputs = await loadTaxInputs(tables(), 'company-1', WINDOW)
+    const inputs = await loadTaxInputs(tables(), 'company-1', WINDOW, read)
     expect(vatResolved()).toEqual([8, 9, 11])
     expect(inputs.vat.map((v) => [v.period, v.filed, v.open])).toEqual([
       ['2026-08', true, false],
@@ -98,7 +100,7 @@ describe('loadTaxInputs, ended VAT periods only', () => {
   })
 
   it('reads every ended period, filed or not, and leaves the running one unread', async () => {
-    const inputs = await loadTaxInputs(tables(), 'company-1', WINDOW, { endedVatOnly: true })
+    const inputs = await loadTaxInputs(tables(), 'company-1', WINDOW, read, { endedVatOnly: true })
     expect(vatResolved()).toEqual([8, 9])
     expect(inputs.vat).toEqual([
       { period: '2026-08', due_date: '2026-12-01', declared: 34100, filed: true, open: false },

@@ -4,6 +4,8 @@ import {
   pollBankIdSession,
   collectBankIdResult,
   cancelBankIdSession,
+  fetchEnrichmentData,
+  requestEnrichment,
   startBankIdSign,
 } from '../lib/bankid-client'
 import { TICAPIError } from '../lib/tic-types'
@@ -189,6 +191,19 @@ describe('bankid-client', () => {
         personalNumber: '199001011234',
       })
       expect(result.sessionId).toBe('sign-session')
+    })
+  })
+
+  describe('enrichment', () => {
+    it('gets a minute from TIC, a call a person waits for fifteen seconds', async () => {
+      const limits = vi.spyOn(AbortSignal, 'timeout')
+      vi.mocked(fetch).mockImplementation(async () => new Response('{}', { status: 200 }))
+
+      await requestEnrichment('test-session', ['SPAR', 'CompanyRoles'])
+      await fetchEnrichmentData('/api/v1/enrichment/data/abc')
+      await pollBankIdSession('test-session')
+
+      expect(limits.mock.calls).toEqual([[60_000], [60_000], [15_000]])
     })
   })
 
