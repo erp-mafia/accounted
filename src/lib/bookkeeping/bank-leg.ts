@@ -120,6 +120,21 @@ export function settleBankLeg<T extends { debit_account: string; credit_account:
     : { ...pair, debit_account: settlementAccount, credit_account: counter }
 }
 
+/**
+ * The other account of a transfer between two of the company's own cash
+ * ledgers, for a row on `ownLedger`: the leg that is not the row's own,
+ * whichever way the pair was learned. Null for any other pair.
+ */
+export function transferCounterAccount(
+  pair: { debit_account: string; credit_account: string },
+  ownLedger: string,
+): string | null {
+  if (!isCashLedger(pair.debit_account) || !isCashLedger(pair.credit_account)) return null
+  if (pair.debit_account === pair.credit_account) return null
+  if (pair.debit_account === ownLedger) return pair.credit_account
+  return pair.credit_account === ownLedger ? pair.debit_account : null
+}
+
 /** A booking template line as templateBankLeg reads it. */
 export interface TemplateBankLegLine {
   account: string

@@ -482,6 +482,8 @@ export interface CounterLegTopology {
   orphaned: ReadonlySet<string>
   /** The ledgers of the company's cards: money ledgers besides 19xx (bank-leg.ts). */
   cardLedgers: readonly string[]
+  /** The ledgers of the company's accounts in another currency than kronor. */
+  foreignLedgers: ReadonlySet<string>
   contextFor: (cashAccountId: string | null | undefined) => CounterLegContext
 }
 
@@ -503,6 +505,7 @@ export async function loadCounterLegTopology(
   return {
     orphaned: topology.orphaned,
     cardLedgers: topology.rows.filter((row) => row.kind === 'card').map((row) => row.ledger_account),
+    foreignLedgers: new Set(topology.rows.filter((row) => !isKronorCurrency(row.currency)).map((row) => row.ledger_account)),
     contextFor: (cashAccountId) => {
       if (!cashAccountId) return { settlementLedger: null, twins: new Set() }
       const cached = cache.get(cashAccountId)

@@ -18,6 +18,8 @@ import { CLEARING_PROPOSERS } from '@/lib/composition/clearing-proposals'
 import { createLogger } from '@/lib/logger'
 import { booksSwedishInputVat, proposalFromTemplate, reverseChargeBoxesOf, slateAccount, type BookingProposal } from '@/lib/bookkeeping/proposal'
 import { getTemplateById } from '@/lib/bookkeeping/booking-templates'
+import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
+import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
 import { isSkatteverketPayment } from '@/lib/bookkeeping/skatteverket-payment'
 import { ASSISTANT_LIKELY, COUNTERPART_SEEN_FOR_DIRECT, type DirectBookingSettings } from './direct-booking'
 import { readDirectBookingSettings } from './direct-booking-settings'
@@ -27,7 +29,7 @@ import { markBlockedProposals } from '@/lib/booking-review/proposals'
 import { matchBookingOfRows } from '@/lib/booking-review/check'
 import { isAutoLearnedMappingRule, mappingRulesBesideSwitchedOff, mappingRulesRead, readsAutoLearnedMappingRules } from '@/lib/bookkeeping/mapping-engine'
 import { isBookingPrecedentEnabled } from '@/lib/env/booking-precedent-switch'
-import { loadBookingPrecedents, loadPrecedentLines, precedentProposal, type PrecedentBooking, type PrecedentLines } from './booking-precedent'
+import { loadBookingPrecedents, loadPrecedentLines, loadPrecedentTransfers, precedentProposal, type PrecedentBooking, type PrecedentLines } from './booking-precedent'
 import { markUnconfirmedReverseChargeBoxes } from './reverse-charge-box-evidence'
 import { isManagedPaymentsRow } from './managed-payments'
 import { memoryAccountsFor, memoryProposal, type MemoryAccount, type MemoryFact } from './memory-account'
@@ -78,6 +80,10 @@ import type { Transaction, EntityType, CategorizationTemplate, MappingRule } fro
  * proposal leads, a sale Stripe made as the seller, and lines a booking
  * review rule matches. Not in `proposals`:
  * the categorize door books one account, so the app offers no such booking.
+ * A row whose newest earlier booking moved money between two of the
+ * company's own accounts gets that transfer as a precedent
+ * (precedentTransferProposal), ahead of the other sources, where no
+ * counterparty rule matches it.
  *
  * An auto-learned mapping row of a counterparty rule the company switched
  * off proposes nothing (mappingRulesBesideSwitchedOff): the pause in Regler
@@ -328,6 +334,16 @@ export async function proposeForTransactions(
     return orphanHit ? null : guarded
   }
 
+  // The ledger a kronor row settles on, read only for a learned transfer
+  // between two own accounts: both legs are a bank's, so the row's own ledger
+  // says which is the other one. A row in another currency is left as it is:
+  // its exchange difference is a person's to book.
+  const ownLedgerOf = async (tmpl: CategorizationTemplate, tx: Transaction): Promise<string | undefined> => {
+    if (!isCashLedger(tmpl.debit_account) || !isCashLedger(tmpl.credit_account) || !isKronorCurrency(tx.currency)) return undefined
+    if (tx.cash_account_id) return counterLegTopology?.contextFor(tx.cash_account_id).settlementLedger ?? undefined
+    return resolveSettlementAccount(supabase, companyId, null, log)
+  }
+
   for (const tx of transactions) {
     const cpMatch = counterpartyMatches.get(tx.id)
     if (!cpMatch) continue
@@ -337,7 +353,7 @@ export async function proposeForTransactions(
     // counterpart learned as a cost is shown as the refund it books as.
     const directionMismatch = contradictsLearnedDirection(cpMatch.template, tx.amount)
     proposals[tx.id] = [
-      buildCounterpartySuggestion(template, cpMatch.confidence, { directionMismatch, amount: tx.amount, entityType, vatRegistered }),
+      buildCounterpartySuggestion(template, cpMatch.confidence, { directionMismatch, amount: tx.amount, entityType, vatRegistered, ownLedger: await ownLedgerOf(template, tx) }),
       ...(proposals[tx.id] || []),
     ]
   }
@@ -394,6 +410,19 @@ export async function proposeForTransactions(
         if ((await matchBookingOfRows(supabase, companyId, [tx], asLines, blockRules)).length > 0) lines.delete(tx.id)
       }
       precedent_lines = Object.fromEntries(lines)
+
+      const transferRows = lineRows.filter((tx) => !counterpartyMatches.has(tx.id))
+      const transfers =
+        precedents.size > 0
+          ? await loadPrecedentTransfers(supabase, companyId, transferRows, precedents, log).catch((err: unknown) => {
+              log.warn('precedent transfers read failed; the list stands without them', {
+                companyId,
+                error: err instanceof Error ? err.message : String(err),
+              })
+              return new Map<string, BookingProposal>()
+            })
+          : new Map<string, BookingProposal>()
+      for (const [txId, transfer] of transfers) proposals[txId] = [transfer, ...(proposals[txId] ?? [])]
     }
   }
 

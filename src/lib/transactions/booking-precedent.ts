@@ -7,7 +7,7 @@ import {
   verifikatTemplateShape,
 } from '@/lib/bookkeeping/counterparty-templates'
 import { BANK_LEG_PLACEHOLDER, isCashLedger } from '@/lib/bookkeeping/bank-leg'
-import { getAccountName } from '@/lib/bookkeeping/client-account-names'
+import { formatAccountWithName, getAccountName } from '@/lib/bookkeeping/client-account-names'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { clearsAnInvoice } from '@/lib/bookkeeping/invoice-clearing'
 import { accountProposal, categoryForAccount, type BookingProposal } from '@/lib/bookkeeping/proposal'
@@ -15,6 +15,7 @@ import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
 import { isSkatteverketPayment } from '@/lib/bookkeeping/skatteverket-payment'
 import { vatAccountNature, type BankRowNature } from '@/lib/bookkeeping/vat-entries'
 import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
+import { loadCounterLegTopology } from '@/lib/cash-accounts/service'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import type { Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
@@ -61,7 +62,9 @@ import type { EntityType, Transaction, TransactionCategory, VatTreatment } from 
  *
  * A booking no one account states (pension with särskild löneskatt: 7412
  * with 7533 and 2514) is proposed as its own lines instead, for a row of the
- * same amount: precedentLines below.
+ * same amount: precedentLines below. One that only moved money between two of
+ * the company's own accounts (19xx) has no business account at all, and is
+ * proposed as that transfer: precedentTransferProposal, last in this file.
  */
 
 /** How far back an earlier booking counts, in days of the bank row's date. */
@@ -200,10 +203,7 @@ export function precedentProposal(
   bookings: readonly PrecedentBooking[],
   entityType?: EntityType,
 ): BookingProposal | null {
-  const sameWay = bookings.filter(
-    (b) => b.transaction_id !== tx.id && Math.sign(Number(b.amount)) === Math.sign(tx.amount) && tx.amount !== 0,
-  )
-  const read = sameWay.map(bookedAs).filter((b): b is BookedAs => b !== null)
+  const read = sameWayBookings(tx, bookings).map(bookedAs).filter((b): b is BookedAs => b !== null)
   // Reverse charge is a purchase's: on money in the engine books no set, so
   // the row would not be booked as it was.
   const last = read.find((b) => !(b.vat_treatment === 'reverse_charge' && tx.amount > 0))
@@ -226,6 +226,15 @@ export function precedentProposal(
     requires_review: true,
     seen_count: agree,
   }
+}
+
+/** The earlier bookings of the row's counterparty where the money moved the same way, newest first. */
+function sameWayBookings(
+  tx: Pick<Transaction, 'id' | 'amount'>,
+  bookings: readonly PrecedentBooking[],
+): PrecedentBooking[] {
+  if (tx.amount === 0) return []
+  return bookings.filter((b) => b.transaction_id !== tx.id && Math.sign(Number(b.amount)) === Math.sign(tx.amount))
 }
 
 /**
@@ -439,15 +448,130 @@ export async function loadPrecedentLines(
     ids.filter((id) => (holders.holders.get(id) ?? []).some((holder) => holder.transactionId !== owner.get(id))),
   )
 
-  const cashAccounts = [...new Set(rows.map((r) => r.tx.cash_account_id ?? null))]
-  const ledgers = new Map(
+  const ledgers = await readRowLedgers(supabase, companyId, rows.map((r) => r.tx), log)
+  for (const { tx, bookings } of rows) {
+    const replay = precedentLines(tx, bookings, ledgers.get(tx.cash_account_id ?? null)!, { sources, invoiceVerifikat, shared })
+    if (replay) out.set(tx.id, replay)
+  }
+  return out
+}
+
+/** The ledger each row settles on, by its cash account (null for a row without one). */
+async function readRowLedgers(
+  supabase: SupabaseClient,
+  companyId: string,
+  transactions: ReadonlyArray<Pick<Transaction, 'cash_account_id'>>,
+  log: Logger,
+): Promise<Map<string | null, string>> {
+  const cashAccounts = [...new Set(transactions.map((tx) => tx.cash_account_id ?? null))]
+  return new Map(
     await Promise.all(
       cashAccounts.map(async (id) => [id, await resolveSettlementAccount(supabase, companyId, id, log)] as const),
     ),
   )
-  for (const { tx, bookings } of rows) {
-    const replay = precedentLines(tx, bookings, ledgers.get(tx.cash_account_id ?? null)!, { sources, invoiceVerifikat, shared })
-    if (replay) out.set(tx.id, replay)
+}
+
+// ---------------------------------------------------------------------------
+// As last time, between two own accounts
+// ---------------------------------------------------------------------------
+
+/**
+ * The two ledgers an earlier verifikat moved money between, when it booked
+ * nothing but that move between two of the company's own cash ledgers
+ * (19xx): the earlier row's own, and the other one. Null for anything else.
+ * A bank charge or an exchange difference beside the move is something else:
+ * one account against the bank cannot carry it.
+ */
+function transferOf(booking: PrecedentBooking): { own: string; other: string } | null {
+  const net = new Map<string, number>()
+  for (const l of booking.lines) {
+    const account = String(l.account)
+    net.set(account, roundOre((net.get(account) ?? 0) + (Number(l.debit) || 0) - (Number(l.credit) || 0)))
+  }
+  const ledgers = [...net.keys()]
+  if (ledgers.length !== 2 || !ledgers.every(isCashLedger)) return null
+  const way = Math.sign(Number(booking.amount))
+  const own = ledgers.find((a) => Math.sign(net.get(a)!) === way)
+  const other = ledgers.find((a) => Math.sign(net.get(a)!) === -way)
+  if (way === 0 || !own || !other) return null
+  return { own, other }
+}
+
+/**
+ * "As last time" for a transfer between two of the company's own accounts:
+ * the other account, when the newest earlier booking of the counterparty on
+ * this row's ledger, in the same direction, was such a transfer. Only that
+ * booking decides: when the company has booked the text on something else
+ * since, the row may be that. The amount is the row's own, since a transfer
+ * of any size is booked on the same two accounts.
+ *
+ * Unlike precedentLines it takes a bookkeeping routine's text ("Moms", the
+ * money set aside on a savings account): what it repeats is the move between
+ * own accounts, which books no cost and no moms.
+ */
+export function precedentTransferProposal(
+  tx: Pick<Transaction, 'id' | 'amount'>,
+  bookings: readonly PrecedentBooking[],
+  rowLedger: string,
+): BookingProposal | null {
+  const earlier = sameWayBookings(tx, bookings).filter((b) => (b.settlement_ledger ?? rowLedger) === rowLedger)
+  const transfers = earlier.map(transferOf)
+  const last = transfers[0]
+  if (!last || last.own !== rowLedger) return null
+
+  const agree = transfers.filter((t) => t?.own === last.own && t.other === last.other).length
+  const name = formatAccountWithName(last.other)
+  return {
+    ...accountProposal({
+      id: `precedent:${last.other}`,
+      source: 'precedent',
+      account: last.other,
+      label: tx.amount < 0 ? `Överföring till ${name}` : `Överföring från ${name}`,
+      category: tx.amount < 0 ? 'expense_other' : 'income_other',
+      vat_treatment: 'exempt',
+      amount: tx.amount,
+      confidence: calculateConfidence(agree),
+      description: `Som förra gången: bokförd så ${agree} ${agree === 1 ? 'gång' : 'gånger'} tidigare`,
+    }),
+    requires_review: true,
+    seen_count: agree,
+  }
+}
+
+/**
+ * precedentTransferProposal for each kronor row with an earlier transfer
+ * among its counterparty's bookings (`precedents`, as loadBookingPrecedents
+ * answers them). Never to or from an account in another currency: the two
+ * banks' amounts differ, and the difference is the person's to book. Never
+ * against a ledger the booking would refuse: a twin of the row's own account,
+ * or one a reconnected bank account left behind (guardCounterLegs,
+ * lib/cash-accounts/service.ts). Throws on a failed read, like
+ * loadBookingPrecedents.
+ */
+export async function loadPrecedentTransfers(
+  supabase: SupabaseClient,
+  companyId: string,
+  transactions: ReadonlyArray<Pick<Transaction, 'id' | 'amount' | 'currency' | 'cash_account_id'>>,
+  precedents: ReadonlyMap<string, readonly PrecedentBooking[]>,
+  log: Logger,
+): Promise<Map<string, BookingProposal>> {
+  const out = new Map<string, BookingProposal>()
+  const rows = transactions.filter(
+    (tx) => isKronorCurrency(tx.currency) && sameWayBookings(tx, precedents.get(tx.id) ?? []).some((b) => transferOf(b) !== null),
+  )
+  if (rows.length === 0) return out
+
+  const [ledgers, topology] = await Promise.all([
+    readRowLedgers(supabase, companyId, rows, log),
+    loadCounterLegTopology(supabase, companyId),
+  ])
+  for (const tx of rows) {
+    const proposal = precedentTransferProposal(tx, precedents.get(tx.id) ?? [], ledgers.get(tx.cash_account_id ?? null)!)
+    const account = proposal?.transfer_account
+    if (!proposal || !account) continue
+    if (topology?.foreignLedgers.has(account) || topology?.orphaned.has(account)) continue
+    if (topology?.contextFor(tx.cash_account_id).twins.has(account)) continue
+    out.set(tx.id, proposal)
   }
   return out
 }
