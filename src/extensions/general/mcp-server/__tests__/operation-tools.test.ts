@@ -358,6 +358,26 @@ describe('generated operation tools', () => {
       expect(staged.dry_run).toBe(true)
       expect(staged.preview).toMatchObject({ new_description: 'Övergång till K3 per 2026-01-01', new_entry_date: '2026-01-01' })
     })
+
+    // The storno track: a move to another date is a storno and a copy, so
+    // the storno would open the transition again and the copy book its
+    // adjustment beside it (lib/core/bookkeeping/own-correction-flow.ts).
+    // gnubok_redate_entry's staging dry run reads the same pointer, so no
+    // proposal that could only fail is staged; Återför is the way.
+    it('gnubok_redate_entry refuses to stage a move of it, naming the verifikat and Återför', async () => {
+      const writes: { table: string; method: string; row: unknown }[] = []
+      const refusal = await stage('gnubok_redate_entry', { new_entry_date: '2026-06-30' }, writes).then(
+        () => null,
+        (err: unknown) => err,
+      )
+
+      expect(writes).toEqual([])
+      expect(refusal).toMatchObject({ code: 'K3_TRANSITION_CORRECTION_OWN_FLOW', journalEntryId: entryId })
+      const { error } = toToolError(refusal)
+      expect(error).toMatchObject({ code: 'K3_TRANSITION_CORRECTION_OWN_FLOW', retryable: false })
+      expect(error.message_sv).toMatch(/Återför det med storno/)
+      expect(error.remediation?.tool).toBe('gnubok_reverse_journal_entry')
+    })
   })
 
   it('refuses a sub-dimension whose parent is not in the registry at staging, without staging anything', async () => {

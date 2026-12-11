@@ -1,7 +1,7 @@
 export default {
   rule: 'k3-transition-recorded-voucher',
-  says: 'Whether a verifikat is the one a booked transition to K3 was posted with (k3_transitions.journal_entry_id names it), whose lines and date the database keeps and which it never deletes, is asked of k3TransitionRecordsVoucher: the rättelse previews refuse from it, and the verifikat page offers no Stryk rader, no new date and no Radera from it.',
-  home: 'src/lib/core/bookkeeping/k3-transition-voucher.ts: k3TransitionRecordsVoucher',
+  says: 'Whether a verifikat is the one a booked transition to K3 was posted with (k3_transitions.journal_entry_id names it), whose lines and date the database keeps and which it never deletes, is asked of k3TransitionRecordsVoucher, or k3TransitionVoucherAmong for a page of verifikat: the rättelse previews refuse from it, the storno track refuses Rätta rader and Rätta datum from it while its year is open (own-correction-flow.ts), and the verifikat page and list offer no Stryk rader, Rätta rader, Rätta datum, new date or Radera from it.',
+  home: 'src/lib/core/bookkeeping/k3-transition-voucher.ts: k3TransitionRecordsVoucher, k3TransitionVoucherAmong',
   why: "The verifikat page offered Stryk rader, a new date and Radera on the transition's verifikat, which the database refuses, because only the rättelse previews read the pointer.",
   match: [
     // The pointer read by hand on one line.

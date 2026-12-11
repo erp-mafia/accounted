@@ -54,6 +54,17 @@ describe('the verifikat list row', () => {
     expect(LIST).toContain("lead === 'correct_lines'")
     expect(LIST).toContain("paths.storno.includes('reverse')")
   })
+
+  // The list response names the K3 transition's verifikat when the page
+  // holds it (k3TransitionVoucherAmong): its row leads with the text, not
+  // Stryk rader, offers Återför and no ändringsverifikat in an open period,
+  // and its Ändra text eller datum keeps the date, as on the verifikat page.
+  it("asks correctionPaths about the K3 transition's verifikat and keeps its date in the text dialog", () => {
+    expect(LIST).toContain("if (typeof k3_transition_voucher_id === 'string') carriedK3TransitionVoucher = k3_transition_voucher_id")
+    expect(LIST).toContain('setK3TransitionVoucherId(carriedK3TransitionVoucher)')
+    expect(LIST).toMatch(/correctionPaths\(\{[^}]*\n\s*k3TransitionVoucher: entry\.id === k3TransitionVoucherId,\n\s*\}\)/)
+    expect(LIST).toContain('k3TransitionVoucher={metadataEntry.id === k3TransitionVoucherId}')
+  })
 })
 
 describe("Avstämning's Bokför on a bank row", () => {

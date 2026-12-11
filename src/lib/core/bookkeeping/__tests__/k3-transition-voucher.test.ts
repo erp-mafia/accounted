@@ -8,7 +8,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
-import { k3TransitionRecordsVoucher } from '../k3-transition-voucher'
+import { k3TransitionRecordsVoucher, k3TransitionVoucherAmong } from '../k3-transition-voucher'
 
 const { supabase, enqueue, reset, findCalls, calls } = createQueuedMockSupabase()
 const client = supabase as unknown as SupabaseClient
@@ -45,5 +45,51 @@ describe('k3TransitionRecordsVoucher', () => {
     await expect(k3TransitionRecordsVoucher(client, 'company-1', { id: 'je-1', source_type: 'system' })).rejects.toThrow(
       'connection reset',
     )
+  })
+})
+
+// The same pointer for a page of verifikat (the verifikat list): one read of
+// the company's transition, which a company makes once.
+describe('k3TransitionVoucherAmong', () => {
+  beforeEach(() => reset())
+
+  const page = [
+    { id: 'je-1', source_type: 'manual' },
+    { id: 'je-k3', source_type: 'system' },
+    { id: 'je-2', source_type: 'system' },
+  ]
+
+  it('answers the verifikat on the page the transition names, read by company', async () => {
+    enqueue({ data: { journal_entry_id: 'je-k3' } })
+
+    await expect(k3TransitionVoucherAmong(client, 'company-1', page)).resolves.toBe('je-k3')
+    expect(findCalls('k3_transitions', 'eq')).toEqual([['company_id', 'company-1']])
+  })
+
+  it('answers null when the transition names no verifikat on the page, none at all, or there is no transition', async () => {
+    for (const data of [{ journal_entry_id: 'je-elsewhere' }, { journal_entry_id: null }, null]) {
+      enqueue({ data })
+      await expect(k3TransitionVoucherAmong(client, 'company-1', page)).resolves.toBeNull()
+    }
+  })
+
+  it('answers null without reading anything for a page with no system verifikat', async () => {
+    await expect(
+      k3TransitionVoucherAmong(client, 'company-1', [{ id: 'je-k3', source_type: 'manual' }, { id: 'je-3', source_type: null }]),
+    ).resolves.toBeNull()
+    await expect(k3TransitionVoucherAmong(client, 'company-1', [])).resolves.toBeNull()
+    expect(calls).toHaveLength(0)
+  })
+
+  it('never answers a verifikat of another type, even one the transition names', async () => {
+    enqueue({ data: { journal_entry_id: 'je-1' } })
+
+    await expect(k3TransitionVoucherAmong(client, 'company-1', page)).resolves.toBeNull()
+  })
+
+  it('throws when the transition cannot be read', async () => {
+    enqueue({ error: { code: '08006', message: 'connection reset' } })
+
+    await expect(k3TransitionVoucherAmong(client, 'company-1', page)).rejects.toThrow('connection reset')
   })
 })

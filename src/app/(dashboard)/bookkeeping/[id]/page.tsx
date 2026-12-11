@@ -839,9 +839,9 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
                           {t('correct_menu_period_filed', { period: filedVat.tax_period, date: formatDate(filedVat.filed_on) })}
                         </p>
                       )}
-                      {/* The K3 transition's verifikat: why Stryk rader is
-                          not here and the date stays, beside the Återför it
-                          points to. */}
+                      {/* The K3 transition's verifikat: why Stryk rader,
+                          Rätta rader and Rätta datum are not here and the
+                          date stays, beside the Återför it points to. */}
                       {k3TransitionVoucher && paths.storno.includes('reverse') && (
                         <p className="max-w-64 px-2 pb-1.5 text-xs text-muted-foreground">
                           {t('correct_menu_k3_transition')}

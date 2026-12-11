@@ -67,6 +67,7 @@ export const CUTOFF_CARRY_CORRECTION_REFUSED = 'CUTOFF_CARRY_CORRECTION_REFUSED'
 export const OPENING_BALANCE_CORRECTION_OWN_FLOW = 'OPENING_BALANCE_CORRECTION_OWN_FLOW' as const
 export const SALARY_RUN_CORRECTION_OWN_FLOW = 'SALARY_RUN_CORRECTION_OWN_FLOW' as const
 export const DEPRECIATION_CORRECTION_OWN_FLOW = 'DEPRECIATION_CORRECTION_OWN_FLOW' as const
+export const K3_TRANSITION_CORRECTION_OWN_FLOW = 'K3_TRANSITION_CORRECTION_OWN_FLOW' as const
 export const IMPORT_VAT_WITHOUT_BASE = 'IMPORT_VAT_WITHOUT_BASE' as const
 export const CORRECTION_BANK_ACCOUNT_CHANGED = 'CORRECTION_BANK_ACCOUNT_CHANGED' as const
 export const UNATTENDED_COMMIT_LIMIT_EXCEEDED = 'UNATTENDED_COMMIT_LIMIT_EXCEEDED' as const
@@ -1054,6 +1055,24 @@ export class DepreciationCorrectionOwnFlowError extends Error {
 }
 
 /**
+ * A rättelse (a storno and a corrected or redated verifikat: correctEntry,
+ * recordateEntry) of the verifikat a booked transition to K3 was posted with,
+ * while its year is open. The storno reverses the verifikat, which opens the
+ * transition again, and the corrected verifikat books its adjustment as an
+ * ordinary verifikat the transition does not name: booked again under
+ * Bokslut, the transition would be posted twice. Återför opens it, and it is
+ * booked again (lib/core/bookkeeping/own-correction-flow.ts).
+ */
+export class K3TransitionCorrectionOwnFlowError extends Error {
+  readonly code = K3_TRANSITION_CORRECTION_OWN_FLOW
+  constructor(public readonly journalEntryId: string) {
+    // No å, ä or ö (see MonthlyRevaluationPostedInPairError).
+    super('The voucher posts the transition to K3: reverse it and post the transition again under Year-end')
+    this.name = 'K3TransitionCorrectionOwnFlowError'
+  }
+}
+
+/**
  * A rättelse that would leave importmoms (rutor 60-62) in the verifikat with
  * no beskattningsunderlag in ruta 50 (#94), the shape the booking doors refuse
  * too (#83, lib/bookkeeping/import-vat-base.ts). The message is the Swedish
@@ -1621,6 +1640,7 @@ export function isBookkeepingError(err: unknown): boolean {
     err instanceof OpeningBalanceCorrectionOwnFlowError ||
     err instanceof SalaryRunCorrectionOwnFlowError ||
     err instanceof DepreciationCorrectionOwnFlowError ||
+    err instanceof K3TransitionCorrectionOwnFlowError ||
     err instanceof ImportVatWithoutBaseError ||
     err instanceof CorrectionBankAccountChangedError ||
     err instanceof DimensionValidationError ||
@@ -2111,6 +2131,13 @@ export function bookkeepingErrorResponse(err: unknown): NextResponse | null {
   if (err instanceof DepreciationCorrectionOwnFlowError) {
     return NextResponse.json(
       { error: { code: err.code, message: err.message, details: { assetId: err.assetId } } },
+      { status: 409 }
+    )
+  }
+
+  if (err instanceof K3TransitionCorrectionOwnFlowError) {
+    return NextResponse.json(
+      { error: { code: err.code, message: err.message, details: { journal_entry_id: err.journalEntryId } } },
       { status: 409 }
     )
   }

@@ -87,14 +87,18 @@ describe('correctionPaths', () => {
   // The verifikat a booked transition to K3 was posted with keeps its lines
   // and its date (correct_entry_lines_inline and correct_entry_metadata,
   // migration 20261210142317): inside it only the text, and the storno that
-  // opens the transition again.
-  it('offers the K3 transition voucher no line striking, but its text and every storno path', () => {
+  // opens the transition again. Rätta rader and Rätta datum are refused in
+  // its open year (own-correction-flow.ts): their storno opens the
+  // transition and their corrected copy would book its adjustment again.
+  it('offers the K3 transition voucher in an open period its text and Återför, no line or date rättelse', () => {
     expect(correctionPaths(posted({ source_type: 'system', k3TransitionVoucher: true }))).toEqual({
       inline: ['correct_metadata'],
-      storno: ['correct_lines', 'correct_date', 'reverse'],
+      storno: ['reverse'],
     })
   })
 
+  // Past a lock Rätta rader is moved to the first open period and writes
+  // nothing to the verifikat, so the transition stays booked on it.
   it('offers the K3 transition voucher past a lock what any other verifikat gets there', () => {
     for (const periodStatus of ['locked', 'closed', null] as const) {
       expect(correctionPaths(posted({ source_type: 'system', k3TransitionVoucher: true, periodStatus }))).toEqual(

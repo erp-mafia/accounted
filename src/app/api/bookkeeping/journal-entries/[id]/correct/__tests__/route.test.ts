@@ -8,6 +8,7 @@ import {
 import {
   JournalEntryNotBalancedError,
   CannotCorrectNonPostedError,
+  K3TransitionCorrectionOwnFlowError,
   MeaninglessCorrectionError,
 } from '@/lib/bookkeeping/errors'
 
@@ -417,6 +418,31 @@ describe('POST /api/bookkeeping/journal-entries/[id]/correct', () => {
 
     expect(status).toBe(400)
     expect(body.error.code).toBe('CANNOT_CORRECT_NON_POSTED')
+  })
+
+  // Rätta rader on the K3 transition's verifikat in its open year: refused by
+  // correctEntry before anything is written (own-correction-flow.ts), and
+  // answered as its registered 409, naming the verifikat and Återför.
+  it("answers the K3 transition's refusal as a 409 naming the verifikat, and meets no bank row", async () => {
+    mockCorrectEntry.mockRejectedValue(new K3TransitionCorrectionOwnFlowError('entry-1'))
+
+    const request = createMockRequest('/api/bookkeeping/journal-entries/entry-1/correct', {
+      method: 'POST',
+      body: {
+        lines: [
+          { account_number: '2091', debit_amount: 20000, credit_amount: 0 },
+          { account_number: '2240', debit_amount: 0, credit_amount: 20000 },
+        ],
+      },
+    })
+    const response = await POST(request, createMockRouteParams({ id: 'entry-1' }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string; details?: unknown } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('K3_TRANSITION_CORRECTION_OWN_FLOW')
+    expect(body.error.details).toEqual({ journal_entry_id: 'entry-1' })
+    expect(body.error.message).toMatch(/Återför det med storno/)
+    expect(mockMeetBankRows).not.toHaveBeenCalled()
   })
 
   describe('a second reversal and the rättelse date (crm#1397, crm#1368)', () => {

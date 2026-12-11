@@ -3,6 +3,7 @@ import { eventBus } from '@/lib/events/bus'
 import { makeJournalEntry, makeJournalEntryLine } from '@/tests/helpers'
 import {
   CannotCorrectNonPostedError,
+  K3TransitionCorrectionOwnFlowError,
   NoOpenPeriodForDateError,
   TargetPeriodClosedError,
 } from '@/lib/bookkeeping/errors'
@@ -139,6 +140,33 @@ describe('recordateEntry', () => {
     await expect(
       recordateEntry(supabase as never, 'company-1', 'user-1', 'orig-1', '2025-07-03')
     ).rejects.toBeInstanceOf(NoOpenPeriodForDateError)
+  })
+
+  // The verifikat a booked K3 transition was posted with: a move is a storno
+  // and a copy on the new date, so the storno would open the transition
+  // again and the copy book its adjustment beside it once it is booked again
+  // (own-correction-flow.ts). A redate is never moved: refused with the
+  // transition read and nothing written.
+  it("refuses to move the K3 transition's verifikat, before anything is written", async () => {
+    mockResolve.mockResolvedValue({ status: 'open', period_id: 'fp-2026', lock_date: null })
+    results = [
+      // 0: recordate fetch original
+      {
+        data: { ...original, source_type: 'system', entry_date: '2026-01-01', description: 'Övergång till K3 (BFNAR 2012:1 kap. 35)' },
+        error: null,
+      },
+      // 1: the transition names it (k3TransitionRecordsVoucher)
+      { data: { id: 'k3t-1' }, error: null },
+    ]
+    const supabase = makeClient()
+
+    const err = await recordateEntry(supabase as never, 'company-1', 'user-1', 'orig-1', '2026-06-30').catch((e) => e)
+
+    expect(err).toBeInstanceOf(K3TransitionCorrectionOwnFlowError)
+    expect(err).toMatchObject({ code: 'K3_TRANSITION_CORRECTION_OWN_FLOW', journalEntryId: 'orig-1' })
+    expect(vi.mocked(supabase.from).mock.calls.map(([table]) => table)).toEqual(['journal_entries', 'k3_transitions'])
+    expect(inserts).toEqual([])
+    expect(commitStornoOrCorrectionDraft).not.toHaveBeenCalled()
   })
 
   it('moves the entry: storno in the original period, corrected in the target period with the new date', async () => {

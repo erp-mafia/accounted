@@ -45,7 +45,11 @@ import { resolveUserLabelsFromProfiles } from '@/lib/reports/behandlingshistorik
 import { rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
 import { refuseCorrectedImportVatWithoutBase, type ImportVatShapeLine } from '@/lib/bookkeeping/import-vat-base'
 import { isBankLedgerAccount } from '@/lib/core/bookkeeping/correction-bank-leg'
-import { assertNoOwnCorrectionFlow, salaryRunOwnFlowRefusal } from '@/lib/core/bookkeeping/own-correction-flow'
+import {
+  assertNoOwnCorrectionFlow,
+  refuseK3TransitionCorrection,
+  salaryRunOwnFlowRefusal,
+} from '@/lib/core/bookkeeping/own-correction-flow'
 import { hasMonthEndRevaluationPartner, hasMonthEndRevaluationShape } from '@/lib/bookkeeping/month-end-revaluation-shape'
 import {
   AccountsNotInChartError,
@@ -926,7 +930,7 @@ async function previewRedate(
   const { data, error } = await supabase
     .from('journal_entries')
     .select(
-      'id, status, entry_date, description, fiscal_period_id, voucher_series, voucher_number, correction_of_id, reverses_id, lines:journal_entry_lines(account_number, debit_amount, credit_amount, line_description, currency, amount_in_currency, dimensions, sort_order)',
+      'id, status, entry_date, description, source_type, fiscal_period_id, voucher_series, voucher_number, correction_of_id, reverses_id, lines:journal_entry_lines(account_number, debit_amount, credit_amount, line_description, currency, amount_in_currency, dimensions, sort_order)',
     )
     .eq('id', entryId)
     .eq('company_id', companyId)
@@ -979,6 +983,17 @@ async function previewRedate(
     if (chain.depth >= CORRECTION_CHAIN_GUARD_DEPTH) {
       return bookkeepingFailure(new CorrectionChainTooDeepError(chain.depth, chain.rootVoucher))
     }
+  }
+
+  // The verifikat a booked transition to K3 was posted with: its storno would
+  // open the transition again, and the copy would book its adjustment as an
+  // ordinary verifikat (own-correction-flow.ts), so recordateEntry refuses it
+  // before anything is written. A redate is never moved: its storno lands on
+  // the original's date, open here, or is refused above.
+  try {
+    await refuseK3TransitionCorrection(supabase, companyId, original)
+  } catch (err) {
+    return bookkeepingFailure(err)
   }
 
   const lines = (original.lines ?? []).slice().sort((a, b) => a.sort_order - b.sort_order)
