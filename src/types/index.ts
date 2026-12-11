@@ -3356,6 +3356,20 @@ export interface SIEExportOptions {
    * own closing: including a closing entry would zero out the P&L accounts.
    */
   exclude_year_end_closing?: boolean
+  /**
+   * The part of the year to export, from resolveSIESelection
+   * (lib/reports/sie-export-selection.ts). Absent or null: the complete file.
+   */
+  selection?: SIESelection | null
+}
+
+/** The verifikat of part of a fiscal year: an SIE 4I file, without balances. */
+export interface SIESelection {
+  /** Inclusive bounds on entry_date, inside the fiscal year. */
+  from_date: string
+  to_date: string
+  /** Null: every series. */
+  voucher_series: string[] | null
 }
 
 // Input types for creating entries

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
 import type { SupabaseDataClient } from '@/lib/supabase/data-client'
-import { ALL_SERIES_LETTERS, readSeriesInUse, seriesFilterLetters } from '../series-filter-letters'
+import { ALL_SERIES_LETTERS, distinctSeries, readSeriesInUse, seriesFilterLetters } from '../series-filter-letters'
 
 /**
  * The verifikat list's series filter (crm#1680) offered a fixed A-G while
@@ -27,6 +27,12 @@ describe('seriesFilterLetters', () => {
     expect(ALL_SERIES_LETTERS).toHaveLength(26)
     expect(ALL_SERIES_LETTERS[0]).toBe('A')
     expect(ALL_SERIES_LETTERS[25]).toBe('Z')
+  })
+})
+
+describe('distinctSeries', () => {
+  it('keeps every series whatever its shape, each once, sorted', () => {
+    expect(distinctSeries(['B', 'A', 'EXTERNAL A', '1', 'A_IM', 'B', '', null])).toEqual(['1', 'A', 'A_IM', 'B', 'EXTERNAL A'])
   })
 })
 

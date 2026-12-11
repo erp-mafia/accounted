@@ -575,6 +575,58 @@ describe('GET /reports/sie-export', () => {
     expect(res.headers.get('Content-Disposition')).toMatch(/attachment.*\.se/)
     const body = await res.text()
     expect(body).toContain('#FLAGGA')
+    expect(mocks.generateSIEExport).toHaveBeenCalledWith(
+      expect.anything(),
+      COMPANY_ID,
+      expect.objectContaining({ selection: null }),
+    )
+  })
+
+  const exportWith = (query: string) => {
+    mockServiceClient.mockReturnValue(
+      createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        fiscal_periods: {
+          data: { id: PERIOD_ID, period_start: '2026-01-01', period_end: '2026-12-31', is_closed: false, locked_at: null },
+          error: null,
+        },
+        company_settings: { data: { company_name: 'Test AB', org_number: '5566778899' }, error: null },
+      }).supabase,
+    )
+    mocks.generateSIEExport.mockResolvedValue('#FLAGGA 0\n')
+    return sieExport(
+      makeReq(`https://x.test/api/v1/companies/${COMPANY_ID}/reports/sie-export?period_id=${PERIOD_ID}&${query}`),
+      companyParams(COMPANY_ID),
+    )
+  }
+
+  it('exports the chosen dates and series as a .si file', async () => {
+    const res = await exportWith('from_date=2026-03-01&to_date=2026-03-31&voucher_series=B,C')
+
+    expect(res.status).toBe(200)
+    expect(res.headers.get('X-Ignored-Query-Params')).toBeNull()
+    expect(res.headers.get('Content-Disposition')).toContain('export_2026-03-01_2026-03-31_B-C.si')
+    expect(mocks.generateSIEExport).toHaveBeenCalledWith(
+      expect.anything(),
+      COMPANY_ID,
+      expect.objectContaining({
+        selection: { from_date: '2026-03-01', to_date: '2026-03-31', voucher_series: ['B', 'C'] },
+      }),
+    )
+  })
+
+  it.each([
+    'from_date=2025-12-31',
+    'to_date=2027-01-01',
+    'from_date=2026-04-01&to_date=2026-03-31',
+    'voucher_series=',
+    'voucher_series=B;C',
+  ])('returns 400 VALIDATION_ERROR for %s', async (query) => {
+    const res = await exportWith(query)
+
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.code).toBe('VALIDATION_ERROR')
+    expect(mocks.generateSIEExport).not.toHaveBeenCalled()
   })
 })
 

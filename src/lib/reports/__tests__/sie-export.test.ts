@@ -49,6 +49,7 @@ function makeClient() {
 }
 
 import { encodeSIEToCP437, generateSIEExport } from '../sie-export'
+import type { SIEExportOptions, SIESelection } from '@/types'
 import { createLedgerFakeDb } from '@/tests/ledger-fake-db'
 
 let supabase: ReturnType<typeof makeClient>
@@ -1142,6 +1143,125 @@ describe('generateSIEExport: previous year balances (#IB -1, #UB -1, #RES -1)', 
     expect(output).toContain('#UB 0 1930 200.00')
     expect(output).not.toMatch(/^#(RAR|IB|UB|RES) -1 /m)
     expect(supabase.rpc).not.toHaveBeenCalledWith('result_closing_entry_ids', expect.anything())
+  })
+})
+
+describe('generateSIEExport: a selection of dates and series (SIE 4I)', () => {
+  // 2025 opens from an IB entry and has verifikat in three series. One is
+  // reversed the month after by a storno in its own series, and the
+  // resultatavslut is on the last day.
+  const COMPANY = 'company-1'
+  const entry = (id: string, series: string, number: number, date: string, extra: Record<string, unknown> = {}) => ({
+    id, company_id: COMPANY, fiscal_period_id: 'period-2', entry_date: date, description: id,
+    voucher_series: series, voucher_number: number, status: 'posted', source_type: 'manual',
+    reverses_id: null, correction_of_id: null, ...extra,
+  })
+  const pair = (entryId: string, debit: string, credit: string, amount: number, dimensions: Record<string, string> = {}) => [
+    { id: `${entryId}-d`, journal_entry_id: entryId, account_number: debit, debit_amount: amount, credit_amount: 0, line_description: null, dimensions },
+    { id: `${entryId}-c`, journal_entry_id: entryId, account_number: credit, debit_amount: 0, credit_amount: amount, line_description: null, dimensions: {} },
+  ]
+  const ledger = () => createLedgerFakeDb({
+    companyId: COMPANY,
+    tables: {
+      fiscal_periods: [
+        { id: 'period-1', company_id: COMPANY, period_start: '2024-01-01', period_end: '2024-12-31', opening_balance_entry_id: null, closing_entry_id: null, is_closed: false },
+        { id: 'period-2', company_id: COMPANY, period_start: '2025-01-01', period_end: '2025-12-31', opening_balance_entry_id: 'ob', closing_entry_id: null, is_closed: false },
+      ],
+      chart_of_accounts: ['1510', '1930', '2099', '3001'].map((account_number) => ({
+        company_id: COMPANY, account_number, account_name: `Konto ${account_number}`, is_active: true,
+      })),
+      journal_entries: [
+        entry('ob', 'A', 1, '2025-01-01', { source_type: 'opening_balance' }),
+        entry('jan-invoice', 'B', 1, '2025-01-31'),
+        entry('feb-first', 'B', 2, '2025-02-01'),
+        entry('feb-reversed', 'B', 3, '2025-02-28', { status: 'reversed' }),
+        entry('feb-payment', 'C', 1, '2025-02-14'),
+        entry('feb-manual', 'A', 2, '2025-02-15'),
+        entry('mar-storno', 'B', 4, '2025-03-01', { reverses_id: 'feb-reversed' }),
+        entry('feb-draft', 'B', 0, '2025-02-10', { status: 'draft' }),
+        entry('close', 'A', 3, '2025-12-31', { source_type: 'year_end' }),
+      ],
+      journal_entry_lines: [
+        ...pair('ob', '1930', '2099', 1000),
+        ...pair('jan-invoice', '1510', '3001', 100),
+        ...pair('feb-first', '1510', '3001', 200, { 6: 'P1' }),
+        ...pair('feb-reversed', '1510', '3001', 300),
+        ...pair('feb-payment', '1930', '1510', 100),
+        ...pair('feb-manual', '1930', '3001', 50),
+        ...pair('mar-storno', '3001', '1510', 300),
+        ...pair('feb-draft', '1510', '3001', 9999),
+        ...pair('close', '3001', '2099', 350),
+      ],
+    },
+  })
+
+  const exportYear = (selection: SIESelection | null, extra: Partial<SIEExportOptions> = {}) =>
+    generateSIEExport(ledger().supabase as never, COMPANY, {
+      ...baseOptions, fiscal_period_id: 'period-2', selection, ...extra,
+    })
+
+  /** Each #VER with its #TRANS block, as one string. */
+  const vouchers = (file: string): string[] => file.match(/#VER [^\r]*\r\n\{[\s\S]*?\r\n\}/g) ?? []
+  const names = (file: string) => vouchers(file).map((v) => v.match(/"([^"]*)"\r\n\{/)?.[1])
+
+  it('holds the verifikat dated within the range, both ends included, in series and number order', async () => {
+    const file = await exportYear({ from_date: '2025-02-01', to_date: '2025-02-28', voucher_series: null })
+    expect(names(file)).toEqual(['feb-manual', 'feb-first', 'feb-reversed', 'feb-payment'])
+  })
+
+  it('holds only the chosen series', async () => {
+    const february = { from_date: '2025-02-01', to_date: '2025-02-28' }
+    expect(names(await exportYear({ ...february, voucher_series: ['B'] }))).toEqual(['feb-first', 'feb-reversed'])
+    expect(names(await exportYear({ ...february, voucher_series: ['B', 'C'] })))
+      .toEqual(['feb-first', 'feb-reversed', 'feb-payment'])
+  })
+
+  // SIE filformat 4C, section 6: a 4I file may hold no balance item.
+  it('carries the header, the chart and the verifikat, and no balance or previous year', async () => {
+    const file = await exportYear({ from_date: '2025-02-01', to_date: '2025-02-28', voucher_series: ['B'] })
+    const records = file.split('\r\n')
+
+    expect(records.filter((r) => /^#(IB|UB|RES|OIB|OUB|PSALDO|PBUDGET|BKOD) /.test(r))).toEqual([])
+    expect(records.filter((r) => r.startsWith('#RAR '))).toEqual(['#RAR 0 20250101 20251231'])
+    for (const record of ['#FLAGGA 0', '#FORMAT PC8', '#SIETYP 4', '#FNAMN "Test AB"', '#KONTO 1510 "Konto 1510"']) {
+      expect(records).toContain(record)
+    }
+    // The object the one tagged line names is declared before it.
+    const declared = records.indexOf('#OBJEKT 6 "P1" "P1"')
+    expect(declared).toBeGreaterThan(-1)
+    expect(declared).toBeLessThan(records.findIndex((r) => r.startsWith('#VER ')))
+  })
+
+  it('never writes the opening balance entry as a verifikat', async () => {
+    expect(names(await exportYear({ from_date: '2025-01-01', to_date: '2025-01-31', voucher_series: null })))
+      .toEqual(['jan-invoice'])
+  })
+
+  it('leaves the bokslut out of a selection that reaches the last day when asked to', async () => {
+    const december = { from_date: '2025-12-01', to_date: '2025-12-31', voucher_series: null }
+    expect(names(await exportYear(december))).toEqual(['close'])
+    expect(names(await exportYear(december, { exclude_year_end_closing: true }))).toEqual([])
+  })
+
+  // The promise to a receiver that takes one month at a time: read together,
+  // the files hold every verifikat of the complete file once, word for word.
+  it.each([
+    ['every series at once', [null]],
+    ['one file per series', [['A'], ['B'], ['C']]],
+  ])('gives the complete file back month by month, %s', async (_name, split) => {
+    const complete = vouchers(await exportYear(null))
+    expect(complete).toHaveLength(7)
+
+    const parts: string[] = []
+    for (let month = 1; month <= 12; month++) {
+      const mm = String(month).padStart(2, '0')
+      const last = new Date(Date.UTC(2025, month, 0)).getUTCDate()
+      for (const voucher_series of split) {
+        const file = await exportYear({ from_date: `2025-${mm}-01`, to_date: `2025-${mm}-${last}`, voucher_series })
+        parts.push(...vouchers(file))
+      }
+    }
+    expect(parts.sort()).toEqual(complete.sort())
   })
 })
 
