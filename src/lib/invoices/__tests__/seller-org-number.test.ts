@@ -1,7 +1,7 @@
 /**
  * An enskild firma that is not VAT-registered may leave its org number, the
- * owner's personnummer, off what it sends private persons
- * (company_settings.invoice_show_org_number). Every document and mail the
+ * owner's personnummer, off its invoices to private persons in Sweden
+ * (company_settings.invoice_show_org_number). Every invoice and mail the
  * buyer gets must follow it, the bank-app QR code included.
  */
 import { describe, expect, it } from 'vitest'
@@ -112,6 +112,15 @@ describe('what a private person is sent', () => {
     expect(showing(sentToBuyer(landlord(), tenant(), rent()))).toEqual([])
   })
 
+  it('shows it nowhere on the kreditfaktura of such an invoice', () => {
+    const credit = rent({ credited_invoice_id: '3f0c2b1a-5d4e-4f6a-8b7c-9d0e1f2a3b4c', subtotal: -8000, total: -8000 })
+    expect(showing(sentToBuyer(landlord(), tenant(), credit))).toEqual([])
+  })
+
+  it.each([null, '', 'SE', 'Sverige'])('a buyer whose country reads %j is in Sweden', (country) => {
+    expect(sellerOrgNumber(landlord(), { customer_type: 'individual', country }, rent())).toBeNull()
+  })
+
   it('does not let a stored VAT number give it away in a mail', () => {
     const company = landlord({ vat_number: `SE${PERSONNUMMER.slice(2)}01` })
     expect(showing(sentToBuyer(company, tenant(), rent()))).toEqual([])
@@ -134,6 +143,22 @@ describe('who always gets the number', () => {
     { name: 'a buyer from an aktiebolag', company: landlord({ entity_type: 'aktiebolag' }), customer: tenant(), invoice: rent() },
   ])('$name', ({ company, customer, invoice }) => {
     expect(showing(sentToBuyer(company, customer, invoice))).toEqual(ALL)
+  })
+
+  // No bank-app code prints for any of these, so there is none to carry it.
+  it.each([
+    // A new vehicle sent to another EU country is invoiced to a private person too (ML 17 kap. 11 § p. 1).
+    { name: 'a private person abroad', customer: tenant({ country: 'DK' }), invoice: rent() },
+    // A consumer gets the trader's org number before a distance contract (distansavtalslagen 2 kap. 2 §).
+    { name: 'a private person who is sent a quote', customer: tenant(), invoice: rent({ document_type: 'quote' }) },
+    { name: 'a private person who is sent a proforma', customer: tenant(), invoice: rent({ document_type: 'proforma' }) },
+    { name: 'a private person who is sent a delivery note', customer: tenant(), invoice: rent({ document_type: 'delivery_note' }) },
+  ])('$name', ({ customer, invoice }) => {
+    expect(showing(sentToBuyer(landlord(), customer, invoice))).toEqual(ALL.filter((name) => name !== 'qr'))
+  })
+
+  it('a private person whose country cannot be read', () => {
+    expect(sellerOrgNumber(landlord(), { customer_type: 'individual', country: 'Atlantis' }, rent())).toBe(PERSONNUMMER)
   })
 
   it('a missing customer', () => {
