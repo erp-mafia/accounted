@@ -26,6 +26,7 @@ import { SMALL_BUSINESS_EXEMPTION_NOTICE_SV } from '@/lib/invoices/vat-rules'
 import { unitLabel } from '@/lib/invoices/unit-labels'
 import { deliveryAddressLines } from '@/lib/invoices/delivery-address'
 import { formatPostalAddress, postalPlaceLine } from '@/lib/invoices/postal-address'
+import { sellerOrgNumber } from '@/lib/invoices/seller-org-number'
 import { sellerRegisteredOffice } from '@/lib/invoices/seller-registered-office'
 import {
   PAYMENT_AREA_GAP_PT,
@@ -578,13 +579,14 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
     </View>
   )
 
+  const orgNumber = sellerOrgNumber(company, customer, invoice)
   const registeredOffice = sellerRegisteredOffice(company)
   const statutoryLine = [
     company.company_name,
     company.address_line1,
     company.address_line2,
     postalPlaceLine(company),
-    company.org_number ? `${bareLabel(L.orgNoLong)} ${formatOrgNumberDisplay(company.org_number)}` : null,
+    orgNumber ? `${bareLabel(L.orgNoLong)} ${formatOrgNumberDisplay(orgNumber)}` : null,
     // Säte when the company has set it (crm#1604); never the postal town.
     registeredOffice ? `${bareLabel(L.registeredOffice)} ${registeredOffice}` : null,
     // Momsreg.nr only for a VAT-registered seller (ML 17 kap 24 § p.3);

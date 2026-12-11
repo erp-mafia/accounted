@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { outsideScopeLineRefusal } from '@/lib/invoices/vat-rules'
-import { normalizeCountryCode } from '@/lib/vat/country-codes'
+import { buyerInSweden } from '@/lib/vat/country-codes'
 import type { CustomerType } from '@/types'
 
 const log = createLogger('invoices/small-business-exemption')
@@ -50,9 +50,7 @@ export type SmallBusinessBuyer = { customer_type: CustomerType; country?: string
  *    abroad may be supplied there instead (a service to a business is supplied
  *    where the buyer is established, 6 kap. 33 §), and whether such a seller
  *    must register then is not settled here, so that invoice keeps the
- *    generic line. A buyer with no country stated is in Sweden when it is a
- *    private person or a Swedish business; a country stated but not
- *    recognised is not read as Sweden.
+ *    generic line.
  *  - A supply: lines that all book interest income (a räntefaktura's
  *    dröjsmålsränta, outsideScopeLineRefusal) are no supply (ML 8 kap.
  *    2-3 §§), so 18 kap. 4 § does not exempt them. A sales line on a
@@ -69,9 +67,4 @@ export function smallBusinessExemptionApplies(
 ): boolean {
   if (document.documentType === 'delivery_note') return false
   return exemption && buyerInSweden(customer) && outsideScopeLineRefusal(items) !== null
-}
-
-function buyerInSweden(customer: SmallBusinessBuyer): boolean {
-  if (customer.country?.trim()) return normalizeCountryCode(customer.country) === 'SE'
-  return customer.customer_type === 'individual' || customer.customer_type === 'swedish_business'
 }

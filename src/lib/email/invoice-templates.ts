@@ -4,6 +4,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import { companyWithInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { customerGreetingName } from '@/lib/invoices/customer-greeting-name'
+import { sellerOrgNumber } from '@/lib/invoices/seller-org-number'
 import { sellerRegisteredOffice } from '@/lib/invoices/seller-registered-office'
 import {
   buildInvoicePaymentRows,
@@ -366,6 +367,7 @@ export function generateInvoiceEmailHtml(data: InvoiceEmailData): string {
   const { invoice, customer } = data
   const company = companyWithInvoicePaymentAccount(data.company, invoice.currency, invoice.payment_details ?? null)
 
+  const orgNumber = sellerOrgNumber(company, customer, invoice)
   const lang = resolveLang(customer)
   const L = LABELS[lang]
   const documentType = getDocumentLabel(invoice, lang)
@@ -494,9 +496,9 @@ export function generateInvoiceEmailHtml(data: InvoiceEmailData): string {
         ${custom.signoff !== undefined ? userTextToHtml(custom.signoff) : L.sincerely}<br>
         <strong style="color: ${primaryColor};">${getCompanyDisplayName(company)}</strong>
       </p>
-      ${company.org_number ? `
+      ${orgNumber ? `
       <p style="margin: 10px 0 0 0; color: #999; font-size: 12px;">
-        ${L.orgNo} ${company.org_number}${registeredOfficeHtml(company, L)}
+        ${L.orgNo} ${orgNumber}${registeredOfficeHtml(company, L)}
         ${company.vat_number ? ` | ${L.vat} ${company.vat_number}` : ''}
         ${company.f_skatt ? ` | ${L.fSkatt}` : ''}
       </p>
@@ -515,6 +517,7 @@ export function generateInvoiceEmailText(data: InvoiceEmailData): string {
   const { invoice, customer } = data
   const company = companyWithInvoicePaymentAccount(data.company, invoice.currency, invoice.payment_details ?? null)
 
+  const orgNumber = sellerOrgNumber(company, customer, invoice)
   const lang = resolveLang(customer)
   const L = LABELS[lang]
   const documentType = getDocumentLabel(invoice, lang)
@@ -565,8 +568,8 @@ export function generateInvoiceEmailText(data: InvoiceEmailData): string {
   text += `${custom.signoff ?? L.sincerely}\n`
   text += `${getCompanyDisplayName(company)}\n`
 
-  if (company.org_number) {
-    text += `\n${L.orgNo} ${company.org_number}`
+  if (orgNumber) {
+    text += `\n${L.orgNo} ${orgNumber}`
     const office = sellerRegisteredOffice(company)
     if (office) text += ` | ${L.registeredOffice} ${office}`
     if (company.vat_number) text += ` | ${L.vat} ${company.vat_number}`
@@ -625,6 +628,7 @@ export function generatePaymentConfirmationEmailSubject(data: InvoiceEmailData):
 
 export function generatePaymentConfirmationEmailHtml(data: InvoiceEmailData): string {
   const { invoice, customer, company } = data
+  const orgNumber = sellerOrgNumber(company, customer, invoice)
   const lang = resolveLang(customer)
   const L = LABELS[lang]
   const firstName = customerGreetingName(customer)
@@ -691,9 +695,9 @@ export function generatePaymentConfirmationEmailHtml(data: InvoiceEmailData): st
         ${L.sincerely}<br>
         <strong style="color: ${primaryColor};">${escapeHtml(getCompanyDisplayName(company))}</strong>
       </p>
-      ${company.org_number ? `
+      ${orgNumber ? `
       <p style="margin: 10px 0 0 0; color: #999; font-size: 12px;">
-        ${L.orgNo} ${escapeHtml(company.org_number)}${registeredOfficeHtml(company, L)}
+        ${L.orgNo} ${escapeHtml(orgNumber)}${registeredOfficeHtml(company, L)}
         ${company.vat_number ? ` | ${L.vat} ${escapeHtml(company.vat_number)}` : ''}
         ${company.f_skatt ? ` | ${L.fSkatt}` : ''}
       </p>
@@ -707,6 +711,7 @@ export function generatePaymentConfirmationEmailHtml(data: InvoiceEmailData): st
 
 export function generatePaymentConfirmationEmailText(data: InvoiceEmailData): string {
   const { invoice, customer, company } = data
+  const orgNumber = sellerOrgNumber(company, customer, invoice)
   const lang = resolveLang(customer)
   const L = LABELS[lang]
   const firstName = customerGreetingName(customer)
@@ -727,8 +732,8 @@ export function generatePaymentConfirmationEmailText(data: InvoiceEmailData): st
   text += `${L.sincerely}\n`
   text += `${getCompanyDisplayName(company)}\n`
 
-  if (company.org_number) {
-    text += `\n${L.orgNo} ${company.org_number}`
+  if (orgNumber) {
+    text += `\n${L.orgNo} ${orgNumber}`
     const office = sellerRegisteredOffice(company)
     if (office) text += ` | ${L.registeredOffice} ${office}`
     if (company.vat_number) text += ` | ${L.vat} ${company.vat_number}`

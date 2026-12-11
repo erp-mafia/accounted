@@ -26,6 +26,7 @@ import {
   normalizeInvoiceColor,
 } from '@/lib/invoices/branding-constants'
 import { getContrastRatio } from '@/lib/invoices/contrast-check'
+import { mayHideSellerOrgNumber } from '@/lib/invoices/seller-org-number'
 import { getErrorMessage as getUserErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn } from '@/lib/utils'
 import {
@@ -52,6 +53,7 @@ type PdfToggleField =
   | 'invoice_show_logo'
   | 'invoice_show_article_number'
   | 'invoice_show_project'
+  | 'invoice_show_org_number'
 
 /** Compact switch row for the show/hide grid: small label, "?", Switch. */
 function PdfToggleRow({
@@ -405,6 +407,11 @@ export function PdfPrintSettings({ settings, onUpdate }: PdfPrintSettingsProps) 
     // on stays reachable so it can be turned off.
     ...(settings.dimensions_enabled === true || settings.invoice_show_project === true
       ? [{ field: 'invoice_show_project' as const, label: t('show_project_label'), help: t('show_project_help'), defaultOn: false }]
+      : []),
+    // Only a company that may leave the number off gets the switch
+    // (lib/invoices/seller-org-number.ts).
+    ...(mayHideSellerOrgNumber(settings)
+      ? [{ field: 'invoice_show_org_number' as const, label: t('show_org_number_label'), help: t('show_org_number_help'), defaultOn: true }]
       : []),
     // No company-name switch or placement: the fixed layout always prints the
     // legal name in Från and the footer (and in the logo slot without a

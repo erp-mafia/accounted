@@ -786,6 +786,11 @@ export interface CompanySettings {
   // referens on the invoice PDF (default false). Optional in TS: a row read
   // before the column's migration has it absent, which prints no row.
   invoice_show_project?: boolean
+  // The org number on invoices to private persons (default true). Only an
+  // enskild firma without VAT registration may turn it off
+  // (lib/invoices/seller-org-number.ts). Optional in TS: absent on a row read
+  // before the column's migration, which prints it.
+  invoice_show_org_number?: boolean
   invoice_show_company_name: boolean
   invoice_company_name_position: 'header' | 'footer'
   invoice_late_fee_text: string | null
