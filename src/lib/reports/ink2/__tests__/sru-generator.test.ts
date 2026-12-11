@@ -76,6 +76,7 @@ function makeDeclaration(overrides?: Partial<INK2Declaration>): INK2Declaration 
       aretsResultat: 302000,
     },
     arsredovisningUpplysningar: { uppdragstagare: null, revision: null },
+    confirmedFigures: [],
     companyInfo: {
       companyName: 'Test AB',
       entityType: 'aktiebolag',

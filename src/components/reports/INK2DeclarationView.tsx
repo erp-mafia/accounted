@@ -16,6 +16,7 @@ import {
   formatWholeKronor,
 } from '@/components/reports/DeclarationRutaRow'
 import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
+import { Ink2ConfirmedFigures } from '@/components/reports/Ink2ConfirmedFigures'
 import {
   ink2PensionTaxRows,
   ink2ResultRows,
@@ -378,6 +379,13 @@ export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodI
               ))}
             </tfoot>
           </Table>
+          <div className="mt-6 text-sm text-muted-foreground">
+            <Ink2ConfirmedFigures
+              periodId={data.fiscalYear.id}
+              figures={data.confirmedFigures}
+              onSaved={() => setRetryKey((key) => key + 1)}
+            />
+          </div>
           {ink2PensionTaxRows(data.ink2).length > 0 && (
             <Table className="mt-4">
               <TableBody>

@@ -167,6 +167,7 @@ function everyField(start: string, end: string): INK2Declaration {
     fieldTableEdition: resolveInk2FieldTable(end).table.beskattningsperiod,
     // One box of each pair: 8040 and 8045.
     arsredovisningUpplysningar: { uppdragstagare: true, revision: false },
+    confirmedFigures: [],
     warnings: [],
     sruBlockers: [],
   }

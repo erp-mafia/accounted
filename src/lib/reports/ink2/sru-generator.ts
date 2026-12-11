@@ -136,6 +136,14 @@ function generateBlanketterSru(declaration: INK2Declaration, now: Date, orgNumbe
     }
   }
 
+  // Figures the user confirmed (confirmed-figures.ts): only a confirmed,
+  // non-zero amount, checked against the edition like every other code.
+  for (const figure of declaration.confirmedFigures) {
+    if (figure.confirmed !== null && figure.confirmed !== 0) {
+      uppgift('INK2S', figure.code, formatAmount(figure.confirmed))
+    }
+  }
+
   // Upplysningar om årsredovisningen (Str_X): one box of each pair, none when not known.
   for (const code of upplysningarBoxes(declaration)) uppgift('INK2S', code, 'X')
 

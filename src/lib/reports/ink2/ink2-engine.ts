@@ -41,7 +41,9 @@ import { priorYearDeficit, priorYearDeficitWarning } from './prior-year-deficit'
 import { bolagsskattOn } from './corporate-tax'
 
 import { isEntityType, usesInk2 } from '@/lib/company/entity-type'
-import { loadArsredovisningUpplysningar } from './arsredovisning-upplysningar'
+import { arsredovisningUpplysningarFrom } from './arsredovisning-upplysningar'
+import { confirmedFigureWarnings, ink2ConfirmedFigures } from './confirmed-figures'
+import { loadInk2Inputs } from './inputs'
 import { companyIdentityFrom } from '@/lib/company/org-number'
 import { sruSubmitterAddressProblem } from '@/lib/reports/sru/submitter-address'
 import { ink2FieldTableWarning, resolveInk2FieldTable } from './field-table'
@@ -298,7 +300,7 @@ export async function generateINK2Declaration(
 
   // The balance sheet reads the closed books, the income statement the
   // pre-closing books. See the module docblock for why the two differ.
-  const [taxAdjustments, closedTrialBalance, preClosingTrialBalance, buildingTax, chartAccounts, upplysningar] =
+  const [taxAdjustments, closedTrialBalance, preClosingTrialBalance, buildingTax, chartAccounts, inputs] =
     await Promise.all([
       loadTaxAdjustmentSnapshot(supabase, companyId, fiscalPeriodId, entityType),
       generateTrialBalance(supabase, companyId, fiscalPeriodId, { closingEntry: 'include' }),
@@ -315,8 +317,9 @@ export async function generateINK2Declaration(
           .order('account_number', { ascending: true })
           .range(from, to),
       ),
-      // INK2S 8040/8041 and 8044/8045 (SFL 31 kap. 9 §).
-      loadArsredovisningUpplysningar(supabase, companyId, fiscalPeriodId),
+      // What the company states that the books cannot show: the
+      // upplysningar (8040-8045) and the confirmed INK2S figures.
+      loadInk2Inputs(supabase, companyId, fiscalPeriodId),
     ])
 
   const balanceSheetBalances = toSignedBalances(closedTrialBalance.rows)
@@ -349,7 +352,11 @@ export async function generateINK2Declaration(
   )
 
   const warnings: string[] = []
+  const upplysningar = arsredovisningUpplysningarFrom(inputs)
   warnings.push(...upplysningar.warnings)
+  // INK2S figures the user confirms (4.21): proposed from the income statement.
+  const confirmedFigures = ink2ConfirmedFigures(preClosingTrialBalance.rows, inputs.fieldValues)
+  warnings.push(...confirmedFigureWarnings(confirmedFigures))
   // The warnings that also refuse the SRU file (see INK2Declaration.sruBlockers).
   const sruBlockers: string[] = []
 
@@ -735,6 +742,7 @@ export async function generateINK2Declaration(
       aretsResultat,
     },
     arsredovisningUpplysningar: upplysningar.upplysningar,
+    confirmedFigures,
     companyInfo: {
       companyName: settings?.company_name || 'Okänt företag',
       orgNumber,

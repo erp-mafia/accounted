@@ -41,6 +41,13 @@ describe('validateInk2Inputs', () => {
     ])
   })
 
+  it('takes 4.21 (8022) as whole kronor of any sign, and refuses a box or öre there', () => {
+    expect(validateInk2Inputs({ '8022': 12_000 })).toEqual([])
+    expect(validateInk2Inputs({ '8022': -500 })).toEqual([])
+    expect(validateInk2Inputs({ '8022': true })).toEqual([{ code: '8022', message: 'Fältkod 8022 tar ett belopp i hela kronor.' }])
+    expect(validateInk2Inputs({ '8022': 10.5 })).toEqual([{ code: '8022', message: 'Fältkod 8022 tar ett belopp i hela kronor.' }])
+  })
+
   it('refuses both boxes of the pair, once', () => {
     expect(validateInk2Inputs({ '8040': true, '8041': true })).toEqual([
       { code: '8041', message: 'Fältkod 8040 och 8041 kan inte båda vara ikryssade.' },
