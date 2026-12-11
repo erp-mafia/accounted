@@ -105,11 +105,12 @@ const F_SKATT_ROW = {
 function enqueueHappyPath(
   enqueueMany: (results: { data?: unknown; error?: unknown }[]) => void,
   roster: unknown[],
+  settings: Record<string, unknown> = SETTINGS,
 ) {
   enqueueMany([
     { data: RUN }, // salary_runs select
     { data: COMPANY }, // companies select
-    { data: SETTINGS }, // company_settings select
+    { data: settings }, // company_settings select
     { data: PROFILE }, // profiles select
     { data: roster }, // salary_run_employees select
     { data: [] }, // salary_absence_days select
@@ -2813,5 +2814,65 @@ describe('generateAgiDeclaration: where the employee works (fält 245, 246, 060)
     const rosterReads = findCalls('salary_run_employees', 'select').map((args) => String(args[0]))
     expect(rosterReads).toHaveLength(2)
     expect(rosterReads[1]).not.toContain('workplace_street')
+  })
+})
+
+describe("generateAgiDeclaration: the company's tjänsteställe for employees without their own", () => {
+  // The company states it explicitly (company_settings.agi_workplace_*); an
+  // employee's own answer, one tjänsteställe or several, always wins.
+  const WITH_COMPANY_PLACE = { ...SETTINGS, agi_workplace_street: 'Kontorsvägen 2', agi_workplace_city: 'Umeå' }
+
+  it("states the company's tjänsteställe for an employee without an answer of their own", async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueHappyPath(enqueueMany, [REGULAR_ROW], WITH_COMPANY_PLACE)
+    const result = await generateAgiDeclaration({ supabase: supabase as never, ...ARGS })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const iu = iuBlockFor(result.xml, '199001011234')
+    expect(iu).toContain('<gem:ArbetsplatsensGatuadress faltkod="245">Kontorsvägen 2</gem:ArbetsplatsensGatuadress>')
+    expect(iu).toContain('<gem:ArbetsplatsensOrt faltkod="246">Umeå</gem:ArbetsplatsensOrt>')
+    expect(String(findCall('company_settings', 'select')?.[0])).toContain('agi_workplace_street')
+  })
+
+  it("keeps the employee's own tjänsteställe, and leaves several without an address", async () => {
+    const own = { ...REGULAR_ROW, employee: { ...REGULAR_ROW.employee, workplace_street: 'Storgatan 1', workplace_city: 'Sundsvall' } }
+    const first = createQueuedMockSupabase()
+    enqueueHappyPath(first.enqueueMany, [own], WITH_COMPANY_PLACE)
+    const ownResult = await generateAgiDeclaration({ supabase: first.supabase as never, ...ARGS })
+    expect(ownResult.ok && iuBlockFor(ownResult.xml, '199001011234')).toContain('faltkod="245">Storgatan 1<')
+
+    const several = { ...REGULAR_ROW, employee: { ...REGULAR_ROW.employee, workplace_several: true } }
+    const second = createQueuedMockSupabase()
+    enqueueHappyPath(second.enqueueMany, [several], WITH_COMPANY_PLACE)
+    const severalResult = await generateAgiDeclaration({ supabase: second.supabase as never, ...ARGS })
+    expect(severalResult.ok).toBe(true)
+    if (!severalResult.ok) return
+    expect(severalResult.xml).not.toMatch(/Arbetsplatsens/)
+  })
+
+  it('reads the settings without the columns before their migration (42703): none stated, the contact kept', async () => {
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: RUN },
+      { data: COMPANY },
+      { data: null, error: { code: '42703', message: 'column company_settings.agi_workplace_street does not exist' } },
+      { data: SETTINGS },
+      { data: PROFILE },
+      { data: [REGULAR_ROW] },
+      { data: [] }, // salary_absence_days
+      { data: [] }, // salary_absence_days: late days carried to the run
+      { data: null }, // agi_declarations maybeSingle
+      { data: [] }, // salary_runs: no other live run paid out in the month
+      { data: { id: 'agi-1' } }, // agi_declarations insert
+      { data: null }, // salary_runs update
+    ])
+    const result = await generateAgiDeclaration({ supabase: supabase as never, ...ARGS })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.xml).not.toMatch(/Arbetsplatsens/)
+    expect(result.xml).toContain('0701234567')
+    const settingsReads = findCalls('company_settings', 'select').map((args) => String(args[0]))
+    expect(settingsReads).toHaveLength(2)
+    expect(settingsReads[1]).not.toContain('agi_workplace_street')
   })
 })

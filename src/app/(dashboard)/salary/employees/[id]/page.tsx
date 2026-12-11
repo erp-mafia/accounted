@@ -51,7 +51,7 @@ import SemestertillaggRateInput from '@/components/salary/SemestertillaggRateInp
 import { jamkningPatch } from '@/lib/salary/jamkning-patch'
 import { extraTaxPatch } from '@/lib/salary/extra-tax'
 import { clearableField } from '@/lib/salary/clearable-field'
-import { workplaceEditPatch, workplaceModeOf, type WorkplaceMode } from '@/lib/salary/agi/workplace'
+import { companyWorkplaceOf, workplaceEditPatch, workplaceModeOf, type WorkplaceMode } from '@/lib/salary/agi/workplace'
 import { SAMMALONEREGELN_KOLLEKTIVAVTAL_KEY, sammaloneregelnDegreeChange } from '@/lib/salary/employee-update-rules'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 
@@ -126,6 +126,12 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
   // company_settings.dimensions_enabled: same UI gate as the voucher form.
   const { settings: companySettings } = useCompanySettings()
   const dimensionsEnabled = companySettings?.dimensions_enabled === true
+  // The company's tjänsteställe (Inställningar, Löner): the answer for an
+  // employee without one of their own; null when it states none.
+  const companyWorkplace = companyWorkplaceOf(companySettings)
+  const companyWorkplaceText = companyWorkplace
+    ? t('form_workplace_company', { address: `${companyWorkplace.street}, ${companyWorkplace.city}` })
+    : null
   const [dimensions, setDimensions] = useState<Record<string, string>>({})
 
   // The controlled form fields mirror the saved row. Called on load and again
@@ -575,7 +581,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
           ) : employee.workplace_street && employee.workplace_city ? (
             `${employee.workplace_street}, ${employee.workplace_city}`
           ) : (
-            <DefEmpty />
+            (companyWorkplaceText ?? <DefEmpty />)
           )}
         </DefRow>
         {employee.arbetsstallenummer != null && (
@@ -862,7 +868,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="unanswered">{t('form_workplace_unanswered')}</SelectItem>
+                          <SelectItem value="unanswered">{companyWorkplaceText ?? t('form_workplace_unanswered')}</SelectItem>
                           <SelectItem value="single">{t('form_workplace_single')}</SelectItem>
                           <SelectItem value="several">{t('form_workplace_several')}</SelectItem>
                         </SelectContent>

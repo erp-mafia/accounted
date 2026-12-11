@@ -83,7 +83,7 @@ import {
   validateExtraTax,
 } from '@/lib/salary/extra-tax'
 import { VACATION_DAYS_MINIMUM, vacationDaysBelowMinimum } from '@/lib/salary/employee-update-rules'
-import { AGI_TEXT50_MAX, AGI_TEXT50_PATTERN, workplaceAnswerIssue } from '@/lib/salary/agi/workplace'
+import { AGI_TEXT50_MAX, AGI_TEXT50_PATTERN, companyWorkplaceIssue, workplaceAnswerIssue } from '@/lib/salary/agi/workplace'
 import { SalaryCalculationPolicySchema } from '@/lib/salary/calculation-policy'
 import {
   RECURRING_LINE_ITEM_TYPES,
@@ -4345,6 +4345,14 @@ export const SkattekontoTransferDraftSchema = z.object({
   entry_date: saneIsoDate.optional(),
 })
 
+/** AGI TEXT50 (fält 245, 246): 1 to 50 characters, not only spaces, no < or >. */
+const WorkplaceTextSchema = z
+  .string()
+  .trim()
+  .min(1, 'Ange adressen eller lämna fältet tomt')
+  .max(AGI_TEXT50_MAX, 'Högst 50 tecken (arbetsgivardeklarationens gräns)')
+  .regex(AGI_TEXT50_PATTERN, 'Adressen får inte innehålla < eller >')
+
 export const UpdateSettingsSchema = z.object({
   entity_type: EntityTypeSchema.optional(),
   company_name: z.string().optional(),
@@ -4729,6 +4737,15 @@ export const UpdateSettingsSchema = z.object({
   // The settings route blocks changing this while open vacation-ledger rows
   // exist.
   salary_vacation_year_basis: z.enum(['calendar', 'statutory_apr_mar']).optional(),
+  // The company's tjänsteställe for the arbetsgivardeklaration (AGI fält 245
+  // and 246; SFL 26 kap. 19 a § första stycket 7; migration 20261211152913):
+  // the answer for an employee without one of their own. Street and ort
+  // together or neither (S_186, S_187), TEXT50; null clears both.
+  agi_workplace_street: WorkplaceTextSchema.nullable().optional(),
+  agi_workplace_city: WorkplaceTextSchema.nullable().optional(),
+}).superRefine((data, ctx) => {
+  const issue = companyWorkplaceIssue(data)
+  if (issue) ctx.addIssue({ code: z.ZodIssueCode.custom, ...issue })
 }).refine(
   (data) => (
     (data.invoice_email_cc_addresses?.length ?? 0)
@@ -5626,14 +5643,6 @@ export const UpdateSalaryPayTypeSchema = z.object({
 })
 
 // Base employee object (no refinements, safe for .partial())
-/** AGI TEXT50 (fält 245, 246): 1 to 50 characters, not only spaces, no < or >. */
-const WorkplaceTextSchema = z
-  .string()
-  .trim()
-  .min(1, 'Ange adressen eller lämna fältet tomt')
-  .max(AGI_TEXT50_MAX, 'Högst 50 tecken (arbetsgivardeklarationens gräns)')
-  .regex(AGI_TEXT50_PATTERN, 'Adressen får inte innehålla < eller >')
-
 const EmployeeSchemaBase = z.object({
   first_name: z.string().min(1).max(200),
   last_name: z.string().min(1).max(200),

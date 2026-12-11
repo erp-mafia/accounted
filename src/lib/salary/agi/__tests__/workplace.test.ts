@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { agiWorkplaceFields, workplaceAnswerIssue, workplaceEditPatch, workplaceModeOf } from '../workplace'
+import {
+  agiWorkplaceFields,
+  companyWorkplaceIssue,
+  companyWorkplaceOf,
+  employeesWithoutWorkplace,
+  workplaceAnswerIssue,
+  workplaceEditPatch,
+  workplaceModeOf,
+  workplaceSourceOf,
+} from '../workplace'
 
 describe('workplaceAnswerIssue', () => {
   it('takes one tjänsteställe with its ort, several without an address, or nothing', () => {
@@ -75,5 +84,56 @@ describe('workplaceModeOf and workplaceEditPatch', () => {
 
   it('sends a number the field cannot hold as typed, for the server to refuse', () => {
     expect(workplaceEditPatch('', { street: '', city: '', arbetsstallenummer: '12a' }, {})).toEqual({ arbetsstallenummer: '12a' })
+  })
+})
+
+describe("the company's tjänsteställe", () => {
+  // Stated explicitly by the company: the answer for an employee without one
+  // of their own. Not stated, nothing is assumed.
+  const company = { street: 'Kontorsvägen 2', city: 'Umeå' }
+
+  it('is read only when both street and ort are stated', () => {
+    expect(companyWorkplaceOf({ agi_workplace_street: ' Kontorsvägen 2 ', agi_workplace_city: 'Umeå' })).toEqual(company)
+    expect(companyWorkplaceOf({ agi_workplace_street: 'Kontorsvägen 2', agi_workplace_city: null })).toBeNull()
+    expect(companyWorkplaceOf({})).toBeNull()
+    expect(companyWorkplaceOf(null)).toBeNull()
+  })
+
+  it("answers for an employee without their own, never over their own or several", () => {
+    expect(workplaceSourceOf({}, company)).toBe('company')
+    expect(agiWorkplaceFields({ arbetsstallenummer: 7 }, company)).toEqual({ address: company, arbetsstallenummer: 7 })
+    expect(workplaceSourceOf({ workplace_street: 'Storgatan 1', workplace_city: 'Sundsvall' }, company)).toBe('own')
+    expect(agiWorkplaceFields({ workplace_street: 'Storgatan 1', workplace_city: 'Sundsvall' }, company).address).toEqual({
+      street: 'Storgatan 1',
+      city: 'Sundsvall',
+    })
+    expect(workplaceSourceOf({ workplace_several: true }, company)).toBe('several')
+    expect(agiWorkplaceFields({ workplace_several: true }, company).address).toBeNull()
+  })
+
+  it('leaves the address out without an answer when the company states none', () => {
+    expect(workplaceSourceOf({}, null)).toBe('none')
+    expect(agiWorkplaceFields({}, null).address).toBeNull()
+    expect(agiWorkplaceFields({}).address).toBeNull()
+  })
+
+  it('names the employees whose individuppgift would leave the address out', () => {
+    const rows = [
+      { first_name: 'Anna', last_name: 'Andersson' },
+      { first_name: 'Bo', last_name: 'Berg', workplace_several: true },
+      { first_name: 'Cecilia', last_name: 'Ceder', workplace_street: 'Storgatan 1', workplace_city: 'Sundsvall' },
+    ]
+    expect(employeesWithoutWorkplace(rows, null)).toEqual(['Anna Andersson'])
+    expect(employeesWithoutWorkplace(rows, company)).toEqual([])
+  })
+
+  it('is saved with street and ort together, or cleared together', () => {
+    expect(companyWorkplaceIssue({})).toBeNull()
+    expect(companyWorkplaceIssue({ salary_pay_day: 25 })).toBeNull()
+    expect(companyWorkplaceIssue({ agi_workplace_street: 'Kontorsvägen 2', agi_workplace_city: 'Umeå' })).toBeNull()
+    expect(companyWorkplaceIssue({ agi_workplace_street: null, agi_workplace_city: null })).toBeNull()
+    expect(companyWorkplaceIssue({ agi_workplace_street: 'Kontorsvägen 2' })?.path).toEqual(['agi_workplace_city'])
+    expect(companyWorkplaceIssue({ agi_workplace_city: 'Umeå' })?.path).toEqual(['agi_workplace_street'])
+    expect(companyWorkplaceIssue({ agi_workplace_street: null, agi_workplace_city: 'Umeå' })?.path).toEqual(['agi_workplace_street'])
   })
 })

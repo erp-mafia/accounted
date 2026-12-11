@@ -52,6 +52,22 @@ function readPolicyFromForm(formData: FormData): SalaryCalculationPolicy {
   return policy as SalaryCalculationPolicy
 }
 
+/**
+ * The company's tjänsteställe (agi_workplace_street, agi_workplace_city):
+ * sent only when it changed, as a pair (both or neither, S_186 and S_187),
+ * so an unrelated save never writes the columns. Empty clears both.
+ */
+function companyWorkplaceUpdates(
+  formData: FormData,
+  stored: { street: string | null; city: string | null },
+): Record<string, string | null> {
+  if (!formData.has('agi_workplace_street')) return {}
+  const street = ((formData.get('agi_workplace_street') as string | null) ?? '').trim() || null
+  const city = ((formData.get('agi_workplace_city') as string | null) ?? '').trim() || null
+  if (street === stored.street && city === stored.city) return {}
+  return { agi_workplace_street: street, agi_workplace_city: city }
+}
+
 export function SalarySettingsContent() {
   const t = useTranslations('settings_salary')
   const tNav = useTranslations('settings_nav')
@@ -105,6 +121,9 @@ export function SalarySettingsContent() {
     ...(settings.salary_calculation_policy ?? {}),
   }
 
+  // The company's tjänsteställe as stored, for the save to send only a change.
+  const storedWorkplace = { street: settings.agi_workplace_street ?? null, city: settings.agi_workplace_city ?? null }
+
   function handleSave(formData: FormData) {
     const payDayRaw = parseInt((formData.get('salary_pay_day') as string) || '25', 10)
     const payDay = Number.isFinite(payDayRaw) ? Math.min(28, Math.max(1, payDayRaw)) : 25
@@ -124,6 +143,7 @@ export function SalarySettingsContent() {
       // All six conventions travel together: the internal settings route
       // stores the object as a whole.
       salary_calculation_policy: readPolicyFromForm(formData),
+      ...companyWorkplaceUpdates(formData, storedWorkplace),
     }
 
     return {
@@ -318,6 +338,32 @@ export function SalarySettingsContent() {
             />
           </SettingsRow>
         </SettingsGroup>
+
+        {/* The company's tjänsteställe for the arbetsgivardeklaration (fält
+            245 and 246, lib/salary/agi/workplace.ts): the answer for an
+            employee without one of their own. Stated by the company, never
+            assumed. Shown once the row has the columns (migration
+            20261211152913), so a save never sends what the database lacks. */}
+        {'agi_workplace_street' in settings && (
+          <SettingsGroup label={t('agi_workplace_heading')} help={t('agi_workplace_help')}>
+            <SettingsRow label={t('agi_workplace_street_label')} htmlFor="agi_workplace_street">
+              <SettingsInput
+                id="agi_workplace_street"
+                name="agi_workplace_street"
+                defaultValue={settings.agi_workplace_street ?? ''}
+                maxLength={50}
+              />
+            </SettingsRow>
+            <SettingsRow label={t('agi_workplace_city_label')} htmlFor="agi_workplace_city">
+              <SettingsInput
+                id="agi_workplace_city"
+                name="agi_workplace_city"
+                defaultValue={settings.agi_workplace_city ?? ''}
+                maxLength={50}
+              />
+            </SettingsRow>
+          </SettingsGroup>
+        )}
 
         {/* What the employee's copy of the payslip prints (crm#202). The
             employer's own view always prints both sections
