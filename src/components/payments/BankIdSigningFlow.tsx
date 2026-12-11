@@ -18,7 +18,7 @@ import { BankMark } from '@/components/banks/BankMark'
 import { PsuAuthoriserField } from '@/components/bankid/PsuAuthoriserField'
 import { normalizePsuAuthoriserId, takesPsuAuthoriserId } from '@/lib/bank-feed/psu-authoriser'
 import type { PaymentSigningReturn } from '@/lib/payments/orders/return-url'
-import { followUpDelayMs, PAYMENT_ORDER_STATUS_BADGE, PERMANENT_SIGNING_FAILURES, signsAnew } from './payment-order-status'
+import { followUpDelayMs, keepsAccountHolderSigns, PAYMENT_ORDER_STATUS_BADGE, PERMANENT_SIGNING_FAILURES, saysAccountHolderSigns, signsAnew } from './payment-order-status'
 import { VerificationStateText } from './VerificationStateText'
 import { verificationStep } from '@/lib/payments/orders/readiness'
 import { BankPaymentsAllowanceLine } from './BankPaymentsAllowance'
@@ -360,7 +360,8 @@ export function BankIdSigningFlow({
    * waiting view without a challenge keeps the one on screen.
    */
   function merge(prev: SigningView | null, view: SigningView): SigningView {
-    return view.status === 'awaiting_signature' && !view.challenge && prev?.challenge ? { ...view, challenge: prev.challenge } : view
+    const kept = keepsAccountHolderSigns(prev, view)
+    return kept.status === 'awaiting_signature' && !kept.challenge && prev?.challenge ? { ...kept, challenge: prev.challenge } : kept
   }
 
   function applyView(view: SigningView) {
@@ -783,6 +784,7 @@ export function BankIdSigningFlow({
     return (
       <div className="space-y-4 text-center">
         {waiting && bankLine}
+        {saysAccountHolderSigns(signing, second !== null) && <p className="text-[13px] leading-relaxed">{t('signing_account_holder_signs')}</p>}
         {waiting && redirect && (
           <div className="space-y-3">
             <BankIdMark className="mx-auto" size={24} />

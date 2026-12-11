@@ -5,6 +5,7 @@
  */
 
 import { hasSignerOnFile } from '@/lib/auth/bankid-signer'
+import { readAccountOwner } from '@/lib/bank-feed/private-account-holder'
 import { companyOrgNumber } from '@/lib/company/org-number'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import {
@@ -15,6 +16,7 @@ import {
 } from '@/lib/payments/initiation/provider'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { createServiceClient } from '@/lib/supabase/server'
+import { ownerSignsAccount } from './party'
 import { readPaymentAccounts, type PayableAccount } from './payment-accounts'
 import { paymentsReadiness, type PaymentsReadiness } from './readiness'
 import { openPaymentsDoor, type PaymentsUnavailableReason } from './switched-on'
@@ -55,7 +57,7 @@ async function openAvailability(ctx: OperationContext): Promise<{ availability: 
   if (await isSandboxCompany(ctx.supabase, ctx.companyId)) return unavailable('sandbox')
   const door = await openPaymentsDoor(ctx)
   if (!door.ok) return unavailable(door.reason)
-  const accounts = await readPaymentAccounts(ctx.supabase, ctx.companyId)
+  const accounts = await withOwnerSigns(ctx, await readPaymentAccounts(ctx.supabase, ctx.companyId))
   return {
     availability: {
       available: true,
@@ -67,6 +69,23 @@ async function openAvailability(ctx: OperationContext): Promise<{ availability: 
     },
     provider: door.provider,
   }
+}
+
+/**
+ * The accounts, with owner_signs set on each one a payment from which is
+ * signed by the company's owner, whom the server names (party.ts,
+ * ownerSignsAccount): a private agreement on a self-hosted installation that
+ * pays through a connector key, with an owner that can be read. The signing
+ * of such a payment asks for no number; one whose owner cannot be read asks,
+ * and the signing says what to check. Anywhere else nothing is read and the
+ * accounts are returned as they are.
+ */
+export async function withOwnerSigns(ctx: Pick<OperationContext, 'supabase' | 'companyId' | 'log'>, accounts: PayableAccount[]): Promise<PayableAccount[]> {
+  if (!accounts.some((account) => ownerSignsAccount(account.account_context))) return accounts
+  const answer = await readAccountOwner(ctx.supabase, ctx.companyId)
+  if (!answer.read) ctx.log.warn("payments availability: the company's number and legal form could not be read, so the signing asks for a number")
+  if (!answer.read || !answer.owner) return accounts
+  return accounts.map((account) => (ownerSignsAccount(account.account_context) ? { ...account, owner_signs: true as const } : account))
 }
 
 export async function getPaymentsAvailability(ctx: OperationContext): Promise<PaymentsAvailability> {

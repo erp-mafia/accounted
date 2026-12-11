@@ -29,6 +29,7 @@ import {
   PaymentsClientError,
   preparePaymentOrders,
   previewPaymentOrders,
+  signerKnownFor,
   type CreditorLookupResult,
   type PaymentOrder,
   type PreparedPreview,
@@ -545,7 +546,7 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
         {phase === 'sign' && availability && (
           <BankIdSigningFlow
             orders={orders.map((o) => ({ id: o.id, payee_name: o.payee_name, amount: Number(o.amount), currency: o.currency }))}
-            signerKnown={availability.signer_known}
+            signerKnown={signerKnownFor(availability, accountId)}
             bankName={account?.bank_name ?? null}
             closeButton={closeButton}
             onStageChange={setSigningStage}

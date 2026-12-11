@@ -160,6 +160,26 @@ export function signsAnew(view: { status: string; sign_anew?: readonly string[] 
 }
 
 /**
+ * A later answer of the same flow keeps what a signing start said about who
+ * signs (account_holder_signs): the polls and a restart of payments already
+ * at the bank do not repeat it, and the payments on screen are the same.
+ */
+export function keepsAccountHolderSigns<V extends { account_holder_signs?: boolean }>(prev: { account_holder_signs?: boolean } | null, view: V): V {
+  return view.account_holder_signs === undefined && prev?.account_holder_signs === true ? { ...view, account_holder_signs: true } : view
+}
+
+/**
+ * Whether the signing screen says that the account's holder has to sign: the
+ * server said the bank waits for the BankID of the holder of a private
+ * account and the person at the screen is not known to be the holder
+ * (account_holder_signs), and the signing waits for that BankID. Never for
+ * another signatory's signature.
+ */
+export function saysAccountHolderSigns(view: { status: string; account_holder_signs?: boolean } | null, secondSignature: boolean): boolean {
+  return !secondSignature && view?.status === 'awaiting_signature' && view.account_holder_signs === true
+}
+
+/**
  * Codes after which signing again cannot help (the fix is in the online bank
  * or at the provider); mirrors PERMANENT_SIGNING_FAILURES in
  * lib/payments/orders/signing.ts, which is server-only.

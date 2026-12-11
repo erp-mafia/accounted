@@ -31,6 +31,20 @@ export interface PayableAccount {
   account_context?: PaymentAccountContext
   /** The company's primary bank account, which a skattekonto inbetalning is booked against. Absent from servers before it. */
   is_primary?: boolean
+  /** A payment from the account is signed by the company's owner, whom the server names: its signing asks for no number (signerKnownFor). Absent elsewhere. */
+  owner_signs?: boolean
+}
+
+/**
+ * Whether a signing of payments from this account asks for no typed
+ * personnummer: the person has a number on file (signer_known), or the
+ * server names the account's owner itself (owner_signs, a sole trader's
+ * private agreement paid through a self-hosted installation's connector key).
+ * Never a number.
+ */
+export function signerKnownFor(availability: Pick<PaymentsAvailability, 'signer_known' | 'accounts'>, accountId: string | null | undefined): boolean {
+  if (availability.signer_known) return true
+  return Boolean(accountId) && availability.accounts.some((account) => account.id === accountId && account.owner_signs === true)
 }
 
 export interface PaymentsAvailability {
@@ -225,6 +239,12 @@ export interface SigningView {
   second_signature_here?: boolean
   /** A BankID that ended unsigned: the orders whose payments the bank cancelled, approved again, to sign anew in a new signing (signsAnew). Absent from servers before it. */
   sign_anew?: string[]
+  /**
+   * On a signing start's or restart's answer, and on the signing a refused start left: the bank waits for the BankID of the holder of a
+   * private account, and the person at the screen is not known to be the holder, so the flow says whose BankID it takes
+   * (saysAccountHolderSigns); a poll does not repeat it (keepsAccountHolderSigns). Absent everywhere else.
+   */
+  account_holder_signs?: boolean
   /** bank_confirming: signed, the bank has not confirmed it yet; nothing is left to sign. Absent from servers before it. */
   orders: Array<{ id: string; status: string; provider_status: string | null; outcome_unknown: boolean; bank_confirming?: boolean }>
 }

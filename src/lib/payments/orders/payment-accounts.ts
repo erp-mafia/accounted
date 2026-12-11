@@ -28,6 +28,13 @@ export interface PayableAccount {
    * file pays from, so the skattekonto payment dialog opens on it.
    */
   is_primary: boolean
+  /**
+   * Set (true) only where a payment from the account is signed by the
+   * company's owner, whom the server names (availability.ts,
+   * withOwnerSigns): the signing then asks for no number. Absent elsewhere,
+   * hosted included. Never the number itself.
+   */
+  owner_signs?: true
 }
 
 export async function readPaymentAccounts(client: SupabaseClient, companyId: string): Promise<PayableAccount[]> {
