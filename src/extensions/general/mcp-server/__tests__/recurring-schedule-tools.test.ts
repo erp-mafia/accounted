@@ -419,6 +419,26 @@ describe('recurring schedule tools: dimension bags', () => {
     expect(staged(mock)).toHaveLength(0)
   })
 
+  it('update: resolves a value NAME on a line for the next invoice only', async () => {
+    const mock = db({ ...registry(true), recurring_invoice_schedules: { data: currentSchedule() } })
+    const result = await run(
+      updateTool(),
+      {
+        schedule_id: SCHEDULE_ID,
+        one_off_items: [{ description: 'Nyckel', quantity: 1, unit: 'st', unit_price: 400, dimensions: { '6': 'Villa Almgren' } }],
+      },
+      mock,
+    )
+    expect(result.staged).toBe(true)
+    const params = staged(mock)[0].params as { one_off_items: Array<Record<string, unknown>> }
+    expect(params.one_off_items[0].dimensions).toEqual({ '6': 'P001' })
+    const preview = result.preview as { changes: Record<string, unknown>; proposed: { items: unknown[]; one_off_items: unknown[] } }
+    expect(Object.keys(preview.changes)).toEqual(['one_off_items'])
+    // The lines every invoice carries stand as they were.
+    expect(preview.proposed.items).toHaveLength(1)
+    expect(preview.proposed.one_off_items).toHaveLength(1)
+  })
+
   it('update: stages {} as the clear-all-tags bag replace', async () => {
     const mock = db({ recurring_invoice_schedules: { data: currentSchedule({ default_dimensions: { '6': 'P001' } }) } })
     const result = await run(updateTool(), { schedule_id: SCHEDULE_ID, default_dimensions: {} }, mock)
@@ -427,6 +447,40 @@ describe('recurring schedule tools: dimension bags', () => {
     expect(preview.changes.default_dimensions).toEqual({})
     expect(preview.proposed.default_dimensions).toEqual({})
     expect(staged(mock)[0].params).toEqual({ schedule_id: SCHEDULE_ID, default_dimensions: {} })
+  })
+})
+
+describe('gnubok_update_recurring_schedule: lines for the next invoice only', () => {
+  const KEY = { description: 'Nyckel', quantity: 1, unit: 'st', unit_price: 400 }
+
+  it('stages them with the number of invoices the schedule had created, so its approval can tell that one came in between', async () => {
+    const mock = db({ recurring_invoice_schedules: { data: currentSchedule({ generated_count: 4 }) } })
+    await run(updateTool(), { schedule_id: SCHEDULE_ID, one_off_items: [KEY] }, mock)
+    expect(staged(mock)[0].params).toMatchObject({ schedule_id: SCHEDULE_ID, one_off_items: [KEY], expected_generated_count: 4 })
+  })
+
+  it('stages them with the number of lines that waited: the second of two proposals would take the first one\'s off', async () => {
+    const waiting = { ...KEY, description: 'Deposition', vat_rate: null, sort_order: 0, one_off: true, one_off_invoice_id: null }
+    const items = currentSchedule().items
+    const before = db({ recurring_invoice_schedules: { data: currentSchedule({ generated_count: 4 }) } })
+    await run(updateTool(), { schedule_id: SCHEDULE_ID, one_off_items: [KEY] }, before)
+    const params = staged(before)[0].params as Record<string, unknown>
+    expect(params.expected_one_off_count).toBe(0)
+
+    const after = db({ recurring_invoice_schedules: { data: currentSchedule({ generated_count: 4, items: [...items, waiting] }) } })
+    await expect(run(updateTool(), params, after)).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      details: { field: 'expected_one_off_count' },
+    })
+    expect(staged(after)).toHaveLength(0)
+  })
+
+  it('refuses them when the schedule has created an invoice since', async () => {
+    const mock = db({ recurring_invoice_schedules: { data: currentSchedule({ generated_count: 5 }) } })
+    await expect(
+      run(updateTool(), { schedule_id: SCHEDULE_ID, one_off_items: [KEY], expected_generated_count: 4 }, mock),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR', details: { field: 'expected_generated_count' } })
+    expect(staged(mock)).toHaveLength(0)
   })
 })
 

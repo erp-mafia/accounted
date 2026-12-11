@@ -558,6 +558,16 @@ describe('a consent sentence for every high-tier operation (accounted#22)', () =
     }
     expect(messages('sv').pending.warning_recurring_schedule_auto_send).toContain('utfärdas och skickas till kunden')
   })
+
+  it("says that a change of a schedule's one-off lines alone is for its next invoice alone", () => {
+    for (const lang of ['sv', 'en'] as const) {
+      const { pending } = messages(lang)
+      const sentence = (params: Record<string, unknown>) => singleActionWarning('update_recurring_schedule', params, translator(lang))
+      expect(pending.warning_recurring_schedule_one_off).toBeTruthy()
+      expect(sentence({ schedule_id: 's-1', one_off_items: [], expected_generated_count: 4, expected_one_off_count: 1 })).toBe(pending.warning_recurring_schedule_one_off)
+      expect(sentence({ schedule_id: 's-1', one_off_items: [], items: [] })).toBe(pending.warning_update_recurring_schedule)
+    }
+  })
 })
 
 /**

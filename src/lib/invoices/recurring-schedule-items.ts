@@ -26,6 +26,41 @@ export interface RecurringScheduleItemRow {
   dimensions: Record<string, string>
   article_id: string | null
   accrue_to_period: boolean
+  /** Named only by an edit of one-off lines, so a template saves before the column exists. */
+  one_off?: boolean
+}
+
+/** The columns that say which invoices a stored line goes on (migration 20261211010217; absent before it). */
+export interface ScheduleLineMarks {
+  one_off?: boolean | null
+  one_off_invoice_id?: string | null
+  sort_order?: unknown
+}
+
+/**
+ * A schedule's stored lines by what its next invoice does with them, each in
+ * order: the template, copied onto every invoice, and the one-off lines that
+ * follow it onto the next invoice only. A one-off line an invoice has billed
+ * (one_off_invoice_id) is in neither, until that invoice is removed as a
+ * draft and the line waits for the next one again.
+ */
+export function splitScheduleLines<T extends object>(
+  rows: ReadonlyArray<T & ScheduleLineMarks> | null | undefined,
+): { template: Array<T & ScheduleLineMarks>; oneOff: Array<T & ScheduleLineMarks> } {
+  const ordered = [...(rows ?? [])].sort((a, b) => Number(a.sort_order) - Number(b.sort_order))
+  return {
+    template: ordered.filter((row) => !row.one_off),
+    oneOff: ordered.filter((row) => row.one_off && !row.one_off_invoice_id),
+  }
+}
+
+/**
+ * A schedule as the app reads it: `items` is the template, which its editor
+ * saves back as a whole, and the one-off lines stand beside it.
+ */
+export function withTemplateItems<S extends { items?: Array<Record<string, unknown>> | null }>(schedule: S) {
+  const { template, oneOff } = splitScheduleLines(schedule.items)
+  return { ...schedule, items: template, one_off_items: oneOff }
 }
 
 export function toRecurringScheduleItemRow(
@@ -137,6 +172,31 @@ export async function findForeignRecurringArticleIds(
 /** The refusal every door returns for a foreign or unknown article. */
 export const RECURRING_ARTICLE_INVALID_MESSAGE =
   'Article not found in this company: pick one from the article register or drop article_id'
+
+/**
+ * A run bills its one-off lines by naming its invoice on them, each only while
+ * no other invoice has it. Answers why when it could not name every one (one
+ * was removed, or billed by another run, after this run read the schedule):
+ * the caller removes its draft, and the foreign key (ON DELETE SET NULL)
+ * frees the lines that were named.
+ */
+export async function takeOneOffLines(
+  supabase: SupabaseClient,
+  scheduleId: string,
+  invoiceId: string,
+  lineIds: string[],
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const { data, error } = await supabase
+    .from('recurring_invoice_schedule_items')
+    .update({ one_off_invoice_id: invoiceId })
+    .eq('schedule_id', scheduleId)
+    .in('id', lineIds)
+    .is('one_off_invoice_id', null)
+    .select('id')
+  if (error) return { ok: false, reason: error.message }
+  if ((data ?? []).length !== lineIds.length) return { ok: false, reason: 'they changed while the invoice was created' }
+  return { ok: true }
+}
 
 /**
  * Insert schedule lines. The code ships a few minutes before migration

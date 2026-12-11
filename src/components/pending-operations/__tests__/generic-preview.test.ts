@@ -426,3 +426,41 @@ describe('Peppol send approval card (crm#1640)', () => {
     expect(html).not.toContain(formatCurrency(10, 'SEK'))
   })
 })
+
+describe("a recurring schedule's lines for the next invoice only", () => {
+  const RENT = { line_type: 'product', description: 'Hyra', quantity: 1, unit: 'st', unit_price: 8000, vat_rate: null }
+  const KEY = { description: 'Nyckel', quantity: 2, unit: 'st', unit_price: 200 }
+  const current = (waiting: unknown[]) => ({ name: 'Hyra lgh 12', currency: 'SEK', items: [RENT], one_off_items: waiting })
+
+  it('lists them with their amounts: an auto-sending schedule sends them with no further approval', () => {
+    const proposed = { customer_name: 'Kund AB', next_run_date: '2027-01-25', currency: 'SEK' }
+    const html = render('update_recurring_schedule', { current: current([]), changes: { one_off_items: [KEY] }, proposed })
+    expect(html).toContain('Kund AB')
+    expect(html).toContain('Endast på nästa faktura (2027-01-25, exkl. moms)')
+    expect(html).toContain('Nyckel (2 st)')
+    expect(html).toContain(formatCurrency(400, 'SEK'))
+    expect(html).not.toContain('Engångsrader som tas bort')
+    expect(html).not.toContain('ingen detaljerad förhandsvisning')
+  })
+
+  it('takes off only the ones the change leaves out', () => {
+    const DEPOSIT = { ...KEY, description: 'Deposition' }
+    const html = render('update_recurring_schedule', { current: current([KEY]), changes: { one_off_items: [KEY, DEPOSIT] }, proposed: {} })
+    expect(html).toContain('Deposition (2 st)')
+    expect(html).not.toContain('Engångsrader som tas bort')
+  })
+
+  it('says which waiting ones the change takes off', () => {
+    const html = render('update_recurring_schedule', { current: current([KEY]), changes: { one_off_items: [] }, proposed: {} })
+    expect(html).toContain('Engångsrader som tas bort')
+    expect(html).toContain('Nyckel (2 st)')
+    expect(html).not.toContain('Endast på nästa faktura')
+  })
+
+  it('reads as any update when the change names none', () => {
+    const data = { current: current([KEY]), changes: { status: 'paused' }, proposed: { status: 'paused' } }
+    const html = render('update_recurring_schedule', data)
+    expect(html).not.toContain('Nyckel')
+    expect(html).not.toContain('Engångsrader')
+  })
+})

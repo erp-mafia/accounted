@@ -35,6 +35,7 @@ import { proposalDocumentRef } from './proposal-document'
 import { DocumentViewButton } from '@/components/bookkeeping/DocumentViewButton'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import { formatPeriodMonth } from '@/components/bookkeeping/AccrualPeriodControl'
+import { computeLineNet } from '@/lib/bookkeeping/invoice-line-amounts'
 import { voucherLineViews, type PostingLineLike } from '@/lib/bookkeeping/voucher-line-view'
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import { complianceWarningOf, type ComplianceWarning } from './vocabulary'
@@ -1078,6 +1079,37 @@ function GenericPreview({ data, detail = false }: { data: Record<string, unknown
   )
 }
 
+// A recurring schedule's change reads as any update's, except the lines for
+// its next invoice only: they are listed with their amounts, since an
+// auto-sending schedule sends them with no further approval.
+function RecurringSchedulePreview({ data, detail }: { data: Record<string, unknown>; detail: boolean }) {
+  const t = useTranslations('pending')
+  const [changes, current, proposed] = [data.changes, data.current, data.proposed].map((part) => (isPlainObject(part) ? part : {}))
+  const lines = changes.one_off_items
+  const waiting = isPreviewInvoiceLines(current.one_off_items) ? current.one_off_items : []
+  if (!isPreviewInvoiceLines(lines) || lines.length + waiting.length === 0) return <GenericPreview data={data} detail={detail} />
+  const priced = (row: PreviewInvoiceLine) => ({ ...row, line_total: computeLineNet(row.quantity, row.unit_price ?? 0) })
+  const same = (a: PreviewInvoiceLine, b: PreviewInvoiceLine) =>
+    a.description === b.description && a.quantity === b.quantity && a.unit_price === b.unit_price
+  const removed = waiting.filter((row) => !lines.some((line) => same(line, row)))
+  const block = (label: string, rows: PreviewInvoiceLine[]) => (
+    <div className="space-y-1">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <InvoiceLineRows items={rows.map(priced)} currency={String(proposed.currency ?? current.currency ?? 'SEK')} />
+    </div>
+  )
+  return (
+    <div className="space-y-3 text-sm">
+      <FactList>
+        <Fact label={t('preview_field.customer_name')}>{String(proposed.customer_name ?? current.customer_name ?? '')}</Fact>
+      </FactList>
+      {Object.keys(changes).length > 1 && <GenericPreview data={data} detail={detail} />}
+      {lines.length > 0 && block(t('preview_one_off_lines', { date: String(proposed.next_run_date ?? current.next_run_date ?? '') }), lines)}
+      {removed.length > 0 && block(t('preview_one_off_lines_removed'), removed)}
+    </div>
+  )
+}
+
 // update_account stages { account_number, current, changes }: the stored row
 // and the fields the edit sets. One "before → after" row per changed field,
 // instead of two JSON objects the approver has to diff by eye.
@@ -1348,6 +1380,8 @@ export function OperationPreview({
         return <BulkBookPreview data={op.preview_data} />
       case 'correct_entry':
         return <CorrectEntryPreview data={op.preview_data} />
+      case 'update_recurring_schedule':
+        return <RecurringSchedulePreview data={op.preview_data} detail={detail} />
       case 'update_account':
         return <UpdateAccountPreview data={op.preview_data} />
       case 'attach_document_to_transaction':

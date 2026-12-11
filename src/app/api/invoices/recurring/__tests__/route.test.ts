@@ -52,7 +52,18 @@ describe('GET /api/invoices/recurring', () => {
     const response = await GET(createMockRequest('/api/invoices/recurring'), { params: Promise.resolve({}) })
     const { status, body } = await parseJsonResponse<{ data: unknown[] }>(response)
     expect(status).toBe(200)
-    expect(body.data).toEqual(schedules)
+    expect(body.data).toEqual([{ ...schedules[0], items: [], one_off_items: [] }])
+  })
+
+  it('shows the lines for the next invoice only beside the template, and none an invoice has billed', async () => {
+    const template = { id: 'l-1', sort_order: 0, description: 'Hyra', one_off: false, one_off_invoice_id: null }
+    const waiting = { id: 'l-2', sort_order: 0, description: 'Nyckel', one_off: true, one_off_invoice_id: null }
+    const billed = { id: 'l-3', sort_order: 1, description: 'Deposition', one_off: true, one_off_invoice_id: 'inv-1' }
+    enqueue({ data: [{ id: 's-1', items: [billed, waiting, template] }], error: null })
+
+    const response = await GET(createMockRequest('/api/invoices/recurring'), { params: Promise.resolve({}) })
+    const { body } = await parseJsonResponse<{ data: unknown[] }>(response)
+    expect(body.data).toEqual([{ id: 's-1', items: [template], one_off_items: [waiting] }])
   })
 })
 

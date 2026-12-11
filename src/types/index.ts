@@ -2352,6 +2352,9 @@ export interface RecurringInvoiceSchedule {
   // Relations
   customer?: Customer
   items?: RecurringInvoiceScheduleItem[]
+  // The lines waiting for the next invoice only, as the app's routes answer
+  // them beside `items`, the template (withTemplateItems).
+  one_off_items?: RecurringInvoiceScheduleItem[]
 }
 
 export interface RecurringInvoiceScheduleItem {
@@ -2379,6 +2382,11 @@ export interface RecurringInvoiceScheduleItem {
   // Every generated invoice periodiserar this line to the billing period it
   // covers (the schedule's period_start); lib/invoices/recurring-accrual.ts.
   accrue_to_period?: boolean
+  // A line for the schedule's next invoice only, and the invoice that billed
+  // it (null: it waits for one). Read through splitScheduleLines. Undefined
+  // until migration 20261211010217 has run.
+  one_off?: boolean
+  one_off_invoice_id?: string | null
   created_at: string
 }
 

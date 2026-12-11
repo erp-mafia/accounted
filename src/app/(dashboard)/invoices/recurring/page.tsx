@@ -363,6 +363,11 @@ export default function RecurringInvoicesPage() {
                         </Tooltip>
                       )}
                     </div>
+                    {s.one_off_items && s.one_off_items.length > 0 && (
+                      <div className="mt-0.5 text-xs font-normal text-muted-foreground" data-ph-mask="">
+                        {t('one_off_lines', { lines: s.one_off_items.map((line) => line.description).filter(Boolean).join(', ') })}
+                      </div>
+                    )}
                   </td>
                   <td className={`${TD_CLASS} text-muted-foreground`}>
                     {s.customer?.name ?? '-'}

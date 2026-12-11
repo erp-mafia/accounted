@@ -24,7 +24,13 @@
  *   - an end_date (the last day a run may create an invoice) is not before
  *     the first run, and an active schedule's next run is not after it
  *     (runDateAfterEnd): the hourly run pauses a schedule at its end, so an
- *     active schedule past it would only pause at its next run date.
+ *     active schedule past it would only pause at its next run date;
+ *   - one-off lines go on the schedule's next invoice and no other, checked
+ *     like its template lines, and change through `one_off_items` alone. A
+ *     change read or proposed before the schedule created another invoice is
+ *     refused (expected_generated_count): it would bill their lines again. So
+ *     is one made before other lines were added (expected_one_off_count): it
+ *     would take them off.
  *
  * The dashboard routes (app/api/invoices/recurring) keep their own envelope
  * and enforce the same rules with the same helpers (recurring-run-date,
@@ -51,16 +57,26 @@ import {
   RECURRING_ARTICLE_INVALID_MESSAGE,
   findForeignRecurringArticleIds,
   insertRecurringScheduleItems,
+  splitScheduleLines,
   toRecurringScheduleItemRow,
   toRecurringScheduleRow,
   type RecurringScheduleCreateInput,
+  type RecurringScheduleItemInput,
 } from './recurring-schedule-items'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
 export type CreateRecurringScheduleInput = RecurringScheduleCreateInput
 export type RecurringScheduleChanges = z.output<typeof UpdateRecurringScheduleObjectSchema>
-export type UpdateRecurringScheduleInput = RecurringScheduleChanges & { schedule_id: string }
+export type UpdateRecurringScheduleInput = RecurringScheduleChanges & {
+  schedule_id: string
+  /** The lines for the next invoice only; replaces the ones waiting. */
+  one_off_items?: RecurringScheduleItemInput[]
+  /** The generated_count the change was made from. */
+  expected_generated_count?: number
+  /** How many one-off lines waited when the change was made. */
+  expected_one_off_count?: number
+}
 
 /** A database failure, its SQLSTATE kept (a statement timeout is still answered as retryable). */
 function failed(error: unknown): Failure {
@@ -136,17 +152,20 @@ export interface RecurringScheduleListed {
   generated_count: number
   monthly_total_excl_vat: number
   default_dimensions: Record<string, string>
-  items: Array<{
-    line_type: string
-    description: string
-    quantity: number
-    unit: string
-    unit_price: number
-    vat_rate: number | null
-    dimensions: Record<string, string>
-    article_id: string | null
-    accrue_to_period: boolean
-  }>
+  items: RecurringScheduleLineListed[]
+  one_off_items: RecurringScheduleLineListed[]
+}
+
+interface RecurringScheduleLineListed {
+  line_type: string
+  description: string
+  quantity: number
+  unit: string
+  unit_price: number
+  vat_rate: number | null
+  dimensions: Record<string, string>
+  article_id: string | null
+  accrue_to_period: boolean
 }
 
 export interface RecurringSchedulePage {
@@ -159,23 +178,24 @@ export interface RecurringSchedulePage {
 
 type ScheduleRow = Record<string, unknown> & { items?: Array<Record<string, unknown>> | null }
 
-/** A schedule's lines in their order, as every door shows them. */
-function orderedItems(row: { items?: Array<Record<string, unknown>> | null }): RecurringScheduleListed['items'] {
-  return (row.items ?? [])
-    .slice()
-    .sort((a, b) => Number(a.sort_order) - Number(b.sort_order))
-    .map((it) => ({
-      line_type: (it.line_type as string | undefined) ?? 'product',
-      description: it.description as string,
-      quantity: it.quantity as number,
-      unit: it.unit as string,
-      unit_price: it.unit_price as number,
-      vat_rate: (it.vat_rate as number | null | undefined) ?? null,
-      dimensions: (it.dimensions as Record<string, string> | null | undefined) ?? {},
-      // '*' on the line join: article_id is absent until migration 20261101003800.
-      article_id: (it.article_id as string | null | undefined) ?? null,
-      accrue_to_period: it.accrue_to_period === true,
-    }))
+/** A schedule's lines in their order, as every door shows them: its template, and the one-off lines waiting. */
+function listedLines(
+  row: { items?: Array<Record<string, unknown>> | null },
+): Pick<RecurringScheduleListed, 'items' | 'one_off_items'> {
+  const listed = (it: Record<string, unknown>): RecurringScheduleLineListed => ({
+    line_type: (it.line_type as string | undefined) ?? 'product',
+    description: it.description as string,
+    quantity: it.quantity as number,
+    unit: it.unit as string,
+    unit_price: it.unit_price as number,
+    vat_rate: (it.vat_rate as number | null | undefined) ?? null,
+    dimensions: (it.dimensions as Record<string, string> | null | undefined) ?? {},
+    // '*' on the line join: article_id is absent until migration 20261101003800.
+    article_id: (it.article_id as string | null | undefined) ?? null,
+    accrue_to_period: it.accrue_to_period === true,
+  })
+  const { template, oneOff } = splitScheduleLines(row.items)
+  return { items: template.map(listed), one_off_items: oneOff.map(listed) }
 }
 
 /**
@@ -205,7 +225,7 @@ export async function listRecurringSchedules(
 
   const rows = (data ?? []) as ScheduleRow[]
   const schedules = rows.slice(0, limit).map((row): RecurringScheduleListed => {
-    const items = orderedItems(row)
+    const lines = listedLines(row)
     return {
       recurring_schedule_id: row.id as string,
       name: row.name as string,
@@ -225,9 +245,9 @@ export async function listRecurringSchedules(
       last_invoice_id: (row.last_invoice_id as string | null | undefined) ?? null,
       last_run_warning: (row.last_run_warning as string | null | undefined) ?? null,
       generated_count: (row.generated_count as number | undefined) ?? 0,
-      monthly_total_excl_vat: totalExclVat(items),
+      monthly_total_excl_vat: totalExclVat(lines.items),
       default_dimensions: (row.default_dimensions as Record<string, string> | null | undefined) ?? {},
-      items,
+      ...lines,
     }
   })
   const hasMore = count == null ? rows.length > limit : offset + schedules.length < count
@@ -390,6 +410,7 @@ export interface RecurringScheduleUpdated {
   updated_fields: string[]
   items_replaced: boolean
   item_count?: number
+  one_off_item_count?: number
   next_run_date?: string
 }
 
@@ -414,7 +435,7 @@ const CHANGE_FIELDS = [
   'items',
 ] as const
 
-/** The changes an update names: every field given, nothing else. */
+/** The changes an update names: every field given, nothing else (the one-off lines stand beside them). */
 export function scheduleChanges(input: UpdateRecurringScheduleInput): RecurringScheduleChanges {
   const changes: Record<string, unknown> = {}
   for (const field of CHANGE_FIELDS) {
@@ -441,6 +462,7 @@ interface CurrentSchedule {
   default_dimensions: Record<string, string> | null
   next_run_date: string
   end_date: string | null
+  generated_count: number
   customer: { name?: string | null; email?: string | null } | null
   items: Array<Record<string, unknown>> | null
 }
@@ -460,11 +482,12 @@ export async function updateRecurringSchedule(
   const scheduleId = input.schedule_id
   const changes = scheduleChanges(input)
   const { items, ...fieldChanges } = changes
+  const oneOffItems = input.one_off_items
 
   const { data, error } = await supabase
     .from('recurring_invoice_schedules')
     .select(
-      'id, name, status, customer_id, day_of_month, interval_months, send_hour, payment_terms_days, currency, your_reference, our_reference, notes, period_start, auto_send, default_dimensions, next_run_date, end_date, customer:customers(name, email), items:recurring_invoice_schedule_items(*)',
+      'id, name, status, customer_id, day_of_month, interval_months, send_hour, payment_terms_days, currency, your_reference, our_reference, notes, period_start, auto_send, default_dimensions, next_run_date, end_date, generated_count, customer:customers(name, email), items:recurring_invoice_schedule_items(*)',
     )
     .eq('id', scheduleId)
     .eq('company_id', companyId)
@@ -473,19 +496,37 @@ export async function updateRecurringSchedule(
   if (!data) return SCHEDULE_NOT_FOUND
   const current = data as unknown as CurrentSchedule
 
-  if (items) {
-    const articles = await foreignArticles(ctx, items)
+  if (input.expected_generated_count !== undefined && input.expected_generated_count !== current.generated_count) {
+    return refused(
+      'expected_generated_count',
+      'Schemat har skapat en faktura sedan förslaget gjordes, så raderna för nästa faktura kan redan vara fakturerade. Inget ändrades. Gör ett nytt förslag.',
+      `The schedule has created an invoice since (generated_count is ${current.generated_count}), so its one-off lines may already be billed. Nothing was changed: read the schedule again and send the lines its next invoice should have.`,
+    )
+  }
+
+  const currentLines = listedLines(current)
+  const waiting = currentLines.one_off_items.length
+  if (input.expected_one_off_count !== undefined && input.expected_one_off_count !== waiting) {
+    return refused(
+      'expected_one_off_count',
+      'Schemats engångsrader har ändrats sedan förslaget gjordes, så förslaget kan ta bort en rad som lagts till. Inget ändrades. Gör ett nytt förslag.',
+      `The schedule has ${waiting} one-off lines waiting, not ${input.expected_one_off_count}: the change could remove a line added since. Nothing was changed: read the schedule again and send every line its next invoice should have.`,
+    )
+  }
+
+  if (items || oneOffItems) {
+    const articles = await foreignArticles(ctx, [...(items ?? []), ...(oneOffItems ?? [])])
     if (articles) return articles
   }
 
   // Period placeholders in the texts that will be in effect, and lines that
   // will periodisera, need a period_start in effect: a change may touch the
   // notes only.
-  const effectiveItems = items ?? current.items ?? []
+  const effectiveItems = [...(items ?? currentLines.items), ...(oneOffItems ?? currentLines.one_off_items)]
   const periodStart = fieldChanges.period_start !== undefined ? fieldChanges.period_start : current.period_start
   const periodProblem = periodPlaceholderProblem({
     notes: fieldChanges.notes !== undefined ? fieldChanges.notes : current.notes,
-    itemDescriptions: effectiveItems.map((item) => item.description as string | null | undefined),
+    itemDescriptions: effectiveItems.map((item) => item.description),
     periodStart,
   })
   if (periodProblem) {
@@ -594,7 +635,6 @@ export async function updateRecurringSchedule(
   }
 
   if (dryRun) {
-    const currentItems = orderedItems(current)
     const currentPreview = {
       recurring_schedule_id: current.id,
       name: current.name,
@@ -613,26 +653,28 @@ export async function updateRecurringSchedule(
       default_dimensions: current.default_dimensions ?? {},
       next_run_date: current.next_run_date,
       end_date: current.end_date ?? null,
-      items: currentItems,
+      generated_count: current.generated_count,
+      ...currentLines,
     }
     return {
       ok: true,
       dryRun: true,
       preview: {
         current: currentPreview,
-        changes,
+        changes: { ...changes, ...(oneOffItems ? { one_off_items: oneOffItems } : {}) },
         proposed: {
           ...currentPreview,
           ...fieldChanges,
           ...(targetCustomerName !== undefined ? { customer_name: targetCustomerName } : {}),
           ...(updateRow.next_run_date !== undefined ? { next_run_date: updateRow.next_run_date } : {}),
           ...(items ? { items } : {}),
+          ...(oneOffItems ? { one_off_items: oneOffItems } : {}),
         },
       },
     }
   }
 
-  const result = await applyRecurringScheduleUpdate(supabase, { scheduleId, companyId, fields: updateRow, items, log: ctx.log })
+  const result = await applyRecurringScheduleUpdate(supabase, { scheduleId, companyId, fields: updateRow, items, oneOffItems, log: ctx.log })
   if (!result.ok) {
     if (result.stage !== 'header' && (!result.itemsRestored || !result.headerRestored)) {
       // The compensation did not apply in full: say the schedule may be half
@@ -662,6 +704,7 @@ export async function updateRecurringSchedule(
       updated_fields: Object.keys(updateRow),
       items_replaced: Boolean(items),
       ...(items ? { item_count: items.length } : {}),
+      ...(oneOffItems ? { one_off_item_count: oneOffItems.length } : {}),
       ...(updateRow.next_run_date !== undefined ? { next_run_date: updateRow.next_run_date as string } : {}),
     },
   }

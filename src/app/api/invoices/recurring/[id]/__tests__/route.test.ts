@@ -531,6 +531,16 @@ describe('PATCH /api/invoices/recurring/[id]: billing period placeholders', () =
     expect(updatePayloads[0]).toMatchObject({ notes: 'Period {periodstart}', period_start: '2026-10-01' })
   })
 
+  it('counts a line that waits for the next invoice among the stored texts, and not one an invoice has billed', async () => {
+    for (const asks of [{ description: 'Avser {periodstart}' }, { description: 'Nyckel', accrue_to_period: true }]) {
+      const oneOff = { ...asks, one_off: true, one_off_invoice_id: null as string | null }
+      customerRow = { notes: null, period_start: '2026-10-01', items: [{ description: 'Licens' }, oneOff] }
+      expect((await PATCH(patchReq({ period_start: null }), params)).status).toBe(400)
+      oneOff.one_off_invoice_id = 'inv-1'
+      expect((await PATCH(patchReq({ period_start: null }), params)).status).toBe(200)
+    }
+  })
+
   it('rejects clearing period_start while the stored texts still use it', async () => {
     customerRow = { notes: 'Period {periodslut}', period_start: '2026-10-01', items: [] }
     const { status } = await parseJsonResponse(await PATCH(patchReq({ period_start: null }), params))

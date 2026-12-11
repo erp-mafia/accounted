@@ -32,7 +32,7 @@ import {
   applyRecurringPlaceholders,
   buildRecurringPlaceholderValues,
 } from '@/lib/invoices/recurring-placeholders'
-import { isTextLine } from '@/lib/invoices/recurring-schedule-items'
+import { isTextLine, splitScheduleLines, takeOneOffLines } from '@/lib/invoices/recurring-schedule-items'
 import {
   periodBeganBeforeInvoiceMonth,
   recurringLineAccrual,
@@ -431,7 +431,10 @@ export async function executeRecurringSchedule(
   // line without a rate of its own takes the article's rate under the same
   // adoption rule. The read is company-scoped, so a link to another
   // company's article, or one deleted since, leaves the line unlinked.
-  const articles = await loadScheduleArticles(supabase, schedule.company_id, schedule.items || [])
+  // The one-off lines follow the template's, on this invoice only.
+  const { template, oneOff } = splitScheduleLines(schedule.items)
+  const allItems = [...template, ...oneOff]
+  const articles = await loadScheduleArticles(supabase, schedule.company_id, allItems)
   // The article accounts buildInvoiceWriteData would accept on a hand-written
   // line: active class 1-3 accounts of this company (a balance-sheet account
   // only on a 0 % line, checked per line below). Read before anything is
@@ -457,9 +460,10 @@ export async function executeRecurringSchedule(
   // 2. Compute amounts (mirrors POST /api/invoices). Text rows carry no
   //    amounts and never book: they are copied onto the invoice as text rows
   //    but stay out of totals, VAT and the rate gate below.
-  const allItems = (schedule.items || []).slice().sort((a, b) => a.sort_order - b.sort_order)
   const items = allItems.filter((item) => !isTextLine(item))
-  if (items.length === 0) {
+  // The template alone decides whether the schedule can bill: one-off lines
+  // by themselves are not the period's invoice.
+  if (template.every(isTextLine)) {
     throw new Error(`schedule ${schedule.id} has no billable items`)
   }
 
@@ -682,6 +686,18 @@ export async function executeRecurringSchedule(
       error: invoiceError?.message,
     })
     invoice = landed
+  }
+
+  // 5b. The one-off lines are this invoice's from here on, before the caller
+  //     records the run: no later run bills them again, and removing the
+  //     draft, here or by a person, frees them for the next invoice.
+  if (oneOff.length > 0) {
+    const taken = await takeOneOffLines(supabase, schedule.id, invoice.id, oneOff.map((line) => line.id))
+    if (!taken.ok) {
+      const failure = new Error(`failed to take the schedule's one-off lines: ${taken.reason}`)
+      if (await removeUnnumberedDraft(supabase, opLog, invoice.id, 'its one-off lines could not be taken')) throw failure
+      throw keptOrPlain(options, invoice.id, failure)
+    }
   }
 
   // 6. Insert items. An article's revenue account is used only where

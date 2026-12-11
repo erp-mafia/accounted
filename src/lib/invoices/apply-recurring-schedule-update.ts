@@ -2,6 +2,7 @@ import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js'
 import {
   insertRecurringScheduleItems,
   toRecurringScheduleItemRow,
+  type ScheduleLineMarks,
 } from '@/lib/invoices/recurring-schedule-items'
 import type { z } from 'zod'
 import type { RecurringScheduleItemSchema } from '@/lib/api/schemas'
@@ -11,7 +12,8 @@ import { createLogger } from '@/lib/logger'
 /**
  * Apply an edit to a recurring invoice schedule: the header fields first, then
  * a full replace of its items (delete everything, reinsert the new set with
- * `schedule_id` stamped on).
+ * `schedule_id` stamped on). The template lines and the one-off lines are two
+ * sets, each replaced only when the edit names it.
  *
  * Neither write is atomic over PostgREST, and a combined edit touches two
  * tables, so BOTH writes are compensated on failure:
@@ -84,12 +86,15 @@ export async function applyRecurringScheduleUpdate(
     fields: Record<string, unknown>
     /** Provided = replace all items; omitted = keep the existing ones. */
     items?: RecurringScheduleItemInput[]
+    /** Provided = the one-off lines waiting for the next invoice ([] = none); omitted = keep the ones there are. */
+    oneOffItems?: RecurringScheduleItemInput[]
     log?: Log
   },
 ): Promise<ApplyRecurringScheduleUpdateResult> {
-  const { scheduleId, companyId, fields, items, log = moduleLog } = opts
+  const { scheduleId, companyId, fields, items, oneOffItems, log = moduleLog } = opts
   const hasFields = Object.keys(fields).length > 0
-  if (!hasFields && !items) return { ok: true }
+  const replacesLines = items !== undefined || oneOffItems !== undefined
+  if (!hasFields && !replacesLines) return { ok: true }
 
   // Read the header row up front whenever the items are replaced. It does two
   // jobs at once:
@@ -100,7 +105,7 @@ export async function applyRecurringScheduleUpdate(
   // A header-only edit needs neither (its single UPDATE is company-scoped and
   // nothing after it can fail), so that path keeps its one round trip.
   let headerSnapshot: Record<string, unknown> | null = null
-  if (items) {
+  if (replacesLines) {
     // select('*') on purpose: the restore must be able to put back every
     // column named in `fields`, including ones added to the update schema after
     // this function was written, so an explicit list here would silently fail
@@ -148,15 +153,15 @@ export async function applyRecurringScheduleUpdate(
     headerStamp = (updated as { updated_at?: string } | null)?.updated_at ?? null
   }
 
-  if (!items) return { ok: true }
+  if (!replacesLines) return { ok: true }
 
   // Snapshot the items before deleting them. Paginated on the id PK: a plain
   // select is silently capped at 1000 rows by PostgREST, and a truncated
   // snapshot would restore only part of the schedule while still reporting
   // itemsRestored: true.
-  let snapshotRows: Record<string, unknown>[]
+  let storedRows: Array<Record<string, unknown> & ScheduleLineMarks>
   try {
-    snapshotRows = await fetchAllRows<Record<string, unknown>>(({ from, to }) =>
+    storedRows = await fetchAllRows<Record<string, unknown>>(({ from, to }) =>
       supabase
         .from('recurring_invoice_schedule_items')
         .select('*')
@@ -194,10 +199,19 @@ export async function applyRecurringScheduleUpdate(
     }
   }
 
-  const { error: deleteError } = await supabase
+  // The rows this edit replaces: every row when both sets go, or when the
+  // other one is empty; otherwise the DELETE names the set. A one-off line an
+  // invoice has billed is not among the ones waiting, so no edit removes it:
+  // it waits again if that invoice is removed as a draft.
+  const keptSet = (row: ScheduleLineMarks) => (row.one_off ? oneOffItems : items) === undefined
+  const snapshotRows = storedRows.filter((row) => !keptSet(row) && !row.one_off_invoice_id)
+  let removal = supabase
     .from('recurring_invoice_schedule_items')
     .delete()
     .eq('schedule_id', scheduleId)
+  if (storedRows.some(keptSet)) removal = removal.eq('one_off', !items)
+  if (storedRows.some((row) => row.one_off)) removal = removal.is('one_off_invoice_id', null)
+  const { error: deleteError } = await removal
 
   if (deleteError) {
     // Nothing was removed, so the items are trivially intact; the header write
@@ -219,9 +233,19 @@ export async function applyRecurringScheduleUpdate(
     }
   }
 
-  const itemRows = items.map((item, idx) => toRecurringScheduleItemRow(scheduleId, item, idx))
+  // Both sets in one INSERT name one_off on every row: a column only some
+  // rows name is written as NULL on the others.
+  const itemRows = [
+    ...(items ?? []).map((item, idx) => ({
+      ...toRecurringScheduleItemRow(scheduleId, item, idx),
+      ...(oneOffItems ? { one_off: false } : {}),
+    })),
+    ...(oneOffItems ?? []).map((item, idx) => ({ ...toRecurringScheduleItemRow(scheduleId, item, idx), one_off: true })),
+  ]
 
-  const { error: insertError } = await insertRecurringScheduleItems(supabase, itemRows)
+  const { error: insertError } = itemRows.length > 0
+    ? await insertRecurringScheduleItems(supabase, itemRows)
+    : { error: null }
 
   if (insertError) {
     // Best-effort restore of the previous lines so the schedule stays valid for

@@ -8,6 +8,8 @@ import { applyRecurringScheduleUpdate } from '@/lib/invoices/apply-recurring-sch
 import {
   RECURRING_ARTICLE_INVALID_MESSAGE,
   findForeignRecurringArticleIds,
+  splitScheduleLines,
+  withTemplateItems,
 } from '@/lib/invoices/recurring-schedule-items'
 import {
   computeInitialRunDate,
@@ -36,7 +38,7 @@ export const GET = withRouteContext(
         { status: 404 },
       )
     }
-    return NextResponse.json({ data })
+    return NextResponse.json({ data: withTemplateItems(data) })
   },
 )
 
@@ -267,8 +269,10 @@ export const PATCH = withRouteContext(
           { status: 404 },
         )
       }
-      const storedItems = (stored.items as Array<{ description: string; accrue_to_period?: boolean }> | null) ?? []
-      const effectiveItems = items ?? storedItems
+      const { template, oneOff } = splitScheduleLines(
+        stored.items as Array<{ description: string; accrue_to_period?: boolean }> | null,
+      )
+      const effectiveItems = [...(items ?? template), ...oneOff]
       const periodStart = input.period_start !== undefined ? input.period_start : stored.period_start
       const problem =
         periodPlaceholderProblem({
@@ -370,7 +374,7 @@ export const PATCH = withRouteContext(
       .eq('company_id', companyId)
       .single()
 
-    return NextResponse.json({ data: complete })
+    return NextResponse.json({ data: complete ? withTemplateItems(complete) : complete })
   },
   { requireWrite: true },
 )
