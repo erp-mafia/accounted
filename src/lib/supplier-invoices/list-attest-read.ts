@@ -68,9 +68,7 @@ export async function loadListAttest(
   }
   // Profiles are private to their owner under RLS: the names are read as the service role.
   // No one named reads nothing (loadAttestPeople returns at once).
-  const attests = [...byId.values()]
-  const decided = attests.filter((attest) => attest.kind !== 'waiting').flatMap(listAttestPeople)
-  const names = await loadAttestPeople(service, companyId, [...new Set(attests.flatMap(listAttestPeople))], decided)
+  const names = await loadAttestPeople(service, companyId, [...new Set([...byId.values()].flatMap(listAttestPeople))])
   const firstNameOf = (userId: string) => attestFirstName(names.get(userId)?.name)
   return new Map([...byId].map(([id, attest]): [string, ListAttest] => [id, nameListAttest(attest, firstNameOf)]))
 }

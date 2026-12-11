@@ -176,6 +176,13 @@ describe('POST /api/documents', () => {
     expect(status).toBe(404)
     expect(body.error.code).toBe('NOT_FOUND')
     expect(uploadDocumentMock).not.toHaveBeenCalled()
+    // The line is looked up on the verifikat that was found, never by its id alone.
+    if ('journal_entry_id' in target) {
+      expect(findCalls('journal_entry_lines', 'eq')).toEqual([
+        ['id', LINE_ID],
+        ['journal_entry_id', JE_ID],
+      ])
+    }
   })
 
   it('answers 500 and stores nothing when the verifikat cannot be read', async () => {

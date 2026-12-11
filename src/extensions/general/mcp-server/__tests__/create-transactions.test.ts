@@ -121,6 +121,22 @@ describe('gnubok_create_transactions', () => {
     expect(findCalls('pending_operations', 'insert')).toHaveLength(0)
   })
 
+  it('stages nothing when the bank connection cannot be read', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    await expect(
+      tool.execute(
+        { transactions: [{ date: '2026-11-20', amount: -10, description: 'Kortköp', bank_connection_id: '5f0c1f0e-6a3b-4d0c-9b1e-2f6f3a7c8d21' }] },
+        'company-1',
+        'user-1',
+        supabase as never,
+        { type: 'api_key' },
+      ),
+    ).rejects.toMatchObject({ code: '57014' })
+    expect(findCalls('pending_operations', 'insert')).toHaveLength(0)
+  })
+
   // The approval refuses a row on a ledger whose kassakonto holds another
   // currency (CASH_ACCOUNT_CURRENCY_MISMATCH); staging says so first, so no
   // proposal is made that cannot be approved.

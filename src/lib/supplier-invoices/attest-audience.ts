@@ -15,37 +15,32 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 /**
  * Those of `userIds` who are the company's own people: its members, and
- * whoever has left it but decided on its invoices while a member (the attest
- * trail, which only the attest service writes). Only they are named, by
- * loadAttestPeople and in the mails; anyone else stands as their id.
- * `decided` are ids the caller read in the trail itself.
+ * whoever has left it but is in its attest trail, which only the attest
+ * service writes: who decided, and whom a substitute decided for. Only they
+ * are named, by loadAttestPeople and in the mails.
  */
-export async function companyPeople(
-  service: SupabaseClient,
-  companyId: string,
-  userIds: readonly string[],
-  decided: readonly string[] = [],
-): Promise<string[]> {
+export async function companyPeople(service: SupabaseClient, companyId: string, userIds: readonly string[]): Promise<string[]> {
   const ids = [...new Set(userIds)].filter(Boolean)
-  const own = new Set(decided)
-  let others = ids.filter((id) => !own.has(id))
+  if (ids.length === 0) return []
+  const { data: members, error } = await service.from('company_members').select('user_id').eq('company_id', companyId).in('user_id', ids)
+  if (error) throw error
+  const own = new Set(((members ?? []) as Array<{ user_id: string }>).map((m) => m.user_id))
+  const others = ids.filter((id) => !own.has(id))
   if (others.length > 0) {
-    const { data, error } = await service.from('company_members').select('user_id').eq('company_id', companyId).in('user_id', others)
-    if (error) throw error
-    for (const row of (data ?? []) as Array<{ user_id: string }>) own.add(row.user_id)
-    others = others.filter((id) => !own.has(id))
-  }
-  if (others.length > 0) {
-    const trail = await fetchAllRows<{ user_id: string }>(({ from, to }) =>
+    const list = others.join(',')
+    const trail = await fetchAllRows<{ user_id: string; on_behalf_of: string | null }>(({ from, to }) =>
       service
         .from('supplier_invoice_attestations')
-        .select('user_id')
+        .select('user_id, on_behalf_of')
         .eq('company_id', companyId)
-        .in('user_id', others)
+        .or(`user_id.in.(${list}),on_behalf_of.in.(${list})`)
         .order('id', { ascending: true })
         .range(from, to),
     )
-    for (const row of trail) own.add(row.user_id)
+    for (const row of trail) {
+      own.add(row.user_id)
+      if (row.on_behalf_of) own.add(row.on_behalf_of)
+    }
   }
   return ids.filter((id) => own.has(id))
 }

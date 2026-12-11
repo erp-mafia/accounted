@@ -3,7 +3,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextResponse } from 'next/server'
-import { createMockRequest, parseJsonResponse } from '@/tests/helpers'
+import { createMockRequest, createQueuedMockSupabase, parseJsonResponse } from '@/tests/helpers'
 
 // Route path ids are uuids: the route answers its 404 to anything else before it reads.
 const DEADLINE_1 = 'f88a772a-6f47-51b7-a1fc-772f4c4d1096'
@@ -84,8 +84,9 @@ describe('PUT /api/deadlines/[id]', () => {
   })
 
   it("answers 404 for a customer that is not one of the company's, and changes nothing", async () => {
-    // The lookup finds no such customer; a write after it would answer 200.
-    auth(createCapturingSupabase([{ data: null }, { data: { id: DEADLINE_1 } }]))
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    auth(supabase)
+    enqueue({ data: null }) // no such customer in the company
     const req = createMockRequest(`/api/deadlines/${DEADLINE_1}`, {
       method: 'PUT',
       body: { title: 'Ring kunden', customer_id: CUSTOMER_1 },
@@ -93,6 +94,24 @@ describe('PUT /api/deadlines/[id]', () => {
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await PUT(req, idParams))
     expect(status).toBe(404)
     expect(body.error.code).toBe('CUSTOMER_NOT_FOUND')
+    expect(findCalls('customers', 'eq')).toEqual([
+      ['id', CUSTOMER_1],
+      ['company_id', 'company-1'],
+    ])
+    expect(findCalls('deadlines', 'update')).toEqual([])
+  })
+
+  it('changes nothing when the customer cannot be read', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    auth(supabase)
+    enqueue({ data: null, error: { message: 'connection reset' } })
+    const req = createMockRequest(`/api/deadlines/${DEADLINE_1}`, {
+      method: 'PUT',
+      body: { customer_id: CUSTOMER_1 },
+    })
+    const { status } = await parseJsonResponse(await PUT(req, idParams))
+    expect(status).toBe(500)
+    expect(findCalls('deadlines', 'update')).toEqual([])
   })
 
   it.each([

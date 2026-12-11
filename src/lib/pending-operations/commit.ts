@@ -1940,8 +1940,22 @@ async function commitCreateTransaction(
     }
   }
 
-  if (bankConnectionId && !(await isBankConnectionOfCompany(supabase, companyId, bankConnectionId))) {
-    return { error: 'bank_connection_id is not a bank connection of this company', status: 400 }
+  if (bankConnectionId) {
+    let isCompanys: boolean
+    try {
+      isCompanys = await isBankConnectionOfCompany(supabase, companyId, bankConnectionId)
+    } catch (err) {
+      // Before any write: the proposal stays, and the same approval works once the read does.
+      log.error('create_transaction: bank connection lookup failed', err as Error, { companyId, operationId })
+      return {
+        error: 'Bankkopplingen kunde inte läsas, så transaktionen sparades inte. Åtgärden ligger kvar: godkänn den igen om en stund.',
+        status: 503,
+        returnToPending: true,
+      }
+    }
+    if (!isCompanys) {
+      return { error: 'Bankkopplingen i förslaget finns inte i företaget, så transaktionen sparades inte.', status: 400 }
+    }
   }
 
   // A foreign-currency row must carry its SEK translation from the moment it

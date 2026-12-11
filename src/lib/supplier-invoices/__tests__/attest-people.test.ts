@@ -1,51 +1,57 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createTableMockSupabase, makeSupplierInvoice } from '@/tests/helpers'
+import { createLogger } from '@/lib/logger'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(), createServiceClient: vi.fn() }))
 
 import { companyPeople, loadAttestAudience } from '../attest-audience'
-import { loadAttestPeople } from '../attest-service'
+import { getSupplierInvoiceAttestState, loadAttestPeople } from '../attest-service'
 
 /**
- * Whom the attest names: the company's own people. Anna is a member, Bo has
- * left but decided on invoices while he was one, and Cilla is neither.
+ * Whom the attest names: the company's own people. Anna is a member. Bo and
+ * Dan have left: Bo decided on an invoice while he was one, for Dan whose
+ * substitute he was. Cilla is in neither.
  */
+const PROFILES = [
+  { id: 'anna', email: 'anna@example.se', full_name: 'Anna Ek' },
+  { id: 'bo', email: 'bo@example.se', full_name: null },
+  { id: 'cilla', email: 'cilla@example.se', full_name: 'Cilla Lind' },
+  { id: 'dan', email: 'dan@example.se', full_name: 'Dan Ström' },
+]
+
 function setup() {
   const mock = createTableMockSupabase({
     company_members: { data: [{ user_id: 'anna', role: 'owner' }] },
-    supplier_invoice_attestations: { data: [{ user_id: 'bo' }] },
+    supplier_invoice_attestations: { data: [{ user_id: 'bo', on_behalf_of: 'dan' }] },
     companies: { data: { name: 'Testbolaget AB', team_id: null } },
-    profiles: {
-      data: [
-        { id: 'anna', email: 'anna@example.se', full_name: 'Anna Ek' },
-        { id: 'bo', email: 'bo@example.se', full_name: null },
-      ],
+    profiles: (calls) => {
+      const ids = calls.find((call) => call.method === 'in')?.args[1] as string[]
+      return { data: PROFILES.filter((profile) => ids.includes(profile.id)) }
     },
-  } as never)
+  })
   return { mock, service: mock.supabase as unknown as SupabaseClient }
 }
 
 describe('companyPeople', () => {
-  it('is the members, and whoever has left but decided on an invoice of the company', async () => {
+  it('is the members, and whoever has left but is in the trail of its decisions', async () => {
     const { mock, service } = setup()
-    expect(await companyPeople(service, 'c1', ['cilla', 'bo', 'anna', 'anna'])).toEqual(['bo', 'anna'])
+    expect(await companyPeople(service, 'c1', ['cilla', 'bo', 'anna', 'dan', 'anna'])).toEqual(['bo', 'anna', 'dan'])
     // Both reads are the company's own, and only for the people asked about.
     expect(mock.findCalls('company_members', 'eq')).toEqual([['company_id', 'c1']])
-    expect(mock.findCall('company_members', 'in')).toEqual(['user_id', ['cilla', 'bo', 'anna']])
+    expect(mock.findCall('company_members', 'in')).toEqual(['user_id', ['cilla', 'bo', 'anna', 'dan']])
     expect(mock.findCalls('supplier_invoice_attestations', 'eq')).toEqual([['company_id', 'c1']])
-    expect(mock.findCall('supplier_invoice_attestations', 'in')).toEqual(['user_id', ['cilla', 'bo']])
+    expect(mock.findCall('supplier_invoice_attestations', 'or')).toEqual(['user_id.in.(cilla,bo,dan),on_behalf_of.in.(cilla,bo,dan)'])
   })
 
-  it('reads the trail only for someone who is no member, and nothing for whom the caller read there', async () => {
+  it('reads the trail only for someone who is no member, and nothing for nobody', async () => {
     const { mock, service } = setup()
     expect(await companyPeople(service, 'c1', ['anna'])).toEqual(['anna'])
     expect(mock.tables()).toEqual(['company_members'])
 
-    const none = setup()
-    expect(await companyPeople(none.service, 'c1', ['bo'], ['bo'])).toEqual(['bo'])
-    expect(await companyPeople(none.service, 'c1', [])).toEqual([])
-    expect(none.mock.tables()).toEqual([])
+    const nobody = setup()
+    expect(await companyPeople(nobody.service, 'c1', [])).toEqual([])
+    expect(nobody.mock.tables()).toEqual([])
   })
 
   it('throws when the members cannot be read, so nobody is named on a guess', async () => {
@@ -71,6 +77,35 @@ describe('loadAttestPeople', () => {
     const { mock, service } = setup()
     expect([...(await loadAttestPeople(service, 'c1', ['cilla'])).values()]).toEqual([{ user_id: 'cilla', name: null, email: null }])
     expect(mock.tables()).not.toContain('profiles')
+  })
+})
+
+describe('getSupplierInvoiceAttestState', () => {
+  it('names who has decided, also after they left, and leaves anyone else as their id', async () => {
+    const { service } = setup()
+    const session = createTableMockSupabase({
+      supplier_invoices: { data: { ...makeSupplierInvoice({ id: 'inv-1', user_id: 'anna' }), approved_at: '2026-11-03T09:00:00Z', approved_by: 'cilla' } },
+      supplier_invoice_attestations: {
+        data: [{ id: 'att-1', user_id: 'bo', on_behalf_of: 'dan', decision: 'approved', decided_at: '2026-11-03T09:00:00Z' }],
+      },
+    })
+    const outcome = await getSupplierInvoiceAttestState(
+      { supabase: session.supabase as unknown as SupabaseClient, companyId: 'c1', userId: 'anna', log: createLogger('test') },
+      'inv-1',
+      { writer: service },
+    )
+    expect(outcome).toMatchObject({
+      ok: true,
+      data: {
+        approved_by: { user_id: 'cilla', name: null, email: null },
+        attestations: [
+          {
+            user: { user_id: 'bo', email: 'bo@example.se' },
+            on_behalf_of: { user_id: 'dan', name: 'Dan Ström', email: 'dan@example.se' },
+          },
+        ],
+      },
+    })
   })
 })
 

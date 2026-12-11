@@ -688,18 +688,12 @@ export interface SupplierInvoiceAttestState {
 /**
  * Names and addresses of the company's own people (companyPeople), read as
  * the service role (profiles are private to their owner under RLS). Anyone
- * else the ids name is their id, without a name. `decided` are ids the
- * caller read in the attest trail itself.
+ * else the ids name is their id, without a name.
  */
-export async function loadAttestPeople(
-  service: SupabaseClient,
-  companyId: string,
-  userIds: string[],
-  decided: readonly string[] = [],
-): Promise<Map<string, AttestPerson>> {
+export async function loadAttestPeople(service: SupabaseClient, companyId: string, userIds: string[]): Promise<Map<string, AttestPerson>> {
   const ids = [...new Set(userIds)].filter(Boolean)
   const people = new Map<string, AttestPerson>()
-  const own = await companyPeople(service, companyId, ids, decided)
+  const own = await companyPeople(service, companyId, ids)
   if (own.length > 0) {
     const { data, error } = await service.from('profiles').select('id, email, full_name').in('id', own)
     if (error) throw error
@@ -790,24 +784,16 @@ export async function getSupplierInvoiceAttestState(
   const standIns = progress.stand_ins ?? []
   const preGroups = progress.pre_groups ?? []
   const viewer = attestViewerOf(policy, accountingMethod, invoice, attestations, userId, members, { limits, ...attestKey() })
-  const decided = [
-    ...attestations.flatMap((a) => [a.user_id, ...(a.on_behalf_of ? [a.on_behalf_of] : [])]),
-    ...(invoice.approved_by ? [invoice.approved_by] : []),
-  ]
   const [people, projectNames] = await Promise.all([
-    loadAttestPeople(
-      service,
-      companyId,
-      [
-        ...(viewer.acts_for ? [viewer.acts_for] : []),
-        ...progress.remaining,
-        ...standIns.map((s) => s.user_id),
-        ...preGroups.flatMap((g) => g.eligible),
-        ...(progress.pre_approved_by ?? []),
-        ...decided,
-      ],
-      decided,
-    ),
+    loadAttestPeople(service, companyId, [
+      ...(viewer.acts_for ? [viewer.acts_for] : []),
+      ...attestations.flatMap((a) => [a.user_id, ...(a.on_behalf_of ? [a.on_behalf_of] : [])]),
+      ...progress.remaining,
+      ...standIns.map((s) => s.user_id),
+      ...preGroups.flatMap((g) => g.eligible),
+      ...(progress.pre_approved_by ?? []),
+      ...(invoice.approved_by ? [invoice.approved_by] : []),
+    ]),
     loadProjectNames(supabase, companyId, preGroups.map((g) => g.project).filter((p): p is string => p !== null)).catch(
       // The names only label the förattest: a failed read shows the codes.
       () => new Map<string, string>(),

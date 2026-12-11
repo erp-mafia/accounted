@@ -405,10 +405,29 @@ describe('commitPendingOperation: create_transaction through ingestTransactions'
         'company-1',
         makePendingOp({ date: '2026-10-01', amount: -129.5, description: 'AWS', currency: 'SEK', bank_connection_id: connectionId }),
       )
-      expect(result).toMatchObject({ http_status: 400, error: 'bank_connection_id is not a bank connection of this company' })
+      expect(result).toMatchObject({
+        http_status: 400,
+        error: 'Bankkopplingen i förslaget finns inte i företaget, så transaktionen sparades inte.',
+      })
       expect(mockIngest).not.toHaveBeenCalled()
       // Looked up within the company; what is no id is not looked up at all.
       expect(findCalls('bank_connections', 'eq')).toEqual(connectionId === CONNECTION_ID ? [['id', CONNECTION_ID], ['company_id', 'company-1']] : [])
+    })
+
+    it('keeps the proposal for another approval when the bank connection cannot be read', async () => {
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueue({ data: { id: 'op-7f3a' }, error: null }) // CAS claim
+      enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+      enqueue({ data: null, error: null }) // dispatcher's update
+      const result = await commitPendingOperation(
+        supabase as never,
+        'user-1',
+        'company-1',
+        makePendingOp({ date: '2026-10-01', amount: -129.5, description: 'AWS', currency: 'SEK', bank_connection_id: CONNECTION_ID }),
+      )
+      expect(result).toMatchObject({ http_status: 503, operation_status: 'pending' })
+      expect(findCalls('pending_operations', 'update').at(-1)).toEqual([{ status: 'pending' }])
+      expect(mockIngest).not.toHaveBeenCalled()
     })
 
     it('leaves the row unassigned, and still stores it, when the lookup fails', async () => {
