@@ -552,7 +552,7 @@ describe('unlink_supplier_invoice_from_voucher: what hangs on the row', () => {
       `INSERT INTO public.supplier_invoices
          (id, user_id, company_id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date,
           subtotal, vat_amount, total, remaining_amount, status)
-       VALUES ($1, $2, $3, $4, floor(random() * 1000000)::int, $5, '2026-09-20', '2026-10-20', 590, 147.5, 737.5, 737.5, 'approved')`,
+       VALUES ($1, $2, $3, $4, floor(random() * 2000000000)::int, $5, '2026-09-20', '2026-10-20', 590, 147.5, 737.5, 737.5, 'approved')`,
       [invoiceId, company.userId, company.companyId, supplierId, `CD-${invoiceId.slice(0, 8)}`],
     )
     const cashAccountId = await insertCashAccount({

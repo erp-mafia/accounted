@@ -507,7 +507,7 @@ async function seedAll(): Promise<Seed> {
     await getPool().query(
       `INSERT INTO public.supplier_invoices (id, user_id, company_id, supplier_id, arrival_number, supplier_invoice_number, invoice_date,
                                              due_date, status, currency, subtotal, vat_amount, total, remaining_amount)
-       VALUES ($1, $2, $3, $4, floor(random() * 1000000)::int, $5, $6, $6, 'registered', 'SEK', $7, $8, $9, $9)`,
+       VALUES ($1, $2, $3, $4, floor(random() * 2000000000)::int, $5, $6, $6, 'registered', 'SEK', $7, $8, $9, $9)`,
       [id, userId, companyId, supplier, number, date, subtotal, vat, subtotal + vat],
     )
     return id

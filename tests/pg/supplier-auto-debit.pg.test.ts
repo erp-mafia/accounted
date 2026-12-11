@@ -30,7 +30,7 @@ const INSERT_INVOICE = `INSERT INTO public.supplier_invoices
      (id, user_id, company_id, supplier_id, arrival_number,
       supplier_invoice_number, invoice_date, due_date,
       subtotal, vat_amount, total, remaining_amount, status)
-   VALUES ($1, $2, $3, $4, floor(random() * 1000000)::int,
+   VALUES ($1, $2, $3, $4, floor(random() * 2000000000)::int,
            $5, '2026-10-20', '2026-10-27',
            181.1, 0, 181.1, 181.1, 'approved')
    RETURNING auto_debit`
@@ -75,7 +75,7 @@ describe('auto_debit on suppliers and supplier invoices (crm#1463)', () => {
       `INSERT INTO public.supplier_invoices
          (id, user_id, company_id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date,
           subtotal, vat_amount, total, remaining_amount, status, auto_debit)
-       VALUES ($1, $2, $3, $4, floor(random() * 1000000)::int, $5, '2026-10-20', '2026-10-27',
+       VALUES ($1, $2, $3, $4, floor(random() * 2000000000)::int, $5, '2026-10-20', '2026-10-27',
                181.1, 0, 181.1, 181.1, 'approved', true)
        RETURNING auto_debit`,
       [id, userId, companyId, supplierId, `AG-${id.slice(0, 8)}`],

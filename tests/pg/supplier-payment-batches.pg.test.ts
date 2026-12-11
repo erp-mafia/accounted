@@ -46,7 +46,7 @@ async function insertSupplierInvoice(
        (id, user_id, company_id, supplier_id, arrival_number,
         supplier_invoice_number, invoice_date, due_date,
         subtotal, vat_amount, total, remaining_amount, status)
-     VALUES ($1, $2, $3, $4, floor(random() * 1000000)::int,
+     VALUES ($1, $2, $3, $4, floor(random() * 2000000000)::int,
              $5, '2026-06-23', '2026-07-07',
              590, 147.5, 737.5, 737.5, 'approved')`,
     [id, userId, companyId, supplierId, `CD-${id.slice(0, 8)}`],

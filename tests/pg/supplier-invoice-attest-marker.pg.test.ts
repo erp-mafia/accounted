@@ -148,7 +148,7 @@ async function registeredInvoice(w: World, total = 10000): Promise<string> {
     `INSERT INTO public.supplier_invoices
        (id, user_id, company_id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date,
         subtotal, vat_amount, total, remaining_amount)
-     VALUES ($1, $2, $3, $4, floor(random() * 1000000)::int, $5, '2026-10-01', '2099-12-31', $6, $7, $8, $8)`,
+     VALUES ($1, $2, $3, $4, floor(random() * 2000000000)::int, $5, '2026-10-01', '2099-12-31', $6, $7, $8, $8)`,
     [id, w.cillaId, w.companyId, w.supplierId, `F-${id.slice(0, 8)}`, total * 0.8, total * 0.2, total],
   )
   return id
@@ -239,7 +239,7 @@ describe('a session cannot set the attest marker', () => {
       asCilla(
         `INSERT INTO public.supplier_invoices
            (user_id, company_id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date, subtotal, vat_amount, total, approved_at)
-         VALUES ($1, $2, $3, floor(random() * 1000000)::int, 'F-INSERT', '2026-10-01', '2099-12-31', 80, 20, 100, now())`,
+         VALUES ($1, $2, $3, floor(random() * 2000000000)::int, 'F-INSERT', '2026-10-01', '2099-12-31', 80, 20, 100, now())`,
         [w.cillaId, w.companyId, w.supplierId],
       ),
     ).rejects.toMatchObject(MARKER_REFUSED)
@@ -251,7 +251,7 @@ describe('a session cannot set the attest marker', () => {
       const inserted = await client.query(
         `INSERT INTO public.supplier_invoices
            (user_id, company_id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date, subtotal, vat_amount, total)
-         VALUES ($1, $2, $3, floor(random() * 1000000)::int, 'F-INSERT', '2026-10-01', '2099-12-31', 80, 20, 100)`,
+         VALUES ($1, $2, $3, floor(random() * 2000000000)::int, 'F-INSERT', '2026-10-01', '2099-12-31', 80, 20, 100)`,
         [w.cillaId, w.companyId, w.supplierId],
       )
       expect(inserted.rowCount).toBe(1)
