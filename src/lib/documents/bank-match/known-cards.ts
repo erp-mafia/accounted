@@ -63,7 +63,10 @@ export async function readKnownCards(
 
   // The rest: does any bank row print it as a card? The four digits narrow
   // the read; the token shape decides (an amount or an order number holding
-  // the same digits is no card).
+  // the same digits is no card). LIKE, not ILIKE: digits have no case, and
+  // matching without case costs several times as much over a company's rows.
+  // One read per number, since the newest rows are counted per number: in one
+  // read a card used every day would push another's rows past the limit.
   await Promise.all(
     wanted
       .filter((card) => !known.has(card))
@@ -72,7 +75,7 @@ export async function readKnownCards(
           .from('transactions')
           .select('merchant_name, description, original_description')
           .eq('company_id', companyId)
-          .or(`merchant_name.ilike.%${card}%,description.ilike.%${card}%,original_description.ilike.%${card}%`)
+          .or(`merchant_name.like.%${card}%,description.like.%${card}%,original_description.like.%${card}%`)
           .order('date', { ascending: false })
           .limit(STATEMENT_ROWS_PER_CARD)
         if (rowsError) throw new Error(`known cards: bank row read failed: ${rowsError.message}`)
