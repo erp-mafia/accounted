@@ -37,6 +37,7 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 import { downloadFile, saveBlobToDisk } from '@/lib/browser/download-file'
 import { failureDescription } from '@/lib/browser/action-failure'
 import { AGIPanel } from '@/components/salary/AGIPanel'
+import { AgiWorkplaceNotice } from '@/components/salary/AgiWorkplaceNotice'
 import { PaymentFilePanel } from '@/components/salary/PaymentFilePanel'
 import {
   SalaryBankPaymentDialog,
@@ -1321,6 +1322,8 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
           lives in the header's ⋯ menu. The anchor of the header's "Lämna in
           AGI"; scroll-mt clears the sticky top bar. */}
       <div id={AGI_SECTION_ID} className="scroll-mt-24">
+        {/* Who the individuppgifter leave arbetsplatsens adress out for (fält 245, 246): a warning only. */}
+        <AgiWorkplaceNotice employeeIds={employees.map((sre) => sre.employee_id)} />
         <AGIPanel
           salaryRunId={id}
           arbetsgivare={run.arbetsgivare ?? ''}

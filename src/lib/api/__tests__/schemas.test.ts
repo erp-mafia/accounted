@@ -4178,3 +4178,21 @@ describe('employee schemas: the tjänsteställe answer (AGI fält 245, 246, 060)
   })
 })
 
+describe("UpdateSettingsSchema: the company's tjänsteställe (AGI fält 245, 246)", () => {
+  it('takes street and ort together, or clears both, and leaves a save without them alone', () => {
+    expect(UpdateSettingsSchema.safeParse({ agi_workplace_street: ' Kontorsvägen 2 ', agi_workplace_city: 'Umeå' }).data).toMatchObject({
+      agi_workplace_street: 'Kontorsvägen 2',
+      agi_workplace_city: 'Umeå',
+    })
+    expect(UpdateSettingsSchema.safeParse({ agi_workplace_street: null, agi_workplace_city: null }).success).toBe(true)
+    expect(UpdateSettingsSchema.safeParse({ salary_pay_day: 25 }).success).toBe(true)
+  })
+
+  it('refuses one without the other, and what TEXT50 cannot hold', () => {
+    const half = UpdateSettingsSchema.safeParse({ agi_workplace_street: 'Kontorsvägen 2' })
+    expect(half.success).toBe(false)
+    expect(half.error?.issues[0]?.path).toEqual(['agi_workplace_city'])
+    expect(UpdateSettingsSchema.safeParse({ agi_workplace_street: 'x'.repeat(51), agi_workplace_city: 'Umeå' }).success).toBe(false)
+    expect(UpdateSettingsSchema.safeParse({ agi_workplace_street: 'Gata <1>', agi_workplace_city: 'Umeå' }).success).toBe(false)
+  })
+})

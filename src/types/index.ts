@@ -931,6 +931,12 @@ export interface CompanySettings {
   // driftställe in a stödområde (lag 2001:1170). Snapshotted into each run's
   // calculation_params at :calculate (lib/salary/regional-support.ts).
   salary_regional_support: boolean
+  // The company's tjänsteställe for the arbetsgivardeklaration (migration
+  // 20261211152913, lib/salary/agi/workplace.ts): fält 245 and 246 for an
+  // employee without an answer of their own. Both or neither; absent until
+  // the migration has run.
+  agi_workplace_street?: string | null
+  agi_workplace_city?: string | null
   // Avvikelseperiod (migration 20260918120000): the month a new salary run
   // reads absence and worked days from. 'previous_month' is the common
   // Swedish setup (innevarande månads lön, föregående månads avvikelser).

@@ -36,6 +36,8 @@ const NOT_ON_THE_API: Record<string, string> = {
   salary_calculation_policy: 'payroll: PATCH /salary/settings (merged, not replaced)',
   salary_deviation_period: 'payroll: PATCH /salary/settings',
   salary_regional_support: 'payroll: dashboard switch only so far (PH 208); the PATCH /salary/settings door is a follow-up',
+  agi_workplace_street: "payroll: the company's tjänsteställe for the AGI (fält 245), dashboard first under Lön; employees answer through the employee doors",
+  agi_workplace_city: "payroll: the company's tjänsteställe for the AGI (fält 246), dashboard first under Lön; employees answer through the employee doors",
   finance_lease_capitalisation: 'K3 kapitel 20 opt-in: dashboard first, behind NEXT_PUBLIC_FINANCE_LEASE_ENABLED',
   direct_booking_enabled: "the company's say over one click (accounted#130): owner or admin in the dashboard, so a key cannot switch its own review off",
   auto_book_customer_payments: "booking customer payments without a person (crm#2226): owner or admin in the dashboard, so a key cannot switch on bookings nobody reviews",

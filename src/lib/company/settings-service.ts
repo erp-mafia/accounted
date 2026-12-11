@@ -293,6 +293,8 @@ function toUpdatePayload(c: CompanySettingsChanges) {
     salary_calculation_policy: c.salary_calculation_policy,
     salary_deviation_period: c.salary_deviation_period,
     salary_vacation_year_basis: c.salary_vacation_year_basis,
+    agi_workplace_street: c.agi_workplace_street,
+    agi_workplace_city: c.agi_workplace_city,
   }
 }
 
