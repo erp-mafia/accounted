@@ -202,7 +202,7 @@ describe('applyRecurringScheduleUpdate: the template and the one-off lines are t
     sets: {
       fields?: Record<string, unknown>
       items?: ReturnType<typeof item>[]
-      oneOff?: { items: ReturnType<typeof item>[]; replaces: string[]; billed: string[] }
+      oneOff?: { items: ReturnType<typeof item>[]; replaces: string[]; billed: string[]; lastRunAt: string | null }
     },
   ) =>
     applyRecurringScheduleUpdate(mock.supabase as unknown as SupabaseClient, {
@@ -214,15 +214,17 @@ describe('applyRecurringScheduleUpdate: the template and the one-off lines are t
     })
 
   const inserts = (mock: ReturnType<typeof db>) => mock.payloads(ITEMS, 'insert') as Array<Array<Record<string, unknown>>>
-  const KEY_EDIT = { items: [item('Nyckel')], replaces: ['key'], billed: ['billed'] }
+  const LAST_RUN_AT = '2026-11-25T07:00:01.123+00:00'
+  const KEY_EDIT = { items: [item('Nyckel')], replaces: ['key'], billed: ['billed'], lastRunAt: LAST_RUN_AT }
 
-  it('the database swaps one-off lines, from the lines the edit was made from, and saves the header with them', async () => {
+  it('the database swaps one-off lines, from the lines and the run the edit was made from, and saves the header with them', async () => {
     const mock = db({})
     expect(await apply(mock, { fields: { name: 'Ny hyra' }, oneOff: KEY_EDIT })).toEqual({ ok: true })
     expect(mock.payloads(SWAP, 'rpc')).toEqual([
       {
         p_company_id: 'company-1',
         p_schedule_id: 'sched-1',
+        p_last_run_at: LAST_RUN_AT,
         p_waiting: ['key'],
         p_billed: ['billed'],
         p_lines: [expect.objectContaining({ description: 'Nyckel', unit_price: 500 })],

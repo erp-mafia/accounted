@@ -54,18 +54,24 @@ CREATE TRIGGER release_one_off_lines_on_invoice_cancel
 -- beside the customer or the status they were not meant for. Answers the
 -- schedule's updated_at.
 --
--- Only when p_waiting and p_billed still name the schedule's one-off lines,
--- waiting and billed: an invoice that took one since, or another edit that
--- changed them, makes it answer NULL and write nothing, or a line could be
--- billed twice. The schedule's lock makes two edits take turns. The lines'
--- locks make an edit and the run that bills them (takeOneOffLines) do so: the
--- run either has a line before the edit reads it, or finds it gone and tries
--- again.
+-- Only when the schedule is as the edit read it, or it answers NULL and writes
+-- nothing:
+-- - p_last_run_at is still its last_run_at, which a run moves when it claims
+--   the schedule and again when it records its invoice: the lines may have
+--   been meant for that invoice, which is without them;
+-- - p_waiting and p_billed still name its one-off lines, waiting and billed:
+--   an invoice that took one since, or another edit that changed them, would
+--   have a line billed twice.
+-- The schedule's lock makes two edits, and an edit and a run's claim or record,
+-- take turns. The lines' locks make an edit and the run that bills them
+-- (takeOneOffLines) do so: the run either has a line before the edit reads it,
+-- or finds it gone and tries again.
 --
 -- Runs with the caller's rights, so row level security holds as for the tables.
 CREATE FUNCTION public.replace_recurring_one_off_lines(
   p_company_id uuid,
   p_schedule_id uuid,
+  p_last_run_at timestamptz,
   p_waiting uuid[],
   p_billed uuid[],
   p_lines jsonb,
@@ -75,14 +81,18 @@ LANGUAGE plpgsql
 SET search_path = ''
 AS $$
 DECLARE
+  v_last_run_at timestamptz;
   v_unchanged boolean;
   v_set text;
 BEGIN
-  PERFORM 1 FROM public.recurring_invoice_schedules
+  SELECT last_run_at INTO v_last_run_at FROM public.recurring_invoice_schedules
     WHERE id = p_schedule_id AND company_id = p_company_id
     FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Recurring schedule not found for this company' USING ERRCODE = 'P0002';
+  END IF;
+  IF v_last_run_at IS DISTINCT FROM p_last_run_at THEN
+    RETURN NULL;
   END IF;
 
   PERFORM 1 FROM public.recurring_invoice_schedule_items

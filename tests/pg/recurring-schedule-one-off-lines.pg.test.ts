@@ -112,6 +112,7 @@ describe('replace_recurring_one_off_lines', () => {
     edit: {
       companyId: string
       scheduleId: string
+      lastRunAt?: string | null
       waiting: string[]
       billed?: string[]
       lines: unknown[]
@@ -119,8 +120,8 @@ describe('replace_recurring_one_off_lines', () => {
     },
   ) => {
     const { rows } = await client.query<{ swapped: boolean }>(
-      `SELECT public.replace_recurring_one_off_lines($1, $2, $3::uuid[], $4::uuid[], $5::jsonb, $6::jsonb) IS NOT NULL AS swapped`,
-      [edit.companyId, edit.scheduleId, edit.waiting, edit.billed ?? [], JSON.stringify(edit.lines), JSON.stringify(edit.fields ?? {})],
+      `SELECT public.replace_recurring_one_off_lines($1, $2, $3::timestamptz, $4::uuid[], $5::uuid[], $6::jsonb, $7::jsonb) IS NOT NULL AS swapped`,
+      [edit.companyId, edit.scheduleId, edit.lastRunAt ?? null, edit.waiting, edit.billed ?? [], JSON.stringify(edit.lines), JSON.stringify(edit.fields ?? {})],
     )
     return rows[0]!.swapped
   }
@@ -237,6 +238,20 @@ describe('replace_recurring_one_off_lines', () => {
     expect((await oneOffLines(scheduleId)).map((row) => row.id)).toEqual([id])
   })
 
+  it.each([
+    { read: null, now: null, saved: true },
+    { read: '2027-01-01 06:00:00.123456+00', now: '2027-01-01 06:00:00.123456+00', saved: true },
+    { read: null, now: '2027-01-01 06:00:00+00', saved: false },
+    { read: '2027-01-01 06:00:00+00', now: '2027-02-01 06:00:00+00', saved: false },
+  ])('an edit that read the last run as $read, when it is $now: saved $saved', async ({ read, now, saved }) => {
+    const { companyId, scheduleId } = await seed()
+    await getPool().query(`UPDATE public.recurring_invoice_schedules SET last_run_at = $2 WHERE id = $1`, [scheduleId, now])
+    const edit = { companyId, scheduleId, lastRunAt: read, waiting: [], lines: [given('Nyckel')], fields: { name: 'Ny hyra' } }
+    expect(await swap(getPool(), edit)).toBe(saved)
+    expect(await oneOffLines(scheduleId)).toHaveLength(saved ? 1 : 0)
+    expect(await header(scheduleId)).toMatchObject({ name: saved ? 'Ny hyra' : 'Hyra' })
+  })
+
   it('finds no schedule of another company', async () => {
     const { scheduleId } = await seed()
     const { companyId } = await seed()
@@ -271,6 +286,22 @@ describe('replace_recurring_one_off_lines', () => {
     )
     expect(saved).toBe(false)
     expect(await oneOffLines(scheduleId)).toEqual([{ id, description: 'Nyckel', one_off_invoice_id: invoiceId }])
+  })
+
+  it('an edit that meets a run with no waiting line to take is not saved either: that invoice is without its lines', async () => {
+    const { companyId, scheduleId, invoiceId } = await seed()
+    const saved = await meeting(
+      // The run's record (lib/invoices/recurring-schedule-run.ts).
+      (run) =>
+        run.query(
+          `UPDATE public.recurring_invoice_schedules
+              SET last_run_at = now(), last_invoice_id = $2, generated_count = generated_count + 1 WHERE id = $1`,
+          [scheduleId, invoiceId],
+        ),
+      (edit) => swap(edit, { companyId, scheduleId, waiting: [], lines: [given('Nyckel')] }),
+    )
+    expect(saved).toBe(false)
+    expect(await oneOffLines(scheduleId)).toEqual([])
   })
 
   it('a run that meets an edit takes no line the edit removed, so its draft is removed', async () => {

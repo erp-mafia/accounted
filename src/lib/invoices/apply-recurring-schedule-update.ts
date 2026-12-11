@@ -32,10 +32,12 @@ import { createLogger } from '@/lib/logger'
  * An edit of one-off lines swaps them, and saves its header fields, first and
  * in one transaction in the database (replace_recurring_one_off_lines,
  * migration 20261211010217), and only from the lines the caller read
- * (`oneOff.replaces`, `oneOff.billed`). When an invoice took one or another
- * edit changed them in between, the edit is refused as 'one_off_changed'
- * before anything is written: saved anyway, a line could be billed twice, and
- * an undo could reach what the other edit saved. A swap is not undone when the
+ * (`oneOff.replaces`, `oneOff.billed`) while no run has claimed or recorded
+ * the schedule since (`oneOff.lastRunAt`). When a run has, or another edit
+ * changed the lines in between, the edit is refused as 'one_off_changed'
+ * before anything is written: saved anyway, a line could be billed twice or
+ * miss the invoice it was meant for, and an undo could reach what the other
+ * edit saved. A swap is not undone when the
  * template after it fails, since a run may have billed its lines: the answer
  * is then itemsRestored = false.
  *
@@ -72,8 +74,8 @@ export type ApplyRecurringScheduleUpdateResult =
   | {
       ok: false
       /**
-       * one_off_changed: other one-off lines waited than the edit was made
-       * from. one_off_swap: the swap failed.
+       * one_off_changed: a run has started, or other one-off lines waited
+       * than the edit was made from. one_off_swap: the swap failed.
        */
       stage: 'one_off_changed' | 'one_off_swap' | 'items_delete' | 'items_insert'
       error: PostgrestError
@@ -95,9 +97,10 @@ export async function applyRecurringScheduleUpdate(
     /**
      * Provided = the one-off lines waiting for the next invoice ([] = none) in
      * place of the waiting rows named in `replaces`; omitted = keep them.
-     * `billed` names the rows an invoice had billed when the caller read them.
+     * `billed` names the rows an invoice had billed when the caller read them,
+     * and `lastRunAt` is the schedule's last_run_at from the same read.
      */
-    oneOff?: { items: RecurringScheduleItemInput[]; replaces: string[]; billed: string[] }
+    oneOff?: { items: RecurringScheduleItemInput[]; replaces: string[]; billed: string[]; lastRunAt: string | null }
     log?: Log
   },
 ): Promise<ApplyRecurringScheduleUpdateResult> {
@@ -151,6 +154,7 @@ export async function applyRecurringScheduleUpdate(
     const { data: stamp, error } = await supabase.rpc('replace_recurring_one_off_lines', {
       p_company_id: companyId,
       p_schedule_id: scheduleId,
+      p_last_run_at: oneOff.lastRunAt,
       p_waiting: oneOff.replaces,
       p_billed: oneOff.billed,
       p_lines: oneOff.items.map((item, idx) => toRecurringScheduleItemRow(scheduleId, item, idx)),

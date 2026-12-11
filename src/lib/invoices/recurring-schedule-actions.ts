@@ -220,12 +220,12 @@ function oneOffRevision(row: { items?: Array<Record<string, unknown>> | null }):
   return createHash('sha256').update(lines).digest('hex').slice(0, 16)
 }
 
-/** The refusal of a change made from other one-off lines than the ones waiting. */
+/** The refusal of a change made before a run, or from other one-off lines than the ones waiting. */
 function oneOffLinesChanged(): Failure {
   return refused(
     'expected_one_off_revision',
-    'Schemats engångsrader har ändrats sedan förslaget gjordes, så förslaget kan ta bort en rad som lagts till eller fakturera en igen. Inget ändrades. Gör ett nytt förslag.',
-    'Other one-off lines wait on the schedule than when it was read, so the change could remove a line added since, or bill one again. Nothing was changed: read the schedule again and send every line its next invoice should have.',
+    'En körning av schemat har startat, eller så har dess engångsrader ändrats, sedan förslaget gjordes. En rad som lagts till kan då försvinna, eller en rad hamna på fel faktura. Inget ändrades. Gör ett nytt förslag.',
+    'A run of the schedule has started, or its one-off lines have changed, since it was read, so the change could remove a line added since, or bill one on the wrong invoice. Nothing was changed: read the schedule again and send every line its next invoice should have.',
   )
 }
 
@@ -494,6 +494,7 @@ interface CurrentSchedule {
   default_dimensions: Record<string, string> | null
   next_run_date: string
   end_date: string | null
+  last_run_at: string | null
   generated_count: number
   customer: { name?: string | null; email?: string | null } | null
   items: Array<Record<string, unknown>> | null
@@ -519,7 +520,7 @@ export async function updateRecurringSchedule(
   const { data, error } = await supabase
     .from('recurring_invoice_schedules')
     .select(
-      'id, name, status, customer_id, day_of_month, interval_months, send_hour, payment_terms_days, currency, your_reference, our_reference, notes, period_start, auto_send, default_dimensions, next_run_date, end_date, generated_count, customer:customers(name, email), items:recurring_invoice_schedule_items(*)',
+      'id, name, status, customer_id, day_of_month, interval_months, send_hour, payment_terms_days, currency, your_reference, our_reference, notes, period_start, auto_send, default_dimensions, next_run_date, end_date, last_run_at, generated_count, customer:customers(name, email), items:recurring_invoice_schedule_items(*)',
     )
     .eq('id', scheduleId)
     .eq('company_id', companyId)
@@ -707,7 +708,16 @@ export async function updateRecurringSchedule(
     companyId,
     fields: updateRow,
     items,
-    ...(oneOffItems ? { oneOff: { items: oneOffItems, replaces: waitingOneOffIds(current), billed: billedOneOffIds(current) } } : {}),
+    ...(oneOffItems
+      ? {
+          oneOff: {
+            items: oneOffItems,
+            replaces: waitingOneOffIds(current),
+            billed: billedOneOffIds(current),
+            lastRunAt: current.last_run_at ?? null,
+          },
+        }
+      : {}),
     log: ctx.log,
   })
   if (!result.ok) {
