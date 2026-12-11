@@ -2,7 +2,14 @@ import { filesIncomeReturn, resolveCompanyEntityType } from '@/lib/company/entit
 import { loadReportPeriod } from '@/lib/reports/filing-report-service'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { Ink3PeriodNotSupportedError, resolveInk3FieldTable } from './field-table'
-import { loadInk3Inputs, saveInk3Inputs, validateInk3Overrides, type Ink3InputsBody } from './inputs'
+import {
+  loadInk3Inputs,
+  Ink3FirstPageNotStoredError,
+  saveInk3Inputs,
+  validateInk3FirstPage,
+  validateInk3Overrides,
+  type Ink3InputsBody,
+} from './inputs'
 import type { Ink3Inputs } from './types'
 
 /**
@@ -50,7 +57,10 @@ export async function putInk3UnderlagInputs(
     }
   }
 
-  const issues = validateInk3Overrides(table, body.field_overrides)
+  const issues = [
+    ...validateInk3Overrides(table, body.field_overrides),
+    ...validateInk3FirstPage(table, body.first_page ?? {}),
+  ]
   if (issues.length > 0) {
     return {
       ok: false,
@@ -60,5 +70,10 @@ export async function putInk3UnderlagInputs(
     }
   }
 
-  return { ok: true, data: await saveInk3Inputs(ctx.supabase, ctx.companyId, periodId, ctx.userId, body) }
+  try {
+    return { ok: true, data: await saveInk3Inputs(ctx.supabase, ctx.companyId, periodId, ctx.userId, body) }
+  } catch (err) {
+    if (!(err instanceof Ink3FirstPageNotStoredError)) throw err
+    return { ok: false, code: 'TRANSIENT_ERROR', messageSv: err.message }
+  }
 }

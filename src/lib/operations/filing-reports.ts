@@ -350,7 +350,7 @@ export const reportsInk3 = defineOperation({
   docs: {
     summary: 'INK3 underlag (ideell förening): INK3R, INK3S and INK3SUF values per ruta for a räkenskapsår.',
     description:
-      "The figures an ideell förening types into Skatteverket's e-tjänst Inkomstdeklaration 2, 3 och 4, by field code: INK3R (balance sheet from the closed books; income statement in two columns, enligt redovisningen from the books before the resultatavslut and som ska tas upp/dras av from the company's per-account treatment), INK3S (7.1/7.2, 7.5a and 7.9/7.10 computed, the rest entered) and INK3SUF (4.1, 4.2 and 4.5 from the exempt accounts of INK3R 6.1, 6.3 and 6.4, the rest entered; filed only when the company states the förening is allmännyttig). blanketter names the bilagor to file: an allmännyttig förening with only tax-exempt activity files the first page and INK3SUF alone, so INK3R and INK3S are left out of filing. Overrides the company saved replace the computed figure. filing holds every field with a value. Field codes from the Skatteverket edition that covers the räkenskapsår's beskattningsperiod: 2025P4 (2025P4 to 2026P3) or 2026P4 (2026P4 to 2027P3); fieldTable names it. Read-only: nothing is filed and no SRU file exists. Only a person registered with Skatteverket or Bolagsverket as ensam firmatecknare can sign directly in the e-tjänst; a deklarationsombud passes the return on to Mina sidor, where the ombud or an ensam firmatecknare signs it, and a return with a särskild uppgift (INK3SUF) only an ensam firmatecknare may sign; on paper (SKV 2003) a behörig firmatecknare signs the first page.",
+      "The figures an ideell förening types into Skatteverket's e-tjänst Inkomstdeklaration 2, 3 och 4, by field code: INK3R (balance sheet from the closed books; income statement in two columns, enligt redovisningen from the books before the resultatavslut and som ska tas upp/dras av from the company's per-account treatment), INK3S (7.1/7.2, 7.5a and 7.9/7.10 computed, the rest entered) and INK3SUF (4.1, 4.2 and 4.5 from the exempt accounts of INK3R 6.1, 6.3 and 6.4, the rest entered; filed only when the company states the förening is allmännyttig). blanketter names the bilagor to file: an allmännyttig förening with only tax-exempt activity files the first page and INK3SUF alone, so INK3R and INK3S are left out of filing. firstPage is the first page every förening signs: 1.1/1.2 from INK3S 7.9/7.10, 1.3/1.4 (särskild löneskatt på pensionskostnader) from accounts 7410-7419 unless the company entered its own figure, 1.7-1.14 (fastighetsavgift, fastighetsskatt) and 1.15 (gåva; förnybar el in kWh in the 2025P4 edition) as entered. Overrides the company saved replace the computed figure. filing holds every field with a value. Field codes from the Skatteverket edition that covers the räkenskapsår's beskattningsperiod: 2025P4 (2025P4 to 2026P3) or 2026P4 (2026P4 to 2027P3); fieldTable names it. Read-only: nothing is filed and no SRU file exists. Only a person registered with Skatteverket or Bolagsverket as ensam firmatecknare can sign directly in the e-tjänst; a deklarationsombud passes the return on to Mina sidor, where the ombud or an ensam firmatecknare signs it, and a return with a särskild uppgift (INK3SUF) only an ensam firmatecknare may sign; on paper (SKV 2003) a behörig firmatecknare signs the first page.",
     useWhen: "Preparing or checking an ideell förening's INK3 after bokslut, or answering what goes in a ruta.",
     doNotUseFor:
       'Aktiebolag or ekonomisk förening (GET /reports/ink2), enskild firma (GET /reports/ne-bilaga), deciding whether the förening is allmännyttig (the company states it), or submitting anything to Skatteverket.',
@@ -394,6 +394,20 @@ export const reportsInk3 = defineOperation({
         .describe('The bilagor to file with the first page; filing holds only their fields.'),
       fields: z.array(Ink3FieldSchema),
       filing: z.record(z.string(), z.union([z.number(), z.string()])),
+      firstPage: z
+        .array(
+          z.object({
+            ruta: z.string().describe('The printed ruta on the first page, e.g. 1.3.'),
+            group: z.enum(['inkomstskatt', 'sarskild_loneskatt', 'fastighetsavgift', 'fastighetsskatt', 'skattereduktion']),
+            label: z.string().describe("Skatteverket's label, in Swedish."),
+            unit: z.enum(['kr', 'kWh']).describe('kWh only for 1.15 förnybar el (2025P4 edition).'),
+            value: z.number().nullable(),
+            computed: z.number().nullable(),
+            source: z.enum(['books', 'computed', 'input', 'override']),
+            overridable: z.boolean(),
+          }),
+        )
+        .describe('The first page (INK3M), keyed by ruta: it has no SRU field codes and is not in filing.'),
       accounts: z.array(
         z.object({
           accountNumber: z.string(),

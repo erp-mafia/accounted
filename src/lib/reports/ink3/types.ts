@@ -1,6 +1,8 @@
 import type { Ink3Blankett, Ink3Column, Ink3Datatyp } from './field-table'
+import type { Ink3FirstPageField } from './first-page'
 
 export type { Ink3Blankett, Ink3Column, Ink3Datatyp } from './field-table'
+export type { Ink3FirstPageField, Ink3FirstPageGroup } from './first-page'
 
 /**
  * How the company says an income or cost account relates to the taxable
@@ -110,6 +112,12 @@ export interface Ink3Underlag {
    * applies. The shape an SRU bilaga would serialise.
    */
   filing: Record<string, number | string>
+  /**
+   * The first page (INK3M): 1.1/1.2 from INK3S, 1.3/1.4 from the pension
+   * accounts, 1.7-1.15 as entered. Signed and sent with every INK3; it has
+   * no SRU field codes, so it is keyed by ruta and is not in filing.
+   */
+  firstPage: Ink3FirstPageField[]
   /** Income and cost accounts with a balance in the taxable column's rutor, for classification. */
   accounts: Ink3ClassifiableAccount[]
   totals: {
@@ -135,4 +143,6 @@ export interface Ink3Inputs {
   allmannyttig: boolean | null
   accountTreatments: Record<string, Ink3Treatment>
   fieldOverrides: Record<string, Ink3FieldValue>
+  /** The user's first-page figures by ruta (1.3, 1.4, 1.7-1.15); none when absent. */
+  firstPage?: Record<string, number>
 }

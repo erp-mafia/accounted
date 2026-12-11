@@ -200,6 +200,15 @@ describe('INK3S', () => {
     expect(loss.totals.taxableSurplus).toBe(-10_000)
   })
 
+  it('fills the first page: 1.1/1.2 follow 7.9/7.10, the rest waits for the user', () => {
+    const r = run({ inputs: { ...CLASSIFIED, firstPage: { '1.7': 9_287 } } })
+    const page = new Map(r.firstPage.map((f) => [f.ruta, f]))
+    expect(page.get('1.1')?.value).toBe(field(r, '8695').value)
+    expect(page.get('1.2')?.value).toBe(field(r, '8795').value)
+    expect(page.get('1.7')).toMatchObject({ value: 9_287, source: 'input' })
+    expect(r.filing).not.toHaveProperty('1.7')
+  })
+
   it('computes 7.5a from the periodiseringsfonder at the start of the year', () => {
     const fonder: ExistingFond[] = [
       { account_number: '2125', cohort_year: 2025, balance: 100_000, opening_balance: 100_000, must_return_this_year: false },
