@@ -467,6 +467,60 @@ describe('POST /api/invoices/recurring: text rows and billing period', () => {
     expect(status).toBe(400)
     expect(JSON.stringify(body)).toContain('Periodstart')
   })
+
+  describe('lines that periodiserar to the invoice period', () => {
+    beforeEach(() => reset())
+
+    const post = (extra: Record<string, unknown>, item: Record<string, unknown> = {}) =>
+      POST(
+        createMockRequest('/api/invoices/recurring', {
+          method: 'POST',
+          body: {
+            customer_id: CUSTOMER_ID,
+            name: 'Hyra',
+            day_of_month: 1,
+            items: [{ description: 'Hyra', quantity: 1, unit: 'mån', unit_price: 8000, accrue_to_period: true, ...item }],
+            ...extra,
+          },
+        }),
+        { params: Promise.resolve({}) },
+      )
+
+    it('stores the choice on the line', async () => {
+      const inserted = captureInserts()
+      enqueue({ data: { id: CUSTOMER_ID }, error: null })
+      enqueue({ data: { id: 's-1', name: 'Hyra' }, error: null })
+      enqueue({ data: null, error: null })
+      enqueue({ data: { id: 's-1', name: 'Hyra', items: [] }, error: null })
+      expect((await post({ period_start: '2027-01-01' })).status).toBe(201)
+      const rows = inserted['recurring_invoice_schedule_items'][0] as Array<Record<string, unknown>>
+      expect(rows[0]).toMatchObject({ accrue_to_period: true })
+    })
+
+    it('leaves the column out of a save no line asks for it in', async () => {
+      const inserted = captureInserts()
+      enqueue({ data: { id: CUSTOMER_ID }, error: null })
+      enqueue({ data: { id: 's-1', name: 'Hyra' }, error: null })
+      enqueue({ data: null, error: null })
+      enqueue({ data: { id: 's-1', name: 'Hyra', items: [] }, error: null })
+      expect((await post({}, { accrue_to_period: false })).status).toBe(201)
+      const rows = inserted['recurring_invoice_schedule_items'][0] as Array<Record<string, unknown>>
+      expect(rows[0]).not.toHaveProperty('accrue_to_period')
+    })
+
+    it('refuses one without a period_start, and one on a line with no positive amount', async () => {
+      const inserted = captureInserts()
+      const noPeriod = await parseJsonResponse<{ errors: Array<{ field: string }> }>(await post({}))
+      expect(noPeriod.status).toBe(400)
+      expect(noPeriod.body.errors.map((e) => e.field)).toEqual(['period_start'])
+      const rebate = await parseJsonResponse<{ errors: Array<{ field: string }> }>(
+        await post({ period_start: '2027-01-01' }, { unit_price: -500 }),
+      )
+      expect(rebate.status).toBe(400)
+      expect(rebate.body.errors.map((e) => e.field)).toEqual(['items.0.accrue_to_period'])
+      expect(inserted).toEqual({})
+    })
+  })
 })
 
 describe('POST /api/invoices/recurring: article links (accounted#52)', () => {

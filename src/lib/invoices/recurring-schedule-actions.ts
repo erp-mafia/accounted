@@ -15,8 +15,9 @@
  *     start_date is kept (the cron rolls a missed date forward on the grid)
  *     and a next_run_date rolls forward on its own grid, so the phase the
  *     person approved survives a slow approval;
- *   - period placeholders in the texts in effect need a period_start in
- *     effect (periodPlaceholderProblem);
+ *   - period placeholders in the texts in effect, and lines in effect with
+ *     accrue_to_period, need a period_start in effect
+ *     (periodPlaceholderProblem, accrualPeriodProblem);
  *   - a reactivation or a new day_of_month moves next_run_date to the next
  *     strictly future run, never today, so no edit sends an invoice the same
  *     hour; any other edit leaves it alone;
@@ -38,6 +39,7 @@ import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { roundOre } from '@/lib/money'
 import { applyRecurringScheduleUpdate } from './apply-recurring-schedule-update'
 import { periodPlaceholderProblem } from './recurring-placeholders'
+import { accrualPeriodProblem } from './recurring-accrual'
 import { runDateAfterEnd, runDateMatchesDayOfMonth } from './recurring-run-date'
 import {
   computeInitialRunDate,
@@ -143,6 +145,7 @@ export interface RecurringScheduleListed {
     vat_rate: number | null
     dimensions: Record<string, string>
     article_id: string | null
+    accrue_to_period: boolean
   }>
 }
 
@@ -171,6 +174,7 @@ function orderedItems(row: { items?: Array<Record<string, unknown>> | null }): R
       dimensions: (it.dimensions as Record<string, string> | null | undefined) ?? {},
       // '*' on the line join: article_id is absent until migration 20261101003800.
       article_id: (it.article_id as string | null | undefined) ?? null,
+      accrue_to_period: it.accrue_to_period === true,
     }))
 }
 
@@ -474,18 +478,29 @@ export async function updateRecurringSchedule(
     if (articles) return articles
   }
 
-  // Period placeholders in the texts that will be in effect need a
-  // period_start in effect: a change may touch the notes only.
+  // Period placeholders in the texts that will be in effect, and lines that
+  // will periodisera, need a period_start in effect: a change may touch the
+  // notes only.
+  const effectiveItems = items ?? current.items ?? []
+  const periodStart = fieldChanges.period_start !== undefined ? fieldChanges.period_start : current.period_start
   const periodProblem = periodPlaceholderProblem({
     notes: fieldChanges.notes !== undefined ? fieldChanges.notes : current.notes,
-    itemDescriptions: (items ?? current.items ?? []).map((item) => item.description as string | null | undefined),
-    periodStart: fieldChanges.period_start !== undefined ? fieldChanges.period_start : current.period_start,
+    itemDescriptions: effectiveItems.map((item) => item.description as string | null | undefined),
+    periodStart,
   })
   if (periodProblem) {
     return refused(
       'period_start',
       periodProblem,
       'The texts use {periodstart}, {periodslut} or {nästa periodstart} but no period_start is in effect: set period_start, or drop the placeholders.',
+    )
+  }
+  const accrualProblem = accrualPeriodProblem({ items: effectiveItems, periodStart })
+  if (accrualProblem) {
+    return refused(
+      'period_start',
+      accrualProblem,
+      'A line has accrue_to_period but no period_start is in effect: set period_start, or drop accrue_to_period.',
     )
   }
 

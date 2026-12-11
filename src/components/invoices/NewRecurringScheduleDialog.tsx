@@ -47,6 +47,14 @@ import {
   RECURRING_PLACEHOLDER_KEYS,
   mentionsPeriodPlaceholder,
 } from '@/lib/invoices/recurring-placeholders'
+import {
+  accrualPeriodProblem,
+  periodBeganBeforeInvoiceMonth,
+  recurringLineAccrual,
+} from '@/lib/invoices/recurring-accrual'
+import { getVatRules } from '@/lib/invoices/vat-rules'
+import { isZeroRatedInvoiceTreatment } from '@/lib/bookkeeping/invoice-line-vat-treatment'
+import { invoiceLineAccrualRefusals } from '@/lib/bookkeeping/accruals/line-eligibility'
 import UnitPicker from '@/components/invoices/UnitPicker'
 import ArticleCombobox from '@/components/invoices/ArticleCombobox'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
@@ -195,8 +203,13 @@ function NewRecurringScheduleForm({
         // The article the line was picked from; declared for the same reason
         // as dimensions (the save replaces every line).
         article_id: z.string().uuid().nullable().optional(),
+        accrue_to_period: z.boolean().optional(),
       })
       .superRefine((item, ctx) => {
+        // Mirrors the API: only a line with a positive amount can be deferred.
+        if (item.accrue_to_period && invoiceLineAccrualRefusals(item).length > 0) {
+          ctx.addIssue({ code: 'custom', path: ['accrue_to_period'], message: t('validation_accrue_positive') })
+        }
         // A text row is description-only (may be blank for a spacer).
         if (item.line_type === 'text') return
         if (item.description.trim().length === 0) {
@@ -248,6 +261,12 @@ function NewRecurringScheduleForm({
             code: z.ZodIssueCode.custom,
             path: ['period_start'],
             message: t('validation_period_placeholder_needs_start'),
+          })
+        } else if (accrualPeriodProblem({ items: data.items, periodStart: data.period_start })) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['period_start'],
+            message: t('validation_accrue_needs_start'),
           })
         }
         if (!ISO_DATE_RE.test(data.run_date)) return
@@ -339,6 +358,7 @@ function NewRecurringScheduleForm({
                     // the full item list back and would otherwise erase it.
                     dimensions: hasDimensionValues(it.dimensions) ? { ...it.dimensions } : undefined,
                     article_id: it.article_id ?? null,
+                    accrue_to_period: it.accrue_to_period ?? false,
                   }))
               : [{ line_type: 'product' as const, description: '', quantity: 1, unit: 'st', unit_price: 0, vat_rate: null }],
         }
@@ -430,6 +450,7 @@ function NewRecurringScheduleForm({
   const watchInterval = watch('interval_months')
   const watchRunDate = watch('run_date')
   const watchEndDate = watch('end_date')
+  const watchPeriodStart = watch('period_start')
   // The month (yyyy-mm) last picked in the date field. Create mode derives
   // the date from it rather than from the current date value, so typing
   // "25" one digit at a time cannot ratchet the month forward via day 2.
@@ -544,6 +565,38 @@ function NewRecurringScheduleForm({
   }
 
   const defaultDimsSummary = compactDims(defaultDims)
+
+  // --- Periodisering ---
+  // Offered where the run can do it (executeRecurringSchedule):
+  // faktureringsmetoden, and a customer invoiced without reverse charge or
+  // export. A line that already has it keeps the box when the customer no
+  // longer allows it, so it can be turned off.
+  const accrualUnavailable =
+    companySettings?.accounting_method === 'cash' ||
+    (!!selectedCustomer &&
+      isZeroRatedInvoiceTreatment(
+        getVatRules(
+          selectedCustomer.customer_type,
+          selectedCustomer.vat_number_validated,
+          selectedCustomer.country,
+          selectedCustomer.services_supplied_abroad,
+        ).treatment,
+      ))
+  const accrualOffered = !accrualUnavailable && companySettings?.accounting_method === 'accrual'
+
+  // What the box does to the next invoice, in one line.
+  function accrualHint(): string {
+    if (accrualUnavailable) return t('accrue_hint_unavailable')
+    if (!watchPeriodStart || !parseIsoDate(watchPeriodStart)) return t('accrue_hint_needs_start')
+    if (!parseIsoDate(watchRunDate)) return ''
+    if (periodBeganBeforeInvoiceMonth(watchPeriodStart, watchRunDate)) return t('accrue_hint_period_began')
+    const accrual = recurringLineAccrual(watchPeriodStart, watchInterval, watchRunDate)
+    if (!accrual) return t('accrue_hint_same_month')
+    return t('accrue_hint_period', {
+      start: formatDate(accrual.accrual_period_start),
+      end: formatDate(accrual.accrual_period_end),
+    })
+  }
 
   return (
     <form onSubmit={handleSubmit(onSubmit, onInvalidSubmit)} className="space-y-6">
@@ -945,6 +998,27 @@ function NewRecurringScheduleForm({
                   <TrashIcon className="h-4 w-4" />
                 </Button>
               </div>
+              {(accrualOffered || items[index]?.accrue_to_period) && (
+                <div className="col-span-12">
+                  <label className="flex min-h-11 items-center gap-2 text-sm sm:min-h-0">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4"
+                      {...register(`items.${index}.accrue_to_period`)}
+                    />
+                    {t('accrue_label')}
+                  </label>
+                  {errors.items?.[index]?.accrue_to_period ? (
+                    <p className="text-sm text-destructive mt-1">
+                      {errors.items[index].accrue_to_period?.message}
+                    </p>
+                  ) : (
+                    items[index]?.accrue_to_period && (
+                      <p className="text-xs text-muted-foreground mt-1">{accrualHint()}</p>
+                    )
+                  )}
+                </div>
+              )}
               {/* Per-item dims override: merged over the schedule default on
                   the revenue line this item books to. */}
               {dimensionsEnabled && isDimOpen(index) && (
