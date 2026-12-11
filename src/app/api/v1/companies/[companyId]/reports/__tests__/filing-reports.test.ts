@@ -56,6 +56,11 @@ const m = vi.hoisted(() => ({
 }))
 vi.mock('@/lib/reports/ink2/ink2-engine', () => ({ generateINK2Declaration: m.ink2 }))
 vi.mock('@/lib/reports/ne-bilaga/ne-engine', () => ({ generateNEDeclaration: m.ne }))
+// The confirmed sida 2 figures read the owner's inputs and the preview: none here.
+vi.mock('@/lib/bokslut/enskild-firma/ne-sida2-confirmed', () => ({
+  withConfirmedNeSida2: vi.fn(async (_supabase: unknown, _companyId: string, _periodId: string, declaration: unknown) => declaration),
+  neSida2Step: vi.fn(async (_ctx: unknown, _periodId: string, declaration: unknown) => declaration),
+}))
 vi.mock('@/lib/reports/periodisk-sammanstallning', async (orig) => ({
   ...(await orig<typeof import('@/lib/reports/periodisk-sammanstallning')>()),
   generatePeriodiskSammanstallning: m.ps,
@@ -378,7 +383,9 @@ describe('GET /reports/ne-bilaga and /reports/ne-bilaga/sru', () => {
     expect(endpoint!.summary).toContain('Inkomstdeklaration 1')
     expect(endpoint!.summary).not.toContain('upload')
     expect(endpoint!.description).toContain('It is not the whole NE')
-    expect(endpoint!.description).toContain('R15-R48')
+    // The file carries the sida 2 figures after R29 the owner confirmed; R15-R28 and R44-R48 stay the owner's.
+    expect(endpoint!.description).toContain('R30-R43')
+    expect(endpoint!.description).toContain('R15-R28, and R44-R48')
     expect(endpoint!.doNotUseFor).toContain('Filöverföring')
     expect(endpoint!.pitfalls.some((p) => p.startsWith('Do not send these files through Skatteverket\'s e-tjänst Filöverföring'))).toBe(true)
   })

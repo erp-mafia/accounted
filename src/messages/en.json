@@ -16536,6 +16536,11 @@
     "dates": "{start} to {end}"
   },
   "efDeclaration": {
+    "sida2_file_header": "In the SRU file",
+    "sida2_confirm": "Confirm",
+    "sida2_confirmed": "Confirmed",
+    "sida2_moved": "Changed since you confirmed",
+    "sida2_file_note": "The amounts after R29 that you have confirmed go into the SRU file as long as they do not change. You fill in the rest of page 2 in the e-service after the import.",
     "pension_premiums_label": "Own pension premiums or payments to a pensionssparkonto in the business (R38)",
     "pension_premiums_help": "Booked as an eget uttag. Also goes to Inkomstdeklaration 1 point 10.6. Not for passive business.",
     "carried_from": "These figures come from the declaration for {year}. Check them and fill in this year's own figures, such as the egenavgifter on the slutskattebesked (R41) and the kapitalunderlag.",

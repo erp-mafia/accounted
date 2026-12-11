@@ -16536,6 +16536,11 @@
     "dates": "{start} till {end}"
   },
   "efDeclaration": {
+    "sida2_file_header": "I SRU-filen",
+    "sida2_confirm": "Bekräfta",
+    "sida2_confirmed": "Bekräftad",
+    "sida2_moved": "Ändrad sedan du bekräftade",
+    "sida2_file_note": "Beloppen efter R29 som du har bekräftat kommer med i SRU-filen så länge de inte ändras. Resten av sidan 2 fyller du i e-tjänsten efter importen.",
     "pension_premiums_label": "Egna pensionspremier eller inbetalning på pensionssparkonto i näringsverksamheten (R38)",
     "pension_premiums_help": "Bokförs som eget uttag. Förs även till Inkomstdeklaration 1 punkt 10.6. Inte vid passiv näringsverksamhet.",
     "carried_from": "Uppgifterna är hämtade från deklarationen för {year}. Kontrollera dem och fyll i det som är årets eget, till exempel egenavgifterna på slutskattebeskedet (R41) och kapitalunderlaget.",

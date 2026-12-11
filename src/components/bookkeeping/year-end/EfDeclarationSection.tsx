@@ -20,6 +20,7 @@ import { roundOre } from '@/lib/money'
 import { isFiscalYear } from '@/lib/invariants/fiscal-year'
 import type { EgenavgiftCategory } from '@/lib/bokslut/enskild-firma/egenavgifter-calculator'
 import type { NeDeclarationInputs } from '@/lib/bokslut/enskild-firma/declaration-inputs'
+import { NE_SIDA2_FIELD_CODES, type NeSida2Ruta } from '@/lib/reports/ne-bilaga/sida2-fields'
 import { EF_NE_BOOKED_ROWS, EF_NE_PENSION_ROWS, type EfDeclarationItem, type EfNeRutor, type EfOvrigUppgift } from '@/lib/bokslut/enskild-firma/types'
 import type { EfFondState } from '@/lib/bokslut/enskild-firma/periodiseringsfond-ef'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
@@ -47,6 +48,8 @@ interface EfOverrideInputs {
   expansionsfondChange: string
   /** NE R38, the owner's own pension savings. */
   pensionPremiums: string
+  /** The sida 2 figures after R29 the owner confirmed for the SRU file, by ruta. */
+  confirmedSida2: Partial<Record<NeSida2Ruta, number>>
 }
 
 interface EfPreviewResponse {
@@ -78,6 +81,7 @@ const DEFAULT_OVERRIDES: EfOverrideInputs = {
   expansionsfondBalance: '',
   expansionsfondChange: '',
   pensionPremiums: '',
+  confirmedSida2: {},
 }
 
 /**
@@ -258,6 +262,32 @@ export function EfDeclarationSection({
   const inputWarnings = preview?.inputWarnings ?? []
   const rutor = preview?.rutor
   const ovrigaUppgifter = preview?.ovrigaUppgifter ?? []
+
+  /**
+   * Whether a sida 2 figure after R29 goes into the SRU file: only once the
+   * owner confirms the figure shown, and only while it stays that figure
+   * (lib/bokslut/enskild-firma/ne-sida2-confirmed.ts). Saved with the inputs.
+   */
+  function sida2FileCell(ruta: keyof EfNeRutor) {
+    if (!rutor || !(ruta in NE_SIDA2_FIELD_CODES) || rutor[ruta] === 0) return null
+    const key = ruta as NeSida2Ruta
+    const confirmed = overrides.confirmedSida2[key]
+    if (confirmed === rutor[ruta]) return t('sida2_confirmed')
+    const amount = rutor[ruta]
+    return (
+      <span className="inline-flex items-center gap-2">
+        {confirmed !== undefined && <span className="text-xs text-muted-foreground">{t('sida2_moved')}</span>}
+        <Button
+          type="button"
+          size="toolbar"
+          variant="outline"
+          onClick={() => setOverrides((prev) => ({ ...prev, confirmedSida2: { ...prev.confirmedSida2, [key]: amount } }))}
+        >
+          {t('sida2_confirm')}
+        </Button>
+      </span>
+    )
+  }
   const previewWarnings = preview?.warnings ?? []
   const noPostedEntries = preview ? preview.postedEntryCount === 0 : false
 
@@ -524,6 +554,7 @@ export function EfDeclarationSection({
             <p className="text-sm text-muted-foreground">
               Beloppen att fylla i, i blankettens ordning. Summarutorna visas alltid, övriga när de inte är 0.
             </p>
+            <p className="text-sm text-muted-foreground">{t('sida2_file_note')}</p>
           </CardHeader>
           <CardContent className="space-y-4">
             <Table>
@@ -532,6 +563,7 @@ export function EfDeclarationSection({
                   <TableHead className="w-16">Ruta</TableHead>
                   <TableHead>Uppgift</TableHead>
                   <TableHead className="text-right">Belopp</TableHead>
+                  <TableHead className="text-right">{t('sida2_file_header')}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -540,6 +572,7 @@ export function EfDeclarationSection({
                     <TableCell className="text-sm tabular-nums">{row.ruta}</TableCell>
                     <TableCell className={`text-sm ${row.sum ? 'font-medium' : ''}`}>{row.label}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatRowAmount(rutor[row.ruta])}</TableCell>
+                    <TableCell className="text-right text-sm">{sida2FileCell(row.ruta)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -650,6 +683,7 @@ function toInputs(o: EfOverrideInputs): NeDeclarationInputs {
     ;(inputs as Record<string, number>)[key] = value
   }
   if (fonder.length > 0) inputs.pfondExistingFonder = fonder.slice(0, 10)
+  if (Object.keys(o.confirmedSida2).length > 0) inputs.confirmedSida2 = o.confirmedSida2
   return inputs
 }
 
@@ -668,6 +702,7 @@ function fromInputs(i: NeDeclarationInputs): EfOverrideInputs {
     expansionsfondBalance: text(i.expansionsfondExistingBalance),
     expansionsfondChange: text(i.expansionsfondDesiredChange),
     pensionPremiums: text(i.pensionPremiums),
+    confirmedSida2: i.confirmedSida2 ?? {},
   }
 }
 

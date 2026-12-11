@@ -27,6 +27,11 @@ const generateMock = vi.fn()
 vi.mock('@/lib/reports/ne-bilaga/ne-engine', () => ({
   generateNEDeclaration: (...args: unknown[]) => generateMock(...args),
 }))
+// The confirmed sida 2 figures read the owner's inputs and the preview: none here.
+vi.mock('@/lib/bokslut/enskild-firma/ne-sida2-confirmed', () => ({
+  withConfirmedNeSida2: vi.fn(async (_supabase: unknown, _companyId: string, _periodId: string, declaration: unknown) => declaration),
+  neSida2Step: vi.fn(async (_ctx: unknown, _periodId: string, declaration: unknown) => declaration),
+}))
 
 import { GET } from '../route'
 

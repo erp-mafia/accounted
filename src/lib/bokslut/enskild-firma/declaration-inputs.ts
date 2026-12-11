@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
+import { NE_SIDA2_RUTOR, type NeSida2Ruta } from '@/lib/reports/ne-bilaga/sida2-fields'
 import { filesIncomeReturn, resolveCompanyEntityType } from '@/lib/company/entity-type'
 import {
   computeEfDeclarationPreview,
@@ -41,6 +42,13 @@ export const NeDeclarationInputsSchema = z
     expansionsfondDesiredChange: z.number().finite().optional(),
     /** NE R38, the owner's own pension savings: this year's figure, never carried. */
     pensionPremiums: z.number().finite().nonnegative().optional(),
+    /**
+     * The sida 2 figures after R29 the owner confirmed for the SRU file, by
+     * ruta, whole kronor as the preview showed them: this year's own, never
+     * carried. The file carries one only while it still equals the preview
+     * (ne-sida2-confirmed.ts).
+     */
+    confirmedSida2: z.partialRecord(z.enum(NE_SIDA2_RUTOR as [NeSida2Ruta, ...NeSida2Ruta[]]), z.number().int()).optional(),
   })
   .strict()
 
