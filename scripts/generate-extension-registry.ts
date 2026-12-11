@@ -150,7 +150,7 @@ function generateWorkspaceMap(manifests: Manifest[]): string {
   ].join('\n')
 }
 
-function generateSectorDefinitions(manifests: Manifest[]): string {
+export function generateSectorDefinitions(manifests: Manifest[]): string {
   // Group by sector
   const bySector = new Map<string, Manifest[]>()
   for (const m of manifests) {
@@ -174,6 +174,7 @@ function generateSectorDefinitions(manifests: Manifest[]): string {
       }
       if (m.definition.readsCoreTables) def.readsCoreTables = m.definition.readsCoreTables
       if (m.definition.hasOwnData) def.hasOwnData = m.definition.hasOwnData
+      if (m.workspace) def.hasWorkspace = true
       if (m.definition.quickAction) def.quickAction = m.definition.quickAction
       if (m.definition.subscriptionNotice) def.subscriptionNotice = m.definition.subscriptionNotice
       return `    ${JSON.stringify(def, null, 6).split('\n').join('\n    ')},`
