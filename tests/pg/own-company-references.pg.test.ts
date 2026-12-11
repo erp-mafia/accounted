@@ -56,12 +56,12 @@ const ROW: Record<string, (own: Company) => Row> = {
   }),
 }
 
-/** Each key: the column, and the record it names as one company holds it. */
-const KEYS: Array<[table: string, column: string, named: (own: Company) => string]> = [
-  ['invoices', 'customer_id', (own) => own.customerId],
-  ['supplier_invoices', 'supplier_id', (own) => own.supplierId],
-  ['accrual_schedule_installments', 'schedule_id', (own) => own.accrualScheduleId],
-  ['depreciation_schedules', 'asset_id', (own) => own.assetId],
+/** Each key: what it points at, what becomes of the row when that is removed, and the record as one company holds it. */
+const KEYS: Array<[table: string, column: string, parent: string, onDelete: string, named: (own: Company) => string]> = [
+  ['invoices', 'customer_id', 'customers', 'SET NULL (customer_id)', (own) => own.customerId],
+  ['supplier_invoices', 'supplier_id', 'suppliers', 'RESTRICT', (own) => own.supplierId],
+  ['accrual_schedule_installments', 'schedule_id', 'accrual_schedules', 'CASCADE', (own) => own.accrualScheduleId],
+  ['depreciation_schedules', 'asset_id', 'assets', 'CASCADE', (own) => own.assetId],
 ]
 
 /** Inserts one row and answers its id. */
@@ -139,7 +139,7 @@ beforeAll(async () => {
   second = await seed()
 })
 
-describe.each(KEYS)("%s.%s names its own company's (pg)", (table, column, named) => {
+describe.each(KEYS)("%s.%s names its own company's (pg)", (table, column, parent, onDelete, named) => {
   const refused = { code: '23503', constraint: `${table}_${column}_fkey` }
   /** A row of `own`'s, its column naming what `holder` holds. */
   const rowOf = (own: Company, holder: Company): Row => ({ ...ROW[table](own), [column]: named(holder) })
@@ -173,18 +173,21 @@ describe.each(KEYS)("%s.%s names its own company's (pg)", (table, column, named)
     ).rejects.toMatchObject(refused)
   })
 
+  // As the catalog writes it: one key, its ON DELETE, and no NOT VALID at the end.
   it('has one key for it, validated, that holds the company too', async () => {
-    const { rows } = await getPool().query<{ name: string; columns: string[]; validated: boolean }>(
-      `SELECT fk.conname AS name,
-              array(SELECT a.attname::text FROM unnest(fk.conkey) WITH ORDINALITY k(attnum, n)
-                      JOIN pg_attribute a ON a.attrelid = fk.conrelid AND a.attnum = k.attnum ORDER BY k.n) AS columns,
-              fk.convalidated AS validated
+    const { rows } = await getPool().query<{ name: string; definition: string }>(
+      `SELECT fk.conname AS name, pg_get_constraintdef(fk.oid) AS definition
          FROM pg_constraint fk
          JOIN pg_attribute link ON link.attrelid = fk.conrelid AND link.attnum = ANY (fk.conkey)
         WHERE fk.contype = 'f' AND fk.conrelid = $1::regclass AND link.attname = $2`,
       [`public.${table}`, column],
     )
-    expect(rows).toEqual([{ name: refused.constraint, columns: [column, 'company_id'], validated: true }])
+    expect(rows).toEqual([
+      {
+        name: refused.constraint,
+        definition: `FOREIGN KEY (${column}, company_id) REFERENCES ${parent}(id, company_id) ON DELETE ${onDelete}`,
+      },
+    ])
   })
 })
 

@@ -13,15 +13,28 @@
 --
 -- The key is added NOT VALID, so this migration scans nothing: new rows are
 -- checked at once, and 20261211062200 validates the existing ones in its own
--- transaction. Dropping a key locks both its tables for a moment, and these
--- two are read by every page: a migration of their own, so that they wait for
--- no other table's lock, and lock_timeout fails the migration job instead of
--- queueing reads and writes behind a long transaction. The drop comes first:
--- it takes invoices, then customers, the order in which an invoice is read
--- and saved.
+-- transaction.
+--
+-- Replacing a key locks both its tables for a moment, and nearly every page
+-- reads these two: they have a migration of their own, and both locks are
+-- taken before the first change. Each is waited for half a second at most,
+-- which is shorter than the wait after which Postgres looks for a deadlock:
+-- when one of the tables is taken, the migration lets go of both and tries
+-- again a second later, so that no request waits long behind it.
 DO $$
 BEGIN
-  PERFORM set_config('lock_timeout', '5s', true);
+  PERFORM set_config('lock_timeout', '500ms', true);
+  FOR attempt IN 1..20 LOOP
+    BEGIN
+      LOCK TABLE public.invoices, public.customers IN ACCESS EXCLUSIVE MODE;
+      EXIT;
+    EXCEPTION WHEN lock_not_available THEN
+      IF attempt = 20 THEN
+        RAISE;
+      END IF;
+      PERFORM pg_sleep(1);
+    END;
+  END LOOP;
 
   ALTER TABLE public.invoices
     DROP CONSTRAINT invoices_customer_id_fkey;

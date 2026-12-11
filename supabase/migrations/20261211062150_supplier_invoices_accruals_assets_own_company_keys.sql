@@ -3,14 +3,27 @@
 -- depreciation an asset of that company.
 -- pg-test: tests/pg/own-company-references.pg.test.ts
 --
--- The same key as an invoice's on its customer (20261211062140), for the same
--- reasons and in the same order: the same name and ON DELETE action as the
--- key it replaces, added NOT VALID and validated in 20261211062200. What the
--- keys point at is built (20261211062120, 20261211062130), so attaching it
--- reads no rows.
+-- The same key as an invoice's on its customer, and made the same way
+-- (20261211062140): the same name and ON DELETE action as the key it
+-- replaces, added NOT VALID and validated in 20261211062200, with every lock
+-- taken before the first change. What the keys point at is built
+-- (20261211062120, 20261211062130), so attaching it reads no rows.
 DO $$
 BEGIN
-  PERFORM set_config('lock_timeout', '5s', true);
+  PERFORM set_config('lock_timeout', '500ms', true);
+  FOR attempt IN 1..20 LOOP
+    BEGIN
+      LOCK TABLE public.supplier_invoices, public.suppliers,
+        public.accrual_schedule_installments, public.accrual_schedules,
+        public.depreciation_schedules, public.assets IN ACCESS EXCLUSIVE MODE;
+      EXIT;
+    EXCEPTION WHEN lock_not_available THEN
+      IF attempt = 20 THEN
+        RAISE;
+      END IF;
+      PERFORM pg_sleep(1);
+    END;
+  END LOOP;
 
   -- The supplier of a supplier invoice.
   ALTER TABLE public.supplier_invoices
