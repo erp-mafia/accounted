@@ -17,6 +17,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { stockholmWallTimeToUtc, todayIsoStockholm } from '@/lib/dates/iso'
 import { consentCovers, readOpenConsents } from '@/lib/usage/consent'
 import { billedUsageKinds, unitPriceOreFor, USAGE_PRICES } from '@/lib/usage/kinds'
+import { readCompanyPays } from '@/lib/usage/paying'
 
 export type PeppolAccessStatus = 'requested' | 'enabled' | 'disabled'
 
@@ -161,16 +162,21 @@ export function peppolConnectionState(
 
 /**
  * The row with the cap that holds this month. The standard cap, what a month
- * includes, stops nothing once the charge for more is open for the company
- * (usage_consents): the usage stop (lib/usage/gate.ts) passes the sends above
- * it and the monthly close bills them. A cap the operators set to anything
- * else holds whether the charge is open or not.
+ * includes, stops nothing once the charge for more is open for a company with
+ * a payer (usage_consents): the usage stop (lib/usage/gate.ts) passes the
+ * sends above it and the monthly close bills them. A cap the operators set to
+ * anything else holds whether the charge is open or not; to stop at the
+ * included amount again they close the charge.
  */
-async function withMonthlyCap(service: SupabaseClient, row: PeppolAccessRow): Promise<PeppolAccessRow> {
+export async function withMonthlyCap<T extends Pick<PeppolAccessRow, 'company_id' | 'max_sends' | 'included_in_plan'>>(
+  service: SupabaseClient,
+  row: T,
+): Promise<T> {
   if (row.max_sends !== USAGE_PRICES.peppol_send.includedPerMonth || !billedUsageKinds().has('peppol_send')) return row
   const price = unitPriceOreFor('peppol_send', { peppolInPlan: peppolIncludedInPlan(row) })
   const consent = (await readOpenConsents(service, row.company_id)).get('peppol_send')
-  return consentCovers(consent, 'peppol_send', price) ? { ...row, max_sends: null } : row
+  if (!consentCovers(consent, 'peppol_send', price)) return row
+  return (await readCompanyPays(service, row.company_id)) ? { ...row, max_sends: null } : row
 }
 
 export async function getPeppolAccessSummary(args: {

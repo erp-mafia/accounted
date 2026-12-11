@@ -94,12 +94,13 @@ describe('the standard monthly cap once the charge for more is open', () => {
     data: [{ company_id: 'company-1', kind: 'peppol_send', unit_price_ore: unitPriceOre, included: 10, accepted_by: 'user-0', accepted_at: '2026-12-01T08:00:00Z' }],
     error: null,
   })
-  /** Ten sent this month by a company with the cap and open charges given, in the order they are read. */
-  function tenSent(overrides: Partial<PeppolAccessRow>, consents: { data: unknown[]; error: null }) {
+  /** Ten sent this month by a company with the cap, open charges and subscription given, in the order they are read. */
+  function tenSent(overrides: Partial<PeppolAccessRow>, consents: { data: unknown[]; error: null }, subscription: 'active' | 'past_due' = 'active') {
     enqueue({ data: row(overrides), error: null })
     enqueue({ data: null, error: null, count: 10 })
     enqueue({ data: null, error: null, count: 0 })
     enqueue(consents)
+    enqueue({ data: { status: subscription, stripe_customer_id: 'cus_1', stripe_subscription_id: 'sub_1' }, error: null })
   }
   const check = () => checkPeppolSendPermission({ service, companyId: 'company-1' })
 
@@ -146,11 +147,18 @@ describe('the standard monthly cap once the charge for more is open', () => {
     expect(await check()).toMatchObject({ ok: false, code: 'PEPPOL_SEND_LIMIT_REACHED' })
   })
 
+  it('still stops a company nobody pays for, so a bulk send emails instead of planning a refused e-invoice', async () => {
+    tenSent({ max_sends: PEPPOL_MONTHLY_SENDS }, consent(100), 'past_due')
+    expect(await check()).toMatchObject({ ok: false, code: 'PEPPOL_SEND_LIMIT_REACHED', summary: { remaining_sends: 0 } })
+  })
+
   it('holds a cap the operators set to something else, open charge or not', async () => {
     for (const cap of [0, 5]) {
-      reset()
-      tenSent({ max_sends: cap }, consent(100))
-      expect(await check()).toMatchObject({ ok: false, code: 'PEPPOL_SEND_LIMIT_REACHED', summary: { max_sends: cap } })
+      for (const consents of [consent(100), { data: [], error: null }]) {
+        reset()
+        tenSent({ max_sends: cap }, consents)
+        expect(await check()).toMatchObject({ ok: false, code: 'PEPPOL_SEND_LIMIT_REACHED', summary: { max_sends: cap } })
+      }
     }
   })
 })

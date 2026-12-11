@@ -5368,7 +5368,7 @@
     "upgrade_link": "Choose a plan",
     "request_failed_title": "Could not switch on Peppol",
     "sends_used": "{used} of {max} sends used this month",
-    "sends_unlimited": "{used} sends this month, no limit",
+    "sends_unlimited": "{used} sends this month",
     "request_receiving_label": "We also want to receive e-invoices via Peppol",
     "access_enabled_receiving": "Enabled for sending and receiving e-invoices.",
     "access_enabled_send_only": "Enabled for sending e-invoices. Switch on receiving below if you also want to receive.",

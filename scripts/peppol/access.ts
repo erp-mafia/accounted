@@ -4,7 +4,8 @@
  *   npx tsx --env-file=.env.local scripts/peppol/access.ts list
  *       Open requests first, then every company with a row (status, monthly cap, sends this month).
  *   npx tsx --env-file=.env.local scripts/peppol/access.ts enable <company_id|orgnr> [--max-sends N] [--receive] [--included-in-plan|--addon] [--by you@example.com] [--note "..."]
- *       Grants sending (capped at N transmissions per calendar month, omit for no cap) and, with
+ *       Grants sending (capped at N transmissions per calendar month, omit for no cap; N at what
+ *       a month includes does not hold while the charge for more is open and is refused then) and, with
  *       --receive, the right to publish the company's identifier (one contracted
  *       tenant slot). --included-in-plan makes Peppol part of the company's plan,
  *       --addon makes it the add-on (usage kind peppol_addon); omitted, a new row
@@ -28,6 +29,8 @@ import {
   setPeppolAccess,
 } from '@/lib/invoices/peppol-access'
 import { setCompanyPeppolGln } from '@/lib/invoices/peppol-gln'
+import { readOpenConsents } from '@/lib/usage/consent'
+import { USAGE_PRICES } from '@/lib/usage/kinds'
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
 const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY
@@ -103,6 +106,9 @@ async function main(): Promise<void> {
       const maxSendsRaw = flag('max-sends')
       const maxSends = maxSendsRaw === null ? undefined : (maxSendsRaw === '' || maxSendsRaw === 'none' ? null : Number.parseInt(maxSendsRaw, 10))
       if (maxSends !== undefined && maxSends !== null && !Number.isFinite(maxSends)) throw new Error('--max-sends expects a number or "none"')
+      if (maxSends === USAGE_PRICES.peppol_send.includedPerMonth && (await readOpenConsents(service, companyId)).has('peppol_send')) {
+        throw new Error(`--max-sends ${maxSends} would not stop this company: its charge for more is open. Close it (usage_consents.revoked_at) to stop at ${maxSends}.`)
+      }
       const row = await setPeppolAccess({
         service,
         companyId,
