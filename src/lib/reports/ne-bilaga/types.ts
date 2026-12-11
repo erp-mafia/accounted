@@ -1,4 +1,5 @@
 import type { EntityType } from '@/types'
+import type { NeSida2Ruta } from './sida2-fields'
 
 // NE-bilaga rutor (NE appendix boxes). Which BAS accounts feed each one:
 // NE_ACCOUNT_RANGES in ne-engine.ts (BAS kopplingstabell NE_EJ_K1).
@@ -140,6 +141,10 @@ export interface NEDeclaration {
     items: Array<{ accountNumber: string | null; description: string; amount: number }>
     total: number
   }>
+  // Sida 2 after R29 as the owner confirmed it in the year-end step, only the
+  // figures still equal to what the preview gives (lib/bokslut/enskild-firma/
+  // ne-sida2-confirmed.ts); absent or empty: none, and the file stops at R14.
+  sida2Confirmed?: Array<{ ruta: NeSida2Ruta; amount: number }>
   // Company info for SRU (orgNumber for enskild firma is the owner's personnummer)
   companyInfo: {
     companyName: string

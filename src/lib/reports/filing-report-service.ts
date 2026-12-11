@@ -188,23 +188,37 @@ export async function getInk2SruFile(ctx: OperationContext, periodId: string): P
 // NE-bilaga (enskild firma)
 // ─────────────────────────────────────────────────────────────────
 
+/**
+ * A step a door adds to the NE declaration before it is answered or filed:
+ * the year-end block's confirmed sida 2 figures (lib/bokslut/enskild-firma/
+ * ne-sida2-confirmed.ts, neSida2Step). Passed in, so this kernel module never
+ * imports the block (lib/modules/README.md).
+ */
+export type NeDeclarationStep = (ctx: OperationContext, periodId: string, declaration: NEDeclaration) => Promise<NEDeclaration>
+
 export async function getNeDeclaration(
   ctx: OperationContext,
   periodId: string,
+  step?: NeDeclarationStep,
 ): Promise<OperationOutcome<NEDeclaration>> {
   const period = await loadReportPeriod(ctx, periodId)
   if (!period.ok) return period
   try {
     if (filesIncomeReturn(await companyEntityType(ctx)) !== 'NE') return { ok: false, code: 'TAX_DECL_NE_WRONG_LEGAL_FORM' }
-    return { ok: true, data: await generateNEDeclaration(ctx.supabase, ctx.companyId, periodId) }
+    const declaration = await generateNEDeclaration(ctx.supabase, ctx.companyId, periodId)
+    return { ok: true, data: step ? await step(ctx, periodId, declaration) : declaration }
   } catch (err) {
     return declarationFailure(ctx, err, 'ne-bilaga')
   }
 }
 
 /** The NE SRU zip. Built from the UNMASKED declaration: the file is the filing. */
-export async function getNeSruFile(ctx: OperationContext, periodId: string): Promise<OperationOutcome<ReportFile>> {
-  const declaration = await getNeDeclaration(ctx, periodId)
+export async function getNeSruFile(
+  ctx: OperationContext,
+  periodId: string,
+  step?: NeDeclarationStep,
+): Promise<OperationOutcome<ReportFile>> {
+  const declaration = await getNeDeclaration(ctx, periodId, step)
   if (!declaration.ok || declaration.dryRun) return declaration as Failure
   try {
     const bytes = await buildSruZip(generateNESRUSubmission(declaration.data))

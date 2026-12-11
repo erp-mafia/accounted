@@ -312,3 +312,29 @@ describe('NE-bilaga SRU: balansräkning and R12', () => {
     expect(generateNESRUSubmission(makeDeclaration({ rutor: { R1: 0, R4: 0, R5: 0, R6: 0, R8: 0, R10: 0, R11: 0 } })).blanketterSru).not.toContain('#UPPGIFT 7600')
   })
 })
+
+describe('NE sida 2 after R29: only the figures the owner confirmed', () => {
+  it('writes them after R14 in the form order, each with its fält code, and leaves 0 out', () => {
+    const declaration: NEDeclaration = {
+      ...makeDeclaration({ sida2: { R13: 500 } }),
+      sida2Confirmed: [
+        { ruta: 'R43', amount: 25_000 },
+        { ruta: 'R34', amount: 20_000 },
+        { ruta: 'R30', amount: 0 },
+      ],
+    }
+    const { blanketterSru } = generateNESRUSubmission(declaration)
+    const lines = blanketterSru.split(/\r?\n/)
+    const r13At = lines.findIndex((line) => line.startsWith('#UPPGIFT 7601 '))
+    expect(lines.slice(r13At + 1, r13At + 3)).toEqual(['#UPPGIFT 7709 20000', '#UPPGIFT 7714 25000'])
+    expect(blanketterSru).not.toContain('#UPPGIFT 7708')
+    expect(validateNeBlanketterSru(blanketterSru).isValid).toBe(true)
+  })
+
+  it('writes nothing after R14 without confirmations', () => {
+    const { blanketterSru } = generateNESRUSubmission(makeDeclaration())
+    for (const code of ['7708', '7607', '7608', '7709', '7710', '7609', '7711', '7712', '7610', '7713', '7714']) {
+      expect(blanketterSru).not.toContain(`#UPPGIFT ${code} `)
+    }
+  })
+})

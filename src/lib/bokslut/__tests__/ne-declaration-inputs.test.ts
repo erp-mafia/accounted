@@ -137,3 +137,11 @@ describe('loadNeDeclarationInputs', () => {
     ).rejects.toBeInstanceOf(EfDeclarationNotApplicableError)
   })
 })
+
+describe('NeDeclarationInputsSchema: confirmed sida 2 figures', () => {
+  it('takes whole kronor by sida 2 ruta after R29, and refuses another ruta', () => {
+    expect(NeDeclarationInputsSchema.safeParse({ confirmedSida2: { R43: 25_000, R41: -100 } }).success).toBe(true)
+    expect(NeDeclarationInputsSchema.safeParse({ confirmedSida2: { R33: 1 } }).success).toBe(false)
+    expect(NeDeclarationInputsSchema.safeParse({ confirmedSida2: { R43: 10.5 } }).success).toBe(false)
+  })
+})

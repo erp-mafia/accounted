@@ -51,6 +51,8 @@ function asDocumented<O>(outcome: OperationOutcome<unknown>): OperationOutcome<O
  * are a large graph nobody else on those paths needs.
  */
 const reports = () => import('@/lib/reports/filing-report-service')
+// The year-end block's confirmed NE sida 2 figures, a step the NE door adds (filing-report-service NeDeclarationStep).
+const neSida2 = () => import('@/lib/bokslut/enskild-firma/ne-sida2-confirmed')
 const kpi = () => import('@/lib/reports/kpi-report')
 
 /*
@@ -291,7 +293,8 @@ export const reportsNeBilaga = defineOperation({
     keywords: ['ne-bilaga', 'ne bilaga', 'enskild firma deklaration', 'näringsverksamhet', 'sru'],
   },
   run: async (ctx, { period_id }) => {
-    const outcome = await (await reports()).getNeDeclaration(ctx, period_id)
+    // With the sida 2 figures the owner confirmed and that still hold.
+    const outcome = await (await reports()).getNeDeclaration(ctx, period_id, (await neSida2()).neSida2Step)
     if (!outcome.ok || outcome.dryRun) return asDocumented(outcome)
     const declaration = outcome.data
     const pnr = declaration.companyInfo.orgNumber
