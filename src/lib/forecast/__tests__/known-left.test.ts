@@ -297,7 +297,7 @@ describe('loadLeftAfterKnownPayments', () => {
     expect(loaders.loadReceivablesReport).not.toHaveBeenCalled()
     expect(loaders.loadRecurringSchedules).not.toHaveBeenCalled()
     expect(loaders.loadOpenForecastRows).not.toHaveBeenCalled()
-    expect(loaders.loadTaxInputs).toHaveBeenCalledWith(supabase, 'company-1', WINDOW, { endedVatOnly: true })
+    expect(loaders.loadTaxInputs).toHaveBeenCalledWith(supabase, 'company-1', WINDOW, expect.any(Function), { endedVatOnly: true })
     expect(loaders.loadSalaryInputs).toHaveBeenCalledWith(supabase, 'company-1', WINDOW)
   })
 
