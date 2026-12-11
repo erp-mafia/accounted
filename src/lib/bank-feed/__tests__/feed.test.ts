@@ -261,6 +261,23 @@ describe('runOpenPaymentsSync', () => {
     expect(mocks.emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'transaction.synced' }))
   })
 
+  it('stores a balance with the day the bank gave for it, and says nothing about the day when no balance was read', async () => {
+    const synced = { imported: 0, duplicates: 1, errors: 0, transactionIds: [], requestedFromDate: '2026-10-05', historyNarrowed: false, truncated: false }
+    const read = { balance: 1000, balance_updated_at: '2026-10-12T10:00:00.000Z', balance_reference: { date: '2026-10-11', type: 'closingBooked' } }
+    mocks.syncAccount.mockImplementationOnce(async (_client: unknown, input: { account: object }) => {
+      Object.assign(input.account, read)
+      return synced
+    })
+    const { supabase } = stub({ bank_connections: [{ data: row(), error: null }], company_members: [{ data: { role: 'member' }, error: null }], sie_imports: [{ data: null, error: null }], transactions: [{ data: [], error: null }] })
+    expect(await run(supabase)).toMatchObject({ ok: true })
+    expect(mocks.persistResult).toHaveBeenLastCalledWith(supabase, expect.objectContaining({ accounts: [{ uid: 'A', ...read }] }))
+
+    mocks.syncAccount.mockResolvedValueOnce(synced)
+    const { supabase: next } = stub({ bank_connections: [{ data: row(), error: null }], company_members: [{ data: { role: 'member' }, error: null }], sie_imports: [{ data: null, error: null }], transactions: [{ data: [], error: null }] })
+    expect(await run(next)).toMatchObject({ ok: true })
+    expect(mocks.persistResult).toHaveBeenLastCalledWith(next, expect.objectContaining({ accounts: [{ uid: 'A' }] }))
+  })
+
   it('announces a first import of thousands of rows in chunked reads, and logs a failed read instead of swallowing it', async () => {
     const many = Array.from({ length: 1500 }, (_, i) => ({ id: `tx-${i}` }))
     mocks.syncAccount.mockResolvedValue({ imported: 1500, duplicates: 0, errors: 0, transactionIds: many.map((r) => r.id), returnedMinBookingDate: '2026-10-05', returnedMaxBookingDate: '2026-10-11', requestedFromDate: '2026-10-03', historyNarrowed: false, truncated: false })
