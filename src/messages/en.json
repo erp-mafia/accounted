@@ -10799,7 +10799,7 @@
     "correct_menu": "Correct",
     "correct_menu_year_closed": "The year is closed with a year-end closing, so nothing can change in it. Correct lines posts the storno and the corrected voucher in the first open period, referring to this voucher, which stays as it is. If the annual report has not been signed, adopted or filed, the company owner can instead reopen the year under Settings → Bookkeeping → Fiscal years.",
     "correct_menu_period_filed": "The VAT return for {period} is already filed ({date}). If the correction changes the figures behind it, the return may need correcting.",
-    "correct_menu_k3_transition": "This voucher posts the transition to K3, so its lines and date are not corrected inside the voucher, only its text. To change the transition, choose Reverse (storno): it then opens again and can be posted again under Year-end.",
+    "correct_menu_k3_transition": "This voucher posts the transition to K3, so only its text is corrected: its lines and date change neither inside the voucher nor with a correction entry. To change the transition, choose Reverse (storno): it then opens again and can be posted again under Year-end.",
     "correct_metadata_date_k3_transition": "This voucher posts the transition to K3 and keeps the transition date. Reverse it (storno) to change the transition.",
     "recordate_period_filed": "The VAT return for {period} is already filed ({date}). If the move changes the figures behind it, the return may need correcting.",
     "correct_lines": "Correct lines (correction entry)",
