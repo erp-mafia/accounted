@@ -188,7 +188,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     //    actually bounds exposure is a cumulative rolling-window limit, tracked
     //    separately.
     if (ctx.unattendedCommitLimit !== null) {
-      const attempted = await entryDebitTotal(ctx.supabase, entryId)
+      const attempted = await entryDebitTotal(ctx.supabase, { companyId: ctx.companyId!, entryId })
       if (attempted > ctx.unattendedCommitLimit) {
         return v1ErrorResponseFromCode('UNATTENDED_COMMIT_LIMIT_EXCEEDED', ctx.log, {
           requestId: ctx.requestId,

@@ -6,7 +6,12 @@ import {
   createMockRouteParams,
   makeJournalEntry,
 } from '@/tests/helpers'
-import { AccrualDraftPostedByScheduleError, BookkeepingDatabaseError, JournalEntryNotBalancedError } from '@/lib/bookkeeping/errors'
+import {
+  AccrualDraftPostedByScheduleError,
+  BookkeepingDatabaseError,
+  JournalEntryNotBalancedError,
+  JournalEntryNotFoundError,
+} from '@/lib/bookkeeping/errors'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 
 // Route path ids are uuids: the route answers its 404 to anything else before it reads.
@@ -218,6 +223,21 @@ describe('POST /api/bookkeeping/journal-entries/[id]/commit', () => {
     expect(body.error.details).toEqual({ journal_entry_id: ENTRY_1 })
     // Through the one generic commit, which is where the refusal lives.
     expect(mockCommitEntry).toHaveBeenCalledWith(expect.anything(), 'company-1', 'user-1', ENTRY_1, 'user_accept')
+  })
+
+  it('answers 404 for a draft the company does not hold: the engine refuses it and nothing is posted', async () => {
+    // The route's own read finds nothing (the default client), and the
+    // commit is the engine's to answer: not found, before it reads anything else.
+    mockCommitEntry.mockRejectedValue(new JournalEntryNotFoundError())
+
+    const request = createMockRequest(`/api/bookkeeping/journal-entries/${ENTRY_1}/commit`, { method: 'POST' })
+    const response = await POST(request, createMockRouteParams({ id: ENTRY_1 }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+    expect(status).toBe(404)
+    expect(body.error.code).toBe('JOURNAL_ENTRY_NOT_FOUND')
+    expect(getErrorMessage(body, { context: 'journal_entry' })).toBe('Verifikationen kunde inte hittas.')
+    expect(mockLink).not.toHaveBeenCalled()
   })
 
   it('answers a bank-row draft without its bank link with 409 and where to book it, not a database error', async () => {
