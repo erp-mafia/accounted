@@ -642,6 +642,7 @@ import {
 } from './reconciliation-titles'
 import { decryptPersonnummer, maskEmployeeForResponse, maskPersonnummer } from '@/lib/salary/personnummer'
 import { daysOffPerYear } from '@/lib/salary/vacation-net-days'
+import { findEmployeesByNumber } from '@/lib/salary/employee-number'
 import { effectiveRow, effectiveRunTotals, type EffectiveFiguresInput } from '@/lib/salary/effective-figures'
 import {
   negativeNetPayees,
@@ -22601,12 +22602,13 @@ export const tools: McpTool[] = [
     name: 'gnubok_list_employees',
     keywords: ['anställd', 'anställda', 'personal'],
     title: 'List Employees',
-    description: 'List employees for the active company. Personnummer is returned masked as personnummer_masked (YYYYMMDD-XXXX).',
+    description: 'List employees for the active company; personnummer masked (YYYYMMDD-XXXX).',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       properties: {
-        active_only: { type: 'boolean', description: 'Only active employees (default: true)' },
+        active_only: { type: 'boolean', description: 'Default true' },
+        employee_number: { type: 'string' },
       },
     },
     outputSchema: {
@@ -22625,9 +22627,18 @@ export const tools: McpTool[] = [
         // personnummer_last4 is deliberately NOT selected: the mask is
         // YYYYMMDD-XXXX, so mask + last4 in one payload reconstructs the full
         // personnummer by concatenation (see maskEmployeeForResponse).
-        .select('id, first_name, last_name, personnummer, employment_type, personnel_category, monthly_salary, hourly_rate, employment_degree, tax_table_number, tax_column, salary_type, default_dimensions, is_active')
+        .select('id, first_name, last_name, personnummer, employee_number, employment_type, personnel_category, monthly_salary, hourly_rate, employment_degree, tax_table_number, tax_column, salary_type, default_dimensions, is_active')
         .eq('company_id', companyId)
       if (activeOnly) query = query.eq('is_active', true)
+      if (typeof args.employee_number === 'string' && args.employee_number.trim() !== '') {
+        // The unique index's key (lower(employee_number)), resolved to ids so
+        // the match is exact whatever the case.
+        const found = await findEmployeesByNumber(supabase, companyId, args.employee_number)
+        // fetchAllRows already threw it as a coded dbError.
+        if (found.error) throw found.error
+        if (found.ids.length === 0) return { employees: [], count: 0 }
+        query = query.in('id', found.ids)
+      }
       const { data, error } = await query.order('last_name')
       if (error) throw dbError(error)
       // Shared masking helper: strips personnummer (ciphertext) AND
@@ -23728,6 +23739,7 @@ export const tools: McpTool[] = [
         first_name: { type: 'string' },
         last_name: { type: 'string' },
         personnummer_masked: { type: 'string' },
+        employee_number: { type: ['string', 'null'] },
         employment: { type: 'object', description: 'Type, personnel_category, start/end, degree' },
         pay: { type: 'object', description: 'Salary type + amounts' },
         tax: { type: 'object', description: 'Table, column, municipality, jamkning, extra tax, F-skatt, sidoinkomst' },
@@ -23747,7 +23759,7 @@ export const tools: McpTool[] = [
       const { data: e, error } = await supabase
         .from('employees')
         .select(
-          'id, first_name, last_name, personnummer, employment_type, personnel_category, employment_start, employment_end, employment_degree, hours_per_week, workdays_per_week, salary_type, monthly_salary, hourly_rate, tax_table_number, tax_column, tax_municipality, is_sidoinkomst, f_skatt_status, f_skatt_verified_at, jamkning_percentage, jamkning_valid_from, jamkning_valid_to, extra_tax_amount, extra_tax_percentage, clearing_number, bank_account_number, vacation_rule, vacation_days_per_year, vacation_days_saved, semestertillagg_rate, vacation_pay_rate, vaxa_stod_eligible, vaxa_stod_start, vaxa_stod_end, email, phone, address_line1, postal_code, city, default_dimensions, is_active, fora_fok_id, fora_fok_start_date',
+          'id, first_name, last_name, personnummer, employee_number, employment_type, personnel_category, employment_start, employment_end, employment_degree, hours_per_week, workdays_per_week, salary_type, monthly_salary, hourly_rate, tax_table_number, tax_column, tax_municipality, is_sidoinkomst, f_skatt_status, f_skatt_verified_at, jamkning_percentage, jamkning_valid_from, jamkning_valid_to, extra_tax_amount, extra_tax_percentage, clearing_number, bank_account_number, vacation_rule, vacation_days_per_year, vacation_days_saved, semestertillagg_rate, vacation_pay_rate, vaxa_stod_eligible, vaxa_stod_start, vaxa_stod_end, email, phone, address_line1, postal_code, city, default_dimensions, is_active, fora_fok_id, fora_fok_start_date',
         )
         .eq('id', employeeId)
         .eq('company_id', companyId)
@@ -23761,6 +23773,7 @@ export const tools: McpTool[] = [
         first_name: e.first_name,
         last_name: e.last_name,
         personnummer_masked: maskPersonnummer(decryptPersonnummer(e.personnummer as string)),
+        employee_number: e.employee_number ?? null,
         employment: {
           employment_type: e.employment_type,
           personnel_category: e.personnel_category,
@@ -24503,7 +24516,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_create_employee',
     keywords: ['anställd', 'ny anställd', 'personal'],
     title: 'Create Employee',
-    description: 'Stage a new employee (salary, tax table, bank, vacation); once approved, attach to a salary run.',
+    description: 'Stage a new employee; once approved, attach to a salary run.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -24511,6 +24524,7 @@ export const tools: McpTool[] = [
         first_name: { type: 'string' },
         last_name: { type: 'string' },
         personnummer: { type: 'string', description: '12 digits (YYYYMMDDNNNN). Encrypted at staging.' },
+        employee_number: { type: 'string' },
         employment_type: { type: 'string', enum: ['employee', 'company_owner', 'board_member'] },
         personnel_category: { type: 'string', enum: ['arbetare', 'tjansteman'], description: 'arbetare 70xx, tjansteman 72xx (default)' },
         fora_fok_id: { type: 'string' },
@@ -24625,7 +24639,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_update_employee',
     keywords: ['anställd', 'ändra anställd', 'personal'],
     title: 'Update Employee',
-    description: 'Stage an employee update (salary, tax, bank, vacation, jamkning, vaxa-stod); null clears; personnummer immutable. gnubok_get_employee first.',
+    description: 'Stage an employee update; null clears; personnummer immutable. gnubok_get_employee first.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -24633,6 +24647,7 @@ export const tools: McpTool[] = [
         employee_id: { type: 'string' },
         first_name: { type: 'string' },
         last_name: { type: 'string' },
+        employee_number: { type: ['string', 'null'] },
         employment_type: { type: 'string', enum: ['employee', 'company_owner', 'board_member'] },
         personnel_category: { type: 'string', enum: ['arbetare', 'tjansteman'] },
         fora_fok_id: { type: ['string', 'null'] },

@@ -254,6 +254,8 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
     const body = {
       first_name: form.get('first_name') as string,
       last_name: form.get('last_name') as string,
+      // Optional: an empty field is left out, never sent as ''.
+      employee_number: (form.get('employee_number') as string | null)?.trim() || undefined,
       personnummer: personnummer.replace(/\D/g, ''),
       employment_type: employmentType,
       // Owners and board members book on their own accounts: the category is
@@ -369,6 +371,10 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
           </div>
           <Field label="Telefon" htmlFor="phone" className="max-w-xs">
             <Input id="phone" name="phone" />
+          </Field>
+          <Field label={tEmployee('form_employee_number')} htmlFor="employee_number" className="max-w-xs">
+            <Input id="employee_number" name="employee_number" maxLength={30} />
+            <p className="text-xs text-muted-foreground">{tEmployee('form_employee_number_hint')}</p>
           </Field>
         </section>
 

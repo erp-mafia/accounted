@@ -837,6 +837,13 @@ describe('tools/list payload size guard', () => {
     //     tools: shorter journal_entry_id and notes descriptions and the
     //     invoice tool's opening clause. Measured 67 552 (main 67 556).
     //     Ceiling unchanged.
+    //   * 2026-12-11: employee_number (anställningsnummer) on
+    //     gnubok_list_employees, gnubok_create_employee and
+    //     gnubok_update_employee, bare (the name says it; v1's docs carry
+    //     the rules), paid for on the same tools: the field lists in the
+    //     create and update descriptions (their schemas list them), and a
+    //     shorter masking note and active_only description on the list.
+    //     Measured 67 548 (main 67 556). Ceiling unchanged.
     expect(approxTokens).toBeLessThan(FULL_CATALOG_CEILING)
   })
 
@@ -1107,6 +1114,9 @@ describe('tools/list payload size guard', () => {
     // 2026-12-11: gnubok_bulk_book_transactions says it refuses transfers
     // between own accounts, paid for in the same description. Measured
     // 63 145. Ceiling unchanged.
+    // 2026-12-11: employee_number on the three employee tools, paid for on
+    // the same tools (see the full catalog case). Measured 63 139 (main
+    // 63 147). Ceiling unchanged.
     expect(simple).toBeLessThan(SIMPLE_CATALOG_CEILING)
   })
 

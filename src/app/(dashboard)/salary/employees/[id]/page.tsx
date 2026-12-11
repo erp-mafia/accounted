@@ -234,6 +234,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
     const body: Record<string, unknown> = {
       first_name: form.get('first_name') as string,
       last_name: form.get('last_name') as string,
+      employee_number: clearableField(form.get('employee_number'), employee?.employee_number),
       employment_type: employmentType,
       // Shown (and sent) for employees only: owners and board members book on
       // their own accounts whatever it says, so a hidden field changes nothing.
@@ -526,6 +527,11 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
       </div>
 
       <DetailSection kicker={t('form_personal_info')}>
+        {employee.employee_number && (
+          <DefRow label={t('form_employee_number')}>
+            <span className="tabular-nums">{employee.employee_number}</span>
+          </DefRow>
+        )}
         <DefRow label={t('form_email')}>
           {employee.email ? (
             <a href={`mailto:${employee.email}`} className="hover:underline">
@@ -775,6 +781,18 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                     <div className="space-y-2">
                       <Label htmlFor="last_name">{t('form_last_name')}<RequiredMark /></Label>
                       <Input id="last_name" name="last_name" defaultValue={employee.last_name} required disabled={!canWrite} />
+                    </div>
+                    <div className="space-y-2 md:col-span-2">
+                      <Label htmlFor="employee_number">{t('form_employee_number')}</Label>
+                      <Input
+                        id="employee_number"
+                        name="employee_number"
+                        defaultValue={employee.employee_number ?? ''}
+                        maxLength={30}
+                        className="max-w-[200px]"
+                        disabled={!canWrite}
+                      />
+                      <p className="text-xs text-muted-foreground">{t('form_employee_number_hint')}</p>
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="email">{t('form_email')}</Label>

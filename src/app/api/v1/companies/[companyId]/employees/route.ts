@@ -35,6 +35,7 @@ import { CreateEmployeeSchema, PersonnelCategorySchema } from '@/lib/api/schemas
 import { maskPersonnummer } from '@/lib/salary/personnummer-format'
 import { decryptPersonnummer } from '@/lib/salary/personnummer'
 import { createEmployee, sealPersonnummer } from '@/lib/salary/employee-commands'
+import { findEmployeesByNumber } from '@/lib/salary/employee-number'
 
 const EmploymentType = z.enum(['employee', 'company_owner', 'board_member'])
 const SalaryType = z.enum(['monthly', 'hourly'])
@@ -46,6 +47,8 @@ const EmployeeSummary = z.object({
   last_name: z.string(),
   /** Masked: first 8 digits + 'XXXX' (birthdate visible, last-4 hidden). */
   personnummer_masked: z.string(),
+  /** Anställningsnummer: the key another system names the employee by. */
+  employee_number: z.string().nullable(),
   employment_type: EmploymentType,
   /** BAS wage series: arbetare 70xx, tjansteman 72xx (employees only). */
   personnel_category: PersonnelCategorySchema,
@@ -68,7 +71,7 @@ const EmployeesListResponse = listEnvelope(EmployeeSummary)
 // personnummer is loaded so the response can serve a masked form; the full
 // value never leaves this projection.
 const EMPLOYEE_SUMMARY_COLUMNS =
-  'id, first_name, last_name, personnummer, employment_type, personnel_category, employment_start, employment_end, salary_type, monthly_salary, hourly_rate, f_skatt_status, is_active, created_at, updated_at'
+  'id, first_name, last_name, personnummer, employee_number, employment_type, personnel_category, employment_start, employment_end, salary_type, monthly_salary, hourly_rate, f_skatt_status, is_active, created_at, updated_at'
 
 const ListFilters = z.object({
   employment_type: EmploymentType.optional().describe('Only employees with this employment type.'),
@@ -81,11 +84,23 @@ const ListFilters = z.object({
     .max(200)
     .optional()
     .describe('Case-insensitive match anywhere in the first or last name, 1-200 characters.'),
+  employee_number: z
+    .string()
+    .trim()
+    .min(1)
+    .max(30)
+    .optional()
+    .describe(
+      'Only the employee with this anställningsnummer, compared without regard to case: the lookup another system names an employee by. Combine with include_inactive=true to find an inactive one.',
+    ),
   include_inactive: z
     .enum(['true', 'false'])
     .optional()
     .describe('true also returns inactive employees. Default: active only.'),
 })
+
+/** An id no employee has: ?employee_number that matched nobody lists nothing. */
+const NO_EMPLOYEE_ID = '00000000-0000-0000-0000-000000000000'
 
 const ListQuery = ListFilters.extend({ ...PaginationQueryShape, ...UpdatedSinceQueryShape })
 
@@ -95,7 +110,7 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/employees',
   summary: 'List employees for a company.',
   description:
-    'Returns active employees in created-first order. Pass ?include_inactive=true to include soft-deleted (is_active=false) rows. Use ?search to match against first or last name. Personnummer is masked (birthdate visible, last-4 hidden); use GET /employees/{id} for the full value.',
+    'Returns active employees in created-first order. Pass ?include_inactive=true to include soft-deleted (is_active=false) rows. Use ?search to match against first or last name, and ?employee_number to find the employee another system names by its anställningsnummer. Personnummer is masked (birthdate visible, last-4 hidden); use GET /employees/{id} for the full value.',
   useWhen:
     'You need a roster: for building a UI picker, resolving employee_id before adding to a salary run, or syncing an external HR system.',
   doNotUseFor:
@@ -115,6 +130,7 @@ registerEndpoint({
           first_name: 'Anna',
           last_name: 'Andersson',
           personnummer_masked: 'YYYYMMDD-XXXX',
+          employee_number: '117',
           employment_type: 'employee',
           personnel_category: 'tjansteman',
           employment_start: '2024-01-15',
@@ -151,6 +167,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
       employment_type: url.searchParams.get('employment_type') ?? undefined,
       personnel_category: url.searchParams.get('personnel_category') ?? undefined,
       search: url.searchParams.get('search') ?? undefined,
+      employee_number: url.searchParams.get('employee_number') ?? undefined,
       include_inactive: url.searchParams.get('include_inactive') ?? undefined,
     })
     if (!filtersResult.success) return v1ValidationError(ctx, filtersResult.error)
@@ -181,6 +198,14 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
       const term = filters.search.replace(/[,()]/g, '').replace(/[%_\\]/g, '\\$&')
       query = query.or(`first_name.ilike.%${term}%,last_name.ilike.%${term}%`)
     }
+    if (filters.employee_number) {
+      // The same key as the unique index (lower(employee_number)): resolved
+      // to ids first, so the match is exact whatever the case and a % or _
+      // in the number is no wildcard.
+      const found = await findEmployeesByNumber(ctx.supabase, ctx.companyId!, filters.employee_number)
+      if (found.error) return v1ErrorResponse(found.error, ctx.log, { requestId: ctx.requestId })
+      query = query.in('id', found.ids.length > 0 ? found.ids : [NO_EMPLOYEE_ID])
+    }
 
     query = applyListPage(query, { updatedSince: since.value, cursor, createdAscending: true })
 
@@ -195,6 +220,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
       first_name: string
       last_name: string
       personnummer: string
+      employee_number: string | null
       employment_type: string
       personnel_category: string
       employment_start: string
@@ -220,6 +246,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
       // birthdate-visible (YYYYMMDD-XXXX). The decrypt helper passes legacy
       // plaintext rows through unchanged.
       personnummer_masked: maskPersonnummer(decryptPersonnummer(r.personnummer)),
+      employee_number: r.employee_number ?? null,
       employment_type: r.employment_type,
       personnel_category: r.personnel_category,
       employment_start: r.employment_start,
@@ -254,6 +281,7 @@ const EmployeeCreated = z.object({
   first_name: z.string(),
   last_name: z.string(),
   personnummer_masked: z.string(),
+  employee_number: z.string().nullable(),
   employment_type: EmploymentType,
   personnel_category: PersonnelCategorySchema,
   employment_start: z.string(),
@@ -287,6 +315,7 @@ registerEndpoint({
   pitfalls: [
     'Idempotency-Key is mandatory: calls without it return 400 VALIDATION_ERROR.',
     'personnummer must be exactly 12 digits with the YYYYMMDD prefix (not the short 10-digit form).',
+    'employee_number (anställningsnummer, 1 to 30 characters) is the key a time system, a payroll app or a PAXml file (anstid) names the employee by. One per company whatever its case: a number another employee has, active or not, returns 409 EMPLOYEE_NUMBER_TAKEN with details.employee_id.',
     'Duplicate personnummer within a company returns 409 EMPLOYEE_DUPLICATE_PERSONNUMMER. Personnummer is unique per (company_id, personnummer).',
     'For A-skatt employees who are not sidoinkomst, tax_table_number is required (29-42).',
     'salary_type drives which salary field is required: monthly_salary for monthly, hourly_rate for hourly.',
@@ -349,7 +378,7 @@ registerEndpoint({
 })
 
 const EMPLOYEE_RESPONSE_COLUMNS =
-  'id, first_name, last_name, personnummer, employment_type, personnel_category, employment_start, employment_end, employment_degree, salary_type, monthly_salary, hourly_rate, tax_table_number, tax_column, tax_municipality, is_sidoinkomst, f_skatt_status, vacation_rule, vacation_days_per_year, is_active, created_at'
+  'id, first_name, last_name, personnummer, employee_number, employment_type, personnel_category, employment_start, employment_end, employment_degree, salary_type, monthly_salary, hourly_rate, tax_table_number, tax_column, tax_municipality, is_sidoinkomst, f_skatt_status, vacation_rule, vacation_days_per_year, is_active, created_at'
 
 export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
   'employees.create',
@@ -393,6 +422,12 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
         return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
           requestId: ctx.requestId,
           details: { field: result.details?.field, message: result.details?.message },
+        })
+      }
+      if (result.code === 'EMPLOYEE_NUMBER_TAKEN') {
+        return v1ErrorResponseFromCode('EMPLOYEE_NUMBER_TAKEN', ctx.log, {
+          requestId: ctx.requestId,
+          details: { field: 'employee_number', employee_id: result.details?.employee_id },
         })
       }
       if (result.code === 'EMPLOYEE_DUPLICATE_PERSONNUMMER') {

@@ -12,7 +12,7 @@ are in SKILL.md and are not repeated per endpoint.
 **List employees for a company.**
 `scope:payroll:read · risk:low · idempotent`
 
-Returns active employees in created-first order. Pass ?include_inactive=true to include soft-deleted (is_active=false) rows. Use ?search to match against first or last name. Personnummer is masked (birthdate visible, last-4 hidden); use GET /employees/{id} for the full value.
+Returns active employees in created-first order. Pass ?include_inactive=true to include soft-deleted (is_active=false) rows. Use ?search to match against first or last name, and ?employee_number to find the employee another system names by its anställningsnummer. Personnummer is masked (birthdate visible, last-4 hidden); use GET /employees/{id} for the full value.
 
 **Use when:** You need a roster: for building a UI picker, resolving employee_id before adding to a salary run, or syncing an external HR system.
 **Do not use for:** Fetching a single employee you already know the id of: use GET /api/v1/companies/{companyId}/employees/{id}. Salary calculations live on /salary-runs/{id}.
@@ -30,6 +30,7 @@ Returns active employees in created-first order. Pass ?include_inactive=true to 
 | `employment_type` | query | `"employee" \| "company_owner" \| "board_member"` | no | Only employees with this employment type. |
 | `personnel_category` | query | `"arbetare" \| "tjansteman"` | no | Only employees in this personnel category (arbetare or tjansteman). |
 | `search` | query | `string` | no | Case-insensitive match anywhere in the first or last name, 1-200 characters. |
+| `employee_number` | query | `string` | no | Only the employee with this anställningsnummer, compared without regard to case: the lookup another system names an employee by. Combine with include_inactive=true to find an inactive one. |
 | `include_inactive` | query | `"true" \| "false"` | no | true also returns inactive employees. Default: active only. |
 | `cursor` | query | `string` | no | Opaque cursor from the previous page's meta.next_cursor. Omit for the first page. |
 | `limit` | query | `number` | no | Page size, 1-100 (default 50). Larger values are clamped to 100. |
@@ -38,7 +39,7 @@ Returns active employees in created-first order. Pass ?include_inactive=true to 
 Response `200`:
 ```ts
 {
-  data: { id: string, handle?: string, first_name: string, last_name: string, personnummer_masked: string, employment_type: "employee" | "company_owner" | "board_member", personnel_category: "arbetare" | "tjansteman", employment_start: string, employment_end: string | null, salary_type: "monthly" | "hourly", monthly_salary: number | null, hourly_rate: number | null, f_skatt_status: "a_skatt" | "f_skatt" | "fa_skatt" | "not_verified", is_active: boolean, created_at: string, updated_at: string }[],
+  data: { id: string, handle?: string, first_name: string, last_name: string, personnummer_masked: string, employee_number: string | null, employment_type: "employee" | "company_owner" | "board_member", personnel_category: "arbetare" | "tjansteman", employment_start: string, employment_end: string | null, salary_type: "monthly" | "hourly", monthly_salary: number | null, hourly_rate: number | null, f_skatt_status: "a_skatt" | "f_skatt" | "fa_skatt" | "not_verified", is_active: boolean, created_at: string, updated_at: string }[],
   meta: {
     request_id: string,
     api_version: string,
@@ -60,6 +61,7 @@ Example response `200`:
       "first_name": "Anna",
       "last_name": "Andersson",
       "personnummer_masked": "YYYYMMDD-XXXX",
+      "employee_number": "117",
       "employment_type": "employee",
       "personnel_category": "tjansteman",
       "employment_start": "2024-01-15",
@@ -95,6 +97,7 @@ Creates a new employee for the company. Requires Idempotency-Key (UUID). Support
 **Pitfalls:**
 - Idempotency-Key is mandatory: calls without it return 400 VALIDATION_ERROR.
 - personnummer must be exactly 12 digits with the YYYYMMDD prefix (not the short 10-digit form).
+- employee_number (anställningsnummer, 1 to 30 characters) is the key a time system, a payroll app or a PAXml file (anstid) names the employee by. One per company whatever its case: a number another employee has, active or not, returns 409 EMPLOYEE_NUMBER_TAKEN with details.employee_id.
 - Duplicate personnummer within a company returns 409 EMPLOYEE_DUPLICATE_PERSONNUMMER. Personnummer is unique per (company_id, personnummer).
 - For A-skatt employees who are not sidoinkomst, tax_table_number is required (29-42).
 - salary_type drives which salary field is required: monthly_salary for monthly, hourly_rate for hourly.
@@ -114,6 +117,7 @@ Request body:
   first_name: string,
   last_name: string,
   personnummer: string,
+  employee_number?: string,
   employment_type?: "employee" | "company_owner" | "board_member",
   personnel_category?: "arbetare" | "tjansteman",
   employment_start: string,
@@ -179,6 +183,7 @@ Response `200`:
     first_name: string,
     last_name: string,
     personnummer_masked: string,
+    employee_number: string | null,
     employment_type: "employee" | "company_owner" | "board_member",
     personnel_category: "arbetare" | "tjansteman",
     employment_start: string,
@@ -298,6 +303,7 @@ Response `200`:
     address_line1: string | null,
     postal_code: string | null,
     city: string | null,
+    employee_number: string | null,
     fora_fok_id: string | null,
     fora_fok_start_date: string | null,
     vaxa_stod_eligible: boolean,
@@ -370,6 +376,7 @@ Partial update of an employee. Only the fields supplied in the body are changed:
 - extra_tax_amount and extra_tax_percentage are exclusive: setting one while the other is stored returns 400, so send the other as null in the same PATCH. A draft run picks the change up at its next calculation.
 - personnel_category (arbetare or tjansteman) is read when a salary run is booked: every unbooked run, including one already approved or paid, books on the new category. A booked run keeps the category it was booked with.
 - fora_fok_id (FOK plus six digits, from Fora's Mina sidor) and fora_fok_start_date go together: one without the other returns 400, and so does a code on company_owner or board_member. Changing employment_type away from employee needs fora_fok_id: null in the same PATCH. With a code the employee is in the monthly Fora report (GET /salary/fora-report).
+- employee_number (anställningsnummer, 1 to 30 characters) is one per company whatever its case: a number another employee has, active or not, returns 409 EMPLOYEE_NUMBER_TAKEN with details.employee_id. null removes it.
 - An enskild firma cannot employ its owner or board: employment_type company_owner or board_member returns 400 VALIDATION_ERROR on employment_type (the owner takes eget uttag, not salary).
 - Changing employment_degree on a sammaloneregeln employee returns 400 EMPLOYEE_SAMMALONEREGELN_DEGREE_CHANGED (semesterlagen 16 § second paragraph points 3-4 then calculates holiday pay under procentregeln). Send vacation_rule: "procentregeln" in the same PATCH, or sammaloneregeln_kollektivavtal_confirmed: true when a central kollektivavtal keeps sammalöneregeln (2 a §); the confirmation is recorded in the audit trail. hours_per_week and workdays_per_week do not trigger it.
 - vaxa_stod_eligible never lowers the arbetsgivaravgifter: from redovisningsperiod 202601 (Lag 2025:1334) the AGI declares the full avgifter and the company applies to Skatteverket for the refund after filing. A salary run paid inside vaxa_stod_start..vaxa_stod_end (end optional; never past the 24th calendar month counted from the start month) notes the expected refund per employee and warns to apply.
@@ -386,6 +393,7 @@ Request body:
   first_name?: string,
   last_name?: string,
   personnummer?: string,
+  employee_number?: string | null,
   employment_type?: "employee" | "company_owner" | "board_member",
   personnel_category?: "arbetare" | "tjansteman",
   employment_start?: string,
@@ -470,6 +478,7 @@ Response `200`:
     address_line1: string | null,
     postal_code: string | null,
     city: string | null,
+    employee_number: string | null,
     fora_fok_id: string | null,
     fora_fok_start_date: string | null,
     vaxa_stod_eligible: boolean,
