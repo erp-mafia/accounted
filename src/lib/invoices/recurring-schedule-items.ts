@@ -28,8 +28,6 @@ export interface RecurringScheduleItemRow {
   dimensions: Record<string, string>
   article_id: string | null
   accrue_to_period: boolean
-  /** Named only by an edit of one-off lines, so a template saves before the column exists. */
-  one_off?: boolean
 }
 
 /** The columns that say which invoices a stored line goes on (migration 20261211010217; absent before it). */

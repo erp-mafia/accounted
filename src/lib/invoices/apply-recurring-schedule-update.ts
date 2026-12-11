@@ -15,9 +15,8 @@ import { createLogger } from '@/lib/logger'
  *   - the rows the delete removed are reinserted, best effort, when the
  *     insert fails (without that, a rejected insert leaves the schedule with
  *     ZERO items and every cron run throws "schedule has no items", silently
- *     skipping billing dates). The DELETE itself returns them: rows read
- *     before it could name a line an invoice has billed since, and putting
- *     that one back would bill it again, and
+ *     skipping billing dates). The DELETE itself returns them, so no edit in
+ *     between can be missed, and
  *   - the header fields are snapshotted before the update and rolled back to
  *     their previous values, so an item failure cannot leave a half-applied
  *     edit (a new day_of_month kept while the line edit was undone).
@@ -30,11 +29,15 @@ import { createLogger } from '@/lib/logger'
  * An unreadable header snapshot fails before the header UPDATE: no write
  * happens once it is known that it could not be undone.
  *
- * One-off lines are replaced only from the lines the caller read
- * (`oneOff.replaces`). A DELETE that removed any other set (an invoice took
- * one, or another edit changed them, in between), or an INSERT that landed
- * beside another edit's, is undone and answered as 'one_off_changed': saved
- * anyway, lines could be billed twice.
+ * An edit of one-off lines swaps them, and saves its header fields, first and
+ * in one transaction in the database (replace_recurring_one_off_lines,
+ * migration 20261211010217), and only from the lines the caller read
+ * (`oneOff.replaces`, `oneOff.billed`). When an invoice took one or another
+ * edit changed them in between, the edit is refused as 'one_off_changed'
+ * before anything is written: saved anyway, a line could be billed twice, and
+ * an undo could reach what the other edit saved. A swap is not undone when the
+ * template after it fails, since a run may have billed its lines: the answer
+ * is then itemsRestored = false.
  *
  * Tenancy: `recurring_invoice_schedule_items` has no company_id, so the item
  * DELETE/INSERT can only be scoped by `schedule_id`, and the commit executor
@@ -68,10 +71,13 @@ export type ApplyRecurringScheduleUpdateResult =
   | { ok: false; stage: 'header'; error: PostgrestError }
   | {
       ok: false
-      /** one_off_changed: other one-off lines waited than the edit was made from. */
-      stage: 'items_delete' | 'items_insert' | 'one_off_changed'
+      /**
+       * one_off_changed: other one-off lines waited than the edit was made
+       * from. one_off_swap: the swap failed.
+       */
+      stage: 'one_off_changed' | 'one_off_swap' | 'items_delete' | 'items_insert'
       error: PostgrestError
-      /** Whether the pre-delete item rows are back (or never went away). */
+      /** Whether the pre-edit item rows are back (or never went away). */
       itemsRestored: boolean
       /** Whether the header fields are back at their pre-edit values. */
       headerRestored: boolean
@@ -141,7 +147,30 @@ export async function applyRecurringScheduleUpdate(
   }
 
   let headerStamp: string | null = null
-  if (hasFields) {
+  if (oneOff) {
+    const { data: stamp, error } = await supabase.rpc('replace_recurring_one_off_lines', {
+      p_company_id: companyId,
+      p_schedule_id: scheduleId,
+      p_waiting: oneOff.replaces,
+      p_billed: oneOff.billed,
+      p_lines: oneOff.items.map((item, idx) => toRecurringScheduleItemRow(scheduleId, item, idx)),
+      p_fields: fields,
+    })
+    if (error) {
+      const refused = databaseRefused(error)
+      return { ok: false, stage: 'one_off_swap', error, itemsRestored: refused, headerRestored: refused || !hasFields }
+    }
+    if (!stamp) {
+      return {
+        ok: false,
+        stage: 'one_off_changed',
+        error: asPostgrestError('The one-off lines changed while the edit was saved', 'RECURRING_ONE_OFF_LINES_CHANGED'),
+        itemsRestored: true,
+        headerRestored: true,
+      }
+    }
+    headerStamp = String(stamp)
+  } else if (hasFields) {
     const { data: updated, error: updateError } = await supabase
       .from('recurring_invoice_schedules')
       .update(fields)
@@ -157,28 +186,24 @@ export async function applyRecurringScheduleUpdate(
     headerStamp = (updated as { updated_at?: string } | null)?.updated_at ?? null
   }
 
-  if (!replacesLines) return { ok: true }
+  if (!items) return { ok: true }
 
-  // The rows this edit replaces, by the sets it names. A one-off line an
-  // invoice has billed is not among the ones waiting, so no edit removes it:
-  // it waits again if that invoice is removed as a draft.
-  const removeLines = (marked: boolean) => {
-    let removal = supabase.from('recurring_invoice_schedule_items').delete().eq('schedule_id', scheduleId)
-    if (marked) removal = removal.is('one_off_invoice_id', null)
-    if (marked && !(items && oneOff)) removal = removal.eq('one_off', !items)
-    return removal.select('*')
+  // Template lines alone: the one-off lines, waiting or billed, are the
+  // database's to swap.
+  const removeTemplate = (marked: boolean) => {
+    const removal = supabase.from('recurring_invoice_schedule_items').delete().eq('schedule_id', scheduleId)
+    return (marked ? removal.eq('one_off', false) : removal).select('*')
   }
-  let removal = await removeLines(true)
+  let removal = await removeTemplate(true)
   // Until migration 20261211010217 has run there is no such column (42703),
   // and every line is a template line.
-  if (removal.error?.code === '42703' && items && !oneOff) removal = await removeLines(false)
+  if (removal.error?.code === '42703') removal = await removeTemplate(false)
   const { error: deleteError } = removal
   const removedRows = (removal.data ?? []) as Array<Record<string, unknown>>
 
   if (deleteError) {
-    // Refused by the database (a SQLSTATE), nothing was removed and the items
-    // are intact. Any other answer (a reset connection) may hide a DELETE that
-    // landed. The header write has to be undone either way.
+    // Refused, the items are intact. Otherwise the DELETE may have landed. The
+    // header write has to be undone either way.
     const headerRestored = await restoreHeaderFields(supabase, {
       scheduleId,
       companyId,
@@ -191,67 +216,33 @@ export async function applyRecurringScheduleUpdate(
       ok: false,
       stage: 'items_delete',
       error: deleteError,
-      itemsRestored: /^[0-9A-Z]{5}$/.test(deleteError.code ?? ''),
+      itemsRestored: !oneOff && databaseRefused(deleteError),
       headerRestored,
     }
   }
 
-  // Both sets in one INSERT name one_off on every row: a column only some
-  // rows name is written as NULL on the others. The ids are made here, so
-  // that the rows can be taken back.
-  const itemRows = [
-    ...(items ?? []).map((item, idx) => ({
-      ...toRecurringScheduleItemRow(scheduleId, item, idx),
-      ...(oneOff ? { one_off: false } : {}),
-    })),
-    ...(oneOff?.items ?? []).map((item, idx) => ({ ...toRecurringScheduleItemRow(scheduleId, item, idx), one_off: true })),
-  ].map((row) => ({ ...row, id: crypto.randomUUID() }))
-  const newIds = itemRows.map((row) => row.id)
+  // The ids are made here, so that the rows can be taken back.
+  const itemRows = items.map((item, idx) => ({
+    ...toRecurringScheduleItemRow(scheduleId, item, idx),
+    id: crypto.randomUUID(),
+  }))
 
-  const removedOneOffIds = removedRows.filter((row) => row.one_off).map((row) => String(row.id))
-  const oneOffChanged =
-    oneOff !== undefined &&
-    (removedOneOffIds.length !== oneOff.replaces.length || removedOneOffIds.some((id) => !oneOff.replaces.includes(id)))
+  const { error: insertError } = await insertRecurringScheduleItems(supabase, itemRows)
 
-  const changedFailure = {
-    stage: 'one_off_changed' as const,
-    error: asPostgrestError('The one-off lines changed while the edit was saved', 'RECURRING_ONE_OFF_LINES_CHANGED'),
-  }
-  let failure: { stage: 'one_off_changed' | 'items_insert'; error: PostgrestError } | null = null
-  let itemsRestored = true
-  if (oneOffChanged) {
-    failure = changedFailure
-  } else if (itemRows.length > 0) {
-    const { error } = await insertRecurringScheduleItems(supabase, itemRows)
-    if (error) {
-      failure = { stage: 'items_insert', error }
-    } else if (oneOff && oneOff.items.length > 0) {
-      // Two edits that both found no line waiting removed nothing, so only the
-      // lines they each inserted can tell: the last of them sees the other's,
-      // waiting or billed by a run in between.
-      const { data: stored, error: readError } = await supabase
-        .from('recurring_invoice_schedule_items')
-        .select('id, one_off_invoice_id')
-        .eq('schedule_id', scheduleId)
-        .eq('one_off', true)
-      const expected = (row: { id: string; one_off_invoice_id: string | null }) =>
-        newIds.includes(row.id) || (row.one_off_invoice_id !== null && oneOff.billed.includes(row.id))
-      if (readError) failure = { stage: 'items_insert', error: readError }
-      else if (!(stored ?? []).every(expected)) failure = changedFailure
-    }
-    if (failure) {
-      // An INSERT that answered an error may have landed (a lost connection),
-      // and the previous lines beside it would bill both.
-      const { error: takeBackError } = await supabase
-        .from('recurring_invoice_schedule_items')
-        .delete()
-        .eq('schedule_id', scheduleId)
-        .in('id', newIds)
-      if (takeBackError) itemsRestored = false
-    }
-  }
+  if (insertError) {
+    let itemsRestored = !oneOff
+    // An INSERT that answered an error may have landed (a lost connection),
+    // and the previous lines beside it would bill both.
+    const { error: takeBackError } = await supabase
+      .from('recurring_invoice_schedule_items')
+      .delete()
+      .eq('schedule_id', scheduleId)
+      .in(
+        'id',
+        itemRows.map((row) => row.id),
+      )
+    if (takeBackError) itemsRestored = false
 
-  if (failure) {
     // Best-effort restore of the previous lines so the schedule stays valid for
     // the cron. A failed restore is reported, never swallowed.
     if (removedRows.length > 0) {
@@ -291,13 +282,24 @@ export async function applyRecurringScheduleUpdate(
 
     return {
       ok: false,
-      ...failure,
+      stage: 'items_insert',
+      error: insertError,
       itemsRestored,
       headerRestored,
     }
   }
 
   return { ok: true }
+}
+
+/**
+ * Whether an error is the database's own refusal (a SQLSTATE) or PostgREST's:
+ * nothing was written. Any other answer (a reset connection, which PostgREST
+ * can also answer as PGRST001) may hide a write that landed.
+ */
+function databaseRefused(error: PostgrestError): boolean {
+  const code = error.code ?? ''
+  return code !== 'PGRST001' && /^([0-9A-Z]{5}|PGRST\d{3})$/.test(code)
 }
 
 /**

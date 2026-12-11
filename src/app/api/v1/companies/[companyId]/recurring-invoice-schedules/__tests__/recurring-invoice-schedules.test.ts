@@ -431,14 +431,18 @@ describe('PATCH /api/v1/companies/:companyId/recurring-invoice-schedules/:id', (
   })
 
   it('adds lines for the next invoice only, with the lines every invoice carries left as they are', async () => {
-    const mock = db({ recurring_invoice_schedules: { data: storedSchedule() }, recurring_invoice_schedule_items: { data: [] } })
+    const mock = db({ recurring_invoice_schedules: { data: storedSchedule() }, 'rpc:replace_recurring_one_off_lines': { data: '2026-12-01T10:00:00+00:00' } })
     const res = await patch({ one_off_items: [{ description: 'Nyckel', quantity: 1, unit: 'st', unit_price: 400 }] })
     expect(res.status).toBe(200)
     expect((await res.json()).data).toMatchObject({ updated_fields: [], items_replaced: false, one_off_item_count: 1 })
-    expect(mock.payloads('recurring_invoice_schedule_items', 'insert')).toEqual([
-      [expect.objectContaining({ schedule_id: SCHEDULE_ID, description: 'Nyckel', unit_price: 400, one_off: true })],
+    expect(mock.payloads('rpc:replace_recurring_one_off_lines', 'rpc')).toEqual([
+      expect.objectContaining({
+        p_company_id: COMPANY_ID,
+        p_schedule_id: SCHEDULE_ID,
+        p_lines: [expect.objectContaining({ description: 'Nyckel', unit_price: 400 })],
+      }),
     ])
-    expect(mock.calls).toContainEqual({ table: 'recurring_invoice_schedule_items', method: 'eq', args: ['one_off', true] })
+    expect(mock.tables()).not.toContain('recurring_invoice_schedule_items')
     expect(mock.payloads('recurring_invoice_schedules', 'update')).toEqual([])
   })
 
@@ -452,7 +456,7 @@ describe('PATCH /api/v1/companies/:companyId/recurring-invoice-schedules/:id', (
   })
 
   it('400 when an invoice was created or a line added after the caller read it, and for an expectation alone, which changes nothing', async () => {
-    const mock = db({ recurring_invoice_schedules: { data: storedSchedule() } })
+    const mock = db({ recurring_invoice_schedules: { data: storedSchedule() }, 'rpc:replace_recurring_one_off_lines': { data: '2026-12-01T10:00:00+00:00' } })
     const line = { description: 'Nyckel', quantity: 1, unit: 'st', unit_price: 400 }
     const late = await patch({ one_off_items: [line], expected_generated_count: 1 })
     expect(late.status).toBe(400)
@@ -466,6 +470,21 @@ describe('PATCH /api/v1/companies/:companyId/recurring-invoice-schedules/:id', (
     expect(wroteSchedules(mock)).toBe(false)
     const read = { expected_generated_count: 2, expected_one_off_revision: data.preview.current.one_off_revision }
     expect((await patch({ one_off_items: [line], ...read })).status).toBe(200)
+    // Added and billed since, before the run was recorded: again none waits.
+    const billed = { ...line, id: 'line-9', one_off: true, one_off_invoice_id: 'inv-9' }
+    const stored = storedSchedule()
+    mock.setTable('recurring_invoice_schedules', { data: { ...stored, items: [...(stored.items as unknown[]), billed] } })
+    const again = await patch({ one_off_items: [line], ...read })
+    expect(again.status).toBe(400)
+    expect((await again.json()).error.details.field).toBe('expected_one_off_revision')
+  })
+
+  it('400 when the lines changed while the edit was saved', async () => {
+    const mock = db({ recurring_invoice_schedules: { data: storedSchedule() }, 'rpc:replace_recurring_one_off_lines': { data: null } })
+    const res = await patch({ name: 'Nytt namn', one_off_items: [{ description: 'Nyckel', quantity: 1, unit: 'st', unit_price: 400 }] })
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.details.field).toBe('expected_one_off_revision')
+    expect(wroteSchedules(mock)).toBe(false)
   })
 
   it('400 when the invoice run bills a waiting line while the change is saved: the line would be billed twice', async () => {

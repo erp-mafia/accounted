@@ -48,6 +48,92 @@ CREATE TRIGGER release_one_off_lines_on_invoice_cancel
   WHEN (NEW.status = 'cancelled' AND OLD.status IS DISTINCT FROM 'cancelled')
   EXECUTE FUNCTION public.release_one_off_lines_on_invoice_cancel();
 
+-- An edit of the one-off lines: the waiting ones swapped for p_lines (an array
+-- of lines as toRecurringScheduleItemRow writes them), and the schedule's own
+-- fields in p_fields saved, in one transaction, so no run reads the new lines
+-- beside the customer or the status they were not meant for. Answers the
+-- schedule's updated_at.
+--
+-- Only when p_waiting and p_billed still name the schedule's one-off lines,
+-- waiting and billed: an invoice that took one since, or another edit that
+-- changed them, makes it answer NULL and write nothing, or a line could be
+-- billed twice. The schedule's lock makes two edits take turns. The lines'
+-- locks make an edit and the run that bills them (takeOneOffLines) do so: the
+-- run either has a line before the edit reads it, or finds it gone and tries
+-- again.
+--
+-- Runs with the caller's rights, so row level security holds as for the tables.
+CREATE FUNCTION public.replace_recurring_one_off_lines(
+  p_company_id uuid,
+  p_schedule_id uuid,
+  p_waiting uuid[],
+  p_billed uuid[],
+  p_lines jsonb,
+  p_fields jsonb
+) RETURNS timestamptz
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+DECLARE
+  v_unchanged boolean;
+  v_set text;
+BEGIN
+  PERFORM 1 FROM public.recurring_invoice_schedules
+    WHERE id = p_schedule_id AND company_id = p_company_id
+    FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Recurring schedule not found for this company' USING ERRCODE = 'P0002';
+  END IF;
+
+  PERFORM 1 FROM public.recurring_invoice_schedule_items
+    WHERE schedule_id = p_schedule_id AND one_off
+    ORDER BY id
+    FOR UPDATE;
+
+  -- A statement of its own, so it reads what was committed while the locks
+  -- were waited for.
+  SELECT coalesce(array_agg(id ORDER BY id) FILTER (WHERE one_off_invoice_id IS NULL), '{}')
+           = ARRAY(SELECT unnest(p_waiting) ORDER BY 1)
+     AND coalesce(array_agg(id ORDER BY id) FILTER (WHERE one_off_invoice_id IS NOT NULL), '{}')
+           = ARRAY(SELECT unnest(p_billed) ORDER BY 1)
+    INTO v_unchanged
+    FROM public.recurring_invoice_schedule_items
+   WHERE schedule_id = p_schedule_id AND one_off;
+  IF NOT v_unchanged THEN
+    RETURN NULL;
+  END IF;
+
+  DELETE FROM public.recurring_invoice_schedule_items
+    WHERE schedule_id = p_schedule_id AND one_off AND one_off_invoice_id IS NULL;
+
+  -- Every column by the table's own row type: one the app writes on a line
+  -- and this function does not know of is never dropped.
+  INSERT INTO public.recurring_invoice_schedule_items
+  SELECT line.*
+    FROM jsonb_array_elements(p_lines) AS given(value),
+         LATERAL jsonb_populate_record(
+           NULL::public.recurring_invoice_schedule_items,
+           given.value || jsonb_build_object(
+             'id', gen_random_uuid(),
+             'created_at', now(),
+             'schedule_id', p_schedule_id,
+             'one_off', true,
+             'one_off_invoice_id', NULL
+           )
+         ) AS line;
+
+  SELECT string_agg(format('%1$I = given.%1$I', field), ', ') INTO v_set
+    FROM jsonb_object_keys(p_fields) AS field;
+  IF v_set IS NOT NULL THEN
+    EXECUTE 'UPDATE public.recurring_invoice_schedules AS schedule SET ' || v_set
+      || ' FROM jsonb_populate_record(NULL::public.recurring_invoice_schedules, $1) AS given WHERE schedule.id = $2'
+      USING p_fields, p_schedule_id;
+  END IF;
+
+  RETURN (SELECT updated_at FROM public.recurring_invoice_schedules WHERE id = p_schedule_id);
+END;
+$$;
+
 COMMENT ON COLUMN public.recurring_invoice_schedule_items.one_off IS
   'true = a line for the schedule''s next invoice only; false = a template line, copied onto every invoice.';
 COMMENT ON COLUMN public.recurring_invoice_schedule_items.one_off_invoice_id IS

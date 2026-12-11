@@ -210,9 +210,14 @@ function billedOneOffIds(row: { items?: Array<Record<string, unknown>> | null })
   return (row.items ?? []).filter((line) => line.one_off_invoice_id).map((line) => String(line.id))
 }
 
-/** Which one-off lines wait: another value as soon as one is added, replaced, billed or freed. */
+/**
+ * Which one-off lines wait and which are billed: another value as soon as one
+ * is added, replaced, billed or freed. The billed ones count, or a line added
+ * and billed since would give back the value from before it.
+ */
 function oneOffRevision(row: { items?: Array<Record<string, unknown>> | null }): string {
-  return createHash('sha256').update(waitingOneOffIds(row).sort().join(',')).digest('hex').slice(0, 16)
+  const lines = [waitingOneOffIds(row), billedOneOffIds(row)].map((ids) => ids.sort().join(',')).join('|')
+  return createHash('sha256').update(lines).digest('hex').slice(0, 16)
 }
 
 /** The refusal of a change made from other one-off lines than the ones waiting. */

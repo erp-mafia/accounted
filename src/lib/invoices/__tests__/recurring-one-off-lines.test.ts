@@ -167,27 +167,43 @@ describe('executeRecurringSchedule', () => {
 })
 
 describe('applyRecurringScheduleUpdate: the template and the one-off lines are two sets', () => {
+  const SWAP = 'rpc:replace_recurring_one_off_lines'
+  const SWAPPED_AT = '2026-12-01T10:00:00+00:00'
   const item = (description: string) => ({ description, quantity: 1, unit: 'st', unit_price: 500 })
 
   /**
-   * A schedule whose DELETE answers each of `removals` in turn, and whose
-   * INSERT each of `answers`; `waiting` are the lines read after the insert.
+   * A schedule whose template DELETE answers each of `removals` in turn, and
+   * its INSERT each of `saved`, and whose swap answers `swap`.
    */
-  function db(removals: TableMockResult[], answers: TableMockResult[] = [], waiting: TableMockResult = { data: [] }) {
-    const [removed, inserted] = [[...removals], [...answers]]
+  function db({
+    removals = [],
+    saved = [],
+    swap = { data: SWAPPED_AT },
+  }: {
+    removals?: TableMockResult[]
+    saved?: TableMockResult[]
+    swap?: TableMockResult
+  }) {
+    const [removes, saves] = [[...removals], [...saved]]
     return createTableMockSupabase({
-      [SCHEDULES]: { data: { id: 'sched-1', company_id: 'company-1' } },
-      [ITEMS]: (calls) => {
-        if (calls.some((c) => c.method === 'insert')) return inserted.shift() ?? { data: null }
-        if (!calls.some((c) => c.method === 'delete')) return waiting
-        return removed.shift() ?? { data: [] }
-      },
+      [SCHEDULES]: (calls) => ({
+        data: calls.some((c) => c.method === 'update')
+          ? [{ id: 'sched-1' }]
+          : { id: 'sched-1', company_id: 'company-1', name: 'Hyra' },
+      }),
+      [ITEMS]: (calls) =>
+        calls.some((c) => c.method === 'insert') ? (saves.shift() ?? { data: null }) : (removes.shift() ?? { data: [] }),
+      [SWAP]: swap,
     })
   }
 
   const apply = (
     mock: ReturnType<typeof db>,
-    { oneOff, ...sets }: { items?: ReturnType<typeof item>[]; oneOff?: { items: ReturnType<typeof item>[]; replaces: string[]; billed?: string[] } },
+    sets: {
+      fields?: Record<string, unknown>
+      items?: ReturnType<typeof item>[]
+      oneOff?: { items: ReturnType<typeof item>[]; replaces: string[]; billed: string[] }
+    },
   ) =>
     applyRecurringScheduleUpdate(mock.supabase as unknown as SupabaseClient, {
       scheduleId: 'sched-1',
@@ -195,106 +211,92 @@ describe('applyRecurringScheduleUpdate: the template and the one-off lines are t
       fields: {},
       log: { error: vi.fn() },
       ...sets,
-      ...(oneOff ? { oneOff: { billed: [], ...oneOff } } : {}),
     })
 
-  /** The filters the DELETEs carried before the insert, besides the schedule itself. */
-  const removedWhere = (mock: ReturnType<typeof db>) => {
-    const insert = mock.calls.findIndex((c) => c.method === 'insert')
-    const filters = mock.calls.slice(0, insert).filter((c) => c.table === ITEMS && c.args[0] !== 'schedule_id')
-    return ['is', 'eq'].flatMap((method) => filters.filter((c) => c.method === method).map((c) => c.args))
-  }
-  const NOT_BILLED = ['one_off_invoice_id', null]
   const inserts = (mock: ReturnType<typeof db>) => mock.payloads(ITEMS, 'insert') as Array<Array<Record<string, unknown>>>
+  const KEY_EDIT = { items: [item('Nyckel')], replaces: ['key'], billed: ['billed'] }
 
-  it('a first one-off line is added beside the template', async () => {
-    const mock = db([{ data: [] }])
-    expect(await apply(mock, { oneOff: { items: [item('Nyckel')], replaces: [] } })).toEqual({ ok: true })
-    expect(removedWhere(mock)).toEqual([NOT_BILLED, ['one_off', true]])
-    expect(inserts(mock)).toEqual([[expect.objectContaining({ description: 'Nyckel', one_off: true })]])
+  it('the database swaps one-off lines, from the lines the edit was made from, and saves the header with them', async () => {
+    const mock = db({})
+    expect(await apply(mock, { fields: { name: 'Ny hyra' }, oneOff: KEY_EDIT })).toEqual({ ok: true })
+    expect(mock.payloads(SWAP, 'rpc')).toEqual([
+      {
+        p_company_id: 'company-1',
+        p_schedule_id: 'sched-1',
+        p_waiting: ['key'],
+        p_billed: ['billed'],
+        p_lines: [expect.objectContaining({ description: 'Nyckel', unit_price: 500 })],
+        p_fields: { name: 'Ny hyra' },
+      },
+    ])
+    expect(mock.tables()).not.toContain(ITEMS)
+    expect(mock.payloads(SCHEDULES, 'update')).toEqual([])
   })
 
-  it('a template edit removes template lines alone, so a one-off line added while it is saved stays', async () => {
-    const mock = db([{ data: [RENT] }])
+  it('a template edit removes template lines alone, and swaps nothing', async () => {
+    const mock = db({ removals: [{ data: [RENT] }] })
     expect(await apply(mock, { items: [item('Ny hyra')] })).toEqual({ ok: true })
-    expect(removedWhere(mock)).toEqual([NOT_BILLED, ['one_off', false]])
+    expect(mock.findCalls(ITEMS, 'eq')).toEqual([['schedule_id', 'sched-1'], ['one_off', false]])
     // Named on no row: a template saves before the column exists.
     expect(inserts(mock)[0].map((row) => [row.description, 'one_off' in row])).toEqual([['Ny hyra', false]])
+    expect(mock.payloads(SWAP, 'rpc')).toEqual([])
   })
 
   it('a template edit is saved before the columns exist', async () => {
-    const mock = db([{ data: null, error: { code: '42703', message: 'column one_off_invoice_id does not exist' } }, { data: [RENT] }])
+    const error = { code: '42703', message: 'column one_off does not exist' }
+    const mock = db({ removals: [{ data: null, error }, { data: [RENT] }] })
     expect(await apply(mock, { items: [item('Ny hyra')] })).toEqual({ ok: true })
     expect(mock.findCalls(ITEMS, 'delete')).toHaveLength(2)
-    // Only the first attempt filtered on them.
-    expect(removedWhere(mock)).toEqual([NOT_BILLED, ['one_off', false]])
+    // Only the first attempt filtered on it.
+    expect(mock.findCalls(ITEMS, 'eq').filter(([column]) => column === 'one_off')).toHaveLength(1)
   })
 
-  it('an edit of one-off lines before the columns exist removes nothing', async () => {
-    const error = { code: '42703', message: 'column one_off_invoice_id does not exist' }
-    const mock = db([{ data: null, error }])
-    expect(await apply(mock, { oneOff: { items: [item('Nyckel')], replaces: [] } })).toMatchObject({ ok: false, stage: 'items_delete', error })
-    expect(mock.findCalls(ITEMS, 'delete')).toHaveLength(1)
-    expect(inserts(mock)).toEqual([])
+  it('both sets at once: the swap comes first', async () => {
+    const mock = db({ removals: [{ data: [RENT] }] })
+    expect(await apply(mock, { items: [item('Ny hyra')], oneOff: KEY_EDIT })).toEqual({ ok: true })
+    expect(inserts(mock).map((rows) => rows.map((row) => row.description))).toEqual([['Ny hyra']])
+    const writes = mock.calls.filter((c) => ['rpc', 'update', 'delete', 'insert'].includes(c.method)).map((c) => c.method)
+    expect(writes).toEqual(['rpc', 'delete', 'insert'])
   })
 
-  it('both sets at once name one_off on every row, and keep a line an invoice has billed', async () => {
-    const mock = db([{ data: [RENT, KEY] }])
-    expect(await apply(mock, { items: [item('Ny hyra')], oneOff: { items: [item('Nyckel')], replaces: ['key'] } })).toEqual({ ok: true })
-    expect(removedWhere(mock)).toEqual([NOT_BILLED])
-    expect(inserts(mock)[0].map((row) => [row.description, row.one_off])).toEqual([['Ny hyra', false], ['Nyckel', true]])
-  })
-
-  it('an empty list takes the waiting ones off and inserts nothing', async () => {
-    const mock = db([{ data: [KEY] }])
-    expect(await apply(mock, { oneOff: { items: [], replaces: ['key'] } })).toEqual({ ok: true })
-    expect(inserts(mock)).toEqual([])
-  })
-
-  it.each([
-    ['an invoice billed one after the edit read them', [KEY], ['key', 'note']],
-    ['an invoice billed the only one', [], ['key']],
-    ['another edit put one in its place', [DEPOSIT_TEXT], ['key']],
-    ['another edit added one', [KEY, DEPOSIT_TEXT], ['key']],
-  ])('saves nothing, and puts back what it removed, when %s', async (_case, removed, replaces) => {
-    const mock = db([{ data: [RENT, ...removed] }])
-    const result = await apply(mock, { items: [item('Ny hyra')], oneOff: { items: [item('Nyckel')], replaces } })
+  it('writes nothing when other one-off lines wait than the edit was made from, so there is nothing to undo', async () => {
+    const mock = db({ removals: [{ data: [RENT] }], swap: { data: null } })
+    const result = await apply(mock, { fields: { name: 'Ny hyra' }, items: [item('Ny hyra')], oneOff: KEY_EDIT })
     expect(result).toMatchObject({ ok: false, stage: 'one_off_changed', itemsRestored: true, headerRestored: true })
-    // The removed rows alone: a line that was billed is not a waiting line again.
-    expect(inserts(mock).map((rows) => rows.map((row) => row.description))).toEqual([['rent', ...removed.map((row) => row.id)]])
+    expect(mock.tables()).not.toContain(ITEMS)
+    expect(mock.payloads(SCHEDULES, 'update')).toEqual([])
   })
 
   it.each([
-    ['another edit, made at the same moment, saved its own', { data: [{ id: 'other', one_off_invoice_id: null }] }, 'one_off_changed'],
-    ['a run has billed what another edit saved', { data: [{ id: 'other', one_off_invoice_id: 'inv-9' }] }, 'one_off_changed'],
-    ['the lines waiting cannot be read', { data: null, error: { message: 'boom', code: '57014' } }, 'items_insert'],
-  ])('takes its lines back when %s: no line waited for either edit, so both would be billed', async (_case, waiting, stage) => {
-    const mock = db([{ data: [] }], [], waiting as TableMockResult)
-    const result = await apply(mock, { oneOff: { items: [item('Nyckel')], replaces: [] } })
-    expect(result).toMatchObject({ ok: false, stage, itemsRestored: true })
-    // The DELETE's filter alone: the read after the insert sees billed lines too.
-    expect(mock.findCalls(ITEMS, 'is')).toEqual([NOT_BILLED])
-    expect(mock.findCalls(ITEMS, 'in')).toEqual([['id', inserts(mock)[0].map((row) => row.id)]])
-    expect(inserts(mock)).toHaveLength(1)
+    ['refused by the database', '23514', true],
+    ['not found before the migration', 'PGRST202', true],
+    ['whose answer was lost', '', false],
+    ['whose answer was lost at COMMIT', 'PGRST001', false],
+  ])('a swap %s is reported, as partly saved only when it may have landed', async (_case, code, itemsRestored) => {
+    const error = { code, message: 'boom' }
+    const mock = db({ swap: { data: null, error } })
+    const edit = { fields: { name: 'Ny hyra' }, items: [item('Ny hyra')], oneOff: KEY_EDIT }
+    expect(await apply(mock, edit)).toEqual({ ok: false, stage: 'one_off_swap', error, itemsRestored, headerRestored: itemsRestored })
+    expect(mock.tables()).not.toContain(ITEMS)
+    expect(mock.payloads(SCHEDULES, 'update')).toEqual([])
   })
 
-  it('is saved beside a line billed before it was made, until that line waits again', async () => {
-    const edit = { oneOff: { items: [item('Nyckel')], replaces: [], billed: ['billed'] } }
-    const other = (invoice: string | null) => ({ data: [{ id: 'billed', one_off_invoice_id: invoice }] })
-    expect(await apply(db([{ data: [] }], [], other('inv-0')), edit)).toEqual({ ok: true })
-    expect(await apply(db([{ data: [] }], [], other(null)), edit)).toMatchObject({ ok: false, stage: 'one_off_changed' })
+  const timeout = { code: '57014', message: 'timeout' }
+
+  it('a swap stands when the template after it could not be removed, and the edit is reported as partly saved', async () => {
+    const mock = db({ removals: [{ data: null, error: timeout }] })
+    const result = await apply(mock, { items: [item('Ny hyra')], oneOff: KEY_EDIT })
+    expect(result).toMatchObject({ ok: false, stage: 'items_delete', itemsRestored: false, headerRestored: true })
+    expect(mock.payloads(SWAP, 'rpc')).toHaveLength(1)
   })
 
-  it('reports lines it could not put back', async () => {
-    const mock = db([{ data: [RENT, KEY] }], [{ data: null, error: { message: 'boom' } }])
-    const result = await apply(mock, { items: [item('Ny hyra')], oneOff: { items: [], replaces: [] } })
-    expect(result).toMatchObject({ ok: false, stage: 'one_off_changed', itemsRestored: false })
-  })
-
-  it('puts back exactly the lines it removed when the new ones cannot be saved', async () => {
-    const mock = db([{ data: [KEY] }], [{ data: null, error: { message: 'boom', code: '23514' } }, { data: null }])
-    const result = await apply(mock, { oneOff: { items: [item('Nyckel')], replaces: ['key'] } })
-    expect(result).toMatchObject({ ok: false, stage: 'items_insert', itemsRestored: true })
-    expect(inserts(mock)[1].map((row) => [row.description, row.one_off_invoice_id, 'id' in row])).toEqual([['key', null, false]])
+  it('so it does when the template after it could not be saved, and the header is put back as it was', async () => {
+    const mock = db({ removals: [{ data: [RENT] }], saved: [{ data: null, error: timeout }] })
+    const result = await apply(mock, { fields: { name: 'Ny hyra' }, items: [item('Ny hyra')], oneOff: KEY_EDIT })
+    expect(result).toMatchObject({ ok: false, stage: 'items_insert', itemsRestored: false, headerRestored: true })
+    expect(inserts(mock).map((rows) => rows.map((row) => row.description))).toEqual([['Ny hyra'], ['rent']])
+    expect(mock.payloads(SCHEDULES, 'update')).toEqual([{ name: 'Hyra' }])
+    // Only while the row is as the swap left it.
+    expect(mock.findCalls(SCHEDULES, 'eq')).toContainEqual(['updated_at', SWAPPED_AT])
   })
 })
