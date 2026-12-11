@@ -5,6 +5,7 @@ export interface PlanNode {
   'Node Type': string
   'Relation Name'?: string
   'Parent Relationship'?: string
+  'Subplan Name'?: string
   'Index Cond'?: string
   'Recheck Cond'?: string
   Filter?: string
