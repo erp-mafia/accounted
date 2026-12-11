@@ -6,10 +6,10 @@ import { getPool, runAsServiceRole, withUserContext } from './setup'
 /**
  * A draft is posted by the same lock date as a new verifikat is made by
  * (company_settings.bookkeeping_locked_through): one that was saved before
- * the lock date reached its day stays a draft, whatever posts it. A locked or
- * closed fiscal year refuses it too, and neither stands in the way of what is
- * no posting of a draft: a storno's original, a deleted storno's original, a
- * cancelled draft.
+ * the lock date reached its day stays a draft, whatever posts it, as it does
+ * in a fiscal year locked or closed since. The lock date holds the posting
+ * only: not a storno's original, a deleted storno's original or a draft that
+ * is cancelled.
  */
 
 type Company = Awaited<ReturnType<typeof seedCompany>>

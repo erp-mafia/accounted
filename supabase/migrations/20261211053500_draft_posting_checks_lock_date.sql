@@ -5,8 +5,8 @@
 -- enforce_company_lock_date (20260401200000) runs on INSERT and on UPDATE OF
 -- entry_date. The step that makes a saved draft a verifikat, draft -> posted,
 -- changes neither, so it gets a trigger of its own on the same function: one
--- rule and one refusal ("Bokföringen är låst t.o.m. ..."), which every door
--- already answers as PERIOD_LOCKED (src/lib/errors/database-refusal.ts). The
+-- rule and one refusal ("Bokföringen är låst t.o.m. ..."), which the app
+-- answers as PERIOD_LOCKED (src/lib/errors/database-refusal.ts). The
 -- posting rolls back whole: the draft stays a draft, the number
 -- commit_journal_entry reserved goes back, and the draft can be posted on a
 -- date after the lock date.
@@ -32,14 +32,19 @@
 -- lock_timeout: CREATE TRIGGER takes a short table lock on journal_entries.
 -- If a long transaction holds it, the migration fails after 5 s and is
 -- re-run, instead of queueing every commit behind it (precedent
--- 20261016110000).
+-- 20261016110000). One statement, so the limit holds whether the runner
+-- sends the file in a transaction or not.
 --
 -- pg-test: covered-by tests/pg/draft-posting-lock-date.pg.test.ts
 
-SELECT set_config('lock_timeout', '5s', true);
+DO $$
+BEGIN
+  PERFORM set_config('lock_timeout', '5s', true);
 
-CREATE OR REPLACE TRIGGER trg_enforce_company_lock_date_on_post
-  BEFORE UPDATE ON public.journal_entries
-  FOR EACH ROW
-  WHEN (OLD.status = 'draft' AND NEW.status = 'posted')
-  EXECUTE FUNCTION public.enforce_company_lock_date();
+  CREATE OR REPLACE TRIGGER trg_enforce_company_lock_date_on_post
+    BEFORE UPDATE ON public.journal_entries
+    FOR EACH ROW
+    WHEN (OLD.status = 'draft' AND NEW.status = 'posted')
+    EXECUTE FUNCTION public.enforce_company_lock_date();
+END;
+$$;
