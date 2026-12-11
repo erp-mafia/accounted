@@ -49,6 +49,22 @@ export const KU20_GAP_KEYS: Readonly<Record<string, string>> = {
 export const KU20_ANSWERED_UNDER_KAPITAL: ReadonlySet<string> = new Set(['KU20_FAMANS_UNKNOWN', 'KU20_FAMANS_UNCONFIRMED', 'KU20_CONTACT_MISSING'])
 
 /**
+ * KU20 codes about one recipient's own particulars (identity, name, address,
+ * country, foreign TIN; a member reads them as KU20_PERSON_DETAILS_MISSING):
+ * completed with Uppgifter on that recipient's row, for every lender, in the
+ * aktiebok or not.
+ */
+export const KU20_PARTICULARS_CODES: ReadonlySet<string> = new Set([
+  'KU20_PERSONNUMMER_MISSING',
+  'KU20_NAME_ABROAD_MISSING',
+  'KU20_ADDRESS_ABROAD_MISSING',
+  'KU20_COUNTRY_INVALID',
+  'KU20_TIN_MISSING',
+  'KU20_TIN_COUNTRY_MISSING',
+  'KU20_PERSON_DETAILS_MISSING',
+])
+
+/**
  * The issues as list items. `counts` replaces a code's row count where the
  * server counts in one row (KU31_UNBOOKED_DIVIDEND names how many dividends,
  * KU31_LEDGER_PAYOUT how many payouts).
