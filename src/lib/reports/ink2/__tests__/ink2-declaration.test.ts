@@ -20,6 +20,11 @@ vi.mock('@/lib/reports/trial-balance', () => ({
 vi.mock('@/lib/bokslut/tax-provision/tax-adjustment-service', () => ({
   // INK2S 4.9 (lib/bokslut/assets/building-tax-service): no buildings here.
   loadBuildingTaxAdjustment: vi.fn(async () => ({ net: 0, lines: [], warnings: [] })),
+  // INK2S 4.17 and 4.18: no buildings or markanläggningar either.
+  loadAccumulatedTaxDeductions: vi.fn(async () => ({
+    buildings: { amount: 0, assets: [], withoutPlan: [] },
+    landImprovements: { amount: 0, assets: [], withoutPlan: [] },
+  })),
   loadTaxAdjustmentSnapshot: vi.fn(),
   MEMBERSHIP_FEE_ACCOUNT: '3901',
 }))
@@ -34,7 +39,7 @@ import { priorYearDeficit } from '../prior-year-deficit'
 import { generateSRUSubmission } from '../sru-generator'
 import { validateInk2BlanketterSru } from '@/tests/sru-validators'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
-import { loadBuildingTaxAdjustment, loadTaxAdjustmentSnapshot } from '@/lib/bokslut/tax-provision/tax-adjustment-service'
+import { loadAccumulatedTaxDeductions, loadBuildingTaxAdjustment, loadTaxAdjustmentSnapshot } from '@/lib/bokslut/tax-provision/tax-adjustment-service'
 import type { TrialBalanceRow } from '@/types'
 import type { INK2Declaration } from '../types'
 import { Ink2SruBlockedError } from '../sru-generator'
@@ -1679,5 +1684,29 @@ describe('generateINK2Declaration: 4.20 Lån från aktieägare (8026), confirmed
 
     expect(result.confirmedFigures.map((figure) => figure.code)).toEqual(['8022'])
     expect(result.warnings.join(' ')).not.toContain('Punkt 4.20')
+  })
+})
+
+describe('generateINK2Declaration: 4.17 värdeminskningsavdrag på byggnader (8020), confirmed by the user', () => {
+  it('proposes the deductions on the tax plans and files the amount the user confirmed', async () => {
+    vi.mocked(loadAccumulatedTaxDeductions).mockResolvedValueOnce({
+      buildings: { amount: 140_000, assets: ['Kontorshus'], withoutPlan: [] },
+      landImprovements: { amount: 0, assets: [], withoutPlan: [] },
+    })
+    const unconfirmed = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+    expect(unconfirmed.confirmedFigures[0]).toMatchObject({ code: '8020', proposal: 140_000, confirmed: null })
+    expect(sruOf(unconfirmed).blanketterSru).not.toContain('#UPPGIFT 8020 ')
+
+    vi.mocked(loadAccumulatedTaxDeductions).mockResolvedValueOnce({
+      buildings: { amount: 140_000, assets: ['Kontorshus'], withoutPlan: [] },
+      landImprovements: { amount: 0, assets: [], withoutPlan: [] },
+    })
+    const confirmed = await generateINK2Declaration(
+      anySupabase(makeSupabase({ fieldValues: { '8041': true, '8045': true, '8020': 138_000 } })),
+      COMPANY_ID,
+      PERIOD_ID,
+    )
+    expect(confirmed.warnings.join(' ')).not.toContain('Punkt 4.17')
+    expect(sruOf(confirmed).blanketterSru).toContain('#UPPGIFT 8020 138000')
   })
 })

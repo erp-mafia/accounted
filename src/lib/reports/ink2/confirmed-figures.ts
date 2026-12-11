@@ -9,6 +9,14 @@ import { isPensionCostAccount } from './pension-cost-accounts'
  * amount the user has confirmed or changed (ink2_declaration_inputs). A
  * figure that depends on judgement is never filed from the books alone.
  *
+ *   - 4.17 (8020) and 4.18 (8021): "företagets sammanlagda
+ *     värdeminskningsavdrag som skett fram till beskattningsårets utgång och
+ *     som ska återföras när byggnaden [markanläggningen] säljs" (SKV 294).
+ *     Proposed from the tax plans in the asset register
+ *     (loadAccumulatedTaxDeductions), asked only when the register holds a
+ *     building or markanläggning at the year end. Deductions claimed before
+ *     the asset was in Accounted are the plan's from its start, which the
+ *     user confirms or corrects.
  *   - 4.20 Lån från aktieägare (8026): "Om företaget lånat pengar från en
  *     eller flera aktieägare (fysiska personer) ska skuldens storlek vid
  *     årets utgång fyllas i vid punkt 4.20. ... De belopp som ska anges är i
@@ -26,7 +34,7 @@ import { isPensionCostAccount } from './pension-cost-accounts'
  *     names them.
  */
 
-export type Ink2ConfirmedFigureCode = '8026' | '8022'
+export type Ink2ConfirmedFigureCode = '8020' | '8021' | '8026' | '8022'
 
 export interface Ink2ConfirmedFigure {
   code: Ink2ConfirmedFigureCode
@@ -40,6 +48,10 @@ export interface Ink2ConfirmedFigure {
   proposal: number
   /** The accounts behind the proposal. */
   accounts: string[]
+  /** The assets whose tax plans are behind the proposal, by name. */
+  assets: string[]
+  /** The assets held at the year end without a tax plan, by name: the proposal leaves them out. */
+  withoutPlan: string[]
   /** The amount the user confirmed, whole kronor; null when not confirmed. */
   confirmed: number | null
 }
@@ -82,6 +94,56 @@ function confirmedAmount(fieldValues: Ink2FieldValues, code: Ink2ConfirmedFigure
   return typeof value === 'number' ? value : null
 }
 
+/**
+ * What a category of real property has had deducted for tax through the
+ * year end, as loadAccumulatedTaxDeductions (lib/bokslut) reads it from the
+ * register's tax plans: öre, the assets on a plan, the assets without one.
+ */
+export interface RealPropertyDeductions {
+  amount: number
+  assets: string[]
+  withoutPlan: string[]
+}
+
+function swedishList(names: readonly string[]): string {
+  return new Intl.ListFormat('sv', { type: 'conjunction' }).format(names)
+}
+
+/** "konto 2393, 2893" or "skatteplanen för Kontorshuset": what a proposal is read from, for the warnings. */
+export function confirmedFigureSource(figure: Pick<Ink2ConfirmedFigure, 'accounts' | 'assets'>): string | null {
+  if (figure.assets.length > 0) {
+    return `${figure.assets.length === 1 ? 'skatteplanen' : 'skatteplanerna'} för ${swedishList(figure.assets)}`
+  }
+  return figure.accounts.length > 0 ? `konto ${figure.accounts.join(', ')}` : null
+}
+
+/** 4.17 or 4.18 from the register's tax plans, or null when the register holds no such asset. */
+function realPropertyFigure(
+  code: '8020' | '8021',
+  deductions: RealPropertyDeductions | undefined,
+  fieldValues: Ink2FieldValues,
+): Ink2ConfirmedFigure | null {
+  const confirmed = confirmedAmount(fieldValues, code)
+  const held = deductions ? deductions.assets.length + deductions.withoutPlan.length : 0
+  if (held === 0 && confirmed === null) return null
+  const building = code === '8020'
+  return {
+    code,
+    ruta: building ? '4.17' : '4.18',
+    label: building
+      ? 'Årets begärda och tidigare års medgivna värdeminskningsavdrag som finns vid beskattningsårets utgång avseende byggnader'
+      : 'Årets begärda och tidigare års medgivna värdeminskningsavdrag som finns vid beskattningsårets utgång avseende markanläggningar',
+    guidance: building
+      ? 'Vid punkt 4.17 fyller du i företagets sammanlagda värdeminskningsavdrag som skett fram till beskattningsårets utgång och som ska återföras när byggnaden säljs (Skatteverket, SKV 294).'
+      : 'Vid punkt 4.18 fyller du i företagets sammanlagda värdeminskningsavdrag som skett fram till beskattningsårets utgång och som ska återföras när markanläggningen säljs (Skatteverket, SKV 294).',
+    proposal: truncateToWholeKronor(deductions?.amount ?? 0),
+    accounts: [],
+    assets: deductions?.assets ?? [],
+    withoutPlan: deductions?.withoutPlan ?? [],
+    confirmed,
+  }
+}
+
 /** The figures with their proposals from the books and the user's confirmed amounts, in ruta order. */
 export function ink2ConfirmedFigures(input: {
   /** The year's income statement accounts, before the bokslut's closing entry. */
@@ -91,9 +153,17 @@ export function ink2ConfirmedFigures(input: {
   fieldValues: Ink2FieldValues
   /** The legal form has aktieägare (keeps an aktiebok): 4.20 applies. */
   hasShareholders: boolean
+  /** The register's buildings and markanläggningar held at the year end (4.17, 4.18). */
+  realProperty?: { buildings: RealPropertyDeductions; landImprovements: RealPropertyDeductions }
 }): Ink2ConfirmedFigure[] {
   const { fieldValues } = input
   const figures: Ink2ConfirmedFigure[] = []
+  for (const figure of [
+    realPropertyFigure('8020', input.realProperty?.buildings, fieldValues),
+    realPropertyFigure('8021', input.realProperty?.landImprovements, fieldValues),
+  ]) {
+    if (figure) figures.push(figure)
+  }
   if (input.hasShareholders) {
     const loans = aktieagarlanProposal(input.balanceRows)
     figures.push({
@@ -104,6 +174,8 @@ export function ink2ConfirmedFigures(input: {
         'Om företaget lånat pengar från en eller flera aktieägare (fysiska personer) ska skuldens storlek vid årets utgång fyllas i vid punkt 4.20. Skulder som är hänförliga till inköpstransaktioner, t.ex. leverantörsskulder, ska inte anges. De belopp som ska anges är i princip de som enligt BAS-kontoplanen bokförs på kontona 2393 och 2893 (Skatteverket, SKV 294).',
       proposal: loans.amount,
       accounts: loans.accounts,
+      assets: [],
+      withoutPlan: [],
       confirmed: confirmedAmount(fieldValues, '8026'),
     })
   }
@@ -117,18 +189,29 @@ export function ink2ConfirmedFigures(input: {
         'Vid punkt 4.21 ska du ange företagets samtliga pensionskostnader. Du ska dock inte ta med den särskilda löneskatten. Om företaget till exempel gjort en avsättning för direktpension ska även det beloppet tas med vid punkt 4.21 (Skatteverket, SKV 294).',
       proposal: pension.amount,
       accounts: pension.accounts,
+      assets: [],
+      withoutPlan: [],
       confirmed: confirmedAmount(fieldValues, '8022'),
     },
   )
   return figures
 }
 
-/** A warning for each figure the books give an amount for that the user has not confirmed. */
+/**
+ * A warning for each figure the books give an amount for, or leave an
+ * asset out of, that the user has not confirmed.
+ */
 export function confirmedFigureWarnings(figures: readonly Ink2ConfirmedFigure[]): string[] {
   return figures
-    .filter((figure) => figure.confirmed === null && figure.proposal !== 0)
-    .map(
-      (figure) =>
-        `Punkt ${figure.ruta} ${figure.label} är inte bekräftad. Bokföringen ger ${figure.proposal} kr (konto ${figure.accounts.join(', ')}). Bekräfta eller ändra beloppet under Uppgifter att bekräfta; SRU-filen lämnar punkten tom tills dess.`,
-    )
+    .filter((figure) => figure.confirmed === null && (figure.proposal !== 0 || figure.withoutPlan.length > 0))
+    .map((figure) => {
+      const source = confirmedFigureSource(figure)
+      return [
+        `Punkt ${figure.ruta} ${figure.label} är inte bekräftad. Bokföringen ger ${figure.proposal} kr${source ? ` (${source})` : ''}.`,
+        ...(figure.withoutPlan.length > 0
+          ? [`Förslaget tar inte med ${swedishList(figure.withoutPlan)}, som saknar skatteplan i anläggningsregistret.`]
+          : []),
+        'Bekräfta eller ändra beloppet under Uppgifter att bekräfta; SRU-filen lämnar punkten tom tills dess.',
+      ].join(' ')
+    })
 }

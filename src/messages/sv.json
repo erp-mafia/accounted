@@ -14333,6 +14333,8 @@
     "ink2_confirm_title": "Uppgifter att bekräfta",
     "ink2_confirm_intro": "De här punkterna på INK2S föreslås från bokföringen så som Skatteverket beskriver dem. SRU-filen tar bara med ett belopp som du har bekräftat eller ändrat.",
     "ink2_confirm_proposal": "Förslag från bokföringen: {amount}",
+    "ink2_confirm_from_plans": "{count, plural, one {skatteplanen} other {skatteplanerna}} för {names}",
+    "ink2_confirm_without_plan": "Förslaget tar inte med {names}, som saknar skatteplan i anläggningsregistret.",
     "ink2_confirm_save": "Bekräfta",
     "ink2_confirm_update": "Spara ändring",
     "ink2_confirm_unconfirmed": "Inte bekräftad: SRU-filen lämnar punkten tom.",

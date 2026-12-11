@@ -34,6 +34,16 @@ export function Ink2ConfirmedFigures({
 
   if (figures.length === 0) return null
 
+  const list = (names: readonly string[]) => new Intl.ListFormat(locale, { type: 'conjunction' }).format(names)
+
+  /** What the proposal is read from: the tax plans of the assets named, or the accounts. */
+  function source(figure: Ink2ConfirmedFigure): string | null {
+    if (figure.assets.length > 0) {
+      return t('ink2_confirm_from_plans', { count: figure.assets.length, names: list(figure.assets) })
+    }
+    return figure.accounts.length > 0 ? figure.accounts.join(', ') : null
+  }
+
   async function save(figure: Ink2ConfirmedFigure) {
     const raw = (drafts[figure.code] ?? String(figure.confirmed ?? figure.proposal)).replace(/\s/g, '')
     const amount = Number(raw)
@@ -76,8 +86,13 @@ export function Ink2ConfirmedFigures({
           <p>{figure.guidance}</p>
           <p>
             {t('ink2_confirm_proposal', { amount: formatWholeKronor(figure.proposal) })}
-            {figure.accounts.length > 0 && ` (${figure.accounts.join(', ')})`}
+            {source(figure) && ` (${source(figure)})`}
           </p>
+          {figure.withoutPlan.length > 0 && (
+            <p>
+              {t('ink2_confirm_without_plan', { count: figure.withoutPlan.length, names: list(figure.withoutPlan) })}
+            </p>
+          )}
           <div className="flex items-center gap-2">
             <Input
               inputMode="numeric"

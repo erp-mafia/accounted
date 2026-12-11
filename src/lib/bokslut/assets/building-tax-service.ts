@@ -21,6 +21,7 @@ import {
   realPropertyWithLaterTaxPlan,
   realPropertyWithoutTaxPlan,
   takesTaxPlan,
+  taxDeductedBefore,
   taxPlanForYear,
   taxValueAt,
   type BuildingTaxAdjustment,
@@ -131,6 +132,58 @@ export async function loadBuildingTaxAdjustment(
     }),
     period,
   )
+}
+
+/** What a category of real property has had deducted for tax through a year end. */
+export interface AccumulatedTaxDeductions {
+  /** The deductions through the year end, öre. */
+  amount: number
+  /** The assets on a tax plan behind the amount, by name. */
+  assets: string[]
+  /** The assets held at the year end without a tax plan: their deductions are not known. */
+  withoutPlan: string[]
+}
+
+/**
+ * INK2S 4.17 (byggnader) and 4.18 (markanläggningar): "företagets
+ * sammanlagda värdeminskningsavdrag som skett fram till beskattningsårets
+ * utgång och som ska återföras när byggnaden säljs" (SKV 294). Per asset
+ * still held at the year end, what its tax plan has deducted through that
+ * day (taxDeductedBefore: the plan from its start, or for a plan stated
+ * late the book charge that stood until then and the plan from there). An
+ * asset that left the register in the year is out: its deductions were
+ * återförda at the sale. Förbättringsutgifter på annans fastighet and mark
+ * are in neither point.
+ */
+export async function loadAccumulatedTaxDeductions(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: Pick<FiscalPeriod, 'id' | 'period_start' | 'period_end'>,
+): Promise<{ buildings: AccumulatedTaxDeductions; landImprovements: AccumulatedTaxDeductions }> {
+  const held = (await listAssets(supabase, companyId)).filter(
+    (asset) =>
+      (asset.category === 'building' || asset.category === 'land_improvement') &&
+      asset.acquisition_date <= period.period_end &&
+      !(asset.disposed_at && asset.disposed_at <= period.period_end),
+  )
+  const buildings: AccumulatedTaxDeductions = { amount: 0, assets: [], withoutPlan: [] }
+  const landImprovements: AccumulatedTaxDeductions = { amount: 0, assets: [], withoutPlan: [] }
+  if (held.length === 0) return { buildings, landImprovements }
+
+  const bookBeforePlans = await loadBookChargeBeforePlans(supabase, companyId, held, period.period_start)
+  const dayAfter = addDaysIso(period.period_end, 1)
+  for (const asset of held) {
+    const target = asset.category === 'building' ? buildings : landImprovements
+    const plan = taxPlanForYear(asset, period.period_start)
+    if (!plan) {
+      target.withoutPlan.push(asset.name)
+      continue
+    }
+    const prior = deductedBeforePlanOf(asset, bookBeforePlans.get(asset.id))
+    target.amount = roundOre(target.amount + taxDeductedBefore(plan, dayAfter, prior))
+    target.assets.push(asset.name)
+  }
+  return { buildings, landImprovements }
 }
 
 /** A building's carrying amount and tax value at the balansdag (K3 29.14). */

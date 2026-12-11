@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { TrialBalanceRow } from '@/types'
-import { aktieagarlanProposal, confirmedFigureWarnings, ink2ConfirmedFigures, pensionskostnaderProposal } from '../confirmed-figures'
+import {
+  aktieagarlanProposal,
+  confirmedFigureSource,
+  confirmedFigureWarnings,
+  ink2ConfirmedFigures,
+  pensionskostnaderProposal,
+  type RealPropertyDeductions,
+} from '../confirmed-figures'
 
 /**
  * INK2S 4.21 Pensionskostnader (8022): "Vid punkt 4.21 ska du ange företagets
@@ -87,5 +94,43 @@ describe('ink2ConfirmedFigures and their warnings', () => {
   it('does not warn when the books give nothing to confirm', () => {
     const empty = ink2ConfirmedFigures({ incomeStatementRows: [], balanceRows: [], fieldValues: {}, hasShareholders: true })
     expect(confirmedFigureWarnings(empty)).toEqual([])
+  })
+})
+
+describe('4.17 and 4.18 from the tax plans in the register', () => {
+  const none: RealPropertyDeductions = { amount: 0, assets: [], withoutPlan: [] }
+  function withProperty(buildings = none, landImprovements = none, fieldValues: Record<string, number> = {}) {
+    return ink2ConfirmedFigures({
+      incomeStatementRows: [],
+      balanceRows: [],
+      fieldValues,
+      hasShareholders: true,
+      realProperty: { buildings, landImprovements },
+    })
+  }
+
+  it('proposes the deductions through the year end, first in ruta order, and names the plans', () => {
+    const figures = withProperty({ amount: 140_000.4, assets: ['Kontorshus'], withoutPlan: [] }, { amount: 20_000, assets: ['Parkering', 'Väg'], withoutPlan: [] })
+    expect(figures.map((figure) => figure.code)).toEqual(['8020', '8021', '8026', '8022'])
+    expect(figures[0]).toMatchObject({ ruta: '4.17', proposal: 140_000, confirmed: null, withoutPlan: [] })
+    expect(confirmedFigureSource(figures[0])).toBe('skatteplanen för Kontorshus')
+    expect(confirmedFigureSource(figures[1])).toBe('skatteplanerna för Parkering och Väg')
+    expect(confirmedFigureWarnings(figures)[0]).toBe(
+      'Punkt 4.17 Årets begärda och tidigare års medgivna värdeminskningsavdrag som finns vid beskattningsårets utgång avseende byggnader är inte bekräftad. Bokföringen ger 140000 kr (skatteplanen för Kontorshus). Bekräfta eller ändra beloppet under Uppgifter att bekräfta; SRU-filen lämnar punkten tom tills dess.',
+    )
+  })
+
+  it('says what a building without a plan leaves out, and warns even at 0', () => {
+    const [figure] = withProperty({ amount: 0, assets: [], withoutPlan: ['Lagret'] })
+    expect(figure).toMatchObject({ code: '8020', proposal: 0, withoutPlan: ['Lagret'] })
+    expect(confirmedFigureWarnings([figure])).toEqual([
+      'Punkt 4.17 Årets begärda och tidigare års medgivna värdeminskningsavdrag som finns vid beskattningsårets utgång avseende byggnader är inte bekräftad. Bokföringen ger 0 kr. Förslaget tar inte med Lagret, som saknar skatteplan i anläggningsregistret. Bekräfta eller ändra beloppet under Uppgifter att bekräfta; SRU-filen lämnar punkten tom tills dess.',
+    ])
+  })
+
+  it('asks neither point without such assets, but keeps one the user has saved', () => {
+    expect(withProperty().map((figure) => figure.code)).toEqual(['8026', '8022'])
+    const [kept] = withProperty(none, none, { '8021': 15_000 })
+    expect(kept).toMatchObject({ code: '8021', proposal: 0, confirmed: 15_000 })
   })
 })
