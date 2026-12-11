@@ -6,7 +6,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AccountMapping, ParsedSIEFile, SIEVoucher } from './types'
 import { calculateFileHash, getEffectiveOpeningBalances, hasOpeningBalanceVoucherCandidate, isBalanceSheetAccount, parseSIEFile, sieCurrencyRefusal } from './sie-parser'
 import { ensureFiscalPeriod } from './sie-import'
-import { NO_MATCHING_FISCAL_YEAR } from './sie-admission'
+import { NO_MATCHING_FISCAL_YEAR, type SIEAdmissionRefusal } from './sie-admission'
 import { SIE_JOB_VERSION, SIE_LIMITS, type SIEJob } from './sie-job-contract'
 import { SIEJobMappingsSchema, SIEJobOptionsSchema } from '@/lib/api/schemas'
 import { isAccountNumber } from '@/lib/invariants/account-number'
@@ -14,13 +14,13 @@ import { isValidBASRange } from './account-mapper'
 import { onlyUsedSIEMappings } from './sie-preview-mappings'
 import { findSIEAmountsWithoutTarget, sieAmountsWithoutTargetSentence } from './sie-amounts-without-target'
 import { SIELegacyReviewRequiredError } from './sie-legacy-recovery'
-import { checkSourceOrgNumber } from '@/lib/company/org-number'
+import { checkSourceOrgNumber, type SourceOrgNumberCheck } from '@/lib/company/org-number'
 import { isVoucherOnlySIE } from './sie-voucher-only'
 import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
 import { rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
 import { appSIEArrivalDoor, recordSIEImportArrival, type SIEArchivedOriginal, type SIEArrivalDoor } from './sie-arrival'
 import { findLiveCorrections, liveCorrectionSentence } from './sie-live-corrections'
-import { planSIEAppend, type SIEAppendRefusal } from './sie-append'
+import { planSIEAppend, type SIEAppendPlan, type SIEAppendRefusal } from './sie-append'
 import { migrationRestartSentence } from './migration-restart'
 import { readMigrationRestart } from './migration-restart-read'
 
@@ -241,6 +241,22 @@ export function jobDatabaseError(error:{code?:string;message:string}):SIEJobData
     '22023':'VALIDATION_ERROR','23505':'CONFLICT','55000':'CONFLICT','55P03':'TRANSIENT_ERROR'}
   const refusal = error.code === '55000' && Object.hasOwn(JOB_REFUSALS,error.message) ? JOB_REFUSALS[error.message] : undefined
   return new SIEJobDatabaseError(error.message,refusal ?? codes[error.code ?? ''] ?? error.code,error.code)
+}
+
+/**
+ * What sie_import_admission_refusal answers, as the error start_sie_import_job
+ * raises for it: a dry run refuses with the import's own code and sentence.
+ */
+export function sieAdmissionRefusalError(refusal: SIEAdmissionRefusal): SIEJobDatabaseError {
+  const raised = refusal.reason === 'unfinished_import' ? 'SIE import is unfinished: resume or undo it'
+    : refusal.reason === 'existing_import' ? 'Existing SIE import requires reviewed replacement or reconciliation'
+      : `SIE_IMPORT_PERIOD_HAS_OPENING_BALANCE: ${refusal.message}`
+  return jobDatabaseError({ code: '55000', message: raised })
+}
+
+/** The same file already has an import in the year: start_sie_append_job's refusal of it with other options. */
+export function sieFileAlreadyImportedError(): SIEJobDatabaseError {
+  return jobDatabaseError({ code: '23505', message: CHANGED_RETRY_RAISE })
 }
 
 /**
@@ -491,16 +507,25 @@ export async function getSIEJob(supabase: SupabaseClient, companyId: string, imp
   return data?.job_state ? data as SIEJob : null
 }
 
+/** A submission nothing in the file or the options refuses, as the job would seal it. */
+export interface CheckedSIEJob {
+  parsed: ParsedSIEFile
+  mappings: AccountMapping[]
+  options: SIEJobOptions
+  orgCheck: SourceOrgNumberCheck
+  /** Set when the job appends to an imported year. */
+  appendPlan: SIEAppendPlan | null
+}
+
 /**
- * Archive before reserving the execution. The path is immutable and tenant
- * scoped. `arrival` names the door the file came through (the app's by
- * default); the admitted job is recorded as an arrival pointing at the
- * archived original, best effort.
+ * Every refusal read before a submission archives or queues anything. The
+ * dry run of an import (sie-job-preview.ts) asks here too, so it refuses
+ * what the import refuses. Read-only. What the year already holds is the
+ * database's to refuse when the job starts (sieAdmissionRefusalError).
  */
-export async function submitSIEJob(supabase: SupabaseClient, companyId: string, userId: string,
+export async function checkSIEJob(supabase: SupabaseClient, companyId: string,
   content: string, mappings: AccountMapping[], options: SIEJobOptions,
-  originalFile?: File, source: SIEImportSource = 'sie_file', arrival?: SIEArrivalDoor,
-): Promise<SIEJob> {
+): Promise<CheckedSIEJob> {
   if (!acceptsSIEJobs()) throw new SIEJobValidationError(sieAdmissionRefusal())
   const checkedOptions = SIEJobOptionsSchema.safeParse(options)
   const checkedMappings = SIEJobMappingsSchema.safeParse(mappings)
@@ -550,6 +575,21 @@ export async function submitSIEJob(supabase: SupabaseClient, companyId: string, 
   // The job plans again per voucher group and writes what that plan keeps.
   const appendPlan = appending ? await planSIEAppend(supabase, companyId, parsed, mappings, options) : null
   if (appendPlan?.refusal) throw sieAppendRefusalError(appendPlan.refusal)
+  return { parsed, mappings, options, orgCheck, appendPlan }
+}
+
+/**
+ * Archive before reserving the execution. The path is immutable and tenant
+ * scoped. `arrival` names the door the file came through (the app's by
+ * default); the admitted job is recorded as an arrival pointing at the
+ * archived original, best effort.
+ */
+export async function submitSIEJob(supabase: SupabaseClient, companyId: string, userId: string,
+  content: string, submittedMappings: AccountMapping[], submittedOptions: SIEJobOptions,
+  originalFile?: File, source: SIEImportSource = 'sie_file', arrival?: SIEArrivalDoor,
+): Promise<SIEJob> {
+  const { parsed, mappings, options, orgCheck, appendPlan } =
+    await checkSIEJob(supabase, companyId, content, submittedMappings, submittedOptions)
   const sourceHash = await calculateFileHash(content)
   const input: SIEJobInput = { version: SIE_JOB_VERSION, sourceHash, mappings, options,
     fiscalYear:{start:parsed.stats.fiscalYearStart!,end:parsed.stats.fiscalYearEnd!} }
