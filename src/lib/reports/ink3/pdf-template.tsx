@@ -2,7 +2,7 @@ import { Document, Page, Text, View, StyleSheet } from '@react-pdf/renderer'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
 import { formatDateSv, pdfNumberText } from '@/lib/pdf/number-text'
 import { ink3IsPercent, ink3Sections, ink3SignMark } from './presentation'
-import type { Ink3Field, Ink3Underlag } from './types'
+import type { Ink3Field, Ink3FirstPageField, Ink3Underlag } from './types'
 
 /**
  * The INK3 underlag as a PDF: what to type into Skatteverket's e-tjänst
@@ -114,6 +114,32 @@ function FieldTable({ title, fields }: { title: string; fields: Ink3Field[] }) {
   )
 }
 
+/** The first page (INK3M): no field codes, so the code column stays empty. */
+function FirstPageTable({ fields }: { fields: Ink3FirstPageField[] }) {
+  if (fields.length === 0) return null
+  return (
+    <View>
+      <Text style={styles.section}>Första sidan (Inkomstdeklaration 3)</Text>
+      <View style={styles.headRow} fixed>
+        <Text style={[styles.head, styles.colRuta]}>Ruta</Text>
+        <Text style={[styles.head, styles.colLabel]}>Beskrivning</Text>
+        <Text style={[styles.head, styles.colCode]}></Text>
+        <Text style={[styles.head, styles.colAmount]}>Belopp</Text>
+      </View>
+      {fields.map((field) => (
+        <View key={field.ruta} style={styles.row} wrap={false}>
+          <Text style={styles.colRuta}>{field.ruta}</Text>
+          <Text style={styles.colLabel}>{field.label}</Text>
+          <Text style={styles.colCode}></Text>
+          <Text style={styles.colAmount}>
+            {field.value === null || field.value === 0 ? '' : `${kr(field.value)}${field.unit === 'kWh' ? ' kWh' : ''}`}
+          </Text>
+        </View>
+      ))}
+    </View>
+  )
+}
+
 export function Ink3UnderlagPDF({ underlag, generatedAt }: { underlag: Ink3Underlag; generatedAt: string }) {
   const sections = ink3Sections(underlag.fields)
   const { companyInfo, fiscalYear } = underlag
@@ -156,6 +182,8 @@ export function Ink3UnderlagPDF({ underlag, generatedAt }: { underlag: Ink3Under
             {waiting > 0 ? ` ${waiting} rutor markerade med * väntar på föreningens bedömning.` : ''}
           </Text>
         </View>
+
+        <FirstPageTable fields={underlag.firstPage ?? []} />
 
         {!filesInk3r && (
           <View style={styles.note}>

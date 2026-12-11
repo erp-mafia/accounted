@@ -39,6 +39,7 @@ import {
   INK3SUF_FROM_INK3R,
 } from './layout'
 import { loadInk3Inputs } from './inputs'
+import { computeInk3FirstPage } from './first-page'
 import type {
   Ink3AccountLine,
   Ink3ClassifiableAccount,
@@ -177,6 +178,7 @@ export interface Ink3EngineInput {
 export interface Ink3EngineResult {
   fields: Ink3Field[]
   filing: Record<string, number | string>
+  firstPage: Ink3Underlag['firstPage']
   accounts: Ink3ClassifiableAccount[]
   totals: Ink3Underlag['totals']
   complete: boolean
@@ -647,9 +649,18 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
 
   classifiable.sort((a, b) => a.accountNumber.localeCompare(b.accountNumber))
 
+  const firstPage = computeInk3FirstPage({
+    edition: input.table.beskattningsperiod,
+    surplus: { profit: fields.get(INK3S_SURPLUS.profit), loss: fields.get(INK3S_SURPLUS.loss) },
+    preClosingRows: input.preClosingRows,
+    entered: inputs.firstPage ?? {},
+  })
+  warnings.push(...firstPage.warnings)
+
   return {
     fields: [...fields.values()],
     filing,
+    firstPage: firstPage.fields,
     accounts: classifiable,
     totals: {
       totalAssets,
@@ -742,6 +753,7 @@ export async function generateInk3Underlag(
     blanketter: result.blanketter,
     fields: result.fields,
     filing: result.filing,
+    firstPage: result.firstPage,
     accounts: result.accounts,
     totals: result.totals,
     complete: result.complete,
