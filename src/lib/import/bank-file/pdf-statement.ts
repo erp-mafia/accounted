@@ -1,3 +1,5 @@
+import { ISO_DATE_RE } from '@/lib/invariants'
+
 /**
  * Bank statements that only come as PDF, read into text the bank-file formats can parse (as a
  * workbook is read into text). Bokio Företagskonto's "Kontoutdrag" (PDFsharp/MigraDoc): one
@@ -62,7 +64,7 @@ export function bokioStatementFromLines(lines: Cell[][]): { account: string | nu
     columns = headerColumns(cells) ?? columns
     if (cells.length < 2) continue
     const [first, second] = cells
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(first.text.trim()) || !/^\d{4}-\d{2}-\d{2}$/.test(second.text.trim())) continue
+    if (!ISO_DATE_RE.test(first.text.trim()) || !ISO_DATE_RE.test(second.text.trim())) continue
     // Without columns nothing can be placed: the row stays unread rather than guessed.
     const placed: Record<'text' | 'amount' | 'balance', string[]> = { text: [], amount: [], balance: [] }
     for (const c of columns ? cells.slice(2) : []) {
