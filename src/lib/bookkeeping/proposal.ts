@@ -144,6 +144,12 @@ export interface BookingProposal {
   /** The two legs as the source states them: the chip's hue and the simple preview read these. */
   debit_account: string
   credit_account: string
+  /**
+   * A transfer between two of the company's own cash ledgers (19xx): the one
+   * the row's money moved to or from, never the row's own. Both legs are a
+   * bank's, so they do not say which is which (businessAccount reads this).
+   */
+  transfer_account?: string
   confidence: number
   description_sv: string
   risk_level: string
@@ -232,9 +238,19 @@ export interface BookingProposal {
   replaces_learned_rule?: boolean
 }
 
-/** The leg that is not the bank: what the chip, the assistant and Claude call "the account". */
-export function businessAccount(p: Pick<BookingProposal, 'debit_account' | 'credit_account'>): string {
+/**
+ * The leg that is not the bank: what the chip, the assistant and Claude call
+ * "the account". In a transfer between two own accounts both legs are a
+ * bank's, and the account is the other one (transfer_account).
+ */
+export function businessAccount(p: Pick<BookingProposal, 'debit_account' | 'credit_account' | 'transfer_account'>): string {
+  if (p.transfer_account) return p.transfer_account
   return p.debit_account.startsWith('19') ? p.credit_account : p.debit_account
+}
+
+/** transfer_account of a booking on `account` against the bank: set when the account is itself one of the cash ledgers. */
+function transferTo(account: string): Pick<BookingProposal, 'transfer_account'> {
+  return isCashLedger(account) ? { transfer_account: account } : {}
 }
 
 /**
@@ -242,7 +258,7 @@ export function businessAccount(p: Pick<BookingProposal, 'debit_account' | 'cred
  * first business line of a learned pattern, otherwise the leg that is not the
  * bank.
  */
-export function slateAccount(p: Pick<BookingProposal, 'debit_account' | 'credit_account' | 'line_pattern'>): string {
+export function slateAccount(p: Pick<BookingProposal, 'debit_account' | 'credit_account' | 'transfer_account' | 'line_pattern'>): string {
   return p.line_pattern?.find((l) => l.type === 'business')?.account ?? businessAccount(p)
 }
 
@@ -311,6 +327,7 @@ export function accountProposal(input: {
     group: 'account',
     debit_account: input.amount < 0 ? input.account : '1930',
     credit_account: input.amount < 0 ? '1930' : input.account,
+    ...transferTo(input.account),
     confidence: input.confidence ?? 1,
     description_sv: input.description ?? '',
     risk_level: 'LOW',
@@ -565,6 +582,7 @@ function personsBooking(
     group: 'account',
     debit_account: amount < 0 ? account : '1930',
     credit_account: amount < 0 ? '1930' : account,
+    ...transferTo(account),
     confidence: 1,
     description_sv: '',
     risk_level: 'LOW',
@@ -812,6 +830,10 @@ export function clearingReasonSv(e: ClearingEvidence): string {
         : `Kortutbetalning som motsvarar kortpengarna från kassan som inte kommit in på banken, till och med ${last}`
   return `${what}. Försäljningen bokförs i dagskassan, så raden bokförs mot ${e.account} och inte som intäkt igen, annars räknas försäljningen två gånger.`
 }
+
+/** What an agent is told beside a proposal that moves money between two own accounts (MCP, Swedish like `why`). */
+export const OWN_TRANSFER_HINT_SV =
+  'Överföring mellan egna konton: den bokförs en gång. Har det andra kontot en egen bankrad för överföringen kopplas den till samma verifikat (gnubok_link_transaction_to_journal_entry) och bokförs inte.'
 
 /** The why in Swedish, for surfaces without the UI's message catalog (the MCP tool). */
 export function whyTextSv(p: BookingProposal): string {

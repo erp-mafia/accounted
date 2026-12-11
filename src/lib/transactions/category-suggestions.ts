@@ -11,7 +11,7 @@ import {
 import { BOOKING_TEMPLATES, bookingTemplateTouchesSkattekonto, findMatchingTemplates, getTemplateById, templateAppliesToForm, type BookingTemplate } from '@/lib/bookkeeping/booking-templates'
 import { accountProposal, categoryForAccount, proposalFromTemplate, slateAccount, withUnknownVat, type BookingProposal } from '@/lib/bookkeeping/proposal'
 import { isSkatteverketPayment } from '@/lib/bookkeeping/skatteverket-payment'
-import { isCashLedger, mappingRuleAccount } from '@/lib/bookkeeping/bank-leg'
+import { isCashLedger, mappingRuleAccount, transferCounterAccount } from '@/lib/bookkeeping/bank-leg'
 import { ruleReviewFlags } from './direct-booking'
 import type { VatRegistration } from '@/lib/bookkeeping/vat-registration'
 import type {
@@ -491,12 +491,18 @@ export function buildCounterpartySuggestion(
     amount?: number
     entityType?: EntityType
     vatRegistered?: VatRegistration
+    /** The ledger the row settles on: which leg of a learned transfer between two own accounts is the row's. */
+    ownLedger?: string
   } = {},
 ): SuggestedTemplate {
   if (opts.amount !== undefined && reviewsUnknownVat(template, opts.vatRegistered)) {
     return unknownVatProposal(template, confidence, opts.amount, opts.entityType, opts.directionMismatch)
   }
-  const proposal = counterpartyProposal(template, confidence, opts.vatRegistered)
+  const transfer = opts.ownLedger ? transferCounterAccount(template, opts.ownLedger) : null
+  const proposal = {
+    ...counterpartyProposal(template, confidence, opts.vatRegistered),
+    ...(transfer ? { transfer_account: transfer } : {}),
+  }
   if (!opts.directionMismatch) return proposal
   return {
     ...proposal,

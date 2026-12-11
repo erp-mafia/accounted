@@ -6,7 +6,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createQueuedMockSupabase, makeTransaction } from '@/tests/helpers'
-import { precedentProposal, type PrecedentBooking } from '@/lib/transactions/booking-precedent'
+import { precedentProposal, precedentTransferProposal, type PrecedentBooking } from '@/lib/transactions/booking-precedent'
 
 const { proposeMock, counterparts } = vi.hoisted(() => ({ proposeMock: vi.fn(), counterparts: vi.fn() }))
 vi.mock('@/lib/transactions/propose', () => ({
@@ -74,6 +74,50 @@ describe('gnubok_suggest_categories: a precedent proposal', () => {
           account_override: '5420',
           vat_treatment: 'standard_25',
           proposal_id: 'precedent:5420',
+        },
+      },
+    ])
+    expect(out.no_signal_transaction_ids).toEqual([])
+  })
+
+  it('a transfer between two own accounts names the other account, and says it is booked once', async () => {
+    const aside = (n: number): PrecedentBooking => ({
+      ...earlier(n),
+      lines: [
+        { account: '1935', debit: 500, credit: 0 },
+        { account: '1930', debit: 0, credit: 500 },
+      ],
+    })
+    const transfer = precedentTransferProposal(row, [aside(1), aside(2)], '1930')!
+    counterparts.mockResolvedValue(new Map())
+    proposeMock.mockResolvedValue({ proposals: { 'tx-1': [transfer] }, assistant_reads: {}, direct_booking: { enabled: true } })
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [row], error: null }) // transactions
+    enqueue({ data: [], error: null }) // mapping rules
+    enqueue({ data: [], error: null }) // categorized history
+    enqueue({ data: { entity_type: 'aktiebolag' }, error: null }) // companies
+
+    const out = (await suggest.execute({ transaction_ids: ['tx-1'] }, 'company-1', 'user-1', supabase as never)) as {
+      proposals: Record<string, Array<Record<string, unknown>>>
+      no_signal_transaction_ids: string[]
+    }
+
+    expect(out.proposals['tx-1']).toEqual([
+      {
+        id: 'precedent:1935',
+        source: 'precedent',
+        label: expect.stringMatching(/^Överföring till 1935/),
+        why: expect.stringContaining('Som förra gången: motparten är bokförd så 2 gånger tidigare'),
+        confidence: transfer.confidence,
+        books_without_review: false,
+        hint: expect.stringContaining('den bokförs en gång'),
+        account: '1935',
+        vat_treatment: 'exempt',
+        categorize_args: {
+          category: 'expense_other',
+          account_override: '1935',
+          vat_treatment: 'exempt',
+          proposal_id: 'precedent:1935',
         },
       },
     ])
