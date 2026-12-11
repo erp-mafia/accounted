@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
+import { hashPersonalNumber } from '@/lib/auth/bankid'
 import { findCompanyRoleByOrgNumber, findCompanyRoleByPick, findOwnCompanyByOrgNumber } from '../page'
 import type { EnrichmentCompanyRole } from '@/lib/company-lookup/types'
 
@@ -24,13 +25,16 @@ function makeRole(overrides: Partial<EnrichmentCompanyRole> = {}): EnrichmentCom
   }
 }
 
-function mockSupabase(rolesData: EnrichmentCompanyRole[] | null) {
+// One row answers both reads: the roles, and the account's confirmed BankID
+// link (`ownNumber`), which the own-firm rule goes by.
+function mockSupabase(rolesData: EnrichmentCompanyRole[] | null, ownNumber = 'own') {
+  const link = { personal_number_hash: hashPersonalNumber(ownNumber), email_verified_at: '2026-01-01T00:00:00Z' }
   return {
     from: vi.fn().mockReturnValue({
       select: vi.fn().mockReturnValue({
         eq: vi.fn().mockReturnValue({
           maybeSingle: vi.fn().mockResolvedValue({
-            data: rolesData === null ? null : { company_roles: rolesData },
+            data: rolesData === null ? null : { company_roles: rolesData, ...link },
             error: null,
           }),
         }),
@@ -99,12 +103,14 @@ describe('findCompanyRoleByOrgNumber', () => {
     // "Enskild firma" (not the v1 "AB"/"EF" abbreviations). The canonical
     // mapEntityType in lib/company-lookup/entity-type-map.ts handles both
     // sets, but only if we pass the raw string through unchanged.
-    const supabase = mockSupabase([
-      makeRole({ companyRegistrationNumber: '8001011231', legalEntityType: 'Enskild firma' }),
-    ])
+    const ownFirm = '8001011231'
+    const supabase = mockSupabase(
+      [makeRole({ companyRegistrationNumber: ownFirm, legalEntityType: 'Enskild firma' })],
+      `19${ownFirm}`,
+    )
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const result = await findCompanyRoleByOrgNumber(supabase as any, 'user-1', '8001011231')
+    const result = await findCompanyRoleByOrgNumber(supabase as any, 'user-1', ownFirm)
 
     expect(result?.legalEntityType).toBe('Enskild firma')
   })
@@ -112,15 +118,19 @@ describe('findCompanyRoleByOrgNumber', () => {
 
 describe('findCompanyRoleByPick', () => {
   it('resolves the opaque TIC companyId against the user\'s own roles (#58)', async () => {
-    const supabase = mockSupabase([
-      makeRole({ companyId: 111, companyRegistrationNumber: '5560125790', legalName: 'Acme AB' }),
-      makeRole({ companyId: 222, companyRegistrationNumber: '1982010223430001', legalName: 'Firma', legalEntityType: 'Enskild firma' }),
-    ])
+    const ownFirm = '1982010223430001'
+    const supabase = mockSupabase(
+      [
+        makeRole({ companyId: 111, companyRegistrationNumber: '5560125790', legalName: 'Acme AB' }),
+        makeRole({ companyId: 222, companyRegistrationNumber: ownFirm, legalName: 'Firma', legalEntityType: 'Enskild firma' }),
+      ],
+      ownFirm.slice(0, 12),
+    )
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const result = await findCompanyRoleByPick(supabase as any, 'user-1', '222')
 
-    expect(result).toMatchObject({ companyId: 222, legalName: 'Firma', companyRegistrationNumber: '1982010223430001' })
+    expect(result).toMatchObject({ companyId: 222, legalName: 'Firma', companyRegistrationNumber: ownFirm })
   })
 
   it('returns null for an id that is not one of the user\'s roles', async () => {

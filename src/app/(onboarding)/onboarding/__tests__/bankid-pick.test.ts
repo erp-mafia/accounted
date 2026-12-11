@@ -4,7 +4,7 @@ import type { EnrichmentCompanyRole } from '@/lib/company-lookup/types'
 // The request's headers: a server action POST carries next-action.
 const { requestHeaders } = vi.hoisted(() => ({ requestHeaders: new Headers() }))
 
-vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn() }))
+vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(), createServiceClient: vi.fn() }))
 vi.mock('next/headers', () => ({
   cookies: vi.fn(async () => ({ get: () => undefined })),
   headers: vi.fn(async () => requestHeaders),
@@ -22,7 +22,8 @@ vi.mock('@/lib/company/context', () => ({ setActiveCompany: vi.fn() }))
 vi.mock('@/lib/parties/scb/config', () => ({ isScbConfigured: () => false }))
 vi.mock('@/components/onboarding/journey/OnboardingJourney', () => ({ default: () => null }))
 
-import { createClient } from '@/lib/supabase/server'
+import { hashPersonalNumber } from '@/lib/auth/bankid'
+import { createClient, createServiceClient } from '@/lib/supabase/server'
 import { setActiveCompany } from '@/lib/company/context'
 import OnboardingPage from '../page'
 
@@ -57,6 +58,11 @@ const AKTIEBOLAG: EnrichmentCompanyRole = {
 function setup(options: { roles?: EnrichmentCompanyRole[]; memberships?: Array<{ id: string; org_number: string }> } = {}) {
   const tableResult = (table: string) => {
     if (table === 'bankid_enrichment') return { data: { company_roles: options.roles ?? [] }, error: null }
+    // The BankID link the own-firm rule goes by: SOLE_TRADER is the user's own.
+    if (table === 'bankid_identities') {
+      const ownNumber = SOLE_TRADER.companyRegistrationNumber.slice(0, 12)
+      return { data: { personal_number_hash: hashPersonalNumber(ownNumber), email_verified_at: '2026-01-01T00:00:00Z' }, error: null }
+    }
     if (table === 'company_members') {
       return { data: (options.memberships ?? []).map((c) => ({ company: { ...c, archived_at: null } })), error: null }
     }
@@ -70,12 +76,15 @@ function setup(options: { roles?: EnrichmentCompanyRole[]; memberships?: Array<{
     builder.then = (resolve: (value: unknown) => void) => resolve(result)
     return builder
   })
+  // The engagements are the server's to read: a session finds none.
+  const sessionFrom = (table: string) => from(table === 'bankid_enrichment' ? 'nothing' : table)
   const client = {
-    from,
+    from: sessionFrom,
     rpc: vi.fn(async () => ({ data: 'personal-team', error: null })),
     auth: { getUser: vi.fn(async () => ({ data: { user: { id: 'user-1', email: null } } })) },
   }
   vi.mocked(createClient).mockResolvedValue(client as never)
+  vi.mocked(createServiceClient).mockReturnValue({ from } as never)
   return client
 }
 
