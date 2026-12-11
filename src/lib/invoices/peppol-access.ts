@@ -15,6 +15,8 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { stockholmWallTimeToUtc, todayIsoStockholm } from '@/lib/dates/iso'
+import { consentCovers, readOpenConsents } from '@/lib/usage/consent'
+import { billedUsageKinds, unitPriceOreFor, USAGE_PRICES } from '@/lib/usage/kinds'
 
 export type PeppolAccessStatus = 'requested' | 'enabled' | 'disabled'
 
@@ -157,14 +159,29 @@ export function peppolConnectionState(
   return access?.send_enabled ? 'sending' : 'off'
 }
 
+/**
+ * The row with the cap that holds this month. The standard cap, what a month
+ * includes, stops nothing once the charge for more is open for the company
+ * (usage_consents): the usage stop (lib/usage/gate.ts) passes the sends above
+ * it and the monthly close bills them. A cap the operators set to anything
+ * else holds whether the charge is open or not.
+ */
+async function withMonthlyCap(service: SupabaseClient, row: PeppolAccessRow): Promise<PeppolAccessRow> {
+  if (row.max_sends !== USAGE_PRICES.peppol_send.includedPerMonth || !billedUsageKinds().has('peppol_send')) return row
+  const price = unitPriceOreFor('peppol_send', { peppolInPlan: peppolIncludedInPlan(row) })
+  const consent = (await readOpenConsents(service, row.company_id)).get('peppol_send')
+  return consentCovers(consent, 'peppol_send', price) ? { ...row, max_sends: null } : row
+}
+
 export async function getPeppolAccessSummary(args: {
   supabase: SupabaseClient
   service: SupabaseClient
   companyId: string
 }): Promise<PeppolAccessSummary> {
   const row = await getPeppolAccess(args.supabase, args.companyId)
-  const sent = row?.status === 'enabled' ? await countPeppolSends(args.service, args.companyId) : 0
-  return summarizePeppolAccess(row, sent)
+  if (row?.status !== 'enabled') return summarizePeppolAccess(row, 0)
+  const sent = await countPeppolSends(args.service, args.companyId)
+  return summarizePeppolAccess(await withMonthlyCap(args.service, row), sent)
 }
 
 export type PeppolSendPermission =
@@ -181,7 +198,7 @@ export async function checkPeppolSendPermission(args: {
     return { ok: false, code: 'PEPPOL_ACCESS_REQUIRED', summary: summarizePeppolAccess(row, 0) }
   }
   const sent = await countPeppolSends(args.service, args.companyId)
-  const summary = summarizePeppolAccess(row, sent)
+  const summary = summarizePeppolAccess(await withMonthlyCap(args.service, row), sent)
   if (summary.max_sends !== null && sent >= summary.max_sends) {
     return { ok: false, code: 'PEPPOL_SEND_LIMIT_REACHED', summary }
   }

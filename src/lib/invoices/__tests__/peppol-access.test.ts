@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
   checkPeppolSendPermission,
   countPeppolSends,
+  getPeppolAccessSummary,
   peppolConnectionState,
   peppolReceivingOn,
   peppolSendPeriodStart,
@@ -12,6 +13,8 @@ import {
   summarizePeppolAccess,
   type PeppolAccessRow,
 } from '@/lib/invoices/peppol-access'
+import { PEPPOL_MONTHLY_SENDS } from '@/lib/invoices/peppol-plan-rule'
+import { USAGE_PRICES } from '@/lib/usage/kinds'
 
 const { supabase: mockService, enqueue, reset, calls } = createQueuedMockSupabase()
 const service = mockService as unknown as SupabaseClient
@@ -83,6 +86,72 @@ describe('checkPeppolSendPermission', () => {
     enqueue({ data: null, error: null, count: 999 })
     enqueue({ data: null, error: null, count: 0 })
     expect(await checkPeppolSendPermission({ service, companyId: 'company-1' })).toEqual({ ok: true, remaining: null })
+  })
+})
+
+describe('the standard monthly cap once the charge for more is open', () => {
+  const consent = (unitPriceOre: number) => ({
+    data: [{ company_id: 'company-1', kind: 'peppol_send', unit_price_ore: unitPriceOre, included: 10, accepted_by: 'user-0', accepted_at: '2026-12-01T08:00:00Z' }],
+    error: null,
+  })
+  /** Ten sent this month by a company with the cap and open charges given, in the order they are read. */
+  function tenSent(overrides: Partial<PeppolAccessRow>, consents: { data: unknown[]; error: null }) {
+    enqueue({ data: row(overrides), error: null })
+    enqueue({ data: null, error: null, count: 10 })
+    enqueue({ data: null, error: null, count: 0 })
+    enqueue(consents)
+  }
+  const check = () => checkPeppolSendPermission({ service, companyId: 'company-1' })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    reset()
+    vi.stubEnv('USAGE_BILLING_KINDS', 'peppol_send')
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('is the cap the plan rule sets: what a month includes', () => {
+    expect(PEPPOL_MONTHLY_SENDS).toBe(USAGE_PRICES.peppol_send.includedPerMonth)
+  })
+
+  it('stops at 10 while the charge is not open', async () => {
+    tenSent({ max_sends: PEPPOL_MONTHLY_SENDS }, { data: [], error: null })
+    expect(await check()).toMatchObject({ ok: false, code: 'PEPPOL_SEND_LIMIT_REACHED', summary: { max_sends: 10, remaining_sends: 0 } })
+  })
+
+  it('no longer stops at 10 once it is open, at the price of a company with Peppol in its plan and of one with the add-on', async () => {
+    tenSent({ max_sends: PEPPOL_MONTHLY_SENDS, included_in_plan: true }, consent(100))
+    expect(await check()).toEqual({ ok: true, remaining: null })
+    reset()
+    tenSent({ max_sends: PEPPOL_MONTHLY_SENDS, included_in_plan: false }, consent(200))
+    expect(await check()).toEqual({ ok: true, remaining: null })
+  })
+
+  it('shows no cap once it is open, so the editor and a bulk send plan past 10', async () => {
+    tenSent({ max_sends: PEPPOL_MONTHLY_SENDS }, consent(100))
+    expect(await getPeppolAccessSummary({ supabase: service, service, companyId: 'company-1' }))
+      .toMatchObject({ send_enabled: true, max_sends: null, sent_count: 10, remaining_sends: null })
+  })
+
+  it('still stops when the charge was opened at less than today\'s price', async () => {
+    tenSent({ max_sends: PEPPOL_MONTHLY_SENDS, included_in_plan: false }, consent(100))
+    expect(await check()).toMatchObject({ ok: false, code: 'PEPPOL_SEND_LIMIT_REACHED' })
+  })
+
+  it('still stops while e-invoices are not billed', async () => {
+    vi.stubEnv('USAGE_BILLING_KINDS', '')
+    tenSent({ max_sends: PEPPOL_MONTHLY_SENDS }, consent(100))
+    expect(await check()).toMatchObject({ ok: false, code: 'PEPPOL_SEND_LIMIT_REACHED' })
+  })
+
+  it('holds a cap the operators set to something else, open charge or not', async () => {
+    for (const cap of [0, 5]) {
+      reset()
+      tenSent({ max_sends: cap }, consent(100))
+      expect(await check()).toMatchObject({ ok: false, code: 'PEPPOL_SEND_LIMIT_REACHED', summary: { max_sends: cap } })
+    }
   })
 })
 
