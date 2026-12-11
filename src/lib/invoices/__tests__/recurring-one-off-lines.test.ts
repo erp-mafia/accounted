@@ -187,7 +187,7 @@ describe('applyRecurringScheduleUpdate: the template and the one-off lines are t
 
   const apply = (
     mock: ReturnType<typeof db>,
-    sets: { items?: ReturnType<typeof item>[]; oneOff?: { items: ReturnType<typeof item>[]; replaces: string[] } },
+    { oneOff, ...sets }: { items?: ReturnType<typeof item>[]; oneOff?: { items: ReturnType<typeof item>[]; replaces: string[]; billed?: string[] } },
   ) =>
     applyRecurringScheduleUpdate(mock.supabase as unknown as SupabaseClient, {
       scheduleId: 'sched-1',
@@ -195,6 +195,7 @@ describe('applyRecurringScheduleUpdate: the template and the one-off lines are t
       fields: {},
       log: { error: vi.fn() },
       ...sets,
+      ...(oneOff ? { oneOff: { billed: [], ...oneOff } } : {}),
     })
 
   /** The filters the DELETEs carried before the insert, besides the schedule itself. */
@@ -264,14 +265,24 @@ describe('applyRecurringScheduleUpdate: the template and the one-off lines are t
   })
 
   it.each([
-    ['another edit, made at the same moment, saved its own', { data: [{ id: 'other' }] }, 'one_off_changed'],
+    ['another edit, made at the same moment, saved its own', { data: [{ id: 'other', one_off_invoice_id: null }] }, 'one_off_changed'],
+    ['a run has billed what another edit saved', { data: [{ id: 'other', one_off_invoice_id: 'inv-9' }] }, 'one_off_changed'],
     ['the lines waiting cannot be read', { data: null, error: { message: 'boom', code: '57014' } }, 'items_insert'],
   ])('takes its lines back when %s: no line waited for either edit, so both would be billed', async (_case, waiting, stage) => {
     const mock = db([{ data: [] }], [], waiting as TableMockResult)
     const result = await apply(mock, { oneOff: { items: [item('Nyckel')], replaces: [] } })
     expect(result).toMatchObject({ ok: false, stage, itemsRestored: true })
+    // The DELETE's filter alone: the read after the insert sees billed lines too.
+    expect(mock.findCalls(ITEMS, 'is')).toEqual([NOT_BILLED])
     expect(mock.findCalls(ITEMS, 'in')).toEqual([['id', inserts(mock)[0].map((row) => row.id)]])
     expect(inserts(mock)).toHaveLength(1)
+  })
+
+  it('is saved beside a line billed before it was made, until that line waits again', async () => {
+    const edit = { oneOff: { items: [item('Nyckel')], replaces: [], billed: ['billed'] } }
+    const other = (invoice: string | null) => ({ data: [{ id: 'billed', one_off_invoice_id: invoice }] })
+    expect(await apply(db([{ data: [] }], [], other('inv-0')), edit)).toEqual({ ok: true })
+    expect(await apply(db([{ data: [] }], [], other(null)), edit)).toMatchObject({ ok: false, stage: 'one_off_changed' })
   })
 
   it('reports lines it could not put back', async () => {

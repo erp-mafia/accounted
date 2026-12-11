@@ -89,8 +89,9 @@ export async function applyRecurringScheduleUpdate(
     /**
      * Provided = the one-off lines waiting for the next invoice ([] = none) in
      * place of the waiting rows named in `replaces`; omitted = keep them.
+     * `billed` names the rows an invoice had billed when the caller read them.
      */
-    oneOff?: { items: RecurringScheduleItemInput[]; replaces: string[] }
+    oneOff?: { items: RecurringScheduleItemInput[]; replaces: string[]; billed: string[] }
     log?: Log
   },
 ): Promise<ApplyRecurringScheduleUpdateResult> {
@@ -226,15 +227,17 @@ export async function applyRecurringScheduleUpdate(
       failure = { stage: 'items_insert', error }
     } else if (oneOff && oneOff.items.length > 0) {
       // Two edits that both found no line waiting removed nothing, so only the
-      // lines they each inserted can tell: the last of them sees the other's.
-      const { data: waiting, error: readError } = await supabase
+      // lines they each inserted can tell: the last of them sees the other's,
+      // waiting or billed by a run in between.
+      const { data: stored, error: readError } = await supabase
         .from('recurring_invoice_schedule_items')
-        .select('id')
+        .select('id, one_off_invoice_id')
         .eq('schedule_id', scheduleId)
         .eq('one_off', true)
-        .is('one_off_invoice_id', null)
+      const expected = (row: { id: string; one_off_invoice_id: string | null }) =>
+        newIds.includes(row.id) || (row.one_off_invoice_id !== null && oneOff.billed.includes(row.id))
       if (readError) failure = { stage: 'items_insert', error: readError }
-      else if ((waiting ?? []).some((row) => !newIds.includes(String(row.id)))) failure = changedFailure
+      else if (!(stored ?? []).every(expected)) failure = changedFailure
     }
     if (failure) {
       // An INSERT that answered an error may have landed (a lost connection),

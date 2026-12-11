@@ -205,6 +205,11 @@ function waitingOneOffIds(row: { items?: Array<Record<string, unknown>> | null }
   return splitScheduleLines(row.items).oneOff.map((line) => String(line.id))
 }
 
+/** The stored rows of the one-off lines an invoice has billed, by id. */
+function billedOneOffIds(row: { items?: Array<Record<string, unknown>> | null }): string[] {
+  return (row.items ?? []).filter((line) => line.one_off_invoice_id).map((line) => String(line.id))
+}
+
 /** Which one-off lines wait: another value as soon as one is added, replaced, billed or freed. */
 function oneOffRevision(row: { items?: Array<Record<string, unknown>> | null }): string {
   return createHash('sha256').update(waitingOneOffIds(row).sort().join(',')).digest('hex').slice(0, 16)
@@ -697,7 +702,7 @@ export async function updateRecurringSchedule(
     companyId,
     fields: updateRow,
     items,
-    ...(oneOffItems ? { oneOff: { items: oneOffItems, replaces: waitingOneOffIds(current) } } : {}),
+    ...(oneOffItems ? { oneOff: { items: oneOffItems, replaces: waitingOneOffIds(current), billed: billedOneOffIds(current) } } : {}),
     log: ctx.log,
   })
   if (!result.ok) {
