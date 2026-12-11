@@ -1,4 +1,12 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
+
+const mockRequest = vi.fn()
+vi.mock('node:https', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:https')>()),
+  request: (...args: unknown[]) => mockRequest(...args),
+}))
+
 import {
   BolagsverketClient,
   BolagsverketApiError,
@@ -67,6 +75,40 @@ describe('BolagsverketClient', () => {
   })
 })
 
+describe('handelseprenumeration request', () => {
+  it('names the delivery secret authKey, the field Bolagsverket accepts', async () => {
+    const written: string[] = []
+    mockRequest.mockImplementation((_options: unknown, onResponse: (res: EventEmitter) => void) =>
+      Object.assign(new EventEmitter(), {
+        write: (chunk: string) => written.push(chunk),
+        end: () =>
+          queueMicrotask(() => {
+            const res = Object.assign(new EventEmitter(), { statusCode: 200 })
+            onResponse(res)
+            res.emit('end')
+          }),
+      }),
+    )
+
+    await new BolagsverketClient({ environment: 'test' }).createSubscription(
+      'https://app.test/hook',
+      '5560001111',
+      's3cret-value',
+    )
+
+    expect(mockRequest.mock.calls[0][0]).toMatchObject({
+      method: 'POST',
+      path: '/testapi/hantera-arsredovisningsprenumerationer/v2.0/handelseprenumeration/',
+    })
+    // Bolagsverket refuses a field it does not know (felkod 9004), so the
+    // body is compared whole: url, orgnr, authKey and skickaTestmeddelande
+    // are the four it takes.
+    expect(JSON.parse(written.join(''))).toEqual({
+      prenumerationer: [{ url: 'https://app.test/hook', orgnr: '5560001111', authKey: 's3cret-value' }],
+    })
+  })
+})
+
 describe('extractFelkod (error-body anchoring)', () => {
   it('extracts the felkod from JSON bodies', () => {
     expect(extractFelkod('{"felkod":"4001","text":"fel"}')).toBe('4001')
@@ -121,10 +163,10 @@ describe('bolagsverketErrorDetail', () => {
     const echoed = new BolagsverketApiError(
       'Bolagsverket svarade med fel (HTTP 400).',
       400,
-      '{"felkod":"4006","prenumerationer":[{"url":"https://app.test/hook","orgnr":"5560001111","auth":"s3cret-value"}]}',
+      '{"felkod":"4006","prenumerationer":[{"url":"https://app.test/hook","orgnr":"5560001111","authKey":"s3cret-value"}]}',
     )
     const { upstreamBody } = bolagsverketErrorDetail(echoed)
     expect(upstreamBody).not.toContain('s3cret-value')
-    expect(upstreamBody).toContain('"auth":"[redacted]"')
+    expect(upstreamBody).toContain('"authKey":"[redacted]"')
   })
 })
