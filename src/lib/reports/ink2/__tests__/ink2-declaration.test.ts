@@ -1590,9 +1590,9 @@ describe('generateINK2Declaration: 4.21 Pensionskostnader (8022), confirmed by t
 
     const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
 
-    expect(result.confirmedFigures).toEqual([
+    expect(result.confirmedFigures).toContainEqual(
       expect.objectContaining({ code: '8022', proposal: 12_000, accounts: ['7411'], confirmed: null }),
-    ])
+    )
     expect(result.warnings).toContainEqual(
       expect.stringContaining('Punkt 4.21 Pensionskostnader (som ingår i p. 3.8) är inte bekräftad. Bokföringen ger 12000 kr'),
     )
@@ -1615,7 +1615,7 @@ describe('generateINK2Declaration: 4.21 Pensionskostnader (8022), confirmed by t
   it('asks nothing for a year without pension costs', async () => {
     const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
 
-    expect(result.confirmedFigures[0]).toMatchObject({ proposal: 0, confirmed: null })
+    expect(result.confirmedFigures.find((figure) => figure.code === '8022')).toMatchObject({ proposal: 0, confirmed: null })
     expect(result.warnings.join(' ')).not.toContain('Punkt 4.21')
     expect(sruOf(result).blanketterSru).not.toContain('#UPPGIFT 8022 ')
   })
@@ -1634,5 +1634,50 @@ describe('generateINK2Declaration: what the books show the declaration needs out
 
     expect(result.warnings).toContainEqual(expect.stringContaining('Konto 1110 visar byggnader eller mark.'))
     expect(result.sruBlockers).toEqual([])
+  })
+})
+
+describe('generateINK2Declaration: 4.20 Lån från aktieägare (8026), confirmed by the user', () => {
+  // SKV 294: "De belopp som ska anges är i princip de som enligt
+  // BAS-kontoplanen bokförs på kontona 2393 ... och 2893 ...".
+  const withOwnerLoan = (rows: TrialBalanceRow[]) => [
+    ...rows.map((r) => (r.account_number === '1930' ? row('1930', r.account_name, 650_000) : r)),
+    row('2893', 'Skulder till närstående personer, kortfristig del', -40_000),
+  ]
+
+  it('proposes the year-end debt on 2393 and 2893 and files nothing until it is confirmed', async () => {
+    stubTrialBalances(withOwnerLoan(CLOSED_ROWS), withOwnerLoan(PRE_CLOSING_ROWS))
+
+    const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+
+    expect(result.confirmedFigures[0]).toMatchObject({ code: '8026', ruta: '4.20', proposal: 40_000, accounts: ['2893'], confirmed: null })
+    expect(result.warnings).toContainEqual(expect.stringContaining('Punkt 4.20 Lån från aktieägare (fysisk person) vid räkenskapsårets utgång är inte bekräftad.'))
+    expect(sruOf(result).blanketterSru).not.toContain('#UPPGIFT 8026 ')
+  })
+
+  it('files the amount the user confirmed or changed', async () => {
+    stubTrialBalances(withOwnerLoan(CLOSED_ROWS), withOwnerLoan(PRE_CLOSING_ROWS))
+
+    const result = await generateINK2Declaration(
+      anySupabase(makeSupabase({ fieldValues: { '8041': true, '8045': true, '8026': 25_000 } })),
+      COMPANY_ID,
+      PERIOD_ID,
+    )
+
+    expect(result.warnings.join(' ')).not.toContain('Punkt 4.20')
+    expect(sruOf(result).blanketterSru).toContain('#UPPGIFT 8026 25000')
+  })
+
+  it('does not ask an ekonomisk förening, which has no aktieägare', async () => {
+    stubTrialBalances(withOwnerLoan(CLOSED_ROWS), withOwnerLoan(PRE_CLOSING_ROWS))
+
+    const result = await generateINK2Declaration(
+      anySupabase(makeSupabase({ entityType: 'ekonomisk_forening' })),
+      COMPANY_ID,
+      PERIOD_ID,
+    )
+
+    expect(result.confirmedFigures.map((figure) => figure.code)).toEqual(['8022'])
+    expect(result.warnings.join(' ')).not.toContain('Punkt 4.20')
   })
 })
