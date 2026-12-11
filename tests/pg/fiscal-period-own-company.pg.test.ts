@@ -38,6 +38,12 @@ interface Table {
   removed?: 'row goes' | 'row stays' | 'year stays'
 }
 
+/**
+ * The tables whose key is what answers. Seven more name a year and have a
+ * trigger of their own that answers first (annual_report_profiles, _versions
+ * and _validation_runs, arsredovisning_signature_requests and _submissions,
+ * fiscal_period_tax_adjustments, k3_transitions): the last case has their keys.
+ */
 const TABLES: Record<string, Table> = {
   journal_entries: {
     row: (own) => ({
@@ -292,7 +298,7 @@ describe('every key to a räkenskapsår (pg)', () => {
               coalesce(own.attnum = ANY (fk.conkey), false) AS holds_company,
               fk.convalidated AS validated
          FROM pg_constraint fk
-         JOIN pg_attribute own ON own.attrelid = fk.conrelid AND own.attname = 'company_id' AND NOT own.attisdropped
+         LEFT JOIN pg_attribute own ON own.attrelid = fk.conrelid AND own.attname = 'company_id' AND NOT own.attisdropped
         WHERE fk.contype = 'f' AND fk.confrelid = 'public.fiscal_periods'::regclass
         ORDER BY 1`,
     )
