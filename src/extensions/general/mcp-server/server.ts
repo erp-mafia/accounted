@@ -29774,10 +29774,11 @@ export const tools: McpTool[] = [
       // rule correctEntry runs at commit, refused here before staging.
       await assertCorrectedImportVatBase(supabase, companyId, original.source_type, lines)
 
-      // The year's opening balance, a booked payroll run's verifikat and a
-      // planenlig avskrivning go through their register's own flow while it
-      // can act: the rule correctEntry runs at commit, refused here before
-      // staging (lib/core/bookkeeping/own-correction-flow.ts).
+      // The year's opening balance, a booked payroll run's verifikat, a
+      // planenlig avskrivning and the K3 transition's verifikat go through
+      // their register's own flow while it can act: the rule correctEntry
+      // runs at commit, refused here before staging
+      // (lib/core/bookkeeping/own-correction-flow.ts).
       await assertNoOwnCorrectionFlow(supabase, companyId, original, stornoTarget)
 
       // Chain-depth guard at staging time so the agent reconsiders NOW, not at
