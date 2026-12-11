@@ -15013,14 +15013,15 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
   // for the company (lib/usage/gate.ts). The thrower composes the Swedish
   // text; details carry { kind, period, used, included, requested, unit_price_ore },
   // and waiting when documents out for signature hold places (the two
-  // subscription refusals below carry the same).
+  // subscription refusals below carry the same). requested_at, on this code
+  // only, is the company's open request.
   USAGE_LIMIT_REACHED: {
     httpStatus: 409,
     message_sv: 'Det som ingår är använt. Fler kostar en avgift per styck. Begär fler under Inställningar, Abonnemang, Användning, så öppnar vi.',
     message_en: 'The included amount is used up. More cost a fee each. Ask for more under Settings → Company → Subscription → Usage, and we open it.',
     remediation: {
       description:
-        'More than details.included of details.kind costs details.unit_price_ore öre each, and the charge is not open for this company. details.waiting, when present, is the documents out for signature: each holds a place in what is included until it is signed, and gives it back when declined, cancelled or expired. A person asks for more under Settings → Company → Subscription → Usage (POST /api/billing/usage/requests); Accounted opens the charge by hand. An agent cannot open it: tell the person, then retry once it is open.',
+        'More than details.included of details.kind costs details.unit_price_ore öre each, and the charge is not open for this company. details.waiting, when present, is the documents out for signature: each holds a place in what is included until it is signed, and gives it back when declined, cancelled or expired. A person asks for more under Settings → Company → Subscription → Usage (POST /api/billing/usage/requests); Accounted opens the charge by hand. details.requested_at, when present, is when a person asked: the request waits for Accounted, so tell the person that instead of asking them to ask. An agent cannot open it: tell the person, then retry once it is open.',
     },
     thrown_message_sv: true,
   },

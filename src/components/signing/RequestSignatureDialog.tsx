@@ -74,7 +74,7 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
   const [showErrors, setShowErrors] = useState(false)
   const [created, setCreated] = useState<CreatedSigningRequest | null>(null)
   // Stopped at the signings the month includes: the service to ask for more of.
-  const [charge, setCharge] = useState<{ included: number; unitPriceOre: number; waiting: number } | null>(null)
+  const [charge, setCharge] = useState<{ included: number; unitPriceOre: number; waiting: number; requestedAt?: string } | null>(null)
 
   // The company's members for the picker; without them the dialog takes typed people only.
   useEffect(() => {
@@ -151,8 +151,13 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
       onCreated?.(result)
     } catch (err) {
       if (signingErrorCode(err) === 'USAGE_LIMIT_REACHED') {
-        const details = (signingErrorBody(err) as { error?: { details?: { included?: number; unit_price_ore?: number; waiting?: number } } } | null)?.error?.details
-        setCharge({ included: details?.included ?? 0, unitPriceOre: details?.unit_price_ore ?? 0, waiting: details?.waiting ?? 0 })
+        const details = (signingErrorBody(err) as { error?: { details?: { included?: number; unit_price_ore?: number; waiting?: number; requested_at?: string } } } | null)?.error?.details
+        setCharge({
+          included: details?.included ?? 0,
+          unitPriceOre: details?.unit_price_ore ?? 0,
+          waiting: details?.waiting ?? 0,
+          requestedAt: details?.requested_at,
+        })
       } else {
         setError(signingErrorBody(err) ?? err)
       }
@@ -348,6 +353,7 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
             included={charge.included}
             unitPriceOre={charge.unitPriceOre}
             waiting={charge.waiting}
+            requestedAt={charge.requestedAt}
             open
             onOpenChange={(next) => {
               if (!next) setCharge(null)

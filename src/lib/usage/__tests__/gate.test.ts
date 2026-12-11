@@ -259,7 +259,70 @@ describe('usageGateRefusal for Kivra', () => {
   })
 })
 
+describe('usageGateRefusal with a request that waits for us', () => {
+  const env = { USAGE_BILLING_KINDS: 'kivra_send' }
+  const waits = { usage_requests: { data: [{ created_at: '2026-11-26T15:40:50Z' }] } }
+
+  it('says since when the request waits instead of telling the company to ask', async () => {
+    countMock.mockResolvedValue(0)
+    expect(await usageGateRefusal(db([], ACTIVE, waits), COMPANY, 'kivra_send', { env, period: '2026-12' })).toEqual({
+      ok: false,
+      code: 'USAGE_LIMIT_REACHED',
+      details: { kind: 'kivra_send', period: '2026-12', used: 0, included: 0, requested: 1, unit_price_ore: 300, requested_at: '2026-11-26T15:40:50Z' },
+      messageSv: 'Utskick till Kivra kostar 3,00 kr st. Er förfrågan från 26 nov. 2026 väntar på att vi öppnar.',
+      messageEn: 'The included amount is used up. More cost a fee each. Your request from Nov 26, 2026 is waiting for us to open it.',
+    })
+  })
+
+  // An operator opens the charge and marks the request by hand: one left
+  // unmarked must not come back as waiting when the price is raised later.
+  it('counts a request from before the charge was opened as answered', async () => {
+    countMock.mockResolvedValue(0)
+    const cheaper = { company_id: COMPANY, kind: 'kivra_send', unit_price_ore: 200, included: 0, accepted_by: 'u1', accepted_at: '2026-12-08T19:23:33Z' }
+    const { supabase, findCall } = createTableMockSupabase({
+      usage_consents: { data: [cheaper] },
+      company_subscriptions: { data: ACTIVE },
+      company_settings: { data: { is_sandbox: false } },
+    })
+    const refusal = await usageGateRefusal(supabase as unknown as SupabaseClient, COMPANY, 'kivra_send', { env })
+    expect(refusal).toMatchObject({ code: 'USAGE_LIMIT_REACHED' })
+    expect(refusal?.details).not.toHaveProperty('requested_at')
+    expect(findCall('usage_requests', 'gte')).toEqual(['created_at', '2026-12-08T19:23:33Z'])
+  })
+
+  it('goes ahead once the charge is open, whatever the request says', async () => {
+    countMock.mockResolvedValue(0)
+    const open = [{ company_id: COMPANY, kind: 'kivra_send', unit_price_ore: 300, included: 0, accepted_by: 'u1', accepted_at: '2026-12-08T19:23:33Z' }]
+    expect(await usageGateRefusal(db(open, ACTIVE, waits), COMPANY, 'kivra_send', { env })).toBeNull()
+  })
+
+  it('still sends a company nobody pays for to the subscription', async () => {
+    countMock.mockResolvedValue(0)
+    const refusal = await usageGateRefusal(db([], null, waits), COMPANY, 'kivra_send', { env })
+    expect(refusal).toMatchObject({ code: 'USAGE_SUBSCRIPTION_REQUIRED' })
+    expect(refusal?.details).not.toHaveProperty('requested_at')
+  })
+})
+
 describe('usageLimitReachedMessage', () => {
+  it('names the Stockholm day a request was made, and keeps how a place comes back', () => {
+    expect(
+      usageLimitReachedMessage({
+        kind: 'signing',
+        period: '2026-12',
+        used: 2,
+        waiting: 1,
+        included: 3,
+        requested: 1,
+        unit_price_ore: 1000,
+        // 00:30 on 1 December in Stockholm.
+        requested_at: '2026-11-30T23:30:00Z',
+      }),
+    ).toBe(
+      'De 3 signeringar som ingår är använda eller upptagna av 1 dokument som väntar på underskrift. Fler kostar 10,00 kr st. Er förfrågan från 1 dec. 2026 väntar på att vi öppnar. Ett dokument som avböjs, avbryts eller går ut lämnar tillbaka sin plats.',
+    )
+  })
+
   it('names the units of each kind', () => {
     expect(
       usageLimitReachedMessage({ kind: 'bank_payment', period: '2026-11', used: 10, included: 10, requested: 2, unit_price_ore: 200 }),
