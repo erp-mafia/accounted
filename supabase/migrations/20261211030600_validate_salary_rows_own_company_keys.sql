@@ -4,8 +4,8 @@
 -- only reads the rows; nothing is rewritten.
 -- pg-test: tests/pg/salary-rows-own-company.pg.test.ts
 
--- The tables are written on every calculation and registered day: fail the
--- migration job instead of queueing writes behind a long transaction.
+-- Reads and writes go on meanwhile. Fail the migration job rather than wait
+-- long behind another change to one of the tables.
 DO $$
 BEGIN
   PERFORM set_config('lock_timeout', '5s', true);

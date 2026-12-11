@@ -6,8 +6,8 @@ import { seedCompany, setActiveCompany } from './fixtures'
 
 // pg-real coverage for 20261211030500_salary_rows_own_company_keys and
 // 20261211030600_validate_salary_rows_own_company_keys: a salary row names an
-// employee, a payslip (salary_run_employees) and a run of its own company,
-// and what is removed takes the same rows along as before.
+// employee and a payslip (salary_run_employees) of its own company, a payslip
+// a run of its own, and what is removed takes the same rows along as before.
 
 /** A company with its owner, a salary run with one payslip, and an employee who is not on the run. */
 interface Company {

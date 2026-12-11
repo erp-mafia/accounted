@@ -1,4 +1,5 @@
--- Salary rows name an employee, a payslip and a run of their own company.
+-- Salary rows name an employee and a payslip of their own company, and a
+-- payslip a run of its own company.
 -- pg-test: tests/pg/salary-rows-own-company.pg.test.ts
 --
 -- Same-company integrity by construction (the dimensions pattern), as
@@ -30,7 +31,8 @@ DO $$
 BEGIN
   PERFORM set_config('lock_timeout', '5s', true);
 
-  -- What the payslip keys point at. employees and salary_runs have theirs
+  -- What the payslip keys point at: the index is built (20261211030400), so
+  -- attaching it reads no rows. employees and salary_runs have theirs
   -- (20260902140000, 20261027100000).
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint
@@ -38,7 +40,8 @@ BEGIN
       AND conrelid = 'public.salary_run_employees'::regclass
   ) THEN
     ALTER TABLE public.salary_run_employees
-      ADD CONSTRAINT salary_run_employees_id_company_id_key UNIQUE (id, company_id);
+      ADD CONSTRAINT salary_run_employees_id_company_id_key
+      UNIQUE USING INDEX salary_run_employees_id_company_id_key;
   END IF;
 
   -- The run a payslip is on.
