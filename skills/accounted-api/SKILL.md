@@ -425,7 +425,7 @@ Full detail: [references/customers.md](references/customers.md)
 
 ```text
 GET /companies/{companyId}/articles : List the article register (artikelregister) [scope:invoices:read risk:low idempotent]
-POST /companies/{companyId}/articles : Create an article (artikel) [scope:articles:write risk:low idempotent dry-run reversible]
+POST /companies/{companyId}/articles : Create an article (artikel) [scope:articles:write risk:low idempotent dry-run]
 GET /companies/{companyId}/customers : List customers for a company [scope:customers:read risk:low idempotent]
 POST /companies/{companyId}/customers : Create a customer [scope:customers:write risk:low idempotent dry-run reversible]
 GET /companies/{companyId}/customers/{id} : Retrieve a single customer by id [scope:customers:read risk:low idempotent]

@@ -212,7 +212,7 @@ registerEndpoint({
   scope: 'articles:write',
   risk: 'low',
   idempotent: true,
-  reversible: true,
+  reversible: false,
   dryRunSupported: true,
   request: { body: CreateArticleSchema },
   response: { success: dataEnvelope(ArticleShape) },

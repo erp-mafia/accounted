@@ -85,7 +85,7 @@ Example response `200`:
 ### `POST /api/v1/companies/{companyId}/articles`
 
 **Create an article (artikel).**
-`scope:articles:write · risk:low · idempotent · dry-run · reversible`
+`scope:articles:write · risk:low · idempotent · dry-run`
 
 Adds one article to the article register. Requires Idempotency-Key (UUID). Supports ?dry_run=true for input validation without committing: the preview is the would-be article with id and timestamps null, and article_number null unless you send one. Only name and price_excl_vat are required; the rest defaults to type tjanst, unit st, vat_rate 25 and currency SEK, and the article number is assigned when you send none. If assigning it fails, the article is still created and answers article_number null.
 
