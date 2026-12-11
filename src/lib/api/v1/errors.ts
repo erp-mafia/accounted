@@ -24,6 +24,7 @@
  */
 
 import { NextResponse } from 'next/server'
+import { z } from 'zod'
 import {
   errorResponse as legacyErrorResponse,
   errorResponseFromCode as legacyErrorResponseFromCode,
@@ -34,18 +35,25 @@ import { INVOICER_ROUTE_REFUSAL } from '@/lib/auth/invoicer-role'
 import { docsUrlFor } from './error-docs'
 import { API_V1_VERSION, API_V1_VERSION_HEADER } from './version'
 
-export interface V1ErrorBody {
-  error: {
-    code: string
-    message: string
-    message_en?: string
-    details?: unknown
-    recovery_hint?: string
-    docs_url?: string
-    valid_alternatives?: Record<string, unknown>
-    request_id?: string
-  }
-}
+/**
+ * The error envelope as a schema: the OpenAPI document's shared `Error`
+ * response (components.responses.Error in registry.ts) is generated from it,
+ * so the published contract and the body below cannot drift apart.
+ */
+export const V1ErrorBodySchema = z.object({
+  error: z.object({
+    code: z.string().describe('Machine-readable error code, stable forever.'),
+    message: z.string().describe('Swedish prose.'),
+    message_en: z.string().optional().describe('English prose.'),
+    details: z.unknown().optional().describe('Structured context: field issues, period_id, pgCode.'),
+    recovery_hint: z.string().optional().describe('The next step the caller can take.'),
+    docs_url: z.string().optional().describe("The code's entry in the error catalogue."),
+    valid_alternatives: z.record(z.string(), z.unknown()).optional().describe('Hints such as unlock_endpoint or next_open_period.'),
+    request_id: z.string().optional().describe('Correlation id, echoed in the X-Request-Id header.'),
+  }),
+})
+
+export type V1ErrorBody = z.infer<typeof V1ErrorBodySchema>
 
 export interface V1ErrorContext {
   requestId: string
