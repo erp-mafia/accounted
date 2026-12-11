@@ -557,7 +557,8 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
   // "Skapa leverantörsfaktura" modal for the selected underlag: opens in
   // place (instead of navigating to a form page) so the user lands right back
   // here to pick the next document.
-  const [createSupplierInvoiceOpen, setCreateSupplierInvoiceOpen] = useState(false)
+  // 'credit': a credit note registered on its own, its amounts below zero.
+  const [createSupplierInvoiceAs, setCreateSupplierInvoiceAs] = useState<null | 'invoice' | 'credit'>(null)
   // Cash method users see "Bokför direkt" as the primary CTA; accrual users
   // see "Skapa leverantörsfaktura". Defaults to 'accrual' until we've read
   // the company settings so we don't flicker the CTA order on first paint.
@@ -1996,7 +1997,8 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
               onArkivAnswered={() => void fetchArkivQuestions()}
               onDelete={() => handleDelete(selected.id)}
               onBookDirect={() => setBookDirectOpen(true)}
-              onCreateSupplierInvoice={() => setCreateSupplierInvoiceOpen(true)}
+              onCreateSupplierInvoice={() => setCreateSupplierInvoiceAs('invoice')}
+              onRegisterCredit={() => setCreateSupplierInvoiceAs('credit')}
               onRegisterExpense={(payer) => setRegisterExpensePayer(payer)}
               onMatchTransaction={() => setMatchPickerOpen(true)}
               onUnmatchTransaction={async () => {
@@ -2091,14 +2093,23 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
     )}
     {selected && (
       <NewSupplierInvoiceDialog
-        open={createSupplierInvoiceOpen}
-        onOpenChange={setCreateSupplierInvoiceOpen}
+        open={createSupplierInvoiceAs !== null}
+        onOpenChange={(next) => {
+          if (!next) setCreateSupplierInvoiceAs(null)
+        }}
         inboxItemId={selected.id}
         documentId={selected.document_id}
-        onCreated={async () => {
+        asCredit={createSupplierInvoiceAs === 'credit'}
+        onCreated={async (invoiceId) => {
+          const registered = createSupplierInvoiceAs
+          setCreateSupplierInvoiceAs(null)
+          // On to the credit's own page, where it is set off against the supplier's invoices.
+          if (registered === 'credit' && invoiceId) {
+            router.push(`/supplier-invoices/${invoiceId}`)
+            return
+          }
           // Stay in the inbox (the whole point of the modal): close, then
           // refresh the list + the selected item so it shows as converted.
-          setCreateSupplierInvoiceOpen(false)
           await Promise.all([fetchItems(), handleSelect(selected.id)])
         }}
       />
@@ -2889,6 +2900,7 @@ function FieldsRail({
   onDelete,
   onBookDirect,
   onCreateSupplierInvoice,
+  onRegisterCredit,
   onRegisterExpense,
   onMatchTransaction,
   onUnmatchTransaction,
@@ -2912,6 +2924,8 @@ function FieldsRail({
   onDelete: () => void
   onBookDirect: () => void
   onCreateSupplierInvoice: () => void
+  /** A credit note registered on its own, as a supplier invoice below zero. */
+  onRegisterCredit: () => void
   onRegisterExpense: (payer: ExpensePayer) => void
   onMatchTransaction: () => void
   onUnmatchTransaction: () => Promise<void>
@@ -3498,14 +3512,14 @@ function FieldsRail({
         ) : resolvedKind === 'credit_note' ? (
           <>
             {/* A supplier's credit note credits the invoice it references
-                (issue #2980): never a payable of its own. The verifikat
-                editor stays below for a partial credit note. */}
+                (issue #2980), or is registered on its own. */}
             <InboxCreditNotePanel
               itemId={item.id}
               extracted={(data ?? null) as Record<string, unknown> | null}
               onCredited={async () => {
                 await onBookedLocally?.()
               }}
+              onRegisterOwn={onRegisterCredit}
               onFieldsUpdated={(next) => onFieldsUpdated(next as unknown as InvoiceExtractionResult)}
             />
             <button

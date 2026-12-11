@@ -7653,6 +7653,12 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
       tool: 'gnubok_credit_supplier_invoice',
     },
   },
+  // The inbox's credit note registered on its own (lib/operations/inbox-convert.ts ownCredit).
+  SI_OWN_CREDIT_NOT_NEGATIVE: {
+    httpStatus: 422,
+    message_sv: 'En kreditfaktura registreras med belopp under noll. Sätt minus framför beloppen på raderna.',
+    message_en: 'A credit note is registered with amounts below zero. Put a minus in front of the amounts on the rows.',
+  },
   INBOX_ITEM_EDIT_LOCKED: {
     httpStatus: 409,
     message_sv: 'Posten är redan kopplad till en leverantörsfaktura och kan inte ändras.',
@@ -8633,12 +8639,12 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
   SI_CREDIT_PARTIAL: {
     httpStatus: 400,
     message_sv:
-      'Kreditfakturan gäller bara en del av fakturan. Kreditera krediterar alltid hela fakturan, så den kan inte användas här. Bokför kreditfakturan som en egen verifikation, eller kreditera hela fakturan och registrera en ny för det som återstår.',
+      'Kreditfakturan gäller bara en del av fakturan. Kreditera krediterar alltid hela fakturan, så den kan inte användas här. Registrera kreditfakturan för sig, med belopp under noll, och kvitta den sedan mot fakturan. Med kontantmetoden eller i utländsk valuta bokförs den som en egen verifikation.',
     message_en:
-      'The credit note covers only part of the invoice. Crediting always reverses the whole invoice, so it cannot be used here. Book the credit note as a verifikat of its own, or credit the whole invoice and register a new one for what remains.',
+      'The credit note covers only part of the invoice. Crediting always reverses the whole invoice, so it cannot be used here. Register the credit note on its own, with amounts below zero, then set it off against the invoice. Under the cash method or in a foreign currency, book it as a verifikat of its own.',
     remediation: {
       description:
-        'details carries credit_total and invoice_total. Do not credit the whole invoice for a partial credit note. Hand over to the user: book the credit note as its own verifikat (reverse the credited part on 2440, the cost account and 2641), or credit the whole invoice and register a corrected invoice for the rest.',
+        'details carries credit_total and invoice_total. Do not credit the whole invoice for a partial credit note. Hand over to the user: in the app the credit note is registered on its own, below zero, and set off against the invoice (Kvitta mot fakturor on the credit\'s page). Under kontantmetoden or in a foreign currency, book it as its own verifikat (reverse the credited part on 2440, the cost account and 2641).',
     },
   },
   SI_CREDIT_DOCUMENT_MISMATCH: {
@@ -15403,6 +15409,33 @@ const SETOFF: Record<string, StructuredErrorEntry> = {
     httpStatus: 422,
     message_sv: 'En kreditfaktura från leverantören kan inte kvittas. Den kvittas mot sin egen faktura.',
     message_en: 'A supplier credit note cannot be set off. It settles its own invoice.',
+  },
+  // A supplier's own credit against the same supplier's invoices
+  // (lib/invoices/supplier-credit-setoff/book.ts).
+  SI_SETOFF_NOT_A_CREDIT: {
+    httpStatus: 422,
+    message_sv: 'Bara en kreditfaktura som är registrerad för sig, med ett belopp under noll, kan kvittas mot leverantörens fakturor.',
+    message_en: 'Only a credit note registered on its own, with an amount below zero, can be set off against the supplier\'s invoices.',
+  },
+  SI_SETOFF_OTHER_SUPPLIER: {
+    httpStatus: 422,
+    message_sv: 'En kreditfaktura kan bara kvittas mot fakturor från samma leverantör.',
+    message_en: 'A credit note can only be set off against invoices from the same supplier.',
+  },
+  SI_SETOFF_DUPLICATE_INVOICE: {
+    httpStatus: 400,
+    message_sv: 'Samma faktura finns med två gånger i kvittningen.',
+    message_en: 'The same invoice is in the set-off twice.',
+  },
+  SI_SETOFF_REVERSED: {
+    httpStatus: 409,
+    message_sv: 'En av fakturorna ändrades medan kvittningen bokfördes, så kvittningen återfördes. Uppdatera sidan och försök igen.',
+    message_en: 'One of the invoices changed while the set-off was being booked, so the set-off was reversed. Refresh the page and try again.',
+  },
+  SI_SETOFF_INCOMPLETE: {
+    httpStatus: 500,
+    message_sv: 'Kvittningen bokfördes men kunde inte dras av på alla fakturor, och verifikatet kunde inte återföras. Gör en rättelse av verifikatet i bokföringen och kvitta sedan igen.',
+    message_en: 'The set-off was booked but could not be taken off every invoice, and its voucher could not be reversed. Correct the voucher in the bookkeeping, then set off again.',
   },
   SETOFF_INVOICE_NOT_OPEN: {
     httpStatus: 409,

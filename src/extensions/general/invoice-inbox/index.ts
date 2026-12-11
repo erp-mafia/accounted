@@ -128,6 +128,7 @@ import { carriedPersonFields, keepPersonChoices } from '@/lib/documents/person-c
 import { mirrorCorrectedReadingToDocument } from '@/lib/documents/reading-correction'
 import { resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-kind'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
+import { canRegisterOwnCredit } from '@/lib/invoices/supplier-credit-setoff/book'
 import { releasedEntries } from '@/lib/supplier-invoices/released-underlag'
 import { resolvePortal } from '@/lib/receipt-hunt/company-portals'
 import { readCompanyPortals } from '@/lib/receipt-hunt/company-portals-read'
@@ -805,7 +806,8 @@ export const invoiceInboxExtension: Extension = {
           return NextResponse.json({ data: { is_credit_note: false, credit_target: null } })
         }
         const creditTarget = await resolveInboxCreditTarget(ctx.supabase, ctx.companyId, row)
-        return NextResponse.json({ data: { is_credit_note: true, credit_target: creditTarget } })
+        const registersOwn = await canRegisterOwnCredit(ctx.supabase, ctx.companyId, row.extracted_data)
+        return NextResponse.json({ data: { is_credit_note: true, credit_target: creditTarget, registers_own: registersOwn } })
       },
     },
 
@@ -2411,9 +2413,12 @@ export const invoiceInboxExtension: Extension = {
         if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
 
         let body: ReturnType<typeof CreateSupplierInvoiceSchema.parse>
+        let ownCredit: boolean
         try {
           const json = await request.json()
           body = CreateSupplierInvoiceSchema.parse(json)
+          // The editor's own flag: no field of a supplier invoice, so it is not in the shared schema.
+          ownCredit = z.object({ own_credit: z.boolean().optional() }).parse(json).own_credit === true
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Invalid request body'
           return NextResponse.json({ error: message }, { status: 400 })
@@ -2421,6 +2426,7 @@ export const invoiceInboxExtension: Extension = {
 
         const outcome = await convertInboxItemToSupplierInvoice(operationContext(ctx), id, body, {
           emit: (event) => ctx.emit(event),
+          ownCredit,
         })
         if (!outcome.ok) return sessionFailureResponse(outcome, extensionLog, ctx.requestId ?? '')
         if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
+import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { invoiceOpenAmount, type CreditNoteAgainstInvoice } from '@/lib/bookkeeping/invoice-open-amount'
 import { settleOriginalAfterPartialCredit } from '@/lib/bookkeeping/settle-original-after-credit'
 import type { JournalEntry } from '@/types'
@@ -272,11 +273,15 @@ export async function syncInvoiceStatusFromPaymentEntry(
       // old `&& payment` guard skipped the restore entirely for cash
       // reversals, leaving the supplier invoice deadlocked on 'paid'.
       const paymentAmount = reversedAmount ?? supplierInvoice.paid_amount
-      const newPaidAmount = roundOre(supplierInvoice.paid_amount - paymentAmount)
-      const newRemaining = roundOre(supplierInvoice.total - Math.max(0, newPaidAmount))
+      const unclampedPaid = roundOre(supplierInvoice.paid_amount - paymentAmount)
+      // Clamped at zero on the invoice's own side: an invoice below zero (a
+      // supplier's credit) is settled by rows below zero, so what is left of
+      // a partly settled one is below zero too.
+      const newPaidAmount = (isCreditNoteDocument(supplierInvoice) ? unclampedPaid < 0 : unclampedPaid > 0) ? unclampedPaid : 0
+      const newRemaining = roundOre(supplierInvoice.total - newPaidAmount)
       // Nothing paid: the attest mark decides 'approved', so an invoice paid
       // before anyone attested it waits for attest again (crm#2165).
-      const newStatus = newPaidAmount > 0
+      const newStatus = newPaidAmount !== 0
         ? 'partially_paid'
         : resolveUnsettledStatus(
             { due_date: supplierInvoice.due_date, remaining_amount: newRemaining, approved_at: supplierInvoice.approved_at },
@@ -287,7 +292,7 @@ export async function syncInvoiceStatusFromPaymentEntry(
         .from('supplier_invoices')
         .update({
           status: newStatus,
-          paid_amount: Math.max(0, newPaidAmount),
+          paid_amount: newPaidAmount,
           remaining_amount: newRemaining,
           paid_at: null,
           payment_journal_entry_id: null,
