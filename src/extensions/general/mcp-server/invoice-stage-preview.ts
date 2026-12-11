@@ -13,8 +13,9 @@
  *     buildInvoicePaymentLines), and the description is read off those lines,
  *     so it cannot claim an account the entry does not touch.
  *   - mark sent / send: a draft has no number until approval
- *     (ensureInvoiceNumber), and it is booked at issue only under
- *     faktureringsmetoden without deferred booking (booksInvoicesOnIssue).
+ *     (ensureInvoiceNumber), and it is booked at issue under
+ *     faktureringsmetoden without deferred booking, and under kontantmetoden
+ *     when it is an EU sale (issueBooksDocument).
  *     The number it will most likely get is peeked, never reserved.
  *   - mark sent, paid at issue (crm#1281, the kontantfaktura): refused by the
  *     rule issueAndBookInvoice applies (paidAtIssueBlockReason), else one cash
@@ -37,7 +38,7 @@
  */
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { booksInvoicesOnIssue } from '@/lib/bookkeeping/booking-mode'
+import { issueBooksDocument } from '@/lib/bookkeeping/booking-mode'
 import { buildInvoiceCashLines, buildInvoicePaymentLines } from '@/lib/bookkeeping/invoice-entries'
 import { stagedVoucherSeries } from '@/lib/bookkeeping/entry-preview'
 import { carriedSekOf } from '@/lib/bookkeeping/ledger-carried-sek'
@@ -347,7 +348,7 @@ export function sentDocumentKind(
 }
 
 export interface IssuePreview {
-  /** Whether approving posts the invoice's own verifikat now (faktureringsmetoden, not deferred). */
+  /** Whether approving posts the invoice's own verifikat now (issueBooksDocument: faktureringsmetoden not deferred, or a kontantmetod EU sale). */
   will_post_journal_entry: boolean
   /** The number the draft will most likely get. Peeked, not reserved; null when unknown. */
   expected_invoice_number: string | null
@@ -376,7 +377,7 @@ export async function buildIssuePreview(
       .maybeSingle()
     // No settings row books at issue (the historical default); a failed read
     // claims nothing it cannot back.
-    willPost = error ? false : booksInvoicesOnIssue(settings as Parameters<typeof booksInvoicesOnIssue>[0])
+    willPost = error ? false : issueBooksDocument(invoice, settings as Parameters<typeof issueBooksDocument>[1])
   }
 
   if (invoice.invoice_number) {

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   booksInvoicesOnIssue,
   issueBooksDocument,
+  customerInvoiceBookingMoment,
   invoiceBookingMoment,
   supplierInvoiceBookingMoment,
   supplierInvoiceBooksOnRegistration,
@@ -50,6 +51,38 @@ describe('issueBooksDocument (crm#1202)', () => {
   it.each(['quote', 'proforma', 'delivery_note'])('never books a %s, even under faktureringsmetoden', (documentType) => {
     expect(issueBooksDocument({ document_type: documentType }, accrual)).toBe(false)
     expect(issueBooksDocument({ document_type: documentType }, null)).toBe(false)
+  })
+
+  it('books an EU sale at issue under kontantmetoden (customerInvoiceBookingMoment)', () => {
+    const cash = { accounting_method: 'cash' }
+    expect(issueBooksDocument({ document_type: 'invoice', vat_treatment: 'reverse_charge' }, cash)).toBe(true)
+    expect(issueBooksDocument({ document_type: 'invoice', vat_treatment: 'standard_25' }, cash)).toBe(false)
+    expect(issueBooksDocument({ document_type: 'quote', vat_treatment: 'reverse_charge' }, cash)).toBe(false)
+  })
+})
+
+// ML 2023:200 7 kap. 29 § (goods to another EU country: the invoice's period)
+// and 30 § (a service in the periodisk sammanställning: the period of its
+// beskattningsgrundande händelse), SFL 35 kap. 2 § (the sammanställning in the
+// same period): neither depends on the method, so kontantmetoden books an EU
+// sale at issue, the mirror of supplierInvoiceBookingMoment.
+describe('customerInvoiceBookingMoment (EUTRADE-04)', () => {
+  it('books an EU sale at issue under kontantmetoden', () => {
+    expect(customerInvoiceBookingMoment('payment', { vat_treatment: 'reverse_charge' })).toBe('issue')
+  })
+
+  it('keeps every other kontantmetoden sale at payment', () => {
+    for (const treatment of ['standard_25', 'reduced_12', 'reduced_6', 'reverse_charge_domestic', 'export', 'exempt', 'outside_scope']) {
+      expect(customerInvoiceBookingMoment('payment', { vat_treatment: treatment })).toBe('payment')
+    }
+    expect(customerInvoiceBookingMoment('payment', {})).toBe('payment')
+    expect(customerInvoiceBookingMoment('payment', { vat_treatment: null })).toBe('payment')
+  })
+
+  it('leaves faktureringsmetoden and deferred booking as they were', () => {
+    expect(customerInvoiceBookingMoment('issue', { vat_treatment: 'reverse_charge' })).toBe('issue')
+    expect(customerInvoiceBookingMoment('issue', { vat_treatment: 'standard_25' })).toBe('issue')
+    expect(customerInvoiceBookingMoment('manual', { vat_treatment: 'reverse_charge' })).toBe('manual')
   })
 })
 
