@@ -12,7 +12,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import { K3TransitionBlockedError, K3TransitionInvalidError, k3TransitionBlockFromRpc } from '@/lib/bookkeeping/errors'
+import { k3TransitionLeaseIssue } from '@/lib/bokslut/arsredovisning/eligibility'
 import { frameworkForYear } from '@/lib/bokslut/framework-for-year'
+import { financeLeasesMissingAtTransition } from '@/lib/bokslut/leasing/register'
 import {
   getFiscalPeriodFramework,
   isReliableFrameworkSource,
@@ -490,6 +492,12 @@ export async function previewK3Transition(
       `${unsplit.length} materiella anläggningstillgångar har en plan för hela tillgången. Dela upp dem som har betydande komponenter med väsentligt olika nyttjandeperioder (K3 punkt 17.4 och 35.18).`,
     )
   }
+  // The finansiella leasingavtal this voucher leaves out of the opening
+  // balance (K3 35.9 a), for which the årsredovisning refuses the year.
+  const leaseIssue = k3TransitionLeaseIssue(
+    await financeLeasesMissingAtTransition(supabase, companyId, period.period_start),
+  )
+  if (leaseIssue) warnings.push(`${leaseIssue.message} ${leaseIssue.remediation}`)
 
   return {
     transition_date: period.period_start,

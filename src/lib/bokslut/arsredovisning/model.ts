@@ -26,6 +26,7 @@ import { listSignatureRequests } from './signature-service'
 import { getAnnualReportProfile } from './profile-service'
 import { evaluateAnnualReportEligibility } from './eligibility'
 import { k3FirstYearStatus, k3PreviousYear } from './k3-first-year'
+import { financeLeasesMissingAtTransition } from '@/lib/bokslut/leasing/register'
 import {
   validateAnnualReportCompleteness,
   validateStatementIntegrity,
@@ -279,6 +280,11 @@ export async function buildCanonicalAnnualReport(
         profileAnswer: profile.previous_year_framework,
       })
     : null
+  // K3 35.9 a: a first K3 year's opening balance, per its first day (35.7).
+  const leasesMissingAtTransition =
+    firstYear === 'after_k2'
+      ? await financeLeasesMissingAtTransition(supabase, companyId, report.fiscal_period.period_start)
+      : []
   const signals = k3 ? temporaryDifferenceSignals(k3.facts) : null
   const eligibility = evaluateAnnualReportEligibility({
     entityType: report.company.entity_type,
@@ -295,6 +301,7 @@ export async function buildCanonicalAnnualReport(
             previousYearGap: k3.previousYearGap ?? null,
             deferredTax: k3.deferredTax,
             transition: k3.facts.transition ?? null,
+            leasesMissingAtTransition,
           },
         }
       : {}),

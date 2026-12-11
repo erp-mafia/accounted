@@ -28,7 +28,7 @@ import {
   setChecklistItem,
   type ChecklistRow,
 } from '../checklist'
-import { k3TransitionIssue } from '@/lib/bokslut/arsredovisning/eligibility'
+import { k3TransitionIssue, k3TransitionLeaseIssue } from '@/lib/bokslut/arsredovisning/eligibility'
 
 const COMPANY = 'company-1'
 const USER = 'user-1'
@@ -165,6 +165,8 @@ describe('K3 steps', () => {
 
     expect(await build({ firstYear: 'after_k2', transition: null, issue: k3TransitionIssue(null) })).toMatchObject({ auto_state: 'open', effective_state: 'open' })
     expect(await build({ firstYear: 'after_k2', transition: booked, issue: k3TransitionIssue(booked) })).toMatchObject({ auto_state: 'done', effective_state: 'done' })
+    // Booked without a finansiellt leasingavtal from before it: not done (K3 35.9 a).
+    expect(await build({ firstYear: 'after_k2', transition: booked, issue: null, leaseIssue: k3TransitionLeaseIssue(['Grävmaskin']) })).toMatchObject({ auto_state: 'open', effective_state: 'open' })
     expect(await build({ firstYear: 'not_first', transition: null, issue: null })).toMatchObject({ auto_state: 'not_applicable' })
     expect(await build({ firstYear: 'new_company', transition: null, issue: null })).toMatchObject({ auto_state: 'not_applicable' })
     // Not decidable, or not read: the owner's to tick.

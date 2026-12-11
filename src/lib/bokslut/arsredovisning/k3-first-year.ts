@@ -2,9 +2,10 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { previousYearFrameworkOf, type PreviousYearFramework } from '@/lib/company/accounting-framework'
 import { resolvePreviousFiscalPeriod, type PreviousPeriodAnchor } from '@/lib/core/bookkeeping/period-service'
 import { loadK3TransitionForYear, type K3TransitionForYear } from '@/lib/bokslut/k3-transition/transition-service'
+import { financeLeasesMissingAtTransition } from '@/lib/bokslut/leasing/register'
 import type { AnnualReportComplianceIssue, AnnualReportProfile } from './compliance-types'
 import type { K3FirstYearStatus } from './disclosures/types'
-import { k3TransitionIssue, type PreviousYearGap } from './eligibility'
+import { k3TransitionIssue, k3TransitionLeaseIssue, type PreviousYearGap } from './eligibility'
 import { getAnnualReportProfile } from './profile-service'
 import type { K3PreviousYear } from './types'
 
@@ -57,12 +58,15 @@ export interface K3FirstYearTransition {
   transition: K3TransitionForYear | null
   /** Why the årsredovisning cannot read it (eligibility.ts, k3TransitionIssue); null when it can or need not. */
   issue: AnnualReportComplianceIssue | null
+  /** The finansiella leasingavtal its ingångsbalansräkning misses (eligibility.ts, k3TransitionLeaseIssue); null when none. */
+  leaseIssue: AnnualReportComplianceIssue | null
 }
 
 /**
  * For a year reported under K3: whether it is the company's first K3 year
  * after K2 and, when it is, whether its transition to K3 (K3 kapitel 35) is
- * booked for it. Read from what the årsredovisning reads (build-data.ts and
+ * booked for it and leaves no finansiellt leasingavtal out of its opening
+ * balance. Read from what the årsredovisning reads (build-data.ts and
  * model.ts): the year that ends the day before this one starts, that year's
  * framework record and the owner's answer in steg 1. The bokslut reads it
  * before the close (readiness-aggregator.ts, checklist.ts), so it says what
@@ -82,7 +86,15 @@ export async function loadK3FirstYearTransition(
     hasPreviousPeriod: previous !== null,
     profileAnswer: profile.previous_year_framework,
   })
-  if (firstYear !== 'after_k2') return { firstYear, transition: null, issue: null }
-  const transition = await loadK3TransitionForYear(supabase, companyId, period)
-  return { firstYear, transition, issue: k3TransitionIssue(transition) }
+  if (firstYear !== 'after_k2') return { firstYear, transition: null, issue: null, leaseIssue: null }
+  const [transition, leases] = await Promise.all([
+    loadK3TransitionForYear(supabase, companyId, period),
+    financeLeasesMissingAtTransition(supabase, companyId, period.period_start),
+  ])
+  return {
+    firstYear,
+    transition,
+    issue: k3TransitionIssue(transition),
+    leaseIssue: k3TransitionLeaseIssue(leases, transition),
+  }
 }

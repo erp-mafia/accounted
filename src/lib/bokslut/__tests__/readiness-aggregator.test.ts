@@ -67,7 +67,7 @@ import { validateYearEndReadiness } from '@/lib/core/bookkeeping/year-end-servic
 import { getReconciliationStatus } from '@/lib/reconciliation/bank-reconciliation'
 import { generateARReconciliation } from '@/lib/reports/ar-reconciliation'
 import { generateReconciliation as generateAPReconciliation } from '@/lib/reports/supplier-reconciliation'
-import { k3DeferredTaxIssues, k3TransitionIssue } from '@/lib/bokslut/arsredovisning/eligibility'
+import { k3DeferredTaxIssues, k3TransitionIssue, k3TransitionLeaseIssue } from '@/lib/bokslut/arsredovisning/eligibility'
 import type { K3DeferredTaxState } from '@/lib/bokslut/arsredovisning/k3-deferred-tax'
 import type { K3TransitionForYear } from '@/lib/bokslut/k3-transition/transition-service'
 
@@ -850,6 +850,26 @@ describe('buildBokslutReadinessReport: the transition to K3', () => {
         'Föregående räkenskapsår upprättades enligt K2, så det här är första året bolaget tillämpar K3. Övergången till K3 (K3 kapitel 35) är bokförd med ett verifikat daterat 2026-07-01, men övergången görs per räkenskapsårets första dag, 2026-01-01 (K3 punkt 35.7 andra stycket). Ett verifikat med ett annat datum redovisas inte som en justering av ingående balans. Vänd verifikatet med storno och bokför sedan övergången på nytt i bokslutet, steg Kontroll. Bokför övergången innan räkenskapsåret stängs: årsredovisningen enligt K3 kräver den.',
       href: '/bookkeeping/year-end?period=fp-1#k3-overgang',
     })
+  })
+
+  it('warns of a finansiellt leasingavtal missing from the opening balance, the transition booked or not (K3 35.9 a)', async () => {
+    const leaseIssue = k3TransitionLeaseIssue(['Grävmaskin'])
+    k3FirstYearMock.mockResolvedValueOnce({ ...afterK2(transition({ committed: true })), leaseIssue })
+    const booked = await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1')
+    expect(booked.reminders[0]).toEqual({
+      code: 'k3_transition_leases',
+      severity: 'warning',
+      message: `${leaseIssue?.message} ${leaseIssue?.remediation} Ta ställning till det innan räkenskapsåret stängs.`,
+    })
+    expect(booked.reminders[0].message).toMatch(/inte är bokförda: Grävmaskin\..*\(K3 punkt 35\.9 a\)/)
+    expect(reminderOf(booked)).toBeUndefined()
+    // A warning, never a blocker.
+    expect(booked.ready).toBe(true)
+    expect(booked.blockers).toEqual([])
+
+    k3FirstYearMock.mockResolvedValueOnce({ ...afterK2(null), leaseIssue })
+    const unbooked = await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1')
+    expect(unbooked.reminders.map((r) => r.code).slice(0, 2)).toEqual(['k3_transition_missing', 'k3_transition_leases'])
   })
 
   it('stays silent once the transition is booked, outside a first year after K2, and on a return to K3', async () => {

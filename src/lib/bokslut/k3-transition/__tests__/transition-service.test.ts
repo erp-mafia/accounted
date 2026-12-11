@@ -22,12 +22,16 @@ vi.mock('@/lib/bokslut/framework-for-year', () => ({
   frameworkForYear: frameworkForYearMock,
   frameworkOnDate: vi.fn(async () => 'k3'),
 }))
+// The register's leases the opening balance misses (covered in leasing/__tests__/register.test.ts).
+const missingLeasesMock = vi.hoisted(() => vi.fn(async (): Promise<string[]> => []))
+vi.mock('@/lib/bokslut/leasing/register', () => ({ financeLeasesMissingAtTransition: missingLeasesMock }))
 vi.mock('@/lib/company/entity-type', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/company/entity-type')>()),
   resolveCompanyEntityType: vi.fn().mockResolvedValue('aktiebolag'),
 }))
 
 import { K3TransitionBlockedError, K3TransitionInvalidError } from '@/lib/bookkeeping/errors'
+import { k3TransitionLeaseIssue } from '@/lib/bokslut/arsredovisning/eligibility'
 import { listAssets } from '@/lib/bokslut/assets/asset-service'
 import { loadBuildingTemporaryDifferences } from '@/lib/bokslut/assets/building-tax-service'
 import { listTransitionSplitCandidates } from '@/lib/bokslut/assets/transition-split-service'
@@ -116,6 +120,18 @@ describe('previewK3Transition', () => {
     expect(loadBuildingTemporaryDifferences).not.toHaveBeenCalled()
     expect(preview.deferred_tax).toMatchObject({ relief: true, opening: 0, change: 0, items: [] })
     expect(preview.lines).toEqual([])
+  })
+
+  it('warns before it is booked of a finansiellt leasingavtal the voucher leaves out of the opening balance (K3 35.9 a)', async () => {
+    missingLeasesMock.mockResolvedValueOnce(['Grävmaskin'])
+    enqueueMany([{ data: transitionRow({ deferred_tax_relief: true }) }, { data: PERIOD }])
+    const preview = await previewK3Transition(supabase as never, 'company-1', EMPTY)
+    const refusal = k3TransitionLeaseIssue(['Grävmaskin'])
+    expect(preview.warnings).toEqual([`${refusal?.message} ${refusal?.remediation}`])
+    expect(missingLeasesMock).toHaveBeenCalledWith(supabase, 'company-1', PERIOD.period_start)
+
+    enqueueMany([{ data: transitionRow({ deferred_tax_relief: true }) }, { data: PERIOD }])
+    expect((await previewK3Transition(supabase as never, 'company-1', EMPTY)).warnings).toEqual([])
   })
 
   it('refuses a committed transition and an adjustment off the balance sheet', async () => {

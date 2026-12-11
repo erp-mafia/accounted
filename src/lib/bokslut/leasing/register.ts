@@ -9,6 +9,7 @@ import { cancelDraftEntry } from '@/lib/bookkeeping/engine'
 import { FinanceLeaseRefusedError } from '@/lib/bookkeeping/errors'
 import { accountRutaFor } from '@/lib/bookkeeping/import-vat-base'
 import { fetchDynamicVatAccounts } from '@/lib/reports/vat-revenue-accounts'
+import { financeLeaseEnabled } from '@/lib/env/finance-lease-switch'
 import { roundOre } from '@/lib/money'
 import type { AccountingFramework, JournalEntry, TrialBalanceRow } from '@/types'
 import {
@@ -290,6 +291,26 @@ async function standingEntryIds(supabase: SupabaseClient, companyId: string, ids
 }
 
 /**
+ * The leases as the books hold their starts: a start reversed by storno is
+ * not booked, so its lease is read as one whose start the register has not
+ * booked.
+ */
+async function withStandingStarts(
+  supabase: SupabaseClient,
+  companyId: string,
+  leases: readonly FinanceLeaseRow[],
+): Promise<FinanceLeaseRow[]> {
+  const standing = await standingEntryIds(
+    supabase,
+    companyId,
+    leases.map((row) => row.initial_entry_id).filter((id): id is string => Boolean(id)),
+  )
+  return leases.map((row) =>
+    row.initial_entry_id && !standing.has(row.initial_entry_id) ? { ...row, initial_entry_id: null } : row,
+  )
+}
+
+/**
  * The register in a financial year, as the årsredovisning reads it: its
  * leases capitalised on the balansdag (capitalisedFinanceLeases), whether
  * it booked this year and every year before it since those leases began
@@ -316,16 +337,7 @@ export async function capitalisedFinanceLeasesOfYear(
     listFinanceLeases(supabase, companyId),
     financeLeaseCapitalisationChosen(supabase, companyId),
   ])
-  // A start reversed by storno is not booked: its lease is read as one
-  // whose start the register has not booked.
-  const startsStanding = await standingEntryIds(
-    supabase,
-    companyId,
-    listed.map((row) => row.initial_entry_id).filter((id): id is string => Boolean(id)),
-  )
-  const rows = listed.map((row) =>
-    row.initial_entry_id && !startsStanding.has(row.initial_entry_id) ? { ...row, initial_entry_id: null } : row,
-  )
+  const rows = await withStandingStarts(supabase, companyId, listed)
   const leases = capitalisedFinanceLeases(rows, year.start, year.end)
   const read = {
     inYear: capitalisedInYear(rows, year.start, year.end),
@@ -335,6 +347,41 @@ export async function capitalisedFinanceLeasesOfYear(
   if (leases.length === 0) return { leases, yearsBooked: false, ...read }
   const since = leases.reduce((earliest, lease) => (lease.row.start_date < earliest ? lease.row.start_date : earliest), year.end)
   return { leases, yearsBooked: await leaseYearsBooked(supabase, companyId, since, year), ...read }
+}
+
+/**
+ * The one definition of a finansiellt leasingavtal the ingångsbalansräkning
+ * of a first K3 year misses, by name: the register holds it, it began before
+ * the transition date (the first day of that year, BFNAR 2012:1 punkt 35.7
+ * andra stycket) and runs past it, and its start is not booked. In the
+ * ingångsbalansräkning a company shall "redovisa alla tillgångar och skulder
+ * som ska redovisas enligt detta allmänna råd" (35.9 a), and a lease reported
+ * as operational before may be valued there at "det återstående värde de har
+ * enligt leasingavtalet vid tidpunkten för övergång" (35.28). The transition
+ * books neither, and this register books a lease only at its own start, in a
+ * K3 year.
+ *
+ * None while the company reports every lease as operational: the register is
+ * switched off, or the company keeps the relief of 20.29 ("I juridisk person
+ * får alla finansiella leasingavtal redovisas som operationella
+ * leasingavtal"). Nor a lease that has ended by the transition date, which
+ * has no value left under its agreement, or one that begins on it or later.
+ *
+ * Worded by arsredovisning/eligibility.ts, k3TransitionLeaseIssue, for the
+ * årsredovisning, the bokslut and the transition's preview.
+ */
+export async function financeLeasesMissingAtTransition(
+  supabase: SupabaseClient,
+  companyId: string,
+  transitionDate: string,
+): Promise<string[]> {
+  if (!financeLeaseEnabled() || !(await financeLeaseCapitalisationChosen(supabase, companyId))) return []
+  const leases = await withStandingStarts(supabase, companyId, await listFinanceLeases(supabase, companyId))
+  return leases
+    .filter(
+      (row) => !row.initial_entry_id && row.start_date < transitionDate && leaseEndDate(leaseFromRow(row)) > transitionDate,
+    )
+    .map((row) => row.name)
 }
 
 export async function getFinanceLease(

@@ -307,14 +307,15 @@ export async function buildBokslutChecklist(
 /**
  * The transition step of a K3 year, from the decision the årsredovisning
  * reads (k3-first-year.ts): done once the transition to K3 is booked for a
- * first K3 year after K2, open until then, and not applicable in a later K3
+ * first K3 year after K2 with no finansiellt leasingavtal missing from its
+ * opening balance, open until then, and not applicable in a later K3
  * year or a new company's first, which have no K2 balance to restate. Left
  * to the owner (null) when the first year cannot be told or the read fails.
  */
 async function k3TransitionState(supabase: SupabaseClient, companyId: string, period: PeriodRow): Promise<ChecklistState | null> {
   try {
-    const { firstYear, issue } = await loadK3FirstYearTransition(supabase, companyId, period)
-    if (firstYear === 'after_k2') return issue ? 'open' : 'done'
+    const { firstYear, issue, leaseIssue } = await loadK3FirstYearTransition(supabase, companyId, period)
+    if (firstYear === 'after_k2') return issue || leaseIssue ? 'open' : 'done'
     return firstYear === 'unknown' ? null : 'not_applicable'
   } catch (err) {
     log.warn('K3 transition unavailable for checklist', { companyId, fiscalPeriodId: period.id, error: String(err) })

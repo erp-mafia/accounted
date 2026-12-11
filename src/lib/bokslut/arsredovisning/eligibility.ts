@@ -174,6 +174,12 @@ export interface K3ScopeInput {
     K3TransitionForYear,
     'this_year' | 'earlier' | 'year_name' | 'committed' | 'journal_entry_id' | 'voucher_date' | 'transition_date' | 'deferred_tax_relief'
   > | null
+  /**
+   * The finansiella leasingavtal the ingångsbalansräkning of a first K3 year
+   * after K2 misses, by name (leasing/register.ts,
+   * financeLeasesMissingAtTransition); read for such a year only (model.ts).
+   */
+  leasesMissingAtTransition?: readonly string[]
 }
 
 export interface EvaluateAnnualReportEligibilityInput {
@@ -281,9 +287,35 @@ export function k3TransitionIssue(
 }
 
 /**
+ * A first K3 year after K2 whose ingångsbalansräkning misses a finansiellt
+ * leasingavtal (leasing/register.ts, financeLeasesMissingAtTransition): K3
+ * 35.9 a requires it there, as an asset and a liability, valued at its
+ * remaining value under the agreement if not restated (35.28). Accounted
+ * does not book it at the transition, so the year is outside what it
+ * supports. A return to K3 applies no kapitel 35 again (35.1 andra stycket),
+ * and k3TransitionIssue refuses that year already.
+ *
+ * The one decision: the årsredovisning blocks on it (k3ScopeIssues), the
+ * bokslut warns on it before the close (k3-first-year.ts) and the transition
+ * before it is booked (k3-transition/transition-service.ts).
+ */
+export function k3TransitionLeaseIssue(
+  leases: readonly string[],
+  transition: Parameters<typeof k3TransitionIssue>[0] = null,
+): AnnualReportComplianceIssue | null {
+  if (leases.length === 0 || k3TransitionIssue(transition)?.code === 'AR-K3-FIRST-YEAR-UNSUPPORTED') return null
+  return issue(
+    'AR-K3-TRANSITION-LEASES-UNSUPPORTED',
+    `Leasingregistret har finansiella leasingavtal som började före övergången till K3 och inte är bokförda: ${leases.join(', ')}. Bolaget redovisar finansiella leasingavtal som tillgång och skuld, så de ska tas upp i ingångsbalansräkningen (K3 punkt 35.9 a), där de får värderas till det återstående värde de har enligt leasingavtalet (punkt 35.28). Accounted bokför dem inte vid övergången, och då saknas de i balansräkningen.`,
+    'Upprätta årsredovisningen med redovisningskonsult eller revisor.',
+  )
+}
+
+/**
  * The scope Accounted's K3 document covers: a mindre aktiebolag (K3 for
  * större företag is not built), a first K3 year after K2 only with its
- * transition to K3 committed on it (K3 kapitel 35), and uppskjuten skatt the
+ * transition to K3 committed on it (K3 kapitel 35) and no finansiellt
+ * leasingavtal missing from its opening balance, and uppskjuten skatt the
  * year-end computed on the temporary differences and underskottsavdrag (K3
  * 29.14, 29.19), which is what the document's principle states
  * (k3-noter-builder.ts K3_DEFERRED_TAX_PRINCIPLE). Everything outside it
@@ -358,6 +390,8 @@ function k3ScopeIssues(
   if (firstYear === 'after_k2') {
     const transitionIssue = k3TransitionIssue(k3?.transition ?? null)
     if (transitionIssue) issues.push(transitionIssue)
+    const leaseIssue = k3TransitionLeaseIssue(k3?.leasesMissingAtTransition ?? [], k3?.transition)
+    if (leaseIssue) issues.push(leaseIssue)
   } else if (firstYear === 'unknown') {
     issues.push(
       issue(

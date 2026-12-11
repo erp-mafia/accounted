@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 
 vi.mock('@/lib/posting/port', () => ({
@@ -28,6 +28,7 @@ import {
   leasedAssetsOutsideRegister,
   createFinanceLease,
   deleteFinanceLease,
+  financeLeasesMissingAtTransition,
   type FinanceLeaseRow,
 } from '../register'
 
@@ -766,5 +767,74 @@ describe('capitalisedFinanceLeasesOfYear', () => {
       capitalisationChosen: false,
     })
     expect(mock.findCall('finance_lease_postings', 'select')).toBeUndefined()
+  })
+})
+
+// K3 35.9 a: every asset and liability K3 recognises is in the opening
+// balance of the first K3 year, 2027 here.
+describe('financeLeasesMissingAtTransition', () => {
+  beforeEach(() => vi.stubEnv('NEXT_PUBLIC_FINANCE_LEASE_ENABLED', 'true'))
+  afterEach(() => vi.unstubAllEnvs())
+
+  const missing = () => financeLeasesMissingAtTransition(mock.supabase as never, 'company-1', '2027-01-01')
+  const chose = { data: { finance_lease_capitalisation: true } }
+
+  it('names a lease that began before the transition date, runs past it and is not booked', async () => {
+    // The Grävmaskin runs from 2026-01-01 to 2028-12-31.
+    mock.enqueueMany([chose, { data: [lease(), lease({ id: 'lease-2', name: 'Lastbil', start_date: '2026-06-01' })] }])
+    expect(await missing()).toEqual(['Grävmaskin', 'Lastbil'])
+  })
+
+  it('names a lease taken in before the switch to K3, while its start fell after every year in the books', async () => {
+    // Every year in the books, 2025 to 2027, under K2: a start in 2028 is
+    // after them all, so the register takes the lease in without asking
+    // which framework that year will have.
+    vi.mocked(frameworkForYear).mockResolvedValue('k2')
+    const { id: _id, company_id: _company, initial_entry_id: _entry, ...input } = lease({ start_date: '2028-02-01' })
+    mock.enqueueMany([{ data: YEARS }, { data: [] }, { data: lease({ start_date: '2028-02-01' }) }])
+    await createFinanceLease(mock.supabase as never, 'company-1', 'user-1', input)
+    expect(frameworkForYear).not.toHaveBeenCalled()
+    // 2028 then reported under K2 too, and 2029 the first K3 year: the lease
+    // began before that transition date and runs past it.
+    mock.enqueueMany([chose, { data: [lease({ start_date: '2028-02-01' })] }])
+    expect(await financeLeasesMissingAtTransition(mock.supabase as never, 'company-1', '2029-01-01')).toEqual(['Grävmaskin'])
+  })
+
+  it('names one whose start was reversed by storno, and none whose start stands', async () => {
+    const booked = { data: [lease({ initial_entry_id: 'je-start' })] }
+    mock.enqueueMany([chose, booked, { data: [{ id: 'je-start', status: 'reversed' }] }])
+    expect(await missing()).toEqual(['Grävmaskin'])
+    mock.enqueueMany([chose, booked, { data: [{ id: 'je-start', status: 'posted' }] }])
+    expect(await missing()).toEqual([])
+  })
+
+  it('names no lease when the register holds none', async () => {
+    mock.enqueueMany([chose, { data: [] }])
+    expect(await missing()).toEqual([])
+  })
+
+  it('names no lease that begins on the transition date or later: the register books its start', async () => {
+    mock.enqueueMany([chose, { data: [lease({ start_date: '2027-01-01' }), lease({ start_date: '2027-03-01' })] }])
+    expect(await missing()).toEqual([])
+  })
+
+  it('names no lease that has ended by the transition date, and one that runs on past it', async () => {
+    // Three years from 2024-01-01 end on 2026-12-31; from 2024-02-01 they end on 2027-01-31.
+    mock.enqueueMany([chose, { data: [lease({ start_date: '2024-01-01' })] }])
+    expect(await missing()).toEqual([])
+    mock.enqueueMany([chose, { data: [lease({ start_date: '2024-02-01' })] }])
+    expect(await missing()).toEqual(['Grävmaskin'])
+  })
+
+  it('names none under the relief of K3 20.29, where every lease is operational', async () => {
+    mock.enqueueMany([{ data: { finance_lease_capitalisation: false } }])
+    expect(await missing()).toEqual([])
+    expect(mock.findCall('finance_leases', 'select')).toBeUndefined()
+  })
+
+  it('names none, and reads nothing, while the register is switched off', async () => {
+    vi.stubEnv('NEXT_PUBLIC_FINANCE_LEASE_ENABLED', '')
+    expect(await missing()).toEqual([])
+    expect(mock.findCall('company_settings', 'select')).toBeUndefined()
   })
 })

@@ -1,8 +1,8 @@
 /**
  * The first-K3-year decision the bokslut reads before the close
  * (loadK3FirstYearTransition): the inputs the årsredovisning reads, judged
- * by k3FirstYearStatus and k3TransitionIssue (both covered on their own in
- * model-k3.test.ts and eligibility.test.ts).
+ * by k3FirstYearStatus, k3TransitionIssue and k3TransitionLeaseIssue
+ * (covered on their own in model-k3.test.ts and eligibility.test.ts).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -26,6 +26,13 @@ vi.mock('@/lib/bokslut/k3-transition/transition-service', () => ({
   loadK3TransitionForYear: (...args: unknown[]) => transitionMock(...args),
 }))
 
+// The register's leases the opening balance misses (covered in leasing/__tests__/register.test.ts).
+const missingLeasesMock = vi.fn()
+vi.mock('@/lib/bokslut/leasing/register', () => ({
+  financeLeasesMissingAtTransition: (...args: unknown[]) => missingLeasesMock(...args),
+}))
+
+import { k3TransitionLeaseIssue } from '../eligibility'
 import { loadK3FirstYearTransition } from '../k3-first-year'
 import { emptyAnnualReportProfile, type AnnualReportProfile } from '../compliance-types'
 
@@ -57,6 +64,7 @@ beforeEach(() => {
   previousFrameworkMock.mockResolvedValue(recorded('k2'))
   profileMock.mockResolvedValue(profile(null))
   transitionMock.mockResolvedValue(null)
+  missingLeasesMock.mockResolvedValue([])
 })
 
 describe('loadK3FirstYearTransition', () => {
@@ -79,20 +87,34 @@ describe('loadK3FirstYearTransition', () => {
       firstYear: 'after_k2',
       transition: booked,
       issue: null,
+      leaseIssue: null,
     })
+  })
+
+  it('judges the finansiella leasingavtal the opening balance misses, per the first day of the year (K3 35.7, 35.9 a)', async () => {
+    transitionMock.mockResolvedValueOnce(booked)
+    missingLeasesMock.mockResolvedValueOnce(['Grävmaskin'])
+
+    const result = await loadK3FirstYearTransition(supabase, COMPANY, PERIOD)
+
+    expect(result.issue).toBeNull()
+    expect(result.leaseIssue?.code).toBe('AR-K3-TRANSITION-LEASES-UNSUPPORTED')
+    expect(result.leaseIssue).toEqual(k3TransitionLeaseIssue(['Grävmaskin']))
+    expect(missingLeasesMock).toHaveBeenCalledWith(supabase, COMPANY, PERIOD.period_start)
   })
 
   it('reads no transition for a later K3 year or a new company', async () => {
     previousFrameworkMock.mockResolvedValueOnce(recorded('k3'))
-    expect(await loadK3FirstYearTransition(supabase, COMPANY, PERIOD)).toEqual({ firstYear: 'not_first', transition: null, issue: null })
+    expect(await loadK3FirstYearTransition(supabase, COMPANY, PERIOD)).toEqual({ firstYear: 'not_first', transition: null, issue: null, leaseIssue: null })
 
     previousMock.mockResolvedValueOnce(null)
     previousFrameworkMock.mockResolvedValueOnce(unrecorded)
     profileMock.mockResolvedValueOnce(profile('none'))
-    expect(await loadK3FirstYearTransition(supabase, COMPANY, PERIOD)).toEqual({ firstYear: 'new_company', transition: null, issue: null })
+    expect(await loadK3FirstYearTransition(supabase, COMPANY, PERIOD)).toEqual({ firstYear: 'new_company', transition: null, issue: null, leaseIssue: null })
     expect(previousFrameworkMock).toHaveBeenLastCalledWith(supabase, COMPANY, null)
 
     expect(transitionMock).not.toHaveBeenCalled()
+    expect(missingLeasesMock).not.toHaveBeenCalled()
   })
 
   it('lets the owner\'s answer decide when no record does, and leaves an open question unknown', async () => {
@@ -102,6 +124,6 @@ describe('loadK3FirstYearTransition', () => {
     expect((await loadK3FirstYearTransition(supabase, COMPANY, PERIOD)).firstYear).toBe('after_k2')
 
     previousFrameworkMock.mockResolvedValueOnce({ ...recorded('k2'), source: 'company_default', reliable: false })
-    expect(await loadK3FirstYearTransition(supabase, COMPANY, PERIOD)).toEqual({ firstYear: 'unknown', transition: null, issue: null })
+    expect(await loadK3FirstYearTransition(supabase, COMPANY, PERIOD)).toEqual({ firstYear: 'unknown', transition: null, issue: null, leaseIssue: null })
   })
 })

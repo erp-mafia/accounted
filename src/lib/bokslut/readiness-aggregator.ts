@@ -292,9 +292,9 @@ async function startPeriodChecks(
     }
   })()
 
-  // A K3 year still open, read once for the two K3 reminders below. Once
-  // the year is closed or locked, the årsredovisning's own findings lead
-  // the way back.
+  // A K3 year still open, read once for the K3 reminders below. Once the
+  // year is closed or locked, the årsredovisning's own findings lead the
+  // way back.
   const openK3YearRead: Promise<boolean> =
     period.is_closed || period.locked_at
       ? Promise.resolve(false)
@@ -304,27 +304,39 @@ async function startPeriodChecks(
   // kapitel 35), booked on the year's first day from this step, and the
   // årsredovisning refuses the year without it (AR-K3-TRANSITION-MISSING).
   // The same decision (k3-first-year.ts), read while the year is open, so
-  // the year is not closed without it. A warning, never a blocker: a failed
-  // read costs only this reminder.
-  const k3TransitionReminderRead = (async (): Promise<BokslutReminder | null> => {
+  // the year is not closed without it, nor with a finansiellt leasingavtal
+  // left out of the opening balance, which the årsredovisning refuses too
+  // (AR-K3-TRANSITION-LEASES-UNSUPPORTED). Warnings, never blockers: a
+  // failed read costs only these reminders.
+  const k3TransitionRemindersRead = (async (): Promise<BokslutReminder[]> => {
     try {
-      if (!(await openK3YearRead)) return null
-      const { transition, issue } = await loadK3FirstYearTransition(supabase, companyId, period)
-      if (issue?.code !== 'AR-K3-TRANSITION-MISSING') return null
-      // Made on another year, or booked with a voucher dated another day than
-      // the transition date: how to put it right is the årsredovisning's remediation.
-      const moveIt = transition && (!transition.this_year || transition.committed) ? issue.remediation : null
-      return {
-        code: 'k3_transition_missing',
-        severity: 'warning',
-        message: [issue.message, moveIt, 'Bokför övergången innan räkenskapsåret stängs: årsredovisningen enligt K3 kräver den.']
-          .filter(Boolean)
-          .join(' '),
-        href: k3TransitionHref(fiscalPeriodId),
+      if (!(await openK3YearRead)) return []
+      const { transition, issue, leaseIssue } = await loadK3FirstYearTransition(supabase, companyId, period)
+      const found: BokslutReminder[] = []
+      if (issue?.code === 'AR-K3-TRANSITION-MISSING') {
+        // Made on another year, or booked with a voucher dated another day than
+        // the transition date: how to put it right is the årsredovisning's remediation.
+        const moveIt = transition && (!transition.this_year || transition.committed) ? issue.remediation : null
+        found.push({
+          code: 'k3_transition_missing',
+          severity: 'warning',
+          message: [issue.message, moveIt, 'Bokför övergången innan räkenskapsåret stängs: årsredovisningen enligt K3 kräver den.']
+            .filter(Boolean)
+            .join(' '),
+          href: k3TransitionHref(fiscalPeriodId),
+        })
       }
+      if (leaseIssue) {
+        found.push({
+          code: 'k3_transition_leases',
+          severity: 'warning',
+          message: `${leaseIssue.message} ${leaseIssue.remediation} Ta ställning till det innan räkenskapsåret stängs.`,
+        })
+      }
+      return found
     } catch (err) {
       log.warn('K3 transition reminder failed', { companyId, fiscalPeriodId, error: err instanceof Error ? err.message : String(err) })
-      return null
+      return []
     }
   })()
 
@@ -361,7 +373,7 @@ async function startPeriodChecks(
     }
   })()
 
-  return { period, entityType, reconciliationRead, tieOutsRead, bilagorReminderRead, efPreviewRead, gapWarningsRead, assetRegisterReminderRead, bankRowsBookedTwiceReminderRead, k3TransitionReminderRead, k3DeferredTaxReminderRead }
+  return { period, entityType, reconciliationRead, tieOutsRead, bilagorReminderRead, efPreviewRead, gapWarningsRead, assetRegisterReminderRead, bankRowsBookedTwiceReminderRead, k3TransitionRemindersRead, k3DeferredTaxReminderRead }
 }
 
 /**
@@ -466,7 +478,7 @@ export async function buildBokslutReadinessReport(
   if (!periodResult.data || !checks) {
     throw codedRefusal('PERIOD_NOT_FOUND', 'Fiscal period not found')
   }
-  const { period, entityType, reconciliationRead, tieOutsRead, bilagorReminderRead, efPreviewRead, gapWarningsRead, assetRegisterReminderRead, bankRowsBookedTwiceReminderRead, k3TransitionReminderRead, k3DeferredTaxReminderRead } =
+  const { period, entityType, reconciliationRead, tieOutsRead, bilagorReminderRead, efPreviewRead, gapWarningsRead, assetRegisterReminderRead, bankRowsBookedTwiceReminderRead, k3TransitionRemindersRead, k3DeferredTaxReminderRead } =
     checks
 
   const reconciliation = await reconciliationRead
@@ -474,8 +486,7 @@ export async function buildBokslutReadinessReport(
 
   // The transition is the year's opening balance, so it comes first, and
   // the deferred tax it may book is held with the year's own after it.
-  const k3TransitionReminder = await k3TransitionReminderRead
-  if (k3TransitionReminder) reminders.push(k3TransitionReminder)
+  reminders.push(...(await k3TransitionRemindersRead))
   const k3DeferredTaxReminder = await k3DeferredTaxReminderRead
   if (k3DeferredTaxReminder) reminders.push(k3DeferredTaxReminder)
 

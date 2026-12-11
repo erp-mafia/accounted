@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getAnnualReportCapabilities } from '../capabilities'
 import { emptyAnnualReportProfile, type AnnualReportProfile } from '../compliance-types'
-import { evaluateAnnualReportEligibility, k3DeferredTaxIssues, k3TransitionIssue } from '../eligibility'
-import { issuesByFlowStep, requiredQuestions } from '../flow/issues'
+import { evaluateAnnualReportEligibility, k3DeferredTaxIssues, k3TransitionIssue, k3TransitionLeaseIssue } from '../eligibility'
+import { issuesByFlowStep, outsideSupport, requiredQuestions } from '../flow/issues'
 import type { K3DeferredTaxState } from '../k3-deferred-tax'
 import { laterTaxPlanWarning } from '@/lib/bokslut/assets/building-tax'
 import en from '@/messages/en.json'
@@ -739,6 +739,48 @@ describe('the K3 scope checks (fail closed)', () => {
         const issue = k3TransitionIssue(transition)
         expect(afterK2(transition).issues).toEqual(issue ? [issue] : [])
       }
+    })
+
+    // K3 35.9 a: every asset and liability K3 recognises is in the opening
+    // balance, and 35.28 values a lease reported as operational before.
+    describe('with a finansiellt leasingavtal missing from the opening balance', () => {
+      type Transition = NonNullable<Parameters<typeof evaluateAnnualReportEligibility>[0]['k3']>['transition']
+      const withLeases = (leases: readonly string[], transition: Transition = committedHere) =>
+        evaluate({ k3: { ...k3, firstYear: 'after_k2', transition, leasesMissingAtTransition: leases } })
+
+      it('refuses the year by the lease, citing K3 35.9 a and 35.28, and holds step 1', () => {
+        const result = withLeases(['Grävmaskin', 'Lastbil'])
+        expect(codes(result)).toEqual(['AR-K3-TRANSITION-LEASES-UNSUPPORTED'])
+        expect(result.issues[0]).toMatchObject({
+          severity: 'error',
+          section: 'scope',
+          remediation: 'Upprätta årsredovisningen med redovisningskonsult eller revisor.',
+        })
+        expect(result.issues[0].message).toContain('inte är bokförda: Grävmaskin, Lastbil.')
+        expect(result.issues[0].message).toMatch(/ingångsbalansräkningen \(K3 punkt 35\.9 a\).*det återstående värde de har enligt leasingavtalet \(punkt 35\.28\)/)
+        expect(outsideSupport(issuesByFlowStep(result.issues).company).map((issue) => issue.code)).toEqual([
+          'AR-K3-TRANSITION-LEASES-UNSUPPORTED',
+        ])
+      })
+
+      it('says so with the transition still to book, and accepts a year that misses none', () => {
+        expect(codes(withLeases(['Grävmaskin'], null))).toEqual(['AR-K3-TRANSITION-MISSING', 'AR-K3-TRANSITION-LEASES-UNSUPPORTED'])
+        expect(withLeases([]).issues).toEqual([])
+      })
+
+      it('judges only a first K3 year after K2, whose opening balance kapitel 35 is about', () => {
+        for (const firstYear of ['not_first', 'new_company'] as const) {
+          expect(evaluate({ k3: { ...k3, firstYear, leasesMissingAtTransition: ['Grävmaskin'] } }).issues).toEqual([])
+        }
+        // A return to K3 applies it no second time (35.1 andra stycket): refused by that alone.
+        const returned = { this_year: false, earlier: true, year_name: '2023', committed: true, journal_entry_id: 'je-k3', voucher_date: '2023-01-01', transition_date: '2023-01-01', deferred_tax_relief: false }
+        expect(codes(withLeases(['Grävmaskin'], returned))).toEqual(['AR-K3-FIRST-YEAR-UNSUPPORTED'])
+      })
+
+      it('is one decision: what the bokslut and the transition warn of is what the year is judged by (k3TransitionLeaseIssue)', () => {
+        expect(withLeases(['Grävmaskin']).issues).toEqual([k3TransitionLeaseIssue(['Grävmaskin'])])
+        expect(k3TransitionLeaseIssue([])).toBeNull()
+      })
     })
 
     // K3 35.27: the relief books no deferred tax in the opening balance.
