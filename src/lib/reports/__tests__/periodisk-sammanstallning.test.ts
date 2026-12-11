@@ -101,7 +101,7 @@ vi.mock('../vat-declaration', async (orig) => ({
 }))
 
 import {
-  findUnattributedEuSales,
+  findEuSaleFindings,
   generatePeriodiskSammanstallning,
   normalizeVatNumber,
   reconcilePsAgainstVatDeclaration,
@@ -184,6 +184,10 @@ describe('normalizeVatNumber', () => {
     expect(normalizeVatNumber('DE 262\u2013875\u2013793')).toBe('262875793')
     expect(normalizeVatNumber('DE\u2011262\u2212875\u00AD793')).toBe('262875793')
     expect(normalizeVatNumber('FI\u00A00140\u00A09350')).toBe('01409350')
+  })
+
+  it('leaves out the invisible characters a paste can carry', () => {
+    expect(normalizeVatNumber('\u202ADE\u200B262875793\u202C')).toBe('262875793')
   })
 })
 
@@ -720,13 +724,13 @@ describe('generatePeriodiskSammanstallning', () => {
     expect(report.rows[0]?.hasBlockingIssue).toBe(true)
   })
 
-  it('VAT prefix mismatch surfaces COUNTRY_PREFIX_MISMATCH warning', async () => {
+  it('VAT prefix mismatch surfaces COUNTRY_PREFIX_MISMATCH warning, and the file carries the number as registered', async () => {
     results = [
       { data: [entryEU('inv1', [lineEU('3308', 5000)])], error: null },
       {
         data: [{
           id: 'inv1',
-          customer: { id: 'c1', name: 'Mixed', country: 'DE', vat_number: 'FR123456', vat_number_validated: true, vat_number_validated_at: RECENT },
+          customer: { id: 'c1', name: 'Mixed', country: 'DE', vat_number: 'FR12345678901', vat_number_validated: true, vat_number_validated_at: RECENT },
         }],
         error: null,
       },
@@ -734,19 +738,21 @@ describe('generatePeriodiskSammanstallning', () => {
 
     const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
 
-    expect(report.warnings.some(w => w.code === 'COUNTRY_PREFIX_MISMATCH')).toBe(true)
-    expect(report.rows).toHaveLength(1)
+    expect(report.warnings).toEqual([expect.objectContaining({ code: 'COUNTRY_PREFIX_MISMATCH', level: 'warning' })])
+    // Not "DE12345678901", which nobody typed.
+    const text = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('latin1')
+    expect(text.split('\r\n')[2]).toBe('FR12345678901;;;5000;')
   })
 
   it('checks the prefix the separators hid against the country, as the file reads the number', async () => {
-    // Read as filed, "F.R.123456789" is FR123456789: the file writes
-    // DE123456789 under the card's country, so the FR prefix is named.
+    // Read as filed, "F.R.12345678901" is FR12345678901: a French number on
+    // a German card, so the FR prefix is named.
     results = [
       { data: [entryEU('inv1', [lineEU('3308', 5000)])], error: null },
       {
         data: [{
           id: 'inv1',
-          customer: { id: 'c1', name: 'Mixed', country: 'DE', vat_number: 'F.R.123456789', vat_number_validated: true, vat_number_validated_at: RECENT },
+          customer: { id: 'c1', name: 'Mixed', country: 'DE', vat_number: 'F.R.12345678901', vat_number_validated: true, vat_number_validated_at: RECENT },
         }],
         error: null,
       },
@@ -754,7 +760,7 @@ describe('generatePeriodiskSammanstallning', () => {
 
     const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
 
-    expect(report.rows.map((row) => [row.country, row.vatNumber])).toEqual([['DE', '123456789']])
+    expect(report.rows.map((row) => [row.country, row.vatNumber])).toEqual([['FR', '12345678901']])
     expect(report.warnings).toEqual([
       expect.objectContaining({ code: 'COUNTRY_PREFIX_MISMATCH', level: 'warning' }),
     ])
@@ -1476,7 +1482,7 @@ describe('storno and rättelse chains (#2351)', () => {
   it("the VAT close check's finder reads the same pair as no sale", async () => {
     laterMonthCorrection([lineCredit('3108', 5000)], [lineEU('3108', 5000)])
 
-    expect(await findUnattributedEuSales(supabase, 'c1', '2025-06-01', '2025-06-30')).toEqual([])
+    expect(await findEuSaleFindings(supabase, 'c1', '2025-06-01', '2025-06-30')).toEqual([])
   })
 
   it("a later month's rättelse that moves an unattributed goods sale onto another goods account is no sale: the column is the ruta, not the account", async () => {
@@ -1910,7 +1916,7 @@ describe('the declaration\'s account-to-ruta mapping (crm#1336)', () => {
   })
 })
 
-describe('findUnattributedEuSales: the PS finding for any date range (crm#1362)', () => {
+describe('findEuSaleFindings: the PS findings for any date range (crm#1362)', () => {
   /**
    * The reported shape: a bank-booked sale posted on the wrong account, then
    * corrected with correctEntry() onto 3308. Only the correction carries a
@@ -1940,7 +1946,7 @@ describe('findUnattributedEuSales: the PS finding for any date range (crm#1362)'
     ]
     rpcResults = [{ data: [sourceLine('je-a210')], error: null }]
 
-    const warnings = await findUnattributedEuSales(supabase, 'c1', '2025-10-01', '2026-09-30')
+    const warnings = await findEuSaleFindings(supabase, 'c1', '2025-10-01', '2026-09-30')
 
     expect(warnings).toEqual([
       expect.objectContaining({ code: 'UNATTRIBUTED_EU_SALE', level: 'warning', journalEntryId: 'je-a210', amount: 1501.71 }),
@@ -1954,14 +1960,74 @@ describe('findUnattributedEuSales: the PS finding for any date range (crm#1362)'
     }))
   })
 
-  it('an invoiced EU sale is no finding, and the invoices are never loaded', async () => {
-    results = [{ data: [entryEU('inv-de', [lineEU('3108', 10000)])], error: null }]
+  it('an invoiced EU sale to a buyer whose number can be right is no finding, and the declaration is not asked', async () => {
+    results = [
+      { data: [entryEU('inv-de', [lineEU('3108', 10000)])], error: null },
+      { data: [invDE()], error: null }, // invoices by id, for the buyer's number
+    ]
 
-    const warnings = await findUnattributedEuSales(supabase, 'c1', '2025-05-01', '2025-05-31')
+    const warnings = await findEuSaleFindings(supabase, 'c1', '2025-05-01', '2025-05-31')
 
     expect(warnings).toEqual([])
-    expect(supabase.from).toHaveBeenCalledTimes(1)
+    expect(supabase.from).toHaveBeenCalledTimes(2)
     expect(sourceLineCalls()).toHaveLength(0)
+  })
+
+  it('names the card whose VAT number cannot be right, as the report does, and nothing else about its cards', async () => {
+    const badNumber = { ...invDE('inv-bad', 'cust-bad', 'Köpare X', 'DE12345678') }
+    // Not a close-check finding: a card VIES has not been asked about.
+    const unvalidated = invDE('inv-ok')
+    unvalidated.customer!.vat_number_validated = false
+    const queue = () => {
+      resultIdx = 0
+      results = [
+        { data: [entryEU('inv-bad', [lineEU('3308', 1000)]), entryEU('inv-ok', [lineEU('3308', 500)])], error: null },
+        { data: [badNumber, unvalidated], error: null },
+      ]
+    }
+
+    queue()
+    const findings = await findEuSaleFindings(supabase, 'c1', '2025-05-01', '2025-05-31')
+
+    expect(findings).toEqual([
+      expect.objectContaining({ level: 'error', code: 'INVALID_VAT_NUMBER', customerId: 'cust-bad', customerName: 'Köpare X' }),
+    ])
+    queue()
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+    expect(report.warnings.filter((w) => w.level === 'error')).toEqual(findings)
+  })
+
+  it('names a Norwegian buyer too, whose number is not from another EU country', async () => {
+    const buyer: InvoiceFx = {
+      id: 'inv-no',
+      customer: { id: 'cust-no', name: 'Köpare N', country: 'NO', vat_number: 'NO923609016MVA', vat_number_validated: false, vat_number_validated_at: null },
+    }
+    results = [
+      { data: [entryEU('inv-no', [lineEU('3108', 20000)])], error: null },
+      { data: [buyer], error: null },
+    ]
+
+    expect(await findEuSaleFindings(supabase, 'c1', '2025-05-01', '2025-05-31')).toEqual([
+      expect.objectContaining({ level: 'warning', code: 'INVALID_VAT_NUMBER', customerId: 'cust-no' }),
+    ])
+  })
+
+  it('names the card of a named buyer whose VAT number cannot be right: the sale has a buyer', async () => {
+    results = [
+      { data: [entryOther('je-goods', 'manual', [lineEU('3108', 20000)])], error: null },
+      { data: [], error: null }, // invoices by journal_entry_id
+      { data: [], error: null }, // invoice_payments
+      {
+        data: [{ id: 'cust-dk', name: 'DK Buyer', country: 'DK', vat_number: 'DK1234567', vat_number_validated: false, vat_number_validated_at: null }],
+        error: null,
+      }, // customers by id: the named buyer
+    ]
+    buyerResults = [{ data: [{ journal_entry_id: 'je-goods', customer_id: 'cust-dk' }], error: null }]
+    rpcResults = [{ data: [sourceLine('je-goods')], error: null }]
+
+    expect(await findEuSaleFindings(supabase, 'c1', '2025-05-01', '2025-05-31')).toEqual([
+      expect.objectContaining({ code: 'INVALID_VAT_NUMBER', customerId: 'cust-dk' }),
+    ])
   })
 
   it('an unattributed goods sale is an error, as it is in the report', async () => {
@@ -1972,7 +2038,7 @@ describe('findUnattributedEuSales: the PS finding for any date range (crm#1362)'
     ]
     rpcResults = [{ data: [sourceLine('je-man')], error: null }]
 
-    const warnings = await findUnattributedEuSales(supabase, 'c1', '2025-05-01', '2025-05-31')
+    const warnings = await findEuSaleFindings(supabase, 'c1', '2025-05-01', '2025-05-31')
 
     expect(warnings).toEqual([expect.objectContaining({ level: 'error', journalEntryId: 'je-man', amount: 2500 })])
   })
@@ -2098,7 +2164,7 @@ describe('the period\'s verifikat through get_entries_with_account_lines', () =>
         { data: [], error: null },
       ]
       rpcResults = [{ data: [sourceLine('je-goods')], error: null }]
-    }, () => findUnattributedEuSales(supabase, 'c1', '2025-05-01', '2025-05-31'))
+    }, () => findEuSaleFindings(supabase, 'c1', '2025-05-01', '2025-05-31'))
     expect(warnings).toEqual([expect.objectContaining({ level: 'error', journalEntryId: 'je-goods', amount: 2500 })])
   })
 
@@ -2210,13 +2276,13 @@ describe('a buyer named on a verifikat no invoice explains', () => {
 
     expect(report.warnings).toEqual([])
     expect(report.rows).toEqual([expect.objectContaining({ country: 'DK', services: 4200, customerId: 'cust-dk' })])
-    expect(await findUnattributedEuSalesAgain()).toEqual([])
+    expect(await findEuSaleFindingsAgain()).toEqual([])
 
-    async function findUnattributedEuSalesAgain() {
+    async function findEuSaleFindingsAgain() {
       resultIdx = 0
       buyerResults = [{ data: [{ journal_entry_id: 'je-a5', customer_id: 'cust-dk' }], error: null }]
       rpcResults = [{ data: [sourceLine('je-a12')], error: null }]
-      return findUnattributedEuSales(supabase, 'c1', '2025-04-01', '2025-06-30')
+      return findEuSaleFindings(supabase, 'c1', '2025-04-01', '2025-06-30')
     }
   })
 
@@ -2316,7 +2382,7 @@ describe('a buyer named on a verifikat no invoice explains', () => {
     expect(report.warnings.filter((w) => w.level === 'error')).not.toEqual([])
 
     queue()
-    expect(await findUnattributedEuSales(supabase, 'c1', '2025-05-01', '2025-05-31')).toEqual([
+    expect(await findEuSaleFindings(supabase, 'c1', '2025-05-01', '2025-05-31')).toEqual([
       expect.objectContaining({ level: 'error', code: 'UNATTRIBUTED_EU_SALE', journalEntryId: 'je-goods', resolveWith: 'set_eu_sale_buyer' }),
     ])
   })
@@ -2331,7 +2397,7 @@ describe('a buyer named on a verifikat no invoice explains', () => {
     buyerResults = [{ data: [{ journal_entry_id: 'je-goods', customer_id: 'cust-dk' }], error: null }]
     rpcResults = [{ data: [sourceLine('je-goods')], error: null }]
 
-    expect(await findUnattributedEuSales(supabase, 'c1', '2025-05-01', '2025-05-31')).toEqual([])
+    expect(await findEuSaleFindings(supabase, 'c1', '2025-05-01', '2025-05-31')).toEqual([])
   })
 
   it('follows five merges to the card at the end of the chain', async () => {
@@ -2412,5 +2478,334 @@ describe('a buyer named on a verifikat no invoice explains', () => {
 
     const tables = (supabase.from as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => c[0])
     expect(tables).not.toContain('journal_entry_eu_buyers')
+  })
+})
+
+// ============================================================
+// A buyer VAT number that cannot be right
+// ============================================================
+
+describe('a buyer VAT number that cannot be right', () => {
+  // Skatteverket, "Lämna periodisk sammanställning med filöverföring"
+  // (modified 2026-09-23): "Köparens VAT-nummer är längre än 14 tecken
+  // inklusive landskoden" makes the e-tjänst refuse the whole file; one that
+  // "är formellt felaktigt, till exempel fel antal tecken" or whose country
+  // code "avser inte något av de övriga EU-länderna" draws a question.
+  async function reportFor(country: string | null, vat: string, overrides: Record<string, unknown> = {}) {
+    results = [
+      { data: [entryEU('inv-x', [lineEU('3308', 1000)])], error: null },
+      {
+        data: [{
+          id: 'inv-x',
+          customer: { id: 'cust-x', name: 'Köpare X', country, vat_number: vat, vat_number_validated: true, vat_number_validated_at: RECENT, ...overrides },
+        }],
+        error: null,
+      },
+    ]
+    return generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+  }
+
+  const UNVALIDATED = { vat_number_validated: false, vat_number_validated_at: null }
+
+  it.each([
+    ['a digit missing', 'FI', 'FI1234567', 'FI följt av 8 siffror', 'FI followed by 8 digits'],
+    ['a digit too many', 'DE', 'DE1234567890', 'DE följt av 9 siffror', 'DE followed by 9 digits'],
+    ['longer than the 14 characters Skatteverket takes', 'FR', 'FR40303265045000', 'FR följt av', 'FR followed by'],
+    ['a letter where a digit belongs', 'DE', 'DE26287579X', 'DE följt av 9 siffror', 'DE followed by 9 digits'],
+    ['the letter O for a zero', 'FR', 'FRO2303265045', 'FR följt av', 'FR followed by'],
+    ['no letter where one belongs', 'ES', 'ES123456789', 'ES följt av 9 tecken', 'ES followed by 9 characters'],
+    ['a length between the two its country has', 'LT', 'LT1234567890', 'LT följt av 9 eller 12 siffror', 'LT followed by 9 or 12 digits'],
+    ['another character in it', 'DE', 'DE 123/456/789', 'DE följt av 9 siffror', 'DE followed by 9 digits'],
+    ['text typed with it', 'IT', 'VAT IT:12345678901', 'IT följt av 11 siffror', 'IT followed by 11 digits'],
+    ['no country code, and too short', 'DK', '1234567', 'DK följt av 8 siffror', 'DK followed by 8 digits'],
+    ['the country code of a state outside the EU', 'DE', 'GB123456789', 'DE följt av 9 siffror', 'DE followed by 9 digits'],
+    ['another member state\'s country code before too few characters', 'DE', 'FR123456789', 'FR följt av', 'or DE followed by 9 digits'],
+  ])('%s: one error names the card, the number and what it should be, and no file is made', async (_label, country, vat, sv, en) => {
+    const report = await reportFor(country, vat, UNVALIDATED)
+
+    expect(report.warnings).toEqual([
+      expect.objectContaining({ level: 'error', code: 'INVALID_VAT_NUMBER', customerId: 'cust-x', customerName: 'Köpare X' }),
+    ])
+    const [finding] = report.warnings
+    expect(finding.message).toContain(`Kund "Köpare X" har VAT-nummer "${vat}", som inte kan stämma`)
+    expect(finding.message).toContain(sv)
+    expect(finding.messageEn).toContain(`Customer "Köpare X" has VAT number "${vat}", which cannot be right`)
+    expect(finding.messageEn).toContain(en)
+    expect(report.rows).toEqual([expect.objectContaining({ hasBlockingIssue: true })])
+    expect(() => buildPeriodiskSammanstallningCsv(report, FILER)).toThrow(PsCsvBuildError)
+  })
+
+  it('an XI number is held to what the file takes: past 12 characters Skatteverket refuses the whole file', async () => {
+    const report = await reportFor('GB', 'XI1234567890123', UNVALIDATED)
+
+    const errors = report.warnings.filter((w) => w.level === 'error')
+    expect(errors).toEqual([expect.objectContaining({ code: 'INVALID_VAT_NUMBER' })])
+    expect(errors[0].message).toContain('det ska vara XI följt av högst 12 siffror och bokstäver.')
+  })
+
+  it('the Swedish country code on a card in another EU country: an error, with what the number should be', async () => {
+    const report = await reportFor('DE', 'SE556000016701', UNVALIDATED)
+
+    expect(report.warnings).toEqual([expect.objectContaining({ level: 'error', code: 'INVALID_VAT_NUMBER', customerId: 'cust-x' })])
+    expect(report.warnings[0].message).toBe(
+      'Kund "Köpare X" har ett svenskt VAT-nummer, som inte kan stämma: det ska vara DE följt av 9 siffror. ' +
+      'Rätta numret på kundkortet innan periodisk sammanställning lämnas.',
+    )
+    expect(report.warnings[0].messageEn).toBe(
+      'Customer "Köpare X" has a Swedish VAT number, which cannot be right: it should be DE followed by 9 digits. ' +
+      'Correct it on the customer card before the periodisk sammanställning is filed.',
+    )
+  })
+
+  it.each([
+    ['a Swedish buyer', 'SE', 'SE556677889901', 'ett svenskt VAT-nummer', 'a Swedish VAT number'],
+    ['a Swedish buyer without a country code', 'SE', '556677889901', 'ett svenskt VAT-nummer', 'a Swedish VAT number'],
+    ['a buyer outside the EU', 'NO', 'NO923609016MVA', 'VAT-nummer "NO923609016MVA"', 'VAT number "NO923609016MVA"'],
+    ['a buyer in Great Britain', 'GB', 'GB980780684', 'VAT-nummer "GB980780684"', 'VAT number "GB980780684"'],
+  ])('%s: no number would be right, so one warning names the card and the file is not held back', async (_label, country, vat, sv, en) => {
+    const report = await reportFor(country, vat)
+
+    const findings = report.warnings.filter((w) => w.code === 'INVALID_VAT_NUMBER')
+    expect(findings).toEqual([expect.objectContaining({ level: 'warning', customerId: 'cust-x', customerName: 'Köpare X' })])
+    expect(findings[0].message).toBe(
+      `Kund "Köpare X" har ${sv}, som inte kan stämma: det är inte från ett annat EU-land. ` +
+      'Kontrollera kunden och bokföringen innan periodisk sammanställning lämnas.',
+    )
+    expect(findings[0].messageEn).toBe(
+      `Customer "Köpare X" has ${en}, which cannot be right: it is not from another EU country. ` +
+      'Check the customer and the booking before the periodisk sammanställning is filed.',
+    )
+    expect(report.warnings.filter((w) => w.level === 'error')).toEqual([])
+    expect(() => buildPeriodiskSammanstallningCsv(report, FILER)).not.toThrow()
+  })
+
+  it.each([
+    ['longer than Skatteverket takes, which refuses the whole file', 'CH', 'CHE-123.456.789 MWST'],
+    ['with a character the file does not take', 'NO', 'NO 923609016/MVA'],
+    ['typed without a country code, on a card whose country cannot be read', 'Atlantis', '123456789'],
+  ])('a number %s is an error, whoever the buyer is: it can be corrected on the card', async (_label, country, vat) => {
+    const report = await reportFor(country, vat, UNVALIDATED)
+
+    const errors = report.warnings.filter((w) => w.level === 'error')
+    expect(errors).toEqual([expect.objectContaining({ code: 'INVALID_VAT_NUMBER', customerId: 'cust-x' })])
+    expect(errors[0].message).toContain('det ska vara landskoden med två bokstäver följd av högst 12 siffror och bokstäver.')
+    expect(errors[0].messageEn).toContain('it should be the two-letter country code followed by at most 12 digits and letters.')
+    expect(() => buildPeriodiskSammanstallningCsv(report, FILER)).toThrow(PsCsvBuildError)
+  })
+
+  it('a card with no country, and no country code on its number, is asked for its country alone', async () => {
+    const report = await reportFor(null, '12345678')
+
+    expect(report.warnings.map((w) => w.code)).toEqual(['MISSING_COUNTRY'])
+  })
+
+  it.each([
+    ["a Swedish sole trader's VAT number", 'SE 800101-1234 01'],
+    ['one without its last two digits', 'SE800101-1234'],
+    ['a personnummer typed as the VAT number', '19800101-1234'],
+  ])('never shows %s in full: it is a personnummer', async (_label, vat) => {
+    const report = await reportFor('DE', vat, UNVALIDATED)
+
+    const [finding] = report.warnings.filter((w) => w.code === 'INVALID_VAT_NUMBER')
+    expect(finding.message).toContain('det ska vara DE följt av 9 siffror.')
+    expect(`${finding.message} ${finding.messageEn}`).not.toContain('1234')
+  })
+
+  describe('a sale credited in full', () => {
+    async function credited(country: string, vat: string) {
+      const buyer = (id: string): InvoiceFx => ({
+        id,
+        customer: { id: 'cust-x', name: 'Köpare X', country, vat_number: vat, vat_number_validated: true, vat_number_validated_at: RECENT },
+      })
+      results = [
+        {
+          data: [
+            entryEU('inv-x', [lineEU('3308', 1000)]),
+            entryCredit('cn-x', [lineCredit('3308', 1000)]),
+            entryEU('inv-de', [lineEU('3308', 5000)]),
+          ],
+          error: null,
+        },
+        { data: [buyer('inv-x'), buyer('cn-x'), invDE()], error: null },
+      ]
+      return generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+    }
+
+    it.each([
+      ['a buyer whose number can be right', 'FI', 'FI01409351'],
+      ['one registered in another member state than its address', 'CH', 'NL000099998B57'],
+      ['a Norwegian buyer', 'NO', 'NO923609016MVA'],
+      ['a Swedish buyer', 'SE', 'SE556677889901'],
+    ])('to %s: the file is made, with the 0, since crediting is how a sent invoice is taken back', async (_label, country, vat) => {
+      const report = await credited(country, vat)
+
+      const text = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('latin1')
+      expect(text.split('\r\n').slice(2, -1)).toEqual(['DE123456789;;;5000;', `${vat};;;0;`])
+    })
+
+    it('to a buyer whose number is to be corrected: the file waits for it', async () => {
+      const report = await credited('FI', 'FI1234567')
+
+      expect(report.warnings).toContainEqual(expect.objectContaining({ level: 'error', code: 'INVALID_VAT_NUMBER', customerId: 'cust-x' }))
+      expect(() => buildPeriodiskSammanstallningCsv(report, FILER)).toThrow(PsCsvBuildError)
+    })
+  })
+
+  it('two cards with the same wrong number, one sold to and one credited, are both named, and no file is made without them', async () => {
+    const junk = (invoiceId: string, customerId: string, country: string): InvoiceFx => ({
+      id: invoiceId,
+      customer: { id: customerId, name: customerId, country, vat_number: 'saknas', vat_number_validated: false, vat_number_validated_at: null },
+    })
+    results = [
+      { data: [entryEU('inv-fr', [lineEU('3108', 1000)]), entryCredit('cn-de', [lineCredit('3108', 1000)])], error: null },
+      { data: [junk('inv-fr', 'cust-fr', 'FR'), junk('cn-de', 'cust-de', 'DE')], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    expect(report.warnings.filter((w) => w.code === 'INVALID_VAT_NUMBER').map((w) => [w.level, w.customerId])).toEqual([
+      ['error', 'cust-fr'],
+      ['error', 'cust-de'],
+    ])
+    expect(() => buildPeriodiskSammanstallningCsv(report, FILER)).toThrow(PsCsvBuildError)
+  })
+
+  it('two cards in different countries with one number are one row: the number is registered in one place', async () => {
+    const card = (invoiceId: string, customerId: string, country: string): InvoiceFx => ({
+      id: invoiceId,
+      customer: { id: customerId, name: customerId, country, vat_number: 'DE262875793', vat_number_validated: true, vat_number_validated_at: RECENT },
+    })
+    results = [
+      { data: [entryEU('inv-de', [lineEU('3308', 1000)]), entryEU('inv-at', [lineEU('3308', 500)])], error: null },
+      { data: [card('inv-de', 'cust-de', 'DE'), card('inv-at', 'cust-at', 'AT')], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    const text = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('latin1')
+    expect(text.split('\r\n').slice(2, -1)).toEqual(['DE262875793;;;1500;'])
+  })
+
+  // Every form the Commission (VIES FAQ, question 11) and Skatteverket
+  // ("Momsregistreringsnummer (VAT-nummer) i EU-länderna") publish.
+  it.each([
+    ['AT', 'ATU12345678', 'ATU12345678'],
+    ['AT', 'U12345678', 'ATU12345678'],
+    ['BE', 'BE0123456749', 'BE0123456749'],
+    ['BE', 'BE1000000021', 'BE1000000021'],
+    ['BG', 'BG123456789', 'BG123456789'],
+    ['BG', 'BG1234567890', 'BG1234567890'],
+    ['CY', 'CY12345678X', 'CY12345678X'],
+    ['CZ', 'CZ12345678', 'CZ12345678'],
+    ['CZ', 'CZ123456789', 'CZ123456789'],
+    ['CZ', 'CZ1234567890', 'CZ1234567890'],
+    ['DE', 'de 262 875 793', 'DE262875793'],
+    ['DE', '\u200EDE262\u200B875793', 'DE262875793'],
+    ['DK', 'DK 31 28 35 22', 'DK31283522'],
+    ['EE', 'EE123456789', 'EE123456789'],
+    ['ES', 'ESX1234567L', 'ESX1234567L'],
+    ['ES', 'ES-B12345678', 'ESB12345678'],
+    ['ES', '12345678Z', 'ES12345678Z'],
+    ['FI', 'FI01409351', 'FI01409351'],
+    ['FR', 'FR40303265045', 'FR40303265045'],
+    ['FR', 'FR K7 399859412', 'FRK7399859412'],
+    ['FR', 'FRAB123456789', 'FRAB123456789'],
+    ['HR', 'HR12345678901', 'HR12345678901'],
+    ['HU', 'HU12345678', 'HU12345678'],
+    ['IE', 'IE8Z49289F', 'IE8Z49289F'],
+    ['IE', 'IE8+49289F', 'IE8+49289F'],
+    ['IE', 'IE1234567FA', 'IE1234567FA'],
+    ['IT', 'IT12345678901', 'IT12345678901'],
+    ['LT', 'LT123456789', 'LT123456789'],
+    ['LT', 'LT123456789012', 'LT123456789012'],
+    ['LU', 'LU12345678', 'LU12345678'],
+    ['LV', 'LV40003521600', 'LV40003521600'],
+    ['MT', 'MT12345678', 'MT12345678'],
+    ['NL', 'NL000099998B57', 'NL000099998B57'],
+    ['PL', 'PL1234567890', 'PL1234567890'],
+    ['PT', 'PT123456789', 'PT123456789'],
+    ['RO', 'RO12', 'RO12'],
+    ['RO', 'RO1234567890', 'RO1234567890'],
+    ['SI', 'SI12345678', 'SI12345678'],
+    ['SK', 'SK1234567890', 'SK1234567890'],
+    // Greece files as EL, whichever of its two codes is typed.
+    ['GR', 'EL094014201', 'EL094014201'],
+    ['GR', 'GR094014201', 'EL094014201'],
+    ['GR', '094014201', 'EL094014201'],
+    // Northern Ireland, in the forms Skatteverket lists for XI.
+    ['GB', 'XI980780684', 'XI980780684'],
+    ['XI', 'XI 980 7806 84 001', 'XI980780684001'],
+    ['XI', 'XIGD123', 'XIGD123'],
+    // Registered in another country than the address: the number's own code.
+    ['CH', 'DE262875793', 'DE262875793'],
+    ['MC', 'FR40303265045', 'FR40303265045'],
+    ['MC', '40303265045', 'FR40303265045'],
+    ['SE', 'DK31283522', 'DK31283522'],
+    ['LT', 'LV40003521600', 'LV40003521600'],
+    ['Atlantis', 'DE262875793', 'DE262875793'],
+  ])('%s card, number %s: never held back, filed as %s', async (country, vat, filed) => {
+    const report = await reportFor(country, vat)
+
+    expect(report.warnings.filter((w) => w.level === 'error')).toEqual([])
+    const text = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('latin1')
+    expect(text.split('\r\n')[2]).toBe(`${filed};;;1000;`)
+  })
+
+  it('a Greek number typed GR raises no prefix warning: EL and GR are one country', async () => {
+    expect((await reportFor('GR', 'GR094014201')).warnings).toEqual([])
+  })
+
+  it('never files a number nobody typed: a British number on a German card is not a German one', async () => {
+    // Before, the two letters were dropped and the card's country written in
+    // their place: DE262875793, another company's number, and no error.
+    const report = await reportFor('DE', 'GB262875793')
+
+    expect(report.rows.map((row) => `${row.country}${row.vatNumber}`)).toEqual(['GB262875793'])
+    expect(report.warnings.map((w) => [w.level, w.code])).toEqual([['error', 'INVALID_VAT_NUMBER']])
+  })
+
+  it('says it once per card, however many sales the card has, and for each card that has one', async () => {
+    const invoiceTo = (invoiceId: string, customerId: string): InvoiceFx => ({
+      id: invoiceId,
+      customer: { id: customerId, name: customerId, country: 'DE', vat_number: 'DE12345678', vat_number_validated: false, vat_number_validated_at: null },
+    })
+    results = [
+      {
+        data: [
+          entryEU('inv-a1', [lineEU('3308', 1000), lineEU('3108', 500)]),
+          entryEU('inv-a2', [lineEU('3308', 2000)]),
+          entryEU('inv-b', [lineEU('3308', 3000)]),
+        ],
+        error: null,
+      },
+      { data: [invoiceTo('inv-a1', 'cust-a'), invoiceTo('inv-a2', 'cust-a'), invoiceTo('inv-b', 'cust-b')], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    expect(report.warnings.map((w) => [w.code, w.customerId])).toEqual([
+      ['INVALID_VAT_NUMBER', 'cust-a'],
+      ['INVALID_VAT_NUMBER', 'cust-b'],
+    ])
+  })
+
+  it('says nothing of a card whose only sale its own storno takes out: the file has no row for it', async () => {
+    results = [
+      {
+        data: [
+          { ...entryEU('inv-x', [lineEU('3308', 7000)]), status: 'reversed' },
+          { ...entryOther('je-storno', 'storno', [lineCredit('3308', 7000)]), source_id: 'inv-x', reverses_id: je('inv-x') },
+        ],
+        error: null,
+      },
+      { data: [], error: null }, // invoices by journal_entry_id
+      { data: [], error: null }, // invoice_payments
+      { data: [invDE('inv-x', 'cust-x', 'Köpare X', 'DE12345678')], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    expect(report.rows).toEqual([])
+    expect(report.warnings.map((w) => w.code)).toEqual(['ZERO_NET_EXCLUDED'])
   })
 })

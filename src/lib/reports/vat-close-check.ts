@@ -32,7 +32,7 @@ import { helarsmomsDecisionsNote } from '@/lib/reports/vat-skatteverket-decision
 import { applyVatCheckReviews, isReviewableVatCheck, type VatCheckReview, type VatCheckReviewInputs } from '@/lib/vat/check-reviews'
 import { isFilingBlocked, type RcBasisGapScan, withRcBasisGapFindings } from '@/lib/reports/vat-filing-gate'
 import { buildFiledAmounts } from '@/lib/reports/vat-manual-filing'
-import { findUnattributedEuSales, type PsWarning } from '@/lib/reports/periodisk-sammanstallning'
+import { findEuSaleFindings, type PsWarning } from '@/lib/reports/periodisk-sammanstallning'
 import { euTradeInRutor, formatEuTradeBoxes, helarsmomsHasEuTrade } from '@/lib/reports/eu-trade'
 import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { formatCurrency } from '@/lib/utils'
@@ -654,6 +654,7 @@ interface VatCloseBlocker {
     | 'momsredovisning_entries_excluded'
     | 'eu_trade_setting_off'
     | 'unattributed_eu_sale'
+    | 'invalid_buyer_vat_number'
     | 'earlier_vat_on_settlement_account'
   severity: 'high' | 'medium' | 'low'
   count: number
@@ -671,6 +672,12 @@ interface VatCloseBlocker {
    * EXCLUDED_SETTLEMENT_ENTRIES_CAP; `count` is the uncapped total.
    */
   eu_sales?: Array<{ journal_entry_id: string | null; amount: number | null; message: string }>
+  /**
+   * Only on `invalid_buyer_vat_number`: one item per customer card, the
+   * periodisk sammanställning's own finding, capped at
+   * EXCLUDED_SETTLEMENT_ENTRIES_CAP; `count` is the uncapped total.
+   */
+  customers?: Array<{ customer_id: string | null; customer_name: string | null; message: string; message_en: string | null }>
   /**
    * Only on `earlier_vat_on_settlement_account`: the day the finding
    * describes, which is today's books whatever period was asked for.
@@ -845,6 +852,17 @@ export const UNATTRIBUTED_EU_SALE_HINT =
   'e-tjänst. Verifikaten står i eu_sales; per köpare: gnubok_get_periodisk_sammanstallning.'
 
 /**
+ * Hint for the invalid_buyer_vat_number blocker: the number is corrected on
+ * the customer card, and goods to another EU country are as a rule exempt
+ * only with one (ML 10 kap. 43 § 2). Exported so the test can pin the
+ * contract.
+ */
+export const INVALID_BUYER_VAT_NUMBER_HINT =
+  'Fråga användaren efter kundens rätta VAT-nummer och ändra det på kunden med gnubok_update_customer; gissa aldrig ' +
+  'ett nummer. Varor till ett annat EU-land är i regel momsfria bara när köparen har lämnat sitt VAT-nummer (ML 10 kap. 43 §): ' +
+  'har köparen inget, låt användaren kontrollera momsen på försäljningen före inlämning. Kunderna står i customers.'
+
+/**
  * Hint for KONTANTMETOD_CUTOFF_INCOMPLETE in the close check (#88): what
  * kontantmetoden requires at the year end is booking the invoices still
  * unpaid at balansdagen, through the cut-off; never an attest, never by hand.
@@ -902,6 +920,37 @@ function unattributedEuSaleBlockers(sales: PsWarning[] | null): VatCloseBlocker[
     })
   }
   return blockers
+}
+
+/**
+ * The periodisk sammanställning's INVALID_VAT_NUMBER findings as one
+ * close-check blocker: the customers whose VAT number cannot be right. Never
+ * `high`, although most of them keep the PS from being made as a file: the
+ * momsdeklaration is a filing of its own, and a number mistyped on a card
+ * changes none of its rutor.
+ */
+function invalidBuyerNumberBlocker(findings: PsWarning[]): VatCloseBlocker | null {
+  if (findings.length === 0) return null
+  const named = findings.slice(0, EXCLUDED_SETTLEMENT_ENTRIES_CAP)
+  const more = findings.length - named.length
+  return {
+    kind: 'invalid_buyer_vat_number',
+    severity: 'medium',
+    count: findings.length,
+    // One card: the PS's own words. Several: their names, each one's in customers.
+    message: findings.length === 1
+      ? findings[0].message
+      : `${findings.length} kunder med EU-försäljning i perioden har ett VAT-nummer som inte kan stämma: ` +
+        `${named.map((f) => f.customerName).join(', ')}${more > 0 ? ` och ${more} till` : ''}. ` +
+        'Gå igenom dem innan periodisk sammanställning lämnas.',
+    hint: INVALID_BUYER_VAT_NUMBER_HINT,
+    customers: named.map((f) => ({
+      customer_id: f.customerId ?? null,
+      customer_name: f.customerName ?? null,
+      message: f.message,
+      message_en: f.messageEn ?? null,
+    })),
+  }
 }
 
 /**
@@ -1264,7 +1313,7 @@ export async function computeVatCloseCheck(
   const cashMethod = settings?.accounting_method === 'cash'
 
   // 4) Blocker scans: run in parallel
-  const [unbooked, unapprovedRes, recon, missingUnderlag, unattributedEuSales] = await Promise.all([
+  const [unbooked, unapprovedRes, recon, missingUnderlag, euSaleFindings] = await Promise.all([
     // The shared "no verifikat" predicate (lib/transactions/unbooked.ts), the
     // same one the period-lock guard, attention and report data_status use.
     // The local journal_entry_id IS NULL count it replaced also counted
@@ -1291,10 +1340,11 @@ export async function computeVatCloseCheck(
     // scan that used to sit here got wrong.
     missingUnderlagInPeriod(supabase, companyId, start, end),
     // EU sales in rutor 35/38/39 that the periodisk sammanställning has no
-    // buyer for (crm#1362), found by the PS itself over this momsperiod. Asked
-    // only when the declaration holds EU sales at all.
+    // buyer for (crm#1362), and buyers whose VAT number cannot be right, found
+    // by the PS itself over this momsperiod. Asked only when the declaration
+    // holds EU sales at all.
     ledgerEuTrade.sales.length > 0
-      ? findUnattributedEuSales(supabase, companyId, start, end).catch((err: unknown) => {
+      ? findEuSaleFindings(supabase, companyId, start, end).catch((err: unknown) => {
           log.warn('periodisk sammanställning check unavailable', {
             companyId,
             error: err instanceof Error ? err.message : String(err),
@@ -1481,8 +1531,10 @@ export async function computeVatCloseCheck(
   // and 39 and a filing of its own: a sale those rutor count with no buyer
   // to file it under means the two filings disagree. Until crm#1362 nothing
   // here read the PS, so such a period answered ready with no finding.
-  const euSaleBlockers = unattributedEuSaleBlockers(unattributedEuSales)
+  const euSaleBlockers = unattributedEuSaleBlockers(euSaleFindings?.filter((f) => f.code === 'UNATTRIBUTED_EU_SALE') ?? null)
   blockers.push(...euSaleBlockers)
+  const buyerNumberBlocker = invalidBuyerNumberBlocker(euSaleFindings?.filter((f) => f.code === 'INVALID_VAT_NUMBER') ?? [])
+  if (buyerNumberBlocker) blockers.push(buyerNumberBlocker)
   // Untagged verifikat the report classified as momsredovisning BY SHAPE and
   // therefore kept out of the rutor. Informational (severity low, never part
   // of ready_to_close): a manual or imported settlement is supposed to be
@@ -1670,14 +1722,18 @@ export async function computeVatCloseCheck(
   const direction: 'pay' | 'refund' | 'zero' = netDue > 0 ? 'pay' : netDue < 0 ? 'refund' : 'zero'
 
   const declarationErrors = declarationChecks.filter((c) => c.status === 'ERROR').length
-  // A ruta 39 sale without a buyer does not stop the close, but "klart" must
-  // not read as "nothing for the periodisk sammanställning" (crm#1362).
+  // A ruta 39 sale without a buyer, or a buyer whose VAT number cannot be
+  // right, does not stop the close, but "klart" must not read as "nothing for
+  // the periodisk sammanställning" (crm#1362).
   const psWarning = euSaleBlockers.find((b) => b.severity !== 'high')
-  const psNote = !psWarning
+  const psNote = (!psWarning
     ? ''
     : psWarning.count > 0
       ? ` Periodisk sammanställning: ${psWarning.count} EU-försäljning${psWarning.count === 1 ? '' : 'ar'} i ruta 39 saknar köpare.`
-      : ' Periodisk sammanställning kunde inte stämmas av.'
+      : ' Periodisk sammanställning kunde inte stämmas av.')
+    + (buyerNumberBlocker
+      ? ` Periodisk sammanställning: ${buyerNumberBlocker.count} ${buyerNumberBlocker.count === 1 ? 'kund' : 'kunder'} har ett VAT-nummer som inte kan stämma.`
+      : '')
   // The cadence finding does not stop the close either, so "klart" names it.
   const cadenceNote = notDeclarationPeriod
     ? ' Perioden är ingen deklarationsperiod enligt moms_period och har inget inlämningsdatum (not_declaration_period).'

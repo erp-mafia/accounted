@@ -248,6 +248,8 @@ async function runVatCloseCheck(
         hint: b.hint,
         ...(b.check_code ? { check_code: b.check_code } : {}),
         ...(b.entries ? { entries: b.entries } : {}),
+        // VAT_CLOSE_INVALID_BUYER_VAT_NUMBER: the customer cards, each with what is wrong.
+        ...(b.customers ? { customers: b.customers } : {}),
         // VAT_CLOSE_EARLIER_VAT_ON_SETTLEMENT_ACCOUNT: the day it describes and what it is made of.
         ...(b.settlement_accounts ? { as_of: b.as_of, settlement_accounts: b.settlement_accounts } : {}),
       },

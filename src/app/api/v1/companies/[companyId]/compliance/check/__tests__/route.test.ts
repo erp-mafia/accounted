@@ -333,6 +333,29 @@ describe('GET /api/v1/companies/:companyId/compliance/check?type=vat_close', () 
     })
   })
 
+  it('carries the customers whose VAT number cannot be right, which the hint points at', async () => {
+    mockServiceClient.mockReturnValue(makeSupabase({ tables: { company_members: MEMBERSHIP } }))
+    const customers = [
+      { customer_id: 'cust-x', customer_name: 'Köpare X', message: 'Kund "Köpare X" ...', message_en: 'Customer "Köpare X" ...' },
+      { customer_id: 'cust-y', customer_name: 'Köpare Y', message: 'Kund "Köpare Y" ...', message_en: 'Customer "Köpare Y" ...' },
+    ]
+    mockComputeVatCloseCheck.mockResolvedValue({
+      ready_to_close: true,
+      summary: 'Klart för stängning.',
+      blockers: [{ kind: 'invalid_buyer_vat_number', severity: 'medium', count: 2, message: '2 kunder ...', hint: '...', customers }],
+      declaration_checks: [],
+    })
+
+    const res = await call(makeRequest('?type=vat_close&period_type=quarterly&year=2026&period=3'))
+    const body = (await res.json()) as { data: { findings: Array<{ code: string; severity: string; details: unknown }> } }
+
+    expect(body.data.findings[0]).toMatchObject({
+      severity: 'warning',
+      code: 'VAT_CLOSE_INVALID_BUYER_VAT_NUMBER',
+      details: { count: 2, customers },
+    })
+  })
+
   it('returns 400 for a malformed period, with the reason', async () => {
     mockServiceClient.mockReturnValue(makeSupabase({ tables: { company_members: MEMBERSHIP } }))
     mockComputeVatCloseCheck.mockRejectedValue(codedRefusal('VALIDATION_ERROR', 'year must be between 2000 and 2100'))
