@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { FiscalYearSelector } from '@/components/common/FiscalYearSelector'
-import { useSeriesFilterLetters } from '@/components/bookkeeping/use-series-filter-letters'
+import { useSeriesInUse } from '@/components/bookkeeping/use-series-filter-letters'
 import { ArrowDownTrayIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import {
@@ -20,7 +20,7 @@ import { useCompany } from '@/contexts/CompanyContext'
 import { voucherSeriesLabel } from '@/lib/bookkeeping/voucher-series-resolver'
 import { useExportDownload } from '@/lib/hooks/use-export-download'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
-import { resolveSIESelection } from '@/lib/reports/sie-export-selection'
+import { datesInYear, resolveSIESelection } from '@/lib/reports/sie-export-selection'
 import type { FiscalPeriod } from '@/types'
 
 /**
@@ -52,7 +52,7 @@ export function SieExportDialog({ open, onOpenChange }: { open: boolean; onOpenC
 function SieExportForm({ download }: { download: ReturnType<typeof useExportDownload> }) {
   const t = useTranslations('import')
   const { company } = useCompany()
-  const seriesLetters = useSeriesFilterLetters(company?.id, 'all')
+  const seriesInUse = useSeriesInUse(company?.id)
   const seriesLabels = useCompanySettings().settings?.voucher_series_labels ?? null
 
   const [period, setPeriod] = useState<FiscalPeriod | null>(null)
@@ -70,16 +70,13 @@ function SieExportForm({ download }: { download: ReturnType<typeof useExportDown
     setToDate(next?.period_end ?? '')
   }
 
-  // An emptied date field is that end of the year.
-  const from = fromDate || period?.period_start || ''
-  const to = toDate || period?.period_end || ''
-  const rangeOk = !period || (from >= period.period_start && to <= period.period_end && from <= to)
+  const rangeOk = !period || datesInYear(period, fromDate, toDate)
   const selection = period
-    ? resolveSIESelection(period, { fromDate: from, toDate: to }, series.length > 0 ? series : null)
+    ? resolveSIESelection(period, { fromDate, toDate }, series.length > 0 ? series : null)
     : null
 
   const save = () => {
-    if (!period) return
+    if (!period || !rangeOk) return
     const params = new URLSearchParams({ period_id: period.id })
     if (selection) {
       params.set('from_date', selection.from_date)
@@ -137,11 +134,11 @@ function SieExportForm({ download }: { download: ReturnType<typeof useExportDown
           )}
         </div>
         {/* A company with one series has nothing to choose between. */}
-        {seriesLetters.length > 1 && (
+        {seriesInUse.length > 1 && (
           <fieldset>
             <legend className="text-sm font-medium">{t('export_sie_series_label')}</legend>
             <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
-              {seriesLetters.map((letter) => {
+              {seriesInUse.map((letter) => {
                 const name = voucherSeriesLabel(letter, seriesLabels)
                 return (
                   <label key={letter} className="flex cursor-pointer items-center gap-2 text-sm">

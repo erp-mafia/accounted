@@ -15822,7 +15822,7 @@
     "export_sie_period_label": "Räkenskapsår",
     "export_sie_from_label": "Från",
     "export_sie_to_label": "Till",
-    "export_sie_range_error": "Datumen måste ligga inom räkenskapsåret, med från-datumet först.",
+    "export_sie_range_error": "Ange två datum inom räkenskapsåret, med från-datumet först.",
     "export_sie_series_label": "Verifikationsserier",
     "export_sie_series_hint": "Välj ingen för att få med alla.",
     "export_sie_selection_note": "Filen innehåller bara verifikaten i urvalet, utan ingående och utgående balans, för inläsning i ett annat bokföringsprogram.",

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseSIESeries, resolveSIESelection, sieExportFilename } from '../sie-export-selection'
+import { datesInYear, parseSIESeries, resolveSIESelection, sieExportFilename } from '../sie-export-selection'
 
 describe('parseSIESeries', () => {
   it('reads an absent parameter as every series', () => {
@@ -11,6 +11,7 @@ describe('parseSIESeries', () => {
     ['B,C', ['B', 'C']],
     [' B , C,B', ['B', 'C']],
     ['A_IM,1,LEV1', ['A_IM', '1', 'LEV1']],
+    ['EXTERNAL EXTERNAL A,B', ['EXTERNAL EXTERNAL A', 'B']],
   ])('reads %j', (raw, series) => {
     expect(parseSIESeries(raw)).toEqual({ ok: true, series })
   })
@@ -22,8 +23,25 @@ describe('parseSIESeries', () => {
   })
 })
 
+const year = { period_start: '2026-01-01', period_end: '2026-12-31' }
+
+describe('datesInYear', () => {
+  it.each([
+    ['2026-02-01', '2026-02-28', true],
+    ['2026-01-01', '2026-12-31', true],
+    // What the date field hands over for a text that is not a date.
+    ['2026-02-01', '', false],
+    ['', '2026-02-28', false],
+    ['', '', false],
+    ['2025-12-31', '2026-02-28', false],
+    ['2026-02-01', '2027-01-01', false],
+    ['2026-03-01', '2026-02-28', false],
+  ])('%j to %j is %j', (from, to, ok) => {
+    expect(datesInYear(year, from, to)).toBe(ok)
+  })
+})
+
 describe('resolveSIESelection', () => {
-  const year = { period_start: '2026-01-01', period_end: '2026-12-31' }
 
   it('is the complete file without dates or series, and with dates that cover the year', () => {
     expect(resolveSIESelection(year, {}, null)).toBeNull()

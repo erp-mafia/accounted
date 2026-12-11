@@ -57,8 +57,8 @@ registerEndpoint({
   pitfalls: [
     '`period_id` is required.',
     'The response is text/plain with Content-Disposition: attachment: clients should treat as a binary download. Filename uses the pattern `export_{period_id}.se`, or `export_{from_date}_{to_date}_{series}.si` for a selection.',
-    'A selection is read by verifikationsdatum (#VER date). A verifikat booked or corrected with a date inside a window already handed over is not in that file: lock the period before exporting it. A window without verifikat, or a series the year does not use, answers a file without #VER.',
-    'The opening balance is never a #VER, in a selection either: the receiving ledger carries its own.',
+    'A selection is read by verifikationsdatum (#VER date). A verifikat booked with a date inside a window already handed over is in no file, and one whose date is changed from one window to another is in both: before exporting a month, lock the books through its last day with PATCH /settings/bookkeeping-lock (locking the fiscal period would lock the whole year). A window without verifikat, or a series the year does not use, answers a file without #VER.',
+    'The opening balance is not a #VER, in a selection either: the receiving ledger carries its own. One that was later replaced is there with its storno, which cancels it out.',
     'The compulsory #FORMAT PC8 tag is always present, but default byte encoding is UTF-8 (the de-facto cloud convention; importers detect encoding from the bytes). Pass `encoding=cp437` for actual CP437 bytes, required by some legacy desktop bookkeeping software.',
     'Only `posted` entries are exported; drafts and reversed entries\' originals are included but marked accordingly.',
   ],

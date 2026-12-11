@@ -122,6 +122,7 @@ describe('GET /api/reports/sie-export', () => {
   it.each<Record<string, string>>([
     { from_date: '2025-12-31' },
     { to_date: '2027-01-01' },
+    { to_date: '2026-02-30' },
     { from_date: '2026-04-01', to_date: '2026-03-31' },
     { from_date: '' },
     { voucher_series: '' },

@@ -31,6 +31,11 @@ describe('parseReportDateRange', () => {
     expect(result.ok).toBe(false)
   })
 
+  it.each(['2026-02-30', '2026-13-01', '2026-06-31'])('rejects %s, a day that does not exist', (day) => {
+    expect(parseReportDateRange(paramsOf({ from_date: day }), period).ok).toBe(false)
+    expect(parseReportDateRange(paramsOf({ to_date: day }), period).ok).toBe(false)
+  })
+
   it('rejects from_date before period start', () => {
     const result = parseReportDateRange(paramsOf({ from_date: '2025-12-31' }), period)
     expect(result.ok).toBe(false)

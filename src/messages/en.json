@@ -15822,7 +15822,7 @@
     "export_sie_period_label": "Fiscal year",
     "export_sie_from_label": "From",
     "export_sie_to_label": "To",
-    "export_sie_range_error": "The dates must be within the fiscal year, with the from date first.",
+    "export_sie_range_error": "Enter two dates within the fiscal year, with the from date first.",
     "export_sie_series_label": "Voucher series",
     "export_sie_series_hint": "Choose none to include all of them.",
     "export_sie_selection_note": "The file holds only the vouchers you chose, without opening and closing balances, for importing into another bookkeeping program.",

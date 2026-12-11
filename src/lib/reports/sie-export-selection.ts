@@ -6,8 +6,8 @@ import type { DateRange } from './date-range'
  * is called: one rule for the app's export and the REST one.
  */
 
-/** A series as the ledger stores it: a letter, or a name an SIE import carried in ('A_IM', 'LEV1'). */
-const SERIES = /^[\p{L}\p{N}_-]{1,20}$/u
+/** A series as the ledger stores it: a letter, or a name an SIE import carried in ('A_IM', 'LEV1', 'EXTERNAL A'). */
+const SERIES = /^[\p{L}\p{N}_-][\p{L}\p{N}_ -]{0,39}$/u
 
 export type SIESeriesResult = { ok: true; series: string[] | null } | { ok: false; error: string }
 
@@ -27,6 +27,20 @@ export function parseSIESeries(raw: string | null): SIESeriesResult {
     }
   }
   return { ok: true, series }
+}
+
+/**
+ * Whether the dialog's two date fields name a part of the year. Both must
+ * hold a date: the field hands over '' for a text that is not one
+ * (2026-02-30), and read as that end of the year it would give a file of
+ * other months than the ones on screen, verifikat the receiver already has.
+ */
+export function datesInYear(
+  period: { period_start: string; period_end: string },
+  fromDate: string,
+  toDate: string,
+): boolean {
+  return fromDate !== '' && toDate !== '' && fromDate >= period.period_start && toDate <= period.period_end && fromDate <= toDate
 }
 
 /**
