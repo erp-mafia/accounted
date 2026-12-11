@@ -253,6 +253,8 @@ export function paymentReason(
       }
     case 'no_org_number':
       return { key: 'reason_no_org_number', action: null }
+    case 'org_number_hidden':
+      return { key: 'reason_org_number_hidden', action: null }
     case 'invalid_giro':
       return { key: 'reason_invalid_giro', action: 'fix_account' }
     case 'no_invoice_number':

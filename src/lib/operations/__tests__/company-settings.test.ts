@@ -107,6 +107,17 @@ describe('settings operations: field split', () => {
     expect(field.description).toMatch(/project/i)
   })
 
+  it('lets the API and MCP read and write whether invoices to private persons show the personnummer', () => {
+    expect(keys(settingsUpdate.input)).toContain('invoice_show_org_number')
+    expect(toSettingsResource('c1', { invoice_show_org_number: false } as never).invoice_show_org_number).toBe(false)
+    // A row read before the column exists reports it as unset.
+    expect(toSettingsResource('c1', {} as never).invoice_show_org_number).toBeNull()
+    const field = (settingsUpdate.input as unknown as z.ZodObject<z.ZodRawShape>).shape.invoice_show_org_number as z.ZodType
+    expect(field.safeParse(false).success).toBe(true)
+    expect(field.safeParse('no').success).toBe(false)
+    expect(field.description).toMatch(/personnummer/i)
+  })
+
   it('lets the API and MCP read and write the first förfallodag of debiterad preliminärskatt, in the tax profile', () => {
     expect(keys(settingsUpdateTaxProfile.input)).toContain('preliminary_tax_first_due_date')
     expect(keys(settingsUpdate.input)).not.toContain('preliminary_tax_first_due_date')

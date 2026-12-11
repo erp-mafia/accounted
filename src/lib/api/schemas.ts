@@ -4525,6 +4525,14 @@ export const UpdateSettingsSchema = z.object({
     .boolean()
     .optional()
     .describe("true: the invoice PDF prints the invoice's project (dimension 6 in default_dimensions, its code and name) as its own row under Vår referens. Default false."),
+  // The seller's org number on invoices to private persons (migration
+  // 20261211005647, lib/invoices/seller-org-number.ts). Default on.
+  invoice_show_org_number: z
+    .boolean()
+    .optional()
+    .describe(
+      'Default true. false: an enskild firma that is not VAT-registered leaves its org number (the personnummer) and the bank-app QR code, which carries it, off invoices and mails to private persons. No effect for other companies or on ROT/RUT/grön teknik invoices. Keep true when selling building services (ML 17 kap. 11 §).',
+    ),
   // Superseded by the fixed invoice layout (company name in Från and the
   // footer on every invoice): still accepted and stored so existing callers
   // keep working, but no settings UI writes them any more. The describe

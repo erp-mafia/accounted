@@ -6,6 +6,7 @@ import { applyPlaceholders, escapeHtml, sanitizeSubjectLine, userTextToHtml } fr
 import { roundOre } from '@/lib/money'
 import { customerGreetingName } from '@/lib/invoices/customer-greeting-name'
 import { invoiceAutogiroPayerNumber } from '@/lib/invoices/payment-rows'
+import { sellerOrgNumber } from '@/lib/invoices/seller-org-number'
 import { sellerRegisteredOffice } from '@/lib/invoices/seller-registered-office'
 import { formatDate, getCompanyDisplayName } from '@/lib/utils'
 import type { ReminderLevel } from './policy'
@@ -216,9 +217,10 @@ export function renderReminderEmail(data: ReminderEmailData): RenderedReminderEm
   // A reminder is a letter from the company: an aktiebolag's letters state
   // its säte next to the org.nr (ABL 28 kap. 5 §), as the invoice e-mail does.
   const registeredOffice = sellerRegisteredOffice(company)
-  const footer = company.org_number
+  const orgNumber = sellerOrgNumber(company, customer, invoice)
+  const footer = orgNumber
     ? [
-        `${W.orgNo} ${company.org_number}`,
+        `${W.orgNo} ${orgNumber}`,
         registeredOffice ? `${W.registeredOffice} ${registeredOffice}` : null,
         company.vat_number ? `${W.vat} ${company.vat_number}` : null,
         company.f_skatt ? F_SKATT : null,
