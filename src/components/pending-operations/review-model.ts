@@ -267,6 +267,7 @@ export function proposalFacts(operationType: string, previewData: unknown): Fact
     case 'create_transaction':
       return transactionFacts(data)
     case 'create_voucher':
+    case 'post_draft_entry':
       return [voucherFacts(data)]
     case 'categorize_transaction':
       return categorizeFacts(data)
@@ -794,6 +795,7 @@ const REQUIRED: Record<string, Requirement[]> = {
     { label: { key: 'preview_self_billed_total_sek' }, present: hasNumber('total_sek') },
   ],
   create_voucher: [{ label: { key: 'preview_account' }, present: hasKontering }],
+  post_draft_entry: [{ label: { key: 'preview_account' }, present: hasKontering }],
   categorize_transaction: [{ label: { key: 'preview_account' }, present: hasKontering }],
 }
 

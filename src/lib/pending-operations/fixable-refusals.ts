@@ -36,7 +36,9 @@ export const FIXABLE_REFUSALS: Readonly<Record<string, FixableRefusal>> = {
   // verifikat is posted. The person reads them and confirms; the approval is
   // sent again with acknowledged_warnings, the guard runs again, and the
   // booking leaves a behandlingshistorik record of what was confirmed.
-  VOUCHER_NEEDS_CONFIRMATION: { operationTypes: ['create_voucher'] },
+  // post_draft_entry: the same guard on a draft, also after reads only
+  // (lib/operations/draft-posting.ts).
+  VOUCHER_NEEDS_CONFIRMATION: { operationTypes: ['create_voucher', 'post_draft_entry'] },
   // prepare_salary_payment_orders: a paid or booked run, or one with a
   // payment file, may have been paid another way. The service refuses after
   // reads only, before the draft payments are written. The person confirms

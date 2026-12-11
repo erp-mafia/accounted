@@ -1039,6 +1039,21 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     // A draft with underlag is refused (DRAFT_HAS_DOCUMENTS): this one has none.
     empty: ['document_attachments'],
   },
+  // Post a draft verifikat in an open, unlocked 2026: the preview reads the
+  // draft with its lines, the lock and the booking-time warnings (none).
+  gnubok_post_draft_entry: {
+    rows: {
+      journal_entries: {
+        status: 'draft', description: 'Bankavgift', entry_date: '2026-01-15', source_type: 'manual', voucher_series: 'B', voucher_number: 0, notes: null,
+        lines: [
+          { account_number: '6570', debit_amount: 61.25, credit_amount: 0, sort_order: 0 },
+          { account_number: '1930', debit_amount: 0, credit_amount: 61.25, sort_order: 1 },
+        ],
+      },
+      fiscal_periods: { ...FISCAL_YEAR_2026, locked_at: null },
+      company_settings: { bookkeeping_locked_through: null },
+    },
+  },
   // One 5410 line struck, replaced by a balanced 5420 / 2440 pair; nothing
   // anchored to a bank row or payment, no underlag on the struck line.
   gnubok_correct_entry_lines: {

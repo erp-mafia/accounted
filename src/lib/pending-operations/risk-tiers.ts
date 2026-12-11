@@ -542,6 +542,8 @@ const RISK_TIERS = {
   create_voucher: 'high',
   correct_entry: 'high',
   reverse_entry: 'high',
+  // Posts an existing draft: its lines were typed by a caller too.
+  post_draft_entry: 'high',
 
   // ── Payroll ────────────────────────────────────────────────────────
   // Salary run creation materialises a draft + per-employee base lines. The
@@ -788,6 +790,7 @@ const HIGH_TIER_CONSEQUENCES = {
 
   // Posts or corrects verifikat.
   create_voucher: 'books',
+  post_draft_entry: 'books',
   correct_entry: 'books',
   reverse_entry: 'books',
   correct_entry_metadata: 'books',

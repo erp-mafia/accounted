@@ -35,6 +35,8 @@ interface StagedOperation {
 const POSTING_DATE: Readonly<Record<string, (op: StagedOperation) => unknown>> = {
   // commitCreateVoucher posts the verifikat on params.entry_date.
   create_voucher: (op) => op.params?.entry_date,
+  // postDraftEntry posts the draft on its own date, pinned to the one shown.
+  post_draft_entry: (op) => op.preview_data?.entry_date,
   create_self_billed_invoice: (op) => op.preview_data?.posts_on_approval === true ? op.params?.invoice_date : null,
   // categorizeMatchedTransaction books the bank row on the row's own date,
   // which every stager of the type states as preview.date.

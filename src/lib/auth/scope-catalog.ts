@@ -405,6 +405,8 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   // Verifikat annotation (notes-only edit: allowed on posted entries)
   gnubok_set_voucher_note:                'bookkeeping:write',
   gnubok_set_eu_sale_buyer:               'bookkeeping:write',
+  // Post an existing draft in its own series (staged, high risk)
+  gnubok_post_draft_entry:                'bookkeeping:write',
   // Cancel an uncommitted draft (no voucher number, row kept as cancelled)
   gnubok_cancel_draft_entry:              'bookkeeping:write',
   gnubok_get_balance_sheet:               'reports:read',

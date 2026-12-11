@@ -63,6 +63,15 @@ describe('the review template sets every preview in the same parts', () => {
     expect(supplier).not.toContain('bankgiro')
   })
 
+  it('a draft to post reads as the verifikat it becomes, in its own series', () => {
+    const draft = { ...VOUCHER, voucher_series: 'B', journal_entry_id: 'je-1', document_attached: false }
+    for (const template of [true, false]) {
+      expect(render('post_draft_entry', draft, template)).toBe(render('create_voucher', draft, template))
+    }
+    expect(render('post_draft_entry', draft, true)).toMatch(/<dt[^>]*>Serie<\/dt><dd[^>]*>B<\/dd>/)
+    expect(render('post_draft_entry', draft, false)).toContain('Underlag saknas')
+  })
+
   it('a verifikat reads as a ledger with its Summa row in the template', () => {
     const template = render('create_voucher', VOUCHER, true)
     expect(template).toMatch(/<dt[^>]*>Datum<\/dt>/)

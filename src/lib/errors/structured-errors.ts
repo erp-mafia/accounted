@@ -542,6 +542,24 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
       description: 'Use the correction (storno) flow to change a posted entry instead of editing it.',
     },
   },
+  CANNOT_POST_NON_DRAFT: {
+    httpStatus: 409,
+    message_sv: 'Endast utkast kan bokföras. Verifikationen är inte längre ett utkast.',
+    message_en: 'Only a draft can be posted: this entry is already posted, reversed or cancelled (details.currentStatus).',
+    remediation: {
+      description: 'Do not book it again. Read the entry first: a posted one is in the books already.',
+    },
+  },
+  DRAFT_BELONGS_TO_FLOW: {
+    httpStatus: 409,
+    message_sv: 'Utkastet har skapats av en funktion i Accounted och bokförs därifrån. Ska det bokföras ändå, öppna verifikationen i Bokföring.',
+    message_en: 'This draft was made by another flow in Accounted (details.source_type), which posts it itself. If it is to be booked anyway, the user opens the voucher under Bookkeeping.',
+  },
+  DRAFT_CHANGED_SINCE_STAGED: {
+    httpStatus: 409,
+    message_sv: 'Utkastet har ändrats sedan förslaget gjordes, så inget har bokförts. Gör ett nytt förslag eller bokför utkastet i Bokföring.',
+    message_en: 'The draft changed after the proposal was made, so nothing was posted. Make a new proposal, or post the draft under Bookkeeping.',
+  },
   CANNOT_CANCEL_NON_DRAFT: {
     httpStatus: 409,
     message_sv:

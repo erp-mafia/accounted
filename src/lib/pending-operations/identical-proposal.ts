@@ -36,7 +36,8 @@ const CANDIDATE_LIMIT = 200
  * The types whose identical twins are one intention: a verifikat reversed or
  * corrected the same way twice, the same SIE file imported twice, the same
  * verifikat linked to the same invoice twice (invoice_payments holds one row
- * per verifikat and invoice), the same inbox item deleted twice. Every other
+ * per verifikat and invoice), the same inbox item deleted twice, the same
+ * draft verifikat posted twice. Every other
  * type is left alone without a read.
  */
 const ONE_INTENTION_TYPES: ReadonlySet<string> = new Set([
@@ -46,6 +47,7 @@ const ONE_INTENTION_TYPES: ReadonlySet<string> = new Set([
   'import_sie',
   'link_invoice_voucher',
   'delete_inbox_item',
+  'post_draft_entry',
 ])
 
 /** The operation just staged, as its row reads. */

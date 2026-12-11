@@ -290,6 +290,7 @@
     "gnubok_portfolio_readiness": ["blocked","elapsed_ms","failed","kind","ready","results","scope"],
     "gnubok_post_annual_depreciation": ["actor","message","preview","risk_level","staged"],
     "gnubok_post_asset_value_adjustment": ["actor","message","preview","risk_level","staged"],
+    "gnubok_post_draft_entry": ["actor","message","preview","risk_level","staged"],
     "gnubok_post_kontantmetod_cutoff": ["actor","message","preview","risk_level","staged"],
     "gnubok_prepare_payments": ["actor","message","preview","risk_level","staged"],
     "gnubok_preview_opening_balance_split": ["accounts","accounts_skipped","accounts_to_change","accounts_unchanged","accumulating_dimensions","blocked","can_apply","changed_amount_sek","dimension_values","fingerprint","fiscal_period_id","fiscal_period_name","journal_entry_id","method","source","source_fiscal_period_id","source_fiscal_period_name","source_period_closed","unresolved_dimensions","voucher"],
