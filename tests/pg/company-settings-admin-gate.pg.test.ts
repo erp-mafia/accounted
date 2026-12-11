@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { getPool, withUserContext } from './setup'
-import { seedCompany, insertAuthUser, insertCompanyMember } from './fixtures'
+import { getPool, runAsServiceRole, withUserContext } from './setup'
+import { seedCompany, insertAuthUser, insertCompany, insertCompanyMember, setActiveCompany } from './fixtures'
 
 // pg-real contract for the owner/admin gate on company_settings
 // (20260422120000_fix_rls_role_gates_on_membership_tables, policy
@@ -99,5 +99,74 @@ describe('company_settings: the route gate and the row policy are one definition
       `SELECT has_function_privilege('authenticated', 'public.user_is_company_admin(uuid)', 'EXECUTE') AS ok`,
     )
     expect(rows[0].ok).toBe(true)
+  })
+})
+
+// Covers 20261211075207_company_keeps_its_settings_row: the row lives as long
+// as its company. The server deletes it, no session does, and it stays with
+// the company it was written for. The lock date is a setting like the others:
+// an owner or admin moves it.
+describe('company_settings: who deletes the row and who moves the lock date', () => {
+  const REMOVE = 'DELETE FROM public.company_settings WHERE company_id = $1'
+  const LOCK = `UPDATE public.company_settings SET bookkeeping_locked_through = '2026-03-31' WHERE company_id = $1`
+
+  it.each(['owner', 'admin', 'member', 'viewer'] as const)('%s: does not delete the row', async (role) => {
+    const { userId, companyId } = await seedWithRole(role)
+    await setActiveCompany(userId, companyId)
+
+    await expect(withUserContext(userId, (client) => client.query(REMOVE, [companyId]))).rejects.toMatchObject({
+      code: '42501',
+    })
+  })
+
+  it.each([
+    ['owner', 1],
+    ['admin', 1],
+    ['member', 0],
+    ['viewer', 0],
+  ] as const)('%s: a move of the lock date writes %i row(s)', async (role, rows) => {
+    const { userId, companyId } = await seedWithRole(role)
+    await setActiveCompany(userId, companyId)
+
+    const moved = await withUserContext(userId, (client) => client.query(LOCK, [companyId]))
+    expect(moved.rowCount).toBe(rows)
+  })
+
+  it('the row stays with its company, for a session and for the server', async () => {
+    const { userId, companyId } = await seedWithRole('owner')
+    const another = await insertCompany({ createdBy: userId })
+    await insertCompanyMember({ companyId: another, userId, role: 'owner' })
+    const give = 'UPDATE public.company_settings SET company_id = $2 WHERE company_id = $1'
+
+    const kept = { code: '42501', message: expect.stringContaining('keeps the company it was written for') }
+    await expect(withUserContext(userId, (client) => client.query(give, [companyId, another]))).rejects.toMatchObject(kept)
+    await expect(runAsServiceRole((client) => client.query(give, [companyId, another]))).rejects.toMatchObject(kept)
+  })
+
+  it('the server deletes the row', async () => {
+    const { companyId } = await seedWithRole('owner')
+
+    const removed = await runAsServiceRole((client) => client.query(REMOVE, [companyId]))
+    expect(removed.rowCount).toBe(1)
+  })
+
+  it('no role of a session holds DELETE or TRUNCATE, and no policy speaks of a delete', async () => {
+    const { rows } = await getPool().query<{ grantee: string; privilege: string }>(
+      `SELECT r.grantee, p.privilege
+         FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) AS r(grantee),
+              unnest(ARRAY['DELETE', 'TRUNCATE']) AS p(privilege)
+        WHERE has_table_privilege(r.grantee, 'public.company_settings', p.privilege)
+        ORDER BY 1, 2`,
+    )
+    expect(rows).toEqual([
+      { grantee: 'service_role', privilege: 'DELETE' },
+      { grantee: 'service_role', privilege: 'TRUNCATE' },
+    ])
+
+    const policies = await getPool().query(
+      `SELECT policyname FROM pg_policies
+        WHERE schemaname = 'public' AND tablename = 'company_settings' AND cmd IN ('DELETE', 'ALL')`,
+    )
+    expect(policies.rows).toEqual([])
   })
 })

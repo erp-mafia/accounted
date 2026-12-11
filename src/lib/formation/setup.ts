@@ -138,7 +138,7 @@ export async function runFormationSetup(args: {
   input: SetupInput
   log: Logger
   today: string
-  /** Set by a door without a cookie session; the company is then rolled back with `service`. */
+  /** Set by a door without a cookie session. */
   insertCompany?: InsertCompanyRow
 }): Promise<SetupResult> {
   const { supabase, service, userId, log } = args
@@ -187,7 +187,6 @@ export async function runFormationSetup(args: {
       supabase,
       { ...plan.input, ticLookup: args.input.lookup ?? null },
       () => insertCompany(plan.input.companyName),
-      args.insertCompany ? service : supabase,
     )
     if (created.error !== undefined) throw codedRefusal('FORMATION_SETUP_FAILED', created.error)
     state.companyId = created.companyId
