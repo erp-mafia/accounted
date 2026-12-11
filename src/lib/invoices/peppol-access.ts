@@ -15,6 +15,9 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { stockholmWallTimeToUtc, todayIsoStockholm } from '@/lib/dates/iso'
+import { consentCovers, readOpenConsents } from '@/lib/usage/consent'
+import { billedUsageKinds, unitPriceOreFor, USAGE_PRICES } from '@/lib/usage/kinds'
+import { readCompanyPays } from '@/lib/usage/paying'
 
 export type PeppolAccessStatus = 'requested' | 'enabled' | 'disabled'
 
@@ -157,14 +160,43 @@ export function peppolConnectionState(
   return access?.send_enabled ? 'sending' : 'off'
 }
 
+/**
+ * The hard monthly stop for a company on the standard cap once the charge for
+ * more is open: a guard against a runaway loop, not a price limit, like
+ * BANK_PAYMENTS_SAFETY_CEILING. A company that sends more has its own cap set
+ * by the operators.
+ */
+export const PEPPOL_SENDS_SAFETY_CEILING = 500
+
+/**
+ * The row with the cap that holds this month. The standard cap, what a month
+ * includes, gives way to PEPPOL_SENDS_SAFETY_CEILING once the charge for more
+ * is open for a company with a payer (usage_consents): the usage stop
+ * (lib/usage/gate.ts) passes the sends above it and the monthly close bills
+ * them. A cap the operators set to anything else holds whether the charge is
+ * open or not; to stop at the included amount again they close the charge,
+ * after the close on the 1st: it bills only a charge that is still open.
+ */
+export async function withMonthlyCap<T extends Pick<PeppolAccessRow, 'company_id' | 'max_sends' | 'included_in_plan'>>(
+  service: SupabaseClient,
+  row: T,
+): Promise<T> {
+  if (row.max_sends !== USAGE_PRICES.peppol_send.includedPerMonth || !billedUsageKinds().has('peppol_send')) return row
+  const price = unitPriceOreFor('peppol_send', { peppolInPlan: peppolIncludedInPlan(row) })
+  const consent = (await readOpenConsents(service, row.company_id)).get('peppol_send')
+  if (!consentCovers(consent, 'peppol_send', price)) return row
+  return (await readCompanyPays(service, row.company_id)) ? { ...row, max_sends: PEPPOL_SENDS_SAFETY_CEILING } : row
+}
+
 export async function getPeppolAccessSummary(args: {
   supabase: SupabaseClient
   service: SupabaseClient
   companyId: string
 }): Promise<PeppolAccessSummary> {
   const row = await getPeppolAccess(args.supabase, args.companyId)
-  const sent = row?.status === 'enabled' ? await countPeppolSends(args.service, args.companyId) : 0
-  return summarizePeppolAccess(row, sent)
+  if (row?.status !== 'enabled') return summarizePeppolAccess(row, 0)
+  const sent = await countPeppolSends(args.service, args.companyId)
+  return summarizePeppolAccess(await withMonthlyCap(args.service, row), sent)
 }
 
 export type PeppolSendPermission =
@@ -181,7 +213,7 @@ export async function checkPeppolSendPermission(args: {
     return { ok: false, code: 'PEPPOL_ACCESS_REQUIRED', summary: summarizePeppolAccess(row, 0) }
   }
   const sent = await countPeppolSends(args.service, args.companyId)
-  const summary = summarizePeppolAccess(row, sent)
+  const summary = summarizePeppolAccess(await withMonthlyCap(args.service, row), sent)
   if (summary.max_sends !== null && sent >= summary.max_sends) {
     return { ok: false, code: 'PEPPOL_SEND_LIMIT_REACHED', summary }
   }

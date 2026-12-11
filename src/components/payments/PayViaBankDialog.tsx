@@ -250,7 +250,8 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
 
   const closeButton = (
     <Button variant="outline" onClick={() => close(false)}>
-      {phase === 'sign' && signingStage === 'done' ? t('close') : t('cancel')}
+      {/* Done, or stopped with nothing left to cancel from here: the button only closes, and says so. */}
+      {phase === 'sign' && (signingStage === 'done' || signingStage === 'stopped') ? t('close') : t('cancel')}
     </Button>
   )
 

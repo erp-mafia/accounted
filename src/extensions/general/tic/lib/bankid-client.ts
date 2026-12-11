@@ -19,6 +19,14 @@ import type {
 
 const API_TIMEOUT = 15_000
 
+/**
+ * TIC asks the registers themselves while an enrichment request waits, which
+ * can take longer than API_TIMEOUT. No person waits for it
+ * (refreshCompanyRoles in ../index.ts), and giving up can lose the answer for
+ * good: TIC enriches a session once and hands the data out once.
+ */
+const ENRICHMENT_TIMEOUT = 60_000
+
 function getConfig(): { baseUrl: string; apiKey: string } {
   const baseUrl = process.env.TIC_IDENTITY_API_URL || 'https://id.tic.io/api/v1'
   const apiKey = process.env.TIC_IDENTITY_API_KEY
@@ -31,7 +39,8 @@ function getConfig(): { baseUrl: string; apiKey: string } {
 async function identityFetch<T>(
   method: 'GET' | 'POST' | 'DELETE',
   path: string,
-  body?: unknown
+  body?: unknown,
+  timeoutMs: number = API_TIMEOUT,
 ): Promise<T> {
   const { baseUrl, apiKey } = getConfig()
   const url = `${baseUrl}${path}`
@@ -49,7 +58,7 @@ async function identityFetch<T>(
       method,
       headers,
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(API_TIMEOUT),
+      signal: AbortSignal.timeout(timeoutMs),
     })
 
     if (response.status === 429) {
@@ -132,7 +141,7 @@ export async function requestEnrichment(
   types: EnrichmentRequest['types']
 ): Promise<EnrichmentResponse> {
   const body: EnrichmentRequest = { sessionId, types }
-  return identityFetch<EnrichmentResponse>('POST', '/enrichment', body)
+  return identityFetch<EnrichmentResponse>('POST', '/enrichment', body, ENRICHMENT_TIMEOUT)
 }
 
 /** Fetch enrichment data from the one-time secure URL. No API key needed for this call. */
@@ -143,7 +152,7 @@ export async function fetchEnrichmentData(secureUrl: string): Promise<Enrichment
 
   const response = await fetch(url, {
     headers: { Accept: 'application/json' },
-    signal: AbortSignal.timeout(API_TIMEOUT),
+    signal: AbortSignal.timeout(ENRICHMENT_TIMEOUT),
   })
 
   if (response.status === 410) {

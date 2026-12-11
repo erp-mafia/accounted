@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { beforeAll, describe, expect, it } from 'vitest'
 import type { PoolClient } from 'pg'
-import { getPool, runAsServiceRole, withUserContext } from './setup'
+import { getClient, getPool, runAsServiceRole, withUserContext } from './setup'
 import {
   insertAuthUser,
   insertCompanyMember,
@@ -108,13 +108,25 @@ async function insertRequest(params: {
   employeeId: string
   loginId: string
   requestedBy: string
+  /** Left out: a whole scheduled day. */
+  hoursPerDay?: number
+  /** Left out: a Tuesday, the day after date_from. */
+  dateTo?: string
 }): Promise<string> {
   const id = randomUUID()
   await getPool().query(
     `INSERT INTO public.employee_absence_requests
-       (id, company_id, employee_id, login_id, requested_by, date_from, date_to, absence_type)
-     VALUES ($1, $2, $3, $4, $5, '2026-11-02', '2026-11-03', 'sick')`,
-    [id, params.companyId, params.employeeId, params.loginId, params.requestedBy],
+       (id, company_id, employee_id, login_id, requested_by, date_from, date_to, absence_type, hours_per_day)
+     VALUES ($1, $2, $3, $4, $5, '2026-11-02', $6, 'sick', $7)`,
+    [
+      id,
+      params.companyId,
+      params.employeeId,
+      params.loginId,
+      params.requestedBy,
+      params.dateTo ?? '2026-11-03',
+      params.hoursPerDay ?? null,
+    ],
   )
   return id
 }
@@ -380,12 +392,13 @@ describe('employee absence logins (pg)', () => {
 
   // ── Deciding: decide_employee_absence_request, server only, under a lock ──
 
-  async function freshRequest(): Promise<string> {
+  async function freshRequest(reported: { hoursPerDay?: number; dateTo?: string } = {}): Promise<string> {
     return insertRequest({
       companyId: seed.companyId,
       employeeId: seed.employeeId,
       loginId: seed.loginId,
       requestedBy: seed.employeeUser,
+      ...reported,
     })
   }
 
@@ -861,6 +874,172 @@ describe('employee absence logins (pg)', () => {
     expect(refused.colleague).toMatch(/EMPLOYEE_ABSENCE_REQUEST_CLAIM_LOST/)
     expect(refused.otherCompany).toMatch(/EMPLOYEE_ABSENCE_REQUEST_CLAIM_LOST/)
   })
+
+  // 20261211010200: a claim is not released while the reported days are in the
+  // calendar: its write went through, and only the answer was lost.
+  const releaseSql = `SELECT public.decide_employee_absence_request($1, $2, $3, 'release', $4::timestamptz)`
+
+  type Day = { date: string; type?: string; hours?: number; of?: 'colleague' | 'another company' }
+  const MONDAY = '2026-11-02'
+  const TUESDAY = '2026-11-03'
+
+  async function registerDays(days: Day[]): Promise<void> {
+    for (const day of days) {
+      await getPool().query(
+        `INSERT INTO public.salary_absence_days (company_id, employee_id, absence_date, absence_type, hours)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [
+          day.of === 'another company' ? seed.otherCompanyId : seed.companyId,
+          day.of === 'colleague' ? seed.colleagueId : seed.employeeId,
+          day.date,
+          day.type ?? 'sick',
+          day.hours ?? 8,
+        ],
+      )
+    }
+  }
+
+  /**
+   * A request, for Monday and Tuesday unless given, that the member claims
+   * with some days in the calendar before and some after: what the release
+   * of the claim answers.
+   */
+  async function releaseWith(given: {
+    reported?: { hoursPerDay?: number; dateTo?: string }
+    before?: Day[]
+    after?: Day[]
+  }): Promise<{ id: string; claimedAt: string; answer: string }> {
+    const id = await freshRequest(given.reported)
+    await registerDays(given.before ?? [])
+    const claimed = await runAsServiceRole((client) => decide(client, { request: id, actor: seed.member, action: 'claim' }))
+    await registerDays(given.after ?? [])
+    const answer = await runAsServiceRole((client) =>
+      decide(client, { request: id, actor: seed.member, action: 'release', claimedAt: claimed.decided_at }),
+    ).then(
+      (released) => released.status,
+      (err: Error) => err.message,
+    )
+    return { id, claimedAt: claimed.decided_at, answer }
+  }
+
+  async function clearDays(): Promise<void> {
+    await getPool().query(
+      `DELETE FROM public.salary_absence_days
+        WHERE employee_id = ANY($1::uuid[]) AND absence_date BETWEEN '2026-11-01' AND '2026-11-30'`,
+      [[seed.employeeId, seed.colleagueId]],
+    )
+  }
+
+  it.each<[string, Parameters<typeof releaseWith>[0]]>([
+    ['whole days, written since the claim', { after: [{ date: MONDAY }, { date: TUESDAY }] }],
+    [
+      'the reported hours, written since the claim',
+      { reported: { hoursPerDay: 4 }, after: [{ date: MONDAY, hours: 4 }, { date: TUESDAY, hours: 4 }] },
+    ],
+    [
+      'the reported hours, there before the claim',
+      { reported: { hoursPerDay: 4 }, before: [{ date: MONDAY, hours: 4 }, { date: TUESDAY, hours: 4 }] },
+    ],
+    [
+      'every weekday of a range with a weekend in it',
+      {
+        reported: { dateTo: '2026-11-09' },
+        after: ['02', '03', '04', '05', '06', '09'].map((day) => ({ date: `2026-11-${day}` })),
+      },
+    ],
+  ])('a claim is not released with its days in the calendar, and the request is approved: %s', async (_name, given) => {
+    try {
+      const { id, claimedAt, answer } = await releaseWith(given)
+      expect(answer).toMatch(/EMPLOYEE_ABSENCE_REQUEST_DAYS_REGISTERED/)
+      expect((await statusOf(id)).status).toBe('approving')
+      const approved = await runAsServiceRole((client) =>
+        decide(client, { request: id, actor: seed.member, action: 'approve', claimedAt }),
+      )
+      expect(approved.status).toBe('approved')
+    } finally {
+      await clearDays()
+    }
+  })
+
+  it.each<[string, Parameters<typeof releaseWith>[0]]>([
+    ['none', {}],
+    ['only one of them', { after: [{ date: MONDAY }] }],
+    ['another type', { after: [{ date: MONDAY, type: 'vab' }, { date: TUESDAY, type: 'vab' }] }],
+    ["a colleague's", { after: [{ date: MONDAY, of: 'colleague' }, { date: TUESDAY, of: 'colleague' }] }],
+    ["another company's", { after: [{ date: MONDAY, of: 'another company' }, { date: TUESDAY, of: 'another company' }] }],
+    ['other hours than reported', { reported: { hoursPerDay: 4 }, after: [{ date: MONDAY, hours: 4 }, { date: TUESDAY }] }],
+    // Reported without hours, so the database cannot tell whether these hold a whole day.
+    ['days without reported hours, there before the claim', { before: [{ date: MONDAY, hours: 2 }, { date: TUESDAY, hours: 2 }] }],
+    ['one of those before it and one since', { before: [{ date: MONDAY }], after: [{ date: TUESDAY }] }],
+    [
+      'a weekday missing in a longer range',
+      { reported: { dateTo: '2026-11-09' }, after: ['02', '03', '04', '05', '06'].map((day) => ({ date: `2026-11-${day}` })) },
+    ],
+  ])('a claim is released when its days are not in the calendar as reported: %s', async (_name, given) => {
+    try {
+      const { id, answer } = await releaseWith(given)
+      expect(answer).toBe('pending')
+      expect(await statusOf(id)).toMatchObject({ status: 'pending', decided_by: null })
+    } finally {
+      await clearDays()
+    }
+  })
+
+  it('a write still under way when its claim is released ends first, and the claim is then kept', async () => {
+    const id = await freshRequest()
+    const claimed = await runAsServiceRole((client) => decide(client, { request: id, actor: seed.member, action: 'claim' }))
+    // The approval's own write, on the member's session with the claim named:
+    // its transaction is still open when the server gives up on it.
+    const write = await getClient()
+    try {
+      await write.query('BEGIN')
+      await write.query(
+        `SELECT set_config('request.jwt.claims', $1, true), set_config('request.jwt.claim.sub', $2, true),
+                set_config('request.headers', $3, true)`,
+        [
+          JSON.stringify({ sub: seed.member, role: 'authenticated' }),
+          seed.member,
+          JSON.stringify({ 'x-accounted-absence-claim': `${id} ${claimed.decided_at}` }),
+        ],
+      )
+      await write.query('SET LOCAL ROLE authenticated')
+      await write.query(
+        `INSERT INTO public.salary_absence_days (company_id, employee_id, absence_date, absence_type, hours)
+         VALUES ($1, $2, $3, 'sick', 8), ($1, $2, $4, 'sick', 8)`,
+        [seed.companyId, seed.employeeId, MONDAY, TUESDAY],
+      )
+
+      let releasedBy = (_pid: number) => {}
+      const pid = new Promise<number>((resolve) => {
+        releasedBy = resolve
+      })
+      const release = runAsServiceRole(async (client) => {
+        releasedBy((await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid)
+        return expectRefused(client, releaseSql, [seed.companyId, id, seed.member, claimed.decided_at])
+      })
+      await waitsForLock(await pid)
+      await write.query('COMMIT')
+      expect(await release).toMatch(/EMPLOYEE_ABSENCE_REQUEST_DAYS_REGISTERED/)
+      expect((await statusOf(id)).status).toBe('approving')
+    } finally {
+      await write.query('ROLLBACK').catch(() => {})
+      write.release()
+      await clearDays()
+    }
+  })
+
+  /** Until the session waits for another one's lock. */
+  async function waitsForLock(pid: number): Promise<void> {
+    for (let i = 0; i < 250; i += 1) {
+      const { rows } = await getPool().query<{ wait_event_type: string | null }>(
+        `SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1`,
+        [pid],
+      )
+      if (rows[0]?.wait_event_type === 'Lock') return
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    throw new Error(`session ${pid} never waited for a lock`)
+  }
 
   it('an employee made inactive loses the login: the link is revoked and caller_has_employee_login says no', async () => {
     const leaverUser = await insertAuthUser()

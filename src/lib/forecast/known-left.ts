@@ -16,8 +16,9 @@
  * due date is counted: the forecast lists it apart because nothing says which
  * day it is paid, but it is owed.
  *
- * Absent (null) when there is no balance to start from, or when a source
- * could not be read: a figure with a part missing is not shown.
+ * Absent (null) when there is no balance to start from, when a source could
+ * not be read, or when the deadline list shows moms due for a räkenskapsår
+ * the books do not hold: a figure with a part missing is not shown.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -156,6 +157,6 @@ export async function loadLeftAfterKnownPayments(
     opening: collected.opening,
     flows: collected.flows,
     overduePayables: collected.overduePayables,
-    complete: collected.complete,
+    complete: collected.complete && !collected.caveats.some((c) => c.code === 'VAT_YEAR_NOT_IN_BOOKS'),
   })
 }

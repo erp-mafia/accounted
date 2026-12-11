@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { NormalizedBankTransaction } from '@accounted/connect-contract'
+import type { AisBalances, NormalizedBankTransaction } from '@accounted/connect-contract'
 import { buildStableExternalIds } from '@/lib/transactions/external-id'
 import type { BankIngestRoute, IngestOptions } from '@/types'
 
@@ -316,6 +316,30 @@ describe('syncOpenPaymentsAccount', () => {
     await run(fakeConnect({ balances: vi.fn().mockResolvedValue({ booked: 750, available: null }) }), onlyBooked)
     expect(onlyBooked).toMatchObject({ balance: 750, balance_updated_at: '2026-12-01T15:31:00.000Z' })
     expect(onlyBooked.available_balance).toBeUndefined()
+  })
+
+  it('keeps the day and type the bank gave with the booked balance, and none with a balance that came without', async () => {
+    const run = (balances: AisBalances, acc: BankFeedAccount) => syncOpenPaymentsAccount({} as never, {
+      companyId: 'co-1', userId: 'user-1', connectionId: 'conn-1', account: acc, fromDate: '2026-11-25', toDate: '2026-12-01', bankRoute: ROUTE, party: PARTY,
+      connect: fakeConnect({ balances: vi.fn().mockResolvedValue(balances) }), now: Date.parse('2026-12-01T21:18:00Z'),
+    })
+    // Read late in the evening, the booked balance is still the close of the day before.
+    const closed = account()
+    await run({ booked: 1000, available: 850, bookedReference: { date: '2026-11-30', type: 'closingBooked' } }, closed)
+    expect(closed).toMatchObject({ balance: 1000, balance_updated_at: '2026-12-01T21:18:00.000Z', balance_reference: { date: '2026-11-30', type: 'closingBooked' } })
+
+    // Replaced with the balance, never kept: a service that does not say, a
+    // bank that names no day, the available balance taken for want of a booked one.
+    const unnamed: AisBalances[] = [
+      { booked: 750, available: 700 },
+      { booked: 750, available: 700, bookedReference: null },
+      { booked: null, available: 750, bookedReference: { date: '2026-11-30', type: 'closingBooked' } },
+    ]
+    for (const balances of unnamed) {
+      const acc: BankFeedAccount = { ...account(), balance: 5, balance_updated_at: '2026-11-26T09:41:03.637Z', balance_reference: { date: '2026-11-25', type: 'closingBooked' } }
+      await run(balances, acc)
+      expect(acc).toMatchObject({ balance: 750, balance_reference: null })
+    }
   })
 
   it('lets a consent that is over fail the sync even from the balance read, and swallows any other balance failure', async () => {

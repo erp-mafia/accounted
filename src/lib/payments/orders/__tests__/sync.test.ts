@@ -274,6 +274,7 @@ describe('syncPaymentOrderStatuses', () => {
         skattekontoPaymentsCovering(
           orders.map((o) => ({ ...o, signing: { status: signing.status, signing_started_at: signing.signing_started_at } })),
           null,
+          null,
         )
       // Days past UNANSWERED_SIGNING_MINUTES with its BankID unfinished: no cover already.
       expect(cover()).toBe(0)
@@ -568,6 +569,7 @@ describe('syncPaymentOrderStatuses', () => {
           const cover = () =>
             skattekontoPaymentsCovering(
               orders.map((o) => ({ ...o, signing: { status: signing.status, signing_started_at: signing.signing_started_at } })),
+              null,
               null,
             )
 

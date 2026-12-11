@@ -207,6 +207,8 @@ export function BankPaymentDialogFrame({
   const t = useTranslations(messages)
   const tb = useTranslations('bank_payments')
   const done = phase === 'sign' && signingStage === 'done'
+  // Nothing is left to cancel from here: the button only closes, and says so.
+  const onlyCloses = done || (phase === 'sign' && signingStage === 'stopped')
 
   function close(nextOpen: boolean) {
     if (!nextOpen && changed.current) onDone?.()
@@ -215,7 +217,7 @@ export function BankPaymentDialogFrame({
 
   const closeButton = (
     <Button variant="outline" onClick={() => close(false)}>
-      {done ? tb('close') : tb('cancel')}
+      {onlyCloses ? tb('close') : tb('cancel')}
     </Button>
   )
 

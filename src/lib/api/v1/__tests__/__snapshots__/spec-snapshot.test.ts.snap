@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `522`;
+exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `523`;
 
 exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-keys 1`] = `
 [
@@ -99,6 +99,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "GET /api/v1/companies/:companyId/fiscal-periods/:id/arsredovisning/status",
   "GET /api/v1/companies/:companyId/fiscal-periods/:id/opening-balances/split-per-project",
   "GET /api/v1/companies/:companyId/group-links",
+  "GET /api/v1/companies/:companyId/imports/sie",
   "GET /api/v1/companies/:companyId/inbox-items",
   "GET /api/v1/companies/:companyId/inbox-items/:id",
   "GET /api/v1/companies/:companyId/inbox-items/inbound-mail",
@@ -539,7 +540,7 @@ exports[`v1 spec snapshot > matches the recorded module catalogue > endpoint-mod
   "corporate": 19,
   "deadlines": 2,
   "expenses": 8,
-  "import": 8,
+  "import": 9,
   "inbox": 14,
   "invoicing": 44,
   "ledger": 144,

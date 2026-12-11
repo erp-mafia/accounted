@@ -5368,7 +5368,7 @@
     "upgrade_link": "Välj abonnemang",
     "request_failed_title": "Kunde inte slå på Peppol",
     "sends_used": "{used} av {max} sändningar använda denna månad",
-    "sends_unlimited": "{used} sändningar denna månad, ingen gräns",
+    "sends_unlimited": "{used} sändningar denna månad",
     "request_receiving_label": "Vi vill också ta emot e-fakturor via Peppol",
     "access_enabled_receiving": "Aktiverat för att skicka och ta emot e-fakturor.",
     "access_enabled_send_only": "Aktiverat för att skicka e-fakturor. Slå på mottagning nedan om ni också vill ta emot.",
@@ -9468,7 +9468,15 @@
     "validation_period_placeholder_needs_start": "Ange Periodstart för att kunna använda periodvariablerna (periodstart, periodslut, nästa periodstart)",
     "placeholders_hint": "Variabler som ersätts när fakturan skapas:",
     "period_start_label": "Periodstart",
-    "period_start_hint": "Första dagen i perioden nästa faktura avser. Flyttas fram ett intervall efter varje faktura; krävs för periodvariablerna.",
+    "period_start_hint": "Första dagen i perioden nästa faktura avser. Flyttas fram ett intervall efter varje faktura; krävs för periodvariablerna och för periodisering.",
+    "accrue_label": "Periodisera till fakturans period",
+    "accrue_hint_period": "Nästa faktura avser {start} till {end}, och intäkten bokförs i den perioden. Perioden flyttas sedan fram för varje faktura.",
+    "accrue_hint_same_month": "Perioden ligger i samma månad som nästa faktura, så intäkten bokförs direkt.",
+    "accrue_hint_period_began": "Perioden började före månaden för nästa faktura, så intäkten bokförs direkt. Ändra Periodstart under Övrigt om den inte stämmer.",
+    "accrue_hint_needs_start": "Ange Periodstart under Övrigt.",
+    "accrue_hint_unavailable": "Går inte att periodisera: kräver faktureringsmetoden och en kund utan omvänd skattskyldighet eller export.",
+    "validation_accrue_positive": "Bara rader med positivt belopp kan periodiseras",
+    "validation_accrue_needs_start": "Ange Periodstart för att kunna periodisera rader",
     "cancel": "Avbryt",
     "create_schedule": "Skapa schema",
     "creating": "Skapar...",
@@ -12605,7 +12613,19 @@
     "col_price": "Pris exkl. moms",
     "col_vat": "Moms",
     "activate_and_save": "Aktivera och spara",
-    "count_footer": "{count, plural, one {1 artikel} other {# artiklar}}"
+    "count_footer": "{count, plural, one {1 artikel} other {# artiklar}}",
+    "bulk_select_row": "Välj {name}",
+    "bulk_selected": "{count, plural, one {artikel vald} other {artiklar valda}}",
+    "bulk_select_all": "Markera alla ({count})",
+    "bulk_clear": "Rensa",
+    "bulk_remove": "Ta bort",
+    "bulk_remove_confirm_title": "Ta bort {count, plural, one {1 artikel} other {# artiklar}}?",
+    "bulk_remove_confirm_body": "{count, plural, one {Artikeln och dess artikelnummer tas bort permanent. Har den använts på en faktura ligger den kvar.} other {Artiklarna och deras artikelnummer tas bort permanent. De som har använts på en faktura ligger kvar.}}",
+    "bulk_removed": "{count, plural, one {1 artikel togs bort} other {# artiklar togs bort}}",
+    "bulk_removed_none": "Inga artiklar togs bort",
+    "bulk_remove_in_use": "{count, plural, one {1 artikel har använts på en faktura och ligger kvar: {names}. Öppna och inaktivera den i stället.} other {# artiklar har använts på fakturor och ligger kvar: {names}. Öppna och inaktivera dem i stället.}}",
+    "bulk_remove_names_more": "{names} och {more} till",
+    "bulk_remove_failed": "{count, plural, one {1 artikel kunde inte tas bort.} other {# artiklar kunde inte tas bort.}}"
   },
   "article_detail": {
     "edit": "Redigera",
@@ -16413,7 +16433,13 @@
     "previous_year_k3": "K3 (BFNAR 2012:1)",
     "previous_year_k2": "K2 (BFNAR 2016:10) eller äldre regelverk",
     "previous_year_none": "Ingen, det här är bolagets första årsredovisning",
-    "other_temporary_differences": "Har bolaget temporära skillnader utöver obeskattade reserver, till exempel mellan bokförda och skattemässiga värden på byggnader, eller ett skattemässigt underskott som sannolikt kan utnyttjas mot framtida skattepliktiga överskott (K3 29.19 c och 29.29)?"
+    "other_temporary_differences": "Har bolaget temporära skillnader utöver obeskattade reserver, till exempel mellan bokförda och skattemässiga värden på byggnader, eller ett skattemässigt underskott som sannolikt kan utnyttjas mot framtida skattepliktiga överskott (K3 29.19 c och 29.29)?",
+    "registry_case": {
+      "status": "{period, select, named {Senast hos Bolagsverket för räkenskapsåret {from} till {to}} other {Senast hos Bolagsverket}}: {typ, select, arsred_inkommen {årsredovisningen har kommit in och handläggs} arsred_forelaggande_skickat {ett föreläggande har skickats} arsred_komplettering_inkommen {kompletteringen har kommit in och handläggs} arsred_registrerad {årsredovisningen är registrerad} arsred_avslutad_ej_registrerad {ärendet är avslutat utan att årsredovisningen registrerades} arsred_saknas {ingen årsredovisning har kommit in för det aktuella räkenskapsåret} other {{typ}}}.",
+      "number": "Ärende {number}.",
+      "events_unread": "Senaste status hämtad från Bolagsverket",
+      "events_unread_hint": "Händelserna från Bolagsverket kunde inte hämtas, så listan kan vara inaktuell. Uppdatera igen senare."
+    }
   },
   "yearEndResult": {
     "open_ink2": "Inkomstdeklaration (INK2)",
@@ -24848,6 +24874,7 @@
   "usage_limit": {
     "title": "{included, plural, =0 {{service} kostar {price} st} other {{service}: de # som ingår är använda}}",
     "body": "{included, plural, =0 {Varje kostar {price} exkl. moms.} other {Varje ytterligare kostar {price} exkl. moms.}} Skicka en förfrågan så öppnar vi för fler. Det läggs sedan på abonnemangets faktura i efterskott.",
+    "body_requested": "Er förfrågan från {date} väntar på att vi öppnar. {included, plural, =0 {Varje kostar {price} exkl. moms.} other {Varje ytterligare kostar {price} exkl. moms.}} Det läggs sedan på abonnemangets faktura i efterskott.",
     "waiting": "{waiting} dokument som väntar på underskrift räknas mot det som ingår. Ett dokument som avböjs, avbryts eller går ut lämnar tillbaka sin plats.",
     "message_label": "Meddelande (valfritt)",
     "message_placeholder": "Hur många behöver ni ungefär?",

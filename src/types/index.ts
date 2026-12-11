@@ -2376,6 +2376,9 @@ export interface RecurringInvoiceScheduleItem {
   // number and revenue account) onto the generated invoice line. Undefined
   // until migration 20261101003800 has run.
   article_id?: string | null
+  // Every generated invoice periodiserar this line to the billing period it
+  // covers (the schedule's period_start); lib/invoices/recurring-accrual.ts.
+  accrue_to_period?: boolean
   created_at: string
 }
 

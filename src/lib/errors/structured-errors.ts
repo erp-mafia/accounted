@@ -9366,6 +9366,11 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_sv: 'Perioden innehåller inga vardagar.',
     message_en: 'The period has no weekdays.',
   },
+  EMPLOYEE_ABSENCE_REQUEST_APPROVAL_TIMED_OUT: {
+    httpStatus: 503,
+    message_sv: 'Godkännandet tog för lång tid och avbröts innan dagarna skrevs i kalendern. Försök igen om ett par minuter.',
+    message_en: 'The approval took too long and was stopped before the days were written to the calendar. Try again in a couple of minutes.',
+  },
   EMPLOYEE_ABSENCE_REQUEST_OWN: {
     httpStatus: 403,
     message_sv:
@@ -14928,6 +14933,15 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Det finns inga betalningar kvar att signera i den här signeringen.',
     message_en: 'There are no payments left to sign in this signing.',
   },
+  // The bank takes no more BankID on a payment it holds unsigned
+  // (restartPaymentSigning in lib/payments/orders/signing.ts): a person
+  // cancels it and pays again. The words are the page's own (payments_page
+  // cancel_one, title).
+  PAYMENT_SIGNING_NOT_REPEATABLE: {
+    httpStatus: 409,
+    message_sv: 'Betalningen kan inte signeras igen, och utan signering betalar banken inget. Gå till Betalningar, klicka på Avbryt vid betalningen och gör sedan en ny betalning.',
+    message_en: 'The payment cannot be signed again, and without a signature the bank pays nothing. Go to Payments, click Cancel next to the payment, then make a new payment.',
+  },
   // The bank waits for another signatory (startSecondSignature in
   // lib/payments/orders/signing.ts): the number given is the one the first
   // signature was made with.
@@ -15015,14 +15029,15 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
   // for the company (lib/usage/gate.ts). The thrower composes the Swedish
   // text; details carry { kind, period, used, included, requested, unit_price_ore },
   // and waiting when documents out for signature hold places (the two
-  // subscription refusals below carry the same).
+  // subscription refusals below carry the same). requested_at, on this code
+  // only, is the company's open request.
   USAGE_LIMIT_REACHED: {
     httpStatus: 409,
     message_sv: 'Det som ingår är använt. Fler kostar en avgift per styck. Begär fler under Inställningar, Abonnemang, Användning, så öppnar vi.',
     message_en: 'The included amount is used up. More cost a fee each. Ask for more under Settings → Company → Subscription → Usage, and we open it.',
     remediation: {
       description:
-        'More than details.included of details.kind costs details.unit_price_ore öre each, and the charge is not open for this company. details.waiting, when present, is the documents out for signature: each holds a place in what is included until it is signed, and gives it back when declined, cancelled or expired. A person asks for more under Settings → Company → Subscription → Usage (POST /api/billing/usage/requests); Accounted opens the charge by hand. An agent cannot open it: tell the person, then retry once it is open.',
+        'More than details.included of details.kind costs details.unit_price_ore öre each, and the charge is not open for this company. details.waiting, when present, is the documents out for signature: each holds a place in what is included until it is signed, and gives it back when declined, cancelled or expired. A person asks for more under Settings → Company → Subscription → Usage (POST /api/billing/usage/requests); Accounted opens the charge by hand. details.requested_at, when present, is when a person asked: the request waits for Accounted, so tell the person that instead of asking them to ask. An agent cannot open it: tell the person, then retry once it is open.',
     },
     thrown_message_sv: true,
   },
@@ -15508,6 +15523,12 @@ const PAYMENT_SIGNING_LINKS: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Betalningarna har ändrats sedan länken skickades, så inget signerades. Be den som skickade länken om en ny.',
     message_en: 'The payments changed after the link was sent, so nothing was signed. Ask the sender for a new link.',
+  },
+  // PAYMENT_SIGNING_NOT_REPEATABLE for the signer on the link, who has no login and no Betalningar.
+  PAYMENT_SIGNING_LINK_NOT_REPEATABLE: {
+    httpStatus: 409,
+    message_sv: 'Betalningen kan inte signeras igen, och utan signering betalar banken inget. Be den som skickade länken att avbryta betalningen och göra en ny.',
+    message_en: 'The payment cannot be signed again, and without a signature the bank pays nothing. Ask the sender of the link to cancel the payment and make a new one.',
   },
   PAYMENT_SIGNING_LINK_NOT_FOUND: {
     httpStatus: 404,

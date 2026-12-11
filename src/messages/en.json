@@ -5368,7 +5368,7 @@
     "upgrade_link": "Choose a plan",
     "request_failed_title": "Could not switch on Peppol",
     "sends_used": "{used} of {max} sends used this month",
-    "sends_unlimited": "{used} sends this month, no limit",
+    "sends_unlimited": "{used} sends this month",
     "request_receiving_label": "We also want to receive e-invoices via Peppol",
     "access_enabled_receiving": "Enabled for sending and receiving e-invoices.",
     "access_enabled_send_only": "Enabled for sending e-invoices. Switch on receiving below if you also want to receive.",
@@ -9468,7 +9468,15 @@
     "validation_period_placeholder_needs_start": "Set a period start to use the period variables (periodstart, periodslut, nästa periodstart)",
     "placeholders_hint": "Variables replaced when the invoice is created:",
     "period_start_label": "Period start",
-    "period_start_hint": "First day of the period the next invoice covers. Advances one interval after every invoice; required for the period variables.",
+    "period_start_hint": "First day of the period the next invoice covers. Advances one interval after every invoice; required for the period variables and for deferral.",
+    "accrue_label": "Defer to the period the invoice covers",
+    "accrue_hint_period": "The next invoice covers {start} to {end}, and its revenue is booked in that period. The period then moves forward with every invoice.",
+    "accrue_hint_same_month": "The period is in the same month as the next invoice, so the revenue is booked right away.",
+    "accrue_hint_period_began": "The period began before the month of the next invoice, so the revenue is booked right away. Change Period start under Other if it is wrong.",
+    "accrue_hint_needs_start": "Enter Period start under Other.",
+    "accrue_hint_unavailable": "Cannot be deferred: needs the accrual method and a customer without reverse charge or export.",
+    "validation_accrue_positive": "Only lines with a positive amount can be deferred",
+    "validation_accrue_needs_start": "Enter Period start to defer lines",
     "cancel": "Cancel",
     "create_schedule": "Create schedule",
     "creating": "Creating...",
@@ -12605,7 +12613,19 @@
     "col_price": "Price excl. VAT",
     "col_vat": "VAT",
     "activate_and_save": "Activate and save",
-    "count_footer": "{count, plural, one {1 article} other {# articles}}"
+    "count_footer": "{count, plural, one {1 article} other {# articles}}",
+    "bulk_select_row": "Select {name}",
+    "bulk_selected": "{count, plural, one {article selected} other {articles selected}}",
+    "bulk_select_all": "Select all ({count})",
+    "bulk_clear": "Clear",
+    "bulk_remove": "Delete",
+    "bulk_remove_confirm_title": "Delete {count, plural, one {1 article} other {# articles}}?",
+    "bulk_remove_confirm_body": "{count, plural, one {The article and its article number are permanently deleted. If it has been used on an invoice it is kept.} other {The articles and their article numbers are permanently deleted. Those used on an invoice are kept.}}",
+    "bulk_removed": "{count, plural, one {1 article was deleted} other {# articles were deleted}}",
+    "bulk_removed_none": "No articles were deleted",
+    "bulk_remove_in_use": "{count, plural, one {1 article has been used on an invoice and is kept: {names}. Open it and deactivate it instead.} other {# articles have been used on invoices and are kept: {names}. Open and deactivate them instead.}}",
+    "bulk_remove_names_more": "{names} and {more} more",
+    "bulk_remove_failed": "{count, plural, one {1 article could not be deleted.} other {# articles could not be deleted.}}"
   },
   "article_detail": {
     "edit": "Edit",
@@ -16413,7 +16433,13 @@
     "previous_year_k3": "K3 (BFNAR 2012:1)",
     "previous_year_k2": "K2 (BFNAR 2016:10) or an older framework",
     "previous_year_none": "None, this is the company's first annual report",
-    "other_temporary_differences": "Does the company have temporary differences other than untaxed reserves, for example between the book and tax values of buildings, or a tax loss carried forward that can probably be used against future taxable profits (K3 29.19 c and 29.29)?"
+    "other_temporary_differences": "Does the company have temporary differences other than untaxed reserves, for example between the book and tax values of buildings, or a tax loss carried forward that can probably be used against future taxable profits (K3 29.19 c and 29.29)?",
+    "registry_case": {
+      "status": "{period, select, named {Latest at Bolagsverket for the fiscal year {from} to {to}} other {Latest at Bolagsverket}}: {typ, select, arsred_inkommen {the annual report has arrived and is being reviewed} arsred_forelaggande_skickat {an injunction (föreläggande) has been sent} arsred_komplettering_inkommen {the supplement has arrived and is being reviewed} arsred_registrerad {the annual report is registered} arsred_avslutad_ej_registrerad {the case was closed without the annual report being registered} arsred_saknas {no annual report has arrived for the current fiscal year} other {{typ}}}.",
+      "number": "Case {number}.",
+      "events_unread": "Latest status fetched from Bolagsverket",
+      "events_unread_hint": "Bolagsverket's events could not be fetched, so the list may be out of date. Update again later."
+    }
   },
   "yearEndResult": {
     "open_ink2": "Income tax return (INK2)",
@@ -24848,6 +24874,7 @@
   "usage_limit": {
     "title": "{included, plural, =0 {{service} costs {price} each} other {{service}: the # included are used up}}",
     "body": "{included, plural, =0 {Each one costs {price} excl. VAT.} other {Each one more costs {price} excl. VAT.}} Send a request and we open it for more. It is then added to the subscription's invoice in arrears.",
+    "body_requested": "Your request from {date} is waiting for us to open it. {included, plural, =0 {Each one costs {price} excl. VAT.} other {Each one more costs {price} excl. VAT.}} It is then added to the subscription's invoice in arrears.",
     "waiting": "{waiting, plural, one {# document waiting for signatures counts} other {# documents waiting for signatures count}} against what is included. A document that is declined, cancelled or expires gives its place back.",
     "message_label": "Message (optional)",
     "message_placeholder": "Roughly how many do you need?",

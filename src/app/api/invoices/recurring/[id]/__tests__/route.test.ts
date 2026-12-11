@@ -536,4 +536,14 @@ describe('PATCH /api/invoices/recurring/[id]: billing period placeholders', () =
     const { status } = await parseJsonResponse(await PATCH(patchReq({ period_start: null }), params))
     expect(status).toBe(400)
   })
+
+  it('rejects clearing period_start while a stored line periodiserar to it', async () => {
+    customerRow = { notes: null, period_start: '2026-10-01', items: [{ description: 'Hyra', accrue_to_period: true }] }
+    const { status, body } = await parseJsonResponse<{ errors?: Array<{ field: string }> }>(
+      await PATCH(patchReq({ period_start: null }), params),
+    )
+    expect(status).toBe(400)
+    expect(body.errors?.[0]?.field).toBe('period_start')
+    expect(updatePayloads).toHaveLength(0)
+  })
 })

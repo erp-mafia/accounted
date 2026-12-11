@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
+import { useFormat } from '@/lib/hooks/use-format'
 import type { UsageKind } from '@/lib/usage/kinds'
 import { formatCurrency } from '@/lib/utils'
 
@@ -18,13 +19,15 @@ const MESSAGE_MAX = 2000
  * company's numbers, and an operator opens the charge for the company. Bank
  * payments ask through their own dialog (RequestMorePaymentsDialog).
  * `waiting` is the refusal's details.waiting: documents out for signature
- * that hold places in what is included.
+ * that hold places in what is included. `requestedAt` is its
+ * details.requested_at: the company has asked already and waits for us.
  */
 export function UsageLimitDialog({
   kind,
   included,
   unitPriceOre,
   waiting = 0,
+  requestedAt,
   open,
   onOpenChange,
 }: {
@@ -32,12 +35,14 @@ export function UsageLimitDialog({
   included: number
   unitPriceOre: number
   waiting?: number
+  requestedAt?: string
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
   const t = useTranslations('usage_limit')
   const tKind = useTranslations('settings_billing')
   const locale = useLocale()
+  const { formatDateLong } = useFormat()
   const { toast } = useToast()
   const [message, setMessage] = useState('')
   const [sending, setSending] = useState(false)
@@ -70,7 +75,7 @@ export function UsageLimitDialog({
           <DialogTitle>{t('title', numbers)}</DialogTitle>
           <DialogDescription>
             {waiting > 0 && `${t('waiting', { waiting })} `}
-            {t('body', numbers)}
+            {requestedAt ? t('body_requested', { ...numbers, date: formatDateLong(requestedAt) }) : t('body', numbers)}
           </DialogDescription>
         </DialogHeader>
         <label className="grid gap-1.5 text-[13px]">

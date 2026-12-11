@@ -6,11 +6,14 @@
  * write that stalled until its claim lapsed, a colleague took the request
  * over and then rejected it writes no day, however late it arrives. That the
  * header reaches the database is PostgREST's answer; a mock cannot vouch for
- * it.
+ * it. The days and the request's status move together: an approval that
+ * loses the answer to its write ends approved, and one that has run out of
+ * time before it writes leaves the request waiting with no day.
  */
 import { randomUUID } from 'node:crypto'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { decideAbsenceRequest } from '@/lib/salary/absence-requests'
+import { APPROVAL_WRITE_WINDOW_MS } from '@/lib/salary/report-claim'
 import { insertAuthUser, insertCompanyMember, seedCompany } from '@/tests/pg/fixtures'
 import { getPool, runAsServiceRole } from '@/tests/pg/setup'
 import { createToolPgClient } from './client'
@@ -48,14 +51,14 @@ describe('approving an absence report over a real PostgREST', () => {
     )
   })
 
-  /** Sick leave the employee reported for a weekday range. */
-  async function request(from: string, to: string): Promise<string> {
+  /** Sick leave the employee reported for a range of dates; hours null: whole days. */
+  async function request(from: string, to: string, hours: number | null = 8): Promise<string> {
     const id = randomUUID()
     await getPool().query(
       `INSERT INTO public.employee_absence_requests
          (id, company_id, employee_id, login_id, requested_by, date_from, date_to, absence_type, hours_per_day)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 'sick', 8)`,
-      [id, companyId, employeeId, loginId, employeeUser, from, to],
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'sick', $8)`,
+      [id, companyId, employeeId, loginId, employeeUser, from, to, hours],
     )
     return id
   }
@@ -130,6 +133,66 @@ describe('approving an absence report over a real PostgREST', () => {
     expect(await statusOf(requestId)).toBe('rejected')
     // A rejected request keeps no day.
     expect(await calendarDays('2026-11-02', '2026-11-03')).toEqual([])
+  })
+
+  it.each<[string, string, string, number | null]>([
+    ['the reported hours', '2026-11-16', '2026-11-17', 8],
+    ['whole days from a Friday to a Monday, over shorter ones that were there', '2026-11-27', '2026-11-30', null],
+  ])('an approval that loses the answer to its write ends approved, with its days in the calendar: %s', async (_name, from, to, hours) => {
+    const requestId = await request(from, to, hours)
+    if (hours === null) {
+      await getPool().query(
+        `INSERT INTO public.salary_absence_days (company_id, employee_id, absence_date, absence_type, hours)
+         VALUES ($1, $2, $3, 'sick', 2), ($1, $2, $4, 'sick', 2)`,
+        [companyId, employeeId, from, to],
+      )
+    }
+    // The days are written; the connection drops before the answer arrives.
+    let lost = 0
+    const client = createToolPgClient({
+      afterResponse: async (method, url) => {
+        if (method === 'POST' && new URL(url).pathname === '/salary_absence_days') {
+          lost += 1
+          throw new TypeError('fetch failed')
+        }
+      },
+    })
+
+    const result = await approve(client, requestId)
+
+    expect(lost).toBe(1)
+    const { rows } = await getPool().query<{ date: string; hours: string }>(
+      `SELECT absence_date::text AS date, hours FROM public.salary_absence_days
+        WHERE employee_id = $1 AND absence_date BETWEEN $2 AND $3 ORDER BY 1`,
+      [employeeId, from, to],
+    )
+    expect(rows.map((row) => [row.date, Number(row.hours)])).toEqual([[from, 8], [to, 8]])
+    // Never waiting again, where it could be rejected with its days in the calendar.
+    expect(await statusOf(requestId)).toBe('approved')
+    expect(result).toEqual({ ok: true, data: { id: requestId, status: 'approved', days_registered: 2 } })
+  })
+
+  it('an approval that has spent a minute since it asked for its claim writes no day, and the request waits again', async () => {
+    const requestId = await request('2026-11-18', '2026-11-19')
+    const clock = performance.now.bind(performance)
+    let spent = 0
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => clock() + spent)
+    try {
+      // The minute passes while the approval reads, before its write.
+      const client = createToolPgClient({
+        beforeRequest: async () => {
+          spent = APPROVAL_WRITE_WINDOW_MS
+        },
+      })
+
+      const result = await approve(client, requestId)
+
+      expect(result).toEqual({ ok: false, code: 'EMPLOYEE_ABSENCE_REQUEST_APPROVAL_TIMED_OUT' })
+      expect(await statusOf(requestId)).toBe('pending')
+      expect(await calendarDays('2026-11-18', '2026-11-19')).toEqual([])
+    } finally {
+      now.mockRestore()
+    }
   })
 
   it('an approval whose claim holds writes the days and approves the request', async () => {
