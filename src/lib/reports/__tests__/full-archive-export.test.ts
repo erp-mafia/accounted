@@ -623,8 +623,8 @@ describe('generateFullArchive', () => {
         description: 'Committed journal entry A55',
         created_at: '2025-03-15T09:00:00Z',
       }
-      // Line audit rows carry company_id NULL (write_audit_log finds no
-      // company_id column on journal_entry_lines).
+      // A line's audit row from before audit_booked_lines (20261211055512)
+      // can carry company_id NULL.
       const lineRow: AuditLogEntry = {
         ...inWindow,
         id: 'audit-3',

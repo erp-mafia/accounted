@@ -2041,12 +2041,13 @@ async function fetchPeriodAuditEntries(
     lineIds.push(...lines.map((r) => r.id))
   }
 
-  // write_audit_log derives company_id from the audited row, and
-  // journal_entry_lines has no such column, so line audit rows carry
-  // company_id NULL: a plain company filter would drop them. The record-id
-  // set above is already tenant-scoped; the OR admits NULL-company rows only
-  // for journal_entry_lines. Under RLS (manual download) those rows stay
-  // invisible; the service-role backup path (Drive cron) sees them.
+  // A line's audit row carries its verifikat's company (audit_booked_lines,
+  // 20261211055512). One written before that can carry company_id NULL, as
+  // journal_entry_lines has no such column: a plain company filter would
+  // drop it. The record-id set above is already tenant-scoped; the OR admits
+  // NULL-company rows only for journal_entry_lines. Under RLS (manual
+  // download) those rows stay invisible; the service-role backup path (Drive
+  // cron) sees them.
   const recordIds = [...entryIds, ...lineIds]
   for (let i = 0; i < recordIds.length; i += CHILD_FK_CHUNK) {
     const chunk = recordIds.slice(i, i + CHILD_FK_CHUNK)

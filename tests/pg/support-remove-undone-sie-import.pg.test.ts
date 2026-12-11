@@ -350,6 +350,8 @@ describe('support_remove_undone_sie_import', () => {
       expect(removedIds).toHaveLength(PARTIAL * 2)
       const balancesBefore = await balances()
       const { rows: [{ locked_at: lockedAt }] } = await client.query('SELECT locked_at FROM public.fiscal_periods WHERE id = $1', [period])
+      const { rows: [{ debit: removedDebit }] } = await client.query(
+        'SELECT sum(debit_amount)::float8 AS debit FROM public.journal_entry_lines WHERE journal_entry_id = ANY ($1)', [removedIds])
 
       const receipt = await removeImport(partialImport, false)
       expect(receipt.dry_run).toBe(false)
@@ -381,6 +383,14 @@ describe('support_remove_undone_sie_import', () => {
           WHERE company_id = $1 AND table_name = 'journal_entries' AND action = 'DELETE' AND record_id = ANY ($2)
             AND actor_type = 'system' AND actor_label = $3`, [company, removedIds, `Support: ${ACTOR}`])
       expect(deleted.n).toBe(PARTIAL * 2)
+      // ... and every deleted line, with its account and amounts, under the company.
+      const { rows: [deletedLines] } = await client.query(
+        `SELECT count(*)::int AS n, count(DISTINCT record_id)::int AS lines, sum((old_state ->> 'debit_amount')::numeric)::float8 AS debit
+           FROM public.audit_log
+          WHERE company_id = $1 AND table_name = 'journal_entry_lines' AND action = 'DELETE'
+            AND old_state ->> 'journal_entry_id' = ANY ($2)
+            AND actor_type = 'system' AND actor_label = $3`, [company, removedIds, `Support: ${ACTOR}`])
+      expect(deletedLines).toEqual({ n: receipt.removed.lines, lines: receipt.removed.lines, debit: removedDebit })
       const { rows: [renumbered] } = await client.query(
         `SELECT count(*)::int AS n FROM public.audit_log
           WHERE company_id = $1 AND table_name = 'journal_entries' AND action = 'UPDATE'
