@@ -164,7 +164,7 @@ describe('a stale settings month against the recorded räkenskapsår', () => {
   it('reads the period\'s due date off the recorded year', async () => {
     const { supabase } = createStoreSupabase([CALENDAR_AB, { data: null }], RECORDED)
     const deadline = await vatPeriodDeadline(supabase, COMPANY, { periodType: 'yearly', year: 2026, period: 1 })
-    expect(deadline).toMatchObject({ tax_period: '2025/2026', period_end: '2026-06-30', due_date: '2027-01-18' })
+    expect(deadline).toMatchObject({ tax_period: '2025/2026', period_end: '2026-06-30', due_date: '2027-01-18', listed: false })
   })
 
   it('reads the earlier date for a year the nightly job saw EU trade in, as the generator writes it', async () => {
@@ -317,6 +317,7 @@ describe('an enskild firma on recorded broken years', () => {
       tax_period: '2025',
       due_date: '2026-08-17',
       filed: true,
+      listed: true,
     })
   })
 

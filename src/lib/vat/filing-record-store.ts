@@ -536,6 +536,8 @@ export interface VatPeriodDeadline extends VatFilingPeriodPlacement {
   due_date: string | null
   /** The period's moms deadline is completed: filed through the connection or marked by hand. */
   filed: boolean
+  /** The deadline list shows the period: it has a row, and nobody dismissed it. */
+  listed: boolean
 }
 
 /** The period's due date and filing state, read the way the filing record reads them. */
@@ -550,6 +552,7 @@ export async function vatPeriodDeadline(
     ...placement(input, settings),
     due_date: row?.due_date ?? (await generatedDueDate(supabase, companyId, input, settings))?.dueDate ?? null,
     filed: row?.is_completed === true,
+    listed: row !== null,
   }
 }
 
