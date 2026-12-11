@@ -29,3 +29,9 @@ export function whereSieImportInPlace<Query>(query: Query): Query {
     .eq('status', 'completed')
     .or(SIE_IMPORT_IN_PLACE_JOB_FILTER) as unknown as Query
 }
+
+/** The same reading of one row already read. */
+export function isSieImportInPlace(row: { status: string | null; job_state: string | null; job_kind: string | null }): boolean {
+  return row.status === 'completed' &&
+    (row.job_state === null || (row.job_state === 'completed' && row.job_kind === 'import'))
+}
