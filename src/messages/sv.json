@@ -20199,6 +20199,9 @@
     "kvittens_label": "kvittens",
     "earlier_filing_only": "Skatteverket har en tidigare inlämnad deklaration för perioden, men inte den som är låst för signering. Den lämnas in först när den signeras med BankID."
   },
+  "skv_kontroll": {
+    "warnings_only": "Skatteverket hittade inga fel. Varningarna nedan är rimlighetskontroller: uppgifterna behöver inte vara felaktiga och deklarationen kan ändå skrivas under, men se över dem innan du skickar in."
+  },
   "skatteverket_ombud": {
     "appoint": "Utse {appName} som ombud för företaget hos Skatteverket",
     "appoint_hint": "Skatteverkets e-tjänst öppnas med företaget och {appName} förvalda. Firmatecknare (i enskild firma ägaren) signerar med BankID för företagets räkning. Kom sedan tillbaka hit.",
