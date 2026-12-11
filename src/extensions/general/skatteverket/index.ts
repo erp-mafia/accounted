@@ -71,7 +71,7 @@ import { errorResponseFromCode, extractBookkeepingDetails } from '@/lib/errors/g
 import { toError } from '@/lib/errors/to-error'
 import { userFacingFailure } from '@/lib/errors/get-error-message'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
-import { currentSkvEnvironment, hasOmbudReadAccess, isSystemReadActive, resolveReadAuth } from './lib/resolve-auth'
+import { currentSkvEnvironment, hasOmbudReadAccess, resolveReadAuth } from './lib/resolve-auth'
 import { probeCompanyGrants } from './lib/grant-probe'
 import { formatRedovisare } from '@/lib/skatteverket/format'
 import { FilingIdentityError, orgNumberKey, sameOrgNumber } from '@/lib/invariants/org-number'
@@ -3005,13 +3005,7 @@ export const skatteverketExtension: Extension = {
     validateAgiUppgift,
     syncSkattekontoNow,
     previewSkattekontoSync,
-    // Ombud state for core surfaces (Hem, the reconnect notice, onboarding)
-    // that must stop asking for BankID once reads run on the ombud grant.
-    // Contract in lib/skatteverket/ombud-access.ts.
-    isOmbudEnabled: async () => isSystemReadActive(),
-    hasOmbudReadAccess,
-    getOmbudAppointment: async (companyId: string) =>
-      ombudAppointment(await getConnection(companyId, currentSkvEnvironment())),
+    // The ombud state core's pages ask for is in ./page-services.ts.
   },
 }
 

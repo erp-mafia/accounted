@@ -1,0 +1,193 @@
+/**
+ * Hem's sections read what they show themselves: the page hands them who is
+ * asking and for which company, and waits for none of it. These pin whose
+ * rows each shared read asks for, and that what it answers reaches the block
+ * that shows it.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import type { ReactElement } from 'react'
+import { createTableMockSupabase } from '@/tests/helpers'
+
+// React's cache() memoizes only inside a server render: the same per-module
+// memo stands in for one request (as in request-context.test.ts).
+vi.mock('react', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react')>()),
+  cache: <A extends unknown[], R>(fn: (...args: A) => R) => {
+    const memo = new Map<string, R>()
+    return (...args: A): R => {
+      const key = JSON.stringify(args)
+      if (!memo.has(key)) memo.set(key, fn(...args))
+      return memo.get(key) as R
+    }
+  },
+}))
+
+const SERVICE_CLIENT = vi.hoisted(() => ({ role: 'service' }))
+const request = vi.hoisted(() => ({ supabase: null as unknown, role: 'owner', settings: {} as Record<string, unknown> }))
+const reads = vi.hoisted(() => ({
+  readAiConnection: vi.fn(),
+  readFirstTaskClient: vi.fn(),
+  hasSkatteverketOmbudReadAccess: vi.fn(),
+  listSupplierInvoiceAttestsDue: vi.fn(async () => []),
+  listDocumentsToSign: vi.fn(async () => []),
+  questionsEnabled: vi.fn(() => false),
+}))
+
+vi.mock('../request-context', () => ({
+  getDashboardAuthContext: async () => ({ supabase: request.supabase }),
+  getDashboardCompanyRole: async () => request.role,
+  getDashboardSettings: async () => ({ data: request.settings, error: null }),
+}))
+vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => SERVICE_CLIENT }))
+vi.mock('@/lib/onboarding/ai-clients.server', () => ({
+  readAiConnection: reads.readAiConnection,
+  readFirstTaskClient: reads.readFirstTaskClient,
+}))
+vi.mock('@/lib/skatteverket/ombud-access', () => ({
+  hasSkatteverketOmbudReadAccess: reads.hasSkatteverketOmbudReadAccess,
+  isSkatteverketOmbudEnabled: vi.fn(async () => false),
+  getSkatteverketOmbudAppointment: vi.fn(async () => ({ state: 'none', predatesOptIn: false })),
+}))
+vi.mock('@/lib/env/company-questions-switch', () => ({ isCompanyQuestionsEnabled: reads.questionsEnabled }))
+vi.mock('@/lib/worklist', () => {
+  const none = vi.fn(async () => [])
+  return {
+    getWorklistCounts: vi.fn(async () => ({ counts: {} })),
+    listAttestedToPayDue: none,
+    listBankSwitchDue: none,
+    listDocumentsToSign: reads.listDocumentsToSign,
+    listExpensePayoutsDue: none,
+    listPaymentsFailedDue: none,
+    listPaymentsToSignDue: none,
+    listPaymentsVerificationDue: none,
+    listSkattekontoPaymentDue: vi.fn(async () => null),
+    listSuggestedMatches: none,
+    listSupplierInvoiceAttestsDue: reads.listSupplierInvoiceAttestsDue,
+    listSupplierPayeeChangesDue: none,
+    SUGGESTED_MATCH_SCAN_CAP: 100,
+  }
+})
+vi.mock('@/lib/worklist/resume', () => ({ listResumeItems: vi.fn(async () => []) }))
+vi.mock('@/lib/worklist/missing-underlag', () => ({ listMissingUnderlagSample: vi.fn(async () => null) }))
+vi.mock('@/lib/suggestions/list', () => ({ listOpenSuggestions: vi.fn(async () => []) }))
+vi.mock('@/lib/questions/app-answer', () => ({ countOpenQuestions: vi.fn(async () => 0) }))
+vi.mock('@/lib/grants/review', () => ({ loadGrantReview: vi.fn(async () => null) }))
+vi.mock('@/lib/notices', () => ({}))
+vi.mock('@/lib/notices/categories', () => ({ expiringBankConnectionsFrom: () => [] }))
+vi.mock('@/lib/providers/unfinished-connect', () => ({ findUnfinishedConnect: vi.fn(async () => null) }))
+vi.mock('next-intl/server', () => ({ getTranslations: async () => (key: string) => key }))
+vi.mock('@/components/onboarding/NewUserChecklist', () => ({ default: () => null }))
+vi.mock('@/components/dashboard/AttGoraSection', () => ({ default: () => null }))
+vi.mock('@/components/dashboard/HemAgentQuestions', () => ({ HemAgentQuestions: () => null }))
+vi.mock('@/components/dashboard/HemNotices', () => ({ HemNotices: () => null }))
+vi.mock('@/components/dashboard/LeftAfterKnownLine', () => ({ LeftAfterKnownLine: () => null }))
+vi.mock('@/components/dashboard/ResumePane', () => ({ default: () => null }))
+
+const CONNECTION = { connected: true, clients: ['claude'] }
+
+async function freshRequest() {
+  vi.resetModules()
+  return { reads: await import('../hem-reads'), sections: await import('../hem-sections') }
+}
+
+let db: ReturnType<typeof createTableMockSupabase>
+beforeEach(() => {
+  vi.clearAllMocks()
+  db = createTableMockSupabase({ skatteverket_tokens: { count: 0 } })
+  request.supabase = db.supabase
+  request.role = 'owner'
+  request.settings = {}
+  reads.readAiConnection.mockResolvedValue(CONNECTION)
+  reads.readFirstTaskClient.mockResolvedValue('claude')
+  reads.hasSkatteverketOmbudReadAccess.mockResolvedValue(false)
+  reads.questionsEnabled.mockReturnValue(false)
+})
+
+describe("Hem's shared reads", () => {
+  it('asks for the agent connection of the person who is signed in, once', async () => {
+    const hem = (await freshRequest()).reads
+
+    expect(await hem.readHemFirstTaskClient('user-1')).toBe('claude')
+    expect(await hem.readHemAiConnection('user-1')).toEqual(CONNECTION)
+
+    expect(reads.readAiConnection.mock.calls).toEqual([[SERVICE_CLIENT, 'user-1']])
+    expect(reads.readFirstTaskClient.mock.calls).toEqual([[SERVICE_CLIENT, 'user-1', CONNECTION]])
+  })
+
+  it.each([
+    { tokens: 0, ombud: false, connected: false },
+    { tokens: 1, ombud: false, connected: true },
+    { tokens: 0, ombud: true, connected: true },
+  ])('reads Skatteverket as connected by the person themselves or by the ombud ($tokens, $ombud)', async ({ tokens, ombud, connected }) => {
+    db.setTable('skatteverket_tokens', { count: tokens })
+    reads.hasSkatteverketOmbudReadAccess.mockResolvedValue(ombud)
+
+    expect(await (await freshRequest()).reads.readSkatteverketConnected('company-1', 'user-1')).toBe(connected)
+
+    expect(db.findCalls('skatteverket_tokens', 'eq')).toEqual([
+      ['user_id', 'user-1'],
+      ['company_id', 'company-1'],
+      ['status', 'active'],
+    ])
+    expect(reads.hasSkatteverketOmbudReadAccess).toHaveBeenCalledWith('company-1')
+  })
+})
+
+describe('what Hem reads reaches what shows it', () => {
+  const panes = async (view: 'hem' | 'borja' = 'hem') => {
+    const { sections } = await freshRequest()
+    return (await sections.HemPanesSection({
+      companyId: 'company-1',
+      userId: 'user-1',
+      now: new Date('2026-12-11T08:00:00Z'),
+      setupOpen: false,
+      view,
+      checklist: 'Kom igång',
+    })) as ReactElement<Record<string, unknown>>
+  }
+
+  it('gives the list the agent, its first task and the Skatteverket state', async () => {
+    db.setTable('skatteverket_tokens', { count: 1 })
+
+    expect((await panes()).props).toMatchObject({
+      aiConnection: CONNECTION,
+      firstTaskClient: 'claude',
+      hasSkatteverketConnection: true,
+      afterHeadline: 'Kom igång',
+    })
+    expect(reads.listSupplierInvoiceAttestsDue).toHaveBeenCalledWith(db.supabase, 'company-1', 'user-1')
+    expect(reads.listDocumentsToSign).toHaveBeenCalledWith(db.supabase, 'company-1', 'user-1', expect.any(Date))
+  })
+
+  it("asks about Accounted's questions above Kom igång, on Hem alone, until somebody has answered", async () => {
+    reads.questionsEnabled.mockReturnValue(true)
+    request.settings = { agent_questions_decided_at: null }
+
+    const asked = (await panes()).props.afterHeadline as ReactElement<{ children: [ReactElement, unknown] }>
+    const [ask, below] = asked.props.children
+    expect(ask.props).toEqual({ companyId: 'company-1', filled: true })
+    expect(below).toBe('Kom igång')
+
+    expect((await panes('borja')).props.afterHeadline).toBeNull()
+
+    request.settings = { agent_questions_decided_at: '2026-12-01T08:00:00Z' }
+    expect((await panes()).props.afterHeadline).toBe('Kom igång')
+  })
+
+  it.each([true, false])('ticks off the connect step of Kom igång once an agent is connected (%s)', async (connected) => {
+    reads.readAiConnection.mockResolvedValue({ connected, clients: [] })
+    const { sections } = await freshRequest()
+
+    const checklist = (await sections.HemChecklistSection({
+      companyId: 'company-1',
+      userId: 'user-1',
+      now: new Date('2026-12-11T08:00:00Z'),
+      initialSetup: {} as never,
+      vatRegistered: false,
+      momsPeriod: null,
+    })) as ReactElement<Record<string, unknown>>
+
+    expect(checklist.props.hasMcpKey).toBe(connected)
+    expect(reads.readAiConnection).toHaveBeenCalledWith(SERVICE_CLIENT, 'user-1')
+  })
+})

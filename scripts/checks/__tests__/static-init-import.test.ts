@@ -9,14 +9,15 @@
  * calling a server action); and that findInitReach lists the server entries
  * that reach lib/init following dynamic imports, the count the
  * lazy-init-reach ratchet holds down because each of them compiles every
- * extension. The fixture trees live in an OS temp directory created and
- * deleted here; the last block pins the real tree.
+ * extension; and that it lists the pages that must not wait for lib/init and
+ * reach a registry getter that does. The fixture trees live in an OS temp
+ * directory created and deleted here; the last block pins the real tree.
  */
 import { describe, it, expect, afterAll } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { findInitReach, findStaticInitImports } from '../static-init-import.mjs'
+import { findInitReach, findStaticInitImports, INIT_FREE_ENTRIES } from '../static-init-import.mjs'
 
 const tempDirs: string[] = []
 afterAll(() => {
@@ -243,14 +244,63 @@ describe('lazy-init reach', () => {
   })
 })
 
+describe('pages that must not wait for lib/init', () => {
+  const HEM = 'app/(dashboard)/page.tsx'
+  const LAYOUT = 'app/(dashboard)/layout.tsx'
+  const REGISTRY = 'lib/extensions/registry.ts'
+  const registry = {
+    [REGISTRY]: `import { eventBus } from '@/lib/events/bus'
+import { whenInitialized } from '@/lib/initialized'
+export const extensionRegistry = { get: async () => { await whenInitialized(); return eventBus } }
+`,
+  }
+  const page = (body: string) => `${body}\nexport default function Page() { return null }\n`
+
+  it('lets Hem and the layout through while they reach no registry: the event bus alone is no wait', () => {
+    const root = fixture({
+      ...registry,
+      [HEM]: page("import { lockPeriod } from '@/lib/core/lock'"),
+      [LAYOUT]: page("import { ActionLockButton } from '@/components/ActionLockButton'"),
+    })
+    expect(findInitReach(root).initWaiters).toEqual([])
+  })
+
+  it('reports them once they reach one, statically or dynamically, with the chain', () => {
+    const root = fixture({
+      ...registry,
+      'lib/ombud.ts': "import { extensionRegistry } from '@/lib/extensions/registry'\nexport const ombud = () => extensionRegistry.get()\n",
+      [HEM]: page("import { ombud } from '@/lib/ombud'"),
+      [LAYOUT]: page("export const load = () => import('@/lib/extensions/registry')"),
+    })
+    expect(findInitReach(root).initWaiters).toEqual([
+      { kind: 'server', entry: LAYOUT, chain: [LAYOUT, REGISTRY, 'lib/initialized.ts'] },
+      { kind: 'server', entry: HEM, chain: [HEM, 'lib/ombud.ts', REGISTRY, 'lib/initialized.ts'] },
+    ])
+  })
+
+  it('holds the page services an extension names in its manifest to the same, enabled or not', () => {
+    const entry = 'extensions/general/skatteverket/for-pages.ts'
+    const root = fixture({
+      ...registry,
+      'extensions/general/skatteverket/manifest.json': '{ "pageServices": "@/extensions/general/skatteverket/for-pages" }',
+      [entry]: "import { extensionRegistry } from '@/lib/extensions/registry'\nexport const pageServices = { extensionRegistry }\n",
+      'extensions/general/email/manifest.json': '{}',
+    })
+    expect(findInitReach(root).initWaiters.map((o) => o.entry)).toEqual([entry])
+  })
+})
+
 describe('static-init-import on the real tree', () => {
   const SOURCE_ROOT = path.resolve(__dirname, '../../../src')
 
   // Walks the whole import graph: seconds on a loaded CI runner, so the same
   // headroom as the other real-tree guard tests.
-  it('finds no module that imports lib/init outside instrumentation.ts, and only instrumentation.ts reaches it', () => {
+  it('finds no module that imports lib/init outside instrumentation.ts, only instrumentation.ts reaches it, and Hem never waits for it', () => {
     const reach = findInitReach(SOURCE_ROOT)
     expect(reach.staticInitImports).toEqual([])
     expect(reach.lazyInitEntries.map((o) => o.entry)).toEqual(['instrumentation.ts'])
+    expect(reach.initWaiters).toEqual([])
+    // An entry that moved would be looked for in vain.
+    expect(INIT_FREE_ENTRIES.filter((entry) => !fs.existsSync(path.join(SOURCE_ROOT, entry)))).toEqual([])
   }, 60_000)
 })

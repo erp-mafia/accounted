@@ -1,11 +1,16 @@
 /**
- * Hem ("/") for the invoicing-only role (lib/auth/invoicer-role.ts). The
- * database does not count an invoicer as a member of the company, so Hem's
- * reads (the worklist RPCs, the capability grants) are refused and logged for
- * it. The dashboard layout redirects the role to the invoices, but Next
- * renders the page beside the layout, so the page sends the role away itself
- * before its first read. The request-context loaders run for real here; only
- * the Supabase client underneath them is fake, and it records every read.
+ * What Hem ("/") reads before it answers. The request-context loaders run for
+ * real here; only the Supabase client underneath them is fake, and it records
+ * every read.
+ *
+ * The invoicing-only role (lib/auth/invoicer-role.ts): the database does not
+ * count an invoicer as a member of the company, so Hem's reads (the worklist
+ * RPCs, the capability grants) are refused and logged for it. The dashboard
+ * layout redirects the role to the invoices, but Next renders the page beside
+ * the layout, so the page sends the role away itself before its first read.
+ *
+ * Everyone else: the page waits for the memberships and the settings and for
+ * nothing a section shows. A read it waits for holds up every section.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
@@ -27,6 +32,7 @@ const db = vi.hoisted(() => ({
   tables: [] as string[],
   rpcs: [] as string[],
   memberships: [] as { company_id: string; role: string }[],
+  settings: null as Record<string, unknown> | null,
 }))
 
 const loaders = vi.hoisted(() => ({
@@ -56,7 +62,7 @@ function fakeUserClient() {
             : { data: null, error: null, count: 0 }
       const chain: Record<string, unknown> = {}
       for (const method of ['select', 'eq', 'order', 'limit', 'in', 'is', 'not']) chain[method] = () => chain
-      chain.maybeSingle = async () => ({ data: null, error: null })
+      chain.maybeSingle = async () => ({ data: table === 'company_settings' ? db.settings : null, error: null })
       chain.then = (resolve: (value: unknown) => void) => resolve(result)
       return chain
     },
@@ -92,6 +98,7 @@ vi.mock('@/lib/skatteverket/ombud-access', () => ({
 vi.mock('@/lib/company/home-domain', () => ({ isCockpitLandingRole: () => false }))
 vi.mock('../hem-sections', () => ({
   HemChecklistSection: () => null,
+  HemLeftAfterKnownSection: () => null,
   HemNoticesSection: () => null,
   HemPanesSection: () => null,
 }))
@@ -102,10 +109,10 @@ vi.mock('@/components/system/RefreshWhenRestored', () => ({ RefreshWhenRestored:
 vi.mock('@/components/ui/page-header', () => ({ PageHeader: () => null }))
 vi.mock('@/components/ui/help-popover', () => ({ HelpPopover: () => null }))
 
-async function renderHem() {
+async function renderHem(vy?: string) {
   vi.resetModules()
   const { default: DashboardPage } = await import('../page')
-  return DashboardPage()
+  return DashboardPage({ searchParams: Promise.resolve({ vy }) })
 }
 
 // Each test loads the page's whole module graph afresh (resetModules), which
@@ -116,6 +123,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   db.tables = []
   db.rpcs = []
+  db.settings = null
 })
 
 describe('Hem for an invoicer', () => {
@@ -134,16 +142,28 @@ describe('Hem for an invoicer', () => {
     expect(loaders.hasSkatteverketOmbudReadAccess).not.toHaveBeenCalled()
   })
 
-  it('runs the Hem reads as before for every other role', async () => {
+  it('lets every other role through to the settings', async () => {
     db.memberships = [{ company_id: 'company-1', role: 'owner' }]
 
-    // The fake company has no settings row, so Hem ends at the onboarding
-    // gate, after its reads.
+    // The fake company has no settings row, so Hem ends at the onboarding gate.
     await expect(renderHem()).rejects.toThrow('redirect:/onboarding')
 
     expect(db.tables).toContain('company_settings')
-    expect(db.tables).toContain('skatteverket_tokens')
-    expect(loaders.readAiConnection).toHaveBeenCalledWith(expect.anything(), 'user-1')
-    expect(loaders.hasSkatteverketOmbudReadAccess).toHaveBeenCalledWith('company-1')
+  })
+})
+
+describe('Hem for a member', () => {
+  it.each(['hem', 'borja', 'gjort'])('answers the %s view before any section has read anything', async (vy) => {
+    db.memberships = [{ company_id: 'company-1', role: 'owner' }]
+    // Kom igång open, so its section is on the page too.
+    db.settings = { onboarding_complete: true, vat_registered: true, moms_period: 'quarterly' }
+
+    await expect(renderHem(vy)).resolves.toBeTruthy()
+
+    expect(new Set(db.tables)).toEqual(new Set(['company_members', 'team_members', 'company_settings']))
+    expect(db.rpcs).toEqual([])
+    expect(loaders.readAiConnection).not.toHaveBeenCalled()
+    expect(loaders.readFirstTaskClient).not.toHaveBeenCalled()
+    expect(loaders.hasSkatteverketOmbudReadAccess).not.toHaveBeenCalled()
   })
 })

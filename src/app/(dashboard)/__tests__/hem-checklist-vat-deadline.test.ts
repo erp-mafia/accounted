@@ -15,6 +15,10 @@ vi.mock('@/lib/skatteverket/ombud-access', () => ({
   isSkatteverketOmbudEnabled: vi.fn(async () => false),
   getSkatteverketOmbudAppointment: vi.fn(async () => ({ state: 'none', predatesOptIn: false })),
 }))
+vi.mock('@/lib/onboarding/ai-clients.server', () => ({
+  readAiConnection: vi.fn(async () => ({ connected: false, clients: [] })),
+  readFirstTaskClient: vi.fn(async () => null),
+}))
 // The migration extension on, whatever extensions.config.json enables where
 // the suite runs (CI's unit job builds the registry without it): a stop at an
 // old system's login or file names that system only with the extension.
@@ -52,7 +56,6 @@ describe('HemChecklistSection: next momsdeklaration from the Swedish day', () =>
       userId: 'user-1',
       now: new Date(instant),
       initialSetup: {} as never,
-      hasMcpKey: false,
       vatRegistered: true,
       momsPeriod: 'quarterly' as never,
     })
@@ -71,7 +74,6 @@ describe('HemChecklistSection: receipts and skipped steps', () => {
       userId: 'user-1',
       now: new Date('2026-10-28T08:00:00Z'),
       initialSetup: {} as never,
-      hasMcpKey: false,
       vatRegistered: false,
       momsPeriod: null,
     })
@@ -99,7 +101,6 @@ describe('HemChecklistSection: a move of the books that stopped part way', () =>
       userId: 'user-1',
       now: new Date('2026-12-01T08:00:00Z'),
       initialSetup: {} as never,
-      hasMcpKey: false,
       vatRegistered: false,
       momsPeriod: null,
     })) as { props: { unfinishedMove: unknown } }
@@ -115,7 +116,6 @@ describe('HemChecklistSection: a move of the books that stopped part way', () =>
       userId: 'user-1',
       now: new Date('2026-12-01T08:00:00Z'),
       initialSetup: {} as never,
-      hasMcpKey: false,
       vatRegistered: false,
       momsPeriod: null,
     })) as { props: { unfinishedMove: unknown } }
