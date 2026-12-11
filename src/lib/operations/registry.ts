@@ -227,6 +227,7 @@ import {
   journalEntriesStrikeLines,
   journalEntriesUpdateDraft,
   journalEntriesCancelDraft,
+  journalEntriesPostDraft,
 } from './journal-entries'
 import { accrualSchedulesCancel, accrualSchedulesCreate, accrualSchedulesReplan } from './accrual-schedules'
 import {
@@ -556,6 +557,7 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   // journal-entries
   journalEntriesUpdateDraft,
   journalEntriesCancelDraft,
+  journalEntriesPostDraft,
   journalEntriesSetNote,
   journalEntriesSetEuSaleBuyer,
   journalEntriesCorrectMetadata,

@@ -16,12 +16,13 @@
  * app/api/bookkeeping/journal-entries/[id]/ and
  * app/api/bookkeeping/no-doc-required/batch.
  *
- * MCP: the three corrections, the batch flag, the draft cancel and the note
- * (gnubok_set_voucher_note) stage; gnubok_correct_entry stays the storno tool.
+ * MCP: the three corrections, the batch flag, posting a draft, the draft
+ * cancel and the note (gnubok_set_voucher_note) stage; gnubok_correct_entry
+ * stays the storno tool.
  */
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { z } from 'zod'
-import { CreateJournalEntrySchema, InlineRattelseLineSchema } from '@/lib/api/schemas'
+import { AcknowledgedWarningsSchema, CreateJournalEntrySchema, InlineRattelseLineSchema } from '@/lib/api/schemas'
 import { isoDateSchema } from '@/lib/invariants/zod'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import {
@@ -45,6 +46,7 @@ import {
 } from '@/lib/bookkeeping/no-doc-required'
 import { linkOpenBankRowsToCorrectedVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import type { JournalEntry } from '@/types'
+import { postDraftEntry } from './draft-posting'
 import { defineOperation } from './types'
 import { stagedTitle, mapTitleText } from '@/lib/pending-operations/staged-title'
 import { setEuSaleBuyer } from '@/lib/reports/eu-sale-buyer'
@@ -554,6 +556,104 @@ export const journalEntriesUpdateDraft = defineOperation({
     if (!outcome.ok || outcome.dryRun) return outcome
     return { ...outcome, data: toDraftOut(outcome.data) }
   },
+})
+
+// ---------------------------------------------------------------------------
+// journal-entries.post-draft (MCP; v1 POST /journal-entries/{id}/commit is the
+// hand-written route that commits a draft directly)
+// ---------------------------------------------------------------------------
+
+export const journalEntriesPostDraft = defineOperation({
+  id: 'journal-entries.post-draft',
+  kind: 'write',
+  scope: 'bookkeeping:write',
+  risk: 'high',
+  reversible: false,
+  docs: {
+    summary: 'Post an existing DRAFT verifikat in the series and on the date it was saved with.',
+    description:
+      'Posts (bokför) a draft journal entry through the same commit as Bokför in the app: the draft itself becomes the verifikat, with its own series, date, lines and underlag, and takes the next voucher number in that series. Nothing is copied. The booking-time warnings are asked as on a direct posting. The proposal holds to the draft as it was shown: a draft edited before the approval is refused with DRAFT_CHANGED_SINCE_STAGED and nothing is posted.',
+    useWhen: 'The user has saved a verifikat as a draft and wants it booked as it stands.',
+    doNotUseFor:
+      'Changing a draft first, booking something that has no draft yet (gnubok_create_voucher), or discarding a draft (gnubok_cancel_draft_entry).',
+    pitfalls: [
+      'Never book the draft again with gnubok_create_voucher: that leaves the draft behind and books the event twice.',
+      'Only status draft can be posted: anything else answers CANNOT_POST_NON_DRAFT with details.currentStatus.',
+      'VOUCHER_NEEDS_CONFIRMATION (details.warnings): show the warnings to the person, and send again with acknowledged_warnings only if they confirm.',
+      'A draft in a locked or closed period, or behind the company lock date, answers PERIOD_LOCKED: the lock is the user\'s decision, never lift it to make a posting fit.',
+      'Only a draft somebody typed (source_type manual or vat_settlement). A draft another flow left behind, such as a depreciation or a month of a periodisering, answers DRAFT_BELONGS_TO_FLOW: the user books it in Accounted.',
+    ],
+    example: {
+      request: { journal_entry_id: '0e9c…' },
+      response: {
+        data: { journal_entry_id: '0e9c…', voucher_series: 'B', voucher_number: 12, entry_date: '2026-05-12', fiscal_period_id: '7f21…' },
+        meta: META_EXAMPLE,
+      },
+    },
+  },
+  input: z.object({
+    journal_entry_id: JOURNAL_ENTRY_ID,
+    acknowledged_warnings: AcknowledgedWarningsSchema.describe('VOUCHER_NEEDS_CONFIRMATION codes a person confirmed.'),
+    draft_fingerprint: z.string().max(100).optional().describe('Pinned at staging. Leave it out.'),
+  }),
+  output: z.object({
+    journal_entry_id: z.string().uuid(),
+    voucher_series: z.string(),
+    voucher_number: z.number().int(),
+    entry_date: z.string(),
+    fiscal_period_id: z.string().uuid(),
+    bank_rows_linked: z.number().int().optional(),
+    bank_rows_suggested: z.number().int().optional(),
+  }),
+  errorCodes: [
+    'JOURNAL_ENTRY_NOT_FOUND',
+    'CANNOT_POST_NON_DRAFT',
+    'JOURNAL_ENTRY_NOT_BALANCED',
+    'PERIOD_LOCKED',
+    'VOUCHER_NEEDS_CONFIRMATION',
+    'DRAFT_BELONGS_TO_FLOW',
+    'DRAFT_CHANGED_SINCE_STAGED',
+    'BOOKKEEPING_DATABASE_ERROR',
+  ],
+  mcp: {
+    name: 'gnubok_post_draft_entry',
+    title: 'Post Draft Journal Entry',
+    description:
+      'Stage posting (bokföra) an existing DRAFT verifikat as it stands, in its own series and on its own date. Never copy a draft with gnubok_create_voucher: that books it twice. Draft ids: gnubok_query_journal status draft. HIGH risk.',
+    keywords: ['utkast', 'bokför utkast', 'bokföra utkast', 'verifikatutkast', 'draft', 'post draft', 'commit draft'],
+    stage: {
+      pendingType: 'post_draft_entry',
+      title: (_input, preview) => stagedTitle('post_draft_entry')`Bokför utkast: ${String(preview?.description ?? '')}`,
+      // The approval posts the draft the approver saw, or refuses, past the
+      // warnings the approver saw and no others.
+      pinParams: ({ acknowledged_warnings: _sent, ...input }, preview) => ({
+        ...input,
+        draft_fingerprint: preview.draft_fingerprint,
+        ...(Array.isArray(preview.voucher_warnings)
+          ? { acknowledged_warnings: (preview.voucher_warnings as Array<{ code: string }>).map((w) => w.code) }
+          : {}),
+      }),
+      // The fingerprint is the commit's, not something to read.
+      preview: (_input, { draft_fingerprint: _pinned, ...shown }) => shown,
+      extras: (_input, preview) => ({
+        periodDate: typeof preview.entry_date === 'string' ? preview.entry_date : undefined,
+        next: {
+          description: 'After approval, confirm the verifikat with gnubok_query_journal.',
+          tool: 'gnubok_query_journal',
+        },
+        // Advisory, as on gnubok_create_voucher (the approver decides): a
+        // verifikat somebody typed for a received handling needs that
+        // handling as its underlag (BFL 5 kap 6 §).
+        ...(preview.source_type === 'manual' && preview.document_attached === false
+          ? {
+              complianceNote:
+                'No underlag attached (document_attached: false). For a received handling, BFL 5 kap 6§ requires the document itself to serve as the verifikation: link it to the posted verifikat with gnubok_link_document_to_voucher.',
+            }
+          : {}),
+      }),
+    },
+  },
+  run: (ctx, input, { dryRun }) => postDraftEntry(ctx, input, { dryRun }),
 })
 
 // ---------------------------------------------------------------------------

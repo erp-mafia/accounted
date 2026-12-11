@@ -6325,7 +6325,7 @@ async function approveOneOperation(params: {
     ...(result.operation_status ? { operation_status: result.operation_status } : {}),
     // The commit's Swedish refusal names no field: the warnings are
     // confirmed on a new staging, never on the approval (crm#1714).
-    ...(result.code === 'VOUCHER_NEEDS_CONFIRMATION' ? { next: VOUCHER_CONFIRMATION_NEXT } : {}),
+    ...(result.code === 'VOUCHER_NEEDS_CONFIRMATION' ? { next: voucherConfirmationNext(operation.operation_type) } : {}),
     // The document went to another verifikat between staging and approval
     // (two attaches of one statement staged together): the refusal's own
     // next call, a link with copy: true on this row's verifikat (crm#1813).
@@ -6337,10 +6337,13 @@ function isNextActionHint(value: unknown): value is NextActionHint {
   return typeof value === 'object' && value !== null && typeof (value as { description?: unknown }).description === 'string'
 }
 
-const VOUCHER_CONFIRMATION_NEXT: NextActionHint = {
-  description:
-    'Nothing was booked. Show the person data.warnings; only if they confirm, stage the voucher again with acknowledged_warnings listing every code.',
-  tool: 'gnubok_create_voucher',
+function voucherConfirmationNext(operationType: string): NextActionHint {
+  const draft = operationType === 'post_draft_entry'
+  return {
+    description:
+      `Nothing was booked. Show the person data.warnings; only if they confirm, stage the ${draft ? 'draft (through gnubok_stage_tool)' : 'voucher'} again with acknowledged_warnings listing every code.`,
+    tool: draft ? 'gnubok_post_draft_entry' : 'gnubok_create_voucher',
+  }
 }
 
 /**
@@ -16315,7 +16318,7 @@ export const tools: McpTool[] = [
         voucher_number_from: { type: 'number', description: 'Lowest voucher number (inclusive)' },
         voucher_number_to: { type: 'number', description: 'Highest voucher number (inclusive)' },
         source_type: { type: 'string', description: 'Filter by source: bank_transaction, invoice_created, supplier_invoice, currency_revaluation, year_end, opening_balance, etc.' },
-        status: { type: 'string', enum: ['posted', 'reversed', 'all'], description: "Default 'all' (posted + reversed: totals equal ledger balances). One-leg totals are NOT balances." },
+        status: { type: 'string', enum: ['posted', 'reversed', 'all', 'draft'], description: "Default 'all' (posted + reversed: totals equal ledger balances). One-leg totals are NOT balances." },
         project: { type: 'string', description: 'Filter by project code (SIE dim 6)' },
         cost_center: { type: 'string', description: 'Filter by cost center (SIE dim 1)' },
         dimensions: {
@@ -16393,8 +16396,8 @@ export const tools: McpTool[] = [
       // default made a real customer's agent find phantom VAT residuals in a
       // storno-heavy quarter and demand a revert of correct books.
       const status = (args.status as string) || 'all'
-      if (status !== 'all' && status !== 'posted' && status !== 'reversed') {
-        throw badArgument('status', "status must be 'posted', 'reversed' or 'all'")
+      if (status !== 'all' && status !== 'posted' && status !== 'reversed' && status !== 'draft') {
+        throw badArgument('status', "status must be 'posted', 'reversed', 'all' or 'draft'")
       }
       // Hosts don't always enforce inputSchema: `accounts: 1630` (a bare
       // number) or `accounts: "1630"` both reached us as-is. A number has no
@@ -16539,6 +16542,8 @@ export const tools: McpTool[] = [
         const av = a.journal_entries.voucher_number
         const bv = b.journal_entries.voucher_number
         if (av !== bv) return bv - av
+        // Drafts of one day all hold number 0: keep each one's lines together.
+        if (av === 0 && a.journal_entries.id !== b.journal_entries.id) return a.journal_entries.id < b.journal_entries.id ? -1 : 1
         if (a.sort_order !== b.sort_order) return a.sort_order - b.sort_order
         return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
       }
@@ -16878,7 +16883,11 @@ export const tools: McpTool[] = [
       // re-running the line fetch. A failed count never fails the query; the
       // warning is advisory.
       let statusFilterWarning: string | undefined
-      if (status !== 'all') {
+      if (status === 'draft') {
+        // Never part of 'all': a draft holds no voucher number and stands in
+        // no report. Listed so one can be posted (gnubok_post_draft_entry).
+        statusFilterWarning = 'Drafts are not booked: these amounts are in no balance or report, and voucher_number is not assigned yet.'
+      } else if (status !== 'all') {
         const opposite = status === 'posted' ? 'reversed' : 'posted'
         const { count, error: countError } = await filterEntriesWithStatus(
           supabase.from('journal_entries').select('id', { count: 'exact', head: true }),
@@ -26583,7 +26592,7 @@ export const tools: McpTool[] = [
           ? {
               remediation: {
                 description:
-                  'The drafts are listed under drafts. Ask the user about each one: commit it, or stage gnubok_cancel_draft_entry({ journal_entry_id }) through gnubok_stage_tool for one that will never be booked.',
+                  'The drafts are listed under drafts. Ask the user about each one: stage gnubok_post_draft_entry({ journal_entry_id }) for one to book as it stands, or gnubok_cancel_draft_entry({ journal_entry_id }) for one that will never be booked, both through gnubok_stage_tool.',
                 tool: 'gnubok_cancel_draft_entry',
               },
             }

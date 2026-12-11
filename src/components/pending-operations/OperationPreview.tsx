@@ -1343,6 +1343,7 @@ export function OperationPreview({
       case 'update_invoice':
         return <UpdateInvoicePreview data={op.preview_data} />
       case 'create_voucher':
+      case 'post_draft_entry':
         return <VoucherPreview data={op.preview_data} />
       case 'bulk_book_transactions':
         return <BulkBookPreview data={op.preview_data} />

@@ -243,6 +243,7 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
   set_opening_balances: 'warning_set_opening_balances',
   run_currency_revaluation: 'warning_run_currency_revaluation',
   create_voucher: 'warning_create_voucher',
+  post_draft_entry: 'warning_post_draft_entry',
   correct_entry: 'warning_correct_entry',
   reverse_entry: 'warning_reverse_entry',
   credit_invoice: 'warning_credit_invoice',
@@ -447,7 +448,7 @@ export function rejectionCategoryLabel(
  * and the row never did: "Godkänn alla" approved warned operations unseen
  * (crm#1003).
  *
- * - missing_underlag: create_voucher's note is agent guidance in English
+ * - missing_underlag: create_voucher's (and post_draft_entry's) note is agent guidance in English
  *   (it names tools), so the UI says it in its own words. Gated on the staged
  *   note, not on document_attached: the server decides when the warning
  *   applies (IB entries are exempt there), so the UI mirrors it instead of
@@ -494,7 +495,7 @@ export function complianceWarningOf(op: {
   }
   const note = typeof data.compliance_warning === 'string' ? data.compliance_warning.trim() : ''
   if (!note) return null
-  if (op.operation_type === 'create_voucher') return { kind: 'missing_underlag' }
+  if (op.operation_type === 'create_voucher' || op.operation_type === 'post_draft_entry') return { kind: 'missing_underlag' }
   if (op.operation_type === 'prepare_salary_payment_orders') return { kind: 'salary_unpaid' }
   return { kind: 'note', text: note }
 }
