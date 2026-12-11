@@ -430,6 +430,56 @@ describe('POST /api/v1/companies/:companyId/webhooks: event_types', () => {
     expect((await res.json()).data.event_types).toEqual(types)
   })
 
+  const PENDING_OPERATION_TYPES = [
+    'pending_operation.created',
+    'pending_operation.approved',
+    'pending_operation.rejected',
+    'pending_operation.failed',
+  ]
+
+  it('requires pending_operations:read when any listed type is a pending operation event', async () => {
+    // The default key holds webhooks:manage and payroll:read, not pending_operations:read.
+    const mock = createTableMockSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+    })
+    mockServiceClient.mockReturnValue(mock.supabase)
+
+    const res = await post({ event_types: ['invoice.paid', 'pending_operation.approved', 'pending_operation.failed'] })
+
+    expect(res.status).toBe(403)
+    const body = await res.json()
+    expect(body.error.code).toBe('INSUFFICIENT_SCOPE')
+    expect(body.error.details.required_scope).toBe('pending_operations:read')
+    expect(body.error.details.reason).toBe(
+      'Subscribing to pending_operation.approved, pending_operation.failed requires pending_operations:read in addition to webhooks:manage.',
+    )
+    expect(mock.findCalls('webhooks', 'insert')).toEqual([])
+  })
+
+  it('subscribes a key holding pending_operations:read to the four pending operation events', async () => {
+    mockValidate.mockResolvedValueOnce({
+      userId: USER_ID,
+      companyId: COMPANY_ID,
+      apiKeyId: 'ak_1',
+      apiKeyName: 'CI key',
+      scopes: ['webhooks:manage', 'pending_operations:read'],
+      mode: 'live',
+    })
+    const mock = createTableMockSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      webhooks: {
+        data: { ...SAMPLE_WEBHOOK, event_type: PENDING_OPERATION_TYPES[0], event_types: PENDING_OPERATION_TYPES },
+        error: null,
+      },
+    })
+    mockServiceClient.mockReturnValue(mock.supabase)
+
+    const res = await post({ event_types: PENDING_OPERATION_TYPES })
+
+    expect(res.status).toBe(201)
+    expect(mock.findCall('webhooks', 'insert')?.[0]).toMatchObject({ event_types: PENDING_OPERATION_TYPES })
+  })
+
   it('returns 401 UNAUTHORIZED without a Bearer token', async () => {
     const res = await createWebhook(
       new Request(url, {
@@ -552,6 +602,53 @@ describe('PATCH /api/v1/companies/:companyId/webhooks/:id: event_types', () => {
     expect(body.error.code).toBe('INSUFFICIENT_SCOPE')
     expect(body.error.details.required_scope).toBe('agent:read')
     expect(mock.findCalls('webhooks', 'update')).toEqual([])
+  })
+
+  it('requires pending_operations:read to list a pending operation type', async () => {
+    const mock = createTableMockSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+    })
+    mockServiceClient.mockReturnValue(mock.supabase)
+
+    const res = await patch({ event_types: ['invoice.paid', 'pending_operation.created'] })
+
+    expect(res.status).toBe(403)
+    const body = await res.json()
+    expect(body.error.code).toBe('INSUFFICIENT_SCOPE')
+    expect(body.error.details.required_scope).toBe('pending_operations:read')
+    expect(mock.findCalls('webhooks', 'update')).toEqual([])
+  })
+
+  it.each([
+    ['pending_operation.created', 'pending_operations:read'],
+    ['company_question.filed', 'agent:read'],
+  ])('a new URL for a webhook that lists %s requires %s too', async (type, scope) => {
+    const mock = createTableMockSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      webhooks: { data: { ...SAMPLE_WEBHOOK, event_types: ['invoice.paid', type] }, error: null },
+    })
+    mockServiceClient.mockReturnValue(mock.supabase)
+
+    const res = await patch({ webhook_url: 'https://example.com/hooks/other' })
+
+    expect(res.status).toBe(403)
+    const body = await res.json()
+    expect(body.error.code).toBe('INSUFFICIENT_SCOPE')
+    expect(body.error.details.required_scope).toBe(scope)
+    expect(mock.findCalls('webhooks', 'update')).toEqual([])
+  })
+
+  it('a key that may list every type on the webhook may give it a new URL', async () => {
+    const mock = createTableMockSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      webhooks: { data: { ...SAMPLE_WEBHOOK, event_types: ['invoice.paid', 'salary_run.booked'] }, error: null },
+    })
+    mockServiceClient.mockReturnValue(mock.supabase)
+
+    const res = await patch({ webhook_url: 'https://example.com/hooks/other' })
+
+    expect(res.status).toBe(200)
+    expect(mock.findCall('webhooks', 'update')?.[0]).toEqual({ webhook_url: 'https://example.com/hooks/other' })
   })
 
   it('lists a question list type for a key holding agent:read', async () => {

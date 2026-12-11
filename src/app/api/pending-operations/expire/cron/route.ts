@@ -2,6 +2,7 @@ import { createServiceClient } from '@/lib/supabase/server'
 import { NextResponse } from 'next/server'
 import { withCronContext } from '@/lib/api/with-cron-context'
 import { errorResponse } from '@/lib/errors/get-structured-error'
+import { emitProposalsResolved } from '@/lib/pending-operations/events'
 import { recoverStuckCommittingOperations } from '@/lib/pending-operations/recover-stuck-committing'
 import { runScheduledSuggestions } from '@/lib/suggestions/sweep'
 
@@ -53,22 +54,26 @@ export const GET = withCronContext('cron.pending_operations_expire', async (_req
   // 'committing') or already resolved are skipped; the status-immutability
   // trigger never fires because OLD.status is always 'pending' here.
   // result_data is NULL on pending rows, so plain assignment is the merge.
+  const resolvedAt = new Date().toISOString()
   const { data, error } = await supabase
     .from('pending_operations')
     .update({
       status: 'rejected',
-      resolved_at: new Date().toISOString(),
+      resolved_at: resolvedAt,
       rejection_category: 'expired',
       result_data: { auto_rejected: true, reason: 'expired' },
     })
     .eq('status', 'pending')
     .lt('created_at', cutoff.toISOString())
-    .select('id, company_id')
+    .select('id, company_id, user_id, operation_type, risk_level, actor_type, actor_id')
 
   if (error) {
     ctx.log.error('pending operations expiry failed', error)
     return errorResponse(error, ctx.log, { requestId: ctx.requestId })
   }
+
+  // Before the sweeps: they run again tomorrow, these rows are closed now.
+  await emitProposalsResolved(data, { status: 'rejected', resolved_at: resolvedAt, rejection_category: 'expired' })
 
   const expired = data?.length ?? 0
   ctx.log.info('pending operations expiry summary', {

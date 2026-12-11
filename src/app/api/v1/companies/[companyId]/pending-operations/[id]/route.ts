@@ -29,7 +29,7 @@ registerEndpoint({
   description:
     'Returns one pending operation: what approving it will do (`preview`), its `status` and `task_state` (working, completed, failed, cancelled) and, once resolved, its `result` (the committed ids, or why it was not done). completed, failed and cancelled never change again.',
   useWhen:
-    'You staged a write with `?stage=true` (or an agent staged one) and wait for a person or your attest flow to decide it: poll until task_state is completed, failed or cancelled.',
+    'You staged a write with `?stage=true` (or an agent staged one) and wait for a person or your attest flow to decide it: poll until task_state is completed, failed or cancelled. Instead of polling, subscribe a webhook to the pending_operation.* events (POST /webhooks).',
   doNotUseFor: 'Scanning the approval queue (GET /pending-operations).',
   pitfalls: [
     'An id from another company answers 404 PENDING_OPERATION_NOT_FOUND, like an unknown one.',

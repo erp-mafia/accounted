@@ -227,6 +227,7 @@ import {
   type PersonRejectionCategory,
 } from '@/lib/pending-operations/rejection-categories'
 import { oldestStagedFirst } from '@/lib/pending-operations/commit-order'
+import { emitProposalsCreated } from '@/lib/pending-operations/events'
 import { rejectPendingOperations } from '@/lib/pending-operations/reject'
 import { withdrawPendingOperation, WITHDRAW_REASON_MAX_LENGTH } from '@/lib/pending-operations/withdraw'
 import { bankIdApprovalLinks, bankIdLinkStagingTool, ensureBankIdLink, servesBankIdLink, type BankIdApprovalLink } from '@/lib/pending-operations/bankid-link/links'
@@ -3154,6 +3155,7 @@ async function stagePendingOperation(
   )))
 
   if (error) throw new Error(`Failed to stage operation: ${error.message}`)
+  await emitProposalsCreated([data])
 
   // The older proposals this one replaces leave the queue (crm#1264).
   const superseded =

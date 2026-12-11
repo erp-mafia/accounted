@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { createLogger } from '@/lib/logger'
+import { emitProposalsResolved } from './events'
 
 const log = createLogger('pending-operations/supersede')
 
@@ -25,11 +26,12 @@ export async function rejectSupersededInboxConversions(
   supplierInvoiceId: string,
 ): Promise<number> {
   try {
+    const resolvedAt = new Date().toISOString()
     const { data, error } = await supabase
       .from('pending_operations')
       .update({
         status: 'rejected',
-        resolved_at: new Date().toISOString(),
+        resolved_at: resolvedAt,
         rejection_category: 'superseded',
         result_data: {
           auto_rejected: true,
@@ -44,8 +46,9 @@ export async function rejectSupersededInboxConversions(
       .eq('status', 'pending')
       .eq('operation_type', 'create_supplier_invoice_from_inbox')
       .contains('params', { inbox_item_id: inboxItemId })
-      .select('id')
+      .select('id, company_id, user_id, operation_type, risk_level, actor_type, actor_id')
     if (error) throw new Error(error.message)
+    await emitProposalsResolved(data, { status: 'rejected', resolved_at: resolvedAt, rejection_category: 'superseded' })
     return ((data ?? []) as unknown[]).length
   } catch (err) {
     log.warn('superseded inbox conversions not rejected', {

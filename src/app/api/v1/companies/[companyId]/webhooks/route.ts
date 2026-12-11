@@ -198,7 +198,7 @@ registerEndpoint({
     'Subscribing to internal MCP telemetry events (mcp.tool_called etc. are not delivered as webhooks). Replacing an existing webhook URL: use PATCH instead.',
   pitfalls: [
     'The secret is returned exactly once. If lost, rotate it with POST /webhooks/{id}/rotate-secret: a fresh secret is issued in place, the webhook id and delivery history are kept.',
-    'Listing salary_run.* or agi.generated in event_types requires payroll:read in addition to webhooks:manage, as for a single event_type. Listing company_question.* requires agent:read the same way.',
+    'Listing salary_run.* or agi.generated in event_types requires payroll:read in addition to webhooks:manage, as for a single event_type. Listing company_question.* requires agent:read the same way, and pending_operation.* requires pending_operations:read.',
     'A receiver that missed deliveries catches up from GET /api/events (scope events:read), which serves every deliverable event type from a sequence cursor.',
     'Delivery is at-least-once with exponential backoff (1m / 5m / 30m / 2h / 12h / 24h / 48h). Receivers MUST be idempotent.',
     'HTTP 410 from your receiver auto-disables the webhook (sets active=false + disabled_reason).',
@@ -265,7 +265,8 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
     // for webhook management can't reach the payroll surface. Any listed
     // payroll type triggers it. The families and their scopes are
     // SCOPED_EVENT_FAMILIES (lib/webhooks/public-events.ts): company_question.*
-    // needs agent:read the same way, the scope the question list is read with.
+    // needs agent:read the same way, the scope the question list is read with,
+    // and pending_operation.* pending_operations:read.
     const refused = refusedEventFamily(eventTypes, (scope) => hasScope(ctx.scopes, scope))
     if (refused) {
       return v1ErrorResponseFromCode('INSUFFICIENT_SCOPE', ctx.log, {
