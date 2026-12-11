@@ -57,7 +57,7 @@ async function insertSupplierInvoice(
         invoice_date, due_date, subtotal, vat_amount, total,
         paid_amount, remaining_amount, status, paid_at, paid_with_private_funds,
         approved_at, payment_journal_entry_id)
-     VALUES ($1, $2, $3, $4, floor(random() * 1000000)::int, $5,
+     VALUES ($1, $2, $3, $4, floor(random() * 2000000000)::int, $5,
              CURRENT_DATE - 10, CURRENT_DATE + $6::int, $7, 0, $7,
              $8::numeric, $9, $10, CASE WHEN $8::numeric > 0 THEN now() ELSE NULL END, $11,
              CASE WHEN $12 THEN now() ELSE NULL END, $13)`,

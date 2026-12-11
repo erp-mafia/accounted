@@ -141,7 +141,7 @@ describe('supplier_invoices.self_billing_draft_id', () => {
      (id, user_id, company_id, supplier_id, arrival_number, supplier_invoice_number,
       invoice_date, due_date, subtotal, vat_amount, total, remaining_amount, status,
       is_self_billed, self_billing_agreement_ref, self_billing_snapshot, self_billing_draft_id)
-   VALUES ($1, $2, $3, $4, floor(random() * 1000000)::int, NULL,
+   VALUES ($1, $2, $3, $4, floor(random() * 2000000000)::int, NULL,
            '2026-12-04', '2027-01-03', 1000, 250, 1250, 1250, 'registered',
            true, 'Flexavtal 2026', '{"v":1}'::jsonb, $5)
    RETURNING supplier_invoice_number`

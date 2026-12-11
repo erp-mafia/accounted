@@ -69,7 +69,7 @@ async function registeredInvoice(s: Seeded, total: number, date: string): Promis
     `INSERT INTO public.supplier_invoices (id, user_id, company_id, supplier_id, arrival_number, supplier_invoice_number,
        invoice_date, due_date, status, currency, subtotal, vat_amount, total, remaining_amount, registration_journal_entry_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7, '2026-12-31', 'registered', 'SEK', $8, $9, $10, $10, $11)`,
-    [id, s.userId, s.companyId, s.supplierId, Math.floor(Math.random() * 1_000_000) + 1, `LF-${id.slice(0, 6)}`, date, total - vat, vat, total, entryId],
+    [id, s.userId, s.companyId, s.supplierId, Math.floor(Math.random() * 2_000_000_000) + 1, `LF-${id.slice(0, 6)}`, date, total - vat, vat, total, entryId],
   )
   return id
 }

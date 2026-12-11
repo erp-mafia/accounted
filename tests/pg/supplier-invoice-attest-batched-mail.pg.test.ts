@@ -18,7 +18,7 @@ async function seedInvoice(companyId: string, userId: string): Promise<string> {
   await getPool().query(
     `INSERT INTO public.supplier_invoices
        (id, user_id, company_id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date, subtotal, vat_amount, total)
-     VALUES ($1, $2, $3, $4, floor(random() * 1000000)::int, $5, '2026-10-01', '2026-10-31', 8000, 2000, 10000)`,
+     VALUES ($1, $2, $3, $4, floor(random() * 2000000000)::int, $5, '2026-10-01', '2026-10-31', 8000, 2000, 10000)`,
     [id, userId, companyId, supplierId, `F-${id.slice(0, 8)}`],
   )
   return id

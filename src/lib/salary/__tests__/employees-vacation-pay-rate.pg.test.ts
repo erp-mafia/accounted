@@ -10,6 +10,8 @@ import { getPool } from '@/tests/pg/setup'
  * Semesterlagen 16 b §, above 0.30 is a unit typo (13.5 entered raw).
  */
 
+let employeeSeq = 0
+
 async function insertEmployee(params: {
   userId: string
   companyId: string
@@ -18,7 +20,7 @@ async function insertEmployee(params: {
   const id = randomUUID()
   // Synthetic 12-digit personnummer, unique per row (personnummer is unique
   // per company); last4 mirrors the last four chars.
-  const pnr = `19900101${String(Math.floor(Math.random() * 10000)).padStart(4, '0')}`
+  const pnr = `19900101${1000 + employeeSeq++}`
   await getPool().query(
     `INSERT INTO public.employees
        (id, user_id, company_id, first_name, last_name, personnummer,
