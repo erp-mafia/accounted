@@ -599,6 +599,67 @@ describe('GET invoices: payment_reference (crm#1886)', () => {
   })
 })
 
+// The sent reminders were on the invoice page only, so an integrator with a
+// customer portal of its own could not say whether a customer was reminded.
+describe('GET invoices: sent reminders', () => {
+  const OTHER_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+  const supabaseWith = (tables: Record<string, { data?: unknown; error?: unknown }>) =>
+    makeFlexibleSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      ...tables,
+    })
+  const reminders = [
+    { invoice_id: INVOICE_ID, reminder_level: 1, sent_at: '2026-06-15T06:00:12+00:00' },
+    { invoice_id: INVOICE_ID, reminder_level: 2, sent_at: '2026-06-30T06:00:09+00:00' },
+  ]
+  const latest = { reminder_level: 2, reminder_sent_at: '2026-06-30T06:00:09+00:00', reminder_count: 2 }
+  const none = { reminder_level: null, reminder_sent_at: null, reminder_count: 0 }
+  const listUrl = `https://x.test/api/v1/companies/${COMPANY_ID}/invoices`
+
+  it('lists each invoice with its latest reminder, and none where none was sent', async () => {
+    mockServiceClient.mockReturnValue(
+      supabaseWith({
+        invoices: { data: [SAMPLE_INVOICE, { ...SAMPLE_INVOICE, id: OTHER_ID }], error: null },
+        invoice_reminders: { data: reminders, error: null },
+      }),
+    )
+
+    const res = await listInvoices(makeRequest(listUrl), companyParams(COMPANY_ID))
+
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.data[0]).toMatchObject({ id: INVOICE_ID, ...latest })
+    expect(body.data[1]).toMatchObject({ id: OTHER_ID, ...none })
+  })
+
+  it('returns them on the detail, without touching what is owed', async () => {
+    mockServiceClient.mockReturnValue(
+      supabaseWith({
+        invoices: { data: SAMPLE_INVOICE, error: null },
+        invoice_reminders: { data: reminders, error: null },
+      }),
+    )
+
+    const res = await getInvoice(makeRequest(`${listUrl}/${INVOICE_ID}`), detailParams(COMPANY_ID, INVOICE_ID))
+
+    expect(res.status).toBe(200)
+    expect((await res.json()).data).toMatchObject({ ...latest, amount_to_pay: 12500, remaining_amount: 12500 })
+  })
+
+  it('answers 500 instead of "not reminded" when the reminders cannot be read', async () => {
+    mockServiceClient.mockReturnValue(
+      supabaseWith({
+        invoices: { data: SAMPLE_INVOICE, error: null },
+        invoice_reminders: { data: null, error: { message: 'connection reset' } },
+      }),
+    )
+
+    const res = await getInvoice(makeRequest(`${listUrl}/${INVOICE_ID}`), detailParams(COMPANY_ID, INVOICE_ID))
+
+    expect(res.status).toBe(500)
+  })
+})
+
 describe('GET /api/v1/companies/:companyId/invoices/:id', () => {
   it('returns the invoice with the embedded customer', async () => {
     mockServiceClient.mockReturnValue(

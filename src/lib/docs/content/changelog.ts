@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Invoices: the reminders sent for an invoice (2026-12)
+
+- **New: \`reminder_level\`, \`reminder_sent_at\` and \`reminder_count\` on invoices** (2026-12-11). \`GET /invoices\` and \`GET /invoices/{id}\` return the level (1 to 3) and time of the latest payment reminder Accounted emailed for the invoice, and how many were sent: \`null\`, \`null\` and \`0\` when none was. The MCP tools \`accounted_get_invoice\` and \`accounted_list_invoices\` return the same three fields. These reminders add no fee and no interest, so \`amount_to_pay\` and \`remaining_amount\` do not change with them, and a reminder sent by a collections provider is not counted. A new reminder does not move \`updated_at\`. Additive; the API version date is unchanged.
+
 ### Year-end: the closing entry books årets resultat through 8999 (2026-12)
 
 - **Behaviour change: \`POST /fiscal-periods/{id}/year-end\` posts a two-line closing entry, debit \`8999\` Årets resultat and credit \`2099\` (aktiebolag) or \`2010\` (enskild firma) for a profit, the reverse for a loss** (2026-12-10). Before, the closing entry zeroed every class 3-8 account against the equity account, so the huvudbok showed zero closing balances while the resultaträkning showed the year's figures. The result accounts now keep their balances, class 3-8 still nets to zero (through 8999), and the balance sheet, the opening balances and the årsredovisning are unchanged. A year whose result accounts already net to zero, for example because the result was moved to equity by hand, answers \`409 YEAR_END_RESULT_ZERO\`: reverse that verifikat and run year-end again. Years closed before this keep their closing entry. The API version date is unchanged.

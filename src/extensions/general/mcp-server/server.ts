@@ -438,6 +438,7 @@ import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { checkInvoiceMailboxSend } from '@/lib/invoices/digital-mailbox-send'
 import { withAmountToPay, type AmountToPayRow } from '@/lib/invoices/amount-to-pay-fields'
 import { withPaymentReference, type PaymentReferenceRow } from '@/lib/invoices/payment-reference-fields'
+import { withInvoiceReminders } from '@/lib/invoices/reminder-fields'
 import {
   ensureCompanyDimensions,
   fetchDimensionRegistry,
@@ -11382,7 +11383,9 @@ export const tools: McpTool[] = [
       // crm#1886: the reference each invoice's PDF asks the payer to quote,
       // from the projection the v1 responses use.
       const referenced = await withPaymentReference(supabase, companyId, priced)
-      const invoices = referenced.map((inv) => ({
+      // The reminders sent for each invoice, as the v1 responses report them.
+      const reminded = await withInvoiceReminders(supabase, companyId, referenced)
+      const invoices = reminded.map((inv) => ({
         id: inv.id,
         invoice_number: inv.invoice_number,
         // A received self-billed sale has no number of ours (invoice_number
@@ -11402,6 +11405,10 @@ export const tools: McpTool[] = [
         // invoice_number; null when the document asks for no payment.
         payment_reference: inv.payment_reference,
         payment_reference_type: inv.payment_reference_type,
+        // The latest sent reminder's level and time (null: none), and how many.
+        reminder_level: inv.reminder_level,
+        reminder_sent_at: inv.reminder_sent_at,
+        reminder_count: inv.reminder_count,
         currency: inv.currency,
         invoice_date: inv.invoice_date,
         due_date: inv.due_date,
@@ -11457,7 +11464,7 @@ export const tools: McpTool[] = [
 
   {
     name: 'gnubok_get_invoice',
-    keywords: ['faktura', 'kundfaktura'],
+    keywords: ['faktura', 'kundfaktura', 'påminnelse', 'påminnelser'],
     title: 'Get Invoice',
     description: 'One invoice: header plus every line with article_id, revenue_account, vat_rate and dimensions. Read it before gnubok_update_invoice (items are a FULL REPLACE) so each line goes back with its article linkage. editable_draft tells whether an edit is possible.',
     inputSchema: {
@@ -11518,6 +11525,9 @@ export const tools: McpTool[] = [
         remaining_amount: { type: ['number', 'null'], description: 'Open balance in the ledger, exact öre' },
         payment_reference: { type: ['string', 'null'], description: 'What the payer quotes, as the PDF prints it. null: no number yet, credit note, quote, proforma, delivery note or Autogiro' },
         payment_reference_type: { type: ['string', 'null'], description: 'ocr: invoice number digits + Luhn check digit, with a length digit before it when the company setting invoice_ocr_length_digit is on. invoice_number: the number as the payment message' },
+        reminder_level: { type: ['number', 'null'], description: 'Level (1-3) of the latest payment reminder Accounted sent; null when none' },
+        reminder_sent_at: { type: ['string', 'null'], description: 'When that reminder was sent' },
+        reminder_count: { type: 'number', description: 'Reminders sent. They add no fee or interest to the invoice' },
         your_reference: { type: ['string', 'null'] },
         our_reference: { type: ['string', 'null'] },
         invoice_marking: { type: ['string', 'null'], description: 'Fakturamärkning (buyer marking), separate from your_reference' },
@@ -11730,6 +11740,9 @@ export const tools: McpTool[] = [
       const [{ payment_reference, payment_reference_type }] = await withPaymentReference(supabase, companyId, [
         invoice as unknown as PaymentReferenceRow,
       ])
+      const [{ reminder_level, reminder_sent_at, reminder_count }] = await withInvoiceReminders(supabase, companyId, [
+        { id: invoice.id, status: invoice.status },
+      ])
 
       return {
         invoice_id: invoice.id,
@@ -11760,7 +11773,10 @@ export const tools: McpTool[] = [
         remaining_amount: invoice.remaining_amount ?? null,
         payment_reference,
         payment_reference_type,
-        your_reference: invoice.your_reference ?? null,
+        reminder_level,
+        reminder_sent_at,
+        reminder_count,
+        your_reference:invoice.your_reference ?? null,
         our_reference: invoice.our_reference ?? null,
         invoice_marking: invoice.invoice_marking ?? null,
         notes: invoice.notes ?? null,
