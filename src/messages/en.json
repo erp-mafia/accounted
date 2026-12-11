@@ -16407,7 +16407,13 @@
     "previous_year_k3": "K3 (BFNAR 2012:1)",
     "previous_year_k2": "K2 (BFNAR 2016:10) or an older framework",
     "previous_year_none": "None, this is the company's first annual report",
-    "other_temporary_differences": "Does the company have temporary differences other than untaxed reserves, for example between the book and tax values of buildings, or a tax loss carried forward that can probably be used against future taxable profits (K3 29.19 c and 29.29)?"
+    "other_temporary_differences": "Does the company have temporary differences other than untaxed reserves, for example between the book and tax values of buildings, or a tax loss carried forward that can probably be used against future taxable profits (K3 29.19 c and 29.29)?",
+    "registry_case": {
+      "status": "{period, select, named {Latest at Bolagsverket for the fiscal year {from} to {to}} other {Latest at Bolagsverket}}: {typ, select, arsred_inkommen {the annual report has arrived and is being reviewed} arsred_forelaggande_skickat {an injunction (föreläggande) has been sent} arsred_komplettering_inkommen {the supplement has arrived and is being reviewed} arsred_registrerad {the annual report is registered} arsred_avslutad_ej_registrerad {the case was closed without the annual report being registered} arsred_saknas {no annual report has arrived for the current fiscal year} other {{typ}}}.",
+      "number": "Case {number}.",
+      "events_unread": "Latest status fetched from Bolagsverket",
+      "events_unread_hint": "Bolagsverket's events could not be fetched, so the list may be out of date. Update again later."
+    }
   },
   "yearEndResult": {
     "open_ink2": "Income tax return (INK2)",

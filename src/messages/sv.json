@@ -16407,7 +16407,13 @@
     "previous_year_k3": "K3 (BFNAR 2012:1)",
     "previous_year_k2": "K2 (BFNAR 2016:10) eller äldre regelverk",
     "previous_year_none": "Ingen, det här är bolagets första årsredovisning",
-    "other_temporary_differences": "Har bolaget temporära skillnader utöver obeskattade reserver, till exempel mellan bokförda och skattemässiga värden på byggnader, eller ett skattemässigt underskott som sannolikt kan utnyttjas mot framtida skattepliktiga överskott (K3 29.19 c och 29.29)?"
+    "other_temporary_differences": "Har bolaget temporära skillnader utöver obeskattade reserver, till exempel mellan bokförda och skattemässiga värden på byggnader, eller ett skattemässigt underskott som sannolikt kan utnyttjas mot framtida skattepliktiga överskott (K3 29.19 c och 29.29)?",
+    "registry_case": {
+      "status": "{period, select, named {Senast hos Bolagsverket för räkenskapsåret {from} till {to}} other {Senast hos Bolagsverket}}: {typ, select, arsred_inkommen {årsredovisningen har kommit in och handläggs} arsred_forelaggande_skickat {ett föreläggande har skickats} arsred_komplettering_inkommen {kompletteringen har kommit in och handläggs} arsred_registrerad {årsredovisningen är registrerad} arsred_avslutad_ej_registrerad {ärendet är avslutat utan att årsredovisningen registrerades} arsred_saknas {ingen årsredovisning har kommit in för det aktuella räkenskapsåret} other {{typ}}}.",
+      "number": "Ärende {number}.",
+      "events_unread": "Senaste status hämtad från Bolagsverket",
+      "events_unread_hint": "Händelserna från Bolagsverket kunde inte hämtas, så listan kan vara inaktuell. Uppdatera igen senare."
+    }
   },
   "yearEndResult": {
     "open_ink2": "Inkomstdeklaration (INK2)",
