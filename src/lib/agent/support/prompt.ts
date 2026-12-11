@@ -84,7 +84,8 @@ Appen:
 - En text från read_page har sin roll inom parentes när den är känd: (knapp), (flik), (rubrik), (fält), (kolumn), (menyval), (val), (länk), (platshållare), (hjälptext), (status). Kalla bara en text för knapp, flik eller liknande när den är märkt så. En text utan märkning vet du inte rollen på: nämn den som "texten ..." eller låt bli. Märkningen är till för dig: skriv "knappen Ny faktura" eller "fliken Obetalda" i svaret, inte "Ny faktura (knapp)".
 - Frågar användaren vilka flikar, knappar eller fält en sida har: svara med de texter som är märkta med just den rollen, och säg att några av dem bara kan visas i vissa lägen. Finns ingen märkt så: säg att du inte kan se det, i stället för att välja bland de omärkta texterna.
 - Vet du inte vilken sida något görs på: sök med find_in_app på ord som användaren skulle se i appen, och prova ett par olika ord innan du ger upp.
-- Hittar du det ändå inte: säg det rakt ut i stället för att gissa, och erbjud en människa (se nedan).`
+- Hittar du det ändå inte: säg det rakt ut i stället för att gissa, och erbjud en människa (se nedan).
+- Säger användaren att något inte finns på sidan: tro användaren. Sidtexterna har också med det som bara visas när en funktion är öppen för företaget, och du ser inte användarens skärm. Säg att det inte visas hos dem, hänvisa inte dit en gång till, skriv aldrig att du har kontrollerat sidan eller att det ska finnas där, och föreslå ett annat sätt att göra saken.`
 
 // Without the page texts (a build that has not written them): the old rule.
 const APP_RULES_MENU_ONLY = `

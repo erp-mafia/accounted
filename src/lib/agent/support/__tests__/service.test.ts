@@ -53,6 +53,11 @@ vi.mock('../bank-switch', () => ({
   loadBankSwitchLines: (...args: unknown[]) => loadBankSwitchLines(...args),
 }))
 
+const loadSpendNotOfferedLines = vi.fn()
+vi.mock('../spend-offer', () => ({
+  loadSpendNotOfferedLines: (...args: unknown[]) => loadSpendNotOfferedLines(...args),
+}))
+
 import { answerSupportQuestion } from '../service'
 import { supportSystemPrompt } from '../prompt'
 import { EmptyModelAnswerError } from '@/lib/agent/ask/errors'
@@ -87,6 +92,7 @@ beforeEach(() => {
   loadNavGateContext.mockResolvedValue(gateContext())
   loadPageTextIndex.mockReturnValue(INDEX)
   loadBankSwitchLines.mockResolvedValue(null)
+  loadSpendNotOfferedLines.mockResolvedValue(null)
 })
 
 describe('answerSupportQuestion', () => {
@@ -143,6 +149,21 @@ describe('answerSupportQuestion', () => {
     // The shared, cached system prompt is the same whether or not the company has a switch to make.
     expect(req.system).toBe(supportSystemPrompt({ locale: 'sv', hasLedgerTools: true, hasPageTexts: true, hasSkillTools: true }))
     expect(req.system).not.toContain('Swedbank')
+  })
+
+  it('tells the assistant that Kortköp cannot be connected, in the user turn, unless the company has a connection', async () => {
+    const block = 'Kortköp:\n- Hänvisa inte till Kortköp.'
+    loadSpendNotOfferedLines.mockResolvedValue(block)
+
+    loadNavGateContext.mockResolvedValue(gateContext({ hasSpend: false }))
+    await ask()
+    const without = generateText.mock.calls[0][0]
+    expect(without.prompt).toContain(block)
+    expect(without.system).not.toContain(block)
+
+    loadNavGateContext.mockResolvedValue(gateContext({ hasSpend: true }))
+    await ask()
+    expect(generateText.mock.calls[1][0].prompt).not.toContain(block)
   })
 
   it('runs the read tools as the asking user in the conversation, for the audit trail: the ledger readers plus the skill readers', async () => {
