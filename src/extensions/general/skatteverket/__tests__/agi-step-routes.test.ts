@@ -107,7 +107,8 @@ async function call(path: string, body: unknown, ctx: ExtensionContext) {
 /** The settings writes without their timestamps, which differ per call. */
 function settingsWrites(settings: { set: ReturnType<typeof vi.fn> }) {
   return settings.set.mock.calls.map(([key, value]) => {
-    const { updatedAt: _updatedAt, ...rest } = JSON.parse(value as string)
+    const { updatedAt: _updatedAt, postedAt: _postedAt, ...rest } =
+      typeof value === 'string' ? JSON.parse(value) : (value as Record<string, unknown>)
     return [key, rest]
   })
 }

@@ -78,11 +78,13 @@ function makeSupabase(opts: {
   const recorded: Array<{ rows: unknown[]; options: unknown }> = []
   const updates: Array<{ table: string; values: any }> = []
   const stampedIds: unknown[] = []
+  const clearedKeys: unknown[] = []
   return {
     claimStatuses,
     recorded,
     updates,
     stampedIds,
+    clearedKeys,
     supabase: {
       from(table: string) {
         let op: 'read' | 'mutate' = 'read'
@@ -97,6 +99,7 @@ function makeSupabase(opts: {
         chain.in = vi.fn((column: string, values: unknown) => {
           if (table === 'agi_declarations' && column === 'status') claimStatuses.push(values)
           if (table === 'salary_runs' && column === 'id') stampedIds.push(values)
+          if (table === 'extension_data' && column === 'key') clearedKeys.push(values)
           return chain
         })
         chain.update = vi.fn((values: unknown) => {
@@ -183,12 +186,15 @@ describe('reconcileAgiDeclaration: claim semantics', () => {
   })
 
   it('promotes the declaration and runs all side effects on a successful claim', async () => {
-    const { supabase, mutatedTables, claimStatuses } = makeSupabase()
+    const { supabase, mutatedTables, claimStatuses, clearedKeys } = makeSupabase()
 
     const outcome = await reconcileAgiDeclaration(supabase, DECL, { reconciledBy: 'cron' })
 
     expect(outcome).toEqual({ status: 'signed', kvittensnummer: 'uuid-1' })
     expect(mutatedTables).toEqual(['agi_kvittenser', 'agi_declarations', 'salary_runs', 'extension_data'])
+    // The period's cached state and its tracked inlämning: the draft is signed
+    // now, so nothing of ours is left in Eget utrymme to take out first.
+    expect(clearedKeys).toEqual([['agi_submission_202605', 'agi_inlamning_202605']])
     // Background runs only ever claim a declaration that is awaiting signature.
     expect(claimStatuses).toEqual([['pending_signature']])
     expect(mockCompleteTaxDeadline).toHaveBeenCalledTimes(1)

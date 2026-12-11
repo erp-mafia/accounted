@@ -540,6 +540,31 @@ describe('routes: exactly one row per outbound call, with its label', () => {
     ])
   })
 
+  it('AGI submit step over a draft of ours: the removal gets its own row, before the underlag', async () => {
+    // "Inlämning saknas" (404, kod 32) is nothing left to remove: a normal answer.
+    answers = [
+      json(404, { kod: 32, meddelandeTillAnvandare: 'Inlämning saknas' }),
+      json(200, { inlamningId: 8 }),
+      json(200, { status: 'DONE_SUCCESS' }),
+    ]
+    const ctx = makeContext()
+    vi.mocked(ctx.settings.get).mockImplementation(async (key?: string) =>
+      (key === `agi_inlamning_${PERIOD}` ? { inlamningId: 7, arbetsgivare: REDOVISARE, period: PERIOD } : null) as never)
+
+    const res = await route('POST', '/agi/submit').handler(request('POST', '/agi/submit', { salaryRunId: 'run-1' }), ctx)
+
+    expect(res.status).toBe(200)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].method).toBe('DELETE')
+    expect((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[0])
+      .toMatch(new RegExp(`/arbetsgivare/${REDOVISARE}/redovisningsperioder/${PERIOD}/inlamningar/7$`))
+    expect(rows().map((r) => [r.endpoint, r.outcome, r.agRegistreradId, r.redovisningsperiod])).toEqual([
+      ['agi/ta-bort-inlamning', 'ok', REDOVISARE, PERIOD],
+      ['agi/submit', 'ok', REDOVISARE, PERIOD],
+      ['agi/kontrollresultat', 'ok', REDOVISARE, PERIOD],
+    ])
+  })
+
   it('AGI commit service: one row per call, every kontrollresultat poll included', async () => {
     const commitSubmitAgi = skatteverketExtension.services!.commitSubmitAgi as unknown as (
       s: unknown, u: string, c: string, p: Record<string, unknown>,
