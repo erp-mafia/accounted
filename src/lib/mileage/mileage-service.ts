@@ -134,8 +134,8 @@ export async function createTrip(
   if ((input.vehicle_type ?? 'own_car') !== 'own_car' && !input.vehicle_registration?.trim()) {
     throw new Error('Ange registreringsnummer för förmånsbilen')
   }
-  // The FK on employee_id is not company-scoped; without this check a
-  // cross-company employee UUID would attach silently.
+  // The foreign key holds the employee to this company; checked here too, so
+  // that the answer is a sentence.
   if (input.employee_id) {
     const { data: employee } = await supabase
       .from('employees')

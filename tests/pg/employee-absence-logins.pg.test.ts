@@ -885,16 +885,15 @@ describe('employee absence logins (pg)', () => {
 
   async function registerDays(days: Day[]): Promise<void> {
     for (const day of days) {
+      // In another company the person is that company's own employee (seed).
+      const [companyId, employeeId] =
+        day.of === 'another company'
+          ? [seed.otherCompanyId, seed.otherEmployeeId]
+          : [seed.companyId, day.of === 'colleague' ? seed.colleagueId : seed.employeeId]
       await getPool().query(
         `INSERT INTO public.salary_absence_days (company_id, employee_id, absence_date, absence_type, hours)
          VALUES ($1, $2, $3, $4, $5)`,
-        [
-          day.of === 'another company' ? seed.otherCompanyId : seed.companyId,
-          day.of === 'colleague' ? seed.colleagueId : seed.employeeId,
-          day.date,
-          day.type ?? 'sick',
-          day.hours ?? 8,
-        ],
+        [companyId, employeeId, day.date, day.type ?? 'sick', day.hours ?? 8],
       )
     }
   }
@@ -926,7 +925,7 @@ describe('employee absence logins (pg)', () => {
     await getPool().query(
       `DELETE FROM public.salary_absence_days
         WHERE employee_id = ANY($1::uuid[]) AND absence_date BETWEEN '2026-11-01' AND '2026-11-30'`,
-      [[seed.employeeId, seed.colleagueId]],
+      [[seed.employeeId, seed.colleagueId, seed.otherEmployeeId]],
     )
   }
 

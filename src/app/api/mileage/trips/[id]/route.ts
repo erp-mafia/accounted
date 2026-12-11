@@ -34,8 +34,8 @@ export const PATCH = withRouteContext<Params>(
       )
     }
 
-    // The employees FK is not company-scoped: verify a newly assigned
-    // employee belongs to this company (mirrors createTrip).
+    // A newly assigned employee belongs to this company: the foreign key
+    // holds it, the check answers in words (mirrors createTrip).
     if (validation.data.employee_id) {
       const { data: employee } = await supabase
         .from('employees')
