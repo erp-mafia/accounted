@@ -818,6 +818,21 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
       tool: 'gnubok_reverse_journal_entry',
     },
   },
+  // The verifikat a booked transition to K3 was posted with, in its open
+  // year: a storno and a corrected or redated verifikat would open the
+  // transition and book its adjustment once more (K3TransitionCorrectionOwnFlowError).
+  K3_TRANSITION_CORRECTION_OWN_FLOW: {
+    httpStatus: 409,
+    message_sv:
+      'Verifikatet bokför övergången till K3 och rättas inte med ändringsverifikat eller nytt datum. Återför det med storno i stället. Då öppnas övergången igen och kan bokföras på nytt under Bokslut.',
+    message_en:
+      'This voucher posts the transition to K3 and is not corrected with a correction entry or a new date. Reverse it (storno) instead. The transition then opens again and can be posted again under Year-end.',
+    remediation: {
+      description:
+        "details.journal_entry_id is the voucher of a committed K3 transition (BFNAR 2012:1 kap. 35). Nothing was written. A storno with a corrected or redated voucher (gnubok_correct_entry, gnubok_redate_entry) opens the transition again and books its adjustment as an ordinary voucher, so committing the transition again would post it twice. Reverse the voucher with gnubok_reverse_journal_entry, keeping the default storno date (the voucher's own): the transition is then open again (gnubok_get_k3_transition), its component splits can be changed or undone (gnubok_split_asset_at_k3_transition), and it is committed again with a new voucher (gnubok_commit_k3_transition). Refused only while the voucher's year is open: once its date is in a locked or closed year, or on or before the company lock date, gnubok_correct_entry books the storno and the corrected voucher in the first open period, and the transition stays committed on its voucher.",
+      tool: 'gnubok_reverse_journal_entry',
+    },
+  },
   KONTANTMETOD_CARRY_CANCEL_REFUSED: {
     httpStatus: 409,
     message_sv:

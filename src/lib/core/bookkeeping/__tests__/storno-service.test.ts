@@ -9,6 +9,7 @@ import {
   CorrectionChainTooDeepError,
   EntryAlreadyReversedError,
   ImportVatWithoutBaseError,
+  K3TransitionCorrectionOwnFlowError,
   MeaninglessCorrectionError,
   OpeningBalanceCorrectionOwnFlowError,
   SalaryRunCorrectionOwnFlowError,
@@ -34,8 +35,14 @@ function makeBuilder(table: string) {
     return b
   })
   b.single = vi.fn().mockImplementation(async () => results[resultIdx++] ?? { data: null, error: null })
+  b.maybeSingle = vi.fn().mockImplementation(async () => results[resultIdx++] ?? { data: null, error: null })
   b.then = (resolve: (v: unknown) => void) => resolve(results[resultIdx++] ?? { data: null, error: null })
   return b
+}
+
+/** Every .update() any table's builder was asked for: none means nothing was changed in place. */
+function updatesOf(client: { from: ReturnType<typeof vi.fn> }): unknown[][] {
+  return client.from.mock.results.flatMap((r) => (r.value as { update: ReturnType<typeof vi.fn> }).update.mock.calls)
 }
 
 function makeClient() {
@@ -326,6 +333,72 @@ describe('correctEntry', () => {
     expect(inserts).toEqual([])
   })
 
+  // The verifikat a booked K3 transition was posted with, in its open year:
+  // the storno would reverse it, which opens the transition again, and the
+  // corrected verifikat would book its adjustment beside the transition once
+  // it is booked again. The real register check reads the transition and
+  // refuses before anything is written (own-correction-flow.ts).
+  const k3TransitionVoucher = {
+    ...originalEntry,
+    source_type: 'system',
+    entry_date: '2026-01-01',
+    description: 'Övergång till K3 (BFNAR 2012:1 kap. 35)',
+    lines: [
+      makeJournalEntryLine({ account_number: '2091', debit_amount: 20600, credit_amount: 0 }),
+      makeJournalEntryLine({ account_number: '2240', debit_amount: 0, credit_amount: 20600 }),
+    ],
+  }
+  const k3TransitionCorrected = [
+    { account_number: '2091', debit_amount: 20000, credit_amount: 0 },
+    { account_number: '2240', debit_amount: 0, credit_amount: 20000 },
+  ]
+
+  it("refuses Rätta rader of the K3 transition's verifikat in its open year, writing nothing", async () => {
+    results = [
+      // 0: fetch original (.single())
+      { data: k3TransitionVoucher, error: null },
+      // 1: the transition names it (k3TransitionRecordsVoucher, .maybeSingle())
+      { data: { id: 'k3t-1' }, error: null },
+    ]
+    const supabase = makeClient()
+
+    const err = await correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', k3TransitionCorrected, {
+      inFirstOpenPeriodWhenLocked: true,
+    }).catch((e) => e)
+
+    expect(err).toBeInstanceOf(K3TransitionCorrectionOwnFlowError)
+    expect(err).toMatchObject({ code: 'K3_TRANSITION_CORRECTION_OWN_FLOW', journalEntryId: 'orig-1' })
+    expect(mockAssertNoOwnCorrectionFlow).toHaveBeenCalledWith(
+      supabase,
+      'company-1',
+      expect.objectContaining({ id: 'orig-1', source_type: 'system' }),
+      expect.objectContaining({ moved: false }),
+    )
+    // Read the verifikat and the transition, nothing else: no draft, no
+    // number, no seeded account, nothing changed in place.
+    expect(vi.mocked(supabase.from).mock.calls.map(([table]) => table)).toEqual(['journal_entries', 'k3_transitions'])
+    expect(inserts).toEqual([])
+    expect(commitStornoOrCorrectionDraft).not.toHaveBeenCalled()
+    expect(mockBackfill).not.toHaveBeenCalled()
+    expect(updatesOf(supabase)).toEqual([])
+  })
+
+  it('corrects a system verifikat no transition names as before', async () => {
+    setupResults()
+    results[0] = { data: { ...originalEntry, source_type: 'system' }, error: null }
+    // The transition's read answers no row; every later read keeps its slot.
+    results.splice(1, 0, { data: null, error: null })
+    const supabase = makeClient()
+
+    const result = await correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines)
+
+    expect(result.corrected.id).toBe('corrected-1')
+    expect(commitStornoOrCorrectionDraft).toHaveBeenCalledTimes(2)
+    // Not moved, the original is marked reversed: on the transition's own
+    // verifikat that is what opens the transition again.
+    expect(updatesOf(supabase)).toContainEqual([{ status: 'reversed', reversed_by_id: 'reversal-1' }])
+  })
+
   // The person's doors (inFirstOpenPeriodWhenLocked): a verifikat in a locked
   // or closed year is corrected by a storno and a corrected verifikat dated
   // in the first open period, naming the original, and nothing is written to
@@ -433,6 +506,47 @@ describe('correctEntry', () => {
         MOVED,
       )
       expect(vi.mocked(supabase.from).mock.calls.map(([table]) => table)).not.toContain('salary_runs')
+      expect(result.corrected.id).toBe('corrected-1')
+    })
+
+    // The K3 transition's verifikat behind a lock: Återför and booking the
+    // transition again cannot act there, and the moved rättelse writes
+    // nothing to the verifikat, so the transition stays booked on it
+    // (k3_transition_is_committed reads its status 'posted') and is never
+    // booked twice. The register is not read.
+    it("corrects the K3 transition's verifikat here, writing nothing to it: the transition stays booked on it", async () => {
+      setupMovedResults()
+      results[0] = { data: { ...k3TransitionVoucher, voucher_number: 12 }, error: null }
+      results[2] = {
+        data: [{ id: 'acc-2091', account_number: '2091' }, { id: 'acc-2240', account_number: '2240' }],
+        error: null,
+      }
+      mockAssertStornoTarget.mockResolvedValueOnce(MOVED)
+      const supabase = makeClient()
+
+      const result = await correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', k3TransitionCorrected, {
+        inFirstOpenPeriodWhenLocked: true,
+      })
+
+      expect(mockAssertNoOwnCorrectionFlow).toHaveBeenCalledWith(
+        supabase,
+        'company-1',
+        expect.objectContaining({ id: 'orig-1', source_type: 'system' }),
+        MOVED,
+      )
+      const headers = inserts
+        .filter((i) => i.table === 'journal_entries')
+        .map((i) => i.payload as Record<string, unknown>)
+      expect(headers).toEqual([
+        expect.objectContaining({ source_type: 'storno', reverses_id: 'orig-1', entry_date: '2026-11-24' }),
+        expect.objectContaining({ source_type: 'correction', correction_of_id: 'orig-1', entry_date: '2026-11-24' }),
+      ])
+      expect(commitStornoOrCorrectionDraft).toHaveBeenCalledTimes(2)
+      // Nothing changed in place (no compare-and-set marks the original
+      // reversed) and the transition is neither read nor written.
+      expect(updatesOf(supabase)).toEqual([])
+      expect(vi.mocked(supabase.from).mock.calls.map(([table]) => table)).not.toContain('k3_transitions')
+      expect(result.reversal.id).toBe('reversal-1')
       expect(result.corrected.id).toBe('corrected-1')
     })
 

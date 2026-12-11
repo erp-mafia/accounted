@@ -351,6 +351,10 @@ export default function JournalEntryList({
   const [whoFilter, setWhoFilter] = useState<VoucherWhoFilter | null>(initialQuery.who)
   // Each reversed row's reversing verifikat, from the list response.
   const [reversedBy, setReversedBy] = useState<Record<string, ReversingVoucher>>({})
+  // The verifikat a booked transition to K3 was posted with, when the list
+  // holds it (the list response's k3_transition_voucher_id): its row offers
+  // no line or date rättelse in an open period, only its text and Återför.
+  const [k3TransitionVoucherId, setK3TransitionVoucherId] = useState<string | null>(null)
   const { format: attribute } = useAttribution()
   // On a phone the picker says "Alla", so the view, the picker and Filtrera share a row.
   // Unexplained voucher gaps the VoucherGapNotice attn line is showing. The
@@ -662,6 +666,7 @@ export default function JournalEntryList({
     const carriedExempt: Record<string, string | null> = {}
     const carriedReversedBy: Record<string, ReversingVoucher> = {}
     const carriedFirstDocument: Record<string, string> = {}
+    let carriedK3TransitionVoucher: string | null = null
     let countsCarried = true
     const fetchChunk = async (offset: number, limit: number) => {
       const chunkParams = new URLSearchParams(params)
@@ -670,8 +675,10 @@ export default function JournalEntryList({
       chunkParams.set('include_counts', 'true')
       const res = await fetch(`/api/bookkeeping/journal-entries?${chunkParams}`)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const { data, count, attachment_counts, invoice_references, no_doc_required, reversed_by, first_document } = await res.json()
+      const { data, count, attachment_counts, invoice_references, no_doc_required, reversed_by, first_document, k3_transition_voucher_id } =
+        await res.json()
       if (reversed_by && typeof reversed_by === 'object') Object.assign(carriedReversedBy, reversed_by)
+      if (typeof k3_transition_voucher_id === 'string') carriedK3TransitionVoucher = k3_transition_voucher_id
       if (first_document && typeof first_document === 'object') Object.assign(carriedFirstDocument, first_document)
       if (attachment_counts && invoice_references && no_doc_required) {
         Object.assign(carriedCounts, attachment_counts as Record<string, number>)
@@ -698,6 +705,7 @@ export default function JournalEntryList({
       setLoadFailed(false)
       setEntries(loadedEntries)
       setReversedBy(carriedReversedBy)
+      setK3TransitionVoucherId(carriedK3TransitionVoucher)
       setFirstDocument(carriedFirstDocument)
       setCount(total || 0)
       setMissingCount(showMissingOnly && listMode === 'committed' ? total || 0 : null)
@@ -2288,6 +2296,7 @@ export default function JournalEntryList({
                                     source_type: entry.source_type,
                                     stornoed: false,
                                     periodStatus: expandedPeriod.status,
+                                    k3TransitionVoucher: entry.id === k3TransitionVoucherId,
                                   })
                                   const lead = leadingCorrectionPath(paths)
                                   return (
@@ -2421,6 +2430,7 @@ export default function JournalEntryList({
           open
           onOpenChange={(open) => { if (!open) setMetadataEntry(null) }}
           filedVat={expandedPeriod?.filedVat ?? null}
+          k3TransitionVoucher={metadataEntry.id === k3TransitionVoucherId}
           onCorrected={() => { setMetadataEntry(null); fetchEntries() }}
         />
       )}
