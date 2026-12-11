@@ -9619,6 +9619,7 @@
     "voucher_description": "Försäljning faktura{numberSpace}{customerSuffix}",
     "credit_voucher_description": "Kreditfaktura{numberSpace}{customerSuffix}",
     "explain_cash": "Kontantmetoden: bokföring sker vid betalning, inte vid fakturering.",
+    "explain_eu_sale_cash": "Kontantmetoden: en försäljning till ett företag i ett annat EU-land bokförs ändå när fakturan skickas, eftersom momsdeklarationen och den periodiska sammanställningen redovisar den för fakturans period. Betalningen bokförs mot kundfordran.",
     "explain_deferred": "Registrera utan bokföring: fakturan markeras som skickad utan verifikation. Bokföringen görs i ett separat steg.",
     "explain_credit_cash": "Kontantmetoden: originalfakturan är obetald, så ingen verifikation skapas när kreditfakturan utfärdas.",
     "explain_quote_email": "Offerten skickas som PDF till {email}. En offert bokförs inte, så ingen verifikation skapas.",

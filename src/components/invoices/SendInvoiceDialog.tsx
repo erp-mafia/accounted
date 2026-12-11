@@ -38,7 +38,7 @@ import { createClient } from '@/lib/supabase/client'
 import { getResponseErrorMessage } from '@/lib/errors/get-error-message'
 import { useCompany, useEmailSending } from '@/contexts/CompanyContext'
 import { isInvoicerRole } from '@/lib/auth/invoicer-role'
-import { creditBooksOriginalFirst, creditNoteNeedsJournalEntry, issueBooksDocument } from '@/lib/bookkeeping/booking-mode'
+import { creditBooksOriginalFirst, creditNoteNeedsJournalEntry, invoiceBookingMoment, issueBooksDocument } from '@/lib/bookkeeping/booking-mode'
 import { getDeductionShareBookedByPayout } from '@/lib/invoices/rot-rut-payout-recognition'
 import { itemHasAccrual } from '@/lib/bookkeeping/accruals/account-suggestions'
 import { explainVatTreatment, requiresSwedishVatAcknowledgement } from '@/lib/invoices/vat-rules'
@@ -722,6 +722,12 @@ export default function SendInvoiceDialog({
     : !shouldBookOnIssue && isRealInvoice
       ? t(isCreditNote ? 'explain_credit_cash' : deferBooking ? 'explain_deferred' : 'explain_cash')
       : null
+  // Why a kontantmetod company's invoice books now: an EU sale is booked at
+  // issue (customerInvoiceBookingMoment), so the preview needs a word.
+  const booksBeforePayment =
+    !isCreditNote &&
+    invoiceBookingMoment(companySettings) === 'payment' &&
+    issueBooksDocument(invoice, companySettings)
 
   // The footer's left (Stil v3): what the primary does, or why it failed.
   const footerError = submitError
@@ -986,6 +992,9 @@ export default function SendInvoiceDialog({
             )}
             {!showJournalPreview && explainText && (
               <p className="text-[13px] text-muted-foreground">{explainText}</p>
+            )}
+            {showJournalPreview && booksBeforePayment && (
+              <p className="text-[13px] text-muted-foreground">{t('explain_eu_sale_cash')}</p>
             )}
 
             <InvoicePartiesNotice

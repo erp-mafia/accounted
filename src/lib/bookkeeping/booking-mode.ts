@@ -6,8 +6,9 @@ import { supplierInvoiceReverseChargeKind } from './vat-entries'
  * a supplier invoice, sending a customer invoice) books it inline.
  *
  * Inline booking happens only under faktureringsmetoden (accrual) with
- * defer_invoice_booking off. Kontantmetoden companies never book at issue
- * (they book at payment), and deferred companies book via the explicit
+ * defer_invoice_booking off. Kontantmetoden companies book at payment (except
+ * an EU goods acquisition, supplierInvoiceBookingMoment, and an EU sale,
+ * customerInvoiceBookingMoment), and deferred companies book via the explicit
  * "Bokför" routes (POST /api/supplier-invoices/[id]/book,
  * POST /api/invoices/[id]/book) instead.
  *
@@ -34,15 +35,16 @@ export function booksInvoicesOnIssue(
  * verifikat. Only a faktura books at issue: a proforma, an offert and a
  * följesedel are marked sent without one in every accounting method. One rule
  * for the issue step and the send dialog that describes it beforehand, so the
- * dialog never promises a booking for a quote (crm#1202). Credit notes have
- * their own rule (creditNoteNeedsJournalEntry).
+ * dialog never promises a booking for a quote (crm#1202). A faktura books at
+ * the moment customerInvoiceBookingMoment gives it. Credit notes have their
+ * own rule (creditNoteNeedsJournalEntry).
  */
 export function issueBooksDocument(
-  document: { document_type?: string | null },
+  document: { document_type?: string | null; vat_treatment?: string | null },
   settings: Parameters<typeof booksInvoicesOnIssue>[0],
 ): boolean {
   const isRealInvoice = !document.document_type || document.document_type === 'invoice'
-  return isRealInvoice && booksInvoicesOnIssue(settings)
+  return isRealInvoice && customerInvoiceBookingMoment(invoiceBookingMoment(settings), document) === 'issue'
 }
 
 /**
@@ -62,6 +64,42 @@ export function invoiceBookingMoment(
 ): InvoiceBookingMoment {
   if (booksInvoicesOnIssue(settings)) return 'issue'
   return settings?.accounting_method === 'cash' ? 'payment' : 'manual'
+}
+
+/**
+ * When THIS customer invoice's own verifikat is posted, from the company's
+ * moment (invoiceBookingMoment): the same, except that a sale to a business
+ * in another EU country (vat_treatment 'reverse_charge': goods on 3108,
+ * ruta 35, services on 3308, ruta 39) is booked at issue under kontantmetoden
+ * too.
+ *
+ * Such a sale is reported in the period its invoice is issued, not the period
+ * it is paid in. ML 2023:200 7 kap. 29 § reports a leverans of goods to
+ * another EU country "för den redovisningsperiod då fakturan har utfärdats",
+ * 7 kap. 30 § a service that goes in the periodisk sammanställning for the
+ * period of its beskattningsgrundande händelse, and SFL 35 kap. 2 § puts the
+ * periodisk sammanställning in the same period. Neither depends on the
+ * method: Skatteverket, "Sälja varor till andra EU-länder": "Bestämmelserna
+ * gäller oavsett om du har bokslutsmetoden eller faktureringsmetoden som
+ * redovisningsmetod". Kontantmetoden (7 kap. 16 §) is a rule for utgående
+ * skatt, which these sales do not carry. For a service Skatteverket accepts
+ * the invoice date when the invoice follows the supply closely (Handledning
+ * för skatteförfarandet, avsnitt 35.2.2), the date faktureringsmetoden books
+ * on too.
+ *
+ * Booked at issue, the sale reaches rutor 35 and 39 and the sammanställning
+ * in the invoice's period, and the payment clears 1510: every payment,
+ * credit and cut-off door routes on invoices.journal_entry_id, as for an
+ * invoice the kontantmetod year-end carry links. BFL 5 kap. 2 § only allows a
+ * kontantmetod company to wait for the payment; it never requires it. The
+ * mirror of supplierInvoiceBookingMoment.
+ */
+export function customerInvoiceBookingMoment(
+  companyMoment: InvoiceBookingMoment,
+  invoice: { vat_treatment?: string | null },
+): InvoiceBookingMoment {
+  if (companyMoment === 'payment' && invoice.vat_treatment === 'reverse_charge') return 'issue'
+  return companyMoment
 }
 
 /**

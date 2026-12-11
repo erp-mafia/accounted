@@ -507,6 +507,46 @@ describe('issueAndBookInvoice', () => {
     expect(mockRecordManualInvoiceDelivery).toHaveBeenCalledTimes(1)
   })
 
+  it('marks a domestic sale sent WITHOUT booking under kontantmetoden: its payment books it', async () => {
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
+
+    const result = await issue(makeDraft({ vat_treatment: 'standard_25' }), {
+      ...settings,
+      accounting_method: 'cash',
+    } as CompanySettings)
+
+    expect(result).toEqual({ ok: true, journalEntryId: null, partialFailures: [] })
+    expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
+  })
+
+  // ML 2023:200 7 kap. 29-30 §§, SFL 35 kap. 2 §: an EU sale is reported for its
+  // invoice's period whatever the method, so kontantmetoden books it at issue too.
+  it('books an EU sale at issue under kontantmetoden and links it, so its payment clears 1510', async () => {
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
+    mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-eu' })
+    enqueue({ data: null, error: null }) // journal_entry_id link
+
+    const result = await issue(makeDraft({ vat_treatment: 'reverse_charge' }), {
+      ...settings,
+      accounting_method: 'cash',
+    } as CompanySettings)
+
+    expect(result).toEqual({ ok: true, journalEntryId: 'je-eu', partialFailures: [] })
+    expect(mockCreateInvoiceJournalEntry).toHaveBeenCalledWith(
+      mockSupabase,
+      'company-1',
+      'user-1',
+      expect.objectContaining({ id: 'inv-1', vat_treatment: 'reverse_charge' }),
+      'enskild_firma',
+      customer.name,
+      { posting: expect.any(Function) },
+    )
+    expect(findCalls('invoices', 'update')).toEqual([
+      [{ status: 'sent' }],
+      [{ journal_entry_id: 'je-eu' }],
+    ])
+  })
+
   it('surfaces PDF-archive failures as partial failures, not errors', async () => {
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
     mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-8' })

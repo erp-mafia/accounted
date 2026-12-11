@@ -825,7 +825,7 @@ import { storedLineValues } from '@/lib/bookkeeping/line-balance'
 import { getEmailService } from '@/lib/email/service'
 import { BULK_SEND_MAX_INVOICES, bulkSendIds } from '@/lib/invoices/bulk-send'
 import { bulkSendAmountSek } from '@/lib/invoices/bulk-send-price'
-import { booksInvoicesOnIssue } from '@/lib/bookkeeping/booking-mode'
+import { issueBooksDocument } from '@/lib/bookkeeping/booking-mode'
 import { hasCapability, capabilityBlockedError, capabilityBlockedRefusal } from '@/lib/entitlements/has-capability'
 import { CAPABILITY, MCP_TOOL_CAPABILITY_MAP } from '@/lib/entitlements/keys'
 import { freeEmailLimitRefusal } from '@/lib/usage/free-email'
@@ -13566,7 +13566,7 @@ export const tools: McpTool[] = [
     title: 'Bulk Send Invoices',
     // Search-only, as gnubok_bulk_book_invoices: the listed catalog is frozen.
     catalogVisibility: 'search',
-    description: `Stage emailing up to ${BULK_SEND_MAX_INVOICES} invoice drafts in one approval: each is numbered, issued, booked if the company books at issue, and emailed, in the order given, with its own result. Quotes and credit notes: gnubok_send_invoice. Tell the user a sent invoice is final.`,
+    description: `Stage emailing up to ${BULK_SEND_MAX_INVOICES} invoice drafts in one approval: each is numbered, issued, booked if it books at issue (kontantmetoden: an EU sale only), and emailed, in order, with its own result. Quotes and credit notes: gnubok_send_invoice. Tell the user a sent invoice is final.`,
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -13657,7 +13657,11 @@ export const tools: McpTool[] = [
         .select('accounting_method, defer_invoice_booking')
         .eq('company_id', companyId)
         .maybeSingle()
-      const willPost = booksInvoicesOnIssue(settings as Parameters<typeof booksInvoicesOnIssue>[0])
+      // Per draft, by the issue step's rule: under kontantmetoden only an EU
+      // sale books at issue (customerInvoiceBookingMoment).
+      const postsOnIssue = (invoice: Invoice): boolean =>
+        issueBooksDocument(invoice, settings as Parameters<typeof issueBooksDocument>[1])
+      const willPost = invoiceIds.some((invoiceId) => postsOnIssue(byId.get(invoiceId) as Invoice))
       const count = invoiceIds.length
       const what =
         count === 1
@@ -13691,6 +13695,7 @@ export const tools: McpTool[] = [
               invoice_date: invoice.invoice_date,
               total: invoice.total,
               currency: invoice.currency,
+              will_post_journal_entry: postsOnIssue(invoice),
             }
           }),
         },
