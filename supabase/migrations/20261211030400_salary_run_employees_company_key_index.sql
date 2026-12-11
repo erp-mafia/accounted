@@ -8,7 +8,10 @@
 -- since the table holds one row per employee and payroll run. lock_timeout
 -- limits the wait behind an open write to 5 s, not the build; past it the
 -- migration fails whole and is run again (IF NOT EXISTS).
-SELECT set_config('lock_timeout', '5s', true);
-
-CREATE UNIQUE INDEX IF NOT EXISTS salary_run_employees_id_company_id_key
-  ON public.salary_run_employees (id, company_id);
+DO $$
+BEGIN
+  PERFORM set_config('lock_timeout', '5s', true);
+  CREATE UNIQUE INDEX IF NOT EXISTS salary_run_employees_id_company_id_key
+    ON public.salary_run_employees (id, company_id);
+END;
+$$;
