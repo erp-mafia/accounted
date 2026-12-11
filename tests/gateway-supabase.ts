@@ -127,8 +127,8 @@ function operation(op: string, operand: string): (value: unknown) => Truth {
       if (operand === 'true' || operand === 'false') return (v) => v === (operand === 'true')
       break
     case 'in': {
-      const list = listOf(operand)
-      return (v) => (v == null ? null : list.includes(String(v)))
+      const list = new Set(listOf(operand))
+      return (v) => (v == null ? null : list.has(String(v)))
     }
     case 'eq':
       return (v) => (v == null ? null : String(v) === unquote(operand))
