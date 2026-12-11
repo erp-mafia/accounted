@@ -21,7 +21,12 @@
  *            signed again at Open Payments (a second authorisation answers
  *            FORMAT_ERROR): it is cancelled at the bank, its order claimed
  *            again, and a new payment created under a new idempotency key
- *            (recreateAfterExpiredSigning).
+ *            (recreateAfterExpiredSigning). Where that cannot be done (the bank
+ *            keeps the payment, or the earlier BankID never reached us) the
+ *            signing ends and is offered no more, and the person is told to
+ *            cancel the payment and pay again (PAYMENT_SIGNING_NOT_REPEATABLE).
+ *            The bank is asked nothing for it then, also by a page that still
+ *            offers it.
  *   second:  a bank that waits for another signatory and takes that signature
  *            through the API (second-signature.ts) gets it as a new
  *            authorisation on the same basket or payment, under the other
@@ -102,6 +107,9 @@ export interface SigningReturnOrigin {
   path?: string | null
 }
 
+/** A signing call that was refused. */
+type SigningRefusal = Extract<OperationOutcome<SigningView>, { ok: false }>
+
 const RETURN_ORIGIN_REQUIRED: OperationOutcome<never> = { ok: false, code: 'VALIDATION_ERROR', details: { field: 'return_origin', reason: 'required_for_redirect' } }
 
 export interface SigningView {
@@ -168,6 +176,24 @@ export const PERMANENT_SIGNING_FAILURES: ReadonlySet<string> = new Set([
   'AMOUNT_LIMITATION_CONTROL_FAILED',
   'SCA_REDIRECT_UNSUPPORTED',
 ])
+
+/**
+ * A payment the bank takes no more BankID on: the person is told to cancel it
+ * under Betalningar and pay again. Also detail.code of the event that ends
+ * its signing (endUnrepeatableSigning).
+ */
+const SIGNING_NOT_REPEATABLE = 'PAYMENT_SIGNING_NOT_REPEATABLE'
+
+/** detail.stage of the event a BankID start the bank refused leaves on its signing. */
+const START_REFUSED_STAGE = 'start'
+
+/**
+ * How long a BankID start may still be under way, or its BankID open, when
+ * nothing here says it is over: as long as a signing request may run (the
+ * signing routes' maxDuration), past the provider's own time-out and any
+ * BankID's life.
+ */
+const START_MAY_BE_OPEN_MS = 5 * 60_000
 
 const CLAIM_CODES: Record<string, string> = {
   not_found: 'PAYMENT_ORDER_NOT_FOUND',
@@ -704,7 +730,16 @@ async function beginSca(
     ctx.log.warn('payment signing did not start', { batchId: batch.id, code })
     if (error instanceof PaymentProviderError && error.outcomeUnknown) {
       // A BankID request may already be on the person's phone: nothing is
-      // undone, and the status poll reads what the bank decides.
+      // undone, and the status poll reads what the bank decides. When it began
+      // is kept: until it can no longer be open, its payments are not let go
+      // here (isReleasableUnsigned), also when another start ended the signing
+      // meanwhile, and no other start ends it (startMayBeOpen).
+      await writer
+        .from('payment_order_batches')
+        .update({ signing_started_at: new Date().toISOString() })
+        .eq('id', batch.id)
+        .eq('company_id', ctx.companyId)
+        .in('status', ['created', 'failed'])
       return { ok: false, code: 'PAYMENT_PROVIDER_UNAVAILABLE', details: { provider_code: code, outcome_unknown: true } }
     }
     const permanent = PERMANENT_SIGNING_FAILURES.has(code)
@@ -714,8 +749,26 @@ async function beginSca(
       await stopSigning(ctx, provider, party, current, code)
     }
     const answer = code === 'SCA_REDIRECT_UNSUPPORTED' ? 'PAYMENT_SIGNING_REDIRECT_UNSUPPORTED' : readFailure(error)
+    const refused = !permanent && !(error instanceof PaymentProviderError && error.retryable)
+    const authorisationExists = error instanceof PaymentProviderError && error.authorisationExists
+    // On the record that this start is over (startMayBeOpen); one refused because another was made says nothing of that one.
+    if (refused && !authorisationExists) {
+      await logPaymentOrderEvents(writer, [
+        { company_id: ctx.companyId, batch_id: batch.id, event_type: 'error', actor_user_id: ctx.userId, detail: { code, stage: START_REFUSED_STAGE } },
+      ], ctx.log)
+    }
     // signing_start_refused: the bank refused to start, nothing else moved (restart reads it to decide on a recreate).
-    return { ok: false, code: answer, details: { provider_code: code, http_status: httpStatusOf(error), signing_start_refused: !permanent && !(error instanceof PaymentProviderError && error.retryable) } }
+    // authorisation_exists: because it already has a signing of the payments, and starts no other (restart ends the signing then).
+    return {
+      ok: false,
+      code: answer,
+      details: {
+        provider_code: code,
+        http_status: httpStatusOf(error),
+        signing_start_refused: refused,
+        ...(authorisationExists ? { authorisation_exists: true } : {}),
+      },
+    }
   }
 
   const now = new Date().toISOString()
@@ -1125,11 +1178,7 @@ export async function startPaymentSigning(
  * same start. A released order leaves the signing: with none left in it, the
  * refusal stays as it was, and the same start may be tried again.
  */
-async function withSigningAsItStands(
-  ctx: OperationContext,
-  batchId: string,
-  refusal: Extract<OperationOutcome<SigningView>, { ok: false }>,
-): Promise<OperationOutcome<SigningView>> {
+async function withSigningAsItStands(ctx: OperationContext, batchId: string, refusal: SigningRefusal): Promise<SigningRefusal> {
   let loaded
   try {
     loaded = await loadBatch(createServiceClient(), ctx.companyId, batchId)
@@ -1185,6 +1234,12 @@ export async function restartPaymentSigning(
   if (orders.some(isCreateUnfinished)) return { ok: false, code: 'PAYMENT_ORDER_CREATE_IN_PROGRESS' }
   const waiting = orders.filter(isWaiting)
   if (waiting.length === 0) return { ok: false, code: 'PAYMENT_SIGNING_NOTHING_TO_SIGN' }
+  // A page that still offers a signing the bank takes no more BankID for gets
+  // the same answer again; the bank is asked nothing, above all no new basket
+  // over the payments.
+  if (batch.status === 'failed' && (await signingErrors(writer, batch)).some((e) => e.detail?.code === SIGNING_NOT_REPEATABLE)) {
+    return withSigningAsItStands(ctx, batch.id, { ok: false, code: SIGNING_NOT_REPEATABLE })
+  }
   // The month's cap, before the bank is asked anything. The payments of this
   // signing are counted once (they reached the bank this month already), so
   // signing what waits at the bank is refused only when the month is already
@@ -1271,10 +1326,73 @@ export async function restartPaymentSigning(
     next = withBasket.batch
   }
   const started = await beginSca(ctx, provider, party.ctx, next, plan.method, ret)
+  if (started.ok) return started
   // The payments had an authorisation before (this signing started once) and
   // the bank refuses to start another on them: they are recreated.
-  if (started.ok || !batch.provider_authorisation_id || !isStaleAuthorisationRefusal(started)) return started
-  return recreateAfterExpiredSigning(ctx, provider, party.ctx, next, plan.method, ret, started)
+  if (batch.provider_authorisation_id && isStaleAuthorisationRefusal(started)) {
+    return recreateAfterExpiredSigning(ctx, provider, party.ctx, next, plan.method, ret, started)
+  }
+  if (started.details?.authorisation_exists !== true) return started
+  // It refuses for one that is not made anew that way. While the start that
+  // made it may still be under way, or its BankID open, it is waited out.
+  if (await startMayBeOpen(writer, batch)) return { ...started, code: 'PAYMENT_ORDER_CREATE_IN_PROGRESS' }
+  return endUnrepeatableSigning(ctx, next, started)
+}
+
+/** The error events of a signing's history, newest first. */
+async function signingErrors(writer: SupabaseClient, batch: PaymentOrderBatchRow): Promise<Array<{ occurred_at: string; detail: { code?: unknown; stage?: unknown } | null }>> {
+  const { data, error } = await writer
+    .from('payment_order_events')
+    .select('occurred_at, detail')
+    .eq('company_id', batch.company_id)
+    .eq('batch_id', batch.id)
+    .eq('event_type', 'error')
+    .order('occurred_at', { ascending: false })
+    .limit(200)
+  if (error) throw error
+  return (data ?? []) as Array<{ occurred_at: string; detail: { code?: unknown; stage?: unknown } | null }>
+}
+
+/**
+ * Whether a BankID start of this signing may still be under way, or its
+ * BankID open: the signing was claimed, or a start whose answer was lost
+ * began (signing_started_at), less than START_MAY_BE_OPEN_MS ago, and the
+ * bank has refused no start of it since.
+ */
+async function startMayBeOpen(writer: SupabaseClient, batch: PaymentOrderBatchRow): Promise<boolean> {
+  const began = Math.max(Date.parse(batch.created_at), batch.signing_started_at ? Date.parse(batch.signing_started_at) : 0)
+  if (Date.now() - began >= START_MAY_BE_OPEN_MS) return false
+  return !(await signingErrors(writer, batch)).some((e) => e.detail?.stage === START_REFUSED_STAGE && Date.parse(e.occurred_at) >= began)
+}
+
+/**
+ * The bank already has an authorisation of the signing's payments and starts
+ * no other, and they are not recreated: no id of it was ever held here (the
+ * start that made it failed at the bank, or its answer was lost). Every
+ * start of this signing is refused the same way from now on, so it ends as a
+ * stopped one: it is not offered to be signed again (isSignableAgain), and
+ * Betalningar asks the person to cancel its payments and pay again
+ * (isKeptInStoppedSigning). Nothing is asked of the bank: the payments stay
+ * there unsigned, which it never pays, until a person cancels them. A
+ * signing another request moved on meanwhile (its BankID is open) is left
+ * alone, with the bank's refusal as it was.
+ */
+async function endUnrepeatableSigning(ctx: OperationContext, batch: PaymentOrderBatchRow, refusal: SigningRefusal): Promise<SigningRefusal> {
+  const writer = createServiceClient()
+  const { data: ended, error } = await writer
+    .from('payment_order_batches')
+    .update({ status: 'failed' })
+    .eq('id', batch.id)
+    .eq('company_id', ctx.companyId)
+    .in('status', ['created', 'failed'])
+    .select('id')
+  // Not ended, it is offered once more and ends then; what the person is told holds either way.
+  if (error) ctx.log.error('a signing the bank takes no BankID on could not be ended', error, { batchId: batch.id })
+  else if ((ended ?? []).length === 0) return refusal
+  await logPaymentOrderEvents(writer, [
+    { company_id: ctx.companyId, batch_id: batch.id, event_type: 'error', actor_user_id: ctx.userId, detail: { code: SIGNING_NOT_REPEATABLE, stage: 'restart', provider_code: refusal.details?.provider_code ?? null } },
+  ], ctx.log)
+  return withSigningAsItStands(ctx, batch.id, { ...refusal, code: SIGNING_NOT_REPEATABLE })
 }
 
 /**
@@ -1299,9 +1417,10 @@ function isStaleAuthorisationRefusal(outcome: OperationOutcome<SigningView>): bo
  * released orders are claimed again under a new signing, and new payments
  * are created for them under new idempotency keys (createAttempts) and
  * signed. A cancel the bank does not confirm holds its order for a person,
- * as today; nothing is then recreated, and the person sees the refusal. The
- * recreate is on the record: one event per order in the new signing, naming
- * the previous signing and payment.
+ * as today; nothing is then recreated, and the person sees the refusal,
+ * which says to cancel the payment and pay again (SIGNING_NOT_REPEATABLE).
+ * The recreate is on the record: one event per order in the new signing,
+ * naming the previous signing and payment.
  */
 async function recreateAfterExpiredSigning(
   ctx: OperationContext,
@@ -1310,14 +1429,16 @@ async function recreateAfterExpiredSigning(
   expired: PaymentOrderBatchRow,
   method: SigningMethod,
   ret: SigningReturnOrigin | null,
-  refusal: OperationOutcome<SigningView>,
+  refusal: SigningRefusal,
 ): Promise<OperationOutcome<SigningView>> {
-  const providerCode = !refusal.ok ? refusal.details?.provider_code : null
+  const providerCode = refusal.details?.provider_code
   ctx.log.warn('bank refused a new authorisation on signed-before payments; recreating them', { batchId: expired.id, code: providerCode })
   const stopped = await stopSigning(ctx, provider, party, expired, 'SIGNING_EXPIRED')
   if (stopped.kept.length > 0 || stopped.released.length === 0) {
     // The bank did not confirm every cancel: those orders wait for a person, nothing new is made.
-    return refusal.ok ? refusal : { ...refusal, details: { ...(refusal.details ?? {}), held_for_person: stopped.kept, recreated: false } }
+    // The signing is over, so the answer carries it: the screen says so instead of offering it again.
+    const code = stopped.kept.length > 0 && isStaleAuthorisationRefusal(refusal) ? SIGNING_NOT_REPEATABLE : refusal.code
+    return withSigningAsItStands(ctx, expired.id, { ...refusal, code, details: { ...(refusal.details ?? {}), held_for_person: stopped.kept, recreated: false } })
   }
 
   const writer = createServiceClient()

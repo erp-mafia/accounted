@@ -27,9 +27,9 @@ const PrepareSchema = z.object({
  * ?salary_run_id=... one salary run's payments.
  * bank_confirming: signed, and the bank has not confirmed the payment yet.
  * sign_again: unsigned at the bank in a signing nobody is in (isSignableAgain).
- * signing_stopped: unsigned at the bank in a signing that stopped, kept there
- * because the bank did not confirm its cancel: not on its way, a person
- * cancels it (isKeptInStoppedSigning).
+ * signing_stopped: unsigned at the bank in a signing that stopped (the bank
+ * did not confirm its cancel, or takes no more BankID on it): not on its way,
+ * a person cancels it (isKeptInStoppedSigning).
  * sign_second: the bank waits for another signatory and takes that signature
  * through the API, so they sign here: decided per signing, as Kontrasignera
  * signs the whole basket (second-signature.ts).

@@ -14926,6 +14926,15 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Det finns inga betalningar kvar att signera i den här signeringen.',
     message_en: 'There are no payments left to sign in this signing.',
   },
+  // The bank takes no more BankID on a payment it holds unsigned
+  // (restartPaymentSigning in lib/payments/orders/signing.ts): a person
+  // cancels it and pays again. The words are the page's own (payments_page
+  // cancel_one, title).
+  PAYMENT_SIGNING_NOT_REPEATABLE: {
+    httpStatus: 409,
+    message_sv: 'Betalningen kan inte signeras igen, och utan signering betalar banken inget. Gå till Betalningar, klicka på Avbryt vid betalningen och gör sedan en ny betalning.',
+    message_en: 'The payment cannot be signed again, and without a signature the bank pays nothing. Go to Payments, click Cancel next to the payment, then make a new payment.',
+  },
   // The bank waits for another signatory (startSecondSignature in
   // lib/payments/orders/signing.ts): the number given is the one the first
   // signature was made with.
@@ -15506,6 +15515,12 @@ const PAYMENT_SIGNING_LINKS: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Betalningarna har ändrats sedan länken skickades, så inget signerades. Be den som skickade länken om en ny.',
     message_en: 'The payments changed after the link was sent, so nothing was signed. Ask the sender for a new link.',
+  },
+  // PAYMENT_SIGNING_NOT_REPEATABLE for the signer on the link, who has no login and no Betalningar.
+  PAYMENT_SIGNING_LINK_NOT_REPEATABLE: {
+    httpStatus: 409,
+    message_sv: 'Betalningen kan inte signeras igen, och utan signering betalar banken inget. Be den som skickade länken att avbryta betalningen och göra en ny.',
+    message_en: 'The payment cannot be signed again, and without a signature the bank pays nothing. Ask the sender of the link to cancel the payment and make a new one.',
   },
   PAYMENT_SIGNING_LINK_NOT_FOUND: {
     httpStatus: 404,

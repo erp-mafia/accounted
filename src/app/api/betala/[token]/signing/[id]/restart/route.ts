@@ -24,7 +24,9 @@ const RestartSchema = z.object({
  * restartPaymentSigning as the session restart (which re-reads each payment
  * at the bank and re-checks every invoice under lock). Only the link's own
  * signing; the typed personnummer is required. The signing may move to a new
- * batch over the same payments: the link follows it.
+ * batch over the same payments: the link follows it. A payment that cannot be
+ * signed again is answered for the signer here, who has no Betalningar to
+ * cancel it on (PAYMENT_SIGNING_LINK_NOT_REPEATABLE).
  */
 export const POST = withSigningLinkToken<{ token: string; id: string }>('payment_signing.restart', { stage: 'open' }, async (request, { link, service, op, log, requestId, signer, signerRequired, returnPath }, { id }) => {
   if (!isUuid(id) || !(await signingBelongsToLink(service, link, id))) return sessionFailureResponse({ ok: false, code: 'NOT_FOUND' }, log, requestId)
@@ -39,7 +41,10 @@ export const POST = withSigningLinkToken<{ token: string; id: string }>('payment
     returnOrigin: await resolveRequestAppOrigin(request, { onLookupFailure: 'canonical' }),
     returnPath,
   })
-  if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
+  if (!outcome.ok) {
+    const code = outcome.code === 'PAYMENT_SIGNING_NOT_REPEATABLE' ? 'PAYMENT_SIGNING_LINK_NOT_REPEATABLE' : outcome.code
+    return sessionFailureResponse({ ...outcome, code }, log, requestId)
+  }
   if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
   if (outcome.data.batch_id !== link.batch_id) {
     await recordSigningLinkBatch(service, link.id, outcome.data.batch_id).catch((error) =>
