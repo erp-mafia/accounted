@@ -341,6 +341,8 @@ describe('document_backfill_candidates reads each check once per call (202611230
   async function seed(client: PoolClient): Promise<string[]> {
     const base = Date.now() + 2 * 86_400_000
     const mine: string[] = []
+    // A document goes on its own company's voucher (20261211063050): off here, for the documents below that are not.
+    await client.query('ALTER TABLE public.document_attachments DISABLE TRIGGER document_attachments_same_company')
     const doc = async (p: Company & { mime?: string | null; entryId?: string; readAt?: string | null; retryAfter?: string }) => {
       const id = randomUUID()
       await client.query(
@@ -386,7 +388,7 @@ describe('document_backfill_candidates reads each check once per call (202611230
       await job(open.companyId, otherStep, { kind: 'classify', status: 'queued' })
       const heldOnLocked = await doc({ ...locked, entryId: lockedEntry })
       await job(locked.companyId, heldOnLocked, { status: 'queued' })
-      // On another company's voucher: nothing in the schema forbids the link, so the period test still reads it.
+      // Not on a voucher of their own: the period test reads the period of the voucher they are on.
       await doc({ ...open, entryId: lockedEntry })
       await doc({ ...open, entryId: closedEntry })
       await doc({ ...locked, entryId: openEntry })
