@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { VAXA_STOD_AGI_FIELDS_RETIRED_FROM } from '../vaxa-stod'
+import { AGI_TEXT50_MAX, AGI_TEXT50_PATTERN } from './workplace'
 
 /**
  * Zod schemas for Skatteverket AGI pre-flight kontrollera endpoints.
@@ -38,6 +39,10 @@ const REDOVISNINGSPERIOD = z
 const AMOUNT = z.number().int().nonnegative().max(9_999_999_999)
 
 const SPEC_NUMBER = z.number().int().min(1).max(999_999_999)
+
+// TEXT50 (arbetsgivardeklaration_component_1.1.xsd): 1 to 50 characters, not
+// only spaces, no < or >.
+const TEXT50 = z.string().trim().min(1).max(AGI_TEXT50_MAX).regex(AGI_TEXT50_PATTERN)
 
 export const AGIKontrolleraHUSchema = z
   .object({
@@ -91,6 +96,12 @@ export const AGIKontrolleraIUSchema = z
     bostadsformanSmahusEjUlagSA: z.boolean().optional(),  // FK137
     bostadsformanEjSmahusEjUlagSA: z.boolean().optional(),// FK138
 
+    // Where the employee works (lib/salary/agi/workplace.ts); JSON names per
+    // Tjänstebeskrivning Arbetsgivardeklaration inlämning, bilaga A.
+    arbetsplatsensGatuadress: TEXT50.optional(),                 // FK245
+    arbetsplatsensOrt: TEXT50.optional(),                        // FK246
+    arbetsstallenummer: z.number().int().min(0).max(99999).optional(), // FK060
+
     // Flags
     formanHarJusterats: z.boolean().optional(),  // FK048
     forstaAnstalld: z.boolean().optional(),      // FK062, last valid period 202512
@@ -98,6 +109,11 @@ export const AGIKontrolleraIUSchema = z
     borttag: z.boolean().optional(),             // FK205
   })
   .strict()
+  // Kontroller S_186 and S_187: the street and ort of the arbetsplats together.
+  .refine((iu) => (iu.arbetsplatsensGatuadress === undefined) === (iu.arbetsplatsensOrt === undefined), {
+    message: 'Arbetsplatsens gatuadress (FK245) och ort (FK246) anges tillsammans (kontroll S_186, S_187).',
+    path: ['arbetsplatsensOrt'],
+  })
   .refine(
     (iu) => !(iu.forstaAnstalld === true && iu.vaxaStod === true),
     {

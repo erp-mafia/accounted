@@ -23739,14 +23739,27 @@ export const tools: McpTool[] = [
     async execute(args, companyId, _userId, supabase) {
       const employeeId = args.employee_id as string
       if (!employeeId) throw badArgument('employee_id', 'employee_id is required')
-      const { data: e, error } = await supabase
+      let read = await supabase
         .from('employees')
         .select(
-          'id, first_name, last_name, personnummer, employee_number, employment_type, personnel_category, employment_start, employment_end, employment_degree, hours_per_week, workdays_per_week, salary_type, monthly_salary, hourly_rate, tax_table_number, tax_column, tax_municipality, is_sidoinkomst, f_skatt_status, f_skatt_verified_at, jamkning_percentage, jamkning_valid_from, jamkning_valid_to, extra_tax_amount, extra_tax_percentage, clearing_number, bank_account_number, vacation_rule, vacation_days_per_year, vacation_days_saved, semestertillagg_rate, vacation_pay_rate, vaxa_stod_eligible, vaxa_stod_start, vaxa_stod_end, email, phone, address_line1, postal_code, city, default_dimensions, is_active, fora_fok_id, fora_fok_start_date',
+          'id, first_name, last_name, personnummer, employee_number, employment_type, personnel_category, employment_start, employment_end, employment_degree, hours_per_week, workdays_per_week, salary_type, monthly_salary, hourly_rate, tax_table_number, tax_column, tax_municipality, is_sidoinkomst, f_skatt_status, f_skatt_verified_at, jamkning_percentage, jamkning_valid_from, jamkning_valid_to, extra_tax_amount, extra_tax_percentage, clearing_number, bank_account_number, vacation_rule, vacation_days_per_year, vacation_days_saved, semestertillagg_rate, vacation_pay_rate, vaxa_stod_eligible, vaxa_stod_start, vaxa_stod_end, email, phone, address_line1, postal_code, city, default_dimensions, is_active, fora_fok_id, fora_fok_start_date, workplace_street, workplace_city, workplace_several, arbetsstallenummer',
         )
         .eq('id', employeeId)
         .eq('company_id', companyId)
         .maybeSingle()
+      // Before the workplace columns' migration (20261211104417, 42703): the
+      // employee without them, read as nothing stated.
+      if ((read.error as { code?: string } | null)?.code === '42703') {
+        read = await supabase
+          .from('employees')
+          .select(
+            'id, first_name, last_name, personnummer, employee_number, employment_type, personnel_category, employment_start, employment_end, employment_degree, hours_per_week, workdays_per_week, salary_type, monthly_salary, hourly_rate, tax_table_number, tax_column, tax_municipality, is_sidoinkomst, f_skatt_status, f_skatt_verified_at, jamkning_percentage, jamkning_valid_from, jamkning_valid_to, extra_tax_amount, extra_tax_percentage, clearing_number, bank_account_number, vacation_rule, vacation_days_per_year, vacation_days_saved, semestertillagg_rate, vacation_pay_rate, vaxa_stod_eligible, vaxa_stod_start, vaxa_stod_end, email, phone, address_line1, postal_code, city, default_dimensions, is_active, fora_fok_id, fora_fok_start_date',
+          )
+          .eq('id', employeeId)
+          .eq('company_id', companyId)
+          .maybeSingle()
+      }
+      const { data: e, error } = read
       if (error) throw dbError(error)
       if (!e) throw codedRefusal('EMPLOYEE_NOT_FOUND', 'Employee not found')
       // LLM context is a leak surface: personnummer is ALWAYS masked on MCP,
@@ -23767,6 +23780,11 @@ export const tools: McpTool[] = [
           employment_degree: e.employment_degree,
           hours_per_week: e.hours_per_week,
           workdays_per_week: e.workdays_per_week,
+          // Where the employee works, for the AGI (fält 245, 246, 060).
+          workplace_street: e.workplace_street ?? null,
+          workplace_city: e.workplace_city ?? null,
+          workplace_several: e.workplace_several ?? false,
+          arbetsstallenummer: e.arbetsstallenummer ?? null,
         },
         pay: {
           salary_type: e.salary_type,

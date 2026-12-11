@@ -154,7 +154,11 @@ Request body:
   jamkning_valid_to?: string | null,
   extra_tax_amount?: number | null,
   extra_tax_percentage?: number | null,
-  default_dimensions?: Record<string, string>
+  default_dimensions?: Record<string, string>,
+  workplace_street?: string,
+  workplace_city?: string,
+  workplace_several?: boolean,
+  arbetsstallenummer?: number
 }
 ```
 
@@ -431,6 +435,10 @@ Request body:
   extra_tax_amount?: number | null,
   extra_tax_percentage?: number | null,
   default_dimensions?: Record<string, string>,
+  workplace_street?: string | null,
+  workplace_city?: string | null,
+  workplace_several?: boolean,
+  arbetsstallenummer?: number | null,
   is_active?: boolean,
   sammaloneregeln_kollektivavtal_confirmed?: boolean
 }

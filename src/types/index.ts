@@ -5604,6 +5604,16 @@ export interface Employee {
    * app, a PAXml anstid) names the employee by; unique per company whatever
    * its case (migration 20261211100000). Null when none is set. */
   employee_number?: string | null
+  /**
+   * Where the employee works, for the arbetsgivardeklaration (fält 245, 246
+   * and 060; lib/salary/agi/workplace.ts, migration 20261211104417): the one
+   * tjänsteställe's street and ort together, or workplace_several; neither is
+   * not answered. Absent before the migration.
+   */
+  workplace_street?: string | null
+  workplace_city?: string | null
+  workplace_several?: boolean
+  arbetsstallenummer?: number | null
   employment_type: EmploymentType
   // Which BAS wage series the employee books on (employment_type 'employee'
   // only): arbetare 70xx, tjänstemän 72xx. lib/salary/account-mapping.ts.
