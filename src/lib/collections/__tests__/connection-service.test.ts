@@ -7,6 +7,7 @@ import {
   FAKE_COLLECTIONS_FEATURES,
   FAKE_PROVIDER_PROFILE,
 } from '../adapters/fake'
+import { eventBus } from '@/lib/events/bus'
 import type { CatalogueCapabilityEntry } from '../catalogue'
 import { isLostApplication, LOST_APPLICATION_AFTER_MS } from '../connection'
 import {
@@ -473,7 +474,10 @@ describe('ending a connection', () => {
       { id: 'batch-1', company_id: COMPANY_ID, operation_type: 'collections_daily_batch', status: 'pending' },
       { id: 'other-1', company_id: COMPANY_ID, operation_type: 'create_invoice', status: 'pending' },
     ])
+    const rejected: unknown[] = []
+    const off = eventBus.on('pending_operation.rejected', (payload) => void rejected.push(payload))
     const ended = await endConnection(deps(), 'disconnect')
+    off()
     expect(ended.state).toBe('disconnected')
     expect(disconnect).toHaveBeenCalledTimes(1)
     // It can no longer be approved, so it is withdrawn rather than left in Att göra.
@@ -481,6 +485,11 @@ describe('ending a connection', () => {
       expect.objectContaining({ id: 'batch-1', status: 'rejected', result_data: { auto_rejected: true, reason: 'connection_ended' } }),
       expect.objectContaining({ id: 'other-1', status: 'pending' }),
     ])
+    // Withdrawn, not a commit that was refused: nobody approved it.
+    expect(rejected).toEqual([
+      expect.objectContaining({ operationId: 'batch-1', taskState: 'cancelled', rejectionCategory: 'superseded', userId: ADMIN_ID }),
+    ])
+    expect(db.rows('pending_operations')[0]).toMatchObject({ rejection_category: 'superseded' })
   })
 
   it('cancels locally when this installation can no longer reach the provider, but never disconnects blind', async () => {

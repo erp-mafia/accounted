@@ -252,17 +252,13 @@ describe('POST /api/v1/webhook-deliveries/:id/retry', () => {
     expect(body.error.details.required_scope).toBe('payroll:read')
   })
 
-  it('requires agent:read for company_question.* retries, as create does', async () => {
+  it.each([
+    ['company_question.answered', 'agent:read'],
+    ['pending_operation.approved', 'pending_operations:read'],
+  ])('requires the scope create does to retry %s: %s', async (eventType, scope) => {
     // The default key holds webhooks:manage only.
     const mock = createTableMockSupabase({
-      webhook_deliveries: {
-        data: {
-          ...DEAD_DELIVERY,
-          event_type: 'company_question.answered',
-          payload: { questionId: 'q-1', status: 'answered', answeredVia: 'app', answeredAt: '2026-11-19T09:00:00.000Z' },
-        },
-        error: null,
-      },
+      webhook_deliveries: { data: { ...DEAD_DELIVERY, event_type: eventType }, error: null },
       company_members: { data: { company_id: COMPANY_ID }, error: null },
     })
     mockServiceClient.mockReturnValue(mock.supabase)
@@ -277,7 +273,7 @@ describe('POST /api/v1/webhook-deliveries/:id/retry', () => {
     expect(res.status).toBe(403)
     const body = await res.json()
     expect(body.error.code).toBe('INSUFFICIENT_SCOPE')
-    expect(body.error.details.required_scope).toBe('agent:read')
+    expect(body.error.details.required_scope).toBe(scope)
     expect(mock.findCalls('webhook_deliveries', 'insert')).toEqual([])
   })
 

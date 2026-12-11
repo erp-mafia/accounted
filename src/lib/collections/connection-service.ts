@@ -13,6 +13,7 @@ import { normalizeOrgNumber } from '@/lib/invariants/org-number'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
+import { emitProposalsResolved } from '@/lib/pending-operations/events'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import type { EntityType } from '@/types'
 import {
@@ -669,13 +670,25 @@ export async function refreshRow(deps: ConnectionServiceDeps, row: CollectionCon
  * that can no longer be approved never lingers in Att göra.
  */
 async function rejectPendingBatch(deps: ConnectionServiceDeps, now: Date, reason: 'ladder_off' | 'connection_ended'): Promise<void> {
-  const { error } = await deps.db
+  const { data, error } = await deps.db
     .from('pending_operations')
-    .update({ status: 'rejected', resolved_at: now.toISOString(), result_data: { auto_rejected: true, reason } })
+    .update({
+      status: 'rejected',
+      resolved_at: now.toISOString(),
+      // Nobody approved it: without a category an auto-reject reads as a refused commit (task-state.ts).
+      rejection_category: 'superseded',
+      result_data: { auto_rejected: true, reason },
+    })
     .eq('company_id', deps.companyId)
     .eq('operation_type', COLLECTIONS_BATCH_TYPE)
     .eq('status', 'pending')
+    .select('id, company_id, user_id, operation_type, risk_level, actor_type, actor_id')
   if (error) throw new Error(`collections batch withdrawal failed: ${error.message}`)
+  await emitProposalsResolved(
+    data,
+    { status: 'rejected', resolved_at: now.toISOString(), rejection_category: 'superseded' },
+    deps.actor?.userId,
+  )
 }
 
 // ---------------------------------------------------------------------------

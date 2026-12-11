@@ -197,10 +197,11 @@ export async function GET(request: Request) {
   let keyCompanyId: string | null = null
   let keyMode: ApiKeyMode = 'live'
   // The scoped event families (SCOPED_EVENT_FAMILIES: payroll:read for
-  // salary_run.* and agi.*, agent:read for company_question.*) need their
-  // scope on an API key, the same gate webhook registration applies: the pull
-  // feed must never hand out what the push surface withholds. A session user
-  // reads them as in the app.
+  // salary_run.* and agi.*, agent:read for company_question.*,
+  // pending_operations:read for pending_operation.*) need their scope on an
+  // API key, the same gate webhook registration applies: the pull feed must
+  // never hand out what the push surface withholds. A session user reads them
+  // as in the app.
   let holdsFamilyScope: (scope: ScopedEventFamily['scope']) => boolean = () => true
 
   const token = extractBearerToken(request)

@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { emitProposalsResolved } from './events'
 
 /**
  * What the daily batches share: the collections batch
@@ -45,8 +46,9 @@ export async function expireStaleDailyBatches(
     .eq('status', 'pending')
     .lt('created_at', cutoff)
   if (companyId !== null) query = query.eq('company_id', companyId)
-  const { data, error } = await query.select('id')
+  const { data, error } = await query.select('id, company_id, user_id, operation_type, risk_level, actor_type, actor_id')
   if (error) throw new Error(`${operationType} expiry failed: ${error.message}`)
+  await emitProposalsResolved(data, { status: 'rejected', resolved_at: now.toISOString(), rejection_category: 'expired' })
   return (data ?? []).length
 }
 

@@ -103,7 +103,7 @@ Example response `200`:
 
 Returns one pending operation: what approving it will do (`preview`), its `status` and `task_state` (working, completed, failed, cancelled) and, once resolved, its `result` (the committed ids, or why it was not done). completed, failed and cancelled never change again.
 
-**Use when:** You staged a write with `?stage=true` (or an agent staged one) and wait for a person or your attest flow to decide it: poll until task_state is completed, failed or cancelled.
+**Use when:** You staged a write with `?stage=true` (or an agent staged one) and wait for a person or your attest flow to decide it: poll until task_state is completed, failed or cancelled. Instead of polling, subscribe a webhook to the pending_operation.* events (POST /webhooks).
 **Do not use for:** Scanning the approval queue (GET /pending-operations).
 
 **Pitfalls:**

@@ -63,6 +63,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger, type Logger } from '@/lib/logger'
 import { readStagedPairsLinked, stagedMatchPairs } from '@/lib/reconciliation/approval-batch'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { emitProposalsResolved } from './events'
 
 /**
  * Minutes a row may sit in 'committing' before the sweep considers it stuck.
@@ -365,7 +366,7 @@ export async function recoverStuckCommittingOperations(
       .update(update)
       .eq('id', row.id)
       .eq('status', 'committing')
-      .select('id')
+      .select('id, company_id, user_id, operation_type, risk_level, actor_type, actor_id')
       .maybeSingle()
 
     if (updateError) {
@@ -386,6 +387,7 @@ export async function recoverStuckCommittingOperations(
     const line = { ...baseCtx, outcome: update.status, evidence: evidenceLabel(evidence) }
     if (update.status === 'committed') log.warn('pending_op_recovery', line)
     else log.error('pending_op_recovery', line)
+    await emitProposalsResolved([updated], update)
   }
 
   return summary

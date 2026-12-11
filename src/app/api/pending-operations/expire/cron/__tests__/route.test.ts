@@ -73,6 +73,7 @@ vi.mock('@/lib/supabase/server', () => ({
 
 import { GET } from '../route'
 import { verifyCronSecret } from '@/lib/auth/cron'
+import { eventBus } from '@/lib/events/bus'
 import { createServiceClient } from '@/lib/supabase/server'
 import { recoverStuckCommittingOperations } from '@/lib/pending-operations/recover-stuck-committing'
 import { createCronRequest } from '@/tests/helpers'
@@ -124,6 +125,25 @@ describe('GET /api/pending-operations/expire/cron', () => {
     // .select() must be chained: without it PostgREST returns no rows and
     // the endpoint would permanently report expired: 0.
     expect(call.filters.some((f) => f.method === 'select')).toBe(true)
+  })
+
+  it('sends pending_operation.rejected for each expired proposal, and an event that fails never fails the run', async () => {
+    updateResults = [{ data: [{ id: 'op-1', company_id: 'c-1', user_id: 'u-1' }, { id: 'op-2', company_id: 'c-2', user_id: 'u-2' }], error: null }]
+    const emit = vi.spyOn(eventBus, 'emit').mockRejectedValueOnce(new Error('down'))
+
+    const response = await GET(createCronRequest('/api/pending-operations/expire/cron'))
+
+    expect(await response.json()).toMatchObject({ success: true, expired: 2 })
+    expect(emit.mock.calls.map(([event]) => event)).toEqual(
+      [
+        ['op-1', 'c-1', 'u-1'],
+        ['op-2', 'c-2', 'u-2'],
+      ].map(([operationId, companyId, userId]) => ({
+        type: 'pending_operation.rejected',
+        payload: expect.objectContaining({ operationId, companyId, userId, status: 'rejected', taskState: 'cancelled', rejectionCategory: 'expired' }),
+      })),
+    )
+    emit.mockRestore()
   })
 
   it('reports zero when no rows are stale', async () => {

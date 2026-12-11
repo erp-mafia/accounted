@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase, makeCompanySettings, makeCustomer, makeInvoice, type TableMockResolver } from '@/tests/helpers'
 import type { BankCheckResult } from '@/lib/collections/bank-check'
+import { eventBus } from '@/lib/events/bus'
 import { runWithTrace } from '@/lib/observability/trace-context-node'
 import type { ReminderContext } from '../facts'
 import type { ReminderHistoryEntry, ReminderInvoiceFacts } from '../policy'
@@ -241,15 +242,25 @@ describe('stageReminderBatch: a reminder nobody knows went out', () => {
   })
 
   it('replaces a waiting batch that only lists with a batch that has reminders', async () => {
+    const sent: Array<[string, string]> = []
+    const off = [
+      eventBus.on('pending_operation.created', (p) => void sent.push(['created', p.operationId])),
+      eventBus.on('pending_operation.rejected', (p) => void sent.push([`rejected: ${p.rejectionCategory}`, p.operationId])),
+    ]
     const mock = world({
       pending_operations: (calls) => {
         if (calls.some((c) => c.method === 'insert')) return { data: { id: 'op-new' } }
-        if (calls.some((c) => c.method === 'update')) return { data: null }
+        if (calls.some((c) => c.method === 'update')) return { data: [{ id: 'op-list' }] }
         if (calls.some((c) => c.method === 'in')) return { data: [{ id: 'op-list', status: 'pending', item_count: 0 }] }
         return { data: [{ params: { batch_date: '2026-12-16' } }] }
       },
     })
     expect(await stage(mock)).toEqual({ status: 'staged', operationId: 'op-new', items: 2, excluded: 2, sent: 0 })
+    off.forEach((unsubscribe) => unsubscribe())
+    expect(sent).toEqual([
+      ['rejected: superseded', 'op-list'],
+      ['created', 'op-new'],
+    ])
     expect(mock.payloads('pending_operations', 'update')).toEqual([
       expect.objectContaining({ status: 'rejected', rejection_category: 'superseded', result_data: { auto_rejected: true, reason: 'superseded' } }),
     ])
@@ -404,8 +415,12 @@ describe('runReminderBatchCron', () => {
         return { data: pending }
       },
     })
+    const rejected: string[] = []
+    const off = eventBus.on('pending_operation.rejected', (p) => void rejected.push(p.operationId))
     const summary = await runReminderBatchCron({ db: mock.supabase as unknown as SupabaseClient, now: () => NOW, sendingEnabled: true })
+    off()
     expect(summary).toMatchObject({ withdrawn: 250, companies: 0 })
+    expect(rejected.sort()).toEqual(pending.map(({ id }) => id).sort())
     expect(mock.findCalls('company_settings', 'in').map(([, values]) => (values as string[]).length)).toEqual([200, 50])
     expect(mock.payloads('pending_operations', 'update')).toContainEqual(
       expect.objectContaining({ status: 'rejected', rejection_category: 'superseded', result_data: { auto_rejected: true, reason: 'reminders_off' } }),

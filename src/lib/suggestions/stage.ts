@@ -15,6 +15,7 @@
  * exception: the suggestion is staged again without it, with its Swedish
  * title only.
  */
+import { emitProposalsCreated } from '@/lib/pending-operations/events'
 import { stagedRiskLevel } from '@/lib/pending-operations/stage'
 import { assertNoPlaintextPersonnummer } from '@/lib/pending-operations/staging-pii-guard'
 import type { DetectorContext, SuggestionProposal } from './types'
@@ -97,6 +98,19 @@ export async function stageSuggestion(
     const result = (data ?? {}) as StageRpcResult
     if (result.staged && result.suggestion_id && result.pending_operation_id) {
       ctx.log.info('suggestion staged', { companyId: ctx.companyId, detector: detectorId, key: proposal.key })
+      // The row as the function inserted it: it answers the id alone, so created_at is this call's time.
+      await emitProposalsCreated([
+        {
+          id: result.pending_operation_id,
+          company_id: ctx.companyId,
+          user_id: ctx.userId,
+          operation_type: proposal.operationType,
+          risk_level: args.p_risk_level,
+          actor_type: 'system',
+          actor_id: null,
+          created_at: new Date().toISOString(),
+        },
+      ])
       return { staged: true, suggestionId: result.suggestion_id, pendingOperationId: result.pending_operation_id }
     }
     const reason = result.reason === 'open' || result.reason === 'snoozed' || result.reason === 'declined' ? result.reason : 'failed'

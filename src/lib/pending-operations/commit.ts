@@ -85,6 +85,7 @@ import { runInOperationCommit } from './commit-scope'
 import { recordOperationDecision } from '@/lib/suggestion-log/operation'
 import type { ApprovalDoor } from '@/lib/suggestion-log/approval-door'
 import { APPROVER_KEY, approverRecord } from './approver'
+import { emitProposalsResolved } from './events'
 import {
   correctionBusinessEvents,
   manualVoucherBusinessEvent,
@@ -7551,14 +7552,18 @@ async function commitPendingOperationInner(
     // FIRST: a wrapped recoverable cause must NOT release the claim back to
     // 'pending' (the side-effect already exists).
     if (err instanceof PartialCommitError) {
-      await supabase
+      const resolvedAt = new Date().toISOString()
+      const { data: ended } = await supabase
         .from('pending_operations')
         .update({
           status: 'failed_partial',
-          resolved_at: new Date().toISOString(),
+          resolved_at: resolvedAt,
           result_data: { error: err.message, threw: true, posted_ids: err.postedIds },
         })
         .eq('id', pendingOp.id)
+        .select('id')
+        .maybeSingle()
+      if (ended) await emitProposalsResolved([pendingOp], { status: 'failed_partial', resolved_at: resolvedAt }, userId)
       return {
         status: 'failed',
         error: err.message,
@@ -7631,15 +7636,21 @@ async function commitPendingOperationInner(
     // stuck in 'committing'. The error text is persisted in result_data for
     // audit/debug. 'failed': the approval did not go through, which is no
     // person's verdict on the proposal.
-    await supabase
+    const resolvedAt = new Date().toISOString()
+    const { data: ended } = await supabase
       .from('pending_operations')
       .update({
         status: 'rejected',
-        resolved_at: new Date().toISOString(),
+        resolved_at: resolvedAt,
         rejection_category: 'failed',
         result_data: { error: message, threw: true },
       })
       .eq('id', pendingOp.id)
+      .select('id')
+      .maybeSingle()
+    if (ended) {
+      await emitProposalsResolved([pendingOp], { status: 'rejected', resolved_at: resolvedAt, rejection_category: 'failed' }, userId)
+    }
     return {
       status: 'failed',
       error: message,
@@ -7659,11 +7670,12 @@ async function commitPendingOperationInner(
         ? result.partialPostedIds
         : null
     if (partialPostedIds) {
-      await supabase
+      const resolvedAt = new Date().toISOString()
+      const { data: ended } = await supabase
         .from('pending_operations')
         .update({
           status: 'failed_partial',
-          resolved_at: new Date().toISOString(),
+          resolved_at: resolvedAt,
           result_data: {
             error: result.error,
             http_status: result.status,
@@ -7671,6 +7683,9 @@ async function commitPendingOperationInner(
           },
         })
         .eq('id', pendingOp.id)
+        .select('id')
+        .maybeSingle()
+      if (ended) await emitProposalsResolved([pendingOp], { status: 'failed_partial', resolved_at: resolvedAt }, userId)
       return {
         status: 'failed',
         error: result.error,
@@ -7748,11 +7763,12 @@ async function commitPendingOperationInner(
     // the approver sees WHY, not just that it failed.
     const failureDetails =
       result.data && Object.keys(result.data).length > 0 ? result.data : null
-    const { error: rejectWriteError } = await supabase
+    const resolvedAt = new Date().toISOString()
+    const { data: ended, error: rejectWriteError } = await supabase
       .from('pending_operations')
       .update({
         status: 'rejected',
-        resolved_at: new Date().toISOString(),
+        resolved_at: resolvedAt,
         // A person approved; the executor refused. No verdict on the proposal.
         rejection_category: 'failed',
         result_data: isAutoReject
@@ -7770,6 +7786,8 @@ async function commitPendingOperationInner(
             },
       })
       .eq('id', pendingOp.id)
+      .select('id')
+      .maybeSingle()
     if (rejectWriteError) {
       // Same contract as the finalize branch below: the row stays in
       // 'committing' and the daily recovery sweep
@@ -7782,6 +7800,8 @@ async function commitPendingOperationInner(
         executorError: result.error,
         executorErrorCode: result.errorCode ?? null,
       })
+    } else if (ended) {
+      await emitProposalsResolved([pendingOp], { status: 'rejected', resolved_at: resolvedAt, rejection_category: 'failed' }, userId)
     }
     if (isAutoReject) {
       return {
@@ -7812,7 +7832,7 @@ async function commitPendingOperationInner(
       }
     : result.data || {}
   const now = new Date().toISOString()
-  const { error: finalizeError } = await supabase
+  const { data: ended, error: finalizeError } = await supabase
     .from('pending_operations')
     .update({
       status: 'committed',
@@ -7822,6 +7842,8 @@ async function commitPendingOperationInner(
       result_data: { ...resultData, [APPROVER_KEY]: approverRecord(opts.actor, userId, opts.approvalDoor) },
     })
     .eq('id', pendingOp.id)
+    .select('id')
+    .maybeSingle()
 
   if (finalizeError) {
     // The executor's side-effects already committed (and are immutable); only
@@ -7835,12 +7857,17 @@ async function commitPendingOperationInner(
     // expire cron, threshold 15 min). Grep logs for 'pending_op_recovery' to
     // see per-row outcomes: 'committed' when posted side-effects were
     // verified, 'rejected' when no trace was detectable (nothing re-executes
-    // either way).
+    // either way). The sweep sends the operation's event then.
     log.error('failed to finalize pending_operation to committed (left in committing)', finalizeError, {
       pendingOperationId: pendingOp.id,
       operationType: pendingOp.operation_type,
       companyId,
     })
+  } else if (ended) {
+    // Only when a row was written. Under the approver's session the update
+    // matches none, without an error, once they have switched company: the row
+    // stays 'committing' and the recovery sweep ends it and sends its event.
+    await emitProposalsResolved([pendingOp], { status: 'committed', resolved_at: now }, userId)
   }
 
   // The decision receipt: one suggestion_log row per voucher this approval

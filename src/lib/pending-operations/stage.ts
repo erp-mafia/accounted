@@ -23,6 +23,7 @@ import type { Logger } from '@/lib/logger'
 import type { PendingOperation, PendingOperationActorType } from '@/types'
 import { traceIdColumn, writeWithTraceId } from '@/lib/observability/trace-column'
 import { agentReasonColumn, writeWithAgentReason } from './agent-reason'
+import { emitProposalsCreated } from './events'
 import { stagedAdvisories } from './staged-advisories'
 import { getRiskLevel } from './risk-tiers'
 import { assertNoPlaintextPersonnummer } from './staging-pii-guard'
@@ -122,5 +123,7 @@ export async function insertStagedOperation(
   )))
 
   if (error || !data) throw new Error(`Failed to stage operation: ${error?.message ?? 'no row returned'}`)
-  return { row: data as PendingOperation, ...(periodStatus ? { periodStatus } : {}) }
+  const row = data as PendingOperation
+  await emitProposalsCreated([row])
+  return { row, ...(periodStatus ? { periodStatus } : {}) }
 }

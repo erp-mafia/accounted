@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { emitProposalsResolved } from '@/lib/pending-operations/events'
 
 /**
  * Reject every still-pending proposal the assistant staged in one conversation.
@@ -18,16 +19,18 @@ export async function rejectPendingForConversation(
   companyId: string,
   conversationId: string,
 ): Promise<number> {
+  const resolvedAt = new Date().toISOString()
   const { data } = await supabase
     .from('pending_operations')
     .update({
       status: 'rejected',
-      resolved_at: new Date().toISOString(),
+      resolved_at: resolvedAt,
       rejection_reason: 'Ej godkänd i assistenten',
     })
     .eq('company_id', companyId)
     .eq('status', 'pending')
     .eq('agent_metadata->>conversation_id', conversationId)
-    .select('id')
+    .select('id, company_id, user_id, operation_type, risk_level, actor_type, actor_id')
+  await emitProposalsResolved(data, { status: 'rejected', resolved_at: resolvedAt })
   return data?.length ?? 0
 }

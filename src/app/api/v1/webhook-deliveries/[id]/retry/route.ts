@@ -178,7 +178,8 @@ async function queueRedelivery(ctx: ApiV1Context, o: OriginalDelivery): Promise<
   // Retry checks the SAME pair against the CALLING key's scopes (which
   // may differ from the key that created the webhook in the first place).
   // The families and their scopes are the ones create asks
-  // (SCOPED_EVENT_FAMILIES): company_question.* needs agent:read.
+  // (SCOPED_EVENT_FAMILIES): company_question.* needs agent:read and
+  // pending_operation.* needs pending_operations:read.
   const refused = refusedEventFamily([o.event_type], (scope) => hasScope(ctx.scopes, scope))
   if (refused) {
     return v1ErrorResponseFromCode('INSUFFICIENT_SCOPE', ctx.log, {
