@@ -18,6 +18,7 @@ import {
 } from './vat-declaration'
 import { fetchDynamicVatAccounts } from './vat-revenue-accounts'
 import { isEuTradeVatPrefix, normalizeCountryCode, vatNumberCountryPrefix, vatPrefixForCountry } from '@/lib/vat/country-codes'
+import { looksLikeSwedishPersonalNumber, maskPersonnummer } from '@/lib/invariants/personal-number-shape'
 import { VAT_NUMBER_FORMATS, type VatNumberFormat } from '@/lib/invariants/vat-number'
 import { roundOre } from '@/lib/money'
 import { psColumnInFile, psFileVatNumber } from './periodisk-sammanstallning-csv'
@@ -98,7 +99,7 @@ export interface PsRow {
 export type PsWarningCode =
   | 'MISSING_COUNTRY'
   | 'MISSING_VAT_NUMBER'
-  /** A customer card's VAT number that cannot be one from another EU country, whoever holds it. */
+  /** A customer card's VAT number that cannot be one, whoever holds it. */
   | 'INVALID_VAT_NUMBER'
   | 'VIES_UNVALIDATED'
   | 'COUNTRY_PREFIX_MISMATCH'
@@ -393,11 +394,11 @@ function filedCountryCode(rawVat: string, isoCountry: string): string {
 }
 
 /**
- * What every number is held to, and all that is asked of a country code with
- * no format of its own in VAT_NUMBER_FORMATS (XI): "följd av upp till tolv
- * tecken. Giltiga tecken är siffrorna 0-9 och bokstäverna A-Z" (Skatteverket,
- * "Periodisk sammanställning för varor och tjänster"). Past twelve the
- * e-tjänst refuses the whole file.
+ * What follows the country code where no member state's own form says: a code
+ * without one in VAT_NUMBER_FORMATS (XI), or no member state's at all. "Följd
+ * av upp till tolv tecken. Giltiga tecken är siffrorna 0-9 och bokstäverna
+ * A-Z" (Skatteverket, "Periodisk sammanställning för varor och tjänster");
+ * past twelve the e-tjänst refuses the whole file.
  */
 const ANY_VAT_NUMBER: VatNumberFormat = {
   pattern: /^[0-9A-Z]{2,12}$/,
@@ -405,33 +406,58 @@ const ANY_VAT_NUMBER: VatNumberFormat = {
   en: 'at most 12 digits and letters',
 }
 
+/** What is wrong with a buyer's VAT number, as the end of the finding's sentence in Swedish and English. */
+interface VatNumberFault {
+  level: PsWarning['level']
+  sv: string
+  en: string
+}
+
 /**
  * Why a VAT number, as the file writes it, cannot be a buyer's in another EU
- * country, in Swedish and English, or null when it can: it opens with the
- * country code of a member state other than Sweden (or XI), and what follows
- * has the form that state's numbers have (VAT_NUMBER_FORMATS, which the app
- * asks before it asks VIES). Only the published form, so a number that can be
+ * country, or null when it can: it is another member state's (or XI), in the
+ * form that state's numbers have (VAT_NUMBER_FORMATS, which the app asks
+ * before it asks VIES). Only the published form, so a number that can be
  * right is never held back; whether it is right, VIES answers.
+ *
+ * An error when there is a number to correct on the card. A buyer who is
+ * Swedish or outside the EU has none, however the card is corrected, and the
+ * file must not wait for what cannot be given (a kreditfaktura does not take
+ * the row out of the file), so that is a warning, as the country is.
  */
-function vatNumberFault(code: string, inFile: string, cardCode: string): { sv: string; en: string } | null {
+function vatNumberFault(code: string, inFile: string, cardCode: string): VatNumberFault | null {
+  const number = inFile.slice(code.length)
   const format = (countryCode: string) => VAT_NUMBER_FORMATS[countryCode] ?? ANY_VAT_NUMBER
-  if (isEuTradeVatPrefix(code) && format(code).pattern.test(inFile.slice(code.length))) return null
+  if (isEuTradeVatPrefix(code) && format(code).pattern.test(number)) return null
 
-  // What it should have been: a number of the country it opens with, or of
-  // the card's. Neither is another member state: the buyer is not one to list.
-  const expected = Array.from(new Set([code, cardCode])).filter(isEuTradeVatPrefix)
-  if (expected.length === 0) {
+  // It should be a number of the state it opens with, or of the card's.
+  const states = Array.from(new Set([code, cardCode])).filter(isEuTradeVatPrefix)
+  if (states.length === 0 && code.length === 2 && ANY_VAT_NUMBER.pattern.test(number)) {
     return {
-      sv: 'det är inte från ett annat EU-land. Rätta kunden eller bokföringen innan inlämning.',
-      en: 'it is not from another EU country. Correct the customer or the booking before filing.',
+      level: 'warning',
+      sv: 'det är inte från ett annat EU-land. Kontrollera kunden och bokföringen',
+      en: 'it is not from another EU country. Check the customer and the booking',
     }
   }
-  const sv = expected.map((countryCode) => `${countryCode} följt av ${format(countryCode).sv}`).join(', eller ')
-  const en = expected.map((countryCode) => `${countryCode} followed by ${format(countryCode).en}`).join(', or ')
+  const sv = states.map((state) => `${state} följt av ${format(state).sv}`).join(', eller ')
+    || `landskoden med två bokstäver följd av ${ANY_VAT_NUMBER.sv}`
+  const en = states.map((state) => `${state} followed by ${format(state).en}`).join(', or ')
+    || `the two-letter country code followed by ${ANY_VAT_NUMBER.en}`
   return {
-    sv: `det ska vara ${sv}. Rätta numret på kundkortet innan inlämning.`,
-    en: `it should be ${en}. Correct it on the customer card before filing.`,
+    level: 'error',
+    sv: `det ska vara ${sv}. Rätta numret på kundkortet`,
+    en: `it should be ${en}. Correct it on the customer card`,
   }
+}
+
+/**
+ * A card's VAT number as a finding names it: as typed, but a Swedish one
+ * without its digits, since a sole trader's is the owner's personnummer.
+ */
+function shownVatNumber(code: string, rawVat: string): { sv: string; en: string } {
+  if (code === 'SE') return { sv: 'ett svenskt VAT-nummer', en: 'a Swedish VAT number' }
+  const typed = looksLikeSwedishPersonalNumber(rawVat) ? maskPersonnummer(rawVat) : rawVat.trim()
+  return { sv: `VAT-nummer "${typed}"`, en: `VAT number "${typed}"` }
 }
 
 /**
@@ -1197,11 +1223,12 @@ async function fileUnderBuyers(
     } else if (fault) {
       // The one finding on the number: a prefix off the country or a missing
       // VIES check says nothing more about one that cannot be right.
+      const shown = shownVatNumber(vatCountry, rawVat)
       findings.push({
-        level: 'error',
+        level: fault.level,
         code: 'INVALID_VAT_NUMBER',
-        message: `Kund "${customer.name}" har VAT-nummer ${rawVat.trim()}, som inte kan stämma: ${fault.sv}`,
-        messageEn: `Customer "${customer.name}" has VAT number ${rawVat.trim()}, which cannot be right: ${fault.en}`,
+        message: `Kund "${customer.name}" har ${shown.sv}, som inte kan stämma: ${fault.sv} innan periodisk sammanställning lämnas.`,
+        messageEn: `Customer "${customer.name}" has ${shown.en}, which cannot be right: ${fault.en} before the periodisk sammanställning is filed.`,
         customerId: customer.id,
         customerName: customer.name,
       })

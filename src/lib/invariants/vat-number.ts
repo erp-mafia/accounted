@@ -45,8 +45,8 @@ export const VAT_NUMBER_FORMATS: Readonly<Record<string, VatNumberFormat>> = {
   EL: digits(9),
   ES: {
     pattern: /^(?:[A-Z]\d{7}[A-Z0-9]|\d{8}[A-Z])$/,
-    sv: '9 tecken, det första eller sista en bokstav och resten siffror',
-    en: '9 characters, the first or last a letter and the rest digits',
+    sv: '9 tecken: en bokstav först, sist eller både och, och siffror däremellan',
+    en: '9 characters: a letter first, last or both, and digits between',
   },
   FI: digits(8),
   FR: {

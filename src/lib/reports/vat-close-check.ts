@@ -677,7 +677,7 @@ interface VatCloseBlocker {
    * periodisk sammanställning's own finding, capped at
    * EXCLUDED_SETTLEMENT_ENTRIES_CAP; `count` is the uncapped total.
    */
-  customers?: Array<{ customer_id: string | null; customer_name: string | null; message: string }>
+  customers?: Array<{ customer_id: string | null; customer_name: string | null; message: string; message_en: string | null }>
   /**
    * Only on `earlier_vat_on_settlement_account`: the day the finding
    * describes, which is today's books whatever period was asked for.
@@ -852,16 +852,15 @@ export const UNATTRIBUTED_EU_SALE_HINT =
   'e-tjänst. Verifikaten står i eu_sales; per köpare: gnubok_get_periodisk_sammanstallning.'
 
 /**
- * Hint for the invalid_buyer_vat_number blocker. A mistyped number is
- * corrected on the customer card and changes nothing in the books; a buyer
- * who is Swedish or outside the EU is a sale in the wrong ruta. Exported so
- * the test can pin the contract.
+ * Hint for the invalid_buyer_vat_number blocker: the number is corrected on
+ * the customer card, and goods to another EU country are as a rule exempt
+ * only with one (ML 10 kap. 43 § 2). Exported so the test can pin the
+ * contract.
  */
 export const INVALID_BUYER_VAT_NUMBER_HINT =
   'Fråga användaren efter kundens rätta VAT-nummer och ändra det på kunden med gnubok_update_customer; gissa aldrig ' +
-  'ett nummer. Det ändrar ingen ruta. Är köparen svensk eller utanför EU hör försäljningen inte till ruta 35, 38 ' +
-  'eller 39: kontrollera bokföringen före inlämning. Periodisk sammanställning går inte att ta ut som fil förrän ' +
-  'det är rättat. Kunderna står i customers.'
+  'ett nummer. Varor till ett annat EU-land är i regel momsfria bara när köparen har lämnat sitt VAT-nummer (ML 10 kap. 43 §): ' +
+  'har köparen inget, låt användaren kontrollera momsen på försäljningen före inlämning. Kunderna står i customers.'
 
 /**
  * Hint for KONTANTMETOD_CUTOFF_INCOMPLETE in the close check (#88): what
@@ -925,10 +924,10 @@ function unattributedEuSaleBlockers(sales: PsWarning[] | null): VatCloseBlocker[
 
 /**
  * The periodisk sammanställning's INVALID_VAT_NUMBER findings as one
- * close-check blocker: the customers whose VAT number cannot be right, which
- * keeps the PS from being made as a file. Never `high`, although the PS is
- * stopped: the rutor hold the same amounts whatever number is typed on the
- * card, so a mistyped one is no reason to hold back the momsdeklaration.
+ * close-check blocker: the customers whose VAT number cannot be right. Never
+ * `high`, although most of them keep the PS from being made as a file: the
+ * momsdeklaration is a filing of its own, and a number mistyped on a card
+ * changes none of its rutor.
  */
 function invalidBuyerNumberBlocker(findings: PsWarning[]): VatCloseBlocker | null {
   if (findings.length === 0) return null
@@ -943,9 +942,14 @@ function invalidBuyerNumberBlocker(findings: PsWarning[]): VatCloseBlocker | nul
       ? findings[0].message
       : `${findings.length} kunder med EU-försäljning i perioden har ett VAT-nummer som inte kan stämma: ` +
         `${named.map((f) => f.customerName).join(', ')}${more > 0 ? ` och ${more} till` : ''}. ` +
-        'Periodisk sammanställning kan inte lämnas som fil förrän de är rättade.',
+        'Gå igenom dem innan periodisk sammanställning lämnas.',
     hint: INVALID_BUYER_VAT_NUMBER_HINT,
-    customers: named.map((f) => ({ customer_id: f.customerId ?? null, customer_name: f.customerName ?? null, message: f.message })),
+    customers: named.map((f) => ({
+      customer_id: f.customerId ?? null,
+      customer_name: f.customerName ?? null,
+      message: f.message,
+      message_en: f.messageEn ?? null,
+    })),
   }
 }
 
@@ -1718,7 +1722,7 @@ export async function computeVatCloseCheck(
   const direction: 'pay' | 'refund' | 'zero' = netDue > 0 ? 'pay' : netDue < 0 ? 'refund' : 'zero'
 
   const declarationErrors = declarationChecks.filter((c) => c.status === 'ERROR').length
-  // A ruta 39 sale without a buyer, or a buyer's VAT number that cannot be
+  // A ruta 39 sale without a buyer, or a buyer whose VAT number cannot be
   // right, does not stop the close, but "klart" must not read as "nothing for
   // the periodisk sammanställning" (crm#1362).
   const psWarning = euSaleBlockers.find((b) => b.severity !== 'high')

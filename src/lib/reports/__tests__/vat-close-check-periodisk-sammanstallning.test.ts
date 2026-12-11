@@ -83,7 +83,8 @@ function badNumber(customerId: string, customerName: string): PsWarning {
     code: 'INVALID_VAT_NUMBER',
     customerId,
     customerName,
-    message: `Kund "${customerName}" har VAT-nummer DE12345678, som inte kan stämma: det ska vara DE följt av 9 siffror.`,
+    message: `Kund "${customerName}" har VAT-nummer "DE12345678", som inte kan stämma: det ska vara DE följt av 9 siffror.`,
+    messageEn: `Customer "${customerName}" has VAT number "DE12345678", which cannot be right: it should be DE followed by 9 digits.`,
   }
 }
 
@@ -160,7 +161,7 @@ describe('gnubok_vat_close_check: EU sales the periodisk sammanställning has no
     expect(result.summary).not.toContain('Periodisk sammanställning')
   })
 
-  it('a buyer whose VAT number cannot be right is named, and does not hold back the momsdeklaration', async () => {
+  it('a buyer whose VAT number cannot be right is named in both languages, and does not hold back the momsdeklaration', async () => {
     const finding = badNumber('cust-x', 'Köpare X')
     findEuSaleFindings.mockResolvedValue([finding])
 
@@ -173,11 +174,11 @@ describe('gnubok_vat_close_check: EU sales the periodisk sammanställning has no
       // The PS's own words: the card, the number and what it should be.
       message: finding.message,
       hint: INVALID_BUYER_VAT_NUMBER_HINT,
-      customers: [{ customer_id: 'cust-x', customer_name: 'Köpare X', message: finding.message }],
+      customers: [{ customer_id: 'cust-x', customer_name: 'Köpare X', message: finding.message, message_en: finding.messageEn }],
     })
     // It has a buyer, so it is not counted as a sale without one.
     expect(result.blockers.find((b) => b.kind === 'unattributed_eu_sale')).toBeUndefined()
-    // The rutor hold the sale whatever is typed on the card...
+    // The momsdeklaration is a filing of its own...
     expect(result.ready_to_close).toBe(true)
     // ...but "klart" does not read as "nothing for the PS".
     expect(result.summary).toContain('Periodisk sammanställning: 1 kund har ett VAT-nummer som inte kan stämma.')
@@ -194,7 +195,10 @@ describe('gnubok_vat_close_check: EU sales the periodisk sammanställning has no
 
     const finding = result.blockers.find((b) => b.kind === 'invalid_buyer_vat_number')
     expect(finding).toMatchObject({ severity: 'medium', count: 2 })
-    expect(finding?.message).toContain('2 kunder med EU-försäljning i perioden har ett VAT-nummer som inte kan stämma: Köpare X, Köpare Y.')
+    expect(finding?.message).toBe(
+      '2 kunder med EU-försäljning i perioden har ett VAT-nummer som inte kan stämma: Köpare X, Köpare Y. ' +
+      'Gå igenom dem innan periodisk sammanställning lämnas.',
+    )
     expect(finding?.customers?.map((c) => c.customer_id)).toEqual(['cust-x', 'cust-y'])
     expect(result.blockers.find((b) => b.kind === 'unattributed_eu_sale')).toMatchObject({ severity: 'medium', count: 1 })
     expect(result.summary).toContain('1 EU-försäljning i ruta 39 saknar köpare.')

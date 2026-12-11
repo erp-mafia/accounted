@@ -1997,6 +1997,21 @@ describe('findEuSaleFindings: the PS findings for any date range (crm#1362)', ()
     expect(report.warnings.filter((w) => w.level === 'error')).toEqual(findings)
   })
 
+  it('names a Norwegian buyer too, whose number is not from another EU country', async () => {
+    const buyer: InvoiceFx = {
+      id: 'inv-no',
+      customer: { id: 'cust-no', name: 'Köpare N', country: 'NO', vat_number: 'NO923609016MVA', vat_number_validated: false, vat_number_validated_at: null },
+    }
+    results = [
+      { data: [entryEU('inv-no', [lineEU('3108', 20000)])], error: null },
+      { data: [buyer], error: null },
+    ]
+
+    expect(await findEuSaleFindings(supabase, 'c1', '2025-05-01', '2025-05-31')).toEqual([
+      expect.objectContaining({ level: 'warning', code: 'INVALID_VAT_NUMBER', customerId: 'cust-no' }),
+    ])
+  })
+
   it('names the card of a named buyer whose VAT number cannot be right: the sale has a buyer', async () => {
     results = [
       { data: [entryOther('je-goods', 'manual', [lineEU('3108', 20000)])], error: null },
@@ -2504,7 +2519,6 @@ describe('a buyer VAT number that cannot be right', () => {
     ['text typed with it', 'IT', 'VAT IT:12345678901', 'IT följt av 11 siffror', 'IT followed by 11 digits'],
     ['no country code, and too short', 'DK', '1234567', 'DK följt av 8 siffror', 'DK followed by 8 digits'],
     ['the country code of a state outside the EU', 'DE', 'GB123456789', 'DE följt av 9 siffror', 'DE followed by 9 digits'],
-    ['the Swedish country code', 'DE', 'SE556000016701', 'DE följt av 9 siffror', 'DE followed by 9 digits'],
     ['another member state\'s country code before too few characters', 'DE', 'FR123456789', 'FR följt av', 'or DE followed by 9 digits'],
   ])('%s: one error names the card, the number and what it should be, and no file is made', async (_label, country, vat, sv, en) => {
     const report = await reportFor(country, vat, UNVALIDATED)
@@ -2513,28 +2527,163 @@ describe('a buyer VAT number that cannot be right', () => {
       expect.objectContaining({ level: 'error', code: 'INVALID_VAT_NUMBER', customerId: 'cust-x', customerName: 'Köpare X' }),
     ])
     const [finding] = report.warnings
-    expect(finding.message).toContain(`Kund "Köpare X" har VAT-nummer ${vat}, som inte kan stämma`)
+    expect(finding.message).toContain(`Kund "Köpare X" har VAT-nummer "${vat}", som inte kan stämma`)
     expect(finding.message).toContain(sv)
-    expect(finding.messageEn).toContain(`Customer "Köpare X" has VAT number ${vat}, which cannot be right`)
+    expect(finding.messageEn).toContain(`Customer "Köpare X" has VAT number "${vat}", which cannot be right`)
     expect(finding.messageEn).toContain(en)
     expect(report.rows).toEqual([expect.objectContaining({ hasBlockingIssue: true })])
     expect(() => buildPeriodiskSammanstallningCsv(report, FILER)).toThrow(PsCsvBuildError)
   })
 
+  it('an XI number is held to what the file takes: past 12 characters Skatteverket refuses the whole file', async () => {
+    const report = await reportFor('GB', 'XI1234567890123', UNVALIDATED)
+
+    const errors = report.warnings.filter((w) => w.level === 'error')
+    expect(errors).toEqual([expect.objectContaining({ code: 'INVALID_VAT_NUMBER' })])
+    expect(errors[0].message).toContain('det ska vara XI följt av högst 12 siffror och bokstäver.')
+  })
+
+  it('the Swedish country code on a card in another EU country: an error, with what the number should be', async () => {
+    const report = await reportFor('DE', 'SE556000016701', UNVALIDATED)
+
+    expect(report.warnings).toEqual([expect.objectContaining({ level: 'error', code: 'INVALID_VAT_NUMBER', customerId: 'cust-x' })])
+    expect(report.warnings[0].message).toBe(
+      'Kund "Köpare X" har ett svenskt VAT-nummer, som inte kan stämma: det ska vara DE följt av 9 siffror. ' +
+      'Rätta numret på kundkortet innan periodisk sammanställning lämnas.',
+    )
+    expect(report.warnings[0].messageEn).toBe(
+      'Customer "Köpare X" has a Swedish VAT number, which cannot be right: it should be DE followed by 9 digits. ' +
+      'Correct it on the customer card before the periodisk sammanställning is filed.',
+    )
+  })
+
   it.each([
-    ['a Swedish buyer', 'SE', 'SE556677889901'],
-    ['a Swedish buyer without a country code', 'SE', '556677889901'],
-    ['a buyer outside the EU', 'NO', 'NO923609016MVA'],
-    ['a number longer than Skatteverket takes', 'CH', 'CHE-123.456.789 MWST'],
-    ['a country the register cannot read', 'Atlantis', '123456789'],
-  ])('%s: the error says the number is not from another EU country', async (_label, country, vat) => {
+    ['a Swedish buyer', 'SE', 'SE556677889901', 'ett svenskt VAT-nummer', 'a Swedish VAT number'],
+    ['a Swedish buyer without a country code', 'SE', '556677889901', 'ett svenskt VAT-nummer', 'a Swedish VAT number'],
+    ['a buyer outside the EU', 'NO', 'NO923609016MVA', 'VAT-nummer "NO923609016MVA"', 'VAT number "NO923609016MVA"'],
+    ['a buyer in Great Britain', 'GB', 'GB980780684', 'VAT-nummer "GB980780684"', 'VAT number "GB980780684"'],
+  ])('%s: no number would be right, so one warning names the card and the file is not held back', async (_label, country, vat, sv, en) => {
     const report = await reportFor(country, vat)
+
+    const findings = report.warnings.filter((w) => w.code === 'INVALID_VAT_NUMBER')
+    expect(findings).toEqual([expect.objectContaining({ level: 'warning', customerId: 'cust-x', customerName: 'Köpare X' })])
+    expect(findings[0].message).toBe(
+      `Kund "Köpare X" har ${sv}, som inte kan stämma: det är inte från ett annat EU-land. ` +
+      'Kontrollera kunden och bokföringen innan periodisk sammanställning lämnas.',
+    )
+    expect(findings[0].messageEn).toBe(
+      `Customer "Köpare X" has ${en}, which cannot be right: it is not from another EU country. ` +
+      'Check the customer and the booking before the periodisk sammanställning is filed.',
+    )
+    expect(report.warnings.filter((w) => w.level === 'error')).toEqual([])
+    expect(() => buildPeriodiskSammanstallningCsv(report, FILER)).not.toThrow()
+  })
+
+  it.each([
+    ['longer than Skatteverket takes, which refuses the whole file', 'CH', 'CHE-123.456.789 MWST'],
+    ['with a character the file does not take', 'NO', 'NO 923609016/MVA'],
+    ['typed without a country code, on a card whose country cannot be read', 'Atlantis', '123456789'],
+  ])('a number %s is an error, whoever the buyer is: it can be corrected on the card', async (_label, country, vat) => {
+    const report = await reportFor(country, vat, UNVALIDATED)
 
     const errors = report.warnings.filter((w) => w.level === 'error')
     expect(errors).toEqual([expect.objectContaining({ code: 'INVALID_VAT_NUMBER', customerId: 'cust-x' })])
-    expect(errors[0].message).toContain(`Kund "Köpare X" har VAT-nummer ${vat}, som inte kan stämma: det är inte från ett annat EU-land.`)
-    expect(errors[0].messageEn).toContain('it is not from another EU country.')
+    expect(errors[0].message).toContain('det ska vara landskoden med två bokstäver följd av högst 12 siffror och bokstäver.')
+    expect(errors[0].messageEn).toContain('it should be the two-letter country code followed by at most 12 digits and letters.')
     expect(() => buildPeriodiskSammanstallningCsv(report, FILER)).toThrow(PsCsvBuildError)
+  })
+
+  it('a card with no country, and no country code on its number, is asked for its country alone', async () => {
+    const report = await reportFor(null, '12345678')
+
+    expect(report.warnings.map((w) => w.code)).toEqual(['MISSING_COUNTRY'])
+  })
+
+  it.each([
+    ["a Swedish sole trader's VAT number", 'SE 800101-1234 01'],
+    ['one without its last two digits', 'SE800101-1234'],
+    ['a personnummer typed as the VAT number', '19800101-1234'],
+  ])('never shows %s in full: it is a personnummer', async (_label, vat) => {
+    const report = await reportFor('DE', vat, UNVALIDATED)
+
+    const [finding] = report.warnings.filter((w) => w.code === 'INVALID_VAT_NUMBER')
+    expect(finding.message).toContain('det ska vara DE följt av 9 siffror.')
+    expect(`${finding.message} ${finding.messageEn}`).not.toContain('1234')
+  })
+
+  describe('a sale credited in full', () => {
+    async function credited(country: string, vat: string) {
+      const buyer = (id: string): InvoiceFx => ({
+        id,
+        customer: { id: 'cust-x', name: 'Köpare X', country, vat_number: vat, vat_number_validated: true, vat_number_validated_at: RECENT },
+      })
+      results = [
+        {
+          data: [
+            entryEU('inv-x', [lineEU('3308', 1000)]),
+            entryCredit('cn-x', [lineCredit('3308', 1000)]),
+            entryEU('inv-de', [lineEU('3308', 5000)]),
+          ],
+          error: null,
+        },
+        { data: [buyer('inv-x'), buyer('cn-x'), invDE()], error: null },
+      ]
+      return generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+    }
+
+    it.each([
+      ['a buyer whose number can be right', 'FI', 'FI01409351'],
+      ['one registered in another member state than its address', 'CH', 'NL000099998B57'],
+      ['a Norwegian buyer', 'NO', 'NO923609016MVA'],
+      ['a Swedish buyer', 'SE', 'SE556677889901'],
+    ])('to %s: the file is made, with the 0, since crediting is how a sent invoice is taken back', async (_label, country, vat) => {
+      const report = await credited(country, vat)
+
+      const text = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('latin1')
+      expect(text.split('\r\n').slice(2, -1)).toEqual(['DE123456789;;;5000;', `${vat};;;0;`])
+    })
+
+    it('to a buyer whose number is to be corrected: the file waits for it', async () => {
+      const report = await credited('FI', 'FI1234567')
+
+      expect(report.warnings).toContainEqual(expect.objectContaining({ level: 'error', code: 'INVALID_VAT_NUMBER', customerId: 'cust-x' }))
+      expect(() => buildPeriodiskSammanstallningCsv(report, FILER)).toThrow(PsCsvBuildError)
+    })
+  })
+
+  it('two cards with the same wrong number, one sold to and one credited, are both named, and no file is made without them', async () => {
+    const junk = (invoiceId: string, customerId: string, country: string): InvoiceFx => ({
+      id: invoiceId,
+      customer: { id: customerId, name: customerId, country, vat_number: 'saknas', vat_number_validated: false, vat_number_validated_at: null },
+    })
+    results = [
+      { data: [entryEU('inv-fr', [lineEU('3108', 1000)]), entryCredit('cn-de', [lineCredit('3108', 1000)])], error: null },
+      { data: [junk('inv-fr', 'cust-fr', 'FR'), junk('cn-de', 'cust-de', 'DE')], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    expect(report.warnings.filter((w) => w.code === 'INVALID_VAT_NUMBER').map((w) => [w.level, w.customerId])).toEqual([
+      ['error', 'cust-fr'],
+      ['error', 'cust-de'],
+    ])
+    expect(() => buildPeriodiskSammanstallningCsv(report, FILER)).toThrow(PsCsvBuildError)
+  })
+
+  it('two cards in different countries with one number are one row: the number is registered in one place', async () => {
+    const card = (invoiceId: string, customerId: string, country: string): InvoiceFx => ({
+      id: invoiceId,
+      customer: { id: customerId, name: customerId, country, vat_number: 'DE262875793', vat_number_validated: true, vat_number_validated_at: RECENT },
+    })
+    results = [
+      { data: [entryEU('inv-de', [lineEU('3308', 1000)]), entryEU('inv-at', [lineEU('3308', 500)])], error: null },
+      { data: [card('inv-de', 'cust-de', 'DE'), card('inv-at', 'cust-at', 'AT')], error: null },
+    ]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    const text = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('latin1')
+    expect(text.split('\r\n').slice(2, -1)).toEqual(['DE262875793;;;1500;'])
   })
 
   // Every form the Commission (VIES FAQ, question 11) and Skatteverket
