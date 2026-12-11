@@ -37,11 +37,17 @@ describe('companyPeople', () => {
   it('is the members, and whoever has left but is in the trail of its decisions', async () => {
     const { mock, service } = setup()
     expect(await companyPeople(service, 'c1', ['cilla', 'bo', 'anna', 'dan', 'anna'])).toEqual(['bo', 'anna', 'dan'])
-    // Both reads are the company's own, and only for the people asked about.
+    // Each read is the company's own, and only for the people asked about.
     expect(mock.findCalls('company_members', 'eq')).toEqual([['company_id', 'c1']])
-    expect(mock.findCall('company_members', 'in')).toEqual(['user_id', ['cilla', 'bo', 'anna', 'dan']])
-    expect(mock.findCalls('supplier_invoice_attestations', 'eq')).toEqual([['company_id', 'c1']])
-    expect(mock.findCall('supplier_invoice_attestations', 'or')).toEqual(['user_id.in.(cilla,bo,dan),on_behalf_of.in.(cilla,bo,dan)'])
+    expect(mock.findCalls('company_members', 'in')).toEqual([['user_id', ['cilla', 'bo', 'anna', 'dan']]])
+    expect(mock.findCalls('supplier_invoice_attestations', 'eq')).toEqual([
+      ['company_id', 'c1'],
+      ['company_id', 'c1'],
+    ])
+    expect(mock.findCalls('supplier_invoice_attestations', 'in')).toEqual([
+      ['user_id', ['cilla', 'bo', 'dan']],
+      ['on_behalf_of', ['cilla', 'bo', 'dan']],
+    ])
   })
 
   it('reads the trail only for someone who is no member, and nothing for nobody', async () => {

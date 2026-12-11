@@ -27,20 +27,28 @@ export async function companyPeople(service: SupabaseClient, companyId: string, 
   const own = new Set(((members ?? []) as Array<{ user_id: string }>).map((m) => m.user_id))
   const others = ids.filter((id) => !own.has(id))
   if (others.length > 0) {
-    const list = others.join(',')
-    const trail = await fetchAllRows<{ user_id: string; on_behalf_of: string | null }>(({ from, to }) =>
-      service
-        .from('supplier_invoice_attestations')
-        .select('user_id, on_behalf_of')
-        .eq('company_id', companyId)
-        .or(`user_id.in.(${list}),on_behalf_of.in.(${list})`)
-        .order('id', { ascending: true })
-        .range(from, to),
-    )
-    for (const row of trail) {
-      own.add(row.user_id)
-      if (row.on_behalf_of) own.add(row.on_behalf_of)
-    }
+    const [decided, decidedFor] = await Promise.all([
+      fetchAllRows<{ user_id: string }>(({ from, to }) =>
+        service
+          .from('supplier_invoice_attestations')
+          .select('user_id')
+          .eq('company_id', companyId)
+          .in('user_id', others)
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+      fetchAllRows<{ on_behalf_of: string }>(({ from, to }) =>
+        service
+          .from('supplier_invoice_attestations')
+          .select('on_behalf_of')
+          .eq('company_id', companyId)
+          .in('on_behalf_of', others)
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+    ])
+    for (const row of decided) own.add(row.user_id)
+    for (const row of decidedFor) own.add(row.on_behalf_of)
   }
   return ids.filter((id) => own.has(id))
 }
