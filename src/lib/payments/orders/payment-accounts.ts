@@ -30,9 +30,14 @@ export interface PayableAccount {
   is_primary: boolean
   /**
    * Set (true) only where a payment from the account is signed by the
-   * company's owner, whom the server names (availability.ts,
-   * withOwnerSigns): the signing then asks for no number. Absent elsewhere,
-   * hosted included. Never the number itself.
+   * company's owner alone (availability.ts, withOwnerSigns): the signing says
+   * whose BankID it takes. Absent elsewhere, hosted included.
+   */
+  owner_must_sign?: true
+  /**
+   * Set (true) with owner_must_sign where the server is also sure of the
+   * owner's twelve digits without anything typed: the signing then asks for
+   * no number. Never the number itself.
    */
   owner_signs?: true
 }

@@ -2506,7 +2506,7 @@ describe('a signing start on a sole trader\'s private bank agreement', () => {
   function twoPrivatePayments() {
     const provider = fakeProvider()
     registerPaymentInitiationProvider(provider)
-    db.setTable('company_settings', { data: { org_number: '900101-2385' } })
+    db.setTable('company_settings', { data: { org_number: '19900101-2385' } })
     db.setTable('companies', { data: { entity_type: 'enskild_firma' } })
     db.setTable('payment_orders', [
       { data: [privateOrder('o1'), privateOrder('o2')] }, // preview
@@ -2578,7 +2578,7 @@ describe('a signing start on a sole trader\'s private bank agreement', () => {
       })
       registerPaymentInitiationProvider(provider)
       const single = batch({ signing_target: 'payment', order_count: 1, total_amount: 737.5 })
-      db.setTable('company_settings', { data: { org_number: '900101-2385' } })
+      db.setTable('company_settings', { data: { org_number: '19900101-2385' } })
       db.setTable('companies', { data: { entity_type: 'enskild_firma' } })
       db.setTable('payment_orders', [{ data: [privateOrder('o1')] }, { data: [{ id: 'o1' }] }, { data: [{ id: 'o1' }] }, { data: [privateWaiting('o1', 1)] }])
       db.setTable('rpc:claim_payment_orders_for_signing', { data: { ok: true, batch: single, orders: [claimedOrder('o1', { debtor_snapshot: privateOrder('o1').debtor_snapshot })] } })
@@ -2597,7 +2597,7 @@ describe('a signing start on a sole trader\'s private bank agreement', () => {
     it('says whose BankID it takes on a restart too, when nothing was kept for the signing', async () => {
       const provider = fakeProvider()
       registerPaymentInitiationProvider(provider)
-      db.setTable('company_settings', { data: { org_number: '900101-2385' } })
+      db.setTable('company_settings', { data: { org_number: '19900101-2385' } })
       db.setTable('companies', { data: { entity_type: 'enskild_firma' } })
       const same = batch({ provider_batch_id: 'basket-old' })
       const both = [privateWaiting('o1', 1), privateWaiting('o2', 2)]
@@ -2615,7 +2615,7 @@ describe('a signing start on a sole trader\'s private bank agreement', () => {
       const provider = fakeProvider()
       registerPaymentInitiationProvider(provider)
       mock.storedBatchPsu.mockResolvedValue(OWNER)
-      db.setTable('company_settings', { data: { org_number: '900101-2385' } })
+      db.setTable('company_settings', { data: { org_number: '19900101-2385' } })
       db.setTable('companies', { data: { entity_type: 'enskild_firma' } })
       const same = batch({ provider_batch_id: 'basket-old' })
       const both = [privateWaiting('o1', 1), privateWaiting('o2', 2)]
@@ -2633,7 +2633,7 @@ describe('a signing start on a sole trader\'s private bank agreement', () => {
       const provider = fakeProvider()
       registerPaymentInitiationProvider(provider)
       mock.storedBatchPsu.mockResolvedValue(KEPT_PSU)
-      db.setTable('company_settings', { data: { org_number: '900101-2385' } })
+      db.setTable('company_settings', { data: { org_number: '19900101-2385' } })
       db.setTable('companies', { data: { entity_type: 'enskild_firma' } })
       const same = batch({ provider_batch_id: 'basket-old' })
       const both = [privateWaiting('o1', 1), privateWaiting('o2', 2)]
@@ -2658,7 +2658,7 @@ describe('a signing start on a sole trader\'s private bank agreement', () => {
           .mockResolvedValueOnce({ providerAuthorisationId: 'auth-2', method: 'qr', state: 'pending', challenge: { approach: 'decoupled', autostartToken: null, qrData: 'bankid.qr.new', qrImage: null, redirectUrl: null }, failureCode: null }),
       })
       registerPaymentInitiationProvider(provider)
-      db.setTable('company_settings', { data: { org_number: '900101-2385' } })
+      db.setTable('company_settings', { data: { org_number: '19900101-2385' } })
       db.setTable('companies', { data: { entity_type: 'enskild_firma' } })
       db.setTable('payment_order_events', { data: [{ payment_order_id: 'o1' }] })
       db.setTable('payment_order_batches', [
@@ -2692,16 +2692,33 @@ describe('a signing start on a sole trader\'s private bank agreement', () => {
       expect(provider.createPayment).toHaveBeenCalledWith(expect.objectContaining({ accountContext: 'private', signerPersonalNumber: OWNER }), expect.anything())
     })
 
-    it('says nothing about the holder when the owner\'s number was typed, and never remembers it as the preparer\'s own', async () => {
+    it('says whose BankID it takes when the owner\'s number was typed, and never remembers it as the preparer\'s own', async () => {
       vi.stubEnv('BANKID_ENCRYPTION_KEY', REMEMBER_KEY)
       twoPrivatePayments()
 
       const result = await startPaymentSigning(ctx, { orderIds: ['o1', 'o2'], method: 'qr', signer: { ...nothingTyped, personalNumber: '900101-2385' } })
 
       if (!result.ok || result.dryRun) throw new Error(`unexpected: ${JSON.stringify(result)}`)
-      expect(result.data).not.toHaveProperty('account_holder_signs')
+      expect(result.data).toMatchObject({ account_holder_signs: true })
       expect(mock.rememberBatchPsu).toHaveBeenCalledWith(expect.objectContaining({ personalNumber: OWNER }))
       expect(db.findCalls('payment_signers', 'upsert')).toEqual([])
+    })
+
+    it('asks an owner past 100 stored in ten digits for their number, and sends the twelve digits they type', async () => {
+      // The ten digits of Skatteverket's 2012 test identity, for an owner born in 1912.
+      const TEN = '1212121212'
+      const provider = twoPrivatePayments()
+      db.setTable('company_settings', { data: { org_number: `${TEN.slice(0, 6)}-${TEN.slice(6)}` } })
+
+      expect(await startPaymentSigning(ctx, { orderIds: ['o1', 'o2'], method: 'qr', signer: nothingTyped })).toEqual({ ok: false, code: 'PAYMENT_SIGNER_PERSONAL_NUMBER_REQUIRED' })
+      expect(provider.createPayment).not.toHaveBeenCalled()
+
+      // The same payments again, the number typed.
+      const again = twoPrivatePayments()
+      db.setTable('company_settings', { data: { org_number: `${TEN.slice(0, 6)}-${TEN.slice(6)}` } })
+      const typed = await startPaymentSigning(ctx, { orderIds: ['o1', 'o2'], method: 'qr', signer: { ...nothingTyped, personalNumber: `19${TEN}` } })
+      expect(typed).toMatchObject({ ok: true, data: { account_holder_signs: true } })
+      expect(again.createPayment).toHaveBeenCalledWith(expect.objectContaining({ accountContext: 'private', signerPersonalNumber: `19${TEN}` }), expect.anything())
     })
 
     it('remembers nothing when the server named the owner', async () => {
@@ -2725,13 +2742,13 @@ describe('a signing start on a sole trader\'s private bank agreement', () => {
       expect(db.tables()).not.toContain('companies')
     })
 
-    it('refuses a signing whose owner cannot be read before anything is claimed or reaches the bank', async () => {
+    it('refuses a company whose number is no person\'s before anything is claimed or reaches the bank', async () => {
       const provider = twoPrivatePayments()
-      db.setTable('companies', { data: { entity_type: 'aktiebolag' } })
+      db.setTable('company_settings', { data: { org_number: '559538-6219' } })
 
       const result = await startPaymentSigning(ctx, { orderIds: ['o1', 'o2'], method: 'qr', signer: nothingTyped })
 
-      expect(result).toEqual({ ok: false, code: 'PAYMENT_PRIVATE_ACCOUNT_OWNER_UNKNOWN', details: { reason: 'legal_form' } })
+      expect(result).toEqual({ ok: false, code: 'PAYMENT_PRIVATE_ACCOUNT_OWNER_UNKNOWN' })
       expect(db.supabase.rpc).not.toHaveBeenCalledWith('claim_payment_orders_for_signing', expect.anything())
       expect(provider.getBankCapabilities).not.toHaveBeenCalled()
       expect(provider.createPayment).not.toHaveBeenCalled()
@@ -2742,14 +2759,14 @@ describe('a signing start on a sole trader\'s private bank agreement', () => {
       const weekend = () => [privateOrder('o1'), privateOrder('o2')].map((o) => ({ ...o, requested_execution_date: '2026-10-11' }))
       const provider = fakeProvider()
       registerPaymentInitiationProvider(provider)
-      db.setTable('company_settings', { data: { org_number: '900101-2385' } })
+      db.setTable('company_settings', { data: { org_number: '19900101-2385' } })
       db.setTable('companies', { data: { entity_type: 'enskild_firma' } })
       db.setTable('payment_orders', { data: weekend() })
 
       expect(await startPaymentSigning(ctx, { orderIds: ['o1', 'o2'], method: 'qr', signer: SIGNER, today: '2026-10-11' })).toEqual({ ok: false, code: 'PAYMENT_SIGNER_NOT_ACCOUNT_HOLDER' })
       expect(orderPatches()).toEqual([])
 
-      db.setTable('companies', { data: { entity_type: 'aktiebolag' } })
+      db.setTable('company_settings', { data: { org_number: '559538-6219' } })
       expect(await startPaymentSigning(ctx, { orderIds: ['o1', 'o2'], method: 'qr', signer: nothingTyped, today: '2026-10-11' })).toMatchObject({ ok: false, code: 'PAYMENT_PRIVATE_ACCOUNT_OWNER_UNKNOWN' })
       expect(orderPatches()).toEqual([])
       expect(provider.createPayment).not.toHaveBeenCalled()

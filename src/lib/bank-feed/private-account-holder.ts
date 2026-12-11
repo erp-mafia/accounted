@@ -2,8 +2,9 @@ import type { AisParty } from '@accounted/connect-contract'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { normalizeSignerPersonalNumber } from '@/lib/auth/bankid-signer'
 import { isEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
-import { effectiveOrgNumber, readCompanyIdentityRows } from '@/lib/company/org-number'
-import { expandPersonnummerTo12 } from '@/lib/invariants/personal-number-shape'
+import { todayIsoStockholm } from '@/lib/dates/iso'
+import { sameOrgNumber } from '@/lib/invariants/org-number'
+import { personalNumberDigits } from '@/lib/invariants/personal-number-shape'
 
 /**
  * Who the bank waits for on a private bank agreement of a company whose
@@ -31,58 +32,82 @@ export async function privateAccountHolder(supabase: SupabaseClient, companyId: 
 }
 
 /**
- * The owner as a payment through a self-hosted installation's connector key
- * needs it (lib/payments/orders/party.ts). The connector service reaches a
- * private agreement there only with the BankID of the person the company's
- * listed number belongs to, so the owner is read strictly, and a company
- * whose owner cannot be read is said to be one, with the reason:
- *
- * - legal_form_rows_disagree: the settings row (what Inställningar writes)
- *   and the company row (the onboarding copy, what the bank feed reads) both
- *   name a legal form, and not the same one. Which the company is cannot be
- *   told.
- * - legal_form: no form, or one whose organisationsnummer is not a
- *   personnummer.
- * - org_number: the number effectiveOrgNumber counts is no living person's:
- *   none, a 16 prefix, a year before 1900, a birth date after today, a wrong
- *   check digit.
- *
- * The owner's twelve digits are as the number is stored: a stated century as
- * written, a ten-digit number with the usual guess. `read: false` says the
- * rows could not be read at all.
+ * The owner of a private agreement as the connector service decides it, for
+ * a payment through a self-hosted installation's connector key
+ * (lib/payments/orders/party.ts): the company's ten-digit
+ * organisationsnummer, the key its list holds, when it is a person's
+ * number: a real birth date, or a samordningsnummer day, and a valid check
+ * digit. Those ten digits are the owner's. The legal form is not read: the
+ * number alone is what the service holds the key to. Null when the number is
+ * no person's, and then no private agreement can pay for the company.
  */
-export type AccountOwner =
-  | { read: true; owner: string }
-  | { read: true; owner: null; reason: 'legal_form_rows_disagree' | 'legal_form' | 'org_number' }
-  | { read: false }
-
-export async function readAccountOwner(supabase: SupabaseClient, companyId: string, now: Date = new Date()): Promise<AccountOwner> {
-  let rows
-  try {
-    rows = await readCompanyIdentityRows(supabase, companyId)
-  } catch {
-    // Not dropped: read: false is the answer, and the payment party refuses
-    // a signing with an error to try again.
-    return { read: false }
-  }
-  const forms = [rows.settings?.entity_type, rows.company?.entity_type].filter((form) => form !== null && form !== undefined && form !== '')
-  if (new Set(forms).size > 1) return { read: true, owner: null, reason: 'legal_form_rows_disagree' }
-  const form = forms[0]
-  if (!isEntityType(form) || !usesPersonnummerAsOrgNumber(form)) return { read: true, owner: null, reason: 'legal_form' }
-  // As written: a stated century counts, a ten-digit number gets the usual
-  // guess, and a year before 1900 (a 16 or 18 prefix, a plus that reaches it)
-  // or a wrong check digit is no person's number.
-  const owner = normalizeSignerPersonalNumber(effectiveOrgNumber(rows.settings?.org_number, rows.company?.org_number))
-  if (!owner || bornAfter(owner, now)) return { read: true, owner: null, reason: 'org_number' }
-  return { read: true, owner }
+export function accountOwnerKey(orgKey: string | null): string | null {
+  if (!orgKey) return null
+  // The usual century, only to read the date and the check digit.
+  const twelve = normalizeSignerPersonalNumber(orgKey)
+  return twelve !== null && isCalendarDay(twelve) ? orgKey : null
 }
 
 /**
- * Whether a twelve-digit personnummer names a birth date after today: a
- * stated century later than the most recent birth date not after today with
- * the same ten digits (expandPersonnummerTo12's guess) names no one alive.
+ * The owner's twelve digits where they are certain without anything typed:
+ * the acting person's own number on file when it has the owner's ten digits,
+ * else the stored organisationsnummer when it is written with a century a
+ * living person can have (born no more than 120 years ago and not after
+ * today). Null when neither: the person then types the owner's number. Each
+ * source is read only when the one before it gave nothing.
  */
-function bornAfter(personalNumber: string, now: Date): boolean {
-  const latest = expandPersonnummerTo12(personalNumber.slice(2), now)
-  return latest !== null && Number(personalNumber) > Number(latest)
+export async function certainOwnerNumber(
+  ownerKey: string,
+  ownNumber: () => Promise<string | null>,
+  storedNumber: () => Promise<string | null>,
+  now: Date = new Date(),
+): Promise<string | null> {
+  const mine = await ownNumber()
+  if (mine && sameOrgNumber(mine, ownerKey)) return mine
+  const written = await storedNumber()
+  return written ? statedOwnerNumber(written, ownerKey, now) : null
+}
+
+/**
+ * The twelve digits of a typed number that is the owner's: as typed when it
+ * states its own century (twelve digits, or the plus of a person past 100),
+ * else the century from certainOwnerNumber, else the usual guess the typed
+ * ten digits already carry.
+ */
+export async function typedOwnerNumber(
+  written: string,
+  typed: string,
+  certain: () => Promise<string | null>,
+): Promise<string> {
+  if (statesCentury(written)) return typed
+  return (await certain()) ?? typed
+}
+
+/** Whether a written personnummer states its own century: twelve digits, or a plus. */
+function statesCentury(written: string): boolean {
+  return personalNumberDigits(written).length === 12 || written.includes('+')
+}
+
+/** A stored number written in twelve digits, when its century is one a living person can have; else null. */
+function statedOwnerNumber(written: string, ownerKey: string, now: Date): string | null {
+  if (personalNumberDigits(written).length !== 12) return null
+  const twelve = normalizeSignerPersonalNumber(written)
+  if (!twelve || !sameOrgNumber(twelve, ownerKey) || !isCalendarDay(twelve)) return null
+  const born = Number(birthDay(twelve))
+  const today = Number(todayIsoStockholm(now).replace(/-/g, ''))
+  return born <= today && born > today - 120 * 10000 ? twelve : null
+}
+
+/** The birth date of a twelve-digit personnummer as YYYYMMDD: a samordningsnummer's day less its 60. */
+function birthDay(twelve: string): string {
+  const day = Number(twelve.slice(6, 8))
+  return `${twelve.slice(0, 6)}${String(day > 60 ? day - 60 : day).padStart(2, '0')}`
+}
+
+/** Whether a twelve-digit personnummer's birth date is a day of the calendar. */
+function isCalendarDay(twelve: string): boolean {
+  const date = birthDay(twelve)
+  const [year, month, day] = [Number(date.slice(0, 4)), Number(date.slice(4, 6)), Number(date.slice(6, 8))]
+  const at = new Date(Date.UTC(year, month - 1, day))
+  return at.getUTCFullYear() === year && at.getUTCMonth() === month - 1 && at.getUTCDate() === day
 }

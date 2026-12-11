@@ -15012,16 +15012,16 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Kontot är ägarens privatkonto. Bara ägaren kan signera betalningen med BankID: ange ägarens personnummer.',
     message_en: 'The account is the owner\'s private account. Only the owner can sign the payment with BankID: enter the owner\'s personal identity number.',
   },
-  // The same installation, when the owner of the private agreement cannot be
-  // read from the company's details (readAccountOwner in
-  // lib/bank-feed/private-account-holder.ts): the two stored legal forms
-  // disagree, the form's number is not a personnummer, or the stored number is
-  // no living person's. Refused before the claim, since the service would
-  // refuse the signing and the orders would fail for good.
+  // The same installation, for a company whose organisationsnummer is no
+  // person's number (accountOwnerKey in lib/bank-feed/private-account-holder.ts):
+  // the connector service reaches a private agreement only with the BankID of
+  // the person the company's number is, so no one can sign such a payment.
+  // Refused before the claim, since the service would refuse the signing and
+  // the orders would fail for good.
   PAYMENT_PRIVATE_ACCOUNT_OWNER_UNKNOWN: {
     httpStatus: 400,
-    message_sv: 'Betalningen görs från ett privat bankavtal, och vem som äger avtalet går inte att läsa ut av företagets uppgifter. Kontrollera företagsform och organisationsnummer under Inställningar, Företaget, Företagsuppgifter och försök igen.',
-    message_en: 'The payment is made from a private bank agreement, and who owns the agreement cannot be read from the company\'s details. Check the legal form and the organisation number under Settings, Company, Company details and try again.',
+    message_sv: 'Ett privat bankavtal kan bara betala för ett företag vars organisationsnummer är ägarens personnummer, som en enskild firma. Det här företagets organisationsnummer är inget personnummer. Betala från företagets eget företagskonto i stället.',
+    message_en: 'A private bank agreement can only pay for a company whose organisation number is its owner\'s personal identity number, like a sole trader. This company\'s organisation number is not a personal identity number. Pay from the company\'s own business account instead.',
   },
   // Same cause and way out as BANK_CONSENT_ORG_NUMBER_MISSING, for a payment.
   PAYMENT_ORG_NUMBER_MISSING: {

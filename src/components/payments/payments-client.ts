@@ -31,20 +31,29 @@ export interface PayableAccount {
   account_context?: PaymentAccountContext
   /** The company's primary bank account, which a skattekonto inbetalning is booked against. Absent from servers before it. */
   is_primary?: boolean
-  /** A payment from the account is signed by the company's owner, whom the server names: its signing asks for no number (signerKnownFor). Absent elsewhere. */
+  /** A payment from the account is signed by the company's owner alone: the signing says whose BankID it takes (ownerMustSignFor). Absent elsewhere. */
+  owner_must_sign?: boolean
+  /** With owner_must_sign: the server is sure of the owner's number, so the signing asks for none (signerKnownFor). Absent elsewhere. */
   owner_signs?: boolean
 }
 
 /**
  * Whether a signing of payments from this account asks for no typed
- * personnummer: the person has a number on file (signer_known), or the
- * server names the account's owner itself (owner_signs, a sole trader's
- * private agreement paid through a self-hosted installation's connector key).
- * Never a number.
+ * personnummer. For an account the owner alone signs (owner_must_sign, a sole
+ * trader's private agreement paid through a self-hosted installation's
+ * connector key) only when the server is sure of the owner's number
+ * (owner_signs): a number on file that is not the owner's is no use there.
+ * Elsewhere when the person has a number on file (signer_known). Never a number.
  */
 export function signerKnownFor(availability: Pick<PaymentsAvailability, 'signer_known' | 'accounts'>, accountId: string | null | undefined): boolean {
-  if (availability.signer_known) return true
-  return Boolean(accountId) && availability.accounts.some((account) => account.id === accountId && account.owner_signs === true)
+  const account = accountId ? availability.accounts.find((candidate) => candidate.id === accountId) : undefined
+  if (account?.owner_must_sign) return account.owner_signs === true
+  return availability.signer_known
+}
+
+/** Whether payments from this account are signed by the company's owner alone, so the signing says whose BankID it takes. */
+export function ownerMustSignFor(availability: Pick<PaymentsAvailability, 'accounts'>, accountId: string | null | undefined): boolean {
+  return Boolean(accountId) && availability.accounts.some((account) => account.id === accountId && account.owner_must_sign === true)
 }
 
 export interface PaymentsAvailability {

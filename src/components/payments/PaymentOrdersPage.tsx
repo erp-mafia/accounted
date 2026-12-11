@@ -57,6 +57,7 @@ import {
   PaymentsClientError,
   startCompanyVerification,
   unapprovePaymentOrders,
+  ownerMustSignFor,
   signerKnownFor,
   type CompanyVerification,
   type PaymentOrder,
@@ -793,6 +794,7 @@ export function PaymentOrdersPage() {
         <SignPaymentOrdersDialog
           orders={signing}
           signerKnown={signerKnownFor(availability, signing[0]?.cash_account_id)}
+          ownerMustSign={ownerMustSignFor(availability, signing[0]?.cash_account_id)}
           bankName={availability.accounts.find((a) => a.id === signing[0]?.cash_account_id)?.bank_name ?? null}
           resume={resume}
           pendingBatchId={signAgainBatch}
