@@ -9161,9 +9161,12 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   },
   PAY_IMPORT_TOO_MANY_ROWS: {
     httpStatus: 400,
-    message_sv: 'Filen ger fler rader löneunderlag än som kan läsas in på en gång. Dela upp den per månad.',
-    message_en: 'The file gives more pay input rows than can be read in at once. Split it by month.',
-    remediation: { description: 'details.rows and details.max_rows. Export a shorter period.' },
+    message_sv: 'Filen ger fler rader än som kan läsas in på en gång. Dela upp den per månad.',
+    message_en: 'The file gives more rows than can be read in at once. Split it by month.',
+    remediation: {
+      description:
+        'details.rows and details.max_rows (pay inputs), or details.register_calls and details.max_register_calls (absence ranges and worked-day chunks). Export a shorter period.',
+    },
     retryable: false,
   },
   PAY_IMPORT_NEEDS_CHOICES: {

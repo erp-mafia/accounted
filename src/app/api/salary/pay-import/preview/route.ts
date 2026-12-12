@@ -17,7 +17,8 @@ import { readPayImportForm } from '../read-form'
  * why, and what still needs a choice (blocking). With nothing blocking, the
  * registers' own dry runs answer too: a lock a salary run holds on the
  * file's dates comes back as refusal, with its sentence. A POST for the file;
- * it writes nothing.
+ * it writes nothing, but it is for the members who can read the file in: a
+ * viewer cannot, so a viewer does not have files parsed either.
  */
 export const POST = withRouteContext(
   'salary.pay-import.preview',
@@ -46,4 +47,5 @@ export const POST = withRouteContext(
       },
     })
   },
+  { requireWrite: true },
 )

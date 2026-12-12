@@ -77,6 +77,12 @@ describe('POST /api/salary/pay-import/preview', () => {
     expect((await PREVIEW(upload('/api/salary/pay-import/preview'), {} as never)).status).toBe(401)
   })
 
+  it('returns 403 for a member who cannot read a file in, and parses nothing', async () => {
+    requireWriteMock.mockResolvedValue(forbidden)
+    expect((await PREVIEW(upload('/api/salary/pay-import/preview'), {} as never)).status).toBe(403)
+    expect(svc.previewPayImport).not.toHaveBeenCalled()
+  })
+
   it('refuses a request without a file', async () => {
     const response = await PREVIEW(upload('/api/salary/pay-import/preview', {}), {} as never)
     expect(response.status).toBe(400)

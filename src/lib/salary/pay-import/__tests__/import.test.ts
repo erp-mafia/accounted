@@ -154,6 +154,19 @@ describe('previewPayImport', () => {
     })
   })
 
+  it('refuses a file that would take more register calls than one import may, asking none of them', async () => {
+    // Every other day sick: each day an absence range of its own.
+    const days = Array.from({ length: 501 }, (_, i) => new Date(Date.UTC(2024, 0, 1 + 2 * i)).toISOString().slice(0, 10))
+    const text = 'Anstnr;Datum;Kod;Antal\n' + days.map((d) => `117;${d};SJK;8`).join('\n') + '\n'
+    const { client } = fakeSupabase({ employees: EMPLOYEES })
+    expect(await previewPayImport(client, { companyId: COMPANY_ID, text })).toEqual({
+      ok: false,
+      code: 'PAY_IMPORT_TOO_MANY_ROWS',
+      details: { register_calls: 501, max_register_calls: 500 },
+    })
+    expect(svc.upsertAbsenceRange).not.toHaveBeenCalled()
+  })
+
   it('refuses a file it cannot read', async () => {
     const { client } = fakeSupabase({})
     expect(await previewPayImport(client, { companyId: COMPANY_ID, text: 'Konto;Belopp\n1930;1\n' })).toEqual({
