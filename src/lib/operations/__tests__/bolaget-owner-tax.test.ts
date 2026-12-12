@@ -88,6 +88,13 @@ describe('Bolaget owner tax operations', () => {
           cost_basis: { register_amount: 25_000, contributions_amount: 0, amount: 25_000, complete: true, gaps: [], gaps_sv: [] },
           own_pay_employees: [{ employee_id: 'emp-1', name: 'Anna Ek', amount: 600_000 }],
           result: RESULT,
+          blankett: {
+            blankett: 'K10-2026P4',
+            edition: 'K10_SKV2110-39-04-26-01',
+            filoverforing_opens: '2027-01-07',
+            fields: [{ point: '1.1', code: '4511', label_sv: 'Grundbelopp', value: 322_400 }],
+            owner_completes_sv: [],
+          },
           warnings: [],
         },
       ],
@@ -98,6 +105,7 @@ describe('Bolaget owner tax operations', () => {
     expect(outcome.ok).toBe(true)
     const data = (outcome as { data: Record<string, unknown> }).data
     expect(k10Get.output.safeParse(data).success).toBe(true)
+    expect(JSON.stringify(data)).toContain('"code":"4511"')
     expect(JSON.stringify(data)).not.toContain('own_pay_employees')
     // The grundbelopp answer is the holdings elsewhere; the old yes or no stays inside.
     expect(JSON.stringify(data)).toContain('"other_holdings_pct":null')
