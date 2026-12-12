@@ -625,7 +625,7 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     dependsOn: [],
     layer: 'composite',
     uses: ['bank-feed', 'invoicing', 'parties', 'skatteverket', 'transactions', 'vat'],
-    libFolders: ['import', 'providers', 'onboarding-books'],
+    libFolders: ['import', 'providers', 'onboarding-books', 'bank-browser'],
     operationPrefixes: ['imports'],
     v1Segments: ['imports'],
     jurisdictions: SE,
