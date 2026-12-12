@@ -126,7 +126,7 @@ export function ProviderStep({ ctx }: { ctx: BooksCtx }) {
     try {
       const p = await providerPreview(cId)
       setPreview(p)
-      setYears(defaultFiscalYearSelection(p.sourceYears ?? [], p.maxSelectedYears ?? 6, p.importedFiscalYears))
+      setYears(defaultFiscalYearSelection(p.sourceYears ?? [], p.maxSelectedYears ?? 6, p.importedFiscalYears, p.sieTooLarge))
       setPhase('preview')
     } catch (err) {
       setError(getErrorMessage(err, { locale }))
@@ -655,6 +655,21 @@ export function ProviderStep({ ctx }: { ctx: BooksCtx }) {
               </Pills>
               {tooManyYears ? <p className="jny-attn" role="status">{tx('ext_arcim_year_select_too_many', { max: maxYears })}</p> : null}
               {!tooManyYears && needsSeveralRuns(sourceYears, maxYears) ? <p className="mt-2.5 text-center text-xs text-muted-foreground">{tx('ext_arcim_year_select_oldest_first', { max: maxYears })}</p> : null}
+            </div>
+          ) : null}
+          {/* The preview stopped at a request limit: say so, also with a
+              single source year (no picker), and offer the SIE upload when
+              not even one year fits. */}
+          {preview?.sieTooLarge ? (
+            <div className="imp-sec">
+              <p className="jny-attn" role="status">
+                {sourceYears.some((y) => y.inDefaultSelection) ? tx('ext_arcim_year_select_too_large') : tx('ext_arcim_year_select_too_large_none')}
+              </p>
+              {years.length === 0 ? (
+                <Button variant="ghost" className="mt-2 text-muted-foreground" onClick={() => dispatch({ type: 'PICK_SIE' })}>
+                  {t('provider_sie_instead')}
+                </Button>
+              ) : null}
             </div>
           ) : null}
           <Sentence open={optsOpen} onToggle={() => setOptsOpen((v) => !v)} changeLabel={t('change')} closeLabel={t('close')}>

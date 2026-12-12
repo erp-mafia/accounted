@@ -49,7 +49,7 @@ import { readLiveMembership } from '@/lib/company/company-access'
 import { isBookkeepingWriterRole } from '@/lib/auth/invoicer-role'
 import { resolveConsent } from '@/lib/providers/resolve-consent'
 import { classifyProviderError, isProviderRefusal, ProviderCallError } from '@/lib/providers/with-provider-call'
-import { ExecutionBudgetExceeded, withExecutionDeadline } from '@/lib/http/execution-budget'
+import { ExecutionBudgetExceeded, ResponseByteLimitExceeded, withExecutionDeadline } from '@/lib/http/execution-budget'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { userFacingCode } from '@/lib/errors/user-facing'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -70,6 +70,7 @@ import {
 } from '@/lib/import/sie-jobs'
 import type { ParsedSIEFile, SIEVoucher } from '@/lib/import/types'
 import { FiscalYearSelectionError, fetchProviderSieFiles, type ProviderSieFile } from './sie-fetcher'
+import { SieRequestLimitError } from './sie-request-limits'
 
 const log = createLogger('extensions/arcim-migration/fortnox-topup')
 
@@ -167,6 +168,11 @@ const OWN_REASONS = {
     code: 'FORTNOX_TOPUP_IMPORT_FAILED',
     message: 'Importen av de nya verifikationerna misslyckades. Den finns i importhistoriken.',
     message_en: 'The import of the new vouchers failed. It is in the import history.',
+  },
+  tooLarge: {
+    code: 'FORTNOX_TOPUP_SIE_TOO_LARGE',
+    message: 'Fortnox SIE-export för ett räkenskapsår är större än en hämtning tar. Importera året som SIE-fil i stället.',
+    message_en: 'Fortnox\'s SIE export for one fiscal year is larger than one fetch takes. Import the year as a SIE file instead.',
   },
   unexpected: {
     code: 'FORTNOX_TOPUP_UNEXPECTED',
@@ -266,6 +272,9 @@ export function fortnoxTopupErrorVerdict(error: unknown): { stop: boolean; reaso
   const providerCode = classifyProviderError(error)
   if (providerCode && isProviderRefusal(error)) return { stop: true, reason: registryReason(providerCode) }
   if (error instanceof ExecutionBudgetExceeded) return { stop: false, reason: OWN_REASONS.unfinished }
+  // One year's export alone passes the SIE request limit (the top-up fetches
+  // a year per request): it will not shrink by the next night.
+  if (error instanceof SieRequestLimitError || error instanceof ResponseByteLimitExceeded) return { stop: true, reason: OWN_REASONS.tooLarge }
   if (providerCode) return { stop: false, reason: OWN_REASONS.providerDown }
   return { stop: false, reason: OWN_REASONS.unexpected }
 }
@@ -404,15 +413,24 @@ function sourceSelectionYear(year: SIEAppendYear): number {
  */
 async function fetchFortnoxYears(companyId: string, consentId: string, years: number[]): Promise<ProviderSieFile[]> {
   const attempt = async (accessToken: string, providerCompanyId: string | undefined) => {
-    const fetched = await fetchProviderSieFiles('fortnox', accessToken, providerCompanyId, { years })
+    // One request per year: each export stays within one SIE request's byte
+    // limit on its own, so open years that are valid one by one never fail
+    // together night after night (two 40 MiB years exceed the 64 MiB batch).
+    const files: ProviderSieFile[] = []
+    const failedYears: Awaited<ReturnType<typeof fetchProviderSieFiles>>['failedYears'] = []
+    for (const year of years) {
+      const fetched = await fetchProviderSieFiles('fortnox', accessToken, providerCompanyId, { years: [year] })
+      files.push(...fetched.files)
+      failedYears.push(...fetched.failedYears)
+    }
     // A refused token first: it is the failure a new token can cure.
-    const failure = fetched.failedYears.find((year) => year.code === 'PROVIDER_AUTH_EXPIRED') ?? fetched.failedYears[0]
+    const failure = failedYears.find((year) => year.code === 'PROVIDER_AUTH_EXPIRED') ?? failedYears[0]
     if (failure) {
       throw failure.code === 'PROVIDER_SIE_FETCH_FAILED'
         ? new Error(`Fortnox SIE export failed for ${failure.year}: ${failure.error}`)
         : new ProviderCallError(failure.code, 'fortnox', `Fortnox SIE export failed for ${failure.year}: ${failure.error}`)
     }
-    return fetched.files
+    return files
   }
   const connection = await resolveConsent(companyId, consentId)
   if (connection.consent.provider !== 'fortnox') throw new TopupStop(registryReason('PROVIDER_CONSENT_NOT_FOUND'))

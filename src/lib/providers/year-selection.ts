@@ -65,8 +65,21 @@ export function defaultFiscalYearSelection(
   sourceYears: readonly SelectableFiscalYear[],
   max: number | null | undefined,
   importedYears: readonly number[] = [],
+  /**
+   * The preview stopped at a request limit (sieTooLarge): only the years it
+   * read fit one run, and those are the ones marked inDefaultSelection. The
+   * selection is the ones the books do not hold; fitted years the books hold
+   * are ticked only when the books hold every source year.
+   */
+  limited = false,
 ): number[] {
   const defaultWindow = [...new Set(sourceYears.filter((y) => y.inDefaultSelection).map((y) => y.year))].sort((a, b) => a - b)
+  if (limited) {
+    const held = new Set(importedYears)
+    const missing = defaultWindow.filter((year) => !held.has(year))
+    if (missing.length > 0) return missing
+    return sourceYears.every((y) => held.has(y.year)) ? defaultWindow : []
+  }
   if (max == null || !needsSeveralRuns(sourceYears, max)) return defaultWindow
   const imported = new Set(importedYears)
   const missing = [...new Set(sourceYears.map((y) => y.year))]

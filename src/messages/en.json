@@ -11520,7 +11520,7 @@
     "ext_arcim_invoice_lines_pending_detail": "{count, plural, one {# invoice was imported with its total but without its lines: your old system only returns the lines in a separate fetch per invoice, and there was not time for all of them. The lines are fetched automatically in the background within the hour.} other {# invoices were imported with their totals but without their lines: your old system only returns the lines in a separate fetch per invoice, and there was not time for all of them. The lines are fetched automatically in the background within the hour.}}",
     "ext_arcim_migration_description": "Migrate bookkeeping from Fortnox, Visma, Bokio, Björn Lundén or Briox",
     "ext_arcim_migration_long_description": "Move all bookkeeping data from your old system to accounted. Imports chart of accounts, vouchers, customers, suppliers and open invoices automatically via a secure API integration directly with the provider.",
-    "ext_arcim_bokio_token_description": "Enter the integration token and company ID from Bokio so {appName} can fetch customers, suppliers, invoices and supporting documents from it. The bookkeeping itself comes from the SIE file.",
+    "ext_arcim_bokio_token_description": "Enter the integration token and company ID from Bokio so {appName} can fetch the bookkeeping (through the SIE export), customers, suppliers, invoices and supporting documents from it. The token needs the fiscal-years:read and sie:read scopes for the bookkeeping.",
     "ext_arcim_bokio_token_help": "Create or copy your integration token in Bokio under Settings → API Tokens. The company ID is the GUID in the browser address when you view the company overview. The token and company ID must come from the same Bokio company. Bokio's API for private integrations is included in the Plus, Premium and Business plans, not in Basic. Give the integration every read permission, or the import stops when it reaches something the token may not read.",
     "ext_arcim_bl_token_description": "First activate {appName} under Integrations in Lundify or BL Administration, then enter the company key (User-Key). {appName} connects through Björn Lundén's integration-partner access, so no API key of your own is needed.",
     "ext_arcim_bl_token_help": "The company key (User-Key) is a GUID shown at the gear icon for the integration under Integrations in Lundify, or in the activation e-mail from Björn Lundén. The key only works once the integration is activated for the company.",
@@ -11644,6 +11644,10 @@
     "ext_arcim_year_select_older": "takes longer",
     "ext_arcim_year_select_none": "Select at least one fiscal year.",
     "ext_arcim_year_select_too_many": "At most {max} fiscal years can be fetched at once. Fetch the rest in a second run, oldest first.",
+    "ext_arcim_year_select_too_large": "The SIE exports for every year do not fit in one batch. The years that fit are preselected; take the rest in the next batch.",
+    "ext_arcim_year_select_too_large_none": "Not even one year fits in one batch over the API. Pick another year, or upload the SIE file instead.",
+    "ext_arcim_year_select_too_large_upload": "You can also import your bookkeeping data manually with a SIE file.",
+    "ext_arcim_upload_sie_file": "Upload SIE file",
     "ext_arcim_preview_accounts": "{count, plural, one {# account} other {# accounts}}",
     "ext_arcim_preview_vouchers": "{count, plural, one {# voucher} other {# vouchers}}",
     "ext_arcim_preview_years": "{count, plural, one {fiscal year {years}} other {# fiscal years: {years}}}",
@@ -11652,6 +11656,7 @@
     "ext_arcim_sie_error_title": "Could not fetch the bookkeeping from {provider}",
     "ext_arcim_sie_error_reconnect": "The connection to {provider} has expired. Reconnect to fetch the bookkeeping.",
     "ext_arcim_sie_error_module": "Your {provider} plan lacks the Bokföring licence, so {provider} does not hand out the bookkeeping. Activate the licence in {provider} and try again.",
+    "ext_arcim_sie_error_permission_bokio": "{provider} denied the SIE export. Check that the integration token has the fiscal-years:read and sie:read scopes and that your plan allows API export. Update the connection token if you create a new one.",
     "ext_arcim_sie_error_license": "{provider} does not hand out the bookkeeping because a licence is missing from the plan. Activate the licence in {provider} and try again.",
     "ext_arcim_sie_error_rate_limited": "{provider} is limiting the number of requests right now. Wait a moment and try again.",
     "ext_arcim_sie_error_unavailable": "{provider} did not respond as expected. This is usually temporary, so try again in a moment.",
@@ -11797,7 +11802,8 @@
     "ext_zettle_long_description": "Connect your Zettle account and paid purchases and refunds are fetched automatically every night into the Orders page, with amount, payment method, VAT per rate and line details. Nothing is booked automatically: you book each purchase yourself from the Orders page.",
     "ext_mail_name": "Mailboxes",
     "ext_mail_description": "Let Kvittojakten find receipts in your mailboxes",
-    "ext_mail_long_description": "Connect one or more mailboxes and Kvittojakten finds receipts for card purchases that lack documentation on its own. Access is read-only: the agent can never send, change or delete anything in your mail. The inbox is never copied; only mail that may be the receipt for a given purchase is fetched at that moment and then let go. What becomes documentation is archived in your regular seven-year archive, once you have approved it."
+    "ext_mail_long_description": "Connect one or more mailboxes and Kvittojakten finds receipts for card purchases that lack documentation on its own. Access is read-only: the agent can never send, change or delete anything in your mail. The inbox is never copied; only mail that may be the receipt for a given purchase is fetched at that moment and then let go. What becomes documentation is archived in your regular seven-year archive, once you have approved it.",
+    "ext_arcim_sie_manual_required": "Visma only retrieves customers, suppliers and invoices through the API: import the bookkeeping data (chart of accounts, journal entries and balances) using a SIE file first. Fortnox, Bokio, Briox, Björn Lundén and WINT retrieve bookkeeping directly through the API."
   },
   "fiscal_year": {
     "label": "Fiscal year",

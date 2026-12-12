@@ -38,7 +38,7 @@ vi.mock('../lib/sie-fetcher', () => ({
   fetchProviderSieFiles: vi.fn(),
   getAllowedFiscalYears: vi.fn(),
   FiscalYearSelectionError: class FiscalYearSelectionError extends Error {},
-  MAX_SELECTED_FISCAL_YEARS: 6,
+  MAX_SELECTED_FISCAL_YEARS: 32,
 }))
 
 vi.mock('../lib/import-assets', () => ({ fetchFortnoxAssetPreview: vi.fn().mockResolvedValue(null) }))

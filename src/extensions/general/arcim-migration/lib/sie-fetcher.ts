@@ -11,6 +11,9 @@
  * and /sie-data (the years the user ticked).
  */
 
+import { SIE_REQUEST_LIMITS, SieRequestLimitError } from './sie-request-limits'
+import { checkExecutionBudget, currentExecutionBudget, ExecutionBudgetExceeded, ResponseByteLimitExceeded, withExecutionDeadline, withResponseByteQuota } from '@/lib/http/execution-budget'
+import { BokioClient, BokioApiError } from '@/lib/providers/bokio/client'
 import { FortnoxClient } from '@/lib/providers/fortnox/client'
 import { BrioxClient } from '@/lib/providers/briox/client'
 import { BjornLundenClient } from '@/lib/providers/bjornlunden/client'
@@ -36,6 +39,13 @@ import { createLogger } from '@/lib/logger'
 import { todayIsoStockholm, stockholmYearMonth } from '@/lib/dates/iso'
 
 const log = createLogger('extensions/arcim-migration/sie-fetcher')
+
+/**
+ * WINT's voucher JSON, which the SIE files are rendered from: one page at most
+ * a SIE file's size, and the whole load bounded so a huge ledger still stops
+ * instead of running the function out of memory.
+ */
+export const WINT_VOUCHER_JSON_LIMITS = { response: SIE_REQUEST_LIMITS.fileBytes, total: 4 * SIE_REQUEST_LIMITS.bytes } as const
 
 /**
  * Why a SIE fetch failed, in the classification /sie-data answers with and
@@ -74,30 +84,15 @@ export function classifySieFetchFailure(
  * Derived at call time (not a module constant) so the window rolls forward
  * automatically at new year without a code change.
  */
+
 export function getAllowedFiscalYears(now: Date = new Date()): Set<number> {
   const currentYear = stockholmYearMonth(now).year
   return new Set([currentYear - 2, currentYear - 1, currentYear])
 }
+/** Maximum years in one bounded request; older history remains selectable in later batches. */
+export const MAX_SELECTED_FISCAL_YEARS = SIE_REQUEST_LIMITS.years
 
-/**
- * The most fiscal years one import run may select. The bound is the single
- * /sie-data invocation that fetches and parses one SIE export per selected
- * year: hosted function limit 300 s; one export call is 15 s per attempt
- * (FETCH_TIMEOUT_MS in lib/providers/fortnox/client.ts), 3 attempts with
- * 1 s and 2 s backoff between them (lib/providers/retry.ts defaults, capped
- * at 30 s), so a year that times out on every attempt costs 15 + 1 + 15 +
- * 2 + 15 = 48 s. Six such years are 288 s, which leaves the remaining 12 s
- * for the /financialyears listing, parsing and the response. Older years
- * beyond the cap go in a second run. Enforced server-side in /sie-data and
- * mirrored by the preview step's picker (which reads it from /preview).
- */
-export const MAX_SELECTED_FISCAL_YEARS = 6
-
-/**
- * Thrown by fetchProviderSieFiles when an explicit selection names a year
- * the source does not have: raised right after the year listing, before any
- * SIE export is fetched, so an unknown year never costs a provider export.
- */
+/** Requested start years must exist at the source, checked before any export. */
 export class FiscalYearSelectionError extends Error {
   constructor(public readonly unknownYears: number[]) {
     super(`Fiscal years not found at the provider: ${unknownYears.join(', ')}`)
@@ -118,10 +113,11 @@ export interface ProviderSieFetchResult {
    * the attempted years used to sit beside this; /preview labelled its
    * counts with it, failed years included, crm#1037.)
    */
+  availableYears?: number[]
   files: ProviderSieFile[]
   /**
    * Every fiscal year the source has, oldest first, with the provider's own
-   * bounds and whether it is in the default selection. The preview step
+   * bounds and whether it is preselected (all years). The preview step
    * renders these as the year picker, so no year can be left out silently.
    */
   sourceYears: SourceFiscalYear[]
@@ -139,6 +135,34 @@ export interface ProviderSieFetchResult {
    * the result step names them so nobody believes the books are complete.
    */
   omittedYears: SourceFiscalYear[]
+  /**
+   * Only with `stopAtByteLimit`: the exports passed the request's byte limit,
+   * so the fetch stopped at the year that did not fit. `files` holds the years
+   * before it, and only those are `inDefaultSelection`: the picker opens on a
+   * selection one /sie-data request can take, and the person picks the rest
+   * for a later batch.
+   */
+  byteLimited?: boolean
+  /**
+   * Only with `stopAtByteLimit`: the exports ran out of the preview's time
+   * (the request's duration less PREVIEW_ANSWER_RESERVE_MS), so the fetch
+   * stopped at the year that did not finish. Same selection rule as
+   * `byteLimited`.
+   */
+  timeLimited?: boolean
+}
+
+/**
+ * Time the preview keeps after its exports for the rest of its answer (the
+ * company's import counts), so stopping at the time limit still answers with
+ * the year list instead of running out of the request's budget.
+ */
+export const PREVIEW_ANSWER_RESERVE_MS = 20_000
+
+/** The request's own budget is spent: nothing after the exports can run either. */
+function requestBudgetSpent(): boolean {
+  const budget = currentExecutionBudget()
+  return !!budget && (budget.signal.aborted || Date.now() >= budget.deadline)
 }
 
 /**
@@ -152,11 +176,12 @@ export interface SourceFiscalYear {
   year: number
   fromDate: string | null
   toDate: string | null
-  /** True when the year falls in the default selection (getAllowedFiscalYears). */
+  /** Whether this year belongs to the bounded default batch. */
   inDefaultSelection: boolean
 }
 
 // Singleton clients (they hold rate limiters)
+const bokioClient = new BokioClient()
 const fortnoxClient = new FortnoxClient()
 const brioxClient = new BrioxClient()
 const bjornLundenClient = new BjornLundenClient()
@@ -170,7 +195,7 @@ const wintClient = new WintClient()
  * from a provider export and goes through the same parse/validate/import path.
  */
 export function providerSupportsSie(provider: ProviderName): boolean {
-  return provider === 'fortnox' || provider === 'briox' || provider === 'bjornlunden' || provider === 'wint'
+  return provider === 'bokio' || provider === 'fortnox' || provider === 'briox' || provider === 'bjornlunden' || provider === 'wint'
 }
 
 interface FiscalYearRef {
@@ -184,7 +209,8 @@ interface FiscalYearRef {
 /**
  * Fetch SIE type-4 exports from the provider, one file per selected fiscal
  * year (oldest first). The selection is `opts.years` (start years, as the
- * preview step's picker sends them) or, when absent, the default window.
+ * preview step's picker sends them) or, when absent, the default window
+ * (getAllowedFiscalYears: the newest three).
  * Years whose export fails do not block the rest of the migration, but they
  * are reported in `failedYears` so the caller can warn the user before
  * importing a gap (IB/UB continuity). Years at the source outside the
@@ -194,15 +220,16 @@ export async function fetchProviderSieFiles(
   provider: ProviderName,
   accessToken: string,
   providerCompanyId: string | undefined,
-  opts?: { latestOnly?: boolean; years?: number[] },
+  opts?: { latestOnly?: boolean; years?: number[]; stopAtByteLimit?: boolean; skipYears?: readonly number[] },
 ): Promise<ProviderSieFetchResult> {
+  checkExecutionBudget()
+  if (opts?.years && new Set(opts.years).size > MAX_SELECTED_FISCAL_YEARS) throw new SieRequestLimitError('years', MAX_SELECTED_FISCAL_YEARS)
   const fetcher = getSieFetcher(provider, providerCompanyId, opts?.years)
   if (!fetcher) {
     throw new Error(`Provider ${provider} does not support SIE over API`)
   }
 
-  const defaultFiscalYears = getAllowedFiscalYears()
-  const selectedFiscalYears = opts?.years ? new Set(opts.years) : defaultFiscalYears
+  const selectedFiscalYears = opts?.years ? new Set(opts.years) : null
   const byYear = (a: FiscalYearRef, b: FiscalYearRef) =>
     a.year - b.year || (a.fromDate ?? '').localeCompare(b.fromDate ?? '')
   const allYears = (await fetcher.listYears(accessToken)).sort(byYear)
@@ -213,9 +240,23 @@ export async function fetchProviderSieFiles(
     const unknownYears = opts.years.filter((y) => !known.has(y))
     if (unknownYears.length > 0) throw new FiscalYearSelectionError(unknownYears)
   }
-  const allowedYears = allYears.filter((fy) => selectedFiscalYears.has(fy.year))
+  checkExecutionBudget()
+  // The default window is the newest three years, as before Bokio's SIE
+  // exports: a longer default history only made /sie-data slower and more
+  // likely to time out. `skipYears` (the preview: the years the books hold
+  // already) are read last, so a byte or time limit stops on years the books
+  // still need.
+  const skip = new Set(opts?.skipYears ?? [])
+  const defaultYears = getAllowedFiscalYears()
+  const selection = selectedFiscalYears ?? defaultYears
+  const allowedYears = allYears.filter(fy => selection.has(fy.year))
+  // WINT renders every year from one voucher load: it loads the years chosen
+  // here (and the chain to its balance anchor), not the whole source.
+  fetcher.selectYears?.(allowedYears.map((fy) => fy.year))
 
-  const toFetch = opts?.latestOnly ? allowedYears.slice(-1) : allowedYears
+  const availableYears = allowedYears.map(year => year.year)
+  const notHeldFirst = [...allowedYears.filter((fy) => !skip.has(fy.year)), ...allowedYears.filter((fy) => skip.has(fy.year))]
+  const toFetch = opts?.latestOnly ? allowedYears.slice(-1) : notHeldFirst
 
   // Both derived from the year list already fetched: naming every source
   // year, and the ones left out, costs no extra provider call.
@@ -223,17 +264,31 @@ export async function fetchProviderSieFiles(
     year: fy.year,
     fromDate: fy.fromDate ?? null,
     toDate: fy.toDate ?? null,
-    inDefaultSelection: defaultFiscalYears.has(fy.year),
+    inDefaultSelection: defaultYears.has(fy.year),
   })
-  const sourceYears = allYears.map(describe)
-  const omittedYears = allYears.filter((fy) => !selectedFiscalYears.has(fy.year)).map(describe)
+  let sourceYears = allYears.map(describe)
+  const omittedYears = allYears.filter((fy) => !selection.has(fy.year)).map(describe)
 
   const files: ProviderSieFile[] = []
   const failedYears: ProviderSieFetchResult['failedYears'] = []
+  const deniedBokioExports: BokioApiError[] = []
+  // Counted from the request's own deadline when there is one, not from this
+  // call: the request already spent time on the year list and before it.
+  const requestDeadline = currentExecutionBudget()?.deadline ?? Date.now() + SIE_REQUEST_LIMITS.durationMs
+  const deadline = requestDeadline - (opts?.stopAtByteLimit ? PREVIEW_ANSWER_RESERVE_MS : 0)
+  let totalBytes = 0
+  let byteLimited = false
+  let timeLimited = false
+
   for (const fy of toFetch) {
     try {
-      const rawContent = await fetcher.fetchSie(accessToken, fy)
+      const rawContent = await withExecutionDeadline(deadline, 'provider-sie-export', () => fetcher.fetchSie(accessToken, fy))
+      checkExecutionBudget()
       if (rawContent) {
+        const bytes = Buffer.byteLength(rawContent, 'utf8')
+        totalBytes += bytes
+        if (bytes > SIE_REQUEST_LIMITS.fileBytes) throw new SieRequestLimitError('bytes', SIE_REQUEST_LIMITS.fileBytes)
+        if (totalBytes > SIE_REQUEST_LIMITS.bytes) throw new SieRequestLimitError('bytes', SIE_REQUEST_LIMITS.bytes)
         files.push({ fiscalYear: fy.year, rawContent })
       } else {
         failedYears.push({
@@ -243,11 +298,30 @@ export async function fetchProviderSieFiles(
         })
       }
     } catch (err) {
+      // The preview reads exports only to count them and to offer the years:
+      // past the byte limit it stops there instead of refusing, so the year
+      // picker still opens (with what fits ticked) and "välj färre år" can be
+      // followed. /sie-data never passes stopAtByteLimit: a partial import
+      // must not pass for the selection.
+      const overLimit = (err instanceof SieRequestLimitError && err.field === 'bytes') || err instanceof ResponseByteLimitExceeded
+      // The same for the preview's own deadline, while the request still has
+      // time to answer: a slow default batch must not hide the year picker.
+      if (err instanceof ExecutionBudgetExceeded && opts?.stopAtByteLimit && !requestBudgetSpent()) {
+        timeLimited = true
+        break
+      }
+      if (overLimit && opts?.stopAtByteLimit) {
+        byteLimited = true
+        break
+      }
+      if (err instanceof SieRequestLimitError || err instanceof ExecutionBudgetExceeded || err instanceof ResponseByteLimitExceeded) throw err
       const message = err instanceof Error ? err.message : String(err)
       // Classified here, where the thrown error still exists. The year list
       // just came back on this token, so the grant is proven: a 403 on the
       // export is the provider closing the ledger, not a dead connection.
       const failure = classifySieFetchFailure(err, { grantProven: true })
+      if (provider === 'bokio' && err instanceof BokioApiError && err.statusCode === 403) deniedBokioExports.push(err)
+
       log.warn(`Failed to fetch SIE for ${provider} fiscal year ${fy.year} (id ${fy.id})`, {
         reason: message,
         code: failure.code,
@@ -256,12 +330,26 @@ export async function fetchProviderSieFiles(
     }
   }
 
-  return { files, sourceYears, failedYears, omittedYears }
+  // A working year listing does not imply permission to download SIE.
+  // Keep partial exports usable, but do not present an all-denied run as empty.
+  if (deniedBokioExports.length > 0 && deniedBokioExports.length === toFetch.length) {
+    throw deniedBokioExports[0]
+  }
+
+  files.sort((a, b) => a.fiscalYear - b.fiscalYear)
+  if (byteLimited || timeLimited) {
+    const fits = new Set(files.map((f) => f.fiscalYear))
+    sourceYears = sourceYears.map((fy) => ({ ...fy, inDefaultSelection: fits.has(fy.year) }))
+    return { files, availableYears, sourceYears, failedYears, omittedYears, ...(byteLimited ? { byteLimited } : { timeLimited }) }
+  }
+  return { files, availableYears, sourceYears, failedYears, omittedYears }
 }
 
 interface SieFetcher {
   listYears(accessToken: string): Promise<FiscalYearRef[]>
   fetchSie(accessToken: string, fy: FiscalYearRef): Promise<string>
+  /** The years fetchProviderSieFiles chose after the listing, before the first export. */
+  selectYears?(years: readonly number[]): void
 }
 
 function getSieFetcher(
@@ -269,6 +357,40 @@ function getSieFetcher(
   providerCompanyId: string | undefined,
   selectedYears?: number[],
 ): SieFetcher | null {
+  if (provider === 'bokio') {
+    if (!providerCompanyId) throw new Error('Bokio SIE export requires a company id')
+    const companyId = providerCompanyId
+    return {
+      async listYears(accessToken) {
+        const years: FiscalYearRef[] = []
+        let page = 1
+        let totalPages = 1
+        do {
+          const result = await bokioClient.getPage<{
+            id: string; startDate: string; endDate: string
+          }>(accessToken, companyId, '/fiscal-years', { page, pageSize: 100 })
+          for (const fy of result.items) {
+            years.push({
+              id: fy.id,
+              year: new Date(fy.startDate).getUTCFullYear(),
+              fromDate: fy.startDate,
+              toDate: fy.endDate,
+            })
+          }
+          totalPages = result.totalPages
+          page += 1
+        } while (page <= totalPages)
+        return years
+      },
+      async fetchSie(accessToken, fy) {
+        const { bytes } = await bokioClient.getBytes(
+          accessToken, companyId, `/sie/${fy.id}/download`,
+        )
+        return decodeBuffer(bytes, detectEncoding(bytes))
+      },
+    }
+  }
+
   if (provider === 'fortnox') {
     return {
       async listYears(accessToken) {
@@ -322,6 +444,9 @@ function getSieFetcher(
     // needs every year's vouchers at once, so the first fetchSie call builds
     // a shared context (this fetcher object lives for exactly one
     // fetchProviderSieFiles invocation: the closure is the right lifetime).
+    // listYears reads only the year list: loading the vouchers there would
+    // hit the request's byte limit before fetchProviderSieFiles can stop at
+    // it, and the preview would answer an error instead of the year picker.
     interface WintSieContext {
       companyName: string
       orgNumber?: string
@@ -334,15 +459,21 @@ function getSieFetcher(
       ibByYear: Map<number, Map<string, number>>
       fetchErrors: Map<number, string>
     }
+    interface WintYearList {
+      company: Record<string, unknown>
+      allYears: WintSieContext['allYears']
+    }
+    // The explicit years when given; replaced by fetchProviderSieFiles's
+    // resolved selection (selectYears) before the first export, so a default
+    // window loads only its own vouchers.
+    let chosenYears: readonly number[] | undefined = selectedYears
+    let yearsPromise: Promise<WintYearList> | null = null
     let contextPromise: Promise<WintSieContext> | null = null
 
-    const loadContext = (accessToken: string): Promise<WintSieContext> => {
-      contextPromise ??= (async () => {
+    const loadYears = (accessToken: string): Promise<WintYearList> => {
+      yearsPromise ??= (async () => {
         const company = await wintClient.get<Record<string, unknown>>(accessToken, '/api/Auth')
         const rawYears = (company['FinancialYears'] as Record<string, unknown>[] | undefined) ?? []
-        // The same selection fetchProviderSieFiles applies: the explicit
-        // years when given, else the default window.
-        const allowed = selectedYears ? new Set(selectedYears) : getAllowedFiscalYears()
         const allYears = rawYears
           .map((fy) => ({
             id: Number(fy['Id']),
@@ -351,7 +482,21 @@ function getSieFetcher(
             end: ((fy['End'] as string) ?? '').slice(0, 10),
           }))
           .sort((a, b) => a.year - b.year)
-        const years = allYears.filter((fy) => allowed.has(fy.year))
+        return { company, allYears }
+      })()
+      return yearsPromise
+    }
+
+    const loadContext = (accessToken: string): Promise<WintSieContext> => {
+      // The voucher JSON is several times the SIE rendered from it, and an
+      // older year's chain runs to the anchor year: counted against the
+      // request's SIE quota, a large ledger fit not even one year. The JSON
+      // gets its own quota; the rendered files count against the request's
+      // limit in fetchProviderSieFiles, as every provider's export does.
+      contextPromise ??= withResponseByteQuota(WINT_VOUCHER_JSON_LIMITS, async () => {
+        const { company, allYears } = await loadYears(accessToken)
+        const allowed = chosenYears ? new Set(chosenYears) : null
+        const years = allYears.filter((fy) => !allowed || allowed.has(fy.year))
 
         const accountsRaw = await wintClient.getPaginated<Record<string, unknown>>(
           accessToken,
@@ -392,6 +537,9 @@ function getSieFetcher(
             )
             vouchersByYear.set(fy.year, raw.map(mapWintVoucherForSie))
           } catch (err) {
+            // A request-level limit (deadline, byte quota) ends the whole fetch: recorded
+            // as one year's failure it would pass for a gap in otherwise complete books.
+            if (err instanceof ExecutionBudgetExceeded || err instanceof ResponseByteLimitExceeded || err instanceof SieRequestLimitError) throw err
             const reason = err instanceof Error ? err.message : String(err)
             log.warn(`WINT voucher fetch failed for fiscal year ${fy.year}`, { reason })
             fetchErrors.set(fy.year, reason)
@@ -416,16 +564,19 @@ function getSieFetcher(
           ibByYear,
           fetchErrors,
         }
-      })()
+      })
       return contextPromise
     }
 
     return {
+      selectYears(years) {
+        chosenYears = years
+      },
       async listYears(accessToken) {
         // The unfiltered list: fetchProviderSieFiles applies the window
         // itself and needs the years outside it to name what is left out.
-        const context = await loadContext(accessToken)
-        return context.allYears.map((fy) => ({
+        const { allYears } = await loadYears(accessToken)
+        return allYears.map((fy) => ({
           id: fy.id,
           year: fy.year,
           fromDate: fy.start,

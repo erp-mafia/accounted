@@ -42,6 +42,9 @@ const BOKIO_CONSENT = {
   createdAt: '2026-10-01T09:00:00Z',
 }
 
+/** Visma still delivers the ledger only as an uploaded SIE file (Bokio exports it over the API). */
+const VISMA_CONSENT = { ...BOKIO_CONSENT, id: 'consent-4', provider: 'visma' as const }
+
 function status(imported: boolean, consents: ConnectionStatus['consents'] = [FORTNOX_CONSENT]): ConnectionStatus {
   return {
     consents,
@@ -103,8 +106,8 @@ describe('ProviderStep, a company without a completed ledger import (crm#1118)',
     expect(html).not.toContain(sv.extensions.ext_arcim_documents_fetch_after_sie)
   })
 
-  it('tells a Bokio connection the bookkeeping comes as a SIE file first', () => {
-    const html = render(status(false, [BOKIO_CONSENT]))
+  it('tells a Visma connection the bookkeeping comes as a SIE file first', () => {
+    const html = render(status(false, [VISMA_CONSENT]))
     const fetchButton = html.slice(html.lastIndexOf('<button', html.indexOf(fetchDocuments)), html.indexOf(fetchDocuments))
     expect(fetchButton).toMatch(/\sdisabled=""/)
     expect(html).toContain(sv.extensions.ext_arcim_documents_fetch_after_sie)
@@ -194,15 +197,15 @@ describe('ProviderStep, a connection the latest underlag run found refused (B11)
 
 describe('ProviderStep, a Visma or Bokio connection before the SIE upload', () => {
   it('keeps the re-run, since the ledger has to come in as a SIE file first', () => {
-    const html = render(status(false, [BOKIO_CONSENT]))
+    const html = render(status(false, [VISMA_CONSENT]))
     expect(html).toContain(sv.extensions.ext_arcim_resync)
     expect(html).not.toContain(sv.extensions.ext_arcim_continue_import)
     expect(html).toContain('Ladda upp SIE-fil')
     expect(html).toContain(sv.extensions.ext_arcim_connected_above)
   })
 
-  it('labels each connection by what it can do when Fortnox and Bokio sit side by side', () => {
-    const html = render(status(false, [FORTNOX_CONSENT, BOKIO_CONSENT]))
+  it('labels each connection by what it can do when Fortnox and Visma sit side by side', () => {
+    const html = render(status(false, [FORTNOX_CONSENT, VISMA_CONSENT]))
     expect(html).toContain(sv.extensions.ext_arcim_continue_import)
     expect(html).toContain(sv.extensions.ext_arcim_resync)
   })
