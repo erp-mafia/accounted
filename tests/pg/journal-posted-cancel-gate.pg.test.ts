@@ -346,28 +346,22 @@ describe('cancel_orphaned_entry: the sanctioned cleanup door', () => {
   })
 
   it('cancels a storno the user posted in the engine\'s own authenticated shape', async () => {
-    // reverseEntry and correctEntry post with a direct UPDATE under the
-    // user's JWT, not through commit_journal_entry. set_committed_at must
-    // stamp committed_at on that path, or the 15-minute check would strand
-    // every such orphan posted and double-counted.
+    // reverseEntry and correctEntry post through commit_journal_entry under
+    // the user's JWT. set_committed_at must stamp committed_at on that path,
+    // or the 15-minute check would strand every such orphan posted and
+    // double-counted.
     const s = await seed()
     // Outside the sequence range the number is drawn from below.
     const originalId = await postEntry(s, { voucherNumber: 100 })
-    // Drawn outside the session: next_voucher_number is service-role only
-    // (20261207053000).
-    const n = await getPool().query<{ n: number }>(
-      `SELECT public.next_voucher_number($1, $2, 'A') AS n`,
-      [s.companyId, s.fiscalPeriodId],
-    )
 
     await withUserContext(s.userId, async (client) => {
       const header = await client.query<{ id: string }>(
         `INSERT INTO public.journal_entries
            (user_id, company_id, fiscal_period_id, voucher_number, voucher_series, entry_date,
             description, source_type, reverses_id, status)
-         VALUES ($1, $2, $3, $4, 'A', '2026-06-01', 'Makulering: Testverifikat', 'storno', $5, 'draft')
+         VALUES ($1, $2, $3, 0, 'A', '2026-06-01', 'Makulering: Testverifikat', 'storno', $4, 'draft')
          RETURNING id`,
-        [s.userId, s.companyId, s.fiscalPeriodId, n.rows[0]!.n, originalId],
+        [s.userId, s.companyId, s.fiscalPeriodId, originalId],
       )
       const stornoId = header.rows[0]!.id
       await client.query(
@@ -375,8 +369,9 @@ describe('cancel_orphaned_entry: the sanctioned cleanup door', () => {
          VALUES ($1, '3001', 1000, 0), ($1, '1930', 0, 1000)`,
         [stornoId],
       )
+      await client.query(`SELECT public.commit_journal_entry($1, $2)`, [s.companyId, stornoId])
       const posted = await client.query<{ status: string; committed_at: Date | null }>(
-        `UPDATE public.journal_entries SET status = 'posted' WHERE id = $1 RETURNING status, committed_at`,
+        `SELECT status, committed_at FROM public.journal_entries WHERE id = $1`,
         [stornoId],
       )
       expect(posted.rows[0]!.status).toBe('posted')
@@ -498,12 +493,6 @@ describe('cancel_orphaned_entry: the sanctioned cleanup door', () => {
       await client.query(`SELECT set_config('request.jwt.claim.sub', $1, true)`, [userId])
       await client.query('SET LOCAL ROLE authenticated')
     }
-    // Drawn outside the session: next_voucher_number is service-role only
-    // (20261207053000).
-    const n = await getPool().query<{ n: number }>(
-      `SELECT public.next_voucher_number($1, $2, 'A') AS n`,
-      [s.companyId, s.fiscalPeriodId],
-    )
     const client = await getClient()
     try {
       await client.query('BEGIN')
@@ -512,9 +501,9 @@ describe('cancel_orphaned_entry: the sanctioned cleanup door', () => {
         `INSERT INTO public.journal_entries
            (user_id, company_id, fiscal_period_id, voucher_number, voucher_series, entry_date,
             description, source_type, status)
-         VALUES ($1, $2, $3, $4, 'A', '2026-06-01', 'Testverifikat', 'manual', 'draft')
+         VALUES ($1, $2, $3, 0, 'A', '2026-06-01', 'Testverifikat', 'manual', 'draft')
          RETURNING id`,
-        [s.userId, s.companyId, s.fiscalPeriodId, n.rows[0]!.n],
+        [s.userId, s.companyId, s.fiscalPeriodId],
       )
       const entryId = header.rows[0]!.id
       await client.query(
@@ -524,8 +513,9 @@ describe('cancel_orphaned_entry: the sanctioned cleanup door', () => {
       )
 
       await actAs(client, colleague)
+      await client.query(`SELECT public.commit_journal_entry($1, $2)`, [s.companyId, entryId])
       const posted = await client.query<{ committed_by: string }>(
-        `UPDATE public.journal_entries SET status = 'posted' WHERE id = $1 RETURNING committed_by`,
+        `SELECT committed_by FROM public.journal_entries WHERE id = $1`,
         [entryId],
       )
       expect(posted.rows[0]!.committed_by).toBe(colleague)

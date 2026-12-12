@@ -20,7 +20,7 @@ import {
  *     are owner-only and team attachment needs team membership.
  *  C. direct statements cannot insert posted headers, add lines under posted
  *     headers, or post a draft with a voucher number the sequence never
- *     issued; the engine's own direct shapes still work.
+ *     issued (more in booked-verifikat-header.pg.test.ts).
  *  D. create_document_version refuses viewers and foreign storage paths;
  *     leftover grants tightened. (validate_version_chain, gated here too, was
  *     dropped in 20261012100300 with no caller left.)
@@ -329,34 +329,6 @@ describe('C. posting integrity for direct statements (pg)', () => {
         c.query(`UPDATE public.journal_entries SET status = 'posted' WHERE id = $1`, [draft]),
       ),
     ).rejects.toMatchObject({ code: '42501' })
-  })
-
-  it('keeps the engine reversal shape: sequence-issued number, lines while draft, then post', async () => {
-    const { userId, companyId, fiscalPeriodId } = await seedCompany()
-    // Drawn outside the session: next_voucher_number is service-role only
-    // (20261207053000).
-    const n = await getPool().query<{ n: number }>(`SELECT public.next_voucher_number($1, $2, 'A') AS n`, [
-      companyId,
-      fiscalPeriodId,
-    ])
-    await withUserContext(userId, async (c) => {
-      const header = await c.query<{ id: string }>(
-        `INSERT INTO public.journal_entries (user_id, company_id, fiscal_period_id, voucher_number, voucher_series, entry_date, description, source_type, status)
-         VALUES ($1, $2, $3, $4, 'A', '2026-06-01', 'reversal', 'manual', 'draft') RETURNING id`,
-        [userId, companyId, fiscalPeriodId, n.rows[0]!.n],
-      )
-      const id = header.rows[0]!.id
-      await c.query(
-        `INSERT INTO public.journal_entry_lines (journal_entry_id, account_number, debit_amount, credit_amount)
-         VALUES ($1, '1930', 100, 0), ($1, '3001', 0, 100)`,
-        [id],
-      )
-      const posted = await c.query(
-        `UPDATE public.journal_entries SET status = 'posted' WHERE id = $1 RETURNING status`,
-        [id],
-      )
-      expect(posted.rows[0]).toMatchObject({ status: 'posted' })
-    })
   })
 
   it('commit_journal_entry (SECURITY DEFINER) still posts drafts for members', async () => {
