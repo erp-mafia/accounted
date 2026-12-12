@@ -3,6 +3,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { setTransactionIgnored } from '@/lib/transactions/ignore'
+import { proposeMatchForRow } from '@/lib/transactions/propose-match'
 
 /**
  * POST /api/transactions/[id]/ignore
@@ -48,13 +49,14 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
 /**
  * DELETE /api/transactions/[id]/ignore
  *
- * Reverse a previous ignore. The row comes back into the unmatched list with
- * no further side effects: we never created a verifikation, so there's
- * nothing to storno.
+ * Reverse a previous ignore. The row comes back into the unmatched list; we
+ * never created a verifikation, so there's nothing to storno. The matcher
+ * then proposes a verifikat for it (a suggestion, never a link), as the
+ * sweeps it was left out of would have.
  */
 export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
   'transaction.unignore',
-  async (_request, { supabase, companyId }, { params }) => {
+  async (_request, { supabase, companyId, user }, { params }) => {
     const { id } = await params
 
     try {
@@ -62,7 +64,9 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
       if (!outcome.ok) {
         return NextResponse.json({ error: 'Transaction not found' }, { status: 404 })
       }
-      return NextResponse.json({ success: true })
+      // Out of every sweep while ignored: propose what the books hold for it now.
+      const proposed = await proposeMatchForRow(supabase, companyId, user.id, id)
+      return NextResponse.json({ success: true, proposed_journal_entry_id: proposed })
     } catch (err) {
       return NextResponse.json({ error: getUserErrorMessage(err) }, { status: 500 })
     }

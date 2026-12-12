@@ -21014,7 +21014,10 @@
     "failed": "Raderna kunde inte markeras. Försök igen.",
     "line_on_accounts": "{count, plural, one {# bankrad} other {# bankrader}} på {accounts} är från tiden före {date}, som redan finns i bokföringen från ditt tidigare system.",
     "unknown_account": "rader på ett okänt bankkonto",
-    "unassigned_account": "rader utan bankkonto"
+    "unassigned_account": "rader utan bankkonto",
+    "matched_title": "Raderna fanns redan i bokföringen",
+    "matched_linked": "{count, plural, one {# rad kopplades till sitt verifikat.} other {# rader kopplades till sina verifikat.}}",
+    "matched_suggested": "{count, plural, one {# rad fick ett förslag att granska under Att bokföra.} other {# rader fick förslag att granska under Att bokföra.}}"
   },
   "pos_sales": {
     "title": "Kassarapporter",

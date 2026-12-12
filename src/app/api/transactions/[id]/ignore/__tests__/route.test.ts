@@ -16,6 +16,10 @@ const { supabase: mockSupabase, enqueue, reset, findCalls } = createQueuedMockSu
 const requireAuthMock = vi.fn()
 // suggestion_log is recorded around every booking; its own reads and writes
 // are covered in lib/suggestion-log, not by this file's queued client.
+// The proposal after a restore is covered against a real database (tests/pg/transfer-suggestion-file-sync.pg.test.ts).
+const proposeMatchForRow = vi.fn().mockResolvedValue(null)
+vi.mock('@/lib/transactions/propose-match', () => ({ proposeMatchForRow: (...args: unknown[]) => proposeMatchForRow(...args) }))
+
 vi.mock('@/lib/suggestion-log/record', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/suggestion-log/record')>()),
   snapshotSuggestions: vi.fn(async (_supabase: unknown, companyId: string) => ({ companyId, byTransaction: new Map() })),
@@ -204,8 +208,9 @@ describe('DELETE /api/transactions/[id]/ignore', () => {
     const { status, body } = await parseJsonResponse(response)
 
     expect(status).toBe(200)
-    expect(body).toEqual({ success: true })
+    expect(body).toEqual({ success: true, proposed_journal_entry_id: null })
     expect(findCalls('transactions', 'update')).toEqual([[{ is_ignored: false }]])
+    expect(proposeMatchForRow).toHaveBeenCalledWith(expect.anything(), expect.any(String), expect.any(String), expect.any(String))
   })
 
   it('returns 500 when the update fails', async () => {
