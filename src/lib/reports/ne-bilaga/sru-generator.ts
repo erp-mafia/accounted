@@ -104,14 +104,22 @@ function dateStringToSRU(dateStr: string): string {
   return dateStr.replace(/-/g, '')
 }
 
-/** Generate the BLANKETTER.SRU file content (a single NE blankett block). */
+/**
+ * Generate the BLANKETTER.SRU file content (a single NE blankett block).
+ *
+ * No #NAMN: in a blankett block it is "Namnet på dig som lämnar uppgifterna"
+ * and "(ej obligatorisk)" (Skatteverket, "Teknisk information om
+ * filöverföring"; its example gives the person, "#NAMN Kalle Andersson",
+ * under the personnummer). The NE is the owner's, and Accounted holds the
+ * firm's name, not the owner's, so the block leaves the post out rather than
+ * name the firm. INFO.SRU still names the firm as the sender (#NAMN there is
+ * obligatory and is the uppgiftslämnare, a byrå in the same example).
+ */
 function generateBlanketterSru(declaration: NEDeclaration, now: Date, identity12: string): string {
   const lines: string[] = []
-  const taxpayerName = sruText(declaration.companyInfo.companyName)
 
   lines.push(`#BLANKETT ${neBlankettType(declaration.fiscalYear.end)}`)
   lines.push(`#IDENTITET ${identity12} ${formatDate(now)} ${formatTime(now)}`)
-  lines.push(`#NAMN ${taxpayerName}`)
 
   // Räkenskapsårets datum
   lines.push(`#UPPGIFT ${FISCAL_START_CODE} ${dateStringToSRU(declaration.fiscalYear.start)}`)
