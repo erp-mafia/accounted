@@ -11,23 +11,33 @@
  * One installation differs (ownerSignsAccount): a self-hosted one that pays
  * through a connector key. The connector service holds such a key to a
  * company list and reaches a private bank agreement only with the BankID of
- * the person the listed number belongs to, so a sole trader's private
- * agreement is signed by its owner alone
- * (lib/bank-feed/private-account-holder.ts, readAccountOwner). There, for
- * anyone but another signatory and with nothing kept for the signing:
- *   - nothing typed: the server names the owner, since whoever prepared the
- *     payment may be someone else (issue #4875). Their twelve digits are the
- *     acting person's own number on file when its ten digits are the
- *     owner's, else the stored number as written (its stated century, or the
- *     usual guess);
- *   - a typed number whose ten digits are the owner's is taken as typed (the
- *     person knows the century), and is never remembered as the acting
- *     person's own (typedIsOwner, lib/payments/orders/signing.ts);
+ * the person the listed number is, so there the owner alone signs, and who
+ * the owner is the number decides, as the service decides it
+ * (lib/bank-feed/private-account-holder.ts, accountOwnerKey): the company's
+ * ten digits, when they are a person's number. For anyone but another
+ * signatory and with nothing kept for the signing:
+ *   - a typed number with the owner's ten digits is taken, as typed when it
+ *     states its century, else with the century of the acting person's own
+ *     number when it is the owner's (certainOwnerNumber), else the usual
+ *     guess;
  *   - a typed number that is not the owner's is refused here, before
  *     anything is written or created at the bank;
- *   - an owner that cannot be read refuses a signing up front, with what to
- *     check, and a failed read is an error to try again. A call that starts
- *     no signing (a cancel, a status read) keeps the order above instead.
+ *   - nothing typed, on a signing: the server names the owner only with the
+ *     acting person's own number on file when it has the owner's ten digits.
+ *     A stored number never is reason enough: a century typo in it can still
+ *     name a living person. Otherwise the signing is refused for a number,
+ *     and the dialog asks for it;
+ *   - nothing typed, on a call that starts no signing (a cancel, a status
+ *     read with no number kept): nobody can be asked and the service takes
+ *     only the owner, so the owner is named with the best twelve digits there
+ *     are (likelyOwnerNumber);
+ *   - a company whose number is no person's cannot pay from a private
+ *     agreement at all, and a signing is refused up front saying so. A call
+ *     that starts no signing keeps the order above.
+ * On such an installation a typed number with the company's own ten digits,
+ * when they are a person's, is never remembered as the acting person's own,
+ * whatever the order's account context (typedIsOwner,
+ * lib/payments/orders/signing.ts).
  * A signing start or restart there also says whether the screen should tell
  * that the owner's BankID completes it (holderSigns). Hosted, where a person
  * with a number on file is the one at the screen and the bank may take them
@@ -35,10 +45,10 @@
  */
 
 import { normalizeSignerPersonalNumber, signerPersonalNumberOnFile } from '@/lib/auth/bankid-signer'
-import { companyOrgNumber } from '@/lib/company/org-number'
+import { companyOrgNumber, readCompanyOrgNumber } from '@/lib/company/org-number'
 import { storedBatchPsu, storedBatchSigner, type StoredBatchSigner } from '@/lib/auth/resource-psu'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
-import { readAccountOwner } from '@/lib/bank-feed/private-account-holder'
+import { accountOwnerKey, certainOwnerNumber, likelyOwnerNumber, typedOwnerNumber } from '@/lib/bank-feed/private-account-holder'
 import { psuAuthoriserIdFor } from '@/lib/bank-feed/psu-authoriser'
 import { paymentsConnectorMode } from '@/lib/connect/instance/upstreams'
 import { isSelfHosted } from '@/lib/env/public-flags'
@@ -74,10 +84,13 @@ export interface SignerInput {
  * installation is self-hosted decides.
  */
 export function ownerSignsAccount(accountContext: 'corporate' | 'private'): boolean {
-  return accountContext === 'private' && isSelfHosted() && paymentsConnectorMode() !== null
+  return accountContext === 'private' && paysThroughHeldKey()
 }
 
-const OWNER_UNREAD = "payment party: the company's number and legal form could not be read, so the account's owner is not known"
+/** A self-hosted installation that pays through a connector key: where the owner alone signs a private agreement. */
+function paysThroughHeldKey(): boolean {
+  return isSelfHosted() && paymentsConnectorMode() !== null
+}
 
 export async function buildPartyContext(
   ctx: OperationContext,
@@ -140,35 +153,40 @@ export async function buildPartyContext(
     return own
   }
 
+  // On such an installation, the company's own number when it is a person's: the owner's.
+  const companyOwner = paysThroughHeldKey() ? accountOwnerKey(orgNumber) : null
   const ownerMode = !options.otherSignatory && ownerSignsAccount(accountContext)
+  const ownerKey = ownerMode ? companyOwner : null
+  // Never remembered as the acting person's own, whatever the order's account context.
+  const typedIsOwner = typed !== null && companyOwner !== null && sameOrgNumber(typed, companyOwner)
   let named = typed
-  let owner: string | null = null
-  let typedIsOwner = false
-  // Nothing is read when a number was kept for the signing, or on the signing
-  // link without a typed number: there only a typed number names anyone.
+  // On a signing, nobody but the owner is named: without a number for them it asks for one.
+  let ownerOnly = false
+  // Nothing is decided when a number was kept for the signing, or on the
+  // signing link without a typed number: there only a typed number names anyone.
   if (ownerMode && !stored && (typed || ownNumberStandsIn)) {
-    const answer = await readAccountOwner(ctx.supabase, ctx.companyId)
-    // A signing that would reach the service only to be refused there, and
-    // fail its orders for good, is refused here. A call that starts no signing
-    // goes on in the order above.
-    if (!answer.read) {
-      ctx.log.warn(OWNER_UNREAD)
-      if (options.requireSigner) return { ok: false, outcome: { ok: false, code: 'TRANSIENT_ERROR' } }
-    } else if (answer.owner === null) {
-      if (options.requireSigner) return { ok: false, outcome: { ok: false, code: 'PAYMENT_PRIVATE_ACCOUNT_OWNER_UNKNOWN', details: { reason: answer.reason } } }
+    if (!ownerKey) {
+      // A signing that would reach the service only to be refused there, and
+      // fail its orders for good, is refused here. A call that starts no
+      // signing goes on in the order above.
+      if (options.requireSigner) return { ok: false, outcome: { ok: false, code: 'PAYMENT_PRIVATE_ACCOUNT_OWNER_UNKNOWN' } }
+    } else if (typed) {
+      // The ten digits decide.
+      if (!sameOrgNumber(typed, ownerKey)) return { ok: false, outcome: { ok: false, code: 'PAYMENT_SIGNER_NOT_ACCOUNT_HOLDER' } }
+      named = await typedOwnerNumber(signer.personalNumber ?? '', typed, () => certainOwnerNumber(ownerKey, ownNumber))
+    } else if (options.requireSigner) {
+      named = await certainOwnerNumber(ownerKey, ownNumber)
+      ownerOnly = true
     } else {
-      owner = answer.owner
-      if (typed) {
-        // The ten digits decide; the person who typed it knows the century.
-        if (!sameOrgNumber(typed, owner)) return { ok: false, outcome: { ok: false, code: 'PAYMENT_SIGNER_NOT_ACCOUNT_HOLDER' } }
-        typedIsOwner = true
-      } else {
-        const mine = await ownNumber()
-        named = mine && sameOrgNumber(mine, owner) ? mine : owner
-      }
+      named = await likelyOwnerNumber(ownerKey, ownNumber, () =>
+        readCompanyOrgNumber(ctx.supabase, ctx.companyId).catch((error: unknown) => {
+          ctx.log.warn("payment party: the company's stored number could not be read, so the owner's century is the usual guess", { error: error instanceof Error ? error.message : String(error) })
+          return null
+        }),
+      )
     }
   }
-  const personalNumber = stored ?? named ?? (await ownNumber())
+  const personalNumber = stored ?? named ?? (ownerOnly ? null : await ownNumber())
   if (options.requireSigner && !personalNumber) {
     return { ok: false, outcome: { ok: false, code: 'PAYMENT_SIGNER_PERSONAL_NUMBER_REQUIRED' } }
   }
@@ -176,19 +194,10 @@ export async function buildPartyContext(
   if (!authoriser.ok) return { ok: false, outcome: { ok: false, code: 'VALIDATION_ERROR', details: { field: 'psu_authoriser_id', reason: 'invalid' } } }
 
   // Whether the screen says that the owner's BankID completes the signing: a
-  // start or restart (requireSigner) that no number was typed for, in a
-  // session, whose signer is the owner, named above or the number the
-  // payments were kept with (a signing reopened later).
-  let holderSigns = false
-  if (ownerMode && options.requireSigner && !typed && ownNumberStandsIn && personalNumber) {
-    if (stored) {
-      const answer = await readAccountOwner(ctx.supabase, ctx.companyId)
-      // The kept number signs either way: a failed read only leaves the screen untold.
-      if (!answer.read) ctx.log.warn(OWNER_UNREAD)
-      owner = answer.read ? answer.owner : null
-    }
-    holderSigns = owner !== null && sameOrgNumber(owner, personalNumber)
-  }
+  // start or restart (requireSigner) in a session whose signer is the owner,
+  // typed, named above, or the number the payments were kept with (a signing
+  // reopened later).
+  const holderSigns = ownerMode && options.requireSigner === true && ownNumberStandsIn && ownerKey !== null && personalNumber !== null && sameOrgNumber(personalNumber, ownerKey)
 
   return {
     ok: true,
