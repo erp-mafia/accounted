@@ -241,6 +241,40 @@ export function toPayInputResource(row: PayInputRow, payTypeCodes: ReadonlyMap<s
   }
 }
 
+/** A stored row as the API doors answer it (toPayInputResource). */
+export const PayInputResourceSchema = z.object({
+  salary_pay_input_id: z.string().uuid(),
+  employee_id: z.string().uuid(),
+  pay_type_id: z.string().uuid(),
+  pay_type_code: z.string().nullable(),
+  date: z.string(),
+  quantity: z.number().nullable(),
+  unit_price: z.number().nullable().describe('The price sent; null: the pay type\'s default price applies when the run is calculated.'),
+  amount: z.number().nullable(),
+  description: z.string().nullable(),
+  dimensions: z.record(z.string(), z.string()),
+  source: z.string(),
+  external_ref: z.string().nullable(),
+  carried_to_run_id: z.string().uuid().nullable(),
+  created_at: z.string(),
+  updated_at: z.string(),
+})
+
+/** A would-be row as a dry run echoes it (PayInputPreview). */
+export const PayInputPreviewSchema = z.object({
+  employee_id: z.string().uuid(),
+  pay_type_code: z.string(),
+  date: z.string(),
+  quantity: z.number().nullable(),
+  unit_price: z.number().nullable(),
+  amount: z.number().describe('What the payslip line will pay, priced now.'),
+  description: z.string(),
+  dimensions: z.record(z.string(), z.string()),
+  source: z.string(),
+  external_ref: z.string().nullable(),
+  carried_to_run_id: z.string().uuid().nullable(),
+})
+
 // ──────────────────────────────────────────────────────────────────
 // Pricing: the one rule, for the writer and the calculation.
 // ──────────────────────────────────────────────────────────────────

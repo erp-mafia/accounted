@@ -595,6 +595,10 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_list_salary_pay_types: 'payroll:read',
   gnubok_create_salary_pay_type: 'payroll:write',
   gnubok_update_salary_pay_type: 'payroll:write',
+  // The pay-input register (lib/operations/salary-pay-inputs.ts).
+  gnubok_list_pay_inputs: 'payroll:read',
+  gnubok_set_pay_inputs: 'payroll:write',
+  gnubok_delete_pay_inputs: 'payroll:write',
   gnubok_delete_employee_recurring_line: 'payroll:write',
   gnubok_delete_employee: 'payroll:write',
   gnubok_preview_supplier_payment_batch: 'suppliers:read',

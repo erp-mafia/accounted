@@ -1973,6 +1973,15 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
       salary_pay_types: { code: 'OB1', name: 'OB kväll', item_type: 'other', account_number: null, default_unit_price: null, is_active: true },
     },
   },
+  // A pay input: hours on a stored pay type with a default price, for the
+  // employee every generic row is. No run reads the date.
+  gnubok_set_pay_inputs: {
+    args: { rows: [{ employee_id: SOME_UUID, pay_type_code: 'OB1', date: '2026-03-02', quantity: 6.5 }] },
+    rows: {
+      salary_pay_types: { code: 'OB1', name: 'OB kväll', item_type: 'other', account_number: null, default_unit_price: 38.5, is_active: true },
+    },
+    empty: ['salary_runs', 'salary_pay_inputs'],
+  },
   // A hand-entered bonus line on a draft run's payslip, given a new amount.
   gnubok_update_payslip_line: {
     args: { amount: 1500 },

@@ -242,6 +242,10 @@ const RISK_TIERS = {
   // pay type when it is added, so a change reaches only lines added later.
   create_salary_pay_type: 'low',
   update_salary_pay_type: 'low',
+  // The pay-input register (lib/salary/pay-inputs.ts): rows a run makes
+  // payslip lines of when it is calculated, so medium like worked days.
+  set_pay_inputs: 'medium',
+  delete_pay_inputs: 'medium',
   delete_employee: 'medium',
   create_supplier_payment_batch: 'high',
   cancel_supplier_payment_batch: 'medium',
