@@ -303,6 +303,48 @@ describe('remove_cash_account: what the books keep', () => {
     expect(await remove(payee)).toMatchObject({ ok: true, dry_run: false })
   })
 
+  // 20261212080000: every invoice prints what it printed, and no draft prints the removed account.
+  it('an issued invoice that printed the default keeps those details; a draft that chose the account lets go of them', async () => {
+    const payee = await cashAccount('1931', { invoice_payee: true, bankgiro: '5050-1055' })
+    await client.query("INSERT INTO invoice_payee_defaults(company_id, currency, cash_account_id) VALUES ($1, 'SEK', $2)", [owner.companyId, payee])
+    const printed = (await client.query('SELECT public.cash_account_payee_json($1) AS j', [payee])).rows[0].j
+    expect(printed).toMatchObject({ bankgiro: '5050-1055' })
+    const customer = randomUUID()
+    await client.query(`INSERT INTO customers(id,company_id,user_id,name,customer_type) VALUES ($1,$2,$3,'PG customer','swedish_business')`,
+      [customer, owner.companyId, owner.userId])
+    let number = 0
+    const invoice = async (status: string, columns: Record<string, unknown> = {}) => {
+      const id = randomUUID()
+      number += 1
+      const extra = Object.keys(columns)
+      await client.query(
+        `INSERT INTO invoices(id,company_id,user_id,customer_id,invoice_number,invoice_date,due_date,status,currency,
+           subtotal,vat_amount,total,paid_amount,remaining_amount,vat_treatment${extra.map((k) => `,${k}`).join('')})
+         VALUES ($1,$2,$3,$4,$5,'2026-06-01','2026-07-01',$6,'SEK',100,25,125,0,125,'standard_25'${extra.map((_, i) => `,$${i + 7}`).join('')})`,
+        [id, owner.companyId, owner.userId, customer, `PG-${number}`, status, ...Object.values(columns)],
+      )
+      return id
+    }
+    const onDefault = await invoice('sent')
+    const ownFrozen = { bankgiro: '9999-9999' }
+    const frozen = await invoice('sent', { payment_details: JSON.stringify(ownFrozen) })
+    const chosenSent = await invoice('sent', { payment_cash_account_id: payee, payment_details: JSON.stringify(printed) })
+    const draft = await invoice('draft', { payment_cash_account_id: payee, payment_details: JSON.stringify(printed) })
+    const draftOnDefault = await invoice('draft')
+
+    await asUser(owner.userId)
+    expect(await remove(payee)).toMatchObject({ ok: true, dry_run: false })
+    await asSuperuser()
+    const rows = Object.fromEntries((await client.query(
+      'SELECT id, payment_cash_account_id, payment_details FROM invoices WHERE company_id=$1', [owner.companyId],
+    )).rows.map((r) => [r.id, { account: r.payment_cash_account_id, details: r.payment_details }]))
+    expect(rows[onDefault]).toEqual({ account: null, details: printed })
+    expect(rows[frozen]).toEqual({ account: null, details: ownFrozen })
+    expect(rows[chosenSent]).toEqual({ account: null, details: printed })
+    expect(rows[draft]).toEqual({ account: null, details: null })
+    expect(rows[draftOnDefault]).toEqual({ account: null, details: null })
+  })
+
   it('posted lines on its ledger stay, counted in the dry run', async () => {
     const wrong = await cashAccount('1931')
     const entry = await postedEntry([
