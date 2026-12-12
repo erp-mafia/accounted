@@ -577,6 +577,7 @@ export type CashAccountRemovalRefusal =
   | 'ignored'
   | 'match_history'
   | 'in_use'
+  /** Refused by remove_cash_account before 20261208120000; kept for its error code. */
   | 'ledger_history'
 
 /** One registered error per refusal: its message carries the way out. */
@@ -610,6 +611,9 @@ type RemovalResult =
       ledger_account: string
       transactions: number
       underlag: number
+      ledger_entries?: number
+      primary?: boolean
+      invoice_payee?: boolean
     }
   | ({ ok: true; dry_run: false } & RemovedCashAccount)
 
@@ -675,6 +679,10 @@ export async function removeCashAccount(
         ledger_account: result.ledger_account,
         transactions: result.transactions,
         underlag: result.underlag,
+        // What the books keep and what changes, for the confirmation.
+        ledger_entries: result.ledger_entries ?? 0,
+        primary: result.primary === true,
+        invoice_payee: result.invoice_payee === true,
       },
     }
   }
