@@ -10,8 +10,9 @@
  *                 hand, never through Stripe; or by the byrå's own
  *                 subscription for the client companies it chose to pay for
  *                 (lib/stripe/team-subscription.ts), billed as lines on that
- *                 subscription while it pays or is starting
- *                 (readByraSubscriptions), and by hand while it does not
+ *                 subscription where it pays or is starting
+ *                 (readByraSubscriptions) and the lines can wait for its next
+ *                 invoice (close-period.ts), and to the byrå by hand otherwise
  *   agreement     a company covered by a grant given by hand to the company
  *                 itself (manual or comp, lib/entitlements/grant-coverage.ts),
  *                 the billing page's "agreement" cover, which offers no
@@ -51,25 +52,24 @@ export interface SubscriptionFacts {
 export type CompanyPayer =
   /** firstChargePending: started during the trial, so its lines wait for the first payment. */
   | { kind: 'subscription'; firstChargePending?: true }
-  /** subscription: the lines go on the byrå's own subscription (readByraSubscriptions); without it they are billed to the byrå by hand. */
-  | { kind: 'byra'; teamName: string; subscription?: true }
+  | { kind: 'byra'; teamName: string }
   | { kind: 'agreement' }
 
-/** A byrå's own subscription, as the lines of a client it pays for there go on it. */
+/** A byrå's own subscription that pays, or is starting, for a client the byrå chose to pay for (readByraSubscriptions). */
 export interface ByraSubscription {
   customerId: string
   subscriptionId: string
-  /** The price the subscription is on (team_subscriptions.stripe_price_id): Stripe holds its interval. */
+  /** The price the subscription is on (team_subscriptions.stripe_price_id): Stripe holds how it renews. */
   priceId: string | null
-  /** Trialing: its first charge waits for the end of the byrå's test, and the lines with it. */
+  /** Trialing: its first charge waits for the end of the byrå's test. */
   firstChargePending: boolean
 }
 
-/** The byrå that covers a client company, and where the client's lines are billed. */
+/** The byrå that covers a client company (readByraAgreements). */
 export interface ByraCover {
   teamId: string
   teamName: string
-  /** Set when the lines go on the byrå's own subscription (readByraSubscriptions); without it they are billed to the byrå by hand. */
+  /** Set when the byrå pays for the company on a subscription of its own that pays or is starting; the monthly close decides whether the lines go on it. */
   subscription?: ByraSubscription
 }
 
@@ -122,13 +122,7 @@ export async function readCompanyPayerState(db: SupabaseClient, companyId: strin
   if (subscriptionStarting(facts)) return { payer: { kind: 'subscription', firstChargePending: true }, subscriptionStarting: false }
   if (isSandbox) return { payer: null, subscriptionStarting: false }
   const agreement = await getTeamAgreement(db, companyId)
-  if (agreement) {
-    const onSubscription = await readOnByraSubscription(db, companyId)
-    return {
-      payer: { kind: 'byra', teamName: agreement.teamName, ...(onSubscription ? { subscription: true as const } : {}) },
-      subscriptionStarting: false,
-    }
-  }
+  if (agreement) return { payer: { kind: 'byra', teamName: agreement.teamName }, subscriptionStarting: false }
   if (await readAgreementCover(db, companyId)) return { payer: { kind: 'agreement' }, subscriptionStarting: false }
   return { payer: null, subscriptionStarting: false }
 }
@@ -199,18 +193,19 @@ interface TeamSubscriptionRead {
 
 /**
  * Of the byrå clients in `teamOf` (a company and the byrå team it belongs
- * to), those whose lines go on the byrå's own subscription: the byrå chose to
- * pay for the company (byra_company_payers, the companies the subscription's
- * quantity counts) and the subscription pays or is starting, by the rule for
- * a company's own (subscriptionPays, subscriptionStarting). A subscription
- * that is behind on a payment, unpaid or ended takes no lines. Says nothing
- * about whether the byrå covers the company: the caller has read that
- * (getTeamAgreement, readByraAgreements). Throws on a failed read.
+ * to), those the byrå pays for on a subscription of its own that pays or is
+ * starting: the byrå chose to pay for the company (byra_company_payers, the
+ * companies the subscription's quantity counts) and the subscription is
+ * active or trialing with its Stripe ids, by the rule for a company's own
+ * (subscriptionPays, subscriptionStarting). A subscription that is behind on
+ * a payment, unpaid or ended is left out. Says nothing about whether the
+ * byrå covers the company: the caller has read that. SERVICE client only:
+ * neither table is readable through a session. Throws on a failed read.
  */
-export async function readByraSubscriptions(db: SupabaseClient, teamOf: ReadonlyMap<string, string>): Promise<Map<string, ByraSubscription>> {
+export async function readByraSubscriptions(service: SupabaseClient, teamOf: ReadonlyMap<string, string>): Promise<Map<string, ByraSubscription>> {
   const chosen: string[] = []
   for (const ids of chunk([...teamOf.keys()], ID_READ_CHUNK)) {
-    const { data, error } = await db.from('byra_company_payers').select('company_id, team_id').in('company_id', ids).eq('payer', 'byra')
+    const { data, error } = await service.from('byra_company_payers').select('company_id, team_id').in('company_id', ids).eq('payer', 'byra')
     if (error) throw new Error(`byra_company_payers read failed: ${error.message}`)
     for (const row of (data ?? []) as Array<{ company_id: string; team_id: string }>) {
       // A choice made by a byrå the company has since left is not this byrå's.
@@ -219,7 +214,7 @@ export async function readByraSubscriptions(db: SupabaseClient, teamOf: Readonly
   }
   const byTeam = new Map<string, ByraSubscription>()
   for (const ids of chunk([...new Set(chosen.map((id) => teamOf.get(id)!))], ID_READ_CHUNK)) {
-    const { data, error } = await db
+    const { data, error } = await service
       .from('team_subscriptions')
       .select('team_id, status, stripe_customer_id, stripe_subscription_id, stripe_price_id')
       .in('team_id', ids)
@@ -240,21 +235,12 @@ export async function readByraSubscriptions(db: SupabaseClient, teamOf: Readonly
   return out
 }
 
-/** Whether one byrå client's lines go on its byrå's own subscription (readByraSubscriptions). Throws on a failed read. */
-async function readOnByraSubscription(db: SupabaseClient, companyId: string): Promise<boolean> {
-  const { data, error } = await db.from('companies').select('team_id').eq('id', companyId).maybeSingle()
-  if (error) throw new Error(`companies read failed: ${error.message}`)
-  const teamId = (data as { team_id: string | null } | null)?.team_id
-  if (!teamId) return false
-  return (await readByraSubscriptions(db, new Map([[companyId, teamId]]))).has(companyId)
-}
-
 /**
  * The companies among `companyIds` covered by a byrå team's agreement, with
  * the byrå's name: the monthly statements' batch read of getTeamAgreement.
  * A company its byrå pays for on the byrå's own subscription (a live
  * source='byra' grant on the company) is covered by its byrå the same way,
- * and where that subscription takes the company's lines the cover carries it
+ * and the cover carries that subscription where it pays or is starting
  * (readByraSubscriptions). Throws on a failed read (the close then stops
  * rather than bill a byrå client to nobody).
  */

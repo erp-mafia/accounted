@@ -60,8 +60,8 @@ function fakeStripe() {
     return { id: 'in_1' }
   })
   const finalizeInvoice = vi.fn().mockResolvedValue({ id: 'in_1', status: 'open' })
-  // The byrå price as Stripe holds it: by the month unless a test says by the year.
-  const pricesRetrieve = vi.fn().mockImplementation(async (id: string) => ({ id, recurring: { interval: 'month' } }))
+  // The byrå price as Stripe holds it: by the month unless a test says otherwise.
+  const pricesRetrieve = vi.fn().mockImplementation(async (id: string) => ({ id, recurring: { interval: 'month', interval_count: 1 } }))
   const stripe = { invoices: { create: invoicesCreate, finalizeInvoice }, invoiceItems: { create: invoiceItemsCreate }, prices: { retrieve: pricesRetrieve } }
   return { stripe: stripe as unknown as Stripe, invoicesCreate, finalizeInvoice, invoiceItemsCreate, pricesRetrieve }
 }
@@ -542,21 +542,28 @@ describe('closeUsagePeriod', () => {
       expect(result).toMatchObject({ billed: [], manual: [], failed: [], needsAttention: [] })
     })
 
-    it('leaves the other clients billed when Stripe refuses one, and records the refusal on that client', async () => {
-      twoClients()
-      const { service, upserts } = fakeService(paidTables())
+    it('leaves the other clients billed when Stripe refuses one, and records on that client the refusal and the items that were made', async () => {
+      // c2 has two lines: Stripe takes the first (Kivra) and refuses the second (bank accounts).
+      counts({ bank_account: { c2: 4, c4: 3 }, kivra_send: { c2: 2 } })
+      const kivraOpen = { company_id: 'c2', kind: 'kivra_send', unit_price_ore: 300, included: 0, accepted_by: 'u1', accepted_at: '2026-09-12T08:00:00Z', revoked_at: null }
+      const { service, upserts } = fakeService(paidTables({ usage_consents: [open('c2'), open('c4'), kivraOpen] }))
       const s = fakeStripe()
-      s.invoiceItemsCreate.mockRejectedValueOnce(new Error('rate_limited'))
+      s.invoiceItemsCreate.mockImplementationOnce(async () => ({ id: 'ii_kivra' })).mockRejectedValueOnce(new Error('rate_limited'))
 
-      const result = await closeUsagePeriod(service, PERIOD, { stripe: s.stripe, billed, log })
+      const result = await closeUsagePeriod(service, PERIOD, { stripe: s.stripe, billed: new Set<UsageKind>(['bank_account', 'kivra_send']), log })
 
       expect(result.failed).toEqual([{ companyId: 'c2', error: 'rate_limited' }])
       expect(result.billed).toEqual([{ companyId: 'c4', amountOre: 2000, invoiceId: null }])
       expect(result.manual).toEqual([])
+      // The record of what Stripe holds for the failed client: the item that was made, on the byrå's subscription.
       expect(upserts.filter((r) => r.status === 'failed')).toEqual([
-        expect.objectContaining({ company_id: 'c2', reason: 'byra_subscription', error: 'rate_limited', stripe_invoice_item_id: null }),
+        expect.objectContaining({ company_id: 'c2', kind: 'kivra_send', reason: 'byra_subscription', error: 'rate_limited', stripe_invoice_item_id: 'ii_kivra', stripe_invoice_id: null }),
+        expect.objectContaining({ company_id: 'c2', kind: 'bank_account', reason: 'byra_subscription', error: 'rate_limited', stripe_invoice_item_id: null, stripe_invoice_id: null }),
       ])
-      expect(upserts.filter((r) => r.status === 'billed')).toEqual([expect.objectContaining({ company_id: 'c4', stripe_invoice_item_id: 'ii_1' })])
+      expect(upserts.filter((r) => r.status === 'billed')).toEqual([
+        expect.objectContaining({ company_id: 'c4', reason: 'byra_subscription', stripe_invoice_item_id: 'ii_1', stripe_invoice_id: null }),
+      ])
+      expect(s.invoicesCreate).not.toHaveBeenCalled()
     })
 
     it('leaves a client with half-made or failed lines for a person, and bills the byrå\'s other clients', async () => {
@@ -574,80 +581,90 @@ describe('closeUsagePeriod', () => {
       expect(upserts.every((r) => r.company_id === 'c4')).toBe(true)
     })
 
-    it("gives a byrå subscription that renews once a year one invoice a month for all its clients' lines", async () => {
+    it.each([
+      ['once a year', { interval: 'year', interval_count: 1 }],
+      ['every third month', { interval: 'month', interval_count: 3 }],
+    ])('bills by hand the clients of a byrå whose subscription renews %s, and makes nothing at Stripe', async (_label, recurring) => {
       twoClients()
       const { service, upserts } = fakeService(paidTables())
       const s = fakeStripe()
-      s.pricesRetrieve.mockResolvedValue({ id: 'price_byra', recurring: { interval: 'year' } })
-
-      const result = await closeUsagePeriod(service, PERIOD, { stripe: s.stripe, billed, log })
-
-      expect(s.invoiceItemsCreate).toHaveBeenCalledTimes(2)
-      expect(s.invoicesCreate).toHaveBeenCalledTimes(1)
-      expect(s.invoicesCreate).toHaveBeenCalledWith(
-        {
-          customer: 'cus_t1',
-          subscription: 'sub_t1',
-          collection_method: 'charge_automatically',
-          auto_advance: true,
-          automatic_tax: { enabled: true },
-          description: 'Styckavgifter september 2026',
-          metadata: { team_id: 't1', period: PERIOD, purpose: 'usage_statement' },
-        },
-        { idempotencyKey: 'usage-invoice:team:t1:2026-09:c2' },
-      )
-      // Every client's items are on the subscription before the invoice that takes them.
-      expect(s.invoiceItemsCreate.mock.invocationCallOrder[1]).toBeLessThan(s.invoicesCreate.mock.invocationCallOrder[0])
-      expect(s.finalizeInvoice).toHaveBeenCalledWith('in_1', { auto_advance: true })
-      expect(result.billed).toEqual([{ companyId: 'c2', amountOre: 4000, invoiceId: 'in_1' }, { companyId: 'c4', amountOre: 2000, invoiceId: 'in_1' }])
-      expect(upserts.filter((r) => r.status === 'billed').map((r) => [r.company_id, r.stripe_invoice_item_id, r.stripe_invoice_id])).toEqual([
-        ['c2', 'ii_1', 'in_1'],
-        ['c4', 'ii_2', 'in_1'],
-      ])
-    })
-
-    it('fails every client of an invoice Stripe refuses, with the items they have', async () => {
-      twoClients()
-      const { service, upserts } = fakeService(paidTables())
-      const s = fakeStripe()
-      s.pricesRetrieve.mockResolvedValue({ id: 'price_byra', recurring: { interval: 'year' } })
-      s.finalizeInvoice.mockRejectedValueOnce(new Error('tax_location_invalid'))
-
-      const result = await closeUsagePeriod(service, PERIOD, { stripe: s.stripe, billed, log })
-
-      expect(result.billed).toEqual([])
-      expect(result.failed).toEqual([{ companyId: 'c2', error: 'tax_location_invalid' }, { companyId: 'c4', error: 'tax_location_invalid' }])
-      expect(upserts.filter((r) => r.status === 'failed').map((r) => [r.company_id, r.stripe_invoice_item_id, r.stripe_invoice_id, r.reason])).toEqual([
-        ['c2', 'ii_1', 'in_1', 'byra_subscription'],
-        ['c4', 'ii_2', 'in_1', 'byra_subscription'],
-      ])
-    })
-
-    it("makes nothing at Stripe for a byrå whose price cannot be read: its clients fail with the error", async () => {
-      twoClients()
-      const { service, upserts } = fakeService(paidTables())
-      const s = fakeStripe()
-      s.pricesRetrieve.mockRejectedValue(new Error('No such price'))
+      s.pricesRetrieve.mockResolvedValue({ id: 'price_byra', recurring })
 
       const result = await closeUsagePeriod(service, PERIOD, { stripe: s.stripe, billed, log })
 
       expect(s.invoiceItemsCreate).not.toHaveBeenCalled()
-      expect(result.failed).toEqual([{ companyId: 'c2', error: 'No such price' }, { companyId: 'c4', error: 'No such price' }])
-      expect(upserts.map((r) => [r.company_id, r.status, r.stripe_invoice_item_id])).toEqual([['c2', 'failed', null], ['c4', 'failed', null]])
+      expect(s.invoicesCreate).not.toHaveBeenCalled()
+      expect(s.finalizeInvoice).not.toHaveBeenCalled()
+      expect(upserts).toEqual([
+        expect.objectContaining({ company_id: 'c2', status: 'manual', reason: 'byra_agreement', amount_ore: 4000, stripe_invoice_item_id: null }),
+        expect.objectContaining({ company_id: 'c4', status: 'manual', reason: 'byra_agreement', amount_ore: 2000, stripe_invoice_item_id: null }),
+      ])
+      expect(result.billed).toEqual([])
+      expect(result.failed).toEqual([])
+      expect(result.manual.map((m) => [m.companyId, m.teamId, m.teamName])).toEqual([['c2', 't1', 'Byrån AB'], ['c4', 't1', 'Byrån AB']])
+      // Asked once for the price, and said once for the byrå why its clients are by hand.
+      expect(s.pricesRetrieve).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(log.info).mock.calls.filter(([message]) => String(message).includes('billed by hand'))).toEqual([
+        [expect.any(String), { teamId: 't1', period: PERIOD, priceId: 'price_byra' }],
+      ])
     })
 
-    it.each(['month', 'year'])(
+    it('bills by hand the client of a byrå whose subscription the mirror names no price for, without asking Stripe', async () => {
+      counts({ bank_account: { c2: 4 } })
+      const { service, upserts } = fakeService(paidTables({ team_subscriptions: [{ ...teamSubscription, stripe_price_id: null }] }))
+      const s = fakeStripe()
+
+      await closeUsagePeriod(service, PERIOD, { stripe: s.stripe, billed, log })
+
+      expect(s.pricesRetrieve).not.toHaveBeenCalled()
+      expect(s.invoiceItemsCreate).not.toHaveBeenCalled()
+      expect(upserts).toEqual([expect.objectContaining({ company_id: 'c2', status: 'manual', reason: 'byra_agreement' })])
+    })
+
+    it('writes no statement for a byrå client when the byrå price cannot be read, and a second run bills it', async () => {
+      twoClients()
+      const tables = paidTables()
+      const first = fakeService(tables)
+      const s = fakeStripe()
+      s.pricesRetrieve.mockRejectedValueOnce(new Error('api_connection_error'))
+
+      const result = await closeUsagePeriod(first.service, PERIOD, { stripe: s.stripe, billed, log })
+
+      // The read failed for c2 alone: nothing was made at Stripe for it and nothing is written, so it is not stuck.
+      expect(result.failed).toEqual([{ companyId: 'c2', error: 'api_connection_error' }])
+      expect(result.needsAttention).toEqual([])
+      expect(first.upserts.filter((r) => r.company_id === 'c2')).toEqual([])
+      expect(s.invoiceItemsCreate).not.toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ company_id: 'c2' }) }), expect.anything())
+      // The next client asked again and was billed.
+      expect(result.billed).toEqual([{ companyId: 'c4', amountOre: 2000, invoiceId: null }])
+
+      const written = first.upserts.filter((r) => r.status === 'billed').map((r, i) => ({ id: `s${i}`, ...r }))
+      const again = fakeService({ ...tables, usage_statements: written })
+      const rerun = await closeUsagePeriod(again.service, PERIOD, { stripe: s.stripe, billed, log })
+
+      expect(rerun).toMatchObject({ billed: [{ companyId: 'c2', amountOre: 4000, invoiceId: null }], failed: [], needsAttention: [] })
+      expect(again.upserts.filter((r) => r.status === 'billed')).toEqual([
+        expect.objectContaining({ company_id: 'c2', reason: 'byra_subscription', stripe_invoice_item_id: expect.any(String) }),
+      ])
+    })
+
+    it.each([
+      ['month', 1],
+      ['year', 1],
+    ])(
       "puts the lines on a byrå subscription whose first charge waits for the end of the byrå's test, with no invoice (a price by the %s)",
-      async (interval) => {
+      async (interval, interval_count) => {
         twoClients()
         const { service, upserts } = fakeService(paidTables({ team_subscriptions: [{ ...teamSubscription, status: 'trialing' }] }))
         const s = fakeStripe()
-        s.pricesRetrieve.mockResolvedValue({ id: 'price_byra', recurring: { interval } })
+        s.pricesRetrieve.mockResolvedValue({ id: 'price_byra', recurring: { interval, interval_count } })
 
         const result = await closeUsagePeriod(service, PERIOD, { stripe: s.stripe, billed, log })
 
         expect(s.invoiceItemsCreate).toHaveBeenCalledTimes(2)
         expect(s.invoiceItemsCreate).toHaveBeenCalledWith(expect.objectContaining({ customer: 'cus_t1', subscription: 'sub_t1' }), expect.anything())
+        // The lines wait for the first payment whatever the price: Stripe is not asked how it renews.
+        expect(s.pricesRetrieve).not.toHaveBeenCalled()
         expect(s.invoicesCreate).not.toHaveBeenCalled()
         expect(result.billed.map((b) => [b.companyId, b.invoiceId])).toEqual([['c2', null], ['c4', null]])
         expect(upserts.filter((r) => r.status === 'billed')).toHaveLength(2)
@@ -733,17 +750,19 @@ describe('closeUsagePeriod', () => {
       expect(result.billed).toEqual([{ companyId: 'c2', amountOre: 4000, invoiceId: null }])
     })
 
-    it("never puts a client's lines on a Stripe customer of its own that no longer pays", async () => {
+    it("never puts a client's lines on a Stripe customer of its own that no longer pays, nor makes an invoice for its old yearly plan", async () => {
       counts({ bank_account: { c2: 4 } })
       const { service } = fakeService(
-        paidTables({ company_subscriptions: [{ company_id: 'c2', status: 'canceled', stripe_customer_id: 'cus_2', stripe_subscription_id: 'sub_2', plan: 'monthly' }] }),
+        paidTables({ company_subscriptions: [{ company_id: 'c2', status: 'canceled', stripe_customer_id: 'cus_2', stripe_subscription_id: 'sub_2', plan: 'yearly' }] }),
       )
       const s = fakeStripe()
 
-      await closeUsagePeriod(service, PERIOD, { stripe: s.stripe, billed, log })
+      const result = await closeUsagePeriod(service, PERIOD, { stripe: s.stripe, billed, log })
 
       expect(s.invoiceItemsCreate).toHaveBeenCalledTimes(1)
       expect(s.invoiceItemsCreate).toHaveBeenCalledWith(expect.objectContaining({ customer: 'cus_t1', subscription: 'sub_t1' }), expect.anything())
+      expect(s.invoicesCreate).not.toHaveBeenCalled()
+      expect(result.billed).toEqual([{ companyId: 'c2', amountOre: 4000, invoiceId: null }])
     })
 
     it('names a client without a name by its id, and bills by hand where Stripe is not configured', async () => {

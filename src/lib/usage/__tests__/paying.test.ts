@@ -120,29 +120,22 @@ describe('readCompanyPayer', () => {
     expect(await readCompanyPayer(db.supabase as unknown as SupabaseClient, COMPANY)).toEqual({ kind: 'byra', teamName: 'Byrån AB' })
   })
 
-  it("says the lines go on the byrå's subscription for a client the byrå pays for there while that subscription pays", async () => {
-    const paid = {
+  it("names the byrå through a client that may not read the byrå's choice or its subscription: neither table is asked", async () => {
+    // A session client: byra_company_payers and team_subscriptions are the service role's alone (42501).
+    const denied = { data: null, error: { code: '42501', message: 'permission denied for table' } }
+    const db = createTableMockSupabase({
       ...byra,
       capability_grants: { data: [{ expires_at: '2099-01-01T00:00:00Z' }] },
-      byra_company_payers: { data: [{ company_id: COMPANY, team_id: 'team-1' }] },
-    }
-    const team = (status: string) => ({ data: [{ team_id: 'team-1', status, stripe_customer_id: 'cus_t', stripe_subscription_id: 'sub_t', stripe_price_id: 'price_b' }] })
-    for (const status of ['active', 'trialing']) {
-      const db = createTableMockSupabase({ ...paid, team_subscriptions: team(status) })
-      expect(await readCompanyPayer(db.supabase as unknown as SupabaseClient, COMPANY)).toEqual({ kind: 'byra', teamName: 'Byrån AB', subscription: true })
-      expect(db.findCalls('byra_company_payers', 'eq')).toContainEqual(['payer', 'byra'])
-    }
-    // Still its byrå's to pay, by hand: a subscription behind on a payment takes no lines.
-    const behind = createTableMockSupabase({ ...paid, team_subscriptions: team('past_due') })
-    expect(await readCompanyPayer(behind.supabase as unknown as SupabaseClient, COMPANY)).toEqual({ kind: 'byra', teamName: 'Byrån AB' })
-    // Covered by the byrå's agreement, never chosen for its subscription.
-    const agreementOnly = createTableMockSupabase({ ...byra, capability_grants: { data: [{ expires_at: null }] }, team_subscriptions: team('active') })
-    expect(await readCompanyPayer(agreementOnly.supabase as unknown as SupabaseClient, COMPANY)).toEqual({ kind: 'byra', teamName: 'Byrån AB' })
-  })
-
-  it('throws when the byrå\'s choice cannot be read, instead of guessing where the lines go', async () => {
-    const db = createTableMockSupabase({ ...byra, capability_grants: { data: [{ expires_at: null }] }, byra_company_payers: { data: null, error: { message: 'boom' } } })
-    await expect(readCompanyPayer(db.supabase as unknown as SupabaseClient, COMPANY)).rejects.toThrow(/byra_company_payers read failed/)
+      byra_company_payers: denied,
+      team_subscriptions: denied,
+    })
+    expect(await readCompanyPayerState(db.supabase as unknown as SupabaseClient, COMPANY)).toEqual({
+      payer: { kind: 'byra', teamName: 'Byrån AB' },
+      subscriptionStarting: false,
+    })
+    expect(await readCompanyPays(db.supabase as unknown as SupabaseClient, COMPANY)).toBe(true)
+    expect(db.tables()).not.toContain('byra_company_payers')
+    expect(db.tables()).not.toContain('team_subscriptions')
   })
 
   it('has no payer for a byrå client whose agreement ended, nor for a sandbox', async () => {
