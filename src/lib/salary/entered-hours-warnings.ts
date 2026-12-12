@@ -8,8 +8,49 @@
  * step 8b) and never refuses it: it cannot tell hours paid twice from hours
  * paid in a later run on purpose. These name what it did, so a person can.
  *
- * Pure: run-calculation.ts decides who is named, this says it.
+ * The calculation also stores the calendar's sum in hours_worked (step 8g),
+ * so the column alone cannot say whether it holds a total someone entered or
+ * that sum. The run's calculation_params records the sums it stored
+ * (HOURS_FROM_CALENDAR_PARAM), and isEnteredTotal compares against them.
+ *
+ * Pure: run-calculation.ts reads the rows, this says what they mean.
  */
+import { roundOre } from '@/lib/money'
+
+/**
+ * The calculation_params key under which a calculation records the hours it
+ * stored in hours_worked from the calendar, by salary_run_employees.id. Written
+ * only for a run with hourly pay to price, so any other run keeps its
+ * snapshot shape.
+ */
+export const HOURS_FROM_CALENDAR_PARAM = 'hours_worked_from_calendar'
+
+/**
+ * The sums the run's last calculation stored from the calendar, or null when
+ * no calculation recorded them: the run was never calculated, or it was
+ * calculated before the record existed.
+ */
+export function hoursFromCalendarOf(calculationParams: unknown): Map<string, number> | null {
+  const recorded = (calculationParams as Record<string, unknown> | null | undefined)?.[HOURS_FROM_CALENDAR_PARAM]
+  if (!recorded || typeof recorded !== 'object' || Array.isArray(recorded)) return null
+  return new Map(
+    Object.entries(recorded as Record<string, unknown>).filter((entry): entry is [string, number] => typeof entry[1] === 'number'),
+  )
+}
+
+/**
+ * Whether a payslip's hours_worked is a total someone entered rather than the
+ * calendar's sum the last calculation stored in it. Without a record only a
+ * row no calculation has written is sure to hold an entered total
+ * (tax_table_year is written by the calculation alone).
+ */
+export function isEnteredTotal(
+  row: { id: string; hours_worked?: unknown; tax_table_year?: unknown },
+  storedFromCalendar: Map<string, number> | null,
+): boolean {
+  if (storedFromCalendar === null) return row.tax_table_year == null
+  return storedFromCalendar.get(row.id) !== roundOre(Number(row.hours_worked) || 0)
+}
 
 /** A warning with its text in both languages. */
 export interface BilingualWarning {

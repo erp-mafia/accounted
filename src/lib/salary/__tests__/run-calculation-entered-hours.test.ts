@@ -204,6 +204,56 @@ describe('runSalaryCalculation: hours entered as one total', () => {
       expect(named[0]!.sv).toContain('Tim Testsson (16 tim i kalendern, 40 tim angivna)')
     })
 
+    it('names a total typed after the run was calculated, once worked days arrive', async () => {
+      // A run created in the app is calculated at once, before anyone has
+      // typed a total; the time report comes later (an import, the API).
+      const db = createPayrollFakeDb(scenario({}))
+      expect(timWarnings(await calculate(db))).toEqual([])
+
+      const set = await setRunEmployeeSalary(db.supabase, {
+        companyId: H,
+        salaryRunId: RUN,
+        employeeId: 'emp-tim',
+        hoursWorked: 160,
+      })
+      expect(set.ok).toBe(true)
+      const { error } = await db.supabase.from('salary_worked_days').insert(
+        worked(H, 'emp-tim', [
+          ['2026-12-07', 8, null, null],
+          ['2026-12-08', 8, null, null],
+          ['2026-12-09', 8, null, null],
+        ]),
+      )
+      expect(error).toBeNull()
+
+      const result = await calculate(db)
+      expect(rosterOf(db).gross_salary).toBe(4500)
+      const named = timWarnings(result)
+      expect(named).toHaveLength(1)
+      expect(named[0]!.sv).toContain('Tim Testsson (24 tim i kalendern, 160 tim angivna)')
+      expect(named[0]!.en).toContain('Tim Testsson (24 h in the calendar, 160 h entered)')
+
+      // The calculation recorded the sum it stored: the next one is quiet.
+      const params = db.rows('salary_runs')[0]!.calculation_params as Record<string, unknown>
+      expect(params.hours_worked_from_calendar).toEqual({ [SRE]: 24 })
+      expect(timWarnings(await calculate(db))).toEqual([])
+    })
+
+    it('says nothing about a run calculated before the record existed, unless the row was never calculated', async () => {
+      // The previous calculation stored 26 h from the calendar, but its
+      // snapshot has no record of it; a day was corrected to 4 h since.
+      const seed = scenario({ hoursWorked: 26, workedDays: [['2026-12-07', 20], ['2026-12-08', 4]] })
+      seed.salary_runs[0]!.calculation_params = { configYear: 2026 }
+      seed.salary_run_employees[0]!.tax_table_year = 2026
+      expect(timWarnings(await calculate(createPayrollFakeDb(seed)))).toEqual([])
+
+      // A row added since then holds a total nobody calculated yet.
+      seed.salary_run_employees[0]!.tax_table_year = null
+      const named = timWarnings(await calculate(createPayrollFakeDb(seed)))
+      expect(named).toHaveLength(1)
+      expect(named[0]!.sv).toContain('Tim Testsson (24 tim i kalendern, 26 tim angivna)')
+    })
+
     it('says nothing when the total equals the calendar', async () => {
       const db = createPayrollFakeDb(scenario({ hoursWorked: 8, workedDays: [['2026-12-07', 8]] }))
       expect(timWarnings(await calculate(db))).toEqual([])

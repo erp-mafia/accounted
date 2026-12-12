@@ -63,6 +63,9 @@ import { isEmptyDeviationWindow, monthWindow, runDeviationWindow } from './devia
 import {
   enteredHoursReplacedWarning,
   enteredHoursWithoutDeviationsWarning,
+  HOURS_FROM_CALENDAR_PARAM,
+  hoursFromCalendarOf,
+  isEnteredTotal,
   type BilingualWarning,
   type EnteredHoursPaidWithoutDeviations,
   type EnteredHoursReplacedByCalendar,
@@ -854,9 +857,14 @@ export async function runSalaryCalculation(
   const fkReportingEmployees: string[] = []
   const hourlyKarensEmployees: string[] = []
   // Hourly totals entered on the run row that the calculation pays or
-  // replaces by rule (8b2, entered-hours-warnings.ts).
+  // replaces by rule (8b2, entered-hours-warnings.ts), told from the sums the
+  // last calculation stored from the calendar; what this one stores, for the
+  // next (step 10).
   const enteredHoursWithoutDeviations: EnteredHoursPaidWithoutDeviations[] = []
   const enteredHoursReplaced: EnteredHoursReplacedByCalendar[] = []
+  const storedFromCalendar = hoursFromCalendarOf(run.calculation_params)
+  const hoursFromCalendar: Record<string, number> = {}
+  let pricesHourlyPay = false
   // Given runs: förmåner and standing rows registered on the employee that
   // the sent lines hold no row of the same type for.
   const unsentRegisteredLines: string[] = []
@@ -1124,14 +1132,21 @@ export async function runSalaryCalculation(
     //      what it did. A run that reads no deviations still pays the total,
     //      which the run that reads the days can pay again. Calendar days
     //      win over a total that differs, and 8g stores their sum in its
-    //      place, so that is named on the row's first calculation only
-    //      (tax_table_year is written by the calculation alone): a later one
-    //      cannot tell an entered total from the sum an earlier one stored.
+    //      place: named unless the stored figure is that sum from the last
+    //      calculation (a day corrected in the calendar since).
+    if (derivedHoursWorked !== null) {
+      pricesHourlyPay = true
+      if (derivedHoursWorked > 0) hoursFromCalendar[sre.id] = derivedHoursWorked
+    }
     const enteredHours = Number(sre.hours_worked) || 0
     if (derivedHoursWorked !== null && enteredHours > 0) {
       if (isEmptyDeviationWindow(deviation)) {
         enteredHoursWithoutDeviations.push({ employee: employeeName, hours: enteredHours })
-      } else if (derivedHoursWorked > 0 && roundOre(enteredHours) !== derivedHoursWorked && sre.tax_table_year == null) {
+      } else if (
+        derivedHoursWorked > 0 &&
+        roundOre(enteredHours) !== derivedHoursWorked &&
+        isEnteredTotal(sre, storedFromCalendar)
+      ) {
         enteredHoursReplaced.push({ employee: employeeName, enteredHours, calendarHours: derivedHoursWorked })
       }
     }
@@ -1993,6 +2008,9 @@ export async function runSalaryCalculation(
         ...(regionalSupport ? { [REGIONAL_SUPPORT_PARAM]: true } : {}),
         // Likewise only under 'remeasure': an accrual run's snapshot is unchanged.
         ...(remeasureVacationLiability ? { [VACATION_LIABILITY_METHOD_PARAM]: 'remeasure' } : {}),
+        // The calendar sums 8g stored in hours_worked (8b2), for the next
+        // calculation; only with hourly pay priced, which no other run has.
+        ...(pricesHourlyPay ? { [HOURS_FROM_CALENDAR_PARAM]: hoursFromCalendar } : {}),
       },
     })
     .eq('id', id)
