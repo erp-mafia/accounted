@@ -960,11 +960,13 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
   // above the EUR 10 000 threshold, filed in Skatteverket's OSS portal
   // (ML 22 kap., Art. 369f VAT directive). Due the last day of the month
   // after the quarter. EU-law deadline: it does NOT move to the next
-  // banking day; a Sunday 31st stands.
+  // banking day; a Sunday 31st stands. The VAT is paid by the same day, in
+  // euro, to Skatteverket's own OSS account (ML 22 kap. 44 §), not the
+  // skattekonto.
   {
     type: 'oss_quarterly',
     titleTemplate: 'OSS-deklaration {periodLabel}',
-    description: 'OSS-deklaration (unionsordningen) för EU-försäljning till konsumenter',
+    description: 'OSS-deklaration (unionsordningen) för EU-försäljning till konsumenter, och betalning av momsen i euro senast samma dag',
     condition: (s) => s.vat_registered && s.oss_enabled,
     priority: 'important',
     linkedReportType: null,
