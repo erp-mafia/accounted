@@ -902,6 +902,16 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'DELETE /api/salary/premium-rules/:id': covered([`DELETE ${V}/salary/premium-rules/:id`]),
   'POST /api/salary/pay-types': covered([`POST ${V}/salary/pay-types`, 'gnubok_create_salary_pay_type']),
   'PATCH /api/salary/pay-types/:id': covered([`PATCH ${V}/salary/pay-types/:id`, 'gnubok_update_salary_pay_type']),
+  // A pay file (PAXml, CSV) read in the browser: an integration or an agent sends the rows themselves.
+  'POST /api/salary/pay-import/preview': uiOnly(PREVIEW),
+  'POST /api/salary/pay-import': covered(
+    [`PUT ${V}/salary/pay-inputs`, 'gnubok_set_pay_inputs', `PUT ${V}/employees/:id/worked-days`, `PUT ${V}/employees/:id/absence`],
+    'the file is read in the browser; its rows go in over the registers\' own doors',
+  ),
+  'DELETE /api/salary/pay-inputs': covered([`DELETE ${V}/salary/pay-inputs`, 'gnubok_delete_pay_inputs']),
+  // The code mappings the dashboard's file import keeps; an integration or an agent sends pay_type_code itself.
+  'PATCH /api/salary/pay-code-maps/:id': uiOnly('a mapping the dashboard file import keeps; the API takes pay_type_code itself'),
+  'DELETE /api/salary/pay-code-maps/:id': uiOnly('a mapping the dashboard file import keeps; the API takes pay_type_code itself'),
   'POST /api/salary/runs': covered([`POST ${V}/salary-runs`, 'gnubok_create_salary_run']),
   'PATCH /api/salary/runs/:id': covered([`PATCH ${V}/salary-runs/:id`, 'gnubok_update_salary_run']),
   'DELETE /api/salary/runs/:id': covered([`DELETE ${V}/salary-runs/:id`]),

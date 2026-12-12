@@ -9134,6 +9134,64 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     },
     retryable: false,
   },
+  // A pay file (PAXml, CSV) read into the payroll registers (lib/salary/pay-import).
+  PAY_IMPORT_NO_FILE: {
+    httpStatus: 400,
+    message_sv: 'Välj en fil att läsa in.',
+    message_en: 'Choose a file to read in.',
+    remediation: { description: 'Send the PAXml or CSV file as the form field "file".' },
+    retryable: false,
+  },
+  PAY_IMPORT_FILE_TOO_LARGE: {
+    httpStatus: 413,
+    message_sv: 'Filen är för stor. Dela upp den per månad och läs in en i taget.',
+    message_en: 'The file is too large. Split it by month and read in one at a time.',
+    remediation: { description: 'details.max_bytes is the limit. Export one month at a time.' },
+    retryable: false,
+  },
+  PAY_IMPORT_FILE_UNREADABLE: {
+    httpStatus: 400,
+    message_sv: 'Filen gick inte att läsa som löneunderlag. Använd en PAXml-fil eller en CSV-fil med kolumnerna anställningsnummer, datum, kod och antal eller belopp.',
+    message_en: 'The file could not be read as pay inputs. Use a PAXml file, or a CSV file with the columns employee number, date, code and quantity or amount.',
+    remediation: {
+      description:
+        'details.reason: empty, unknown_format (neither PAXml nor a CSV with a code and a date column) or no_rows (no usable row; details.problems names each refused row by its position).',
+    },
+    retryable: false,
+  },
+  PAY_IMPORT_TOO_MANY_ROWS: {
+    httpStatus: 400,
+    message_sv: 'Filen ger fler rader löneunderlag än som kan läsas in på en gång. Dela upp den per månad.',
+    message_en: 'The file gives more pay input rows than can be read in at once. Split it by month.',
+    remediation: { description: 'details.rows and details.max_rows. Export a shorter period.' },
+    retryable: false,
+  },
+  PAY_IMPORT_NEEDS_CHOICES: {
+    httpStatus: 409,
+    message_sv: 'Några koder eller personer i filen behöver ett val innan filen kan läsas in.',
+    message_en: 'Some codes or people in the file need a choice before the file can be read in.',
+    remediation: {
+      description:
+        'details.blocking lists each: code_unresolved (pick a pay type, create one or leave the code out), employee_unresolved (pick the employee or leave their rows out), premium_twice (the company\'s own OB or overtime rules price the same hours: switch the rules off or leave the code out), pay_type_unusable, price_missing (give the new pay type a price). Preview again with the choices, then read in.',
+    },
+    retryable: false,
+  },
+  PAY_IMPORT_PARTLY_WRITTEN: {
+    httpStatus: 409,
+    message_sv: 'Filen lästes bara in delvis: ett register tog inte emot sina rader. Läs in filen igen när orsaken är rättad, det som redan sparats skrivs bara över.',
+    message_en: 'The file was only partly read in: one register refused its rows. Read the file in again once the cause is fixed; what was stored is only overwritten.',
+    remediation: {
+      description: 'details.written counts what was stored, details.cause is the refusal. Every write converges, so reading the same file in again is safe.',
+    },
+    retryable: false,
+  },
+  PAY_CODE_MAP_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Kopplingen finns inte.',
+    message_en: 'The code mapping does not exist.',
+    remediation: { description: 'List the mappings again (GET /api/salary/pay-code-maps).' },
+    retryable: false,
+  },
   PAY_TYPE_UNKNOWN: {
     httpStatus: 400,
     message_sv: 'Raden anger en löneart som inte finns i företaget.',
