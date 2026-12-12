@@ -195,7 +195,7 @@ export function calculateEgenavgifter(input: EgenavgifterInput): EfDeclarationIt
   // just under a whole krona and take the schablonavdrag a krona low (#2597).
   const r42 = roundOre(input.surplusBeforeEgenavgifter)
   const netSurplus = Math.max(0, r42)
-  // Öre dropped (SFL 22 kap 1 §), computed in integer öre so float noise
+  // Öre dropped (the NE-bilaga takes hela kronor), computed in integer öre so float noise
   // cannot lose a krona.
   const schablonavdrag = wholeKronaPercentage(netSurplus, Math.round(rates.schablon * 100))
   const estimatedEgenavgifter = Math.round(netSurplus * rates.avgifter)

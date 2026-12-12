@@ -67,7 +67,7 @@ describe('calculateRantefordelning: the rate follows the inkomstår', () => {
     expect(rf({ kapitalunderlag: -100_000, periodStart: '2028-01-01', periodEnd: '2028-12-31' }).warnings).toEqual([])
   })
 
-  it('drops the öre (SFL 22 kap 1 §)', () => {
+  it('drops the öre: the NE-bilaga takes hela kronor', () => {
     // 333 333 x 7,96 % = 26 533,31
     expect(rf({ kapitalunderlag: 333_333 }).r30).toBe(26_533)
   })
