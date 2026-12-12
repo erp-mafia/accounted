@@ -30850,8 +30850,8 @@ export const tools: McpTool[] = [
         fiscal_period_id: { type: 'string', format: 'uuid' },
         category: {
           type: 'string',
-          enum: ['full', 'pensioner', 'passive'],
-          description: 'Egenavgifter category, default full',
+          enum: ['full', 'pensioner', 'none', 'passive'],
+          description: 'Default: from birth year',
         },
         kapitalunderlag: { type: 'number', description: 'Räntefördelning, SKV 2196 incl. sparat belopp' },
         sparat_fordelningsbelopp: { type: 'number', minimum: 0 },
@@ -30887,7 +30887,7 @@ export const tools: McpTool[] = [
       if (!fiscalPeriodId) throw badArgument('fiscal_period_id', 'fiscal_period_id is required')
       const { computeEfDeclarationPreview } = await import('@/lib/bokslut/enskild-firma/ef-declaration-preview')
       return computeEfDeclarationPreview(supabase, companyId, fiscalPeriodId, {
-        category: args.category as 'full' | 'pensioner' | 'passive' | undefined,
+        category: args.category as 'full' | 'pensioner' | 'none' | 'passive' | undefined,
         kapitalunderlag: args.kapitalunderlag as number | undefined,
         sparatFordelningsbelopp: args.sparat_fordelningsbelopp as number | undefined,
         expansionsfondKapitalunderlag: args.expansionsfond_kapitalunderlag as number | undefined,
