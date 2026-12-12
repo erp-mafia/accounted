@@ -5846,7 +5846,7 @@
     "remove_confirm_underlag": "{count, plural, one {# document attached to the transactions stays in Documents.} other {# documents attached to the transactions stay in Documents.}}",
     "remove_keeps_ledger": "The ledger account {ledger} and its {count, plural, one {# voucher} other {# vouchers}} stay; vouchers are never removed.",
     "remove_primary_note": "It is the company's primary account; no other account becomes primary by itself.",
-    "remove_payee_note": "It is the payment account on invoices: sent invoices keep their payment details, new ones take them from another payment account.",
+    "remove_payee_note": "It is a payment account on invoices: sent invoices keep their payment details. New invoices, and drafts that chose this account, use the default payment account for their currency. If this account is that default, you will need to choose a new payment account.",
     "remove_confirm_action": "Remove account",
     "remove_checking": "Checking whether the account can be removed",
     "remove_refused_title": "{account} cannot be removed",

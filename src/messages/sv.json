@@ -5846,7 +5846,7 @@
     "remove_confirm_underlag": "{count, plural, one {# underlag som var kopplat till transaktionerna ligger kvar under Dokument.} other {# underlag som var kopplade till transaktionerna ligger kvar under Dokument.}}",
     "remove_keeps_ledger": "Bokföringskontot {ledger} och dess {count, plural, one {# verifikat} other {# verifikat}} ligger kvar; verifikat tas aldrig bort.",
     "remove_primary_note": "Det är företagets huvudkonto; inget annat konto blir huvudkonto av sig självt.",
-    "remove_payee_note": "Det är betalkonto på fakturor: skickade fakturor behåller sina betaluppgifter, nya får dem från ett annat betalkonto.",
+    "remove_payee_note": "Det är betalkonto på fakturor: skickade fakturor behåller sina betaluppgifter. Nya fakturor, och utkast som valt det här kontot, använder standardkontot för sin valuta. Är det här kontot standardkontot behöver du välja ett nytt betalkonto.",
     "remove_confirm_action": "Ta bort konto",
     "remove_checking": "Kontrollerar om kontot kan tas bort",
     "remove_refused_title": "{account} kan inte tas bort",
