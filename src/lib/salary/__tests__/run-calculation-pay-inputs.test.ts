@@ -259,6 +259,20 @@ describe('runSalaryCalculation: pay inputs', () => {
     expect(db.rows('salary_line_items').filter((li) => li.source_pay_input_id)).toHaveLength(0)
   })
 
+  it('judges a Timlön input by the pay type the employee has now: mertid once they moved to monthly pay, while the run row still says hourly', async () => {
+    const s = scenario({ payTypes: [MERTID], inputs: [input('in-mer', { pay_type_id: 'pt-mer' })] })
+    // The run row predates the move: its snapshot and its display row are still hourly.
+    s.seed.salary_run_employees = [{ ...s.seed.salary_run_employees[0], salary_type: 'hourly' }]
+    s.seed.salary_line_items = [line(C, s.sreId, 'li-base', { item_type: 'hourly_salary', description: 'Timlön', amount: 0 })]
+    const { result, db, sre } = await calculate(s)
+    expect(result.ok).toBe(true)
+    expect(sre.gross_salary).toBe(44000)
+    // Kept through the swap of the old Timlön display row for a Grundlön row.
+    expect(db.rows('salary_line_items').filter((li) => li.source_pay_input_id)).toEqual([
+      expect.objectContaining({ item_type: 'hourly_salary', amount: 2000 }),
+    ])
+  })
+
   it('prices no input on a run whose pay lines are given', async () => {
     const { result, lines } = await calculate(
       scenario({
