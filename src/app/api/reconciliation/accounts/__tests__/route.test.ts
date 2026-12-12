@@ -96,6 +96,8 @@ describe('dashboard reconciliation routes', () => {
       windowFrom: '2026-01-01',
       windowTo: '2026-08-20',
       withStatus: false,
+      includeManual: true,
+      includeArchived: false,
     })
   })
 

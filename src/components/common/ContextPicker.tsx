@@ -6,12 +6,15 @@ import Link from 'next/link'
 import { cn } from '@/lib/utils'
 import { POPOVER_ENTER_CLASS, POPOVER_SURFACE_CLASS } from '@/components/ui/popover-surface'
 import { CheckIcon, ChevronDownIcon } from '@/components/icons'
+import { BookedBalanceMark, type BookedComparison } from '@/components/common/BookedBalanceMark'
 
 export interface ContextPickerItem {
   id: string
   label: string
   /** Muted right-side note on the row, e.g. "stängt" for a closed fiscal year. */
   annotation?: string
+  /** An account row: its balance against the books (a check, or the booked amount when it differs). */
+  booked?: BookedComparison
   disabled?: boolean
 }
 
@@ -185,6 +188,7 @@ export function ContextPicker({
                       {item.annotation}
                     </span>
                   )}
+                  {item.booked && <BookedBalanceMark comparison={item.booked} />}
                   {item.id === value && (
                     <CheckIcon className="h-3.5 w-3.5 flex-shrink-0 text-strong" />
                   )}

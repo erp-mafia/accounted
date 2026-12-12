@@ -67,7 +67,10 @@
     "date_open_calendar": "Open the calendar",
     "date_invalid": "Type the date as YYYY-MM-DD.",
     "date_too_early": "{date} at the earliest.",
-    "date_too_late": "{date} at the latest."
+    "date_too_late": "{date} at the latest.",
+    "booked_matches": "The account balance {balance} matches the booked value",
+    "booked_differs": "The account balance is {balance} but the booked value is {booked}",
+    "booked_short": "Booked {booked}"
   },
   "nav": {
     "autogiro": "Autogiro",
@@ -12491,6 +12494,7 @@
     "source_bank_other": "Other bank items",
     "source_skatteverket_label": "Skattekonto",
     "source_account_fallback": "Account",
+    "source_archived": "archived",
     "th_date": "Date",
     "th_description": "Description",
     "th_amount": "Amount",
@@ -13751,7 +13755,19 @@
       "source_bank_file": "Statement (file)",
       "source_skatteverket_api": "Skatteverket",
       "source_skatteverket_file": "Tax account statement (file)",
-      "source_manual": "Manual"
+      "source_manual": "Manual",
+    "archived_rows": "{count, plural, =0 {no bank transactions} one {# bank transaction} other {# bank transactions}}",
+    "archived_group": "Archived accounts",
+    "archived_show": "Show {count, plural, one {# account} other {# accounts}}",
+    "archived_hide": "Hide",
+    "archived_label": "archived",
+    "archived_booked": "Balance in the books {amount}",
+    "reactivate_short": "Reactivate",
+    "reactivate_failed": "Could not reactivate the account",
+    "rename_short": "Rename",
+    "rename_title": "Rename account",
+    "rename_description": "The name shows on Accounts, in the source menu on Transactions and in the payment details on your invoices.",
+    "rename_name": "Name"
   },
   "dashboard": {
     "row_supplier_payee_change": "New bank details at {supplier}",
