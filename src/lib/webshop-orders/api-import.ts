@@ -22,6 +22,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
+import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { netVat } from '@/lib/bookkeeping/gross-split'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { isSaneDateString } from '@/lib/invariants/iso-date'
@@ -35,9 +36,10 @@ import type {
   WebshopCountryAccountRule,
   WebshopOrderLineItem,
   WebshopPlatform,
+  WebshopStoreSettings,
   WebshopVatBreakdownLine,
 } from '@/types'
-import { MAX_RESIDUAL_SEK } from './booking-lines'
+import { MAX_RESIDUAL_SEK, resolvePaymentAccount } from './booking-lines'
 import { WEBSHOP_ORDER_CANCELLED_STATUS } from './booking-status'
 import { routeOrderBuckets } from './country-routing'
 import { upsertWebshopOrders } from './ingest'
@@ -50,27 +52,42 @@ export const API_PLATFORM = 'api' satisfies WebshopPlatform
 export const WEBSHOP_IMPORT_MAX_ROWS = 500
 
 /**
- * The platforms with an integration of their own. An order number one of
- * their rows already holds is not written from this door (held_elsewhere):
- * a store that sent its orders here and later connects its platform would
- * otherwise have every sale twice, and booking both doubles the revenue and
- * the VAT.
+ * The platforms with an integration of their own. An order one of their rows
+ * already holds, by order number, currency and total, is not written from
+ * this door (held_elsewhere): a store that sent its orders here and later
+ * connects its platform would otherwise have every sale twice, and booking
+ * both doubles the revenue and the VAT.
  */
 export const STORE_INTEGRATION_PLATFORMS: readonly WebshopPlatform[] = ['woocommerce', 'shopify']
 
-/** A store's key: lower-case letters, digits, dot, hyphen and underscore, at most 63 characters. */
-const STORE_KEY_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/
+/**
+ * A store's key: lower-case letters, digits, dot and hyphen, at most 63
+ * characters. Never an underscore: it is what parts the key from the rest of
+ * a stored id (apiOrderExternalId), so with one in the key the store "shop"
+ * with order "order_5" and the store "shop_order" with order "5" would share
+ * an id.
+ */
+const STORE_KEY_RE = /^[a-z0-9][a-z0-9.-]{0,62}$/
 
 /** An order's or refund's id: letters, digits, dot, hyphen and underscore, at most 64 characters. */
 const ROW_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 
 /**
- * An order number is free text, and it is read back in a list filter (the
- * hold, readOrderNumbersHeldElsewhere) where a value with a comma or a
- * parenthesis is quoted: so never the quote itself, a backslash or a control
- * character.
+ * No control character, and no half of a surrogate pair, in any text that is
+ * stored: Postgres refuses U+0000 and a lone surrogate in text and jsonb, so
+ * a row carrying one could never be written and the request would answer a
+ * 500 that no retry gets past.
  */
-const ORDER_NUMBER_RE = /^[^"\\\p{Cc}]+$/u
+const NO_CONTROL_RE = /^[^\p{Cc}\p{Cs}]*$/u
+const NO_CONTROL_MESSAGE = 'no control characters'
+
+/**
+ * An order number is free text, and it is read back in a list filter (the
+ * hold, readStoreOrders) where a value with a comma or a parenthesis is
+ * quoted: so never the quote itself, a backslash or a control character.
+ */
+const ORDER_NUMBER_RE = /^[^"\\\p{Cc}\p{Cs}]+$/u
+const ORDER_NUMBER_MESSAGE = 'order_number: no double quote, backslash or control character'
 
 /**
  * Keys per read, and rows per write. A row's key is up to 138 characters
@@ -87,7 +104,9 @@ const ROWS_PER_WRITE = KEYS_PER_READ / 2
  * STORED-KEY FORMAT. These strings are the rows' external_id, the key a
  * second call finds a row by (unique per company). Changing either makes
  * every stored row unfindable: the next call would insert each order again.
- * Pinned by the frozen-format test in __tests__/api-import.test.ts.
+ * Pinned by the frozen-format test in __tests__/api-import.test.ts. A store
+ * key holds no underscore (STORE_KEY_RE), so the key ends at the first one
+ * after "api_" and two stores never share an id.
  */
 export function apiOrderExternalId(storeKey: string, orderId: string): string {
   return `api_${storeKey}_order_${orderId}`
@@ -105,7 +124,7 @@ export function apiRefundExternalId(storeKey: string, refundId: string): string 
 const AMOUNT_LIMIT = 999_999_999
 
 const amount = z.number().gte(-AMOUNT_LIMIT).lte(AMOUNT_LIMIT)
-const text = (max: number) => z.string().trim().max(max)
+const text = (max: number) => z.string().trim().max(max).regex(NO_CONTROL_RE, NO_CONTROL_MESSAGE)
 const rowId = z.string().regex(ROW_ID_RE, 'letters, digits, dot, hyphen or underscore, at most 64 characters')
 
 const VatBucketInput = z
@@ -176,7 +195,7 @@ const OrderInput = z
     ),
     order_number: text(64)
       .min(1)
-      .regex(ORDER_NUMBER_RE, 'order_number: no double quote, backslash or control character')
+      .regex(ORDER_NUMBER_RE, ORDER_NUMBER_MESSAGE)
       .describe('The order number people see, at most 64 characters.'),
     order_date: z.string().describe(`When the order was placed. ${DATE_RULE}`),
     paid: z.boolean().describe('Whether the customer has paid. An unpaid order is listed and cannot be booked.'),
@@ -187,11 +206,13 @@ const OrderInput = z
       .string()
       .nullable()
       .describe(
-        'The country the sale is taxed in, ISO 3166-1 alpha-2: where the goods are sent, or where the buyer lives for an order with nothing to ship. Required; null only when your system does not know it (send SE for a pickup in Sweden).',
+        'The country the sale is taxed in, ISO 3166-1 alpha-2: where the goods are sent, or where the buyer lives for an order with nothing to ship. Required; null only when your system does not know it (send SE for a pickup in Sweden): such a row is suggested on the Swedish accounts and answers the warning taxed_country_unknown.',
       ),
     payment_method: text(64)
       .min(1)
-      .describe('Your code for how it was paid, e.g. card, swish, invoice, at most 64 characters. The store maps each code to an account.'),
+      .describe(
+        'Your code for how it was paid, e.g. card, swish, invoice, at most 64 characters. The store maps each code to an account; until it has, the row answers the warning payment_method_unmapped.',
+      ),
     ...VAT_FIELDS,
     status: z.enum(['cancelled']).optional().describe('cancelled: the store cancelled the order. Left out otherwise.'),
     ships_nothing: z.boolean().optional().describe('True when nothing on the order is shipped (digital products, services).'),
@@ -206,6 +227,19 @@ const RefundInput = z
   .object({
     refund_id: rowId.describe('Your id of the refund: the key. Letters, digits, dot, hyphen and underscore, at most 64 characters.'),
     order_id: rowId.describe('The order_id of the order it refunds: in this request, or sent before.'),
+    order_number: text(64)
+      .min(1)
+      .regex(ORDER_NUMBER_RE, ORDER_NUMBER_MESSAGE)
+      .optional()
+      .describe(
+        'The order number of the order it refunds. Read only when that order is neither in the request nor stored: sent with currency, a refund of an order that answered held_elsewhere answers held_elsewhere too, where it would otherwise refuse the request (refund_parent_unknown).',
+      ),
+    currency: z
+      .string()
+      .optional()
+      .describe(
+        'The currency of the refund, ISO 4217: the order\'s. Refused when it is not the currency of the order it refunds (currency_mismatch). Needed with order_number to recognise a refund of an order that answered held_elsewhere.',
+      ),
     refund_date: z.string().describe(`When the money was paid back. ${DATE_RULE}`),
     total: amount.describe('What was paid back, with VAT, as a positive amount in the order\'s currency.'),
     ...VAT_FIELDS,
@@ -216,8 +250,10 @@ export const WebshopOrdersImportSchema = z
   .object({
     store_key: z
       .string()
-      .regex(STORE_KEY_RE, 'store_key: lower-case letters, digits, dot, hyphen or underscore, at most 63 characters')
-      .describe('Your key for the store, the same on every call: it is part of each row\'s identity. One store per call.'),
+      .regex(STORE_KEY_RE, 'store_key: lower-case letters, digits, dot or hyphen, at most 63 characters')
+      .describe(
+        'Your key for the store, the same on every call: it is part of each row\'s identity. Lower-case letters, digits, dot and hyphen, at most 63 characters; no underscore. One store per call.',
+      ),
     store_label: text(200).min(1).optional().describe('The store\'s name as people see it. Default: source, else the key.'),
     source: text(100).min(1).optional().describe('The system the orders come from, e.g. the platform\'s name. Informational.'),
     orders: z.array(OrderInput).max(WEBSHOP_IMPORT_MAX_ROWS).optional(),
@@ -243,6 +279,7 @@ export type ImportProblemCode =
   | 'total_not_positive'
   | 'refunded_total_negative'
   | 'currency_invalid'
+  | 'currency_mismatch'
   | 'country_invalid'
   | 'vat_number_invalid'
   | 'vat_missing'
@@ -314,18 +351,37 @@ function viesVatNumberOf(value: string): string | null {
 
 /**
  * How far a stated VAT may sit from its rate of the net and still be that
- * rate: two öre for each rounding behind the figure (a stated bucket is one,
- * a line is one per unit, for a store that rounds the VAT per unit), or 0.2 %
- * of the net when that is more, for a bucket added up from many rounded
- * lines. Half a percentage point of the net is always outside it, so a VAT
- * amount stated under another rate than its own is refused.
+ * rate, counted in whole öre so the limit decides on the exact amount:
+ *
+ * - one öre, and half an öre more for each unit behind the figure: what a
+ *   store that rounds the VAT per unit can be off by. A stated bucket is one
+ *   unit. A line is its quantity when that is a whole number of pieces, else
+ *   one: 2.5 kg is one thing priced, not three roundings;
+ * - or 0.2 % of the net when that is more, for a figure added up from many
+ *   rounded lines.
+ *
+ * Both stay far below another rate's VAT: 12 % stated as 25 % on 5000
+ * pieces for 400 in all is 52 off against 25.01 allowed, and on 100 pieces
+ * for 39 it is 5.07 off against 0.51.
  */
-const ROUNDING_PER_UNIT = 0.02
-const ROUNDING_SHARE_OF_NET = 0.002
+const ROUNDING_HALF_ORE_BASE = 2
+const ROUNDING_HALF_ORE_PER_UNIT = 1
+/** 0.2 % of the net: one öre off for each 500 öre of net. */
+const NET_ORE_PER_ORE_OFF = 500
+
+/** The units a line's VAT may have been rounded over: its quantity in whole pieces, else one. */
+function roundedUnitsOf(quantity: number | undefined): number {
+  return quantity !== undefined && Number.isInteger(quantity) && quantity > 0 ? quantity : 1
+}
+
+const oreOf = (amount: number): number => Math.round(roundOre(Math.abs(amount)) * 100)
 
 function vatFitsRate(net: number, tax: number, rate: number, units: number): boolean {
-  const allowed = Math.max(roundOre(units * ROUNDING_PER_UNIT), roundOre(Math.abs(net) * ROUNDING_SHARE_OF_NET))
-  return roundOre(Math.abs(tax - netVat(net, rate / 100))) <= allowed
+  const offOre = oreOf(tax - netVat(net, rate / 100))
+  return (
+    2 * offOre <= ROUNDING_HALF_ORE_BASE + units * ROUNDING_HALF_ORE_PER_UNIT ||
+    offOre * NET_ORE_PER_ORE_OFF <= oreOf(net)
+  )
 }
 
 interface VatReading {
@@ -370,7 +426,7 @@ function readVat(
         rate: line.vat_rate,
         net: line.net,
         tax: line.tax,
-        units: Math.max(1, Math.ceil(line.quantity ?? 1)),
+        units: roundedUnitsOf(line.quantity),
         at: `lines[${i}]`,
       }))
   if (parts.length === 0) {
@@ -415,10 +471,24 @@ function readVat(
   }
 }
 
-/** The gross against its buckets, within the limit booking takes as öresavrundning (MAX_RESIDUAL_SEK). */
-function sumsToTotal(total: number, buckets: readonly WebshopVatBreakdownLine[]): boolean {
+/**
+ * How far a total in another currency than SEK may sit from its buckets.
+ * Booking takes a gap of up to MAX_RESIDUAL_SEK kronor as öresavrundning,
+ * measured after the conversion: one whole unit of a foreign currency is
+ * many kronor, so a row within 1.00 of its own currency would be accepted
+ * here and refused by the day booking. Five hundredths stay under a krona.
+ */
+const MAX_RESIDUAL_FOREIGN = 0.05
+
+/**
+ * The gross against its buckets, within the limit booking takes as
+ * öresavrundning: MAX_RESIDUAL_SEK for a row in kronor, MAX_RESIDUAL_FOREIGN
+ * of its own currency for any other.
+ */
+function sumsToTotal(total: number, buckets: readonly WebshopVatBreakdownLine[], currency: string): boolean {
   const covered = sumOre(buckets.flatMap((bucket) => [bucket.net, bucket.tax]))
-  return roundOre(Math.abs(total - covered)) <= MAX_RESIDUAL_SEK
+  const limit = isLedgerCurrency(currency) ? MAX_RESIDUAL_SEK : MAX_RESIDUAL_FOREIGN
+  return roundOre(Math.abs(total - covered)) <= limit
 }
 
 /** What the checks read out of an order, for the mapper. */
@@ -434,6 +504,8 @@ interface CheckedOrder {
 
 interface CheckedRefund {
   refundDate: string
+  /** The currency the refund states, upper case; null when it states none. */
+  currency: string | null
   vat: VatReading
 }
 
@@ -446,8 +518,9 @@ export interface CheckedImport {
 
 /**
  * Check every row of a request on its own figures: ids, dates, amounts, VAT
- * and sums. Reads nothing: whether a refund's order is known is the import's
- * to ask (importWebshopOrders).
+ * and an order's sum. Reads nothing: whether a refund's order is known is the
+ * import's to ask (importWebshopOrders), and a refund's sum is checked once
+ * its order, and with it its currency, is (mapImport).
  */
 export function checkImport(input: WebshopOrdersImportInput): CheckedImport {
   const problems: ImportRowProblem[] = []
@@ -502,7 +575,7 @@ export function checkImport(input: WebshopOrdersImportInput): CheckedImport {
     if (statedVatNumber !== null && vatNumber === null) problem('vat_number_invalid', 'customer.vat_number')
 
     const vat = readVat(order, problem)
-    if (vat && isOreAmount(order.total) && !sumsToTotal(order.total, vat.buckets)) problem('sum_mismatch', 'total')
+    if (vat && isOreAmount(order.total) && !sumsToTotal(order.total, vat.buckets, currency)) problem('sum_mismatch', 'total')
 
     orders.push(
       problems.length === before && orderDay.ok && vat
@@ -526,10 +599,14 @@ export function checkImport(input: WebshopOrdersImportInput): CheckedImport {
     if (!isOreAmount(refund.total)) problem('amount_precision', 'total')
     else if (!(refund.total > 0)) problem('total_not_positive', 'total')
 
-    const vat = readVat(refund, problem)
-    if (vat && isOreAmount(refund.total) && !sumsToTotal(refund.total, vat.buckets)) problem('sum_mismatch', 'total')
+    const currency = refund.currency === undefined ? null : refund.currency.trim().toUpperCase()
+    if (currency !== null && !/^[A-Z]{3}$/.test(currency)) problem('currency_invalid', 'currency')
 
-    refunds.push(problems.length === before && refundDay.ok && vat ? { refundDate: refundDay.day, vat } : undefined)
+    const vat = readVat(refund, problem)
+
+    refunds.push(
+      problems.length === before && refundDay.ok && vat ? { refundDate: refundDay.day, currency, vat } : undefined,
+    )
   }
 
   return { problems, orders, refunds }
@@ -560,7 +637,23 @@ export interface MappedImportRow {
   index: number
   /** The row's order_id or refund_id. */
   source_id: string
+  /** The order the row belongs to: its own order_id, or the one a refund refunds. */
+  order_id: string
   row: WebshopOrderUpsert
+}
+
+/**
+ * A refund whose order is neither in the request nor stored, and that names
+ * that order's number and currency: the import asks whether a connected
+ * store holds the order (held_elsewhere) before it refuses the request.
+ */
+export interface OrphanRefund {
+  index: number
+  /** The refund_id. */
+  source_id: string
+  external_id: string
+  order_number: string
+  currency: string
 }
 
 const blankAsNull = (value: string | null | undefined): string | null => value?.trim() || null
@@ -653,25 +746,30 @@ function mapRefund(
 }
 
 /**
- * The rows a checked request is stored as. `storedParents` holds the orders
- * of earlier calls that this request's refunds name, by order_id; an order in
- * the request itself wins over its stored copy. A refund whose order is in
- * neither is reported (refund_parent_unknown) and gets no row.
+ * The rows a checked request is stored as. `storedParents` holds the store's
+ * orders of earlier calls, by order_id; an order in the request itself wins
+ * over its stored copy. A refund takes its order's currency: one that states
+ * another is reported (currency_mismatch), and its total is checked against
+ * its buckets in that currency (sum_mismatch). A refund whose order is in
+ * neither place gets no row: it is an orphan for the import to ask about
+ * when it names the order's number and currency, else it is reported
+ * (refund_parent_unknown).
  */
 export function mapImport(
   input: WebshopOrdersImportInput,
   checked: CheckedImport,
   storedParents: ReadonlyMap<string, RefundParent>,
-): { rows: MappedImportRow[]; problems: ImportRowProblem[] } {
+): { rows: MappedImportRow[]; problems: ImportRowProblem[]; orphans: OrphanRefund[] } {
   const rows: MappedImportRow[] = []
   const problems: ImportRowProblem[] = []
+  const orphans: OrphanRefund[] = []
   const sentParents = new Map<string, RefundParent>()
 
   for (const [index, order] of (input.orders ?? []).entries()) {
     const read = checked.orders[index]
     if (!read) continue
     const row = mapOrder(input, order, read)
-    rows.push({ kind: 'order', index, source_id: order.order_id, row })
+    rows.push({ kind: 'order', index, source_id: order.order_id, order_id: order.order_id, row })
     sentParents.set(order.order_id, {
       order_number: row.order_number,
       currency: row.currency,
@@ -689,20 +787,46 @@ export function mapImport(
 
   const sentOrderIds = new Set((input.orders ?? []).map((order) => order.order_id))
   for (const [index, refund] of (input.refunds ?? []).entries()) {
+    const read = checked.refunds[index]
+    const problem = (code: ImportProblemCode, field: string) =>
+      problems.push({ kind: 'refund', index, source_id: refund.refund_id, code, field })
     const parent = sentParents.get(refund.order_id) ?? storedParents.get(refund.order_id)
     if (!parent) {
       // An order of this request that failed its own checks is reported there.
-      if (!sentOrderIds.has(refund.order_id)) {
-        problems.push({ kind: 'refund', index, source_id: refund.refund_id, code: 'refund_parent_unknown', field: 'order_id' })
+      if (sentOrderIds.has(refund.order_id)) continue
+      if (read?.currency && refund.order_number) {
+        orphans.push({
+          index,
+          source_id: refund.refund_id,
+          external_id: apiRefundExternalId(input.store_key, refund.refund_id),
+          order_number: refund.order_number,
+          currency: read.currency,
+        })
+      } else {
+        problem('refund_parent_unknown', 'order_id')
       }
       continue
     }
-    const read = checked.refunds[index]
     if (!read) continue
-    rows.push({ kind: 'refund', index, source_id: refund.refund_id, row: mapRefund(input, refund, read, parent) })
+    const currency = parent.currency.toUpperCase()
+    if (read.currency !== null && read.currency !== currency) {
+      problem('currency_mismatch', 'currency')
+      continue
+    }
+    if (!sumsToTotal(refund.total, read.vat.buckets, currency)) {
+      problem('sum_mismatch', 'total')
+      continue
+    }
+    rows.push({
+      kind: 'refund',
+      index,
+      source_id: refund.refund_id,
+      order_id: refund.order_id,
+      row: mapRefund(input, refund, read, parent),
+    })
   }
 
-  return { rows, problems }
+  return { rows, problems, orphans }
 }
 
 // ---------------------------------------------------------------------------
@@ -711,7 +835,15 @@ export function mapImport(
 
 export type WebshopOrdersImportOutcome = 'inserted' | 'updated' | 'unchanged' | 'frozen' | 'held_elsewhere'
 
-export type WebshopOrdersImportRowWarning = 'foreign_country_without_rules' | 'fx_unresolved'
+/** The order the envelope's warnings are listed in. */
+const ROW_WARNINGS = [
+  'taxed_country_unknown',
+  'foreign_country_without_rules',
+  'payment_method_unmapped',
+  'fx_unresolved',
+] as const
+
+export type WebshopOrdersImportRowWarning = (typeof ROW_WARNINGS)[number]
 
 export interface WebshopOrdersImportRow {
   kind: 'order' | 'refund'
@@ -738,9 +870,17 @@ export interface WebshopOrdersImportResult {
 }
 
 const WARNING_TEXT: Record<WebshopOrdersImportRowWarning, { sv: string; en: string }> = {
+  taxed_country_unknown: {
+    sv: 'Minst en order saknar beskattningsland (taxed_country är null). En sådan order föreslås på de svenska kontona, och lämnas utanför mass- och dagsbokföringen när butiken har konton för andra länder: skicka den igen med landet när det är känt.',
+    en: 'At least one order has no taxed country (taxed_country is null). Such an order is suggested on the Swedish accounts, and is left out of bulk and day booking when the store has accounts for other countries: send it again with the country once it is known.',
+  },
   foreign_country_without_rules: {
     sv: 'Minst en order beskattas i ett land utanför Sverige som butiken inte har valt konton för. En sådan order föreslås på de svenska kontona: välj butikens konton per land under Import och flytt > Ordrar via API innan ordrarna bokförs.',
     en: 'At least one order is taxed in a country outside Sweden that the store has chosen no accounts for. Such an order is suggested on the Swedish accounts: choose the store\'s accounts per country under Import and migration > Orders over the API before the orders are booked.',
+  },
+  payment_method_unmapped: {
+    sv: 'Minst en order har ett betalsätt som butiken inte har valt konto för. Välj konto per betalsätt under Import och flytt > Ordrar via API innan ordrarna bokförs; tills dess föreslås ett standardkonto för betalningen.',
+    en: 'At least one order has a payment method the store has chosen no account for. Choose the account per payment method under Import and migration > Orders over the API before the orders are booked; until then a default account is suggested for the payment.',
   },
   fx_unresolved: {
     sv: 'Minst en order saknar växelkurs för sin valuta och dag och kan inte bokföras förrän kursen finns. Skicka ordern igen senare, så hämtas kursen på nytt.',
@@ -753,8 +893,13 @@ const MAX_PROBLEMS_LISTED = 100
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
+/** Orders before refunds, each in the order it was sent. */
+function inRequestOrder<Row extends { kind: 'order' | 'refund'; index: number }>(rows: readonly Row[]): Row[] {
+  return [...rows].sort((a, b) => (a.kind === b.kind ? a.index - b.index : a.kind === 'order' ? -1 : 1))
+}
+
 function invalidRows(problems: ImportRowProblem[]): Failure {
-  const sorted = [...problems].sort((a, b) => (a.kind === b.kind ? a.index - b.index : a.kind === 'order' ? -1 : 1))
+  const sorted = inRequestOrder(problems)
   return {
     ok: false,
     code: 'WEBSHOP_ORDERS_IMPORT_INVALID',
@@ -767,14 +912,14 @@ function invalidRows(problems: ImportRowProblem[]): Failure {
 
 type ReadFailure = { ok: false; error: { message: string } }
 
-/** The store's orders of earlier calls among `orderIds`, by order_id. */
-async function readStoredParents(
+/** The store's stored orders among `orderIds`, by order_id, with what a refund takes from its order. */
+async function readStoredOrders(
   supabase: SupabaseClient,
   companyId: string,
   storeKey: string,
   orderIds: readonly string[],
-): Promise<{ ok: true; parents: Map<string, RefundParent> } | ReadFailure> {
-  const parents = new Map<string, RefundParent>()
+): Promise<{ ok: true; orders: Map<string, RefundParent> } | ReadFailure> {
+  const orders = new Map<string, RefundParent>()
   const externalIds = orderIds.map((orderId) => apiOrderExternalId(storeKey, orderId))
   for (const slice of chunk(externalIds, KEYS_PER_READ)) {
     const { data, error } = await supabase
@@ -788,35 +933,68 @@ async function readStoredParents(
       .eq('row_type', 'order')
       .in('external_id', slice)
     if (error) return { ok: false, error }
-    for (const { platform_order_id, ...parent } of (data ?? []) as Array<RefundParent & { platform_order_id: string }>) {
-      parents.set(platform_order_id, {
-        ...parent,
-        customer_country_taxed: parent.customer_country_taxed === true,
-        ships_nothing: parent.ships_nothing === true,
+    for (const { platform_order_id, ...order } of (data ?? []) as Array<RefundParent & { platform_order_id: string }>) {
+      orders.set(platform_order_id, {
+        ...order,
+        customer_country_taxed: order.customer_country_taxed === true,
+        ships_nothing: order.ships_nothing === true,
       })
     }
   }
-  return { ok: true, parents }
+  return { ok: true, orders }
 }
 
-/** The order numbers among `orderNumbers` that a row of a platform with its own integration holds. */
-async function readOrderNumbersHeldElsewhere(
+/** An order number without the "#" some stores print before it: "#1042" and "1042" name one order. */
+function bareOrderNumber(orderNumber: string): string {
+  return orderNumber.trim().replace(/^#/, '')
+}
+
+/** A connected store's order row, as the hold reads it. */
+interface StoreOrder {
+  order_number: string
+  currency: string
+  total: number
+}
+
+/**
+ * The same sale in two places: the same order number (bareOrderNumber), the
+ * same currency and the same total to the öre. The number alone is not
+ * enough: a second sales channel of the company may count its orders from 1
+ * as well, and its sale is its own.
+ */
+function sameSaleKey(order: StoreOrder): string {
+  return JSON.stringify([bareOrderNumber(order.order_number), order.currency.toUpperCase(), oreOf(order.total)])
+}
+
+/** An order by its number and currency, for a refund, which carries no total of its order. */
+function sameOrderKey(order: Pick<StoreOrder, 'order_number' | 'currency'>): string {
+  return JSON.stringify([bareOrderNumber(order.order_number), order.currency.toUpperCase()])
+}
+
+/**
+ * The order rows of the platforms with their own integration
+ * (STORE_INTEGRATION_PLATFORMS) that carry one of the order numbers, written
+ * with or without the "#".
+ */
+async function readStoreOrders(
   supabase: SupabaseClient,
   companyId: string,
   orderNumbers: readonly string[],
-): Promise<{ ok: true; held: Set<string> } | ReadFailure> {
-  const held = new Set<string>()
-  for (const slice of chunk(orderNumbers, KEYS_PER_READ)) {
+): Promise<{ ok: true; orders: StoreOrder[] } | ReadFailure> {
+  const orders: StoreOrder[] = []
+  const spellings = Array.from(new Set(orderNumbers.map(bareOrderNumber).flatMap((bare) => [bare, `#${bare}`])))
+  for (const slice of chunk(spellings, KEYS_PER_READ)) {
     const { data, error } = await supabase
       .from('webshop_orders')
-      .select('order_number')
+      .select('order_number, currency, total')
       .eq('company_id', companyId)
       .in('platform', [...STORE_INTEGRATION_PLATFORMS])
+      .eq('row_type', 'order')
       .in('order_number', slice)
     if (error) return { ok: false, error }
-    for (const row of (data ?? []) as Array<{ order_number: string }>) held.add(row.order_number)
+    orders.push(...((data ?? []) as StoreOrder[]))
   }
-  return { ok: true, held }
+  return { ok: true, orders }
 }
 
 /**
@@ -847,6 +1025,27 @@ function bookedSwedishAbroad(row: WebshopOrderUpsert, rules: readonly WebshopCou
   return routing.country !== null && routing.unroutedRates.length > 0
 }
 
+type StoreSettings = Pick<WebshopStoreSettings, 'payment_method_account_map' | 'country_account_rules'>
+
+/**
+ * What the sender should know about booking a row that is still open: all of
+ * it is settled by a person in Accounted or by a later call, none of it
+ * changes what is stored.
+ */
+function rowWarnings(
+  row: WebshopOrderUpsert,
+  settings: StoreSettings | null,
+  fxUnresolved: boolean,
+): WebshopOrdersImportRowWarning[] {
+  const warnings: WebshopOrdersImportRowWarning[] = []
+  if (row.customer_country === null) warnings.push('taxed_country_unknown')
+  if (bookedSwedishAbroad(row, settings?.country_account_rules ?? [])) warnings.push('foreign_country_without_rules')
+  // The same reading booking prefills from: no policy for the method books the default account.
+  if (!resolvePaymentAccount(row, settings).mapped) warnings.push('payment_method_unmapped')
+  if (fxUnresolved) warnings.push('fx_unresolved')
+  return warnings
+}
+
 /**
  * Store a request's orders and refunds as rows of the Orders page, or with
  * `dryRun` say what storing them would do. All or nothing on the checks: one
@@ -854,8 +1053,14 @@ function bookedSwedishAbroad(row: WebshopOrderUpsert, rules: readonly WebshopCou
  * details.rows: kind, index, source_id, code, field) before anything is
  * written. Then, per row:
  *
- * - an order number a WooCommerce or Shopify row of the company already holds
- *   is not written (held_elsewhere), and neither are its refunds;
+ * - an order that is not stored yet and that a WooCommerce or Shopify row of
+ *   the company already holds (sameSaleKey: order number, currency and
+ *   total) is not written (held_elsewhere), and neither are its refunds. A
+ *   refund sent later, when its order is in neither the request nor the
+ *   table, is held the same way when it names the order's number and
+ *   currency and a connected store has that order; without them it refuses
+ *   the request (refund_parent_unknown). An order that is stored is never
+ *   held: it keeps updating;
  * - a row that is booked, invoiced or marked by hand keeps its figures
  *   (frozen) and is flagged when the ones sent differ;
  * - every other row is inserted, updated or found unchanged by its key, so
@@ -892,36 +1097,55 @@ export async function importWebshopOrders(
 
   const checked = checkImport(input)
 
-  // The orders of earlier calls that this request's refunds name.
-  const sentOrderIds = new Set(orders.map((order) => order.order_id))
-  const earlierOrderIds = Array.from(
-    new Set(refunds.map((refund) => refund.order_id).filter((orderId) => !sentOrderIds.has(orderId))),
-  )
-  const stored = await readStoredParents(supabase, companyId, input.store_key, earlierOrderIds)
-  if (!stored.ok) return failed('read_parents', stored.error)
-
-  const mapped = mapImport(input, checked, stored.parents)
-  const problems = [...checked.problems, ...mapped.problems]
-  if (problems.length > 0) return invalidRows(problems)
-
-  const elsewhere = await readOrderNumbersHeldElsewhere(
+  // The store's stored orders among the ones the request names: an order
+  // that is stored is never held, and a refund takes its order's fields.
+  const stored = await readStoredOrders(
     supabase,
     companyId,
-    Array.from(new Set(mapped.rows.map(({ row }) => row.order_number))),
+    input.store_key,
+    Array.from(new Set([...orders.map((order) => order.order_id), ...refunds.map((refund) => refund.order_id)])),
   )
-  if (!elsewhere.ok) return failed('read_held', elsewhere.error)
-  const toWrite = mapped.rows.filter(({ row }) => !elsewhere.held.has(row.order_number))
+  if (!stored.ok) return failed('read_stored', stored.error)
 
-  // The store's country rules, for the warning about orders taxed abroad.
-  const { data: settings, error: settingsError } = await supabase
+  const mapped = mapImport(input, checked, stored.orders)
+  const problems = [...checked.problems, ...mapped.problems]
+
+  // What a connected store holds of the orders that are new here, and of the
+  // orders the orphan refunds name. A request that is refused anyway only
+  // asks about its orphans, to name every refund whose order is unknown.
+  const newOrders = mapped.rows.filter(({ kind, order_id }) => kind === 'order' && !stored.orders.has(order_id))
+  const storeOrders = await readStoreOrders(supabase, companyId, [
+    ...(problems.length === 0 ? newOrders.map(({ row }) => row.order_number) : []),
+    ...mapped.orphans.map((orphan) => orphan.order_number),
+  ])
+  if (!storeOrders.ok) return failed('read_held', storeOrders.error)
+  const salesElsewhere = new Set(storeOrders.orders.map(sameSaleKey))
+  const ordersElsewhere = new Set(storeOrders.orders.map(sameOrderKey))
+
+  const heldOrphans = mapped.orphans.filter((orphan) => ordersElsewhere.has(sameOrderKey(orphan)))
+  for (const orphan of mapped.orphans) {
+    if (!heldOrphans.includes(orphan)) {
+      problems.push({ kind: 'refund', index: orphan.index, source_id: orphan.source_id, code: 'refund_parent_unknown', field: 'order_id' })
+    }
+  }
+  if (problems.length > 0) return invalidRows(problems)
+
+  const heldOrderIds = new Set(
+    newOrders.filter(({ row }) => salesElsewhere.has(sameSaleKey(row))).map(({ order_id }) => order_id),
+  )
+  const toWrite = mapped.rows.filter(({ order_id }) => !heldOrderIds.has(order_id))
+
+  // The store's settings, for the warnings about booking: its account per
+  // payment method and its accounts per country.
+  const { data: settingsRow, error: settingsError } = await supabase
     .from('webshop_store_settings')
-    .select('country_account_rules')
+    .select('payment_method_account_map, country_account_rules')
     .eq('company_id', companyId)
     .eq('platform', API_PLATFORM)
     .eq('store_scope', input.store_key)
     .maybeSingle()
   if (settingsError) return failed('read_settings', settingsError)
-  const rules = (settings as { country_account_rules: WebshopCountryAccountRule[] | null } | null)?.country_account_rules ?? []
+  const settings = (settingsRow as StoreSettings | null) ?? null
 
   const written = await writeRows(supabase, companyId, userId, toWrite.map(({ row }) => row), dryRun)
   if (written.errors > 0) return failed('write', written.firstError)
@@ -936,25 +1160,27 @@ export async function importWebshopOrders(
     held_elsewhere: 0,
     rows: [],
   }
+  const answered: WebshopOrdersImportRow[] = heldOrphans.map(({ index, source_id, external_id }) => ({
+    kind: 'refund',
+    index,
+    source_id,
+    external_id,
+    outcome: 'held_elsewhere',
+    webshop_order_id: null,
+  }))
   const warned = new Set<WebshopOrdersImportRowWarning>()
-  for (const { kind, index, source_id, row } of mapped.rows) {
-    if (elsewhere.held.has(row.order_number)) {
-      result.held_elsewhere += 1
-      result.rows.push({ kind, index, source_id, external_id: row.external_id, outcome: 'held_elsewhere', webshop_order_id: null })
+  for (const { kind, index, source_id, order_id, row } of mapped.rows) {
+    if (heldOrderIds.has(order_id)) {
+      answered.push({ kind, index, source_id, external_id: row.external_id, outcome: 'held_elsewhere', webshop_order_id: null })
       continue
     }
     const answer = writtenByExternalId.get(row.external_id)
     // Every row handed to the write is answered unless the write failed, which returned above.
     if (!answer) return failed('write_answer', { message: `no answer for ${row.external_id}` })
-    result[answer.outcome] += 1
-    const warnings: WebshopOrdersImportRowWarning[] = []
     // A frozen row is booked already: nothing about booking it is left to say.
-    if (answer.outcome !== 'frozen') {
-      if (bookedSwedishAbroad(row, rules)) warnings.push('foreign_country_without_rules')
-      if (answer.fx_unresolved === true) warnings.push('fx_unresolved')
-    }
+    const warnings = answer.outcome === 'frozen' ? [] : rowWarnings(row, settings, answer.fx_unresolved === true)
     for (const warning of warnings) warned.add(warning)
-    result.rows.push({
+    answered.push({
       kind,
       index,
       source_id,
@@ -965,6 +1191,8 @@ export async function importWebshopOrders(
       ...(warnings.length > 0 ? { warnings } : {}),
     })
   }
+  result.rows = inRequestOrder(answered)
+  for (const { outcome } of result.rows) result[outcome] += 1
 
   if (dryRun) return { ok: true, dryRun: true, preview: { ...result } }
 
@@ -977,7 +1205,7 @@ export async function importWebshopOrders(
     frozen: result.frozen,
     held_elsewhere: result.held_elsewhere,
   })
-  const warnings: OperationWarning[] = Array.from(warned, (code) => ({
+  const warnings: OperationWarning[] = ROW_WARNINGS.filter((code) => warned.has(code)).map((code) => ({
     code,
     message_sv: WARNING_TEXT[code].sv,
     message_en: WARNING_TEXT[code].en,

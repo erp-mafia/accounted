@@ -852,6 +852,91 @@ describe('upsertWebshopOrders', () => {
     expect(result.rows).toEqual([])
   })
 
+  describe('a booked row sent over the API', () => {
+    // As the API import stores them: the sender states the Swedish day and the taxed country.
+    const apiUpsert = (overrides: Partial<WebshopOrderUpsert> = {}) =>
+      makeUpsert({
+        platform: 'api',
+        store_scope: 'exempelbutiken',
+        connection_id: null,
+        external_id: 'api_exempelbutiken_order_1001',
+        customer_country_taxed: true,
+        ...overrides,
+      })
+    const bookedApiRow = (overrides: Record<string, unknown> = {}) =>
+      existingRow({
+        external_id: 'api_exempelbutiken_order_1001',
+        connection_id: null,
+        customer_country_taxed: true,
+        journal_entry_id: 'je-1',
+        ...overrides,
+      })
+
+    it('is flagged when a date moves by one day: no UTC day was ever stored for it', async () => {
+      mock.enqueueMany([
+        { data: [bookedApiRow({ order_date: '2026-12-31', paid_date: '2026-12-31' })] },
+        { data: [] },
+        { data: null }, // the flag
+      ])
+
+      const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [
+        apiUpsert({ order_date: '2026-12-31', paid_date: '2027-01-01' }),
+      ])
+
+      expect(result).toMatchObject({ frozenFlagged: 1 })
+      expect(result.rows).toEqual([
+        { external_id: 'api_exempelbutiken_order_1001', id: 'row-1', outcome: 'frozen', remote_changed_after_freeze: true },
+      ])
+      const update = mock.findCall('webshop_orders', 'update')![0] as Record<string, unknown>
+      expect(update.remote_changed_after_freeze).toBe(true)
+      expect(update).not.toHaveProperty('paid_date')
+    })
+
+    it('leaves the one-day allowance to the store syncs, whose early rows hold the UTC day', async () => {
+      mock.enqueueMany([
+        { data: [existingRow({ journal_entry_id: 'je-1', order_date: '2026-12-31', paid_date: '2026-12-31' })] },
+        { data: [] },
+      ])
+
+      const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [
+        makeUpsert({ order_date: '2027-01-01', paid_date: '2027-01-01' }),
+      ])
+
+      expect(result).toMatchObject({ frozenFlagged: 0, unchanged: 1 })
+      expect(mock.findCall('webshop_orders', 'update')).toBeUndefined()
+    })
+
+    it('is flagged when its taxed country changes, and keeps the country it was booked with', async () => {
+      for (const [bookedCountry, sentCountry] of [
+        ['SE', 'DE'],
+        [null, 'DE'],
+        ['DE', null],
+      ]) {
+        mock = createQueuedMockSupabase()
+        mock.enqueueMany([{ data: [bookedApiRow({ customer_country: bookedCountry })] }, { data: [] }, { data: null }])
+
+        const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [apiUpsert({ customer_country: sentCountry })])
+
+        expect(result.rows).toEqual([
+          { external_id: 'api_exempelbutiken_order_1001', id: 'row-1', outcome: 'frozen', remote_changed_after_freeze: true },
+        ])
+        const update = mock.findCall('webshop_orders', 'update')![0] as Record<string, unknown>
+        expect(update.remote_changed_after_freeze).toBe(true)
+        expect(update).not.toHaveProperty('customer_country')
+        expect(update).not.toHaveProperty('customer_country_taxed')
+      }
+    })
+
+    it('is not flagged when the same country and figures come again', async () => {
+      mock.enqueueMany([{ data: [bookedApiRow({ customer_country: 'DE' })] }, { data: [] }])
+      const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [apiUpsert({ customer_country: 'DE' })])
+      expect(result.rows).toEqual([
+        { external_id: 'api_exempelbutiken_order_1001', id: 'row-1', outcome: 'frozen', remote_changed_after_freeze: false },
+      ])
+      expect(mock.findCall('webshop_orders', 'update')).toBeUndefined()
+    })
+  })
+
   describe('the answer per row', () => {
     const ORDER = 'woo_butik.example.se_order_1001'
 

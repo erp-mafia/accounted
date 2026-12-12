@@ -50,6 +50,7 @@ function rowsOf(input: WebshopOrdersImportInput, stored: Map<string, RefundParen
   expect(checked.problems).toEqual([])
   const mapped = mapImport(input, checked, stored)
   expect(mapped.problems).toEqual([])
+  expect(mapped.orphans).toEqual([])
   return mapped.rows.map((mappedRow) => mappedRow.row)
 }
 
@@ -80,7 +81,41 @@ describe('the request schema', () => {
     for (const store_key of ['Exempelbutiken', 'min butik', '', '-butik', 'a'.repeat(64)]) {
       expect(parse({ ...request(), store_key }).success).toBe(false)
     }
-    expect(parse({ ...request(), store_key: 'butik.example-1_se' }).success).toBe(true)
+    expect(parse({ ...request(), store_key: 'butik.example-1.se' }).success).toBe(true)
+  })
+
+  it('refuses an underscore in a store key, so two stores never share a stored id', () => {
+    // Store "shop" with order "order_5" and store "shop_order" with order "5" would both be api_shop_order_order_5.
+    expect(apiOrderExternalId('shop', 'order_5')).toBe(apiOrderExternalId('shop_order', '5'))
+    expect(parse({ ...request(), store_key: 'shop_order' }).success).toBe(false)
+    expect(parse({ ...request(), store_key: 'shop', orders: [order({ order_id: 'order_5' })] }).success).toBe(true)
+  })
+
+  it('refuses a control character in any text it stores', () => {
+    const nul = String.fromCharCode(0)
+    const withText = (overrides: Partial<OrderIn>) => parse({ ...request(), orders: [order(overrides)] }).success
+    expect(parse({ ...request(), store_label: `Exempel${nul}butiken` }).success).toBe(false)
+    expect(parse({ ...request(), source: `egen${nul}butik` }).success).toBe(false)
+    expect(withText({ payment_method: `card${nul}` + 'x' })).toBe(false)
+    expect(withText({ payment_method_title: `Kort${nul}betalning` })).toBe(false)
+    expect(withText({ gateway_reference: `pay${nul}123` })).toBe(false)
+    expect(withText({ order_number: `A${nul}1042` })).toBe(false)
+    expect(withText({ customer: { name: `Anna${nul}Exempel` } })).toBe(false)
+    expect(withText({ customer: { address: { line1: 'Storgatan 1\nBox 2' } } })).toBe(false)
+    expect(withText({ customer: { address: { city: `Lund${String.fromCharCode(27)}` + 'a' } } })).toBe(false)
+    expect(
+      withText({ vat_breakdown: undefined, lines: [{ name: `Tr${nul}öja`, net: 1000, tax: 250, vat_rate: 25 }] }),
+    ).toBe(false)
+    // Half of a surrogate pair is no character either; a whole pair is.
+    expect(withText({ customer: { name: `Anna${String.fromCharCode(0xd83d)}` + 'x' } })).toBe(false)
+    expect(withText({ customer: { name: `Anna ${String.fromCodePoint(0x1f600)}` } })).toBe(true)
+    // Plain text with spaces and Swedish letters is text.
+    expect(withText({ customer: { name: 'Åsa Öberg', address: { line1: 'Storgatan 1, 2 tr' } } })).toBe(true)
+  })
+
+  it('lets a refund name the number and currency of its order', () => {
+    expect(parse({ ...request(), refunds: [refund({ order_number: '#A-1042', currency: 'SEK' })] }).success).toBe(true)
+    expect(parse({ ...request(), refunds: [refund({ order_number: 'A"1042' })] }).success).toBe(false)
   })
 
   it('requires the taxed country key: a code or an explicit null, never left out', () => {
@@ -421,12 +456,53 @@ describe('VAT per rate', () => {
     expect(problemsOf(withLines([{ name: 'Skruv', quantity: 1, net: 39, tax: 10, vat_rate: 25 }], 49))).toEqual([
       ['order', 0, 'tax_rate_mismatch', 'lines[0].tax'],
     ])
+    // Half an öre per piece at most: on 5000 pieces that is 25, so a VAT 25 above its rate still reads as rounding.
+    expect(problemsOf(withLines([{ name: 'Bricka', quantity: 5000, net: 400, tax: 125, vat_rate: 25 }], 525))).toEqual([])
+    // One öre on a stated bucket.
+    expect(problemsOf(request({ orders: [order({ total: 1.26, vat_breakdown: [{ rate: 25, net: 1, tax: 0.26 }] })] }))).toEqual([])
+    expect(problemsOf(request({ orders: [order({ total: 1.27, vat_breakdown: [{ rate: 25, net: 1, tax: 0.27 }] })] }))).toEqual([
+      ['order', 0, 'tax_rate_mismatch', 'vat_breakdown[0].tax'],
+    ])
+  })
+
+  it('refuses another rate\'s VAT on a line of many cheap pieces', () => {
+    // 12 % of VAT stated as 25 % on 5000 pieces for 400 in all: 52 off, and 25.01 is the most rounding gives.
+    expect(problemsOf(withLines([{ name: 'Bricka', quantity: 5000, net: 400, tax: 48, vat_rate: 25 }], 448))).toEqual([
+      ['order', 0, 'tax_rate_mismatch', 'lines[0].tax'],
+    ])
+    // And on 100 pieces for 39 in all: 5.07 off against 0.51.
+    expect(problemsOf(withLines([{ name: 'Skruv', quantity: 100, net: 39, tax: 4.68, vat_rate: 25 }], 43.68))).toEqual([
+      ['order', 0, 'tax_rate_mismatch', 'lines[0].tax'],
+    ])
+  })
+
+  it('counts pieces only for a whole quantity: 2.5 kg is one thing priced', () => {
+    // The per-piece rounding that passes for 100 pieces does not pass for 99.5 of something weighed.
+    expect(problemsOf(withLines([{ name: 'Skruv', quantity: 99.5, net: 39, tax: 10, vat_rate: 25 }], 49))).toEqual([
+      ['order', 0, 'tax_rate_mismatch', 'lines[0].tax'],
+    ])
+    expect(problemsOf(withLines([{ name: 'Ost', quantity: 2.5, net: 100, tax: 12, vat_rate: 12 }], 112))).toEqual([])
+    // Its quantity is kept as sent.
+    expect(rowsOf(withLines([{ name: 'Ost', quantity: 2.5, net: 100, tax: 12, vat_rate: 12 }], 112))[0].line_items[0].quantity).toBe(2.5)
   })
 
   it('refuses a total its net and VAT do not add up to, beyond what booking takes as öresavrundning', () => {
     expect(problemsOf(request({ orders: [order({ total: 1299 })] }))).toEqual([['order', 0, 'sum_mismatch', 'total']])
     expect(problemsOf(request({ orders: [order({ total: 1251 })] }))).toEqual([])
     expect(problemsOf(request({ orders: [order({ total: 1251.01 })] }))).toEqual([['order', 0, 'sum_mismatch', 'total']])
+  })
+
+  it('holds a total in another currency to five hundredths: a whole unit of it is many kronor', () => {
+    const euro = (total: number) => request({ orders: [order({ currency: 'EUR', total })] })
+    expect(problemsOf(euro(1250.05))).toEqual([])
+    expect(problemsOf(euro(1250.06))).toEqual([['order', 0, 'sum_mismatch', 'total']])
+    expect(problemsOf(euro(1251))).toEqual([['order', 0, 'sum_mismatch', 'total']])
+    // A refund is held to its order's currency.
+    expect(problemsOf(request({ orders: [order({ currency: 'EUR' })], refunds: [refund({ total: 625.06 })] }))).toEqual([
+      ['refund', 0, 'sum_mismatch', 'total'],
+    ])
+    expect(problemsOf(request({ refunds: [refund({ total: 626 })] }))).toEqual([])
+    expect(problemsOf(request({ refunds: [refund({ total: 626.01 })] }))).toEqual([['refund', 0, 'sum_mismatch', 'total']])
   })
 
   it('wants the buckets or the lines, never both and never neither', () => {
@@ -537,6 +613,34 @@ describe('a refund row', () => {
     expect(problemsOf(request({ refunds: [refund({ order_id: '900' })] }))).toEqual([
       ['refund', 0, 'refund_parent_unknown', 'order_id'],
     ])
+    // The order number alone does not say which order: the currency is needed with it.
+    expect(problemsOf(request({ refunds: [refund({ order_id: '900', order_number: 'A-900' })] }))).toEqual([
+      ['refund', 0, 'refund_parent_unknown', 'order_id'],
+    ])
+  })
+
+  it('is left for the import to ask about when it names the number and currency of an order that is not here', () => {
+    const input = request({ refunds: [refund({ order_id: '900', order_number: '#A-900', currency: 'eur' })] })
+    const checked = checkImport(input)
+    const mapped = mapImport(input, checked, new Map())
+    expect([...checked.problems, ...mapped.problems]).toEqual([])
+    expect(mapped.orphans).toEqual([
+      { index: 0, source_id: 'r-7', external_id: 'api_exempelbutiken_refund_r-7', order_number: '#A-900', currency: 'EUR' },
+    ])
+    expect(mapped.rows.map((mappedRow) => mappedRow.kind)).toEqual(['order'])
+  })
+
+  it('is refused when it states another currency than its order, or one that is no code', () => {
+    expect(problemsOf(request({ refunds: [refund({ currency: 'EUR' })] }))).toEqual([
+      ['refund', 0, 'currency_mismatch', 'currency'],
+    ])
+    expect(problemsOf(request({ refunds: [refund({ currency: 'kr' })] }))).toEqual([
+      ['refund', 0, 'currency_invalid', 'currency'],
+    ])
+    expect(rowsOf(request({ refunds: [refund({ currency: 'sek', order_number: 'A-1042' })] }))[1]).toMatchObject({
+      currency: 'SEK',
+      order_number: 'A-1042',
+    })
   })
 
   it('says nothing of its own when its order in the request is the one with the problem', () => {

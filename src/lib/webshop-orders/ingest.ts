@@ -181,10 +181,24 @@ function isUtcDayOfSameInstant(stored: string | null, incoming: string | null): 
 }
 
 /**
+ * Whether the row's sender states every figure itself: a row sent over the
+ * API (platform 'api', lib/webshop-orders/api-import.ts). No reading of ours
+ * stands between the sender and the row, so nothing it sends differently is
+ * our reading changing: a booked api row is compared as it is.
+ */
+function senderStatesEveryFigure(incoming: Pick<WebshopOrderUpsert, 'platform'>): boolean {
+  return incoming.platform === 'api'
+}
+
+/**
  * `frozen`: a booked row compares its dates with isUtcDayOfSameInstant, so a
  * row booked on the UTC day is not flagged as changed in the store after
- * booking. Its verifikat keeps the date it was booked with. A Shopify row's
- * VAT buckets are compared without their nets (sameVatBreakdown).
+ * booking. Its verifikat keeps the date it was booked with. Not for a row
+ * sent over the API, which was never stored on a UTC day: its sender states
+ * the Swedish day, so a date one day later is a changed date (a sale moved
+ * from 31 December to 1 January is another VAT period and another year). A
+ * Shopify row's VAT buckets are compared without their nets
+ * (sameVatBreakdown).
  */
 function financialsDiffer(
   existing: ExistingRow,
@@ -197,6 +211,7 @@ function financialsDiffer(
     if (before === after) continue
     if (
       frozen &&
+      !senderStatesEveryFigure(incoming) &&
       (field === 'order_date' || field === 'paid_date') &&
       isUtcDayOfSameInstant(before as string | null, after as string | null)
     ) {
@@ -410,7 +425,15 @@ export async function upsertWebshopOrders(
       }
 
       if (isFrozen(existing)) {
-        const drifted = financialsDiffer(existing, incoming, { frozen: true })
+        // A row sent over the API states the country its sale is taxed in,
+        // and the accounts it was booked on follow that country: another
+        // country, or one where there was none, is a change to what was
+        // booked, flagged like a changed figure. The row keeps the country
+        // it was booked with.
+        const taxedCountryChanged =
+          senderStatesEveryFigure(incoming) &&
+          (existing.customer_country ?? null) !== (incoming.customer_country ?? null)
+        const drifted = financialsDiffer(existing, incoming, { frozen: true }) || taxedCountryChanged
         const update: Record<string, unknown> = { ...safeFields(incoming) }
         if (drifted && !existing.remote_changed_after_freeze) {
           update.remote_changed_after_freeze = true
@@ -422,9 +445,12 @@ export async function upsertWebshopOrders(
         // addresses cannot erase it. The reading the country was stored with
         // (customer_country_taxed) moves with it: a WooCommerce row booked on
         // its billing country keeps that country and says so. Not financial
-        // fields, so the freeze trigger allows the write.
+        // fields, so the freeze trigger allows the write. Never a row sent
+        // over the API: its country was stated when it was booked (above).
         const countryFilled =
-          existing.customer_country === null && incoming.customer_country !== null
+          !senderStatesEveryFigure(incoming) &&
+          existing.customer_country === null &&
+          incoming.customer_country !== null
         if (countryFilled) {
           update.customer_country = incoming.customer_country
           update.customer_country_taxed = incoming.customer_country_taxed === true

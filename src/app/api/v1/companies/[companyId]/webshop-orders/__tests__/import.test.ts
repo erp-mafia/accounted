@@ -95,13 +95,19 @@ function ordersTable(rows: StoredRow[]): TableMockResolver {
       if (row) Object.assign(row, update.args[0] as Record<string, unknown>)
       return { data: null, error: null }
     }
+    // The hold's read: the connected stores' order rows with one of the numbers.
     const platforms = filter('in', 'platform') as string[] | undefined
     if (platforms) {
       const numbers = filter('in', 'order_number') as string[]
       return {
         data: rows
-          .filter((r) => platforms.includes(r.platform as string) && numbers.includes(r.order_number))
-          .map((r) => ({ order_number: r.order_number })),
+          .filter(
+            (r) =>
+              platforms.includes(r.platform as string) &&
+              r.row_type === filter('eq', 'row_type') &&
+              numbers.includes(r.order_number),
+          )
+          .map((r) => ({ order_number: r.order_number, currency: r.currency, total: r.total })),
         error: null,
       }
     }
@@ -114,12 +120,16 @@ function ordersTable(rows: StoredRow[]): TableMockResolver {
   }
 }
 
+/** The store has chosen the account of the payment method the fixtures pay with, and no accounts per country. */
+const CARD_MAPPED = { card: { mode: 'book', account: '1930' } }
+const STORE_SETTINGS = { data: { payment_method_account_map: CARD_MAPPED, country_account_rules: [] }, error: null }
+
 function makeClient(rows: StoredRow[] = [], byTable: Record<string, TableMockResult | TableMockResult[] | TableMockResolver> = {}) {
   const { supabase, calls } = createTableMockSupabase({
     company_members: MEMBER,
     webshop_orders: ordersTable(rows),
     transactions: { data: [], error: null },
-    webshop_store_settings: { data: null, error: null },
+    webshop_store_settings: STORE_SETTINGS,
     ...byTable,
   })
   return Object.assign(supabase, { calls, rows })
@@ -215,6 +225,11 @@ describe('PUT /api/v1/companies/:companyId/webshop-orders', () => {
     mockServiceClient.mockReturnValue(client)
     for (const payload of [
       body({ store_key: 'Min Butik' }),
+      // An underscore parts the store key from the rest of a stored id.
+      body({ store_key: 'exempel_butiken' }),
+      // Postgres stores no U+0000: refused here, not as a failed write.
+      body({ orders: [order({ lines: [{ name: 'Tr\u0000öja', net: 1000, tax: 250, vat_rate: 25 }], vat_breakdown: undefined })] }),
+      body({ orders: [order({ customer: { name: 'Anna\u0000Exempel' } })] }),
       body({ orders: [{ ...order(), taxed_country: undefined }] }),
       body({ orders: [{ ...order(), total: '1250' }] }),
       body({ orders: [{ ...order(), exchange_rate: 11.5 }] }),
@@ -367,10 +382,53 @@ describe('PUT /api/v1/companies/:companyId/webshop-orders', () => {
     expect(client.rows[0]).toMatchObject({ total: 1250, total_tax: 250, remote_changed_after_freeze: true })
   })
 
-  it('holds an order number a connected store already has, and its refund, instead of counting the sale twice', async () => {
-    const client = makeClient([
-      { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', platform: 'shopify', external_id: 'shopify_exempel.myshopify.com_order_1', order_number: 'A-1042' },
+  it('flags a booked order whose paid day moves across the year end, by one day', async () => {
+    const client = makeClient()
+    mockServiceClient.mockReturnValue(client)
+    await send(body({ orders: [order({ order_date: '2026-12-31', paid_date: '2026-12-31' })] }))
+    client.rows[0].journal_entry_id = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+
+    const { data } = await (await send(body({ orders: [order({ order_date: '2026-12-31', paid_date: '2027-01-01' })] }))).json()
+    expect(data.rows[0]).toMatchObject({ outcome: 'frozen', remote_changed_after_freeze: true })
+    // The row keeps the day it was booked on.
+    expect(client.rows[0]).toMatchObject({ paid_date: '2026-12-31', remote_changed_after_freeze: true })
+  })
+
+  it('flags a booked order whose taxed country changes, and keeps the country it was booked with', async () => {
+    const client = makeClient()
+    mockServiceClient.mockReturnValue(client)
+    await send(body({ orders: [order(), order({ order_id: '1043', order_number: 'A-1043', taxed_country: null })] }))
+    client.rows[0].journal_entry_id = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    client.rows[1].journal_entry_id = 'cccccccc-cccc-4ccc-8ccc-cccccccccccd'
+
+    const { data } = await (
+      await send(body({ orders: [order({ taxed_country: 'DE' }), order({ order_id: '1043', order_number: 'A-1043', taxed_country: 'DE' })] }))
+    ).json()
+    expect(data.rows.map((r: { outcome: string; remote_changed_after_freeze: boolean }) => [r.outcome, r.remote_changed_after_freeze])).toEqual([
+      ['frozen', true],
+      ['frozen', true],
     ])
+    expect(client.rows.map((r) => [r.customer_country, r.remote_changed_after_freeze])).toEqual([
+      ['SE', true],
+      [null, true],
+    ])
+  })
+
+  /** The same sale as the fixture order, as a connected Shopify store holds it. */
+  const shopifyOrder = (overrides: Record<string, unknown> = {}): StoredRow => ({
+    id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+    platform: 'shopify',
+    row_type: 'order',
+    external_id: 'shopify_exempel.myshopify.com_order_1',
+    order_number: '#A-1042',
+    currency: 'SEK',
+    total: 1250,
+    ...overrides,
+  })
+
+  it('holds an order a connected store already has, and its refund, instead of counting the sale twice', async () => {
+    // The store writes the number with a "#", this sender without.
+    const client = makeClient([shopifyOrder()])
     mockServiceClient.mockReturnValue(client)
     const res = await send(body({ orders: [order(), order({ order_id: '1043', order_number: 'A-1043' })], refunds: [refund()] }))
     expect(res.status).toBe(200)
@@ -382,8 +440,88 @@ describe('PUT /api/v1/companies/:companyId/webshop-orders', () => {
       ['r-7', 'held_elsewhere', null],
     ])
     expect(client.rows.map((r) => r.external_id)).toEqual(['shopify_exempel.myshopify.com_order_1', 'api_exempelbutiken_order_1043'])
-    // Asked of the platforms with their own integration, in this company.
+    // Asked of the order rows of the platforms with their own integration, in this company.
     expect(client.calls).toContainEqual({ table: 'webshop_orders', method: 'in', args: ['platform', ['woocommerce', 'shopify']] })
+    expect(client.calls).toContainEqual({ table: 'webshop_orders', method: 'in', args: ['order_number', ['A-1042', '#A-1042', 'A-1043', '#A-1043']] })
+  })
+
+  it('stores an order that only shares its number with a connected store: another total or currency is another sale', async () => {
+    const client = makeClient([shopifyOrder()])
+    mockServiceClient.mockReturnValue(client)
+    const res = await send(
+      body({
+        orders: [
+          // A second sales channel that also counts its orders from A-1042.
+          order({ total: 625, vat_breakdown: [{ rate: 25, net: 500, tax: 125 }] }),
+          order({ order_id: '1043', currency: 'EUR' }),
+        ],
+      }),
+    )
+    const { data } = await res.json()
+    expect(data).toMatchObject({ inserted: 2, held_elsewhere: 0 })
+    expect(client.rows).toHaveLength(3)
+  })
+
+  it('never holds an order that is already stored here: it keeps updating when a store row gets its number', async () => {
+    const client = makeClient()
+    mockServiceClient.mockReturnValue(client)
+    await send()
+    // The company connects the store afterwards, and its sync imports the same order.
+    client.rows.push(shopifyOrder())
+
+    const same = await (await send()).json()
+    expect(same.data.rows[0]).toMatchObject({ outcome: 'unchanged', webshop_order_id: client.rows[0].id })
+
+    const moved = await (await send(body({ orders: [order({ refunded_total: 1250, status: 'cancelled' })] }))).json()
+    expect(moved.data.rows[0]).toMatchObject({ outcome: 'updated' })
+    expect(client.rows[0]).toMatchObject({ status: 'cancelled', refunded_total: 1250 })
+  })
+
+  it('answers a later refund of a held order as held when it names the order number and currency', async () => {
+    const client = makeClient([shopifyOrder()])
+    mockServiceClient.mockReturnValue(client)
+    // The order answered held_elsewhere in an earlier request and was never stored.
+    const res = await send(
+      body({
+        orders: [order({ order_id: '1043', order_number: 'A-1043' })],
+        refunds: [refund({ order_number: 'A-1042', currency: 'SEK' })],
+      }),
+    )
+    expect(res.status).toBe(200)
+    const { data } = await res.json()
+    expect(data).toMatchObject({ inserted: 1, held_elsewhere: 1 })
+    expect(data.rows).toEqual([
+      { kind: 'order', index: 0, source_id: '1043', external_id: 'api_exempelbutiken_order_1043', outcome: 'inserted', webshop_order_id: client.rows[1].id },
+      { kind: 'refund', index: 0, source_id: 'r-7', external_id: 'api_exempelbutiken_refund_r-7', outcome: 'held_elsewhere', webshop_order_id: null },
+    ])
+    expect(client.rows.filter((r) => r.row_type === 'refund')).toHaveLength(0)
+  })
+
+  it('400 for a later refund of an unknown order that names no order, another currency, or an order no store has', async () => {
+    const client = makeClient([shopifyOrder()])
+    mockServiceClient.mockReturnValue(client)
+    for (const orphan of [
+      refund(),
+      refund({ order_number: 'A-1042' }),
+      refund({ order_number: 'A-1042', currency: 'EUR' }),
+      refund({ order_number: 'A-9999', currency: 'SEK' }),
+    ]) {
+      const res = await send(body({ orders: [], refunds: [orphan] }))
+      expect(res.status).toBe(400)
+      expect((await res.json()).error.details.rows).toEqual([
+        { kind: 'refund', index: 0, source_id: 'r-7', code: 'refund_parent_unknown', field: 'order_id' },
+      ])
+    }
+    expect(wrote(client)).toBe(false)
+  })
+
+  it('400 for a refund that states another currency than its order', async () => {
+    mockServiceClient.mockReturnValue(makeClient())
+    const res = await send(body({ refunds: [refund({ currency: 'EUR' })] }))
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.details.rows).toEqual([
+      { kind: 'refund', index: 0, source_id: 'r-7', code: 'currency_mismatch', field: 'currency' },
+    ])
   })
 
   it('takes a refund of an order sent in an earlier request', async () => {
@@ -414,7 +552,10 @@ describe('PUT /api/v1/companies/:companyId/webshop-orders', () => {
 
     const withRules = makeClient([], {
       webshop_store_settings: {
-        data: { country_account_rules: [{ country: 'EU', vat_rate: null, mode: 'accounts', revenue_account: '3106', vat_account: '2670' }] },
+        data: {
+          payment_method_account_map: CARD_MAPPED,
+          country_account_rules: [{ country: 'EU', vat_rate: null, mode: 'accounts', revenue_account: '3106', vat_account: '2670' }],
+        },
         error: null,
       },
     })
@@ -424,6 +565,46 @@ describe('PUT /api/v1/companies/:companyId/webshop-orders', () => {
     expect(ruled.meta.warnings).toBeUndefined()
     expect(withRules.calls).toContainEqual({ table: 'webshop_store_settings', method: 'eq', args: ['store_scope', 'exempelbutiken'] })
     expect(withRules.calls).toContainEqual({ table: 'webshop_store_settings', method: 'eq', args: ['company_id', COMPANY_ID] })
+  })
+
+  it('warns about an order without a taxed country: it is suggested on the Swedish accounts', async () => {
+    mockServiceClient.mockReturnValue(makeClient())
+    const json = await (await send(body({ orders: [order({ taxed_country: null }), order({ order_id: '1043', order_number: 'A-1043' })] }))).json()
+    expect(json.data.rows[0]).toMatchObject({ outcome: 'inserted', warnings: ['taxed_country_unknown'] })
+    expect(json.data.rows[1].warnings).toBeUndefined()
+    expect(json.meta.warnings.map((w: { code: string }) => w.code)).toEqual(['taxed_country_unknown'])
+  })
+
+  it('warns about a payment method the store has no account for, on the order and its refund', async () => {
+    // A store that has set nothing yet, and one that has set another method.
+    for (const settings of [null, { payment_method_account_map: { swish: { mode: 'book', account: '1930' } }, country_account_rules: [] }]) {
+      mockServiceClient.mockReturnValue(makeClient([], { webshop_store_settings: { data: settings, error: null } }))
+      const json = await (await send(body({ refunds: [refund()] }))).json()
+      expect(json.data.rows.map((r: { warnings?: string[] }) => r.warnings)).toEqual([
+        ['payment_method_unmapped'],
+        ['payment_method_unmapped'],
+      ])
+      expect(json.meta.warnings.map((w: { code: string }) => w.code)).toEqual(['payment_method_unmapped'])
+    }
+    // A method the store invoices instead of booking has its answer too.
+    mockServiceClient.mockReturnValue(
+      makeClient([], { webshop_store_settings: { data: { payment_method_account_map: { card: { mode: 'invoice' } }, country_account_rules: [] }, error: null } }),
+    )
+    const invoiced = await (await send()).json()
+    expect(invoiced.data.rows[0].warnings).toBeUndefined()
+  })
+
+  it('holds a foreign total to five hundredths of its own currency, a krona total to one krona', async () => {
+    mockServiceClient.mockReturnValue(makeClient())
+    const euro = (total: number) => order({ currency: 'EUR', total, vat_breakdown: [{ rate: 25, net: 100, tax: 25 }] })
+    expect((await send(body({ orders: [euro(125.05)] }))).status).toBe(200)
+    const off = await send(body({ orders: [euro(125.06)] }))
+    expect(off.status).toBe(400)
+    expect((await off.json()).error.details.rows).toEqual([{ kind: 'order', index: 0, source_id: '1042', code: 'sum_mismatch', field: 'total' }])
+    // A refund takes its order's currency, and its limit.
+    const refundOff = await send(body({ orders: [euro(125)], refunds: [refund({ total: 62.56, vat_breakdown: [{ rate: 25, net: 50, tax: 12.5 }] })] }))
+    expect(refundOff.status).toBe(400)
+    expect((await refundOff.json()).error.details.rows).toEqual([{ kind: 'refund', index: 0, source_id: 'r-7', code: 'sum_mismatch', field: 'total' }])
   })
 
   it('converts a foreign order at Riksbanken\'s rate and says when there is none yet', async () => {

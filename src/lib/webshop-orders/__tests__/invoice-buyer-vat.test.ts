@@ -154,4 +154,27 @@ describe('the draft for a VIES-confirmed EU business, with the real invoice rule
     if (!resolved.ok) return
     expect(resolved.rules).toMatchObject({ treatment: 'reverse_charge', momsRuta: '39' })
   })
+
+  // An order sent over the API can say that nothing on it ships and carry the
+  // buyer's VAT number: a service to a business in another EU country.
+  it('is a sale of services when nothing on the order ships: no goods leave Sweden (ruta 39, 3308)', () => {
+    const serviceOrder = { ...wooOrder({ platform: 'api' }), ships_nothing: true }
+    // The buyer's number still goes on the card: the invoice names it.
+    expect(orderBuyerVatNumber(serviceOrder, 'eu_business', 'DE')).toBe('DE123456789')
+    expect(orderInvoiceDeliveryCountry(serviceOrder, customer)).toBeNull()
+
+    const resolved = resolveInvoiceVatRules(customer, {
+      vat_treatment: null,
+      delivery_country: orderInvoiceDeliveryCountry(serviceOrder, customer),
+    })
+    expect(resolved.ok).toBe(true)
+    if (!resolved.ok) return
+    expect(resolved.rules).toMatchObject({ treatment: 'reverse_charge', rate: 0, momsRuta: '39' })
+    expect(getRevenueAccount(resolved.rules.treatment, 'aktiebolag', { goods: false })).toBe('3308')
+  })
+
+  it('still states the destination for the same order when its goods ship', () => {
+    const goodsOrder = { ...wooOrder({ platform: 'api' }), ships_nothing: false }
+    expect(orderInvoiceDeliveryCountry(goodsOrder, customer)).toBe('DE')
+  })
 })
