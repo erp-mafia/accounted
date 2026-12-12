@@ -23,6 +23,7 @@
  * and rules (import.ts).
  */
 import { roundOre } from '@/lib/money'
+import { ABSENCE_RANGE_MAX_DAYS } from '../absence'
 import type { AbsenceType } from '../absence-types'
 import { employeeNumberKey } from '../employee-number'
 import type { ApiPayInputRow, PayInputPayType } from '../pay-inputs'
@@ -115,6 +116,7 @@ export type LeftOutReason =
   | 'employee_skipped'
   | 'no_employee_number'
   | 'range_not_absence'
+  | 'range_too_long'
 
 export interface LeftOut {
   reason: LeftOutReason
@@ -160,14 +162,23 @@ export interface PayImportPlan {
 
 const DAY_MS = 86_400_000
 const nextDay = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) + DAY_MS).toISOString().slice(0, 10)
-/** The days a range covers: every day, or Monday to Friday when weekends are skipped. */
+/**
+ * The days a range covers: every day, or Monday to Friday when weekends are
+ * skipped. Counted, not walked: a file decides the range.
+ */
 function daysIn(from: string, to: string, includeWeekends: boolean): number {
-  let n = 0
-  for (let d = from; d <= to; d = nextDay(d)) {
-    const weekday = new Date(`${d}T00:00:00Z`).getUTCDay()
-    if (includeWeekends || (weekday !== 0 && weekday !== 6)) n += 1
+  const start = Date.parse(`${from}T00:00:00Z`)
+  const days = Math.round((Date.parse(`${to}T00:00:00Z`) - start) / DAY_MS) + 1
+  if (days <= 0) return 0
+  if (includeWeekends) return days
+  const weeks = Math.floor(days / 7)
+  let weekdays = weeks * 5
+  const firstWeekday = new Date(start).getUTCDay()
+  for (let i = 0; i < days % 7; i += 1) {
+    const weekday = (firstWeekday + weeks * 7 + i) % 7
+    if (weekday !== 0 && weekday !== 6) weekdays += 1
   }
-  return n
+  return weekdays
 }
 
 function bump(map: Map<string, number>, key: string, by = 1) {
@@ -341,6 +352,10 @@ export function planPayImport(input: PlanInput): PayImportPlan {
         const hours = t.quantity !== null && t.quantity > 0 ? t.quantity : null
         absenceDays.set(`${employee.id}|${t.date}|${code.absence_type}`, { type: code.absence_type!, hours })
         used.push(t.date)
+      } else if (daysIn(t.from!, t.to!, true) > ABSENCE_RANGE_MAX_DAYS) {
+        // The absence register takes at most this many days in one range; a
+        // longer one is left out and named, never expanded.
+        leaveOut('range_too_long', code.code, t.employeeNumber)
       } else {
         const fullDay = defaultDayHours(employee.hours_per_week, employee.workdays_per_week)
         const share = t.extentPercent !== null && t.extentPercent > 0 && t.extentPercent < 100 ? t.extentPercent / 100 : null

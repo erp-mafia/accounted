@@ -254,6 +254,19 @@ describe('rows', () => {
     expect(p.totals.absence_days).toBe(5)
   })
 
+  it('leaves out an absence over more days than the register takes in one range, without walking it', () => {
+    const started = Date.now()
+    const p = plan([
+      t({ section: 'time', code: 'SJK', date: null, from: '1950-01-01', to: '2090-12-31' }),
+      t({ section: 'time', code: 'TJL', date: null, from: '2026-09-01', to: '2026-11-30' }),
+    ])
+    expect(p.left_out).toEqual([{ reason: 'range_too_long', code: 'SJK', employee_number: '117', rows: 1 }])
+    // 91 days, Tuesday 2026-09-01 to Monday 2026-11-30: 13 weeks of weekdays.
+    expect(p.absence).toEqual([expect.objectContaining({ absence_type: 'unpaid_leave', from: '2026-09-01', to: '2026-11-30' })])
+    expect(p.totals.absence_days).toBe(65)
+    expect(Date.now() - started).toBeLessThan(200)
+  })
+
   it('leaves out worked hours over a range of days, and spans the window over the rows used', () => {
     const p = plan([
       t({ section: 'time', code: 'ARB', date: null, from: '2026-11-01', to: '2026-11-30', quantity: 160 }),
