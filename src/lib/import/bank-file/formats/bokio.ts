@@ -46,7 +46,8 @@ export const bokioFormat: BankFileFormat = {
         description: (text ?? '').trim() || 'Bokio Företagskonto',
         amount,
         currency: 'SEK',
-        balance: Number.isFinite(balance) ? balance : null,
+        // A blank saldo is no saldo (Number('') is 0), never an invented zero balance.
+        balance: (balanceStr ?? '').trim() !== '' && Number.isFinite(balance) ? balance : null,
         reference: null,
         counterparty: null,
         raw_line: line,
