@@ -164,6 +164,24 @@ describe('GET /api/events', () => {
     expect(mockValidateApiKey).toHaveBeenCalledWith('gnubok_sk_test123')
   })
 
+  // The webhooks guide says the feed reads one company per key, the key's
+  // default company, and takes no company parameter: a key that reaches
+  // several companies catches up on the others through the delivery log.
+  it("reads only the key's default company, whatever company the query names or the key reaches", async () => {
+    mockExtractBearerToken.mockReturnValue('gnubok_sk_firm')
+    mockValidateApiKey.mockResolvedValue(apiKeyAuth({ allowedCompanyIds: ['company-1', 'company-2'] }))
+    const keyClient = withKeyClient([membershipFound, { data: sampleEvents }])
+
+    const response = await GET(createMockRequest('/api/events', { searchParams: { company_id: 'company-2' } }))
+
+    expect(response.status).toBe(200)
+    expect(keyClient.findCalls('company_members', 'eq')).toEqual([
+      ['user_id', 'user-1'],
+      ['company_id', 'company-1'],
+    ])
+    expect(keyClient.findCalls('event_log', 'eq')).toEqual([['company_id', 'company-1']])
+  })
+
   it('returns 401 for invalid API key', async () => {
     mockExtractBearerToken.mockReturnValue('gnubok_sk_invalid')
     mockValidateApiKey.mockResolvedValue({ error: 'Invalid API key', status: 401 })

@@ -94,7 +94,8 @@ Creates a webhook subscription for one or more event types (event_types; the sin
 **Pitfalls:**
 - The secret is returned exactly once. If lost, rotate it with POST /webhooks/{id}/rotate-secret: a fresh secret is issued in place, the webhook id and delivery history are kept.
 - Listing salary_run.* or agi.generated in event_types requires payroll:read in addition to webhooks:manage, as for a single event_type. Listing company_question.* requires agent:read the same way, and pending_operation.* requires pending_operations:read.
-- A receiver that missed deliveries catches up from GET /api/events (scope events:read), which serves every deliverable event type from a sequence cursor.
+- A receiver that missed deliveries replays them from the webhook's delivery log: GET /webhooks/{id}/deliveries lists every delivery queued for it, newest first, and POST /webhook-deliveries/{id}/retry sends a dead or delivered one again as a new delivery with its own X-Gnubok-Delivery id. An event that fired while the webhook was disabled, pending or paused was never queued and is not in the log.
+- GET /api/events (scope events:read) serves every deliverable event type from a sequence cursor, also the events no webhook was sent, but for one company only: the key's default company, whatever other companies the key reaches. It is not part of /api/v1 or the OpenAPI document at /api/v1/openapi.json. Across several companies, catch up through each webhook's delivery log.
 - Delivery is at-least-once with exponential backoff (1m / 5m / 30m / 2h / 12h / 24h / 48h). Receivers MUST be idempotent.
 - HTTP 410 from your receiver auto-disables the webhook (sets active=false + disabled_reason).
 - A webhook whose deliveries have all died for 7 days, with no change to it in that time, is auto-disabled too (disabled_reason deliveries_dead_7_days); PATCH active=true switches it back on and starts a fresh 7 days.
