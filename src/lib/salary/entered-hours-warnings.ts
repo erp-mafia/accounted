@@ -20,8 +20,8 @@ import { roundOre } from '@/lib/money'
 /**
  * The calculation_params key under which a calculation records the hours it
  * stored in hours_worked from the calendar, by salary_run_employees.id. Written
- * only for a run with hourly pay to price, so any other run keeps its
- * snapshot shape.
+ * only for a run with hourly pay to price or such a sum to keep, so any other
+ * run keeps its snapshot shape.
  */
 export const HOURS_FROM_CALENDAR_PARAM = 'hours_worked_from_calendar'
 
@@ -36,6 +36,23 @@ export function hoursFromCalendarOf(calculationParams: unknown): Map<string, num
   return new Map(
     Object.entries(recorded as Record<string, unknown>).filter((entry): entry is [string, number] => typeof entry[1] === 'number'),
   )
+}
+
+/**
+ * What a calculation records for a payslip: the calendar's sum when it prices
+ * one (step 8g stores it in hours_worked), else the sum the last calculation
+ * recorded while hours_worked still holds it (8g keeps hours_worked when no
+ * calendar hours are priced, or the employee is not paid by the hour this
+ * time). Undefined when hours_worked holds no such sum.
+ */
+export function calendarSumToRecord(
+  row: { id: string; hours_worked?: unknown },
+  calendarHours: number | null,
+  storedFromCalendar: Map<string, number> | null,
+): number | undefined {
+  if (calendarHours !== null && calendarHours > 0) return calendarHours
+  const stored = storedFromCalendar?.get(row.id)
+  return stored !== undefined && stored === roundOre(Number(row.hours_worked) || 0) ? stored : undefined
 }
 
 /**

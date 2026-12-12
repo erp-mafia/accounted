@@ -254,6 +254,37 @@ describe('runSalaryCalculation: hours entered as one total', () => {
       expect(named[0]!.sv).toContain('Tim Testsson (24 tim i kalendern, 26 tim angivna)')
     })
 
+    it('says nothing when the calendar is emptied and filled again (the stored hours are still its sum)', async () => {
+      const db = createPayrollFakeDb(scenario({ workedDays: [['2026-12-07', 8], ['2026-12-08', 6]] }))
+      expect(timWarnings(await calculate(db))).toEqual([])
+
+      // The days move out of the window: no calendar hours, hours_worked keeps 14.
+      db.edit('salary_worked_days', 'wd-emp-tim-2026-12-07', { work_date: '2026-11-07' })
+      db.edit('salary_worked_days', 'wd-emp-tim-2026-12-08', { work_date: '2026-11-08' })
+      expect(timWarnings(await calculate(db))).toEqual([])
+      expect(rosterOf(db).hours_worked).toBe(14)
+
+      const { error } = await db.supabase.from('salary_worked_days').insert(worked(H, 'emp-tim', [['2026-12-10', 10, null, null]]))
+      expect(error).toBeNull()
+      expect(timWarnings(await calculate(db))).toEqual([])
+      expect(rosterOf(db).hours_worked).toBe(10)
+    })
+
+    it('says nothing when the employee was paid monthly for a calculation in between', async () => {
+      const db = createPayrollFakeDb(scenario({ workedDays: [['2026-12-07', 8], ['2026-12-08', 6]] }))
+      expect(timWarnings(await calculate(db))).toEqual([])
+
+      db.edit('employees', 'emp-tim', { salary_type: 'monthly', monthly_salary: 30000 })
+      expect(timWarnings(await calculate(db))).toEqual([])
+      expect(rosterOf(db).hours_worked).toBe(14)
+
+      db.edit('employees', 'emp-tim', { salary_type: 'hourly', monthly_salary: 0 })
+      const { error } = await db.supabase.from('salary_worked_days').insert(worked(H, 'emp-tim', [['2026-12-09', 4, null, null]]))
+      expect(error).toBeNull()
+      expect(timWarnings(await calculate(db))).toEqual([])
+      expect(rosterOf(db).hours_worked).toBe(18)
+    })
+
     it('says nothing when the total equals the calendar', async () => {
       const db = createPayrollFakeDb(scenario({ hoursWorked: 8, workedDays: [['2026-12-07', 8]] }))
       expect(timWarnings(await calculate(db))).toEqual([])

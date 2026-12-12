@@ -63,6 +63,7 @@ import { isEmptyDeviationWindow, monthWindow, runDeviationWindow } from './devia
 import {
   enteredHoursReplacedWarning,
   enteredHoursWithoutDeviationsWarning,
+  calendarSumToRecord,
   HOURS_FROM_CALENDAR_PARAM,
   hoursFromCalendarOf,
   isEnteredTotal,
@@ -1134,10 +1135,9 @@ export async function runSalaryCalculation(
     //      win over a total that differs, and 8g stores their sum in its
     //      place: named unless the stored figure is that sum from the last
     //      calculation (a day corrected in the calendar since).
-    if (derivedHoursWorked !== null) {
-      pricesHourlyPay = true
-      if (derivedHoursWorked > 0) hoursFromCalendar[sre.id] = derivedHoursWorked
-    }
+    if (derivedHoursWorked !== null) pricesHourlyPay = true
+    const calendarSum = calendarSumToRecord(sre, derivedHoursWorked, storedFromCalendar)
+    if (calendarSum !== undefined) hoursFromCalendar[sre.id] = calendarSum
     const enteredHours = Number(sre.hours_worked) || 0
     if (derivedHoursWorked !== null && enteredHours > 0) {
       if (isEmptyDeviationWindow(deviation)) {
@@ -2008,9 +2008,11 @@ export async function runSalaryCalculation(
         ...(regionalSupport ? { [REGIONAL_SUPPORT_PARAM]: true } : {}),
         // Likewise only under 'remeasure': an accrual run's snapshot is unchanged.
         ...(remeasureVacationLiability ? { [VACATION_LIABILITY_METHOD_PARAM]: 'remeasure' } : {}),
-        // The calendar sums 8g stored in hours_worked (8b2), for the next
-        // calculation; only with hourly pay priced, which no other run has.
-        ...(pricesHourlyPay ? { [HOURS_FROM_CALENDAR_PARAM]: hoursFromCalendar } : {}),
+        // The calendar sums hours_worked holds (8b2), for the next
+        // calculation; only with hourly pay priced or such a sum kept.
+        ...(pricesHourlyPay || Object.keys(hoursFromCalendar).length > 0
+          ? { [HOURS_FROM_CALENDAR_PARAM]: hoursFromCalendar }
+          : {}),
       },
     })
     .eq('id', id)
