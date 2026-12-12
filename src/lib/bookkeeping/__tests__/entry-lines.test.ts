@@ -5,6 +5,7 @@ import {
   fetchEntriesWithAccountLines,
   fetchEntryLines,
   fetchLinesByEntryIds,
+  withAllLines,
   type EntryLinesQuery,
 } from '../entry-lines'
 
@@ -291,6 +292,42 @@ describe('fetchLinesByEntryIds', () => {
     await expect(
       fetchLinesByEntryIds(supabase as unknown as SupabaseClient, ['entry-1'], 'id'),
     ).rejects.toThrow('lines boom')
+  })
+})
+
+describe('withAllLines', () => {
+  const line = (i: number) => ({ id: `line-${String(i).padStart(5, '0')}`, sort_order: 2_000 - i })
+
+  it('returns an entry whose embed is not full as it is, without a query', async () => {
+    const { supabase } = createRecordingSupabase()
+    const entry = { id: 'entry-1', lines: Array.from({ length: 999 }, (_, i) => line(i)) }
+    await expect(withAllLines(supabase as unknown as SupabaseClient, entry)).resolves.toBe(entry)
+    await expect(withAllLines(supabase as unknown as SupabaseClient, { id: 'e', lines: null })).resolves.toEqual({ id: 'e', lines: null })
+    expect(supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('reads every line of an entry whose embed is full, in the voucher order', async () => {
+    const { supabase, enqueue, chains, callOf } = createRecordingSupabase()
+    const all = Array.from({ length: 1_500 }, (_, i) => line(i))
+    enqueue({ data: all.slice(0, 1_000) })
+    enqueue({ data: all.slice(1_000) })
+
+    const entry = await withAllLines(
+      supabase as unknown as SupabaseClient, { id: 'entry-1', status: 'posted', lines: all.slice(0, 1_000) }, 'id, sort_order')
+
+    expect(entry.status).toBe('posted')
+    expect(entry.lines).toHaveLength(1_500)
+    expect(entry.lines.map((l) => l.sort_order)).toEqual([...all].reverse().map((l) => l.sort_order))
+    expect(callOf(chains[0], 'in')?.args).toEqual(['journal_entry_id', ['entry-1']])
+    expect(callOf(chains[0], 'select')?.args[0]).toBe('id, sort_order, journal_entry_id')
+  })
+
+  it('throws when the rest cannot be read, instead of answering with the cut', async () => {
+    const { supabase, enqueue } = createRecordingSupabase()
+    enqueue({ error: { message: 'lines boom' } })
+    await expect(withAllLines(
+      supabase as unknown as SupabaseClient, { id: 'entry-1', lines: Array.from({ length: 1_000 }, (_, i) => line(i)) },
+    )).rejects.toThrow('lines boom')
   })
 })
 
