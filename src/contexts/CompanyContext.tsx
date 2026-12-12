@@ -113,7 +113,7 @@ interface CompanyContextValue {
    * The person's other companies from their BankID (CompanyRoles) that are
    * not in Accounted yet, by the picker's rules (addableEngagements over
    * ownEngagementRoles), without registration numbers: the company switcher
-   * and the Klart step of the books journey name them. Optional; absent = none.
+   * and the getting-started block on Hem name them. Optional; absent = none.
    */
   offeredCompanies?: OfferedCompany[]
   /**

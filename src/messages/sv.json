@@ -3947,6 +3947,10 @@
     "giro_check_unavailable": "Namnet hos Bankgirot kunde inte hämtas just nu"
   },
   "initial_setup": {
+    "other_companies_one": "Ditt BankID visar också {a}.",
+    "other_companies_two": "Ditt BankID visar också {a} och {b}.",
+    "other_companies_more": "Ditt BankID visar också {a}, {b} och {rest, plural, one {ett företag till} other {# företag till}}.",
+    "other_companies_add": "Lägg till",
     "completed_verdict": "Bokföringen är igång.",
     "title": "{count} steg så är bokföringen igång",
     "step_books_title": "Få in din bokföring",
@@ -18851,11 +18855,6 @@
     "stat_vouchers": "Verifikat",
     "stat_counted_on_fetch": "räknas när åren hämtas",
     "done_sub": "Snyggt jobbat. Onboardingen är klar.",
-    "others_eyebrow": "Från ditt BankID",
-    "others_title": "Du har roller i {count, plural, one {ett företag till} other {# företag till}}",
-    "others_add": "Lägg till",
-    "others_add_named": "Lägg till {name}",
-    "others_all": "Visa alla {count}",
     "ai_handoff_failed": "Att göra kunde inte hämtas. Försök igen eller fortsätt till appen.",
     "ai_handoff_retry": "Försök igen",
     "exit_failed": "Onboardingen kunde inte avslutas. Klicka på Fortsätt igen för att öppna appen.",

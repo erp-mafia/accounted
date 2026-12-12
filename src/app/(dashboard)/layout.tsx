@@ -216,7 +216,7 @@ export default async function DashboardLayout({
     memberOrgNumbers,
   )
   // The person's other companies, as the picker would list them: named in
-  // the switcher and on the books journey's Klart step.
+  // the switcher and under the getting-started steps on Hem.
   const offeredCompanies = toOfferedCompanies(
     addableEngagements(ownEngagementRoles(storedRoles?.data?.company_roles, ownHash), memberOrgNumbers),
   )

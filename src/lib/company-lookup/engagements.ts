@@ -80,7 +80,7 @@ export function engagementPositionLabel(role: Pick<AddableEngagement, 'positionT
 
 /**
  * An engagement as the app names it outside the picker (the company switcher,
- * the Klart step): what a row shows and picks by. No registration number: a
+ * the getting-started block on Hem): what a row shows and picks by. No registration number: a
  * sole trader's is the owner's personnummer, and these ride along with every
  * page of the app.
  */
@@ -97,9 +97,8 @@ export function toOfferedCompanies(addable: readonly AddableEngagement[]): Offer
 }
 
 /**
- * How many of the person's other companies the app names outside the picker
- * (the company switcher, the Klart step of the books journey); the rest are
- * one click away under "Lägg till företag".
+ * How many of the person's other companies the company switcher names; the
+ * rest are one click away under "Lägg till företag".
  */
 export const OFFERED_COMPANIES_SHOWN = 3
 
