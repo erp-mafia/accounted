@@ -416,6 +416,10 @@ describe('long-tail opt-in deadlines', () => {
     ])
   })
 
+  it('OSS: the reminder says the VAT is paid in euro by the same day (ML 22 kap. 44 §)', () => {
+    expect(getConfig('oss_quarterly').description).toMatch(/betalning av momsen i euro senast samma dag/)
+  })
+
   it('IOSS: opt-in alone controls the deadline (Art. 369s does not require Swedish VAT registration)', () => {
     const config = getConfig('ioss_monthly')
     expect(config.condition(makeSettings({ ioss_enabled: true, vat_registered: false }))).toBe(true)
