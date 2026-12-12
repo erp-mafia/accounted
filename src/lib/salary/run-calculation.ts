@@ -1177,7 +1177,9 @@ export async function runSalaryCalculation(
     //      derived again), so a changed input or pay type shows at the next
     //      calculation. An input from an earlier period carried here names
     //      its date. One the rule no longer prices (its pay type was changed
-    //      since) refuses the calculation by name. Nothing is written yet.
+    //      since, or it is Timlön and the employee is now paid by the hour,
+    //      whose Timlön the engine reads as Step 1's display, never as pay)
+    //      refuses the calculation by name. Nothing is written yet.
     const derivedPayInputRows: Array<Record<string, unknown> & { item_type: SalaryLineItemType; amount: number; description: string } & PayslipLineFlags> = []
     for (const [idx, input] of (payInputsByEmployee.get(emp.id) ?? []).entries()) {
       const payType = payTypeById.get(input.pay_type_id)
@@ -1185,6 +1187,7 @@ export async function runSalaryCalculation(
         ? pricePayInput(
             { quantity: numberOrNull(input.quantity), unit_price: numberOrNull(input.unit_price), amount: numberOrNull(input.amount) },
             payType,
+            emp.salary_type,
           )
         : null
       if (!payType || !priced || !priced.ok) {

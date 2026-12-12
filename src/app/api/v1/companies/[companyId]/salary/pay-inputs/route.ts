@@ -150,10 +150,11 @@ registerEndpoint({
   useWhen:
     'A time, staffing or HR system sends what employees are owed for a period: OB or overtime hours already sorted into pay types, mertid, a bonus, traktamente, a lunch deduction.',
   doNotUseFor:
-    'Absence (sick, VAB, parental leave): PUT /employees/{id}/absence. Worked hours with shift times that premium rules price: PUT /employees/{id}/worked-days. Finished payslip lines: a run created with external_pay_lines, then POST /salary-runs/{id}/employees/{employeeId}/lines. A pay type that does not exist yet: POST /salary/pay-types first.',
+    'Absence (sick, VAB, parental leave): PUT /employees/{id}/absence. The worked hours of an employee paid by the hour, and worked hours with shift times that premium rules price: PUT /employees/{id}/worked-days. Finished payslip lines: a run created with external_pay_lines, then POST /salary-runs/{id}/employees/{employeeId}/lines. A pay type that does not exist yet: POST /salary/pay-types first.',
   pitfalls: [
     'Every row is checked before anything is stored: 400 PAY_INPUT_ROWS_REFUSED lists each bad row by its index in rows (details.rows[]: index, field, reason, message), and nothing is written.',
     'A pay type built on a line type the run derives itself (sick pay, VAB, parental leave, OB and overtime by premium rule) or prices by its own rules (monthly_salary, vacation, semesterersättning, a förmån repayment) is refused (reason pay_type_not_allowed): send OB and overtime hours on a pay type over overtime or other, priced by its default price or unit_price.',
+    'A pay type built on hourly_salary (Timlön) is mertid on a monthly-paid employee\'s payslip, paid on top of the salary. For an employee paid by the hour it is refused (reason pay_type_not_allowed): the run prices their timlön from the worked hours (PUT /employees/{id}/worked-days); pay at another hourly price goes on a pay type over other.',
     'A row with a quantity needs a price: unit_price or the pay type\'s default price, else reason price_missing. A deduction type (bruttolöneavdrag, nettolöneavdrag) is stored negative whatever the sign of the quantity.',
     'Two rows of one employee, date and pay type need different external_ref, or they are refused as duplicate_row: sum them, or tell them apart.',
     'source keeps senders apart: replace and DELETE touch only the source they name. Without source the rows are "api".',

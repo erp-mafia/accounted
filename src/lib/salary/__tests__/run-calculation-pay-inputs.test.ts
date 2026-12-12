@@ -10,6 +10,7 @@ import { createLogger } from '@/lib/logger'
 import { clearTaxTableCache } from '../tax-tables'
 import { createPayrollFakeDb, type Row } from './payroll-fake-db'
 import { draftRun, employee, line, PAYROLL_CONFIG_2026, rosterRow, skatteverketFetch } from './payroll-fixtures'
+import { OWN_HOURLY_SALARY_INPUT_MESSAGE } from '../pay-inputs'
 import { runSalaryCalculation } from '../run-calculation'
 
 const C = 'company-inputs'
@@ -49,9 +50,19 @@ function input(id: string, overrides: Row = {}): Row {
   }
 }
 
-/** A booked October (window October) and a November draft (window November). */
-function scenario(opts: { inputs?: Row[]; payTypes?: Row[]; novemberRun?: Row } = {}) {
-  const emp = employee(C, 'emp-anna', { first_name: 'Anna', monthly_salary: 42000 })
+/**
+ * A booked October (window October) and a November draft (window November).
+ * Anna earns 42 000 kr a month, or with `hourly` 200 kr an hour for the
+ * 160 hours set on the run row.
+ */
+function scenario(opts: { inputs?: Row[]; payTypes?: Row[]; novemberRun?: Row; hourly?: boolean } = {}) {
+  const emp = employee(
+    C,
+    'emp-anna',
+    opts.hourly
+      ? { first_name: 'Anna', salary_type: 'hourly', monthly_salary: 0, hourly_rate: 200 }
+      : { first_name: 'Anna', monthly_salary: 42000 },
+  )
   const runs = [
     draftRun(C, OCTOBER, {
       status: 'booked',
@@ -70,7 +81,7 @@ function scenario(opts: { inputs?: Row[]; payTypes?: Row[]; novemberRun?: Row } 
         deviation_period_end: '2026-11-30',
       }),
   ]
-  const sre = rosterRow(C, NOVEMBER, emp)
+  const sre = rosterRow(C, NOVEMBER, emp, opts.hourly ? { hours_worked: 160 } : {})
   return {
     sreId: sre.id as string,
     seed: {
@@ -80,7 +91,9 @@ function scenario(opts: { inputs?: Row[]; payTypes?: Row[]; novemberRun?: Row } 
       employees: [emp],
       salary_run_employees: [sre],
       salary_line_items: [
-        line(C, sre.id as string, 'li-base', { item_type: 'monthly_salary', description: 'Grundlön', amount: 42000 }),
+        opts.hourly
+          ? line(C, sre.id as string, 'li-base', { item_type: 'hourly_salary', description: 'Timlön', quantity: 160, unit_price: 200, amount: 32000 })
+          : line(C, sre.id as string, 'li-base', { item_type: 'monthly_salary', description: 'Grundlön', amount: 42000 }),
       ],
       employee_opening_balances: [],
       salary_absence_days: [],
@@ -200,6 +213,50 @@ describe('runSalaryCalculation: pay inputs', () => {
     expect(result.code).toBe('PAY_INPUT_NOT_PRICEABLE')
     expect(result.details).toMatchObject({ salary_pay_input_id: 'in-1', reason: 'pay_type_not_allowed', employee_name: expect.stringContaining('Anna') })
     expect(lines).toHaveLength(0)
+  })
+
+  // Timlön is the one line type whose meaning depends on the payslip
+  // (line-item-roles.ts): extra hours on a monthly-paid payslip, Step 1's own
+  // display on an hourly one, which the engine never reads as pay.
+  const MERTID = payType('pt-mer', { code: 'MER', name: 'Mertid', item_type: 'hourly_salary', default_unit_price: 200 })
+
+  it('never prints a Timlön input it does not pay: paid on top on a monthly payslip, refused on an hourly one', async () => {
+    for (const hourly of [false, true]) {
+      const without = await calculate(scenario({ hourly, payTypes: [MERTID] }))
+      const withInput = await calculate(scenario({ hourly, payTypes: [MERTID], inputs: [input('in-mer', { pay_type_id: 'pt-mer' })] }))
+      const printed = withInput.db.rows('salary_line_items').filter((li) => li.source_pay_input_id)
+      const printedAmount = printed.reduce((sum, li) => sum + (li.amount as number), 0)
+      const pay = hourly ? 'hourly' : 'monthly'
+      if (withInput.result.ok) {
+        expect(withInput.sre.gross_salary, pay).toBe((without.sre.gross_salary as number) + printedAmount)
+      } else {
+        expect(printed, pay).toEqual([])
+      }
+      expect(withInput.result.ok, pay).toBe(!hourly)
+    }
+  })
+
+  it('pays a Timlön input on a monthly payslip as mertid, 10 h x 200 kr on top of the salary', async () => {
+    const { result, sre, lines } = await calculate(scenario({ payTypes: [MERTID], inputs: [input('in-mer', { pay_type_id: 'pt-mer' })] }))
+    expect(result.ok).toBe(true)
+    expect(lines).toEqual([expect.objectContaining({ item_type: 'hourly_salary', quantity: 10, unit_price: 200, amount: 2000, source_pay_input_id: 'in-mer' })])
+    expect(sre.gross_salary).toBe(44000)
+  })
+
+  it('refuses by name a Timlön input on an hourly payslip: the run prices that timlön from the worked hours', async () => {
+    const { result, db } = await calculate(
+      scenario({ hourly: true, payTypes: [MERTID], inputs: [input('in-mer', { pay_type_id: 'pt-mer' })] }),
+    )
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.code).toBe('PAY_INPUT_NOT_PRICEABLE')
+    expect(result.details).toMatchObject({
+      salary_pay_input_id: 'in-mer',
+      reason: 'pay_type_not_allowed',
+      message: OWN_HOURLY_SALARY_INPUT_MESSAGE,
+      employee_name: expect.stringContaining('Anna'),
+    })
+    expect(db.rows('salary_line_items').filter((li) => li.source_pay_input_id)).toHaveLength(0)
   })
 
   it('prices no input on a run whose pay lines are given', async () => {

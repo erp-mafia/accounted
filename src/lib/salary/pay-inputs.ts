@@ -19,7 +19,11 @@
  *     and built on a line type a pay input may carry (PAY_INPUT_ITEM_TYPES):
  *     never one the calculation owns (absence, OB and overtime by rule,
  *     whose hours go to the absence and worked-hours registers), nor
- *     Grundlön, vacation or a förmån repayment, which have their own paths;
+ *     Grundlön, vacation or a förmån repayment, which have their own paths.
+ *     Nor Timlön for an employee paid by the hour: the run prices their
+ *     timlön from the worked hours and reads no Timlön row as pay
+ *     (line-item-roles.ts), so the row would be printed and never paid. On a
+ *     monthly-paid employee's payslip a Timlön row is mertid, pay on top;
  *   - a row is priced like a payslip line naming a pay type
  *     (payslip-lines.ts): its amount as sent, else quantity x its unit_price,
  *     else x the pay type's default price, a deduction stored negative; the
@@ -48,7 +52,7 @@ import { DERIVED_ABSENCE_TYPES, DERIVED_PREMIUM_TYPES } from './calculated-line-
 import { employeeNumberKey } from './employee-number'
 import { invalidateRunCalculation } from './invalidate-calculation'
 import { CarriedToRunIdSchema } from './late-days'
-import { isDeductionLineType } from './line-item-roles'
+import { isBaseSalaryDisplayLine, isDeductionLineType } from './line-item-roles'
 import { PAY_TYPE_ITEM_TYPES } from './pay-type-item-types'
 import { checkRegisterRangeDelete, loadRegisterRuns, planRegisterUpsert } from './register-locks'
 import { validatePayslipLineContent } from './text-rows'
@@ -281,17 +285,25 @@ export const PayInputPreviewSchema = z.object({
 
 export type PayInputPriceRefusal = 'pay_type_not_allowed' | 'price_missing' | 'amount_sign'
 
+export const OWN_HOURLY_SALARY_INPUT_MESSAGE =
+  'Lönearten är byggd på Timlön, och för en timavlönad räknar lönekörningen fram timlönen från de arbetade timmarna. ' +
+  'Skicka timmarna som arbetade timmar i stället. Ersättning med ett annat timpris skickas på en löneart byggd på Övrigt.'
+
 /**
  * What a payslip line made from the input pays: its amount as sent, else
  * quantity x (its unit_price, else the pay type's default price), a
  * deduction stored negative, as payslip-lines.ts prices a line naming a pay
  * type. Refused when the pay type's line type is not one a pay input may
- * carry, when there is no price to multiply by, and when the amount has a
- * sign the line type cannot mean. Pure.
+ * carry, or is the employee's own base pay (Timlön for an hourly employee,
+ * which Step 1 prices from the worked hours and never reads from a row),
+ * when there is no price to multiply by, and when the amount has a sign the
+ * line type cannot mean. Pure.
  */
 export function pricePayInput(
   input: { quantity: number | null; unit_price: number | null; amount: number | null },
   payType: Pick<PayInputPayType, 'item_type' | 'default_unit_price'>,
+  /** The employee's pay type (employees.salary_type): it decides whether a Timlön row is pay on top or the base. */
+  salaryType: string,
 ):
   | { ok: true; itemType: SalaryLineItemType; quantity: number | null; unitPrice: number | null; amount: number }
   | { ok: false; reason: PayInputPriceRefusal; message: string } {
@@ -302,6 +314,11 @@ export function pricePayInput(
       reason: 'pay_type_not_allowed',
       message: `Lönearten är byggd på radtypen ${itemType}, som lönekörningen räknar fram själv eller har en egen väg in. Använd en löneart på en annan radtyp.`,
     }
+  }
+  // monthly_salary is refused above, so this is Timlön on an hourly payslip,
+  // which the calculation drops as the display of Step 1 (calculation-engine.ts).
+  if (isBaseSalaryDisplayLine(itemType, [salaryType])) {
+    return { ok: false, reason: 'pay_type_not_allowed', message: OWN_HOURLY_SALARY_INPUT_MESSAGE }
   }
   const unitPrice = input.unit_price ?? numberOrNull(payType.default_unit_price)
   let amount: number
@@ -346,16 +363,23 @@ export async function loadCompanyPayTypes(
   }
 }
 
-/** Every employee of the company, inactive ones included: their id and number. */
+/** The employee columns a pay input reads: who, by which number, and the pay type that prices it. */
+interface PayInputEmployee {
+  id: string
+  employee_number: string | null
+  salary_type: string
+}
+
+/** Every employee of the company, inactive ones included: their id, number and pay type. */
 async function loadCompanyEmployees(
   supabase: SupabaseClient,
   companyId: string,
-): Promise<{ ok: true; employees: Array<{ id: string; employee_number: string | null }> } | { ok: false; error: unknown }> {
+): Promise<{ ok: true; employees: PayInputEmployee[] } | { ok: false; error: unknown }> {
   try {
-    const employees = await fetchAllRows<{ id: string; employee_number: string | null }>(({ from, to }) =>
+    const employees = await fetchAllRows<PayInputEmployee>(({ from, to }) =>
       supabase
         .from('employees')
-        .select('id, employee_number')
+        .select('id, employee_number, salary_type')
         .eq('company_id', companyId)
         .order('id', { ascending: true })
         .range(from, to),
@@ -432,11 +456,12 @@ function naturalKey(row: { employeeId: string; date: string; payTypeId: string; 
  */
 function resolveRows(
   rows: readonly ApiPayInputRow[],
-  employees: ReadonlyArray<{ id: string; employee_number: string | null }>,
+  employees: readonly PayInputEmployee[],
   payTypes: readonly PayInputPayType[],
   replace: { from: string; to: string } | undefined,
 ): { resolved: ResolvedRow[]; problems: PayInputRowProblem[] } {
   const employeeIds = new Set(employees.map((e) => e.id))
+  const salaryTypeOf = new Map(employees.map((e) => [e.id, e.salary_type]))
   const byNumber = new Map<string, string>()
   for (const e of employees) if (e.employee_number) byNumber.set(employeeNumberKey(e.employee_number), e.id)
   const byCode = new Map(payTypes.map((p) => [p.code.toLowerCase(), p]))
@@ -489,6 +514,7 @@ function resolveRows(
     const price = pricePayInput(
       { quantity: row.quantity ?? null, unit_price: row.unit_price ?? null, amount: row.amount ?? null },
       payType,
+      salaryTypeOf.get(employeeId) as string,
     )
     if (!price.ok) {
       problems.push({

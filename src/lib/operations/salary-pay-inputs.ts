@@ -174,10 +174,11 @@ export const salaryPayInputsUpsert = defineOperation({
     useWhen:
       'The person says what an employee is owed beyond the monthly salary (hours of OB or overtime, a bonus, traktamente, a lunch deduction), or a time or HR system\'s export for a period is brought in.',
     doNotUseFor:
-      'Absence (sick, VAB, parental leave): gnubok_register_absence. Worked hours with shift times that premium rules price: gnubok_set_worked_days. A line on one payslip of a run already calculated: gnubok_add_payslip_line. A pay type that does not exist yet: gnubok_create_salary_pay_type first (gnubok_list_salary_pay_types lists the codes).',
+      'Absence (sick, VAB, parental leave): gnubok_register_absence. The worked hours of an employee paid by the hour, and worked hours with shift times that premium rules price: gnubok_set_worked_days. A line on one payslip of a run already calculated: gnubok_add_payslip_line. A pay type that does not exist yet: gnubok_create_salary_pay_type first (gnubok_list_salary_pay_types lists the codes).',
     pitfalls: [
       'Every row is checked before anything is stored: PAY_INPUT_ROWS_REFUSED lists each bad row by its index in rows (details.rows[]: index, field, reason, message), and nothing is written.',
       'A pay type built on a line type the run derives itself (sick pay, VAB, parental leave, OB and overtime by premium rule) or prices by its own rules (monthly_salary, vacation, semesterersättning, a förmån repayment) is refused (reason pay_type_not_allowed): send OB and overtime hours on a pay type over overtime or other.',
+      "A pay type built on hourly_salary (Timlön) is mertid on a monthly-paid employee's payslip, paid on top of the salary. For an employee paid by the hour it is refused (reason pay_type_not_allowed): the run prices their timlön from the worked hours (gnubok_set_worked_days); pay at another hourly price goes on a pay type over other.",
       "A row with a quantity needs a price: unit_price or the pay type's default price, else reason price_missing. A deduction type is stored negative whatever the sign of the quantity.",
       'Two rows of one employee, date and pay type need different external_ref, or they are refused as duplicate_row.',
       'source keeps senders apart: replace and gnubok_delete_pay_inputs touch only the source they name. Without source the rows are "api".',
