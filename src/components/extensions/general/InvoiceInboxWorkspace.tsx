@@ -1572,7 +1572,7 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
           there are any. No document-type menu: the bar is the one axis, and a
           second one next to it read as a second picker (review
           2026-09-07). The left column keeps only the search. */}
-      <div className="mx-4 mt-3 flex items-center gap-3">
+      <div className="mx-4 mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
         <InboxPipeline counts={pipeCounts} active={pipeActive} onSelect={selectPipeStage} />
         {(statusCounts.error > 0 || filter === 'error') && (
           <button

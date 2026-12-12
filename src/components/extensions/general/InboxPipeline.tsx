@@ -28,7 +28,9 @@ export function InboxPipeline({
 }) {
   const t = useTranslations('inbox_workspace')
   return (
-    <div className="flex min-w-0 flex-1 overflow-hidden" role="tablist" aria-label={t('pipe_aria')}>
+    // Below xl (where the page stacks its panes, beside the sidebar) the five steps fit only with
+    // each name above its count, so the bar takes its own line; from xl the two sit side by side.
+    <div className="flex min-w-0 basis-full overflow-hidden xl:flex-1 xl:basis-auto" role="tablist" aria-label={t('pipe_aria')}>
       {INBOX_PIPE_STAGES.map((s) => {
         const on = active === s
         return (
@@ -40,12 +42,12 @@ export function InboxPipeline({
             title={t(`pipe_${s}_help`)}
             onClick={() => onSelect(s)}
             className={cn(
-              'flex h-10 min-w-0 flex-1 items-center justify-center gap-2 border-r-hairline px-2 text-xs transition-colors duration-150 last:border-r-0',
+              'flex min-h-10 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 border-r-hairline px-1 py-1 text-xs transition-colors duration-150 last:border-r-0 xl:h-10 xl:flex-row xl:gap-2 xl:px-2 xl:py-0',
               on ? 'bg-secondary text-foreground shadow-[inset_0_-2px_0_hsl(var(--foreground))]' : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
             )}
           >
-            <span className="truncate">{t(`pipe_${s}`)}</span>
-            {AUTO.has(s) && <span className="text-xs text-muted-foreground">{t('pipe_auto')}</span>}
+            <span className="max-w-full truncate">{t(`pipe_${s}`)}</span>
+            {AUTO.has(s) && <span className="sr-only text-xs text-muted-foreground xl:not-sr-only xl:inline">{t('pipe_auto')}</span>}
             <span
               className={cn('font-medium tabular-nums', s === 'missing' && counts[s] > 0 ? 'text-warning' : 'text-foreground')}
               data-ph-mask
