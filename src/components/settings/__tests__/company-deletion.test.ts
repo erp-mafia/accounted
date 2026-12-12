@@ -8,6 +8,7 @@ import {
 } from '@/components/settings/company-deletion'
 import type { EnrichmentCompanyRole } from '@/lib/company-lookup/types'
 import { ACCOUNT_DELETION_HREF } from '@/lib/company/no-company-routes'
+import { WRONG_COMPANY_HASH, WRONG_COMPANY_HREF, WRONG_COMPANY_PATH } from '@/lib/company/wrong-company-route'
 
 const SRC = path.resolve(__dirname, '../../..')
 
@@ -31,6 +32,48 @@ describe('afterCompanyDeleteHref', () => {
 
   it('never reads a failed resolution as "no companies left"', () => {
     expect(afterCompanyDeleteHref('danger_zone', undefined)).toBe('/settings/account')
+  })
+})
+
+/**
+ * WRONG_COMPANY_HREF is where the onboarding journey's done screen sends an
+ * owner who sees that the company just created is the wrong one. The link
+ * opens the dialog that already exists, through the door that already exists:
+ * the typed company name is still what deletes, and the door is what leads on
+ * to adding the right company. Nothing here deletes by itself.
+ */
+describe('WRONG_COMPANY_HREF', () => {
+  const page = fs.readFileSync(path.join(SRC, 'components/settings/sections/CompanySettingsContent.tsx'), 'utf8')
+  const zone = fs.readFileSync(path.join(SRC, 'components/settings/CompanyDangerZone.tsx'), 'utf8')
+
+  it('is the company settings page with the hash the page reads', () => {
+    expect(WRONG_COMPANY_HREF).toBe(`${WRONG_COMPANY_PATH}#${WRONG_COMPANY_HASH}`)
+    expect(fs.existsSync(path.join(SRC, 'app/(dashboard)', WRONG_COMPANY_PATH, 'page.tsx'))).toBe(true)
+    expect(page).toContain("import { WRONG_COMPANY_HASH } from '@/lib/company/wrong-company-route'")
+  })
+
+  it('opens the dialog through the wrong-company door, only where that door is offered', () => {
+    // The same condition as the door on the locked org number row: an owner,
+    // outside a sandbox. For anyone else the link is only the page.
+    expect(page).toMatch(
+      /hash === `#\$\{WRONG_COMPANY_HASH\}`\) \{\s*if \(canReplaceCompany\) setDeleteDoor\('wrong_company'\)/,
+    )
+    expect(page).toContain("onWrongCompany={canReplaceCompany ? () => setDeleteDoor('wrong_company') : undefined}")
+    expect(page.match(/setDeleteDoor\('wrong_company'\)/g)).toHaveLength(2)
+  })
+
+  it('leaves the delete to the dialog and its typed company name', () => {
+    expect(page).not.toContain('/delete')
+    expect(page).not.toContain('confirm_name')
+    expect(zone).toContain('if (confirmText.trim() !== company.name.trim()) return')
+    expect(zone).toContain('disabled={confirmText.trim() !== company.name.trim()}')
+    expect(afterCompanyDeleteHref('wrong_company', null)).toBe(ADD_COMPANY_HREF)
+  })
+
+  it('is the link the journey shows once the company exists', () => {
+    const journey = fs.readFileSync(path.join(SRC, 'components/onboarding/journey/OnboardingJourney.tsx'), 'utf8')
+    expect(journey).toContain("import { WRONG_COMPANY_HREF } from '@/lib/company/wrong-company-route'")
+    expect(journey).toContain('href={WRONG_COMPANY_HREF}')
   })
 })
 

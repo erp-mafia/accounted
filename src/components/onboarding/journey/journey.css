@@ -284,6 +284,10 @@
 /* ── form picker: the quiet line for the forms the lookup normally settles ── */
 .jny-more { margin-top: 18px; font-size: 12.5px; color: hsl(var(--muted-foreground)); }
 .jny-more-next { margin-top: 6px; }
+/* The done screen has no Tillbaka: its seat in the back row holds one quiet
+   line instead, the way out of a wrong company. As tall as the button it
+   stands in for, so the row keeps its height. */
+.jny-backnote { margin-top: 0; padding: 5px 0; line-height: 18px; }
 .jny-link { border: 0; background: none; padding: 0; cursor: pointer; font: inherit; color: hsl(var(--foreground)); text-decoration: underline; text-underline-offset: 3px; }
 
 /* ── done scene: profile card + notes ────────────────────────────── */
