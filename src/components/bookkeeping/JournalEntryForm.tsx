@@ -824,12 +824,15 @@ export default function JournalEntryForm({
       .join(' · ')
 
   // Close the row dimension popover on outside click (same pattern as the
-  // comboboxes' own dropdowns; their option clicks preventDefault so a
-  // selection never counts as outside).
+  // comboboxes' own dropdowns).
   useEffect(() => {
     if (dimPopoverRow === null) return
     function handlePointerDown(e: MouseEvent | TouchEvent) {
-      if (dimPopoverRef.current && !dimPopoverRef.current.contains(e.target as Node)) {
+      const target = e.target as Element
+      // The comboboxes' lists float on document.body (data-dialog-companion):
+      // a press in one is a pick for this popover.
+      if (target.closest?.('[data-dialog-companion]')) return
+      if (dimPopoverRef.current && !dimPopoverRef.current.contains(target)) {
         setDimPopoverRow(null)
       }
     }

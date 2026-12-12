@@ -1,14 +1,9 @@
 'use client'
 
 import { useState, useRef, useEffect, useMemo, useCallback, useId } from 'react'
-import { createPortal } from 'react-dom'
 import { PlusIcon } from '@/components/icons'
 import { Input } from '@/components/ui/input'
-import {
-  POPOVER_ENTER_CLASS,
-  POPOVER_ENTER_UP_CLASS,
-  POPOVER_SURFACE_CLASS,
-} from '@/components/ui/popover-surface'
+import { POPOVER_STICKY_FILL_CLASS } from '@/components/ui/popover-surface'
 import { cn } from '@/lib/utils'
 import { useComboboxNavigation } from '@/lib/hooks/use-combobox-navigation'
 import { getAccountClassName } from '@/lib/bookkeeping/account-descriptions'
@@ -18,6 +13,7 @@ import {
   type SearchableAccount,
   type AccountSearchItem,
 } from '@/lib/bookkeeping/account-search'
+import { AnchoredDropdownPanel } from '@/components/bookkeeping/AnchoredDropdownPanel'
 import { useAnchoredDropdown } from '@/components/bookkeeping/use-anchored-dropdown'
 import type { BASAccount } from '@/types'
 
@@ -60,8 +56,7 @@ interface AccountComboboxProps {
   // Renders the trigger in the flat row language (SettingsRows): no box, a
   // dashed underline on hover, solid on focus. For hosts that compose
   // SettingsRow, where a bordered Input would be the only box in the form.
-  // The dropdown also narrows to the row's width so it cannot overflow a
-  // dialog. Default (false) keeps the boxed Input every existing caller uses.
+  // Default (false) keeps the boxed Input every existing caller uses.
   flat?: boolean
   // Text shown while the field is empty. Hosts where empty means "use the
   // default" show that default here instead of the search prompt.
@@ -75,16 +70,8 @@ export default function AccountCombobox({ value, accounts, onChange, onCommit, o
   const [isOpen, setIsOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
   const internalInputRef = useRef<HTMLInputElement>(null)
-  const listRef = useRef<HTMLDivElement | null>(null)
-  // The portaled (non-flat) dropdown panel, glued to the trigger. It is not a
-  // DOM descendant of containerRef, so outside-click detection must check it
-  // separately.
-  const {
-    pos: dropdownPos,
-    style: portalPanelStyle,
-    panelRef: portalPanelRef,
-    attachPanel: attachPortalPanel,
-  } = useAnchoredDropdown(containerRef, isOpen && !flat)
+  const dropdown = useAnchoredDropdown(containerRef, isOpen)
+  const { panelRef } = dropdown
   const selectedNameId = useId()
   // Whether the user has typed or arrow-navigated since the field was focused.
   // Enter only selects the highlighted item after an actual interaction: a
@@ -140,11 +127,6 @@ export default function AccountCombobox({ value, accounts, onChange, onCommit, o
   // Flat list for keyboard navigation
   const flatList = useMemo(() => filteredAccounts, [filteredAccounts])
 
-  const attachPortalListPanel = useCallback((el: HTMLDivElement | null) => {
-    listRef.current = el
-    attachPortalPanel(el)
-  }, [attachPortalPanel])
-
   const selectAccount = useCallback(
     (accountNumber: string) => {
       onChange(accountNumber)
@@ -156,9 +138,9 @@ export default function AccountCombobox({ value, accounts, onChange, onCommit, o
   )
 
   const close = useCallback(() => setIsOpen(false), [])
-  // The non-flat dropdown is portaled to document.body, so it is not a DOM
-  // descendant of containerRef: a press inside the panel is inside too.
-  const insideRefs = useMemo(() => [containerRef, portalPanelRef], [])
+  // The panel is on document.body, not a DOM descendant of containerRef: a
+  // press inside it is inside too.
+  const insideRefs = useMemo(() => [containerRef, panelRef], [panelRef])
   const navigation = useComboboxNavigation({
     count: flatList.length,
     isOpen,
@@ -187,7 +169,7 @@ export default function AccountCombobox({ value, accounts, onChange, onCommit, o
     onNavigate: () => {
       hasInteractedRef.current = true
     },
-    listRef,
+    listRef: panelRef,
     insideRefs,
   })
   const { highlightedIndex, setHighlightedIndex, resetHighlight } = navigation
@@ -268,25 +250,9 @@ export default function AccountCombobox({ value, accounts, onChange, onCommit, o
   const showSelectedName = Boolean(selectedName && value && search === value)
   const showInlineName = Boolean(!flat && inlineName && value && search === value)
 
-  // Flat mode keeps the dropdown as an absolute child that follows the
-  // trigger's width: inside a SettingsRow a fixed width would overflow the
-  // dialog. The non-flat dropdown is portaled to document.body with an
-  // explicit viewport-clamped geometry (computeDropdownPosition) instead, so
-  // a scrollable DialogContent can never clip it or grow a horizontal
-  // scrollbar around it (the fix info-tooltip.tsx already applies to
-  // TooltipContent, extended to this dropdown).
-  const flatListWidthClass = 'w-full min-w-0'
-
-  // A portal panel flips above the input when there is no room below.
-  const portalEnterClass =
-    dropdownPos?.top !== undefined ? POPOVER_ENTER_CLASS : POPOVER_ENTER_UP_CLASS
-
-  // data-dialog-companion: DialogContent/SheetContent treat a pointerdown
-  // inside a node carrying this attribute as an inside interaction, so
-  // clicking the portaled panel never dismisses the dialog hosting it.
   const listPanelContent = groupedAccounts.map((group) => (
     <div key={group.className}>
-      <div className="sticky top-0 px-2 py-1.5 text-xs font-semibold text-muted-foreground bg-muted border-b border-input">
+      <div className={cn('sticky top-0 px-2 py-1.5 text-xs font-semibold text-muted-foreground border-b border-input', POPOVER_STICKY_FILL_CLASS)}>
         {group.className}
       </div>
       {group.accounts.map((item) => {
@@ -297,7 +263,8 @@ export default function AccountCombobox({ value, accounts, onChange, onCommit, o
             key={item.account_number}
             type="button"
             data-highlighted={isHighlighted}
-            className={`w-full text-left px-2 py-1.5 text-sm cursor-pointer flex items-baseline gap-2 ${
+            // scroll-mt: an arrowed-to row stops below its group's heading.
+            className={`w-full scroll-mt-8 text-left px-2 py-1.5 text-sm cursor-pointer flex items-baseline gap-2 ${
               isHighlighted ? 'bg-primary/10 text-primary' : 'hover:bg-secondary/60'
             }`}
             onMouseDown={(e) => {
@@ -400,67 +367,14 @@ export default function AccountCombobox({ value, accounts, onChange, onCommit, o
       ) : null}
 
       {/* Dropdown */}
-      {isOpen && !disabled && flatList.length > 0 && (flat ? (
-        <div
-          ref={listRef}
-          className={cn(
-            'absolute z-50 top-full left-0 mt-1 max-h-[300px] overflow-y-auto',
-            POPOVER_SURFACE_CLASS,
-            POPOVER_ENTER_CLASS,
-            flatListWidthClass,
-          )}
-        >
-          {listPanelContent}
-        </div>
-      ) : (
-        dropdownPos &&
-        createPortal(
-          <div
-            ref={attachPortalListPanel}
-            data-dialog-companion=""
-            className={cn(
-              'fixed z-50 overflow-y-auto overscroll-contain pointer-events-auto',
-              POPOVER_SURFACE_CLASS,
-              portalEnterClass,
-            )}
-            style={portalPanelStyle}
-          >
-            {listPanelContent}
-          </div>,
-          document.body,
-        )
-      ))}
+      {isOpen && !disabled && flatList.length > 0 && (
+        <AnchoredDropdownPanel dropdown={dropdown}>{listPanelContent}</AnchoredDropdownPanel>
+      )}
 
       {/* Empty state */}
-      {isOpen && !disabled && search.trim() && flatList.length === 0 && (flat ? (
-        <div
-          className={cn(
-            'absolute z-50 top-full left-0 mt-1 p-3',
-            POPOVER_SURFACE_CLASS,
-            POPOVER_ENTER_CLASS,
-            flatListWidthClass,
-          )}
-        >
-          {emptyPanelContent}
-        </div>
-      ) : (
-        dropdownPos &&
-        createPortal(
-          <div
-            ref={attachPortalPanel}
-            data-dialog-companion=""
-            className={cn(
-              'fixed z-50 overflow-y-auto overscroll-contain pointer-events-auto p-3',
-              POPOVER_SURFACE_CLASS,
-              portalEnterClass,
-            )}
-            style={portalPanelStyle}
-          >
-            {emptyPanelContent}
-          </div>,
-          document.body,
-        )
-      ))}
+      {isOpen && !disabled && search.trim() && flatList.length === 0 && (
+        <AnchoredDropdownPanel dropdown={dropdown} className="p-3">{emptyPanelContent}</AnchoredDropdownPanel>
+      )}
     </div>
   )
 }

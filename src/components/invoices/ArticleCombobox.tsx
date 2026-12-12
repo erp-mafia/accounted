@@ -2,7 +2,8 @@
 
 import { useState, useRef, useEffect, useMemo, useCallback, useId } from 'react'
 import { Input } from '@/components/ui/input'
-import { POPOVER_SURFACE_CLASS, POPOVER_ENTER_CLASS } from '@/components/ui/popover-surface'
+import { AnchoredDropdownPanel } from '@/components/bookkeeping/AnchoredDropdownPanel'
+import { useAnchoredDropdown } from '@/components/bookkeeping/use-anchored-dropdown'
 import { foldText } from '@/lib/bookkeeping/account-search'
 import { useComboboxNavigation } from '@/lib/hooks/use-combobox-navigation'
 
@@ -28,6 +29,9 @@ interface ArticleComboboxProps {
   disabled?: boolean
   ariaLabel?: string
 }
+
+/** Room for an article name when the row's field is narrow. */
+const LIST_MIN_WIDTH = 384
 
 function articleLabel(a: ArticleComboboxItem): string {
   return a.article_number ? `${a.article_number}: ${a.name}` : a.name
@@ -67,7 +71,8 @@ export default function ArticleCombobox({
   // works as a browse dropdown, exactly like the Select it replaces.
   const [hasTyped, setHasTyped] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
-  const listRef = useRef<HTMLDivElement>(null)
+  const dropdown = useAnchoredDropdown(containerRef, isOpen, LIST_MIN_WIDTH)
+  const { panelRef } = dropdown
   // True while a pointer interaction is what is about to focus the field.
   // Keyboard focus (Tab) must NOT auto-open: with the list open a bare Enter
   // would select the highlighted row, and the old Select treated Tab+Enter as
@@ -118,7 +123,7 @@ export default function ArticleCombobox({
   )
 
   const close = useCallback(() => setIsOpen(false), [])
-  const insideRefs = useMemo(() => [containerRef], [])
+  const insideRefs = useMemo(() => [containerRef, panelRef], [panelRef])
   const { highlightedIndex, setHighlightedIndex, resetHighlight, handleKeyDown } = useComboboxNavigation({
     count: options.length,
     isOpen,
@@ -131,7 +136,7 @@ export default function ArticleCombobox({
       if (options[index]) select(options[index])
     },
     onNavigate: () => setHasArrowNavigated(true),
-    listRef,
+    listRef: panelRef,
     insideRefs,
   })
 
@@ -158,6 +163,7 @@ export default function ArticleCombobox({
     // there would unmount the option mid-tap (issue #2447).
     const next = e.relatedTarget as Node | null
     if (next && containerRef.current?.contains(next)) return
+    if (next && panelRef.current?.contains(next)) return
     setIsOpen(false)
     // Delay so a dropdown mousedown wins, then snap the field back to the
     // committed selection: a half-typed search must not linger as a label.
@@ -210,12 +216,7 @@ export default function ArticleCombobox({
       />
 
       {isOpen && !disabled && (
-        <div
-          ref={listRef}
-          id={listboxId}
-          role="listbox"
-          className={`absolute z-50 top-full left-0 mt-1 w-full min-w-[16rem] max-h-[300px] overflow-y-auto ${POPOVER_SURFACE_CLASS} ${POPOVER_ENTER_CLASS}`}
-        >
+        <AnchoredDropdownPanel dropdown={dropdown} id={listboxId} role="listbox">
           {options.map((option, index) => (
             <button
               key={option.key}
@@ -244,7 +245,7 @@ export default function ArticleCombobox({
           {filtered.length === 0 && (
             <p className="px-2 py-1.5 text-sm text-muted-foreground">{emptyLabel}</p>
           )}
-        </div>
+        </AnchoredDropdownPanel>
       )}
     </div>
   )
