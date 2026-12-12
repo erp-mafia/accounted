@@ -16,6 +16,7 @@ import {
   R29_FROM_BOOKED_RESULT,
 } from '../enskild-firma/ef-declaration-preview'
 import { PENSIONSSPARANDE_BOOKED_AS_COST } from '../enskild-firma/pensionssparande-calculator'
+import { R44_R46_NOT_COMPUTED, R48_TO_R24_NEXT_YEAR } from '../enskild-firma/ink1-transfers'
 
 // The real NE engine runs on top of a mocked trial balance, so the preview
 // base is whatever NE R11 says for these rows.
@@ -497,7 +498,14 @@ describe('computeEfDeclarationPreview: NE sida 2 from R29 to R43 (SKV 2161)', ()
       // Before this fix R43 was 25 % of R11 + R40 - R41 = 126 250, with
       // every deduction above it left out.
       R43: 33_570,
+      R47: 100_710, // R42 - R43, R44-R46 not computed
+      R48: 0,
     })
+    expect(preview.ink1.map((row) => [row.ruta, row.punkt, row.amount])).toEqual([
+      ['R47', '10.1', 100_710],
+      ['R30', '11.1', 79_600],
+      ['R36', '12.1', 200_000],
+    ])
     expect(preview.items.map((i) => [i.ne_ruta, i.amount])).toEqual([
       ['R30', 79_600],
       ['R32', 50_000],
@@ -509,6 +517,29 @@ describe('computeEfDeclarationPreview: NE sida 2 from R29 to R43 (SKV 2161)', ()
       { faltkod: '8009', label: 'Kapitalunderlag för räntefördelning (positivt)', amount: 1_000_000 },
       { faltkod: '8012', label: 'Kapitalunderlag expansionsfond (positivt)', amount: 400_000 },
     ])
+  })
+
+  it('puts a loss in R48 for punkt 10.2, says it goes to R24 next year, and names what R47 and R48 leave out', async () => {
+    useRows(() => [row('3001', 'credit', 20_000), row('5010', 'debit', 50_000)])
+    const { supabase } = makeSupabase('enskild_firma')
+
+    const preview = await computeEfDeclarationPreview(supabase, 'co-1', 'fp-1', { kapitalunderlag: 0 })
+
+    expect(preview.rutor).toMatchObject({ R42: -30_000, R43: 0, R47: 0, R48: 30_000 })
+    expect(preview.ink1).toEqual([{ ruta: 'R48', punkt: '10.2', label: 'Underskott av aktiv näringsverksamhet', amount: 30_000 }])
+    expect(preview.warnings).toContain(R48_TO_R24_NEXT_YEAR)
+    expect(preview.warnings).toContain(R44_R46_NOT_COMPUTED)
+  })
+
+  it('sends a passive överskott to punkt 10.3', async () => {
+    const { supabase } = makeSupabase('enskild_firma')
+
+    const preview = await computeEfDeclarationPreview(supabase, 'co-1', 'fp-1', { category: 'passive', kapitalunderlag: 0, pfondDesiredAmount: 0 })
+
+    // R42 120 000, schablonavdrag 20 % = 24 000.
+    expect(preview.rutor).toMatchObject({ R47: 96_000, R48: 0 })
+    expect(preview.ink1).toEqual([{ ruta: 'R47', punkt: '10.3', label: 'Överskott av passiv näringsverksamhet', amount: 96_000 }])
+    expect(preview.warnings).not.toContain(R48_TO_R24_NEXT_YEAR)
   })
 
   it('caps R30 at R29 and reports the saved fördelningsbelopp under Övriga uppgifter', async () => {
@@ -595,12 +626,12 @@ describe('computeEfDeclarationPreview: NE sida 2 from R29 to R43 (SKV 2161)', ()
     expect(card?.warnings).toContain(PENSIONSSPARANDE_BOOKED_AS_COST)
   })
 
-  it('tells the owner that R13-R28 are not included', async () => {
+  it('tells the owner that R13-R28 and R44-R46 are not included', async () => {
     const { supabase } = makeSupabase('enskild_firma')
 
     const preview = await computeEfDeclarationPreview(supabase, 'co-1', 'fp-1')
 
-    expect(preview.warnings).toEqual([R29_FROM_BOOKED_RESULT])
+    expect(preview.warnings).toEqual([R29_FROM_BOOKED_RESULT, R44_R46_NOT_COMPUTED])
     expect(preview.ovrigaUppgifter).toEqual([])
   })
 })

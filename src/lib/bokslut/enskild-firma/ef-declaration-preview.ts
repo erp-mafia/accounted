@@ -21,6 +21,7 @@ import {
 } from './periodiseringsfond-ef'
 import { calculateExpansionsfondChange } from './expansionsfond-calculator'
 import { calculatePensionssparande } from './pensionssparande-calculator'
+import { ink1Transfers, neResult, R44_R46_NOT_COMPUTED, R48_TO_R24_NEXT_YEAR, type EfInk1Transfer } from './ink1-transfers'
 import type { EfDeclarationItem, EfNeRutor, EfOvrigUppgift } from './types'
 
 export interface EfDeclarationPreviewInput {
@@ -89,7 +90,7 @@ export interface EfDeclarationFigures {
    * `items`; an `optional` one stays unless the owner chooses otherwise.
    */
   pfondFonder: EfFondState[]
-  /** NE-bilaga sida 2 from R12 to R43, whole kronor. */
+  /** NE-bilaga sida 2 from R12 to R43, and the result in R47 or R48, whole kronor. */
   rutor: EfNeRutor
   /** The Övriga uppgifter the form asks for in this case (its footnotes 4 and 5). */
   ovrigaUppgifter: EfOvrigUppgift[]
@@ -101,6 +102,8 @@ export interface EfDeclarationFigures {
    * else full. birthYear is null when the personnummer gives none.
    */
   egenavgiftCategory: { category: EgenavgiftCategory; source: EgenavgiftCategorySource; birthYear: number | null }
+  /** What the owner carries to Inkomstdeklaration 1, with the punkt, in the declaration's order (ink1-transfers.ts). */
+  ink1: EfInk1Transfer[]
 }
 
 export interface EfDeclarationPreview extends EfDeclarationFigures {
@@ -161,6 +164,7 @@ function mandatoryAteforing(fonder: EfExistingFond[], fiscalYear: number): EfDec
  *   R35 = R33 - R34; R36 at most R35 and the 125,94 % room, R37 minskning
  *   R38 the owner's pension savings, R39 24,26 % of R38
  *   R42 = R35 - R36 + R37 - R38 - R39 + R40 - R41; R43 a schablon of R42
+ *   R47 or R48 = R42 - R43 (R44-R46 not computed)
  */
 export function buildEfDeclarationFigures(
   bookedSurplus: number,
@@ -243,6 +247,10 @@ export function buildEfDeclarationFigures(
   items.push(egenavgifter)
   const r43 = egenavgifter.amount
 
+  const { R47: r47, R48: r48 } = neResult(r42, r43)
+  warnings.push(R44_R46_NOT_COMPUTED)
+  if (r48 > 0) warnings.push(R48_TO_R24_NEXT_YEAR)
+
   const ovrigaUppgifter: EfOvrigUppgift[] = []
   const kapitalunderlag = truncateToWholeKronor(input.kapitalunderlag ?? 0)
   if (rantefordelning.kapitalunderlagRequired && kapitalunderlag > 0) {
@@ -270,10 +278,11 @@ export function buildEfDeclarationFigures(
   return {
     items,
     pfondFonder: classifyEfPfonder(fonder, fiscalYear),
-    rutor: { R12: r12, R13: r13, R14: r14, R29: r29, R30: r30, R31: r31, R32: r32, R33: r33, R34: r34, R35: r35, R36: r36, R37: r37, R38: r38, R39: r39, R40: r40, R41: r41, R42: r42, R43: r43 },
+    rutor: { R12: r12, R13: r13, R14: r14, R29: r29, R30: r30, R31: r31, R32: r32, R33: r33, R34: r34, R35: r35, R36: r36, R37: r37, R38: r38, R39: r39, R40: r40, R41: r41, R42: r42, R43: r43, R47: r47, R48: r48 },
     ovrigaUppgifter,
     warnings,
     egenavgiftCategory: { ...egenavgiftCategory, birthYear: birthYearRow?.birthYear ?? null },
+    ink1: ink1Transfers({ R30: r30, R31: r31, R36: r36, R37: r37, R38: r38, R47: r47, R48: r48 }, egenavgiftCategory.category === 'passive'),
   }
 }
 
