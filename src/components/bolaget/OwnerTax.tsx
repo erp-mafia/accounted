@@ -46,6 +46,8 @@ interface PageData {
   ku20_people?: RegisterParty[]
   board_note: BoardLoansNote
   can_download_ku20: boolean
+  /** An owner or admin: the K10 SRU file carries the owner's personnummer. */
+  can_download_k10_sru: boolean
 }
 
 interface Person {
@@ -787,12 +789,53 @@ export function OwnerTax() {
               ) : (
                 <p className="text-[13px]">{t('not_qualified_body')}</p>
               )}
+              {owner.blankett ? (
+                <div className="space-y-2">
+                  <h3 className="text-[13px] font-medium text-strong">{t('blankett_heading', { blankett: owner.blankett.blankett })}</h3>
+                  <table className="w-full border-collapse text-[13px]">
+                    <thead>
+                      <tr>
+                        <th className={TH_CLASS}>{t('col_point')}</th>
+                        <th className={TH_CLASS}>{t('col_field_code')}</th>
+                        <th className={TH_CLASS}>{t('col_line')}</th>
+                        <th className={cn(TH_CLASS, 'text-right')}>{t('col_amount')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {owner.blankett.fields.map((f) => (
+                        <tr key={f.code}>
+                          <td className={cn(TD_CLASS, 'tabular-nums')}>{f.point ?? ''}</td>
+                          <td className={cn(TD_CLASS, 'tabular-nums text-muted-foreground')}>{f.code}</td>
+                          <td className={TD_CLASS}>{f.label_sv}</td>
+                          <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{f.value.toLocaleString('sv-SE')}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {owner.blankett.owner_completes_sv.length > 0 ? (
+                    <div className="space-y-1">
+                      <p className="text-xs font-medium">{t('blankett_owner_completes')}</p>
+                      {owner.blankett.owner_completes_sv.map((text) => (
+                        <p key={text} className="text-xs text-muted-foreground">{text}</p>
+                      ))}
+                    </div>
+                  ) : null}
+                  {data.can_download_k10_sru ? (
+                    <p className="text-xs text-muted-foreground">{t('sru_help', { year: k10.income_year, date: formatDate(owner.blankett.filoverforing_opens) })}</p>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           ) : null}
           <DialogFooter>
             {owner && canWrite ? (
               <Button variant="outline" onClick={() => openInputs(owner)}>
                 {t('edit_inputs')}
+              </Button>
+            ) : null}
+            {owner && !pdfBlocked && owner.qualified.value === true && owner.blankett && data.can_download_k10_sru ? (
+              <Button variant="outline" asChild>
+                <a href={`/api/bolaget/owner-tax/k10/${k10.income_year}/owners/${owner.party_id}/sru`}>{t('sru')}</a>
               </Button>
             ) : null}
             {owner && !pdfBlocked && owner.qualified.value === true ? (

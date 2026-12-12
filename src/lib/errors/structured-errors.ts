@@ -15971,6 +15971,12 @@ const BOLAGET_OWNER_TAX: Record<string, StructuredErrorEntry> = {
     message_en: 'The shares are not qualifying shares, so no K10 is filed for them.',
     thrown_message_sv: true,
   },
+  K10_SRU_NOT_READY: {
+    httpStatus: 409,
+    message_sv: 'K10-filen kan inte skapas ännu.',
+    message_en: 'The K10 file cannot be made yet.',
+    thrown_message_sv: true,
+  },
   K10_SPOUSE_INVALID: {
     httpStatus: 400,
     message_sv: 'Maken eller makan ska vara en annan delägare i bolaget som ägde aktier vid årets ingång och inte redan är angiven som gift med någon annan.',

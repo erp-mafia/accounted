@@ -34,6 +34,7 @@ vi.mock('@/lib/bolaget/people', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/bolaget/people')>()),
   loadRegisterParties: vi.fn().mockResolvedValue(new Map()),
 }))
+vi.mock('@/lib/bolaget/owner-tax/k10-sru', () => ({ generateK10SruFile: vi.fn() }))
 vi.mock('@/lib/bolaget/owner-tax/loans', () => ({ createOwnerLoan: vi.fn(), updateOwnerLoan: vi.fn(), setLoanInterest: vi.fn() }))
 vi.mock('@/lib/bolaget/owner-tax/loans-view', () => ({ loadOwnerLoansView: vi.fn(), loadBoardLoansNote: vi.fn(), specialList: vi.fn().mockReturnValue([]) }))
 vi.mock('@/lib/bolaget/owner-tax/pdf', () => ({
@@ -48,12 +49,14 @@ import { loadK10Year, saveK10Inputs } from '@/lib/bolaget/owner-tax/k10'
 import { generateKu20File, generateKu20Statements, loadKu20Status } from '@/lib/bolaget/owner-tax/ku20'
 import { renderKuStatementsPdf } from '@/lib/bolaget/capital/ku-statements-pdf'
 import { loadRegisterParties } from '@/lib/bolaget/people'
+import { generateK10SruFile } from '@/lib/bolaget/owner-tax/k10-sru'
 import { createOwnerLoan, setLoanInterest, updateOwnerLoan } from '@/lib/bolaget/owner-tax/loans'
 import { loadBoardLoansNote, loadOwnerLoansView } from '@/lib/bolaget/owner-tax/loans-view'
 import { renderK10UnderlagPdf } from '@/lib/bolaget/owner-tax/pdf'
 import { GET as getPage } from '../route'
 import { PUT as putInputs } from '../k10/[year]/owners/[partyId]/route'
 import { GET as getK10Pdf } from '../k10/[year]/owners/[partyId]/pdf/route'
+import { GET as getK10Sru } from '../k10/[year]/owners/[partyId]/sru/route'
 import { POST as postLoan } from '../loans/route'
 import { PATCH as patchLoan } from '../loans/[id]/route'
 import { POST as postInterest } from '../loans/[id]/interest/route'
@@ -116,7 +119,7 @@ describe('GET /api/bolaget/owner-tax', () => {
     const res = await getPage(req('/api/bolaget/owner-tax?year=2026', undefined, 'GET'), noParams)
     expect(res.status).toBe(200)
     const body = await res.json()
-    expect(body.data).toMatchObject({ year: 2026, k10: { income_year: 2026 }, special_list: [], can_download_ku20: true })
+    expect(body.data).toMatchObject({ year: 2026, k10: { income_year: 2026 }, special_list: [], can_download_ku20: true, can_download_k10_sru: true })
     expect(vi.mocked(loadK10Year).mock.calls[0]![1]).toBe(2026)
     expect(vi.mocked(loadBoardLoansNote).mock.calls[0]!.slice(1)).toEqual(['2026-12-31', '2026-01-01'])
   })
@@ -366,6 +369,43 @@ describe('GET /api/bolaget/owner-tax/special-list/{year}', () => {
     const res = await getSpecialList(req('/x', undefined, 'GET'), yearParams('2026'))
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toBe('application/pdf')
+  })
+})
+
+describe('GET /api/bolaget/owner-tax/k10/{year}/owners/{partyId}/sru', () => {
+  it('returns 401 when not authenticated', async () => {
+    unauthenticated()
+    expect((await getK10Sru(req('/x', undefined, 'GET'), ownerParams('2026', ANNA))).status).toBe(401)
+    expect(generateK10SruFile).not.toHaveBeenCalled()
+  })
+
+  it('refuses a bad year or party id', async () => {
+    expect((await getK10Sru(req('/x', undefined, 'GET'), ownerParams('20x6', ANNA))).status).toBe(400)
+    expect((await getK10Sru(req('/x', undefined, 'GET'), ownerParams('2026', 'nope'))).status).toBe(400)
+    expect(generateK10SruFile).not.toHaveBeenCalled()
+  })
+
+  it('answers 404 for someone who is no owner that year, 403 for a member who is no owner or admin, 409 while it waits', async () => {
+    vi.mocked(generateK10SruFile).mockResolvedValueOnce({ ok: false, code: 'K10_OWNER_NOT_FOUND' })
+    let res = await getK10Sru(req('/x', undefined, 'GET'), ownerParams('2026', ANNA))
+    expect(res.status).toBe(404)
+    vi.mocked(generateK10SruFile).mockResolvedValueOnce({ ok: false, code: 'FORBIDDEN', messageSv: 'Bara ägare och administratörer kan hämta K10-filen: den innehåller personnummer.' })
+    res = await getK10Sru(req('/x', undefined, 'GET'), ownerParams('2026', ANNA))
+    expect(res.status).toBe(403)
+    vi.mocked(generateK10SruFile).mockResolvedValueOnce({ ok: false, code: 'K10_SRU_NOT_READY', messageSv: 'Anna Ek saknar ett läsbart personnummer.' })
+    res = await getK10Sru(req('/x', undefined, 'GET'), ownerParams('2026', ANNA))
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('K10_SRU_NOT_READY')
+  })
+
+  it('downloads the zipped SRU files for the owner and year asked for', async () => {
+    vi.mocked(generateK10SruFile).mockResolvedValueOnce({ ok: true, data: { filename: 'K10_2026_Anna_Ek.zip', zip: new Uint8Array([0x50, 0x4b, 0x03, 0x04]) } })
+    const res = await getK10Sru(req('/x', undefined, 'GET'), ownerParams('2026', ANNA))
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe('application/zip')
+    expect(res.headers.get('content-disposition')).toContain('K10_2026_Anna_Ek.zip')
+    expect(res.headers.get('cache-control')).toBe('private, no-store')
+    expect(vi.mocked(generateK10SruFile).mock.calls[0]!.slice(1)).toEqual([2026, ANNA])
   })
 })
 
