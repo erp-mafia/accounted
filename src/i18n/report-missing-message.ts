@@ -27,9 +27,20 @@ export function reportIntlError(error: IntlError): void {
   console.warn(`[i18n] missing message: ${key}`)
   try {
     if (typeof navigator === 'undefined' || typeof navigator.sendBeacon !== 'function') return
-    const body = JSON.stringify({ kind: 'i18n_missing_message', message: `missing message ${key}`, extra: { key, path: typeof location === 'undefined' ? null : location.pathname } })
+    const body = JSON.stringify({ kind: 'i18n_missing_message', message: `missing message ${key}`, extra: { key, path: typeof location === 'undefined' ? null : reportablePath(location.pathname) } })
     navigator.sendBeacon('/api/log', new Blob([body], { type: 'application/json' }))
   } catch { /* Telemetry is best-effort. */ }
+}
+
+/**
+ * The page a missing key was met on, with every segment that may carry a value (a link token, a
+ * record id) replaced by `:param`: a /payslip/<token> or /betala/<token> link authenticates whoever
+ * holds it, and the log must never hold one. Only short route words stay.
+ */
+export function reportablePath(pathname: string): string {
+  return pathname.split('/').map((segment) =>
+    segment === '' || /^[a-z][a-z-]{0,39}$/.test(segment) || /^[a-z][a-z0-9-]{0,15}$/.test(segment) ? segment : ':param',
+  ).join('/')
 }
 
 /** Test seam: forget what was reported. */
