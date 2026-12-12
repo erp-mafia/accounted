@@ -73,6 +73,8 @@ export const GET = withRouteContext('report.general_ledger.xlsx', async (request
       dimensions: dimFilter.dimensions,
       fromDate: range.fromDate,
       toDate: range.toDate,
+      // The screen's "Visa inaktiva konton": the file lists the same accounts.
+      ...(searchParams.get('include_inactive') === 'true' ? { includeInactive: true } : {}),
     })
 
     // The web huvudbok shows each line's tags; the file carries them too, in
