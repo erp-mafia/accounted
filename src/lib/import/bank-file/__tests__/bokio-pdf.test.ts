@@ -162,6 +162,13 @@ describe('the bokio text format', () => {
     expect(bokioFormat.parse(text('2026-11-24;2026-11-24;Test;100;0')).transactions.map((t) => t.balance)).toEqual([0])
   })
 
+  it('reports a booking date that is not on the calendar', () => {
+    const parsed = bokioFormat.parse(text('2026-02-31;2026-02-31;Test;100;'))
+    expect(parsed.transactions).toEqual([])
+    expect(parsed.issues).toHaveLength(1)
+    expect(bokioFormat.parse(text('2026-02-28;2026-02-28;Test;100;')).transactions.map((t) => t.date)).toEqual(['2026-02-28'])
+  })
+
   it('still reads an explicit zero amount', () => {
     expect(bokioFormat.parse(text('2026-11-24;2026-11-24;Test;0;100')).transactions.map((t) => t.amount)).toEqual([0])
   })

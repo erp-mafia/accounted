@@ -2,7 +2,7 @@ import type { BankFileFormat, BankFileParseIssue, BankFileParseResult, ParsedBan
 import { BOKIO_STATEMENT_MARKER } from '../pdf-statement'
 import { accountIdentity } from '../account-identity'
 import { roundOre } from '@/lib/money'
-import { ISO_DATE_RE } from '@/lib/invariants'
+import { isSaneDateString } from '@/lib/invariants'
 
 /**
  * Bokio Företagskonto "Kontoutdrag" (PDF), read by pdf-statement.ts into marked text:
@@ -37,7 +37,8 @@ export const bokioFormat: BankFileFormat = {
       const balanceUnread = (balanceStr ?? '').trim() !== '' && !Number.isFinite(balance)
       // A blank amount is no amount (Number('') is 0): an explicit "0" still reads.
       const amountUnread = (amountStr ?? '').trim() === '' || !Number.isFinite(amount)
-      if (!ISO_DATE_RE.test(booked ?? '') || amountUnread || balanceUnread) {
+      // A date that is not on the calendar (2026-02-31) is as unread as a missing one.
+      if (!isSaneDateString(booked ?? '') || amountUnread || balanceUnread) {
         issues.push({ row: i + 1, message: 'Raden kunde inte läsas', severity: 'warning' })
         continue
       }
