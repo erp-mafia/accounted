@@ -869,7 +869,7 @@ export const webshopOrdersOssUnderlag = defineOperation({
   docs: {
     summary: 'Underlag for the OSS declaration (unionsordningen): a quarter\'s sales to consumers in other EU countries, per country and VAT rate, in euro.',
     description:
-      'Adds up what is booked on the OSS accounts (VAT code oss, the OSS output VAT account, accounts a store\'s country rule names for OSS, and 26xx accounts that name an OSS country) in a calendar quarter: per country and VAT rate the sales without VAT and the VAT, in euro at the ECB rate for the last day of the quarter (the next publication day when the ECB published none) and in kronor as booked. A verifikat that books a webshop order takes country and rate from the order. One that books no order takes them from its accounts, when the sales account names a country and a rate (accounts.oss-countries): the VAT follows the sales it is booked with. Refunds of an earlier quarter\'s orders, and stornos and rättelser of an earlier quarter\'s verifikat, are corrections of that quarter (country, quarter, VAT). unaccounted lists the verifikat with neither an order nor a country on their accounts: they count in ledger_vat_sek but in no row or total. accounts lists the OSS accounts that name a country, those a verifikat waits for (blocks_vouchers) and what their names suggest. warnings names what is missing or needs a look. Read-only; nothing is filed.',
+      'Adds up what is booked on the OSS accounts (VAT code oss, the OSS output VAT account, accounts a store\'s country rule names for OSS, and 26xx accounts that name an OSS country) in a calendar quarter: per country, goods or services, and VAT rate the sales without VAT and the VAT, in euro at the ECB rate for the last day of the quarter (the next publication day when the ECB published none) and in kronor as booked. A verifikat that books a webshop order takes country and rate from the order, and goods or services from what the order\'s platform states (supply: services when nothing on it ships, goods when a line ships; null for WooCommerce, which does not say). One that books no order takes them from its accounts, when the sales account names a country and a rate (accounts.oss-countries): the VAT follows the sales it is booked with. Refunds of an earlier quarter\'s orders, and stornos and rättelser of an earlier quarter\'s verifikat, are corrections of that quarter (country, quarter, VAT). unaccounted lists the verifikat with neither an order nor a country on their accounts: they count in ledger_vat_sek but in no row or total. accounts lists the OSS accounts that name a country, those a verifikat waits for (blocks_vouchers) and what their names suggest. warnings names what is missing or needs a look. Read-only; nothing is filed.',
     useWhen: 'Before filing the quarterly OSS declaration in Skatteverket\'s e-tjänst, or to check what the OSS accounts hold per country.',
     doNotUseFor: 'The Swedish momsdeklaration (OSS sales are outside it), EU sales taxed in Sweden below the distance-selling threshold, or invoices (they carry Swedish VAT only).',
     pitfalls: [
@@ -880,13 +880,14 @@ export const webshopOrdersOssUnderlag = defineOperation({
       'A correction uses the ECB rate of the quarter it corrects, so a full refund takes back exactly what was declared.',
       'refund_vouchers are refunds booked as verifikat of their own, placed by their accounts: they are taken off the quarter they are booked in (warnings refund_vouchers_netted). One that belongs to an earlier quarter is declared as a correction of that quarter instead.',
       'rate_mismatch on a row (warnings vat_rate_mismatch): the VAT its verifikat book is not the row\'s rate of their sales. A wrong rate on the account, a wrong VAT amount, or VAT booked on an account that names no OSS country.',
+      'The declaration lists goods and services separately (ML 22 kap. 37 §). supply null on a row (warnings supply_not_stated): its orders or verifikat do not say which, a WooCommerce order or a verifikat placed by its accounts; split it from the sales records, never by assumption.',
     ],
     example: {
       request: { year: 2026, quarter: 3 },
       response: {
         data: {
           period: { year: 2026, quarter: 3, start: '2026-07-01', end: '2026-09-30', label: 'Q3 2026', deadline: '2026-10-31' },
-          rows: [{ country: 'DE', vat_rate: 19, net_eur: 88.26, vat_eur: 16.77, net_sek: 1000, vat_sek: 190, order_count: 1, voucher_count: 0, rate_mismatch: false }],
+          rows: [{ country: 'DE', supply: 'goods', vat_rate: 19, net_eur: 88.26, vat_eur: 16.77, net_sek: 1000, vat_sek: 190, order_count: 1, voucher_count: 0, rate_mismatch: false }],
           corrections: [],
           totals: { net_eur: 88.26, vat_eur: 16.77, corrections_vat_eur: 0, net_sek: 1000, vat_sek: 190, corrections_vat_sek: 0 },
           rates: [{ currency: 'SEK', for_date: '2026-09-30', rate: 11.331, rate_date: '2026-09-30', unavailable: false }],
@@ -907,6 +908,7 @@ export const webshopOrdersOssUnderlag = defineOperation({
     rows: z.array(
       z.object({
         country: z.string(),
+        supply: z.enum(['goods', 'services']).nullable(),
         vat_rate: z.number(),
         net_eur: z.number().nullable(),
         vat_eur: z.number().nullable(),

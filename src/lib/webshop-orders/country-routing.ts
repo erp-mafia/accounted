@@ -89,6 +89,23 @@ export function servicesRevenueAccountOf(account: string): string {
   return SERVICES_ACCOUNT_BY_GOODS_ACCOUNT.get(account) ?? account
 }
 
+/** Goods or services, the split the OSS declaration asks for (ML 22 kap. 37 §). */
+export type OrderSupply = 'goods' | 'services'
+
+/**
+ * What an order sells, as its platform states it: services when nothing on
+ * it ships (ships_nothing: Shopify reads every line's requiresShipping, an
+ * api sender states it), goods when a line ships. Null for every other
+ * platform: WooCommerce does not say per line whether it ships, so its
+ * order states neither. The country rules book an order that sells services
+ * on the services account (routeOrderBuckets), and the OSS underlag splits
+ * its rows by the same answer.
+ */
+export function orderSupplyOf(order: Pick<RoutableOrder, 'platform' | 'ships_nothing'>): OrderSupply | null {
+  if (order.ships_nothing === true) return 'services'
+  return order.platform === 'shopify' || order.platform === 'api' ? 'goods' : null
+}
+
 /**
  * "We report OSS": EU orders with VAT book on 3106/2670, outside the
  * momsdeklaration; VAT-free orders outside the EU book as export on 3105.
@@ -424,7 +441,7 @@ export function routeOrderBuckets(
   const buckets = breakdown.map((bucket) => {
     let rule = resolveCountryRule(rules ?? [], country, bucket.rate)
     if (rule && rule.mode === 'accounts' && !rule.vat_account && bucket.tax !== 0) rule = null
-    if (rule && rule.mode === 'accounts' && order.ships_nothing === true) {
+    if (rule && rule.mode === 'accounts' && orderSupplyOf(order) === 'services') {
       const revenue = servicesRevenueAccountOf(rule.revenue_account)
       if (revenue !== rule.revenue_account) rule = { ...rule, revenue_account: revenue }
     }

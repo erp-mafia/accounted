@@ -7,6 +7,7 @@ import {
   isDestinationUnknown,
   isEuRuleCountry,
   isOssRule,
+  orderSupplyOf,
   presetAccountsFor,
   resolveCountryRule,
   routeOrderBuckets,
@@ -236,6 +237,16 @@ describe('an order with nothing to ship (#88)', () => {
     expect(routeOrderBuckets(digital('DE'), [{ rate: 19, net: 100, tax: 19 }], [DE_OWN]).buckets[0].rule).toBe(DE_OWN)
     const sweden: WebshopCountryAccountRule = { country: 'SE', vat_rate: null, mode: 'swedish', revenue_account: '3011' }
     expect(routeOrderBuckets(digital('SE'), [{ rate: 25, net: 100, tax: 25 }], [sweden]).buckets[0].rule).toBe(sweden)
+  })
+
+  it('reads services when nothing ships, goods when a line ships, and neither for a platform that does not say', () => {
+    expect(orderSupplyOf({ platform: 'shopify', ships_nothing: true })).toBe('services')
+    expect(orderSupplyOf({ platform: 'api', ships_nothing: true })).toBe('services')
+    expect(orderSupplyOf({ platform: 'shopify', ships_nothing: false })).toBe('goods')
+    expect(orderSupplyOf({ platform: 'api', ships_nothing: false })).toBe('goods')
+    // WooCommerce stores no ships_nothing: its order says neither.
+    expect(orderSupplyOf({ platform: 'woocommerce', ships_nothing: false })).toBeNull()
+    expect(orderSupplyOf({ platform: null })).toBeNull()
   })
 })
 

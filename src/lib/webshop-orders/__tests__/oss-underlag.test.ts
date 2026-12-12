@@ -62,6 +62,7 @@ function order(id: string, overrides: Partial<OssOrder> = {}): OssOrder {
     is_paid: true,
     paid_date: '2026-08-15',
     order_date: '2026-08-15',
+    ships_nothing: false,
     ...overrides,
   }
 }
@@ -114,7 +115,7 @@ describe('classifyOssBookings + finalizeOssUnderlag', () => {
 
     expect(result.rows).toEqual([
       // 1000 / 11.331 = 88.2534…, 190 / 11.331 = 16.7681…: two decimals, never whole euro.
-      { country: 'DE', vat_rate: 19, net_eur: 88.25, vat_eur: 16.77, net_sek: 1000, vat_sek: 190, order_count: 1, voucher_count: 0, rate_mismatch: false },
+      { country: 'DE', supply: 'goods', vat_rate: 19, net_eur: 88.25, vat_eur: 16.77, net_sek: 1000, vat_sek: 190, order_count: 1, voucher_count: 0, rate_mismatch: false },
     ])
     expect(result.totals).toEqual({
       net_eur: 88.25,
@@ -147,8 +148,8 @@ describe('classifyOssBookings + finalizeOssUnderlag', () => {
 
     expect(result.rows).toEqual([
       // 88.2534… + 100 = 188.25; 16.7681… + 19 = 35.77
-      { country: 'DE', vat_rate: 7, net_eur: 35.3, vat_eur: 2.47, net_sek: 400, vat_sek: 28, order_count: 1, voucher_count: 0, rate_mismatch: false },
-      { country: 'DE', vat_rate: 19, net_eur: 188.25, vat_eur: 35.77, net_sek: 2125, vat_sek: 403.75, order_count: 2, voucher_count: 0, rate_mismatch: false },
+      { country: 'DE', supply: 'goods', vat_rate: 7, net_eur: 35.3, vat_eur: 2.47, net_sek: 400, vat_sek: 28, order_count: 1, voucher_count: 0, rate_mismatch: false },
+      { country: 'DE', supply: 'goods', vat_rate: 19, net_eur: 188.25, vat_eur: 35.77, net_sek: 2125, vat_sek: 403.75, order_count: 2, voucher_count: 0, rate_mismatch: false },
     ])
   })
 
@@ -163,9 +164,45 @@ describe('classifyOssBookings + finalizeOssUnderlag', () => {
     }))
 
     expect(result.rows).toEqual([
-      { country: 'DE', vat_rate: 19, net_eur: 44.13, vat_eur: 8.38, net_sek: 500, vat_sek: 95, order_count: 2, voucher_count: 0, rate_mismatch: false },
+      { country: 'DE', supply: 'goods', vat_rate: 19, net_eur: 44.13, vat_eur: 8.38, net_sek: 500, vat_sek: 95, order_count: 2, voucher_count: 0, rate_mismatch: false },
     ])
     expect(result.corrections).toEqual([])
+  })
+
+  it('splits a country and rate into goods and services by what each order states, a refund on its order\'s row', () => {
+    const result = underlag(input({
+      entries: [entry('e1'), entry('e2'), entry('e3', { net: -500, vat: -95 })],
+      orders: [
+        order('o1', { journal_entry_id: 'e1' }),
+        // Nothing on it ships (every line's requiresShipping false): a service or a digital product.
+        order('o2', { journal_entry_id: 'e2', ships_nothing: true }),
+        // A refund row carries its order's ships_nothing.
+        order('r2', { journal_entry_id: 'e3', row_type: 'refund', parent_order_id: 'o2', ships_nothing: true, vat_breakdown: [{ rate: 19, net: 500, tax: 95 }] }),
+      ],
+    }))
+
+    expect(result.rows.map((row) => [row.country, row.supply, row.vat_rate, row.net_sek, row.vat_sek, row.order_count])).toEqual([
+      ['DE', 'goods', 19, 1000, 190, 1],
+      ['DE', 'services', 19, 500, 95, 2],
+    ])
+    expect(result.warnings).toEqual([])
+  })
+
+  it('states neither goods nor services for a WooCommerce order, and says so beside the rows', () => {
+    const result = underlag(input({
+      entries: [entry('e1'), entry('e2')],
+      orders: [
+        order('o1', { journal_entry_id: 'e1', platform: 'api' }),
+        order('o2', { journal_entry_id: 'e2', platform: 'woocommerce' }),
+      ],
+    }))
+
+    expect(result.rows.map((row) => [row.supply, row.order_count, row.vat_sek])).toEqual([['goods', 1, 190], [null, 1, 190]])
+    expect(result.warnings.map((w) => w.code)).toEqual(['supply_not_stated'])
+    expect(result.warnings[0].message_sv).toContain('ML 22 kap. 37 §')
+    // The amounts are in the underlag: no gap, and no nil return.
+    expect(result.totals.vat_sek).toBe(380)
+    expect(result.nil_return).toBe(false)
   })
 
   it('makes a refund of an earlier quarter\'s sale a correction of that quarter, at that quarter\'s rate', () => {
@@ -218,7 +255,7 @@ describe('classifyOssBookings + finalizeOssUnderlag', () => {
       orders: [order('o1', { journal_entry_id: 'e1' })],
     }))
     expect(corrected.rows).toEqual([
-      { country: 'DE', vat_rate: 19, net_eur: 88.25, vat_eur: 16.77, net_sek: 1000, vat_sek: 190, order_count: 1, voucher_count: 0, rate_mismatch: false },
+      { country: 'DE', supply: 'goods', vat_rate: 19, net_eur: 88.25, vat_eur: 16.77, net_sek: 1000, vat_sek: 190, order_count: 1, voucher_count: 0, rate_mismatch: false },
     ])
     expect(corrected.unaccounted).toEqual([])
   })
@@ -589,14 +626,15 @@ describe('verifikat placed by the country their accounts name', () => {
     const result = underlag(byAccount({ entries: [voucher('e1', [['3149', 1000], ['2671', 190]])] }))
 
     expect(result.rows).toEqual([
-      { country: 'DE', vat_rate: 19, net_eur: 88.25, vat_eur: 16.77, net_sek: 1000, vat_sek: 190, order_count: 0, voucher_count: 1, rate_mismatch: false },
+      { country: 'DE', supply: null, vat_rate: 19, net_eur: 88.25, vat_eur: 16.77, net_sek: 1000, vat_sek: 190, order_count: 0, voucher_count: 1, rate_mismatch: false },
     ])
     expect(result.rates).toEqual([
       { currency: 'SEK', for_date: '2026-09-30', rate: 11.331, rate_date: '2026-09-30', unavailable: false },
     ])
     expect(result.unaccounted).toEqual([])
     expect(result.refund_vouchers).toEqual([])
-    expect(result.warnings).toEqual([])
+    // The account names a country and a rate, not goods or services.
+    expect(result.warnings.map((w) => w.code)).toEqual(['supply_not_stated'])
     expect(result.ledger_vat_sek).toBe(190)
     expect(result.nil_return).toBe(false)
   })
@@ -720,7 +758,7 @@ describe('verifikat placed by the country their accounts name', () => {
     expect(result.refund_vouchers).toEqual([
       { journal_entry_id: 'e2', voucher_series: 'A', voucher_number: 2, entry_date: '2026-08-15', description: 'Kreditfaktura', net_sek: -400, vat_sek: -76 },
     ])
-    expect(result.warnings.map((w) => w.code)).toEqual(['refund_vouchers_netted'])
+    expect(result.warnings.map((w) => w.code)).toEqual(['refund_vouchers_netted', 'supply_not_stated'])
     expect(result.warnings[0].message_sv).toContain('rättelse')
     expect(result.warnings[0].message_en).toContain('correction')
   })
@@ -728,7 +766,7 @@ describe('verifikat placed by the country their accounts name', () => {
   it('marks a row whose booked VAT is not the rate of its sales, and lets a krona of rounding pass', () => {
     const wrongRate = underlag(byAccount({ entries: [voucher('e1', [['3149', 1000], ['2671', 210]])] }))
     expect(wrongRate.rows[0]).toMatchObject({ vat_sek: 210, rate_mismatch: true })
-    expect(wrongRate.warnings.map((w) => w.code)).toEqual(['vat_rate_mismatch'])
+    expect(wrongRate.warnings.map((w) => w.code)).toEqual(['supply_not_stated', 'vat_rate_mismatch'])
 
     // VAT booked on an account that is not an OSS VAT account never reaches the row.
     const noVat = underlag(byAccount({ entries: [voucher('e1', [['3149', 1000]])] }))
@@ -737,7 +775,7 @@ describe('verifikat placed by the country their accounts name', () => {
     // 1234.50 at 19 % is 234.555; booked as whole kronor it is 0.445 off.
     const rounded = underlag(byAccount({ entries: [voucher('e1', [['3149', 1234.5], ['2671', 235]])] }))
     expect(rounded.rows[0]).toMatchObject({ vat_sek: 235, rate_mismatch: false })
-    expect(rounded.warnings).toEqual([])
+    expect(rounded.warnings.map((w) => w.code)).toEqual(['supply_not_stated'])
   })
 
   it('lets the order decide when a verifikat books one, whatever its accounts name', () => {
@@ -746,7 +784,7 @@ describe('verifikat placed by the country their accounts name', () => {
       orders: [order('o1', { journal_entry_id: 'e1', customer_country: 'FR', vat_breakdown: [{ rate: 20, net: 1000, tax: 200 }] })],
     }))
     expect(result.rows).toEqual([
-      { country: 'FR', vat_rate: 20, net_eur: 88.25, vat_eur: 17.65, net_sek: 1000, vat_sek: 200, order_count: 1, voucher_count: 0, rate_mismatch: false },
+      { country: 'FR', supply: 'goods', vat_rate: 20, net_eur: 88.25, vat_eur: 17.65, net_sek: 1000, vat_sek: 200, order_count: 1, voucher_count: 0, rate_mismatch: false },
     ])
   })
 })

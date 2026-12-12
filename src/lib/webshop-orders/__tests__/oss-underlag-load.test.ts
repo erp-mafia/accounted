@@ -136,7 +136,7 @@ describe('generateOssUnderlag', () => {
       p_all_lines: false,
     })
     expect(result.rows).toEqual([
-      { country: 'DE', vat_rate: 19, net_eur: 88.25, vat_eur: 16.77, net_sek: 1000, vat_sek: 190, order_count: 1, voucher_count: 0, rate_mismatch: false },
+      { country: 'DE', supply: 'goods', vat_rate: 19, net_eur: 88.25, vat_eur: 16.77, net_sek: 1000, vat_sek: 190, order_count: 1, voucher_count: 0, rate_mismatch: false },
     ])
     expect(result.corrections).toEqual([
       // -38 / 10.9 at the Q2 rate.
@@ -187,7 +187,7 @@ describe('generateOssUnderlag', () => {
     // 2650 never holds OSS VAT, whatever its row says; 2672 names no country yet.
     expect((findCall('rpc:get_entries_with_account_lines', 'rpc')?.[0] as { p_accounts: string[] }).p_accounts).toEqual(['2670', '2671', '3149', '3150'])
     expect(result.rows).toEqual([
-      { country: 'DE', vat_rate: 19, net_eur: 88.25, vat_eur: 16.77, net_sek: 1000, vat_sek: 190, order_count: 0, voucher_count: 1, rate_mismatch: false },
+      { country: 'DE', supply: null, vat_rate: 19, net_eur: 88.25, vat_eur: 16.77, net_sek: 1000, vat_sek: 190, order_count: 0, voucher_count: 1, rate_mismatch: false },
     ])
     expect(result.corrections).toEqual([
       { country: 'DE', period: { year: 2026, quarter: 2, label: 'Q2 2026' }, vat_eur: -8.72, vat_sek: -95, refund_count: 0, voucher_count: 1 },
