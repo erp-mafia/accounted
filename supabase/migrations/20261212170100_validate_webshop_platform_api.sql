@@ -1,5 +1,5 @@
 -- Validate the three platform CHECK constraints re-added NOT VALID in
--- 20261212140000. Separate transaction: the scan runs under SHARE UPDATE
+-- 20261212170000. Separate transaction: the scan runs under SHARE UPDATE
 -- EXCLUSIVE, which blocks no reader and no writer, not under the ACCESS
 -- EXCLUSIVE lock of the preceding migration. VALIDATE CONSTRAINT only reads
 -- the rows; nothing is rewritten, and every existing row holds a platform the

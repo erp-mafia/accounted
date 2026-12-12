@@ -13,7 +13,7 @@
 --
 -- Each list is the constraint's current one plus 'api'. Added NOT VALID, so
 -- this migration reads no row under its ACCESS EXCLUSIVE lock and binds every
--- new and changed row at once; 20261212140100 validates the three in a
+-- new and changed row at once; 20261212170100 validates the three in a
 -- transaction of its own. webshop_payouts_platform_check is the name
 -- Postgres gave the inline column check of 20261128091537; the pg test
 -- proves all three tables take the new value, so an old list left in force

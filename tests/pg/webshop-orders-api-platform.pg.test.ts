@@ -4,8 +4,8 @@ import { getPool, withUserContext } from './setup'
 import { seedCompany } from './fixtures'
 
 /**
- * Covers 20261212140000_webshop_platform_api and its validation
- * (20261212140100): the three platform CHECK constraints take 'api', the
+ * Covers 20261212170000_webshop_platform_api and its validation
+ * (20261212170100): the three platform CHECK constraints take 'api', the
  * platform of the orders and refunds a merchant's own system sends over the
  * API (operation webshop-orders.import), still refuse a platform nobody
  * writes, and are validated. Unit tests mock Supabase and never meet the
