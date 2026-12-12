@@ -310,7 +310,11 @@ export async function markPreviousSystemRows(
     suggested = sweep.suggested
   }
 
-  const { cutoff, ids, relink_pending } = linked + suggested > 0 ? await findPreviousSystemRows(supabase, companyId, options) : before
+  const after = linked + suggested > 0 ? await findPreviousSystemRows(supabase, companyId, options) : before
+  const { cutoff, relink_pending } = after
+  // Only rows the sweep ran over: one that arrived meanwhile stays open for a later sweep.
+  const swept = new Set(before.ids)
+  const ids = after.ids.filter((id) => swept.has(id))
   if (!cutoff) return { ok: false, reason: 'no_import', cutoff: null }
   if (cutoff !== seenCutoff) return { ok: false, reason: 'cutoff_changed', cutoff }
   if (relink_pending) return { ok: false, reason: 'relink_pending', cutoff }
