@@ -132,7 +132,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'PUT /api/formation/:id': uiOnly('company formation draft before any company exists; v1 and MCP doors are company-scoped'),
   'POST /api/formation/:id/submitted': uiOnly('the founder marks the verksamt.se filing as sent in, before the company exists'),
   'POST /api/formation/:id/setup': uiOnly('one approval that creates the company from the formation; it becomes the company door\'s first write'),
-  'POST /api/billing/usage/requests': uiOnly('asking Accounted for more of a priced service: a person asks, the operators open the charge by hand'),
+  'POST /api/billing/usage/requests': uiOnly('more of a priced service: a person accepts the price on screen and the charge opens, or asks and the operators open it by hand; never an agent'),
 
   // ── Credentials, OAuth, membership (privilege) ─────────────────────
   'POST /api/settings/api-keys': uiOnly(PRIVILEGE),

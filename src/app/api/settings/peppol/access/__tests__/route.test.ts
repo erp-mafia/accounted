@@ -12,6 +12,7 @@ const planRuleMock = vi.hoisted(() => vi.fn())
 const paysMock = vi.hoisted(() => vi.fn())
 const addonMock = vi.hoisted(() => vi.fn())
 const usageRequestMock = vi.hoisted(() => vi.fn())
+const usageAskMock = vi.hoisted(() => vi.fn())
 const memberEmailMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@/lib/init', () => ({ ensureInitialized: vi.fn() }))
@@ -40,6 +41,7 @@ vi.mock('@/lib/invoices/peppol-plan-rule', () => ({
 }))
 vi.mock('@/lib/usage/requests', () => ({
   requestMoreUsage: (...args: unknown[]) => usageRequestMock(...args),
+  askForMoreUsage: (...args: unknown[]) => usageAskMock(...args),
 }))
 vi.mock('@/lib/notifications/member-email', () => ({
   resolveMemberEmail: (...args: unknown[]) => memberEmailMock(...args),
@@ -105,7 +107,8 @@ describe('POST /api/settings/peppol/access', () => {
     paysMock.mockResolvedValue(false)
     // Part of the plan unless a test says otherwise: the add-on cases set it false.
     addonMock.mockResolvedValue(true)
-    usageRequestMock.mockResolvedValue({ ok: true, data: { request_id: 'r1', created_at: '2026-12-07T10:00:00.000Z' }, created: true })
+    // Stored and mailed, not opened, unless a test says the company has a payer.
+    usageRequestMock.mockResolvedValue({ ok: true, data: { request_id: 'r1', created_at: '2026-12-07T10:00:00.000Z', opened: false }, created: true })
     memberEmailMock.mockResolvedValue('owner@example.test')
     requireAuthMock.mockResolvedValue({ user, supabase: mockSupabase, error: null })
   })
@@ -181,7 +184,34 @@ describe('POST /api/settings/peppol/access', () => {
     expect(mail.idempotencyKey).toBe('peppol_plan_required:company-1:user-1')
   })
 
-  it('orders the add-on for a paying company whose Peppol is not part of its plan: kept, said so, support asked to open it', async () => {
+  it('opens the add-on with the order of a company with a payer: Peppol is on when it answers', async () => {
+    enqueue({ data: { is_sandbox: false }, error: null })
+    enqueue({ data: companySettings, error: null })
+    const newRow = { ...requestedRow, included_in_plan: false }
+    service.enqueue({ data: null, error: null })                                  // no access row
+    service.enqueue({ data: newRow, error: null })                                // upsert
+    service.enqueue({ data: newRow, error: null })                                // summary read: the add-on is not open yet
+    service.enqueue({ data: enabledRow({ included_in_plan: false }), error: null }) // summary read after the add-on opened
+    service.enqueue({ data: null, error: null, count: 0 })                        // sends this month
+    service.enqueue({ data: null, error: null, count: 0 })
+    paysMock.mockResolvedValue(true)
+    addonMock.mockResolvedValue(false)
+    usageRequestMock.mockResolvedValue({ ok: true, data: { request_id: 'r1', created_at: '2026-12-07T10:00:00.000Z', opened: true }, created: true })
+
+    const response = await post()
+    const body = await response.json()
+
+    expect(response.status).toBe(201)
+    // The settings page states the price beside the button, so its order may open the add-on.
+    expect(usageRequestMock).toHaveBeenCalledTimes(1)
+    expect(usageRequestMock.mock.calls[0][2]).toEqual({ kind: 'peppol_addon', message: null })
+    expect(usageAskMock).not.toHaveBeenCalled()
+    expect(body.data.access).toMatchObject({ status: 'enabled', send_enabled: true })
+    expect(body.data).toMatchObject({ plan_required: false, addon_required: false })
+    expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps the order of a company whose add-on did not open with it: said so, support asked to open it', async () => {
     enqueue({ data: { is_sandbox: false }, error: null })
     enqueue({ data: companySettings, error: null })
     const newRow = { ...requestedRow, included_in_plan: false }

@@ -14,13 +14,17 @@ const RequestSchema = z.object({
 })
 
 /**
- * POST /api/billing/usage/requests { kind, message? }: Begär fler. Stores the
- * request and mails support with the company, the requester and the month's
- * usage; an operator opens the charge for the company by hand
- * (lib/usage/consent.ts). 201 with the request id; 409 USAGE_REQUEST_OPEN
- * while an unanswered request for the kind is younger than a day. A kind with
- * no price to open answers 400. Bank payments ask through
- * POST /api/payments/allowance-requests instead.
+ * POST /api/billing/usage/requests { kind, message? }: more of a priced
+ * service than what is included. A company with a payer opens the charge at
+ * once (the screen stated the price; opened: true), and a charge open
+ * already answers the same with nothing written (200). Otherwise the
+ * request is stored and support is mailed with the company, the requester
+ * and the month's usage, and an operator opens the charge by hand
+ * (opened: false; lib/usage/requests.ts). 201 with the request id; 409
+ * USAGE_REQUEST_OPEN while an unanswered request for the kind is younger
+ * than a day. A kind with no price to open answers 400. Bank payments open
+ * through POST /api/payments/allowance-requests instead. Cookie session
+ * only: no agent opens a charge.
  */
 export const POST = withRouteContext(
   'billing.usage.request',
@@ -36,7 +40,7 @@ export const POST = withRouteContext(
     const outcome = await requestMoreUsage(createServiceClient(), { companyId, userId: user.id, email: user.email ?? null, log }, { kind, message })
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
-    return NextResponse.json({ data: outcome.data }, { status: 201 })
+    return NextResponse.json({ data: outcome.data }, { status: outcome.created ? 201 : 200 })
   },
   { requireWrite: true },
 )

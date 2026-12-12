@@ -1,19 +1,23 @@
 /**
  * The charge for use above what a month includes, open for one company
  * (usage_consents). When a company reaches the included amount of a priced
- * kind, the paid action stops; the company asks for more (requests.ts) and an
- * operator opens the charge by writing the company's row at today's price and
- * included amount. It holds, month after month, until an operator closes it
- * (revoked_at). Nothing above the included amount is billed without it.
+ * kind, the paid action stops. A person at a company with a payer opens the
+ * charge with the press that states its price: the company's row is written
+ * at today's price and included amount, accepted by that person
+ * (requests.ts; bank payments under Fler betalningar,
+ * lib/payments/allowance.ts). It holds, month after month, until an operator
+ * closes it (revoked_at). Nothing above the included amount is billed
+ * without it.
+ *
+ * A company without a payer asks instead, and an operator opens the charge
+ * by hand, as for a request that came through a door without a person's own
+ * press:
  *
  *   insert into usage_consents (company_id, kind, unit_price_ore, included, accepted_by)
  *   values ('<company>', '<kind>', <price in öre>, <included>, '<operator user id>');
  *
  * An open row covers the price it was given at or lower: a price raised
- * since needs a new row. Bank payments are the exception to the operator:
- * a company with a payer opens that charge itself under Fler betalningar,
- * at the price the dialog states (lib/payments/allowance.ts). No route
- * opens any other kind, and no agent opens one.
+ * since needs a new row. No agent opens a charge, and no API key does.
  *
  * Imports only the registry, so the payments cap (lib/payments/usage.ts) can
  * read it without a cycle.
@@ -47,19 +51,6 @@ export async function readOpenConsents(db: SupabaseClient, companyId: string): P
   if (error && MISSING_TABLE_CODES.has((error as { code?: string }).code ?? '')) return new Map()
   if (error) throw new Error(`usage_consents read failed: ${error.message}`)
   return new Map(rowsOf(data).map((row) => [row.kind, row]))
-}
-
-/** When the company's charge for a kind was last opened, whether or not it has been closed since; null when it never was. Throws on a failed read. */
-export async function readLastOpenedAt(db: SupabaseClient, companyId: string, kind: UsageKind): Promise<string | null> {
-  const { data, error } = await db
-    .from('usage_consents')
-    .select('accepted_at')
-    .eq('company_id', companyId)
-    .eq('kind', kind)
-    .order('accepted_at', { ascending: false })
-    .limit(1)
-  if (error) throw error
-  return ((data ?? []) as Array<{ accepted_at: string }>)[0]?.accepted_at ?? null
 }
 
 /** Open acceptances for many companies (the monthly statements), by company. */

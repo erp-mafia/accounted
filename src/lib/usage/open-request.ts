@@ -1,7 +1,7 @@
 /**
  * A company's open request for more of a priced kind (usage_requests,
- * requests.ts): asked for and not answered yet. The stop at the included
- * amount says since when it waits (gate.ts), and a second request is refused
+ * requests.ts): asked for by a company without a payer, or through a door
+ * that opens nothing, and not answered yet. A second request is refused
  * while one is younger than a day (requests.ts).
  */
 

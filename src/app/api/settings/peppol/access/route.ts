@@ -12,10 +12,12 @@ import { createServiceClient } from '@/lib/supabase/server'
  * Writes the request row (service role; the browser cannot grant itself
  * anything) and applies the plan rule at once: a paying company whose Peppol
  * is part of its plan, or whose add-on is open, has Peppol when this
- * answers; otherwise the answer says what is still needed (plan_required,
- * addon_required). The
+ * answers. The settings page states the add-on's price beside the button, so
+ * the order of a company with a payer opens the add-on here too (opensAddon)
+ * and Peppol is on when this answers; otherwise the answer says what is
+ * still needed (plan_required, addon_required). The
  * rules live in lib/invoices/peppol-settings-service.ts, shared with the v1
- * operation peppol.request-access.
+ * operation peppol.request-access, which opens no add-on.
  */
 export const POST = withRouteContext(
   'settings.peppol.access.request',
@@ -26,7 +28,7 @@ export const POST = withRouteContext(
     const outcome = await requestPeppolAccessForCompany(
       { supabase, companyId, userId: user.id, log },
       validation.data,
-      { service: createServiceClient() },
+      { service: createServiceClient(), opensAddon: true },
     )
     if (!outcome.ok) return privateNoStore(sessionFailureResponse(outcome, log, requestId))
     if (outcome.dryRun) return privateNoStore(NextResponse.json({ data: outcome.preview }))

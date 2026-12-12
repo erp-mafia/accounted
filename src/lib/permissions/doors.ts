@@ -683,8 +683,9 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     // Bank payment packs charge the company's card: a company decision, and
     // the owner's alone (the handler checks the role).
     'POST /api/billing/payment-packs': SETTINGS,
-    // Asking for more of a priced service than the month includes: any member
-    // who records may ask; the operators open the charge by hand.
+    // More of a priced service than the month includes: any member who
+    // records may press. A company with a payer opens the charge with it, at
+    // the price the screen states; otherwise the operators open it by hand.
     'POST /api/billing/usage/requests': BOOK_RECORD,
     '/api/calendar': BOOK_HOUSE,
     '/api/deadlines': BOOK_HOUSE,

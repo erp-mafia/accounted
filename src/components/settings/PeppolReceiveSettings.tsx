@@ -58,7 +58,7 @@ interface PeppolSettingsPayload {
   access: PeppolAccessView
   /** No Peppol yet and no paid plan: it switches on by itself once the company pays. */
   plan_required: boolean
-  /** No Peppol yet, not part of the plan, and the add-on not open: it switches on once support opens it. */
+  /** No Peppol yet, not part of the plan, and the add-on not open: the order opens it for a company with a payer, else support does. */
   addon_required: boolean
   /** The add-on's price, from the server's price registry. */
   addon: { monthly_ore: number; sends_included_per_month: number; send_price_ore: number }
@@ -87,8 +87,10 @@ function registryText(code: string, locale: UiLocale): string | null {
 /**
  * E-invoicing via Peppol for one company. Peppol is an add-on to the paid
  * plans, except for a company that had it before the add-on existed, where
- * it is part of the plan: a company orders it here, support opens the
- * add-on, and Peppol switches on by itself once the company also pays. The
+ * it is part of the plan: a company orders it here, at the price the row
+ * states. For a company with a payer the order opens the add-on and Peppol
+ * is on at once; otherwise support opens the add-on, and Peppol switches on
+ * by itself once the company also pays. The
  * first row is that access; receiving is the company's own choice, and its
  * switch publishes the company's 0007:orgnr through the Access Point.
  */

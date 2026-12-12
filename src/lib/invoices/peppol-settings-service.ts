@@ -57,7 +57,7 @@ import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { resolveMemberEmail } from '@/lib/notifications/member-email'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { formatOre, USAGE_PRICES } from '@/lib/usage/kinds'
-import { requestMoreUsage } from '@/lib/usage/requests'
+import { askForMoreUsage, requestMoreUsage } from '@/lib/usage/requests'
 import type { CompanySettings } from '@/types'
 
 type ParticipantSettings = Pick<CompanySettings, 'org_number' | 'company_name' | 'vat_number' | 'city' | 'country' | 'entity_type' | 'peppol_gln'>
@@ -110,8 +110,9 @@ export interface PeppolRegistrationStatus {
   plan_required: boolean
   /**
    * The company has no Peppol yet, Peppol is not part of its plan, and the
-   * add-on is not open: it switches on once an operator has opened the add-on
-   * (and the company pays).
+   * add-on is not open: it switches on once the add-on is open (and the
+   * company pays). Its order on the settings page opens it for a company
+   * with a payer; otherwise an operator does.
    */
   addon_required: boolean
   /** What the add-on costs, from the price registry (lib/usage/kinds.ts). */
@@ -344,7 +345,7 @@ export interface PeppolAccessRequestResult {
   created: boolean
   /** The company does not pay: Peppol is switched on by itself once it does. */
   plan_required: boolean
-  /** Peppol is not part of the plan and the add-on is not open: it switches on once an operator opens it. */
+  /** Peppol is not part of the plan and the add-on is still not open: it switches on once an operator opens it. */
   addon_required: boolean
 }
 
@@ -353,10 +354,14 @@ export interface PeppolAccessRequestResult {
  * nobody can grant themselves anything) and the plan rule decides at once
  * (lib/invoices/peppol-plan-rule.ts): a paying company whose Peppol is part
  * of its plan, or whose add-on is open, has Peppol when this returns. A
- * company that needs the add-on keeps its request, the answer says so, and
- * support is mailed to open it (lib/usage/requests.ts, the same request as
- * Begär fler); one that does not pay is told a paid plan is needed, and the
- * person who asked is mailed the same.
+ * company that needs the add-on opens it with the order when the door says
+ * so (opensAddon: the settings page, which states the add-on's price beside
+ * the button) and the company has a payer: the rule is applied again and
+ * Peppol is on when this returns. Through any other door, and without a
+ * payer, it keeps its request, the answer says so, and support is mailed to
+ * open the add-on (lib/usage/requests.ts, the same request as Begär fler).
+ * A company that does not pay is told a paid plan is needed, and the person
+ * who asked is mailed the same.
  *
  * A company that cannot send (no org number, a sole trader without its own
  * GLN, no name) is refused with the eligibility code instead of a request
@@ -366,7 +371,16 @@ export interface PeppolAccessRequestResult {
 export async function requestPeppolAccessForCompany(
   ctx: OperationContext,
   input: PeppolAccessRequestInput,
-  options: DoorOptions & { dryRun?: boolean; requireAdminForReceiving?: boolean } = {},
+  options: DoorOptions & {
+    dryRun?: boolean
+    requireAdminForReceiving?: boolean
+    /**
+     * The order is a person's own press on the page that states the add-on's
+     * price: for a company with a payer it opens the add-on. Left out by the
+     * API and agent doors, which open no charge.
+     */
+    opensAddon?: boolean
+  } = {},
 ): Promise<OperationOutcome<PeppolAccessRequestResult>> {
   const { supabase, companyId, userId, log } = ctx
   const service = options.service ?? supabase
@@ -435,10 +449,15 @@ export async function requestPeppolAccessForCompany(
     // cron applies the rule again within ten minutes.
     if (rule.failed.length > 0) log.error('peppol plan rule failed after a request', { companyId, failed: rule.failed })
 
-    const summary = await getPeppolAccessSummary({ supabase: service, service, companyId })
-    const plan_required = await planRequired(service, companyId, summary)
-    const addon_required = await addonRequired(service, companyId, summary)
-    if (addon_required && result.created) await askToOpenAddon(ctx, service)
+    let summary = await getPeppolAccessSummary({ supabase: service, service, companyId })
+    let plan_required = await planRequired(service, companyId, summary)
+    let addon_required = await addonRequired(service, companyId, summary)
+    if (addon_required && result.created && (await orderAddon(ctx, service, options.opensAddon === true))) {
+      // The add-on opened with the order and the plan rule ran again: answer what the company has now.
+      summary = await getPeppolAccessSummary({ supabase: service, service, companyId })
+      plan_required = await planRequired(service, companyId, summary)
+      addon_required = await addonRequired(service, companyId, summary)
+    }
     if (plan_required && result.created) await mailPlanRequired(ctx, service, company, addon_required)
     return { ok: true, created: result.created, data: { access: summary, created: result.created, plan_required, addon_required } }
   } catch (err) {
@@ -447,19 +466,29 @@ export async function requestPeppolAccessForCompany(
 }
 
 /**
- * Mails support to open the add-on for the company: the usage request every
- * priced kind uses (lib/usage/requests.ts), with the SQL that opens it. The
- * request row is kept, so this is best-effort: an open request from earlier
- * today, or a mail that fails, is logged and the request stands.
+ * Orders the add-on for the company through the usage request every priced
+ * kind uses (lib/usage/requests.ts). With `opens` (a person's own press on
+ * the page that states the price) a company with a payer has the add-on
+ * opened at once, and the plan rule applied with it; true is answered then.
+ * Otherwise support is mailed to open it, with the SQL that does. The
+ * Peppol request row is kept either way, so this is best-effort: an open
+ * request from earlier today, or a mail that fails, is logged and the
+ * request stands.
  */
-async function askToOpenAddon(ctx: OperationContext, service: SupabaseClient): Promise<void> {
+async function orderAddon(ctx: OperationContext, service: SupabaseClient, opens: boolean): Promise<boolean> {
   const { companyId, userId, log } = ctx
   try {
     const email = await resolveMemberEmail(service, companyId, userId)
-    const asked = await requestMoreUsage(service, { companyId, userId, email, log }, { kind: 'peppol_addon', message: null })
-    if (!asked.ok && asked.code !== 'USAGE_REQUEST_OPEN') log.warn('peppol add-on request not sent', { companyId, code: asked.code })
+    const order = opens ? requestMoreUsage : askForMoreUsage
+    const asked = await order(service, { companyId, userId, email, log }, { kind: 'peppol_addon', message: null })
+    if (!asked.ok) {
+      if (asked.code !== 'USAGE_REQUEST_OPEN') log.warn('peppol add-on request not sent', { companyId, code: asked.code })
+      return false
+    }
+    return !asked.dryRun && asked.data.opened === true
   } catch (err) {
     log.warn('peppol add-on request not sent', { companyId, reason: err instanceof Error ? err.message : String(err) })
+    return false
   }
 }
 

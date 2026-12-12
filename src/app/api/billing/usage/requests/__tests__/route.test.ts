@@ -30,7 +30,7 @@ beforeEach(() => {
   state.db = createTableMockSupabase({})
   vi.mocked(requireAuth).mockResolvedValue({ user: user as never, supabase: state.db.supabase as never, error: null })
   requireWriteMock.mockResolvedValue({ ok: true })
-  requestMock.mockResolvedValue({ ok: true, created: true, data: { request_id: 'r-1', created_at: '2026-11-14T10:00:00.000Z' } })
+  requestMock.mockResolvedValue({ ok: true, created: true, data: { request_id: 'r-1', created_at: '2026-11-14T10:00:00.000Z', opened: true } })
 })
 
 describe('POST /api/billing/usage/requests', () => {
@@ -44,7 +44,7 @@ describe('POST /api/billing/usage/requests', () => {
     ['no kind', {}],
     ['an unknown kind', { kind: 'fax' }],
     ['a message that is too long', { kind: 'signing', message: 'x'.repeat(2001) }],
-    ['bank payments, which ask through their own request', { kind: 'bank_payment' }],
+    ['bank payments, which open through their own request', { kind: 'bank_payment' }],
     ['a kind with no charge to open', { kind: 'billo_send' }],
     ['a kind that is only counted', { kind: 'ai_document' }],
   ])('is 400 for %s', async (_name, body) => {
@@ -52,15 +52,37 @@ describe('POST /api/billing/usage/requests', () => {
     expect(requestMock).not.toHaveBeenCalled()
   })
 
-  it('is 201 with the request, from the person who asked', async () => {
-    const { status, body } = await parseJsonResponse(await post({ kind: 'bank_account', message: '  Tre konton till  ' }))
+  it('is 201 with the charge opened, by the person who pressed', async () => {
+    const { status, body } = await parseJsonResponse(await post({ kind: 'bank_account' }))
     expect(status).toBe(201)
-    expect(body).toEqual({ data: { request_id: 'r-1', created_at: '2026-11-14T10:00:00.000Z' } })
+    expect(body).toEqual({ data: { request_id: 'r-1', created_at: '2026-11-14T10:00:00.000Z', opened: true } })
     expect(requestMock).toHaveBeenCalledWith(
       state.db.supabase,
       expect.objectContaining({ companyId: 'company-1', userId: 'user-1', email: 'anna@bygg.se' }),
-      { kind: 'bank_account', message: 'Tre konton till' },
+      { kind: 'bank_account', message: null },
     )
+  })
+
+  it('is 201 with the request stored for a company that cannot open the charge itself, with its message', async () => {
+    requestMock.mockResolvedValue({ ok: true, created: true, data: { request_id: 'r-2', created_at: '2026-11-14T10:00:00.000Z', opened: false } })
+    const { status, body } = await parseJsonResponse(await post({ kind: 'bank_account', message: '  Tre konton till  ' }))
+    expect(status).toBe(201)
+    expect(body).toEqual({ data: { request_id: 'r-2', created_at: '2026-11-14T10:00:00.000Z', opened: false } })
+    expect(requestMock).toHaveBeenCalledWith(state.db.supabase, expect.anything(), { kind: 'bank_account', message: 'Tre konton till' })
+  })
+
+  it('is 200 with nothing written when the charge is open already', async () => {
+    requestMock.mockResolvedValue({ ok: true, data: { request_id: null, created_at: '2026-11-02T08:00:00.000Z', opened: true } })
+    const { status, body } = await parseJsonResponse(await post({ kind: 'signing' }))
+    expect(status).toBe(200)
+    expect(body).toEqual({ data: { request_id: null, created_at: '2026-11-02T08:00:00.000Z', opened: true } })
+  })
+
+  it('is 400 when the kind has no price to open for the company', async () => {
+    requestMock.mockResolvedValue({ ok: false, code: 'VALIDATION_ERROR', details: { field: 'kind', reason: 'not_requestable' } })
+    const { status, body } = await parseJsonResponse<ErrorBody>(await post({ kind: 'signing' }))
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('VALIDATION_ERROR')
   })
 
   it('is 409 USAGE_REQUEST_OPEN while an unanswered request is younger than a day', async () => {
