@@ -1,14 +1,11 @@
 'use client'
 
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { useTranslations } from 'next-intl'
 import { NavLink } from './NavLink'
 import { Button } from '@/components/ui/button'
 import { ArrowUpTrayIcon, ChevronRightIcon, Cog6ToothIcon, PlusIcon, StarIcon } from '@/components/icons'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { Kbd } from '@/components/ui/count-tile'
 import { cn } from '@/lib/utils'
-import { openCommandPalette } from '@/components/common/open-command-palette'
 import { NAV_GROUP_LABEL_CLASS, NAV_ROW_ICON_CLASS, navRowClass } from './nav-row-class'
 
 export interface AreaRow {
@@ -193,9 +190,8 @@ export function AreaSidebar({
     >
       {brand && <div className="flex h-10 flex-shrink-0 items-center px-4 pt-2.5">{brand}</div>}
       <div className="flex-shrink-0 px-2.5 pt-2.5">{companyRow}</div>
-      <div data-ph-unmask className="flex h-11 flex-shrink-0 items-center justify-between pl-4 pr-2.5">
+      <div data-ph-unmask className="flex h-11 flex-shrink-0 items-center pl-4 pr-2.5">
         <h2 className="text-[15px] font-semibold text-strong">{areaLabel}</h2>
-        <PaletteHint />
       </div>
       {create && (
         <div data-ph-unmask className="flex-shrink-0 px-2.5 pb-2">
@@ -285,26 +281,6 @@ function AreaSettingsRow({ label, links }: { label: string; links: { href: strin
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
-  )
-}
-
-/**
- * The quiet key hint beside the area name: it says the shortcut and opens the
- * command palette on a click.
- */
-function PaletteHint() {
-  const t = useTranslations('nav')
-  return (
-    <button
-      type="button"
-      aria-label={t('v3_palette_open')}
-      title={t('v3_palette_open')}
-      onClick={openCommandPalette}
-      className="flex h-6 items-center gap-0.5 rounded-md px-1 transition-colors duration-150 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 pointer-coarse:hidden"
-    >
-      <Kbd>⌘</Kbd>
-      <Kbd>K</Kbd>
-    </button>
   )
 }
 

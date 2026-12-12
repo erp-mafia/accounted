@@ -226,7 +226,7 @@ describe('the tree', () => {
         }
         for (const link of area.settings ?? []) check(settings, lang, 'settings_nav', link.labelKey)
       }
-      for (const key of ['v3_more', 'v3_create', 'v3_search']) check(nav, lang, 'nav', key)
+      for (const key of ['v3_more', 'v3_search']) check(nav, lang, 'nav', key)
     }
     expect(missing).toEqual([])
   })

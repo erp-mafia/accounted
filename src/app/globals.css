@@ -22,13 +22,14 @@
      pinned to the page read (the floating bulk bar, the full-height item
      view). A script cannot parse a calc(), so the assistant panel adds the
      same two lengths (AgentSheet readNavWidth, navWidthFromParts).
-     The rail is as wide as the longest area name needs under its icon and no
-     wider: a 76px label ("Bookkeeping" is 75px and "Inställningar" 72px at
-     12px/500), 4px inside the button and 6px to the rail's edges. The
+     The rail is as wide as the longest area name needs beside its icon and
+     no wider: an 84px label ("Bookkeeping" is 81px and "Inställningar" 78px
+     at 13px/500) after the 16px icon and an 8px gap, 8px inside the row and
+     6px to the rail's edges. The
      sidebar is 220px, and the prototype's 320px from a 1440px window up
      (override below the :root block), where the page keeps more room than
      it has on a 1280px laptop at 220px. */
-  --rail-w: 96px;
+  --rail-w: 136px;
   --side-w: 220px;
   --nav-w: calc(var(--rail-w) + var(--side-w));
   /* Settings: width of the one control column every settings row shares
