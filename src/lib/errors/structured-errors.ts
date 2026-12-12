@@ -697,11 +697,6 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
       tool: 'gnubok_correct_entry',
     },
   },
-  CURRENCY_REVALUATION_ALREADY_EXISTS: {
-    httpStatus: 409,
-    message_sv: 'En valutaomvärdering finns redan för denna period.',
-    message_en: 'Currency revaluation already exists for this period.',
-  },
   INVALID_MAPPING_RESULT: {
     httpStatus: 400,
     message_sv: 'Kontering saknas för transaktionen. Kontrollera bokföringsreglerna.',
@@ -14246,6 +14241,17 @@ const DB_CONFLICTS = {
         'Ställ in nästa fakturanummer på details.first_allowed eller högre, eller ett nytt fakturaprefix, och försök igen.',
       tool: 'gnubok_update_company_settings',
     },
+  },
+  // 20261212140100 (refuse_second_year_currency_revaluation): a fiscal
+  // year's own currency revaluation is posted once. The year-end close and
+  // the v1 and MCP revaluation doors refuse a second one themselves
+  // (CurrencyRevaluationAlreadyExistsError, the same code); any other door
+  // that posts a currency_revaluation draft, such as a draft left behind and
+  // committed from the voucher list, meets the trigger and answers the same.
+  CURRENCY_REVALUATION_ALREADY_EXISTS: {
+    httpStatus: 409,
+    message_sv: 'En valutaomvärdering finns redan för denna period.',
+    message_en: 'Currency revaluation already exists for this period.',
   },
   // 20261210060512 (delete_last_voucher): the verifikat a K3 transition was
   // booked with. Deleted, it took the transition and its split records with
