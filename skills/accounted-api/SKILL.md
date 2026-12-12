@@ -8,7 +8,7 @@ description: >-
   transactions and reconciliation, payroll (lön), VAT/moms and financial
   reports, SIE import/export, documents, webhooks. Covers auth with
   gnubok_sk_ API keys, conventions (dry-run, idempotency, cursor
-  pagination, scopes), and all 529 endpoints.
+  pagination, scopes), and all 530 endpoints.
 ---
 
 <!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. Regenerate with `npm run apiskill:generate`. -->
@@ -225,7 +225,7 @@ call can undo it, e.g. invoice credit).
 
 ## Endpoint index
 
-API version `2026-05-12`, 529 operations. Paths are shown without
+API version `2026-05-12`, 530 operations. Paths are shown without
 their `/api/v1` prefix (full base URL: `https://app.accounted.se/api/v1`).
 
 ### Core (25)
@@ -591,7 +591,7 @@ PATCH /companies/{companyId}/owner-loans/{id} : Update an owner loan: outstandin
 POST /companies/{companyId}/owner-loans/{id}/interest : Record the interest on an owner loan for an inkomstår and the tax withheld: the figures KU20 reports [scope:companies:write risk:low idempotent dry-run reversible]
 ```
 
-### Banking (77)
+### Banking (78)
 
 Full detail: [references/banking.md](references/banking.md)
 
@@ -668,6 +668,7 @@ POST /companies/{companyId}/transactions/batch-categorize : Categorize up to 100
 POST /companies/{companyId}/transactions/bulk-book : Book several SEK bank transactions as one samlingsverifikat, or link them (in SEK or one other currency) to one posted verifikat [scope:transactions:write risk:high idempotent dry-run]
 POST /companies/{companyId}/transactions/ingest : Bulk-ingest transactions (up to 500 per call) [scope:transactions:write risk:medium idempotent dry-run]
 GET /companies/{companyId}/webshop-orders : The order and refund rows synced from the company's webshops, newest first [scope:transactions:read risk:low idempotent]
+PUT /companies/{companyId}/webshop-orders : Send a store's orders and refunds, to be listed and booked like a connected store's [scope:transactions:write risk:low idempotent dry-run]
 GET /companies/{companyId}/webshop-orders/{orderId} : One webshop order row with its line items and the booking the Orders page would prefill [scope:transactions:read risk:low idempotent]
 POST /companies/{companyId}/webshop-orders/{orderId}/book : Book one webshop order or refund with your own lines, linked to the order with its orderunderlag [scope:bookkeeping:write risk:high idempotent dry-run]
 POST /companies/{companyId}/webshop-orders/{orderId}/create-invoice : Create a draft customer invoice from one webshop order, linked to the order [scope:invoices:write risk:low idempotent dry-run reversible]

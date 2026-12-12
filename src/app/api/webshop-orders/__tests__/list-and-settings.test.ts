@@ -764,7 +764,28 @@ describe('GET|PUT /api/webshop-orders/settings', () => {
       expect(upsert).toMatchObject({ platform: 'woocommerce', store_scope: 'a.se', country_account_rules: OSS_RULES })
     })
 
-    it('keeps country rules to Shopify and WooCommerce stores', async () => {
+    it('stores the OSS preset and a payment account for a store that sends its orders over the API', async () => {
+      enqueue({ data: [] }) // chart lookup: none of the preset accounts yet
+      enqueue({ data: { platform: 'api', store_scope: 'exempelbutiken', country_account_rules: OSS_RULES } })
+      const { status } = await parseJsonResponse(
+        await put({
+          platform: 'api',
+          store_scope: 'exempelbutiken',
+          country_account_rules: OSS_RULES,
+          payment_method_account_map: { card: { mode: 'book', account: '1686', voucher_series: 'W' } },
+        }),
+      )
+      expect(status).toBe(200)
+      const upsert = findCall('webshop_store_settings', 'upsert')![0] as Record<string, unknown>
+      expect(upsert).toMatchObject({
+        platform: 'api',
+        store_scope: 'exempelbutiken',
+        country_account_rules: OSS_RULES,
+        payment_method_account_map: { card: { mode: 'book', account: '1686', voucher_series: 'W' } },
+      })
+    })
+
+    it('keeps country rules to Shopify, WooCommerce and api stores', async () => {
       const { status, body } = await parseJsonResponse<{
         error: { details: { problems: Array<{ code: string }> } }
       }>(await put({ platform: 'zettle', store_scope: 'a.se', country_account_rules: OSS_RULES }))

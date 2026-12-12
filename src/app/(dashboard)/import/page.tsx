@@ -121,6 +121,7 @@ const BankFileConfirmStep = dynamic(() => import('@/components/import/BankFileCo
 const BankFileResultStep = dynamic(() => import('@/components/import/BankFileResultStep'), { loading: ImportStepLoading })
 const BankDepositSpecStep = dynamic(() => import('@/components/import/BankDepositSpecStep'), { loading: ImportStepLoading })
 const KustomSettlementImport = dynamic(() => import('@/components/import/KustomSettlementImport'), { loading: ImportStepLoading })
+const ApiOrderStoresPanel = dynamic(() => import('@/components/orders/ApiOrderStoresPanel'), { loading: ImportStepLoading })
 const OpeningBalanceUploadStep = dynamic(() => import('@/components/import/OpeningBalanceUploadStep'), { loading: ImportStepLoading })
 const OpeningBalanceColumnMappingStep = dynamic(() => import('@/components/import/OpeningBalanceColumnMappingStep'), { loading: ImportStepLoading })
 const OpeningBalanceEditStep = dynamic(() => import('@/components/import/OpeningBalanceEditStep'), { loading: ImportStepLoading })
@@ -1724,7 +1725,7 @@ const ZettlePanel = getSettingsPanel('zettle')
 // Import Page with Selection Cards
 // ============================================================
 
-type ImportMode = null | 'psd2' | 'stripe' | 'woocommerce' | 'shopify' | 'zettle' | 'kustom' | 'bank' | 'skattekonto' | 'sie' | 'underlag' | 'csv_data' | 'migration'
+type ImportMode = null | 'psd2' | 'stripe' | 'woocommerce' | 'shopify' | 'zettle' | 'kustom' | 'api' | 'bank' | 'skattekonto' | 'sie' | 'underlag' | 'csv_data' | 'migration'
 
 // Query params the URL sync effect turns into an open mode (and its
 // preselects). "Tillbaka till val" removes them.
@@ -1737,9 +1738,31 @@ type ImportHistoryKind = 'sie' | 'bank' | 'register'
 const WIZARD_MODES: ReadonlySet<ImportMode> = new Set<ImportMode>(['bank', 'skattekonto', 'sie', 'underlag', 'csv_data'])
 
 export default function ImportPage() {
-  const { isSandbox, role } = useCompany()
+  const { isSandbox, role, company } = useCompany()
+  const companyId = company?.id ?? null
   const { canWrite, lockedTitle } = useViewerLock()
   const [mode, setMode] = useState<ImportMode>(null)
+  // A store whose own system sends its orders over the API has no connection
+  // to open, so its row is listed once the company has such an order: there
+  // its accounts per payment method and country are set. A failed read
+  // leaves the row out; /import?mode=api still opens it.
+  const [hasApiOrders, setHasApiOrders] = useState(false)
+  useEffect(() => {
+    if (!companyId) return
+    let cancelled = false
+    createClient()
+      .from('webshop_orders')
+      .select('id')
+      .eq('company_id', companyId)
+      .eq('platform', 'api')
+      .limit(1)
+      .then(({ data }) => {
+        if (!cancelled) setHasApiOrders((data ?? []).length > 0)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [companyId])
   const [initialProvider, setInitialProvider] = useState<string | null>(null)
   const [initialCsvEntity, setInitialCsvEntity] = useState<CsvDataEntity | null>(null)
   // The SIE file previewed when the user left for the manual opening balances
@@ -1775,8 +1798,8 @@ export default function ImportPage() {
     // third-party credentials, so their deep links are ignored in the sandbox.
     // Manual file-import modes (bank file, CSV/Excel, SIE) stay reachable.
     const allowedModes = isSandbox
-      ? ['kustom', 'bank', 'skattekonto', 'sie', 'underlag', 'csv_data']
-      : ['psd2', 'stripe', 'woocommerce', 'shopify', 'zettle', 'kustom', 'bank', 'skattekonto', 'sie', 'underlag', 'csv_data', 'migration']
+      ? ['kustom', 'api', 'bank', 'skattekonto', 'sie', 'underlag', 'csv_data']
+      : ['psd2', 'stripe', 'woocommerce', 'shopify', 'zettle', 'kustom', 'api', 'bank', 'skattekonto', 'sie', 'underlag', 'csv_data', 'migration']
     // A read-only member gets no import wizard from a deep link.
     if (!canWrite) {
       // stays on the choices
@@ -2006,6 +2029,17 @@ export default function ImportPage() {
                   lockTitle={lockedTitle}
                   onClick={() => setMode('kustom')}
                 />
+                {/* Settings, not a connection: the orders arrive in API calls. */}
+                {hasApiOrders && (
+                  <ImportRow
+                    title={t('api_orders_title')}
+                    action={tCommon('open')}
+                    sub={t('api_orders_description')}
+                    disabled={!canWrite}
+                    lockTitle={lockedTitle}
+                    onClick={() => setMode('api')}
+                  />
+                )}
                 {hasMigrationExtension && (
                   <ImportRow
                     title={t('migration_title')}
@@ -2210,6 +2244,7 @@ export default function ImportPage() {
         )
       )}
       {mode === 'kustom' && <KustomSettlementImport />}
+      {mode === 'api' && <ApiOrderStoresPanel />}
       {mode === 'bank' && <BankFileImportWizard onBack={backToChoices} />}
       {mode === 'skattekonto' && <SkattekontoImportWizard onBack={backToChoices} />}
       {/* The CSV/Excel wizard opens on "Ingående balanser" by default, which is

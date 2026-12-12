@@ -3146,7 +3146,7 @@ export const BookTransactionSchema = z
 
 // ── Webshop orders (Orders page) ──────────────────────────────
 
-export const WebshopPlatformSchema = z.enum(['woocommerce', 'shopify', 'zettle', 'kustom'])
+export const WebshopPlatformSchema = z.enum(['woocommerce', 'shopify', 'zettle', 'kustom', 'api'])
 
 export const WebshopOrdersListQuerySchema = z.object({
   platform: WebshopPlatformSchema.optional(),

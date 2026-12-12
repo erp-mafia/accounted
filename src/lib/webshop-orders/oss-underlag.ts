@@ -296,10 +296,10 @@ export interface OssClassifyInput {
    */
   linkedEntryDates: ReadonlyMap<string, string>
   /**
-   * Shopify and WooCommerce rows to another EU country paid (or ordered) in
-   * the quarter, booked or not, for the warnings about orders missing from
-   * the underlag: rows that carry the country the sale is taxed in
-   * (carriesTaxedCountry).
+   * Shopify, WooCommerce and api rows to another EU country paid (or
+   * ordered) in the quarter, booked or not, for the warnings about orders
+   * missing from the underlag: rows that carry the country the sale is taxed
+   * in (carriesTaxedCountry).
    */
   quarterOrders: readonly OssOrder[]
   /**
@@ -1301,9 +1301,10 @@ async function loadParentBookingDates(
 
 /**
  * Rows to another EU country paid in the quarter (ordered, when unpaid), for
- * the warnings: the Shopify and WooCommerce rows that carry the country the
- * sale is taxed in (carriesTaxedCountry). A WooCommerce row synced before the
- * sync read the shipping address holds the billing country and is left out.
+ * the warnings: the Shopify, WooCommerce and api rows that carry the country
+ * the sale is taxed in (carriesTaxedCountry). A WooCommerce row synced before
+ * the sync read the shipping address holds the billing country and is left
+ * out.
  */
 async function loadQuarterOrders(supabase: SupabaseClient, companyId: string, start: string, end: string): Promise<OssOrder[]> {
   type QuarterOrder = OssOrder & Pick<WebshopOrder, 'customer_country_taxed'>

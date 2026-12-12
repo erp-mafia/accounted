@@ -22,8 +22,12 @@ export const maxDuration = 300
 
 const MAX_BYTES = 10 * 1024 * 1024
 
-/** The shop feeds a Kustom Checkout sale can also arrive through. */
-const SHOP_FEEDS = ['woocommerce', 'shopify']
+/**
+ * The shop feeds a Kustom Checkout sale can also arrive through: the
+ * WooCommerce and Shopify syncs, and the orders a shop's own system sends
+ * over the API (platform api).
+ */
+const SHOP_FEEDS = ['woocommerce', 'shopify', 'api']
 
 /** Order numbers per lookup: a short IN list, far below PostgREST's 1,000-row cap. */
 const LOOKUP_CHUNK = 100
@@ -41,9 +45,9 @@ const LOOKUP_CHUNK = 100
  * verifikat: the bank net, Kustom's fees and the clearing account gross.
  * Answers with the payouts as the report states them, in file order.
  *
- * A sale the shop's own feed (WooCommerce, Shopify) already has, by order
- * number, is held rather than imported bookable: booking both would double
- * the revenue and the VAT.
+ * A sale the shop's own feed (WooCommerce, Shopify, the API) already has, by
+ * order number, is held rather than imported bookable: booking both would
+ * double the revenue and the VAT.
  *
  * Inserts into webshop_orders are service-role only (no member INSERT policy,
  * 20260811073315); the write is scoped to the caller's active company, which

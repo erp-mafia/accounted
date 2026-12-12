@@ -811,6 +811,9 @@ const POS_AND_WEBSHOP: PackageDoors = {
     'op:pos-sales.update-settings',
     'op:webshop-orders.book',
     'op:webshop-orders.book-day',
+    // Orders a store's own system sends open no connection, as the Kustom
+    // report above: the feed of a store that already sends keeps arriving.
+    'op:webshop-orders.import',
   ],
 }
 /** Every switchable package's doors. */
