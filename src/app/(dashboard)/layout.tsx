@@ -55,8 +55,9 @@ import { INVITE_COOKIE_NAME } from '@/lib/auth/consume-invite-cookie'
 import { resolveBrandsForTeams } from '@/lib/branding/team-brands'
 import { isNoCompanyDashboardPath } from '@/lib/company/no-company-routes'
 import { fetchCompanySettingsNames } from '@/lib/company/settings-names'
-import { mayHaveBankIdEngagements } from '@/lib/company-lookup/engagements'
-import { storedEngagements } from '@/lib/company-lookup/own-engagements'
+import { addableEngagements, mayHaveBankIdEngagements, toOfferedCompanies } from '@/lib/company-lookup/engagements'
+import { ownEngagementRoles, storedEngagements } from '@/lib/company-lookup/own-engagements'
+import { ownPersonalNumberHash } from '@/lib/company-lookup/own-firm'
 import { addCompanyHref } from '@/components/settings/company-deletion'
 import {
   partitionCompaniesByHomeDomain,
@@ -189,10 +190,15 @@ export default async function DashboardLayout({
     // Its own reads, so a failure never touches the ones above.
     readAcceptanceState(supabase, user.id),
     // The BankID engagements behind "Lägg till företag" (addCompanyHref
-    // below). Read only for an account that has been through BankID, the
-    // only way the row gets written: nobody else pays for the request.
+    // below) and the person's other companies the switcher names, with the
+    // BankID link the own-firm rule needs. Read only for an account that has
+    // been through BankID, the only way the row gets written: nobody else
+    // pays for the request.
     mayHaveBankIdEngagements(user.app_metadata)
-      ? storedEngagements(createServiceClient(), user.id)
+      ? (() => {
+          const service = createServiceClient()
+          return Promise.all([storedEngagements(service, user.id), ownPersonalNumberHash(service, user.id)])
+        })()
       : null,
   ])
 
@@ -200,12 +206,19 @@ export default async function DashboardLayout({
   // into the journey when the BankID picker would be empty, instead of via
   // /select-company's redirect. A failed read keeps the picker door, which
   // decides for itself.
+  const memberOrgNumbers = (allMemberships ?? []).map((m) => {
+    const c = m.companies as { org_number?: string | null; archived_at?: string | null } | null
+    return c && !c.archived_at ? c.org_number : null
+  })
+  const [storedRoles, ownHash] = bankIdEnrichment ?? [null, null]
   const companyAddHref = addCompanyHref(
-    bankIdEnrichment === null ? null : bankIdEnrichment.error ? undefined : (bankIdEnrichment.data?.company_roles ?? null),
-    (allMemberships ?? []).map((m) => {
-      const c = m.companies as { org_number?: string | null; archived_at?: string | null } | null
-      return c && !c.archived_at ? c.org_number : null
-    }),
+    storedRoles === null ? null : storedRoles.error ? undefined : (storedRoles.data?.company_roles ?? null),
+    memberOrgNumbers,
+  )
+  // The person's other companies, as the picker would list them: named in
+  // the switcher and on the books journey's Klart step.
+  const offeredCompanies = toOfferedCompanies(
+    addableEngagements(ownEngagementRoles(storedRoles?.data?.company_roles, ownHash), memberOrgNumbers),
   )
 
   // The person's favourite menu rows (ui_state.nav_favorites), handed to the
@@ -317,6 +330,7 @@ export default async function DashboardLayout({
           entitlementState: 'none' as const,
           trialExpiredAt: null,
           addCompanyHref: companyAddHref,
+          offeredCompanies,
         }}
       >
         <SessionTimeoutController />
@@ -503,6 +517,7 @@ export default async function DashboardLayout({
       entitlementState: 'none' as const,
       trialExpiredAt: null,
       addCompanyHref: companyAddHref,
+      offeredCompanies,
     }
 
     return (
@@ -712,6 +727,7 @@ export default async function DashboardLayout({
     trialExpiredAt: entitlements.trialExpiredAt,
     lockedCompanyIds: [...dormantCompanyIds],
     addCompanyHref: companyAddHref,
+    offeredCompanies,
     // The AI assistant in the support dialog: for the companies it is
     // switched on for, where an AI backend is configured. It reads the whole
     // company, so never for the invoicing-only role, and never in the sandbox.

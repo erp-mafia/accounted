@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest'
-import { addableEngagements, isCeasedCompanyStatus, mayHaveBankIdEngagements } from '../engagements'
+import {
+  addableEngagements,
+  engagementPositionLabel,
+  isCeasedCompanyStatus,
+  mayHaveBankIdEngagements,
+  pickEngagementHref,
+  toOfferedCompanies,
+} from '../engagements'
 import type { EnrichmentCompanyRole } from '../types'
 
 // Synthetic identifiers only: the Volvo org number used across the test
@@ -160,5 +167,37 @@ describe('mayHaveBankIdEngagements', () => {
     expect(mayHaveBankIdEngagements({})).toBe(false)
     expect(mayHaveBankIdEngagements(null)).toBe(false)
     expect(mayHaveBankIdEngagements(undefined)).toBe(false)
+  })
+})
+
+describe('engagementPositionLabel', () => {
+  it("reads the register's descriptions as one line", () => {
+    expect(engagementPositionLabel(role({ positionDescriptions: ['Styrelseledamot', 'Verkställande direktör'] }))).toBe(
+      'Styrelseledamot · Verkställande direktör',
+    )
+  })
+
+  it('falls back to the position codes, then to nothing', () => {
+    expect(engagementPositionLabel(role({ positionDescriptions: [] }))).toBe('boardMember')
+    expect(engagementPositionLabel(role({ positionDescriptions: ['', ''], positionTypes: [] }))).toBe('')
+  })
+})
+
+describe('pickEngagementHref', () => {
+  it("opens the journey prefilled for the engagement's company", () => {
+    expect(pickEngagementHref(7243280)).toBe('/onboarding?pick=7243280')
+  })
+})
+
+describe('toOfferedCompanies', () => {
+  it('keeps what a row shows and picks by, never the registration number', () => {
+    const [offered] = toOfferedCompanies(addableEngagements([role({ companyRegistrationNumber: `19${OWN_PNR}0001` })], []))
+    expect(offered).toEqual({
+      companyId: 1,
+      legalName: 'Exempel AB',
+      positionTypes: ['boardMember'],
+      positionDescriptions: ['Styrelseledamot'],
+    })
+    expect(JSON.stringify(offered)).not.toContain(OWN_PNR)
   })
 })

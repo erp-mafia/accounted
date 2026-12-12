@@ -11912,6 +11912,8 @@
     "freshness_unavailable": "Could not check how current these figures are."
   },
   "company_switcher": {
+    "your_other_companies": "Your other companies",
+    "add_named": "Add {name}",
     "company_label": "Company",
     "default_company_name": "My business",
     "choose_company": "Select company",
@@ -18849,6 +18851,11 @@
     "stat_vouchers": "Vouchers",
     "stat_counted_on_fetch": "counted when the years are fetched",
     "done_sub": "Nice work. The onboarding is done.",
+    "others_eyebrow": "From your BankID",
+    "others_title": "You have roles in {count, plural, one {one more company} other {# more companies}}",
+    "others_add": "Add",
+    "others_add_named": "Add {name}",
+    "others_all": "Show all {count}",
     "ai_handoff_failed": "Your to-do list could not be loaded. Try again or continue to the app.",
     "ai_handoff_retry": "Try again",
     "exit_failed": "Onboarding could not be completed. Click Continue again to open the app.",

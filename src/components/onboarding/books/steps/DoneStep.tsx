@@ -17,6 +17,7 @@ import { InkText } from '@/components/onboarding/journey/ink'
 import { Confetti } from '../ui/Confetti'
 import { AgentChips } from '../ui/AgentChips'
 import { FactsImport } from '../ui/FactsImport'
+import { OtherCompanies } from '../ui/OtherCompanies'
 import { useAiConnection } from '../ui/use-ai-connection'
 import type { BooksCtx } from '../context'
 import { Button } from '@/components/ui/button'
@@ -45,7 +46,7 @@ export function DoneStep({ ctx, onLeave, leaving }: {
 }) {
   const t = useTranslations('books')
   const d = useTranslations('dashboard')
-  const { company } = useCompany()
+  const { company, offeredCompanies = [] } = useCompany()
   const { appName } = useBranding()
   const { formatDateLong } = useFormat()
   const { findings, state } = ctx
@@ -113,6 +114,11 @@ export function DoneStep({ ctx, onLeave, leaving }: {
           ))}
         </dl>
       </div>
+
+      {/* The person's other companies from their BankID, each one a pick into its own journey. */}
+      {offeredCompanies.length > 0 && (
+        <OtherCompanies companies={offeredCompanies} disabled={leaving} onPick={(href) => onLeave('done', href)} />
+      )}
 
       {!sourcesFlow && (
         <>

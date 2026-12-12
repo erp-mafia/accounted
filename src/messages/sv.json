@@ -11912,6 +11912,8 @@
     "freshness_unavailable": "Det gick inte att kontrollera hur aktuella siffrorna är."
   },
   "company_switcher": {
+    "your_other_companies": "Dina andra företag",
+    "add_named": "Lägg till {name}",
     "company_label": "Företag",
     "default_company_name": "Min verksamhet",
     "choose_company": "Välj bolag",
@@ -18849,6 +18851,11 @@
     "stat_vouchers": "Verifikat",
     "stat_counted_on_fetch": "räknas när åren hämtas",
     "done_sub": "Snyggt jobbat. Onboardingen är klar.",
+    "others_eyebrow": "Från ditt BankID",
+    "others_title": "Du har roller i {count, plural, one {ett företag till} other {# företag till}}",
+    "others_add": "Lägg till",
+    "others_add_named": "Lägg till {name}",
+    "others_all": "Visa alla {count}",
     "ai_handoff_failed": "Att göra kunde inte hämtas. Försök igen eller fortsätt till appen.",
     "ai_handoff_retry": "Försök igen",
     "exit_failed": "Onboardingen kunde inte avslutas. Klicka på Fortsätt igen för att öppna appen.",

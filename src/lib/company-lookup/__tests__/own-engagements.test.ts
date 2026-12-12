@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { describe, expect, it } from 'vitest'
 import { hashPersonalNumber } from '@/lib/auth/bankid'
 import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
-import { readOwnEngagements } from '../own-engagements'
+import { ownEngagementRoles, readOwnEngagements } from '../own-engagements'
 
 // Published test numbers, in TIC's shape for an enskild firma.
 const OWN_NUMBER = '199001012385'
@@ -63,5 +63,20 @@ describe('readOwnEngagements', () => {
       bankid_identities: { data: null },
     })
     await expect(readOwnEngagements(supabase as unknown as SupabaseClient, 'a')).resolves.toEqual(none)
+  })
+})
+
+describe('ownEngagementRoles', () => {
+  const ownHash = hashPersonalNumber(OWN_NUMBER)
+  const ids = (roles: { companyId: number }[]) => roles.map((role) => role.companyId)
+
+  it('follows the own-firm rule on the stored roles', () => {
+    expect(ids(ownEngagementRoles([company, soleTrader(222, OWN_FIRM), soleTrader(333, OTHER_FIRM)], ownHash))).toEqual([111, 222])
+  })
+
+  it('gives none without a BankID link, or when the stored value is not a list', () => {
+    expect(ownEngagementRoles([company], null)).toEqual([])
+    expect(ownEngagementRoles(null, ownHash)).toEqual([])
+    expect(ownEngagementRoles({ companyId: 111 }, ownHash)).toEqual([])
   })
 })
