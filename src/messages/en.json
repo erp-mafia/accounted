@@ -10609,7 +10609,9 @@
     "strike_done": "The link is struck and {voucher} has a copy.",
     "strike_failed": "The link could not be struck.",
     "download_failed": "Could not open the document",
-    "load_failed": "Could not load the documents"
+    "load_failed": "Could not load the documents",
+    "show_preview": "Show preview",
+    "hide_preview": "Hide preview"
   },
   "journal_status": {
     "status_draft": "Draft",
@@ -10749,6 +10751,10 @@
     "review_shown": "Reviewed before it was booked"
   },
   "journal_detail": {
+    "refresh_failed": "The voucher could not be refreshed. The last retrieved data is shown.",
+    "dimension_edit": "Edit dimensions",
+    "dimension_edit_hint": "Edit dimensions (affects internal reporting only)",
+    "corrected_label": "Corrected",
     "owned_by_field": "Belongs to",
     "owner_name_invoice": "Invoice",
     "owner_name_credit_note": "Credit note",
@@ -10881,6 +10887,7 @@
     "currency_original_amount": "Original amount",
     "lines_title": "Entry lines",
     "history_title": "Correction history",
+    "history_unavailable": "The correction history could not be read. Correcting and reversing wait until it can.",
     "read_only_tooltip": "You have read-only access to this company",
     "toast_posted_title": "Journal entry posted",
     "toast_posted_description": "Journal entry {voucher} has been posted.",

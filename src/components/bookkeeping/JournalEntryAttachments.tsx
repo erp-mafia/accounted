@@ -43,6 +43,7 @@ import { useBranding } from '@/lib/branding/brand-context'
 import { DOCUMENT_UPLOAD_ACCEPT } from '@/lib/documents/upload-types'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { panelDocument } from '@/components/bookkeeping/underlag-panel'
+import type { UnderlagReference } from '@/lib/core/bookkeeping/journal-entry-references'
 
 // "Fel verifikation": a dialog, mounted (and its code loaded) when an
 // underlag's link is first struck.
@@ -87,9 +88,16 @@ interface StrikeRecord {
 
 interface JournalEntryAttachmentsProps {
   journalEntryId: string
+  references?: UnderlagReference[]
+  referencesState?: 'loading' | 'error' | 'ready'
   onCountChange?: (count: number) => void
   /** The underlag are read (or could not be): how tall the list is, is now known. */
   onRead?: () => void
+  /**
+   * An upload landed: the parent that supplies `references` reads them again, so the voucher's
+   * links and this list come from the same answer (a reference read that failed may answer now).
+   */
+  onReferencesStale?: () => void
   /**
    * 'section': embedded under a DetailSection kicker that already names the
    * group and states the empty case (the supplier invoice page). Drops the own
@@ -128,8 +136,11 @@ function formatFileSize(bytes: number): string {
 
 export default function JournalEntryAttachments({
   journalEntryId,
+  references,
+  referencesState = 'ready',
   onCountChange,
   onRead,
+  onReferencesStale,
   variant = 'default',
 }: JournalEntryAttachmentsProps) {
   const panel = variant === 'panel'
@@ -193,9 +204,11 @@ export default function JournalEntryAttachments({
     const seq = ++refreshSeqRef.current
     const latest = () => mountedRef.current && seq === refreshSeqRef.current
     try {
-      const [documentsRes, referencesRes] = await Promise.all([
+      const [documentsRes, referencesData] = await Promise.all([
         fetch(`/api/documents?journal_entry_id=${journalEntryId}&current_only=true`),
-        fetch(`/api/bookkeeping/journal-entries/${journalEntryId}/references`),
+        references !== undefined ? Promise.resolve(references) :
+          fetch(`/api/bookkeeping/journal-entries/${journalEntryId}/references`)
+            .then(async response => response.ok ? (await response.json()).data?.references ?? [] : []),
       ])
       if (!documentsRes.ok) {
         if (latest()) setLoadFailed(true)
@@ -206,10 +219,9 @@ export default function JournalEntryAttachments({
       const directIds = new Set(direct.map((document) => document.id))
 
       let referenced: DocumentRecord[] = []
-      if (referencesRes.ok) {
-        const { data: referenceData } = await referencesRes.json()
+      if (referencesData) {
         const documentIds = Array.from(new Set<string>(
-          (referenceData?.references || [])
+          referencesData
             .map((reference: { document_id?: string }) => reference.document_id)
             .filter((documentId: string | undefined): documentId is string => (
               Boolean(documentId) && !directIds.has(documentId as string)
@@ -260,11 +272,27 @@ export default function JournalEntryAttachments({
     } catch {
       if (latest()) setLoadFailed(true)
     } finally {
-      setLoading(false)
-      // A read a newer one replaced says nothing about the list on screen.
-      if (latest()) onReadRef.current?.()
+      // A read a newer one replaced says nothing about the list on screen,
+      // and must not end the newer read's loading state either.
+      if (latest()) {
+        setLoading(false)
+        onReadRef.current?.()
+      }
     }
-  }, [journalEntryId])
+  }, [journalEntryId, references])
+
+  // The committed callback, for completions that outlive the render that started them (a
+  // detach, a replacement, a strike or an inbox link): written after commit, never during a
+  // render React may discard.
+  const fetchDocumentsRef = useRef(fetchDocuments)
+  useEffect(() => {
+    fetchDocumentsRef.current = fetchDocuments
+  }, [fetchDocuments])
+  const refreshLatest = useCallback(() => fetchDocumentsRef.current(), [])
+  const onReferencesStaleRef = useRef(onReferencesStale)
+  useEffect(() => {
+    onReferencesStaleRef.current = onReferencesStale
+  }, [onReferencesStale])
 
   useEffect(() => {
     fetchDocuments()
@@ -276,6 +304,7 @@ export default function JournalEntryAttachments({
     const hasUploaded = uploadFiles.some((f) => f.status === 'uploaded')
     if (allDone && hasUploaded) {
       fetchDocuments()
+      onReferencesStaleRef.current?.()
       setUploadFiles([])
       setShowUpload(false)
     }
@@ -344,7 +373,7 @@ export default function JournalEntryAttachments({
           variant: 'destructive',
         })
       } else {
-        await fetchDocuments()
+        await fetchDocumentsRef.current()
         setBlockedDoc(null)
       }
     } catch {
@@ -383,7 +412,7 @@ export default function JournalEntryAttachments({
           variant: 'destructive',
         })
       } else {
-        await fetchDocuments()
+        await fetchDocumentsRef.current()
         setBlockedDoc(null)
       }
     } catch {
@@ -472,6 +501,8 @@ export default function JournalEntryAttachments({
 
       {loadFailed && documents.length === 0 ? (
         <LoadError title={t('load_failed')} onRetry={() => void fetchDocuments()} />
+      ) : documents.length === 0 && referencesState !== 'ready' ? (
+        referencesState === 'loading' ? <LateReveal aria-label={t('loading')}><Skeleton className="h-8 w-full" /></LateReveal> : null
       ) : documents.length === 0 && !showUpload ? (
         !embedded && (
           <p className="text-sm text-muted-foreground py-1">
@@ -548,6 +579,8 @@ export default function JournalEntryAttachments({
                           <DocumentTextIcon className="h-4 w-4 text-muted-foreground shrink-0" />
                         )
                       )}
+                      {/* The accessible name is the action plus the visible file name; no attribute carries the name (replay records attributes as-is). */}
+                      <span className="sr-only">{t(isExpanded ? 'hide_preview' : 'show_preview')}: </span>
                       <span className={cn('truncate flex-1', struck && 'line-through text-muted-foreground')}>{doc.file_name}</span>
                     </button>
                   ) : (
@@ -754,7 +787,7 @@ export default function JournalEntryAttachments({
           onClose={() => setStrikeDoc(null)}
           document={strikeDoc}
           journalEntryId={journalEntryId}
-          onStruck={() => void fetchDocuments()}
+          onStruck={() => void refreshLatest()}
         />
       )}
 
@@ -763,7 +796,7 @@ export default function JournalEntryAttachments({
           open={showInboxPicker}
           onClose={() => setShowInboxPicker(false)}
           journalEntryId={journalEntryId}
-          onLinked={fetchDocuments}
+          onLinked={refreshLatest}
         />
       )}
     </div>

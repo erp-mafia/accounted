@@ -251,21 +251,24 @@ export async function getJournalEntryUnderlagReferences(
   // another company) yields no reference rather than a dead link.
   let salaryRun: UnderlagReference | null = null
 
-  const { data: entryRow } = await supabase
+  // A failed read rejects (the caller then offers a retry); only a read that finds no row means none.
+  const { data: entryRow, error: entryError } = await supabase
     .from('journal_entries')
     .select('source_type, source_id')
     .eq('company_id', companyId)
     .eq('id', journalEntryId)
     .maybeSingle()
+  if (entryError) throw new Error(entryError.message)
 
   const entrySource = entryRow as { source_type?: string | null; source_id?: string | null } | null
   if (entrySource?.source_type === SALARY_RUN_ENTRY_TYPE && entrySource.source_id) {
-    const { data: runRow } = await supabase
+    const { data: runRow, error: runError } = await supabase
       .from('salary_runs')
       .select('id, period_year, period_month')
       .eq('company_id', companyId)
       .eq('id', entrySource.source_id)
       .maybeSingle()
+    if (runError) throw new Error(runError.message)
 
     const run = runRow as { id: string; period_year: number; period_month: number } | null
     if (run) {
