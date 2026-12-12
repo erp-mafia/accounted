@@ -33,6 +33,9 @@ import { insertFiscalPeriod, seedCompany } from './fixtures'
  *     the committed items keep;
  *   - a committed transition keeps its year and relief; its note facts stay
  *     editable; it cannot be deleted;
+ *   - a transition opened again by a storno takes the 35.27 relief, and the
+ *     write that turns it on clears the opening deferred tax it booked
+ *     (migration 20261212150100);
  *   - the transition year must be reported under K3 by its own framework
  *     row, not the company's latest framework: a K2 year is refused at the
  *     start and at the commit.
@@ -430,6 +433,43 @@ describe('commit_k3_transition', () => {
 
     await getPool().query(`UPDATE public.k3_transitions SET deferred_tax_relief = true WHERE id = $1`, [transitionId])
     await expect(commit(seed, null, 20_600, 0, [buildingItem(20_600)])).rejects.toMatchObject({ code: '23514' })
+    await expect(commit(seed, null, 0, 0, [])).resolves.toBeDefined()
+  })
+
+  it('takes the 35.27 relief after a storno, clearing the opening deferred tax it booked in the same write', async () => {
+    const seed = await company()
+    const transitionId = await startTransition(seed)
+    const entryId = await insertDraft(seed, [
+      ['2091', 20_600, 0],
+      ['2240', 0, 20_600],
+    ])
+    await commit(seed, entryId, 20_600, 20_600, [buildingItem(20_600)])
+    await storno(seed, entryId)
+    const row = async () =>
+      (
+        await getPool().query(
+          `SELECT deferred_tax_relief, opening_deferred_tax, deferred_tax_items, journal_entry_id FROM public.k3_transitions WHERE id = $1`,
+          [transitionId],
+        )
+      ).rows[0]
+
+    // The two columns are still the commit's alone, and another save leaves them.
+    await expect(
+      getPool().query(`UPDATE public.k3_transitions SET opening_deferred_tax = 0, deferred_tax_items = '[]' WHERE id = $1`, [transitionId]),
+    ).rejects.toMatchObject({ code: '23514' })
+    await getPool().query(`UPDATE public.k3_transitions SET changed_principles = 'Komponentavskrivning (K3 17.4)' WHERE id = $1`, [transitionId])
+    expect(Number((await row()).opening_deferred_tax)).toBe(20_600)
+
+    // The save as the card makes it: every field, the relief turned on.
+    await getPool().query(
+      `UPDATE public.k3_transitions SET deferred_tax_relief = true, relief_rules = '{}', changed_principles = '' WHERE id = $1`,
+      [transitionId],
+    )
+    const cleared = await row()
+    expect(cleared).toMatchObject({ deferred_tax_relief: true, deferred_tax_items: [], journal_entry_id: entryId })
+    expect(Number(cleared.opening_deferred_tax)).toBe(0)
+
+    // Committed again under the relief, with nothing to book.
     await expect(commit(seed, null, 0, 0, [])).resolves.toBeDefined()
   })
 
