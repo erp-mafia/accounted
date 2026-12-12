@@ -311,6 +311,80 @@ describe('importProviderDocuments', () => {
     expect(mockRecordDocumentArrival).not.toHaveBeenCalled()
   })
 
+  describe('a Bokio upload an earlier run recorded against its file', () => {
+    const ARCHIVED = { id: 'earlier-doc', sha256_hash: 'sha-PDFBYTES', journal_entry_id: 'je-1', upload_source: 'api' }
+    const rateLimited = () => new BokioApiError('Bokio API error: 429 Too Many Requests', 429, '')
+
+    function wireRecorded(opts: { existing?: ExistingAttachment[]; periods?: PeriodFixture[] } = {}) {
+      mockFetchUploads.mockResolvedValue([UPLOAD] as never)
+      mockFetchVoucherIndex.mockResolvedValue(new Map([['bokio-je-1', VOUCHER_REF]]))
+      mockDownload.mockResolvedValue({ bytes: bytesOf('PDFBYTES'), contentType: 'application/pdf' })
+      mockArchivedForOwnEntry.mockResolvedValue(true)
+      return rangeMockSupabase({
+        fiscal_periods: opts.periods ?? PERIODS,
+        journal_entries: GNUBOK_VOUCHERS,
+        document_attachments: opts.existing ?? [ARCHIVED],
+        migration_source_records: [{ id: 'record-1', source_id: 'up-1', target_id: 'earlier-doc' }],
+      })
+    }
+
+    it('is already there on a re-run while Bokio rate-limits downloads, not a file that could not be fetched', async () => {
+      const supabase = wireRecorded()
+      mockDownload.mockRejectedValue(rateLimited())
+
+      const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+      expect(result).toMatchObject({ scanned: 1, linked: 0, skipped: 1, failed: 0, failedSamples: [] })
+      expect(mockDownload).not.toHaveBeenCalled()
+      expect(mockUpload).not.toHaveBeenCalled()
+      // Still told to the database: a supplier invoice that came in since
+      // gets its document from the same record.
+      expect(supabase.rpc).toHaveBeenCalledWith('record_bokio_upload', {
+        p_company_id: COMPANY, p_consent_id: 'c1', p_upload_id: 'up-1', p_document_id: 'earlier-doc',
+      })
+    })
+
+    it('counts as already there in the dry run, not as a file to fetch', async () => {
+      const supabase = wireRecorded()
+
+      const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1', dryRun: true })
+
+      expect(result).toMatchObject({ scanned: 1, linked: 0, skipped: 1 })
+      expect(supabase.rpc).not.toHaveBeenCalled()
+    })
+
+    it('is already there in a year locked since, without a download', async () => {
+      const supabase = wireRecorded({ periods: [{ ...PERIODS[0], is_closed: true }] })
+      mockDownload.mockRejectedValue(rateLimited())
+
+      const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+      expect(result).toMatchObject({ skipped: 1, locked: 0, failed: 0 })
+      expect(mockDownload).not.toHaveBeenCalled()
+    })
+
+    it('is fetched when the recorded file sits on another verifikat', async () => {
+      const supabase = wireRecorded({ existing: [{ ...ARCHIVED, journal_entry_id: 'je-other' }] })
+
+      const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+      expect(result).toMatchObject({ linked: 1, skipped: 0, failed: 0 })
+      expect(mockUpload.mock.calls[0][4]).toMatchObject({ journal_entry_id: 'je-1' })
+    })
+
+    it('is fetched when the recorded file is gone, and a failed download still counts as failed', async () => {
+      const supabase = wireRecorded({ existing: [] })
+      mockDownload.mockRejectedValue(rateLimited())
+
+      const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+      expect(result).toMatchObject({ linked: 0, skipped: 0, failed: 1 })
+      expect(result.failedSamples).toEqual([
+        { uploadId: 'up-1', kind: 'voucher', label: 'V33', date: '2021-03-01', journalEntryId: 'je-1' },
+      ])
+    })
+  })
+
   it('still archives content already attached to a DIFFERENT verifikat (same contract, several vouchers)', async () => {
     const supabase = wireBokio({
       existingAttachments: [{ id: 'existing-doc', sha256_hash: 'sha-PDFBYTES', journal_entry_id: 'je-other' }],
