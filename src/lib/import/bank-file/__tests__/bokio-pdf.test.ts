@@ -157,6 +157,11 @@ describe('the bokio text format', () => {
     expect(bokioFormat.parse(text('2026-11-24;2026-11-24;Test;;100')).issues).toHaveLength(1)
   })
 
+  it('keeps a row with a blank saldo without inventing a zero balance', () => {
+    expect(bokioFormat.parse(text('2026-11-24;2026-11-24;Test;100;')).transactions.map((t) => t.balance)).toEqual([null])
+    expect(bokioFormat.parse(text('2026-11-24;2026-11-24;Test;100;0')).transactions.map((t) => t.balance)).toEqual([0])
+  })
+
   it('still reads an explicit zero amount', () => {
     expect(bokioFormat.parse(text('2026-11-24;2026-11-24;Test;0;100')).transactions.map((t) => t.amount)).toEqual([0])
   })
