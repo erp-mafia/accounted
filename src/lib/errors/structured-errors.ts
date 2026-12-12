@@ -13531,6 +13531,23 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
     message_en: 'The orders could not be read. Try again.',
     retryable: true,
   },
+  // PUT /webshop-orders (lib/webshop-orders/api-import.ts): one row of the
+  // request failed a check, so none was written. details.rows names each row
+  // (kind, index, source_id), the check (code) and the field; details.problem says
+  // no_rows or too_many_rows for a request without rows or with too many.
+  WEBSHOP_ORDERS_IMPORT_INVALID: {
+    httpStatus: 400,
+    message_sv:
+      'Ordrarna kunde inte tas emot: minst en order eller återbetalning i anropet har ett fel, så inget sparades. Rätta raderna som pekas ut och skicka anropet igen.',
+    message_en:
+      'The orders were not accepted: at least one order or refund in the request has a problem, so nothing was stored. Correct the rows that details.rows names (code and field) and send the request again.',
+  },
+  WEBSHOP_ORDERS_IMPORT_FAILED: {
+    httpStatus: 500,
+    message_sv: 'Det gick inte att spara alla ordrar. Skicka samma anrop igen: ordrar som redan sparats ändras inte.',
+    message_en: 'Not every order could be stored. Send the same request again: orders already stored are left as they are.',
+    retryable: true,
+  },
   OSS_UNDERLAG_FAILED: {
     httpStatus: 500,
     message_sv: 'Underlaget till OSS-deklarationen kunde inte tas fram. Försök igen.',

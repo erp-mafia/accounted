@@ -8,7 +8,9 @@ import { createLogger } from '@/lib/logger'
 import type { Currency, WebshopOrder } from '@/types'
 import type {
   WebshopOrderRemovalResult,
+  WebshopOrderRowOutcome,
   WebshopOrderUpsert,
+  WebshopOrderUpsertOptions,
   WebshopOrderUpsertResult,
 } from './types'
 
@@ -38,10 +40,19 @@ const log = createLogger('webshop-orders/ingest')
  *   legacy_transaction_id set, and the booking route refuses to double-book.
  * - Refund parenting: refund rows resolve parent_external_id to
  *   parent_order_id (parent in the same batch or already in the table).
+ * - The answer per row (result.rows): what was done with each incoming row,
+ *   for a caller that names every row in its own answer (the API import).
+ *   With `dryRun` the same decisions are made and nothing is written.
  */
 
 /** Batch size for selects/inserts; keeps PostgREST URLs and payloads sane. */
 const CHUNK_SIZE = 200
+
+/**
+ * Stands in for the id of a row a dry run would insert, so a refund later in
+ * the same call finds its order as it would after the insert. Never written.
+ */
+const DRY_RUN_ROW_ID = 'dry-run'
 
 /** Financial fields the freeze protects; compared to detect remote drift. */
 const FINANCIAL_FIELDS = [
@@ -255,7 +266,10 @@ export async function upsertWebshopOrders(
   companyId: string,
   userId: string,
   rows: WebshopOrderUpsert[],
+  { dryRun = false }: WebshopOrderUpsertOptions = {},
 ): Promise<WebshopOrderUpsertResult> {
+  // What was done with each row, answered as result.rows.
+  const outcomes: WebshopOrderRowOutcome[] = []
   const result: WebshopOrderUpsertResult = {
     inserted: 0,
     updated: 0,
@@ -263,6 +277,7 @@ export async function upsertWebshopOrders(
     frozenFlagged: 0,
     crossMarked: 0,
     errors: 0,
+    rows: outcomes,
   }
   if (rows.length === 0) return result
 
@@ -328,6 +343,8 @@ export async function upsertWebshopOrders(
     }
 
     const inserts: Array<Record<string, unknown>> = []
+    // external_ids of this batch's inserts stored without a SEK amount.
+    const insertsWithoutSek = new Set<string>()
 
     for (const incoming of batch) {
       const existing = existingByExternalId.get(incoming.external_id)
@@ -337,7 +354,15 @@ export async function upsertWebshopOrders(
         : null
 
       if (!existing) {
+        if (dryRun) {
+          knownIds.set(incoming.external_id, DRY_RUN_ROW_ID)
+          result.inserted += 1
+          if (legacyTransactionId) result.crossMarked += 1
+          outcomes.push({ external_id: incoming.external_id, id: null, outcome: 'inserted' })
+          continue
+        }
         const fx = await resolveFx(supabase, incoming, fxCache)
+        if (fx.total_sek === null) insertsWithoutSek.add(incoming.external_id)
         inserts.push({
           company_id: companyId,
           user_id: userId,
@@ -411,20 +436,30 @@ export async function upsertWebshopOrders(
           existing.connection_id !== incoming.connection_id ||
           countryFilled ||
           update.remote_changed_after_freeze === true
+        const frozenOutcome: WebshopOrderRowOutcome = {
+          external_id: incoming.external_id,
+          id: existing.id,
+          outcome: 'frozen',
+          remote_changed_after_freeze: drifted || existing.remote_changed_after_freeze === true,
+        }
         if (!changedSafe) {
           result.unchanged += 1
+          outcomes.push(frozenOutcome)
           continue
         }
-        const { error } = await supabase
-          .from('webshop_orders')
-          .update(update)
-          .eq('id', existing.id)
-          .eq('company_id', companyId)
+        const { error } = dryRun
+          ? { error: null }
+          : await supabase
+              .from('webshop_orders')
+              .update(update)
+              .eq('id', existing.id)
+              .eq('company_id', companyId)
         if (error) {
           recordError(error)
         } else {
           result.updated += 1
           if (drifted) result.frozenFlagged += 1
+          outcomes.push(frozenOutcome)
         }
         continue
       }
@@ -434,9 +469,12 @@ export async function upsertWebshopOrders(
       // retry a previously unresolved rate).
       const moneyMoved = financialsDiffer(existing, incoming)
       const needsFx = moneyMoved || existing.total_sek === null
-      const fx = needsFx
-        ? await resolveFx(supabase, incoming, fxCache)
-        : { total_sek: existing.total_sek, exchange_rate: existing.exchange_rate }
+      // A dry run fetches no rate: the row is decided as updated either way.
+      const fx =
+        needsFx && !dryRun
+          ? await resolveFx(supabase, incoming, fxCache)
+          : { total_sek: existing.total_sek, exchange_rate: existing.exchange_rate }
+      const fxUnresolved = dryRun ? {} : { fx_unresolved: fx.total_sek === null }
 
       const update: Record<string, unknown> = {
         ...safeFields(incoming),
@@ -513,16 +551,23 @@ export async function upsertWebshopOrders(
         sameLineItems(existing.line_items, incoming.line_items)
       if (unchanged) {
         result.unchanged += 1
+        outcomes.push({ external_id: incoming.external_id, id: existing.id, outcome: 'unchanged', ...fxUnresolved })
         continue
       }
 
-      const { error } = await supabase
-        .from('webshop_orders')
-        .update(update)
-        .eq('id', existing.id)
-        .eq('company_id', companyId)
-      if (error) recordError(error)
-      else result.updated += 1
+      const { error } = dryRun
+        ? { error: null }
+        : await supabase
+            .from('webshop_orders')
+            .update(update)
+            .eq('id', existing.id)
+            .eq('company_id', companyId)
+      if (error) {
+        recordError(error)
+      } else {
+        result.updated += 1
+        outcomes.push({ external_id: incoming.external_id, id: existing.id, outcome: 'updated', ...fxUnresolved })
+      }
     }
 
     if (inserts.length > 0) {
@@ -541,6 +586,12 @@ export async function upsertWebshopOrders(
         result.inserted += insertedRows?.length ?? 0
         for (const row of (insertedRows ?? []) as Array<{ id: string; external_id: string }>) {
           knownIds.set(row.external_id, row.id)
+          outcomes.push({
+            external_id: row.external_id,
+            id: row.id,
+            outcome: 'inserted',
+            fx_unresolved: insertsWithoutSek.has(row.external_id),
+          })
         }
       }
     }

@@ -62,6 +62,7 @@ const PLATFORM_LABELS: Record<string, string> = {
   shopify: 'Shopify',
   zettle: 'Zettle',
   kustom: 'Kustom',
+  api: 'API',
 }
 
 function vatRateLabel(rate: number | null): string {

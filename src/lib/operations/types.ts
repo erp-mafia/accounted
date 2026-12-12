@@ -160,6 +160,14 @@ export interface OperationHttpBinding {
   pathParams?: Record<string, string>
   /** Writes require an Idempotency-Key header. Defaults to true for writes. */
   requireIdempotencyKey?: boolean
+  /**
+   * With requireIdempotencyKey false: the same request sent again cannot
+   * write twice (an upsert on the rows' own key), so the endpoint is still
+   * published as idempotent. Left out for a keyless write whose repeat
+   * repeats a side effect outside the books. The reason is held in
+   * lib/api/v1/__tests__/v1-write-idempotency.test.ts.
+   */
+  idempotentWithoutKey?: boolean
 }
 
 export interface OperationMcpBinding {

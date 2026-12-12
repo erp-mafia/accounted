@@ -5122,9 +5122,10 @@ export interface IngestResult {
   rows_left_at_company_switch?: number
 }
 
-// ── Webshop orders (Orders page; synced by the woocommerce/shopify/zettle extensions, read from a Kustom settlement file) ──
+// ── Webshop orders (Orders page; synced by the woocommerce/shopify/zettle extensions, read from a Kustom settlement file, sent over the API) ──
 
-export type WebshopPlatform = 'woocommerce' | 'shopify' | 'zettle' | 'kustom'
+/** 'api': rows a merchant's own system sends (operation webshop-orders.import). */
+export type WebshopPlatform = 'woocommerce' | 'shopify' | 'zettle' | 'kustom' | 'api'
 export type WebshopOrderRowType = 'order' | 'refund'
 
 /** One VAT rate bucket of an order, in the order's currency. */
@@ -5158,7 +5159,10 @@ export interface WebshopOrder {
   connection_id: string | null
   row_type: WebshopOrderRowType
   parent_order_id: string | null
-  /** Frozen feed scheme: woo_{scope}_order_{id} / woo_{scope}_refund_{id}. */
+  /**
+   * Frozen feed scheme: woo_{scope}_order_{id} / woo_{scope}_refund_{id};
+   * api_{store_key}_order_{order_id} / api_{store_key}_refund_{refund_id}.
+   */
   external_id: string
   platform_order_id: string
   order_number: string
@@ -5194,43 +5198,46 @@ export interface WebshopOrder {
    * shipping line (WooCommerce), null for a local pickup or when the store
    * withholds addresses. WooCommerce rows synced before the sync read the
    * shipping address hold the BILLING country (customer_country_taxed false).
+   * An api row holds the taxed country its sender stated (taxed_country).
    */
   customer_country: string | null
   /**
    * WooCommerce: true when customer_country is the country the sale is taxed
    * in, read with the shipping address. False on rows synced before (their
    * customer_country is the billing country) until the sync reads the order
-   * again, and on the other platforms' rows. The country rules key on a
-   * WooCommerce row only when true (carriesTaxedCountry); a Shopify row
-   * always holds the taxed country.
+   * again. True on every api row: its sender states the taxed country. False
+   * on the other platforms' rows. The country rules key on a WooCommerce or
+   * api row only when true (carriesTaxedCountry); a Shopify row always holds
+   * the taxed country.
    */
   customer_country_taxed: boolean
   /**
    * The billing address country the store sent, beside the address lines
-   * below (WooCommerce order rows; null on the other platforms' rows, on
-   * refund rows and on rows synced before it was stored).
+   * below (WooCommerce and api order rows; null on the other platforms'
+   * rows, on refund rows and on rows synced before it was stored).
    */
   customer_address_country: string | null
   /**
-   * The billing address the store sent with the order, on WooCommerce order
-   * rows (null on the other platforms' rows and on refund rows). A customer
-   * that the create-invoice route creates from the order gets it.
+   * The billing address the store sent with the order, on WooCommerce and
+   * api order rows (null on the other platforms' rows and on refund rows). A
+   * customer that the create-invoice route creates from the order gets it.
    */
   customer_address_line1: string | null
   customer_address_line2: string | null
   customer_postal_code: string | null
   customer_city: string | null
   /**
-   * The buyer's EU VAT number from the store's checkout, on WooCommerce order
-   * rows (null on the other platforms' rows, on refund rows and on rows
-   * synced before it was stored). A customer that the create-invoice route
-   * creates from the order gets it when VIES confirms it (orderBuyerVatNumber).
+   * The buyer's EU VAT number from the store's checkout, on WooCommerce and
+   * api order rows (null on the other platforms' rows, on refund rows and on
+   * rows synced before it was stored). A customer that the create-invoice
+   * route creates from the order gets it when VIES confirms it
+   * (orderBuyerVatNumber).
    */
   customer_vat_number: string | null
   /**
-   * Shopify: true when the store reported that no line of the order needs
-   * shipping (digital products, services), on the order row and its refund
-   * rows. The country rules then book a sale abroad as services
+   * Shopify and api: true when the store reported that no line of the order
+   * needs shipping (digital products, services), on the order row and its
+   * refund rows. The country rules then book a sale abroad as services
    * (country-routing.ts). False when a line ships, when that is not known,
    * and for every other platform.
    */

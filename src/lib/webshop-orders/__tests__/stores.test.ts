@@ -79,9 +79,17 @@ describe('listWebshopStores', () => {
     const stores = await listWebshopStores(supabase, 'company-1')
 
     expect(stores.map((s) => `${s.platform}:${s.store_scope}`)).toEqual(['woocommerce:a.se', 'woocommerce:b.se', 'zettle:pos-1'])
-    // Every read asks for one row; four platforms each end on an empty read.
+    // Every read asks for one row; five platforms each end on an empty read.
     expect(reads.every((n) => n <= 1)).toBe(true)
-    expect(reads).toHaveLength(3 + 4)
+    expect(reads).toHaveLength(3 + 5)
+  })
+
+  it('lists a store whose orders arrive over the API', async () => {
+    const { supabase } = fakeOrdersTable([order('exempelbutiken', { platform: 'api', store_label: 'Exempelbutiken' })])
+
+    expect(await listWebshopStores(supabase, 'company-1')).toEqual([
+      { platform: 'api', store_scope: 'exempelbutiken', store_label: 'Exempelbutiken' },
+    ])
   })
 
   it('keeps one entry per platform and store, other companies and refund-only rows out', async () => {

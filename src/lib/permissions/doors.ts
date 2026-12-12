@@ -375,6 +375,8 @@ export const OPERATION_DOORS: Readonly<Record<string, DoorSpec>> = Object.freeze
   'bank-feed.disconnect': BOOK_HOUSE,
   'bank-feed.invite': BOOK_HOUSE,
   'pos-sales.fetch': BOOK_HOUSE,
+  // Order and refund rows onto the Orders page; books nothing.
+  'webshop-orders.import': BOOK_HOUSE,
   'skattekonto.sync': BOOK_HOUSE,
   'transactions.refresh-exchange-rate': BOOK_HOUSE,
   'transactions.attach-document': BOOK_HOUSE,

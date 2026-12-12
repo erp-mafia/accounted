@@ -5778,13 +5778,13 @@ Example response `200`:
 **The order and refund rows synced from the company's webshops, newest first.**
 `scope:transactions:read · risk:low · idempotent`
 
-Lists the rows the Shopify, WooCommerce and Zettle syncs store: one per paid order and one per refund (a negative row under its order), with amounts, the VAT split per rate, the country, the payment method and where each row stands (booking_status: to_book, booked, marked_booked, voided, invoiced, hidden, in_transactions, cancelled, unpaid). Filter by booked or unbooked, platform, row type, order date and country. Paginated with limit and offset; total is the full count. Read-only.
+Lists the rows the Shopify, WooCommerce and Zettle syncs store, and the ones sent with PUT /webshop-orders (platform api): one per paid order and one per refund (a negative row under its order), with amounts, the VAT split per rate, the country, the payment method and where each row stands (booking_status: to_book, booked, marked_booked, voided, invoiced, hidden, in_transactions, cancelled, unpaid). Filter by booked or unbooked, platform, row type, order date and country. Paginated with limit and offset; total is the full count. Read-only.
 
 **Use when:** To find the orders to book, or to see which orders a period holds per country.
 **Do not use for:** One order with its line items and suggested booking (GET /webshop-orders/{orderId}).
 
 **Pitfalls:**
-- customer_country is ISO 3166-1 alpha-2, the country the sale is taxed in. Shopify and WooCommerce store the shipping (destination) country, or the billing country when nothing on the order ships (Shopify: digital products, services; WooCommerce: an order without a shipping line). It is null for a local pickup or when a Shopify store withholds addresses. A WooCommerce row synced before the sync read the shipping address holds the billing country until the order is fetched again.
+- customer_country is ISO 3166-1 alpha-2, the country the sale is taxed in. Shopify and WooCommerce store the shipping (destination) country, or the billing country when nothing on the order ships (Shopify: digital products, services; WooCommerce: an order without a shipping line). It is null for a local pickup or when a Shopify store withholds addresses. A WooCommerce row synced before the sync read the shipping address holds the billing country until the order is fetched again. A row sent over the API (platform api) holds the taxed_country its sender stated.
 - booked=unbooked also returns unpaid, invoiced and cancelled rows. A to_book row can be booked. A cancelled row (the store cancelled the order, platform_status cancelled) with refunded_total 0 is left out of the day booking and books only one at a time, when the customer paid and kept no refund; otherwise a person voids it on the Orders page.
 - voided: marked makulerad on the Orders page after the store cancelled the order. Nothing is booked, and booked=booked leaves it out.
 - hidden: a person hid the open row on the Orders page (Dölj, for a test order or one that is never booked). Nothing is booked or marked; booked=unbooked and the day booking leave it out, and booking it is refused (WEBSHOP_ORDER_HIDDEN) until a person shows it again there.
@@ -5794,7 +5794,7 @@ Lists the rows the Shopify, WooCommerce and Zettle syncs store: one per paid ord
 |---|---|---|---|---|
 | `companyId` | path | `string` | yes |  |
 | `booked` | query | `"booked" \| "unbooked"` | no | booked: booked here or marked as booked outside; unbooked: neither booked nor marked, and not hidden. A voided or hidden row is in neither. |
-| `platform` | query | `"woocommerce" \| "shopify" \| "zettle" \| "kustom"` | no |  |
+| `platform` | query | `"woocommerce" \| "shopify" \| "zettle" \| "kustom" \| "api"` | no | api: the rows sent with PUT /webshop-orders. |
 | `row_type` | query | `"order" \| "refund"` | no |  |
 | `from` | query | `string` | no | First order date, inclusive. |
 | `to` | query | `string` | no | Last order date, inclusive. |
@@ -5806,7 +5806,7 @@ Response `200`:
 ```ts
 {
   data: {
-    orders: { webshop_order_id: string, platform: "woocommerce" | "shopify" | "zettle" | "kustom", store_scope: string, store_label: string | null, row_type: "order" | "refund", parent_webshop_order_id: string | null, order_number: string, platform_status: string, is_paid: boolean, order_date: string, paid_date: string | null, currency: string, total: number, total_tax: number, total_sek: number | null, exchange_rate: number | null, vat_breakdown: { rate: number, net: number, tax: number }[], customer_country: string | null, customer_name: string | null, customer_company: string | null, payment_method: string | null, payment_method_title: string | null, refunded_total: number, booking_status: "booked" | "marked_booked" | "voided" | "invoiced" | "hidden" | "in_transactions" | "cancelled" | "unpaid" | "to_book", journal_entry_id: string | null, invoice_id: string | null, manually_booked_journal_entry_id: string | null, remote_changed_after_freeze: boolean }[],
+    orders: { webshop_order_id: string, platform: "woocommerce" | "shopify" | "zettle" | "kustom" | "api", store_scope: string, store_label: string | null, row_type: "order" | "refund", parent_webshop_order_id: string | null, order_number: string, platform_status: string, is_paid: boolean, order_date: string, paid_date: string | null, currency: string, total: number, total_tax: number, total_sek: number | null, exchange_rate: number | null, vat_breakdown: { rate: number, net: number, tax: number }[], customer_country: string | null, customer_name: string | null, customer_company: string | null, payment_method: string | null, payment_method_title: string | null, refunded_total: number, booking_status: "booked" | "marked_booked" | "voided" | "invoiced" | "hidden" | "in_transactions" | "cancelled" | "unpaid" | "to_book", journal_entry_id: string | null, invoice_id: string | null, manually_booked_journal_entry_id: string | null, remote_changed_after_freeze: boolean }[],
     total: number
   },
   meta: {
@@ -5874,6 +5874,159 @@ Example response `200`:
 
 ---
 
+### `PUT /api/v1/companies/{companyId}/webshop-orders`
+
+**Send a store's orders and refunds, to be listed and booked like a connected store's.**
+`scope:transactions:write · risk:low · idempotent · dry-run`
+
+Stores up to 500 orders and refunds of one store (store_key) as rows of the Orders page, platform api: the rows GET /webshop-orders lists and POST /webshop-orders/{orderId}/book and /book-day book, with the store's payment-method mapping, its accounts per country and the OSS underlag, exactly as for a Shopify or WooCommerce store. Nothing is booked here. A row is keyed by store_key and your order_id or refund_id, so sending it again updates the same row and an identical request changes nothing; no Idempotency-Key is needed. Each row answers with its outcome: inserted, updated, unchanged, frozen (the row is booked, invoiced or marked by hand: its figures stay, and remote_changed_after_freeze says whether yours differ) or held_elsewhere (a WooCommerce or Shopify row of the company already has the order number: not written, so the sale is not counted twice). The checks are all or nothing: one row that fails refuses the request with 400 WEBSHOP_ORDERS_IMPORT_INVALID and details.rows (kind, index, source_id, code, field), and nothing is written. Amounts are in the order's currency with at most two decimals; a currency other than SEK gets Riksbanken's rate for the paid day (else the order day), never a rate you state. Dry-runnable: the dry run answers the same rows and writes nothing.
+
+**Use when:** The orders live in your own system, or on a platform without a connection here: send them, then book them with POST /webshop-orders/book-day or per order.
+**Do not use for:** Booking (POST /webshop-orders/{orderId}/book, POST /webshop-orders/book-day), the payment provider's payouts and fees (book those from the bank row), or a store connected with Shopify or WooCommerce, whose orders already arrive.
+
+**Pitfalls:**
+- Dates are Swedish calendar days: send YYYY-MM-DD, or a timestamp with its UTC offset (2026-12-31T23:30:00Z is 1 January in Sweden). A timestamp without an offset is refused (date_without_offset): the wrong day can move a sale to another VAT period or year.
+- taxed_country is required on every order: where the goods are sent, or where the buyer lives when nothing ships. An order taxed outside Sweden books on the store's accounts for that country once a person has chosen them in Accounted (Import and migration > Orders over the API, where each payment method also gets its account); until then it is suggested on the Swedish accounts (warning foreign_country_without_rules).
+- VAT comes as vat_breakdown (rate, net, tax per rate) or as lines that each carry vat_rate; never both, and a rate is never inferred. Each tax must be its rate of its net within rounding (tax_rate_mismatch), VAT at rate 0 is refused (tax_without_rate), and total must be the sum of net and tax within 1.00 (sum_mismatch). Shipping, fees and discounts are lines or buckets of their own; a discount is negative.
+- A refund is a row of its own, under its order: total and VAT as positive amounts, dated the day the money went back. Its order must be in the same request or sent before (refund_parent_unknown); an order that answered held_elsewhere is not stored, so leave its refunds out too: the connected store delivers them.
+- An order with total 0 is refused (total_not_positive): it is no money event, so leave it out.
+- A frozen row is never refused and never changed: it keeps the figures it was booked with. When yours differ, the row is flagged (remote_changed_after_freeze) on the Orders page and a person corrects the booking there.
+- status cancelled with refunded_total 0 reads as cancelled with no money moved: it is left out of the day booking and can be voided on the Orders page. Send refunded_total when money was paid back.
+- A non-SEK row stored before Riksbanken has a rate for its day cannot be booked (row warning fx_unresolved); send it again later.
+- The write is not one transaction: 500 WEBSHOP_ORDERS_IMPORT_FAILED may leave some rows stored. Send the same request again; stored rows answer unchanged.
+- order_id and refund_id are yours to choose and permanent: a changed id is a new row. Unknown fields are refused.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+
+Request body:
+```ts
+{
+  store_key: string,
+  store_label?: string,
+  source?: string,
+  orders?: { order_id: string, order_number: string, order_date: string, paid: boolean, paid_date?: string | null, currency: string, total: number, taxed_country: string | null, payment_method: string, vat_breakdown?: { rate: number, net: number, tax: number }[], lines?: { name: string, quantity?: number, net: number, tax: number, vat_rate: number }[], status?: "cancelled", ships_nothing?: boolean, payment_method_title?: string, gateway_reference?: string, customer?: { name?: string | null, company?: string | null, email?: string | null, org_number?: string | null, vat_number?: string | null, address?: { line1?: string | null, line2?: string | null, postal_code?: string | null, city?: string | null, country?: string | null } }, refunded_total?: number }[],
+  refunds?: { refund_id: string, order_id: string, refund_date: string, total: number, vat_breakdown?: { rate: number, net: number, tax: number }[], lines?: { name: string, quantity?: number, net: number, tax: number, vat_rate: number }[] }[]
+}
+```
+
+Example request:
+```json
+{
+  "store_key": "exempelbutiken",
+  "store_label": "Exempelbutiken",
+  "source": "egen-butik",
+  "orders": [
+    {
+      "order_id": "ord-1042",
+      "order_number": "#1042",
+      "order_date": "2026-12-01T09:12:00+01:00",
+      "paid": true,
+      "paid_date": "2026-12-01",
+      "currency": "SEK",
+      "total": 1299,
+      "taxed_country": "SE",
+      "payment_method": "card",
+      "payment_method_title": "Kortbetalning",
+      "lines": [
+        {
+          "name": "Skidglasögon",
+          "quantity": 1,
+          "net": 1000,
+          "tax": 250,
+          "vat_rate": 25
+        },
+        {
+          "name": "Frakt",
+          "net": 39.2,
+          "tax": 9.8,
+          "vat_rate": 25
+        }
+      ]
+    }
+  ],
+  "refunds": [
+    {
+      "refund_id": "ref-7",
+      "order_id": "ord-1042",
+      "refund_date": "2026-12-03",
+      "total": 1250,
+      "vat_breakdown": [
+        {
+          "rate": 25,
+          "net": 1000,
+          "tax": 250
+        }
+      ]
+    }
+  ]
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    store_key: string,
+    inserted: number,
+    updated: number,
+    unchanged: number,
+    frozen: number,
+    held_elsewhere: number,
+    rows: { kind: "order" | "refund", index: number, source_id: string, external_id: string, outcome: "inserted" | "updated" | "unchanged" | "frozen" | "held_elsewhere", webshop_order_id: string | null, remote_changed_after_freeze?: boolean, warnings?: ("foreign_country_without_rules" | "fx_unresolved")[] }[]
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "store_key": "exempelbutiken",
+    "inserted": 2,
+    "updated": 0,
+    "unchanged": 0,
+    "frozen": 0,
+    "held_elsewhere": 0,
+    "rows": [
+      {
+        "kind": "order",
+        "index": 0,
+        "source_id": "ord-1042",
+        "external_id": "api_exempelbutiken_order_ord-1042",
+        "outcome": "inserted",
+        "webshop_order_id": "3f2a…"
+      },
+      {
+        "kind": "refund",
+        "index": 0,
+        "source_id": "ref-7",
+        "external_id": "api_exempelbutiken_refund_ref-7",
+        "outcome": "inserted",
+        "webshop_order_id": "7c1d…"
+      }
+    ]
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `GET /api/v1/companies/{companyId}/webshop-orders/{orderId}`
 
 **One webshop order row with its line items and the booking the Orders page would prefill.**
@@ -5885,7 +6038,7 @@ Everything GET /webshop-orders returns for the row plus its line items and sugge
 **Do not use for:** Listing orders (GET /webshop-orders) or booking (POST /webshop-orders/{orderId}/book).
 
 **Pitfalls:**
-- customer_country is ISO 3166-1 alpha-2, the country the sale is taxed in. Shopify and WooCommerce store the shipping (destination) country, or the billing country when nothing on the order ships (Shopify: digital products, services; WooCommerce: an order without a shipping line). It is null for a local pickup or when a Shopify store withholds addresses. A WooCommerce row synced before the sync read the shipping address holds the billing country until the order is fetched again.
+- customer_country is ISO 3166-1 alpha-2, the country the sale is taxed in. Shopify and WooCommerce store the shipping (destination) country, or the billing country when nothing on the order ships (Shopify: digital products, services; WooCommerce: an order without a shipping line). It is null for a local pickup or when a Shopify store withholds addresses. A WooCommerce row synced before the sync read the shipping address holds the billing country until the order is fetched again. A row sent over the API (platform api) holds the taxed_country its sender stated.
 - For a Shopify or WooCommerce order shipped outside Sweden the suggested lines use the store's accounts for that country and VAT rate when the store has set them (Settings > Connections, the store's panel), e.g. 3106/2670 for OSS; an order shipped to Sweden uses the store's own sales account for Sweden when it has set one. Otherwise they use Swedish accounts (3001-3004, 2611-2631): for an OSS, export or VOEC sale choose the accounts yourself. The account choice is the caller's.
 - suggestion.lines is null while a non-SEK order has no exchange rate; booking resolves the rate once more and refuses with WEBSHOP_ORDER_FX_UNRESOLVED if it still cannot.
 
@@ -5899,7 +6052,7 @@ Response `200`:
 {
   data: {
     webshop_order_id: string,
-    platform: "woocommerce" | "shopify" | "zettle" | "kustom",
+    platform: "woocommerce" | "shopify" | "zettle" | "kustom" | "api",
     store_scope: string,
     store_label: string | null,
     row_type: "order" | "refund",
@@ -6046,7 +6199,7 @@ Posts one verifikat for the order row through the bookkeeping engine (source_typ
 **Pitfalls:**
 - Send the complete line set; sum debit = sum credit > 0. Start from suggestion.lines of GET /webshop-orders/{orderId} and change the accounts.
 - The account choice is yours: Accounted only checks balance, period, lock and that the accounts exist. Shopify's amounts and VAT are the source; the lines should add up to them.
-- customer_country is ISO 3166-1 alpha-2, the country the sale is taxed in. Shopify and WooCommerce store the shipping (destination) country, or the billing country when nothing on the order ships (Shopify: digital products, services; WooCommerce: an order without a shipping line). It is null for a local pickup or when a Shopify store withholds addresses. A WooCommerce row synced before the sync read the shipping address holds the billing country until the order is fetched again.
+- customer_country is ISO 3166-1 alpha-2, the country the sale is taxed in. Shopify and WooCommerce store the shipping (destination) country, or the billing country when nothing on the order ships (Shopify: digital products, services; WooCommerce: an order without a shipping line). It is null for a local pickup or when a Shopify store withholds addresses. A WooCommerce row synced before the sync read the shipping address holds the billing country until the order is fetched again. A row sent over the API (platform api) holds the taxed_country its sender stated.
 - A posted verifikat is permanent: undo it with storno (POST /journal-entries/{id}/reverse), never by editing.
 - An order with booking_status cancelled books only when money moved and stayed: the store cancelled it, so ask the person before booking it as a sale. A voided one is refused (WEBSHOP_ORDER_VOIDED), and so is a refund of a voided order (WEBSHOP_ORDER_REFUND_PARENT_VOIDED).
 - transaction_id links the bank row that paid the order (a Swish payment on the bank account, a Stripe charge on 1686) to the verifikat in the same approval. Refused before anything is posted unless the row is unbooked and unlinked, its amount is the order total in its currency (negative for a refund) and the lines book exactly that amount on the row's account. A link refused after posting leaves the booking standing: transaction_link.linked is false with the refusal; link the row with POST /transactions/{id}/link-journal-entry.
@@ -6254,7 +6407,7 @@ Posts one verifikat (source_type webshop_order, dated the day) for every unbooke
 Request body:
 ```ts
 {
-  platform: "woocommerce" | "shopify" | "zettle" | "kustom",
+  platform: "woocommerce" | "shopify" | "zettle" | "kustom" | "api",
   store_scope: string,
   date: string,
   payment_method: string,

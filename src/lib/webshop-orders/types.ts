@@ -6,8 +6,9 @@ import type {
 } from '@/types'
 
 /**
- * Row shape the platform syncs (woocommerce/shopify extensions) hand to
- * upsertWebshopOrders(). Everything the sync knows about one bookable money
+ * Row shape the platform syncs (woocommerce/shopify extensions), the Kustom
+ * settlement import and the API import (./api-import.ts) hand to
+ * upsertWebshopOrders(). Everything the sender knows about one bookable money
  * event; the service owns FX enrichment, legacy cross-marking and the
  * frozen-row rules, so none of those fields appear here.
  */
@@ -42,18 +43,20 @@ export interface WebshopOrderUpsert {
   /**
    * Shopify and WooCommerce: the country the sale is taxed in
    * (taxedCountryOf), the shipping (destination) country or the billing
-   * country of an order with nothing shipped.
+   * country of an order with nothing shipped. An api row: the taxed country
+   * its sender stated.
    */
   customer_country: string | null
   /**
    * WooCommerce: customer_country is the taxed country, read with the
-   * shipping address (rows synced before hold the billing country). Omitted
-   * by the other platforms, stored as false.
+   * shipping address (rows synced before hold the billing country). Api
+   * rows: always true, the sender states the taxed country. Omitted by the
+   * other platforms, stored as false.
    */
   customer_country_taxed?: boolean
   /**
-   * The billing address the store sent: WooCommerce order rows. Omitted by
-   * the other platforms and by refund rows, stored as null.
+   * The billing address the store sent: WooCommerce and api order rows.
+   * Omitted by the other platforms and by refund rows, stored as null.
    */
   customer_address_country?: string | null
   customer_address_line1?: string | null
@@ -61,12 +64,13 @@ export interface WebshopOrderUpsert {
   customer_postal_code?: string | null
   customer_city?: string | null
   /**
-   * The buyer's EU VAT number from the store's checkout: WooCommerce order
-   * rows. Omitted by the other platforms and by refund rows, stored as null.
+   * The buyer's EU VAT number from the store's checkout: WooCommerce and api
+   * order rows. Omitted by the other platforms and by refund rows, stored as
+   * null.
    */
   customer_vat_number?: string | null
   /**
-   * Shopify: no line of the order needs shipping (digital products,
+   * Shopify and api: no line of the order needs shipping (digital products,
    * services); a refund row takes its order's. Omitted by the other
    * platforms, stored as false.
    */
@@ -85,6 +89,44 @@ export interface WebshopOrderRemovalResult {
   firstError?: { message: string; code?: string | null }
 }
 
+/**
+ * What upsertWebshopOrders() did with one incoming row:
+ * - inserted: no row had its external_id; it was stored.
+ * - updated: an open row took the incoming values.
+ * - unchanged: an open row already held them.
+ * - frozen: the row is booked, invoiced or marked by hand, so its figures
+ *   stay as they are; only its status, refund total and store label follow.
+ */
+export type WebshopOrderRowOutcomeKind = 'inserted' | 'updated' | 'unchanged' | 'frozen'
+
+export interface WebshopOrderRowOutcome {
+  external_id: string
+  /** The stored row; null for a row a dry run would insert. */
+  id: string | null
+  outcome: WebshopOrderRowOutcomeKind
+  /**
+   * frozen rows: the row's remote_changed_after_freeze after this call, true
+   * when the incoming figures differ from the frozen ones now or did on an
+   * earlier call.
+   */
+  remote_changed_after_freeze?: boolean
+  /**
+   * The row is stored without a SEK amount (no exchange rate for its
+   * currency and day yet), so booking it is refused until a later call
+   * resolves the rate. Left out on a dry run, which fetches no rate, and on
+   * frozen rows.
+   */
+  fx_unresolved?: boolean
+}
+
+export interface WebshopOrderUpsertOptions {
+  /**
+   * Decide every row and write nothing: no insert, no update and no exchange
+   * rate fetched. The counters and `rows` say what a write would do.
+   */
+  dryRun?: boolean
+}
+
 export interface WebshopOrderUpsertResult {
   inserted: number
   updated: number
@@ -97,4 +139,12 @@ export interface WebshopOrderUpsertResult {
   errors: number
   /** First error encountered, surfaced for the sync summary/logs. */
   firstError?: { message: string; code?: string | null }
+  /**
+   * One entry per incoming row that was decided, matched to it by
+   * external_id (the order of the entries is not the order of the rows). A
+   * row whose read or write failed has none: it is counted in `errors`.
+   * upsertWebshopOrders() always answers it; optional so a caller that only
+   * counts (the store syncs) builds and mocks the result as before.
+   */
+  rows?: WebshopOrderRowOutcome[]
 }

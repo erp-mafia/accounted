@@ -322,6 +322,50 @@ describe('a Sverige row (crm#1449)', () => {
   })
 })
 
+describe('api rows (orders sent over the API)', () => {
+  // As the import stores them: the taxed country the sender stated.
+  const api = (customer_country: string | null) => ({
+    platform: 'api' as const,
+    customer_country,
+    customer_country_taxed: true,
+  })
+
+  it('carry the taxed country the sender stated', () => {
+    expect(carriesTaxedCountry(api('DE'))).toBe(true)
+    expect(routedCountryOf(api('de'))).toBe('DE')
+    expect(routedCountryOf(api('SE'))).toBeNull()
+    expect(routedCountryOf(api(null))).toBeNull()
+    // Never from the platform alone: the row must say its country is the taxed one.
+    expect(carriesTaxedCountry({ platform: 'api', customer_country: 'DE' })).toBe(false)
+    expect(routedCountryOf({ platform: 'api', customer_country: 'DE', customer_country_taxed: false })).toBeNull()
+  })
+
+  it('book an order taxed in another EU country on the OSS accounts', () => {
+    const routing = routeOrderBuckets(api('DE'), [{ rate: 19, net: 1000, tax: 190 }], OSS_PRESET_RULES)
+    expect(routing.country).toBe('DE')
+    expect(routing.unroutedRates).toEqual([])
+    expect(routing.buckets[0].rule).toMatchObject({ revenue_account: '3106', vat_account: '2670' })
+  })
+
+  it('leave an order abroad unrouted, on the Swedish accounts, in a store without rules', () => {
+    const routing = routeOrderBuckets(api('DE'), [{ rate: 19, net: 1000, tax: 190 }], [])
+    expect(routing.country).toBe('DE')
+    expect(routing.unroutedRates).toEqual([19])
+    expect(routing.buckets[0].rule).toBeNull()
+  })
+
+  it('read an order without a taxed country as unknown in a store with rules for abroad', () => {
+    expect(isDestinationUnknown(api(null), OSS_PRESET_RULES)).toBe(true)
+    expect(isDestinationUnknown(api(null), [])).toBe(false)
+    expect(isDestinationUnknown(api('SE'), OSS_PRESET_RULES)).toBe(false)
+  })
+
+  it('book an order with nothing to ship as services where a rule names a goods account', () => {
+    const routing = routeOrderBuckets({ ...api('US'), ships_nothing: true }, [{ rate: 0, net: 500, tax: 0 }], OSS_PRESET_RULES)
+    expect(routing.buckets[0].rule).toMatchObject({ revenue_account: '3305' })
+  })
+})
+
 describe('sameCountryRules', () => {
   // What Postgres jsonb hands back for the OSS preset plus a Swedish row:
   // keys sorted by length (mode, country, vat_rate, vat_account,
@@ -447,9 +491,10 @@ describe('WooCommerce rows', () => {
   const SE_OWN: WebshopCountryAccountRule = { country: 'SE', vat_rate: null, mode: 'swedish', revenue_account: '3011' }
   const order25 = [{ rate: 25, net: 800, tax: 200 }]
 
-  it('take country rules, like Shopify; the other platforms do not', () => {
+  it('take country rules, like Shopify and api stores; the other platforms do not', () => {
     expect(takesCountryRules('woocommerce')).toBe(true)
     expect(takesCountryRules('shopify')).toBe(true)
+    expect(takesCountryRules('api')).toBe(true)
     expect(takesCountryRules('zettle')).toBe(false)
     expect(takesCountryRules('kustom')).toBe(false)
     expect(takesCountryRules(null)).toBe(false)

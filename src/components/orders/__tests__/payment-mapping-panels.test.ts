@@ -34,4 +34,17 @@ describe('payment-method mapping form in the webshop settings panels', () => {
       '<PaymentMethodMappingForm platform="shopify" storeScope={c.shop_domain} />',
     )
   })
+
+  // A store whose own system sends its orders over the API has no extension
+  // panel: the core panel on the Import page is where its settings are set.
+  it('the panel for stores that send their orders over the API mounts both forms, keyed by the store key', () => {
+    const source = read('src/components/orders/ApiOrderStoresPanel.tsx')
+    expect(source).toContain("const API_PLATFORM: WebshopPlatform = 'api'")
+    expect(source).toContain('<PaymentMethodMappingForm platform={API_PLATFORM} storeScope={store.store_scope} />')
+    expect(source).toContain('<CountryAccountRulesForm platform={API_PLATFORM} storeScope={store.store_scope} />')
+  })
+
+  it('the Import page opens that panel', () => {
+    expect(read('src/app/(dashboard)/import/page.tsx')).toContain("{mode === 'api' && <ApiOrderStoresPanel />}")
+  })
 })

@@ -849,6 +849,155 @@ describe('upsertWebshopOrders', () => {
 
     expect(result.errors).toBe(1)
     expect(result.firstError?.message).toBe('boom')
+    expect(result.rows).toEqual([])
+  })
+
+  describe('the answer per row', () => {
+    const ORDER = 'woo_butik.example.se_order_1001'
+
+    it('names an inserted row with its id, and whether it got a SEK amount', async () => {
+      mock.enqueueMany([
+        { data: [] },
+        { data: [] },
+        { data: [{ id: 'new-1', external_id: ORDER }, { id: 'new-2', external_id: 'woo_butik.example.se_order_1002' }] },
+      ])
+
+      const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [
+        makeUpsert(),
+        makeUpsert({ external_id: 'woo_butik.example.se_order_1002', currency: 'ISK' }),
+      ])
+
+      expect(result.rows).toEqual([
+        { external_id: ORDER, id: 'new-1', outcome: 'inserted', fx_unresolved: false },
+        { external_id: 'woo_butik.example.se_order_1002', id: 'new-2', outcome: 'inserted', fx_unresolved: true },
+      ])
+    })
+
+    it('names an identical row unchanged and a changed open row updated', async () => {
+      mock.enqueueMany([{ data: [existingRow()] }, { data: [] }])
+      const same = await upsertWebshopOrders(supabase(), COMPANY, USER, [makeUpsert()])
+      expect(same.rows).toEqual([{ external_id: ORDER, id: 'row-1', outcome: 'unchanged', fx_unresolved: false }])
+
+      mock = createQueuedMockSupabase()
+      mock.enqueueMany([{ data: [existingRow()] }, { data: [] }, { data: null }])
+      const moved = await upsertWebshopOrders(supabase(), COMPANY, USER, [makeUpsert({ total: 600 })])
+      expect(moved.rows).toEqual([{ external_id: ORDER, id: 'row-1', outcome: 'updated', fx_unresolved: false }])
+    })
+
+    it('names a booked row frozen, with its flag, whether or not the figures differ', async () => {
+      mock.enqueueMany([{ data: [existingRow({ journal_entry_id: 'je-1' })] }, { data: [] }])
+      const same = await upsertWebshopOrders(supabase(), COMPANY, USER, [makeUpsert()])
+      expect(same.rows).toEqual([
+        { external_id: ORDER, id: 'row-1', outcome: 'frozen', remote_changed_after_freeze: false },
+      ])
+
+      mock = createQueuedMockSupabase()
+      mock.enqueueMany([{ data: [existingRow({ journal_entry_id: 'je-1' })] }, { data: [] }, { data: null }])
+      const drifted = await upsertWebshopOrders(supabase(), COMPANY, USER, [makeUpsert({ total: 600 })])
+      expect(drifted.rows).toEqual([
+        { external_id: ORDER, id: 'row-1', outcome: 'frozen', remote_changed_after_freeze: true },
+      ])
+      expect(mock.findCall('webshop_orders', 'update')![0]).toMatchObject({ remote_changed_after_freeze: true })
+    })
+
+    it('keeps saying a flagged frozen row changed when the same figures come again', async () => {
+      mock.enqueueMany([
+        { data: [existingRow({ invoice_id: 'inv-1', remote_changed_after_freeze: true })] },
+        { data: [] },
+      ])
+      const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [makeUpsert({ total: 600 })])
+      expect(result.rows).toEqual([
+        { external_id: ORDER, id: 'row-1', outcome: 'frozen', remote_changed_after_freeze: true },
+      ])
+      expect(mock.findCall('webshop_orders', 'update')).toBeUndefined()
+    })
+
+    it('leaves out a row whose write failed', async () => {
+      mock.enqueueMany([
+        { data: [existingRow()] },
+        { data: [] },
+        { data: null, error: { message: 'write refused', code: '42501' } },
+      ])
+      const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [makeUpsert({ total: 600 })])
+      expect(result).toMatchObject({ errors: 1, updated: 0, rows: [] })
+    })
+  })
+
+  describe('a dry run', () => {
+    const ORDER = 'woo_butik.example.se_order_1001'
+    const REFUND = 'woo_butik.example.se_refund_77'
+    const refund = () =>
+      makeUpsert({
+        row_type: 'refund',
+        parent_external_id: ORDER,
+        external_id: REFUND,
+        platform_order_id: '77',
+        total: -500,
+        total_tax: -100,
+      })
+
+    it('decides every row and writes nothing, fetching no exchange rate', async () => {
+      const { fetchExchangeRate } = await import('@/lib/currency/riksbanken')
+      mock.enqueueMany([
+        // Order phase: the booked row and the open one; no legacy rows.
+        {
+          data: [
+            existingRow({ id: 'row-booked', external_id: 'woo_butik.example.se_order_1', journal_entry_id: 'je-1' }),
+            existingRow({ id: 'row-open', external_id: 'woo_butik.example.se_order_2' }),
+            existingRow({ id: 'row-same', external_id: 'woo_butik.example.se_order_3' }),
+          ],
+        },
+        { data: [] },
+        // Refund phase.
+        { data: [] },
+        { data: [] },
+      ])
+
+      const result = await upsertWebshopOrders(
+        supabase(),
+        COMPANY,
+        USER,
+        [
+          makeUpsert({ external_id: 'woo_butik.example.se_order_1', total: 600 }),
+          makeUpsert({ external_id: 'woo_butik.example.se_order_2', total: 600, currency: 'EUR' }),
+          makeUpsert({ external_id: 'woo_butik.example.se_order_3' }),
+          makeUpsert(),
+          refund(),
+        ],
+        { dryRun: true },
+      )
+
+      expect(result).toMatchObject({ inserted: 2, updated: 2, unchanged: 1, frozenFlagged: 1, errors: 0 })
+      expect(result.rows).toEqual([
+        { external_id: 'woo_butik.example.se_order_1', id: 'row-booked', outcome: 'frozen', remote_changed_after_freeze: true },
+        { external_id: 'woo_butik.example.se_order_2', id: 'row-open', outcome: 'updated' },
+        { external_id: 'woo_butik.example.se_order_3', id: 'row-same', outcome: 'unchanged' },
+        { external_id: ORDER, id: null, outcome: 'inserted' },
+        { external_id: REFUND, id: null, outcome: 'inserted' },
+      ])
+      expect(mock.findCall('webshop_orders', 'insert')).toBeUndefined()
+      expect(mock.findCall('webshop_orders', 'update')).toBeUndefined()
+      expect(fetchExchangeRate).not.toHaveBeenCalled()
+    })
+
+    it('finds the order a refund belongs to among the rows it would insert', async () => {
+      // The refund is stored without its order; the order comes in this call.
+      mock.enqueueMany([
+        { data: [] },
+        { data: [] },
+        { data: [existingRow({ id: 'refund-row', external_id: REFUND, total: -500, total_tax: -100, parent_order_id: null })] },
+        { data: [] },
+      ])
+
+      const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [makeUpsert(), refund()], { dryRun: true })
+
+      // As the write would: the refund is linked to its order, so it changes.
+      expect(result.rows).toEqual([
+        { external_id: ORDER, id: null, outcome: 'inserted' },
+        { external_id: REFUND, id: 'refund-row', outcome: 'updated' },
+      ])
+      expect(mock.findCall('webshop_orders', 'update')).toBeUndefined()
+    })
   })
 })
 

@@ -387,7 +387,7 @@ import '@/app/api/v1/companies/[companyId]/pos-sales/fetch/route'
 import '@/app/api/v1/companies/[companyId]/cash-forecast/route'
 import '@/app/api/v1/companies/[companyId]/cash-forecast-rows/route'
 import '@/app/api/v1/companies/[companyId]/cash-forecast-rows/cancel/route'
-// Webshop orders (Shopify, WooCommerce, Zettle): lib/operations/webshop-orders.ts
+// Webshop orders (Shopify, WooCommerce, Zettle, and orders sent over the API): lib/operations/webshop-orders.ts
 import '@/app/api/v1/companies/[companyId]/webshop-orders/route'
 import '@/app/api/v1/companies/[companyId]/webshop-orders/[orderId]/route'
 import '@/app/api/v1/companies/[companyId]/webshop-orders/[orderId]/book/route'
