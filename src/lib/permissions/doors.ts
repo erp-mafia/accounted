@@ -848,6 +848,12 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     '/api/salary/employees': PAYROLL_RECORD,
     '/api/salary/premium-rules': PAYROLL_RECORD,
     '/api/salary/pay-types': PAYROLL_RECORD,
+    // A pay file read into the payroll registers (lib/salary/pay-import):
+    // register writes like absence and worked hours, its preview included
+    // (only those who may read a file in have one parsed).
+    '/api/salary/pay-import': PAYROLL_RECORD,
+    '/api/salary/pay-inputs': PAYROLL_RECORD,
+    '/api/salary/pay-code-maps': PAYROLL_RECORD,
     // An employee's reported absence: approving registers payroll days,
     // like POST /api/salary/employees/:id/absence.
     '/api/salary/absence-requests': PAYROLL_RECORD,

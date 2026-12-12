@@ -634,6 +634,13 @@ const PAYROLL: PackageDoors = {
     'PATCH /api/salary/premium-rules/:id',
     'POST /api/salary/pay-types',
     'PATCH /api/salary/pay-types/:id',
+    // A pay file read into the registers, the register's rows and the code
+    // mappings the import keeps: register writes like absence and worked hours.
+    'POST /api/salary/pay-import',
+    'POST /api/salary/pay-import/preview',
+    'DELETE /api/salary/pay-inputs',
+    'PATCH /api/salary/pay-code-maps/:id',
+    'DELETE /api/salary/pay-code-maps/:id',
     'POST /api/salary/employees/:id/recurring-lines',
     'DELETE /api/salary/employees/:id/recurring-lines/:lineId',
     'PATCH /api/salary/employees/:id/recurring-lines/:lineId',
