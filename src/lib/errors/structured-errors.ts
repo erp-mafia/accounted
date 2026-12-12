@@ -9104,16 +9104,17 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     retryable: false,
   },
   // A pay input the calculation cannot price any more: its pay type was moved
-  // onto a line type a pay input may not carry after the row was sent.
+  // onto a line type a pay input may not carry after the row was sent, or
+  // the row is Timlön and the employee is now paid by the hour.
   PAY_INPUT_NOT_PRICEABLE: {
     httpStatus: 422,
     message_sv:
-      'Lönekörningen kan inte räknas: en rad i löneunderlaget pekar på en löneart som inte längre kan prissätta den. Ändra lönearten tillbaka, eller ta bort raden ur löneunderlaget.',
+      'Lönekörningen kan inte räknas: en rad i löneunderlaget går inte att prissätta med sin löneart, till exempel för att lönearten eller den anställdes löneform har ändrats sedan raden skickades. Ta bort raden ur löneunderlaget, och skicka det som fortfarande ska betalas på en annan löneart eller som arbetade timmar.',
     message_en:
-      'The salary run cannot be calculated: a pay input names a pay type that can no longer price it. Change the pay type back, or delete the input.',
+      "The salary run cannot be calculated: a pay input cannot be priced on its pay type, for example because the pay type or the employee's salary type changed after it was sent. Delete the input, and send what is still owed on another pay type or as worked hours.",
     remediation: {
       description:
-        'details names the employee, the input (salary_pay_input_id), its date, the reason and a message. Delete the input (DELETE /salary/pay-inputs for its source and date) or send it again on another pay type, then calculate again.',
+        'details names the employee, the input (salary_pay_input_id), its date, the reason and a message. Delete the input: DELETE /salary/pay-inputs for its source and date, or the source\'s rows sent again with replace over that date. A row sent on another pay type without that stands beside it. Send what is still owed on another pay type, or for an employee paid by the hour as worked hours (PUT /employees/{id}/worked-days), then calculate again.',
     },
     retryable: false,
   },

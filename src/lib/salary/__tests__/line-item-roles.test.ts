@@ -21,7 +21,8 @@ import type { SalaryLineItemType } from '@/types'
 import { calculateSalary, type CalculationLineItem, type SalaryCalculationInput } from '../calculation-engine'
 import { TAX_FREE_REIMBURSEMENT_TYPES } from '../account-mapping'
 import { BENEFIT_ITEM_TYPES } from '../benefit-payments'
-import { PAYSLIP_LINE_ROLES, isBaseSalaryDisplayLine, lineTypesWithRole, type PayslipLineRole } from '../line-item-roles'
+import { PAYSLIP_LINE_ROLES, isBaseSalaryDisplayLine, lineTypesWithRole, payslipLineFlags, type PayslipLineRole } from '../line-item-roles'
+import { PAY_INPUT_ITEM_TYPES, pricePayInput } from '../pay-inputs'
 import {
   OWN_HOURLY_SALARY_LINE_MESSAGE,
   OWN_MONTHLY_SALARY_LINE_MESSAGE,
@@ -163,6 +164,37 @@ describe('every accepted line type is paid', () => {
       // A base-salary type is pay on the payslip whose base it is not.
       const salaryType = itemType === 'monthly_salary' ? 'hourly' : 'monthly'
       expect(payFigures([typicalLine(itemType, role)], salaryType)).not.toEqual(payFigures([], salaryType))
+    },
+  )
+})
+
+describe('every pay input the door takes is paid, on either pay type', () => {
+  // A pay input becomes a payslip line with its type's flags (run-calculation
+  // step 8d4); one the door takes that no step reads would be printed unpaid.
+  it.each(PAY_INPUT_ITEM_TYPES.flatMap((type) => (['monthly', 'hourly'] as const).map((salaryType) => [type, salaryType] as const)))(
+    '%s on %s pay',
+    (itemType, salaryType) => {
+      const typical = typicalLine(itemType, PAYSLIP_LINE_ROLES[itemType])
+      const priced = pricePayInput(
+        { quantity: null, unit_price: null, amount: typical.amount },
+        { item_type: itemType, default_unit_price: null },
+        salaryType,
+      )
+      if (!priced.ok) {
+        expect([itemType, salaryType, priced.reason]).toEqual(['hourly_salary', 'hourly', 'pay_type_not_allowed'])
+        return
+      }
+      const flags = payslipLineFlags(priced.itemType)
+      const line: CalculationLineItem = {
+        itemType: priced.itemType,
+        amount: priced.amount,
+        isTaxable: flags.is_taxable,
+        isAvgiftBasis: flags.is_avgift_basis,
+        isVacationBasis: flags.is_vacation_basis,
+        isGrossDeduction: flags.is_gross_deduction,
+        isNetDeduction: flags.is_net_deduction,
+      }
+      expect(payFigures([line], salaryType)).not.toEqual(payFigures([], salaryType))
     },
   )
 })
