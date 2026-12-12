@@ -32,43 +32,14 @@ import {
   ApiPayInputsUpsertSchema,
   PayInputSourceSchema,
   PAY_INPUTS_MAX_ROWS,
+  PayInputPreviewSchema as PayInputPreview,
+  PayInputResourceSchema as PayInputResource,
   deletePayInputs,
   listCompanyPayInputs,
   toPayInputResource,
   upsertPayInputs,
 } from '@/lib/salary/pay-inputs'
-
-const PayInputResource = z.object({
-  salary_pay_input_id: z.string().uuid(),
-  employee_id: z.string().uuid(),
-  pay_type_id: z.string().uuid(),
-  pay_type_code: z.string().nullable(),
-  date: z.string(),
-  quantity: z.number().nullable(),
-  unit_price: z.number().nullable().describe('The price sent; null: the pay type\'s default price applies when the run is calculated.'),
-  amount: z.number().nullable(),
-  description: z.string().nullable(),
-  dimensions: z.record(z.string(), z.string()),
-  source: z.string(),
-  external_ref: z.string().nullable(),
-  carried_to_run_id: z.string().uuid().nullable(),
-  created_at: z.string(),
-  updated_at: z.string(),
-})
-
-const PayInputPreview = z.object({
-  employee_id: z.string().uuid(),
-  pay_type_code: z.string(),
-  date: z.string(),
-  quantity: z.number().nullable(),
-  unit_price: z.number().nullable(),
-  amount: z.number().describe('What the payslip line will pay, priced now.'),
-  description: z.string(),
-  dimensions: z.record(z.string(), z.string()),
-  source: z.string(),
-  external_ref: z.string().nullable(),
-  carried_to_run_id: z.string().uuid().nullable(),
-})
+import { PAY_INPUT_EXAMPLE } from '@/lib/operations/salary-pay-inputs'
 
 const UpsertResponse = z.object({
   count: z.number().int(),
@@ -121,25 +92,7 @@ registerEndpoint({
   ],
   example: {
     response: {
-      data: [
-        {
-          salary_pay_input_id: 'pi_7c1e…',
-          employee_id: 'a8f1…',
-          pay_type_id: 'pt_3b0d…',
-          pay_type_code: 'OB1',
-          date: '2026-11-14',
-          quantity: 6.5,
-          unit_price: null,
-          amount: null,
-          description: null,
-          dimensions: { '1': '100' },
-          source: 'planday',
-          external_ref: null,
-          carried_to_run_id: null,
-          created_at: '2026-11-30T16:02:00Z',
-          updated_at: '2026-11-30T16:02:00Z',
-        },
-      ],
+      data: [PAY_INPUT_EXAMPLE],
       meta: { request_id: 'req_…', api_version: '2026-05-12', next_cursor: null },
     },
   },
