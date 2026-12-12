@@ -47,7 +47,7 @@ export function InboxPipeline({
             )}
           >
             <span className="max-w-full truncate">{t(`pipe_${s}`)}</span>
-            {AUTO.has(s) && <span className="hidden text-xs text-muted-foreground xl:inline">{t('pipe_auto')}</span>}
+            {AUTO.has(s) && <span className="sr-only text-xs text-muted-foreground xl:not-sr-only xl:inline">{t('pipe_auto')}</span>}
             <span
               className={cn('font-medium tabular-nums', s === 'missing' && counts[s] > 0 ? 'text-warning' : 'text-foreground')}
               data-ph-mask
