@@ -50,6 +50,12 @@ interface EfOverrideInputs {
   pensionPremiums: string
   /** The sida 2 figures after R29 the owner confirmed for the SRU file, by ruta. */
   confirmedSida2: Partial<Record<NeSida2Ruta, number>>
+  /** NE sida 1: Verksamhetens art (7020), as typed. */
+  verksamhetensArt: string
+  /** NE sida 1 (7023): förenklat or vanligt årsbokslut, '' not answered. */
+  arsbokslut: '' | 'forenklat' | 'vanligt'
+  /** NE sida 1 (8046/8047): an uppdragstagare helped, '' not answered. */
+  uppdragstagare: '' | 'ja' | 'nej'
 }
 
 interface EfPreviewResponse {
@@ -82,6 +88,9 @@ const DEFAULT_OVERRIDES: EfOverrideInputs = {
   expansionsfondChange: '',
   pensionPremiums: '',
   confirmedSida2: {},
+  verksamhetensArt: '',
+  arsbokslut: '',
+  uppdragstagare: '',
 }
 
 /**
@@ -339,6 +348,51 @@ export function EfDeclarationSection({
           {saveFailed && <p className="text-xs text-destructive">{t('save_failed')}</p>}
         </CardHeader>
         <CardContent className="space-y-4">
+          {/* NE sida 1, Allmänna uppgifter: the owner's answers, never assumed (fält 7020, 7023, 8046/8047). */}
+          <div className="space-y-3">
+            <p className="text-sm font-medium">{t('sida1_heading')}</p>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-1">
+                <Label htmlFor="ne-verksamhetens-art" className="text-xs">{t('verksamhetens_art_label')}</Label>
+                <Input
+                  id="ne-verksamhetens-art"
+                  maxLength={80}
+                  value={overrides.verksamhetensArt}
+                  onChange={(e) => update('verksamhetensArt', e.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">{t('verksamhetens_art_help')}</p>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="ne-arsbokslut" className="text-xs">{t('arsbokslut_label')}</Label>
+                <select
+                  id="ne-arsbokslut"
+                  className="rounded-lg h-9 text-sm px-2 w-full bg-control shadow-raised"
+                  value={overrides.arsbokslut}
+                  onChange={(e) => update('arsbokslut', e.target.value as EfOverrideInputs['arsbokslut'])}
+                >
+                  <option value="">{t('unanswered')}</option>
+                  <option value="forenklat">{t('arsbokslut_forenklat')}</option>
+                  <option value="vanligt">{t('arsbokslut_vanligt')}</option>
+                </select>
+                <p className="text-xs text-muted-foreground">{t('arsbokslut_help')}</p>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="ne-uppdragstagare" className="text-xs">{t('uppdragstagare_label')}</Label>
+                <select
+                  id="ne-uppdragstagare"
+                  className="rounded-lg h-9 text-sm px-2 w-full bg-control shadow-raised"
+                  value={overrides.uppdragstagare}
+                  onChange={(e) => update('uppdragstagare', e.target.value as EfOverrideInputs['uppdragstagare'])}
+                >
+                  <option value="">{t('unanswered')}</option>
+                  <option value="ja">{t('uppdragstagare_ja')}</option>
+                  <option value="nej">{t('uppdragstagare_nej')}</option>
+                </select>
+                <p className="text-xs text-muted-foreground">{t('uppdragstagare_help')}</p>
+              </div>
+              <p className="text-xs text-muted-foreground self-end">{t('passiv_note')}</p>
+            </div>
+          </div>
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1">
               <Label className="text-xs">Egenavgifter: kategori</Label>
@@ -684,6 +738,10 @@ function toInputs(o: EfOverrideInputs): NeDeclarationInputs {
   }
   if (fonder.length > 0) inputs.pfondExistingFonder = fonder.slice(0, 10)
   if (Object.keys(o.confirmedSida2).length > 0) inputs.confirmedSida2 = o.confirmedSida2
+  const art = o.verksamhetensArt.trim()
+  if (art) inputs.verksamhetensArt = art.slice(0, 80)
+  if (o.arsbokslut) inputs.vanligtArsbokslut = o.arsbokslut === 'vanligt'
+  if (o.uppdragstagare) inputs.uppdragstagare = o.uppdragstagare === 'ja'
   return inputs
 }
 
@@ -703,6 +761,9 @@ function fromInputs(i: NeDeclarationInputs): EfOverrideInputs {
     expansionsfondChange: text(i.expansionsfondDesiredChange),
     pensionPremiums: text(i.pensionPremiums),
     confirmedSida2: i.confirmedSida2 ?? {},
+    verksamhetensArt: i.verksamhetensArt ?? '',
+    arsbokslut: i.vanligtArsbokslut === undefined ? '' : i.vanligtArsbokslut ? 'vanligt' : 'forenklat',
+    uppdragstagare: i.uppdragstagare === undefined ? '' : i.uppdragstagare ? 'ja' : 'nej',
   }
 }
 

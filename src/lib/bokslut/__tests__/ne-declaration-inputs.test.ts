@@ -145,3 +145,11 @@ describe('NeDeclarationInputsSchema: confirmed sida 2 figures', () => {
     expect(NeDeclarationInputsSchema.safeParse({ confirmedSida2: { R43: 10.5 } }).success).toBe(false)
   })
 })
+
+describe('NeDeclarationInputsSchema: sida 1 answers', () => {
+  it('takes a short business description and the two yes/no answers, and refuses what 7020 cannot hold', () => {
+    expect(NeDeclarationInputsSchema.safeParse({ verksamhetensArt: 'Datakonsult', vanligtArsbokslut: true, uppdragstagare: false }).success).toBe(true)
+    expect(NeDeclarationInputsSchema.safeParse({ verksamhetensArt: 'x'.repeat(81) }).success).toBe(false)
+    expect(NeDeclarationInputsSchema.safeParse({ verksamhetensArt: '<b>' }).success).toBe(false)
+  })
+})

@@ -6,7 +6,7 @@ vi.mock('../enskild-firma/ef-declaration-preview', () => ({ computeEfDeclaration
 
 import { loadNeDeclarationInputs } from '../enskild-firma/declaration-inputs'
 import { computeEfDeclarationPreview } from '../enskild-firma/ef-declaration-preview'
-import { confirmedSida2Fields, withConfirmedNeSida2 } from '../enskild-firma/ne-sida2-confirmed'
+import { confirmedSida2Fields, neSida1Answers, withConfirmedNeSida2 } from '../enskild-firma/ne-sida2-confirmed'
 
 const RUTOR = { R30: 0, R31: 0, R32: 0, R34: 20_000, R36: 0, R37: 0, R38: 0, R39: 0, R40: 18_000, R41: 21_000, R43: 25_000 }
 
@@ -45,14 +45,35 @@ describe('withConfirmedNeSida2: the declaration both SRU doors file', () => {
     const result = await withConfirmedNeSida2({} as never, 'co', 'fp', declaration)
     expect(result.sida2Confirmed).toEqual([{ ruta: 'R43', amount: 25_000 }])
     expect(result.warnings[0]).toBe('befintlig')
-    expect(result.warnings[1]).toContain('R34 bekräftades med 19000 kr men är nu 20000 kr')
+    expect(result.warnings.at(-1)).toContain('R34 bekräftades med 19000 kr men är nu 20000 kr')
   })
 
-  it('files nothing more from figures carried from last year or without confirmations', async () => {
-    vi.mocked(loadNeDeclarationInputs).mockResolvedValue({ inputs: { priorYearSchablonavdrag: 18_000 }, source: 'carried' })
-    expect(await withConfirmedNeSida2({} as never, 'co', 'fp', declaration)).toBe(declaration)
+  it('files nothing from figures or answers carried from last year, nor without confirmations', async () => {
+    vi.mocked(loadNeDeclarationInputs).mockResolvedValue({
+      inputs: { priorYearSchablonavdrag: 18_000, category: 'passive', uppdragstagare: true },
+      source: 'carried',
+    })
+    const carried = await withConfirmedNeSida2({} as never, 'co', 'fp', declaration)
+    expect(carried.sida2Confirmed).toEqual([])
+    expect(carried.sida1).toEqual({ passiv: false })
     vi.mocked(loadNeDeclarationInputs).mockResolvedValue({ inputs: {}, source: 'saved' })
-    expect(await withConfirmedNeSida2({} as never, 'co', 'fp', declaration)).toBe(declaration)
+    expect((await withConfirmedNeSida2({} as never, 'co', 'fp', declaration)).sida2Confirmed).toEqual([])
     expect(computeEfDeclarationPreview).not.toHaveBeenCalled()
+  })
+})
+
+describe('neSida1Answers: the owner answers sida 1, Accounted assumes nothing', () => {
+  it('states what the owner answered, and passiv from the egenavgift category', () => {
+    expect(
+      neSida1Answers({ category: 'passive', verksamhetensArt: 'Frisör', vanligtArsbokslut: false, uppdragstagare: true }),
+    ).toEqual({ answers: { passiv: true, verksamhetensArt: 'Frisör', vanligtArsbokslut: false, uppdragstagare: true }, warnings: [] })
+  })
+
+  it('warns for each question not answered, quoting Skatteverket', () => {
+    const { answers, warnings } = neSida1Answers({})
+    expect(answers).toEqual({ passiv: false })
+    expect(warnings).toHaveLength(2)
+    expect(warnings[0]).toContain('Du som har gjort ett vanligt årsbokslut enligt allmänna principer ska kryssa i denna ruta.')
+    expect(warnings[1]).toContain('Kryssa i ja-rutan om ditt årsbokslut har upprättats med hjälp av en uppdragstagare')
   })
 })
