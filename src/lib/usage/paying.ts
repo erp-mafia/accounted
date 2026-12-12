@@ -13,8 +13,8 @@
  *                 subscription to start: billed by hand, never through Stripe
  *
  * Like every payer, an agreement opens nothing by itself: above what is
- * included the action stops until a person at the company opens the charge
- * at the stated price (gate.ts, requests.ts).
+ * included the action stops until an owner or an admin of the company opens
+ * the charge at the stated price (gate.ts, requests.ts).
  *
  * A subscription started during the trial (subscriptionStarting: a card on
  * file, the first charge deferred to the trial's end) is a payer like an

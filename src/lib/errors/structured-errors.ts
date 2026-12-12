@@ -15143,11 +15143,11 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
   // subscription refusals below carry the same).
   USAGE_LIMIT_REACHED: {
     httpStatus: 409,
-    message_sv: 'Det som ingår är använt. Fler kostar en avgift per styck. Öppna fler under Inställningar, Abonnemang, Användning.',
-    message_en: 'The included amount is used up. More cost a fee each. Open more under Settings → Company → Subscription → Usage.',
+    message_sv: 'Det som ingår är använt. Fler kostar en avgift per styck. En ägare eller administratör öppnar fler under Inställningar, Abonnemang, Användning.',
+    message_en: 'The included amount is used up. More cost a fee each. An owner or administrator opens more under Settings → Company → Subscription → Usage.',
     remediation: {
       description:
-        'More than details.included of details.kind costs details.unit_price_ore öre each, and the charge is not open for this company. details.waiting, when present, is the documents out for signature: each holds a place in what is included until it is signed, and gives it back when declined, cancelled or expired. A person opens the charge under Settings → Company → Subscription → Usage, at the price stated there, and it is open at once. An agent cannot open it: tell the person, then retry once it is open.',
+        'More than details.included of details.kind costs details.unit_price_ore öre each, and the charge is not open for this company. details.waiting, when present, is the documents out for signature: each holds a place in what is included until it is signed, and gives it back when declined, cancelled or expired. An owner or administrator of the company opens the charge under Settings → Company → Subscription → Usage, at the price stated there, and it is open at once; any other member can ask there, and Accounted support opens it. An agent cannot open it: tell the person, then retry once it is open.',
     },
     thrown_message_sv: true,
   },
@@ -15193,7 +15193,7 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
       description: 'The month\'s free emails could not be counted, so nothing was sent. Retry the same call in a minute; if it keeps failing, tell the person.',
     },
   },
-  // Begär fler, the request of a company that cannot open the charge itself (lib/usage/requests.ts).
+  // Begär fler, the request of a member or a company that cannot open the charge itself (lib/usage/requests.ts).
   USAGE_REQUEST_OPEN: {
     httpStatus: 409,
     message_sv: 'Ni har redan en förfrågan om den här tjänsten som vi inte har svarat på. Vi hör av oss så snart vi kan.',

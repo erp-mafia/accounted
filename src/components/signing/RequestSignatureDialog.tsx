@@ -73,7 +73,7 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
   const [error, setError] = useState<unknown>(null)
   const [showErrors, setShowErrors] = useState(false)
   const [created, setCreated] = useState<CreatedSigningRequest | null>(null)
-  // Stopped at the signings that are included: the service to open more of.
+  // Stopped at the signings that are included: the service to open or ask for more of.
   const [charge, setCharge] = useState<{ included: number; unitPriceOre: number; waiting: number } | null>(null)
 
   // The company's members for the picker; without them the dialog takes typed people only.
@@ -357,7 +357,7 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
               if (!next) setCharge(null)
             }}
             // Once the charge is open, the request that was stopped is sent from here.
-            onContinue={() => submit()}
+            onContinue={() => void submit()}
           />
         )}
       </DialogContent>

@@ -153,7 +153,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   // (Billo, Kivra) the company sends through, read once. A failed read
   // leaves the email link alone, as before the mailboxes.
   const [payslipChannels, setPayslipChannels] = useState<PayslipSendChannel[]>(['email'])
-  // A mailbox send stopped at what the month includes: the service to open more of.
+  // A mailbox send stopped at what the month includes: the service to open or ask for more of.
   const [payslipCharge, setPayslipCharge] = useState<{ channel: Exclude<PayslipSendChannel, 'email'>; included: number; unitPriceOre: number } | null>(null)
   useEffect(() => {
     let cancelled = false
@@ -1536,7 +1536,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
             if (!open) setPayslipCharge(null)
           }}
           // Once the charge is open, the payslips that were stopped go out from here.
-          onContinue={() => handleSendPayslips(payslipCharge.channel)}
+          onContinue={() => void handleSendPayslips(payslipCharge.channel)}
         />
       )}
 

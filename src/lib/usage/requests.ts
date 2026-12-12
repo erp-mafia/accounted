@@ -1,32 +1,35 @@
 /**
- * More of a priced service than what is included. For a company with a
- * payer (paying.ts) the press that asks opens the charge at once: the screen
- * stated the price, so the company's usage_consents row is written at
- * today's price and included amount, accepted by the person who pressed
- * (consent.ts). The press is stored as a handled request (usage_requests),
- * the record of who opened what and when, any earlier request still
- * unanswered is marked handled with it, and support gets a notice with
- * nothing left to do.
+ * More of a priced service than what is included. An owner or an admin of a
+ * company with a payer (paying.ts) opens the charge with the press that
+ * states its price: the company's usage_consents row is written at that
+ * price, when it is the company's price today, and at the included amount,
+ * accepted by the person who pressed (consent.ts). The press is stored as a
+ * handled request (usage_requests), the record of who opened what and when,
+ * any earlier request still unanswered is marked handled with it, and
+ * support gets a notice with nothing left to do.
  *
- * A company without a payer asks instead (Begär fler): the request is stored
- * and mailed to support with what an operator needs to open the charge by
- * hand: the company, who asked, the month's usage against what is included,
- * the price and who would pay. An operator answers by opening the charge and
- * setting handled_at. A door where no person accepted a price (an API key,
- * an agent) asks the same way and opens nothing (askForMoreUsage).
+ * Everyone else asks (Begär fler): any other member who may record, a
+ * company without a payer, and a press that stated no price. The request is
+ * stored and mailed to support with what an operator needs to open the
+ * charge by hand: the company, who asked, the month's usage against what is
+ * included, the price and who would pay. An operator answers by opening the
+ * charge and setting handled_at. A door where no person accepted a price (an
+ * API key, an agent) asks the same way and opens nothing (askForMoreUsage).
  *
- * Bank payments keep their own request (lib/payments/allowance.ts), which
- * opens the same way and has a safety ceiling to ask past.
+ * Bank payments keep their own request (lib/payments/allowance.ts), with
+ * its own rule for who opens and a safety ceiling to ask past.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from '@/lib/logger'
+import { COMPANY_ADMIN_ROLES } from '@/lib/operations/access'
 import type { OperationOutcome } from '@/lib/operations/types'
 import { getBranding } from '@/lib/branding/service'
 import { getEmailService } from '@/lib/email/service'
 import { applyPeppolPlanRule } from '@/lib/invoices/peppol-plan-rule'
 import { currentUsagePeriod } from '@/lib/payments/usage'
 import { getSupportRecipientEmail } from '@/lib/support'
+import type { CompanyRole } from '@/types'
 import { consentCovers, readOpenConsents } from './consent'
 import { countCompanyUsage, countCompanyWaitingUsage } from './counters'
 import { formatOre, USAGE_GATED_KINDS, USAGE_GAUGE_KINDS, USAGE_INVOICE_LABELS, USAGE_PRICES, type UsageKind } from './kinds'
@@ -38,21 +41,54 @@ import { companyUnitPriceOre } from './peppol-addon'
 export const USAGE_REQUEST_WINDOW_MS = 24 * 60 * 60 * 1000
 
 export interface UsageRequestCreated {
-  /** The stored request; null when the charge was open already, so nothing was written. */
+  /**
+   * The stored request; null when the charge was open already, so nothing
+   * was written, or when the charge opened and the record of the press could
+   * not be stored.
+   */
   request_id: string | null
   /** When the request was stored; for a charge open already, when it was opened. */
   created_at: string
   /**
-   * Whether the charge is open when this answers: the company has a payer,
-   * so the person accepted the price the screen stated. False when the
-   * request waits for an operator.
+   * Whether the charge is open when this answers: an owner or an admin of a
+   * company with a payer accepted the price the screen stated. False when
+   * the request waits for an operator.
    */
   opened: boolean
 }
 
-type UsageRequestActor = { companyId: string; userId: string; email: string | null; log: Logger }
-type UsageRequestInput = { kind: UsageKind; message: string | null }
+interface UsageRequestActor {
+  companyId: string
+  userId: string
+  email: string | null
+  log: Logger
+  /**
+   * The person's role in the company, as the door read it. Only an owner or
+   * an admin accepts a price for the company (mayOpenUsageCharge); left out
+   * or null, the press asks.
+   */
+  role?: CompanyRole | null
+}
+
+interface UsageRequestInput {
+  kind: UsageKind
+  message: string | null
+  /**
+   * The unit price the screen stated to the person, whole öre: the charge
+   * opens at it or not at all. Left out or null by a screen that only asks.
+   */
+  unitPriceOre?: number | null
+}
+
 type Refusal = Extract<OperationOutcome<never>, { ok: false }>
+
+/**
+ * Whether the role accepts a price for the company: an owner or an admin, as
+ * the usage_consents table was made for and as the company's settings take.
+ */
+export function mayOpenUsageCharge(role: CompanyRole | null | undefined): boolean {
+  return !!role && (COMPANY_ADMIN_ROLES as readonly string[]).includes(role)
+}
 
 function escapeHtml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -65,12 +101,13 @@ function includedOf(kind: UsageKind): number {
 }
 
 /**
- * Fler, from a screen that stated the price to the person pressing. A
- * company with a payer has the charge opened at once (openUsageCharge); a
- * company without one asks, and an operator answers (askForMoreUsage).
- * Written as the service role: a browser session cannot write either table.
- * Never called from a door without a person's own press: an API key or an
- * agent asks through askForMoreUsage.
+ * Fler, from a person's own press. The charge opens at once
+ * (openUsageCharge) when all of these hold: the person is an owner or an
+ * admin, the screen stated a price, and the company has a payer. Otherwise
+ * the press asks, and an operator answers (askForMoreUsage). Written as the
+ * service role: a browser session cannot write either table. Never called
+ * from a door without a person's own press: an API key or an agent asks
+ * through askForMoreUsage.
  */
 export async function requestMoreUsage(
   service: SupabaseClient,
@@ -78,17 +115,20 @@ export async function requestMoreUsage(
   input: UsageRequestInput,
   now: Date = new Date(),
 ): Promise<OperationOutcome<UsageRequestCreated>> {
+  const statedPrice = input.unitPriceOre ?? null
+  if (!mayOpenUsageCharge(actor.role) || statedPrice === null) return storeAndMailRequest(service, actor, input, now, undefined)
   const payer = await readCompanyPayer(service, actor.companyId)
-  if (payer) return openUsageCharge(service, actor, input, payer, now)
-  return storeAndMailRequest(service, actor, input, now, null)
+  if (!payer) return storeAndMailRequest(service, actor, input, now, null)
+  return openUsageCharge(service, actor, input, statedPrice, payer, now)
 }
 
 /**
- * Store the request and mail support, opening nothing: what a company
- * without a payer gets, and the whole of what a door without a person's own
- * press may do. Refused while the company has an open request for the kind
- * younger than a day. When the mail cannot be sent the row is removed again,
- * so the person can try later instead of waiting on a request nobody saw.
+ * Store the request and mail support, opening nothing: what a member who is
+ * neither owner nor admin gets, what a company without a payer gets, and
+ * the whole of what a door without a person's own press may do. Refused
+ * while the company has an open request for the kind younger than a day.
+ * When the mail cannot be sent the row is removed again, so the person can
+ * try later instead of waiting on a request nobody saw.
  */
 export async function askForMoreUsage(
   service: SupabaseClient,
@@ -157,19 +197,29 @@ function notOpenable(): Refusal {
   return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'kind', reason: 'not_requestable' } }
 }
 
+/** The one-open-row index refused the insert (usage_consents_one_open): another press opened the charge first. */
+function isUniqueViolation(error: unknown): boolean {
+  return (error as { code?: string } | null)?.code === '23505'
+}
+
 /**
  * Opens the charge for a company with a payer: the company's usage_consents
  * row at the company's price today and what the registry includes, accepted
- * by the person who pressed. A charge open already at a price that covers
- * today's is left as it is and nothing is written. An open row at an older,
- * lower price is closed first: one open row per company and kind. The press
- * is stored as a handled request, together with any earlier one still
- * unanswered, and support gets a notice.
+ * by the person who pressed. The price the screen stated must be that price:
+ * one that moved since is answered with today's (price_changed) and nothing
+ * opens, so nobody accepts a price they were not shown. A charge open
+ * already at a price that covers today's is left as it is and nothing is
+ * written. An open row at an older, lower price is closed first: one open
+ * row per company and kind, and a row that covers today's price is never
+ * closed, so two presses at once leave one of them open. Once the row is
+ * written the charge is open and the answer says so, whatever happens to
+ * the record of the press, the Peppol rule and the notice to support.
  */
 async function openUsageCharge(
   service: SupabaseClient,
   actor: UsageRequestActor,
   input: UsageRequestInput,
+  statedPrice: number,
   payer: CompanyPayer,
   now: Date,
 ): Promise<OperationOutcome<UsageRequestCreated>> {
@@ -179,6 +229,9 @@ async function openUsageCharge(
   const unitPrice = await companyUnitPriceOre(service, actor.companyId, kind)
   // No price, no charge: a row is never written at nothing.
   if (unitPrice === null || unitPrice <= 0) return notOpenable()
+  if (statedPrice !== unitPrice) {
+    return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'unit_price_ore', reason: 'price_changed', unit_price_ore: unitPrice } }
+  }
   const included = includedOf(kind)
 
   const open = (await readOpenConsents(service, actor.companyId)).get(kind)
@@ -193,6 +246,8 @@ async function openUsageCharge(
     .eq('company_id', actor.companyId)
     .eq('kind', kind)
     .is('revoked_at', null)
+    // Only a row that no longer covers today's price: one another press wrote a moment ago stays open.
+    .lt('unit_price_ore', unitPrice)
   if (closeError) throw closeError
   const { error: consentError } = await service.from('usage_consents').insert({
     company_id: actor.companyId,
@@ -202,27 +257,50 @@ async function openUsageCharge(
     accepted_by: actor.userId,
     accepted_at: at,
   })
-  if (consentError) throw consentError
+  if (consentError) {
+    // Another press opened the charge between the read above and this insert: open is what was asked for.
+    if (isUniqueViolation(consentError)) return { ok: true, data: { request_id: null, created_at: at, opened: true } }
+    throw consentError
+  }
 
-  const { error: handledError } = await service
-    .from('usage_requests')
-    .update({ handled_at: at })
-    .eq('company_id', actor.companyId)
-    .eq('kind', kind)
-    .is('handled_at', null)
-  if (handledError) throw handledError
-  const { data: inserted, error: insertError } = await service
-    .from('usage_requests')
-    .insert({ company_id: actor.companyId, kind, requested_by: actor.userId, message: input.message, created_at: at, handled_at: at })
-    .select('id, created_at')
-    .single()
-  if (insertError) throw insertError
-  const row = inserted as { id: string; created_at: string }
-  actor.log.info('usage charge opened', { requestId: row.id, kind, unitPriceOre: unitPrice, included })
-
+  // The charge is open from here: nothing below may turn the answer into a failure.
+  const requestId = await recordOpening(service, actor, input, at)
+  actor.log.info('usage charge opened', { requestId, kind, unitPriceOre: unitPrice, included })
   if (kind === 'peppol_addon') await applyPeppolPlanRuleNow(service, actor, now)
-  await sendOpenedNotice(service, actor, input, payer, unitPrice, row.id)
-  return { ok: true, data: { request_id: row.id, created_at: row.created_at, opened: true }, created: true }
+  await sendOpenedNotice(service, actor, input, payer, unitPrice, requestId)
+  return { ok: true, data: { request_id: requestId, created_at: at, opened: true }, created: true }
+}
+
+/**
+ * The record of an opening in usage_requests: every unanswered request of
+ * the company and kind is marked handled, and the press is stored as a
+ * handled row. Best effort, since the charge is open already: a failed write
+ * is logged and null is answered (the usage_consents row still says who
+ * accepted what and when).
+ */
+async function recordOpening(service: SupabaseClient, actor: UsageRequestActor, input: UsageRequestInput, at: string): Promise<string | null> {
+  try {
+    const { error: handledError } = await service
+      .from('usage_requests')
+      .update({ handled_at: at })
+      .eq('company_id', actor.companyId)
+      .eq('kind', input.kind)
+      .is('handled_at', null)
+    if (handledError) actor.log.error('usage requests not marked handled after the charge opened', handledError, { kind: input.kind })
+    const { data: inserted, error: insertError } = await service
+      .from('usage_requests')
+      .insert({ company_id: actor.companyId, kind: input.kind, requested_by: actor.userId, message: input.message, created_at: at, handled_at: at })
+      .select('id, created_at')
+      .single()
+    if (insertError) {
+      actor.log.error('the press that opened a usage charge was not stored', insertError, { kind: input.kind })
+      return null
+    }
+    return (inserted as { id: string } | null)?.id ?? null
+  } catch (error) {
+    actor.log.error('the press that opened a usage charge was not stored', error, { kind: input.kind })
+    return null
+  }
 }
 
 /**
@@ -248,7 +326,7 @@ async function sendOpenedNotice(
   input: UsageRequestInput,
   payer: CompanyPayer,
   unitPrice: number,
-  requestId: string,
+  requestId: string | null,
 ): Promise<void> {
   try {
     const emailService = await getEmailService()
@@ -260,7 +338,7 @@ async function sendOpenedNotice(
     const terms = facts.included > 0 ? `${price} st${monthly ? ' i månaden' : ''} över ${facts.included} som ingår` : `${price} ${monthly ? 'i månaden' : 'st'}`
     const footer = `Avgiften öppnades direkt: ${terms}. Inget att göra.`
     const result = await emailService.sendEmail(
-      usageMail(actor, input, facts, unitPrice, requestId, {
+      usageMail(actor, input, facts, unitPrice, requestId ?? '(inte sparad)', {
         subject: `${USAGE_INVOICE_LABELS[input.kind]}, öppnat`,
         who: 'Öppnat av',
         footerText: footer,

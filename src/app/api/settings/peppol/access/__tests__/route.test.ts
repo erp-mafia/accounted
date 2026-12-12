@@ -14,6 +14,7 @@ const addonMock = vi.hoisted(() => vi.fn())
 const usageRequestMock = vi.hoisted(() => vi.fn())
 const usageAskMock = vi.hoisted(() => vi.fn())
 const memberEmailMock = vi.hoisted(() => vi.fn())
+const roleMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@/lib/init', () => ({ ensureInitialized: vi.fn() }))
 vi.mock('@/lib/auth/require-auth', () => ({
@@ -24,6 +25,7 @@ vi.mock('@/lib/company/context', () => ({
 }))
 vi.mock('@/lib/auth/require-write', () => ({
   requireWritePermission: vi.fn().mockResolvedValue({ ok: true }),
+  getCompanyRole: (...args: unknown[]) => roleMock(...args),
 }))
 vi.mock('@/lib/supabase/server', () => ({
   createServiceClient: () => service.supabase,
@@ -107,8 +109,10 @@ describe('POST /api/settings/peppol/access', () => {
     paysMock.mockResolvedValue(false)
     // Part of the plan unless a test says otherwise: the add-on cases set it false.
     addonMock.mockResolvedValue(true)
-    // Stored and mailed, not opened, unless a test says the company has a payer.
+    // Stored and mailed, not opened, unless a test says the service opened it.
     usageRequestMock.mockResolvedValue({ ok: true, data: { request_id: 'r1', created_at: '2026-12-07T10:00:00.000Z', opened: false }, created: true })
+    usageAskMock.mockResolvedValue({ ok: true, data: { request_id: 'r1', created_at: '2026-12-07T10:00:00.000Z', opened: false }, created: true })
+    roleMock.mockResolvedValue({ ok: true, role: 'owner', companyId: 'company-1' })
     memberEmailMock.mockResolvedValue('owner@example.test')
     requireAuthMock.mockResolvedValue({ user, supabase: mockSupabase, error: null })
   })
@@ -184,7 +188,7 @@ describe('POST /api/settings/peppol/access', () => {
     expect(mail.idempotencyKey).toBe('peppol_plan_required:company-1:user-1')
   })
 
-  it('opens the add-on with the order of a company with a payer: Peppol is on when it answers', async () => {
+  it('opens the add-on with the order of an owner, at the price the page stated: Peppol is on when it answers', async () => {
     enqueue({ data: { is_sandbox: false }, error: null })
     enqueue({ data: companySettings, error: null })
     const newRow = { ...requestedRow, included_in_plan: false }
@@ -198,17 +202,137 @@ describe('POST /api/settings/peppol/access', () => {
     addonMock.mockResolvedValue(false)
     usageRequestMock.mockResolvedValue({ ok: true, data: { request_id: 'r1', created_at: '2026-12-07T10:00:00.000Z', opened: true }, created: true })
 
-    const response = await post()
+    const response = await post({ addon_monthly_ore: 4900 })
     const body = await response.json()
 
     expect(response.status).toBe(201)
-    // The settings page states the price beside the button, so its order may open the add-on.
+    // The page states the price beside the button and sends it: the service hears it, and who pressed.
     expect(usageRequestMock).toHaveBeenCalledTimes(1)
-    expect(usageRequestMock.mock.calls[0][2]).toEqual({ kind: 'peppol_addon', message: null })
+    expect(usageRequestMock.mock.calls[0][1]).toMatchObject({ companyId: 'company-1', userId: 'user-1', role: 'owner' })
+    expect(usageRequestMock.mock.calls[0][2]).toEqual({ kind: 'peppol_addon', message: null, unitPriceOre: 4900 })
+    expect(roleMock).toHaveBeenCalledWith(mockSupabase, 'user-1', { companyId: 'company-1' })
     expect(usageAskMock).not.toHaveBeenCalled()
     expect(body.data.access).toMatchObject({ status: 'enabled', send_enabled: true })
     expect(body.data).toMatchObject({ plan_required: false, addon_required: false })
+    expect(body.data).not.toHaveProperty('addon_price_changed')
     expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+
+  // Who accepts the price is the usage service's rule: the order of any other member reaches it with that role, and asks.
+  it('passes a member\'s role on with the order, and keeps the order when the service only asked', async () => {
+    enqueue({ data: { is_sandbox: false }, error: null })
+    enqueue({ data: companySettings, error: null })
+    const newRow = { ...requestedRow, included_in_plan: false }
+    service.enqueue({ data: null, error: null })
+    service.enqueue({ data: newRow, error: null })
+    service.enqueue({ data: newRow, error: null })                                // summary read
+    service.enqueue({ data: newRow, error: null })                                // summary read again, after the order
+    paysMock.mockResolvedValue(true)
+    addonMock.mockResolvedValue(false)
+    roleMock.mockResolvedValue({ ok: true, role: 'member', companyId: 'company-1' })
+
+    const response = await post({ addon_monthly_ore: 4900 })
+    const body = await response.json()
+
+    expect(response.status).toBe(201)
+    expect(usageRequestMock.mock.calls[0][1]).toMatchObject({ role: 'member' })
+    expect(body.data).toMatchObject({ plan_required: false, addon_required: true, access: { status: 'requested' } })
+  })
+
+  it('opens nothing at a price the page did not state: the answer carries today\'s, and the order stands', async () => {
+    enqueue({ data: { is_sandbox: false }, error: null })
+    enqueue({ data: companySettings, error: null })
+    const newRow = { ...requestedRow, included_in_plan: false }
+    service.enqueue({ data: null, error: null })
+    service.enqueue({ data: newRow, error: null })
+    service.enqueue({ data: newRow, error: null })
+    service.enqueue({ data: newRow, error: null })
+    paysMock.mockResolvedValue(true)
+    addonMock.mockResolvedValue(false)
+    usageRequestMock.mockResolvedValue({ ok: false, code: 'VALIDATION_ERROR', details: { field: 'unit_price_ore', reason: 'price_changed', unit_price_ore: 4900 } })
+
+    const response = await post({ addon_monthly_ore: 3900 })
+    const body = await response.json()
+
+    expect(response.status).toBe(201)
+    expect(usageRequestMock.mock.calls[0][2]).toEqual({ kind: 'peppol_addon', message: null, unitPriceOre: 3900 })
+    expect(body.data).toMatchObject({ addon_required: true, access: { status: 'requested' } })
+    expect(body.data.addon_price_changed).toEqual({ monthly_ore: 4900, sends_included_per_month: 10, send_price_ore: 200 })
+  })
+
+  // Ordered earlier (by an agent, over the API, by another member, or before the company paid): the row waits, and the page's press opens it.
+  it('opens the add-on for an order that already waits, when an owner presses on the page', async () => {
+    enqueue({ data: { is_sandbox: false }, error: null })
+    enqueue({ data: companySettings, error: null })
+    const waiting = { ...requestedRow, included_in_plan: false }
+    service.enqueue({ data: waiting, error: null })                               // the request is there already
+    service.enqueue({ data: waiting, error: null })                               // summary read: the add-on is not open
+    service.enqueue({ data: enabledRow({ included_in_plan: false }), error: null }) // summary read after it opened
+    service.enqueue({ data: null, error: null, count: 0 })
+    service.enqueue({ data: null, error: null, count: 0 })
+    paysMock.mockResolvedValue(true)
+    addonMock.mockResolvedValue(false)
+    usageRequestMock.mockResolvedValue({ ok: true, data: { request_id: 'r1', created_at: '2026-12-07T10:00:00.000Z', opened: true }, created: true })
+
+    const response = await post({ addon_monthly_ore: 4900 })
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(service.calls.some((c) => c.method === 'upsert')).toBe(false)
+    expect(usageRequestMock).toHaveBeenCalledTimes(1)
+    expect(body.data).toMatchObject({ plan_required: false, addon_required: false, access: { status: 'enabled' } })
+    // Not a new order: nobody is mailed about a plan.
+    expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+
+  it('asks once, with the order, when the page stated no price: a repeat order asks nobody again', async () => {
+    enqueue({ data: { is_sandbox: false }, error: null })
+    enqueue({ data: companySettings, error: null })
+    const newRow = { ...requestedRow, included_in_plan: false }
+    service.enqueue({ data: null, error: null })
+    service.enqueue({ data: newRow, error: null })
+    service.enqueue({ data: newRow, error: null })
+    service.enqueue({ data: newRow, error: null })
+    paysMock.mockResolvedValue(true)
+    addonMock.mockResolvedValue(false)
+    expect((await post()).status).toBe(201)
+    // No price, no opening: the ask alone, whoever pressed.
+    expect(usageAskMock).toHaveBeenCalledTimes(1)
+    expect(usageAskMock.mock.calls[0][2]).toEqual({ kind: 'peppol_addon', message: null })
+    expect(usageRequestMock).not.toHaveBeenCalled()
+    expect(roleMock).not.toHaveBeenCalled()
+
+    vi.clearAllMocks()
+    reset(); service.reset()
+    paysMock.mockResolvedValue(true)
+    addonMock.mockResolvedValue(false)
+    planRuleMock.mockResolvedValue({ enabled: [], paused: [], failed: [] })
+    enqueue({ data: { is_sandbox: false }, error: null })
+    enqueue({ data: companySettings, error: null })
+    service.enqueue({ data: newRow, error: null })
+    service.enqueue({ data: newRow, error: null })
+    expect((await post()).status).toBe(200)
+    expect(usageAskMock).not.toHaveBeenCalled()
+    expect(usageRequestMock).not.toHaveBeenCalled()
+  })
+
+  // The add-on can be open although the order's answer was not: the charge was written, then something after it failed.
+  it('never answers addon_required while the add-on is open, whatever the order reported', async () => {
+    enqueue({ data: { is_sandbox: false }, error: null })
+    enqueue({ data: companySettings, error: null })
+    const newRow = { ...requestedRow, included_in_plan: false }
+    service.enqueue({ data: null, error: null })
+    service.enqueue({ data: newRow, error: null })
+    service.enqueue({ data: newRow, error: null })                                // summary read: not open yet
+    service.enqueue({ data: newRow, error: null })                                // summary read again: still requested, the rule has not run
+    paysMock.mockResolvedValue(true)
+    // Not open before the order, open after it.
+    addonMock.mockResolvedValueOnce(false).mockResolvedValue(true)
+    usageRequestMock.mockRejectedValue(new Error('down after the charge opened'))
+
+    const response = await post({ addon_monthly_ore: 4900 })
+    expect(response.status).toBe(201)
+    expect((await response.json()).data).toMatchObject({ plan_required: false, addon_required: false })
   })
 
   it('keeps the order of a company whose add-on did not open with it: said so, support asked to open it', async () => {
@@ -218,10 +342,11 @@ describe('POST /api/settings/peppol/access', () => {
     service.enqueue({ data: null, error: null })                                  // no access row
     service.enqueue({ data: newRow, error: null })                                // upsert
     service.enqueue({ data: newRow, error: null })                                // summary read
+    service.enqueue({ data: newRow, error: null })                                // summary read again, after the order
     paysMock.mockResolvedValue(true)
     addonMock.mockResolvedValue(false)
 
-    const response = await post()
+    const response = await post({ addon_monthly_ore: 4900 })
     const body = await response.json()
 
     expect(response.status).toBe(201)
@@ -231,7 +356,7 @@ describe('POST /api/settings/peppol/access', () => {
     expect(addonMock).toHaveBeenCalledWith(service.supabase, 'company-1', false)
     expect(usageRequestMock).toHaveBeenCalledTimes(1)
     expect(usageRequestMock.mock.calls[0][1]).toMatchObject({ companyId: 'company-1', userId: 'user-1', email: 'owner@example.test' })
-    expect(usageRequestMock.mock.calls[0][2]).toEqual({ kind: 'peppol_addon', message: null })
+    expect(usageRequestMock.mock.calls[0][2]).toEqual({ kind: 'peppol_addon', message: null, unitPriceOre: 4900 })
     // The person who asked is not mailed: the plan is there, the add-on is support's.
     expect(sendEmailMock).not.toHaveBeenCalled()
   })
@@ -243,9 +368,10 @@ describe('POST /api/settings/peppol/access', () => {
     service.enqueue({ data: null, error: null })
     service.enqueue({ data: newRow, error: null })
     service.enqueue({ data: newRow, error: null })
+    service.enqueue({ data: newRow, error: null })                                // summary read again, after the order
     addonMock.mockResolvedValue(false)
 
-    const response = await post()
+    const response = await post({ addon_monthly_ore: 4900 })
     const body = await response.json()
 
     expect(body.data).toMatchObject({ plan_required: true, addon_required: true })
@@ -262,11 +388,12 @@ describe('POST /api/settings/peppol/access', () => {
     service.enqueue({ data: null, error: null })
     service.enqueue({ data: newRow, error: null })
     service.enqueue({ data: newRow, error: null })
+    service.enqueue({ data: newRow, error: null })                                // summary read again, after the order
     paysMock.mockResolvedValue(true)
     addonMock.mockResolvedValue(false)
     usageRequestMock.mockRejectedValue(new Error('mail down'))
 
-    const response = await post()
+    const response = await post({ addon_monthly_ore: 4900 })
     expect(response.status).toBe(201)
     expect((await response.json()).data.addon_required).toBe(true)
   })

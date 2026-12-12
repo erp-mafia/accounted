@@ -440,7 +440,7 @@ describe('POST /salary-runs/:id/send-payslips', () => {
         ok: false,
         code: 'USAGE_LIMIT_REACHED',
         details: { kind: 'kivra_send', period: '2026-11', used: 0, included: 0, requested: 2, unit_price_ore: 300 },
-        messageSv: 'Utskick till Kivra kostar 3,00 kr st. Öppna det under Inställningar, Abonnemang, Användning.',
+        messageSv: 'Utskick till Kivra kostar 3,00 kr st. En ägare eller administratör öppnar det under Inställningar, Abonnemang, Användning.',
       })
       const c = client()
       mockServiceClient.mockReturnValue(c)

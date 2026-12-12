@@ -1,7 +1,8 @@
 /**
  * A company's open request for more of a priced kind (usage_requests,
- * requests.ts): asked for by a company without a payer, or through a door
- * that opens nothing, and not answered yet. A second request is refused
+ * requests.ts): asked for by a member who is neither owner nor admin, by a
+ * company without a payer, or through a door that opens nothing, and not
+ * answered yet. A second request is refused
  * while one is younger than a day (requests.ts).
  */
 

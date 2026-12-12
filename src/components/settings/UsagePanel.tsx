@@ -24,8 +24,9 @@ import type { CompanyUsage, CompanyUsageLine } from '@/lib/usage/summary'
  * the company.
  *
  * Below the table, each service on offer has its row: it stops at what is
- * included until a person opens the charge there, at the price the row and
- * its dialog state. The charge then holds month after month.
+ * included until an owner or an admin opens the charge there, at the price
+ * the row and its dialog state; any other member asks from the same row.
+ * The charge then holds month after month.
  */
 export function UsagePanel() {
   const t = useTranslations('settings_billing')
@@ -130,13 +131,15 @@ export function UsagePanel() {
 }
 
 /**
- * One service on offer: stopping at what is included, with the button that
- * opens more at the stated price, or open at its price since a date. Nobody
- * paying for the company (a trial) stops it at what is included, and the row
- * says so instead: that a subscription is needed, or that more opens once
- * the subscription started during the trial has its first charge. The press
- * opens a small dialog that states the price, and its one button opens the
- * charge at once; bank payments have their own (lib/payments/allowance.ts).
+ * One service on offer: stopping at what is included, or open at its price
+ * since a date. Nobody paying for the company (a trial) stops it at what is
+ * included, and the row says so instead: that a subscription is needed, or
+ * that more opens once the subscription started during the trial has its
+ * first charge. For an owner or an admin the button opens a small dialog
+ * that states the price, and its one button opens the charge at once. Any
+ * other member is told who opens it, and the button asks (the request is
+ * mailed to support). Bank payments have their own dialog and their own
+ * rule for who opens (lib/payments/allowance.ts).
  */
 function UsageChargeRow({ line, paying, starting, onOpened }: { line: CompanyUsageLine; paying: boolean; starting: boolean; onOpened: () => void }) {
   const t = useTranslations('settings_billing')
@@ -145,7 +148,9 @@ function UsageChargeRow({ line, paying, starting, onOpened }: { line: CompanyUsa
   const { formatDateLong } = useFormat()
   const [opening, setOpening] = useState(false)
   const price = formatCurrency((line.unit_price_ore ?? 0) / 100)
-  const canOpen = paying && !line.accepted && role !== null
+  const offered = paying && !line.accepted && role !== null
+  // Accepting a price for the company is an owner's or an admin's (the server holds the same rule); bank payments keep their own.
+  const opens = line.kind === 'bank_payment' || role === 'owner' || role === 'admin'
   // A kind included once stops at its amount in all, not at what this month has left of it.
   const included = line.included_once ?? line.included ?? 0
 
@@ -158,12 +163,14 @@ function UsageChargeRow({ line, paying, starting, onOpened }: { line: CompanyUsa
             : t('usage_charge_needs_subscription', { included, price })
           : line.accepted && line.accepted_at
             ? t('usage_charge_on', { price, included, date: formatDateLong(line.accepted_at) })
-            : t('usage_charge_off', { included, price })}
+            : opens
+              ? t('usage_charge_off', { included, price })
+              : t('usage_charge_off_ask', { included, price })}
       </SettingsRowNote>
-      {canOpen && (
+      {offered && (
         <SettingsRowEnd>
           <Button variant="outline" onClick={() => setOpening(true)} disabled={!canWrite} title={lockedTitle}>
-            {t('usage_charge_open', { included })}
+            {opens ? t('usage_charge_open', { included }) : t('usage_charge_ask', { included })}
           </Button>
         </SettingsRowEnd>
       )}

@@ -684,8 +684,10 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     // the owner's alone (the handler checks the role).
     'POST /api/billing/payment-packs': SETTINGS,
     // More of a priced service than the month includes: any member who
-    // records may press. A company with a payer opens the charge with it, at
-    // the price the screen states; otherwise the operators open it by hand.
+    // records may press. An owner or an admin of a company with a payer
+    // opens the charge with it, at the price the screen states
+    // (lib/usage/requests.ts decides); anyone else asks, and the operators
+    // open it by hand.
     'POST /api/billing/usage/requests': BOOK_RECORD,
     '/api/calendar': BOOK_HOUSE,
     '/api/deadlines': BOOK_HOUSE,

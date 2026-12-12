@@ -6,12 +6,14 @@
  * action is refused: with USAGE_SUBSCRIPTION_REQUIRED for
  * a company nobody pays for (paying.ts), USAGE_SUBSCRIPTION_STARTING for one
  * whose subscription waits for its first charge, else with USAGE_LIMIT_REACHED until
- * a person at the company opens the charge at the stated price (requests.ts
- * writes the usage_consents row, consent.ts); after that it goes ahead and
- * costs the unit price. Only a company with a payer gets USAGE_LIMIT_REACHED,
- * and such a company opens the charge itself, so the refusal says where and
- * never that a request waits. A kind that is not billed is never stopped
- * here: its own rules apply as before.
+ * an owner or an admin of the company opens the charge at the stated price
+ * (requests.ts writes the usage_consents row, consent.ts); after that it
+ * goes ahead and costs the unit price. Only a company with a payer gets
+ * USAGE_LIMIT_REACHED, and such a company opens the charge itself, so the
+ * refusal says who opens it and where, and never that a request waits. The
+ * gate does not know who is asking (a member, an agent, an API key), so the
+ * sentence is true for all of them. A kind that is not billed is never
+ * stopped here: its own rules apply as before.
  *
  * Bank payments have their own stop with a safety ceiling
  * (lib/payments/allowance.ts); this is the gate for the other kinds in
@@ -80,12 +82,13 @@ function waitingSentence(details: UsageLimitDetails): string {
 
 /**
  * The Swedish refusal at the limit, with the numbers (thrown_message_sv on
- * the code). The company has a payer, so a person there opens the charge at
- * the price just stated: the refusal says where.
+ * the code). The company has a payer, so an owner or an admin there opens
+ * the charge at the price just stated: the refusal says who and where, and
+ * tells nobody else that they can.
  */
 export function usageLimitReachedMessage(details: UsageLimitDetails): string {
-  const open = details.included > 0 ? 'Öppna fler' : 'Öppna det'
-  return `${priceSentence(details)}. ${open} under Inställningar, Abonnemang, Användning.${waitingSentence(details)}`
+  const opens = details.included > 0 ? 'öppnar fler' : 'öppnar det'
+  return `${priceSentence(details)}. En ägare eller administratör ${opens} under Inställningar, Abonnemang, Användning.${waitingSentence(details)}`
 }
 
 /** The refusal for a company nobody pays for. */

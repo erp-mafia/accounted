@@ -1,17 +1,19 @@
 /**
  * The charge for use above what a month includes, open for one company
  * (usage_consents). When a company reaches the included amount of a priced
- * kind, the paid action stops. A person at a company with a payer opens the
- * charge with the press that states its price: the company's row is written
- * at today's price and included amount, accepted by that person
- * (requests.ts; bank payments under Fler betalningar,
- * lib/payments/allowance.ts). It holds, month after month, until an operator
- * closes it (revoked_at). Nothing above the included amount is billed
- * without it.
+ * kind, the paid action stops. An owner or an admin of a company with a
+ * payer opens the charge with the press that states its price: the
+ * company's row is written at that price, today's, and the included amount,
+ * accepted by that person (requests.ts; bank payments under Fler
+ * betalningar, lib/payments/allowance.ts, with its own rule for who opens).
+ * It holds, month after month, until an operator closes it (revoked_at).
+ * Nothing above the included amount is billed without it, and a month is
+ * billed only when the row was accepted before the month ended
+ * (close-period.ts).
  *
- * A company without a payer asks instead, and an operator opens the charge
- * by hand, as for a request that came through a door without a person's own
- * press:
+ * Any other member and a company without a payer ask instead, and an
+ * operator opens the charge by hand, as for a request that came through a
+ * door without a person's own press:
  *
  *   insert into usage_consents (company_id, kind, unit_price_ore, included, accepted_by)
  *   values ('<company>', '<kind>', <price in öre>, <included>, '<operator user id>');
