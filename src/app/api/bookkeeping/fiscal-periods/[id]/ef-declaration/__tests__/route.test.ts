@@ -58,6 +58,7 @@ const PREVIEW: EfDeclarationPreview = {
   },
   ovrigaUppgifter: [],
   warnings: [],
+  egenavgiftCategory: { category: 'full', source: 'birth_year', birthYear: 1980 },
 }
 
 function mkReq(query = '') {
@@ -192,6 +193,26 @@ describe('GET /api/bookkeeping/fiscal-periods/[id]/ef-declaration', () => {
     expect(body.data.inputWarnings[0]).toMatch(/^Kapitalunderlag saknas/)
     expect(computeEfDeclarationPreview).toHaveBeenCalledWith(expect.anything(), 'company-1', 'period-1', {
       category: 'full',
+    })
+  })
+
+  it('passes the 0 % category on, and no category when none is chosen (the birth year decides)', async () => {
+    const { enqueue } = signedIn()
+    enqueue({ data: { id: 'period-1' } })
+    enqueue({ count: 4 })
+    enqueue({ data: { id: 'period-1' } })
+    enqueue({ count: 4 })
+    vi.mocked(computeEfDeclarationPreview).mockResolvedValue(PREVIEW)
+
+    expect((await GET(mkReq('?category=none&kapitalunderlag=0'), mkParams())).status).toBe(200)
+    expect(computeEfDeclarationPreview).toHaveBeenLastCalledWith(expect.anything(), 'company-1', 'period-1', {
+      category: 'none',
+      kapitalunderlag: 0,
+    })
+
+    expect((await GET(mkReq('?kapitalunderlag=0'), mkParams())).status).toBe(200)
+    expect(computeEfDeclarationPreview).toHaveBeenLastCalledWith(expect.anything(), 'company-1', 'period-1', {
+      kapitalunderlag: 0,
     })
   })
 
