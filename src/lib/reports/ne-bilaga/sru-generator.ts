@@ -29,7 +29,8 @@ import { NE_SIDA2_FIELD_CODES, NE_SIDA2_RUTOR, neSida2Writable } from '@/lib/rep
  * with INK2: lib/reports/sru/envelope.ts. The blankett type is not: see
  * neBlankettType.
  * Encoding: ISO 8859-1 (applied by the API route via encodeISO88591).
- * Amounts: integers in hela kronor (öre truncated per SFL 22:1).
+ * Amounts: integers in hela kronor, öre truncated (the NE-bilaga: "Ange belopp
+ * i hela kronor").
  *
  * Field codes (Fältkod -> Rad NE) are taken from BAS-kontogruppen's official
  * coupling table "NE - Inkomst av näringsverksamhet, Enskilda näringsidkare"

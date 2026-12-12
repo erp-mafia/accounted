@@ -95,8 +95,8 @@ function formatPct(pct: number): string {
 /**
  * Fördelningsbelopp: the rate on the kapitalunderlag, jämkat for a
  * beskattningsår longer or shorter than twelve months (Skatteverket,
- * Räntefördelning: "120 000 × 9 ÷ 12 = 90 000"), öre dropped (SFL 22 kap
- * 1 §).
+ * Räntefördelning: "120 000 × 9 ÷ 12 = 90 000"), öre dropped: the NE-bilaga
+ * takes whole kronor ("Ange belopp i hela kronor").
  */
 function fordelningsbelopp(base: number, ratePct: number, months: number): number {
   return wholeKronaPercentage(months === 12 ? base : (base * months) / 12, ratePct)

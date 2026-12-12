@@ -41,7 +41,7 @@ describe('calculateEgenavgifter', () => {
     expect(r.computation).toMatchObject({ surplusBeforeEgenavgifter: 205_000, schablonavdrag: 51_250 })
   })
 
-  it('drops the öre of the schablon (SFL 22 kap 1 §)', () => {
+  it('drops the öre of the schablon: the NE-bilaga takes hela kronor', () => {
     // 25 % of 100 003 = 25 000,75
     expect(calculateEgenavgifter({ surplusBeforeEgenavgifter: 100_003 }).amount).toBe(25_000)
   })
