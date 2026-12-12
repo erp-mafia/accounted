@@ -676,10 +676,6 @@ const PAYROLL: PackageDoors = {
     'POST /api/v1/companies/:companyId/salary-runs/:id/generate-agi',
     'PATCH /api/v1/companies/:companyId/salary-runs/:id/lines/:lineId',
     'POST /api/v1/companies/:companyId/salary-runs/:id/payment-file',
-    // Pay inputs another system sends (lib/salary/pay-inputs.ts): a register
-    // write like the absence and worked-days PUTs.
-    'DELETE /api/v1/companies/:companyId/salary/pay-inputs',
-    'PUT /api/v1/companies/:companyId/salary/pay-inputs',
     'POST /api/v1/companies/:companyId/salary/premium-rules',
     'DELETE /api/v1/companies/:companyId/salary/premium-rules/:id',
     'PATCH /api/v1/companies/:companyId/salary/premium-rules/:id',
@@ -696,6 +692,10 @@ const PAYROLL: PackageDoors = {
     'op:employees.recurring-lines.update',
     'op:employees.worked-days.delete',
     'op:employees.worked-days.upsert',
+    // Pay inputs another system sends (lib/salary/pay-inputs.ts): a register
+    // write like worked days. The v1 PUT and DELETE share these ids.
+    'op:salary.pay-inputs.delete',
+    'op:salary.pay-inputs.upsert',
     'op:salary.pay-types.create',
     'op:salary.pay-types.update',
     'op:salary-runs.approve',
