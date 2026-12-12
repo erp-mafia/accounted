@@ -257,6 +257,25 @@ describe('POST /api/bookkeeping/journal-entries/[id]/commit', () => {
       'Öppna transaktionen under Transaktioner och bokför den där. Är den redan bokförd behövs inte utkastet.')
   })
 
+  it("answers a currency revaluation draft refused beside the year's own with 409 and its own words, not the generic conflict", async () => {
+    // refuse_second_year_currency_revaluation (20261212140100): a revaluation
+    // draft left behind, committed after the year's own revaluation was posted.
+    mockCreateClient.mockResolvedValue(
+      clientWithDraft({ entry_date: '2025-12-31', description: 'Omvärdering utländsk valuta 2025-12-31', source_type: 'currency_revaluation', lines: [] }),
+    )
+    mockCommitEntry.mockRejectedValue(new BookkeepingDatabaseError('commit_entry', 'CURRENCY_REVALUATION_ALREADY_EXISTS', 'PT409'))
+
+    const request = createMockRequest(`/api/bookkeeping/journal-entries/${ENTRY_1}/commit`, { method: 'POST' })
+    const response = await POST(request, createMockRouteParams({ id: ENTRY_1 }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string; message_en: string } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('CURRENCY_REVALUATION_ALREADY_EXISTS')
+    expect(body.error.message).toBe('En valutaomvärdering finns redan för denna period.')
+    expect(body.error.message_en).toBe('Currency revaluation already exists for this period.')
+    expect(getErrorMessage(body, { context: 'journal_entry' })).toBe('En valutaomvärdering finns redan för denna period.')
+  })
+
   describe('booking-time voucher warnings on a typed draft', () => {
     const typedDraft = {
       entry_date: '2026-07-05',
