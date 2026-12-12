@@ -666,14 +666,29 @@ describe('a run the server queued after a register job', () => {
     const finished = { ...queued, complete: true, scanned: 12, total: 12 }
 
     it('starts where no run was kept, or the kept run finished before the job began', () => {
-      expect(documentImportServerMayStart(null, job)).toBe(true)
-      expect(documentImportServerMayStart({ ...finished, startedAt: at(60 * 24) }, job)).toBe(true)
+      expect(documentImportServerMayStart(null, job, now)).toBe(true)
+      expect(documentImportServerMayStart({ ...finished, startedAt: at(60 * 24) }, job, now)).toBe(true)
     })
 
-    it('leaves a run kept since the job began, an unfinished one and one waiting for a reconnect', () => {
-      expect(documentImportServerMayStart({ ...finished, startedAt: at(20) }, job)).toBe(false)
-      expect(documentImportServerMayStart({ ...queued, startedAt: at(60 * 24) }, job)).toBe(false)
-      expect(documentImportServerMayStart({ ...queued, needsReconnect: true, startedAt: at(60 * 24) }, job)).toBe(false)
+    it('leaves a run kept since the job began, one the server carries on and one waiting for a reconnect', () => {
+      expect(documentImportServerMayStart({ ...finished, startedAt: at(20) }, job, now)).toBe(false)
+      expect(documentImportServerMayStart({ ...queued, startedAt: at(60 * 24) }, job, now)).toBe(false)
+      expect(documentImportServerMayStart({ ...queued, needsReconnect: true, startedAt: at(60 * 24) }, job, now)).toBe(false)
+      const retrying = { ...queued, serverFailures: 1, serverRetryAt: at(-5), startedAt: at(60 * 24) }
+      expect(documentImportServerMayStart(retrying, job, now)).toBe(false)
+    })
+
+    it('starts over an unfinished run nobody carries on, once per job', () => {
+      const letGo = {
+        ...queued, scanned: 300, linked: 300, total: 9000, nextCursor: 'ci:300', startedAt: at(60 * 24),
+        serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES,
+      }
+      expect(documentImportServerMayStart(letGo, job, now)).toBe(true)
+      // Started after the job began: this job has had its run.
+      expect(documentImportServerMayStart({ ...letGo, startedAt: at(20) }, job, now)).toBe(false)
+      // Left silent past the window, so the continuation never let go of it either.
+      const abandoned = { ...letGo, serverFailures: 0, driver: 'browser' as const, updatedAt: at(60 * 24 * 15), startedAt: at(60 * 24 * 15) }
+      expect(documentImportServerMayStart(abandoned, job, now)).toBe(true)
     })
   })
 })
