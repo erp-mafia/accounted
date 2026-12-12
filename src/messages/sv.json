@@ -18674,7 +18674,7 @@
     "tok_connect": "Anslut",
     "provider_title": "Hämtar från det gamla systemet",
     "provider_title_stopped": "Importen stannade",
-    "provider_sub": "Logga in hos leverantören så flyttar vi verifikat, kunder, leverantörer och fakturor.",
+    "provider_sub": "Logga in hos leverantören så kopierar vi verifikat, kunder, leverantörer och fakturor hit. Vi läser bara: inget ändras eller tas bort där.",
     "provider_generic": "leverantören",
     "provider_failed": "Anslutningen misslyckades.",
     "fact_years_kept": "{count, plural, one {{years} är redan importerat} other {{years} är redan importerade}}",
