@@ -123,21 +123,25 @@ export async function workbookToText(buffer: ArrayBuffer, filename: string): Pro
 }
 
 /**
- * The text every bank parser reads: a workbook converted by workbookToText,
- * anything else decoded as a text file (UTF-8 / UTF-16 / Windows-1252).
+ * The text every bank parser reads: a workbook converted by workbookToText, a Bokio PDF statement
+ * converted by pdfStatementToText, anything else decoded as a text file (UTF-8 / UTF-16 /
+ * Windows-1252). `converted` says the text is not the file's own bytes, so a caller that hands
+ * the text on (the manual column mapping) must send it rather than let the browser decode the file.
  */
 export async function decodeBankFile(
   buffer: ArrayBuffer,
   filename: string,
-): Promise<{ content: string; workbook: boolean; unsupportedPdf?: boolean }> {
+): Promise<{ content: string; workbook: boolean; converted: boolean; unsupportedPdf?: boolean }> {
   if (isWorkbookFile(buffer, filename)) {
-    return { content: await workbookToText(buffer, filename), workbook: true }
+    return { content: await workbookToText(buffer, filename), workbook: true, converted: true }
   }
   // A statement that only comes as PDF (Bokio Företagskonto): its table as text. Any other PDF
   // is no statement this reads: said as such, never handed on as text to map by hand.
   if (isPdf(buffer)) {
     const text = await pdfStatementToText(buffer)
-    return text === null ? { content: '', workbook: false, unsupportedPdf: true } : { content: text, workbook: false }
+    return text === null
+      ? { content: '', workbook: false, converted: false, unsupportedPdf: true }
+      : { content: text, workbook: false, converted: true }
   }
-  return { content: decodeFileContent(buffer), workbook: false }
+  return { content: decodeFileContent(buffer), workbook: false, converted: false }
 }
