@@ -131,6 +131,9 @@ export const DEFAULT_UNATTENDED_CONFIDENCE_THRESHOLD = 0.9
  */
 export const MATCH_DATE_RANGE_DAYS = 5
 
+/** How far apart a bank row and a verifikat line may be dated when an OCR or reference ties them (auto_reference). */
+export const REFERENCE_MATCH_RANGE_DAYS = 90
+
 /**
  * Within this many days an amount match is a close one (auto_date_range at 0.85); from here
  * out to MATCH_DATE_RANGE_DAYS it is still proposed, at the lower WIDE_DATE_RANGE_CONFIDENCE
@@ -630,7 +633,7 @@ export function tryReconcileTransaction(
     // charges (same description, same amount, different year). Never cross-year.
     const referenceMatch =
       hasOcrReferenceMatch(txReference, line) &&
-      isDateWithinRange(txDate, line.entry_date, 90)
+      isDateWithinRange(txDate, line.entry_date, REFERENCE_MATCH_RANGE_DAYS)
 
     let method: ReconciliationMethod | null = null
     let confidence = 0
