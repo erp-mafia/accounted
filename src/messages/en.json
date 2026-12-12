@@ -12319,6 +12319,11 @@
     "load_failed": "Could not load the brand. Try reloading the page."
   },
   "transactions": {
+    "bank_preview_all_rows": "All {count} transactions",
+    "bank_preview_first_rows": "Preview of the first {count} transactions",
+    "bank_preview_showing": "Showing {shown} of {total} transactions",
+    "bank_preview_show_first": "Show only the first {count}",
+    "bank_preview_show_all": "Show all {count}",
     "bank_file_decimal_mark_placeholder": "Read from the file",
     "bank_file_decimal_mark_undecided": "The amount {cell} can mean {dot} or {comma}, and no other amount in the file settles which. Choose the decimal separator so the file is read correctly.",
     "th_category": "Category",

@@ -6227,6 +6227,13 @@ const BANK_FILE: Record<string, StructuredErrorEntry> = {
     message_en:
       'This file looks like a Skatteverket tax account statement. Use the skattekonto import instead.',
   },
+  BANK_FILE_PDF_UNSUPPORTED: {
+    httpStatus: 400,
+    message_sv:
+      'PDF-filen är inget kontoutdrag som kan läsas. Som PDF läses bara Bokio Företagskontos kontoutdrag; exportera annars kontoutdraget som CSV, Excel eller camt.053 från banken.',
+    message_en:
+      'This PDF is not a statement that can be read. Only Bokio Företagskonto statements are read as PDF; otherwise export the statement as CSV, Excel or camt.053 from the bank.',
+  },
   BANK_FILE_DEPOSIT_SPEC_DETECTED: {
     httpStatus: 400,
     message_sv:

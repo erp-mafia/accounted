@@ -12319,6 +12319,11 @@
     "load_failed": "Kunde inte hämta varumärket. Prova att ladda om sidan."
   },
   "transactions": {
+    "bank_preview_all_rows": "Alla {count} transaktioner",
+    "bank_preview_first_rows": "Förhandsgranskning av de {count} första transaktionerna",
+    "bank_preview_showing": "Visar {shown} av {total} transaktioner",
+    "bank_preview_show_first": "Visa bara de {count} första",
+    "bank_preview_show_all": "Visa alla {count}",
     "bank_file_decimal_mark_placeholder": "Väljs ur filen",
     "bank_file_decimal_mark_undecided": "Beloppet {cell} kan betyda {dot} eller {comma}, och inget annat belopp i filen avgör vilket. Välj decimalavgränsare så läser vi filen rätt.",
     "th_category": "Kategori",

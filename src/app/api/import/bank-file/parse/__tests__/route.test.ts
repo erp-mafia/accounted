@@ -72,6 +72,25 @@ function makeFileRequest(content: string, filename: string, format?: string) {
   })
 }
 
+/** A one-page PDF whose only text is `text` (valid xref offsets, so pdf.js reads it). */
+function minimalPdf(text: string): ArrayBuffer {
+  const stream = `BT /F1 12 Tf 72 720 Td (${text}) Tj ET`
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]
+  let pdf = '%PDF-1.4\n'
+  const offsets: number[] = []
+  objects.forEach((body, i) => { offsets.push(pdf.length); pdf += `${i + 1} 0 obj\n${body}\nendobj\n` })
+  const xref = pdf.length
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  return new TextEncoder().encode(pdf).buffer as ArrayBuffer
+}
+
 function makeBytesRequest(bytes: ArrayBuffer, filename: string) {
   const formData = new FormData()
   formData.append('file', new File([bytes], filename))
@@ -118,6 +137,21 @@ describe('POST /api/import/bank-file/parse (skattekonto redirect)', () => {
       expect(body.error.code).toBe('BANK_FILE_DEPOSIT_SPEC_DETECTED')
     }
     expect(supabase.from).not.toHaveBeenCalledWith('bank_file_imports')
+  })
+
+  it('refuses a PDF that is no Bokio statement instead of offering it for column mapping', async () => {
+    const response = await POST(makeBytesRequest(minimalPdf('Faktura 1001'), 'faktura.pdf'), emptyParams)
+    const body = await response.json()
+    expect(response.status).toBe(400)
+    expect(body.error.code).toBe('BANK_FILE_PDF_UNSUPPORTED')
+    expect(supabase.from).not.toHaveBeenCalledWith('bank_file_imports')
+  })
+
+  it('refuses a damaged PDF as an unsupported PDF, not a server fault', async () => {
+    const damaged = new TextEncoder().encode('%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Ty').buffer as ArrayBuffer
+    const response = await POST(makeBytesRequest(damaged, 'kontoutdrag.pdf'), emptyParams)
+    expect(response.status).toBe(400)
+    expect((await response.json()).error.code).toBe('BANK_FILE_PDF_UNSUPPORTED')
   })
 
   it('sends the bank\'s notification of incoming payments (camt.054) the same way, whatever format was chosen', async () => {

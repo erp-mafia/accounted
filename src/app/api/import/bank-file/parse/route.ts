@@ -58,7 +58,10 @@ export const POST = withRouteContext(
     let stage: ParseStage = 'decode'
     try {
       const arrayBuffer = await file.arrayBuffer()
-      const { content, workbook } = await decodeBankFile(arrayBuffer, file.name)
+      const { content, converted, unsupportedPdf } = await decodeBankFile(arrayBuffer, file.name)
+      if (unsupportedPdf) {
+        return errorResponseFromCode('BANK_FILE_PDF_UNSUPPORTED', opLog, { requestId })
+      }
       stage = 'detect'
 
       // A deposit specification (Bankgirot's BG Max, or the bank's camt.054
@@ -162,9 +165,10 @@ export const POST = withRouteContext(
           detected_format_name: detectedFormat?.name || parseResult.format_name,
           file_hash: fileHash,
           filename: file.name,
-          // The text a workbook was read as, for the client-side column
-          // mapping; null for a text file, which the client decodes itself.
-          file_content: workbook ? content : null,
+          // The text a workbook or a PDF statement was read as, for the
+          // client-side column mapping; null for a text file, which the
+          // client decodes itself.
+          file_content: converted ? content : null,
           account_match: accountMatch,
           headers: parseResult.format === 'generic_csv'
             ? content.split('\n')[0]?.split(',').map((h) => h.trim()) || []
