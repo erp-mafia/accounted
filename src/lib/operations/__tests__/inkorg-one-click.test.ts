@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { InvoiceExtractionResult } from '@/types'
+import { SE_PURCHASE_CATEGORY_PACK } from '@/lib/bookkeeping/bas-data/purchase-category-accounts'
+import { purchaseVatNature } from '@/lib/vat/purchase-category-vat-nature'
 import { costAccountFor, planOneClick, purchaseEntryDate, type OneClickInput, type OneClickLine, type OneClickPlan } from '../inkorg-one-click'
 
 type Extraction = InvoiceExtractionResult
@@ -103,6 +105,80 @@ describe('planOneClick: the Wispr case', () => {
       supplier: { id: 'sup-1', supplierType: 'non_eu_business', defaultExpenseAccount: null, paymentTermsDays: 30 },
     }))
     expect(matched.supplier).toEqual({ id: 'sup-1' })
+  })
+})
+
+/** A ChatGPT invoice in kronor from a seller in Ireland: 0 % tax, "Tax to be paid on reverse charge basis". */
+const CHATGPT = doc({
+  documentKind: 'supplier_invoice',
+  supplier: { name: 'OpenAI Ireland Limited', address: '117-126 Sheriff Street Upper, Dublin 1, D01 YC43, Ireland' },
+  invoice: { invoiceNumber: 'A1B2C3-0004', invoiceDate: '2026-10-29', dueDate: '2026-10-29', currency: 'SEK' },
+  totals: { subtotal: 133.08, vatAmount: 0, total: 133.08 },
+})
+
+describe('planOneClick: the omvänd moms for an editor a person books the purchase in', () => {
+  const EU_SERVICE = { rcKind: 'eu_services', rate: 0.25 }
+  const CASH = { vatRegistered: true, cashMethod: true, supplierInvoices: true }
+  const planned = (overrides: Partial<OneClickInput>) =>
+    planOneClick(input({ kind: 'supplier_invoice', reading: CHATGPT, bank: null, ...overrides }))
+  const byHand = (overrides: Partial<OneClickInput>) => planned({ company: CASH, ...overrides }).byHand
+
+  it('an unpaid invoice under kontantmetoden, with the package off, and a receipt with no bank row', () => {
+    const cash = planned({ company: CASH })
+    expect([cash.form, cash.reason, cash.vat]).toEqual([null, 'cash_method_unpaid', { kind: 'none' }])
+    expect(cash.byHand).toMatchObject(EU_SERVICE)
+    const off = planned({ company: { vatRegistered: true, cashMethod: false, supplierInvoices: false } })
+    expect([off.form, off.reason]).toEqual([null, 'package_off_unpaid'])
+    expect(off.byHand).toMatchObject(EU_SERVICE)
+    const receipt = planned({ kind: 'receipt' })
+    expect([receipt.form, receipt.reason]).toEqual([null, 'no_bank_row'])
+    expect(receipt.byHand).toMatchObject(EU_SERVICE)
+  })
+
+  it('is the omvänd moms the one click books once the bank row is there', () => {
+    const paid = planned({ company: CASH, bank: { ...BANK, date: '2026-10-30', amountSek: -133.08 } })
+    expect(paid.vat).toEqual({ kind: 'reverse_charge', ...EU_SERVICE })
+    expect(paid.byHand).toMatchObject(EU_SERVICE)
+  })
+
+  it('says none where one click would ask or book none: no category, goods, VAT charged, a Swedish or unknown seller, no VAT registration', () => {
+    expect(byHand({ category: null })).toBeNull()
+    expect(byHand({ category: 'expense.equipment.hardware' })).toBeNull()
+    expect(byHand({ category: 'expense.travel.hotel' })).toBeNull()
+    expect(byHand({ reading: doc({ ...CHATGPT, totals: { total: 133.08, vatAmount: 24.88 } }) })).toBeNull()
+    expect(byHand({ reading: doc({ ...CHATGPT, supplier: { name: 'Svensk Drift AB', orgNumber: '556677-8899' } }) })).toBeNull()
+    expect(byHand({ reading: doc({ ...CHATGPT, supplier: { name: 'OpenAI' } }) })).toBeNull()
+    expect(byHand({ company: { ...CASH, vatRegistered: false } })).toBeNull()
+  })
+
+  it.each([
+    ['one click leaves it to a person (kontantmetoden)', CASH],
+    ['one click registers it (faktureringsmetoden)', { vatRegistered: true, cashMethod: false, supplierInvoices: true }],
+  ])('an account abroad does not make a seller foreign for the editor: %s', (_when, company) => {
+    const paidAbroad = (supplier: Partial<Extraction['supplier']>) =>
+      byHand({ company, reading: doc({ ...CHATGPT, supplier: { name: 'Konsult Svensson', iban: 'BE00 0000 0000 0000', ...supplier } }) })
+    expect(paidAbroad({ orgNumber: '556677-8899', address: 'Storgatan 1, 111 22 Stockholm, Sverige' })).toBeNull()
+    expect(paidAbroad({ address: 'Storgatan 1, 111 22 Stockholm' })).toBeNull()
+    // The address says Ireland: the account changes nothing.
+    expect(paidAbroad({ address: CHATGPT.supplier?.address })).toMatchObject(EU_SERVICE)
+  })
+
+  it('names the cost accounts that hold no service, sub-accounts included, by the categories of each account', () => {
+    const prefixes = byHand({})!.notOnAccounts
+    const holdsNoService = (account: string) => prefixes.some((prefix) => account.startsWith(prefix))
+    for (const account of ['5831', '5810', '5410', '5411', '4010', '6310', '6570', '6250']) expect([account, holdsNoService(account)]).toEqual([account, true])
+    for (const account of ['5420', '5421', '6540', '6991', '6230', '4531', '4535', '7691', '']) expect([account, holdsNoService(account)]).toEqual([account, false])
+    for (let n = 4000; n < 7000; n++) {
+      const categories = SE_PURCHASE_CATEGORY_PACK.categoriesFor(String(n))
+      const none = categories.length > 0 && !categories.some((code) => purchaseVatNature(code) === 'service')
+      if (holdsNoService(String(n)) !== none) throw new Error(`${n}: ${none}`)
+    }
+  })
+
+  it('says none for a credit note and for the company\'s own invoice', () => {
+    expect(byHand({ kind: 'credit_note' })).toBeNull()
+    const own = planned({ company: CASH, reading: { ...CHATGPT, sellerIsOwnCompany: true, documentKind: 'other', supplier: { ...CHATGPT.supplier, name: null } } as Extraction })
+    expect([own.reason, own.byHand]).toEqual(['own_invoice', null])
   })
 })
 

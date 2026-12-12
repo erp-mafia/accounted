@@ -7353,6 +7353,9 @@
     "book_direct_fx_bank_row_without_sek": "Underlaget är i {currency} och den valda transaktionen saknar belopp i kronor. Öppna transaktionen under Transaktioner så hämtas växelkursen, eller välj en annan.",
     "book_direct_fx_face_amount": "Beloppen är underlagets belopp i {currency}, inte kronor",
     "book_direct_fx_transaction_no_sek": "Transaktionen saknar belopp i kronor",
+    "book_direct_fx_bank_amount": "Underlaget är i {currency}. Bokföringen sker i kronor enligt transaktionens belopp.",
+    "book_direct_fx_no_vat_row": "Momsraden har lämnats bort: vid omvänd moms väljer du momskod på kostnadsraden, eller lägger till raderna för hand om kontot saknar momskod.",
+    "book_direct_vat_pending": "Hämtar momsen för köpet. Ladda om sidan om det dröjer.",
     "sources_one": "{count} källa",
     "sources_many": "{count} källor",
     "source_whatsapp_number": "Nummer",
@@ -11028,7 +11031,8 @@
     "vat_code_account_option": "Fiktiv moms {rate} %, underlaget i ruta {box} via kontot",
     "vat_code_account_help": "Kontots momskod bestämmer ruta och momssats (ändras i kontoplanen). Raderna för fiktiv moms läggs till under raden och följer dess belopp.",
     "vat_code_generated_title": "Skapad av momskoden på raden för konto {account}. Följer den radens belopp.",
-    "validation_vat_code_conflict": "En rad har momskod och verifikatet bokför också {accounts} på egna rader, som momskoden skapar själv. Ta bort momskoden eller de raderna, annars räknas köpet två gånger."
+    "validation_vat_code_conflict": "En rad har momskod och verifikatet bokför också {accounts} på egna rader, som momskoden skapar själv. Ta bort momskoden eller de raderna, annars räknas köpet två gånger.",
+    "validation_purchase_vat_pending": "Hämtar momsen för köpet. Ladda om sidan om det dröjer."
   },
   "chart_of_accounts": {
     "class_1": "Tillgångar",
