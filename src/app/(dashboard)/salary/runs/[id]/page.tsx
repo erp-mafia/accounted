@@ -92,6 +92,16 @@ interface OpenClaimRow {
   awaits_payout: boolean
 }
 
+/**
+ * The calculation's warnings in the page's language: POST .../calculate sends
+ * them in Swedish (warnings) and in English where a warning has an English
+ * text (warnings_en, the others repeated in Swedish).
+ */
+function calculationWarnings(payload: Record<string, unknown>, locale: ErrorLocale): string[] {
+  const english = locale === 'en' && Array.isArray(payload.warnings_en) ? payload.warnings_en : null
+  return ((english ?? payload.warnings) as string[] | undefined) ?? []
+}
+
 export default function SalaryRunPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
   const router = useRouter()
@@ -719,7 +729,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
       if (res.ok) {
         const payload = await res.json().catch(() => ({}))
         await loadRun()
-        const warnings = (payload.warnings as string[] | undefined) ?? []
+        const warnings = calculationWarnings(payload, errorLocale)
         if (warnings.length === 0) {
           toast({ title: t('toast_calculation_done') })
         } else {
@@ -1077,7 +1087,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
       const calculated = await post('calculate')
       if (await stoppedAt(calculated)) return
       const payload = await calculated.json().catch(() => ({}))
-      const warnings = (payload.warnings as string[] | undefined) ?? []
+      const warnings = calculationWarnings(payload, errorLocale)
       if (await stoppedAt(await post('review'))) return
       toast({
         title: t('toast_payday_moved', { date: formatDate(date) }),

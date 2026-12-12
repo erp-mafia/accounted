@@ -41,6 +41,9 @@ const SalaryRunCalculated = z.object({
   total_avgifter: z.number(),
   total_employer_cost: z.number(),
   warnings: z.array(z.string()),
+  warnings_en: z
+    .array(z.string())
+    .describe('The same warnings in the same order, in English where a warning has an English text; the others repeat the Swedish one.'),
 })
 
 registerEndpoint({
@@ -49,7 +52,7 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/salary-runs/:id/calculate',
   summary: 'Calculate a draft salary run and advance it to review.',
   description:
-    'Runs the per-employee payroll calculation (tax withholding, employer contributions, vacation accrual) for every employee on a draft run, persists the line items + run totals + calculation_params snapshot, then promotes status from draft to review in a single atomic verb. Returns the updated run plus a `warnings` array surfacing non-blocking issues (Skatteverket tax-table fallback, läkarintyg day-8 transition, Försäkringskassan day-15 transition, F-skatt not-verified employees). Strict-mode: any failure (validation, tax-table unavailable, DB error) aborts before the status flip: the run stays in draft.',
+    'Runs the per-employee payroll calculation (tax withholding, employer contributions, vacation accrual) for every employee on a draft run, persists the line items + run totals + calculation_params snapshot, then promotes status from draft to review in a single atomic verb. Returns the updated run plus a `warnings` array surfacing non-blocking issues (Skatteverket tax-table fallback, läkarintyg day-8 transition, Försäkringskassan day-15 transition, F-skatt not-verified employees), in Swedish, and `warnings_en`, the same list in English where a warning has an English text. Strict-mode: any failure (validation, tax-table unavailable, DB error) aborts before the status flip: the run stays in draft.',
   useWhen:
     'You have a draft salary run with employees added and want to compute the numbers + freeze them for approval. This is the first lifecycle verb after creating a run.',
   doNotUseFor:
@@ -78,6 +81,11 @@ registerEndpoint({
         total_employer_cost: 137991,
         warnings: [
           'Läkarintyg krävs från och med dag 8: Anna Andersson. Kontrollera att läkarintyg finns innan lönekörningen godkänns.',
+          'Lönen räknas på timmarna i kalendern, inte på det totala antalet timmar som angetts: Anna Andersson (120 tim i kalendern, 160 tim angivna). Det angivna antalet har ersatts av kalenderns. Stämmer inte kalendern, rätta den och beräkna om.',
+        ],
+        warnings_en: [
+          'Läkarintyg krävs från och med dag 8: Anna Andersson. Kontrollera att läkarintyg finns innan lönekörningen godkänns.',
+          "Pay is calculated from the hours in the calendar, not from the total entered: Anna Andersson (120 h in the calendar, 160 h entered). The entered total has been replaced by the calendar's. If the calendar is wrong, correct it and recalculate.",
         ],
       },
       meta: { request_id: 'req_…', api_version: '2026-05-12' },
@@ -215,6 +223,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       {
         ...(advancedRun as Record<string, unknown>),
         warnings: [...result.warnings, ...fskattWarnings],
+        warnings_en: [...(result.warningsEn ?? result.warnings), ...fskattWarnings],
       },
       { requestId: ctx.requestId },
     )
