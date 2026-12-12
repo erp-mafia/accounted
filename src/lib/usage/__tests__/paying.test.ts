@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase } from '@/tests/helpers'
-import { readAgreementCovered, readByraAgreements, readCompanyPayer, readCompanyPayerState, readCompanyPays, subscriptionPays, subscriptionStarting } from '../paying'
+import {
+  readAgreementCovered,
+  readByraAgreements,
+  readByraSubscriptions,
+  readCompanyPayer,
+  readCompanyPayerState,
+  readCompanyPays,
+  subscriptionPays,
+  subscriptionStarting,
+} from '../paying'
 
 const COMPANY = 'c0000000-0000-4000-8000-000000000001'
 const ACTIVE = { isSandbox: false, status: 'active', customerId: 'cus_1', subscriptionId: 'sub_1' }
@@ -109,6 +118,31 @@ describe('readCompanyPayer', () => {
         : { data: [{ expires_at: '2026-01-01T00:00:00Z' }] }
     const db = createTableMockSupabase({ ...byra, capability_grants: bySource })
     expect(await readCompanyPayer(db.supabase as unknown as SupabaseClient, COMPANY)).toEqual({ kind: 'byra', teamName: 'Byrån AB' })
+  })
+
+  it("says the lines go on the byrå's subscription for a client the byrå pays for there while that subscription pays", async () => {
+    const paid = {
+      ...byra,
+      capability_grants: { data: [{ expires_at: '2099-01-01T00:00:00Z' }] },
+      byra_company_payers: { data: [{ company_id: COMPANY, team_id: 'team-1' }] },
+    }
+    const team = (status: string) => ({ data: [{ team_id: 'team-1', status, stripe_customer_id: 'cus_t', stripe_subscription_id: 'sub_t', stripe_price_id: 'price_b' }] })
+    for (const status of ['active', 'trialing']) {
+      const db = createTableMockSupabase({ ...paid, team_subscriptions: team(status) })
+      expect(await readCompanyPayer(db.supabase as unknown as SupabaseClient, COMPANY)).toEqual({ kind: 'byra', teamName: 'Byrån AB', subscription: true })
+      expect(db.findCalls('byra_company_payers', 'eq')).toContainEqual(['payer', 'byra'])
+    }
+    // Still its byrå's to pay, by hand: a subscription behind on a payment takes no lines.
+    const behind = createTableMockSupabase({ ...paid, team_subscriptions: team('past_due') })
+    expect(await readCompanyPayer(behind.supabase as unknown as SupabaseClient, COMPANY)).toEqual({ kind: 'byra', teamName: 'Byrån AB' })
+    // Covered by the byrå's agreement, never chosen for its subscription.
+    const agreementOnly = createTableMockSupabase({ ...byra, capability_grants: { data: [{ expires_at: null }] }, team_subscriptions: team('active') })
+    expect(await readCompanyPayer(agreementOnly.supabase as unknown as SupabaseClient, COMPANY)).toEqual({ kind: 'byra', teamName: 'Byrån AB' })
+  })
+
+  it('throws when the byrå\'s choice cannot be read, instead of guessing where the lines go', async () => {
+    const db = createTableMockSupabase({ ...byra, capability_grants: { data: [{ expires_at: null }] }, byra_company_payers: { data: null, error: { message: 'boom' } } })
+    await expect(readCompanyPayer(db.supabase as unknown as SupabaseClient, COMPANY)).rejects.toThrow(/byra_company_payers read failed/)
   })
 
   it('has no payer for a byrå client whose agreement ended, nor for a sandbox', async () => {
@@ -252,8 +286,79 @@ describe('readByraAgreements', () => {
     expect(await readByraAgreements(db.supabase as unknown as SupabaseClient, ['c1', 'c4'])).toEqual(new Map([['c1', { teamId: 't1', teamName: 'Byrån AB' }]]))
   })
 
+  it("carries the byrå's subscription for a client the byrå pays for there, and none for a client under its agreement alone", async () => {
+    const db = createTableMockSupabase({
+      companies: { data: [{ id: 'c1', team_id: 't1' }, { id: 'c2', team_id: 't1' }] },
+      teams: { data: [{ id: 't1', name: 'Byrån AB', kind: 'byra' }] },
+      capability_grants: { data: [{ team_id: 't1', company_id: 'c1', expires_at: null }] },
+      byra_company_payers: { data: [{ company_id: 'c1', team_id: 't1' }] },
+      team_subscriptions: { data: [{ team_id: 't1', status: 'active', stripe_customer_id: 'cus_t', stripe_subscription_id: 'sub_t', stripe_price_id: 'price_b' }] },
+    })
+    expect(await readByraAgreements(db.supabase as unknown as SupabaseClient, ['c1', 'c2'])).toEqual(
+      new Map([
+        ['c1', { teamId: 't1', teamName: 'Byrån AB', subscription: { customerId: 'cus_t', subscriptionId: 'sub_t', priceId: 'price_b', firstChargePending: false } }],
+        ['c2', { teamId: 't1', teamName: 'Byrån AB' }],
+      ]),
+    )
+  })
+
   it('throws on a failed read rather than bill a byrå client to nobody', async () => {
     const db = createTableMockSupabase({ companies: { data: null, error: { message: 'boom' } } })
     await expect(readByraAgreements(db.supabase as unknown as SupabaseClient, ['c1'])).rejects.toThrow(/companies read failed/)
+  })
+})
+
+describe('readByraSubscriptions', () => {
+  const TEAM_OF = new Map([['c1', 't1'], ['c2', 't1'], ['c3', 't2']])
+  const row = (over: Record<string, unknown> = {}) => ({ team_id: 't1', status: 'active', stripe_customer_id: 'cus_t', stripe_subscription_id: 'sub_t', stripe_price_id: 'price_b', ...over })
+  const read = (payers: unknown[], teams: unknown[]) => {
+    const db = createTableMockSupabase({ byra_company_payers: { data: payers }, team_subscriptions: { data: teams } })
+    return { db, result: readByraSubscriptions(db.supabase as unknown as SupabaseClient, TEAM_OF) }
+  }
+
+  it("names the byrå's subscription for the clients the byrå chose to pay for, and for no other client of the byrå", async () => {
+    const { db, result } = read([{ company_id: 'c1', team_id: 't1' }], [row()])
+    expect(await result).toEqual(new Map([['c1', { customerId: 'cus_t', subscriptionId: 'sub_t', priceId: 'price_b', firstChargePending: false }]]))
+    expect(db.findCall('byra_company_payers', 'in')).toEqual(['company_id', ['c1', 'c2', 'c3']])
+    expect(db.findCalls('byra_company_payers', 'eq')).toContainEqual(['payer', 'byra'])
+    // Only the teams of the chosen clients are read.
+    expect(db.findCall('team_subscriptions', 'in')).toEqual(['team_id', ['t1']])
+  })
+
+  it("says the first charge is pending while the byrå's subscription is trialing", async () => {
+    const { result } = read([{ company_id: 'c1', team_id: 't1' }], [row({ status: 'trialing' })])
+    expect((await result).get('c1')).toEqual({ customerId: 'cus_t', subscriptionId: 'sub_t', priceId: 'price_b', firstChargePending: true })
+  })
+
+  it('takes no lines on a subscription that does not pay: behind, unpaid, incomplete, paused, ended, or without its Stripe ids', async () => {
+    for (const over of [
+      { status: 'past_due' },
+      { status: 'unpaid' },
+      { status: 'incomplete' },
+      { status: 'incomplete_expired' },
+      { status: 'paused' },
+      { status: 'canceled' },
+      { status: null },
+      { stripe_subscription_id: null },
+      { stripe_customer_id: null },
+    ]) {
+      const { result } = read([{ company_id: 'c1', team_id: 't1' }], [row(over)])
+      expect(await result).toEqual(new Map())
+    }
+    // A byrå that only ever made a customer, or has no row at all.
+    expect(await read([{ company_id: 'c1', team_id: 't1' }], []).result).toEqual(new Map())
+  })
+
+  it('leaves out a choice made by a byrå the company has since left, and reads no subscription for it', async () => {
+    const { db, result } = read([{ company_id: 'c1', team_id: 't9' }], [row({ team_id: 't9' })])
+    expect(await result).toEqual(new Map())
+    expect(db.tables()).not.toContain('team_subscriptions')
+  })
+
+  it('throws on a failed read instead of guessing', async () => {
+    const payers = createTableMockSupabase({ byra_company_payers: { data: null, error: { message: 'boom' } } })
+    await expect(readByraSubscriptions(payers.supabase as unknown as SupabaseClient, TEAM_OF)).rejects.toThrow(/byra_company_payers read failed/)
+    const teams = createTableMockSupabase({ byra_company_payers: { data: [{ company_id: 'c1', team_id: 't1' }] }, team_subscriptions: { data: null, error: { message: 'boom' } } })
+    await expect(readByraSubscriptions(teams.supabase as unknown as SupabaseClient, TEAM_OF)).rejects.toThrow(/team_subscriptions read failed/)
   })
 })

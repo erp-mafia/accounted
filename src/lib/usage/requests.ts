@@ -388,7 +388,8 @@ async function readUsageFacts(
 
 function payerLine(payer: CompanyPayer | null): string {
   if (!payer) return 'ingen (provperiod eller utan abonnemang)'
-  if (payer.kind === 'byra') return `byrån ${payer.teamName}, faktureras för hand`
+  // The byrå's own subscription takes the lines at Stripe; its agreement is billed by hand (paying.ts).
+  if (payer.kind === 'byra') return `byrån ${payer.teamName}, ${payer.subscription ? 'på byråns abonnemang' : 'faktureras för hand'}`
   if (payer.kind === 'agreement') return 'eget avtal utan abonnemang, faktureras företaget för hand'
   return payer.firstChargePending ? 'eget abonnemang, dras med första betalningen när provperioden slutar' : 'eget abonnemang'
 }

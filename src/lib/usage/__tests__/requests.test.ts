@@ -251,6 +251,27 @@ describe('requestMoreUsage by an owner or an admin of a company with a payer', (
     expect(sent.html).not.toContain('insert into usage_consents')
   })
 
+  it("tells support that the lines go on the byrå's subscription for a client the byrå pays for there", async () => {
+    const db = createTableMockSupabase({
+      usage_consents: NO_CHARGE,
+      usage_requests: opened('r-5'),
+      companies: { data: { name: 'Klient AB', org_number: '556600-0000', team_id: 'team-1' } },
+      company_subscriptions: { data: null },
+      company_settings: { data: { is_sandbox: false } },
+      teams: { data: { name: 'Byrån AB', kind: 'byra' } },
+      capability_grants: { data: [{ expires_at: '2099-01-01T00:00:00Z' }] },
+      byra_company_payers: { data: [{ company_id: COMPANY, team_id: 'team-1' }] },
+      team_subscriptions: { data: [{ team_id: 'team-1', status: 'active', stripe_customer_id: 'cus_t', stripe_subscription_id: 'sub_t', stripe_price_id: 'price_b' }] },
+    })
+    const result = await requestMoreUsage(sb(db), actor('admin'), press('bank_account', 2000), NOW)
+
+    expect(result).toMatchObject({ ok: true, data: { opened: true } })
+    const sent = mail.sendEmail.mock.calls[0]![0] as { text: string; html: string }
+    expect(sent.text).toContain('Betalas av: byrån Byrån AB, på byråns abonnemang')
+    expect(sent.html).toContain('byrån Byrån AB, på byråns abonnemang')
+    expect(sent.text).not.toContain('faktureras för hand')
+  })
+
   it('opens the charge whatever happens to the notice: a mail that fails or throws, or no mail service at all', async () => {
     const tables = () => ({
       usage_consents: NO_CHARGE,
