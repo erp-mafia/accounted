@@ -74,6 +74,7 @@ interface EfPreviewResponse {
   ovrigaUppgifter?: EfOvrigUppgift[]
   warnings?: string[]
   egenavgiftCategory?: EfDeclarationFigures['egenavgiftCategory']
+  ink1?: EfDeclarationFigures['ink1']
   postedEntryCount: number
   inputWarnings: string[]
 }
@@ -673,6 +674,42 @@ export function EfDeclarationSection({
         </Card>
       )}
 
+      {/* Where the results go on Inkomstdeklaration 1 (lib/bokslut/enskild-firma/ink1-transfers.ts). */}
+      {preview?.ink1 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">{t('ink1_heading')}</CardTitle>
+            <p className="text-sm text-muted-foreground">{t('ink1_note')}</p>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {preview.ink1.length > 0 && (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-16">{t('ink1_punkt')}</TableHead>
+                    <TableHead>{t('ink1_uppgift')}</TableHead>
+                    <TableHead className="text-right">{t('ink1_belopp')}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {preview.ink1.map((row) => (
+                    <TableRow key={row.punkt}>
+                      <TableCell className="text-sm tabular-nums">{row.punkt}</TableCell>
+                      <TableCell className="text-sm">
+                        {row.label} ({row.ruta})
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">{formatRowAmount(row.amount)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+            <p className="text-xs text-muted-foreground">{t('ink1_stodomrade')}</p>
+            <p className="text-xs text-muted-foreground">{t('ink1_rantekostnader')}</p>
+          </CardContent>
+        </Card>
+      )}
+
       {/* NE-bilaga download */}
       <Card>
         <CardHeader>
@@ -718,6 +755,8 @@ const NE_RUTA_ROWS: Array<{ ruta: keyof EfNeRutor; label: string; sum?: boolean 
   { ruta: 'R41', label: 'Påförda egenavgifter enligt slutskattebesked' },
   { ruta: 'R42', label: 'Överskott/underskott före årets avdrag för egenavgifter', sum: true },
   { ruta: 'R43', label: 'Årets beräknade avdrag för egenavgifter' },
+  { ruta: 'R47', label: 'Överskott', sum: true },
+  { ruta: 'R48', label: 'Underskott' },
 ]
 
 /** A figure as typed, or undefined when it is not a number. */
