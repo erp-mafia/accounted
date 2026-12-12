@@ -295,6 +295,7 @@ describe('buildBokslutReadinessReport', () => {
       },
       ovrigaUppgifter: [],
       warnings: [],
+      egenavgiftCategory: { category: 'full', source: 'birth_year', birthYear: 1980 },
     })
     const supabase = makeSupabase({
       period: { data: PERIOD, error: null },

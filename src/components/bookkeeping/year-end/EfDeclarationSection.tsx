@@ -18,8 +18,9 @@ import {
 import { formatCurrency, formatRowAmount } from '@/lib/utils'
 import { roundOre } from '@/lib/money'
 import { isFiscalYear } from '@/lib/invariants/fiscal-year'
-import type { EgenavgiftCategory } from '@/lib/bokslut/enskild-firma/egenavgifter-calculator'
+import { egenavgiftReducedBornUpTo, type EgenavgiftCategory } from '@/lib/bokslut/enskild-firma/egenavgifter-calculator'
 import type { NeDeclarationInputs } from '@/lib/bokslut/enskild-firma/declaration-inputs'
+import type { EfDeclarationFigures } from '@/lib/bokslut/enskild-firma/ef-declaration-preview'
 import { NE_SIDA2_FIELD_CODES, type NeSida2Ruta } from '@/lib/reports/ne-bilaga/sida2-fields'
 import { EF_NE_BOOKED_ROWS, EF_NE_PENSION_ROWS, type EfDeclarationItem, type EfNeRutor, type EfOvrigUppgift } from '@/lib/bokslut/enskild-firma/types'
 import type { EfFondState } from '@/lib/bokslut/enskild-firma/periodiseringsfond-ef'
@@ -35,7 +36,8 @@ interface EfDeclarationSectionProps {
 }
 
 interface EfOverrideInputs {
-  category: EgenavgiftCategory
+  /** The category the owner chose, '' not chosen: the server's (the birth year's) is shown and used. */
+  category: EgenavgiftCategory | ''
   kapitalunderlag: string
   sparatFordelningsbelopp: string
   expansionsfondKapitalunderlag: string
@@ -71,12 +73,13 @@ interface EfPreviewResponse {
   rutor?: EfNeRutor
   ovrigaUppgifter?: EfOvrigUppgift[]
   warnings?: string[]
+  egenavgiftCategory?: EfDeclarationFigures['egenavgiftCategory']
   postedEntryCount: number
   inputWarnings: string[]
 }
 
 const DEFAULT_OVERRIDES: EfOverrideInputs = {
-  category: 'full',
+  category: '',
   kapitalunderlag: '',
   sparatFordelningsbelopp: '',
   expansionsfondKapitalunderlag: '',
@@ -190,7 +193,7 @@ export function EfDeclarationSection({
 
   const queryString = useMemo(() => {
     const params = new URLSearchParams()
-    params.set('category', overrides.category)
+    if (overrides.category) params.set('category', overrides.category)
     const kap = parseFloat(overrides.kapitalunderlag)
     if (Number.isFinite(kap)) params.set('kapitalunderlag', String(kap))
     const sparat = parseFloat(overrides.sparatFordelningsbelopp)
@@ -299,6 +302,10 @@ export function EfDeclarationSection({
   }
   const previewWarnings = preview?.warnings ?? []
   const noPostedEntries = preview ? preview.postedEntryCount === 0 : false
+  // Until the owner chooses, the select shows the category the server used:
+  // the birth year's row in Skatteverket's table, else full.
+  const usedCategory = preview?.egenavgiftCategory
+  const bornUpTo = egenavgiftReducedBornUpTo(fiscalYear)
 
   return (
     <div className="space-y-6">
@@ -395,16 +402,24 @@ export function EfDeclarationSection({
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1">
-              <Label className="text-xs">Egenavgifter: kategori</Label>
+              <Label htmlFor="ne-egenavgift-category" className="text-xs">{t('category_label')}</Label>
               <select
+                id="ne-egenavgift-category"
                 className="rounded-lg h-9 text-sm px-2 w-full bg-control shadow-raised"
-                value={overrides.category}
+                value={overrides.category || usedCategory?.category || 'full'}
                 onChange={(e) => update('category', e.target.value as EgenavgiftCategory)}
               >
-                <option value="full">Aktiv, full sats (28,97 %)</option>
-                <option value="pensioner">Pensionär (10,21 %)</option>
-                <option value="passive">Passiv (SLP 24,26 %)</option>
+                <option value="full">{t('category_full')}</option>
+                <option value="pensioner">{t('category_pensioner')}</option>
+                <option value="none">{t('category_none')}</option>
+                <option value="passive">{t('category_passive')}</option>
               </select>
+              {!overrides.category && usedCategory?.source === 'birth_year' && usedCategory.birthYear !== null && (
+                <p className="text-xs text-muted-foreground">{t('category_from_birth_year', { birthYear: usedCategory.birthYear })}</p>
+              )}
+              <p className="text-xs text-muted-foreground">
+                {bornUpTo === null ? t('category_help_no_table') : t('category_help', { bornUpTo })}
+              </p>
             </div>
             <div className="space-y-1">
               <Label className="text-xs">
@@ -728,7 +743,7 @@ function toInputs(o: EfOverrideInputs): NeDeclarationInputs {
     ['expansionsfondDesiredChange', typedNumber(o.expansionsfondChange)],
     ['pensionPremiums', typedNumber(o.pensionPremiums)],
   ]
-  const inputs: NeDeclarationInputs = { category: o.category }
+  const inputs: NeDeclarationInputs = o.category ? { category: o.category } : {}
   for (const [key, value] of entries) {
     // The server refuses a negative figure where none can be negative; the
     // field keeps what was typed, and the preview says what is wrong.
@@ -749,7 +764,7 @@ function toInputs(o: EfOverrideInputs): NeDeclarationInputs {
 function fromInputs(i: NeDeclarationInputs): EfOverrideInputs {
   const text = (n: number | undefined) => (n === undefined ? '' : String(n))
   return {
-    category: i.category ?? 'full',
+    category: i.category ?? '',
     kapitalunderlag: text(i.kapitalunderlag),
     sparatFordelningsbelopp: text(i.sparatFordelningsbelopp),
     expansionsfondKapitalunderlag: text(i.expansionsfondKapitalunderlag),

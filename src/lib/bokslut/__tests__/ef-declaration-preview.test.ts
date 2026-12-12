@@ -51,14 +51,20 @@ function useRows(rowsFor: (closingEntry: string | undefined) => Row[]) {
 
 /**
  * Table-routed mock: companies.entity_type, the fiscal period row, and the
- * company_settings row the NE engine reads its form from.
+ * company_settings row the NE engine reads its form and the firm's
+ * personnummer from (born 1980 unless the test says otherwise).
  */
-function makeSupabase(entityType: string | null, settingsEntityType: string | null = 'enskild_firma') {
+function makeSupabase(
+  entityType: string | null,
+  settingsEntityType: string | null = 'enskild_firma',
+  orgNumber = '800374-0118',
+  period: typeof PERIOD = PERIOD,
+) {
   const reads: string[] = []
   const rows: Record<string, unknown> = {
     companies: entityType ? { entity_type: entityType } : null,
-    fiscal_periods: { ...PERIOD, is_closed: false },
-    company_settings: settingsEntityType ? { entity_type: settingsEntityType, org_number: '800374-0118' } : null,
+    fiscal_periods: { ...period, is_closed: false },
+    company_settings: settingsEntityType ? { entity_type: settingsEntityType, org_number: orgNumber } : null,
   }
   const from = vi.fn((table: string) => {
     reads.push(table)
@@ -167,6 +173,66 @@ describe('computeEfDeclarationPreview: base is NE R11', () => {
 
     expect(egenavgifter?.computation).toMatchObject({ surplusBeforeEgenavgifter: 130_000 })
     expect(preview.rutor).toMatchObject({ R29: 130_000, R42: 130_000, R43: 32_500 })
+  })
+})
+
+describe('computeEfDeclarationPreview: the egenavgift category from the birth year (Skatteverket, inkomstår 2025 and 2026)', () => {
+  // NE R11 = 120 000 (one sale), no periodiseringsfond: R42 = 120 000. The
+  // numbers are fictitious (check digits 0000).
+  const PERIOD_2026 = { id: 'fp-1', name: '2026', period_start: '2026-01-01', period_end: '2026-12-31' }
+  const egenavgifterOf = (items: Array<{ kind: string; warnings: string[] }>) => items.find((i) => i.kind === 'egenavgifter')!
+
+  it('uses 10 % for an owner born 1938-1958 who has chosen no category', async () => {
+    const { supabase } = makeSupabase('enskild_firma', 'enskild_firma', '500615-0000', PERIOD_2026)
+
+    const preview = await computeEfDeclarationPreview(supabase, 'co-1', 'fp-1', { pfondDesiredAmount: 0 })
+
+    expect(preview.egenavgiftCategory).toEqual({ category: 'pensioner', source: 'birth_year', birthYear: 1950 })
+    expect(preview.rutor).toMatchObject({ R42: 120_000, R43: 12_000 })
+    expect(egenavgifterOf(preview.items).warnings.join(' ')).toMatch(/födelseår 1950.*inkomstår 2026.*10,21 procent/)
+  })
+
+  it('uses 0 % for an owner born 1937 or earlier, the over-100 plus included', async () => {
+    const { supabase } = makeSupabase('enskild_firma', 'enskild_firma', '250615+0000')
+
+    const preview = await computeEfDeclarationPreview(supabase, 'co-1', 'fp-1', { pfondDesiredAmount: 0 })
+
+    expect(preview.egenavgiftCategory).toEqual({ category: 'none', source: 'birth_year', birthYear: 1925 })
+    expect(preview.rutor.R43).toBe(0)
+  })
+
+  it('keeps the category the owner chose and says what the birth year gives', async () => {
+    const { supabase } = makeSupabase('enskild_firma', 'enskild_firma', '500615-0000')
+
+    const preview = await computeEfDeclarationPreview(supabase, 'co-1', 'fp-1', { category: 'full', pfondDesiredAmount: 0 })
+
+    expect(preview.egenavgiftCategory).toEqual({ category: 'full', source: 'chosen', birthYear: 1950 })
+    expect(preview.rutor.R43).toBe(30_000)
+    expect(egenavgifterOf(preview.items).warnings.join(' ')).toMatch(/Kontrollera vald kategori/)
+  })
+
+  it('stays full for an owner born 1959 or later and for a firm number with no birth year', async () => {
+    const young = await computeEfDeclarationPreview(makeSupabase('enskild_firma').supabase, 'co-1', 'fp-1', { pfondDesiredAmount: 0 })
+    expect(young.egenavgiftCategory).toEqual({ category: 'full', source: 'birth_year', birthYear: 1980 })
+    expect(egenavgifterOf(young.items).warnings.join(' ')).not.toMatch(/födelseår/)
+
+    const legalPerson = await computeEfDeclarationPreview(
+      makeSupabase('enskild_firma', 'enskild_firma', '969000-0000').supabase,
+      'co-1',
+      'fp-1',
+      { pfondDesiredAmount: 0 },
+    )
+    expect(legalPerson.egenavgiftCategory).toEqual({ category: 'full', source: 'default', birthYear: null })
+    expect(legalPerson.rutor.R43).toBe(30_000)
+  })
+
+  it('never proposes passive: R38 stays allowed for an owner the birth year gives the reduced rate', async () => {
+    const { supabase } = makeSupabase('enskild_firma', 'enskild_firma', '500615-0000')
+
+    const preview = await computeEfDeclarationPreview(supabase, 'co-1', 'fp-1', { pensionPremiums: 10_000, pfondDesiredAmount: 0 })
+
+    // Born 1950, no category chosen: pensioner, not passive, so R38 is allowed.
+    expect(preview.rutor).toMatchObject({ R38: 10_000, R39: 2_426 })
   })
 })
 

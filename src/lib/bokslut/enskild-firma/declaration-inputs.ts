@@ -7,6 +7,7 @@ import {
   EfDeclarationNotApplicableError,
   type EfDeclarationPreviewInput,
 } from './ef-declaration-preview'
+import { EGENAVGIFT_CATEGORIES } from './egenavgifter-calculator'
 
 /**
  * What an enskild firma's owner enters for the NE-bilaga's sida 2, kept per
@@ -16,7 +17,8 @@ import {
  */
 export const NeDeclarationInputsSchema = z
   .object({
-    category: z.enum(['full', 'pensioner', 'passive']).optional(),
+    /** The egenavgift category the owner chose. Absent: the birth year in the personnummer gives it. */
+    category: z.enum(EGENAVGIFT_CATEGORIES).optional(),
     kapitalunderlag: z.number().finite().optional(),
     sparatFordelningsbelopp: z.number().finite().nonnegative().optional(),
     expansionsfondKapitalunderlag: z.number().finite().optional(),

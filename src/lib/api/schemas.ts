@@ -5261,7 +5261,8 @@ const efPfondFonderParam = z
   )
 
 export const EfDeclarationPreviewQuerySchema = z.object({
-  category: z.enum(['full', 'pensioner', 'passive']).optional(),
+  // EGENAVGIFT_CATEGORIES (lib/bokslut/enskild-firma/egenavgifter-calculator.ts).
+  category: z.enum(['full', 'pensioner', 'none', 'passive']).optional(),
   kapitalunderlag: emptyStringAsUndefined(z.coerce.number()),
   sparatFordelningsbelopp: emptyStringAsUndefined(z.coerce.number().nonnegative()),
   expansionsfondKapitalunderlag: emptyStringAsUndefined(z.coerce.number()),

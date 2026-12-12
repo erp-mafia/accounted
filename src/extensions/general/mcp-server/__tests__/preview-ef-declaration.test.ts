@@ -8,7 +8,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { getStructuredError } from '@/lib/errors/get-structured-error'
 
 vi.mock('@/lib/reports/ne-bilaga/ne-engine', () => ({
-  generateNEDeclaration: vi.fn(async () => ({ rutor: { R11: 120_000 }, sida2: { R12: 120_000, R13: 0, R14: 0 } })),
+  generateNEDeclaration: vi.fn(async () => ({
+    rutor: { R11: 120_000 },
+    sida2: { R12: 120_000, R13: 0, R14: 0 },
+    // The firm's personnummer, Skatteverket's test number born 1984: the birth year's category is full.
+    companyInfo: { orgNumber: '840601-2388', entityType: 'enskild_firma' },
+  })),
 }))
 
 import { tools } from '../server'
