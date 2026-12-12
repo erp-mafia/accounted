@@ -86,6 +86,7 @@ import {
   employeesWorkedDaysList,
   employeesWorkedDaysUpsert,
 } from './salary-employee-setup'
+import { salaryPayInputsDelete, salaryPayInputsList, salaryPayInputsUpsert } from './salary-pay-inputs'
 import { salaryPayTypesCreate, salaryPayTypesList, salaryPayTypesUpdate } from './salary-pay-types'
 import { salaryRunsPaymentFilesList } from './salary-payment-files'
 import { salaryRunsPrepareBankPayment } from './salary-run-bank-payment'
@@ -411,6 +412,10 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   salaryPayTypesList,
   salaryPayTypesCreate,
   salaryPayTypesUpdate,
+  // salary-pay-inputs (löneunderlag from other systems)
+  salaryPayInputsList,
+  salaryPayInputsUpsert,
+  salaryPayInputsDelete,
   // invoice-booking
   invoicesBook,
   invoicesBulkBook,
