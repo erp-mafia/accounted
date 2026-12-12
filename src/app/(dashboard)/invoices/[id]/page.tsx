@@ -468,8 +468,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const [showResendDialog, setShowResendDialog] = useState(false)
   const [isPreparingPeppol, setIsPreparingPeppol] = useState(false)
   const [isSendingPeppol, setIsSendingPeppol] = useState(false)
-  // A send stopped at what the month includes: the service to ask for more of.
-  const [usageCharge, setUsageCharge] = useState<{ kind: UsageKind; included: number; unitPriceOre: number; requestedAt?: string } | null>(null)
+  // A send stopped at what the month includes: the service to open or ask for more of, and the mailbox the send was for (null: Peppol).
+  const [usageCharge, setUsageCharge] = useState<{ kind: UsageKind; included: number; unitPriceOre: number; mailbox: DigitalMailboxProviderId | null } | null>(null)
   const [showPeppolSendDialog, setShowPeppolSendDialog] = useState(false)
   // A file uploading into the Peppol dialog's Bilagor: the send waits (crm#1545).
   const [peppolAttachmentsBusy, setPeppolAttachmentsBusy] = useState(false)
@@ -1575,14 +1575,14 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       })
       const body = (await response.json().catch(() => null)) as {
         data?: { issued?: boolean; journal_entry_id?: string | null }
-        error?: { code?: string; details?: { included?: number; unit_price_ore?: number; requested_at?: string } }
+        error?: { code?: string; details?: { included?: number; unit_price_ore?: number } }
       } | null
       if (body?.error?.code === 'USAGE_LIMIT_REACHED') {
         setUsageCharge({
           kind: `${provider}_send`,
           included: body.error.details?.included ?? 0,
           unitPriceOre: body.error.details?.unit_price_ore ?? 0,
-          requestedAt: body.error.details?.requested_at,
+          mailbox: provider,
         })
       } else if (!response.ok) {
         toast({
@@ -1626,7 +1626,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       const response = await fetch(`/api/invoices/${invoice.id}/peppol/send`, { method: 'POST' })
       const body = await response.json().catch(() => null) as {
         data?: { already_submitted?: boolean; issuance?: { ok: boolean } | null }
-        error?: { code?: string; message?: string; message_en?: string; details?: { included?: number; unit_price_ore?: number; requested_at?: string } }
+        error?: { code?: string; message?: string; message_en?: string; details?: { included?: number; unit_price_ore?: number } }
       } | null
       if (body?.error?.code === 'USAGE_LIMIT_REACHED') {
         setShowPeppolSendDialog(false)
@@ -1634,7 +1634,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           kind: 'peppol_send',
           included: body.error.details?.included ?? 0,
           unitPriceOre: body.error.details?.unit_price_ore ?? 0,
-          requestedAt: body.error.details?.requested_at,
+          mailbox: null,
         })
         return
       }
@@ -3836,10 +3836,21 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           kind={usageCharge.kind}
           included={usageCharge.included}
           unitPriceOre={usageCharge.unitPriceOre}
-          requestedAt={usageCharge.requestedAt}
           open
           onOpenChange={(open) => {
             if (!open) setUsageCharge(null)
+          }}
+          // Once the charge is open, the send that was stopped goes on behind its
+          // own confirmation, which shows it running. Stopped again, it sets a
+          // fresh charge: the dialog has closed by then and cannot clear it.
+          onContinue={() => {
+            if (usageCharge.mailbox) {
+              setMailboxConfirmProvider(usageCharge.mailbox)
+              void sendToMailbox(usageCharge.mailbox)
+            } else {
+              setShowPeppolSendDialog(true)
+              void sendViaPeppol()
+            }
           }}
         />
       )}

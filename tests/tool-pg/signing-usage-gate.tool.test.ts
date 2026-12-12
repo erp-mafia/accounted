@@ -21,7 +21,7 @@ const sha = (seed: string) => createHash('sha256').update(seed).digest('hex')
 
 type Seeded = Awaited<ReturnType<typeof seedCompany>>
 
-/** A company with its own active subscription: above what is included it is asked to request more. */
+/** A company with its own active subscription: above what is included it is told where to open more. */
 async function subscribedCompany(): Promise<Seeded> {
   const owner = await seedCompany()
   await getPool().query(

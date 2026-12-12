@@ -618,6 +618,40 @@ describe('POST /api/v1/companies/:companyId/peppol/access-request', () => {
     expect(mail.text).toContain("'peppol_addon', 4900, 0")
   })
 
+  // The API door opens no charge: an order through it asks, whoever pays for the company.
+  it('never opens the add-on itself, even for a company with a payer: the order is mailed to support', async () => {
+    const newRow = { ...requestedRow, included_in_plan: false }
+    const client = makeClient({
+      company_members: role('owner'),
+      company_settings: [SETTINGS, SETTINGS, { data: [PARTICIPANT], error: null }],
+      peppol_access: [
+        { data: null, error: null },                  // no row yet
+        { data: newRow, error: null },                // upsert
+        { data: [ADDON_RULE_ROW], error: null },      // the plan rule reads the open row
+        { data: newRow, error: null },                // summary
+      ],
+      companies: { data: [{ id: COMPANY_ID, team_id: null }], error: null },
+      capability_grants: { data: [STRIPE_GRANT], error: null },
+      // Its own active subscription: the payer a press in the app would open the add-on for.
+      company_subscriptions: { data: { status: 'active', stripe_customer_id: 'cus_1', stripe_subscription_id: 'sub_1' }, error: null },
+      usage_consents: { data: [], error: null },
+      usage_requests: [
+        { data: [], error: null },                    // no open request today
+        { data: { id: 'request-2', created_at: '2026-12-07T10:00:00.000Z' }, error: null },
+      ],
+      profiles: { data: { email: 'owner@example.test' }, error: null },
+    })
+    mockServiceClient.mockReturnValue(client)
+    const res = await post()
+    expect(res.status).toBe(201)
+    expect((await res.json()).data).toMatchObject({ plan_required: false, addon_required: true, access: { status: 'requested', send_enabled: false } })
+    expect(client.calls.filter((c) => c.table === 'usage_consents' && WRITES.has(c.method))).toEqual([])
+    expect(client.calls).toContainEqual(expect.objectContaining({ table: 'usage_requests', method: 'insert', args: [expect.objectContaining({ kind: 'peppol_addon' })] }))
+    const mail = sendEmailMock.mock.calls[0][0] as { text: string }
+    expect(mail.text).toContain('Betalas av: eget abonnemang')
+    expect(mail.text).toContain("'peppol_addon', 4900, 0")
+  })
+
   it('keeps the request of a company on the seeded trial and mails the person who asked', async () => {
     const client = makeClient({
       company_members: role('owner'),

@@ -7,8 +7,9 @@
  *   preview    not billed, with the reason: no_price, nothing_billable
  *              (within what the month includes), billing_off (the kind is not
  *              in USAGE_BILLING_KINDS), no_consent (the charge is not open
- *              for the company, consent.ts), not_paying (nobody pays: a
- *              trial, a past-due card, a demo; paying.ts)
+ *              for the company, or was opened only after the month had
+ *              ended, consent.ts), not_paying (nobody pays: a trial, a
+ *              past-due card, a demo; paying.ts)
  *   billing    the Stripe lines are being made
  *   billed     a line on the company's own subscription at Stripe
  *   failed     Stripe refused something; the error is on the row
@@ -167,6 +168,19 @@ async function loadCompanyContexts(service: SupabaseClient, companyIds: string[]
   )
 }
 
+/**
+ * The charge as it stood for a month that has ended: the open row when it
+ * was accepted before the month ended, else none. The close runs hours into
+ * the next month and reads the rows open then, and a kind counted as a state
+ * (a live bank account, the Peppol add-on) is counted as it stands at the
+ * run: a charge opened in those hours would otherwise bill a month in which
+ * the stop still held.
+ */
+export function consentOpenIn(consent: UsageConsent | undefined, period: string): UsageConsent | undefined {
+  if (!consent) return undefined
+  return Date.parse(consent.accepted_at) < Date.parse(usagePeriodBounds(period).end) ? consent : undefined
+}
+
 /** Why a line is not billed, or null when it is. */
 export function previewReason(line: UsageLine, billed: Set<UsageKind>, accepted: boolean, paying: boolean): PreviewReason | null {
   if (line.unit_price_ore === null) return 'no_price'
@@ -307,8 +321,9 @@ async function billCompany(input: {
 
 /**
  * Close a month that has ended: write every company's statements and bill
- * what is above the included amount where the kind is billed, the charge is
- * open for the company and someone pays: its own active subscription (Stripe
+ * what is above the included amount where the kind is billed, the charge was
+ * open for the company before the month ended (consentOpenIn) and someone
+ * pays: its own active subscription (Stripe
  * lines), its byrå's agreement (manual, billed to the byrå by hand), or an
  * agreement of its own (manual, billed to the company by hand).
  * Refuses the current or a future month: a month still open would be billed
@@ -376,7 +391,8 @@ export async function closeUsagePeriod(service: SupabaseClient, period: string, 
     const toBill: UsageLine[] = []
     const previews: Array<ReturnType<typeof statementRow>> = []
     for (const line of open) {
-      const reason = previewReason(line, deps.billed, consentCovers(context.consents.get(line.kind), line.kind, line.unit_price_ore), paying)
+      const consent = consentOpenIn(context.consents.get(line.kind), period)
+      const reason = previewReason(line, deps.billed, consentCovers(consent, line.kind, line.unit_price_ore), paying)
       if (reason) previews.push(statementRow(companyId, period, line, 'preview', { reason }))
       else toBill.push(line)
     }

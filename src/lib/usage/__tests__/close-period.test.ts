@@ -292,6 +292,57 @@ describe('closeUsagePeriod', () => {
     expect(upserts).toEqual([expect.objectContaining({ status: 'preview', reason: 'not_paying', amount_ore: 800 })])
   })
 
+  // The close runs at 06:00 UTC on the 1st and reads the charges open then. September in Stockholm ends
+  // 2026-09-30T22:00:00Z: a charge opened after that was not open in September, however early in October.
+  describe('a charge opened after the month ended', () => {
+    const openedAt = (kind: UsageKind, unit_price_ore: number, accepted_at: string) => ({ ...consent(kind, unit_price_ore), accepted_at })
+
+    it('never bills the month before for a kind counted as it stands at the run: a bank account opened half an hour into the new month', async () => {
+      // Four live accounts when the close runs, two above what is included.
+      counts({ bank_account: { c1: 4 } })
+      const { service, upserts } = fakeService({
+        company_subscriptions: [monthly],
+        usage_consents: [openedAt('bank_account', 2000, '2026-09-30T22:30:00Z')],
+      })
+      const s = fakeStripe()
+
+      const result = await closeUsagePeriod(service, PERIOD, { stripe: s.stripe, billed: new Set<UsageKind>(['bank_account']), log })
+
+      expect(s.invoiceItemsCreate).not.toHaveBeenCalled()
+      expect(result.billed).toEqual([])
+      expect(upserts).toEqual([expect.objectContaining({ kind: 'bank_account', billable: 2, amount_ore: 4000, status: 'preview', reason: 'no_consent' })])
+    })
+
+    it('never bills the month before for a kind counted by its events: payments sent while the stop held', async () => {
+      counts({ bank_payment: { c1: 14 } })
+      const { service, upserts } = fakeService({
+        company_subscriptions: [monthly],
+        // At the first instant of October, and the morning of the close.
+        usage_consents: [openedAt('bank_payment', 200, '2026-09-30T22:00:00.000Z')],
+      })
+      const s = fakeStripe()
+
+      await closeUsagePeriod(service, PERIOD, { stripe: s.stripe, billed: BILLED, log })
+
+      expect(s.invoiceItemsCreate).not.toHaveBeenCalled()
+      expect(upserts).toEqual([expect.objectContaining({ kind: 'bank_payment', status: 'preview', reason: 'no_consent', amount_ore: 800 })])
+    })
+
+    it('bills a charge opened inside the month, its last minute too, for both kinds of count', async () => {
+      counts({ bank_account: { c1: 4 }, bank_payment: { c1: 14 } })
+      const { service, upserts } = fakeService({
+        company_subscriptions: [monthly],
+        usage_consents: [openedAt('bank_account', 2000, '2026-09-30T21:59:59Z'), openedAt('bank_payment', 200, '2026-09-01T07:00:00+02:00')],
+      })
+      const s = fakeStripe()
+
+      const result = await closeUsagePeriod(service, PERIOD, { stripe: s.stripe, billed: new Set<UsageKind>(['bank_account', 'bank_payment']), log })
+
+      expect(result.billed).toEqual([{ companyId: 'c1', amountOre: 4800, invoiceId: null }])
+      expect(upserts.filter((r) => r.status === 'billed').map((r) => r.kind)).toEqual(['bank_payment', 'bank_account'])
+    })
+  })
+
   it('previews everything without Stripe', async () => {
     counts({ bank_payment: { c1: 14 } })
     const { service, upserts } = fakeService({ company_subscriptions: [monthly], usage_consents: [consent('bank_payment', 200)] })
