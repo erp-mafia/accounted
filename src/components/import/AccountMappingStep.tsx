@@ -689,9 +689,12 @@ export default function AccountMappingStep({
                     </TableCell>
                     <TableCell
                       className={cn(
-                        'sticky right-0 z-10 w-28 min-w-28 border-l-hairline text-right transition-colors',
-                        mapping.targetAccount ? 'bg-background' : 'bg-destructive/5',
-                        'group-hover:bg-muted/50 group-focus-within:bg-muted/50',
+                        // The row's tints are see-through: layered over an
+                        // opaque background, or the cells scrolled under this
+                        // column show through it.
+                        'sticky right-0 z-10 w-28 min-w-28 border-l-hairline bg-background bg-linear-to-b text-right transition-colors',
+                        !mapping.targetAccount && 'from-destructive/5 to-destructive/5',
+                        'group-hover:from-muted/50 group-hover:to-muted/50 group-focus-within:from-muted/50 group-focus-within:to-muted/50',
                       )}
                     >
                       {/* An answered row stays in view (rowsInView), so it says

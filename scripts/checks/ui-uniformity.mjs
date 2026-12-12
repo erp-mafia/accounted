@@ -60,6 +60,9 @@
  *                           HTML parser closes a <p> where a <div> starts, so
  *                           the server HTML and the hydrated tree disagree.
  *                           Use a <div> for the text block.
+ *   see-through-sticky      a sticky element filled with a see-through tint
+ *                           (bg-muted is about 7 %): the rows scrolled under it
+ *                           show through its text.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -109,6 +112,17 @@ export function isSmallCapsLabel(tokens) {
   const utilities = tokens.map((t) => splitVariants(t).utility)
   if (!utilities.includes('uppercase')) return false
   return utilities.some((u) => u.startsWith('tracking-') || LABEL_SIZE_RE.test(u))
+}
+
+// The tint tokens carry their own alpha (globals.css); any other colour is
+// see-through with a /NN. bg-background/95 with a blur is the top bar's look.
+const SEE_THROUGH_FILL_RE = /^bg-(?:(?:muted|secondary|accent)(?:\/\d+)?|(?:primary|destructive|warning|success)\/\d+)$/
+
+/** The see-through fill of a sticky element's class list, or null. */
+export function seeThroughSticky(tokens) {
+  const utilities = tokens.map((t) => splitVariants(t).utility)
+  if (!utilities.includes('sticky')) return null
+  return utilities.find((u) => SEE_THROUGH_FILL_RE.test(u)) ?? null
 }
 
 /** Rules that judge a single class token. Returns a rule name or null. */
@@ -280,6 +294,11 @@ export function findInSource(file, text) {
       }
     }
 
+    if (ts.isJsxAttribute(node) && node.name.getText(sf) === 'className' && node.initializer) {
+      const fill = seeThroughSticky(stringsIn(node.initializer).flatMap((s) => s.split(/\s+/)))
+      if (fill) push(node, 'see-through-sticky', fill)
+    }
+
     if (ts.isJsxElement(node) && tagName(node.openingElement) === 'Button' && containsTag(node, sf, (t) => t === 'SpinnerIcon')) {
       push(node, 'button-spinner', 'SpinnerIcon inside <Button>')
     }
@@ -371,4 +390,5 @@ export const UI_UNIFORMITY_HINTS = {
   'off-scale-text': 'use the text scale: text-xs 12 (labels, meta), text-sm 13 (body, rows), text-base 15 (titles), text-xl 20 (rare heading); text-[11px] only in count and key tiles',
   'decorative-animation': 'motion is functional: use animate-fade-in, stagger-enter or animate-typing-dot',
   'icon-in-paragraph': 'make the text block a <div>: an icon renders a <div>, which a <p> cannot hold (hydration mismatch)',
+  'see-through-sticky': 'give it an opaque background and lay the tint over it: POPOVER_STICKY_FILL_CLASS (components/ui/popover-surface.ts) in a popover, bg-background bg-linear-to-b from-muted to-muted on the page',
 }
