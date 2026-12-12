@@ -41,7 +41,7 @@ import { signOutAndNavigate } from '@/lib/auth/session-client'
 import { SettingsRail } from '@/components/settings/SettingsRail'
 import NewClientCompanyDialog from './NewClientCompanyDialog'
 import { AREA_SIDEBAR_ID, AreaSidebar, type AreaRow, type AreaRowGroup } from './AreaSidebar'
-import { ShellRail, type RailCreate, type RailEntry } from './ShellRail'
+import { ShellRail, type RailEntry } from './ShellRail'
 import { useNeedCount } from './need-count'
 import { useInboxUpload } from '@/components/inkorg/UploadButton'
 import { NAV_ROW_ICON_CLASS } from './nav-row-class'
@@ -428,29 +428,24 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
   // Byrå owner/admin add a client through the "Nytt klientbolag" confirm,
   // the same dialog the user menu opens (NewClientCompanyDialog).
   const canCreateClient = !isSandbox && (byraTeam?.role === 'owner' || byraTeam?.role === 'admin')
-  /** An area's create action as the shell offers it; undefined when it cannot be used here. */
-  const createFor = (area: NavV3Area | undefined): (RailCreate & { onClick?: () => void }) | undefined => {
+  /** An area's create action as its sidebar offers it; undefined when it cannot be used here. */
+  const createFor = (
+    area: NavV3Area | undefined,
+  ): { label: string; symbol?: 'upload'; href?: string; onClick?: () => void } | undefined => {
     const create = area && areaCreate(area)
     if (!create || !createOpenForRole(create, role)) return undefined
     // A create page under a page the brand hides (/invoices/new under /invoices) goes with it.
     const createPath = hrefPath(create.href)
     if ([...hiddenNavHrefs].some((hidden) => createPath.startsWith(`${hidden}/`))) return undefined
-    const base = { key: create.href, label: tNav(create.labelKey as never), symbol: create.symbol }
+    const base = { label: tNav(create.labelKey as never), symbol: create.symbol }
     if (create.action === 'new-client') return canCreateClient ? { ...base, onClick: () => setClientDialogOpen(true) } : undefined
     if (create.action === 'upload-inbox') {
       // The inbox's own upload, opened from this click; the label counts the files while they go up.
-      return hasCompany ? { ...base, key: 'upload-inbox', label: inboxUpload.label ?? base.label, onClick: inboxUpload.pick } : undefined
+      return hasCompany ? { ...base, label: inboxUpload.label ?? base.label, onClick: inboxUpload.pick } : undefined
     }
     return isItemEnabled(create.href) ? { ...base, href: create.href } : undefined
   }
   const shownCreate = createFor(shownArea)
-  // The rail's plus: every area's create action, one line per target.
-  const railCreates: RailCreate[] = []
-  for (const area of visibleAreas) {
-    const create = createFor(area)
-    if (!create || railCreates.some((c) => c.key === create.key)) continue
-    railCreates.push({ ...create, icon: area.icon, onSelect: create.onClick })
-  }
 
   // The area's settings pages, behind its one Inställningar row. Company settings need a
   // company, and the invoicing-only role opens only its own pages.
@@ -464,9 +459,9 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
     const backToClients = area.id === 'byra' && !cockpitMode
     return {
       id: area.id,
-      // The area's name, shown under the icon. One source: the sidebar's heading reads the same key.
+      // The area's name, shown beside the icon. One source: the sidebar's heading reads the same key.
       label: tNav(area.labelKey as never),
-      icon: <AreaIcon className="h-5 w-5" />,
+      icon: <AreaIcon className="h-4 w-4 flex-shrink-0" />,
       href: areaLanding(area),
       active: area.id === activeAreaId,
       // The name says "Byrå"; the tooltip says where the button leads.
@@ -488,8 +483,6 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
       <div className="md:flex md:min-h-0 md:flex-1">
         <ShellRail
           ariaLabel={tNav('main_navigation')}
-          creates={railCreates}
-          createLabel={tNav('v3_create')}
           searchLabel={tNav('v3_search')}
           onSearch={openCommandPalette}
           groups={railGroups}
