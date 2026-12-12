@@ -24,6 +24,7 @@ import {
   prepareSkattekontoPayment,
   previewSkattekontoPayment,
   remainingBankPayments,
+  ownerMustSignFor,
   signerKnownFor,
   type PaymentOrder,
   type SkattekontoPaymentPreview,
@@ -262,6 +263,7 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
           <BankIdSigningFlow
             orders={[{ id: order.id, payee_name: order.payee_name, amount: Number(order.amount), currency: order.currency }]}
             signerKnown={signerKnownFor(availability, accountId)}
+            ownerMustSign={ownerMustSignFor(availability, accountId)}
             bankName={account?.bank_name ?? null}
             closeButton={closeButton}
             onStageChange={setSigningStage}
