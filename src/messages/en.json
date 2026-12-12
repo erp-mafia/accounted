@@ -16750,6 +16750,7 @@
       "ledger_hint": "Click an amount to see its vouchers in the general ledger.",
       "ore_note": "The accounts are shown with öre. The annual report rounds each post to whole kronor.",
       "derived_note": "A year not closed in the books shows its profit or loss from the income statement.",
+      "before_disposition_note": "All or part of the comparison year's profit or loss was moved to retained earnings in the books already on the last day of the year. The accounts are shown as they stood before that move, so the general ledger closes on other amounts.",
       "no_previous": "The comparison year’s accounts could not be loaded.",
       "untied": "The accounts do not add up to the post. Contact support if the difference remains.",
       "load_error": "The accounts could not be loaded.",

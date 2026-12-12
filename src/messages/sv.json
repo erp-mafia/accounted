@@ -16750,6 +16750,7 @@
       "ledger_hint": "Klicka på ett belopp för att se verifikationerna i huvudboken.",
       "ore_note": "Kontona visas med öre. Årsredovisningen avrundar varje post till hela kronor.",
       "derived_note": "Ett år som inte är avslutat i bokföringen visar årets resultat från resultaträkningen.",
+      "before_disposition_note": "Jämförelseårets resultat är i bokföringen helt eller delvis omfört till balanserat resultat redan på årets sista dag. Här visas kontona före omföringen, så huvudboken slutar på andra belopp.",
       "no_previous": "Jämförelseårets konton kunde inte hämtas.",
       "untied": "Kontona summerar inte till posten. Kontakta supporten om skillnaden står kvar.",
       "load_error": "Kontona kunde inte hämtas.",
