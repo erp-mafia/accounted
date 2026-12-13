@@ -55,15 +55,26 @@
 --       * changes a row's kind;
 --       * inserts or deletes a card with a bank connection or an IBAN;
 --       * changes a card's IBAN (the account the card is);
---       * moves a card a connection reads to another liability account;
+--       * changes the currency or the liability account of a card with a
+--         bank connection or an IBAN;
 --       * binds a card to a connection and account the connection does not
 --         list with the card's own IBAN and currency.
---     The service role and migrations (auth.uid() IS NULL) pass, as for
---     cash_accounts_payee_admin_only. A member's re-save that leaves a card
---     where it is, a renewal that carries it to the new connection, and a
---     reconnect that binds a card a disconnect released, all by the card's
---     IBAN, still work. A card added by hand (no connection, no IBAN) keeps
---     the rules it had.
+--     The service role, pg_cron and migrations (auth.uid() IS NULL) pass, as
+--     for cash_accounts_payee_admin_only, and so do the cascades of a deleted
+--     parent (trigger depth > 1), as for bank_connection_accounts_server_only.
+--     A member's re-save that leaves a card where it is, a renewal that
+--     carries it to the new connection, and a reconnect that binds a card a
+--     disconnect released, all by the card's IBAN, still work. A card added
+--     by hand (no connection, no IBAN) keeps the rules it had.
+--
+--   bank_connection_accounts_server_only
+--     The binding rule above trusts what accounts_data lists. An end-user
+--     session already could not add an account uid; now it cannot change the
+--     IBAN or currency of an account already listed either. The server writes
+--     both (the callback, session sharing, the Open Payments finalisation);
+--     the account picker, the sync result, the supersession and the Svea
+--     consent keep them. Everything else is the definition of 20261207021000,
+--     unchanged.
 --
 -- The chart rows a card ledger needs are added by the application before the
 -- save (lib/cash-accounts/ledger-change.ts), as when a card is created; the
@@ -787,6 +798,14 @@ DECLARE
   v_company uuid;
   v_decides boolean;
 BEGIN
+  -- Only an end-user session is held here: the service role, pg_cron,
+  -- migrations and the cascades of a deleted parent (trigger depth > 1) pass.
+  IF auth.uid() IS NULL OR pg_trigger_depth() > 1 THEN
+    IF TG_OP = 'DELETE' THEN
+      RETURN OLD;
+    END IF;
+    RETURN NEW;
+  END IF;
   IF TG_OP = 'DELETE' THEN
     v_company := OLD.company_id;
     v_decides := OLD.kind = 'card'
@@ -801,9 +820,12 @@ BEGIN
       OR (NEW.kind = 'card' AND (
         -- The account the card is.
         public.normalize_iban(NEW.iban) IS DISTINCT FROM public.normalize_iban(OLD.iban)
-        -- The liability account a card a connection reads books on.
-        OR (NEW.ledger_account IS DISTINCT FROM OLD.ledger_account
-          AND (NEW.bank_connection_id IS NOT NULL OR OLD.bank_connection_id IS NOT NULL))
+        -- The currency and the liability account of a card a connection
+        -- reads, or one that carries an IBAN (a card a disconnect released).
+        OR ((NEW.bank_connection_id IS NOT NULL OR OLD.bank_connection_id IS NOT NULL
+            OR public.normalize_iban(OLD.iban) IS NOT NULL)
+          AND (upper(NEW.currency) IS DISTINCT FROM upper(OLD.currency)
+            OR NEW.ledger_account IS DISTINCT FROM OLD.ledger_account))
         -- A new binding, unless the connection lists the card's own account
         -- there: its IBAN and currency under that uid.
         OR (NEW.bank_connection_id IS NOT NULL
@@ -816,7 +838,7 @@ BEGIN
               AND a->>'uid' = NEW.external_uid AND upper(a->>'currency') = upper(NEW.currency)
               AND public.normalize_iban(a->>'iban') = public.normalize_iban(NEW.iban)))));
   END IF;
-  IF v_decides AND auth.uid() IS NOT NULL AND NOT public.user_is_company_admin(v_company) THEN
+  IF v_decides AND NOT public.user_is_company_admin(v_company) THEN
     RAISE EXCEPTION 'CASH_ACCOUNT_CARD_ADMIN_ONLY' USING ERRCODE = '42501',
       HINT = 'Only an owner or admin makes an account a company card, moves or rebinds a card the bank connection reads, or makes it a bank account again.';
   END IF;
@@ -830,6 +852,64 @@ $$;
 REVOKE EXECUTE ON FUNCTION public.cash_accounts_card_admin_only() FROM PUBLIC, anon, authenticated;
 
 CREATE TRIGGER cash_accounts_card_admin_only
-  BEFORE INSERT OR DELETE OR UPDATE OF kind, ledger_account, bank_connection_id, external_uid, iban
+  BEFORE INSERT OR DELETE OR UPDATE OF kind, ledger_account, bank_connection_id, external_uid, iban, currency
   ON public.cash_accounts
   FOR EACH ROW EXECUTE FUNCTION public.cash_accounts_card_admin_only();
+
+-- public.bank_connection_accounts_server_only: last full definition in
+-- 20261207021000_bank_connection_accounts_server_only. Changed: an account
+-- already on the connection keeps its IBAN and currency for an end-user
+-- session too. They name the bank account the uid is read from, and the
+-- trigger above binds a card where the connection lists the card's own IBAN.
+-- The server writes them (callback, session sharing, the Open Payments
+-- finalisation); the picker, the sync result and the Svea consent keep them.
+CREATE OR REPLACE FUNCTION public.bank_connection_accounts_server_only()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+DECLARE
+  v_old_accounts jsonb := '[]'::jsonb;
+BEGIN
+  IF NOT public.jwt_caller_is_end_user() OR pg_trigger_depth() > 1 THEN
+    RETURN NEW;
+  END IF;
+
+  IF NEW.session_id IS NOT NULL
+     AND NEW.aggregator IS DISTINCT FROM 'open_payments'
+     AND (TG_OP = 'INSERT' OR NEW.session_id IS DISTINCT FROM OLD.session_id) THEN
+    RAISE EXCEPTION 'bank_connections.session_id is written by the server only'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+
+  IF TG_OP = 'UPDATE' AND jsonb_typeof(OLD.accounts_data) = 'array' THEN
+    v_old_accounts := OLD.accounts_data;
+  END IF;
+
+  IF jsonb_typeof(NEW.accounts_data) = 'array' AND EXISTS (
+    SELECT 1
+      FROM jsonb_array_elements(NEW.accounts_data) AS account
+     WHERE NOT EXISTS (
+       SELECT 1
+         FROM jsonb_array_elements(v_old_accounts) AS known
+        WHERE known->>'uid' IS NOT DISTINCT FROM account->>'uid'
+     )
+  ) THEN
+    RAISE EXCEPTION 'bank_connections.accounts_data: a connection''s bank accounts are written by the server only'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+
+  IF jsonb_typeof(NEW.accounts_data) = 'array' AND EXISTS (
+    SELECT 1
+      FROM jsonb_array_elements(NEW.accounts_data) AS account
+      JOIN jsonb_array_elements(v_old_accounts) AS known ON known->>'uid' = account->>'uid'
+     WHERE public.normalize_iban(known->>'iban') IS DISTINCT FROM public.normalize_iban(account->>'iban')
+        OR upper(known->>'currency') IS DISTINCT FROM upper(account->>'currency')
+  ) THEN
+    RAISE EXCEPTION 'bank_connections.accounts_data: a bank account''s IBAN and currency are written by the server only'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
