@@ -14,6 +14,9 @@
 --     verifikat it reversed stands posted again, whatever its date, as in
 --     20261211053500.
 --
+-- The check stands after the K3 transition's: that verifikat keeps its own
+-- refusal (JOURNAL_ENTRY_DELETE_K3_TRANSITION) whatever the lock date.
+--
 -- The lock date is read after the fiscal year's row is locked. A lock date
 -- that moves forward takes the same rows before it is saved
 -- (guard_sie_company_lock_date), so a delete that meets one being saved
@@ -138,17 +141,6 @@ BEGIN
     RAISE EXCEPTION 'Cannot delete voucher in a locked fiscal period';
   END IF;
 
-  -- The company's lock date, as enforce_company_lock_date reads it for a new
-  -- verifikat. Read after the lock on the fiscal year's row above: see the
-  -- file header.
-  SELECT cs.bookkeeping_locked_through INTO v_lock_date
-  FROM company_settings cs
-  WHERE cs.company_id = p_company_id;
-
-  IF v_lock_date IS NOT NULL AND v_entry.entry_date <= v_lock_date THEN
-    RAISE EXCEPTION 'Bokföringen är låst t.o.m. %: använd rättelseverifikat (storno).', v_lock_date;
-  END IF;
-
   PERFORM 1 FROM voucher_sequences
   WHERE company_id = p_company_id
     AND fiscal_period_id = v_entry.fiscal_period_id
@@ -206,6 +198,17 @@ BEGIN
       USING ERRCODE = 'PT409',
             HINT = 'Reverse the transition voucher (storno): the transition opens again with its component splits and is booked again.',
             DETAIL = p_entry_id::text;
+  END IF;
+
+  -- The company's lock date, as enforce_company_lock_date reads it for a new
+  -- verifikat. Read after the lock on the fiscal year's row above: see the
+  -- file header.
+  SELECT cs.bookkeeping_locked_through INTO v_lock_date
+  FROM company_settings cs
+  WHERE cs.company_id = p_company_id;
+
+  IF v_lock_date IS NOT NULL AND v_entry.entry_date <= v_lock_date THEN
+    RAISE EXCEPTION 'Bokföringen är låst t.o.m. %: använd rättelseverifikat (storno).', v_lock_date;
   END IF;
 
   -- A correction carries the pointer of the utlagg correctEntry moved off the
