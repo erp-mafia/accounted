@@ -32,7 +32,9 @@ export type MakePrimaryResult =
  * bank account (BAS 1920-1999): not a hidden row, not a currency account the
  * SEK sentinel would fall back onto, not a PSP clearing account or a till.
  * An account a bank connection holds qualifies: the PSD2 sync never picks a
- * primary, it only carries the flag along when it merges a duplicate row.
+ * primary, it only carries the flag along when it merges a duplicate row, or
+ * to the account the books keep on 1930 when the primary there only made
+ * room for it (lib/bank-sync/ledger-from-books.ts).
  */
 export function primaryIneligibleReason(
   account: Pick<CashAccount, 'enabled' | 'currency' | 'ledger_account'>,
@@ -75,8 +77,9 @@ function refusalFromRpcError(message: string): PrimaryIneligibleReason | null {
  * swaps the flag in one transaction, so a concurrent disable either lands
  * first and is refused here, or waits and no longer matches its own predicate.
  *
- * Not set_cash_account_primary: that one carries the flag for system merges
- * (PSD2 sync, twin heal) and deliberately has no eligibility rule.
+ * Not set_cash_account_primary: that one carries the flag for the system
+ * (PSD2 sync, twin heal, lib/bank-sync/ledger-from-books.ts) and deliberately
+ * has no eligibility rule.
  *
  * Writes cash_accounts.is_primary on two rows and nothing else. No journal
  * entry, line or transaction is touched: everything that reads the primary
