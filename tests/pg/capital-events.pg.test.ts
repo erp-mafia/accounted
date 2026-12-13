@@ -243,7 +243,8 @@ describe('dividends: a booked or paid dividend is cancelled by storno (202611301
 describe("dividends: every verifikat it names is its own company's (20261213160412)", () => {
   const COLUMNS = ['decision_entry_id', 'payout_entry_id', 'decision_reversal_entry_id', 'payout_reversal_entry_id'] as const
   type Column = (typeof COLUMNS)[number]
-  const refused = { code: '23503' }
+  // This trigger's refusal, not the plain key's.
+  const refused = { code: '23503', message: expect.stringContaining('is not a verifikat of company') }
   let own: Company & { entryId: string }
   let other: Company & { entryId: string }
 
@@ -322,7 +323,7 @@ describe("dividends: every verifikat it names is its own company's (202612131604
     ).rejects.toMatchObject(refused)
   })
 
-  it('leaves any other change to a dividend as it was, and empties the column of a verifikat removed', async () => {
+  it('leaves any other change to a dividend as it was', async () => {
     const changed = await withUserContext(own.userId, async (client) => {
       const id = await saveNaming(client, 'payout_entry_id', own.entryId)
       // The whole row, as a client sends it back: the verifikat and the company named, and the same.
@@ -334,8 +335,23 @@ describe("dividends: every verifikat it names is its own company's (202612131604
       return (await client.query(`SELECT note, payout_entry_id FROM public.dividends WHERE id = $1`, [id])).rows[0]
     })
     expect(changed).toEqual({ note: 'Enligt stämmans beslut', payout_entry_id: own.entryId })
+  })
 
-    // A verifikat is removed only under the operator override; the dividend stays, the column empty.
+  it('asks nothing again of a verifikat a row already names, also of one saved before the rule', async () => {
+    const after = await rolledBack(async (client) => {
+      // A row as it could be saved before the rule: the triggers off, in this one session only.
+      await client.query(`SET LOCAL session_replication_role = replica`)
+      const id = await saveNaming(client, 'payout_entry_id', other.entryId)
+      await client.query(`SET LOCAL session_replication_role = origin`)
+      await client.query(`UPDATE public.dividends SET note = 'Enligt stämmans beslut', payout_entry_id = $1 WHERE id = $2`, [other.entryId, id])
+      await client.query(`UPDATE public.dividends SET status = 'cancelled' WHERE id = $1`, [id])
+      return (await client.query(`SELECT note, status, payout_entry_id FROM public.dividends WHERE id = $1`, [id])).rows[0]
+    })
+    expect(after).toEqual({ note: 'Enligt stämmans beslut', status: 'cancelled', payout_entry_id: other.entryId })
+  })
+
+  it('empties the column of a verifikat removed, and the dividend stays', async () => {
+    // A verifikat is removed only under the operator override.
     const draft = await insertDraftJournalEntry({ userId: own.userId, companyId: own.companyId, fiscalPeriodId: own.fiscalPeriodId })
     const left = await rolledBack(async (client) => {
       const id = await saveNaming(client, 'decision_entry_id', draft)
