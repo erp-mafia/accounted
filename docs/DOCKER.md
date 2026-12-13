@@ -169,7 +169,7 @@ If you already have nginx / a managed load balancer / Cloudflare in front, skip 
 
 ## Optional Extensions
 
-The self-hosted image ships with a curated set of general extensions, including email, invoice inbox, document extraction, calendar, and the MCP server. Enable Banking and Skatteverket are in the preset too: they run on a connector key or on your own credentials (see [SELF-HOSTING.md](SELF-HOSTING.md), "Connector subscription"). Each extension activates when you provide its env vars: without them, the app works normally and the feature is simply unavailable.
+The self-hosted image ships with a curated set of general extensions, including email, invoice inbox, document extraction, calendar, and the MCP server. Enable Banking and Skatteverket are in the preset too: they run on a connector key or on your own credentials (see [SELF-HOSTING.md](SELF-HOSTING.md), "Connector subscription"). Zettle is in the preset and runs on your own Zettle app only. Each extension activates when you provide its env vars: without them, the app works normally and the feature is simply unavailable.
 
 ### AI Features (document-extraction, invoice-inbox, AI assistant)
 
@@ -206,6 +206,20 @@ Invitations do not need Resend: the accept link is returned to the inviter in th
 ### Calendar
 
 No env vars needed: always available.
+
+### Zettle (purchase feed)
+
+The image includes the Zettle extension, which fetches paid purchases and refunds to the Orders page every night. It runs on your own Zettle app: create one at developer.zettle.com with the redirect URI `${NEXT_PUBLIC_APP_URL}/api/extensions/zettle/callback`, then set:
+
+```env
+ZETTLE_CLIENT_ID=...
+ZETTLE_CLIENT_SECRET=...
+ZETTLE_CREDENTIALS_ENCRYPTION_KEY=...   # openssl rand -base64 32; encrypts the stored refresh tokens
+```
+
+Do not change the encryption key once a company has connected: tokens stored under the old key cannot be read with a new one. Without all three variables the Zettle settings page says the integration is not configured.
+
+After editing `.env`, run `docker compose up -d` again (with the same `-f` overlays you started with) so the app container picks up the new variables. The variables only make the integration available: each company then opens the Zettle settings page and connects its own Zettle account ("Anslut Zettle"). The nightly sync reads only connected accounts.
 
 ---
 
