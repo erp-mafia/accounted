@@ -38,39 +38,61 @@ def _swap(text: str, old: str, new: str) -> str:
     return text.replace(old, new, 1)
 
 
-def shapes_arelle_checks_in_full() -> dict[str, bytes]:
-    """The audit report sample written in other ways that Arelle still checks in full.
+def shapes_arelle_checks_in_full(report: str = AUDIT_REPORT) -> dict[str, bytes]:
+    """The audit report sample (or `report`, a copy of it) written in other ways that Arelle still checks in full.
 
     None may be refused before Arelle runs. tests/test_arelle_e2e.py has Arelle and the
-    script pass each, so each is a shape Arelle reads as one Inline XBRL document.
+    script pass each, and fail each written from the broken copy, so each is a shape
+    Arelle reads as one Inline XBRL document and checks.
     """
-    declaration, _, rest = AUDIT_REPORT.partition("\n")
+    declaration, _, rest = report.partition("\n")
     root = '<html xmlns="http://www.w3.org/1999/xhtml"'
     ix = ' xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"'
     xhtml_doctype = (
         '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">'
     )
     shapes = {
-        "byte-order-mark": "\ufeff" + AUDIT_REPORT,
-        "crlf": AUDIT_REPORT.replace("\n", "\r\n"),
+        "byte-order-mark": "\ufeff" + report,
+        "crlf": report.replace("\n", "\r\n"),
         "no-declaration": rest,
         "html5-doctype": f"{declaration}\n<!DOCTYPE html>\n{rest}",
         "xhtml-doctype": f"{declaration}\n{xhtml_doctype}\n{rest}",
-        "internal-subset": f'{declaration}\n<!DOCTYPE html [<!ENTITY nbsp "&#160;"><!-- ]> --><?pi ]>?>]>\n{rest}',
         "comment-and-pi-first": f'{declaration}\n<!-- a > b -->\n<?xml-stylesheet type="text/css" href="x.css"?>\n{rest}',
         "root-prefixed": _swap(
-            _swap(AUDIT_REPORT, root, '<h:html xmlns:h="http://www.w3.org/1999/xhtml" xmlns="http://www.w3.org/1999/xhtml"'),
+            _swap(report, root, '<h:html xmlns:h="http://www.w3.org/1999/xhtml" xmlns="http://www.w3.org/1999/xhtml"'),
             "</html>",
             "</h:html>",
         ),
-        "ix-another-prefix": _swap(AUDIT_REPORT, ix, ix.replace("xmlns:ix", "xmlns:inl"))
+        "ix-another-prefix": _swap(report, ix, ix.replace("xmlns:ix", "xmlns:inl"))
         .replace("<ix:", "<inl:")
         .replace("</ix:", "</inl:"),
-        "ix-declared-on-body": _swap(_swap(AUDIT_REPORT, ix, ""), "<body>", f"<body{ix}>"),
+        "ix-declared-on-body": _swap(_swap(report, ix, ""), "<body>", f"<body{ix}>"),
     }
     if not declaration.startswith("<?xml") or not rest.startswith("<html "):
         raise AssertionError("The audit report sample no longer opens with its declaration and then its root.")
     return {name: text.encode("utf-8") for name, text in shapes.items()}
+
+
+def target_given_by_the_doctype() -> bytes:
+    """The audit report with a wrong fact that gets its target from the doctype, not from its own tag.
+
+    The internal subset gives every nonNumeric and references element of the prefix `hidden`
+    (also the Inline XBRL namespace) a target by default, so the file shows no target at all.
+    """
+    fact = '<ix:nonNumeric name="se-ar-base:Mottagare" contextRef="period0">Till bolagsstämman</ix:nonNumeric>'
+    start = AUDIT_REPORT.index("<ix:references>")
+    references = AUDIT_REPORT[start : AUDIT_REPORT.index("</ix:references>", start) + len("</ix:references>")]
+    hidden = references.replace("ix:references", "hidden:references")
+    text = _swap(AUDIT_REPORT, references, references + hidden)
+    text = _swap(text, fact, fact.replace("ix:nonNumeric", "hidden:nonNumeric").replace("Mottagare", "MottagareFinnsInte"))
+    ix = 'xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"'
+    text = _swap(text, ix, f'{ix} xmlns:hidden="http://www.xbrl.org/2013/inlineXBRL"')
+    declaration, _, rest = text.partition("\n")
+    subset = (
+        '<!DOCTYPE html [<!ATTLIST hidden:nonNumeric target CDATA "rev">'
+        '<!ATTLIST hidden:references target CDATA "rev">]>'
+    )
+    return f"{declaration}\n{subset}\n{rest}".encode("utf-8")
 
 
 def refused_codes(document: bytes) -> list[str]:
@@ -396,20 +418,31 @@ class RefusedBeforeArelle(unittest.TestCase):
         for expected, document in (
             ("ZIP-ARCHIVE", d + html + "PK\x05\x06" + "\x00" * 18),
             ("ZIP-ARCHIVE", d + html + "<!-- PK\x05\x06 -->"),
-            ("ROOT-NOT-HTML", d + "<rss>" + html + "</rss>"),
-            ("ROOT-NOT-HTML", d + "<testcase>" + html + "</testcase>"),
-            ("ROOT-NOT-HTML", d + '<a:rss xmlns:a="x">' + html + "</a:rss>"),
-            ("ROOT-NOT-HTML", d + '<xhtml xmlns="http://www.w3.org/1999/xhtml"/>'),
-            ("ROOT-NOT-HTML", "text " + html),
-            ("ROOT-NOT-HTML", (d.replace("utf-8", "utf-16") + html).encode("utf-16").decode("latin-1")),
+            ("NOT-PLAIN-XHTML", d + "<rss>" + html + "</rss>"),
+            ("NOT-PLAIN-XHTML", d + "<testcase>" + html + "</testcase>"),
+            ("NOT-PLAIN-XHTML", d + '<a:rss xmlns:a="x">' + html + "</a:rss>"),
+            ("NOT-PLAIN-XHTML", d + '<xhtml xmlns="http://www.w3.org/1999/xhtml"/>'),
+            ("NOT-PLAIN-XHTML", "text " + html),
+            ("NOT-PLAIN-XHTML", (d.replace("utf-8", "utf-16") + html).encode("utf-16").decode("latin-1")),
             # An html that is not the root, behind what only looks like the end of the prolog.
-            ("ROOT-NOT-HTML", d + "<!-- <html> --><rss>" + html + "</rss>"),
-            ("ROOT-NOT-HTML", d + "<?pi <html> ?><rss>" + html + "</rss>"),
-            ("ROOT-NOT-HTML", d + "<?a?><rss> <?b?>" + html + "</rss>"),
-            ("ROOT-NOT-HTML", d + '<!DOCTYPE rss SYSTEM "x><html>"><rss>' + html + "</rss>"),
-            ("ROOT-NOT-HTML", d + '<!DOCTYPE rss [<!ENTITY x "]><html>">]><rss>' + html + "</rss>"),
-            ("ROOT-NOT-HTML", d + "<!DOCTYPE rss [<!-- ]><html> -->]><rss>" + html + "</rss>"),
-            ("ROOT-NOT-HTML", d + '<!DOCTYPE rss [<!ATTLIST x y CDATA "]>">]><rss>' + html + "</rss>"),
+            ("NOT-PLAIN-XHTML", d + "<!-- <html> --><rss>" + html + "</rss>"),
+            ("NOT-PLAIN-XHTML", d + "<?pi <html> ?><rss>" + html + "</rss>"),
+            ("NOT-PLAIN-XHTML", d + "<?a?><rss> <?b?>" + html + "</rss>"),
+            ("NOT-PLAIN-XHTML", d + '<!DOCTYPE rss SYSTEM "x><html>"><rss>' + html + "</rss>"),
+            ("NOT-PLAIN-XHTML", d + '<!DOCTYPE rss [<!ENTITY x "]><html>">]><rss>' + html + "</rss>"),
+            ("NOT-PLAIN-XHTML", d + "<!DOCTYPE rss [<!-- ]><html> -->]><rss>" + html + "</rss>"),
+            ("NOT-PLAIN-XHTML", d + '<!DOCTYPE rss [<!ATTLIST x y CDATA "]>">]><rss>' + html + "</rss>"),
+            # A doctype with an internal subset, whose declarations could give an element attributes.
+            ("NOT-PLAIN-XHTML", d + '<!DOCTYPE html [<!ENTITY nbsp "&#160;">]>' + html),
+            ("NOT-PLAIN-XHTML", d + '<!DOCTYPE html [<!ATTLIST ix:nonNumeric target CDATA "rev">]>' + html),
+            ("NOT-PLAIN-XHTML", d + '<!DOCTYPE html [<!ENTITY % d "&#60;!ATTLIST x target CDATA \'rev\'>"> %d;]>' + html),
+            ("NOT-PLAIN-XHTML", d + "<!DOCTYPE html []>" + html),
+            # An encoding other than UTF-8 where Arelle looks for one, in the declaration or beside it.
+            ("ENCODING-NOT-UTF8", '<?xml version="1.0" encoding="utf-7"?>\n' + html),
+            ("ENCODING-NOT-UTF8", "<?xml version='1.0' encoding='UTF-16'?>" + html),
+            ("ENCODING-NOT-UTF8", '<?xml version="1.0" encoding="unicode_escape"?>' + html),
+            ("ENCODING-NOT-UTF8", '<?xml version="1.0" encoding="ISO-8859-1"?>' + html),
+            ("ENCODING-NOT-UTF8", '<?xml version="1.0"?><!-- encoding="utf-7" --><?a ?>\n' + html),
             ("INLINE-TARGET", '<html><ix:nonNumeric target="rev" name="a">1</ix:nonNumeric></html>'),
             ("INLINE-TARGET", '<html><ix:nonFraction\tname="a>b" target = \'\'>1</ix:nonFraction></html>'),
             ("INLINE-TARGET", '<html><inl:fraction a="1"\n  target="rev">1</inl:fraction></html>'),
@@ -418,6 +451,9 @@ class RefusedBeforeArelle(unittest.TestCase):
         ):
             with self.subTest(document=document[:80]):
                 self.assertEqual(refused_codes(document.encode("latin-1")), [expected])
+
+    def test_a_target_given_by_the_doctype_is_refused(self):
+        self.assertEqual(refused_codes(target_given_by_the_doctype()), ["NOT-PLAIN-XHTML"])
 
     def test_what_arelle_checks_in_full_is_not_refused(self):
         documents = shapes_arelle_checks_in_full()
@@ -430,8 +466,13 @@ class RefusedBeforeArelle(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(refused_codes(document), [])
 
-    def test_what_only_looks_like_a_target_or_a_zip_is_not_refused(self):
+    def test_what_only_looks_like_a_target_a_zip_or_another_encoding_is_not_refused(self):
         for document in (
+            '<?xml version="1.0" encoding="UTF-8"?>' + self.HTML,
+            "<?xml version='1.0' encoding='utf-8' standalone='yes'?>" + self.HTML,
+            '<?xml version="1.0" encoding="UTF8"?>' + self.HTML,
+            # Past the first 120 bytes, where Arelle no longer looks.
+            self.DECLARATION + " " * 120 + '<!-- encoding="utf-7" -->' + self.HTML,
             '<html><a href="x" target="_blank">x</a><form target="f"/></html>',
             '<html><ix:nonNumeric name="target=x" format=\'a target="b"\'>x</ix:nonNumeric></html>',
             '<html><ix:nonNumeric xtarget="x" p:target="y" target-z="z">x</ix:nonNumeric></html>',

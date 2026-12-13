@@ -24,27 +24,35 @@
  * (arelle:unsupportedDocumentType). It needs Arelle 2.47.0: an older one
  * refuses the option and the run fails.
  *
- * Three kinds of file get past that option and are still checked in part or not
- * at all, again with nothing in the log. They are refused before Arelle runs
+ * Some files get past that option and are still checked in part or not at all,
+ * again with nothing in the log. They are refused before Arelle runs
  * (REFUSED_BEFORE_ARELLE):
  *
  * - ZIP-ARCHIVE: a zip archive's end record anywhere in the file. Arelle opens
  *   such a file as the archive, finds no document in it and checks nothing.
- * - ROOT-NOT-HTML: a root element other than html, after the XML declaration,
- *   comments, processing instructions and a doctype. Arelle reads a root named
- *   rss or testcase as an RSS feed or a test case, which the option lets
- *   through, and checks nothing. That the html is XHTML's, Arelle checks itself
- *   (ix11.3.3.1:rootElement).
+ * - NOT-PLAIN-XHTML: a file that does not open with an html root after at most
+ *   an XML declaration, comments, processing instructions and a doctype without
+ *   an internal subset. Arelle reads a root named rss or testcase as an RSS feed
+ *   or a test case, which the option lets through, and checks nothing. And the
+ *   declarations of an internal subset can give an element attributes the file
+ *   does not show, a target among them, also through an entity. That the html
+ *   is XHTML's, Arelle checks itself (ix11.3.3.1:rootElement).
+ * - ENCODING-NOT-UTF8: an encoding other than UTF-8 named in the first 120
+ *   bytes. Arelle looks there for `encoding="..."`, also outside the XML
+ *   declaration, and decodes the whole file with what it finds (UTF-7, say), so
+ *   it would read markup these patterns do not see. Bolagsverket takes UTF-8
+ *   only (felkod 5008, Teknisk guide, Appendix A 6.2).
  * - INLINE-TARGET: a target attribute on a fact, a tuple or ix:references.
  *   Arelle checks the facts of the default target only, so a fact with a target
  *   goes unchecked.
  *
  * The patterns read the file one byte to one character (latin1), so that the
- * zip record and the markup are read alike. They refuse no UTF-8 document that
- * Arelle checks in full: XML allows no 0x05 or 0x06 byte, the root of an Inline
- * XBRL document is html, and none of its facts has a target (a comment that
- * quotes one is refused as well). A UTF-16 document is refused: the application
- * sends UTF-8 only.
+ * zip record and the markup are read alike, and as Arelle reads the markup of
+ * a file it decodes as UTF-8. They refuse no UTF-8 document that Arelle checks
+ * in full and that has no internal subset: XML allows no 0x05 or 0x06 byte,
+ * the root of an Inline XBRL document is html, and none of its facts has a
+ * target (a comment that quotes one is refused as well). A UTF-16 document is
+ * refused: the application sends UTF-8 only.
  *
  * Arelle is asked for inconsistent duplicate facts (--validateDuplicateFacts
  * inconsistent): a concept tagged more than once for the same context must
@@ -114,7 +122,8 @@ if (!existsSync(TAXONOMY_PACKAGE)) {
  */
 const REFUSED_BEFORE_ARELLE = [
   ['ZIP-ARCHIVE', /PK\x05\x06/, 'The file holds a zip archive end record: Arelle would read the archive and check no document in it.'],
-  ['ROOT-NOT-HTML', /^(?!(?:\xEF\xBB\xBF)?(?:[ \t\r\n]|<\?(?:[^?]|\?(?!>))*\?>|<!--(?:[^-]|-(?!->))*-->|<!DOCTYPE(?:[^"'<>[]|"[^"]*"|'[^']*'|\[(?:[^"'<\]]|"[^"]*"|'[^']*'|<!--(?:[^-]|-(?!->))*-->|<\?(?:[^?]|\?(?!>))*\?>|<!(?!--)(?:[^"'<>]|"[^"]*"|'[^']*')*>)*\])*>)*<(?:[^ \t\r\n<>/:="'!?]+:)?html[ \t\r\n/>])/, 'The root element is not html: Arelle would not check the file as an Inline XBRL document.'],
+  ['NOT-PLAIN-XHTML', /^(?!(?:\xEF\xBB\xBF)?(?:[ \t\r\n]|<\?(?:[^?]|\?(?!>))*\?>|<!--(?:[^-]|-(?!->))*-->|<!DOCTYPE(?:[^"'<>[]|"[^"]*"|'[^']*')*>)*<(?:[^ \t\r\n<>/:="'!?]+:)?html[ \t\r\n/>])/, 'The file does not open as plain XHTML (an html root after at most an XML declaration, comments, processing instructions and a doctype without an internal subset): Arelle would not check it in full.'],
+  ['ENCODING-NOT-UTF8', /^[\s\S]{0,119}?encoding=['"](?![Uu][Tt][Ff]-?8['"])/, 'The file names an encoding other than UTF-8 near its start: Arelle would decode it with that encoding, and Bolagsverket takes UTF-8 only.'],
   ['INLINE-TARGET', /<(?:[^ \t\r\n<>/:="'!?]+:)?(?:fraction|nonFraction|nonNumeric|references|tuple)(?=[ \t\r\n])(?:[^<>"']|"[^<"]*"|'[^<']*')*[ \t\r\n]target[ \t\r\n]*=/, 'An Inline XBRL element has a target attribute: Arelle checks only the facts without one.'],
 ]
 

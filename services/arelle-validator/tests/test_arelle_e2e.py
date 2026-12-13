@@ -22,7 +22,7 @@ from pathlib import Path
 from unittest import mock
 
 from arelle_validator import core, selftest, service
-from tests.test_core import LEVELS, shapes_arelle_checks_in_full
+from tests.test_core import LEVELS, shapes_arelle_checks_in_full, target_given_by_the_doctype
 
 SERVICE = Path(__file__).resolve().parents[1]
 REPO = SERVICE.parents[1]
@@ -120,6 +120,16 @@ class EverySample(unittest.TestCase):
                 verdict = core.validate_document(self.samples[name][0], f"{name}.xhtml")
             self.assertEqual((verdict.ok, verdict.issues), (True, []), name)
 
+    def test_a_target_given_by_the_doctype_is_refused_too(self):
+        """Without the refusal of an internal subset, Arelle checks the wrong fact nowhere."""
+        document = target_given_by_the_doctype()
+        verdict = core.validate_document(document, "doctype-target.xhtml")
+        self.assertEqual([(i.code, i.severity) for i in verdict.issues], [("NOT-PLAIN-XHTML", "error")])
+        others = tuple(rule for rule in core.REFUSED_BEFORE_ARELLE if rule[0] != "NOT-PLAIN-XHTML")
+        with mock.patch.object(core, "REFUSED_BEFORE_ARELLE", others):
+            verdict = core.validate_document(document, "doctype-target.xhtml")
+        self.assertEqual((verdict.ok, verdict.issues), (True, []))
+
     def test_every_level_arelle_has_is_decided(self):
         """A level a new Arelle adds has to be put on one side or the other, in the script first."""
         source = Path(importlib.util.find_spec("arelle.Cntlr").origin).read_text(encoding="utf-8")
@@ -182,6 +192,14 @@ class WhatTheRefusalsLeaveAlone(unittest.TestCase):
             self.assertEqual((verdict.ok, verdict.issues), (True, []), name)
             if HAVE_NODE:
                 self.assertIs(script_verdict(document), True, name)
+
+    def test_arelle_checks_the_facts_in_each(self):
+        """The broken audit report in the same shapes fails on its wrong fact: Arelle read and checked it."""
+        broken = selftest.samples()["audit-report-bad-concept"][0].decode("utf-8")
+        for name, document in shapes_arelle_checks_in_full(broken).items():
+            verdict = core.validate_document(document, f"{name}.xhtml")
+            codes = [issue.code for issue in verdict.issues if issue.severity == "error"]
+            self.assertEqual((verdict.ok, codes), (False, ["ix11.12.1.2:missingReferences"]), name)
 
 
 class TheOtherPackage(unittest.TestCase):
@@ -340,6 +358,7 @@ class OverHttp(unittest.TestCase):
                 "audit-report-zip-record": "failed",
                 "audit-report-rss-root": "failed",
                 "audit-report-other-target": "failed",
+                "audit-report-utf7-target": "failed",
                 "k3-good": "passed",
                 "k3-wrong-period-type": "failed",
                 "audit-report-good": "passed",
@@ -420,6 +439,7 @@ class OverHttp(unittest.TestCase):
                 "audit-report-zip-record": "failed",
                 "audit-report-rss-root": "failed",
                 "audit-report-other-target": "failed",
+                "audit-report-utf7-target": "failed",
                 "wrong-token": "unavailable",
             },
         )

@@ -45,6 +45,11 @@ describe('probeArelleValidator', () => {
       expect(result.message).toContain('services/arelle-validator/README.md, Deploy')
       expect(result.message).toContain('Filing goes on meanwhile, under the older rule.')
       expect(result.message).not.toContain('Every Bolagsverket filing stops')
+      expect(new ArelleValidatorDownError(result)).toMatchObject({
+        name: 'ArelleValidatorOutdated',
+        code: 'BOLAGSVERKET_ARELLE_OUTDATED',
+        problem: 'outdated',
+      })
     }
   })
 

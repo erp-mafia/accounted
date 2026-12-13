@@ -12222,6 +12222,15 @@ const BOLAGSVERKET: Record<string, StructuredErrorEntry> = {
       'Arelle taxonomy validation is unavailable. Filing was stopped before anything was sent.',
     retryable: true,
   },
+  // Only the validator alarm job raises it: filing goes on, under the older rule.
+  BOLAGSVERKET_ARELLE_OUTDATED: {
+    httpStatus: 503,
+    message_sv:
+      'Arelle-valideraren kör en äldre regel än appen. Inlämningen fortsätter med den äldre regeln tills valideraren har driftsatts.',
+    message_en:
+      'The Arelle validator runs an older rule than this application. Filing goes on, under the older rule, until the validator is deployed.',
+    retryable: false,
+  },
   BOLAGSVERKET_ARELLE_FAILED: {
     httpStatus: 409,
     message_sv:

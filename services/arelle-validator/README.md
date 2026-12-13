@@ -25,20 +25,25 @@ rule of its own:
 - the same three things fail a document: a message on an error level (`ERROR`,
   `CRITICAL`, `ERROR-SEMANTIC` or `ASSERTION-NOT-SATISFIED`), inconsistent
   duplicate facts, and a sum that does not add up,
-- the same three kinds of file are refused before Arelle runs
-  (`REFUSED_BEFORE_ARELLE`): a zip archive's end record anywhere in the file, a
-  root element other than `html`, and a `target` on a fact, a tuple or
-  `ix:references`.
+- the same files are refused before Arelle runs (`REFUSED_BEFORE_ARELLE`): a
+  zip archive's end record anywhere in the file, a file that does not open as
+  plain XHTML (an `html` root after at most an XML declaration, comments,
+  processing instructions and a doctype without an internal subset), an
+  encoding other than UTF-8 named in the first 120 bytes, and a `target` on a
+  fact, a tuple or `ix:references`.
 
 Arelle has nothing to say about a file it does not read as Inline XBRL, and an
 empty log is a pass. `--requireInlineXbrl`, one of the arguments, makes Arelle
-report such a file itself, as an `ERROR`. Three kinds of file get past that
-option and are still checked in part or not at all, again with an empty log:
-Arelle opens a file that holds a zip archive's end record as that archive,
-reads a root named `rss` or `testcase` as an RSS feed or a test case, and checks
-only the facts that have no `target`. Those are the three refused before Arelle
-runs. The script says why each, and why none of them refuses a UTF-8 document
-that Arelle checks in full.
+report such a file itself, as an `ERROR`. Some files get past that option and
+are still checked in part or not at all, again with an empty log: Arelle opens
+a file that holds a zip archive's end record as that archive, reads a root
+named `rss` or `testcase` as an RSS feed or a test case, checks only the facts
+that have no `target` (which a doctype's internal subset can also give an
+element without the file showing it), and decodes a file with the encoding it
+finds named near its start, so that UTF-7 can write markup the refusals do not
+see. Those are the files refused before Arelle runs. The script says why each,
+and why none of them refuses a UTF-8 document without an internal subset that
+Arelle checks in full.
 
 `tests/test_script_parity.py` reads the script's source and fails when
 `arelle_validator/core.py` says anything else. `tests/test_arelle_e2e.py` runs
@@ -94,8 +99,8 @@ The instance's own checks are asked for by name:
   built-in samples, one that must pass and one broken copy for each of the
   three failure rules. Each broken copy trips its own rule and no other, so a
   rule that stops working shows as a sample that passes. One more must fail
-  because Arelle does not read it as Inline XBRL, and three more because they
-  are refused before Arelle runs, one for each kind. Then a pair for each
+  because Arelle does not read it as Inline XBRL, and four more because they
+  are refused before Arelle runs, one for each refusal. Then a pair for each
   other taxonomy a filing is checked against, K3's own package and the audit
   report's taxonomy (in K2's package): a document that must pass and a broken
   copy that only that taxonomy can tell from it, so an instance that cannot
@@ -221,7 +226,7 @@ done every validation is refused, and filing is blocked.
 
 After a deployment, `GET /api/validate?health=1` must answer 200,
 `GET /api/validate?deep=1` with the token must answer 200 with the three good
-samples (`good`, `k3-good`, `audit-report-good`) `passed`, the nine broken
+samples (`good`, `k3-good`, `audit-report-good`) `passed`, the ten broken
 ones `failed`, and in `validator_version` the `SERVICE_VERSION` of the commit
 deployed (`arelle_validator/__init__.py`), and `GET /api/validate` and
 `GET /requirements.txt` must answer 405 and 404.

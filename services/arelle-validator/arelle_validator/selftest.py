@@ -10,10 +10,11 @@ A file Arelle does not read as Inline XBRL leaves an empty log, and so does a
 faultless document. One more broken copy tells those two apart: nothing but
 --requireInlineXbrl stops it.
 
-Three more are the broken audit report in a shape Arelle checks in part or not
+Four more are the broken audit report in a shape Arelle checks in part or not
 at all, with nothing in its log: after a zip archive's end record, inside an rss
-element, and with its wrong fact given a target of its own. Each is refused
-before Arelle runs by its own rule (core.REFUSED_BEFORE_ARELLE) and no other.
+element, with its wrong fact given a target of its own, and the same written in
+UTF-7, where the target's first letter is an escape. Each is refused before
+Arelle runs by its own rule (core.REFUSED_BEFORE_ARELLE) and no other.
 
 A document is checked against the taxonomy its schemaRef names, and the K2
 sample names the K2 one. So each other taxonomy a filing is checked against has
@@ -94,6 +95,16 @@ def _in_another_target(text: str) -> bytes:
     return _swap(text, _MOTTAGARE, _MOTTAGARE_FINNS_INTE.replace("<ix:nonNumeric ", '<ix:nonNumeric target="rev" ', 1), 1)
 
 
+def _in_utf7(document: bytes) -> bytes:
+    """The document declared and written as UTF-7, its markup kept as it is, the t of each target an escape."""
+    text = document.decode("utf-8")
+    declaration = '<?xml version="1.0" encoding="utf-8"?>'
+    if not text.startswith(declaration):
+        raise ValueError("The sample changed: it no longer opens with its XML declaration.")
+    utf7 = text.replace(declaration, '<?xml version="1.0" encoding="utf-7"?>', 1).encode("utf-7")
+    return utf7.replace(b' target="', b' +AHQ-arget="')
+
+
 def samples() -> dict[str, tuple[bytes, bool]]:
     """Each sample by name, with whether it must pass."""
     text = SAMPLE_PATH.read_text(encoding="utf-8")
@@ -145,6 +156,8 @@ def samples() -> dict[str, tuple[bytes, bool]]:
         ),
         # The broken audit report's wrong fact in a target of its own: Arelle checks the default target.
         "audit-report-other-target": (_in_another_target(audit_report), False),
+        # The same in UTF-7, which Arelle decodes, with no target to be seen in the bytes.
+        "audit-report-utf7-target": (_in_utf7(_in_another_target(audit_report)), False),
     }
 
 
@@ -156,8 +169,9 @@ NOT_INLINE_XBRL = "audit-report-not-inline"
 # The copies refused before Arelle runs, with the code of the rule that refuses each.
 REFUSED_AS = {
     "audit-report-zip-record": "ZIP-ARCHIVE",
-    "audit-report-rss-root": "ROOT-NOT-HTML",
+    "audit-report-rss-root": "NOT-PLAIN-XHTML",
     "audit-report-other-target": "INLINE-TARGET",
+    "audit-report-utf7-target": "ENCODING-NOT-UTF8",
 }
 # Then each other taxonomy's pair: the document that must pass, and its broken copy.
 OTHER_TAXONOMIES = {"k3-good": "k3-wrong-period-type", "audit-report-good": "audit-report-bad-concept"}

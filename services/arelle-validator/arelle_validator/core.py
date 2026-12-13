@@ -53,11 +53,18 @@ REFUSED_BEFORE_ARELLE = (
         "The file holds a zip archive end record: Arelle would read the archive and check no document in it.",
     ),
     (
-        "ROOT-NOT-HTML",
+        "NOT-PLAIN-XHTML",
         re.compile(
-            r"""^(?!(?:\xEF\xBB\xBF)?(?:[ \t\r\n]|<\?(?:[^?]|\?(?!>))*\?>|<!--(?:[^-]|-(?!->))*-->|<!DOCTYPE(?:[^"'<>[]|"[^"]*"|'[^']*'|\[(?:[^"'<\]]|"[^"]*"|'[^']*'|<!--(?:[^-]|-(?!->))*-->|<\?(?:[^?]|\?(?!>))*\?>|<!(?!--)(?:[^"'<>]|"[^"]*"|'[^']*')*>)*\])*>)*<(?:[^ \t\r\n<>/:="'!?]+:)?html[ \t\r\n/>])"""
+            r"""^(?!(?:\xEF\xBB\xBF)?(?:[ \t\r\n]|<\?(?:[^?]|\?(?!>))*\?>|<!--(?:[^-]|-(?!->))*-->|<!DOCTYPE(?:[^"'<>[]|"[^"]*"|'[^']*')*>)*<(?:[^ \t\r\n<>/:="'!?]+:)?html[ \t\r\n/>])"""
         ),
-        "The root element is not html: Arelle would not check the file as an Inline XBRL document.",
+        "The file does not open as plain XHTML (an html root after at most an XML declaration, comments, "
+        "processing instructions and a doctype without an internal subset): Arelle would not check it in full.",
+    ),
+    (
+        "ENCODING-NOT-UTF8",
+        re.compile(r"""^[\s\S]{0,119}?encoding=['"](?![Uu][Tt][Ff]-?8['"])"""),
+        "The file names an encoding other than UTF-8 near its start: Arelle would decode it with that encoding, "
+        "and Bolagsverket takes UTF-8 only.",
     ),
     (
         "INLINE-TARGET",

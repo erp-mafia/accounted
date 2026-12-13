@@ -257,6 +257,7 @@ class Health(unittest.TestCase):
                 "audit-report-zip-record": "failed",
                 "audit-report-rss-root": "failed",
                 "audit-report-other-target": "failed",
+                "audit-report-utf7-target": "failed",
                 "k3-good": "passed",
                 "k3-wrong-period-type": "failed",
                 "audit-report-good": "passed",

@@ -156,9 +156,10 @@ describe('GET /api/extensions/bolagsverket/arelle-validator/cron', () => {
     const response = await run()
 
     expect(response.status).toBe(503)
+    expect((await response.json()).error.code).toBe('BOLAGSVERKET_ARELLE_OUTDATED')
     const recorded = recordedRun()
     expect(recorded).toMatchObject({ status: 'failed', httpStatus: 503 })
-    expect(recorded.error).toMatch(/^ArelleValidatorDown: Arelle validator runs an older rule: /)
+    expect(recorded.error).toMatch(/^ArelleValidatorOutdated: Arelle validator runs an older rule: /)
     expect(recorded.error).toContain('Filing goes on meanwhile, under the older rule.')
   })
 

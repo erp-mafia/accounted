@@ -35,8 +35,8 @@
 export const VALIDATOR_SERVICE_VERSION = 2
 
 /**
- * The check validates the validator's twelve built-in samples one after
- * another (three are refused before Arelle runs), each Arelle run stopped at
+ * The check validates the validator's thirteen built-in samples one after
+ * another (four are refused before Arelle runs), each Arelle run stopped at
  * 50 s, in a function the host stops at 300 s. A check that has not answered
  * in 240 s is stuck or far slower than usual, and the alarm job (maxDuration
  * 300) still has time to record it.
@@ -68,17 +68,19 @@ export type ArelleProbeResult =
 /**
  * Thrown by the alarm job so its run fails: the message lands in the run
  * ledger and from there in the cron watch's mail, and the code is the one a
- * filing gets for the same outage. An outdated validator is no outage: its
- * message says that filing goes on.
+ * filing gets for the same outage. An outdated validator is no outage: it has
+ * a name and a code of its own, and its message says that filing goes on.
  */
 export class ArelleValidatorDownError extends Error {
-  readonly code = 'BOLAGSVERKET_ARELLE_UNAVAILABLE'
+  readonly code: 'BOLAGSVERKET_ARELLE_UNAVAILABLE' | 'BOLAGSVERKET_ARELLE_OUTDATED'
   readonly problem: ArelleProbeProblem
   readonly httpStatus: number | null
 
   constructor(result: Extract<ArelleProbeResult, { ok: false }>) {
     super(result.message)
-    this.name = 'ArelleValidatorDown'
+    const outdated = result.problem === 'outdated'
+    this.name = outdated ? 'ArelleValidatorOutdated' : 'ArelleValidatorDown'
+    this.code = outdated ? 'BOLAGSVERKET_ARELLE_OUTDATED' : 'BOLAGSVERKET_ARELLE_UNAVAILABLE'
     this.problem = result.problem
     this.httpStatus = result.httpStatus
   }

@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 
 from arelle_validator import core, selftest
-from tests.test_core import LEVELS, shapes_arelle_checks_in_full
+from tests.test_core import LEVELS, shapes_arelle_checks_in_full, target_given_by_the_doctype
 
 REPO = Path(__file__).resolve().parents[3]
 SCRIPT_PATH = REPO / "scripts" / "validate-ixbrl.mjs"
@@ -63,7 +63,7 @@ class TheScriptIsTheHome(unittest.TestCase):
 
     def test_what_is_refused_before_arelle_runs(self):
         body = one(r"const REFUSED_BEFORE_ARELLE = \[(.*?)\n\]")
-        entries = re.findall(r"^  \['([A-Z-]+)', /(.+?)/, '([^']+)'\],$", body, flags=re.MULTILINE)
+        entries = re.findall(r"^  \['([A-Z0-9-]+)', /(.+?)/, '([^']+)'\],$", body, flags=re.MULTILINE)
         self.assertEqual(entries, [(code, pattern.pattern, message) for code, pattern, message in core.REFUSED_BEFORE_ARELLE])
         # Read as validate_document reads the document, and each pattern refuses on a match.
         self.assertEqual(one(r"const markup = readFileSync\(file, '([a-z0-9]+)'\)"), "latin1")
@@ -112,6 +112,7 @@ class TheScriptIsTheHome(unittest.TestCase):
         """On a stand-in for Arelle with nothing to say, each refused sample would pass but for its rule."""
         samples = selftest.samples()
         documents = {name: (samples[name][0], code) for name, code in selftest.REFUSED_AS.items()}
+        documents["target-given-by-the-doctype"] = (target_given_by_the_doctype(), "NOT-PLAIN-XHTML")
         documents.update({name: (document, None) for name, document in shapes_arelle_checks_in_full().items()})
         with tempfile.TemporaryDirectory() as folder:
             stand_in = Path(folder) / "arelleCmdLine"
