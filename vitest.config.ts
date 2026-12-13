@@ -35,6 +35,7 @@ const unitProject = {
       '**/*.pg.test.ts',
       '**/*.tool.test.ts',
       '**/*.sim.test.ts',
+      '**/*.k3sim.test.ts',
       '**/.claude/**',
       '**/.next/**',
     ],
@@ -114,16 +115,33 @@ const simProject = {
   },
 }
 
+// The K3 case's årsredovisning files judged against its own answer key: reads
+// what `npm run sim:build -- --k3` wrote. See tests/sim/k3/README.md.
+const simK3Project = {
+  resolve: { alias },
+  test: {
+    name: 'sim-k3',
+    globals: true,
+    environment: 'node' as const,
+    include: ['**/*.k3sim.test.ts'],
+    exclude: ['**/node_modules/**', '**/.claude/**', '**/.next/**'],
+    setupFiles: ['tests/sim/k3/setup.ts'],
+    fileParallelism: false,
+    testTimeout: 60000,
+  },
+}
+
 // Only register the pg-real project when DATABASE_URL is set. Local devs
 // running a bare `vitest run` would otherwise hit the schema sanity check
 // against a non-existent DB. `npm run test:pg` is the opt-in entry point, and
-// `npm run test:tools` and `npm run test:sim` are the equivalents for tool-pg
-// and the simulated company.
+// `npm run test:tools`, `npm run test:sim` and `npm run test:sim:k3` are the
+// equivalents for tool-pg, the simulated company and its K3 case.
 const projects = [
   unitProject,
   ...(process.env.DATABASE_URL ? [pgRealProject] : []),
   ...(process.env.TOOL_PG_REST_URL ? [toolPgProject] : []),
   ...(process.env.SIM_TESTS ? [simProject] : []),
+  ...(process.env.SIM_K3_TESTS ? [simK3Project] : []),
 ]
 
 export default defineConfig({
