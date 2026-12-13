@@ -42,14 +42,15 @@ export function mailedFilesOnly<Query>(query: Query): Query {
 
 /**
  * The imported verifikat the previous system's books hold, as a query of
- * imported_entries to filter further. `columns` stays a literal type, so the
- * rows are typed by it as a select written in place is.
+ * imported_entries to filter further. Typed as the builders fetchEntryLines
+ * hands its callers (EntryLinesQuery): a select's row type cannot be read
+ * from a column list passed in, so the caller types the rows it reads.
  */
-export function previousSystemEntries<Columns extends string>(
+export function previousSystemEntries(
   supabase: SupabaseDataClient,
-  columns: Columns,
+  columns: string,
   options?: { count?: 'exact'; head?: boolean },
-) {
+): EntryLinesQuery {
   return previousSystemOnly(supabase.from(IMPORTED_ENTRIES).select(columns, options))
 }
 
