@@ -1894,6 +1894,24 @@ describe('collectKontantmetodCutoff: per-invoice årsomföring', () => {
       expect(result.overpaid).toEqual(['F-1'])
     })
 
+    // customerOutstandingAsOf floors a ROT/RUT invoice at zero (#2248): paid
+    // beyond the customer share it is settled, and Skatteverket's share takes
+    // its own path (findDeductionShareCarries).
+    it('takes a ROT invoice paid beyond the customer share as settled, and names nothing', async () => {
+      const tables = cashTables({
+        supplier_invoices: [],
+        invoices: [{
+          ...cashTables().invoices![0], subtotal: 10000, total: 12500, vat_amount: 2500,
+          deduction_total: 3750, paid_amount: 9750, remaining_amount: 0, status: 'paid',
+        }],
+        invoice_payments: [{ id: 'p-1', company_id: 'co-1', invoice_id: 'inv-1', amount: 9750, payment_date: '2026-12-01', journal_entry_id: 'je-cash' }],
+      })
+      const result = await collectPerInvoice(tables)
+      expect(result.carries).toEqual([])
+      expect(result.overpaid).toEqual([])
+      expect(result.rotPartialManual).toEqual([])
+    })
+
     it('says nothing of an invoice paid in whole kronor: the öre is booked at the payment', async () => {
       const result = await collectPerInvoice({
         ...supplierTables([supplierPayment({ amount: 479 })], { subtotal: 383, vat_amount: 95.75, total: 478.75 }),
