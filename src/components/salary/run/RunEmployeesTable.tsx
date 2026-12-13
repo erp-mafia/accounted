@@ -188,8 +188,10 @@ export function RunEmployeesTable({
     if (!reasons) return amount
     // Why the pay moved (the run's Kontroll), behind the same dotted
     // underline as the avgifter note: the column keeps its width.
+    // data-ph-mask: the reasons are the employee's (sick days are health
+    // data); the tooltip itself is unmasked chrome in session replays.
     return (
-      <InfoTooltip content={reasons} iconClassName="hidden">
+      <InfoTooltip content={<span data-ph-mask="">{reasons}</span>} iconClassName="hidden">
         <span className="underline decoration-dotted decoration-foreground/40 underline-offset-[3px]">{amount}</span>
       </InfoTooltip>
     )
@@ -368,7 +370,11 @@ export function RunEmployeesTable({
                             />
                           )}
                           {rowReview.warnings.length > 0 && (
-                            <InfoTooltip content={rowReview.warnings.map(warningText).join(' · ')} iconClassName="hidden">
+                            <InfoTooltip
+                              // data-ph-mask: the warnings are the employee's (an end date, a net pay).
+                              content={<span data-ph-mask="">{rowReview.warnings.map(warningText).join(' · ')}</span>}
+                              iconClassName="hidden"
+                            >
                               <StatusGlyph tone={rowReview.warnings.some(w => w.blocking) ? 'error' : 'warning'} />
                             </InfoTooltip>
                           )}
