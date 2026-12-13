@@ -39,10 +39,9 @@
 --     admin only (cash_accounts_card_admin_only below): an end-user session
 --     that is not owner or admin is refused, failing closed. A row that
 --     already is this account passes: one this connection holds (a renewal
---     clears its uid first) or one with the account's IBAN (a renewal or a
---     reconnect on a new connection), so a member's renewal still carries a
---     card over. Everything else is the definition of 20261102173000,
---     unchanged.
+--     clears its uid first) or one with the account's IBAN (a renewal on a
+--     new connection), so a member's renewal still carries a card over.
+--     Everything else is the definition of 20261102173000, unchanged.
 --
 --   cash_accounts_card_admin_only (new trigger)
 --     Only an owner or admin decides that a synced account is a company card
@@ -51,11 +50,14 @@
 --     save_bank_account_selection admits a member, so the database refuses
 --     an end-user session that is not owner or admin when a row changes
 --     kind, when a card row with a bank connection changes ledger account,
---     or when a card row is inserted with a bank connection. The service role
---     and migrations (auth.uid() IS NULL) pass, as for
+--     when a card row no connection holds is bound to one, or when a card
+--     row is inserted with a bank connection. The service role and
+--     migrations (auth.uid() IS NULL) pass, as for
 --     cash_accounts_payee_admin_only. A member's re-save that leaves a card
---     on its ledger, and a renewal that keeps it there, still work. A card
---     added by hand (no connection) keeps the rules it had.
+--     on its ledger, and a renewal that carries a bound card to the new
+--     connection, still work; binding a card a disconnect released is owner
+--     or admin again. A card added by hand (no connection) keeps the rules it
+--     had otherwise.
 --
 -- The chart rows a card ledger needs are added by the application before the
 -- save (lib/cash-accounts/ledger-change.ts), as when a card is created; the
@@ -746,6 +748,7 @@ BEGIN
   -- CASE's own included.
   IF (CASE WHEN TG_OP = 'INSERT' THEN NEW.kind = 'card' AND NEW.bank_connection_id IS NOT NULL
       ELSE NEW.kind IS DISTINCT FROM OLD.kind
+        OR (NEW.kind = 'card' AND NEW.bank_connection_id IS NOT NULL AND OLD.bank_connection_id IS NULL)
         OR (NEW.kind = 'card' AND NEW.ledger_account IS DISTINCT FROM OLD.ledger_account
           AND (NEW.bank_connection_id IS NOT NULL OR OLD.bank_connection_id IS NOT NULL))
     END) THEN
@@ -763,5 +766,5 @@ $$;
 REVOKE EXECUTE ON FUNCTION public.cash_accounts_card_admin_only() FROM PUBLIC, anon, authenticated;
 
 CREATE TRIGGER cash_accounts_card_admin_only
-  BEFORE INSERT OR UPDATE OF kind, ledger_account ON public.cash_accounts
+  BEFORE INSERT OR UPDATE OF kind, ledger_account, bank_connection_id ON public.cash_accounts
   FOR EACH ROW EXECUTE FUNCTION public.cash_accounts_card_admin_only();
