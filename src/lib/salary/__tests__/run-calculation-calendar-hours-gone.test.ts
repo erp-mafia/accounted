@@ -78,9 +78,9 @@ function seed(options: { runs?: Row[]; days?: Array<[string, number, string | nu
 
 type Db = ReturnType<typeof createPayrollFakeDb>
 
-async function calculate(db: Db, runId = DEC, supabase: Db['supabase'] = db.supabase) {
+async function calculate(db: Db, runId = DEC) {
   const result = await runSalaryCalculation({
-    supabase,
+    supabase: db.supabase,
     companyId: H,
     salaryRunId: runId,
     log: createLogger('test/run-calculation-calendar-hours-gone'),
@@ -91,45 +91,14 @@ async function calculate(db: Db, runId = DEC, supabase: Db['supabase'] = db.supa
 }
 
 /**
- * The fake database as PostgREST answers before the migration that adds
- * hours_worked_from_calendar: a payslip update naming it is refused
- * (PGRST204) and writes nothing.
+ * PostgREST before the migration that adds hours_worked_from_calendar: a
+ * payslip write naming it is refused (PGRST204) and writes nothing.
  */
-function beforeTheMigration(db: Db): Db['supabase'] {
-  const refused = {
-    data: null,
-    error: { code: 'PGRST204', message: "Could not find the 'hours_worked_from_calendar' column of 'salary_run_employees' in the schema cache" },
-  }
-  const refusedChain: unknown = new Proxy(
-    {},
-    {
-      get: (_target, prop) =>
-        prop === 'then'
-          ? (onFulfilled: (value: unknown) => unknown, onRejected?: (reason: unknown) => unknown) =>
-              Promise.resolve(refused).then(onFulfilled, onRejected)
-          : () => refusedChain,
-    },
-  )
-  const bound = (target: object, prop: string | symbol) => {
-    const value = Reflect.get(target, prop)
-    return typeof value === 'function' ? value.bind(target) : value
-  }
-  return new Proxy(db.supabase, {
-    get(client, prop) {
-      if (prop !== 'from') return bound(client, prop)
-      return (table: string) => {
-        const builder = client.from(table)
-        if (table !== 'salary_run_employees') return builder
-        return new Proxy(builder, {
-          get(target, method) {
-            if (method !== 'update') return bound(target, method)
-            return (columns: Record<string, unknown>) =>
-              'hours_worked_from_calendar' in columns ? refusedChain : target.update(columns)
-          },
-        })
-      }
-    },
-  })
+const BEFORE_THE_MIGRATION = {
+  failOn: ({ table, values }: { table: string; values?: Row | Row[] }) =>
+    table === 'salary_run_employees' && [values ?? []].flat().some((row) => 'hours_worked_from_calendar' in row)
+      ? { code: 'PGRST204', message: "Could not find the 'hours_worked_from_calendar' column of 'salary_run_employees' in the schema cache" }
+      : false,
 }
 
 /** Tim's payslip on a run: what it pays, the hours it keeps and its Timlön line. */
@@ -327,16 +296,21 @@ describe('runSalaryCalculation: the calendar sum stored in hours_worked once its
   })
 
   it('calculates as before while hours_worked_from_calendar does not exist yet, the run record deciding', async () => {
-    const db = createPayrollFakeDb(seed())
-    const supabase = beforeTheMigration(db)
-    await calculate(db, DEC, supabase)
+    const db = createPayrollFakeDb(seed(), BEFORE_THE_MIGRATION)
+    await calculate(db)
     expect(payslip(db)).toMatchObject({ gross: 2625, hoursWorked: 14 })
     expect(db.rows('salary_run_employees')[0]).not.toHaveProperty('hours_worked_from_calendar')
     expect(recorded(db)).toEqual({ [`sre-${DEC}-${TIM}`]: 14 })
 
     await deleteTimsDays(db)
-    await calculate(db, DEC, supabase)
+    await calculate(db)
     expect(payslip(db)).toMatchObject({ gross: 0, hoursWorked: null })
+
+    // An hours write gets in as before too.
+    const set = await setRunEmployeeSalary(db.supabase, { companyId: H, salaryRunId: DEC, employeeId: TIM, hoursWorked: 10 })
+    expect(set.ok).toBe(true)
+    await calculate(db)
+    expect(payslip(db)).toMatchObject({ gross: 1875, hoursWorked: 10 })
   })
 
   it('keeps paying hours_worked on a run whose last calculation recorded no sums', async () => {

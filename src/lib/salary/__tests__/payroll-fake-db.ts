@@ -234,8 +234,16 @@ export interface QueryRecord {
 }
 
 export interface PayrollFakeDbOptions {
-  /** Answer this statement with a database error instead of running it. */
-  failOn?: (query: { table: string; op: QueryRecord['op'] }) => boolean
+  /**
+   * Answer this statement with a database error instead of running it: an
+   * injected failure for true, or the error given (PostgREST's PGRST204 for a
+   * column it does not know, say). A write's statement comes with its values.
+   */
+  failOn?: (query: {
+    table: string
+    op: QueryRecord['op']
+    values?: Row | Row[]
+  }) => boolean | { code: string; message: string }
   /**
    * Called as each statement starts: a test can change rows in between. A
    * returned promise holds the statement until it settles, so another
@@ -375,9 +383,13 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
     }
 
     const execute = () => {
-      if (options.failOn?.({ table, op })) {
+      const failure = options.failOn?.({ table, op, ...(payload === null ? {} : { values: payload }) })
+      if (failure) {
         queries.push({ table, op, rows: 0 })
-        return { data: null, error: { code: 'XX000', message: `injected failure: ${op} ${table}` } }
+        return {
+          data: null,
+          error: failure === true ? { code: 'XX000', message: `injected failure: ${op} ${table}` } : failure,
+        }
       }
       if (op === 'select') {
         const items = selectItems ?? [{ kind: 'star' as const, name: '*' }]
@@ -610,9 +622,10 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
   const rpc = (fn: string, args: Row = {}) => {
     let single: 'single' | 'maybeSingle' | null = null
     const execute = () => {
-      if (options.failOn?.({ table: fn, op: 'rpc' })) {
+      const failure = options.failOn?.({ table: fn, op: 'rpc' })
+      if (failure) {
         queries.push({ table: fn, op: 'rpc', rows: 0 })
-        return { data: null, error: { code: 'XX000', message: `injected failure: rpc ${fn}` } }
+        return { data: null, error: failure === true ? { code: 'XX000', message: `injected failure: rpc ${fn}` } : failure }
       }
       const call = FUNCTIONS[fn]
       if (!call) throw new Error(`payroll-fake-db: no function ${fn}`)
