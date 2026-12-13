@@ -397,7 +397,14 @@ describe('SIE durable input boundaries', () => {
   it('names an oversized voucher before any ledger write', () => {
     const withYear = '#RAR 0 20260101 20261231\n'+content
     const parsed = parseSIEFile(withYear)
-    parsed.vouchers[0].lines = Array.from({length:2001},()=>parsed.vouchers[0].lines[0])
-    expect(()=>validateSIEJobInput(withYear,parsed,mappings,options)).toThrow('2 000 rader')
+    parsed.vouchers[0].lines = Array.from({length:20_001},()=>parsed.vouchers[0].lines[0])
+    expect(()=>validateSIEJobInput(withYear,parsed,mappings,options)).toThrow(/är för stor: den har 20\s001 rader/)
+  })
+  it('takes a voucher larger than one write chunk', () => {
+    const rows = Array.from({length:2_500},(_,i)=>`#TRANS 1930 {} ${i+1}\n#TRANS 3001 {} -${i+1}`).join('\n')
+    const file = `#RAR 0 20260101 20261231\n#FLAGGA 0\n#SIETYP 4\n#VER "E" "1" 20260201 "Summary"\n{\n${rows}\n}`
+    const parsed = parseSIEFile(file)
+    expect(parsed.vouchers[0].lines).toHaveLength(5_000)
+    expect(()=>validateSIEJobInput(file,parsed,mappings,options)).not.toThrow()
   })
 })
