@@ -272,13 +272,14 @@ describe('describeMissingInvoicePaymentAccount (#2126)', () => {
   })
 
   it('the settings help and the agent text name every currency that needs no IBAN', () => {
-    const agentLine = invoicingRulesSkill.body
-      .split('\n')
-      .find((line) => line.includes('INVOICE_SEND_PAYMENT_ACCOUNT_MISSING'))
+    const lines = invoicingRulesSkill.body.split('\n')
+    const agentLine = lines.find((line) => line.includes('INVOICE_SEND_PAYMENT_ACCOUNT_MISSING'))
+    const orientRow = lines.find((line) => line.startsWith('| Payment details on the invoice'))
     for (const currency of NON_IBAN_CURRENCIES) {
       expect(sv.settings_invoice_payment_accounts.description).toContain(currency)
       expect(en.settings_invoice_payment_accounts.description).toContain(currency)
       expect(agentLine).toContain(`(${currency})`)
+      expect(orientRow).toContain(currency)
     }
   })
 
