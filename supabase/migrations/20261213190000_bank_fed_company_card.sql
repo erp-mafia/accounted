@@ -476,9 +476,11 @@ LANGUAGE plpgsql
 SET search_path = ''
 AS $$
 BEGIN
-  IF CASE WHEN TG_OP = 'INSERT' THEN NEW.kind = 'card' AND NEW.bank_connection_id IS NOT NULL
+  -- In parentheses: PL/pgSQL ends an IF condition at its first THEN, the
+  -- CASE's own included.
+  IF (CASE WHEN TG_OP = 'INSERT' THEN NEW.kind = 'card' AND NEW.bank_connection_id IS NOT NULL
       ELSE NEW.kind IS DISTINCT FROM OLD.kind
-    END THEN
+    END) THEN
     IF auth.uid() IS NOT NULL THEN
       IF NOT public.user_is_company_admin(NEW.company_id) THEN
         RAISE EXCEPTION 'CASH_ACCOUNT_CARD_ADMIN_ONLY: only owner or admin may turn an account into a company card or back into a bank account'

@@ -16,9 +16,15 @@
  *   - finalize_bank_callback re-mirrors a card onto its ledger on renewal only
  *     when the mirror names the row it keeps;
  *   - cash_accounts_card_admin_only: a member's session can neither save a
- *     synced account onto a card ledger or back, nor write a bank-connected
- *     card into cash_accounts directly; an owner's can, and a member's
- *     re-save that leaves a card where it is still goes through.
+ *     synced account onto a card ledger or back, nor move a synced card onto
+ *     another liability account, nor write a bank-connected card into
+ *     cash_accounts directly; an owner's can, and a member's re-save that
+ *     leaves a card where it is still goes through;
+ *   - promote_psd2_cash_account: a member's save cannot put a synced account
+ *     onto a row of the other kind another row keeps (a card read from
+ *     statement files, a bank account kept by hand), nor a synced card onto
+ *     another card's row; a member's save on a connection that reads the
+ *     account anew still carries its card over by the IBAN.
  */
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
@@ -80,6 +86,12 @@ async function state() {
     'connections',(SELECT jsonb_agg(to_jsonb(b) ORDER BY id) FROM bank_connections b WHERE company_id=$1),
     'cash',(SELECT jsonb_agg(to_jsonb(c) ORDER BY id) FROM cash_accounts c WHERE company_id=$1)) AS state`,
   [owner.companyId])).rows[0].state
+}
+/** The rest of the transaction runs as this user's session (auth.uid(), RLS). */
+async function as(userId: string) {
+  await client.query("SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claims',$2,true)",
+    [userId, JSON.stringify({ role: 'authenticated', sub: userId })])
+  await client.query('SET LOCAL ROLE authenticated')
 }
 /** The save, refused and rolled back whole: nothing it touched has changed. */
 async function refused(selections: unknown) {
@@ -240,11 +252,6 @@ describe('cash_accounts_card_admin_only', () => {
     memberId = await insertAuthUser()
     await insertCompanyMember({ companyId: owner.companyId, userId: memberId, role: 'member' })
   })
-  async function as(userId: string) {
-    await client.query("SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claims',$2,true)",
-      [userId, JSON.stringify({ role: 'authenticated', sub: userId })])
-    await client.query('SET LOCAL ROLE authenticated')
-  }
   async function saveAs(userId: string, selections: unknown) {
     const token = (await client.query('SELECT read_bank_configuration($1,$2) AS s', [owner.companyId, connectionId])).rows[0].s.token
     await as(userId)
@@ -287,6 +294,81 @@ describe('cash_accounts_card_admin_only', () => {
       await as(memberId)
       await client.query(`INSERT INTO cash_accounts(company_id,ledger_account,currency,kind,bank_connection_id,external_uid,source)
         VALUES($1,'2899','SEK','card',$2,'card-feed-extra','open_payments')`, [owner.companyId, connectionId])
+    })
+  })
+
+  it('refuses a member who moves a synced card onto another liability account, and lets the owner', async () => {
+    await save(at('1930', '2899'))
+    await liability('2890')
+
+    await memberRefused(() => saveAs(memberId, at('1930', '2890')))
+
+    expect((await saveAs(owner.userId, at('1930', '2890'))).status).toBe('active')
+    expect(await row(accounts[1].uid)).toMatchObject({ ledger_account: '2890', kind: 'card' })
+  })
+
+  /** A card read from statement files, or a bank account kept by hand: a row no connection holds. */
+  async function keptByHand(ledger: string, kind: 'bank' | 'card') {
+    if (kind === 'bank') {
+      await client.query(`INSERT INTO chart_of_accounts(company_id,user_id,account_number,account_name,account_class,account_group,account_type,normal_balance)
+        VALUES($1,$2,$3,'Bank',1,'19','asset','debit')`, [owner.companyId, owner.userId, ledger])
+    }
+    return (await client.query(`INSERT INTO cash_accounts(company_id,ledger_account,currency,kind,name,source)
+      VALUES($1,$2,'SEK',$3,'Kept by hand','manual') RETURNING id`, [owner.companyId, ledger, kind])).rows[0].id as string
+  }
+
+  it('refuses a member who puts a synced bank account onto the row of a card read from statement files, and lets the owner', async () => {
+    const card = await keptByHand('2899', 'card')
+
+    await memberRefused(() => saveAs(memberId, at('1930', '2899')))
+    expect(await row(accounts[1].uid)).toMatchObject({ ledger_account: '1935', kind: 'bank' })
+
+    expect((await saveAs(owner.userId, at('1930', '2899'))).status).toBe('active')
+    expect(await row(accounts[1].uid)).toMatchObject({ id: card, ledger_account: '2899', kind: 'card', bank_connection_id: connectionId })
+  })
+
+  it.each([
+    ['a bank account kept by hand', '1940', 'bank'],
+    ['another card\'s row', '2890', 'card'],
+  ] as const)('refuses a member who puts a synced card onto %s', async (_what, ledger, kind) => {
+    await save(at('1930', '2899'))
+    if (kind === 'card') await liability(ledger)
+    await keptByHand(ledger, kind)
+
+    await memberRefused(() => saveAs(memberId, at('1930', ledger)))
+    expect(await row(accounts[1].uid)).toMatchObject({ ledger_account: '2899', kind: 'card' })
+  })
+
+  describe('on a connection that reads the account anew (a renewal, a reconnect)', () => {
+    const renewed = { uid: 'card-feed-renewed', currency: 'SEK', iban: IBAN_CARD, enabled: true }
+    let renewal: string
+    beforeEach(async () => {
+      renewal = randomUUID()
+      await client.query(`INSERT INTO bank_connections(id,company_id,user_id,session_id,status,accounts_data)
+        VALUES($1,$2,$3,'card-feed-renewal','pending_selection',$4)`,
+      [renewal, owner.companyId, memberId, JSON.stringify([renewed])])
+    })
+    async function renewAs(userId: string, reuse: string | null) {
+      const token = (await client.query('SELECT read_bank_configuration($1,$2) AS s', [owner.companyId, renewal])).rows[0].s.token
+      await as(userId)
+      return (await client.query('SELECT save_bank_account_selection($1,$2,$3,$4,$5,$6) AS result', [owner.companyId, userId, renewal, token,
+        JSON.stringify([{ uid: renewed.uid, enabled: true, ledger_account: '2899', reuse_cash_account_id: reuse }]), '[]'])).rows[0].result
+    }
+
+    it('lets a member carry a synced card over by its IBAN', async () => {
+      await save(at('1930', '2899'))
+      const card = await row(accounts[1].uid)
+
+      expect((await renewAs(memberId, card.id)).status).toBe('active')
+
+      expect(await row(renewed.uid)).toMatchObject({ id: card.id, ledger_account: '2899', kind: 'card', bank_connection_id: renewal })
+    })
+
+    it('refuses a member who binds the account to a card read from statement files', async () => {
+      const card = await keptByHand('2899', 'card')
+
+      await memberRefused(() => renewAs(memberId, card))
+      await memberRefused(() => renewAs(memberId, null))
     })
   })
 })
