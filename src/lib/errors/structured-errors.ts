@@ -5342,34 +5342,6 @@ const FX: Record<string, StructuredErrorEntry> = {
         'Nothing was written. Reverse the verifikat with no reversal_date (its own date) while that date is open, then run the month-end revaluation for that month end again: it reverses the other half on its own date and books a new pair. Behind the lock date or in a locked or closed year the pair stands whole and nets to zero across the month end.',
     },
   },
-  // A storno of half of a month end's pair the monthly revaluation could not
-  // follow (MonthlyRevaluationStornoRefusedError): details.reason.
-  FX_MONTHLY_REVALUATION_STORNO_REFUSED: {
-    httpStatus: 409,
-    message_sv:
-      'Valutaomvärderingen per månadsskifte och dess återföring makuleras bara på sitt eget datum och bara medan månadsskiftet är öppet, så att månaden kan omvärderas igen. Annars står paret kvar och tar ut varandra över månadsskiftet.',
-    message_en:
-      'A month-end currency revaluation and its återföring are reversed only on their own dates and only while the month end is open, so the month can be revalued again. Otherwise the pair stands and nets to zero across the month end.',
-    retryable: false,
-    remediation: {
-      description:
-        'Nothing was written. details.reason own_date_only: reverse it with no reversal_date, on its own date (details.entry_date), then run the month-end revaluation for that month end again. month_end_locked: the month end (details.month_end) is behind the lock date or in a locked or closed year, so the pair stands whole and needs nothing.',
-    },
-  },
-  // The year's revaluation on a day that is not the balansdag while half of a
-  // month end's pair stands alone (MonthlyRevaluationHalfStandsError).
-  FX_MONTHLY_REVALUATION_HALF_STANDS: {
-    httpStatus: 409,
-    message_sv:
-      'Valutan omvärderas inte på det datumet: ena halvan av en valutaomvärdering per månadsskifte står kvar ensam sedan den andra halvan makulerats. Makulera den på sitt eget datum först. Omvärderingen per balansdagen makulerar den själv.',
-    message_en:
-      'Currency is not revalued on that date: half of a month-end currency revaluation stands alone since the other half was reversed. Reverse it on its own date first. The revaluation on the balansdag reverses it itself.',
-    retryable: false,
-    remediation: {
-      description:
-        'Nothing was written. Reverse the verifikat in details.journal_entry_id with no reversal_date, on its own date (details.entry_date), then run the revaluation on details.closing_date again. A half is reversed off its own date only by the revaluation on the balansdag, the last day of the fiscal year: when its own date is behind the lock date, that revaluation is the way out.',
-    },
-  },
   FX_MONTHLY_REVALUATION_NO_PERIOD: {
     httpStatus: 404,
     message_sv: 'Inget räkenskapsår omfattar det valda månadsskiftet.',
@@ -14442,6 +14414,62 @@ const DB_CONFLICTS = {
         'The voucher of a committed K3 transition (BFNAR 2012:1 kap. 35) books what the transition records, so its lines change only with the transition. Reverse it with gnubok_reverse_journal_entry, keeping the default storno date (the voucher\'s own), so no balance holds both the old and the new transition between the two dates: the transition is then open again (gnubok_get_k3_transition), its component splits can be changed or undone (gnubok_split_asset_at_k3_transition), and it is committed again with a new voucher (gnubok_commit_k3_transition). The new commit needs the first K3 year open and after the company lock date.',
       tool: 'gnubok_reverse_journal_entry',
     },
+  },
+  // A storno of half of a month end's pair the monthly revaluation could not
+  // follow (MonthlyRevaluationStornoRefusedError): details.reason. Raised by
+  // commit_month_end_revaluation_half_storno (20261212160200), also inside
+  // the month run's repair, where no typed error carries it.
+  FX_MONTHLY_REVALUATION_STORNO_REFUSED: {
+    httpStatus: 409,
+    message_sv:
+      'Valutaomvärderingen per månadsskifte och dess återföring makuleras bara på sitt eget datum och bara medan månadsskiftet är öppet, så att månaden kan omvärderas igen. Annars står paret kvar och tar ut varandra över månadsskiftet. Är året redan omvärderat efter månadsskiftet, makulera först den omvärderingen.',
+    message_en:
+      'A month-end currency revaluation and its återföring are reversed only on their own dates and only while the month end is open, so the month can be revalued again. Otherwise the pair stands and nets to zero across the month end. If the year is already revalued after the month end, reverse that revaluation first.',
+    retryable: false,
+    remediation: {
+      description:
+        'Nothing was written. details.reason own_date_only: reverse it with no reversal_date, on its own date (details.entry_date), then run the month-end revaluation for that month end again. month_end_locked: the month end (details.month_end) is behind the lock date or in a locked or closed year, so the pair stands whole and needs nothing. year_revaluation_stands: the year\'s own revaluation (details.year_revaluation_id, dated details.year_revaluation_date) stands on or after the half, and the other half would be left beside it: reverse that revaluation first, as reopening the year does, then this half, and run the revaluation on the balansdag again.',
+    },
+  },
+  // The year's revaluation on a day that is not the balansdag while half of a
+  // month end's pair stands alone (MonthlyRevaluationHalfStandsError), and
+  // the same refusal where the verifikat is posted
+  // (refuse_revaluation_beside_month_end_half, 20261212160200), which any
+  // door that posts a currency revaluation meets.
+  FX_MONTHLY_REVALUATION_HALF_STANDS: {
+    httpStatus: 409,
+    message_sv:
+      'Valutan omvärderas inte på det datumet: ena halvan av en valutaomvärdering per månadsskifte står kvar ensam sedan den andra halvan makulerats. Makulera den på sitt eget datum först. Omvärderingen per balansdagen makulerar den själv.',
+    message_en:
+      'Currency is not revalued on that date: half of a month-end currency revaluation stands alone since the other half was reversed. Reverse it on its own date first. The revaluation on the balansdag reverses it itself.',
+    retryable: false,
+    remediation: {
+      description:
+        'Nothing was written. Reverse the verifikat in details.journal_entry_id with no reversal_date, on its own date (details.entry_date), then run the revaluation on details.closing_date again. A half is reversed off its own date only by the revaluation on the balansdag, the last day of the fiscal year: when its own date is behind the lock date, that revaluation is the way out.',
+    },
+  },
+  // 20261212160200 (commit_monthly_currency_revaluation,
+  // commit_month_end_revaluation_half_storno): the halves of a month end's
+  // pair left standing alone changed between the run's read and its posting.
+  // The month run and the year's revaluation read the year again first.
+  FX_MONTHLY_REVALUATION_PAIR_CHANGED: {
+    httpStatus: 409,
+    message_sv:
+      'En valutaomvärdering per månadsskifte ändrades medan valutan omvärderades, så ingenting bokfördes. Försök igen.',
+    message_en:
+      'A month-end currency revaluation changed while the currency was being revalued, so nothing was booked. Try again.',
+    retryable: true,
+  },
+  // 20261212160200 (commit_month_end_revaluation_half_storno): the half of a
+  // month end's pair is stornoed already. reverseEntry answers it as
+  // ENTRY_ALREADY_REVERSED; this is what any other door answers.
+  FX_MONTHLY_REVALUATION_HALF_STORNOED: {
+    httpStatus: 409,
+    message_sv:
+      'Den halvan av valutaomvärderingen per månadsskifte är redan makulerad, så ingenting bokfördes. Ladda om sidan.',
+    message_en:
+      'That half of the month-end currency revaluation is already reversed, so nothing was booked. Reload the page.',
+    retryable: false,
   },
 } satisfies Record<string, StructuredErrorEntry>
 

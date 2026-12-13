@@ -21,7 +21,7 @@ const { BookkeepingDatabaseError, MonthlyCurrencyRevaluationExistsError, Monthly
 const { errorResponse } = await import('@/lib/errors/get-structured-error')
 const { getErrorMessage } = await import('@/lib/errors/get-error-message')
 
-const NUMBERS: Record<string, number> = { 'reval-draft': 7, 'reversal-draft': 8 }
+const NUMBERS: Record<string, number> = { 'repair-draft': 6, 'reval-draft': 7, 'reversal-draft': 8, 'june-reversal': 2 }
 
 function makeSupabase(rpcError: { code?: string; message: string } | null) {
   const mock = createTableMockSupabase({
@@ -75,11 +75,46 @@ describe('commitMonthlyCurrencyRevaluation', () => {
       p_commit_method: null,
       p_actor_type: null,
       p_actor_label: null,
+      p_repair_storno_ids: [],
     })
     expect(entry).toMatchObject({ id: 'reval-draft', voucher_number: 7 })
     expect(reversal).toMatchObject({ id: 'reversal-draft', voucher_number: 8 })
     expect(updates()).toEqual([])
     expect(emit.mock.calls.filter(([event]) => event.type === 'journal_entry.committed')).toHaveLength(2)
+  })
+
+  it('posts the storno of the half left alone in the same RPC, and announces it as a storno', async () => {
+    const { supabase, rpc } = makeSupabase(null)
+
+    await commitMonthlyCurrencyRevaluation(supabase, 'co', 'user-1', {
+      ...drafts,
+      repairs: [{ id: 'repair-draft', reverses_id: 'june-reversal' }],
+    })
+
+    expect(rpc).toHaveBeenCalledOnce()
+    expect(rpc.mock.calls[0][1]).toMatchObject({ p_repair_storno_ids: ['repair-draft'] })
+    const committed = emit.mock.calls.filter(([event]) => event.type === 'journal_entry.committed')
+    expect(committed.map(([event]) => event.payload.entry.id)).toEqual(['repair-draft', 'reval-draft', 'reversal-draft'])
+    const reversed = emit.mock.calls.filter(([event]) => event.type === 'journal_entry.reversed')
+    expect(reversed).toHaveLength(1)
+    expect(reversed[0][0].payload).toMatchObject({
+      originalEntry: { id: 'june-reversal' },
+      reversalEntry: { id: 'repair-draft' },
+      companyId: 'co',
+    })
+  })
+
+  it('answers a pair changed under it with every draft cancelled, the storno too', async () => {
+    const { supabase, cancelled } = makeSupabase({ code: 'PT409', message: 'FX_MONTHLY_REVALUATION_PAIR_CHANGED' })
+
+    await expect(
+      commitMonthlyCurrencyRevaluation(supabase, 'co', 'user-1', {
+        ...drafts,
+        repairs: [{ id: 'repair-draft', reverses_id: 'june-reversal' }],
+      }),
+    ).rejects.toMatchObject({ name: 'BookkeepingDatabaseError', pgCode: 'PT409', cause: 'FX_MONTHLY_REVALUATION_PAIR_CHANGED' })
+    expect(cancelled()).toEqual(['reval-draft', 'reversal-draft', 'repair-draft'])
+    expect(emit).not.toHaveBeenCalled()
   })
 
   it('answers a month end booked already as MonthlyCurrencyRevaluationExistsError, with both drafts cancelled', async () => {

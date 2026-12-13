@@ -204,6 +204,37 @@ describe('the K3 deferred tax on a recognised loss across the close', () => {
     expect(afterSecondClose.issues).toEqual([])
   })
 
+  it("counts the result of the storno the close posts for a month end's half left alone, apart from the valuation", async () => {
+    // A month end's pair (currency-revaluation-monthly.ts) whose revaluation
+    // of 30 June was stornoed by hand: its återföring of 1 July stands alone
+    // and books 2 000 kr on 7960 against the loss of the month. The close
+    // stornoes it on the balansdag, before it values the balansdag.
+    const line = (account_number: string, debit_amount: number, credit_amount: number) => ({ account_number, debit_amount, credit_amount })
+    const entry = (row: Record<string, unknown>) => ({ company_id: CO, fiscal_period_id: FY2025.id, ...row })
+    const supabase = createRowsMockSupabase({
+      fiscal_periods: [{ ...FY2025, company_id: CO, opening_balance_entry_id: null }],
+      companies: [{ id: CO, entity_type: 'aktiebolag' }],
+      company_settings: [{ company_id: CO, accounting_method: 'accrual', defer_invoice_booking: false }],
+      invoices: [RECEIVABLE],
+      supplier_invoices: [],
+      invoice_payments: [],
+      journal_entries: [
+        entry({ id: 'je-june', source_type: 'currency_revaluation', source_id: null, status: 'reversed', entry_date: '2025-06-30',
+          lines: [line('1510', 0, 2000), line('7960', 2000, 0)] }),
+        entry({ id: 'je-june-storno', source_type: 'storno', source_id: null, reverses_id: 'je-june', status: 'posted', entry_date: '2025-06-30',
+          lines: [line('1510', 2000, 0), line('7960', 0, 2000)] }),
+        entry({ id: 'je-july', source_type: 'currency_revaluation', source_id: 'je-june', status: 'posted', entry_date: '2025-07-01',
+          lines: [line('1510', 2000, 0), line('7960', 0, 2000)] }),
+      ],
+    }).supabase
+    vi.mocked(fetchExchangeRate).mockResolvedValue({ currency: 'EUR', rate: 11, date: '2025-12-31' })
+    // The ledger holds the återföring's 2 000 kr: an underskott of 100 000 kr.
+    ledgerResult(-100_000)
+
+    // The valuation's loss of 5 000 kr and the storno's 2 000 kr: 107 000 kr.
+    expect(await closingDeficitOnLedger(supabase as never, CO, FY2025.id)).toBe(107_000)
+  })
+
   it('counts no revaluation where the close posts none', async () => {
     const supabase = createRowsMockSupabase({
       fiscal_periods: [{ ...FY2025, company_id: CO, opening_balance_entry_id: null }],
