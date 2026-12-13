@@ -383,6 +383,23 @@ describe('importProviderDocuments', () => {
       expect(mockUpload.mock.calls[0][4]).toMatchObject({ journal_entry_id: 'je-1' })
     })
 
+    it('is already there when a re-sync left the record on the reversed copy and the live one holds the same file', async () => {
+      const reversedCopy = { ...GNUBOK_VOUCHERS[0], id: 'je-reversed', status: 'reversed' }
+      const supabase = wireRecorded({
+        existing: [{ ...ARCHIVED, journal_entry_id: 'je-reversed' }, { ...ARCHIVED, id: 'live-doc' }],
+        vouchers: [reversedCopy, ...GNUBOK_VOUCHERS],
+      })
+      vi.mocked(supabase.rpc).mockResolvedValue(
+        { data: null, error: { message: 'BOKIO_UPLOAD_IDENTITY_CONFLICT', code: 'P0001' } } as never,
+      )
+      mockDownload.mockRejectedValue(rateLimited())
+
+      const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+      expect(result).toMatchObject({ linked: 0, skipped: 1, failed: 0, failedSamples: [] })
+      expect(mockDownload).not.toHaveBeenCalled()
+    })
+
     it('is fetched when the recorded file is gone, and a failed download still counts as failed', async () => {
       const supabase = wireRecorded({ existing: [] })
       mockDownload.mockRejectedValue(rateLimited())

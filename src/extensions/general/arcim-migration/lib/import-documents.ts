@@ -1329,10 +1329,23 @@ export async function importProviderDocuments(
       .map((r) => [attachmentKey(r.sha256_hash, r.journal_entry_id as string), r.id]),
   )
   const existingById = new Map(existingAttachments.map((row) => [row.id, row]))
-  /** The file an earlier run recorded for this attachment, when it is on that verifikat. */
-  const recordedOn = (attachment: ProviderAttachment, journalEntryId: string): ExistingAttachmentRow | null => {
+  /**
+   * The document that holds this attachment on that verifikat, known from what
+   * an earlier run recorded and not from a download. By the recorded file's
+   * content: after a re-sync the record keeps naming the document on the
+   * reversed copy, while the live copy holds the same content in its own.
+   */
+  const recordedOn = (
+    attachment: ProviderAttachment,
+    journalEntryId: string,
+  ): { documentId: string; sha256: string } | null => {
     const row = attachment.recordedDocumentId ? existingById.get(attachment.recordedDocumentId) : undefined
-    return row?.journal_entry_id === journalEntryId ? row : null
+    if (!row) return null
+    const documentId =
+      row.journal_entry_id === journalEntryId
+        ? row.id
+        : seenAttachments.get(attachmentKey(row.sha256_hash, journalEntryId))
+    return documentId ? { documentId, sha256: row.sha256_hash } : null
   }
   // Content an earlier run archived on a copy a re-run migration has since
   // reversed (#51). The run before the re-run recorded each Bokio upload
@@ -1411,7 +1424,7 @@ export async function importProviderDocuments(
     try {
       const recorded = recordedOn(attachment, journalEntryId)
       if (recorded) {
-        await recordUpload(attachment.id, recorded.id, recorded.sha256_hash)
+        await recordUpload(attachment.id, recorded.documentId, recorded.sha256)
         return true
       }
       const { bytes } = await withUnauthorizedRefresh(() =>
@@ -1934,7 +1947,7 @@ export async function importProviderDocuments(
       if (recorded) {
         // Recorded again all the same: a supplier invoice that came in since
         // gets its document from this record.
-        await recordUpload(attachment.id, recorded.id, recorded.sha256_hash)
+        await recordUpload(attachment.id, recorded.documentId, recorded.sha256)
         result.skipped++
         return
       }
