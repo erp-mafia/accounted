@@ -117,19 +117,21 @@ export default function SendOrderConfirmationDialog({
       })
       const body = await response.json().catch(() => null)
       if (!response.ok) {
-        // Only this route's own answer, an error with a code, says that nothing
-        // went out. Anything else (a gateway's page, an error without a code, a
-        // timeout) may come after a send that ran to the end, so it is said
-        // like the provider's unclear answer.
+        // A 4xx is a refusal before anything was sent (a signed-out session
+        // too). A server error says nothing went out only as this route's own
+        // answer, an error with a code other than the provider's unclear one.
+        // Anything else (a gateway's page, a timeout) may come after a send
+        // that ran to the end, so it is said like that unclear answer.
         const code: unknown = body?.error?.code
-        setSendError(
-          typeof code === 'string'
-            ? {
-                text: getErrorMessage(body, { locale: errorLocale, statusCode: response.status }),
-                unclear: code === 'SALES_ORDER_CONFIRMATION_UNCONFIRMED',
-              }
-            : { text: t('confirmation_send_no_answer'), unclear: true },
-        )
+        const ours = typeof code === 'string'
+        const unclear = response.status >= 500 && (!ours || code === 'SALES_ORDER_CONFIRMATION_UNCONFIRMED')
+        setSendError({
+          text:
+            unclear && !ours
+              ? t('confirmation_send_no_answer')
+              : getErrorMessage(body, { locale: errorLocale, statusCode: response.status }),
+          unclear,
+        })
         return
       }
       const sent = body.data as { sent_to: string; sent_at: string; recorded: boolean }
@@ -148,7 +150,9 @@ export default function SendOrderConfirmationDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    // Held open while a send runs (X, Escape, a click outside): its answer,
+    // an unclear one above all, must land where it is read.
+    <Dialog open={open} onOpenChange={(next) => !isSending && onOpenChange(next)}>
       <DialogContent size="form">
         <DialogHeader>
           <DialogTitle>

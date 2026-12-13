@@ -322,10 +322,11 @@ export async function sendOrderConfirmation(
 
   // The email has left: a failed write never turns that into a failed send,
   // which would invite a second one. The caller says what is missing. Only
-  // while the order is still confirmed, in the same round (confirmed_at), for
-  // the customer it went to: an order that got another customer, or was
-  // cancelled or reopened and confirmed again during the send, was cleared
-  // (write.ts, transitions.ts), and this send was not its confirmation.
+  // while the order is still in the round it was confirmed in (confirmed_at),
+  // not cancelled, for the customer it went to: an order that got another
+  // customer, or was cancelled or reopened and confirmed again during the
+  // send, was cleared (write.ts, transitions.ts), and this send was not its
+  // confirmation. An order invoiced in full meanwhile (completed) still is.
   const sentAt = new Date().toISOString()
   const { confirmed_at: round } = confirmation.order
   const stamp = supabase
@@ -334,7 +335,7 @@ export async function sendOrderConfirmation(
     .eq('id', orderId)
     .eq('company_id', companyId)
     .eq('customer_id', customer.id)
-    .eq('status', 'confirmed')
+    .in('status', ['confirmed', 'completed'])
   const { data: stamped, error: stampError } = await (round
     ? stamp.eq('confirmed_at', round)
     : stamp.is('confirmed_at', null)

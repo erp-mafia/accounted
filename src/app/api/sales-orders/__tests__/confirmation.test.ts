@@ -197,6 +197,13 @@ describe('GET /api/sales-orders/[id]/confirmation/preview-email', () => {
     })
     expect(renderMock).not.toHaveBeenCalled()
   })
+
+  it('writes nothing for an order saved without a number', async () => {
+    setOrder({ order_number: null })
+    expect((await emailText()).status).toBe(200)
+    expect(findCall('rpc:generate_sales_order_number', 'rpc')).toBeUndefined()
+    expect(findCall('sales_orders', 'update')).toBeUndefined()
+  })
 })
 
 describe('POST /api/sales-orders/[id]/confirmation/send', () => {
@@ -221,11 +228,12 @@ describe('POST /api/sales-orders/[id]/confirmation/send', () => {
     // The one write: the time, on this order in this company. No status, nothing booked.
     expect(findCalls('sales_orders', 'update')).toEqual([[{ confirmation_sent_at: body.data.sent_at }]])
     expect(findCall('journal_entries', 'insert')).toBeUndefined()
-    // Only while the order is still confirmed, in the same round, for the
-    // customer the mail went to.
+    // Only while the order is still in its round, not cancelled, for the
+    // customer the mail went to; invoiced in full meanwhile still counts.
     expect(findCalls('sales_orders', 'eq')).toEqual(
-      expect.arrayContaining([['customer_id', IDS.customer], ['status', 'confirmed'], ['confirmed_at', CONFIRMED_AT]]),
+      expect.arrayContaining([['customer_id', IDS.customer], ['confirmed_at', CONFIRMED_AT]]),
     )
+    expect(findCalls('sales_orders', 'in')).toEqual([['status', ['confirmed', 'completed']]])
   })
 
   it('matches an order confirmed before its time was kept by the empty round', async () => {
