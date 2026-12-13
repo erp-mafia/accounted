@@ -1,11 +1,11 @@
 /**
  * Deep link into the CSV/Excel wizard on /import with one data type
  * preselected. The register list pages (Kunder, Leverantörer, Artiklar) build
- * it for their "Importera" button and the import page parses it, so the link
+ * it for their "Importera" button (Anställda too) and the import page parses it, so the link
  * format lives here and nowhere else.
  */
 
-export const CSV_DATA_ENTITIES = ['opening_balance', 'customers', 'suppliers', 'articles'] as const
+export const CSV_DATA_ENTITIES = ['opening_balance', 'customers', 'suppliers', 'articles', 'employees'] as const
 
 export type CsvDataEntity = (typeof CSV_DATA_ENTITIES)[number]
 

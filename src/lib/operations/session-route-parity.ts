@@ -524,6 +524,11 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/import/articles/parse': uiOnly(PREVIEW),
   'POST /api/import/articles/match': uiOnly(PREVIEW),
   'POST /api/import/articles/execute': covered(['gnubok_create_article'], 'one article per call, no bulk'),
+  'POST /api/import/employees/parse': uiOnly(PREVIEW),
+  'POST /api/import/employees/execute': covered(
+    [`POST ${V}/employees`, 'gnubok_create_employee', `PUT ${V}/employees/opening-balances`],
+    'one employee per call; ingående saldon in bulk',
+  ),
   'DELETE /api/import/registers/:id/undo': gap('P3', 'undo a dashboard customer/supplier/article import; v1 bulk-create records no run to undo'),
   'POST /api/import/documents/preview': uiOnly(PREVIEW),
   'POST /api/import/documents/attach': covered([`POST ${V}/documents`, `POST ${V}/documents/:id/link`, 'gnubok_upload_document', 'gnubok_link_documents_to_vouchers']),

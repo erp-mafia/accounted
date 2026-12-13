@@ -624,7 +624,9 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
       'Bringing books in: SIE and bank file import, migration from other accounting systems, and onboarding of existing books.',
     dependsOn: [],
     layer: 'composite',
-    uses: ['bank-feed', 'invoicing', 'parties', 'skatteverket', 'transactions', 'vat'],
+    // payroll: the employee register import (lib/import/employees) checks and
+    // seals personnummer and reads tax columns the way the employee commands do.
+    uses: ['bank-feed', 'invoicing', 'parties', 'payroll', 'skatteverket', 'transactions', 'vat'],
     libFolders: ['import', 'providers', 'onboarding-books'],
     operationPrefixes: ['imports'],
     v1Segments: ['imports'],

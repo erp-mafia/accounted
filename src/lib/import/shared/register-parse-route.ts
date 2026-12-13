@@ -5,6 +5,7 @@ import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structure
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { UnreadableWorkbookError } from './workbook-reader'
 import { REGISTER_IMPORT_MAX_FILE_SIZE } from '@/lib/import/register-import-flow'
+import type { ImportNotice } from '@/lib/import/notices'
 
 /** File types every register import accepts (Excel, CSV, OpenDocument). */
 export const REGISTER_IMPORT_EXTENSIONS = ['.xlsx', '.xls', '.csv', '.ods']
@@ -18,6 +19,8 @@ export interface ParsedRegisterFile<TColumns, TRow> {
   preview_rows: string[][]
   rows: TRow[]
   warnings: string[]
+  /** Structured twins of `warnings` (lib/import/notices.ts), when the parser has them. */
+  notices?: ImportNotice[]
 }
 
 /** The parse answer every register import step reads. */
@@ -31,6 +34,7 @@ export interface RegisterParseResult<TColumns, TAnnotated> {
   rows: TAnnotated[]
   duplicate_count: number
   warnings: string[]
+  notices?: ImportNotice[]
 }
 
 export interface RegisterParseRouteConfig<TColumns, TRow, TAnnotated> {
@@ -38,6 +42,12 @@ export interface RegisterParseRouteConfig<TColumns, TRow, TAnnotated> {
   operation: string
   /** Register name in the failure log line, e.g. 'customer'. */
   register: string
+  /**
+   * Only a member who may write reads the file (withRouteContext
+   * requireWrite): the employee register's parse decrypts the roster to
+   * match personnummer.
+   */
+  requireWrite?: boolean
   parse: (buffer: ArrayBuffer, filename: string, overrides: TColumns | undefined) => Promise<ParsedRegisterFile<TColumns, TRow>>
   /**
    * Checks the client's column mapping before it drives the parser; null
@@ -128,6 +138,7 @@ export function registerParseRoute<TColumns, TRow, TAnnotated>(
         rows,
         duplicate_count: duplicateCount,
         warnings: parsed.warnings,
+        ...(parsed.notices ? { notices: parsed.notices } : {}),
       }
 
       return NextResponse.json({ data: result })
@@ -141,5 +152,5 @@ export function registerParseRoute<TColumns, TRow, TAnnotated>(
         details: { reason: err instanceof Error ? getUserErrorMessage(err) : 'unknown' },
       })
     }
-  })
+  }, config.requireWrite ? { requireWrite: true } : undefined)
 }
