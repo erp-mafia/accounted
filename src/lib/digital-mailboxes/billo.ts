@@ -502,6 +502,8 @@ export class BilloSenderClient implements MailboxSender {
     const key = (res.json as { request_key?: unknown } | null)?.request_key
     const requestRef = typeof key === 'string' ? key.trim() : ''
     if (!requestRef) throw new DigitalMailboxApiError(PROVIDER, 'unavailable', 'tenant access request answered no request_key')
+    // The request may join the client's scope only in a token issued after it, as Kivra's does: ask for a new one.
+    this.tokens.invalidate()
     return this.requestOutcome(res.json, requestRef)
   }
 

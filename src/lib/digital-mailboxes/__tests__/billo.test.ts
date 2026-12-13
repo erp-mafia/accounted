@@ -219,6 +219,20 @@ describe('BilloSenderClient', () => {
       expect(bodyOf(request)).toEqual({ vat_number: VAT })
     })
 
+    it('follows the request up with a token issued after it', async () => {
+      responder = (url) =>
+        url === TENANT
+          ? conflict()
+          : url === ACCESS
+            ? json({ request_key: KEY, status: 'PENDING' }, { status: 201 })
+            : json({ request_key: KEY, status: 'PENDING' })
+      const sender = client()
+      await sender.registerSender(company)
+      const before = tokenCalls().length
+      await expect(sender.checkSenderRequest(KEY)).resolves.toEqual({ status: 'pending', requestRef: KEY })
+      expect(tokenCalls()).toHaveLength(before + 1)
+    })
+
     it('takes the existing tenant at once when Billo already approved the request', async () => {
       responder = (url) => (url === TENANT ? conflict() : json({ request_key: KEY, status: 'APPROVED', tenant_key: 'tenant-other' }, { status: 201 }))
       await expect(client().registerSender(company)).resolves.toEqual({ status: 'active', tenantRef: 'tenant-other' })
