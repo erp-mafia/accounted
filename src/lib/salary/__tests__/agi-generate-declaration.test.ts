@@ -1965,6 +1965,23 @@ describe('generateAgiDeclaration: regionalt stöd (PH 208)', () => {
     )
   })
 
+  it('declares only the employees the run names as working in the stödområde', async () => {
+    const result = await generate(
+      {
+        avgifterTotal: 0.3142,
+        salary_regional_support: true,
+        salary_regional_support_employee_ids: [YOUTH_ROW.employee_id],
+      },
+      [REGULAR_ROW, YOUTH_ROW, SENIOR_ROW],
+    )
+    // Underlag: the youth row's 20 000 alone. Avdrag 2 000, off the avgift on everybody.
+    expect(result.totals.regionalSupport).toEqual({ underlag: 20000, deduction: 2000 })
+    const hu = result.xml.match(/<gem:HU>[\s\S]*?<\/gem:HU>/)![0]
+    expect(hu).toContain('<gem:UlagRegionaltStod faltkod="471">20000</gem:UlagRegionaltStod>')
+    expect(hu).toContain('<gem:AvdragRegionaltStod faltkod="476">2000</gem:AvdragRegionaltStod>')
+    expect(hu).toContain('<gem:SummaArbAvgSlf faltkod="487">17793</gem:SummaArbAvgSlf>')
+  })
+
   it('files exactly as before when the run was calculated without it', async () => {
     const result = await generate({ avgifterTotal: 0.3142 }, [REGULAR_ROW, YOUTH_ROW, SENIOR_ROW])
     expect(result.totals.regionalSupport).toBeUndefined()

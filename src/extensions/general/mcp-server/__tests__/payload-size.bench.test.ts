@@ -844,6 +844,11 @@ describe('tools/list payload size guard', () => {
     //     create and update descriptions (their schemas list them), and a
     //     shorter masking note and active_only description on the list.
     //     Measured 67 548 (main 67 556). Ceiling unchanged.
+    //   * 2026-12-13: regional_support on gnubok_create_employee and
+    //     gnubok_update_employee (bare on the update), paid for on the same
+    //     tools and gnubok_list_employees: a shorter Växa-stöd note, jämkning
+    //     note, list description, dimensions and workdays notes. Measured
+    //     67 557 (main 67 557). Ceiling unchanged.
     expect(approxTokens).toBeLessThan(FULL_CATALOG_CEILING)
   })
 
@@ -1117,6 +1122,9 @@ describe('tools/list payload size guard', () => {
     // 2026-12-11: employee_number on the three employee tools, paid for on
     // the same tools (see the full catalog case). Measured 63 139 (main
     // 63 147). Ceiling unchanged.
+    // 2026-12-13: regional_support on the two employee tools, paid for on the
+    // same tools (see the full catalog case). Measured 63 149 (main 63 149).
+    // Ceiling unchanged.
     expect(simple).toBeLessThan(SIMPLE_CATALOG_CEILING)
   })
 

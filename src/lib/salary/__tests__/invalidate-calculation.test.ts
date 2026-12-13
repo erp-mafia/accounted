@@ -386,6 +386,8 @@ describe('the inputs, read from the code', () => {
     const source = readFileSync('src/lib/salary/run-calculation.ts', 'utf8')
     const read = new Set([...source.matchAll(/\bemp\.([a-z_]+)/g)].map((match) => match[1]))
     for (const display of ['id', 'first_name', 'last_name']) read.delete(display)
+    // Read through worksInSupportArea, not as emp.regional_support.
+    read.add('regional_support')
     expect(read.size).toBeGreaterThan(20)
     const stale = [...read].filter((column) => !changesCalculationInput({ [column]: 1 }, { [column]: 2 }))
     expect(stale).toEqual([])
