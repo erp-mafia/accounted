@@ -7358,6 +7358,9 @@
     "book_direct_fx_bank_row_without_sek": "The document is in {currency} and the selected transaction has no amount in SEK. Open the transaction under Transactions to fetch the exchange rate, or pick another one.",
     "book_direct_fx_face_amount": "The amounts are the document amounts in {currency}, not SEK",
     "book_direct_fx_transaction_no_sek": "The transaction has no amount in SEK",
+    "book_direct_fx_bank_amount": "The document is in {currency}. It is booked in kronor, at the transaction's amount.",
+    "book_direct_fx_no_vat_row": "The VAT row is left out: for reverse charge, choose a VAT code on the cost row, or add the rows by hand if the account takes none.",
+    "book_direct_vat_pending": "Loading the VAT for the purchase. Reload the page if it takes long.",
     "sources_one": "{count} source",
     "sources_many": "{count} sources",
     "source_whatsapp_number": "Number",
@@ -11033,7 +11036,8 @@
     "vat_code_account_option": "Reverse-charge VAT {rate}%, base in box {box} via the account",
     "vat_code_account_help": "The account's VAT code sets the box and the rate (change it in the chart of accounts). The reverse-charge VAT lines are added under the row and follow its amount.",
     "vat_code_generated_title": "Created by the VAT code on the row for account {account}. Follows that row's amount.",
-    "validation_vat_code_conflict": "A row has a VAT code and the entry also books {accounts} on rows of its own, which the VAT code creates itself. Remove the VAT code or those rows, or the purchase is counted twice."
+    "validation_vat_code_conflict": "A row has a VAT code and the entry also books {accounts} on rows of its own, which the VAT code creates itself. Remove the VAT code or those rows, or the purchase is counted twice.",
+    "validation_purchase_vat_pending": "Loading the VAT for the purchase. Reload the page if it takes long."
   },
   "chart_of_accounts": {
     "class_1": "Assets",

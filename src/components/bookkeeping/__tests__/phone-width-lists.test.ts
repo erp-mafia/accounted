@@ -116,7 +116,7 @@ describe('Stacked receipt viewers on a phone', () => {
  * in a dialog about 320px wide on a phone, so it scrolled sideways.
  */
 describe('Bokför direkt lines on a phone', () => {
-  const lines = BOOK_DIRECTLY.slice(BOOK_DIRECTLY.indexOf('<th className={cn(VTH_CLASS, \'pr-3\')}>Konto</th>'), BOOK_DIRECTLY.indexOf('<tfoot>'))
+  const lines = BOOK_DIRECTLY.slice(BOOK_DIRECTLY.indexOf('<th className={cn(VTH_CLASS, \'pr-1 sm:pr-3\')}>Konto</th>'), BOOK_DIRECTLY.indexOf('<tfoot>'))
 
   it('narrow the amount fields and the account field below sm, and keep the account number', () => {
     expect(lines.match(/'w-\[88px\] pr-2 text-right sm:w-\[112px\]'/g)).toHaveLength(2)

@@ -13,7 +13,11 @@
  * The cost account is the one the company has booked this supplier on
  * (its counterparty template, the same rule "Bokför direkt" applies), else
  * empty for the person to pick (no generic seed); a foreign-currency
- * document gets no amounts: its kronor are typed.
+ * document gets no amounts: its kronor are typed. The cost line is marked as
+ * the purchase's own, so the form lays the omvänd moms of a service from a
+ * seller abroad on it, the one the one click books
+ * (lib/operations/inkorg-one-click.ts): who paid does not change who owes the
+ * VAT.
  *
  * Pure: the dialog shows these and the person adjusts them before booking.
  */
@@ -28,6 +32,8 @@ export interface OwnerPaidLine {
   debit_amount: number
   credit_amount: number
   description: string
+  /** The purchase's own cost line, which carries its momskod (withPurchaseVatCode). */
+  role?: 'cost'
 }
 
 /** What GET /api/settings/counterparty-templates?counterparty= answers, as far as this reads it. */
@@ -76,6 +82,7 @@ export function ownerPaidLines(
       debit_amount: payload.debit_amount,
       credit_amount: payload.credit_amount,
       description,
+      ...(line.role === 'cost' ? { role: 'cost' as const } : {}),
     }
   })
 }

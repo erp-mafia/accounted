@@ -39,6 +39,14 @@
  * cost (`sellerVatIsCost`, the rule the bank and inbox paths already apply).
  * A generated row the user deleted stays deleted for the rest of the dialog
  * session; a deleted VAT row leaves the whole total on cost.
+ *
+ * Omvänd moms is a momskod on the cost row, not rows of its own: the rows it
+ * books follow the cost row's amount and account
+ * (lib/bookkeeping/voucher-line-vat-code.ts), so a foreign document whose
+ * kronor are typed later still gets them, and a cost on 4535 or 4531 is not
+ * declared twice. A row holds only the person's own choice (`vat_code`); what
+ * the purchase carries is laid over it when the rows are read
+ * (`withPurchaseVatCode`).
  */
 
 import type { InvoiceExtractionResult } from '@/types'
@@ -46,6 +54,8 @@ import { equalOre, roundOre } from '@/lib/money'
 import { resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
 import { sellerVatIsCost, type VatRegistration } from '@/lib/bookkeeping/vat-registration'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
+import { isReverseChargeVatAccount } from '@/lib/bookkeeping/vat-entries'
+import type { VoucherLineVatCode, VoucherLineVatCodeRule } from '@/lib/bookkeeping/voucher-line-vat-code'
 
 export type BookDirectLineRole = 'cost' | 'vat' | 'settlement'
 
@@ -69,6 +79,8 @@ export interface BookDirectFormLine {
    * resolved cash account; an explicit commit does not.
    */
   account_edited?: boolean
+  /** The momskod the person chose on the row; null for "Ingen momskod". Absent means no choice. */
+  vat_code?: VoucherLineVatCode | null
 }
 
 export interface BookDirectPrefillOptions {
@@ -90,6 +102,8 @@ export interface BookDirectPayloadLine {
   account_number: string
   debit_amount: number
   credit_amount: number
+  /** Only on the rows a momskod books: the producer's own text. */
+  line_description?: string
   dimensions?: Record<string, string>
 }
 
@@ -152,14 +166,16 @@ export function bankRowSekAmount(row: BookDirectBankRow): number | null {
  * carried the face amount. A document with no extracted total cannot be
  * compared and is not checked. And when the picked bank row's own kronor
  * amount is that same figure, the figure is kronor (a currency read wrongly
- * off the receipt, or a rate of exactly one) and is let through.
+ * off the receipt, or a rate of exactly one) and is let through. The moms of a
+ * reverse charge is worked out on the kronor and stands on no document: 25 %
+ * of a 400 kr cost is not the 100 EUR of the invoice.
  */
 export type BookDirectFxRefusal = 'face_amount' | 'bank_row_without_sek'
 
 export function bookDirectFxRefusal(
   extracted: ExtractedUnderlag,
   bankRow: BookDirectBankRow | null,
-  lines: ReadonlyArray<{ debit_amount?: number; credit_amount?: number }>,
+  lines: ReadonlyArray<{ account_number: string; debit_amount?: number; credit_amount?: number }>,
 ): BookDirectFxRefusal | null {
   if (bookDirectDocumentCurrency(extracted) === 'SEK') return null
   const bankRowSek = bankRow ? bankRowSekAmount(bankRow) : null
@@ -171,7 +187,9 @@ export function bookDirectFxRefusal(
   if (bankRowSek !== null && equalOre(Math.abs(bankRowSek), faceAmount)) return null
 
   const carriesFaceAmount = lines.some(
-    (line) => equalOre(line.debit_amount ?? 0, faceAmount) || equalOre(line.credit_amount ?? 0, faceAmount),
+    (line) =>
+      !isReverseChargeVatAccount(line.account_number) &&
+      (equalOre(line.debit_amount ?? 0, faceAmount) || equalOre(line.credit_amount ?? 0, faceAmount)),
   )
   return carriesFaceAmount ? 'face_amount' : null
 }
@@ -319,12 +337,17 @@ function copyDimensions(line: BookDirectFormLine): Pick<BookDirectFormLine, 'dim
   return { dimensions: { ...line.dimensions } }
 }
 
+function copyVatCode(line: BookDirectFormLine): Pick<BookDirectFormLine, 'vat_code'> {
+  return line.vat_code === undefined ? {} : { vat_code: line.vat_code }
+}
+
 function cloneManual(line: BookDirectFormLine): BookDirectFormLine {
   return {
     account_number: line.account_number,
     debit_amount: line.debit_amount,
     credit_amount: line.credit_amount,
     ...copyDimensions(line),
+    ...copyVatCode(line),
   }
 }
 
@@ -357,6 +380,7 @@ function mergeGenerated(existing: BookDirectFormLine, next: BookDirectFormLine):
       ? (next.generated_account !== undefined ? { generated_account: next.generated_account } : {})
       : (existing.generated_account !== undefined ? { generated_account: existing.generated_account } : {})),
     ...copyDimensions(existing),
+    ...copyVatCode(existing),
   }
   if (existing.account_edited === true) merged.account_edited = true
   return merged
@@ -405,11 +429,16 @@ export function reconcileBookDirectLines(
 /**
  * Record an edit from the account/amount inputs. An account commit sets
  * `account_edited` even when the committed number equals the generated
- * default, so a later cash-account resolution cannot replace it.
+ * default, so a later cash-account resolution cannot replace it. `rule` is
+ * what the committed account allows. The person's momskod stays with the row,
+ * so a wrong account on the way loses nothing. Only "Ingen momskod" is dropped
+ * when the row moves to an account with a box of its own (4531): it would
+ * declare the base there without its moms.
  */
 export function withExplicitAccountEdit(
   line: BookDirectFormLine,
   patch: Partial<Pick<BookDirectFormLine, 'account_number' | 'debit_amount' | 'credit_amount'>>,
+  rule?: VoucherLineVatCodeRule,
 ): BookDirectFormLine {
   const next: BookDirectFormLine = { ...line }
   if (patch.debit_amount !== undefined) next.debit_amount = patch.debit_amount
@@ -417,6 +446,8 @@ export function withExplicitAccountEdit(
   if (patch.account_number !== undefined) {
     next.account_number = patch.account_number
     next.account_edited = true
+    const moved = patch.account_number !== line.account_number
+    if (moved && rule?.mode === 'fixed' && line.vat_code === null) delete next.vat_code
   }
   return next
 }
@@ -454,13 +485,17 @@ export function manualBookDirectLines(
   }))
 }
 
-/** Account, amounts and dimensions only. Role and provenance stay in the client. */
-export function toBookDirectPayloadLine(line: BookDirectFormLine): BookDirectPayloadLine {
+/**
+ * Account, amounts, dimensions and a momskod row's own text. Role, provenance
+ * and the momskod stay in the client: the rows it books are lines of their own.
+ */
+export function toBookDirectPayloadLine(line: BookDirectFormLine & { line_description?: string }): BookDirectPayloadLine {
   const payload: BookDirectPayloadLine = {
     account_number: line.account_number.trim(),
     debit_amount: parseFloat(line.debit_amount) || 0,
     credit_amount: parseFloat(line.credit_amount) || 0,
   }
+  if (line.line_description) payload.line_description = line.line_description
   if (line.dimensions && Object.keys(line.dimensions).length > 0) {
     payload.dimensions = line.dimensions
   }

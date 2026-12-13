@@ -7,7 +7,7 @@ const RECEIPT = reading({ documentKind: 'receipt', supplier: { name: 'Clas Ohlso
 describe('ownerPaidLines', () => {
   it('books the cost and the input VAT the receipt states, paid from the owner\'s account', () => {
     expect(ownerPaidLines(RECEIPT, '2018', true)).toEqual([
-      { account_number: '', debit_amount: 999.2, credit_amount: 0, description: 'Clas Ohlson' },
+      { account_number: '', debit_amount: 999.2, credit_amount: 0, description: 'Clas Ohlson', role: 'cost' },
       { account_number: '2641', debit_amount: 249.8, credit_amount: 0, description: 'Clas Ohlson' },
       { account_number: '2018', debit_amount: 0, credit_amount: 1249, description: 'Clas Ohlson' },
     ])
@@ -22,7 +22,7 @@ describe('ownerPaidLines', () => {
 
   it('keeps the whole total on the cost for a company that is not VAT-registered', () => {
     expect(ownerPaidLines(RECEIPT, '2018', false)).toEqual([
-      { account_number: '', debit_amount: 1249, credit_amount: 0, description: 'Clas Ohlson' },
+      { account_number: '', debit_amount: 1249, credit_amount: 0, description: 'Clas Ohlson', role: 'cost' },
       { account_number: '2018', debit_amount: 0, credit_amount: 1249, description: 'Clas Ohlson' },
     ])
   })
@@ -30,7 +30,7 @@ describe('ownerPaidLines', () => {
   it('a foreign receipt gets no amounts (its kronor are typed), and still the owner\'s account', () => {
     const foreign = reading({ invoice: { currency: 'EUR' }, totals: { total: 100, vatAmount: 20 } })
     expect(ownerPaidLines(foreign, '2018', true)).toEqual([
-      { account_number: '', debit_amount: 0, credit_amount: 0, description: '' },
+      { account_number: '', debit_amount: 0, credit_amount: 0, description: '', role: 'cost' },
       { account_number: '2018', debit_amount: 0, credit_amount: 0, description: '' },
     ])
   })
