@@ -90,7 +90,8 @@ export interface RunApprovalVerdict {
 
 const NOT_CALCULATED_SV = 'Lönekörningen är inte beräknad: beräkna den först.'
 const CHANGED_WHILE_APPROVED_SV = 'Lönekörningen ändrades medan den godkändes: granska den och godkänn igen.'
-const BEING_CALCULATED_SV =
+/** A draft a calculation's save holds (salary_runs.save_token): in flight, or stopped half-way. */
+export const BEING_CALCULATED_SV =
   'Lönekörningen beräknas just nu, eller avbröts mitt i en beräkning: vänta tills beräkningen är klar, eller beräkna den igen.'
 /** Postgres cancelled one of two transactions waiting on each other's row locks. */
 const DEADLOCK_DETECTED = '40P01'

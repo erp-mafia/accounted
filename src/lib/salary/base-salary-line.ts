@@ -54,10 +54,10 @@ export async function refreshRunEmployeeSalaryType(
   const swapped = await swapBaseSalaryLine(supabase, args)
   if (swapped.error) return swapped
 
+  // The row's calculation goes with its pay type, in the same statement.
   const { error: snapError } = await whileRunOpen(
     supabase
       .from('salary_run_employees')
-      // The row's calculation goes with its pay type, in the same statement.
       .update({ salary_type: args.salaryType, monthly_salary: args.monthlySalary, ...calculationClearedColumn() })
       .eq('id', args.salaryRunEmployeeId)
       .eq('company_id', args.companyId),

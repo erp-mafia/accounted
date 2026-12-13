@@ -211,6 +211,19 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       return v1ErrorResponse(advanceErr, ctx.log, { requestId: ctx.requestId })
     }
     if (!advancedRun) {
+      // Another calculation's save began on the draft after this one saved:
+      // the run's figures are that one's, so this one is answered as taken
+      // over (calculate again), not as a run that left draft.
+      const { data: now } = await ctx.supabase
+        .from('salary_runs')
+        .select('status, save_token')
+        .eq('company_id', ctx.companyId!)
+        .eq('id', salaryRunId)
+        .maybeSingle()
+      const held = now as { status?: string; save_token?: string | null } | null
+      if (held?.status === 'draft' && held.save_token) {
+        return v1ErrorResponseFromCode('SALARY_RUN_CALCULATE_INPUT_CHANGED', ctx.log, { requestId: ctx.requestId })
+      }
       // Race: status transitioned between the helper completing and the
       // status UPDATE. The most likely cause is a concurrent v1 call also
       // doing :calculate; both will have re-run the math, the second one

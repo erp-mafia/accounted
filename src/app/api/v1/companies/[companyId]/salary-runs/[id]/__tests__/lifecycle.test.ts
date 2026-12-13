@@ -205,6 +205,34 @@ describe('POST /salary-runs/:id/calculate', () => {
     expect(body.data.warnings_en[2]).toBe(body.data.warnings[2])
   })
 
+  it('answers taken over when another calculation began on the draft before the move to review', async () => {
+    const draftRun = { id: RUN_ID, status: 'draft', period_year: 2026, period_month: 5, payment_date: '2026-05-25' }
+    mockServiceClient.mockReturnValue(
+      createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        salary_runs: [
+          { data: draftRun, error: null }, // pre-flight read
+          { data: null, error: null }, // status flip: the other save holds the run
+          { data: { status: 'draft', save_token: 'save-2' }, error: null }, // the run as it is now
+        ],
+        salary_run_employees: { data: [], error: null },
+        idempotency_keys: { data: null, error: null },
+      }).supabase,
+    )
+    mocks.runSalaryCalculation.mockResolvedValue({ ok: true, run: { id: RUN_ID, status: 'draft' }, warnings: [] })
+
+    const res = await calculate(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/salary-runs/${RUN_ID}/calculate`, {
+        method: 'POST',
+      }),
+      detailParams(COMPANY_ID, RUN_ID),
+    )
+
+    expect(res.status).toBe(409)
+    const body = await res.json()
+    expect(body.error.code).toBe('SALARY_RUN_CALCULATE_INPUT_CHANGED')
+  })
+
   it('refuses to calculate a non-draft run (state-machine enforcement)', async () => {
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({
