@@ -19,9 +19,11 @@
  *     synced account onto a card ledger or back, nor move a synced card onto
  *     another liability account, nor, directly, write a bank-connected card
  *     into cash_accounts, bind a card no connection holds, point a synced
- *     card at another account, change its IBAN, delete it or add a card
- *     with an IBAN; an owner's can, and a member's re-save that leaves a
- *     card where it is still goes through;
+ *     card at another account, change its IBAN or currency (or, once
+ *     released, its liability account), delete it, add a card with an IBAN,
+ *     or rewrite the IBAN or currency of an account the connection lists; an
+ *     owner's can, and a member's re-save that leaves a card where it is
+ *     still goes through;
  *   - promote_psd2_cash_account: a member's save cannot put a synced account
  *     onto a row of the other kind another row keeps (a card read from
  *     statement files, a bank account kept by hand), nor a synced card onto
@@ -323,6 +325,33 @@ describe('cash_accounts_card_admin_only', () => {
         await as(memberId)
         await client.query(write[0], [...write[1]])
       })
+    }
+  })
+
+  it('refuses a member who changes the currency or, once released, the liability account of a synced card, directly', async () => {
+    await save(at('1930', '2899'))
+    await liability('2890')
+    const card = await row(accounts[1].uid)
+    await as(memberId)
+
+    await memberRefused(() => client.query("UPDATE cash_accounts SET currency='EUR' WHERE id=$1", [card.id]))
+    await client.query('UPDATE cash_accounts SET bank_connection_id=NULL, external_uid=NULL WHERE id=$1', [card.id])
+    await memberRefused(() => client.query("UPDATE cash_accounts SET ledger_account='2890' WHERE id=$1", [card.id]))
+    await memberRefused(() => client.query("UPDATE cash_accounts SET currency='EUR' WHERE id=$1", [card.id]))
+  })
+
+  it('refuses a member who rewrites the IBAN or currency of an account the connection lists', async () => {
+    await as(memberId)
+    for (const change of [{ iban: IBAN_BANK }, { iban: null }, { currency: 'EUR' }]) {
+      const before = await state()
+      await client.query('SAVEPOINT entry')
+      await expect(client.query(`UPDATE bank_connections SET accounts_data = (
+          SELECT jsonb_agg(CASE WHEN a->>'uid' = $2 THEN a || $3::jsonb ELSE a END ORDER BY n)
+            FROM jsonb_array_elements(accounts_data) WITH ORDINALITY x(a, n))
+        WHERE id = $1`, [connectionId, accounts[1].uid, JSON.stringify(change)]))
+        .rejects.toMatchObject({ code: '42501', message: expect.stringContaining('accounts_data') })
+      await client.query('ROLLBACK TO SAVEPOINT entry')
+      expect(await state()).toEqual(before)
     }
   })
 
