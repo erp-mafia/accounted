@@ -486,7 +486,7 @@ export async function runSalaryCalculation(
         .map((sre) => `${sre.employee.first_name} ${sre.employee.last_name}`)
       correctedHoursFromCalendar = hoursFromCalendarOfCorrected(
         corrected as Parameters<typeof hoursFromCalendarOfCorrected>[0],
-        runEmployees as Array<{ id: string; employee_id: string }>,
+        runEmployees as Parameters<typeof hoursFromCalendarOfCorrected>[1],
       )
     }
   }
@@ -1333,10 +1333,13 @@ export async function runSalaryCalculation(
     //      win over a total that differs, and 8g stores their sum in its
     //      place: named unless the stored figure is that sum from the last
     //      calculation (a day corrected in the calendar since). That sum
-    //      with none of its days left in the window is no total: unpaid,
-    //      cleared by 8g, and named.
+    //      with none of its days left in the window is no total: unpaid and
+    //      cleared by 8g. Named when the run then pays no hours at all: late
+    //      days carried to it can be the same hours on their real dates.
     if (derivedHoursWorked !== null) pricesHourlyPay = true
-    if (calendarSumGone) calendarHoursGone.push({ employee: employeeName, hours: roundOre(Number(sre.hours_worked)) })
+    if (calendarSumGone && pricedHours === 0) {
+      calendarHoursGone.push({ employee: employeeName, hours: roundOre(Number(sre.hours_worked)) })
+    }
     const calendarSum = calendarSumToRecord(sre, derivedHoursWorked, storedFromCalendar)
     if (calendarSum !== undefined) hoursFromCalendar[sre.id] = calendarSum
     if (derivedHoursWorked !== null && enteredHours > 0) {

@@ -12,7 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLogger } from '@/lib/logger'
 import { clearTaxTableCache } from '../tax-tables'
-import { setRunEmployeeSalary } from '../run-employees'
+import { addEmployeeToRun, removeEmployeeFromRun, setRunEmployeeSalary } from '../run-employees'
 import { correctSalaryRun } from '../correct-run'
 import { createPayrollFakeDb, type Row } from './payroll-fake-db'
 import { draftRun, employee, line, PAYROLL_CONFIG_2026, rosterRow, skatteverketFetch, worked } from './payroll-fixtures'
@@ -180,10 +180,27 @@ describe('runSalaryCalculation: the calendar sum stored in hours_worked once its
     expect(payslip(db)).toMatchObject({ gross: 0, hoursWorked: null })
   })
 
-  it('still pays the late days carried to the run, named as all late', async () => {
-    const db = createPayrollFakeDb(
-      seed({ days: [...DECEMBER_DAYS, ['2026-10-05', 4, null, null]] }),
-    )
+  it('pays days moved to their real dates in a paid month once, as late days, and names nothing unpaid', async () => {
+    const db = createPayrollFakeDb(seed())
+    await calculate(db)
+
+    // The hours were worked on 5 and 6 October, a month already paid: the
+    // days move to their dates and are carried to December (late-days.ts).
+    db.edit('salary_worked_days', 'wd-emp-tim-2026-12-07', { work_date: '2026-10-05', carried_to_run_id: DEC })
+    db.edit('salary_worked_days', 'wd-emp-tim-2026-12-08', { work_date: '2026-10-06', carried_to_run_id: DEC })
+
+    const result = await calculate(db)
+    expect(payslip(db)).toEqual({
+      id: `sre-${DEC}-${TIM}`,
+      gross: 2625,
+      hoursWorked: null,
+      timlon: [{ description: 'Timlön, från tidigare period: 2026-10-05 till 2026-10-06', quantity: 14, amount: 2625 }],
+    })
+    expect(timWarnings(result).filter(({ sv }) => sv.includes('betalas inte'))).toEqual([])
+  })
+
+  it('still pays a late day carried to the run once the days of the sum are deleted', async () => {
+    const db = createPayrollFakeDb(seed({ days: [...DECEMBER_DAYS, ['2026-10-05', 4, null, null]] }))
     db.edit('salary_worked_days', 'wd-emp-tim-2026-10-05', { carried_to_run_id: DEC })
     await calculate(db)
     // 14 own hours and 4 late ones; hours_worked keeps the period's own.
@@ -193,12 +210,9 @@ describe('runSalaryCalculation: the calendar sum stored in hours_worked once its
       timlon: [{ description: 'Timlön, varav från tidigare period: 2026-10-05', quantity: 18, amount: 3375 }],
     })
 
-    await deleteTimsDays(db)
-    const { error } = await db.supabase
-      .from('salary_worked_days')
-      .insert({ ...worked(H, TIM, [['2026-10-05', 4, null, null]])[0], carried_to_run_id: DEC })
+    // December's own days are deleted; the late day stays and is paid.
+    const { error } = await db.supabase.from('salary_worked_days').delete().in('id', ['wd-emp-tim-2026-12-07', 'wd-emp-tim-2026-12-08'])
     expect(error).toBeNull()
-
     await calculate(db)
     expect(payslip(db)).toMatchObject({
       gross: 750,
@@ -260,6 +274,23 @@ describe('runSalaryCalculation: the calendar sum stored in hours_worked once its
       const result = await calculate(db, correctionId)
       expect(payslip(db, correctionId)).toMatchObject({ gross: 0, hoursWorked: null })
       expect(timWarnings(result).map(({ sv }) => sv)).toEqual([expect.stringContaining('Tim Testsson (14 tim)')])
+    })
+
+    it('pays a total entered for an employee added to it again, also the same hours', async () => {
+      const db = createPayrollFakeDb(seed())
+      await calculate(db)
+      const correctionId = await bookAndCorrect(db)
+      await deleteTimsDays(db)
+
+      // Taken off the correction and added back with the hours as a total.
+      const removed = await removeEmployeeFromRun(db.supabase, { companyId: H, salaryRunId: correctionId, employeeId: TIM })
+      expect(removed.ok).toBe(true)
+      const added = await addEmployeeToRun(db.supabase, { companyId: H, salaryRunId: correctionId, employeeId: TIM, hoursWorked: 14 })
+      expect(added.ok).toBe(true)
+
+      const result = await calculate(db, correctionId)
+      expect(payslip(db, correctionId)).toMatchObject({ gross: 2625, hoursWorked: 14 })
+      expect(timWarnings(result).filter(({ sv }) => sv.includes('betalas inte'))).toEqual([])
     })
 
     it('still pays a total entered on the booked run', async () => {

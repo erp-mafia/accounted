@@ -47,17 +47,20 @@ export function hoursFromCalendarOf(calculationParams: unknown): Map<string, num
  * copies of the rows of the run it corrects, hours_worked included
  * (correct-run.ts), so that run's record says which of them hold the
  * calendar's sum. A run has one row per employee: the rows are matched by
- * employee. Null when the corrected run has no record either.
+ * employee. A copy carries the calculated run's tax_table_year; a row added
+ * to the correction since has none, and holds what was entered with it.
+ * Null when the corrected run has no record either.
  */
 export function hoursFromCalendarOfCorrected(
   corrected: { calculation_params?: unknown; rows?: ReadonlyArray<{ id: string; employee_id: string | null }> | null },
-  roster: ReadonlyArray<{ id: string; employee_id: string }>,
+  roster: ReadonlyArray<{ id: string; employee_id: string; tax_table_year?: unknown }>,
 ): Map<string, number> | null {
   const recorded = hoursFromCalendarOf(corrected.calculation_params)
   if (recorded === null) return null
   const correctedRowOf = new Map((corrected.rows ?? []).map((row) => [row.employee_id, row.id]))
   const sums = new Map<string, number>()
   for (const row of roster) {
+    if (row.tax_table_year == null) continue
     const correctedRow = correctedRowOf.get(row.employee_id)
     const sum = correctedRow === undefined ? undefined : recorded.get(correctedRow)
     if (sum !== undefined) sums.set(row.id, sum)
@@ -191,8 +194,10 @@ export function enteredHoursReplacedWarning(
 /**
  * The calendar's sum an earlier calculation stored in hours_worked is no
  * total anyone entered: once every worked day it added up has left the
- * window, the calculation pays none of it and clears it. Named, because the
- * payslip page showed those hours as the period's total until then.
+ * window, the calculation pays none of it and clears it. Named when the run
+ * then pays the employee no hours at all (late days carried to it can be
+ * the same hours on their real dates), because the payslip page showed
+ * those hours as the period's total until then.
  */
 export function calendarHoursGoneWarning(entries: readonly CalendarHoursGone[]): BilingualWarning | null {
   if (entries.length === 0) return null
