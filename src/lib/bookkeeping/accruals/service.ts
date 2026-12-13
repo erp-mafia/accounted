@@ -153,7 +153,11 @@ function stornoDissolution(
   })
 }
 
-async function fetchLockDateFloor(
+/**
+ * The first day the company's lock date leaves open, or null without one:
+ * the floor every month's posting date is held to (installmentEntryDate).
+ */
+export async function fetchLockDateFloor(
   supabase: SupabaseClient,
   companyId: string,
 ): Promise<string | null> {
@@ -308,7 +312,8 @@ async function accruedPosting(
   return { entryDate, fiscalPeriodId }
 }
 
-function dissolutionLines(
+/** The two lines a month of `schedule` posts, its P&L account against its interim account. */
+export function dissolutionLines(
   schedule: Pick<
     ScheduleRow,
     'direction' | 'balance_account' | 'target_account' | 'dimensions'
