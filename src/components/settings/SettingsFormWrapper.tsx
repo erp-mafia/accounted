@@ -10,9 +10,15 @@ import { SettingsViewerScope } from '@/components/settings/SettingsRows'
 import type { CompanySettings } from '@/types'
 import { cn } from '@/lib/utils'
 
+/**
+ * After a save that went through: the stored row, and the whole answer of
+ * PUT /api/settings for a form that reads more of it (its warnings).
+ */
+type SaveSuccess = (data: Record<string, unknown>, response: Record<string, unknown>) => void
+
 type SaveResult =
   | Record<string, unknown>
-  | { updates: Record<string, unknown>; onSuccess?: (data: Record<string, unknown>) => void }
+  | { updates: Record<string, unknown>; onSuccess?: SaveSuccess }
 
 interface SettingsFormWrapperProps {
   children: React.ReactNode
@@ -60,7 +66,7 @@ export function SettingsFormWrapper({
     // Support both plain object and { updates, onSuccess } return types
     const isStructured = saveResult && 'updates' in saveResult && typeof saveResult.updates === 'object'
     const updates = isStructured ? saveResult.updates : saveResult
-    const onSuccess = isStructured ? (saveResult as { onSuccess?: (data: Record<string, unknown>) => void }).onSuccess : undefined
+    const onSuccess = isStructured ? (saveResult as { onSuccess?: SaveSuccess }).onSuccess : undefined
 
     if (!updates || Object.keys(updates).length === 0) return
 
@@ -72,7 +78,7 @@ export function SettingsFormWrapper({
       confirmReopeningFiledVat,
     })
     if (result) {
-      onSuccess?.((result.data as Record<string, unknown> | undefined) ?? (updates as Record<string, unknown>))
+      onSuccess?.((result.data as Record<string, unknown> | undefined) ?? (updates as Record<string, unknown>), result)
       setDirty(false)
       setSaved(true)
       timerRef.current = setTimeout(() => setSaved(false), 2000)

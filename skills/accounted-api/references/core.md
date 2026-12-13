@@ -1626,6 +1626,7 @@ Patches any subset of the non-legal company settings: contact and address, invoi
 - receipt_voucher_series is the series of vouchers whose underlag is a receipt, whatever way they are booked; it is not a key of default_voucher_series_per_source_type. null or "" clears it.
 - salary_vacation_year_basis cannot change while open vacation balances exist.
 - Turning dimensions_enabled on also registers the dimension codes already on journal lines as archived registry values, as the settings page does; the warning DIMENSION_CODES_IMPORTED says how many.
+- registered_office (the säte) is filled from SCB's register (Säteskommun) when the company is created, so it is the company's own entry only if somebody changed it. Changing it to another säte than the register answers is saved, with the warning REGISTERED_OFFICE_DIFFERS_FROM_REGISTER (registered_office, register_registered_office) in the answer and in the dry run's preview: the annual report must state the seat registered with Bolagsverket, so the bolagsordning is checked first. No warning when the register gives no answer.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

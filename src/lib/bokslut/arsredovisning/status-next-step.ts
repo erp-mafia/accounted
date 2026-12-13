@@ -13,6 +13,7 @@
  * after it, the Bolagsverket submission until registrering. Pure: the
  * status read (status-service.ts) loads the inputs.
  */
+import { REGISTERED_OFFICE_ORIGIN } from '@/lib/company/registered-office-warning'
 import type { SigningRequestState } from '@/lib/signing/types'
 import { ACTIVE_SUBMISSION_STATUSES } from './bolagsverket-submissions'
 import type { AnnualReportVersionSummary } from './compliance-types'
@@ -399,7 +400,7 @@ export function arsredovisningNextStep(input: NextStepInput): ArsredovisningNext
         'fix_company',
         'agent',
         'gnubok_update_company_settings',
-        'Company details the årsredovisning prints are missing or wrong (see blockers). Stage the company name or registered_office (the säte) with gnubok_update_company_settings; an org number or a räkenskapsår is corrected by a person in the settings.',
+        `Company details the årsredovisning prints are missing or wrong (see blockers). Stage the company name or registered_office (the säte) with gnubok_update_company_settings; an org number or a räkenskapsår is corrected by a person in the settings. ${REGISTERED_OFFICE_ORIGIN} A säte staged that differs from the register's comes back with the warning REGISTERED_OFFICE_DIFFERS_FROM_REGISTER: show it to the user.`,
       )
     case 'save_text':
     case 'fix_content':
@@ -416,7 +417,7 @@ export function arsredovisningNextStep(input: NextStepInput): ArsredovisningNext
         'confirm_content',
         'agent',
         'gnubok_update_arsredovisning_compliance',
-        `Show the user the årsredovisning (gnubok_preview_arsredovisning) and, once they have read it, stage narrative_confirmed: true. Their approval of the proposal is the confirmation.${k2NotesRule(input)}`,
+        `Show the user the årsredovisning (gnubok_preview_arsredovisning) and, once they have read it, stage narrative_confirmed: true. Their approval of the proposal is the confirmation. Name the säte it prints (report.company.registered_office) and where it comes from: ${REGISTERED_OFFICE_ORIGIN}${k2NotesRule(input)}`,
       )
     case 'add_signer':
       return step(

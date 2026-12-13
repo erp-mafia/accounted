@@ -15,6 +15,9 @@
  *   - reminder thresholds strictly increasing;
  *   - org_number is writable only while no valid one is stored, then fixed
  *     (legal identifier; lib/company/org-number-rule.ts);
+ *   - a säte (registered_office) changed to another one than the register
+ *     answers is stored with a warning, never refused
+ *     (lib/company/registered-office-warning.ts);
  *   - enskild firma keeps a calendar fiscal year (BFL 3 kap.);
  *   - aktiekapital and antal aktier are set together (ÅRL 5 kap 34 §);
  *   - the vacation-year basis cannot move while open vacation balances exist;
@@ -70,6 +73,8 @@ import { requireSettingsAdmin } from '@/lib/company/settings-writer'
 import { invoiceSeriesBehindMessages, readInvoiceSeries } from '@/lib/company/invoice-number-series'
 import { quoteSeriesBehindMessages, readHighestQuoteNumber } from '@/lib/company/quote-number-series'
 import { resolveOrgNumberChange } from '@/lib/company/org-number'
+import { registeredOfficeUnlikeRegister } from '@/lib/company/registered-office'
+import { registeredOfficeRegisterWarning, sameRegisteredOffice } from '@/lib/company/registered-office-warning'
 import { billingIdentityChanged, syncCompanyStripeIdentity } from '@/lib/stripe/customer-identity'
 import {
   checkAccountingMethodChange,
@@ -665,6 +670,9 @@ export async function updateCompanySettings(
     ...lockWarnings(oldSettings, body),
     ...reopenedFiledVatWarnings(reopenedFiledVatPeriods),
   ]
+  // Asked after the refusals above, so a refused save never waits for the
+  // register; a dry run asks too, so the preview says it.
+  const officeWarnings = await registeredOfficeWarnings(oldSettings, body, orgNumberFill)
 
   const payload = toUpdatePayload(body)
 
@@ -714,7 +722,7 @@ export async function updateCompanySettings(
         proposed: { ...oldSettings, ...changes },
         deadlines_will_regenerate: willRegenerate,
         dimension_codes_will_import: turnsDimensionsOn,
-        warnings: [...lockMoveWarnings, ...methodWarnings],
+        warnings: [...lockMoveWarnings, ...methodWarnings, ...officeWarnings],
       },
     }
   }
@@ -799,7 +807,7 @@ export async function updateCompanySettings(
     }
   }
 
-  const warnings = [...lockMoveWarnings, ...methodWarnings]
+  const warnings = [...lockMoveWarnings, ...methodWarnings, ...officeWarnings]
   if (methodChange.kind === 'correction') {
     const notRecorded = await recordAccountingMethodCorrection(
       ctx,
@@ -864,6 +872,28 @@ const DIMENSION_CODES_IMPORT_FAILED: OperationWarning = {
     'Dimensionerna slogs på, men koderna som redan finns på verifikationsrader kunde inte läggas in i registret. Slå av och på dimensionerna igen för att försöka på nytt.',
   message_en:
     'Dimensions were turned on, but the codes already on journal lines could not be added to the registry. Turn dimensions off and on again to retry.',
+}
+
+/**
+ * A säte typed over the register's (lib/company/registered-office-warning.ts):
+ * the save stores it and says what the register answers, so the annual
+ * report does not print a seat nobody checked against the bolagsordning.
+ * Only when the save changes the säte, since the settings page resends the
+ * stored one on every save, and only to a säte: clearing it leaves nothing
+ * to compare, and the annual report then asks for one. No answer from the
+ * register (not a legal person, no row, a failure, the deadline) is no
+ * warning.
+ */
+async function registeredOfficeWarnings(
+  oldSettings: SettingsRow | null,
+  body: CompanySettingsChanges,
+  orgNumberFill: string | null,
+): Promise<OperationWarning[]> {
+  const typed = body.registered_office?.trim()
+  if (!typed || sameRegisteredOffice(typed, oldSettings?.registered_office as string | null | undefined)) return []
+  const orgNumber = orgNumberFill ?? (oldSettings?.org_number as string | null | undefined)
+  const register = await registeredOfficeUnlikeRegister(orgNumber, typed)
+  return register ? [registeredOfficeRegisterWarning(typed, register)] : []
 }
 
 /**

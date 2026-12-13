@@ -420,6 +420,9 @@ const GeneralSettingsInput = z
   .object({
     ...pickShape(S, GENERAL_SETTINGS_FIELDS),
     contact_person: S.default_our_reference.describe('Default "Vår referens" on new invoices. Null clears it.'),
+    registered_office: S.registered_office.describe(
+      "The säte: the municipality the company is registered in, printed in the annual report and on invoices (not the postal town). Filled from SCB's register when the company is created; another säte than the register answers is saved with the warning REGISTERED_OFFICE_DIFFERS_FROM_REGISTER. Null clears it.",
+    ),
     bankgiro: S.bankgiro.describe('7-8 digit Bankgiro with a valid Luhn check digit. Null or empty string clears it.'),
     plusgiro: S.plusgiro.describe('Plusgiro with hyphen and a valid Luhn check digit. Null or empty string clears it.'),
     swedbank_signer_id: S.swedbank_signer_id.describe(
@@ -470,6 +473,7 @@ export const settingsUpdate = defineOperation({
       'receipt_voucher_series is the series of vouchers whose underlag is a receipt, whatever way they are booked; it is not a key of default_voucher_series_per_source_type. null or "" clears it.',
       'salary_vacation_year_basis cannot change while open vacation balances exist.',
       'Turning dimensions_enabled on also registers the dimension codes already on journal lines as archived registry values, as the settings page does; the warning DIMENSION_CODES_IMPORTED says how many.',
+      'registered_office (the säte) is filled from SCB\'s register (Säteskommun) when the company is created, so it is the company\'s own entry only if somebody changed it. Changing it to another säte than the register answers is saved, with the warning REGISTERED_OFFICE_DIFFERS_FROM_REGISTER (registered_office, register_registered_office) in the answer and in the dry run\'s preview: the annual report must state the seat registered with Bolagsverket, so the bolagsordning is checked first. No warning when the register gives no answer.',
     ],
     example: {
       request: { bankgiro: '991-2346', contact_person: 'Anna Andersson' },

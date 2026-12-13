@@ -115,6 +115,20 @@ describe('arsredovisningNextStep', () => {
     })
   })
 
+  it('says where the säte comes from when the company details are fixed and when the document is confirmed', () => {
+    const origin = "filled from SCB's register (Säteskommun) when the company is created"
+    const fix = arsredovisningNextStep(input({ issues: [{ code: 'AR-COMPANY-REGISTERED-OFFICE', severity: 'error', section: 'company' }] }))
+    expect(fix).toMatchObject({ step: 'scope', action: 'fix_company', tool: 'gnubok_update_company_settings' })
+    expect(fix?.instruction).toContain(origin)
+    expect(fix?.instruction).toContain('the user checks it against the bolagsordning')
+    expect(fix?.instruction).toContain('REGISTERED_OFFICE_DIFFERS_FROM_REGISTER')
+
+    const confirm = arsredovisningNextStep(input({ issues: [{ code: 'AR-MANAGEMENT-UNCONFIRMED', severity: 'error', section: 'management_report' }] }))
+    expect(confirm?.action).toBe('confirm_content')
+    expect(confirm?.instruction).toContain('Name the säte it prints (report.company.registered_office)')
+    expect(confirm?.instruction).toContain(origin)
+  })
+
   it('asks for the board, then its confirmation, then the lock', () => {
     expect(arsredovisningNextStep(input({ signers: [] }))).toMatchObject({ action: 'add_signer', tool: 'gnubok_add_arsredovisning_signature' })
     expect(arsredovisningNextStep(input({ signerRosterConfirmed: false }))).toMatchObject({ action: 'confirm_roster', tool: 'gnubok_update_arsredovisning_compliance' })

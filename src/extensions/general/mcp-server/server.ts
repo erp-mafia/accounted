@@ -250,6 +250,8 @@ import { assessRegisteredPayee, payeeAlertWarning } from '@/lib/payments/payee-r
 import { eventBus } from '@/lib/events/bus'
 import type { EventPayload } from '@/lib/events/types'
 import { agentFeedbackRecipient, isRelayWorthy } from '@/lib/events/handlers/agent-feedback-relay-handler'
+import { registeredOfficeUnlikeRegister } from '@/lib/company/registered-office'
+import { REGISTERED_OFFICE_ORIGIN, registeredOfficeRegisterWarning } from '@/lib/company/registered-office-warning'
 import {
   explainVatTreatment,
   lineLeavesServicesAbroad,
@@ -1455,6 +1457,25 @@ const ANNOTATIONS_WRITE_OPEN_WORLD = annotationsForEffect('additive', {
  */
 function registryError(code: string): Error {
   return Object.assign(new Error(getErrorEntry(code)?.message_sv ?? code), { code })
+}
+
+/**
+ * The säte an annual report prints, beside its validation: where the stored
+ * value comes from, and the register's säte when that is another one (the
+ * same warning a settings save that typed it answers). The report itself
+ * never asks the register; this one best-effort question at validation
+ * (registeredOfficeUnlikeRegister: a deadline, never a throw) is where an
+ * agent checks the document before a version is locked, and it changes
+ * nothing in the validation.
+ */
+async function registeredOfficeCheck(company: { org_number: string; registered_office: string | null }) {
+  const value = company.registered_office?.trim() || null
+  const register = await registeredOfficeUnlikeRegister(company.org_number, value)
+  return {
+    value,
+    origin: REGISTERED_OFFICE_ORIGIN,
+    ...(value && register ? { differs_from_register: registeredOfficeRegisterWarning(value, register) } : {}),
+  }
 }
 
 /**
@@ -30841,6 +30862,7 @@ export const tools: McpTool[] = [
         profile: model.profile,
         eligibility: model.eligibility,
         validation: model.validation,
+        registered_office: await registeredOfficeCheck(model.report.company),
       }
     },
   },
