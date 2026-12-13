@@ -32,7 +32,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import { applyListPage } from '@/lib/api/v1/pagination'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
-import { CarriedToRunIdSchema } from './late-days'
+import { CarriedToRunIdSchema, registerRowReadByRun } from './late-days'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { checkRegisterRangeDelete, planRegisterUpsert } from './register-locks'
 import { namingReportClaim, type ReportClaim } from './report-claim'
 import { defaultDayHours } from './work-schedule'
@@ -651,4 +652,50 @@ export async function deleteWorkedDaysRange(
     { employeeId: args.employeeId, salaryRunIds: checked.carriedReaderRunIds },
   )
   return { ok: true, data: { deleted_count: count ?? 0 } }
+}
+
+/**
+ * The hours a salary run reads per employee, as the calculation reads them
+ * (run-calculation.ts): the window's days that no later run carries, and the
+ * late days carried to this run (or a run it corrects) from outside the
+ * window. For a summary of the run (lib/salary/run-review.ts); the
+ * calculation keeps its own read, which also carries the shift times.
+ */
+export async function loadRunWorkedHours(
+  supabase: SupabaseClient,
+  args: { companyId: string; employeeIds: readonly string[]; window: { start: string; end: string }; readerRunIds: readonly string[] },
+): Promise<Map<string, number>> {
+  const hours = new Map<string, number>()
+  if (args.employeeIds.length === 0) return hours
+  type Row = { employee_id: string; hours: number; work_date: string; carried_to_run_id: string | null }
+  const [windowRows, lateRows] = await Promise.all([
+    fetchAllRows<Row>(({ from, to }) =>
+      supabase
+        .from('salary_worked_days')
+        .select('employee_id, hours, work_date, carried_to_run_id')
+        .eq('company_id', args.companyId)
+        .in('employee_id', [...args.employeeIds])
+        .gte('work_date', args.window.start)
+        .lte('work_date', args.window.end)
+        .order('employee_id')
+        .order('work_date')
+        .range(from, to),
+    ),
+    fetchAllRows<Row>(({ from, to }) =>
+      supabase
+        .from('salary_worked_days')
+        .select('employee_id, hours, work_date, carried_to_run_id')
+        .eq('company_id', args.companyId)
+        .in('carried_to_run_id', [...args.readerRunIds])
+        .order('employee_id')
+        .order('work_date')
+        .range(from, to),
+    ),
+  ])
+  const rows = [
+    ...windowRows.filter((row) => registerRowReadByRun(row, args.readerRunIds, true)),
+    ...lateRows.filter((row) => row.work_date < args.window.start || row.work_date > args.window.end),
+  ]
+  for (const row of rows) hours.set(row.employee_id, (hours.get(row.employee_id) ?? 0) + Number(row.hours))
+  return hours
 }

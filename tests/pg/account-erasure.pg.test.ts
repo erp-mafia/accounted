@@ -128,6 +128,7 @@ const RETAINED = new Set([
   'company_attest_substitutes.user_id', // The attester a substitute stands in for; company configuration, a departed member stops counting.
   'company_attest_substitutes.substitute_user_id', // Who stands in; a departed member's attest stops counting.
   'company_attest_substitutes.created_by', // Who named the substitute; the company keeps the record.
+  'salary_payslip_checks.checked_by', // Who checked a payslip before approval (lib/salary/run-review.ts); the company keeps the record with the run.
   'company_settings.salary_auto_run_by', // The person the month's draft salary run is created as (lib/salary/auto-run.ts); company configuration, a departed member stops counting: the job creates nothing without their membership.
   'company_capability_config.decided_by', // Who approved a package switch (a processing-rule change); the company keeps the record.
   'legal_acceptances.user_id', // Which document version a person accepted and when: the evidence of the agreement outlives the account.

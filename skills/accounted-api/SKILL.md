@@ -8,7 +8,7 @@ description: >-
   transactions and reconciliation, payroll (lön), VAT/moms and financial
   reports, SIE import/export, documents, webhooks. Covers auth with
   gnubok_sk_ API keys, conventions (dry-run, idempotency, cursor
-  pagination, scopes), and all 535 endpoints.
+  pagination, scopes), and all 536 endpoints.
 ---
 
 <!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. Regenerate with `npm run apiskill:generate`. -->
@@ -225,7 +225,7 @@ call can undo it, e.g. invoice credit).
 
 ## Endpoint index
 
-API version `2026-05-12`, 535 operations. Paths are shown without
+API version `2026-05-12`, 536 operations. Paths are shown without
 their `/api/v1` prefix (full base URL: `https://app.accounted.se/api/v1`).
 
 ### Core (25)
@@ -731,7 +731,7 @@ GET /companies/{companyId}/salary/worked-hours-reports : List the hours employee
 POST /companies/{companyId}/salary/worked-hours-reports/{id}/decision : Approve or reject hours an employee reported [scope:payroll:write risk:medium idempotent dry-run]
 ```
 
-### Salary runs (26)
+### Salary runs (27)
 
 Full detail: [references/salary-runs.md](references/salary-runs.md)
 
@@ -760,6 +760,7 @@ POST /companies/{companyId}/salary-runs/{id}/payment-file : Generate the bank pa
 GET /companies/{companyId}/salary-runs/{id}/payment-files : List the archived bank payment files of a salary run [scope:payroll:read risk:low idempotent]
 GET /companies/{companyId}/salary-runs/{id}/payslips/{employeeId}/pdf : Download one employee's payslip as PDF [scope:payroll:read risk:low idempotent]
 POST /companies/{companyId}/salary-runs/{id}/revert : Send a salary run in review back to draft so it can be edited [scope:payroll:write risk:low idempotent dry-run reversible]
+GET /companies/{companyId}/salary-runs/{id}/review : Check a salary run before approval: what changed per employee and why, and what to look at [scope:payroll:read risk:low idempotent]
 POST /companies/{companyId}/salary-runs/{id}/send-payslips : Send the employees on an approved salary run their payslip: a secure email link, or the PDF to their Kivra or Billo mailbox [scope:payroll:write risk:medium idempotent dry-run]
 POST /companies/{companyId}/salary-runs/{id}/unapprove : Recall the approval of a salary run (approved back to review) [scope:payroll:write risk:medium idempotent dry-run reversible]
 ```
