@@ -58,7 +58,7 @@ function database(rows: ReturnType<typeof fixture>['rows'], work: InvoiceComplet
   const state = { blockWins: true, loseReply: false, concurrent: false, discoveryMs: 0, slowCandidates: false, gaveUp: false,
     // What the database answers instead: discovery (enqueue) or the candidate query fails with this error, or
     // discovery is never answered until aborted.
-    discoveryError: null as { code: string; message: string } | null, discoveryHangs: false,
+    discoveryError: null as { code: string; message: string } | null, discoveryHangs: false, claimHangs: false,
     candidatesError: null as { code: string; message: string } | null,
     // The company's chart, account number to name; unreadable with `chartError`, unanswered until aborted with `slowChart`.
     chart: {} as Record<string, string>, chartError: null as string | null, slowChart: false }
@@ -78,7 +78,10 @@ function database(rows: ReturnType<typeof fixture>['rows'], work: InvoiceComplet
             else if (state.discoveryError) error = state.discoveryError
             else { vi.setSystemTime(Date.now() + state.discoveryMs); data = 1 }
           }
-          else if (name === 'claim_invoice_completion_work') data = (args.p_exclude as string[]).length ? null : work
+          else if (name === 'claim_invoice_completion_work') {
+            if (state.claimHangs) data = await new Promise((_resolve, reject) => signal!.addEventListener('abort', () => reject(signal!.reason), { once: true }))
+            else data = (args.p_exclude as string[]).length ? null : work
+          }
           else if (name === 'load_invoice_completion_candidates') {
             if (state.candidatesError) error = state.candidatesError
             else if (state.slowCandidates) data = await new Promise((_resolve, reject) => signal!.addEventListener('abort', () => reject(signal!.reason), { once: true }))
@@ -257,6 +260,19 @@ describe('a statement the database cancels is its error, never the run out of ti
     expect(db.rpc.mock.calls.map(c => c[0])).toContain('claim_invoice_completion_work')
     expect(logError).toHaveBeenCalledWith('invoice completion discovery failed; the companies already due are still worked',
       expect.objectContaining({ code: '57014', message: expect.stringContaining('statement timeout') }), { code: '57014' })
+  })
+  it('keeps the database\'s own code when discovery fails for another reason', async () => {
+    const { work, rows } = fixture(); const db = database(rows, work)
+    db.state.discoveryError = { code: '42501', message: 'permission denied for function enqueue_invoice_completion_work' }
+    expect(await runInvoiceCompletion(db.supabase, Date.now() + 240_000)).toMatchObject({ discoveryFailed: '42501', companies: 1 })
+  })
+  it('fails the run when a claim gets no answer within its query budget while the run has time', async () => {
+    const { work, rows } = fixture(); const db = database(rows, work)
+    db.state.claimHangs = true
+    const run = runInvoiceCompletion(db.supabase, Date.now() + 240_000)
+    const failed = expect(run).rejects.toMatchObject({ name: 'ExecutionBudgetExceeded', stage: 'claim_invoice_completion_work' })
+    await vi.advanceTimersByTimeAsync(10_000)
+    await failed
   })
   it('works them too when discovery gets no answer within its query budget while the run has time', async () => {
     const { work, rows } = fixture(); const db = database(rows, work)

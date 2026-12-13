@@ -77,8 +77,11 @@ export async function readConsentTokens(
   supabase: SupabaseClient,
   consentId: string,
 ): Promise<{ tokens?: ConsentTokenRow; plaintext: boolean; error: unknown }> {
+  // A read by key: a statement timeout here is the database stalling, which
+  // its callers wait out like their own deadline (queryInExecutionBudget).
   const { data, error } = await queryInExecutionBudget(
     supabase.from(TABLE).select('*').eq('consent_id', consentId).limit(1),
+    { statementTimeout: 'defer' },
   )
   const stored = error ? undefined : (data as ConsentTokenRow[] | null)?.[0]
   return {

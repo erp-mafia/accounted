@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
+import { dbError } from '@/lib/errors/db-error'
 import { toError } from '@/lib/errors/to-error'
 import { ExecutionBudgetExceeded, queryInExecutionBudget, withExecutionDeadline } from '@/lib/http/execution-budget'
 import { resolveConsent, type ResolvedConsent } from '@/lib/providers/resolve-consent'
@@ -125,7 +126,8 @@ async function stage<T>(name: string, deadline: number, fields: Record<string, u
 async function rpc<T>(supabase: SupabaseClient, name: string, args: Record<string, unknown>, deadline: number): Promise<T> {
   return withExecutionDeadline(Math.min(deadline, Date.now() + QUERY_BUDGET_MS), name, async () => {
     const { data, error } = await queryInExecutionBudget(supabase.rpc(name, args))
-    if (error) throw new Error(`${name}: ${error.message}`)
+    // The same message as before, with the database's code kept for the run's summary.
+    if (error) throw dbError(error, name)
     return data as T
   })
 }
@@ -377,7 +379,10 @@ export async function runInvoiceCompletion(supabase: SupabaseClient, deadline: n
     }
     if (Date.now() >= claimUntil) result.budgetReachedAt ??= 'company-selection'
   } catch (error) {
-    if (!(error instanceof ExecutionBudgetExceeded)) throw error
+    // Only the run's own deadline is a deferral. A claim that got no answer
+    // within its query budget while the run had time left failed, and the
+    // run with it.
+    if (!(error instanceof ExecutionBudgetExceeded) || Date.now() < claimUntil) throw error
     result.budgetReachedAt = error.stage
   }
   return result

@@ -1,9 +1,10 @@
 -- Run inside a transaction and roll back. All identities are synthetic.
--- 20261213232742: enqueue marks at most 100 idle companies a call, the oldest
--- due first, and passes over companies with work without counting them;
--- repeated calls mark the rest; each mark lasts 12 to 24 hours, so marks made
--- together do not expire together, and never past the company's first entry
--- falling due.
+-- 20261213232742: enqueue marks at most 500 idle companies a call (and stops
+-- after 4 seconds, which these cheap companies never reach), the oldest due
+-- first, and passes over companies with work without counting them; the next
+-- call marks the rest; each mark lasts 12 to 24 hours, so marks made together
+-- do not expire together, and never past the company's first entry falling
+-- due.
 DO $$
 DECLARE
   u uuid:=gen_random_uuid(); co uuid; consent uuid; customer uuid; invoice uuid; i integer; n integer;
@@ -14,11 +15,11 @@ BEGIN
   PERFORM set_config('request.jwt.claims','{"role":"service_role"}',true);
   INSERT INTO auth.users(id,email,instance_id) VALUES(u,'completion-idle-batch-'||u||'@test.invalid','00000000-0000-0000-0000-000000000000');
 
-  -- 132 queued companies, all due, in a fixed order ahead of anything else in
+  -- 522 queued companies, all due, in a fixed order ahead of anything else in
   -- the queue: the first two have an invoice without rows (work for the
-  -- claim), the other 130 have nothing to do. More idle companies than one
+  -- claim), the other 520 have nothing to do. More idle companies than one
   -- call marks.
-  FOR i IN 1..132 LOOP
+  FOR i IN 1..522 LOOP
     co:=gen_random_uuid(); consent:=gen_random_uuid();
     INSERT INTO companies(id,name,entity_type,created_by) VALUES(co,'Synthetic idle batch '||i,'aktiebolag',u);
     INSERT INTO company_members(company_id,user_id,role) VALUES(co,u,'owner');
@@ -53,9 +54,9 @@ BEGIN
   PERFORM enqueue_invoice_completion_work();
 
   SELECT count(*) INTO n FROM invoice_completion_work WHERE company_id=ANY(idle) AND idle_until>clock_timestamp();
-  ASSERT n=100,'one call marks 100 idle companies, not all that are due (marked '||n||')';
-  ASSERT NOT EXISTS (SELECT 1 FROM invoice_completion_work m JOIN invoice_completion_work o ON o.company_id=ANY(idle)
-      WHERE m.company_id=ANY(idle) AND m.idle_until IS NOT NULL AND o.idle_until IS NULL AND o.next_attempt_at<m.next_attempt_at),
+  ASSERT n=500,'one call marks 500 idle companies, not all that are due (marked '||n||')';
+  ASSERT (SELECT max(next_attempt_at) FILTER (WHERE idle_until IS NOT NULL)<min(next_attempt_at) FILTER (WHERE idle_until IS NULL)
+      FROM invoice_completion_work WHERE company_id=ANY(idle)),
     'the oldest due are marked first';
   ASSERT (SELECT bool_and(idle_until IS NULL) FROM invoice_completion_work WHERE company_id=ANY(busy)),
     'a company with work is passed over, not marked';
