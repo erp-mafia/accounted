@@ -148,7 +148,7 @@ import {
   PERIOD_PLACEHOLDER_REQUIRES_START_MESSAGE,
 } from '@/lib/invoices/recurring-placeholders'
 import { accrualPeriodProblem } from '@/lib/invoices/recurring-accrual'
-import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
+import { stockholmYearMonth } from '@/lib/dates/iso'
 import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-quantity'
 import { amountOnlyIssueField, amountOnlyLineIssue, AMOUNT_ONLY_LINE_MESSAGES } from '@/lib/invoices/amount-only-line'
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
@@ -4071,8 +4071,9 @@ const InvoicePaymentAccountSchema = z.object({
     .nullable()
     .optional()
     .or(z.literal('')),
-  // Foreign non-IBAN routing (USD ABA routing number, GBP sort code): digits
-  // with optional dashes, 6-9 digits after stripping (ABA = 9, sort code = 6).
+  // Foreign non-IBAN routing (USD ABA routing number, GBP sort code, AUD BSB):
+  // digits with optional dashes, 6-9 digits after stripping (ABA = 9, sort
+  // code and BSB = 6).
   bank_code: z.string()
     .transform((value) => value.replace(/\s/g, ''))
     .pipe(z.string().regex(/^\d{2,3}(-?\d{2,3}){1,2}$|^\d{6,9}$/, 'Ogiltig bankkod'))
@@ -4273,7 +4274,7 @@ const InvoicePaymentAccountsSchema = z
     for (const [currency, account] of Object.entries(accounts)) {
       if (currency === 'SEK' || !account) continue
       if (account.iban) continue
-      // Non-IBAN banking systems (US, UK): bank code + account number + BIC
+      // Non-IBAN banking systems (US, UK, Australia): bank code + account number + BIC
       // identifies the account. Requiring an IBAN there forced users to paste
       // one from another currency, which then printed on the invoice.
       const nonIban = NON_IBAN_CURRENCIES.includes(currency as Currency)
@@ -4611,6 +4612,13 @@ export const UpdateSettingsSchema = z.object({
   // all overrides. Without this entry the generic PUT would silently strip
   // the field (the schema is the de-facto column whitelist).
   invoice_email_texts: InvoiceEmailTextsSchema.nullable().optional(),
+  // The plain invoice email (lib/email/invoice-templates.ts). Default off.
+  invoice_email_simple: z
+    .boolean()
+    .optional()
+    .describe(
+      'true: the invoice email is only the greeting, message and sign-off (invoice_email_texts) and the company details line, with the invoice as a PDF: no heading, summary table or payment details, which the PDF states. An invoice with a payment link keeps its pay-online button. Applies to ordinary invoices, not credit notes, quotes, proformas or delivery notes. Default false.',
+    ),
   invoice_email_cc_addresses: invoiceEmailAddressList.nullable().optional(),
   invoice_email_bcc_addresses: invoiceEmailAddressList.nullable().optional(),
   // Reply-To for invoice mail; null falls back to the company email, then the
@@ -4723,7 +4731,8 @@ export const UpdateSettingsSchema = z.object({
   salary_payslip_show_employer_cost: z.boolean().optional(),
   salary_payslip_show_breakdown: z.boolean().optional(),
   // Regionalt stöd (migration 20261026110000, lib/salary/regional-support.ts):
-  // employees work at a fast driftställe in a stödområde. Runs calculated
+  // the company has a fast driftställe in a stödområde, and
+  // employees.regional_support says who works there. Runs calculated
   // afterwards declare FK471/FK476 and book the avdrag.
   salary_regional_support: z.boolean().optional(),
   // Calculation conventions (migration 20260919120100): partial-month
@@ -5127,15 +5136,12 @@ export const AccountBalancesQuerySchema = z.object({
     .string()
     .transform((s) => s.split(',').map((a) => a.trim()).filter(Boolean))
     .pipe(z.array(accountNumber).min(1).max(50)),
-  // Reject future dates: a saldo "as of tomorrow" would include unposted
-  // future entries (if any) and mislead the bookkeeper about the true
-  // pre-entry state of the ledger. Compared in Europe/Stockholm so a Swedish
-  // bookkeeper working in the 00:00-02:00 CET window (after midnight UTC has
-  // not yet passed) isn't rejected for entering their local today's date.
-  as_of: isoDate.refine(
-    (d) => d <= todayIsoStockholm(),
-    { message: 'as_of cannot be in the future' },
-  ),
+  // The voucher date, a real calendar date; one after today included. A
+  // voucher dated after today (the year-end voucher on 31 December, booked
+  // in December) books against the balance on its own date, and only posted
+  // verifikat count toward it, so the route answers that date. A date no
+  // fiscal year holds gets no balance (null), never 0.
+  as_of: saneIsoDate,
 })
 
 // ============================================================
@@ -5732,6 +5738,11 @@ const EmployeeSchemaBase = z.object({
   // Arbetsställenummer (AGI fält 060, from SCB): for an employer with more
   // than one arbetsställe.
   arbetsstallenummer: z.number().int('Arbetsställenumret är ett heltal').min(0).max(99999, 'Arbetsställenumret är högst 99999').optional(),
+  // Regionalt stöd (migration 20261213114634, lib/salary/regional-support.ts):
+  // the employee works at a fast driftställe in a stödområde. Counts only
+  // while the company's salary_regional_support is on. No default here: left
+  // out, the database says false.
+  regional_support: z.boolean().optional(),
 })
 
 export const CreateEmployeeSchema = EmployeeSchemaBase.superRefine((data, ctx) => {
@@ -6553,6 +6564,11 @@ export const CreateEmployeeAbsenceRequestSchema = z.object({
   message: 'Startdatum måste vara före eller lika med slutdatum',
   path: ['date_from'],
 })
+  // Vacation is whole days (Semesterlagen 3 a §).
+  .refine((data) => data.absence_type !== 'vacation' || data.hours_per_day == null, {
+    message: 'Semester anmäls i hela dagar, utan timmar per dag',
+    path: ['hours_per_day'],
+  })
 
 export const AcceptEmployeeLoginSchema = z.object({
   token: z.string().trim().min(20).max(200),

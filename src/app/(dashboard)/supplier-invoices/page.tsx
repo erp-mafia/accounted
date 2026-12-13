@@ -845,7 +845,8 @@ export default function SupplierInvoicesPage() {
               ) : (
                 t(TAB_LABEL_KEYS[tab])
               ),
-              count: segmentCounts[tab],
+              // Not known until the list is read: a 0 then would be a claim.
+              count: isLoading || (loadFailed && invoices.length === 0) ? undefined : segmentCounts[tab],
             }))}
           />
         </div>

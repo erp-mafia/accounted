@@ -1249,6 +1249,7 @@ export interface LedgerDividendInput {
   paid_on: string
   /** The payout verifikat in the ledger (D 2898). */
   payout_entry_id: string
+  /** The verifikat the decision was booked with, when the ledger has one. */
   decision_entry_id?: string | null
   recipients: Array<PartyRef & { amount: number; share_count?: number | null }>
   note?: string | null
@@ -1270,6 +1271,10 @@ export async function recordLedgerDividend(
   if (input.recipients.length === 0) return { ok: false, code: 'DIVIDEND_NO_HOLDERS' }
   const payout = await payoutEntry(ctx.supabase, ctx.companyId, input.payout_entry_id)
   if (payout === null || payout.debit <= 0) return { ok: false, code: 'DIVIDEND_PAYOUT_ENTRY_INVALID' }
+  // The decision's verifikat is this company's too.
+  if (input.decision_entry_id && (await entryStates(ctx.supabase, ctx.companyId, [input.decision_entry_id])).size === 0) {
+    return { ok: false, code: 'JOURNAL_ENTRY_NOT_FOUND' }
+  }
   const debit = payout.debit
   for (const entryId of [input.payout_entry_id, input.decision_entry_id].filter((id): id is string => Boolean(id))) {
     if (await entryTaken(ctx.supabase, ctx.companyId, entryId, null)) return { ok: false, code: 'DIVIDEND_ENTRY_TAKEN' }

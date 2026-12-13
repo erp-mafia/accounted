@@ -173,7 +173,7 @@ export const narrativeShape = {
     .partialRecord(z.enum(EDITABLE_NOTE_KEYS), sanitizedText(NOTE_OVERRIDE_MAX_LENGTH).nullable())
     .optional()
     .transform((value) => (value === undefined ? undefined : normalizeNoteOverrides(value)))
-    .describe('K3 note texts by note key; the whole object is replaced, blank or null resets a note.'),
+    .describe('K3 note texts by note key; the whole object is replaced, blank or null resets a note. Read only for a K3 year: a K2 year takes no note of its own and no rewritten note text.'),
   // K3: leave the kassaflödesanalys out. Honoured only when the company is
   // not a större företag (ÅRL 2 kap. 1 §, 1 kap. 3 §), see cash-flow-omission.ts.
   omit_kassaflodesanalys: z.boolean().optional(),

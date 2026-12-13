@@ -176,5 +176,8 @@ describe('the draft for a VIES-confirmed EU business, with the real invoice rule
   it('still states the destination for the same order when its goods ship', () => {
     const goodsOrder = { ...wooOrder({ platform: 'api' }), ships_nothing: false }
     expect(orderInvoiceDeliveryCountry(goodsOrder, customer)).toBe('DE')
+    // That every line ships is for the OSS underlag: it changes no invoice.
+    const everyLineShips = { ...goodsOrder, ships_everything: true }
+    expect(orderInvoiceDeliveryCountry(everyLineShips, customer)).toBe('DE')
   })
 })

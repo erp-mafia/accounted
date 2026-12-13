@@ -161,6 +161,7 @@ const CALCULATION_EMPLOYEE_COLUMNS = [
   'vaxa_stod_eligible',
   'vaxa_stod_start',
   'vaxa_stod_end',
+  'regional_support',
 ] as const
 
 /** True when the write changes a column the calculation reads: a form saves every field, changed or not. */

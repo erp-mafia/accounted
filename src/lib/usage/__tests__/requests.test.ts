@@ -251,6 +251,74 @@ describe('requestMoreUsage by an owner or an admin of a company with a payer', (
     expect(sent.html).not.toContain('insert into usage_consents')
   })
 
+  describe('who pays, for a client its byrå pays for on a subscription of its own', () => {
+    const teamSubscription = (status: string) => ({
+      data: [{ team_id: 'team-1', status, stripe_customer_id: 'cus_t', stripe_subscription_id: 'sub_t', stripe_price_id: 'price_b' }],
+    })
+    const byraClient = (extra: Record<string, unknown>) =>
+      createTableMockSupabase({
+        usage_consents: NO_CHARGE,
+        usage_requests: opened('r-5'),
+        companies: { data: { name: 'Klient AB', org_number: '556600-0000', team_id: 'team-1' } },
+        company_subscriptions: { data: null },
+        company_settings: { data: { is_sandbox: false } },
+        teams: { data: { name: 'Byrån AB', kind: 'byra' } },
+        capability_grants: { data: [{ expires_at: '2099-01-01T00:00:00Z' }] },
+        byra_company_payers: { data: [{ company_id: COMPANY, team_id: 'team-1' }] },
+        ...extra,
+      })
+    const payerOf = () => {
+      const sent = mail.sendEmail.mock.calls[0]![0] as { text: string }
+      return sent.text.split('\n').find((line) => line.startsWith('Betalas av: '))
+    }
+
+    it("says the byrå's subscription, and that one renewing once a year is billed by hand", async () => {
+      const db = byraClient({ team_subscriptions: teamSubscription('active') })
+      const result = await requestMoreUsage(sb(db), actor('admin'), press('bank_account', 2000), NOW)
+
+      expect(result).toMatchObject({ ok: true, data: { opened: true } })
+      expect(payerOf()).toBe('Betalas av: byrån Byrån AB, på byråns abonnemang (ett årsabonnemang faktureras för hand)')
+      expect(db.findCalls('byra_company_payers', 'eq')).toContainEqual(['payer', 'byra'])
+    })
+
+    it("says the first payment while the byrå subscription's first charge is still to come", async () => {
+      const db = byraClient({ team_subscriptions: teamSubscription('trialing') })
+      await requestMoreUsage(sb(db), actor('admin'), press('bank_account', 2000), NOW)
+
+      expect(payerOf()).toBe('Betalas av: byrån Byrån AB, på byråns abonnemang, dras med dess första betalning')
+    })
+
+    it('says by hand for a byrå subscription that is behind on a payment, as for an agreement', async () => {
+      const db = byraClient({ team_subscriptions: teamSubscription('past_due') })
+      await requestMoreUsage(sb(db), actor('admin'), press('bank_account', 2000), NOW)
+
+      expect(payerOf()).toBe('Betalas av: byrån Byrån AB, faktureras för hand')
+    })
+
+    it('opens the charge and words the line as before when the byrå subscription cannot be read', async () => {
+      const logger = log()
+      const db = byraClient({ byra_company_payers: { data: null, error: { code: '42501', message: 'permission denied' } } })
+      const result = await requestMoreUsage(sb(db), actor('admin', logger), press('bank_account', 2000), NOW)
+
+      expect(result).toMatchObject({ ok: true, data: { opened: true } })
+      expect(payerOf()).toBe('Betalas av: byrån Byrån AB, faktureras för hand')
+      expect(logger.warn).toHaveBeenCalledWith('byrå subscription not read for the usage mail', expect.objectContaining({ companyId: COMPANY }))
+    })
+
+    it('asks nothing about a byrå for a company that pays for itself', async () => {
+      const db = createTableMockSupabase({
+        usage_consents: NO_CHARGE,
+        usage_requests: opened('r-6'),
+        companies: { data: { name: 'Bygg AB', org_number: null, team_id: 'team-1' } },
+        ...PAYING,
+      })
+      await requestMoreUsage(sb(db), actor('owner'), press('signing', 1000), NOW)
+
+      expect(payerOf()).toBe('Betalas av: eget abonnemang')
+      expect(db.tables()).not.toContain('byra_company_payers')
+    })
+  })
+
   it('opens the charge whatever happens to the notice: a mail that fails or throws, or no mail service at all', async () => {
     const tables = () => ({
       usage_consents: NO_CHARGE,

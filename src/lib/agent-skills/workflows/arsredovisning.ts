@@ -21,6 +21,7 @@ Then tell the user in two lines what you found and the deadlines: the årsstämm
 
 - \`next.action\` save_scope: ask each open scope question in the status \`blockers\`, one at a time, and stage the answers with \`gnubok_update_arsredovisning_compliance\`. An unanswered question stays null: false asserts that the condition does not apply.
 - \`next.action\` fix_company: the name or säte the document prints is missing or wrong. Stage it with \`gnubok_update_company_settings\`; an org number or a räkenskapsår is corrected by a person in the settings.
+- The säte (\`report.company.registered_office\` in the preview) is not something the company typed: Accounted fills it from SCB's register (Säteskommun) when the company is created, unless a person or an agent changed it since under Inställningar › Företaget › Företagsuppgifter. The årsredovisning states the seat registered with Bolagsverket. Tell the user what it prints and where it comes from, and have them check it against the bolagsordning; never take it over, or change it, unasked. \`gnubok_validate_arsredovisning\` answers \`registered_office.differs_from_register\` when the stored säte is another one than the register's, and a change that differs is staged with the note REGISTERED_OFFICE_DIFFERS_FROM_REGISTER in the preview's \`register_notes\`: show both to the user.
 
 ## Step 2: The content
 
@@ -30,7 +31,8 @@ Then tell the user in two lines what you found and the deadlines: the årsstämm
    - the board's proposed resultatdisposition (\`resultatdisposition\`, \`proposed_dividend\`): the user's decision, never yours (\`tax-planning\` helps them decide);
    - the disclosures (long-term debt, ställda säkerheter, eventualförpliktelser), a manual medelantal anställda, koncernförhållanden;
    - under K2 and K3, \`fixed_asset_note_rows\` for the anläggningstillgångar rows neither the register nor the ledger can tell apart;
-   - under K3, \`note_overrides\` and \`disclosure_answers\`.
+   - under K3, \`note_overrides\` and \`disclosure_answers\`;
+   - under K2, no note of your own can be added and no note text rewritten: the notes are the ones the K2 form defines, and the iXBRL filing is built from them. What a note cannot hold goes in the förvaltningsberättelse (\`description\`, \`important_events\`). Say so before you propose a note.
 3. Answers the checks read (revisionsberättelse, deferred tax, dividend prudence and the like): \`gnubok_update_arsredovisning_compliance\`.
 4. Write no fact the user did not give you. Ask for each one.
 5. When validation is clean, show the user the document (\`gnubok_preview_arsredovisning\`, or the PDF link from \`gnubok_get_arsredovisning_files\`). Once they have read it, stage \`narrative_confirmed: true\` with \`gnubok_update_arsredovisning_compliance\`: their approval of that proposal is the confirmation. Confirm last: a later save of the texts withdraws it.

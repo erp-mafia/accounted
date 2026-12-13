@@ -11,6 +11,7 @@ import {
   parseBilloWebhook,
   readBilloConfigFromEnv,
 } from '../billo'
+import { SENDER_ELSEWHERE } from '../http'
 
 // Synthetic test data only: Kivra's sandbox test company number, a
 // personnummer from Skatteverket's published test list, and a phone number
@@ -199,6 +200,82 @@ describe('BilloSenderClient', () => {
     await expect(client.registerSender({ orgNumber: ORG, name: 'Testbolaget AB' })).resolves.toEqual({ status: 'active', tenantRef: 'tenant-1' })
     expect(String(calls[0]!.init.body)).toBe('grant_type=client_credentials&client_id=c&client_secret=s')
     expect(bodyOf(apiCalls()[0]!)).toEqual({ name: 'Testbolaget AB', company_id: [{ name: 'Testbolaget AB', orgnr: VAT }] })
+  })
+
+  describe('a company that is already a Billo sender through another service', () => {
+    const TENANT = `${HOSTS.sender}/v1/tenant`
+    const ACCESS = `${TENANT}/request_access`
+    const KEY = '00000000-0000-0000-0000-000000000001'
+    const conflict = () => json({ title: 'Conflict' }, { status: 409 })
+    const tokenCalls = () => calls.filter((c) => c.url === HOSTS.identity)
+    const client = () => new BilloSenderClient(HOSTS, { clientId: 'c', clientSecret: 's' })
+    const company = { orgNumber: ORG, name: 'Testbolaget AB' }
+
+    it('asks Billo for access to the existing sender instead of failing, and waits for the answer', async () => {
+      responder = (url) => (url === TENANT ? conflict() : json({ request_key: KEY, status: 'pending' }, { status: 201 }))
+      await expect(client().registerSender(company)).resolves.toEqual({ status: 'pending', requestRef: KEY })
+      const request = apiCalls().find((c) => c.url === ACCESS)!
+      expect(request.init.method).toBe('POST')
+      expect(bodyOf(request)).toEqual({ vat_number: VAT })
+    })
+
+    it('follows the request up with a token issued after it', async () => {
+      responder = (url) =>
+        url === TENANT
+          ? conflict()
+          : url === ACCESS
+            ? json({ request_key: KEY, status: 'PENDING' }, { status: 201 })
+            : json({ request_key: KEY, status: 'PENDING' })
+      const sender = client()
+      await sender.registerSender(company)
+      const before = tokenCalls().length
+      await expect(sender.checkSenderRequest(KEY)).resolves.toEqual({ status: 'pending', requestRef: KEY })
+      expect(tokenCalls()).toHaveLength(before + 1)
+    })
+
+    it('takes the existing tenant at once when Billo already approved the request', async () => {
+      responder = (url) => (url === TENANT ? conflict() : json({ request_key: KEY, status: 'APPROVED', tenant_key: 'tenant-other' }, { status: 201 }))
+      await expect(client().registerSender(company)).resolves.toEqual({ status: 'active', tenantRef: 'tenant-other' })
+    })
+
+    it.each([
+      ['PENDING', { status: 'pending', requestRef: KEY }],
+      ['PROCESSING', { status: 'pending', requestRef: KEY }],
+      ['ONHOLD', { status: 'pending', requestRef: KEY }],
+      ['APPROVED', { status: 'active', tenantRef: 'tenant-other' }],
+      ['approved', { status: 'active', tenantRef: 'tenant-other' }],
+      ['REJECTED', { status: 'rejected', requestRef: KEY }],
+    ])('reads the status %s of a request it follows up', async (status, outcome) => {
+      responder = () => json({ request_key: KEY, status, tenant_key: 'tenant-other' })
+      await expect(client().checkSenderRequest(KEY)).resolves.toEqual(outcome)
+      expect(apiCalls()[0]!.url).toBe(`${ACCESS}/${KEY}`)
+      expect(apiCalls()[0]!.init.method).toBe('GET')
+    })
+
+    it('sends as the approved tenant with a token issued after the approval', async () => {
+      responder = (url) =>
+        url.startsWith(ACCESS) ? json({ request_key: KEY, status: 'APPROVED', tenant_key: 'tenant-other' }) : json({ list: [VAT] })
+      const sender = client()
+      await sender.checkSenderRequest(KEY)
+      expect(tokenCalls()).toHaveLength(1)
+      await sender.isReachable('tenant-other', { kind: 'company', orgNumber: ORG })
+      expect(tokenCalls()).toHaveLength(2)
+    })
+
+    it('reports a refused access request as the standing conflict, not as a failure to retry', async () => {
+      responder = (url) => (url === TENANT ? conflict() : json({}, { status: 403 }))
+      await expect(client().registerSender(company)).rejects.toMatchObject({ kind: 'conflict', providerCode: SENDER_ELSEWHERE })
+    })
+
+    it.each([503, 429])('keeps an access request answered %i a failure worth retrying', async (status) => {
+      responder = (url) => (url === TENANT ? conflict() : json({}, { status }))
+      await expect(client().registerSender(company)).rejects.toMatchObject({ kind: status === 429 ? 'rate_limited' : 'unavailable' })
+    })
+
+    it('fails rather than record a request it could not follow up', async () => {
+      responder = (url) => (url === TENANT ? conflict() : json({ status: 'pending' }, { status: 201 }))
+      await expect(client().registerSender(company)).rejects.toMatchObject({ kind: 'unavailable' })
+    })
   })
 
   it('sends an invoice to a business by vat with the payment in context', async () => {

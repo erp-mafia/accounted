@@ -127,6 +127,7 @@ vi.mock('@/lib/bookkeeping/mapping-engine', () => ({
 
 vi.mock('@/lib/bookkeeping/counterparty-templates', () => ({
   upsertCounterpartyTemplate: vi.fn().mockResolvedValue(undefined),
+  paysLearnedInvoices: vi.fn().mockResolvedValue(false),
 }))
 
 vi.mock('@/lib/bookkeeping/cancel-orphaned-entry', () => ({

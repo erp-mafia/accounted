@@ -104,6 +104,7 @@ Creates a new employee for the company. Requires Idempotency-Key (UUID). Support
 - personnel_category defaults to tjansteman (72xx wage accounts). Set arbetare for kollektivanställda so their wages book on 7010, vacation pay on 7082 and the vacation liability change on 7090. Ignored for company_owner and board_member.
 - A worker reported to Fora every month (Avtalspension SAF-LO) needs fora_fok_id (FOK plus six digits, from Fora's Mina sidor) together with fora_fok_start_date; never on company_owner or board_member (400).
 - The response masks personnummer; never echo back the supplied value. Detail endpoint (deliberate drill-in) returns the full value.
+- regional_support (works only at a fast driftställe in a stödområde) counts the employee in the regionalt stöd avdrag, ruta 471 and 476, in runs calculated while the company has it on. Left out, the employee is not counted. Employee responses do not return it.
 - vaxa_stod_eligible never lowers the arbetsgivaravgifter: from redovisningsperiod 202601 (Lag 2025:1334) the AGI declares the full avgifter and the company applies to Skatteverket for the refund after filing. A salary run paid inside vaxa_stod_start..vaxa_stod_end (end optional; never past the 24th calendar month counted from the start month) notes the expected refund per employee and warns to apply.
 
 | Parameter | In | Type | Required | Notes |
@@ -158,7 +159,8 @@ Request body:
   workplace_street?: string,
   workplace_city?: string,
   workplace_several?: boolean,
-  arbetsstallenummer?: number
+  arbetsstallenummer?: number,
+  regional_support?: boolean
 }
 ```
 
@@ -383,6 +385,7 @@ Partial update of an employee. Only the fields supplied in the body are changed:
 - employee_number (anställningsnummer, 1 to 30 characters) is one per company whatever its case: a number another employee has, active or not, returns 409 EMPLOYEE_NUMBER_TAKEN with details.employee_id. null removes it.
 - An enskild firma cannot employ its owner or board: employment_type company_owner or board_member returns 400 VALIDATION_ERROR on employment_type (the owner takes eget uttag, not salary).
 - Changing employment_degree on a sammaloneregeln employee returns 400 EMPLOYEE_SAMMALONEREGELN_DEGREE_CHANGED (semesterlagen 16 § second paragraph points 3-4 then calculates holiday pay under procentregeln). Send vacation_rule: "procentregeln" in the same PATCH, or sammaloneregeln_kollektivavtal_confirmed: true when a central kollektivavtal keeps sammalöneregeln (2 a §); the confirmation is recorded in the audit trail. hours_per_week and workdays_per_week do not trigger it.
+- regional_support (works only at a fast driftställe in a stödområde) counts the employee in the regionalt stöd avdrag, ruta 471 and 476, in runs calculated while the company has it on. Employee responses do not return it.
 - vaxa_stod_eligible never lowers the arbetsgivaravgifter: from redovisningsperiod 202601 (Lag 2025:1334) the AGI declares the full avgifter and the company applies to Skatteverket for the refund after filing. A salary run paid inside vaxa_stod_start..vaxa_stod_end (end optional; never past the 24th calendar month counted from the start month) notes the expected refund per employee and warns to apply.
 
 | Parameter | In | Type | Required | Notes |
@@ -439,6 +442,7 @@ Request body:
   workplace_city?: string | null,
   workplace_several?: boolean,
   arbetsstallenummer?: number | null,
+  regional_support?: boolean,
   is_active?: boolean,
   sammaloneregeln_kollektivavtal_confirmed?: boolean
 }
@@ -557,7 +561,7 @@ Response `204`.
 **List absence days for an employee in a date range.**
 `scope:payroll:read · risk:low · idempotent`
 
-Returns per-day absence rows (sick, vab, parental, ...) between ?from and ?to (inclusive, max 92 days). No cursor pagination: the bounded range is the page. Optional ?type filter.
+Returns per-day absence rows (sick, vacation, vab, ...) between ?from and ?to (inclusive, max 92 days). No cursor pagination: the bounded range is the page. Optional ?type filter.
 
 **Use when:** You need an employee's registered absence: to reconcile with an external time-tracking system, to verify what the salary engine will derive, or to display a calendar.
 **Do not use for:** The derived pay impact (karensavdrag, sjuklön lines): that lives on the payslip detail after :calculate. Worked hours for hourly staff: GET /employees/{id}/worked-days. All employees, or only what changed: GET /salary/absence-days.
@@ -574,12 +578,12 @@ Returns per-day absence rows (sick, vab, parental, ...) between ?from and ?to (i
 | `id` | path | `string` | yes |  |
 | `from` | query | `string` | yes | YYYY-MM-DD. First day of the range (inclusive). Required. |
 | `to` | query | `string` | yes | YYYY-MM-DD. Last day of the range (inclusive), not before from. Required. |
-| `type` | query | `"sick" \| "vab" \| "parental" \| "pregnancy" \| "care_relative" \| "study" \| "unpaid_leave" \| "other_leave"` | no | Only days of this absence type. Default: every type. |
+| `type` | query | `"sick" \| "vacation" \| "vab" \| "parental" \| "pregnancy" \| "care_relative" \| "study" \| "unpaid_leave" \| "other_leave"` | no | Only days of this absence type. Default: every type. |
 
 Response `200`:
 ```ts
 {
-  data: { salary_absence_day_id: string, absence_date: string, absence_type: "sick" | "vab" | "parental" | "pregnancy" | "care_relative" | "study" | "unpaid_leave" | "other_leave", hours: number, notes: string | null, salary_run_employee_id: string | null, carried_to_run_id: string | null, created_at: string, updated_at: string }[],
+  data: { salary_absence_day_id: string, absence_date: string, absence_type: "sick" | "vacation" | "vab" | "parental" | "pregnancy" | "care_relative" | "study" | "unpaid_leave" | "other_leave", hours: number, notes: string | null, salary_run_employee_id: string | null, carried_to_run_id: string | null, created_at: string, updated_at: string }[],
   meta: {
     request_id: string,
     api_version: string,
@@ -621,7 +625,7 @@ Example response `200`:
 Expands [from, to] (max 92 days) to per-day rows and upserts them on the natural key (employee, date, type). Weekends are skipped unless include_weekends=true. Single day = from == to. Idempotent by construction: replaying the same PUT converges on the same rows.
 
 **Use when:** "Anna was sick 3-7 March": one call registers the whole event. Also for pre-cutover history backfill when migrating from another payroll system (any past date is legal; imported sick days feed the karensavdrag lookback).
-**Do not use for:** Vacation day REQUESTS/approval workflows (out of scope). Editing hours on one existing day inside a range: PUT the single day (from == to) with the new hours.
+**Do not use for:** Asking an employer to approve leave: these rows are registered at once. Vacation from the saved, unpaid or advance pool, or without dates: that is a vacation line on the payslip. Editing hours on one existing day inside a range: PUT the single day (from == to) with the new hours.
 
 **Pitfalls:**
 - Weekends are skipped by default: pass include_weekends=true for schedules that span them.
@@ -630,6 +634,7 @@ Expands [from, to] (max 92 days) to per-day rows and upserts them on the natural
 - Days a salary run that is already calculated (review), approved, paid or booked has read are locked: 409 SALARY_REGISTER_DATES_LOCKED_BY_RUN naming the run (details.salary_run_id, details.status, details.locked_dates, details.reason), nothing written, dry runs included. A run is read through its avvikelseperiod (deviation_period_start..deviation_period_end, NULL = the pay month). Draft runs never lock. Run in review or approved, neither paid nor declared: revert it to draft (POST /salary-runs/{id}/revert, after :unapprove for an approved run) and register the days.
 - A day not registered yet on a date a paid, booked or declared run read is a late day (details.reason late_day_needs_later_run): register it on its real date with carried_to_run_id = the next ordinary run that is neither paid nor declared (details.later_salary_run), a draft with the employee on it, paying the employee the same way (monthly or hourly) as the day's own period. That run deducts it, shows the dates on the payslip and reports the frånvarouppgift in its own AGI, the period whose pay the absence reduces (Skatteverket, Teknisk beskrivning 1.1.18.2, 5.6 and 9.3). Do not correct the paid run for it. A correction draft takes late absence only when named, while its period's AGI is not at Skatteverket and the paid run carried a deduction typed by hand for the employee, which the days replace. A wrong carried_to_run_id returns 409 SALARY_REGISTER_LATE_DAY_REFUSED with details.reason.
 - A day already registered that a paid or declared run read (details.reason read_by_settled_run) is part of what was paid and is not rewritten: settle a difference with a payslip line on the next run.
+- absence_type vacation: the calculation puts the days on the payslip as a vacation line (calculation_source vacation_pay) from this year's paid days (unpaid under vacation_rule semesterersattning, whose vacation pay is already in every salary), priced by the employee's vacation rule. Weekends and public holidays are no vacation days (Semesterlagen 3 a §), and a whole week off counts as the employee's own work week; for staff who work fewer than five days a week, register only days they would have worked. Vacation is whole days: hours_per_day below one scheduled day is 400 ABSENCE_VACATION_WHOLE_DAYS, so omit it. More days than the paid days left are still paid, with a warning on :calculate. Do not also add a vacation line for the same days. On a run with external_pay_lines nothing is derived: send the vacation line.
 - Registering absence does not recompute a draft salary run: call POST /salary-runs/{id}/calculate afterwards.
 
 | Parameter | In | Type | Required | Notes |
@@ -643,7 +648,7 @@ Request body:
 {
   from: string,
   to: string,
-  absence_type: "sick" | "vab" | "parental" | "pregnancy" | "care_relative" | "study" | "unpaid_leave" | "other_leave",
+  absence_type: "sick" | "vacation" | "vab" | "parental" | "pregnancy" | "care_relative" | "study" | "unpaid_leave" | "other_leave",
   hours_per_day?: number,
   notes?: string,
   include_weekends?: boolean,
@@ -665,7 +670,7 @@ Response `200`:
 {
   data: {
     count: number,
-    days: { salary_absence_day_id?: string, absence_date: string, absence_type: "sick" | "vab" | "parental" | "pregnancy" | "care_relative" | "study" | "unpaid_leave" | "other_leave", hours: number, notes?: string | null, salary_run_employee_id?: string | null, carried_to_run_id?: string | null, created_at?: string, updated_at?: string }[]
+    days: { salary_absence_day_id?: string, absence_date: string, absence_type: "sick" | "vacation" | "vab" | "parental" | "pregnancy" | "care_relative" | "study" | "unpaid_leave" | "other_leave", hours: number, notes?: string | null, salary_run_employee_id?: string | null, carried_to_run_id?: string | null, created_at?: string, updated_at?: string }[]
   },
   meta: {
     request_id: string,
@@ -722,7 +727,7 @@ Deletes per-day absence rows between ?from and ?to (inclusive), optionally filte
 | `id` | path | `string` | yes |  |
 | `from` | query | `string` | yes | YYYY-MM-DD. First day of the range (inclusive). Required. |
 | `to` | query | `string` | yes | YYYY-MM-DD. Last day of the range (inclusive), not before from. Required. |
-| `type` | query | `"sick" \| "vab" \| "parental" \| "pregnancy" \| "care_relative" \| "study" \| "unpaid_leave" \| "other_leave"` | no | Only days of this absence type. Default: every type. |
+| `type` | query | `"sick" \| "vacation" \| "vab" \| "parental" \| "pregnancy" \| "care_relative" \| "study" \| "unpaid_leave" \| "other_leave"` | no | Only days of this absence type. Default: every type. |
 | `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
 
 Response `200`:
@@ -2301,7 +2306,7 @@ Returns per-day absence rows (sick, vab, parental, ...) for all employees, each 
 |---|---|---|---|---|
 | `companyId` | path | `string` | yes |  |
 | `employee_id` | query | `string` | no | Only this employee's days. Default: every employee's. |
-| `type` | query | `"sick" \| "vab" \| "parental" \| "pregnancy" \| "care_relative" \| "study" \| "unpaid_leave" \| "other_leave"` | no | Only days of this absence type. Default: every type. |
+| `type` | query | `"sick" \| "vacation" \| "vab" \| "parental" \| "pregnancy" \| "care_relative" \| "study" \| "unpaid_leave" \| "other_leave"` | no | Only days of this absence type. Default: every type. |
 | `from` | query | `string` | no | YYYY-MM-DD. Only days on or after this date. |
 | `to` | query | `string` | no | YYYY-MM-DD. Only days on or before this date. |
 | `cursor` | query | `string` | no | Opaque cursor from the previous page's meta.next_cursor. Omit for the first page. |
@@ -2311,7 +2316,7 @@ Returns per-day absence rows (sick, vab, parental, ...) for all employees, each 
 Response `200`:
 ```ts
 {
-  data: { salary_absence_day_id: string, absence_date: string, absence_type: "sick" | "vab" | "parental" | "pregnancy" | "care_relative" | "study" | "unpaid_leave" | "other_leave", hours: number, notes: string | null, salary_run_employee_id: string | null, carried_to_run_id: string | null, created_at: string, updated_at: string, employee_id: string }[],
+  data: { salary_absence_day_id: string, absence_date: string, absence_type: "sick" | "vacation" | "vab" | "parental" | "pregnancy" | "care_relative" | "study" | "unpaid_leave" | "other_leave", hours: number, notes: string | null, salary_run_employee_id: string | null, carried_to_run_id: string | null, created_at: string, updated_at: string, employee_id: string }[],
   meta: {
     request_id: string,
     api_version: string,

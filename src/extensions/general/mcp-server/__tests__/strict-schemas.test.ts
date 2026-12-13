@@ -70,6 +70,8 @@ describe('MCP tool inputSchema strictness', () => {
     const allowedNonTenantWrites = new Set([
       'gnubok_audit_package',
       'gnubok_feedback',
+      // Mails the connection's own user and writes no row (email-summary-tool.ts).
+      'gnubok_email_summary',
       // Stages INNER write tools per company: the tenant write scope that the
       // role guard classifies is the inner tool's, checked per company inside
       // the tool (assertMcpCompanyWriteAccess with the inner scope). The outer

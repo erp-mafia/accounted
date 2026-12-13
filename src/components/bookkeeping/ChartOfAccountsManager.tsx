@@ -674,7 +674,12 @@ export default function ChartOfAccountsManager() {
           value={view}
           onChange={switchView}
           options={[
-            { value: 'my-accounts', label: t('tab_my_accounts'), count: accounts.length },
+            // Not known until the accounts are read: a 0 then would be a claim.
+            {
+              value: 'my-accounts',
+              label: t('tab_my_accounts'),
+              count: loading || (loadFailed && accounts.length === 0) ? undefined : accounts.length,
+            },
             { value: 'bas-catalog', label: t('tab_bas_catalog') },
           ]}
         />

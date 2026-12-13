@@ -143,6 +143,10 @@ Vissa indata avgör vart pengar går: en leverantörs eller anställds bankuppgi
 
 Varje post är en egenskap i indata, eller en punktad sökväg till en inbäddad egenskap; ett markerat objekt omfattar allt i det. Markeringen finns på verktyget i \`tools/list\` och i \`accounted_search_tools\` med \`detail: "full"\`, som också når verktygen som \`tools/list\` utelämnar (\`accounted_update_supplier\`, \`accounted_prepare_payments\` med flera, som förbereds via \`accounted_stage_tool\`). \`requires_approval\` bredvid säger om skrivningen väntar på ett godkännande. Läs markeringarna när en session börjar i stället för att hålla en egen lista: ett verktyg som får sådan indata namnger den i markeringen från den release som lägger till den, så en ändrad definition är signalen.
 
+## Få en rutins sammanfattning på mejl
+
+En schemalagd rutin visar sitt resultat i Claude. Vill du ha det på mejl också, skriv det i rutinen: *"Mejla mig sammanfattningen genom Accounted när du är klar."* Mejlet går till adressen du loggar in i Accounted med, vilken mejltjänst du än har, och aldrig till någon annan. Högst tio per bolag och dygn skickas.
+
 ## Testa med de här frågorna
 
 Alla tre är rena läsningar och säkra att köra mot ditt riktiga bolag (med en \`gnubok_sk_test_*\`-nyckel kan inget bokföras alls). De går igenom hela läsvägen utan att boka något.

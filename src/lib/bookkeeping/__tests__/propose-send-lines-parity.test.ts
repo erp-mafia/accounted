@@ -121,6 +121,23 @@ describe('proposeSendLines proposes what the server books', () => {
     expect(accounts(proposed)).toEqual(['1510', '3041', '2611'])
   })
 
+  it('an invoice imported at its rounded total shows the 3740 row the issue books', async () => {
+    // Rows 8 862 + 2 215,50 moms = 11 077,50 under a total of 11 078.
+    const inv = invoice({
+      total: 11078,
+      subtotal: 8862.5,
+      vat_amount: 2215.5,
+      items: [item({ unit_price: 8862, line_total: 8862, vat_amount: 2215.5 })],
+    })
+    const proposed = await expectParity(inv)
+    expect(proposed.map((l) => [l.account_number, l.debit_amount, l.credit_amount])).toEqual([
+      ['1510', '11078', ''],
+      ['3001', '', '8862'],
+      ['2611', '', '2215.5'],
+      ['3740', '', '0.5'],
+    ])
+  })
+
   it('goods delivered to another EU country book 3108, not 3308 (#2906)', async () => {
     const inv = invoice({
       vat_treatment: 'reverse_charge',

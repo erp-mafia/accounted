@@ -491,17 +491,23 @@ describe('submitProviderToken', () => {
     ).rejects.toBeInstanceOf(ProviderTokenInvalidError)
   })
 
-  it('maps a 403 "out of allowed scope" from the BL probe to integration-not-activated (live-verified body) and stores nothing', async () => {
+  it.each([
+    [
+      'a 403 "out of allowed scope"',
+      403,
+      // Verbatim shape of BL's answer for a real customer key (2026-09-05).
+      '{"headers":{},"body":{"status":"FORBIDDEN","message":"Calls to details:READ is out of allowed scope for service provider Arcim "},"statusCode":"FORBIDDEN","statusCodeValue":403}',
+    ],
+    [
+      'a 500 "scope is null"',
+      500,
+      // The same shape around BL's words for a key Lundify's activation had
+      // just handed back (2026-12-12).
+      '{"headers":{},"body":{"status":"INTERNAL_SERVER_ERROR","message":"Cannot invoke \\"blaapi.local.domain.ServiceScope.getServiceName()\\" because \\"scope\\" is null"},"statusCode":"INTERNAL_SERVER_ERROR","statusCodeValue":500}',
+    ],
+  ])('maps %s from the BL probe to connection-refused and stores nothing', async (_answer, status, body) => {
     mock.enqueue({ data: [{ id: 'consent-1' }] })
-    // Verbatim shape of BL's answer for a real customer key whose company
-    // never activated the integration (2026-09-05).
-    mockBlGet.mockRejectedValueOnce(
-      new BjornLundenApiError(
-        'Björn Lunden API error: 403 Forbidden',
-        403,
-        '{"headers":{},"body":{"status":"FORBIDDEN","message":"Calls to details:READ is out of allowed scope for service provider Arcim "},"statusCode":"FORBIDDEN","statusCodeValue":403}',
-      ),
-    )
+    mockBlGet.mockRejectedValueOnce(new BjornLundenApiError(`Björn Lunden API error: ${status}`, status, body))
 
     const err: unknown = await submitProviderToken(
       'consent-1',
@@ -512,7 +518,7 @@ describe('submitProviderToken', () => {
     ).catch((e: unknown) => e)
 
     expect(err).toBeInstanceOf(ProviderTokenInvalidError)
-    expect((err as ProviderTokenInvalidError).kind).toBe('integration-not-activated')
+    expect((err as ProviderTokenInvalidError).kind).toBe('connection-refused')
     expect(tablesTouched()).not.toContain('provider_consent_tokens')
   })
 

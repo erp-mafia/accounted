@@ -10,8 +10,9 @@ import type { OperationOutcome } from '@/lib/operations/types'
 // DOC_UPLOAD_PERIOD_LOCKED's). The v1 door and the thrown door (MCP tools)
 // are pinned here; the dashboard door in session-failure-response.test.ts and
 // the approval of a staged operation in pending-operations/executors.test.ts.
-// A thrown failure carries the Swedish and the next step: its message_en is
-// the thrown text, as for every refusal thrown in Swedish.
+// Each carries both sentences and the next step. A failure thrown with the
+// Swedish alone answers it as message_en too, as every refusal thrown in
+// Swedish does.
 
 type Failure = Extract<OperationOutcome<unknown>, { ok: false }>
 
@@ -55,7 +56,7 @@ describe('v1OutcomeResponse', () => {
 })
 
 describe('throwOutcomeFailure', () => {
-  it('hands an agent the outcome\'s next step, not the registry\'s for the code', () => {
+  it('hands an agent the outcome\'s own sentences and next step, not the registry\'s for the code', () => {
     let thrown: unknown
     try {
       throwOutcomeFailure(lockedYear)
@@ -66,7 +67,14 @@ describe('throwOutcomeFailure', () => {
     const structured = getStructuredError(thrown)
     expect(structured.code).toBe('PERIOD_LOCKED')
     expect(structured.message_sv).toBe(answer.message_sv)
+    expect(structured.message_en).toBe(answer.message_en)
     expect(structured.remediation).toEqual(answer.remediation)
+  })
+
+  it('never answers an English sentence without the Swedish it belongs to', () => {
+    const structured = getStructuredError(new OperationError('PERIOD_LOCKED', { messageEn: answer.message_en }))
+    expect(structured.message_sv).toBe(registry.message_sv)
+    expect(structured.message_en).not.toBe(answer.message_en)
   })
 
   it('leaves the registry\'s next step for an outcome that brings none', () => {

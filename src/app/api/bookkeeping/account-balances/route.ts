@@ -6,7 +6,10 @@ import { getOpeningBalances } from '@/lib/reports/opening-balances'
 
 /**
  * Per-account saldo as of a date. Used by the journal-entry form to show
- * each account's balance before the draft entry is posted.
+ * each account's balance before the draft entry is posted, on the voucher's
+ * own date: a date after today inside a fiscal year is answered like any
+ * other (posted verifikat through that date), and a date no fiscal year
+ * holds answers `balance: null` for each account.
  *
  * Mirrors the trial-balance model:
  *   - Balance-sheet accounts (class 1-2): IB + period activity through as_of.
@@ -46,10 +49,12 @@ export const GET = withRouteContext('bookkeeping.account_balances', async (reque
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 
-  // No period anchor → no meaningful IB, return zeros so the UI degrades cleanly.
+  // No fiscal year holds the date: no ingående balans to start from, so no
+  // balance. Never 0: a 0 beside an account reads as an empty account to the
+  // person about to book against it.
   if (!period) {
     return NextResponse.json({
-      data: accounts.map((account_number) => ({ account_number, balance: 0 })),
+      data: accounts.map((account_number) => ({ account_number, balance: null })),
     })
   }
 

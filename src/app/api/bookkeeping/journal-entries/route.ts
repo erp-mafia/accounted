@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { withAllLines } from '@/lib/bookkeeping/entry-lines'
 import { bookkeepingErrorResponse } from '@/lib/bookkeeping/errors'
 import { manualVoucherBusinessEvent } from '@/lib/bookkeeping/ledger-business-events'
 import { linkBasisColumns } from '@/lib/links/stamp'
@@ -198,8 +199,10 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
       return {}
     }
   }
-  const listResponse = async (data: unknown[] | null, count: number | null) => {
-    if (!data || data.length === 0) return NextResponse.json({ data, count })
+  const listResponse = async (rows: unknown[] | null, count: number | null) => {
+    if (!rows || rows.length === 0) return NextResponse.json({ data: rows, count })
+    // The correction dialog starts from a row's lines, so a large verifikat's are completed here.
+    const data = await Promise.all(rows.map((row) => withAllLines(supabase, row as { id: string; lines?: unknown[] })))
     const [reversedBy, counts, k3Transition] = await Promise.all([reversedByOf(data), countsOf(data), k3TransitionOf(data)])
     return NextResponse.json({ data, count, ...reversedBy, ...counts, ...k3Transition })
   }

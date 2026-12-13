@@ -339,6 +339,24 @@ describe('booking a foreign-currency underlag', () => {
     expect(bookDirectFxRefusal(EUR_100, { amount: -9.5, amount_sek: -100, currency: 'USD' }, COST_AND_BANK)).toBeNull()
   })
 
+  it('does not take the omvänd moms of the kronor for the document total', () => {
+    // 100 EUR, 1 100 kr split on two accounts: 25 % of the 400 kr row is 100.
+    const split = [
+      line('5420', 400, 0),
+      line('2645', 100, 0),
+      line('2614', 0, 100),
+      line('6540', 700, 0),
+      line('2645', 175, 0),
+      line('2614', 0, 175),
+      line('1930', 0, 1100),
+    ]
+    expect(bookDirectFxRefusal(EUR_100, null, split)).toBeNull()
+    expect(bookDirectFxRefusal(EUR_100, SEK_ROW, split)).toBeNull()
+    // The face amount booked as kronor is refused with its moms beside it too.
+    const face = [line('5420', 100, 0), line('2645', 25, 0), line('2614', 0, 25), line('1930', 0, 100)]
+    expect(bookDirectFxRefusal(EUR_100, null, face)).toBe('face_amount')
+  })
+
   it('compares to the öre, on either side, whatever the sign of the document total', () => {
     const lines = (amount: number) => [line('6540', amount, 0), line('2893', 0, amount)]
     expect(bookDirectFxRefusal(receipt({ total: 100.004, currency: 'EUR' }), null, lines(100))).toBe('face_amount')

@@ -54,6 +54,9 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     },
     salary_runs: { table: 'salary_runs', kind: 'one', localKey: 'salary_run_id', foreignKey: 'id' },
   },
+  salary_runs: {
+    salary_run_employees: { table: 'salary_run_employees', kind: 'many', localKey: 'id', foreignKey: 'salary_run_id' },
+  },
   salary_line_items: {
     salary_run_employees: {
       table: 'salary_run_employees',

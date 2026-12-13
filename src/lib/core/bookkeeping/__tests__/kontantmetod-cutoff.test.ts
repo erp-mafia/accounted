@@ -95,6 +95,8 @@ const payable = (over: Partial<CutoffPayable> = {}): CutoffPayable => ({
 /** The per-invoice lists of a collection with nothing in them. */
 const PER_INVOICE_EMPTY = {
   rowlessSupplierInvoices: [],
+  uncarriable: [],
+  overpaid: [],
   carries: [],
   rotPartialManual: [],
   rotPartialManualInvoices: [],
@@ -1582,6 +1584,36 @@ describe('buildKontantmetodCarryLines (årsomföring per invoice)', () => {
     expect(shape(lines)).toEqual([['1510', 0, 999.75], ['1930', 1000, 0], ['3740', 0, 0.25]])
   })
 
+  it('carries an invoice imported at its rounded total as it states it, its öre on 3740', () => {
+    // Rows 8 862 + 2 215,50 moms = 11 077,50 under a total of 11 078.
+    const doc = customerDoc({}, {
+      subtotal: 8862.5, vat_amount: 2215.5, total: 11078, remaining_amount: 11078,
+      items: [customerItem({ unit_price: 8862, line_total: 8862, vat_amount: 2215.5 })],
+    })
+    const whole = buildKontantmetodCarryPlan(doc, 'aktiebolag')
+    expect(shape(whole.lines)).toEqual([['1510', 11078, 0], ['2611', 0, 2215.5], ['3001', 0, 8862], ['3740', 0, 0.5]])
+    // Half of it open: half of every row, the moms and the öre included.
+    const half = buildKontantmetodCarryPlan({ ...doc, outstandingOwn: 5539 } as never, 'aktiebolag')
+    expect(shape(half.lines)).toEqual([['1510', 5539, 0], ['2611', 0, 1107.75], ['3001', 0, 4431], ['3740', 0, 0.25]])
+    // Paid after period end, before the cut-off posts: the carry holds the
+    // sale with its öre, so the payment only clears 1510.
+    const corrected = (bank: number, ...bankOre: ReturnType<typeof dr>[]) =>
+      shape(buildPaidBeforePostingCorrectionLines({
+        side: 'customer',
+        reference: 'F-1',
+        carryLines: whole.lines.map((l) => ({ ...l, currency: l.currency ?? null })) as never,
+        cashLines: [dr('1930', bank), cr('3001', 8862), cr('2611', 2215.5), cr('3740', 0.5), ...bankOre],
+        paymentAmount: 11078,
+      }))
+    expect(corrected(11078)).toEqual([['1510', 0, 11078], ['1930', 11078, 0]])
+    // A bank row öre off the total has a 3740 line of its own in the cash
+    // verifikat. Only that one is the payment's, and it stays.
+    expect(corrected(11077.5, dr('3740', 0.5))).toEqual([['1510', 0, 11078], ['1930', 11077.5, 0], ['3740', 0.5, 0]])
+    expect(corrected(11078.4, cr('3740', 0.4))).toEqual([['1510', 0, 11078], ['1930', 11078.4, 0], ['3740', 0, 0.4]])
+    // Öre the cash verifikat never booked are no rounding: by hand.
+    expect(() => corrected(11077.5)).toThrow(/stämmer inte/)
+  })
+
   it('keeps the currency metadata on 1510 for a foreign invoice', () => {
     // EUR 100 + 25 at 11.00: moms locked at the invoice rate.
     const doc = customerDoc({ outstandingOwn: 125, customerShareOwn: 125 }, {
@@ -1828,6 +1860,140 @@ describe('collectKontantmetodCutoff: per-invoice årsomföring', () => {
     const result = await collectPerInvoice(tables)
     expect(result.rowlessSupplierInvoices).toEqual([])
     expect(result.carries.filter((c) => c.side === 'supplier')).toEqual([])
+  })
+
+  // What was paid beyond the share is the counterparty's to give back and was
+  // booked at the payment. Carrying it would book the invoice's cost and moms
+  // (or its sale) a second time, the wrong way round.
+  describe('paid beyond its share on period end', () => {
+    const supplierPayment = (over: TRow = {}): TRow => ({
+      id: 'sp-1', company_id: 'co-1', supplier_invoice_id: 'si-1', amount: 500,
+      payment_date: '2026-12-01', journal_entry_id: 'je-scash', ...over,
+    })
+    const supplierTables = (payments: TRow[], invoice: TRow = {}) => {
+      const tables = cashTables({ invoices: [], supplier_invoice_payments: payments })
+      tables.supplier_invoices![0] = {
+        ...tables.supplier_invoices![0], status: 'paid', remaining_amount: 0, ...invoice,
+      }
+      return tables
+    }
+
+    // Paid once for real. A verifikat that was deleted before #2821 left its
+    // payment row behind, and paying the invoice again wrote a second one.
+    it('never carries a supplier invoice whose payment rows add up to twice its total', async () => {
+      const tables = supplierTables([
+        supplierPayment({ id: 'sp-left', payment_date: '2026-11-28', journal_entry_id: null }),
+        supplierPayment(),
+      ])
+      const result = await collectPerInvoice(tables)
+      expect(result.carries).toEqual([])
+      expect(result.overpaid).toEqual(['L-1'])
+      // A legacy cut-off is judged against what it booked: its figures stay.
+      const legacy = await collectPerInvoice(tables, { mode: 'legacy' })
+      expect(legacy.payables).toEqual([expect.objectContaining({ id: 'si-1', outstanding: -500, vat: -100 })])
+      expect(legacy.overpaid).toEqual([])
+    })
+
+    it('never carries one in a foreign currency, or a kreditfaktura repaid twice', async () => {
+      const foreign = await collectPerInvoice(supplierTables(
+        [supplierPayment({ amount: 4.41 }), supplierPayment({ id: 'sp-2', amount: 4.41 })],
+        { currency: 'USD', exchange_rate: 9.5, subtotal: 4.41, vat_amount: 0, total: 4.41 },
+      ))
+      expect(foreign.carries).toEqual([])
+      expect(foreign.overpaid).toEqual(['L-1'])
+
+      const credit = await collectPerInvoice(supplierTables(
+        [supplierPayment(), supplierPayment({ id: 'sp-2' })],
+        { status: 'credited', is_credit_note: true, supplier_invoice_number: null },
+      ))
+      expect(credit.carries).toEqual([])
+      expect(credit.overpaid).toEqual(['ankomstnr 7'])
+    })
+
+    it('names a customer invoice paid beyond its share the same way', async () => {
+      const tables = cashTables({
+        supplier_invoices: [],
+        invoice_payments: [
+          { id: 'p-1', company_id: 'co-1', invoice_id: 'inv-1', amount: 1250, payment_date: '2026-12-01', journal_entry_id: 'je-cash' },
+          { id: 'p-2', company_id: 'co-1', invoice_id: 'inv-1', amount: 1250, payment_date: '2026-12-08', journal_entry_id: 'je-cash-2' },
+        ],
+      })
+      tables.invoices![0] = { ...tables.invoices![0], status: 'paid', paid_amount: 2500, remaining_amount: 0 }
+      const result = await collectPerInvoice(tables)
+      expect(result.carries).toEqual([])
+      expect(result.overpaid).toEqual(['F-1'])
+    })
+
+    // customerOutstandingAsOf floors a ROT/RUT invoice at zero (#2248): paid
+    // beyond the customer share it is settled, and Skatteverket's share takes
+    // its own path (findDeductionShareCarries).
+    it('takes a ROT invoice paid beyond the customer share as settled, and names nothing', async () => {
+      const tables = cashTables({
+        supplier_invoices: [],
+        invoices: [{
+          ...cashTables().invoices![0], subtotal: 10000, total: 12500, vat_amount: 2500,
+          deduction_total: 3750, paid_amount: 9750, remaining_amount: 0, status: 'paid',
+        }],
+        invoice_payments: [{ id: 'p-1', company_id: 'co-1', invoice_id: 'inv-1', amount: 9750, payment_date: '2026-12-01', journal_entry_id: 'je-cash' }],
+      })
+      const result = await collectPerInvoice(tables)
+      expect(result.carries).toEqual([])
+      expect(result.overpaid).toEqual([])
+      expect(result.rotPartialManual).toEqual([])
+    })
+
+    it('says nothing of an invoice paid in whole kronor: the öre is booked at the payment', async () => {
+      const result = await collectPerInvoice({
+        ...supplierTables([supplierPayment({ amount: 479 })], { subtotal: 383, vat_amount: 95.75, total: 478.75 }),
+        invoices: [{
+          ...cashTables().invoices![0], status: 'paid', subtotal: 999.6, vat_amount: 249.9, total: 1249.5,
+          paid_amount: 1250, remaining_amount: 0,
+        }],
+        invoice_payments: [{ id: 'p-1', company_id: 'co-1', invoice_id: 'inv-1', amount: 1250, payment_date: '2026-12-01', journal_entry_id: 'je-cash' }],
+      })
+      expect(result.carries).toEqual([])
+      expect(result.overpaid).toEqual([])
+    })
+
+    // #4739: a credit keyed in as an invoice is stored below zero throughout,
+    // payment rows included. Open, it is a claim on the supplier, never an
+    // invoice that was paid too much.
+    // A legacy cut-off is judged against what it booked, and it was built
+    // reading such an invoice as one above zero.
+    it('keeps the legacy figures of a supplier invoice below zero', async () => {
+      const tables = supplierTables([], {
+        status: 'paid', subtotal: -400, vat_amount: -100, total: -500, remaining_amount: 0, paid_at: '2027-01-10T10:00:00Z',
+        items: [supplierItem({ unit_price: -400, line_total: -400, vat_amount: -100 })],
+      })
+      const legacy = await collectPerInvoice(tables, { mode: 'legacy' })
+      expect(legacy.payables).toEqual([expect.objectContaining({ id: 'si-1', outstanding: 500, vat: 100 })])
+      const perInvoice = await collectPerInvoice(tables)
+      expect(perInvoice.carries).toEqual([expect.objectContaining({ side: 'supplier', totalOwn: -500, outstandingOwn: -500 })])
+    })
+
+    it('still carries a supplier invoice below zero that is open, and not one that was settled', async () => {
+      const belowZero = {
+        status: 'registered', subtotal: -400, vat_amount: -100, total: -500, remaining_amount: -500,
+        items: [supplierItem({ unit_price: -400, line_total: -400, vat_amount: -100 })],
+      }
+      const open = await collectPerInvoice(supplierTables([], belowZero))
+      expect(open.carries).toEqual([expect.objectContaining({ side: 'supplier', totalOwn: -500, outstandingOwn: -500 })])
+      expect(open.overpaid).toEqual([])
+      expect(open.undatedSettlements).toEqual([])
+      const plan = buildKontantmetodCarryPlan(open.carries[0]!, 'aktiebolag')
+      expect(plan.mode).toBe('full')
+      expect(['2440', '6110', '2641'].map((account) => lineOn(plan.lines, account))).toEqual([500, -400, -100])
+
+      const part = await collectPerInvoice(supplierTables([supplierPayment({ amount: -200 })], { ...belowZero, remaining_amount: -300 }))
+      const partPlan = buildKontantmetodCarryPlan(part.carries[0]!, 'aktiebolag')
+      expect(['2440', '6110', '2641'].map((account) => lineOn(partPlan.lines, account))).toEqual([300, -240, -60])
+
+      const settled = await collectPerInvoice(supplierTables(
+        [supplierPayment({ amount: -500 })], { ...belowZero, status: 'paid', remaining_amount: 0 },
+      ))
+      expect(settled.carries).toEqual([])
+      expect(settled.overpaid).toEqual([])
+    })
   })
 
   it('skips a credit note and its original that net to nothing, keeps a partial credit', async () => {
@@ -2224,6 +2390,159 @@ describe('assessKontantmetodCutoff', () => {
     expect(result.collection.rowlessSupplierInvoices).toEqual(['L-1'])
     expect(result.plans.map((p) => p.invoiceId)).toEqual(['inv-1'])
     expect(result.complete).toBe(false)
+  })
+
+  // One invoice whose own data cannot be carried used to throw, and the year
+  // end and the VAT report then said only that the check could not run, for
+  // the whole company.
+  describe('an invoice whose carry cannot be built', () => {
+    const assess = (tables: Record<string, TRow[]>) => assessKontantmetodCutoff(
+      makeTableSupabase(tables) as never, 'co-1', period, null, 'aktiebolag',
+    )
+    const planned = (result: Awaited<ReturnType<typeof assess>>) => result.plans.map((p) => p.invoiceId)
+    /** cashTables with a second supplier invoice, L-2. */
+    const withSupplier = (over: TRow) => {
+      const tables = cashTables()
+      tables.supplier_invoices!.push({
+        ...tables.supplier_invoices![0], id: 'si-2', supplier_invoice_number: 'L-2', arrival_number: 8, ...over,
+      })
+      return tables
+    }
+
+    // Until #3181 an import stored the source voucher's payable row among the
+    // invoice's rows. The carry writes 2440 itself, so the row would book the
+    // skuld twice and name no cost.
+    it.each(['2440', '2441'])('names a supplier invoice with a row on %s and plans the others', async (account) => {
+      const rows = {
+        'only the payable row': [supplierItem({ account_number: account, line_total: 500, vat_rate: 0, vat_amount: 0 })],
+        'the payable row beside the cost': [
+          supplierItem({ account_number: '6110', line_total: 500, vat_rate: 0, vat_amount: 0 }),
+          supplierItem({ id: 'si-item-2', sort_order: 1, account_number: account, line_total: -500, vat_rate: 0, vat_amount: 0 }),
+        ],
+      }
+      for (const [shape, items] of Object.entries(rows)) {
+        const result = await assess(withSupplier({ subtotal: 500, vat_amount: 0, items }))
+        expect(planned(result), shape).toEqual(['inv-1', 'si-1'])
+        expect(result.collection.uncarriable, shape).toEqual([{
+          side: 'supplier', invoiceId: 'si-2', reference: 'L-2', reason: expect.stringContaining(account),
+        }])
+        expect(result.complete, shape).toBe(false)
+      }
+    })
+
+    it('stays incomplete while such an invoice is all that is left', async () => {
+      const tables = withSupplier({
+        subtotal: 500, vat_amount: 0,
+        items: [supplierItem({ account_number: '2440', line_total: 500, vat_rate: 0, vat_amount: 0 })],
+      })
+      const result = await assess({ ...tables, invoices: [], supplier_invoices: [tables.supplier_invoices![1]!] })
+      expect(result.plans).toEqual([])
+      expect(result.collection.uncarriable.map((i) => i.reference)).toEqual(['L-2'])
+      expect(result.complete).toBe(false)
+    })
+
+    it('names a customer invoice whose moms is not the moms of its rows, and plans the others', async () => {
+      const tables = cashTables()
+      tables.invoices!.push({
+        ...tables.invoices![0], id: 'inv-2', invoice_number: 'F-2', vat_amount: 250.01, total: 1250.01, remaining_amount: 1250.01,
+      })
+      const result = await assess(tables)
+      expect(planned(result)).toEqual(['inv-1', 'si-1'])
+      expect(result.collection.uncarriable).toEqual([
+        { side: 'customer', invoiceId: 'inv-2', reference: 'F-2', reason: expect.stringMatching(/raderna/) },
+      ])
+      expect(result.complete).toBe(false)
+    })
+
+    // Rows that are not the invoice: the carry would book another skuld on
+    // 2440 than the one the payment clears next year.
+    it('names a supplier invoice whose rows are not its amount or are on the other side, and carries one within the rounding', async () => {
+      const off = await assess(withSupplier({ total: 501.01, remaining_amount: 501.01 }))
+      expect(planned(off)).toEqual(['inv-1', 'si-1'])
+      expect(off.collection.uncarriable).toEqual([
+        { side: 'supplier', invoiceId: 'si-2', reference: 'L-2', reason: expect.stringMatching(/raderna/) },
+      ])
+
+      // A 500 kr skuld by its header, a 500 kr claim by its rows.
+      const turned = await assess(withSupplier({
+        items: [supplierItem({ unit_price: -400, line_total: -400, vat_amount: -100 })],
+      }))
+      expect(planned(turned)).toEqual(['inv-1', 'si-1'])
+      expect(turned.collection.uncarriable.map((i) => i.reference)).toEqual(['L-2'])
+      // The same on 50 öre, where the wrong side is within the rounding.
+      const tiny = await assess(withSupplier({
+        subtotal: 0.5, vat_amount: 0, total: 0.5, remaining_amount: 0.5,
+        items: [supplierItem({ unit_price: -0.5, line_total: -0.5, vat_rate: 0, vat_amount: 0 })],
+      }))
+      expect(tiny.collection.uncarriable.map((i) => i.reference)).toEqual(['L-2'])
+
+      // 60 öre: inside what the registration takes as rounding.
+      const rounded = await assess(withSupplier({ total: 500.6, remaining_amount: 500.6 }))
+      expect(planned(rounded)).toEqual(['inv-1', 'si-1', 'si-2'])
+      expect(rounded.collection.uncarriable).toEqual([])
+    })
+
+    // Moved to a cost account, a skuld leg would cancel the cost: the
+    // reason says to remove it, and to move only a row that is all there is.
+    it('says to remove a row on 244x when the other rows are the invoice, and to move it otherwise', async () => {
+      const only = await assess(withSupplier({
+        subtotal: 500, vat_amount: 0,
+        items: [supplierItem({ account_number: '2440', line_total: 500, vat_rate: 0, vat_amount: 0 })],
+      }))
+      expect(only.collection.uncarriable[0]!.reason).toBe('raden ligger på skuldkontot 2440 i stället för på ett kostnadskonto')
+      const beside = await assess(withSupplier({
+        items: [
+          supplierItem({ line_total: 400, vat_amount: 100 }),
+          supplierItem({ id: 'si-item-2', sort_order: 1, account_number: '2440', line_total: -500, vat_rate: 0, vat_amount: 0 }),
+        ],
+      }))
+      expect(beside.collection.uncarriable[0]!.reason).toBe('en rad på skuldkontot 2440 är fakturans egen skuld, inte en kostnad, och ska tas bort')
+      // Part of the cost keyed onto 2440: the rest does not add up, so it is moved.
+      const split = await assess(withSupplier({
+        subtotal: 1000, vat_amount: 0, total: 1000, remaining_amount: 1000,
+        items: [
+          supplierItem({ line_total: 600, unit_price: 600, vat_rate: 0, vat_amount: 0 }),
+          supplierItem({ id: 'si-item-2', sort_order: 1, account_number: '2440', line_total: 400, unit_price: 400, vat_rate: 0, vat_amount: 0 }),
+        ],
+      }))
+      expect(split.collection.uncarriable[0]!.reason).toBe('raden ligger på skuldkontot 2440 i stället för på ett kostnadskonto')
+    })
+
+    it('names an open foreign invoice with no rate, on either side', async () => {
+      const foreign = { currency: 'EUR', exchange_rate: null, total_sek: null, vat_amount_sek: null }
+      const tables = withSupplier(foreign)
+      tables.invoices!.push({ ...tables.invoices![0], id: 'inv-2', invoice_number: 'F-2', ...foreign })
+      const result = await assess(tables)
+      expect(planned(result)).toEqual(['inv-1', 'si-1'])
+      expect(result.collection.uncarriable).toEqual([
+        { side: 'customer', invoiceId: 'inv-2', reference: 'F-2', reason: expect.stringMatching(/växelkurs/) },
+        { side: 'supplier', invoiceId: 'si-2', reference: 'L-2', reason: expect.stringMatching(/växelkurs/) },
+      ])
+      expect(result.complete).toBe(false)
+    })
+
+    it('needs no rate for a foreign invoice that was settled on the day', async () => {
+      const foreign = { currency: 'EUR', exchange_rate: null, total_sek: null, vat_amount_sek: null }
+      const tables = withSupplier({ ...foreign, status: 'paid', remaining_amount: 0, paid_at: '2026-12-05T10:00:00Z' })
+      tables.invoices!.push({
+        ...tables.invoices![0], id: 'inv-2', invoice_number: 'F-2', ...foreign,
+        status: 'paid', paid_amount: 1250, remaining_amount: 0, paid_at: '2026-12-05T10:00:00Z',
+      })
+      const result = await assess(tables)
+      expect(planned(result)).toEqual(['inv-1', 'si-1'])
+      expect(result.collection.uncarriable).toEqual([])
+    })
+
+    it('still fails as a whole when the books cannot be read', async () => {
+      const supabase = makeTableSupabase(cashTables())
+      const from = supabase.from.getMockImplementation()!
+      supabase.from.mockImplementation((table: string) => {
+        if (table === 'supplier_invoice_payments') throw new Error('timeout')
+        return from(table)
+      })
+      await expect(assessKontantmetodCutoff(supabase as never, 'co-1', period, null, 'aktiebolag'))
+        .rejects.toThrow(/kunde inte läsa betalningar: timeout/)
+    })
   })
 
   it('judges a period holding a posted legacy cut-off with the legacy inspector', async () => {
@@ -2700,6 +3019,29 @@ describe('postKontantmetodCutoff: correcting payments booked before the cut-off'
     expect(options?.preloadedOriginal).toMatchObject({ id: 'je-cash', status: 'posted' })
     expect(vi.mocked(createJournalEntry).mock.invocationCallOrder[0])
       .toBeLessThan(vi.mocked(correctEntry).mock.invocationCallOrder[0]!)
+  })
+
+  it('previews and builds the correction from every line of a verifikat the embed cut', async () => {
+    const all = [
+      ...Array.from({ length: 1_250 }, () => dr('1930', 1)),
+      ...E_CUSTOMER.filter((line) => line.account_number !== '1930'),
+    ].map((line, i) => ({ ...line, id: `line-${String(i).padStart(5, '0')}`, journal_entry_id: 'je-cash', sort_order: i }))
+    const t = tables()
+    const supabase = makeTableSupabase({
+      journal_entries: [{ ...t.journal_entries[0]!, lines: all.slice(0, 1_000) }, t.journal_entries[1]!],
+      journal_entry_lines: all,
+    })
+    // The approval shows this preview and posts only what it accepts.
+    const preview = await previewPaidBeforePostingCorrections(supabase as never, 'co-1', [item({ carryEntryId: 'je-1' })], [])
+    expect(preview.refusals).toEqual([])
+    expect(preview.corrections.map((c) => c.entryId)).toEqual(['je-cash'])
+
+    const result = await postKontantmetodCutoff(supabase as never, 'co-1', 'user-1', opts())
+
+    expect(result.correctionFailed).toEqual([])
+    const [, , , , lines, options] = vi.mocked(correctEntry).mock.calls[0]!
+    expect(lines.filter((l) => l.account_number === '1930').reduce((sum, l) => sum + (l.debit_amount ?? 0), 0)).toBe(1250)
+    expect(options?.preloadedOriginal?.lines).toHaveLength(all.length)
   })
 
   it('leaves the correction for a later run when the invoice was not carried in this one', async () => {

@@ -76,6 +76,8 @@ import type {
   VatTreatment,
 } from '@/types'
 import { getRevenueAccount } from '@/lib/bookkeeping/invoice-entries'
+import { InvoiceFxRateMissingError } from '@/lib/bookkeeping/invoice-accounts'
+import { oreSettlementResidual } from '@/lib/bookkeeping/ore-rounding'
 import {
   buildCreditNoteLines,
   buildDeductionCarryLines,
@@ -83,7 +85,11 @@ import {
   headerToSekOrThrow,
   type InvoiceRegistrationLinesSource,
 } from '@/lib/bookkeeping/invoice-lines'
-import { toSekOrThrow } from '@/lib/bookkeeping/supplier-invoice-entries'
+import {
+  SupplierInvoiceFxRateMissingError,
+  supplierRowsPayableToleranceSek,
+  toSekOrThrow,
+} from '@/lib/bookkeeping/supplier-invoice-entries'
 import {
   isSupplierInvoiceReverseCharge,
   supplierInvoiceRegistrationLines,
@@ -97,13 +103,14 @@ import {
 } from '@/lib/bookkeeping/vat-entries'
 import { chartVatTreatmentsLoader } from '@/lib/bookkeeping/chart-vat-treatments'
 import type { ChartVatTreatments, ReverseChargeKind } from '@/lib/bookkeeping/vat-entries'
+import { withAllLines } from '@/lib/bookkeeping/entry-lines'
 import { correctionBusinessEvents } from '@/lib/bookkeeping/ledger-business-events'
 import { anchorCustomerInvoiceDocument } from '@/lib/core/documents/customer-invoice-underlag'
 import { anchorSupplierInvoiceDocument } from '@/lib/core/documents/supplier-invoice-underlag'
 import { invoiceCustomerOutstanding, invoiceCustomerShare } from '@/lib/bookkeeping/customer-share'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
 import { createLogger } from '@/lib/logger'
-import { ORE_TOLERANCE, roundOre } from '@/lib/money'
+import { ORE_ROUNDING_ACCOUNT, ORE_TOLERANCE, roundOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { mappingVersion } from '@/lib/posting/mapping-version'
@@ -121,6 +128,7 @@ import {
 } from '@/lib/reports/reskontra-payments'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { invoicesWrittenOffAsOf } from '@/lib/core/bookkeeping/written-off-as-of'
+import { namedReferences } from './kontantmetod-cutoff-texts'
 import {
   kontantmetodCutoffBusinessEvent,
   systemDerivedLinkBasis,
@@ -829,6 +837,15 @@ export interface LegacyCutoffRef {
   payable: boolean
 }
 
+/** An invoice open on period end that no carry can be built from as it is stored. */
+export interface UncarriableInvoice {
+  side: 'customer' | 'supplier'
+  invoiceId: string
+  reference: string
+  /** What is wrong with it, in Swedish: shown as it is. */
+  reason: string
+}
+
 export interface CutoffCollection {
   /**
    * Legacy aggregate rows: what a legacy cut-off of THIS period would book.
@@ -871,6 +888,23 @@ export interface CutoffCollection {
    * linked to the verifikat that booked it. Per invoice only.
    */
   rowlessSupplierInvoices: string[]
+  /**
+   * Invoices still open on period end whose stored data gives no verifikat: a
+   * row on 244x (the skuld itself, kept by imports until #3181), a foreign
+   * amount without a rate, rows that are not the header's amount. Nothing is
+   * guessed, and one of them never holds up the others: those are carried,
+   * this one is named with why, and the year end waits for it. Found when the
+   * carries are built (assessKontantmetodCutoff); the collector returns none.
+   */
+  uncarriable: UncarriableInvoice[]
+  /**
+   * Invoices paid with more than their amount on period end (isPaidBeyondShare):
+   * nothing is owed on them, so nothing is carried and nothing blocks. Named
+   * in a warning, because a payment registered twice is the usual reason. A
+   * surplus under a krona on a SEK invoice is not named: the payment booked
+   * it on 3740 (isOreSurplus). Per invoice only.
+   */
+  overpaid: string[]
   /** Per-invoice årsomföring: every unlinked invoice to carry, one verifikat each. */
   carries: KontantmetodCarryDoc[]
   /**
@@ -944,15 +978,41 @@ export function undatedSettlementsNote(count: number, periodEnd: string): string
  * wording for the readiness blocker and the cut-off tool's refusal.
  */
 export function rowlessSupplierInvoicesMessage(references: readonly string[]): string {
-  const shown = references.slice(0, 10).join(', ')
-  const rest = references.length > 10 ? ` och ${references.length - 10} till` : ''
   const subject = references.length === 1
     ? '1 leverantörsfaktura som var obetald vid periodens slut saknar'
     : `${references.length} leverantörsfakturor som var obetalda vid periodens slut saknar`
   return (
-    `${subject} fakturarader, så årsomföringen kan inte avgöra kostnadskonto och moms: ${shown}${rest}. ` +
+    `${subject} fakturarader, så årsomföringen kan inte avgöra kostnadskonto och moms: ${namedReferences(references)}. ` +
     'Lägg till raderna på fakturan, eller koppla den till den befintliga verifikation som redan bokförde den, ' +
     'och kör avgränsningen igen.'
+  )
+}
+
+/**
+ * Why `uncarriable` is left out and what clears it, one wording for the
+ * readiness blocker and what the cut-off tool shows. Null when there is none.
+ */
+export function uncarriableInvoicesMessage(invoices: readonly UncarriableInvoice[]): string | null {
+  if (invoices.length === 0) return null
+  const one = invoices.length === 1
+  const subject = one ? '1 faktura som var obetald' : `${invoices.length} fakturor som var obetalda`
+  return (
+    `${subject} vid periodens slut kan inte årsomföras: ${namedReferences(invoices.map((i) => `${i.reference} (${i.reason})`))}. ` +
+    `Rätta ${one ? 'fakturan' : 'fakturorna'} och kör avgränsningen igen. Kontakta supporten om en faktura inte går att rätta.`
+  )
+}
+
+/**
+ * The warning for `overpaid`, one wording for the readiness and the staged
+ * cut-off. Null when there is none.
+ */
+export function overpaidInvoicesNote(references: readonly string[]): string | null {
+  if (references.length === 0) return null
+  const one = references.length === 1
+  const subject = one ? '1 faktura var betald' : `${references.length} fakturor var betalda`
+  return (
+    `${subject} med mer än sitt belopp vid periodens slut och årsomförs därför inte: ${namedReferences(references)}. ` +
+    `Kontrollera betalningarna på ${one ? 'fakturan' : 'fakturorna'}.`
   )
 }
 
@@ -994,9 +1054,9 @@ export interface KontantmetodCutoffAssessment {
   postings: KontantmetodCutoffPostingStatus
   /**
    * True when nothing is left to do for the cut-off of this period: no
-   * invoice left to carry, no payment to correct, nothing manual, nothing
-   * withheld, no invoice with an unusable moms setting (legacy: the
-   * inspector found the exact pair and vändning).
+   * invoice left to carry, none that cannot be carried, no payment to
+   * correct, nothing manual, nothing withheld, no invoice with an unusable
+   * moms setting (legacy: the inspector found the exact pair and vändning).
    */
   complete: boolean
   /** Earlier year ends closed with a legacy cut-off, for the warning. */
@@ -1025,6 +1085,8 @@ export function sortedCutoffCollection(collection: CutoffCollection): CutoffColl
     strayVatOnZeroRate: [...collection.strayVatOnZeroRate].sort(),
     undatedSettlements: [...collection.undatedSettlements].sort(),
     rowlessSupplierInvoices: [...collection.rowlessSupplierInvoices].sort(),
+    uncarriable: byInvoice(collection.uncarriable),
+    overpaid: [...collection.overpaid].sort(),
     carries: [...collection.carries].sort((a, b) =>
       `${a.side}:${a.invoice.id}`.localeCompare(`${b.side}:${b.invoice.id}`),
     ),
@@ -1129,11 +1191,12 @@ export function cutoffPreviewFingerprint(args: {
   return createHash('sha256').update(payload).digest('hex')
 }
 
+/** A header amount in SEK. Null when the row holds neither a SEK amount nor a rate. */
 function resolveHeaderSek(
   row: Record<string, unknown>,
   amountKey: string,
   sekKey: string,
-): number {
+): number | null {
   const amount = Number(row[amountKey] ?? 0)
   const sekValue = row[sekKey]
   const sek = sekValue == null ? null : Number(sekValue)
@@ -1141,15 +1204,22 @@ function resolveHeaderSek(
   const currency = String(row.currency ?? 'SEK').toUpperCase()
   if (currency === 'SEK') return amount
   const rate = Number(row.exchange_rate ?? 0)
-  if (Number.isFinite(rate) && rate > 0) return sekOfForeign(amount, rate)
-  throw new Error(
-    `Faktura ${String(row.id ?? '')} i ${currency} saknar användbart SEK-belopp eller valutakurs`,
-  )
+  return Number.isFinite(rate) && rate > 0 ? sekOfForeign(amount, rate) : null
 }
 
 // ---------------------------------------------------------------------------
 // Per-invoice carry lines (årsomföring)
 // ---------------------------------------------------------------------------
+
+/** An invoice no carry can be built from as it is stored (CutoffCollection.uncarriable). */
+export class UncarriableInvoiceError extends Error {
+  constructor(reference: string, readonly reason: string, cause?: unknown) {
+    super(`Årsomföringen för faktura ${reference} kunde inte byggas: ${reason}`, { cause })
+    this.name = 'UncarriableInvoiceError'
+  }
+}
+
+const ROWS_ARE_NOT_THE_INVOICE = 'raderna stämmer inte med fakturans total och moms'
 
 export interface KontantmetodCarryLines {
   lines: CreateJournalEntryLineInput[]
@@ -1160,6 +1230,8 @@ export interface KontantmetodCarryLines {
 
 /** The receivable / payable account the carry leaves the invoice on. */
 const CARRY_ANCHOR_ACCOUNT = { customer: RECEIVABLES_ACCOUNT, supplier: PAYABLES_ACCOUNT } as const
+/** The BAS group it belongs to: every account in it is the fordran or the skuld itself. */
+const CARRY_ANCHOR_PREFIX = { customer: '151', supplier: '244' } as const
 
 /** Swap every debit and credit, keeping everything else (a credit note's mirror). */
 function mirrorLines(lines: CreateJournalEntryLineInput[]): CreateJournalEntryLineInput[] {
@@ -1256,7 +1328,9 @@ function scaleCarryLines(
  * oreRounding option): the year-2 doors clear what the carry put on 1510 and
  * book the öre at the payment, and the paid-after rättelse
  * (buildPaidBeforePostingCorrectionLines) clears exactly the carried figure
- * and keeps the payment's 3740 row.
+ * and keeps the payment's 3740 row. An invoice whose stated total already is
+ * its rows' rounded to whole kronor (headerOreRounding) is carried at that
+ * total with its öre on 3740.
  *
  * When part of it was settled on period end (a legacy partial payment, or an
  * undated settlement the reskontra assumes), the same lines are scaled to the
@@ -1283,7 +1357,7 @@ export function buildKontantmetodCarryLines(
     // Skatteverket's share alone: the customer's share was booked at its
     // payment in the year. Whole or not at all: nothing of it was received.
     const lines = buildDeductionCarryLines(doc.invoice, entityType)
-    if (!lines) throw new Error('Skatteverkets andel kan inte delas av fakturans rader')
+    if (!lines) throw new UncarriableInvoiceError(doc.reference, 'Skatteverkets andel kan inte delas av fakturans rader')
     const anchorSek = roundOre(
       lines
         .filter((line) => line.account_number === ROT_RUT_RECEIVABLE_ACCOUNT)
@@ -1340,6 +1414,19 @@ export function buildKontantmetodCarryLines(
     openOwn = doc.outstandingOwn
     currency = invoice.currency
     exchangeRate = invoice.exchange_rate
+    // 2440 is booked by the rows' balance: rows that are not the invoice's
+    // amount, or that put it on the other side, would book another skuld than
+    // the one its payment clears. An invoice credits 2440; a kreditfaktura or
+    // an invoice stored below zero (totalOwn below zero) debits it.
+    // The side is checked on its own: on an invoice of a few öre the gap of
+    // a wrong side fits inside the rounding tolerance.
+    const anchor = anchorLineOf(full, anchorAccount)
+    const totalSek = toSekOrThrow(Math.abs(doc.totalOwn), currency, exchangeRate) * Math.sign(doc.totalOwn)
+    const anchorSek = roundOre(anchor.credit_amount - anchor.debit_amount)
+    const gapSek = Math.abs(roundOre(anchorSek - totalSek))
+    if (anchorSek * totalSek < 0 || gapSek > supplierRowsPayableToleranceSek(invoice, doc.items.length)) {
+      throw new UncarriableInvoiceError(doc.reference, ROWS_ARE_NOT_THE_INVOICE)
+    }
   }
 
   if (isFull) {
@@ -1394,28 +1481,51 @@ export function kontantmetodCarryDescription(
 }
 
 /**
- * Build the ready-to-post plan of one carry. Throws, naming the invoice, when
- * the lines cannot be built (a foreign invoice with no usable rate) or do not
- * balance: a cut-off is never posted on a guess.
+ * Build the ready-to-post plan of one carry. Throws UncarriableInvoiceError,
+ * naming the invoice and what is wrong with it, when its stored data gives no
+ * right verifikat: a cut-off is never posted on a guess.
  */
 export function buildKontantmetodCarryPlan(
   doc: KontantmetodCarryDoc,
   entityType: EntityType,
 ): KontantmetodCarryPlan {
+  // The carry writes the skuld itself: a row on it books it twice, and no
+  // cost. When the other rows add up to the invoice to the öre (the test the
+  // #3181 repair uses), the row is the invoice's own skuld, copied in from the
+  // source voucher: moved, it would cancel the cost, so it has to be removed.
+  // Otherwise the cost was keyed onto the skuld account, and moving the row
+  // puts it right.
+  if (doc.side === 'supplier') {
+    const isPayable = (item: SupplierInvoiceItem) => item.account_number?.startsWith(CARRY_ANCHOR_PREFIX.supplier)
+    const onPayable = doc.items.filter(isPayable)
+    if (onPayable.length > 0) {
+      const others = doc.items.filter((item) => !isPayable(item))
+      const othersTotal = roundOre(
+        others.reduce((sum, item) => sum + Number(item.line_total ?? 0) + Number(item.vat_amount ?? 0), 0),
+      )
+      const skuldLeg = others.length > 0 && Math.abs(roundOre(Math.abs(othersTotal) - Math.abs(doc.totalOwn))) < ORE_TOLERANCE
+      const account = onPayable[0]!.account_number
+      throw new UncarriableInvoiceError(
+        doc.reference,
+        skuldLeg
+          ? `en rad på skuldkontot ${account} är fakturans egen skuld, inte en kostnad, och ska tas bort`
+          : `raden ligger på skuldkontot ${account} i stället för på ett kostnadskonto`,
+      )
+    }
+  }
   let built: KontantmetodCarryLines
   try {
     built = buildKontantmetodCarryLines(doc, entityType)
   } catch (err) {
-    throw new Error(
-      `Årsomföringen för faktura ${doc.reference} kunde inte byggas: ` +
-        (err instanceof Error ? err.message : 'okänt fel'),
-    )
+    if (err instanceof UncarriableInvoiceError) throw err
+    const noRate = err instanceof InvoiceFxRateMissingError || err instanceof SupplierInvoiceFxRateMissingError
+    throw new UncarriableInvoiceError(doc.reference, noRate ? 'växelkurs till kronor saknas' : ROWS_ARE_NOT_THE_INVOICE, err)
   }
   const finite = built.lines.every(
     (line) => Number.isFinite(line.debit_amount) && Number.isFinite(line.credit_amount),
   )
   if (!finite || !lineBalance(built.lines).balanced || built.anchorSek <= 0) {
-    throw new Error(`Årsomföringen för faktura ${doc.reference} balanserar inte`)
+    throw new UncarriableInvoiceError(doc.reference, ROWS_ARE_NOT_THE_INVOICE)
   }
   return {
     side: doc.side,
@@ -1709,18 +1819,17 @@ function customerOutstandingAsOf(
 interface SupplierAsOf {
   /** The invoice total, signed (negative on a credit note). */
   totalOwn: number
-  totalAbs: number
   /** Outstanding on `asOf`, signed like the total. */
   outstandingOwn: number
-  /** The as-of rule's magnitude, before the sign. */
-  outstandingAbs: number
   basis: OutstandingAsOfBasis
 }
 
 /**
  * A supplier invoice's outstanding on `asOf`. The live outstanding is the
- * maintained remaining_amount, a magnitude like the payment rows. Unlike the
- * customer side, both credit paths apply a kreditfaktura there (Kreditera
+ * maintained remaining_amount. A kreditfaktura stores its total, that balance
+ * and its payment rows as magnitudes, turned here; an invoice whose own total
+ * is below zero stores all three below zero, so they are read as they stand.
+ * Unlike the customer side, both credit paths apply a kreditfaktura there (Kreditera
  * zeroes the original, a migrated original carries the provider's netted
  * balance) and both leave the credit note itself at 0, so a credit is counted
  * once whichever path wrote it. A credit dated after `asOf` is not taken from
@@ -1730,23 +1839,54 @@ function supplierOutstandingAsOf(
   row: Record<string, unknown>,
   payments: PaymentsAsOf,
   asOf: string,
+  legacy = false,
 ): SupplierAsOf {
-  const sign = row.is_credit_note ? -1 : 1
-  const totalAbs = Math.abs(Number(row.total ?? 0))
+  const stored = Number(row.total ?? 0)
+  // A legacy cut-off was built reading an invoice stored below zero as one
+  // above it, and is judged against what it booked: legacy keeps that read.
+  const total = row.is_credit_note || legacy ? Math.abs(stored) : stored
+  const side = row.is_credit_note ? -1 : 1
   const asOfResult = resolveOutstandingAsOf(
     { id: row.id as string, paid_at: (row.paid_at as string | null) ?? null },
-    totalAbs,
+    total,
     Number(row.remaining_amount ?? 0),
     payments,
     asOf,
   )
   return {
-    totalOwn: totalAbs * sign,
-    totalAbs,
-    outstandingOwn: roundOre(asOfResult.outstanding * sign),
-    outstandingAbs: asOfResult.outstanding,
+    totalOwn: total * side,
+    outstandingOwn: roundOre(asOfResult.outstanding * side),
     basis: asOfResult.basis,
   }
+}
+
+/**
+ * Nothing left of the invoice on the day, in its own currency. Asked before
+ * any rate is: one settled long ago without a rate never stops the check.
+ */
+function isSettledOwn(totalOwn: number, outstandingOwn: number): boolean {
+  return totalOwn === 0 || Math.abs(outstandingOwn) < ORE_TOLERANCE
+}
+
+/**
+ * Paid beyond its share on the day: what is left of it lies on the other side
+ * of zero from the invoice itself. Nothing is owed on such an invoice, so it
+ * is never carried: carrying the rest would book the sale or the cost, with
+ * its moms, a second time. One rule for customers and suppliers, a
+ * kreditfaktura and an invoice below zero included: both figures are signed
+ * like the invoice.
+ */
+export function isPaidBeyondShare(outstandingOwn: number, shareOwn: number): boolean {
+  return outstandingOwn * shareOwn < 0
+}
+
+/**
+ * Whether the surplus is inside the öre band (oreSettlementResidual): a SEK
+ * payment less than a krona over the invoice booked the difference on 3740
+ * as öresavrundning, so there is nothing to check on the invoice.
+ */
+function isOreSurplus(row: Record<string, unknown>, outstandingOwn: number): boolean {
+  return isLedgerCurrency(row.currency as string | null) && oreSettlementResidual(outstandingOwn, 0) !== 0
 }
 
 /** Ids per round trip for `.in()` reads (keeps the request URL bounded). */
@@ -1964,9 +2104,21 @@ export async function collectKontantmetodCutoff(
   const unknownVatTreatment: string[] = []
   const strayVatOnZeroRate: string[] = []
   const undatedSettlements: string[] = []
+  const overpaid: string[] = []
   const rotPartialManual: string[] = []
   const rotPartialManualInvoices: RotPartialManualInvoice[] = []
   const candidates: CarryCandidate[] = []
+  // A foreign invoice still open with neither a SEK amount nor a rate. Per
+  // invoice it stays a candidate, and the one that builds its carry names it
+  // (CutoffCollection.uncarriable). The legacy aggregate has no such list.
+  const withoutRate = (candidate: CarryCandidate) => {
+    if (!perInvoice) {
+      throw new Error(
+        `Faktura ${candidate.id} i ${String(candidate.row.currency)} saknar användbart SEK-belopp eller valutakurs`,
+      )
+    }
+    candidates.push(candidate)
+  }
   // Paid ROT/RUT invoices whose Skatteverket share may still be unbooked
   // (kontantmetodens two steps), for findDeductionShareCarries.
   const deductionShareRows: Array<{ row: Record<string, unknown>; reference: string; customerShareOwn: number }> = []
@@ -1977,16 +2129,13 @@ export async function collectKontantmetodCutoff(
     const documentType = row.document_type as string | null
     if (documentType && documentType !== 'invoice') continue
 
-    const total = resolveHeaderSek(row, 'total', 'total_sek')
-    const vat = resolveHeaderSek(row, 'vat_amount', 'vat_amount_sek')
     const reference = (row.invoice_number as string) ?? ''
     const asOf = customerOutstandingAsOf(row, invoicePayments, periodEnd)
     const { totalOwn, customerShareOwn, hasDeduction, outstandingOwn } = asOf
     if (asOf.basis === 'assumed' && Math.abs(outstandingOwn - customerShareOwn) >= ORE_TOLERANCE) {
       undatedSettlements.push(reference || (row.id as string))
     }
-    const outstanding = totalOwn === 0 ? 0 : roundOre(total * (outstandingOwn / totalOwn))
-    if (Math.abs(outstanding) < ORE_TOLERANCE) {
+    if (isSettledOwn(totalOwn, outstandingOwn)) {
       // The customer paid their share by period end; Skatteverket's may still
       // be a fordran kontantmetoden has not booked (findDeductionShareCarries).
       if (
@@ -2002,6 +2151,21 @@ export async function collectKontantmetodCutoff(
       }
       continue
     }
+    const candidate: CarryCandidate = {
+      side: 'customer',
+      id: row.id as string,
+      reference: reference || `utkast ${String(row.id).slice(0, 8)}`,
+      invoiceDate: row.invoice_date as string,
+      creditedInvoiceId: (row.credited_invoice_id as string | null) ?? null,
+      creditNote: isCreditNoteDocument(row),
+      outstandingOwn,
+      fullOwn: customerShareOwn,
+      row,
+    }
+    if (perInvoice && isPaidBeyondShare(outstandingOwn, customerShareOwn)) {
+      if (!isOreSurplus(row, outstandingOwn)) overpaid.push(candidate.reference)
+      continue
+    }
 
     // Never guess the treatment. Defaulting a 12 %/6 %/undantagen invoice to
     // 25 % would route it to the wrong moms account AND the wrong revenue
@@ -2011,6 +2175,15 @@ export async function collectKontantmetodCutoff(
       unknownVatTreatment.push(reference || (row.id as string))
       continue
     }
+
+    const total = resolveHeaderSek(row, 'total', 'total_sek')
+    const vat = resolveHeaderSek(row, 'vat_amount', 'vat_amount_sek')
+    if (total === null || vat === null) {
+      withoutRate(candidate)
+      continue
+    }
+    const outstanding = roundOre(total * (outstandingOwn / totalOwn))
+    if (Math.abs(outstanding) < ORE_TOLERANCE) continue
 
     // Scale the moms share to the part still outstanding: a half-paid invoice
     // carries half its moms into the cut-off. The base is the CUSTOMER share:
@@ -2051,26 +2224,7 @@ export async function collectKontantmetodCutoff(
       )
       continue
     }
-    // Paid beyond its share on period end: a credit balance owed back to
-    // the customer, not a fordran. Nothing to carry.
-    if (Math.sign(outstandingOwn) !== Math.sign(customerShareOwn)) {
-      log.warn('overpaid customer invoice on period end left out of the carry', {
-        companyId,
-        invoiceId: row.id,
-      })
-      continue
-    }
-    candidates.push({
-      side: 'customer',
-      id: row.id as string,
-      reference: reference || `utkast ${String(row.id).slice(0, 8)}`,
-      invoiceDate: row.invoice_date as string,
-      creditedInvoiceId: (row.credited_invoice_id as string | null) ?? null,
-      creditNote: isCreditNoteDocument(row),
-      outstandingOwn,
-      fullOwn: customerShareOwn,
-      row,
-    })
+    candidates.push(candidate)
   }
 
   const payables: CutoffPayable[] = []
@@ -2080,19 +2234,42 @@ export async function collectKontantmetodCutoff(
   // crm#1096).
   const loadChart = chartVatTreatmentsLoader(supabase, companyId)
   for (const row of supplierInvoices) {
-    const sign = row.is_credit_note ? -1 : 1
-    const total = Math.abs(resolveHeaderSek(row, 'total', 'total_sek')) * sign
-    const vat = Math.abs(resolveHeaderSek(row, 'vat_amount', 'vat_amount_sek')) * sign
     const reference = (row.supplier_invoice_number as string) ?? ''
-    const asOf = supplierOutstandingAsOf(row, supplierPayments, periodEnd)
+    const asOf = supplierOutstandingAsOf(row, supplierPayments, periodEnd, !perInvoice)
     const { totalOwn, outstandingOwn } = asOf
-    if (asOf.basis === 'assumed' && Math.abs(asOf.outstandingAbs - asOf.totalAbs) >= ORE_TOLERANCE) {
+    if (asOf.basis === 'assumed' && Math.abs(outstandingOwn - totalOwn) >= ORE_TOLERANCE) {
       undatedSettlements.push(reference || (row.id as string))
     }
-    const outstanding = totalOwn === 0 ? 0 : roundOre(total * (outstandingOwn / totalOwn))
+    if (isSettledOwn(totalOwn, outstandingOwn)) continue
+    const candidate: CarryCandidate = {
+      side: 'supplier',
+      id: row.id as string,
+      reference: reference || `ankomstnr ${String(row.arrival_number ?? row.id)}`,
+      invoiceDate: row.invoice_date as string,
+      creditedInvoiceId: (row.credited_invoice_id as string | null) ?? null,
+      creditNote: Boolean(row.is_credit_note),
+      outstandingOwn,
+      fullOwn: totalOwn,
+      row,
+    }
+    if (perInvoice && isPaidBeyondShare(outstandingOwn, totalOwn)) {
+      if (!isOreSurplus(row, outstandingOwn)) overpaid.push(candidate.reference)
+      continue
+    }
+
+    const sign = totalOwn < 0 ? -1 : 1
+    const totalSek = resolveHeaderSek(row, 'total', 'total_sek')
+    const vatSek = resolveHeaderSek(row, 'vat_amount', 'vat_amount_sek')
+    if (totalSek === null || vatSek === null) {
+      withoutRate(candidate)
+      continue
+    }
+    const total = Math.abs(totalSek) * sign
+    const vat = Math.abs(vatSek) * sign
+    const ratio = outstandingOwn / totalOwn
+    const outstanding = roundOre(total * ratio)
     if (Math.abs(outstanding) < ORE_TOLERANCE) continue
 
-    const ratio = totalOwn === 0 ? 0 : outstandingOwn / totalOwn
     const items = (row.items ?? []) as Array<Record<string, unknown>>
     const supplierValue = Array.isArray(row.supplier) ? row.supplier[0] : row.supplier
     const supplierType = (supplierValue as Record<string, unknown> | null)?.supplier_type
@@ -2116,9 +2293,7 @@ export async function collectKontantmetodCutoff(
           }),
           chart,
         )
-        const itemBase = totalOwn === 0
-          ? 0
-          : roundOre(Math.abs(Number(item.line_total ?? 0)) * Math.abs(total / totalOwn) * ratio)
+        const itemBase = roundOre(Math.abs(Number(item.line_total ?? 0)) * Math.abs(total / totalOwn) * ratio)
         const current = groups.get(rate) ?? { base: 0, nonBasisBase: 0 }
         current.base = roundOre(current.base + itemBase)
         if (basisPair) current.nonBasisBase = roundOre(current.nonBasisBase + itemBase)
@@ -2149,18 +2324,7 @@ export async function collectKontantmetodCutoff(
         })),
     })
 
-    if (!perInvoice) continue
-    candidates.push({
-      side: 'supplier',
-      id: row.id as string,
-      reference: reference || `ankomstnr ${String(row.arrival_number ?? row.id)}`,
-      invoiceDate: row.invoice_date as string,
-      creditedInvoiceId: (row.credited_invoice_id as string | null) ?? null,
-      creditNote: Boolean(row.is_credit_note),
-      outstandingOwn,
-      fullOwn: totalOwn,
-      row,
-    })
+    if (perInvoice) candidates.push(candidate)
   }
 
   // A kreditfaktura and the invoice it credits that are both still unlinked
@@ -2232,6 +2396,7 @@ export async function collectKontantmetodCutoff(
     manual: paidBeforePostingManual.length + rotPartialManual.length,
     legacyCovered: legacyCovered.length,
     undatedSettlements: undatedSettlements.length,
+    overpaid: overpaid.length,
   })
 
   if (unknownVatTreatment.length > 0) {
@@ -2254,6 +2419,8 @@ export async function collectKontantmetodCutoff(
     strayVatOnZeroRate,
     undatedSettlements,
     rowlessSupplierInvoices,
+    uncarriable: [],
+    overpaid,
     carries,
     rotPartialManual,
     rotPartialManualInvoices,
@@ -2838,13 +3005,36 @@ function markerEntry(row: MarkerRow): { id: string; entry_date: string; status: 
 }
 
 /**
+ * One plan per carry, in order. An invoice whose stored data gives no right
+ * verifikat moves from `carries` to `uncarriable`, named with why: the others
+ * are still carried, and it is neither guessed at nor dropped.
+ */
+function planCarries(
+  collected: CutoffCollection,
+  entityType: EntityType,
+): { collection: CutoffCollection; plans: KontantmetodCarryPlan[] } {
+  const plans = new Map<KontantmetodCarryDoc, KontantmetodCarryPlan>()
+  const uncarriable = [...collected.uncarriable]
+  for (const doc of collected.carries) {
+    try {
+      plans.set(doc, buildKontantmetodCarryPlan(doc, entityType))
+    } catch (err) {
+      if (!(err instanceof UncarriableInvoiceError)) throw err
+      uncarriable.push({ side: doc.side, invoiceId: doc.invoice.id, reference: doc.reference, reason: err.reason })
+    }
+  }
+  const collection = sortedCutoffCollection({ ...collected, carries: [...plans.keys()], uncarriable })
+  return { collection, plans: collection.carries.map((doc) => plans.get(doc)!) }
+}
+
+/**
  * Assess the cut-off of one closing period: what is left to carry, what is
  * left to correct, what needs a person, and whether it is complete.
  *
  * A period that already holds a posted legacy cut-off (aggregate verifikat
  * with vändning) is judged by the legacy inspector exactly as before, and
  * nothing new is posted into it. Every other period is per invoice: the
- * collection's carries become one plan each.
+ * collection's carries become one plan each (planCarries).
  */
 export async function assessKontantmetodCutoff(
   supabase: SupabaseClient,
@@ -2938,7 +3128,7 @@ export async function assessKontantmetodCutoff(
   )
   const liveCarries = await resolveLiveCarries(supabase, companyId, carryMarkers)
 
-  const collection = sortedCutoffCollection(await collectKontantmetodCutoff(
+  const { collection, plans } = planCarries(await collectKontantmetodCutoff(
     supabase,
     companyId,
     period.period_start,
@@ -2949,10 +3139,10 @@ export async function assessKontantmetodCutoff(
       legacyCutoffs,
       acknowledgedLegacyInvoiceIds: options.acknowledgedLegacyInvoiceIds,
     },
-  ))
-  const plans = collection.carries.map((doc) => buildKontantmetodCarryPlan(doc, entityType))
+  ), entityType)
   const complete =
     plans.length === 0 &&
+    collection.uncarriable.length === 0 &&
     collection.paidBeforePosting.length === 0 &&
     collection.paidBeforePostingManual.length === 0 &&
     collection.rotPartialManual.length === 0 &&
@@ -3079,7 +3269,7 @@ export function isCarryClearingVerifikat(
   creditNote: boolean,
   lines: readonly CarryClearingLine[],
 ): boolean {
-  const anchorPrefix = side === 'customer' ? '151' : '244'
+  const anchorPrefix = CARRY_ANCHOR_PREFIX[side]
   // The carry debits 1510 (customer) or credits 2440 (supplier); its
   // clearing moves the other way. A credit note mirrors both.
   const clearingSign = (side === 'customer') !== creditNote ? -1 : 1
@@ -3227,17 +3417,35 @@ export function buildPaidBeforePostingCorrectionLines(args: {
     (sum, line) => sum + toOre(line.debit_amount) - toOre(line.credit_amount),
     0,
   )
-  if (residualOre !== 0) {
-    if (!foreign) {
+  if (residualOre !== 0 && foreign) {
+    lines.push(residualOre > 0
+      ? { account_number: '3960', debit_amount: 0, credit_amount: toKronor(residualOre), line_description: 'Valutakursvinst' }
+      : { account_number: '7960', debit_amount: toKronor(-residualOre), credit_amount: 0, line_description: 'Valutakursförlust' })
+  } else if (residualOre !== 0) {
+    // A carry with öre on 3740 (the invoice's own rounding) took every 3740
+    // line out of E. What E booked there beyond it is the bank row's öre and
+    // belongs to the payment.
+    const bankOre = netOreOn(args.cashLines, ORE_ROUNDING_ACCOUNT) - netOreOn(args.carryLines, ORE_ROUNDING_ACCOUNT)
+    if (!dropped.has(ORE_ROUNDING_ACCOUNT) || residualOre !== -bankOre) {
       throw new KontantmetodCorrectionError(
         `betalningen (${toKronor(Math.abs(residualOre))} kr) stämmer inte med det årsomförda beloppet`,
       )
     }
-    lines.push(residualOre > 0
-      ? { account_number: '3960', debit_amount: 0, credit_amount: toKronor(residualOre), line_description: 'Valutakursvinst' }
-      : { account_number: '7960', debit_amount: toKronor(-residualOre), credit_amount: 0, line_description: 'Valutakursförlust' })
+    lines.push({
+      account_number: ORE_ROUNDING_ACCOUNT,
+      debit_amount: bankOre > 0 ? toKronor(bankOre) : 0,
+      credit_amount: bankOre < 0 ? toKronor(-bankOre) : 0,
+      line_description: 'Öresavrundning',
+    })
   }
   return lines
+}
+
+/** Debit less credit on one account, in öre. */
+function netOreOn(lines: readonly CorrectionSourceLine[], account: string): number {
+  return lines
+    .filter((line) => line.account_number === account)
+    .reduce((sum, line) => sum + toOre(Number(line.debit_amount ?? 0)) - toOre(Number(line.credit_amount ?? 0)), 0)
 }
 
 /** One correction as the preview shows it, and as it posts. */
@@ -3290,9 +3498,10 @@ async function loadEntriesWithLines(
     if (error) {
       throw new Error(`Kontantmetodens bokslutsavgränsning kunde inte läsa verifikat: ${error.message}`)
     }
-    for (const row of (data ?? []) as Array<Record<string, unknown>>) {
-      entries.set(row.id as string, {
-        id: row.id as string,
+    for (const found of (data ?? []) as Array<Record<string, unknown> & { id: string; lines?: unknown[] | null }>) {
+      const row = await withAllLines(supabase, found)
+      entries.set(row.id, {
+        id: row.id,
         status: row.status as string,
         entry_date: row.entry_date as string,
         voucher_series: (row.voucher_series as string | null) ?? null,
@@ -3428,14 +3637,15 @@ async function correctPaidBeforePosting(
   carryEntryId: string,
   posting: (() => YearEndPostingContext) | undefined,
 ): Promise<{ stornoEntryId: string; correctionEntryId: string } | null> {
-  const { data: original, error } = await supabase
+  const { data: found, error } = await supabase
     .from('journal_entries')
     .select('*, lines:journal_entry_lines(*)')
     .eq('id', item.entryId)
     .eq('company_id', companyId)
     .maybeSingle()
   if (error) throw new Error(`Kontantverifikatet kunde inte läsas: ${error.message}`)
-  if (!original || (original as { status?: string }).status !== 'posted') return null
+  if (!found || (found as { status?: string }).status !== 'posted') return null
+  const original = await withAllLines(supabase, found)
 
   const carry = (await loadEntriesWithLines(supabase, companyId, [carryEntryId])).get(carryEntryId)
   if (!carry || carry.status !== 'posted') {

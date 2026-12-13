@@ -101,9 +101,9 @@ export interface OperationWarning {
  * code but speaks another registry entry's answer (a document on a locked
  * year: PERIOD_LOCKED with DOC_UPLOAD_PERIOD_LOCKED's) brings `messageEn`
  * and `remediation` too. The v1 and dashboard doors answer all three in the
- * envelope; a thrown failure (MCP) keeps the Swedish and the next step; an
- * approved staged operation keeps the Swedish as its error and the other two
- * in its result data.
+ * envelope, and a thrown failure (MCP) carries all three; an approved staged
+ * operation keeps the Swedish as its error and the other two in its result
+ * data.
  */
 export type OperationOutcome<O> =
   | { ok: true; dryRun: true; preview: Record<string, unknown> }
@@ -311,8 +311,10 @@ export interface Operation<I = Record<string, unknown>, O = unknown> {
    * Top-level keys of the dry run's preview that its preview token leaves
    * out (./preview-token.ts): a value recomputed on every call that the
    * commit recomputes too (a timestamp defaulting to now), which would
-   * otherwise make every token stale. Never a value that moves with the
-   * calendar or with other writers: a pin exists to notice those.
+   * otherwise make every token stale, or an advisory note from an outside
+   * source that the commit never reads (a register's best-effort answer).
+   * Never a value that moves with the calendar or with other writers and
+   * changes what the commit does: a pin exists to notice those.
    */
   volatilePreviewKeys?: readonly string[]
   run: (ctx: OperationContext, input: I, options: { dryRun: boolean }) => Promise<OperationOutcome<O>>

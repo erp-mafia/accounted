@@ -23,6 +23,7 @@ vi.mock('../tax-tables', async (importOriginal) => {
 })
 vi.mock('../derive-absence-line-items', () => ({
   loadRunAbsence: vi.fn().mockResolvedValue(new Map()),
+  loadVacationWeekRows: vi.fn().mockResolvedValue(new Map()),
   deriveEmployeeAbsence: vi.fn().mockReturnValue({
     lineItems: [],
     aggregated: { sickDays: 0, vabDays: 0, parentalDays: 0 },
@@ -245,6 +246,88 @@ describe('runSalaryCalculation: förhöjt skatteavdrag (SFL 11 kap. 22 §)', () 
       extraTaxPercentage: null,
     })
     expect(rosterWrite(mock)).toMatchObject({ extra_tax_withheld: 0 })
+  })
+})
+
+describe('runSalaryCalculation: regionalt stöd per employee', () => {
+  beforeEach(() => {
+    vi.mocked(calculateSalary).mockReset()
+    vi.mocked(calculateSalary).mockReturnValue(engineResult() as never)
+  })
+
+  const roster = (ticks: Array<boolean | undefined>) =>
+    ticks.map((regional_support, i) =>
+      rosterRow({
+        id: `sre-${i + 1}`,
+        employee_id: `emp-${i + 1}`,
+        employee: { ...EMPLOYEE, id: `emp-${i + 1}`, ...(regional_support === undefined ? {} : { regional_support }) },
+      }),
+    )
+  async function snapshot(enabled: boolean, ticks: Array<boolean | undefined>) {
+    const mock = client(roster(ticks))
+    mock.setTable('company_settings', { data: { salary_regional_support: enabled } })
+    const result = await calculate(mock)
+    if (!result.ok) throw new Error('calculation failed')
+    return {
+      params: runTotalsWrite(mock).calculation_params as Record<string, unknown>,
+      warnings: result.warnings,
+      english: result.warningsEn ?? [],
+    }
+  }
+  const aboutSupport = (warnings: string[]) => warnings.filter((w) => w.startsWith('Regionalt stöd'))
+
+  it('freezes who works in the stödområde beside the company setting', async () => {
+    const { params, warnings } = await snapshot(true, [true, false])
+    expect(params).toMatchObject({ salary_regional_support: true, salary_regional_support_employee_ids: ['emp-1'] })
+    expect(aboutSupport(warnings)).toEqual([])
+  })
+
+  it('warns when the company has it on and nobody in the run is ticked', async () => {
+    const { params, warnings, english } = await snapshot(true, [false, false])
+    expect(params).toMatchObject({ salary_regional_support: true, salary_regional_support_employee_ids: [] })
+    expect(aboutSupport(warnings)).toHaveLength(1)
+    expect(english.filter((w) => w.startsWith('Regional support is on'))).toHaveLength(1)
+  })
+
+  it('leaves the snapshot and the warnings as they were when the company has it off', async () => {
+    const { params, warnings } = await snapshot(false, [true, false])
+    expect(params).not.toHaveProperty('salary_regional_support')
+    expect(params).not.toHaveProperty('salary_regional_support_employee_ids')
+    expect(aboutSupport(warnings)).toEqual([])
+  })
+
+  describe('in a correction', () => {
+    async function correction(ticks: boolean[], correctedParams: Record<string, unknown>, enabled = true) {
+      const mock = client(roster(ticks))
+      mock.setTable('company_settings', { data: { salary_regional_support: enabled } })
+      const corrected = { calculation_params: correctedParams, rows: ticks.map((_, i) => ({ employee_id: `emp-${i + 1}` })) }
+      const run = { ...RUN, is_correction: true, corrects_run_id: 'run-0' }
+      // The run, the chain of corrected runs (late-days.ts), then the rest.
+      mock.setTable('salary_runs', (calls: Array<{ method: string; args: unknown[] }>) =>
+        calls.some((c) => c.method === 'eq' && c.args[1] === 'run-0')
+          ? { data: { id: 'run-0', corrects_run_id: null, ...corrected } }
+          : { data: run },
+      )
+      const result = await calculate(mock)
+      if (!result.ok) throw new Error(`calculation failed: ${JSON.stringify(result)}`)
+      return result.warnings.filter((w) => w.startsWith('Avdraget för regionalt stöd'))
+    }
+    const on = (ids: string[]) => ({ salary_regional_support: true, salary_regional_support_employee_ids: ids })
+
+    it('names an employee who counted in the corrected run and is no longer ticked', async () => {
+      const warnings = await correction([false, true], on(['emp-1', 'emp-2']))
+      expect(warnings).toHaveLength(1)
+      expect(warnings[0]).toContain('Test Testsson. ')
+    })
+
+    it('says nothing when the same employees count', async () => {
+      expect(await correction([false, true], on(['emp-2']))).toEqual([])
+    })
+  })
+
+  it('counts everybody while the employees have no such column yet', async () => {
+    const { params } = await snapshot(true, [undefined, undefined])
+    expect(params.salary_regional_support_employee_ids).toEqual(['emp-1', 'emp-2'])
   })
 })
 

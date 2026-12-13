@@ -18,7 +18,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { ExclamationTriangleIcon } from '@/components/icons'
+import { ArrowUpTrayIcon, ExclamationTriangleIcon } from '@/components/icons'
 import {
   DestructiveConfirmDialog,
   useDestructiveConfirm,
@@ -52,6 +52,9 @@ import { RunCalculationDetails } from '@/components/salary/run/RunCalculationDet
 import { RunJournalPreview, type PreviewData } from '@/components/salary/run/RunJournalPreview'
 import { RunFoldSection } from '@/components/salary/run/RunFoldSection'
 import { ForaReportDialog } from '@/components/salary/run/ForaReportDialog'
+import { PayImportDialog } from '@/components/salary/pay-import/PayImportDialog'
+import { RunPayInputsFold } from '@/components/salary/pay-import/RunPayInputsFold'
+import { runDeviationWindow } from '@/lib/salary/deviation-period'
 import { ApprovePaydayDialog } from '@/components/salary/run/ApprovePaydayDialog'
 import { UsageLimitDialog } from '@/components/settings/UsageLimitDialog'
 import { formatRunAmount, periodLabelOf, type RunDetail } from '@/components/salary/run/types'
@@ -103,6 +106,10 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   const t = useTranslations('salary_run')
   const tBank = useTranslations('salary_bank_payment')
   const tCommon = useTranslations('common')
+  const tImport = useTranslations('pay_import')
+  // Läs in löneunderlag (a PAXml or CSV file): the dialog, and the fold's reload after it.
+  const [importOpen, setImportOpen] = useState(false)
+  const [payInputsReload, setPayInputsReload] = useState(0)
   const errorLocale = useLocale() as ErrorLocale
   const { dialogProps, confirm: confirmAction } = useDestructiveConfirm()
 
@@ -974,6 +981,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   }
 
   const periodLabel = periodLabelOf(run)
+  const runWindow = runDeviationWindow(run)
   const employees = (run.employees || []) as SalaryRunEmployee[]
   // The company reports to Fora when someone on the run has a Fora code.
   const reportsToFora = employees.some((sre) => !!sre.employee?.fora_fok_id)
@@ -1438,6 +1446,16 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         onAddExpenseClaims={handleAddExpenseClaims}
       />
 
+      {/* The pay inputs other systems sent for the run's avvikelseperiod,
+          folded like the underlag; shown only when there are any. */}
+      <RunPayInputsFold
+        from={runWindow.start}
+        to={runWindow.end}
+        removable={run.status === 'draft' && canWrite}
+        reloadKey={payInputsReload}
+        onChanged={() => void loadRun()}
+      />
+
       {/* The underlag is reference in every status: folded, so the employees,
           their totals and the step fit one screen. A verifikat preview that
           does not balance is never hidden: it opens the fold. */}
@@ -1456,6 +1474,12 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
           the bottom. Everything else stays in the top bar's menu. */}
       {(primaryAction || waitingNote) && (
         <StepBar note={waitingNote}>
+          {run.status === 'draft' && canWrite && (
+            <Button variant="outline" onClick={() => setImportOpen(true)} disabled={!!actionLoading}>
+              <ArrowUpTrayIcon className="h-4 w-4" aria-hidden="true" />
+              {tImport('run_button')}
+            </Button>
+          )}
           {primaryAction && (
             <Button
               onClick={primaryAction.onClick}
@@ -1466,6 +1490,18 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
             </Button>
           )}
         </StepBar>
+      )}
+
+      {run.status === 'draft' && canWrite && (
+        <PayImportDialog
+          open={importOpen}
+          onOpenChange={setImportOpen}
+          run={{ period: periodLabel, from: runWindow.start, to: runWindow.end }}
+          onDone={() => {
+            setPayInputsReload((n) => n + 1)
+            void loadRun()
+          }}
+        />
       )}
 
       <SalaryBankPaymentDialog

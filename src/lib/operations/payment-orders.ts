@@ -492,6 +492,7 @@ const SKIP_REASON = z
     'payee_abroad_incomplete',
     'abroad_over_reporting_limit',
     'abroad_rate_missing',
+    'plusgiro_account_required',
   ])
   .describe(
     'not_payable: not approved (or paid, credited...); nothing_remaining; credit_note; foreign_currency (another currency than SEK, where ' +
@@ -501,7 +502,8 @@ const SKIP_REASON = z
       '(the supplier card has no valid bankgiro, plusgiro or clearing + account); reference_missing; attest_required (the attest policy requires ' +
       'attest and it has not been given); payee_unconfirmed / payee_rejected (the invoice states bank details the supplier card lacks, not ' +
       'approved or rejected by a person: gnubok_confirm_supplier_payee stages the approval); not_found; in_payment_file (sits in an active ' +
-      'betalfil: cancel it first); already_in_payment (an open bank payment covers the invoice).',
+      'betalfil: cancel it first); already_in_payment (an open bank payment covers the invoice); plusgiro_account_required (Nordea takes ' +
+      'the payment to this bankgiro or plusgiro only from the company\'s PlusGiro account: prepare it again from an account with pays_giro true).',
   )
 
 const PrepareWarning = z.object({
@@ -692,6 +694,7 @@ export const paymentOrdersPrepare = defineOperation({
     pitfalls: [
       'PAYMENTS_UNAVAILABLE: bank payments are not switched on for the company (no provider, or a sandbox company). Check GET /payment-orders/availability first.',
       'PAYMENT_ORDERS_ACCOUNT_NOT_PAYABLE: the account needs a Swedish IBAN in SEK, enabled, at a bank the provider reaches; details.reason says which.',
+      'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED: a company\'s ordinary account at Nordea pays no bankgiro or plusgiro number (nor the skattekonto); call again with details.suggested_cash_account_id, its PlusGiro account, or tell the person to connect one when it is null. Among several invoices such a one is skipped (plusgiro_account_required) and the rest are prepared.',
       'PAYMENT_ORDERS_INELIGIBLE: no invoice in the selection is payable; details.skipped names each reason.',
       'An invoice already in an open bank payment or an active betalfil is skipped (already_in_payment, in_payment_file), never paid twice.',
       'use_stated_payee_for pays the account the invoice states instead of the supplier card for the listed invoices; the database then marks the order\'s payee changed and a person confirms it at approval.',
@@ -729,7 +732,7 @@ export const paymentOrdersPrepare = defineOperation({
     cash_account_id: z
       .string()
       .uuid()
-      .describe('The company bank account to pay from (cash_account_id from GET /payment-orders/availability, payable true).'),
+      .describe('The company bank account to pay from (cash_account_id from GET /payment-orders/availability, payable true; pays_giro true for a bankgiro or plusgiro number and the skattekonto).'),
     execution_date: isoDateSchema
       .optional()
       .describe('YYYY-MM-DD for every order; defaults per invoice to the due date, the banking day before it when it falls on a weekend or holiday, or today when that has passed. A non-banking day given here moves to the next banking day. Never in the past.'),
@@ -757,6 +760,7 @@ export const paymentOrdersPrepare = defineOperation({
     'PAYMENTS_UNAVAILABLE',
     'PAYMENT_ORDERS_EMPTY_SELECTION',
     'PAYMENT_ORDERS_ACCOUNT_NOT_PAYABLE',
+    'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED',
     'PAYMENT_ORDERS_INELIGIBLE',
     'PAYMENT_ORDERS_ALREADY_IN_PAYMENT',
     'PAYMENT_ORDERS_IN_PAYMENT_FILE',
@@ -1683,7 +1687,7 @@ export const paymentsAvailability = defineOperation({
       'why not when it is false (reason: no_provider, not_in_pilot, subscription, sandbox), the provider, and the company\'s bank accounts with ' +
       'payable true or a reason (account_disabled, not_sek, iban_missing, bank_unknown, bank_not_supported: the payment provider does not pay from this bank, Svea Bank and Ålandsbanken today). signer_known says whether the calling ' +
       'person has a BankID login on file, so signing needs no typed personnummer. IBANs are masked.',
-    useWhen: 'Before preparing a bank payment: pick a payable cash_account_id.',
+    useWhen: 'Before preparing a bank payment: pick a payable cash_account_id, with pays_giro true for a bankgiro or plusgiro number and the skattekonto.',
     doNotUseFor: 'Payment files, which need no provider (GET /supplier-payment-batches/preview).',
     pitfalls: [
       'available false means POST /payment-orders answers PAYMENTS_UNAVAILABLE; pay with a payment file instead.',
@@ -1695,7 +1699,7 @@ export const paymentsAvailability = defineOperation({
           available: true,
           reason: null,
           provider: 'open_payments',
-          accounts: [{ cash_account_id: EXAMPLE_ACCOUNT_ID, name: 'Företagskonto', ledger_account: '1930', iban: 'SE35 **** 0003', bank_name: 'Swedbank', payable: true, reason: null }],
+          accounts: [{ cash_account_id: EXAMPLE_ACCOUNT_ID, name: 'Företagskonto', ledger_account: '1930', iban: 'SE35 **** 0003', bank_name: 'Swedbank', payable: true, reason: null, pays_giro: true }],
           signer_known: true,
           cross_border: false,
         },
@@ -1717,6 +1721,9 @@ export const paymentsAvailability = defineOperation({
         bank_name: z.string().nullable().describe('The bank behind the account, as its connection reports it.'),
         payable: z.boolean(),
         reason: z.enum(['account_disabled', 'not_sek', 'iban_missing', 'bank_unknown', 'bank_not_supported']).nullable(),
+        pays_giro: z
+          .boolean()
+          .describe('A bankgiro or plusgiro number, and so the skattekonto, can be paid from the account. false on a payable account: a company\'s ordinary account at Nordea, which takes those payments only from its PlusGiro account.'),
       }),
     ),
     signer_known: z.boolean(),
@@ -1748,8 +1755,10 @@ export const paymentsAvailability = defineOperation({
           bank_name: account.bank_name,
           payable: account.payable,
           reason: account.reason,
+          pays_giro: account.payable && account.giro_account_id === undefined,
         })),
         signer_known: availability.signer_known,
+        cross_border: availability.cross_border,
       },
     }
   },

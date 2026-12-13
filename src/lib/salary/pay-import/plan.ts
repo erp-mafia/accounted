@@ -31,6 +31,7 @@ import { PAY_INPUT_ITEM_TYPES } from '../pay-inputs'
 import type { WorkedDayInput } from '../worked-days'
 import { defaultDayHours } from '../work-schedule'
 import { codeKey, premiumCodeKind, standardCodeRoute, type PremiumCodeKind } from './codes'
+import { rangeDays } from './range-days'
 import type { ParsedPayFile, PayFileProblem } from './types'
 
 export interface PlanEmployee {
@@ -162,25 +163,6 @@ export interface PayImportPlan {
 
 const DAY_MS = 86_400_000
 const nextDay = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) + DAY_MS).toISOString().slice(0, 10)
-/**
- * The days a range covers: every day, or Monday to Friday when weekends are
- * skipped. Counted, not walked: a file decides the range.
- */
-function daysIn(from: string, to: string, includeWeekends: boolean): number {
-  const start = Date.parse(`${from}T00:00:00Z`)
-  const days = Math.round((Date.parse(`${to}T00:00:00Z`) - start) / DAY_MS) + 1
-  if (days <= 0) return 0
-  if (includeWeekends) return days
-  const weeks = Math.floor(days / 7)
-  let weekdays = weeks * 5
-  const firstWeekday = new Date(start).getUTCDay()
-  for (let i = 0; i < days % 7; i += 1) {
-    const weekday = (firstWeekday + weeks * 7 + i) % 7
-    if (weekday !== 0 && weekday !== 6) weekdays += 1
-  }
-  return weekdays
-}
-
 function bump(map: Map<string, number>, key: string, by = 1) {
   map.set(key, (map.get(key) ?? 0) + by)
 }
@@ -352,7 +334,7 @@ export function planPayImport(input: PlanInput): PayImportPlan {
         const hours = t.quantity !== null && t.quantity > 0 ? t.quantity : null
         absenceDays.set(`${employee.id}|${t.date}|${code.absence_type}`, { type: code.absence_type!, hours })
         used.push(t.date)
-      } else if (daysIn(t.from!, t.to!, true) > ABSENCE_RANGE_MAX_DAYS) {
+      } else if (rangeDays(t.from!, t.to!, true) > ABSENCE_RANGE_MAX_DAYS) {
         // The absence register takes at most this many days in one range; a
         // longer one is left out and named, never expanded.
         leaveOut('range_too_long', code.code, t.employeeNumber)
@@ -473,7 +455,7 @@ export function planPayImport(input: PlanInput): PayImportPlan {
 
   used.sort()
   const workedDays = workedPlan.reduce((n, e) => n + e.days.length, 0)
-  const absenceCount = absence.reduce((n, g) => n + daysIn(g.from, g.to, g.include_weekends), 0)
+  const absenceCount = absence.reduce((n, g) => n + rangeDays(g.from, g.to, g.include_weekends), 0)
   return {
     source,
     window: used.length > 0 ? { from: used[0], to: used[used.length - 1] } : null,

@@ -42,6 +42,12 @@ describe('CURRENCIES', () => {
     expect(CurrencySchema.safeParse('CAD').success).toBe(true)
   })
 
+  it('includes AUD (Riksbanken series SEKAUDPMI)', () => {
+    expect(CURRENCIES).toContain('AUD')
+    expect(FOREIGN_CURRENCIES).toContain('AUD')
+    expect(CurrencySchema.safeParse('AUD').success).toBe(true)
+  })
+
   it('every bookable foreign currency has a Riksbanken rate series', () => {
     // The rate set (RIKSBANKEN_CURRENCIES) is wider than the bookable set: a
     // bank row can be in PLN although no invoice can. The other direction
@@ -49,5 +55,19 @@ describe('CURRENCIES', () => {
     for (const c of FOREIGN_CURRENCIES) {
       expect(RIKSBANKEN_CURRENCIES, c).toContain(c)
     }
+  })
+
+  it('no form writes its currency menu by hand', () => {
+    // A supplier's default currency is any of CURRENCIES, and a menu without
+    // it sets the form's currency to an empty string, which the API refuses.
+    // EUR alone is no such menu: an årsredovisning is in SEK or EUR only.
+    const telling = FOREIGN_CURRENCIES.filter((c) => c !== 'EUR')
+    const src = join(process.cwd(), 'src')
+    const byHand = readdirSync(src, { recursive: true, encoding: 'utf8' })
+      .filter((file) => file.endsWith('.tsx'))
+      .filter((file) =>
+        telling.some((c) => readFileSync(join(src, file), 'utf8').includes(`<SelectItem value="${c}"`)),
+      )
+    expect(byHand).toEqual([])
   })
 })

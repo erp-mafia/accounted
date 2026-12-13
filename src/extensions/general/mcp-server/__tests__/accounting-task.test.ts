@@ -239,6 +239,15 @@ describe('get_task: unattended (a routine, no one present)', () => {
     assertNoOneIsAsked(shared, UNATTENDED_INSTRUCTION)
   })
 
+  it('says how to mail the summary when the routine asks for it, and only on a scheduled run', async () => {
+    for (const text of [UNATTENDED_INSTRUCTION, UNATTENDED_ANALYSIS_INSTRUCTION]) {
+      expect(text).toContain('asks for the summary by email')
+      expect(text).toContain('gnubok_stage_tool({tool: "gnubok_email_summary"')
+    }
+    const attended = await getAccountingTask({ kind: 'month-close' }, 'company-a', db() as never)
+    expect(attended.instructions.join('\n')).not.toContain('gnubok_email_summary')
+  })
+
   it('builds an analysis without a question and changes nothing', async () => {
     vi.mocked(loadCatalogSkill).mockResolvedValue(analysisSkills[1])
     const task = await getAccountingTask({ kind: 'skill:analys-kassaprognos', unattended: true }, 'company-a', db() as never)

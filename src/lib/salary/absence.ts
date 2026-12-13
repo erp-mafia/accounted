@@ -84,6 +84,28 @@ export async function assertEmployee(
   return { ok: true, data: data as { id: string; hours_per_week: number | null; workdays_per_week: number | null } }
 }
 
+/**
+ * Vacation is whole days (Semesterlagen 3 a §), and the salary run counts
+ * each row as one (register-vacation-days.ts). Hours below the employee's
+ * scheduled day are refused here rather than counted as a day nobody meant.
+ * A hundredth of an hour of room: 40 h over 3 days is 13.333 h a day, 13.34
+ * as a stored day (defaultDayHours) and 13.33 as anybody would type it.
+ */
+function partialVacationRefusal(
+  absenceType: string,
+  hours: number | undefined,
+  employee: { hours_per_week: number | null; workdays_per_week: number | null },
+): { ok: false; code: string; details: Record<string, unknown> } | null {
+  if (absenceType !== 'vacation' || hours === undefined) return null
+  const scheduled = defaultDayHours(employee.hours_per_week, employee.workdays_per_week)
+  if (scheduled - hours < 0.015) return null
+  return {
+    ok: false,
+    code: 'ABSENCE_VACATION_WHOLE_DAYS',
+    details: { hours_per_day: hours, scheduled_hours_per_day: scheduled },
+  }
+}
+
 /** Expand [from, to] (inclusive, ISO dates) to per-day ISO strings.
  * Returns null when the range is inverted or exceeds the cap. */
 export function expandDateRange(
@@ -230,6 +252,8 @@ export async function upsertAbsenceDay(
 ): Promise<AbsenceResult<AbsenceDayRow>> {
   const emp = await assertEmployee(supabase, args.companyId, args.employeeId)
   if (!emp.ok) return emp
+  const partial = partialVacationRefusal(args.day.absence_type, args.day.hours, emp.data)
+  if (partial) return partial
 
   const planned = await planRegisterUpsert(supabase, args.companyId, {
     kind: 'absence',
@@ -322,6 +346,8 @@ export async function upsertAbsenceRange(
 > {
   const emp = await assertEmployee(supabase, args.companyId, args.employeeId)
   if (!emp.ok) return emp
+  const partial = partialVacationRefusal(args.absenceType, args.hoursPerDay, emp.data)
+  if (partial) return partial
 
   const dates = expandDateRange(args.from, args.to, { includeWeekends: args.includeWeekends })
   if (dates === null) {

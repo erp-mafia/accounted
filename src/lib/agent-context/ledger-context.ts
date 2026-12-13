@@ -7,6 +7,8 @@ import {
   type SwitchedOffCounterpartyRule,
 } from '@/lib/bookkeeping/counterparty-templates'
 import { mappingRuleAccount } from '@/lib/bookkeeping/bank-leg'
+import { invoiceBookingMoment } from '@/lib/bookkeeping/booking-mode'
+import { invoicePairLedger } from '@/lib/bookkeeping/invoice-clearing'
 import { AUTO_LEARNED_MAPPING_SOURCE, mappingRulesBesideSwitchedOff, readsAutoLearnedMappingRules } from '@/lib/bookkeeping/mapping-engine'
 import { createLogger } from '@/lib/logger'
 
@@ -271,7 +273,7 @@ export async function buildLedgerContext(
       // journal-side aggregation cannot see; merged into patterns below.
       supabase
         .from('categorization_templates')
-        .select('counterparty_name, debit_account, vat_treatment, occurrence_count, confidence, last_seen_date')
+        .select('counterparty_name, debit_account, credit_account, vat_treatment, occurrence_count, confidence, last_seen_date')
         .eq('company_id', companyId)
         .eq('is_active', true)
         .order('occurrence_count', { ascending: false })
@@ -341,8 +343,14 @@ export async function buildLedgerContext(
   // categorization_templates.counterparty_name is stored normalized through
   // normalizeCounterpartyName(); the RPC returns the identical key (its SQL
   // mirror, normalize_counterparty_key), so this join is exact.
+  // A pair that is the counterparty's invoices' own verifikat says nothing of
+  // how its bank rows are booked (invoicePairLedger): those patterns read the
+  // rows themselves, except under kontantmetoden, where the row books the cost.
+  const booksAtPayment = invoiceBookingMoment(settings) === 'payment'
   const templateByKey = new Map(
-    (templatesRes.data ?? []).map((t) => [t.counterparty_name, t]),
+    (templatesRes.data ?? [])
+      .filter((t) => booksAtPayment || !invoicePairLedger(t))
+      .map((t) => [t.counterparty_name, t]),
   )
 
   const counterpartyPatterns: CounterpartyPattern[] = []

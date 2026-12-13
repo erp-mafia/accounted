@@ -992,6 +992,21 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
       tool: 'gnubok_link_supplier_invoice_to_voucher',
     },
   },
+  // An invoice open on period end whose own stored data gives no right carry
+  // (CutoffCollection.uncarriable): a row on 244x, a foreign amount with no
+  // rate, rows that are not the header's amount. The other invoices are carried.
+  KONTANTMETOD_CUTOFF_INVOICE_NOT_CARRIABLE: {
+    httpStatus: 409,
+    message_sv:
+      'En faktura som var obetald vid bokslutet kan inte årsomföras som den är sparad: en rad ligger på leverantörsskuldkontot, valutakursen saknas eller raderna stämmer inte med fakturans belopp. Rätta fakturan och kör avgränsningen igen.',
+    message_en:
+      'An invoice unpaid at the year end cannot be carried as it is stored: a row sits on the payable account itself, a foreign invoice has no exchange rate, or its rows do not add up to the invoice. Nothing is guessed.',
+    remediation: {
+      description:
+        'For each invoice named, correct what the reason says. A 244x row that holds the cost: move it to the cost account it belongs on (gnubok_update_supplier_invoice_item_account). A 244x row beside rows that already add up to the invoice is its own skuld, copied in by an import: moving it would cancel the cost, so it has to be removed, which only support can do. A foreign invoice without a rate, or rows that do not add up to the invoice: ask the user to correct the invoice in Accounted. Then stage the cut-off again; the year end waits for these invoices.',
+      tool: 'gnubok_update_supplier_invoice_item_account',
+    },
+  },
   KONTANTMETOD_LEGACY_COVERED: {
     httpStatus: 409,
     message_sv:
@@ -3191,9 +3206,9 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   SENDING_DOMAIN_CLAIM_PROVIDER_LIMIT: {
     httpStatus: 503,
     message_sv:
-      'Det går inte att lägga till en egen avsändardomän just nu på grund av en tillfällig begränsning hos vår e-postleverantör. Fakturamejl skickas som vanligt från vår adress under tiden. Försök igen senare.',
+      'Det går inte att lägga till en egen avsändardomän just nu på grund av en tillfällig begränsning hos vår e-postleverantör. Mejlen skickas som vanligt från vår adress under tiden. Försök igen senare.',
     message_en:
-      'Adding your own sending domain is temporarily unavailable because of a limit at our email provider. Invoice emails keep going out from our address in the meantime. Try again later.',
+      'Adding your own sending domain is temporarily unavailable because of a limit at our email provider. Emails keep going out from our address in the meantime. Try again later.',
     remediation: {
       description:
         'Operator action, not the caller: the platform Resend account has no domain left on its plan. Retrying does not help until the plan grows or unused domains are removed.',
@@ -4224,13 +4239,13 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   DIGITAL_MAILBOX_SENDER_ELSEWHERE: {
     httpStatus: 409,
-    message_sv: 'Företaget skickar redan via Kivra genom en annan tjänst, och Kivra tog inte emot vår förfrågan om att Accounted också får skicka. Kontakta oss så löser vi det.',
-    message_en: 'The company already sends through Kivra via another service, and Kivra did not take our request for Accounted to send too. Contact us and we will sort it out.',
+    message_sv: 'Företaget skickar redan digital post genom en annan tjänst, och vår förfrågan om att Accounted också får skicka togs inte emot. Kontakta oss så löser vi det.',
+    message_en: 'The company already sends digital mail through another service, and our request for Accounted to send too was not taken. Contact us and we will sort it out.',
   },
   DIGITAL_MAILBOX_SENDER_REQUEST_REJECTED: {
     httpStatus: 409,
-    message_sv: 'Kivra nekade att Accounted skickar för företaget, eftersom det redan skickar via en annan tjänst. Kontakta oss så hjälper vi till.',
-    message_en: 'Kivra declined to let Accounted send for the company, since it already sends through another service. Contact us and we will help.',
+    message_sv: 'Accounted fick inte skicka för företaget, eftersom det redan skickar digital post genom en annan tjänst. Kontakta oss så hjälper vi till.',
+    message_en: 'Accounted was not allowed to send for the company, since it already sends digital mail through another service. Contact us and we will help.',
   },
   DIGITAL_MAILBOX_PROVIDER_FAILED: {
     httpStatus: 502,
@@ -7070,17 +7085,16 @@ const PROVIDER_MIGRATION: Record<string, StructuredErrorEntry> = {
     message_en:
       "Bokio refuses API access because the company's plan does not include private integrations. They are included in Bokio's Plus, Premium and Business plans but not in Basic, and they stop when the plan has expired. Change or renew the plan in Bokio and try again, or import the bookkeeping with a SIE file, and customers, suppliers and articles with CSV or Excel under Import/Export.",
   },
-  BL_INTEGRATION_NOT_ACTIVATED: {
-    // 422, same reasoning as PROVIDER_TOKEN_INVALID. The User-Key opened a
-    // real company, but that company has granted our service provider no
-    // scopes (BL: "out of allowed scope for service provider"). Nothing the
-    // user re-pastes can fix this: the integration must be activated on the
-    // BL side, and until BL has released it for the company it cannot be.
+  BL_CONNECTION_REFUSED: {
+    // 422, same reasoning as PROVIDER_TOKEN_INVALID. BL stopped the call on
+    // its own side (isBjornLundenScopeError), or refused the key Lundify's
+    // activation had just handed back, which the person never typed. Nothing
+    // they can do again helps, so the sentence leads to what works.
     httpStatus: 422,
     message_sv:
-      'Företagsnyckeln stämmer, men företaget har inte aktiverat Accounted som integration i Björn Lundén. Aktivera integrationen under Integrationer i Lundify eller BL Administration och försök igen. Saknas Accounted i listan är integrationen inte släppt för ditt företag ännu: importera via SIE-fil så länge.',
+      'Björn Lundén släppte inte igenom anslutningen. Du har inte gjort något fel. Ta ut bokföringen som SIE-fil från Björn Lundén och importera den i stället.',
     message_en:
-      'The company key is valid, but the company has not activated Accounted as an integration in Björn Lundén. Activate the integration under Integrations in Lundify or BL Administration and try again. If Accounted is missing from the list, the integration has not been released for your company yet: import via a SIE file for now.',
+      'Björn Lundén did not let the connection through. You have done nothing wrong. Export the bookkeeping from Björn Lundén as a SIE file and import that instead.',
   },
   BL_COMPANY_KEY_NOT_FOUND: {
     // 422: BL could not bind any company to the pasted User-Key (typo,
@@ -9236,7 +9250,7 @@ const SALARY: Record<string, StructuredErrorEntry> = {
       'The pay for the vacation days taken cannot be calculated. Put the amount on the vacation line or change the days\' category, then calculate again.',
     remediation: {
       description:
-        'Read details.issues (employee, message_en). Either put the amount on the vacation line yourself (gnubok_update_payslip_line with amount, or quantity and unit_price: a line with an amount is paid as entered and never re-derived), change the vacation_category (unpaid or advance) when the days are not paid days, or fix the employee (salary_type, vacation_rule) the message names. Then gnubok_calculate_salary_run. Never estimate a procentregeln base: ask the user for the semesterlön.',
+        'Read details.issues (employee, message_en). Either put the amount on the vacation line yourself (gnubok_update_payslip_line with amount, or quantity and unit_price: a line with an amount is paid as entered and never re-derived), change the vacation_category (unpaid or advance) when the days are not paid days, or fix the employee (salary_type, vacation_rule) the message names. Days registered as vacation in the payroll calendar have no line to edit: remove them with gnubok_delete_absence before putting them on a vacation line. Then gnubok_calculate_salary_run. Never estimate a procentregeln base: ask the user for the semesterlön.',
       tool: 'gnubok_update_payslip_line',
     },
     retryable: false,
@@ -9298,6 +9312,14 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_sv: 'Frånvarointervallet är för stort. Max 92 dagar per anrop.',
     message_en: 'Absence range too large. Maximum 92 days per request.',
   },
+  // lib/salary/absence.ts partialVacationRefusal (Semesterlagen 3 a §).
+  ABSENCE_VACATION_WHOLE_DAYS: {
+    httpStatus: 400,
+    message_sv:
+      'Semester registreras i hela dagar (Semesterlagen 3 a §). Registrera dagen utan timmar. Ska en del av en dag räknas, lägg in den som en semesterrad på lönebeskedet.',
+    message_en:
+      'Vacation is registered in whole days (Semesterlagen 3 a §). Register the day without hours. If a part of a day is to count, add it as a vacation line on the payslip.',
+  },
   ABSENCE_HOURS_CONFLICT: {
     httpStatus: 409,
     message_sv: 'Total frånvarotid för dagen överstiger 24 timmar.',
@@ -9356,10 +9378,30 @@ const SALARY: Record<string, StructuredErrorEntry> = {
       tool: 'gnubok_get_employee',
     },
   },
+  // The tax tables come from Skatteverket's open data at every calculation
+  // (lib/salary/tax-tables.ts), never from an import by the user. This is the
+  // outage: the tables exist and could not be read.
   SALARY_RUN_TAX_TABLE_MISSING: {
-    httpStatus: 400,
-    message_sv: 'Skattetabellen saknas för perioden. Importera skattetabellen först.',
-    message_en: 'Tax table is missing for the period.',
+    httpStatus: 503,
+    message_sv: 'Skattetabellerna gick inte att hämta från Skatteverket just nu. Försök igen om en stund.',
+    message_en: 'The tax tables could not be fetched from Skatteverket right now. Try again in a while.',
+    retryable: true,
+  },
+  // Skatteverket answered and has no tables for the payment year: they come in
+  // December of the year before (lib/salary/rates-calendar.ts), so a run paid
+  // in January can be prepared before they are out. The calculation works by
+  // itself from the day they are.
+  SALARY_RUN_TAX_TABLE_NOT_PUBLISHED: {
+    httpStatus: 409,
+    message_sv:
+      'Lönen går inte att beräkna än. Skatteverket har inte publicerat skattetabellerna för året då lönen betalas ut. De brukar komma i december, och då fungerar beräkningen direkt. Flytta inte utbetalningsdagen för att komma runt det.',
+    message_en:
+      'The pay cannot be calculated yet. Skatteverket has not published the tax tables for the year the pay is paid out. They usually come in December, and the calculation works as soon as they do. Do not move the payment date to get around it.',
+    remediation: {
+      description:
+        'Skatteverket publishes a year\'s tax tables in December of the year before. Nothing in the input is wrong: do not move the payment date to get around it. Calculate again once the tables are out; nothing needs to be imported.',
+    },
+    retryable: false,
   },
   // salary_payroll_config has no row for the year (lib/salary/payroll-config.ts,
   // PayrollConfigMissingError). The year's figures ship as a migration once they
@@ -9512,6 +9554,16 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     httpStatus: 400,
     message_sv: 'Perioden innehåller inga vardagar.',
     message_en: 'The period has no weekdays.',
+  },
+  // Vacation reported by somebody who works fewer than five days a week, for
+  // more weekdays than they work in a week with a public holiday
+  // (lib/salary/register-vacation-days.ts undeterminedVacationWeeks).
+  EMPLOYEE_ABSENCE_REQUEST_VACATION_HOLIDAY_WEEK: {
+    httpStatus: 400,
+    message_sv:
+      'Du arbetar färre än fem dagar i veckan och perioden har en vecka med en helgdag. Anmäl den veckan för sig, med bara de dagar du skulle ha arbetat.',
+    message_en:
+      'You work fewer than five days a week and the period has a week with a public holiday. Report that week on its own, with only the days you would have worked.',
   },
   EMPLOYEE_ABSENCE_REQUEST_APPROVAL_TIMED_OUT: {
     httpStatus: 503,
@@ -10463,10 +10515,26 @@ const API_KEY: Record<string, StructuredErrorEntry> = {
 }
 
 // ─────────────────────────────────────────────────────────────────
-// The user's own account (POST /api/account/password)
+// The user's own account (POST /api/account/password, /api/account/email)
 // ─────────────────────────────────────────────────────────────────
 
 const ACCOUNT_SECURITY: Record<string, StructuredErrorEntry> = {
+  // The auth server wants the second step before it changes a password or a
+  // sign-in e-mail, and this session has not passed it: a BankID sign-in of a
+  // user who also has an authenticator app. The pages recognise the code
+  // (lib/auth/second-step.ts) and take the person to /mfa/verify and back.
+  AUTH_SECOND_STEP_REQUIRED: {
+    httpStatus: 403,
+    message_sv:
+      'Inget är ändrat än. Skriv koden från din autentiseringsapp och gör sedan ändringen igen.',
+    message_en:
+      'Nothing has been changed yet. Enter the code from your authenticator app, then make the change again.',
+    retryable: false,
+    remediation: {
+      description:
+        'The user confirms the second step on /mfa/verify in this same session, and then sends the same request again.',
+    },
+  },
   // The password WAS written, and the auth server did not confirm the logout
   // of the user's other sessions that follows it (CASA 2.2.2). A 500 and
   // never retryable: the same password sent again is refused as unchanged,
@@ -10603,6 +10671,32 @@ const AGENT_IDENTITY: Record<string, StructuredErrorEntry> = {
     remediation: {
       description:
         'Stop and tell the user the agent is paused; do not retry or reconnect. The person responsible for the agent resumes it under Settings in Accounted.',
+    },
+  },
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Agent feedback (the gnubok_feedback MCP tool)
+// ─────────────────────────────────────────────────────────────────
+
+const AGENT_FEEDBACK: Record<string, StructuredErrorEntry> = {
+  // A report the relay turns into a support case
+  // (lib/events/handlers/agent-feedback-relay-handler.ts) is sent only with
+  // the person's yes: the case is in their company's name and the answer is
+  // mailed to them. Praise without a suggestion is never relayed and never
+  // refused.
+  FEEDBACK_NEEDS_USER_APPROVAL: {
+    httpStatus: 409,
+    message_sv:
+      'Rapporten skickades inte. Den blir ett supportärende hos Accounted i företagets namn, och supporten svarar med e-post till den användare som anslutningen tillhör. Fråga personen först och skicka rapporten när hen har sagt ja.',
+    message_en:
+      'Not sent: the person has not agreed to this report. It becomes a support case with Accounted in this company\'s name, and support answers by e-mail to the Accounted user this connection belongs to. Ask the person first: quote the context and the suggestion you will send and say where the answer goes. Call again with user_approved=true only after they said yes.',
+    retryable: false,
+    remediation: {
+      description:
+        'Nothing was sent or saved. Quote the report to the person and ask whether to send it. On a yes, send the same call again with user_approved=true. On a no, send nothing.',
+      tool: 'gnubok_feedback',
+      args: { user_approved: true },
     },
   },
 }
@@ -12232,6 +12326,15 @@ const BOLAGSVERKET: Record<string, StructuredErrorEntry> = {
     message_en:
       'Arelle taxonomy validation is unavailable. Filing was stopped before anything was sent.',
     retryable: true,
+  },
+  // Only the validator alarm job raises it: filing goes on, under the older rule.
+  BOLAGSVERKET_ARELLE_OUTDATED: {
+    httpStatus: 503,
+    message_sv:
+      'Arelle-valideraren kör en äldre regel än appen. Inlämningen fortsätter med den äldre regeln tills valideraren har driftsatts.',
+    message_en:
+      'The Arelle validator runs an older rule than this application. Filing goes on, under the older rule, until the validator is deployed.',
+    retryable: false,
   },
   BOLAGSVERKET_ARELLE_FAILED: {
     httpStatus: 409,
@@ -14868,6 +14971,19 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Det valda kontot kan inte användas för betalningar via banken. Välj ett svenskt kronkonto med IBAN.',
     message_en: 'The selected account cannot be used for bank payments. Choose a Swedish krona account with an IBAN.',
   },
+  // A bankgiro or plusgiro number from a company's ordinary account at Nordea
+  // (lib/payments/nordea-giro.ts). The refusal names the PlusGiro account to
+  // pay from, or says how to get one; these two are for an answer without it.
+  PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED: {
+    httpStatus: 400,
+    thrown_message_sv: true,
+    message_sv: 'Via Accounted tar Nordea bara emot betalningar till bankgiro och plusgiro från företagets plusgirokonto. Betala från plusgirokontot i stället.',
+    message_en: "Through Accounted, Nordea only accepts payments to bankgiro and plusgiro numbers from the company's PlusGiro account. Pay from the PlusGiro account instead.",
+    remediation: {
+      description:
+        'Nothing was created or sent. Send the request again with cash_account_id set to details.suggested_cash_account_id, the company\'s PlusGiro account. null: none is connected; a person connects it under Settings → Connections, or pays in Nordea\'s own app (for the skattekonto, details.payment has the OCR number, amount and day). Approved payments (details.payment_order_ids) are cancelled and prepared again from that account.',
+    },
+  },
   PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED: {
     httpStatus: 409,
     message_sv: 'Kontot har inte bekräftats för leverantören än, eller skiljer sig från kontot på leverantörskortet. Kontrollera kontot och bekräfta det för varje faktura innan du godkänner.',
@@ -17071,6 +17187,7 @@ const REGISTRY: Record<string, StructuredErrorEntry> = {
   ...ACCOUNT_SECURITY,
   ...SERVICE_ACCOUNT,
   ...AGENT_IDENTITY,
+  ...AGENT_FEEDBACK,
   ...ASSISTANT_CHAT,
   ...PACKAGE,
   ...GRANT,

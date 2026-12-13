@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { tools, isStagingTool } from '../server'
+import { DIRECT_BRIDGE_NOTES, tools, isStagingTool } from '../server'
 import { isDefaultCatalogTool } from '../tool-reach'
 import { ALL_SCOPES } from '@/lib/auth/api-keys'
 
@@ -493,7 +493,7 @@ describe('gnubok_search_tools: callable_via per hit', () => {
         ? 'tools_list'
         : registryTool.annotations.readOnlyHint === true
           ? 'call_tool'
-          : isStagingTool(registryTool)
+          : isStagingTool(registryTool) || DIRECT_BRIDGE_NOTES.has(registryTool.name)
             ? 'stage_tool'
             : 'none'
       expect(hit.callable_via, hit.name).toBe(expected)

@@ -488,7 +488,7 @@ export type BankConnectionStatus = 'pending' | 'pending_selection' | 'active' | 
  * (lib/currency/riksbanken.ts), which is the wider set a rate exists for;
  * lib/currency/__tests__/currencies.test.ts pins both.
  */
-export const CURRENCIES = ['SEK', 'EUR', 'USD', 'GBP', 'NOK', 'DKK', 'CHF', 'CAD'] as const
+export const CURRENCIES = ['SEK', 'EUR', 'USD', 'GBP', 'NOK', 'DKK', 'CHF', 'CAD', 'AUD'] as const
 export type Currency = (typeof CURRENCIES)[number]
 /** Currencies that need an exchange rate to reach SEK. */
 export const FOREIGN_CURRENCIES: readonly Currency[] = CURRENCIES.filter((c) => c !== 'SEK')
@@ -841,6 +841,10 @@ export interface CompanySettings {
 
   // Editable invoice email texts. null = all defaults.
   invoice_email_texts: InvoiceEmailTexts | null
+  // The plain invoice email: only greeting, message and sign-off beside the
+  // PDF (default false). Optional in TS: absent on a row read before the
+  // column's migration, which sends the full email.
+  invoice_email_simple?: boolean
   // Fixed invoice-email recipients. null and [] both mean no fixed copies
   // (the company-email fallback ended with migration 20260914110000).
   invoice_email_cc_addresses?: string[] | null
@@ -934,8 +938,9 @@ export interface CompanySettings {
   // the employer's own view always prints both (build-payslip-data).
   salary_payslip_show_employer_cost: boolean
   salary_payslip_show_breakdown: boolean
-  // Regionalt stöd (migration 20261026110000): employees work at a fast
-  // driftställe in a stödområde (lag 2001:1170). Snapshotted into each run's
+  // Regionalt stöd (migration 20261026110000): the company has a fast
+  // driftställe in a stödområde (lag 2001:1170); employees.regional_support
+  // says who works there. Both are snapshotted into each run's
   // calculation_params at :calculate (lib/salary/regional-support.ts).
   salary_regional_support: boolean
   // The company's tjänsteställe for the arbetsgivardeklaration (migration
@@ -3725,7 +3730,7 @@ export interface SendingDomainDnsRecord {
   priority?: number
 }
 
-// Opt-in per-company sender identity for invoice email. Only a row with
+// Opt-in per-company sender identity for invoice and signing email. Only a row with
 // status = 'verified' AND enabled = true changes the From header; everything
 // else falls back to the platform sender.
 export interface CompanySendingDomain {
@@ -5254,6 +5259,15 @@ export interface WebshopOrder {
    * and for every other platform.
    */
   ships_nothing: boolean
+  /**
+   * Shopify: true when the store reported that every line of the order needs
+   * shipping (goods only), on the order row and its refund rows. False when a
+   * line does not ship, when that is not known (a row stored before the
+   * column included), and for every other platform. Goods or services is read
+   * through orderSupplyOf (country-routing.ts), which says neither when both
+   * flags are false.
+   */
+  ships_everything: boolean
   payment_method: string | null
   payment_method_title: string | null
   gateway_reference: string | null
@@ -5639,6 +5653,13 @@ export interface Employee {
   workplace_city?: string | null
   workplace_several?: boolean
   arbetsstallenummer?: number | null
+  /**
+   * Regionalt stöd: works at a fast driftställe in a stödområde
+   * (lib/salary/regional-support.ts, migration 20261213114634). Counts only
+   * while company_settings.salary_regional_support is on. Absent before the
+   * migration.
+   */
+  regional_support?: boolean
   employment_type: EmploymentType
   // Which BAS wage series the employee books on (employment_type 'employee'
   // only): arbetare 70xx, tjänstemän 72xx. lib/salary/account-mapping.ts.
@@ -5839,8 +5860,8 @@ export interface SalaryLineItem {
   one_off_tax_percent?: number | null
   /** Engine provenance (migration 20260919120000): 'vacation_compensation' on the
    *  semesterersättning row run-calculation derives, 'vacation_pay' on the
-   *  vacation rows it derives from vacation days taken (migration
-   *  20261023142500); null on manual rows. */
+   *  vacation rows it derives (migration 20261023142500): the days from the
+   *  payroll calendar and the pay for vacation days; null on manual rows. */
   calculation_source?: 'vacation_compensation' | 'vacation_pay' | null
   /** Which vacation pool a vacation line draws from (migration 20260919130100);
    *  null = paid. Only on item_type 'vacation'. */

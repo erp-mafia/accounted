@@ -11,7 +11,7 @@ export interface ArelleValidationResult {
 }
 
 interface ArelleValidatorResponse {
-  ok?: boolean
+  ok?: unknown
   validator_version?: string
   issues?: Array<{
     code?: string
@@ -27,6 +27,10 @@ interface ArelleValidatorResponse {
  *
  * The service is services/arelle-validator/: its README has the contract, and
  * its tests run this client, unchanged, against it.
+ *
+ * Only an answer that says `ok: true` can pass. One that says neither `ok: true`
+ * nor `ok: false` has validated nothing: it is `unavailable`, which stops the
+ * filing.
  */
 export async function validateIxbrlWithArelle(
   xhtml: string,
@@ -81,7 +85,20 @@ export async function validateIxbrlWithArelle(
       }
     }
 
-    const body = (await response.json()) as ArelleValidatorResponse
+    const body = (await response.json()) as ArelleValidatorResponse | null
+    if (typeof body?.ok !== 'boolean') {
+      return {
+        status: 'unavailable',
+        validator_version: null,
+        issues: [
+          {
+            code: 'ARELLE-NO-VERDICT',
+            severity: 'error',
+            message: 'Arelle validator answered without a verdict on the document.',
+          },
+        ],
+      }
+    }
     const issues: ArelleValidationIssue[] = (body.issues ?? []).map((item) => ({
       code: item.code?.trim() || 'ARELLE',
       severity:
@@ -90,7 +107,7 @@ export async function validateIxbrlWithArelle(
           : 'error',
       message: item.message?.trim() || 'Arelle reported a validation issue.',
     }))
-    const hasErrors = body.ok === false || issues.some((item) => item.severity === 'error')
+    const hasErrors = !body.ok || issues.some((item) => item.severity === 'error')
     return {
       status: hasErrors ? 'failed' : issues.length > 0 ? 'warnings' : 'passed',
       validator_version: body.validator_version ?? null,

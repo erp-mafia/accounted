@@ -48,6 +48,7 @@ import {
   resetPaymentInitiationProviders,
   type PaymentInitiationProvider,
 } from '@/lib/payments/initiation/provider'
+import { makeSwedishIban } from '@/tests/helpers'
 import { GET as listOrders, POST as prepareOrders } from '../route'
 import { GET as getOrder } from '../[id]/route'
 import { POST as cancelOrder } from '../[id]/cancel/route'
@@ -358,6 +359,32 @@ describe('POST /payment-orders (prepare)', () => {
     expect(body.data.payment_orders[0]).toMatchObject({ payment_order_id: ORDER_ID, status: 'draft' })
     expect(body.data.skipped).toEqual([{ supplier_invoice_id: '22222222-2222-4222-8222-222222222222', reason: 'not_found' }])
     expect(body.data.next.sign_in_app).toContain(`/payments?orders=${ORDER_ID}`)
+  })
+
+  it.each([
+    ['a create', ''],
+    ['a dry run', '?dry_run=true'],
+  ])("400 on %s from a company's ordinary account at Nordea, saying which account to pay from, before anything is created", async (_name, query) => {
+    const nordea = { bank_name: 'Nordea', bic: 'NDEASESS', psu_type: 'business' }
+    const ordinary = { ...ACCOUNT_ROW, iban: makeSwedishIban('300'), bank_connection: nordea }
+    const plusgiro = { ...ACCOUNT_ROW, id: '41b00000-0000-4000-8000-000000000002', name: 'Plusgirokonto', ledger_account: '1920', iban: makeSwedishIban('950'), bank_connection: nordea }
+    const c = client({ cash_accounts: [{ data: ordinary, error: null }, { data: [ordinary, plusgiro], error: null }] })
+
+    const res = await post({ supplier_invoice_ids: [INVOICE_A], cash_account_id: ACCOUNT_ID }, query)
+
+    expect(res.status).toBe(400)
+    const { error } = await res.json()
+    expect(error).toMatchObject({
+      code: 'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED',
+      message: expect.stringContaining('Betala från Plusgirokonto (1920) i stället.'),
+      message_en: expect.stringContaining('Pay from Plusgirokonto (1920) instead.'),
+      details: {
+        suggested_cash_account_id: plusgiro.id,
+        skipped: [{ supplier_invoice_id: INVOICE_A, reason: 'plusgiro_account_required' }],
+      },
+      recovery_hint: expect.stringContaining('details.suggested_cash_account_id'),
+    })
+    expect(c.calls.some((call) => call.table === 'rpc:create_payment_orders')).toBe(false)
   })
 
   it('PAYMENTS_UNAVAILABLE when no provider serves the company', async () => {

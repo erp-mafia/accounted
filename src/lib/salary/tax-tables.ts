@@ -65,16 +65,25 @@ const CACHE_TTL_MS = 60 * 60 * 1000 // 1 hour
 /**
  * Thrown when tax table data is unavailable from both the API and local fallback.
  * Payroll calculation must fail loudly rather than silently under-withhold.
+ *
+ * `notPublished` tells the two causes apart. True: Skatteverket's API answered
+ * and has no row for the year, so its tables are not out yet and a retry gets
+ * the same answer until they are. False: the API could not be read, or the
+ * rows it gave were incomplete.
  */
 export class TaxTableUnavailableError extends Error {
   constructor(
     message: string,
-    public readonly context: { year: number; tableNumber: number; column: number }
+    public readonly context: { year: number; tableNumber: number; column: number },
+    public readonly notPublished = false
   ) {
     super(message)
     this.name = 'TaxTableUnavailableError'
   }
 }
+
+/** The API answered, and holds neither section of the table for the year. */
+class NoTaxTableRowsError extends Error {}
 
 /**
  * Look up the tax amount from pre-loaded rates (pure function, no API call).
@@ -288,6 +297,9 @@ async function fetchApiTable(year: number, tableNumber: number): Promise<ApiTaxT
     fetchApiRows(year, tableNumber, '30%'),
   ])
 
+  if (amountRows.length === 0 && percentRows.length === 0) {
+    throw new NoTaxTableRowsError(`Skatteverket API has no rows for table ${tableNumber} year ${year}`)
+  }
   if (amountRows.length === 0 || percentRows.length === 0) {
     // API responded but is missing a section for this year/table: treat like
     // failure so the caller's fallback path runs.
@@ -395,6 +407,16 @@ export async function fetchTaxTableRates(
     }
 
     const { FALLBACK_TAX_TABLE_YEARS } = await import('./tax-tables-fallback')
+    // Nothing is cached here, so the first calculation after Skatteverket
+    // publishes the year works. A bundled year is published: no rows for it
+    // is the API's fault, or a table number that does not exist.
+    if (err instanceof NoTaxTableRowsError && !FALLBACK_TAX_TABLE_YEARS.has(year)) {
+      throw new TaxTableUnavailableError(
+        `Skatteverket har inte publicerat skattetabell ${tableNumber} för ${year} än.`,
+        { year, tableNumber, column },
+        true
+      )
+    }
     const supportedYears = Array.from(FALLBACK_TAX_TABLE_YEARS).join(', ') || 'none'
     throw new TaxTableUnavailableError(
       `Kunde inte hämta skattetabell ${tableNumber} kolumn ${column} för ${year} från Skatteverket ` +

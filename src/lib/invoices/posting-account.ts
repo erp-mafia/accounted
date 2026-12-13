@@ -1,4 +1,6 @@
-import { isBasInterestIncomeAccount } from '@/lib/bookkeeping/result-account-ranges'
+import { isBalanceSheetAccount, isBasInterestIncomeAccount } from '@/lib/bookkeeping/result-account-ranges'
+
+export { isBalanceSheetAccount }
 
 /**
  * Canonical shape for a per-line invoice posting-account override: a 4-digit
@@ -24,11 +26,6 @@ export const INVOICE_POSTING_ACCOUNT_REGEX = /^[123]\d{3}$/
  */
 export function isInvoiceLinePostingAccount(account: string): boolean {
   return INVOICE_POSTING_ACCOUNT_REGEX.test(account) || isBasInterestIncomeAccount(account)
-}
-
-/** True when the account is a balance-sheet account (BAS class 1-2). */
-export function isBalanceSheetAccount(account: string): boolean {
-  return /^[12]/.test(account)
 }
 
 /**

@@ -122,6 +122,7 @@ import {
   SpinnerIcon,
   TrashIcon,
 } from '@/components/icons'
+import { CURRENCIES } from '@/types'
 import type { Supplier, InvoiceExtractionResult } from '@/types'
 import { todayIsoStockholm, invoiceDueDate } from '@/lib/dates/iso'
 import { isIsoDateShaped } from '@/lib/invariants/iso-date'
@@ -2137,11 +2138,15 @@ export default function NewSupplierInvoiceForm({
   const underlagCaption = !inboxItemId && extractionPhase === 'done' ? t('underlag_caption_done') : null
 
   // The primary action follows "Vem betalade?": a person -> book the utlägg,
-  // the company -> register and match the bank line, no one yet -> register.
+  // the company -> register and settle against the bank row the Inkorg
+  // already knows, or, with no row known, choose the row first (the click
+  // only opens the picker, use-supplier-invoice-submit), no one yet -> register.
   const primaryLabel = watchedPaidPrivately
     ? t('register_expense')
     : watchedPayer === 'company'
-      ? t('register_and_mark_paid')
+      ? settlesNow
+        ? t('register_and_mark_paid')
+        : t('choose_bank_row')
       : isEF
         ? t('register_invoice')
         : t('review_and_register')
@@ -3024,12 +3029,9 @@ export default function NewSupplierInvoiceForm({
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="SEK">SEK</SelectItem>
-                          <SelectItem value="EUR">EUR</SelectItem>
-                          <SelectItem value="USD">USD</SelectItem>
-                          <SelectItem value="GBP">GBP</SelectItem>
-                          <SelectItem value="NOK">NOK</SelectItem>
-                          <SelectItem value="DKK">DKK</SelectItem>
+                          {CURRENCIES.map((code) => (
+                            <SelectItem key={code} value={code}>{code}</SelectItem>
+                          ))}
                         </SelectContent>
                       </Select>
                     )}
@@ -3275,8 +3277,9 @@ export default function NewSupplierInvoiceForm({
         )
       })()}
 
-      {/* Bank transaction picker for "Registrera & markera som betald". The
-          target is the payable including the invoice rounding item. */}
+      {/* Bank transaction picker for "Välj bankrad…" (Företaget, no row
+          known). The target is the payable including the invoice rounding
+          item. */}
       <BankTransactionPicker
         open={showBankPicker}
         onOpenChange={setShowBankPicker}

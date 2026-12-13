@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   InvoicePaymentAccountMissingError,
+  NON_IBAN_CURRENCIES,
   assertInvoicePaymentAccountForRender,
   companyWithInvoicePaymentAccount,
   describeMissingInvoicePaymentAccount,
@@ -12,6 +13,9 @@ import {
   resolveInvoicePaymentAccount,
   summarizeInvoicePaymentAccount,
 } from '@/lib/cash-accounts/invoice-payment-accounts'
+import { invoicingRulesSkill } from '@/lib/agent-skills/workflows/invoicing-rules'
+import en from '@/messages/en.json'
+import sv from '@/messages/sv.json'
 import { makeInvoice } from '@/tests/helpers'
 import type { CompanySettings } from '@/types'
 
@@ -259,10 +263,24 @@ describe('describeMissingInvoicePaymentAccount (#2126)', () => {
     expect(en).toContain('Default EUR')
   })
 
-  it('USD/GBP: also offers the non-IBAN routing path', () => {
+  it('USD/GBP/AUD: also offers the non-IBAN routing path', () => {
     expect(describeMissingInvoicePaymentAccount('USD').sv).toContain('routing number')
     expect(describeMissingInvoicePaymentAccount('GBP').sv).toContain('sort code')
     expect(describeMissingInvoicePaymentAccount('GBP').en).toContain('sort code')
+    expect(describeMissingInvoicePaymentAccount('AUD').sv).toContain('(eller BSB, kontonummer och BIC)')
+    expect(describeMissingInvoicePaymentAccount('AUD').en).toContain('(or its BSB, account number and BIC)')
+  })
+
+  it('the settings help and the agent text name every currency that needs no IBAN', () => {
+    const lines = invoicingRulesSkill.body.split('\n')
+    const agentLine = lines.find((line) => line.includes('INVOICE_SEND_PAYMENT_ACCOUNT_MISSING'))
+    const orientRow = lines.find((line) => line.startsWith('| Payment details on the invoice'))
+    for (const currency of NON_IBAN_CURRENCIES) {
+      expect(sv.settings_invoice_payment_accounts.description).toContain(currency)
+      expect(en.settings_invoice_payment_accounts.description).toContain(currency)
+      expect(agentLine).toContain(`(${currency})`)
+      expect(orientRow).toContain(currency)
+    }
   })
 
   it('isInvoicePaymentAccountCurrency guards the details field', () => {

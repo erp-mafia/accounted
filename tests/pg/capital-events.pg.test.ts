@@ -5,13 +5,15 @@
  * holder, the status only moves forward (a booking's claim is released
  * only while no verifikat is written), nothing is deleted, booked
  * tillskott and registered capital changes are frozen, field 570 is unique
- * per year, the staged capital types are accepted, and no capital table
- * has a column for a personnummer.
+ * per year, the staged capital types are accepted, no capital table
+ * has a column for a personnummer, and every verifikat a dividend names is
+ * a verifikat of its own company.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
-import { getPool, withUserContext } from './setup'
-import { insertAuthUser, insertCompanyMember, insertPostedJournalEntry, seedCompany } from './fixtures'
+import type { PoolClient } from 'pg'
+import { getClient, getPool, withUserContext } from './setup'
+import { insertAuthUser, insertCompanyMember, insertDraftJournalEntry, insertPostedJournalEntry, seedCompany } from './fixtures'
 
 type Company = { userId: string; companyId: string; fiscalPeriodId: string }
 
@@ -113,8 +115,7 @@ describe('dividends: frozen once booked', () => {
     await expect(distribution(a, id, carl, 1)).rejects.toThrow(/DIVIDEND_FROZEN/)
 
     // Paying is the one change left; once the payout verifikat is written nothing moves.
-    const c = await seedCompany()
-    const payout = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 1 })
+    const payout = await insertPostedJournalEntry({ userId: a.userId, companyId: a.companyId, fiscalPeriodId: a.fiscalPeriodId, voucherNumber: 1 })
     await getPool().query(`UPDATE public.dividends SET status = 'paid', paid_on = '2026-05-15', payout_entry_id = $2 WHERE id = $1`, [id, payout])
     await expect(getPool().query(`UPDATE public.dividends SET status = 'booked' WHERE id = $1`, [id])).rejects.toThrow(/DIVIDEND_STATUS_INVALID/)
     await expect(getPool().query(`UPDATE public.dividends SET paid_on = '2026-05-16' WHERE id = $1`, [id])).rejects.toThrow(/DIVIDEND_FROZEN/)
@@ -236,6 +237,129 @@ describe('dividends: a booked or paid dividend is cancelled by storno (202611301
     const id = await dividend(c)
     await getPool().query(`UPDATE public.dividends SET status = 'booked', source_account = '2098' WHERE id = $1`, [id])
     await getPool().query(`UPDATE public.dividends SET status = 'decided' WHERE id = $1`, [id])
+  })
+})
+
+describe("dividends: every verifikat it names is its own company's (20261213160412)", () => {
+  const COLUMNS = ['decision_entry_id', 'payout_entry_id', 'decision_reversal_entry_id', 'payout_reversal_entry_id'] as const
+  type Column = (typeof COLUMNS)[number]
+  // This trigger's refusal, not the plain key's.
+  const refused = { code: '23503', message: expect.stringContaining('is not a verifikat of company') }
+  let own: Company & { entryId: string }
+  let other: Company & { entryId: string }
+
+  beforeAll(async () => {
+    const first = await seedCompany()
+    const second = await seedCompany()
+    own = { ...first, entryId: await insertPostedJournalEntry({ ...first, voucherNumber: 1 }) }
+    other = { ...second, entryId: await insertPostedJournalEntry({ ...second, voucherNumber: 1 }) }
+    // A consultant who keeps both companies' books: the other company's verifikat is in plain sight.
+    await insertCompanyMember({ companyId: other.companyId, userId: own.userId, role: 'owner' })
+  })
+
+  /** Runs `fn` on the server's own connection, outside RLS, and rolls it back. */
+  async function rolledBack<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+    const client = await getClient()
+    try {
+      await client.query('BEGIN')
+      return await fn(client)
+    } finally {
+      await client.query('ROLLBACK').catch(() => {})
+      client.release()
+    }
+  }
+
+  /** Saves a dividend of the own company's, recorded from the ledger, that names `entryId` in `column`; answers its id. */
+  async function saveNaming(client: Pick<PoolClient, 'query'>, column: Column, entryId: string): Promise<string> {
+    const { rows } = await client.query<{ id: string }>(
+      `INSERT INTO public.dividends
+         (company_id, decided_on, decided_by, origin, total_amount, record_date, record_date_basis, payment_date,
+          decision_entry_id, payout_entry_id, decision_reversal_entry_id, payout_reversal_entry_id)
+       VALUES ($1, '2026-05-01', 'arsstamma', 'ledger', 100000, '2026-05-01', 'decision_date', '2026-05-15', $2, $3, $4, $5)
+       RETURNING id`,
+      [own.companyId, ...COLUMNS.map((c) => (c === column ? entryId : null))],
+    )
+    return rows[0]!.id
+  }
+
+  /**
+   * Names `entryId` in `column` of a dividend saved without it, as the register
+   * does: a decision or payout linked once it is posted, a storno recorded in
+   * the write that cancels a paid dividend. Answers what the column holds.
+   */
+  async function nameLater(client: Pick<PoolClient, 'query'>, column: Column, entryId: string): Promise<Record<string, unknown>> {
+    const storno = column.endsWith('_reversal_entry_id')
+    const { rows } = await client.query<{ id: string }>(
+      `INSERT INTO public.dividends
+         (company_id, decided_on, decided_by, origin, total_amount, record_date, record_date_basis, payment_date, status, paid_on)
+       VALUES ($1, '2026-05-01', 'arsstamma', 'ledger', 100000, '2026-05-01', 'decision_date', '2026-05-15', $2, $3::date)
+       RETURNING id`,
+      [own.companyId, storno ? 'paid' : 'decided', storno ? '2026-05-15' : null],
+    )
+    const id = rows[0]!.id
+    await client.query(`UPDATE public.dividends SET ${column} = $2${storno ? ", status = 'cancelled'" : ''} WHERE id = $1`, [id, entryId])
+    return (await client.query(`SELECT ${column} FROM public.dividends WHERE id = $1`, [id])).rows[0]
+  }
+
+  it.each(COLUMNS)("%s: saved with its own company's verifikat, never with another's, in a member's session and on the server's connection", async (column) => {
+    await expect(withUserContext(own.userId, (client) => saveNaming(client, column, own.entryId))).resolves.toBeTruthy()
+    await expect(withUserContext(own.userId, (client) => saveNaming(client, column, other.entryId))).rejects.toMatchObject(refused)
+    await expect(rolledBack((client) => saveNaming(client, column, other.entryId))).rejects.toMatchObject(refused)
+  })
+
+  it.each(COLUMNS)("%s: named later, its own company's verifikat and never another's", async (column) => {
+    expect(await withUserContext(own.userId, (client) => nameLater(client, column, own.entryId))).toEqual({ [column]: own.entryId })
+    await expect(withUserContext(own.userId, (client) => nameLater(client, column, other.entryId))).rejects.toMatchObject(refused)
+  })
+
+  it('is asked again when the dividend moves to another company', async () => {
+    await expect(
+      rolledBack(async (client) => {
+        const id = await saveNaming(client, 'payout_entry_id', own.entryId)
+        // dividends_guard refuses the move itself; its operator override steps it aside, and the verifikat still holds.
+        await client.query(`SELECT set_config('gnubok.allow_delete', 'true', true)`)
+        await client.query(`UPDATE public.dividends SET company_id = $1 WHERE id = $2`, [other.companyId, id])
+      }),
+    ).rejects.toMatchObject(refused)
+  })
+
+  it('leaves any other change to a dividend as it was', async () => {
+    const changed = await withUserContext(own.userId, async (client) => {
+      const id = await saveNaming(client, 'payout_entry_id', own.entryId)
+      // The whole row, as a client sends it back: the verifikat and the company named, and the same.
+      await client.query(`UPDATE public.dividends SET note = 'Enligt stämmans beslut', payout_entry_id = $1, company_id = $2 WHERE id = $3`, [
+        own.entryId,
+        own.companyId,
+        id,
+      ])
+      return (await client.query(`SELECT note, payout_entry_id FROM public.dividends WHERE id = $1`, [id])).rows[0]
+    })
+    expect(changed).toEqual({ note: 'Enligt stämmans beslut', payout_entry_id: own.entryId })
+  })
+
+  it('asks nothing again of a verifikat a row already names, also of one saved before the rule', async () => {
+    const after = await rolledBack(async (client) => {
+      // A row as it could be saved before the rule: the triggers off, in this one session only.
+      await client.query(`SET LOCAL session_replication_role = replica`)
+      const id = await saveNaming(client, 'payout_entry_id', other.entryId)
+      await client.query(`SET LOCAL session_replication_role = origin`)
+      await client.query(`UPDATE public.dividends SET note = 'Enligt stämmans beslut', payout_entry_id = $1 WHERE id = $2`, [other.entryId, id])
+      await client.query(`UPDATE public.dividends SET status = 'cancelled' WHERE id = $1`, [id])
+      return (await client.query(`SELECT note, status, payout_entry_id FROM public.dividends WHERE id = $1`, [id])).rows[0]
+    })
+    expect(after).toEqual({ note: 'Enligt stämmans beslut', status: 'cancelled', payout_entry_id: other.entryId })
+  })
+
+  it('empties the column of a verifikat removed, and the dividend stays', async () => {
+    // A verifikat is removed only under the operator override.
+    const draft = await insertDraftJournalEntry({ userId: own.userId, companyId: own.companyId, fiscalPeriodId: own.fiscalPeriodId })
+    const left = await rolledBack(async (client) => {
+      const id = await saveNaming(client, 'decision_entry_id', draft)
+      await client.query(`SELECT set_config('gnubok.allow_delete', 'true', true)`)
+      await client.query(`DELETE FROM public.journal_entries WHERE id = $1`, [draft])
+      return (await client.query(`SELECT company_id, decision_entry_id FROM public.dividends WHERE id = $1`, [id])).rows[0]
+    })
+    expect(left).toEqual({ company_id: own.companyId, decision_entry_id: null })
   })
 })
 

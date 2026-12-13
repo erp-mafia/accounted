@@ -74,6 +74,18 @@ vi.mock('@/lib/stripe/client', () => ({
   }),
 }))
 
+// Every log line the route and its wrapper write, as the logger builds them,
+// so a test can read what a refused save leaves in the logs.
+const logRecords = vi.hoisted(() => [] as Array<Record<string, unknown>>)
+vi.mock('@/lib/logger', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/logger')>()
+  return {
+    ...actual,
+    createLogger: (module: string, base = {}) =>
+      actual.createTestLogger(module, logRecords as never, base),
+  }
+})
+
 import { PUT } from '../route'
 import { regenerateTaxDeadlinesForUser } from '@/lib/tax/deadline-generator'
 import { STANDARD_VOUCHER_SERIES_MAP } from '@/lib/bookkeeping/voucher-series-resolver'
@@ -2077,6 +2089,28 @@ describe('PUT /api/settings: org number', () => {
     expect(findCall('companies', 'update')).toBeUndefined()
   })
 
+  // A refused save left only "op completed ... 409": which rule refused it
+  // could not be read. The line names the code, and neither number.
+  it('logs the refusal code at warn, without the org number', async () => {
+    logRecords.length = 0
+    enqueueMany([{ data: { entity_type: 'aktiebolag', onboarding_complete: false, org_number: '556012-5790' } }])
+
+    const response = await put({ org_number: '202100-5489', city: 'Malmö' })
+
+    expect(response.status).toBe(409)
+    expect(logRecords).toContainEqual(expect.objectContaining({
+      level: 'warn',
+      msg: 'settings save refused',
+      code: 'SETTINGS_ORG_NUMBER_LOCKED',
+      status: 409,
+    }))
+    const logged = JSON.stringify(logRecords)
+    for (const digits of ['5560125790', '556012-5790', '2021005489', '202100-5489']) {
+      expect(logged).not.toContain(digits)
+    }
+    expect(logged).not.toContain('Malmö')
+  })
+
   it('refuses a number with a wrong check digit (400)', async () => {
     enqueueMany([
       { data: { entity_type: 'aktiebolag', onboarding_complete: true, org_number: '' } },
@@ -2160,12 +2194,17 @@ describe('PUT /api/settings: accounting method mid-year', () => {
       { data: null, count: 0 },                              // open supplier invoices without verifikat
       { data: null, count: 112 },                            // posted verifikat
     ])
+    logRecords.length = 0
     const response = await put({ accounting_method: 'cash' })
     const { status, body } = await parseJsonResponse<{ error: string }>(response)
     expect(status).toBe(409)
     expect(body.error).toContain('rättelse')
     expect(findCall('company_settings', 'update')).toBeUndefined()
     expect(auditInsert).not.toHaveBeenCalled()
+    // The code alone: the sentence the person reads stays out of the log.
+    const refusal = logRecords.find((r) => r.msg === 'settings save refused')
+    expect(refusal).toMatchObject({ level: 'warn', code: 'ACCOUNTING_METHOD_CHANGE_MID_YEAR', status: 409 })
+    expect(JSON.stringify(refusal)).not.toContain('rättelse')
   })
 
   it('saves a stated correction and records the reason in audit_log', async () => {

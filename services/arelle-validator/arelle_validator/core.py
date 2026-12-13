@@ -39,9 +39,41 @@ K2_PACKAGE = "taxonomi-paket-2024-09-12_rev20250312.zip"
 K3_PACKAGE = "taxonomi-paket-2026-08-31.zip"
 K3_SCHEMA_REF = re.compile(r"xbrl\.taxonomier\.se\/se\/fr\/gaap\/k3\/")
 
-ERROR_LINE = re.compile(r"^\[(ERROR|CRITICAL)\]")
+ERROR_LINE = re.compile(r"^\[(ERROR|CRITICAL|ERROR-SEMANTIC|ASSERTION-NOT-SATISFIED)\]")
 DUPLICATE_FACTS_LINE = re.compile(r"^\[[A-Z-]+\] \[arelle:duplicateFacts\]")
 INCONSISTENCY_LINE = re.compile(r"^\[INCONSISTENCY\]")
+
+# Refused before Arelle runs, because Arelle would check the file in part or not at
+# all and log nothing: the code, the pattern that finds it in the document read one
+# byte to one character (latin1), and what is wrong. The script says why each.
+REFUSED_BEFORE_ARELLE = (
+    (
+        "ZIP-ARCHIVE",
+        re.compile(r"PK\x05\x06"),
+        "The file holds a zip archive end record: Arelle would read the archive and check no document in it.",
+    ),
+    (
+        "NOT-PLAIN-XHTML",
+        re.compile(
+            r"""^(?!(?:\xEF\xBB\xBF)?(?:[ \t\r\n]|<\?(?:[^?]|\?(?!>))*\?>|<!--(?:[^-]|-(?!->))*-->|<!DOCTYPE(?:[^"'<>[]|"[^"]*"|'[^']*')*>)*<(?:[^ \t\r\n<>/:="'!?]+:)?html[ \t\r\n/>])"""
+        ),
+        "The file does not open as plain XHTML (an html root after at most an XML declaration, comments, "
+        "processing instructions and a doctype without an internal subset): Arelle would not check it in full.",
+    ),
+    (
+        "ENCODING-NOT-UTF8",
+        re.compile(r"""^[\s\S]{0,119}?encoding=['"](?![Uu][Tt][Ff]-?8['"])"""),
+        "The file names an encoding other than UTF-8 near its start: Arelle may decode it with that encoding, "
+        "and Bolagsverket takes UTF-8 only.",
+    ),
+    (
+        "INLINE-TARGET",
+        re.compile(
+            r"""<(?:[^ \t\r\n<>/:="'!?]+:)?(?:fraction|nonFraction|nonNumeric|references|tuple)(?=[ \t\r\n])(?:[^<>"']|"[^<"]*"|'[^<']*')*[ \t\r\n]target[ \t\r\n]*="""
+        ),
+        "An Inline XBRL element has a target attribute: Arelle checks only the facts without one.",
+    ),
+)
 
 
 def arelle_arguments(file_path: str, package_path: str) -> list[str]:
@@ -51,6 +83,7 @@ def arelle_arguments(file_path: str, package_path: str) -> list[str]:
         "--packages",
         package_path,
         "--validate",
+        "--requireInlineXbrl",
         "--validateDuplicateFacts",
         "inconsistent",
         "--calc",
@@ -239,6 +272,11 @@ def validate_document(document: bytes, filename: str | None = None, *, timeout: 
     missing = missing_parts()
     if missing:
         raise ValidatorUnavailable(missing[0], "The validator is not complete on this instance.")
+    # As the script: refused before Arelle runs, with no taxonomy package involved.
+    markup = document.decode("latin-1")
+    refused = [Issue(code, "error", message) for code, pattern, message in REFUSED_BEFORE_ARELLE if pattern.search(markup)]
+    if refused:
+        return Verdict(ok=False, validator_version=validator_version(), issues=refused)
     package = package_for(document)
     if timeout is None:
         timeout = timeout_seconds()

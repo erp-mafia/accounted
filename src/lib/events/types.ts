@@ -186,7 +186,10 @@ export type CoreEvent =
   // Emitted when a new or renewed connection supersedes an older row for the
   // same bank in the same company: the old row is parked as 'revoked' with
   // superseded_by pointing at the replacement, and its transactions are
-  // re-pointed. connectionId is the SUPERSEDED (old) row, mirroring .revoked.
+  // re-pointed. Also when a saved Open Payments connection reads every account
+  // of another one (lib/bank-feed/handover.ts): that row is removed instead,
+  // without superseded_by, and keeps its transactions.
+  // connectionId is the SUPERSEDED (old) row, mirroring .revoked.
   | { type: 'bank_connection.superseded'; payload: { connectionId: string; supersededById: string; bankName: string | null; userId: string; companyId: string } }
   // Emitted when the bank/provider redirects the OAuth callback back with an
   // error instead of an authorization code: denied consent, a bank-side

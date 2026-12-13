@@ -337,6 +337,7 @@ describe('sealSigningRequest', { timeout: 20_000 }, () => {
       pageCount: 1,
       verifyUrl: 'https://app.accounted.se/verifiera',
       recipients: ['anna@example.se', 'Karin@Byran.se'],
+      replyTo: 'Karin@Byran.se',
     })
     expect(sent.pdf.filename).toBe('hyresavtal-2026-signerad.pdf')
     expect(Buffer.from(sent.pdf.bytes).equals(Buffer.from(uploaded(0)[3].buffer))).toBe(true)

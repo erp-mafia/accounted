@@ -1,3 +1,4 @@
+import { FOREIGN_CURRENCIES } from '@/types'
 import type { Skill } from '../types'
 
 const body = `# Fakturera rätt: Accounted
@@ -27,7 +28,7 @@ Answer each of these with a tool, not with an assumption:
 | Which company? | \`gnubok_list_companies\` | Several companies: ask which one, then pass that \`company_id\` on every call, including approval. Never guess. |
 | Legal form and method | \`gnubok_get_agent_briefing\` | \`entity_type\` (aktiebolag / enskild_firma) and \`accounting_method\` (accrual = faktureringsmetoden, cash = kontantmetoden). Decides what happens at send and at payment. |
 | VAT registered? | \`gnubok_list_skills\` (\`company_context.vat_registered\`) | A non-registered company charges no moms at all (see below). |
-| Payment details on the invoice | \`gnubok_get_company_settings\` | Bankgiro, plusgiro, Swish or bank account for SEK, IBAN for other currencies. Missing means no PDF and no send. |
+| Payment details on the invoice | \`gnubok_get_company_settings\` | Bankgiro, plusgiro, Swish or bank account for SEK; for other currencies an IBAN, or for USD, GBP and AUD a routing code, account number and BIC (see Payment details missing below). Missing means no PDF and no send. |
 | Is the invoice date's period open? | \`gnubok_list_fiscal_periods\` | active = open, locked = no new entries, closed = year-end done. Under faktureringsmetoden, sending books a verifikat on the invoice date. |
 | Existing drafts or quotes for this customer | \`gnubok_list_invoices\` (\`status\`, \`document_type\`) | Avoid a duplicate; an open offert may be the thing to convert. |
 | The customer's own requirements | \`gnubok_get_customer({ customer_id })\` (search-only read: call it through \`gnubok_call_tool\` if it is not in your tool list) | \`notes\` holds what the customer asked for (e-invoice only, fakturamärkning, reverse charge on construction work, no fees); also \`customer_number\`, \`language\`, \`vat_number_validated\`, the address. Follow the notes on every invoice. |
@@ -56,7 +57,7 @@ Good question: "Last time Acme AB was invoiced 1 250 kr per hour + moms for cons
 - **Names and addresses** (ML 17 kap. 24 and 26-28 §§): a full faktura states the seller's and the buyer's name and address. One is required over 4 000 kr including moms from a VAT-registered seller, and at any amount where the buyer in another EU country pays the VAT (reverse charge, or an EU business buying from a seller outside the VAT register). Below that, or from a seller outside the VAT register, the invoice may go out as a förenklad faktura without them. An invoice to a private person needs neither unless it is construction work (a ROT or grön teknik line), and neither does a domestic sale without VAT from a VAT-registered seller (an exempt supply, ML 17 kap. 12 §).
 - **The company's name or address is missing** (\`INVOICE_SEND_SELLER_ADDRESS_MISSING\`): the user fills them in under Inställningar → Företaget → Företagsuppgifter; you cannot fix it. On a förenklad faktura the staged send says so instead (\`SELLER_ADDRESS_MISSING\`): tell the user before approval.
 - **The customer's name or address is missing** (\`INVOICE_SEND_BUYER_ADDRESS_MISSING\`): ask for whichever is missing and stage \`gnubok_update_customer\`. On a förenklad faktura the staged send says so instead (\`BUYER_ADDRESS_MISSING\`): tell the user before approval.
-- **Payment details missing** (\`INVOICE_SEND_PAYMENT_ACCOUNT_MISSING\`): on a SEK invoice the user adds bankgiro, Swish, bank account or IBAN under Inställningar → Försäljning → Fakturor. On another currency the gap is usually that no account is chosen for that currency: any bank account that prints an IBAN can be the payee, a SEK account too, and for USD or GBP also one with a routing number (USD) or sort code (GBP), account number and BIC. Find it with \`gnubok_list_cash_accounts\` and stage \`gnubok_set_invoice_payee_default\` with the invoice's \`currency\`; if no account has the details the currency needs, the user fills them in under Inställningar → Försäljning → Fakturor first. Never create a second account with the same IBAN: it is refused.
+- **Payment details missing** (\`INVOICE_SEND_PAYMENT_ACCOUNT_MISSING\`): on a SEK invoice the user adds bankgiro, Swish, bank account or IBAN under Inställningar → Försäljning → Fakturor. On another currency the gap is usually that no account is chosen for that currency: any bank account that prints an IBAN can be the payee, a SEK account too, and for USD, GBP or AUD also one with a routing number (USD), sort code (GBP) or BSB (AUD), account number and BIC. Find it with \`gnubok_list_cash_accounts\` and stage \`gnubok_set_invoice_payee_default\` with the invoice's \`currency\`; if no account has the details the currency needs, the user fills them in under Inställningar → Försäljning → Fakturor first. Never create a second account with the same IBAN: it is refused.
 
 ## VAT treatment
 
@@ -97,7 +98,7 @@ When \`vat_registered\` is false, Accounted zeroes every line rate and books the
 - With \`article_id\`, the article prefills description, unit, price and revenue account; values on the line win. Without it, description, unit and unit_price are required.
 - An article's stored \`vat_rate\` is a domestic rate: a reverse-charge or export customer keeps 0 % unless the line sets \`vat_rate\` explicitly.
 - Prices are excl. moms. If the user gives a price incl. moms, convert with dividing by 1.25 and rounding to whole öre (or the right rate) and show both numbers before staging. Never invent an amount.
-- Currency: SEK by default; EUR, USD, GBP, NOK, DKK possible. The verifikat is always in SEK.
+- Currency: SEK by default; ${FOREIGN_CURRENCIES.join(', ')} possible. The verifikat is always in SEK.
 - Show the staged preview (lines, moms, total, \`vat_warnings\`) to the user.
 
 Approval creates a **draft**: no number and no verifikat yet. The F-number is allocated when the invoice is sent or marked as sent, atomically and gap-free.

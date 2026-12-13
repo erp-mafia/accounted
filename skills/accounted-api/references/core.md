@@ -1518,6 +1518,7 @@ Response `200`:
     invoice_show_org_number: boolean | null,
     invoice_show_company_name: boolean | null,
     invoice_payment_links_enabled: boolean | null,
+    invoice_email_simple: boolean | null,
     send_invoice_reminders: boolean | null,
     reminder_fee_enabled: boolean | null,
     dimensions_enabled: boolean | null,
@@ -1625,6 +1626,7 @@ Patches any subset of the non-legal company settings: contact and address, invoi
 - receipt_voucher_series is the series of vouchers whose underlag is a receipt, whatever way they are booked; it is not a key of default_voucher_series_per_source_type. null or "" clears it.
 - salary_vacation_year_basis cannot change while open vacation balances exist.
 - Turning dimensions_enabled on also registers the dimension codes already on journal lines as archived registry values, as the settings page does; the warning DIMENSION_CODES_IMPORTED says how many.
+- registered_office (the säte) is filled from SCB's register (Säteskommun) when the company is created, so it is the company's own entry only if somebody changed it. The dry run of a change to another säte than the register answers (and so a staged change) carries preview.register_notes with REGISTERED_OFFICE_DIFFERS_FROM_REGISTER (registered_office, register_registered_office): the annual report must state the seat registered with Bolagsverket, so the bolagsordning is checked first. The note is advisory: the register is asked best effort, register_notes is outside what the preview token pins, and the commit asks nothing and is never refused or made stale by it. A commit without a dry run gets no note.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -1691,6 +1693,7 @@ Request body:
     sv?: { subject?: string, greeting?: string, body?: string, signoff?: string },
     en?: { subject?: string, greeting?: string, body?: string, signoff?: string }
   } | null,
+  invoice_email_simple?: boolean,
   invoice_email_cc_addresses?: string[] | null,
   invoice_email_bcc_addresses?: string[] | null,
   invoice_email_reply_to?: string | null,
@@ -1818,6 +1821,7 @@ Response `200`:
     invoice_show_org_number: boolean | null,
     invoice_show_company_name: boolean | null,
     invoice_payment_links_enabled: boolean | null,
+    invoice_email_simple: boolean | null,
     send_invoice_reminders: boolean | null,
     reminder_fee_enabled: boolean | null,
     dimensions_enabled: boolean | null,
@@ -2014,6 +2018,7 @@ Response `200`:
     invoice_show_org_number: boolean | null,
     invoice_show_company_name: boolean | null,
     invoice_payment_links_enabled: boolean | null,
+    invoice_email_simple: boolean | null,
     send_invoice_reminders: boolean | null,
     reminder_fee_enabled: boolean | null,
     dimensions_enabled: boolean | null,
@@ -2418,6 +2423,7 @@ Response `200`:
     invoice_show_org_number: boolean | null,
     invoice_show_company_name: boolean | null,
     invoice_payment_links_enabled: boolean | null,
+    invoice_email_simple: boolean | null,
     send_invoice_reminders: boolean | null,
     reminder_fee_enabled: boolean | null,
     dimensions_enabled: boolean | null,

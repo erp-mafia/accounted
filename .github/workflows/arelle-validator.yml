@@ -6,12 +6,13 @@ name: Arelle validator
 # This is the one place in CI where Arelle itself runs: the service's pinned
 # Arelle validates a document that must pass and broken copies that must not,
 # the unchanged script judges the same bytes and the two must agree, and the
-# application's own client (arelle-client.ts) reads the service's answers.
+# application's own client (arelle-client.ts) and alarm job (arelle-probe.ts)
+# read the service's answers.
 #
-# It runs only when the service, the script, the client, a taxonomy package or
-# the official K3 example the tests validate changes, so it is not one of the
-# required checks: a required check that does not run on a pull request would
-# block it.
+# It runs only when the service, the script, the client, the alarm job's probe,
+# a taxonomy package or the official K3 example the tests validate changes, so
+# it is not one of the required checks: a required check that does not run on a
+# pull request would block it.
 #
 # The script fetches the XBRL schemas from xbrl.org and w3.org the first time
 # it runs on a machine, so a red run here can be those sites, not the change.
@@ -25,6 +26,7 @@ on:
       - 'services/arelle-validator/**'
       - 'scripts/validate-ixbrl.mjs'
       - 'src/lib/bokslut/ixbrl/validate/arelle-client.ts'
+      - 'src/lib/bokslut/ixbrl/validate/arelle-probe.ts'
       - 'docs/reference/bokslut/taxonomi/**'
       - 'docs/reference/bokslut/exempel/k3/**'
       - '.github/workflows/arelle-validator.yml'
@@ -34,6 +36,7 @@ on:
       - 'services/arelle-validator/**'
       - 'scripts/validate-ixbrl.mjs'
       - 'src/lib/bokslut/ixbrl/validate/arelle-client.ts'
+      - 'src/lib/bokslut/ixbrl/validate/arelle-probe.ts'
       - 'docs/reference/bokslut/taxonomi/**'
       - 'docs/reference/bokslut/exempel/k3/**'
       - '.github/workflows/arelle-validator.yml'

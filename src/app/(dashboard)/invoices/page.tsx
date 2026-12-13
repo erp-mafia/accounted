@@ -1235,7 +1235,8 @@ export default function InvoicesPage() {
             options={segmentTabs.map((tab) => ({
               value: tab,
               label: t(TAB_LABEL_KEYS[tab]),
-              count: tabCounts[tab],
+              // Not known until the list is read: a 0 then would be a claim.
+              count: isLoading || loadFailed ? undefined : tabCounts[tab],
             }))}
           />
         </div>

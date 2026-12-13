@@ -1,6 +1,7 @@
 import { getTemplateById, type BookingTemplate, type TemplateGroup } from './booking-templates'
 import { PINNED_JURISDICTION, resolveAccountRole } from './account-roles'
 import { isCashLedger } from './bank-leg'
+import { clearingLedger } from './invoice-clearing'
 import { isLibraryTemplateId } from './template-library'
 import { resolveTemplateAccountsForEntity } from './proposal-lines'
 import type { SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
@@ -224,6 +225,13 @@ export interface BookingProposal {
    * catalog template books: the saved fact names the account, not the moms.
    */
   vat_unknown?: boolean
+  /**
+   * A learned counterpart whose pair is its invoices' own verifikat
+   * (invoicePairLedger in invoice-clearing.ts): the row is proposed on the
+   * receivable or payable those invoices are booked on, not on their cost or
+   * revenue, and never books without a review.
+   */
+  clears_invoices?: boolean
   /** Source 'clearing': the record behind it. Never booked without a review. */
   clearing?: ClearingEvidence
   /** Source 'memory': the saved facts (agent_memory ids) that name the account. */
@@ -674,6 +682,12 @@ export function whyKeyFor(p: BookingProposal): { key: string; values?: Record<st
     case 'rule':
       return { key: 'rec_why_rule' }
     case 'counterparty':
+      if (p.clears_invoices) {
+        return {
+          key: p.direction_mismatch ? 'rec_why_counterparty_invoiced_refund' : 'rec_why_counterparty_invoiced',
+          values: { account: businessAccount(p) },
+        }
+      }
       return { key: p.direction_mismatch ? 'rec_why_counterparty_refund' : 'rec_why_counterparty', values: { count: p.seen_count ?? 1 } }
     case 'catalog':
       return { key: 'rec_why_catalog' }
@@ -855,6 +869,15 @@ export function whyTextSv(p: BookingProposal): string {
   return `${why}, men assistentens läsning lägger köpet i ruta ${reverseChargeBoxNumber(box.read)}, inte ruta ${reverseChargeBoxNumber(box.proposal)}: rätt ruta beror på vilket bolag som fakturerar, se fakturan`
 }
 
+function invoicedCounterpartySv(p: BookingProposal): string {
+  const account = businessAccount(p)
+  const booked = clearingLedger(account) === 'receivables' ? 'intäkten' : 'kostnaden'
+  if (p.direction_mismatch) {
+    return `Motpartens fakturor bokförs på ${account}, men pengarna går åt andra hållet: troligen en återbetalning, som bokförs mot ${account} utan moms. ${booked[0].toUpperCase()}${booked.slice(1)} och eventuell moms minskas av kreditfakturans eget verifikat: registrera den först om den saknas`
+  }
+  return `Motpartens fakturor bokförs på ${account}, så raden bokförs mot ${account} utan moms: ${booked} och eventuell moms hör till fakturans eget verifikat. Matcha raden mot fakturan. Finns den inte i bokföringen, registrera den först: annars saknas ${booked}`
+}
+
 function sourceWhySv(p: BookingProposal): string {
   switch (p.source) {
     case 'clearing':
@@ -862,6 +885,7 @@ function sourceWhySv(p: BookingProposal): string {
     case 'rule':
       return 'Enligt företagets regel'
     case 'counterparty': {
+      if (p.clears_invoices) return invoicedCounterpartySv(p)
       const times = `${p.seen_count ?? 1} ${(p.seen_count ?? 1) === 1 ? 'gång' : 'gånger'}`
       if (p.direction_mismatch) {
         return `Motparten är bokförd ${times} tidigare, men pengarna går åt andra hållet: troligen en återbetalning eller kreditering, som bokförs omvänt mot samma konto. Stäm av mot kreditnotan eller ursprungsköpet`

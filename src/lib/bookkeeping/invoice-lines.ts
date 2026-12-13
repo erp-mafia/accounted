@@ -28,7 +28,7 @@ import { computeLineDeductions, DEDUCTION_TYPE_LABELS } from '@/lib/bookkeeping/
 import { creditNatural } from './line-side'
 import { InvoiceFxRateMissingError, getOutputVatAccount, getRevenueAccount } from './invoice-accounts'
 import { fxDifferenceLine, oreRoundingLine, oreSettlementResidual } from './ore-rounding'
-import { getDisplayTotal } from './invoice-rounding'
+import { getDisplayTotal, headerOreRounding } from './invoice-rounding'
 import { fxDeviationTooLarge } from './fx-settlement'
 import { overpaymentAllowed, overpaymentExcess, overpaymentLine } from './overpayment'
 import { paymentFeeAllowed, paymentFeeLine, paymentFeeShortfall } from './payment-fee'
@@ -625,7 +625,9 @@ export type InvoiceRegistrationLinesSource = InvoiceCashLinesSource
  *   Debit  1513 Skatteverket       [ROT/RUT per item]
  *   Credit 30xx Försäljning        [subtotal per rate and account]
  *   Credit 26xx Utgående moms      [vat per rate]
- *   Cr/Dr  3740 Öresavrundning     [the rounding, no moms (issueOreRoundingDelta)]
+ *   Cr/Dr  3740 Öresavrundning     [the rounding, no moms: what the issue
+ *                                   rounds (issueOreRoundingDelta) or the
+ *                                   header's total already holds (headerOreOf)]
  *
  * numberOverride replaces the invoice number in the line texts (self-billing
  * received books under the counterparty's external number).
@@ -638,7 +640,7 @@ export type InvoiceRegistrationLinesSource = InvoiceCashLinesSource
  * options.oreRounding: the issue books the öresavrundning the invoice states
  * (IssueOreRounding): 1510 at the rounded total less ROT/RUT, the difference
  * on 3740. The revenue and moms lines never move. Absent, 1510 carries the
- * exact total: the kontantmetoden year-end carry books it that way.
+ * stated total: the kontantmetoden year-end carry books it that way.
  */
 export function buildInvoiceRegistrationLines(
   invoice: InvoiceRegistrationLinesSource,
@@ -689,6 +691,9 @@ export function buildInvoiceRegistrationLines(
   // invoice keeps the exact total (issueOreRoundingDelta).
   const rounding = rotRut.totalSek !== 0 ? 0 : issueOreRoundingDelta(invoice, exactAmount, options.oreRounding)
   const arAmount = roundOre(exactAmount + rounding)
+  // One 3740 line at most: a header already rounded to whole kronor leaves
+  // the issue no öre to round.
+  const ore = roundOre(headerOreOf(invoice, creditLines) + rounding)
 
   lines.push({
     account_number: '1510',
@@ -701,9 +706,31 @@ export function buildInvoiceRegistrationLines(
 
   lines.push(...rotRut.lines)
   lines.push(...creditLines)
-  if (rounding !== 0) lines.push(issueOreRoundingLine(rounding, defaultDimensions))
+  if (ore !== 0) lines.push(issueOreRoundingLine(ore, defaultDimensions))
 
   return lines
+}
+
+/**
+ * The öre a document's header total already holds (headerOreRounding), read
+ * against the revenue and moms lines of all its rows: what its verifikat
+ * books on 3740 beside the stated total. Read off the lines, so the entry
+ * balances on the figures it books. 0 for a foreign document, and for one
+ * booked from its header alone: without rows there is nothing the total is
+ * rounded from, and a header that does not add up is not bookable.
+ */
+function headerOreOf(
+  document: Pick<InvoiceRegistrationLinesSource, 'currency' | 'total' | 'vat_amount' | 'items'>,
+  rowLines: readonly CreateJournalEntryLineInput[],
+): number {
+  if (!document.items || document.items.length === 0) return 0
+  return headerOreRounding(
+    { currency: document.currency, total: document.total, vat: document.vat_amount },
+    {
+      total: sumOre(rowLines.map((line) => line.credit_amount - line.debit_amount)),
+      vat: installmentOutputVat(rowLines),
+    },
+  )
 }
 
 /**
@@ -719,9 +746,10 @@ export function buildInvoiceRegistrationLines(
  *                      whatever its own flag or the company setting says
  *                      today, so the pair nets to zero on 1510 and 3740.
  *
- * Absent, the lines carry the exact total: the kontantmetoden year-end carry,
- * and a kreditfaktura of an original booked at the exact total (every invoice
- * issued before the issue verifikat booked the öre).
+ * Absent, 1510 carries the stated total: the kontantmetoden year-end carry,
+ * and a kreditfaktura of an original booked at it (every invoice issued
+ * before the issue verifikat booked the öre). The öre a stated total already
+ * holds against its rows (headerOreOf) are booked either way.
  */
 export type IssueOreRounding =
   | { company: Pick<CompanySettings, 'ore_rounding'> | null }
@@ -748,7 +776,8 @@ export type IssueOreRounding =
  * when the öre is past FX_SAME_DOCUMENT_LIMIT of it (an invoice of a few
  * kronor): the settlement doors read a gap that large as a rättelse of the
  * debt, not rounding, so such an invoice keeps the exact total and its öre
- * lands on 3740 when it is paid, as before.
+ * lands on 3740 when it is paid, as before. A mirror rounds nothing: it takes
+ * back what the ledger holds, however few the kronor.
  *
  * `exactReceivableSek` is the 1510 figure without rounding, signed as the
  * document's total.
@@ -771,15 +800,16 @@ export function issueOreRoundingDelta(
   if (rounding === 0) return 0
   const rounded = roundOre(exactReceivableSek + rounding)
   if (rounded === 0 || Math.sign(rounded) !== Math.sign(exactReceivableSek)) return 0
-  if (fxDeviationTooLarge(rounded, exactReceivableSek)) return 0
+  if (!('mirror' in oreRounding) && fxDeviationTooLarge(rounded, exactReceivableSek)) return 0
   return rounding
 }
 
 /**
- * The 3740 line of an issue's öresavrundning: credited when the total was
- * rounded up (1510 carries more than the sale), debited when rounded down.
- * The customer side of oreRoundingLine, with the delta as what a bank would
- * move short of the claim.
+ * The 3740 line of a document's own öresavrundning, whether the issue or the
+ * header holds it: credited when the total was rounded up (1510 carries more
+ * than the sale), debited when rounded down. The customer side of
+ * oreRoundingLine, with the delta as what a bank would move short of the
+ * claim.
  */
 function issueOreRoundingLine(
   delta: number,
@@ -816,6 +846,7 @@ export function creditNoteDeductionSplit(
  *   Debit  26xx Utgående moms       [vat per rate]
  *   Credit 1510 Kundfordringar      [total, minus ROT/RUT]
  *   Credit 1513 Skatteverket        [ROT/RUT per item]
+ *   Dr/Cr  3740 Öresavrundning      [what the original booked there, no moms]
  *
  * The credit note's rows are the original's negated by their sign
  * (buildCreditNoteItem), so the same per-rate builder the registration uses
@@ -847,6 +878,9 @@ export function creditNoteDeductionSplit(
  * is credited what the original put there and 3740 takes exactly that öre
  * back, so the original and its credit net to zero on both. Never on the two
  * steps above: a kontantmetod original has no issue verifikat that rounded.
+ * A header total that is the rows' rounded to whole kronor (headerOreOf) is
+ * credited as stated, its öre on 3740, like the original's own entry, and the
+ * mirror counts from it.
  */
 export function buildCreditNoteLines(
   creditNote: InvoiceRegistrationLinesSource,
@@ -943,11 +977,20 @@ export function buildCreditNoteLines(
   // the revenue/VAT lines (a credited rabatt row subtracts), on 1510's
   // natural side for what the credit takes off the receivable.
   const netDebits = reversalLines.reduce((sum, l) => sum + l.debit_amount - l.credit_amount, 0)
-  const exactReceivable = roundOre(netDebits - rotRut.totalSek)
+  // The header's own öre belong to the customer's side: on the two steps too,
+  // where only part of the rows is reversed, so all of them are read.
+  const headerOre = headerOreOf(
+    creditNote,
+    split ? cashRecognitionLines(creditNote, entityType, tag, defaultDimensions) : reversalLines,
+  )
+  const exactReceivable = roundOre(netDebits - rotRut.totalSek - headerOre)
   // The credit's own öresavrundning on its signed (negative) receivable:
   // -0,25 on -999,75, so 1510 is credited 1 000 and 3740 debited 0,25.
   const rounding = split ? 0 : issueOreRoundingDelta(creditNote, -exactReceivable, options.oreRounding)
   const customerReceivable = roundOre(exactReceivable - rounding)
+  // One 3740 line: an original booked at its rows' total mirrors the header's
+  // öre away, and no line is left.
+  const ore = roundOre(headerOre + rounding)
   lines.push({
     account_number: '1510',
     ...creditNatural(customerReceivable),
@@ -955,7 +998,7 @@ export function buildCreditNoteLines(
     dimensions: defaultDimensions,
   })
   lines.push(...rotRut.lines)
-  if (rounding !== 0) lines.push(issueOreRoundingLine(rounding, defaultDimensions))
+  if (ore !== 0) lines.push(issueOreRoundingLine(ore, defaultDimensions))
 
   return lines
 }
@@ -1182,28 +1225,14 @@ export function buildInvoiceCashLines(
       ? roundOre(knownBankSek - customerShare)
       : 0
   const bankAmount = roundOre(customerShare - oreGap + overpayment - fee + fxGain)
-  // The invoice's own öresavrundning: a SEK header whose total is the rounded
-  // amount to pay while its rows carry the öre (an invoice imported with Att
-  // betala as its total, the rounding folded into the header net). The debit
-  // side books what is owed and the credit side the rows, so the gap goes on
-  // 3740, as the source system booked it, on a line of its own beside any
-  // bank-vs-share öre gap. Only when the debit side is the rows' total rounded
-  // to whole kronor by the öresavrundning rule (getDisplayTotal), and the
-  // header's moms is the moms the rows book: then the whole gap sits in the
-  // net and is rounding of the amount to pay. Any other gap is left as before,
-  // and the engine refuses the unbalanced entry.
-  const debitSide = roundOre(customerShare + sumOre(rotRut.lines.map((l) => l.debit_amount - l.credit_amount)))
-  const rowsTotal = roundOre(totalCredits)
-  const invoiceOre =
-    !isForeign &&
-    rowsTotal !== debitSide &&
-    getDisplayTotal({ total: rowsTotal, currency: 'SEK', ore_rounding: true }, null).displayed === debitSide &&
-    equalOre(
-      installmentOutputVat(creditLines),
-      headerToSekOrThrow(invoice.vat_amount, invoice.vat_amount_sek, invoice.currency, invoice.exchange_rate),
-    )
-      ? roundOre(rowsTotal - debitSide)
-      : 0
+  // The header's own öre (headerOreOf), as the registration books them, on a
+  // line of their own beside any bank-vs-share öre gap. They belong to the
+  // customer's share, so the first of the two steps carries them: all the
+  // invoice's rows are read there too.
+  const headerOre = headerOreOf(
+    invoice,
+    split ? cashRecognitionLines(invoice, entityType, tag, defaultDimensions) : creditLines,
+  )
   lines.push({
     account_number: settlementAccountNumber,
     debit_amount: bankAmount,
@@ -1214,9 +1243,7 @@ export function buildInvoiceCashLines(
 
   lines.push(...rotRut.lines)
   lines.push(...creditLines)
-  if (invoiceOre !== 0) {
-    lines.push({ ...oreRoundingLine(invoiceOre, 'customer'), dimensions: defaultDimensions })
-  }
+  if (headerOre !== 0) lines.push(issueOreRoundingLine(headerOre, defaultDimensions))
   if (oreGap !== 0) {
     lines.push({ ...oreRoundingLine(oreGap, 'customer'), dimensions: defaultDimensions })
   }

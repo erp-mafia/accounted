@@ -854,8 +854,10 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // refused while sending is off, waits for the provider or was declined,
       // an underlag file the import kept off a verifikat because its bytes
       // are already underlag on another (it names both), an invoice
-      // issued on a date no fiscal year covers (it names the date), and a
-      // finance lease the register refuses (it names the lease or the account).
+      // issued on a date no fiscal year covers (it names the date), a
+      // finance lease the register refuses (it names the lease or the
+      // account), and a giro payment Nordea takes from another account (it
+      // names that account).
       if (
         locale === 'en' &&
         (FINANCE_LEASE_NAMED_REFUSALS.has(structured.code as string) ||
@@ -865,6 +867,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           structured.code === 'UNDERLAG_ALREADY_ELSEWHERE' ||
           structured.code === 'INVOICE_BOOK_NO_FISCAL_PERIOD' ||
           structured.code === 'PEPPOL_FISCAL_PERIOD_MISSING' ||
+          structured.code === 'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED' ||
           structured.code === 'FORBIDDEN') &&
         typeof structured.message_en === 'string' &&
         structured.message_en.trim()

@@ -112,7 +112,7 @@ Request body:
   unit?: string,
   price_excl_vat: number,
   vat_rate?: 0 | 6 | 12 | 25,
-  currency?: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD",
+  currency?: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD" | "AUD",
   revenue_account?: string | null,
   cost_price?: number | null,
   ean?: string | null,

@@ -18,6 +18,43 @@
  *   2. `python -m arelle.CntlrCmdLine`
  *   3. docker image `arelleproject/arelle` (mounts the file + taxonomy package)
  *
+ * Arelle has nothing to say about a file it does not read as Inline XBRL (a
+ * plain web page, an `ix` namespace misspelled by one character), and an empty
+ * log is a pass. --requireInlineXbrl makes Arelle say so itself, as an ERROR
+ * (arelle:unsupportedDocumentType). It needs Arelle 2.47.0: an older one
+ * refuses the option and the run fails.
+ *
+ * Some files get past that option and are still checked in part or not at all,
+ * again with nothing in the log. They are refused before Arelle runs
+ * (REFUSED_BEFORE_ARELLE):
+ *
+ * - ZIP-ARCHIVE: a zip archive's end record anywhere in the file. Arelle opens
+ *   such a file as the archive, finds no document in it and checks nothing.
+ * - NOT-PLAIN-XHTML: a file that does not open with an html root after at most
+ *   an XML declaration, comments, processing instructions and a doctype without
+ *   an internal subset. Arelle reads a root named rss or testcase as an RSS feed
+ *   or a test case, which the option lets through, and checks nothing. And the
+ *   declarations of an internal subset can give an element attributes the file
+ *   does not show, a target among them, also through an entity. That the html
+ *   is XHTML's, Arelle checks itself (ix11.3.3.1:rootElement).
+ * - ENCODING-NOT-UTF8: an encoding other than UTF-8 named in the first 120
+ *   bytes. Arelle looks there for `encoding="..."`, also outside the XML
+ *   declaration, and decodes the whole file with what it finds (UTF-7, say), so
+ *   it would read markup these patterns do not see. Bolagsverket takes UTF-8
+ *   only (felkod 5008, Teknisk guide, Appendix A 6.2).
+ * - INLINE-TARGET: a target attribute on a fact, a tuple or ix:references.
+ *   Arelle checks the facts of the default target only, so a fact with a target
+ *   goes unchecked.
+ *
+ * The patterns read the file one byte to one character (latin1), so that the
+ * zip record and the markup are read alike, and as Arelle reads the markup of
+ * a file it decodes as UTF-8. They refuse no UTF-8 document that Arelle checks
+ * in full, has no internal subset and names no other encoding in its first 120
+ * bytes: XML allows no 0x05 or 0x06 byte, the root of an Inline XBRL document
+ * is html, and none of its facts has a target (a comment that quotes one is
+ * refused as well). A UTF-16 document is refused: the application sends UTF-8
+ * only.
+ *
  * Arelle is asked for inconsistent duplicate facts (--validateDuplicateFacts
  * inconsistent): a concept tagged more than once for the same context must
  * state values that correspond, as the flerårsöversikt in tkr and the
@@ -36,10 +73,12 @@
  * src/lib/bokslut/arsredovisning/eligibility.ts), and the document, built on
  * the aktiebolag entry point, tags no rows under its bundet eget kapital.
  *
- * Arelle itself exits 0 whatever it finds, so the log is read: any ERROR or
- * CRITICAL message, any inconsistent duplicate facts (which Arelle logs as a
- * warning) and any INCONSISTENCY message (a sum that does not add up) fail the
- * run (exit 1); other warnings are printed and pass.
+ * Arelle itself exits 0 whatever it finds, so the log is read: any message on
+ * an error level (ERROR, CRITICAL, and the two Arelle ranks just below ERROR:
+ * ERROR-SEMANTIC and ASSERTION-NOT-SATISFIED), any inconsistent duplicate facts
+ * (which Arelle logs as a warning) and any INCONSISTENCY message (a sum that
+ * does not add up) fail the run (exit 1); other warnings are printed and pass.
+ * A file refused before Arelle runs exits 1 too, with or without Arelle.
  * Exits 0 with a notice when Arelle isn't available (CI machines without
  * Python shouldn't hard-fail), 2 on usage errors.
  */
@@ -77,6 +116,18 @@ if (!existsSync(TAXONOMY_PACKAGE)) {
   process.exit(2)
 }
 
+/**
+ * What is refused before Arelle runs (see the top of this file): its code, the
+ * pattern that finds it in the file read as latin1, and what is wrong. One line
+ * each, as tests/test_script_parity.py in services/arelle-validator reads them.
+ */
+const REFUSED_BEFORE_ARELLE = [
+  ['ZIP-ARCHIVE', /PK\x05\x06/, 'The file holds a zip archive end record: Arelle would read the archive and check no document in it.'],
+  ['NOT-PLAIN-XHTML', /^(?!(?:\xEF\xBB\xBF)?(?:[ \t\r\n]|<\?(?:[^?]|\?(?!>))*\?>|<!--(?:[^-]|-(?!->))*-->|<!DOCTYPE(?:[^"'<>[]|"[^"]*"|'[^']*')*>)*<(?:[^ \t\r\n<>/:="'!?]+:)?html[ \t\r\n/>])/, 'The file does not open as plain XHTML (an html root after at most an XML declaration, comments, processing instructions and a doctype without an internal subset): Arelle would not check it in full.'],
+  ['ENCODING-NOT-UTF8', /^[\s\S]{0,119}?encoding=['"](?![Uu][Tt][Ff]-?8['"])/, 'The file names an encoding other than UTF-8 near its start: Arelle may decode it with that encoding, and Bolagsverket takes UTF-8 only.'],
+  ['INLINE-TARGET', /<(?:[^ \t\r\n<>/:="'!?]+:)?(?:fraction|nonFraction|nonNumeric|references|tuple)(?=[ \t\r\n])(?:[^<>"']|"[^<"]*"|'[^<']*')*[ \t\r\n]target[ \t\r\n]*=/, 'An Inline XBRL element has a target attribute: Arelle checks only the facts without one.'],
+]
+
 const LOG_FORMAT = '[%(levelname)s] [%(messageCode)s] %(message)s'
 const arelleArgs = (filePath, packagePath) => [
   '--file',
@@ -84,6 +135,7 @@ const arelleArgs = (filePath, packagePath) => [
   '--packages',
   packagePath,
   '--validate',
+  '--requireInlineXbrl',
   '--validateDuplicateFacts',
   'inconsistent',
   ...(noCalc ? [] : ['--calc', 'c11r']),
@@ -94,7 +146,7 @@ const arelleArgs = (filePath, packagePath) => [
 ]
 
 /**
- * Run Arelle, echo its log, and turn ERROR/CRITICAL messages, inconsistent
+ * Run Arelle, echo its log, and turn messages on an error level, inconsistent
  * duplicate facts and INCONSISTENCY messages into exit 1.
  */
 function runArelle(cmd, argv, label) {
@@ -104,7 +156,7 @@ function runArelle(cmd, argv, label) {
   const output = `${run.stdout ?? ''}${run.stderr ?? ''}`
   if (output.trim()) process.stdout.write(output.endsWith('\n') ? output : `${output}\n`)
   const lines = output.split('\n')
-  const errors = lines.filter((line) => /^\[(ERROR|CRITICAL)\]/.test(line)).length
+  const errors = lines.filter((line) => /^\[(ERROR|CRITICAL|ERROR-SEMANTIC|ASSERTION-NOT-SATISFIED)\]/.test(line)).length
   // Logged as a warning: `[WARNING] [arelle:duplicateFacts] Duplicate fact set ...`.
   const duplicates = lines.filter((line) => /^\[[A-Z-]+\] \[arelle:duplicateFacts\]/.test(line)).length
   // Their own level: `[INCONSISTENCY] [calc11e:inconsistentCalculationUsingRounding] ...`.
@@ -123,6 +175,15 @@ function runArelle(cmd, argv, label) {
 function available(cmd, probeArgs) {
   const probe = spawnSync(cmd, probeArgs, { encoding: 'utf8', shell: false })
   return !probe.error && probe.status === 0
+}
+
+// Before Arelle is looked for: a refusal needs no Arelle.
+const markup = readFileSync(file, 'latin1')
+const refused = REFUSED_BEFORE_ARELLE.filter(([, pattern]) => pattern.test(markup))
+if (refused.length > 0) {
+  for (const [code, , message] of refused) console.log(`[ERROR] [${code}] ${message}`)
+  console.error(`Refused before Arelle ran: ${refused.map(([code]) => code).join(', ')}.`)
+  process.exit(1)
 }
 
 let status = null

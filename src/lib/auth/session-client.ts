@@ -257,12 +257,6 @@ export async function unenrollFactor(factorId: string): Promise<{ error: AuthCli
   return { error }
 }
 
-/** GoTrue refused because the session is below AAL2 (step up via /mfa/verify). */
-export function isInsufficientAal(error: AuthClientError | null): boolean {
-  if (!error) return false
-  return error.code === 'insufficient_aal' || /aal2/i.test(error.message) || /aal2/i.test(error.message_en ?? '')
-}
-
 // ---------------------------------------------------------------------------
 // Sign-out
 

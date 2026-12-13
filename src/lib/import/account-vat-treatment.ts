@@ -7,6 +7,7 @@ import {
   vatRateFromLabel,
   type AccountVatTreatment,
 } from '@/lib/vat/account-vat-treatment'
+import { revenueAccountNeedsVatCode } from '@/lib/reports/vat-revenue-accounts'
 import { rcBasisPairFinding, type RcBasisPairFinding } from './rc-basis-pairs'
 import type { AccountMapping } from './types'
 
@@ -432,16 +433,48 @@ export function enrichChangedAccountMappingWithVat(
 }
 
 /**
+ * Whether the row is a sales account the file books with utgående moms while
+ * it stands without a momskod the momsdeklaration could read it by. Imported
+ * like that, its sales reach no ruta although their moms reaches rutor 10-12,
+ * so ruta 05 comes out too low. The declaration's own rule
+ * (revenueAccountNeedsVatCode), read on the account the import creates. The
+ * file says that the account sells with moms, not which momskod it has: that
+ * answer, a deliberate "ingen momskod" included, is the user's.
+ */
+export function needsMomskodChoice(mapping: AccountMapping): boolean {
+  return mapping.soldWithOutputVat === true
+    && mapping.targetAccount === mapping.sourceAccount
+    && revenueAccountNeedsVatCode({
+      account_number: mapping.targetAccount,
+      account_name: mapping.sourceName,
+      default_vat_rate: mapping.defaultVatRate ?? null,
+      default_vat_treatment: mapping.defaultVatTreatment ?? null,
+    })
+}
+
+/**
+ * Whether "Bekräfta alla" settles the row: it awaits review and is not a
+ * sales account whose momskod only the user can name (needsMomskodChoice).
+ */
+export function confirmedByReviewAll(mapping: AccountMapping): boolean {
+  return Boolean(mapping.requiresVatTreatmentReview) && !mapping.vatTreatmentReviewed && !needsMomskodChoice(mapping)
+}
+
+/**
  * Accept the suggested VAT treatment for every mapping still awaiting review,
- * in one action. Exactly the per-row "Bekräfta" semantics batched: each row
- * keeps its current suggested default (or null when there is none) and is
- * marked reviewed. Added because a Fortnox chart routinely puts 70+ class 3/4
+ * in one action. The per-row "Bekräfta" semantics batched: each row keeps its
+ * current suggested default (or null when there is none) and is marked
+ * reviewed. Added because a Fortnox chart routinely puts 70+ class 3/4
  * accounts behind the review gate, and clicking them one by one across
  * paginated pages was an observed migration dead end (2026-08-18).
+ *
+ * A sales account the file books with moms and nothing suggests a momskod for
+ * stays in review: nobody has looked at it, and confirmed here it was stored
+ * as "ingen momskod" and left its sales out of ruta 05.
  */
 export function applyVatTreatmentReviewAll(mappings: AccountMapping[]): AccountMapping[] {
   return mappings.map((mapping) =>
-    mapping.requiresVatTreatmentReview && !mapping.vatTreatmentReviewed
+    confirmedByReviewAll(mapping)
       ? {
           ...mapping,
           vatTreatmentSuggested: false,
