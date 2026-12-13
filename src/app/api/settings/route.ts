@@ -64,9 +64,14 @@ function settingsFailureResponse(
     return sessionFailureResponse(outcome, log, requestId)
   }
   const entry = getErrorEntry(outcome.code)
+  const status = entry?.httpStatus ?? 400
+  // Which rule refused the save, so a refusal can be read in the logs. The
+  // code alone: the sentence and the details can name the company's own
+  // figures, and nothing the person typed (an org number) goes in a log.
+  log.warn('settings save refused', { code: outcome.code, status })
   return NextResponse.json(
     { error: outcome.messageSv ?? entry?.message_sv ?? outcome.code },
-    { status: entry?.httpStatus ?? 400 },
+    { status },
   )
 }
 
