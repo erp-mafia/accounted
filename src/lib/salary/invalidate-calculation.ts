@@ -37,6 +37,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDaysIso } from '@/lib/dates/iso'
+import { createLogger } from '@/lib/logger'
 import { SalaryCalculationPolicySchema } from './calculation-policy'
 import { PRE_APPROVAL_STATUSES } from './calculation-state'
 import { runDeviationWindow, type RunDeviationSource } from './deviation-period'
@@ -65,6 +66,8 @@ export type CalculationInputWrite =
   | { everyRun: true }
 
 export type InvalidationFailure = { ok: false; code: 'INTERNAL_ERROR'; details: { message: string } }
+
+const log = createLogger('salary/invalidate-calculation')
 
 const failure = (error: { message: string }): InvalidationFailure => ({
   ok: false,
@@ -152,7 +155,10 @@ export async function invalidateRunCalculationAgain(
   companyId: string,
   ...writes: CalculationInputWrite[]
 ): Promise<void> {
-  for (const write of writes) await invalidateRunCalculation(supabase, companyId, write)
+  for (const write of writes) {
+    const failed = await invalidateRunCalculation(supabase, companyId, write)
+    if (failed) log.warn('the clear after an input write failed', { companyId, message: failed.details.message })
+  }
 }
 
 /**

@@ -167,14 +167,15 @@ describe('runSalaryCalculation statements', () => {
 
     expect(small.result.ok).toBe(true)
     expect(large.result.ok).toBe(true)
-    // 26: the 20 run-level statements, plus the late days carried to the
+    // 27: the 20 run-level statements, plus the late days carried to the
     // run (lib/salary/late-days.ts) read once for absence and once for
     // worked days, plus the pay-input register (lib/salary/pay-inputs.ts):
     // its rows in the window, its rows carried here, the company's pay
-    // types, and the delete of the lines derived from it last time. All
-    // whatever the roster size.
-    expect(small.db.queries.length).toBe(26 + 10)
-    expect(large.db.queries.length).toBe(26 + 90)
+    // types, and the delete of the lines derived from it last time, plus the
+    // check of the roster before the first write. All whatever the roster
+    // size.
+    expect(small.db.queries.length).toBe(27 + 10)
+    expect(large.db.queries.length).toBe(27 + 90)
     const rosterUpdates = large.db.queries.filter((q) => q.table === 'salary_run_employees' && q.op === 'update')
     expect(rosterUpdates).toHaveLength(90)
     expect(rosterUpdates.every((q) => q.rows === 1)).toBe(true)
@@ -343,10 +344,35 @@ describe('runSalaryCalculation statements', () => {
     })
 
     expect(result).toMatchObject({ ok: false, code: 'DATABASE_ERROR' })
-    expect(writes(db).map((q) => `${q.table}.${q.op}`)).not.toContain('salary_run_employees.update')
+    // No roster row is saved and no totals are written. The one roster
+    // update is the clear of the run's calculation that every failure past
+    // the first write makes.
+    expect(writes(db).filter((q) => q.table === 'salary_run_employees' && q.op === 'update')).toHaveLength(1)
     expect(writes(db).map((q) => `${q.table}.${q.op}`)).not.toContain('salary_runs.update')
-    expect(db.rows('salary_run_employees').every((row) => row.calculation_breakdown === null)).toBe(true)
+    expect(db.rows('salary_run_employees').every((row) => row.calculation_breakdown === null && row.gross_salary === 0)).toBe(true)
     expect(db.rows('salary_runs')[0].calculation_params).toBeNull()
+  })
+
+  it('clears an earlier calculation when it stops part-way, so its rows never read current over lines it replaced', async () => {
+    const { db } = await calculate(roster(3))
+    clearTaxTableCache()
+    const failing = createPayrollFakeDb(
+      { ...roster(3), salary_runs: db.rows('salary_runs'), salary_run_employees: db.rows('salary_run_employees') },
+      { failOn: ({ table, op }) => table === 'salary_line_items' && op === 'insert' },
+    )
+
+    const result = await runSalaryCalculation({
+      supabase: failing.supabase,
+      companyId: COMPANY,
+      salaryRunId: RUN,
+      log: createLogger('test/run-calculation-query-count'),
+      requestId: 'req_count',
+    })
+
+    // The derived lines were deleted and not written back: the earlier
+    // calculation's rows must not read current without them.
+    expect(result).toMatchObject({ ok: false, code: 'DATABASE_ERROR' })
+    expect(runCalculationState(failing.rows('salary_runs')[0] as never, failing.rows('salary_run_employees') as never)).toBe('stale')
   })
 
   it('answers DATABASE_ERROR and writes nothing when a run-level read fails', async () => {

@@ -729,8 +729,9 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         }
       } else {
         const result = await res.json().catch(() => ({}))
-        // Reverted but not calculated: show the draft it now is.
-        if (options.fromReview) await loadRun()
+        // Reverted but not calculated: show the draft it now is. Refused
+        // because the run changed meanwhile: show the run as it now is.
+        if (options.fromReview || result?.error?.code === 'SALARY_RUN_CALCULATE_INPUT_CHANGED') await loadRun()
         toast({
           title: t('toast_calculation_failed'),
           description: getErrorMessage(result, { context: 'salary', statusCode: res.status }),

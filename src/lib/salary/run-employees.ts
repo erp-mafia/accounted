@@ -446,6 +446,8 @@ export async function setRunEmployeeSalary(
       unitPrice: null,
     })
     if (refreshError) {
+      // The swap can have written part of its rows.
+      await invalidateRunCalculationAgain(supabase, args.companyId, { salaryRunEmployeeId: row.id })
       return {
         ok: false,
         code: 'INTERNAL_ERROR',
@@ -469,6 +471,8 @@ export async function setRunEmployeeSalary(
         .eq('company_id', args.companyId)
 
   if (updError) {
+    // The pay-type swap above has written whatever this update answers.
+    if (snapshotStale) await invalidateRunCalculationAgain(supabase, args.companyId, { salaryRunEmployeeId: row.id })
     return {
       ok: false,
       code: 'INTERNAL_ERROR',

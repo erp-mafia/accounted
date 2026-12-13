@@ -9845,10 +9845,10 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_sv: 'Lönekörningen måste vara i status draft för beräkning.',
     message_en: 'Salary run must be in draft status to calculate.',
   },
-  // lib/salary/run-calculation.ts step 9e: an input of the run (an employee,
-  // a payslip line, a register day, the run itself) changed after the
-  // calculation read it, or another calculation of the run saved first. Its
-  // figures were not saved as the run's, and the run's calculation is cleared.
+  // lib/salary/run-calculation.ts steps 9- and 9e: an input of the run (an
+  // employee, a payslip line, a register day, the run itself) changed after
+  // the calculation read it, or another calculation of the run saved first.
+  // Its figures were not saved as the run's.
   SALARY_RUN_CALCULATE_INPUT_CHANGED: {
     httpStatus: 409,
     message_sv:
@@ -9857,7 +9857,7 @@ const SALARY: Record<string, StructuredErrorEntry> = {
       "The salary run changed while it was being calculated: something it is calculated from, such as an employee's details or a payslip line, or another calculation of the same run. Calculate the run again.",
     remediation: {
       description:
-        'Calculate the run again: gnubok_calculate_salary_run, or POST /salary-runs/{id}/calculate with a new Idempotency-Key (this refusal is stored under the old one). Until then the run reads as not calculated, and review, approval and booking refuse it.',
+        'Calculate the run again: gnubok_calculate_salary_run, or POST /salary-runs/{id}/calculate with a new Idempotency-Key (this refusal is stored under the old one); a run in review goes back to draft first (gnubok_revert_salary_run or POST /salary-runs/{id}/revert). When another calculation of the run finished first its figures stand; otherwise the run reads stale until it is calculated again, and review, approval and booking refuse it.',
       tool: 'gnubok_calculate_salary_run',
     },
   },

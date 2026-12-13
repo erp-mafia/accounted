@@ -33,8 +33,9 @@
  * each roster row is written only while its updated_at is still the one read
  * then. Every write clears again after it writes, and a clear moves
  * updated_at (the sre_updated_at trigger): a write that lands after any read
- * of the calculation is followed by a clear after that read, and the
- * calculation is refused, its run left stale until it is calculated again.
+ * of the calculation is followed by a clear after that read, so the
+ * calculation is refused, or, when it saved first, its run is left stale
+ * until it is calculated again.
  *
  * The function does NOT advance the salary_runs status. That's the route's
  * responsibility: the dashboard leaves the run in `draft` (an explicit
@@ -2049,15 +2050,42 @@ export async function runSalaryCalculation(
     }
   }
 
+  // 9-. Before the first write, the roster rows are still as step 0 read
+  //     them. One that moved since (an input write's clear, or another
+  //     calculation of the run that saved first) refuses this calculation
+  //     before it writes anything: the clear has left the run stale, or the
+  //     other calculation's figures stand. What lands after this check meets
+  //     the save itself (9e).
+  const { data: rosterNow, error: rosterNowError } = await supabase
+    .from('salary_run_employees')
+    .select('id, updated_at')
+    .eq('salary_run_id', id)
+    .eq('company_id', companyId)
+  if (rosterNowError) {
+    return { ok: false, code: 'DATABASE_ERROR', details: rosterNowError }
+  }
+  const readAtById = new Map(runEmployees.map((sre) => [sre.id as string, sre.updated_at as string]))
+  const rosterMoved =
+    (rosterNow ?? []).length !== readAtById.size ||
+    ((rosterNow ?? []) as Array<{ id: string; updated_at: string }>).some((row) => readAtById.get(row.id) !== row.updated_at)
+  if (rosterMoved) {
+    return { ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' }
+  }
+
   // 9. Write what the loop derived. Every employee was priced without a
   //    refusal, so from here the writes are the whole calculation: a handful
   //    of statements whatever the roster size, one update per roster row,
   //    and the per-employee display fixes that only touch rows when
-  //    something changed. Each write that
-  //    fails stops the calculation with DATABASE_ERROR and leaves the run in
-  //    draft without its totals, as a failure part-way through the old
-  //    per-employee loop did; the next calculation deletes and rewrites every
+  //    something changed. A failure from here on stops the calculation and
+  //    clears the run's calculation: the run can hold derived rows and
+  //    roster rows of this calculation beside an earlier one's, under an
+  //    earlier calculation's totals, so it reads stale until it is
+  //    calculated again, and the next calculation deletes and rewrites every
   //    derived row, so it repairs whatever a failed one left.
+  const stopWriting = async (failure: RunSalaryCalculationResult): Promise<RunSalaryCalculationResult> => {
+    const cleared = await invalidateRunCalculation(supabase, companyId, { salaryRunId: id })
+    return cleared ? { ok: false, code: 'DATABASE_ERROR', details: cleared.details } : failure
+  }
   //
   // 9a. Stale pay-type snapshots: new Grundlön/Timlön line, old one deleted
   //     (lib/salary/base-salary-line.ts). The snapshot itself is rewritten
@@ -2074,7 +2102,7 @@ export async function runSalaryCalculation(
       unitPrice: hourly ? (emp.hourly_rate ?? null) : null,
     })
     if (refreshError) {
-      return { ok: false, code: 'DATABASE_ERROR', details: refreshError }
+      return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: refreshError })
     }
   }
 
@@ -2096,7 +2124,7 @@ export async function runSalaryCalculation(
       .update({ ...payslipLineFlags(itemType) })
       .eq('id', lineId)
       .eq('company_id', companyId)
-    if (flagError) return { ok: false, code: 'DATABASE_ERROR', details: flagError }
+    if (flagError) return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: flagError })
   }
 
   // 9c. Delete every row the calculation derives, for the whole roster: the
@@ -2157,7 +2185,7 @@ export async function runSalaryCalculation(
   for (const statement of derivedRowDeletes) {
     const { error: deleteError } = await statement
     if (deleteError) {
-      return { ok: false, code: 'DATABASE_ERROR', details: deleteError }
+      return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: deleteError })
     }
   }
 
@@ -2167,7 +2195,7 @@ export async function runSalaryCalculation(
   if (derivedLineRows.length > 0) {
     const { error: insertError } = await supabase.from('salary_line_items').insert(derivedLineRows)
     if (insertError) {
-      return { ok: false, code: 'DATABASE_ERROR', details: insertError }
+      return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: insertError })
     }
   }
 
@@ -2187,17 +2215,10 @@ export async function runSalaryCalculation(
     const results = await Promise.all(batch.map((write) => writeRosterRowAsRead(supabase, companyId, write)))
     const rosterError = results.find((r) => r.error)?.error
     if (rosterError) {
-      return { ok: false, code: 'DATABASE_ERROR', details: rosterError }
+      return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: rosterError })
     }
     if (results.some((r) => !r.data)) {
-      // Refused part-way, the roster can hold rows this calculation saved
-      // beside rows another calculation of the run saved, every one with a
-      // breakdown, over the totals and params of an earlier calculation
-      // (step 10 is not reached). The run's calculation is cleared, so the
-      // run reads stale as a whole until it is calculated again.
-      const cleared = await invalidateRunCalculation(supabase, companyId, { salaryRunId: id })
-      if (cleared) return { ok: false, code: 'DATABASE_ERROR', details: cleared.details }
-      return { ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' }
+      return stopWriting({ ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' })
     }
   }
 
@@ -2239,7 +2260,7 @@ export async function runSalaryCalculation(
     .single()
 
   if (updateError) {
-    return { ok: false, code: 'DATABASE_ERROR', details: updateError }
+    return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: updateError })
   }
 
   // 11. Warnings: non-blocking annotations the caller should surface.
