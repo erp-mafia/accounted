@@ -15054,6 +15054,19 @@ export const tools: McpTool[] = [
         transactions as Transaction[],
         { withPrecedentLines: true },
       )
+      // A counterpart learned from its invoices' own verifikat is proposed on
+      // the ledger those are booked on: the match is shown as that booking
+      // too, never as the cost the invoice already booked.
+      for (const [txId, list] of Object.entries(proposed)) {
+        const shown = counterpartyResult[txId] as Record<string, unknown> | undefined
+        const payment = list.find((p) => p.clears_invoices)
+        if (!shown || payment?.booking.kind !== 'account') continue
+        Object.assign(shown, {
+          debit_account: payment.debit_account,
+          credit_account: payment.credit_account,
+          category: payment.booking.category,
+        })
+      }
       // A catalog template that names the skattekonto (1630) books the
       // company's skattekonto account (2012 for an enskild firma that runs it
       // there, PH 175): read once, only when a proposal names it.

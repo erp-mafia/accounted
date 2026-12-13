@@ -12,6 +12,8 @@ import { BOOKING_TEMPLATES, bookingTemplateTouchesSkattekonto, findMatchingTempl
 import { accountProposal, categoryForAccount, proposalFromTemplate, slateAccount, withUnknownVat, type BookingProposal } from '@/lib/bookkeeping/proposal'
 import { isSkatteverketPayment } from '@/lib/bookkeeping/skatteverket-payment'
 import { isCashLedger, mappingRuleAccount, transferCounterAccount } from '@/lib/bookkeeping/bank-leg'
+import { invoicePairLedger } from '@/lib/bookkeeping/invoice-clearing'
+import type { InvoiceBookingMoment } from '@/lib/bookkeeping/booking-mode'
 import { ruleReviewFlags } from './direct-booking'
 import type { VatRegistration } from '@/lib/bookkeeping/vat-registration'
 import type {
@@ -493,8 +495,14 @@ export function buildCounterpartySuggestion(
     vatRegistered?: VatRegistration
     /** The ledger the row settles on: which leg of a learned transfer between two own accounts is the row's. */
     ownLedger?: string
+    /** When the company books its invoices: under kontantmetoden ('payment') the bank row books the cost itself. */
+    bookingMoment?: InvoiceBookingMoment
   } = {},
 ): SuggestedTemplate {
+  const invoiceLedger = opts.bookingMoment === 'payment' ? null : invoicePairLedger(template)
+  if (opts.amount !== undefined && invoiceLedger) {
+    return invoicePaymentProposal(template, invoiceLedger, confidence, opts.amount, opts.directionMismatch)
+  }
   if (opts.amount !== undefined && reviewsUnknownVat(template, opts.vatRegistered)) {
     return unknownVatProposal(template, confidence, opts.amount, opts.entityType, opts.directionMismatch)
   }
@@ -559,6 +567,47 @@ function unknownVatProposal(
         }
       : {}),
   })
+}
+
+/**
+ * A counterpart learned from its invoices' own verifikat (invoicePairLedger),
+ * as the booking of the money: on the ledger the invoices are booked on,
+ * whichever way it moves, and with no moms. The pair replayed here booked the
+ * cost and its ingående moms a second time. The invoice's lines and
+ * dimensions stay behind, and 'proposed' holds it to a review whatever mode
+ * the pair has: the history showed where the invoices go, and which invoice
+ * this row settles is a person's to see.
+ */
+function invoicePaymentProposal(
+  template: CategorizationTemplate,
+  ledger: string,
+  confidence: number,
+  amount: number,
+  directionMismatch?: boolean,
+): SuggestedTemplate {
+  const learned = counterpartyProposal(template, confidence)
+  return {
+    ...accountProposal({
+      id: learned.template_id,
+      source: 'counterparty',
+      account: ledger,
+      label: learned.name_sv,
+      category: amount < 0 ? 'expense_other' : 'income_other',
+      vat_treatment: 'exempt',
+      amount,
+      confidence,
+      description: directionMismatch ? refundDescription(template) : `Motpartens fakturor bokförs på ${ledger}`,
+    }),
+    seen_count: learned.seen_count,
+    rule_mode: 'proposed',
+    ...(learned.template_version !== undefined ? { template_version: learned.template_version } : {}),
+    ...ruleReviewFlags(template),
+    group: 'counterparty',
+    requires_review: true,
+    clears_invoices: true,
+    // The ledger is cleared either way; the refund is said, for its kreditfaktura.
+    ...(directionMismatch ? { direction_mismatch: true } : {}),
+  }
 }
 
 /** What a learned counterpart says of a row that moves against its direction. */

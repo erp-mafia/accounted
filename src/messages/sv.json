@@ -6677,6 +6677,8 @@
     "rec_why_catalog": "Känt mönster i bankens text",
     "rec_why_counterparty": "{count, plural, =1 {Bokförd så en gång tidigare} other {Bokförd så # gånger tidigare}}",
     "rec_why_counterparty_refund": "{count, plural, =1 {Motparten är bokförd en gång tidigare} other {Motparten är bokförd # gånger tidigare}}, men pengarna går åt andra hållet: troligen en återbetalning, som bokförs omvänt",
+    "rec_why_counterparty_invoiced": "Motpartens fakturor bokförs på {account}, så raden bokförs dit utan moms. Saknas fakturan i bokföringen, registrera den först",
+    "rec_why_counterparty_invoiced_refund": "Motpartens fakturor bokförs på {account}, men pengarna går åt andra hållet: troligen en återbetalning. Saknas kreditfakturan i bokföringen, registrera den först",
     "rec_why_precedent": "{count, plural, =1 {Som förra gången: bokförd så en gång tidigare} other {Som förra gången: bokförd så # gånger tidigare}}",
     "rec_why_memory": "Enligt bolagets sparade minne",
     "rec_why_manual": "Vald av dig",
