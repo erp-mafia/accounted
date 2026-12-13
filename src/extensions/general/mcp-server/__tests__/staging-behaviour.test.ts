@@ -1985,6 +1985,8 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     },
     empty: ['salary_runs', 'salary_pay_inputs'],
   },
+  // A source's pay inputs in a window that no payslip line names.
+  gnubok_delete_pay_inputs: { empty: ['salary_line_items'] },
   // An OB rule for everyone at kronor per hour: no named employee to check.
   gnubok_create_premium_rule: {
     args: {
