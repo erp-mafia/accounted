@@ -8,6 +8,10 @@ import { packageOffRefusal, packageStartRefusal } from '@/lib/modules/package-ga
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
 import type { PendingOperation } from '@/types'
 import { STAGE_BRIDGE_TARGETS, tools } from '../server'
+// The filed-momsperiod note (lib/pending-operations/filed-vat-note.ts, tested
+// there) reads the filing record at staging: stubbed, so the queued reads stay
+// the tool's own.
+vi.mock('@/lib/pending-operations/filed-vat-note', () => ({ stagedFiledVatNote: async () => null }))
 
 vi.mock('@/lib/bookkeeping/invoice-entries', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/bookkeeping/invoice-entries')>(),

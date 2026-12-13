@@ -351,7 +351,7 @@ describe('PUT /employees/:id/opening-balances', () => {
 
     expect(res.status).toBe(200)
     expect(res.headers.get('X-Dry-Run')).toBe('true')
-    expect(supabaseMock.tables()).not.toContain('employee_opening_balances')
+    expect(supabaseMock.findCalls('employee_opening_balances', 'upsert')).toHaveLength(0)
   })
 
   it('forces test keys into dry-run on this PUT too', async () => {
@@ -383,7 +383,7 @@ describe('PUT /employees/:id/opening-balances', () => {
 
     expect(res.status).toBe(200)
     expect(res.headers.get('X-Dry-Run')).toBe('true')
-    expect(supabaseMock.tables()).not.toContain('employee_opening_balances')
+    expect(supabaseMock.findCalls('employee_opening_balances', 'upsert')).toHaveLength(0)
   })
 })
 
@@ -421,7 +421,7 @@ describe('PUT /employees/opening-balances (bulk)', () => {
     expect(itemErrors[0].index).toBe(1)
     expect(itemErrors[0].code).toBe('EMPLOYEE_NOT_FOUND')
     // Zero writes happened.
-    expect(supabaseMock.tables()).not.toContain('employee_opening_balances')
+    expect(supabaseMock.findCalls('employee_opening_balances', 'upsert')).toHaveLength(0)
   })
 
   it('upserts all items in one call (happy path)', async () => {

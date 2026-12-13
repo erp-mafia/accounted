@@ -22,7 +22,7 @@ import {
   mergeShiftPremiumRuleUpdate,
   updateShiftPremiumRule,
 } from '@/lib/salary/shift-premium-rules'
-import { EXAMPLE_RULE, PremiumRule, toV1Rule } from '../route'
+import { EXAMPLE_RULE, PremiumRule, toV1Rule } from '@/lib/salary/premium-rule-resource'
 
 function parseRuleId(id: string) {
   return z.string().uuid().safeParse(id)

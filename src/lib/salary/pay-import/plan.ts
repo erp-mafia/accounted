@@ -7,8 +7,11 @@
  *     that no employee carries needs a choice: an employee, or leave their
  *     rows out.
  *   - A standard code routes by itself (codes.ts): worked hours to the
- *     worked-days register, absence to the absence register. Vacation, base
- *     pay and codes with no pay are read and left out, each with its reason.
+ *     worked-days register, absence and paid vacation days to the absence
+ *     register. Vacation is whole days (Semesterlagen 3 a §), so a vacation
+ *     row of part of a day is left out rather than read as a day nobody
+ *     took. Saved, unpaid and advance vacation, base pay and codes with no
+ *     pay are read and left out, each with its reason.
  *   - Any other code is a pay code. It reaches the pay-input register through
  *     a pay type: the person's choice in the dialog, else the mapping saved
  *     for the sender, else the company pay type with the same code. A pay
@@ -118,6 +121,8 @@ export type LeftOutReason =
   | 'no_employee_number'
   | 'range_not_absence'
   | 'range_too_long'
+  /** Vacation of part of a day: the calendar takes whole days (absence.ts). */
+  | 'vacation_part_day'
 
 export interface LeftOut {
   reason: LeftOutReason
@@ -330,17 +335,29 @@ export function planPayImport(input: PlanInput): PayImportPlan {
     const employee = employeesById.get(person.employee_id)!
 
     if (code.route === 'absence') {
+      const vacation = code.absence_type === 'vacation'
+      const fullDay = defaultDayHours(employee.hours_per_week, employee.workdays_per_week)
       if (t.date) {
         const hours = t.quantity !== null && t.quantity > 0 ? t.quantity : null
-        absenceDays.set(`${employee.id}|${t.date}|${code.absence_type}`, { type: code.absence_type!, hours })
+        // A vacation day is the whole scheduled day; within a hundredth of an
+        // hour of it counts (absence.ts partialVacationRefusal), less is part
+        // of a day the calendar does not take.
+        if (vacation && hours !== null && fullDay - hours >= 0.015) {
+          leaveOut('vacation_part_day', code.code, t.employeeNumber)
+          continue
+        }
+        absenceDays.set(`${employee.id}|${t.date}|${code.absence_type}`, { type: code.absence_type!, hours: vacation ? null : hours })
         used.push(t.date)
       } else if (rangeDays(t.from!, t.to!, true) > ABSENCE_RANGE_MAX_DAYS) {
         // The absence register takes at most this many days in one range; a
         // longer one is left out and named, never expanded.
         leaveOut('range_too_long', code.code, t.employeeNumber)
       } else {
-        const fullDay = defaultDayHours(employee.hours_per_week, employee.workdays_per_week)
         const share = t.extentPercent !== null && t.extentPercent > 0 && t.extentPercent < 100 ? t.extentPercent / 100 : null
+        if (vacation && share !== null) {
+          leaveOut('vacation_part_day', code.code, t.employeeNumber)
+          continue
+        }
         ranges.push({
           employee_id: employee.id,
           absence_type: code.absence_type!,

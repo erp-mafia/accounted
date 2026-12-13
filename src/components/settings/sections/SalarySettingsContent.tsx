@@ -69,6 +69,10 @@ function companyWorkplaceUpdates(
   return { agi_workplace_street: street, agi_workplace_city: city }
 }
 
+
+/** How many days before payday the month's draft run may be created by itself. */
+const AUTO_RUN_DAY_CHOICES = [3, 5, 7, 10, 14] as const
+
 export function SalarySettingsContent() {
   const t = useTranslations('settings_salary')
   const tNav = useTranslations('settings_nav')
@@ -130,6 +134,8 @@ export function SalarySettingsContent() {
     const payDay = Number.isFinite(payDayRaw) ? Math.min(28, Math.max(1, payDayRaw)) : 25
     const paymentFormat = (formData.get('preferred_payment_format') as string) || 'pain001'
     const deviationRaw = formData.get('salary_deviation_period') as string | null
+    const autoRunRaw = parseInt((formData.get('salary_auto_run_days_before') as string) || '', 10)
+    const autoRunDays = Number.isFinite(autoRunRaw) ? Math.min(20, Math.max(1, autoRunRaw)) : null
     const deviationPeriod = deviationRaw === 'previous_month' ? 'previous_month' : 'same_month'
 
     const updates: Record<string, unknown> = {
@@ -140,6 +146,7 @@ export function SalarySettingsContent() {
       salary_payslip_show_breakdown: effectiveShowBreakdown,
       salary_regional_support: effectiveRegionalSupport,
       salary_deviation_period: deviationPeriod,
+      salary_auto_run_days_before: autoRunDays,
       ...employer.updates,
       // All six conventions travel together: the internal settings route
       // stores the object as a whole.
@@ -227,6 +234,22 @@ export function SalarySettingsContent() {
               defaultValue={settings.salary_pay_day ?? 25}
               className="max-w-24 flex-none tabular-nums"
             />
+          </SettingsRow>
+          {/* The month's draft run created by itself before payday
+              (lib/salary/auto-run.ts): off, or so many days ahead. */}
+          <SettingsRow label={t('auto_run_label')} htmlFor="salary_auto_run_days_before" help={t('auto_run_help')}>
+            <SettingsSelect
+              id="salary_auto_run_days_before"
+              name="salary_auto_run_days_before"
+              defaultValue={settings.salary_auto_run_days_before == null ? '' : String(settings.salary_auto_run_days_before)}
+            >
+              <option value="">{t('auto_run_off')}</option>
+              {AUTO_RUN_DAY_CHOICES.map((days) => (
+                <option key={days} value={String(days)}>
+                  {t('auto_run_days', { count: days })}
+                </option>
+              ))}
+            </SettingsSelect>
           </SettingsRow>
           <SettingsRow
             label={t('format_label')}

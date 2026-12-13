@@ -44,7 +44,7 @@ import {
 } from '@/lib/salary/employee-update-rules'
 import { recordSammaloneregelnKollektivavtal } from '@/lib/salary/sammaloneregeln-kollektivavtal-record'
 import { followEmployeeSalaryInDraftRuns } from '@/lib/salary/run-employees'
-import { changesCalculationInput, invalidateRunCalculation } from '@/lib/salary/invalidate-calculation'
+import { changesCalculationInput, invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { EMPLOYEE_NUMBER_UNIQUE_INDEX, findEmployeesByNumber } from '@/lib/salary/employee-number'
 
 export type EmployeeCommandResult<T> =
@@ -466,7 +466,8 @@ export async function updateEmployee(
     }
   }
 
-  if (changesCalculationInput(stored, writes)) {
+  const calculationInput = changesCalculationInput(stored, writes)
+  if (calculationInput) {
     const invalidated = await invalidateRunCalculation(supabase, args.companyId, { employeeId: args.employeeId })
     if (invalidated) return invalidated
   }
@@ -521,6 +522,7 @@ export async function updateEmployee(
       current: merged,
     })
   }
+  if (calculationInput) await invalidateRunCalculationAgain(supabase, args.companyId, { employeeId: args.employeeId })
 
   const masked = maskRow(data as unknown as Record<string, unknown>)
   return {

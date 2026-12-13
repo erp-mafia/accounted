@@ -1,9 +1,11 @@
 'use client'
 
 import { excludeCreditNotes, isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
-import { Fragment, useState, useEffect, useMemo, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
-import { groupRows, ungrouped } from '@/lib/lists/group-rows'
+import { groupRows, listLines, ungrouped } from '@/lib/lists/group-rows'
+import { sumOre } from '@/lib/money'
+import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -107,6 +109,7 @@ import {
   ArrowPathRoundedSquareIcon,
   BellAlertIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   DocumentArrowDownIcon,
   DocumentArrowUpIcon,
   DocumentIcon,
@@ -366,6 +369,9 @@ export default function InvoicesPage() {
     const param = searchParams.get('group')
     return param && GROUP_MODES.includes(param as never) ? (param as GroupMode) : 'none'
   })
+  // Grouped per customer, each customer is one row that folds out: the
+  // customers opened here. Every customer starts folded.
+  const [openCustomers, setOpenCustomers] = useState<ReadonlySet<string>>(() => new Set())
   // ROT/RUT begäran filter (#2426), ?rotrut=. 'all' is the URL-less default.
   const [rotRutFilter, setRotRutFilter] = useState<RotRutListFilter>(
     () => parseRotRutListFilter(searchParams.get('rotrut')) ?? 'all',
@@ -817,12 +823,64 @@ export default function InvoicesPage() {
     return { flatRows: grouped.rows, groupMeta: grouped.meta }
   }, [groupMode, sortedInvoices])
 
-  const visibleRows = flatRows.slice(0, visibleCount)
-  // Krona rows say "kr" only while the rows on screen also show another currency.
-  const mixesCurrencies = listMixesCurrencies(visibleRows.map(({ row }) => row.currency))
   // Status sections only earn headers when there is more than one of them;
   // customer/month grouping is an explicit ask, so headers always show.
   const showGroupHeaders = groupMode !== 'none' && (groupMode !== 'status' || groupMeta.size > 1)
+  const foldsByCustomer = groupMode === 'customer'
+  // The lines on screen: a folded customer is its own row alone, and takes
+  // one line of the page as an invoice row does.
+  const { lines: visibleLines, total: lineTotal } = listLines(flatRows, {
+    headers: showGroupHeaders,
+    isFolded: (key) => foldsByCustomer && !openCustomers.has(key),
+    limit: visibleCount,
+  })
+  const visibleRows = visibleLines.flatMap((line) => (line.kind === 'row' ? [line] : []))
+
+  // A customer row's sum: the amounts its invoice rows show (öresavrundning
+  // applied, a credit note negative), one figure per currency.
+  const customerTotals = useMemo(() => {
+    if (groupMode !== 'customer') return new Map<string, Array<{ currency: string; amount: number }>>()
+    const amounts = new Map<string, Map<string, number[]>>()
+    for (const { row, groupKey } of flatRows) {
+      if (groupKey === null) continue
+      const currency = isLedgerCurrency(row.currency) ? 'SEK' : String(row.currency)
+      const byCurrency = amounts.get(groupKey) ?? new Map<string, number[]>()
+      const list = byCurrency.get(currency) ?? []
+      list.push(
+        getDisplayTotal(
+          { total: Number(row.total), currency: row.currency, ore_rounding: row.ore_rounding },
+          { ore_rounding: oreRounding },
+        ).displayed,
+      )
+      byCurrency.set(currency, list)
+      amounts.set(groupKey, byCurrency)
+    }
+    return new Map(
+      [...amounts].map(([key, byCurrency]) => [
+        key,
+        [...byCurrency].map(([currency, list]) => ({ currency, amount: sumOre(list) })),
+      ]),
+    )
+  }, [flatRows, groupMode, oreRounding])
+
+  // Krona rows say "kr" only while the rows on screen also show another
+  // currency, a folded customer's sums included.
+  const mixesCurrencies = listMixesCurrencies(
+    visibleLines.flatMap((line) =>
+      line.kind === 'row'
+        ? [line.row.currency]
+        : line.folded
+          ? (customerTotals.get(line.key) ?? []).map((total) => total.currency)
+          : [],
+    ),
+  )
+  const toggleCustomerOpen = (key: string) =>
+    setOpenCustomers((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
 
   const monthFormatter = useMemo(
     () => new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : 'sv-SE', { month: 'long', year: 'numeric' }),
@@ -996,6 +1054,23 @@ export default function InvoicesPage() {
   if (selectionForCollections !== collectionsBulk) {
     setSelectionForCollections(collectionsBulk)
     selection.clear()
+  }
+
+  // The tick on a customer row takes every invoice of that customer the
+  // view can act on, folded or below "Visa fler" alike; a second tick on a
+  // full customer drops them again.
+  const customerSelectableIds = new Map<string, string[]>()
+  if (showSelection && groupMode === 'customer') {
+    for (const { row, groupKey } of flatRows) {
+      if (groupKey === null || !isBulkSelectable(row)) continue
+      const ids = customerSelectableIds.get(groupKey)
+      if (ids) ids.push(row.id)
+      else customerSelectableIds.set(groupKey, [row.id])
+    }
+  }
+  const toggleCustomerSelection = (ids: readonly string[]) => {
+    if (ids.every((id) => selectedIds.has(id))) selection.deselect(ids)
+    else selection.selectOnly([...selectedIds, ...ids])
   }
 
   const selectedInvoices = invoices.filter((inv) => selectedIds.has(inv.id))
@@ -1579,9 +1654,97 @@ export default function InvoicesPage() {
               </tr>
             </thead>
             <tbody className="stagger-enter">
-              {visibleRows.map(({ row: invoice, groupKey }, index) => {
-                const prevKey = index > 0 ? visibleRows[index - 1].groupKey : undefined
-                const showHeader = showGroupHeaders && groupKey !== null && groupKey !== prevKey
+              {visibleLines.map((line, index) => {
+                if (line.kind === 'header' && foldsByCustomer) {
+                  // The customer row: the customer, how many invoices, their
+                  // sum, a tick for all of them, and a click folds them out.
+                  const key = line.key
+                  const open = !line.folded
+                  const ids = customerSelectableIds.get(key) ?? []
+                  const ticked = ids.filter((id) => selectedIds.has(id)).length
+                  const meta = groupMeta.get(key)
+                  const name = key === UNKNOWN_GROUP_KEY ? t('group_unknown') : (meta?.label ?? key)
+                  const totals = customerTotals.get(key) ?? []
+                  return (
+                    <tr
+                      key={`customer-${key}`}
+                      className={cn(
+                        'group cursor-pointer transition-colors duration-150 hover:bg-secondary/35',
+                        ticked > 0 && ticked === ids.length && 'bg-secondary/40',
+                      )}
+                      onClick={() => toggleCustomerOpen(key)}
+                    >
+                      {showSelection && (
+                        <td
+                          className={cn(TD_CLASS, 'w-[26px] !pl-1 py-[9px] select-none')}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {ids.length > 0 && (
+                            <RowSelectCheckbox
+                              checked={ticked === 0 ? false : ticked === ids.length ? true : 'indeterminate'}
+                              revealed={selectedIds.size > 0}
+                              onCheckedChange={() => toggleCustomerSelection(ids)}
+                              aria-label={t('bulk_select_customer', { customer: name })}
+                            />
+                          )}
+                        </td>
+                      )}
+                      <td colSpan={2} className={cn(TD_CLASS, 'max-w-0 w-full')}>
+                        <button
+                          type="button"
+                          aria-expanded={open}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            toggleCustomerOpen(key)
+                          }}
+                          className="flex max-w-full items-center gap-1.5 rounded-sm text-left font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
+                        >
+                          <ChevronRightIcon
+                            className={cn(
+                              'h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
+                              open && 'rotate-90',
+                            )}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate" title={name}>
+                            {name}
+                          </span>
+                          <span className="shrink-0 font-normal tabular-nums text-muted-foreground">
+                            ({meta?.count ?? 0})
+                          </span>
+                        </button>
+                      </td>
+                      <td className={cn(TD_CLASS, 'hidden sm:table-cell')} />
+                      <td className={cn(TD_CLASS, 'whitespace-nowrap text-right font-medium tabular-nums rr-mask')}>
+                        {totals
+                          .map((total) =>
+                            formatRowAmount(total.amount, total.currency, {
+                              listMixesCurrencies: mixesCurrencies || totals.length > 1,
+                            }),
+                          )
+                          .join(' · ')}
+                      </td>
+                      {showRotRut && <td className={TD_CLASS} />}
+                      <td className={TD_CLASS} />
+                    </tr>
+                  )
+                }
+                if (line.kind === 'header') {
+                  return (
+                    <tr key={`group-${line.key}`} data-no-stagger>
+                      <td
+                        colSpan={(showSelection ? 6 : 5) + (showRotRut ? 1 : 0)}
+                        className={cn(
+                          'border-b-hairline px-1 pb-1.5 text-xs font-medium text-muted-foreground',
+                          index === 0 ? 'pt-4' : 'pt-6',
+                        )}
+                      >
+                        {groupHeaderLabel(line.key)}
+                      </td>
+                    </tr>
+                  )
+                }
+                const invoice = line.row
                 const status = statusDescriptor(invoice)
                 const rotRutState = showRotRut ? rotRutListStateOf(invoice) : null
                 const isCreditNote = isCreditNoteDocument(invoice)
@@ -1605,21 +1768,8 @@ export default function InvoicesPage() {
                           : null
                     : null
                 return (
-                  <Fragment key={invoice.id}>
-                  {showHeader && (
-                    <tr data-no-stagger>
-                      <td
-                        colSpan={(showSelection ? 6 : 5) + (showRotRut ? 1 : 0)}
-                        className={cn(
-                          'border-b-hairline px-1 pb-1.5 text-xs font-medium text-muted-foreground',
-                          index === 0 ? 'pt-4' : 'pt-6',
-                        )}
-                      >
-                        {groupHeaderLabel(groupKey)}
-                      </td>
-                    </tr>
-                  )}
                   <tr
+                    key={invoice.id}
                     className={cn(
                       'group cursor-pointer transition-colors duration-150 hover:bg-secondary/35',
                       ROW_TONE_CLASS[invoiceRowTone(invoice, today)],
@@ -1711,7 +1861,6 @@ export default function InvoicesPage() {
                       </span>
                     </td>
                   </tr>
-                  </Fragment>
                 )
               })}
             </tbody>
@@ -1722,7 +1871,7 @@ export default function InvoicesPage() {
       {!isLoading && (
         <ShowMoreFooter
           shown={visibleCount}
-          total={flatRows.length}
+          total={lineTotal}
           onMore={() => setVisibleCount((count) => count + SHOW_MORE_STEP)}
         />
       )}

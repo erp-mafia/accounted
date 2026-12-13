@@ -287,6 +287,67 @@ function openYearIssues(
   return issues
 }
 
+/** Where the stated comparison figures are changed, in the nine steps and on the one page. */
+const STATED_COMPARISON_REMEDIATION =
+  'Ändra de angivna beloppen under Jämförelsetal, eller ta bort dem så att bokföringens belopp visas.'
+
+/**
+ * K2: a comparison column the person stated (comparison-figures.ts) is
+ * checked on what it prints, as the books' column is checked by the mapper:
+ * its balance sheet balances and its Årets resultat is the same in both
+ * statements, or the document does not hold together. And it is said, every
+ * time, that the figures are to be those of last year's adopted report
+ * (ÅRL 3 kap. 5 §, BFNAR 2016:10 punkt 2.12): Accounted cannot check that.
+ */
+export function statedComparisonIssues(report: ArsredovisningData): AnnualReportComplianceIssue[] {
+  // A report built before the field existed carries no disclosures block of it.
+  const stated = report.disclosures?.comparison_figures
+  const year = report.previous_period?.name
+  const count = stated ? Object.keys(stated).length : 0
+  if (count === 0 || !year) return []
+  const kr = (amount: number) => `${amount.toLocaleString('sv-SE', { maximumFractionDigits: 0 })} kr`
+  const issues: AnnualReportComplianceIssue[] = []
+  push(
+    issues,
+    'AR-COMPARISON-STATED',
+    'warning',
+    'statements',
+    `Jämförelsetalen för ${year} är angivna för ${count} ${count === 1 ? 'post' : 'poster'} i stället för att hämtas ur bokföringen. De ska vara beloppen i den fastställda årsredovisningen för ${year}: stäm av varje post mot den.`,
+    STATED_COMPARISON_REMEDIATION,
+  )
+  const assets = report.balansrakning.total_assets_previous
+  const equityLiabilities = report.balansrakning.total_equity_liabilities_previous
+  if (assets !== null && equityLiabilities !== null && assets !== equityLiabilities) {
+    push(
+      issues,
+      'AR-COMPARISON-UNBALANCED',
+      'error',
+      'statements',
+      `Jämförelsetalen för ${year} går inte ihop: Summa tillgångar är ${kr(assets)} men Summa eget kapital och skulder ${kr(equityLiabilities)}.`,
+      STATED_COMPARISON_REMEDIATION,
+    )
+  }
+  const incomeResult = report.resultatrakning.find((row) => row.semantic_key === 'income_statement_result')?.previous
+  const balanceResult = report.balansrakning.equity_liabilities.find(
+    (row) => row.semantic_key === 'balance_sheet_current_year_result',
+  )?.previous
+  if (
+    incomeResult !== null && incomeResult !== undefined
+    && balanceResult !== null && balanceResult !== undefined
+    && incomeResult !== balanceResult
+  ) {
+    push(
+      issues,
+      'AR-COMPARISON-RESULT-MISMATCH',
+      'error',
+      'statements',
+      `Årets resultat för ${year} är ${kr(incomeResult)} i resultaträkningen men ${kr(balanceResult)} i balansräkningen.`,
+      STATED_COMPARISON_REMEDIATION,
+    )
+  }
+  return issues
+}
+
 /**
  * The aktiekapital note prints the number of shares in the company settings;
  * the aktiebok holds the shares themselves (bolaget/reconcile.ts). When both
@@ -434,6 +495,7 @@ export function validateAnnualReportCompleteness(
   issues.push(...kontrollbalansIssues(report))
 
   issues.push(...openYearIssues(report, stage))
+  issues.push(...statedComparisonIssues(report))
   issues.push(...validateStatementIntegrity(report))
   if (
     report.previous_period &&

@@ -108,7 +108,7 @@ describe('people', () => {
 })
 
 describe('codes', () => {
-  it('routes worked hours, absence and vacation by the standard codes', () => {
+  it('routes worked hours, absence and paid vacation by the standard codes', () => {
     const p = plan([
       t({ section: 'time', code: 'ARB', quantity: 8, startTime: '16:00:00', endTime: '00:00:00' }),
       t({ section: 'time', code: 'SJK', date: '2026-11-03', quantity: 8 }),
@@ -120,7 +120,7 @@ describe('codes', () => {
       ['ARB', 'worked', null],
       ['SJK', 'absence', 'sick'],
       ['VAB', 'absence', 'vab'],
-      ['SEM', 'vacation', null],
+      ['SEM', 'absence', 'vacation'],
       ['TIMLÖN', 'base_pay', null],
     ])
     expect(p.worked).toEqual([
@@ -129,10 +129,41 @@ describe('codes', () => {
     expect(p.absence).toEqual([
       { employee_id: OMAR, absence_type: 'sick', from: '2026-11-03', to: '2026-11-03', hours_per_day: 8, include_weekends: true },
       { employee_id: OMAR, absence_type: 'vab', from: '2026-11-04', to: '2026-11-04', hours_per_day: null, include_weekends: true },
+      { employee_id: OMAR, absence_type: 'vacation', from: '2026-11-20', to: '2026-11-20', hours_per_day: null, include_weekends: true },
     ])
+    expect(p.left_out.map((l) => [l.reason, l.code])).toEqual([['base_pay', 'TIMLÖN']])
+  })
+
+  it('takes paid vacation as whole days and leaves part of a day out', () => {
+    const p = plan([
+      // Linnea's scheduled day is 6 hours (30 a week over 5 days).
+      t({ section: 'time', code: 'SEM_BET', date: '2026-11-23', quantity: 6, employeeNumber: 'L1' }),
+      t({ section: 'time', code: 'SEM_BET', date: '2026-11-24', quantity: 6, employeeNumber: 'L1' }),
+      t({ section: 'time', code: 'SEM_BET', date: '2026-11-25', quantity: 3, employeeNumber: 'L1' }),
+      t({ section: 'time', code: 'SEM', date: null, from: '2026-12-07', to: '2026-12-11', extentPercent: 50, employeeNumber: 'L1' }),
+      t({ section: 'time', code: 'SEM', date: null, from: '2026-12-14', to: '2026-12-18', employeeNumber: 'L1' }),
+    ], { decisions: { employees: { L1: { employee_id: LINNEA, save_number: false } } } })
+    expect(p.absence).toEqual([
+      { employee_id: LINNEA, absence_type: 'vacation', from: '2026-12-14', to: '2026-12-18', hours_per_day: null, include_weekends: false },
+      { employee_id: LINNEA, absence_type: 'vacation', from: '2026-11-23', to: '2026-11-24', hours_per_day: null, include_weekends: true },
+    ])
+    expect(p.left_out).toEqual([
+      { reason: 'vacation_part_day', code: 'SEM_BET', employee_number: 'L1', rows: 1 },
+      { reason: 'vacation_part_day', code: 'SEM', employee_number: 'L1', rows: 1 },
+    ])
+  })
+
+  it('leaves saved, unpaid and advance vacation out by name', () => {
+    const p = plan([
+      t({ section: 'time', code: 'SEM_SPA', date: '2026-11-20' }),
+      t({ section: 'time', code: 'SEM_OBE', date: '2026-11-23' }),
+      t({ section: 'time', code: 'SEM_FÖR', date: '2026-11-24' }),
+    ])
+    expect(p.absence).toEqual([])
     expect(p.left_out.map((l) => [l.reason, l.code])).toEqual([
-      ['vacation', 'SEM'],
-      ['base_pay', 'TIMLÖN'],
+      ['vacation', 'SEM_SPA'],
+      ['vacation', 'SEM_OBE'],
+      ['vacation', 'SEM_FÖR'],
     ])
   })
 

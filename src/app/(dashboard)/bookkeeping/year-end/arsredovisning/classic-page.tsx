@@ -60,6 +60,8 @@ import {
 } from '@/components/bokslut/AnnualReportStudio'
 import { StepRail } from '@/components/bokslut/StepRail'
 import { K3DisclosureEditor } from '@/components/bokslut/K3DisclosureEditor'
+import { ComparisonFiguresPanel } from '@/components/bokslut/flow/ComparisonFiguresEditor'
+import { enqueueFlowSave } from '@/components/bokslut/flow/save-queue'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { StepSectionHeader, annualReportStepAnchor } from '@/components/bokslut/StepSectionHeader'
 import {
@@ -72,6 +74,7 @@ import { useFiscalPeriods } from '@/lib/reference-data/hooks'
 import type { ArsredovisningData } from '@/lib/bokslut/arsredovisning/types'
 import type { SignatureRequest } from '@/lib/bokslut/arsredovisning/signature-service'
 import type { AnnualReportVersionSummary } from '@/lib/bokslut/arsredovisning/compliance-types'
+import type { ComparisonFiguresPatch, ComparisonFiguresState } from '@/lib/bokslut/arsredovisning/comparison-figures'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import {
@@ -246,6 +249,8 @@ export default function ArsredovisningPage() {
   const { canWrite, lockedTitle } = useViewerLock()
   const [k3DisclosuresDirty, setK3DisclosuresDirty] = useState(false)
   const [narrativeRevision, setNarrativeRevision] = useState<string | null>(null)
+  // K2: the comparison column post by post, as GET .../arsredovisning answers it (comparison-figures.ts).
+  const [comparisonFigures, setComparisonFigures] = useState<ComparisonFiguresState | null>(null)
 
   // The signer a locked version has bound whose removal waits for a yes.
   const [boundSignerToRemove, setBoundSignerToRemove] = useState<SignatureRequest | null>(null)
@@ -351,6 +356,7 @@ export default function ArsredovisningPage() {
         }
         const d = arBody.data as ArsredovisningData
         setData(d)
+        setComparisonFigures((arBody.compliance?.comparison_figures ?? null) as ComparisonFiguresState | null)
         // buildArsredovisningData merges persisted narrative + boilerplate,
         // so the values here are whatever the user will see in the PDF
         // unless they edit. Track both "current draft" and "last saved" so
@@ -482,16 +488,28 @@ export default function ArsredovisningPage() {
   // The document data read again quietly after a save: what is decided
   // server-side (the cash-flow verdict, generated note texts, the K3
   // summary) then reflects what was saved. Dropped when the year changed,
-  // or when a newer read of the document started (reportReadRef).
-  const refreshReport = useCallback((forPeriodId: string) => {
+  // or when a newer read of the document started (reportReadRef). Answers
+  // false when the read failed, for a caller that shows what it saved; one
+  // dropped for a newer refresh answers when that one is in.
+  const latestRefreshRef = useRef<{ read: number; done: Promise<boolean> } | null>(null)
+  const refreshReport = useCallback((forPeriodId: string): Promise<boolean> => {
     const read = ++reportReadRef.current
-    fetch(`/api/bookkeeping/fiscal-periods/${forPeriodId}/arsredovisning`)
+    const done = fetch(`/api/bookkeeping/fiscal-periods/${forPeriodId}/arsredovisning`)
       .then((r) => r.json())
-      .then((refreshed) => {
-        if (!refreshed?.data || activePeriodRef.current !== forPeriodId || reportReadRef.current !== read) return
+      .then((refreshed): boolean | Promise<boolean> => {
+        if (activePeriodRef.current !== forPeriodId) return true
+        if (reportReadRef.current !== read) {
+          const newer = latestRefreshRef.current
+          return newer && newer.read === reportReadRef.current ? newer.done : true
+        }
+        if (!refreshed?.data) return false
         setData(refreshed.data as ArsredovisningData)
+        setComparisonFigures((refreshed.compliance?.comparison_figures ?? null) as ComparisonFiguresState | null)
+        return true
       })
-      .catch(() => undefined) // a refresh: the save stands, the next load shows it
+      .catch(() => false) // a refresh: the save stands, the next load shows it
+    latestRefreshRef.current = { read, done }
+    return done
   }, [])
 
   // The K3 disclosure answers save on their own; the document and the check
@@ -503,6 +521,39 @@ export default function ArsredovisningPage() {
       setNarrativeRevision(updatedAt)
     },
     [periodId, refreshReport],
+  )
+
+  // K2: a stated comparison figure saves on its own, merged post by post; the
+  // document and the check are decided server-side, so both are read again.
+  // The saves queue in the order made (save-queue.ts), as the route stores
+  // what arrives last, and the field answers once the report is read again,
+  // so it shows the stored figure; a read that fails says so.
+  const tComparison = useTranslations('annualReportFlow.comparison_figures')
+  const handleComparisonFiguresSave = useCallback(
+    async (patch: ComparisonFiguresPatch): Promise<boolean> => {
+      if (!periodId) return false
+      const stored = await enqueueFlowSave(periodId, 'narrative', async () => {
+        try {
+          const response = await fetch(`/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/narrative`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ comparison_figures: patch }),
+          })
+          const body = await response.json().catch(() => null)
+          if (response.ok) return true
+          toast({ title: tComparison('save_failed'), description: getUserErrorMessage(body?.error) ?? '', variant: 'destructive' })
+        } catch (err) {
+          toast({ title: tComparison('save_failed'), description: getUserErrorMessage(err), variant: 'destructive' })
+        }
+        return false
+      })
+      if (stored && activePeriodRef.current === periodId) {
+        refreshCompliance()
+        if (!(await refreshReport(periodId))) toast({ title: tCommon('load_error'), variant: 'destructive' })
+      }
+      return stored
+    },
+    [periodId, refreshReport, refreshCompliance, tComparison, tCommon, toast],
   )
 
   const handleSaveNarrative = useCallback(async () => {
@@ -1521,6 +1572,25 @@ export default function ArsredovisningPage() {
                   previousYearMovements={data.disclosures.previous_year_equity_movements}
                   onSaved={handleK3DisclosuresSaved}
                   onDirtyChange={setK3DisclosuresDirty}
+                />
+              )}
+
+              {comparisonFigures && (
+                <ComparisonFiguresPanel
+                  state={comparisonFigures}
+                  canWrite={canWrite}
+                  lockedTitle={lockedTitle}
+                  registered={versions.some((version) => version.status === 'registered')}
+                  onSave={handleComparisonFiguresSave}
+                  frame={(header, body) => (
+                    <div className="pt-4 border-t-hairline space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="font-sans text-xs font-medium text-muted-foreground">{header.title}</h3>
+                        {header.right}
+                      </div>
+                      {body}
+                    </div>
+                  )}
                 />
               )}
 

@@ -131,7 +131,14 @@ export function sendFlowSave<R extends FlowSaveRoute, T>(
     years.set(periodId, year)
   }
   year.sending += 1
-  year.sent = { ...year.sent, [route]: { ...year.sent[route], ...fields } }
+  const sent: Record<string, unknown> = { ...year.sent[route], ...fields }
+  // A comparison-figure save changes only the posts it names
+  // (comparison-figures.ts): what an earlier save sent for the other posts is
+  // still on its way and stays shown.
+  const earlierFigures = (year.sent[route] as FlowSaveFields['narrative']).comparison_figures
+  const figures = (fields as FlowSaveFields['narrative']).comparison_figures
+  if (earlierFigures && figures) sent.comparison_figures = { ...earlierFigures, ...figures }
+  year.sent = { ...year.sent, [route]: sent }
   changed(periodId, year)
   return enqueueFlowSave(periodId, route, save).finally(() => landed(periodId, readBack))
 }

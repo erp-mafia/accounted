@@ -106,9 +106,11 @@ const K3_TRANSITION_DATE = 'JOURNAL_RATTELSE_K3_TRANSITION_DATE' satisfies Retur
  * rule the database named. The two P0001 with a HINT of ours, a booked salary
  * run's verifikat and half of a month end's currency revaluation pair, answer
  * as the errors correctEntry throws for them, and the K3 transition's
- * verifikat (PT409) as its registered code, naming the verifikat.
+ * verifikat (PT409) as its registered code, naming the verifikat. Also how
+ * a function that runs the metadata rättelse inside its own transaction
+ * answers the rättelse's refusal (change_supplier_invoice_supplier).
  */
-function rpcFailure(
+export function rattelseRpcFailure(
   ctx: OperationContext,
   rpc: string,
   entryId: string,
@@ -299,7 +301,7 @@ export async function correctJournalEntryMetadata(
     p_entry_date: input.entry_date ?? null,
     p_user_id: ctx.userId,
   })
-  if (error) return rpcFailure(ctx, 'correct_entry_metadata', entryId, error)
+  if (error) return rattelseRpcFailure(ctx, 'correct_entry_metadata', entryId, error)
   return { ok: true, data: (data ?? {}) as Record<string, unknown> }
 }
 
@@ -443,7 +445,7 @@ export async function strikeJournalEntryLines(
     })),
     p_user_id: ctx.userId,
   })
-  if (error) return rpcFailure(ctx, 'correct_entry_lines_inline', entryId, error)
+  if (error) return rattelseRpcFailure(ctx, 'correct_entry_lines_inline', entryId, error)
   return { ok: true, data: (data ?? {}) as Record<string, unknown> }
 }
 

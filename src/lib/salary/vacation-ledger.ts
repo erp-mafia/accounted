@@ -33,6 +33,7 @@ import {
   type VacationYearBasis,
 } from './vacation-year'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { isAdvanceOnlyOpening } from './opening-row'
 
 export interface VacationBalanceRow {
   id: string
@@ -67,6 +68,9 @@ export interface LedgerOpeningRow {
   vacation_unpaid_days_remaining?: number | null
   vacation_advance_days_remaining?: number | null
   vacation_extra_paid_days_remaining?: number | null
+  /** Added after the first booked run: only the förskott pool counts, and the
+   *  employee otherwise reads as having no cutover row. */
+  advance_only?: boolean | null
 }
 
 export interface BookedRunRow {
@@ -149,12 +153,18 @@ export interface VacationLedgerDerivationInput {
  * truth from the previous system and outranks recomputation for the year
  * containing cutover_date; every other year gets Semesterlagen 7 § via
  * computeEntitledDays.
+ *
+ * An advance_only opening row (added after the first booked run) is no
+ * cutover: it seeds only the förskott pool of the year containing its
+ * cutover_date, and every advance line booked in that year counts against it.
  */
 export function deriveVacationLedgerRow(input: VacationLedgerDerivationInput): DerivedVacationLedgerRow {
   const { basis, yearStart, asOfDate, employee, opening } = input
   const bounds = getVacationYearBounds(yearStart)
-  const cutover = opening && cutoverFallsInVacationYear(opening.cutover_date, yearStart) ? opening : null
-  const openingAsOf = opening ? effectiveVacationAsOfDate(opening) : null
+  const advanceOnly = isAdvanceOnlyOpening(opening)
+  const inYear = opening && cutoverFallsInVacationYear(opening.cutover_date, yearStart) ? opening : null
+  const cutover = advanceOnly ? null : inYear
+  const openingAsOf = opening && !advanceOnly ? effectiveVacationAsOfDate(opening) : null
   const runs: BookedRunRow[] = []
   for (const row of input.bookedRuns) {
     if (!row.salary_run) continue
@@ -196,10 +206,10 @@ export function deriveVacationLedgerRow(input: VacationLedgerDerivationInput): D
     taken_days: split.paid + openingTaken,
     saved_days: seedSaved,
     forced_payout_days: input.seedRow ? (input.seedRow.forced_payout_days ?? 0) : 0,
-    // Pools seeded only by the cutover row: unpaid days never carry and
-    // förskott is a cutover-only grant, so both read 0 elsewhere.
+    // Pools seeded only by the opening row: unpaid days never carry and
+    // förskott is granted for the opening row's year, so both read 0 elsewhere.
     unpaid_days: Math.max(0, (cutover?.vacation_unpaid_days_remaining || 0) - split.unpaid),
-    advance_days: Math.max(0, (cutover?.vacation_advance_days_remaining || 0) - split.advance),
+    advance_days: Math.max(0, (inYear?.vacation_advance_days_remaining || 0) - split.advance),
     saved_days_taken: split.savedByYear,
   }
 }
@@ -288,10 +298,8 @@ export async function deriveOpenVacationLedgerRows(
 
     const { data: openings, error: openErr } = await supabase
       .from('employee_opening_balances')
-      .select(
-        'employee_id, cutover_date, vacation_paid_days_remaining, vacation_days_taken_this_year, vacation_saved_days_by_year, ' +
-          'vacation_as_of_date, vacation_unpaid_days_remaining, vacation_advance_days_remaining, vacation_extra_paid_days_remaining',
-      )
+      // Every column: advance_only may not exist yet (lib/salary/opening-row.ts).
+      .select('*')
       .eq('company_id', companyId)
       .in('employee_id', employeeIds)
     if (openErr) return { ok: false, message: openErr.message }

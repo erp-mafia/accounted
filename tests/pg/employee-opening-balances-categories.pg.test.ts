@@ -180,12 +180,8 @@ describe('enforce_opening_balances_lock covers the new columns', () => {
         [id],
       ),
     ).rejects.toThrow(/låsta/)
-    await expect(
-      getPool().query(
-        `UPDATE public.employee_opening_balances SET opening_advance_vacation_debt = 1 WHERE id = $1`,
-        [id],
-      ),
-    ).rejects.toThrow(/låsta/)
+    // The förskott pool and the förskottsskuld stay editable after the lock:
+    // employee-opening-balances-advance-after-lock.pg.test.ts.
   })
 
   it('still allows the pools to change while the run is a draft', async () => {

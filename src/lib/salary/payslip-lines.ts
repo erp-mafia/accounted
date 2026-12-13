@@ -66,7 +66,7 @@ import { validateVacationCategoryLine } from '@/lib/salary/vacation-category'
 import { roundOre } from '@/lib/money'
 import { coerceDimensionsBag, DimensionsBagSchema } from '@/lib/bookkeeping/dimension-resolver'
 import { isCalculatedLine, isCalculatedLineType } from '@/lib/salary/calculated-line-items'
-import { invalidateRunCalculation } from '@/lib/salary/invalidate-calculation'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { isBaseSalaryDisplayLine, isBaseSalaryLineType, isDeductionLineType, payslipLineFlags } from '@/lib/salary/line-item-roles'
 import { RUN_COMPUTED_TAX_ACCOUNT_MESSAGE, isRunComputedTaxAccount } from '@/lib/salary/line-account-override'
 import { recordVariableVacationPayKollektivavtal } from '@/lib/salary/sammaloneregeln-kollektivavtal-record'
@@ -581,6 +581,7 @@ export async function createPayslipLine(
   if (error) {
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   }
+  await invalidateRunCalculationAgain(supabase, args.companyId, { salaryRunEmployeeId: sre.data.id })
   const line = created as unknown as SalaryLineItemRow
   const withPayType = input.pay_type_id ? { ...line, pay_type_id: input.pay_type_id } : line
   const withDimensions = ownDimensions.data ? { ...withPayType, dimensions: ownDimensions.data } : withPayType
@@ -832,6 +833,9 @@ export async function updatePayslipLine(
   if (!updated) {
     return { ok: false, code: 'SALARY_LINE_NOT_FOUND' }
   }
+  await invalidateRunCalculationAgain(supabase, args.companyId, {
+    salaryRunEmployeeId: existing.data.salary_run_employee_id,
+  })
   const line = updated as unknown as SalaryLineItemRow
   // The pay type and the dimensions are not among the columns read back
   // (absent until their migrations): the answer carries what the patch wrote.
@@ -884,5 +888,8 @@ export async function deletePayslipLine(
   if (error) {
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   }
+  await invalidateRunCalculationAgain(supabase, args.companyId, {
+    salaryRunEmployeeId: existing.data.line.salary_run_employee_id,
+  })
   return { ok: true, data: { deleted: true, salary_line_item_id: args.lineId } }
 }

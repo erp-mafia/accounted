@@ -145,6 +145,18 @@ export function buildSIEVatDefaults(mappings:AccountMapping[]) {
   return vatDefaults
 }
 
+/**
+ * The file's #KONTO name of each account mapped to itself: what an import
+ * that carries the file's names (updateAccountNames) names it.
+ */
+export function buildSIEAccountNames(mappings: AccountMapping[]): Map<string, string> {
+  return new Map(
+    mappings
+      .filter((mapping) => mapping.sourceAccount === mapping.targetAccount && mapping.sourceName.trim())
+      .map((mapping) => [mapping.targetAccount, mapping.sourceName.trim()]),
+  )
+}
+
 /** The job engine persists these bounded plans under its database lease. */
 export function buildSIEAccountRows(companyId: string, userId: string, mappings: AccountMapping[]) {
   const defaults = buildSIEVatDefaults(mappings)

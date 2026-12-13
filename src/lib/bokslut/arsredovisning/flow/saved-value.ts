@@ -23,19 +23,23 @@ export function editNeedsSave<T>(
  *
  * - join: a save of that value is on its way, so its answer is waited for
  *   and nothing is sent twice ("Klar" right after the field was left).
- * - unchanged: it reads as the value stored, or the one on its way.
+ * - unchanged: it reads as the value stored, and no save is on its way.
  * - send: save it.
  *
  * Joining comes first: while a save is out its value reads as the stored
- * one, and the typed text has to stay until that save answers. A value whose
- * save was refused (`refused`) is sent again even when it reads as stored:
- * the page keeps showing what a save sent while another save of the year is
- * on its way (save-queue.ts), refused or not.
+ * one, and the typed text has to stay until that save answers. Any other
+ * value is sent while a save is out, the one stored before it too: what
+ * lands is the value on its way (as editNeedsSave), and a page that shows
+ * only what is stored (the one-page view's comparison figures) would
+ * otherwise keep it. A value whose save was refused (`refused`) is sent
+ * again even when it reads as stored: the page keeps showing what a save
+ * sent while another save of the year is on its way (save-queue.ts),
+ * refused or not.
  */
 export type FieldCommit = 'join' | 'unchanged' | 'send'
 
 export function fieldCommit<T>(typed: T, stored: T, sending: { value: T } | null, refused = false): FieldCommit {
-  if (sending && sending.value === typed) return 'join'
+  if (sending) return sending.value === typed ? 'join' : 'send'
   return typed === stored && !refused ? 'unchanged' : 'send'
 }
 

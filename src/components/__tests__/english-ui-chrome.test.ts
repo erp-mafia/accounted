@@ -57,6 +57,7 @@ vi.mock('@/components/import/register-review-fields', () => ({
   useCustomerReviewFields: () => [],
   useSupplierReviewFields: () => [],
   useArticleReviewFields: () => [],
+  useEmployeeReviewFields: () => [],
 }))
 
 import CreatePeriodDialog from '../bookkeeping/CreatePeriodDialog'
@@ -86,7 +87,7 @@ function render(element: ReactElement, locale: 'sv' | 'en'): string {
   return renderInLocale(element, locale)
 }
 
-function RegisterColumns({ entity }: { entity: 'customers' | 'suppliers' | 'articles' }) {
+function RegisterColumns({ entity }: { entity: 'customers' | 'suppliers' | 'articles' | 'employees' }) {
   const config = useRegisterImportConfig(entity)
   return createElement(
     'ul',
@@ -168,7 +169,7 @@ const SURFACES: Array<[string, () => ReactElement]> = [
         attachmentCount: 2,
       }),
   ],
-  ...(['customers', 'suppliers', 'articles'] as const).map((entity): [string, () => ReactElement] => [
+  ...(['customers', 'suppliers', 'articles', 'employees'] as const).map((entity): [string, () => ReactElement] => [
     `the file columns to map for ${entity}`,
     () => createElement(RegisterColumns, { entity }),
   ]),

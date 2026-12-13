@@ -4,6 +4,7 @@ import { formatCurrency } from '@/lib/utils'
 import { createTableMockSupabase } from '@/tests/helpers'
 import {
   momsredovisningShapeOfLines,
+  plainVouchersRutorChanges,
   previewVoucherVatDeclaration,
   rutorChangeOfLines,
   voucherVatDeclarationImpact,
@@ -418,5 +419,79 @@ describe('previewVoucherVatDeclaration', () => {
     })
     const result = await previewVoucherVatDeclaration(client, 'company-1', input)
     expect(result).toMatchObject({ status: 'unavailable', counted: null, excluded_as: null, rutor_change: {} })
+  })
+})
+
+describe('plainVouchersRutorChanges', () => {
+  /** A company's settings, an empty kontoplan of its own and the SQL's skattekonto accounts; every read recorded. */
+  function company(settings: unknown) {
+    const { supabase, calls } = createTableMockSupabase({
+      company_settings: { data: settings },
+      chart_of_accounts: { data: [] },
+      'rpc:skattekonto_shape_accounts': { data: AB },
+    })
+    return { client: supabase as unknown as SupabaseClient, calls }
+  }
+  const SALE: Line[] = [['1930', 1250, 0], ['3001', 0, 1000], ['2611', 0, 250]]
+  // A reverse-charge pair cleared against itself: a momsredovisning.
+  const CLEARING: Line[] = [['2614', 250, 0], ['2645', 0, 250]]
+
+  it('reads the company once for many verifikat and answers each: the rutor it moves, null for a momsredovisning', async () => {
+    const { client, calls } = company({ vat_registered: true, moms_period: 'quarterly' })
+
+    const changes = await plainVouchersRutorChanges(client, 'company-1', [
+      { entryDate: '2026-09-27', lines: toLines(SALE) },
+      { entryDate: '2026-09-30', lines: toLines(HISTORICAL_CORRECTION) },
+      { entryDate: '2026-09-30', lines: toLines([['6570', 45, 0], ['1930', 0, 45]]) },
+    ])
+
+    expect(changes).toEqual([{ ruta05: 1000, ruta10: 250, ruta49: 250 }, null, {}])
+    expect(calls.filter((call) => call.method === 'rpc')).toHaveLength(1)
+    expect(calls.filter((call) => call.table === 'company_settings' && call.method === 'select')).toHaveLength(1)
+  })
+
+  it('reads a storno the way the SQL reads one: the storno of a momsredovisning is one too', async () => {
+    const { client } = company({ vat_registered: true, moms_period: 'quarterly' })
+    const storno = toLines(flipped(CLEARING))
+
+    expect(await plainVouchersRutorChanges(client, 'company-1', [{ entryDate: '2026-09-27', lines: toLines(CLEARING) }])).toEqual([null])
+    expect(await plainVouchersRutorChanges(client, 'company-1', [{ entryDate: '2026-09-27', lines: storno, storno: true }])).toEqual([null])
+    // Read as a new verifikat the same lines would move rutor 30 and 48.
+    expect(await plainVouchersRutorChanges(client, 'company-1', [{ entryDate: '2026-09-27', lines: storno }])).toEqual([
+      { ruta30: 250, ruta48: 250 },
+    ])
+  })
+
+  it('reads the accounts as the approval leaves the kontoplan: an account an import gives a momskod moves its ruta', async () => {
+    const { client } = company({ vat_registered: true, moms_period: 'quarterly' })
+    const exportSale = [{ entryDate: '2026-09-27', lines: toLines([['1930', 800, 0], ['3050', 0, 800]]) }]
+    // As the kontoplan is now, 3050 has no momskod and reaches no ruta.
+    expect(await plainVouchersRutorChanges(client, 'company-1', exportSale)).toEqual([{}])
+    const kontoplanAfter = (rows: readonly { account_number: string }[]) => [
+      ...rows,
+      { account_number: '3050', account_name: 'Export', account_class: 3, default_vat_treatment: 'export_goods', default_vat_rate: 0, vat_box: null },
+    ]
+    expect(await plainVouchersRutorChanges(client, 'company-1', exportSale, { kontoplanAfter: kontoplanAfter as never })).toEqual([
+      { ruta36: 800 },
+    ])
+  })
+
+  it('answers null for a company that files no momsdeklaration, reading no further', async () => {
+    const { client, calls } = company({ vat_registered: false, moms_period: null })
+
+    expect(await plainVouchersRutorChanges(client, 'company-1', [{ entryDate: '2026-09-27', lines: toLines(SALE) }])).toBeNull()
+    expect(calls.filter((call) => call.method === 'rpc')).toEqual([])
+  })
+
+  it('throws when a read fails, so a failure is never read as "no change"', async () => {
+    const { supabase } = createTableMockSupabase({
+      company_settings: { data: { vat_registered: true, moms_period: 'monthly' } },
+      chart_of_accounts: { data: [] },
+      'rpc:skattekonto_shape_accounts': { data: null, error: { message: 'boom' } },
+    })
+
+    await expect(
+      plainVouchersRutorChanges(supabase as unknown as SupabaseClient, 'company-1', [{ entryDate: '2026-09-27', lines: toLines(SALE) }]),
+    ).rejects.toThrow('boom')
   })
 })

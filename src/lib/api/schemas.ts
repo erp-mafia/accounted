@@ -148,7 +148,6 @@ import {
   PERIOD_PLACEHOLDER_REQUIRES_START_MESSAGE,
 } from '@/lib/invoices/recurring-placeholders'
 import { accrualPeriodProblem } from '@/lib/invoices/recurring-accrual'
-import { stockholmYearMonth } from '@/lib/dates/iso'
 import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-quantity'
 import { amountOnlyIssueField, amountOnlyLineIssue, AMOUNT_ONLY_LINE_MESSAGES } from '@/lib/invoices/amount-only-line'
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
@@ -4744,6 +4743,10 @@ export const UpdateSettingsSchema = z.object({
   // Avvikelseperiod (migration 20260918120000): which month's absence and
   // worked days a new run reads. Snapshotted onto each run at creation.
   salary_deviation_period: z.enum(['same_month', 'previous_month']).optional(),
+  // The month's draft salary run created by itself this many days before
+  // salary_pay_day (migration 20261213201000, lib/salary/auto-run.ts); null
+  // turns it off. The save records who turned it on (salary_auto_run_by).
+  salary_auto_run_days_before: z.number().int().min(1).max(20).nullable().optional(),
   // Vacation year basis (payroll gap-closure 3.1): the statutory Apr 1 - Mar
   // 31 split (a new company's default) or the sammanfallande calendar year.
   // The settings route blocks changing this while open vacation-ledger rows
@@ -5531,6 +5534,24 @@ const ImportedArticleRowSchema = z.object({
 
 export const ArticleImportExecuteSchema = z.object({
   rows: z.array(ImportedArticleRowSchema).min(1, 'At least one row is required'),
+  update_duplicates: z.boolean(),
+})
+
+// One employee row of the register import (lib/import/employees). The
+// employee and its ingående saldon are checked per row by the execute route
+// with CreateEmployeeSchema and OpeningBalancesFieldsSchema, so a bad row
+// fails alone with the dialog's sentence instead of refusing the file.
+const ImportedEmployeeRowSchema = z.object({
+  row_index: z.number().int().min(1),
+  name: z.string().max(401),
+  employee: z.record(z.string(), z.unknown()),
+  // The payload keys the file states: an update writes only these.
+  stated: z.array(z.string().max(40)).max(40),
+  opening_balances: z.record(z.string(), z.unknown()).nullable(),
+})
+
+export const EmployeeImportExecuteSchema = z.object({
+  rows: z.array(ImportedEmployeeRowSchema).min(1, 'At least one row is required').max(1000),
   update_duplicates: z.boolean(),
 })
 
@@ -6682,15 +6703,10 @@ const openingBalancesRefine = (
         path: ['cutover_date'],
       })
     }
+    // Whether cutover_date lies in the current or the previous year is judged
+    // in setOpeningBalancesBulk: a locked employee's stored date is kept, and
+    // a förskott edit years later re-sends it.
     const cutoverYear = Number(data.cutover_date.slice(0, 4))
-    const currentYear = stockholmYearMonth().year
-    if (cutoverYear < currentYear - 1 || cutoverYear > currentYear) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'cutover_date måste ligga i innevarande eller föregående år',
-        path: ['cutover_date'],
-      })
-    }
     if (data.ytd_tax > data.ytd_gross) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

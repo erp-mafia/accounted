@@ -109,6 +109,47 @@ describe('generateVacationLiability with opening balances', () => {
     expect(report.rows[0].vacationDaysRemaining).toBe(25)
   })
 
+  it('reads an advance_only row for its förskottsskuld alone, never as a cutover', async () => {
+    enqueueSettingsAndClosures()
+    mock.enqueue({ data: [EMPLOYEE] })
+    mock.enqueue({
+      data: [
+        {
+          employee_id: EMPLOYEE_ID,
+          vacation_accrual: 4200,
+          vacation_accrual_avgifter: 1319.64,
+          avgifter_rate: 0.3142,
+          vacation_days_taken: 3,
+          salary_run: { payment_date: '2026-07-25', status: 'booked' },
+        },
+      ],
+    })
+    mock.enqueue({ data: [] }) // vacation ledger
+    mock.enqueue({
+      data: [
+        {
+          employee_id: EMPLOYEE_ID,
+          cutover_date: '2026-12-01',
+          vacation_paid_days_remaining: 0,
+          vacation_saved_days_by_year: {},
+          opening_semester_liability: 0,
+          opening_semester_liability_avgifter: 0,
+          opening_advance_vacation_debt: 41000,
+          advance_only: true,
+        },
+      ],
+    })
+
+    const report = await generateVacationLiability(supabase, COMPANY_ID, '2026-12-31')
+
+    const row = report.rows[0]
+    // Days from the year's entitlement, as with no opening row: not from the
+    // advance_only row's 0 paid days.
+    expect(row.vacationDaysRemaining).toBe(22)
+    expect(row.accruedAmount).toBe(4200)
+    expect(row.advanceVacationDebt).toBe(41000)
+  })
+
   it('is a no-op for companies without opening rows', async () => {
     enqueueSettingsAndClosures()
     mock.enqueue({ data: [EMPLOYEE] })

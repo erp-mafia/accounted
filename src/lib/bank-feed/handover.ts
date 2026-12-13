@@ -21,9 +21,12 @@
  * bank's older rows by name, so one made under another name of the bank (a
  * bank group and its savings bank, a bank and its brand) stayed live with
  * nothing left to read, and its message asked the person to save its accounts
- * again, which moves them back.
+ * again, which moves them back. A connection left so before the newer one's
+ * save took it over is found from its own side when its read stops on an
+ * account bound elsewhere (takenOverBy, ./feed.ts).
  */
 import { aggregatorOf } from '@/lib/bank-sync/aggregator'
+import { isSyncedAccount } from '@/lib/bank-sync/mirror-card-account'
 import { physicalAccountKey } from '@/lib/cash-accounts/ledger-slots'
 import type { BankFeedAccount } from './sync'
 
@@ -80,4 +83,47 @@ export function openPaymentsRowsTakenOver(input: {
     .filter((row) => aggregatorOf(row) === 'open_payments' && ACCOUNTS_CHOSEN.has(row.status))
     .filter((row) => readsNothingElse(row, input.reads))
     .map((row) => row.id)
+}
+
+
+/** A cash account, as the binding of a bank account to the connection that feeds it (cash_accounts). */
+export interface BoundAccount {
+  bank_connection_id: string | null
+  iban: string | null
+  currency: string | null
+  enabled: boolean | null
+}
+
+/**
+ * The other live Open Payments connection that has taken over every account
+ * this one reads: each of them is bound to it (its cash account routes the
+ * account there), and it reads each of them (openPaymentsRowsTakenOver). The
+ * connection a reconnect under another name of the bank left behind once the
+ * newer one's accounts were saved: nothing is left for it to read, and saving
+ * its own choice again would move the accounts back. Null when no single
+ * connection holds them all. Only an active one does: one in error may be
+ * about to expire, and an expired one reads nothing, and then saving this
+ * one's choice is what brings the feed back. Every account this one reads
+ * counts, as the feed reads it (isSyncedAccount: an unmarked one too).
+ */
+export function takenOverBy(input: {
+  row: HandoverCandidate & { status: string }
+  live: ReadonlyArray<HandoverCandidate & { status: string }>
+  bound: readonly BoundAccount[]
+}): string | null {
+  const own = (Array.isArray(input.row.accounts_data) ? input.row.accounts_data : []).filter((account) => account && isSyncedAccount(account))
+  for (const holder of input.live) {
+    if (holder.id === input.row.id || aggregatorOf(holder) !== 'open_payments' || holder.status !== 'active') continue
+    const reads = (Array.isArray(holder.accounts_data) ? holder.accounts_data : []).filter((account) => account?.enabled === true)
+    if (openPaymentsRowsTakenOver({ reads, live: [input.row] }).length === 0) continue
+    const boundThere = new Set(input.bound
+      .filter((cash) => cash.bank_connection_id === holder.id && cash.enabled === true)
+      .map(physicalAccountKey)
+      .filter((key): key is string => key !== null))
+    if (own.every((account) => {
+      const key = physicalAccountKey(account)
+      return key !== null && boundThere.has(key)
+    })) return holder.id
+  }
+  return null
 }

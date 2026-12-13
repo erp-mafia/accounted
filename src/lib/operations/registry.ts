@@ -87,6 +87,21 @@ import {
   employeesWorkedDaysUpsert,
 } from './salary-employee-setup'
 import { salaryPayInputsDelete, salaryPayInputsList, salaryPayInputsUpsert } from './salary-pay-inputs'
+import {
+  salaryAbsenceRequestsDecide,
+  salaryAbsenceRequestsList,
+  salaryWorkedHoursReportsDecide,
+  salaryWorkedHoursReportsList,
+} from './salary-employee-reports'
+import {
+  salaryPremiumRulesCreate,
+  salaryPremiumRulesDelete,
+  salaryPremiumRulesList,
+  salaryPremiumRulesUpdate,
+  salaryRunsDelete,
+} from './salary-premium-rules'
+import { salaryCycleGet } from './salary-cycle'
+import { salaryRunsReviewGet } from './salary-run-review'
 import { salaryPayTypesCreate, salaryPayTypesList, salaryPayTypesUpdate } from './salary-pay-types'
 import { salaryRunsPaymentFilesList } from './salary-payment-files'
 import { salaryRunsPrepareBankPayment } from './salary-run-bank-payment'
@@ -416,6 +431,21 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   salaryPayInputsList,
   salaryPayInputsUpsert,
   salaryPayInputsDelete,
+  // salary-employee-reports (what employees report through their own login)
+  salaryAbsenceRequestsList,
+  salaryAbsenceRequestsDecide,
+  salaryWorkedHoursReportsList,
+  salaryWorkedHoursReportsDecide,
+  // salary-premium-rules (OB and övertid rules; deleting a draft run)
+  salaryPremiumRulesList,
+  salaryPremiumRulesCreate,
+  salaryPremiumRulesUpdate,
+  salaryPremiumRulesDelete,
+  salaryRunsDelete,
+  // salary-cycle (the month's payroll as a checklist)
+  salaryCycleGet,
+  // salary-run-review (Kontroll before approval)
+  salaryRunsReviewGet,
   // invoice-booking
   invoicesBook,
   invoicesBulkBook,

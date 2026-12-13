@@ -953,6 +953,11 @@ export interface CompanySettings {
   // reads absence and worked days from. 'previous_month' is the common
   // Swedish setup (innevarande månads lön, föregående månads avvikelser).
   salary_deviation_period: 'same_month' | 'previous_month'
+  // The month's draft salary run created by itself (migration
+  // 20261213201000, lib/salary/auto-run.ts): days before salary_pay_day, and
+  // the person it is created as. Null: off; absent until the migration ran.
+  salary_auto_run_days_before?: number | null
+  salary_auto_run_by?: string | null
   // Semesterår basis (migration 20260713122000): 'statutory_apr_mar'
   // (Semesterlagen 3 §, a new company's default since 20261124191700) or
   // 'calendar' (Jan to Dec, under a kollektivavtal). Cannot change while

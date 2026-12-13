@@ -24883,7 +24883,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_set_employee_opening_balances',
     keywords: ['anställd', 'ingående saldo', 'semesterdagar'],
     title: 'Set Employee Opening Balances (Cutover)',
-    description: 'Stage payroll cutover state per employee: YTD gross/tax/net (ytd_net null = unknown), vacation pools as of vacation_as_of_date (Betalda, Sparade per år, Obetalda, Förskott, Extra betalda), semesterlöneskuld and förskottsskuld SEK, karens adjustment. Locked after a booked run.',
+    description: 'Stage payroll cutover per employee: YTD gross/tax/net (ytd_net null = unknown), vacation pools as of vacation_as_of_date, semesterlöneskuld and förskottsskuld SEK, karens. After a booked run only Förskott and förskottsskuld change; with no row cutover_date sets their year.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -30822,6 +30822,7 @@ export const tools: McpTool[] = [
           model.eligibility,
           model.company_id,
         ),
+        comparison_figures: model.comparison_figures ?? null,
       }
     },
   },

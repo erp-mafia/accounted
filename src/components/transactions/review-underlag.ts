@@ -117,18 +117,20 @@ export function heldUnderlag(attached: ReviewUnderlag, transactionUnderlag: stri
  * server failed to make is then reported by the dialog instead of lost in a
  * log (the contract in lib/documents/link-documents.ts). `transactionId`
  * lets the link route pin the first of them to a row that has no underlag
- * of its own (first linked doc wins).
+ * of its own (first linked doc wins); a verifikat typed by hand (Nytt
+ * verifikat) has no row and passes none.
  */
-export function underlagLinkTargets(attached: ReviewUnderlag, transactionId: string): DocumentLinkTarget[] {
+export function underlagLinkTargets(attached: ReviewUnderlag, transactionId?: string): DocumentLinkTarget[] {
+  const row = transactionId ? { transactionId } : {}
   return [
     ...attached.files
       .filter((f) => f.status === 'uploaded' && !!f.id)
-      .map((f) => ({ documentId: f.id as string, fileName: f.fileName, transactionId })),
+      .map((f) => ({ documentId: f.id as string, fileName: f.fileName, ...row })),
     ...attached.inboxDocs.map((d) => ({
       documentId: d.document_id,
       fileName: d.supplier_name ?? d.file_name,
       inboxItemId: d.inbox_item_id,
-      transactionId,
+      ...row,
     })),
   ]
 }

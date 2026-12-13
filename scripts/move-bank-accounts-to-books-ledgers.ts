@@ -10,13 +10,17 @@
  * weaker ones proposed. No journal entry is written and no verifikat changes.
  *
  * Dry run by default: every company with a completed import and a connected
- * bank account, or one company:
+ * bank account, or one company. It lists the moves made first; they can free
+ * the ledger account another account needs, and a write then moves that one
+ * as well:
  *
  *   npx tsx --conditions react-server scripts/move-bank-accounts-to-books-ledgers.ts --env <file>
  *   npx tsx --conditions react-server scripts/move-bank-accounts-to-books-ledgers.ts --env <file> --company <uuid>
  *
  * A write is one company at a time. The change is recorded as the person who
- * connected the bank, unless --actor-user-id names another member:
+ * connected the bank, unless --actor-user-id names another member. When the
+ * primary account on 1930 only makes room, a write also hands the primary
+ * flag to the account that takes 1930 (lib/bank-sync/ledger-from-books.ts):
  *
  *   npx tsx --conditions react-server scripts/move-bank-accounts-to-books-ledgers.ts --env <file> --company <uuid> --execute
  *
@@ -125,7 +129,7 @@ async function main(): Promise<void> {
     })
     console.log(`  matched: ${sweep.applied} linked, ${sweep.suggested} proposed, ${sweep.unmatched} left, ${sweep.errors} errors`)
   }
-  console.log(`\n${planned} of ${companies.length} companies ${EXECUTE ? 'moved' : 'would move'}.`)
+  console.log(`\n${planned} of ${companies.length} companies ${EXECUTE ? 'moved' : 'would move; a write can move more of their accounts, and hand the primary on 1930 to the account that takes it'}.`)
 }
 
 main().catch((error: unknown) => {

@@ -8,15 +8,26 @@
  * Lifecycle: one row per (company, employee), full-replace upsert, editable
  * until the employee appears in a BOOKED salary run. The lock is derived
  * (checked here for a clean 409; the DB trigger is the all-paths backstop).
+ * After the lock only the förskott pool and the förskottsskuld can change
+ * (ADVANCE_FIELDS): no booked run was calculated from them. An employee
+ * locked without a row gets an advance_only row holding just those two,
+ * which every reader of the cutover figures skips (migration
+ * 20261213190500).
  *
  * Bulk semantics are ATOMIC all-or-nothing: byrå onboarding wants "all
  * imported or fix the file"; partial success would force callers to diff.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { stockholmYearMonth } from '@/lib/dates/iso'
+import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { invalidateRunCalculation } from './invalidate-calculation'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
+import { isAdvanceOnlyOpening } from './opening-row'
+import { syncVacationLedgerForEmployees } from './vacation-ledger'
+
+const log = createLogger('salary/opening-balances')
 
 export type OpeningBalancesResult<T> =
   | { ok: true; data: T }
@@ -50,21 +61,137 @@ export interface OpeningBalancesInput {
 
 export interface OpeningBalancesRow extends OpeningBalancesInput {
   employee_opening_balances_id: string
+  /** Added after the first booked run: holds only the förskott pool and the
+   *  förskottsskuld; every other figure reads as no cutover. */
+  advance_only: boolean
   locked: boolean
   locked_by_run_id: string | null
   created_at: string
   updated_at: string
 }
 
-const ROW_COLUMNS =
-  'id, employee_id, cutover_date, ytd_gross, ytd_tax, ytd_net, ' +
-  'vacation_paid_days_remaining, vacation_days_taken_this_year, ' +
-  'vacation_saved_days_by_year, ' +
-  'opening_semester_liability, opening_semester_liability_avgifter, ' +
-  'karens_periods_adjustment, vacation_as_of_date, ' +
-  'vacation_unpaid_days_remaining, vacation_advance_days_remaining, ' +
-  'vacation_extra_paid_days_remaining, opening_advance_vacation_debt, ' +
-  'created_at, updated_at'
+/** The stored figures a row carries out of this module. Reads select every
+ *  column, because advance_only may not exist yet (lib/salary/opening-row.ts),
+ *  and toRow keeps these. */
+const OUTPUT_FIELDS = [
+  'employee_id',
+  'cutover_date',
+  'ytd_gross',
+  'ytd_tax',
+  'ytd_net',
+  'vacation_paid_days_remaining',
+  'vacation_days_taken_this_year',
+  'vacation_saved_days_by_year',
+  'opening_semester_liability',
+  'opening_semester_liability_avgifter',
+  'karens_periods_adjustment',
+  'vacation_as_of_date',
+  'vacation_unpaid_days_remaining',
+  'vacation_advance_days_remaining',
+  'vacation_extra_paid_days_remaining',
+  'opening_advance_vacation_debt',
+] as const
+
+/** The two figures that stay editable after the first booked run. */
+export const ADVANCE_FIELDS = ['vacation_advance_days_remaining', 'opening_advance_vacation_debt'] as const
+
+/** Every other figure: the starting point booked runs were calculated from. */
+const LOCKED_FIELDS = [
+  'cutover_date',
+  'ytd_gross',
+  'ytd_tax',
+  'ytd_net',
+  'vacation_paid_days_remaining',
+  'vacation_days_taken_this_year',
+  'vacation_saved_days_by_year',
+  'opening_semester_liability',
+  'opening_semester_liability_avgifter',
+  'karens_periods_adjustment',
+  'vacation_as_of_date',
+  'vacation_unpaid_days_remaining',
+  'vacation_extra_paid_days_remaining',
+] as const
+type LockedField = (typeof LOCKED_FIELDS)[number]
+
+/** What an employee with no cutover row holds in the locked figures. */
+const NO_CUTOVER: Record<Exclude<LockedField, 'cutover_date'>, unknown> = {
+  ytd_gross: 0,
+  ytd_tax: 0,
+  ytd_net: 0,
+  vacation_paid_days_remaining: 0,
+  vacation_days_taken_this_year: 0,
+  vacation_saved_days_by_year: {},
+  opening_semester_liability: 0,
+  opening_semester_liability_avgifter: 0,
+  karens_periods_adjustment: 0,
+  vacation_as_of_date: null,
+  vacation_unpaid_days_remaining: 0,
+  vacation_extra_paid_days_remaining: 0,
+}
+
+function nonZeroDays(days: unknown): Array<[string, number]> {
+  return Object.entries((days ?? {}) as Record<string, unknown>)
+    .map(([year, value]): [string, number] => [year, Number(value) || 0])
+    .filter(([, value]) => value !== 0)
+    .sort(([a], [b]) => a.localeCompare(b))
+}
+
+/** Whether two values of a locked figure mean the same: a stored numeric, a
+ *  sent number, 0 entries in the sparade dagar and an unknown net of 0 are
+ *  told apart only where the row would read differently. */
+function sameLockedValue(field: LockedField, a: unknown, b: unknown): boolean {
+  switch (field) {
+    case 'cutover_date':
+    case 'vacation_as_of_date':
+      return (a ?? null) === (b ?? null)
+    case 'ytd_net':
+      if (a === null || a === undefined || b === null || b === undefined) {
+        return (a ?? null) === (b ?? null)
+      }
+      return roundOre(Number(a)) === roundOre(Number(b))
+    case 'vacation_saved_days_by_year':
+      return JSON.stringify(nonZeroDays(a)) === JSON.stringify(nonZeroDays(b))
+    default:
+      return roundOre(Number(a ?? 0)) === roundOre(Number(b ?? 0))
+  }
+}
+
+/** The locked figures in which `item` differs from `base`. */
+function changedLockedFields(
+  item: OpeningBalancesInput,
+  base: Record<string, unknown>,
+  options: { ignoreCutoverDate?: boolean; netUnknownIsEmpty?: boolean } = {},
+): LockedField[] {
+  return LOCKED_FIELDS.filter((field) => {
+    if (field === 'cutover_date' && options.ignoreCutoverDate) return false
+    const sent = (item as unknown as Record<string, unknown>)[field]
+    if (field === 'ytd_net' && options.netUnknownIsEmpty && sent === null) return false
+    return !sameLockedValue(field, sent, base[field])
+  })
+}
+
+const AS_NO_CUTOVER = { ignoreCutoverDate: true, netUnknownIsEmpty: true }
+
+/**
+ * Whether the row written for `item` holds the förskott alone. An advance_only
+ * row stays one while nothing but the förskott is sent; a locked employee
+ * without a row can only get one.
+ */
+function becomesAdvanceOnly(
+  item: OpeningBalancesInput,
+  stored: Record<string, unknown> | undefined,
+  locked: boolean,
+): boolean {
+  if (locked) return stored ? isAdvanceOnlyOpening(stored) : true
+  return isAdvanceOnlyOpening(stored) && changedLockedFields(item, NO_CUTOVER, AS_NO_CUTOVER).length === 0
+}
+
+/** cutover_date lies in the current or the previous calendar year (Stockholm). */
+function cutoverYearInRange(cutoverDate: string): boolean {
+  const year = Number(cutoverDate.slice(0, 4))
+  const currentYear = stockholmYearMonth().year
+  return year >= currentYear - 1 && year <= currentYear
+}
 
 /** Booked-run lock lookup for a set of employees. Returns a map of
  * employee_id -> blocking booked run id (absent = unlocked). */
@@ -105,11 +232,14 @@ function toRow(
   raw: Record<string, unknown>,
   locks: Map<string, string>,
 ): OpeningBalancesRow {
-  const { id, ...rest } = raw as { id: string } & Record<string, unknown>
-  const employeeId = rest.employee_id as string
+  const employeeId = raw.employee_id as string
+  const figures = Object.fromEntries(
+    OUTPUT_FIELDS.filter((field) => field in raw).map((field) => [field, raw[field]]),
+  )
   return {
-    ...(rest as unknown as OpeningBalancesInput),
-    employee_opening_balances_id: id,
+    ...(figures as unknown as OpeningBalancesInput),
+    employee_opening_balances_id: raw.id as string,
+    advance_only: isAdvanceOnlyOpening(raw),
     locked: locks.has(employeeId),
     locked_by_run_id: locks.get(employeeId) ?? null,
     created_at: raw.created_at as string,
@@ -136,7 +266,7 @@ export async function getOpeningBalances(
 
   const { data, error } = await supabase
     .from('employee_opening_balances')
-    .select(ROW_COLUMNS)
+    .select('*')
     .eq('company_id', args.companyId)
     .eq('employee_id', args.employeeId)
     .maybeSingle()
@@ -161,8 +291,10 @@ export interface BulkItemError {
 
 /**
  * Atomic bulk upsert. Validates EVERY item against live state first
- * (employee exists + active, employment_start <= cutover_date, not locked);
- * any failure returns the full per-item error list with ZERO writes.
+ * (employee exists + active, employment_start <= cutover_date, and for an
+ * employee with a booked run: nothing but ADVANCE_FIELDS differs from the
+ * stored row, or from no cutover at all when there is none); any failure
+ * returns the full per-item error list with ZERO writes.
  */
 export async function setOpeningBalancesBulk(
   supabase: SupabaseClient,
@@ -209,6 +341,21 @@ export async function setOpeningBalancesBulk(
   const locks = await getLockingRuns(supabase, args.companyId, employeeIds)
   if (!locks.ok) return locks
 
+  // The stored rows: what a locked employee's item must leave as it is, and
+  // created_by, an audit column that survives a re-upsert.
+  const { data: existingRows, error: existingErr } = await supabase
+    .from('employee_opening_balances')
+    .select('*')
+    .eq('company_id', args.companyId)
+    .in('employee_id', employeeIds)
+  if (existingErr) {
+    return { ok: false, code: 'INTERNAL_ERROR', details: { message: existingErr.message } }
+  }
+  const storedByEmployee = new Map<string, Record<string, unknown>>(
+    ((existingRows ?? []) as unknown as Array<Record<string, unknown> & { employee_id: string }>).map(
+      (r) => [r.employee_id, r],
+    ),
+  )
   const itemErrors: BulkItemError[] = []
   args.items.forEach((item, index) => {
     const employee = employeeById.get(item.employee_id)
@@ -230,22 +377,54 @@ export async function setOpeningBalancesBulk(
       })
       return
     }
-    if (employee.employment_start > item.cutover_date) {
-      itemErrors.push({
-        index,
-        employee_id: item.employee_id,
-        code: 'VALIDATION_ERROR',
-        message: `cutover_date must be on or after employment_start (${employee.employment_start}).`,
-      })
-      return
+    const lockedBy = locks.data.get(item.employee_id)
+    const stored = storedByEmployee.get(item.employee_id)
+    // A locked employee's stored row keeps its cutover_date (the compare below
+    // holds the item to it), so these rules judge only a date that is written.
+    if (!(lockedBy && stored)) {
+      // A förskott-only row's date only picks its vacation year: the hire
+      // month counts, so a mid-month hire can get one in that month.
+      const earliest = becomesAdvanceOnly(item, stored, !!lockedBy)
+        ? `${employee.employment_start.slice(0, 7)}-01`
+        : employee.employment_start
+      if (earliest > item.cutover_date) {
+        itemErrors.push({
+          index,
+          employee_id: item.employee_id,
+          code: 'VALIDATION_ERROR',
+          message: `cutover_date must be on or after ${earliest} (employment_start ${employee.employment_start}).`,
+        })
+        return
+      }
+      if (!cutoverYearInRange(item.cutover_date)) {
+        itemErrors.push({
+          index,
+          employee_id: item.employee_id,
+          code: 'VALIDATION_ERROR',
+          message: 'cutover_date must lie in the current or the previous year.',
+        })
+        return
+      }
     }
-    if (locks.data.has(item.employee_id)) {
-      itemErrors.push({
-        index,
-        employee_id: item.employee_id,
-        code: 'OPENING_BALANCES_LOCKED',
-        message: `Locked by booked salary run ${locks.data.get(item.employee_id)}.`,
-      })
+    if (lockedBy) {
+      const changed = stored
+        ? changedLockedFields(item, stored, { netUnknownIsEmpty: isAdvanceOnlyOpening(stored) })
+        : changedLockedFields(item, NO_CUTOVER, AS_NO_CUTOVER)
+      if (changed.length > 0) {
+        // The stored row keeps its date; name it, so a caller that cannot
+        // read the row (an MCP agent) can send it back.
+        const sentFields = changed.map((field) =>
+          field === 'cutover_date' && stored ? `cutover_date (stored ${String(stored.cutover_date)})` : field,
+        )
+        itemErrors.push({
+          index,
+          employee_id: item.employee_id,
+          code: 'OPENING_BALANCES_LOCKED',
+          message:
+            `Locked by booked salary run ${lockedBy}: only ${ADVANCE_FIELDS.join(' and ')} ` +
+            `can ${stored ? 'change' : 'be set'} (also sent: ${sentFields.join(', ')}).`,
+        })
+      }
     }
   })
 
@@ -258,29 +437,47 @@ export async function setOpeningBalancesBulk(
     }
   }
 
-  const rows = args.items.map((item) => ({
-    company_id: args.companyId,
-    employee_id: item.employee_id,
-    cutover_date: item.cutover_date,
-    ytd_gross: roundOre(item.ytd_gross),
-    ytd_tax: roundOre(item.ytd_tax),
-    // Explicit null = unknown historical net (kept as NULL, never 0).
-    ytd_net: item.ytd_net === null ? null : roundOre(item.ytd_net),
-    vacation_paid_days_remaining: item.vacation_paid_days_remaining,
-    vacation_days_taken_this_year: item.vacation_days_taken_this_year,
-    vacation_saved_days_by_year: item.vacation_saved_days_by_year,
-    opening_semester_liability: roundOre(item.opening_semester_liability),
-    opening_semester_liability_avgifter: roundOre(item.opening_semester_liability_avgifter),
-    karens_periods_adjustment: item.karens_periods_adjustment,
-    // Full replace: an omitted pool resets to 0 and an omitted as-of date to
-    // NULL (= the day before cutover_date), the documented semantics.
-    vacation_as_of_date: item.vacation_as_of_date ?? null,
-    vacation_unpaid_days_remaining: item.vacation_unpaid_days_remaining ?? 0,
-    vacation_advance_days_remaining: item.vacation_advance_days_remaining ?? 0,
-    vacation_extra_paid_days_remaining: item.vacation_extra_paid_days_remaining ?? 0,
-    opening_advance_vacation_debt: roundOre(item.opening_advance_vacation_debt ?? 0),
-    updated_by: args.userId,
-  }))
+  const rows = args.items.map((item) => {
+    const stored = storedByEmployee.get(item.employee_id)
+    const locked = locks.data.has(item.employee_id)
+    const advanceOnly = becomesAdvanceOnly(item, stored, locked)
+    let figures: Record<string, unknown>
+    if (stored && locked) {
+      // Exactly as stored, an advance_only row too (its ytd_net may be NULL):
+      // the lock trigger compares the row as stored.
+      figures = Object.fromEntries(LOCKED_FIELDS.map((field) => [field, stored[field]]))
+    } else if (advanceOnly) {
+      figures = { cutover_date: item.cutover_date, ...NO_CUTOVER }
+    } else {
+      figures = {
+        cutover_date: item.cutover_date,
+        ytd_gross: roundOre(item.ytd_gross),
+        ytd_tax: roundOre(item.ytd_tax),
+        // Explicit null = unknown historical net (kept as NULL, never 0).
+        ytd_net: item.ytd_net === null ? null : roundOre(item.ytd_net),
+        vacation_paid_days_remaining: item.vacation_paid_days_remaining,
+        vacation_days_taken_this_year: item.vacation_days_taken_this_year,
+        vacation_saved_days_by_year: item.vacation_saved_days_by_year,
+        opening_semester_liability: roundOre(item.opening_semester_liability),
+        opening_semester_liability_avgifter: roundOre(item.opening_semester_liability_avgifter),
+        karens_periods_adjustment: item.karens_periods_adjustment,
+        // Full replace: an omitted pool resets to 0 and an omitted as-of date to
+        // NULL (= the day before cutover_date), the documented semantics.
+        vacation_as_of_date: item.vacation_as_of_date ?? null,
+        vacation_unpaid_days_remaining: item.vacation_unpaid_days_remaining ?? 0,
+        vacation_extra_paid_days_remaining: item.vacation_extra_paid_days_remaining ?? 0,
+      }
+    }
+    return {
+      company_id: args.companyId,
+      employee_id: item.employee_id,
+      ...figures,
+      vacation_advance_days_remaining: item.vacation_advance_days_remaining ?? 0,
+      opening_advance_vacation_debt: roundOre(item.opening_advance_vacation_debt ?? 0),
+      advance_only: advanceOnly,
+      updated_by: args.userId,
+    }
+  })
 
   if (args.dryRun) {
     return {
@@ -302,38 +499,33 @@ export async function setOpeningBalancesBulk(
     }
   }
 
-  // created_by is an audit column: it must survive a re-upsert of an
-  // existing row, so carry the stored value forward and only stamp the
-  // caller on genuinely new rows.
-  const { data: existingRows, error: existingErr } = await supabase
-    .from('employee_opening_balances')
-    .select('employee_id, created_by')
-    .eq('company_id', args.companyId)
-    .in('employee_id', employeeIds)
-  if (existingErr) {
-    return { ok: false, code: 'INTERNAL_ERROR', details: { message: existingErr.message } }
-  }
-  const createdByByEmployee = new Map(
-    ((existingRows ?? []) as Array<{ employee_id: string; created_by: string | null }>).map(
-      (r) => [r.employee_id, r.created_by],
-    ),
-  )
-
   // The karens adjustment and the YTD carry-in are inputs of a draft run.
   const invalidated = await invalidateRunCalculation(supabase, args.companyId, { employeeId: employeeIds })
   if (invalidated) return invalidated
+
+  // advance_only is sent only when a row is or was one: the column may not
+  // exist yet (lib/salary/opening-row.ts), and every row of one upsert must
+  // carry the same keys or the ones without it get NULL.
+  const sendAdvanceOnly = rows.some(
+    (r) => r.advance_only || isAdvanceOnlyOpening(storedByEmployee.get(r.employee_id)),
+  )
 
   // Single multi-row upsert on the natural key: atomic by construction.
   const { data: upserted, error } = await supabase
     .from('employee_opening_balances')
     .upsert(
-      rows.map((r) => ({
+      rows.map(({ advance_only: advanceOnly, ...r }) => ({
         ...r,
-        created_by: createdByByEmployee.get(r.employee_id) ?? args.userId,
+        ...(sendAdvanceOnly ? { advance_only: advanceOnly } : {}),
+        // created_by survives a re-upsert as stored, NULL too (the lock
+        // trigger compares it); only a new row gets the caller.
+        created_by: storedByEmployee.has(r.employee_id)
+          ? (storedByEmployee.get(r.employee_id)?.created_by as string | null)
+          : args.userId,
       })),
       { onConflict: 'company_id,employee_id' },
     )
-    .select(ROW_COLUMNS)
+    .select('*')
 
   if (error) {
     // The DB lock trigger is the all-paths backstop for the race where a run
@@ -342,6 +534,18 @@ export async function setOpeningBalancesBulk(
       return { ok: false, code: 'OPENING_BALANCES_LOCKED', details: { message: error.message } }
     }
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
+  }
+  await invalidateRunCalculationAgain(supabase, args.companyId, { employeeId: employeeIds })
+
+  // A locked employee already has open ledger rows from the booked runs;
+  // recompute them so the changed förskott pool shows before the next
+  // booking. Non-fatal, as after a booking: the next sync repairs it.
+  const lockedIds = employeeIds.filter((id) => locks.data.has(id))
+  if (lockedIds.length > 0) {
+    const ledgerSync = await syncVacationLedgerForEmployees(supabase, args.companyId, lockedIds)
+    if (!ledgerSync.ok) {
+      log.warn('vacation ledger sync failed after an opening-balances change', { message: ledgerSync.message })
+    }
   }
 
   const resultRows = ((upserted ?? []) as unknown as Array<Record<string, unknown>>).map((r) =>
