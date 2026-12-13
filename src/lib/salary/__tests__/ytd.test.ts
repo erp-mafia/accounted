@@ -48,12 +48,26 @@ describe('loadOpeningBalances', () => {
 
     await loadOpeningBalances(mock.supabase as never, COMPANY, ['e1'])
 
-    // karens_periods_adjustment feeds sjuklön, so it rides along with the YTD
-    // columns rather than costing a second read of the same row.
-    expect(mock.findCall('employee_opening_balances', 'select')).toEqual([
-      'employee_id, cutover_date, ytd_gross, ytd_tax, ytd_net, karens_periods_adjustment',
-    ])
+    // One read of the whole row: karens_periods_adjustment feeds sjuklön, and
+    // advance_only may not exist yet in the minutes before its migration runs,
+    // where naming it would fail the calculation with 42703.
+    expect(mock.findCall('employee_opening_balances', 'select')).toEqual(['*'])
     expect(mock.findCall('employee_opening_balances', 'order')).toEqual(['id'])
+  })
+
+  it('skips a row holding only the förskott: it is no cutover', async () => {
+    mock.enqueue({
+      data: [
+        { employee_id: 'e1', cutover_date: '2026-12-01', ytd_gross: 0, ytd_tax: 0, ytd_net: 0, karens_periods_adjustment: 0, advance_only: true },
+        { employee_id: 'e2', cutover_date: '2026-09-01', ytd_gross: 280000, ytd_tax: 64000, ytd_net: 216000, karens_periods_adjustment: 1, advance_only: false },
+      ],
+    })
+
+    const rows = await loadOpeningBalances(mock.supabase as never, COMPANY, ['e1', 'e2'])
+
+    // An advance_only row's cutover_date would otherwise hide the runs booked
+    // before it from the YTD (computePriorYtd skips those months).
+    expect(rows.map((row) => row.employee_id)).toEqual(['e2'])
   })
 
   it('throws rather than reporting nobody has a cutover balance', async () => {

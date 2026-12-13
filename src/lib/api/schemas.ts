@@ -148,7 +148,6 @@ import {
   PERIOD_PLACEHOLDER_REQUIRES_START_MESSAGE,
 } from '@/lib/invoices/recurring-placeholders'
 import { accrualPeriodProblem } from '@/lib/invoices/recurring-accrual'
-import { stockholmYearMonth } from '@/lib/dates/iso'
 import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-quantity'
 import { amountOnlyIssueField, amountOnlyLineIssue, AMOUNT_ONLY_LINE_MESSAGES } from '@/lib/invoices/amount-only-line'
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
@@ -6697,15 +6696,10 @@ const openingBalancesRefine = (
         path: ['cutover_date'],
       })
     }
+    // Whether cutover_date lies in the current or the previous year is judged
+    // in setOpeningBalancesBulk: a locked employee's stored date is kept, and
+    // a förskott edit years later re-sends it.
     const cutoverYear = Number(data.cutover_date.slice(0, 4))
-    const currentYear = stockholmYearMonth().year
-    if (cutoverYear < currentYear - 1 || cutoverYear > currentYear) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'cutover_date måste ligga i innevarande eller föregående år',
-        path: ['cutover_date'],
-      })
-    }
     if (data.ytd_tax > data.ytd_gross) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

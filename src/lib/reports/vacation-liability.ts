@@ -10,6 +10,7 @@ import {
 } from '@/lib/salary/account-mapping'
 import { computeVacationLiability, type VacationLiabilityValuation } from '@/lib/salary/vacation-liability-valuation'
 import { roundOre } from '@/lib/money'
+import { isAdvanceOnlyOpening } from '@/lib/salary/opening-row'
 
 /**
  * Semesterlöneskuld: Vacation liability report per BFNAR 2016:10.
@@ -327,7 +328,8 @@ export async function generateBookedVacationSpec(
   const { data: openingRows } = await supabase
     .from('employee_opening_balances')
     .select(
-      'employee_id, cutover_date, vacation_paid_days_remaining, vacation_saved_days_by_year, opening_semester_liability, opening_semester_liability_avgifter, opening_advance_vacation_debt',
+      // Every column: advance_only may not exist yet (lib/salary/opening-row.ts).
+      '*',
     )
     .eq('company_id', companyId)
   const openingByEmployee = new Map<
@@ -340,6 +342,7 @@ export async function generateBookedVacationSpec(
       advanceDebt: number
     }
   >()
+  const advanceDebtByEmployee = new Map<string, number>()
   for (const opening of (openingRows || []) as Array<{
     employee_id: string
     cutover_date: string
@@ -348,8 +351,15 @@ export async function generateBookedVacationSpec(
     opening_semester_liability: number
     opening_semester_liability_avgifter: number
     opening_advance_vacation_debt?: number | null
+    advance_only?: boolean | null
   }>) {
     if (opening.cutover_date > asOfDate) continue
+    // An advance_only row (added after the first booked run) carries only
+    // the förskottsskuld: the days fallback must not read it as a cutover.
+    if (isAdvanceOnlyOpening(opening)) {
+      advanceDebtByEmployee.set(opening.employee_id, opening.opening_advance_vacation_debt || 0)
+      continue
+    }
     const savedDays = Object.values(opening.vacation_saved_days_by_year ?? {}).reduce(
       (sum, days) => sum + (Number(days) || 0),
       0,
@@ -477,7 +487,7 @@ export async function generateBookedVacationSpec(
     // The days off those paid days give at today's schedule (12 a §).
     const daysOffFactor = paidDaysPerDayOff(emp.vacation_days_per_year, emp.workdays_per_week)
 
-    const advanceVacationDebt = r(opening?.advanceDebt || 0)
+    const advanceVacationDebt = r(opening?.advanceDebt ?? advanceDebtByEmployee.get(emp.id) ?? 0)
 
     return {
       employeeId: emp.id,

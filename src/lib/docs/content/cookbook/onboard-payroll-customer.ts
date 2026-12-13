@@ -127,7 +127,7 @@ Every field maps onto the semestersaldo the previous system prints per employee:
 | \`vacation_extra_paid_days_remaining\` | Extra betalda | Paid days above the statutory 25 (kollektivavtal or contract) left this year. They join the paid pool. |
 | \`vacation_saved_days_by_year\` | Sparade per år | Sparade dagar keyed by the intjänandeår they come from, at most five years back; each year expires on its own (Semesterlagen 18 §). |
 | \`vacation_unpaid_days_remaining\` | Obetalda | Unpaid days the employee may still take this year (Semesterlagen 8 §). They lapse at the vacation-year close. |
-| \`vacation_advance_days_remaining\` | Förskott | Förskottssemester days granted but not yet taken. Days taken reduce the next year's entitlement. |
+| \`vacation_advance_days_remaining\` | Förskott | Förskottssemester days granted but not yet taken. Can still be changed after the first booked run. Days taken do not reduce next year's paid days (Semesterlagen 7 §). |
 | \`opening_semester_liability\`, \`opening_semester_liability_avgifter\` | Semesterlöneskuld | SEK on 2920 and 2940 at cutover. Report only: the balances themselves arrive through the SIE import. |
 | \`opening_advance_vacation_debt\` | Förskottsskuld | SEK the employee owes for förskottssemester already taken (Semesterlagen 29 a §, deductible at termination within five years, then written off). Report only: its own row on \`GET /reports/vacation-liability\`, subtracted from the net liability. |
 | \`karens_periods_adjustment\` | | Sjuklöneperioder in the 12 months before cutover that the previous system handled, so the högriskskydd cap (10 karensavdrag per rolling 12 months) carries over. |

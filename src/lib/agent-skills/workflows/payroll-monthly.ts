@@ -45,7 +45,7 @@ Ask them together, in one message, with what you already found:
 | F-skatt status \`not_verified\` | Tax and avgifter depend on it | Ask the user to verify with Skatteverket. With no F-skatt stated the rule is 30 % withholding plus full avgifter. |
 | Hourly employee without \`hourly_rate\` | Calculation fails | Ask for the rate, stage \`gnubok_update_employee\`. |
 | Employment start or end outside the month | Employee is left off the run | Correct the dates only when the user confirms the real ones. |
-| Payroll moved from another system mid-year | Year-to-date totals and vacation balances are wrong | \`gnubok_set_employee_opening_balances\` with the figures from the previous system, before the first booked run (locked afterwards). Ask for the numbers; never estimate them. |
+| Payroll moved from another system mid-year | Year-to-date totals and vacation balances are wrong | \`gnubok_set_employee_opening_balances\` with the figures from the previous system, before the first booked run (locked afterwards, except the förskott days and förskottsskuld). Ask for the numbers; never estimate them. |
 
 ## Workflow
 
