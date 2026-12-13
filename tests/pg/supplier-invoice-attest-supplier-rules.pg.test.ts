@@ -9,7 +9,10 @@
  *   2. attest_supplier_invoice: a never supplier's large invoice is attested
  *      in one click by anyone who keeps the books, an always supplier's small
  *      one is refused to its registrant and attested by an attester;
- *   3. the column takes only supplier ids and always or never;
+ *   3. the column takes only supplier ids and always or never, and a change
+ *      of it, or a move of the row to another company, only the company's
+ *      own suppliers, whoever writes the row (guard_attest_supplier_rules);
+ *      a deleted supplier's rule stays until the rules change;
  *   4. save_company_attest_policy keeps the rules when left out, replaces
  *      them when given, an owner saves them and a member cannot, and the
  *      policy's audit logs a change of them alone.
@@ -18,7 +21,7 @@ import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import type { PoolClient } from 'pg'
 import { invoiceNeedsAttest, type AttestPolicy, type SupplierAttestRule } from '@/lib/supplier-invoices/attest-policy'
-import { insertAuthUser, insertCompanyMember, seedCompany, setActiveCompany } from './fixtures'
+import { insertAuthUser, insertCompany, insertCompanyMember, seedCompany, setActiveCompany } from './fixtures'
 import { getClient, getPool, withUserContext } from './setup'
 
 interface World {
@@ -278,6 +281,90 @@ describe('company_attest_policies.supplier_rules', () => {
       const after = (await client.query<{ n: number }>(`SELECT count(*)::int AS n FROM public.audit_log WHERE company_id = $1 AND table_name = 'company_attest_policies'`, [w.companyId])).rows[0]!.n
       expect(after).toBe(before + 1)
       expect(await rulesOf()).toEqual({})
+    })
+  })
+
+  it('names only the company\'s own suppliers, whoever writes the row', async () => {
+    const w = await seedWorld()
+    const stranger = await seedCompany()
+    const { rows: strangerRows } = await getPool().query<{ id: string }>(
+      `INSERT INTO public.suppliers (user_id, company_id, name) VALUES ($1, $2, 'Annans AB') RETURNING id::text`,
+      [stranger.userId, stranger.companyId],
+    )
+    const strangerSupplierId = strangerRows[0]!.id
+    await policy(w, null, { [w.alwaysId]: 'always' })
+
+    // Through the save, as the owner: another company's supplier is refused.
+    await expect(
+      withUserContext(w.ownerId, (client) =>
+        client.query(
+          `SELECT public.save_company_attest_policy($1, true, 20000, 'any', $2::uuid[], false, NULL, NULL, $3, NULL, NULL, $4::jsonb)`,
+          [w.companyId, [w.annaId], w.ownerId, JSON.stringify({ [w.alwaysId]: 'always', [strangerSupplierId]: 'never' })],
+        ),
+      ),
+    ).rejects.toMatchObject({ code: '23503' })
+    // The owner's session updating the row itself: another company's supplier, or an id no supplier has.
+    for (const id of [strangerSupplierId, randomUUID()]) {
+      await expect(
+        withUserContext(w.ownerId, (client) =>
+          client.query(`UPDATE public.company_attest_policies SET supplier_rules = $2::jsonb WHERE company_id = $1`, [
+            w.companyId,
+            JSON.stringify({ [w.alwaysId]: 'always', [id]: 'never' }),
+          ]),
+        ),
+      ).rejects.toMatchObject({ code: '23503' })
+    }
+    // A new policy row is held to the same.
+    await expect(
+      getPool().query(
+        `INSERT INTO public.company_attest_policies (company_id, enabled, threshold_amount, mode, attesters, preparer_may_attest, updated_by, supplier_rules)
+         VALUES ($1, false, NULL, 'any', '{}'::uuid[], false, $2, $3::jsonb)`,
+        [stranger.companyId, stranger.userId, JSON.stringify({ [w.alwaysId]: 'always' })],
+      ),
+    ).rejects.toMatchObject({ code: '23503' })
+    // Moved to another company the owner also owns, the row would name this company's supplier there.
+    const second = await insertCompany({ createdBy: w.ownerId })
+    await insertCompanyMember({ companyId: second, userId: w.ownerId, role: 'owner' })
+    await expect(
+      withUserContext(w.ownerId, (client) =>
+        client.query(`UPDATE public.company_attest_policies SET company_id = $2 WHERE company_id = $1`, [w.companyId, second]),
+      ),
+    ).rejects.toMatchObject({ code: '23503' })
+
+    const { rows } = await getPool().query<{ supplier_rules: Record<string, string> }>(`SELECT supplier_rules FROM public.company_attest_policies WHERE company_id = $1`, [
+      w.companyId,
+    ])
+    expect(rows[0]!.supplier_rules).toEqual({ [w.alwaysId]: 'always' })
+  })
+
+  it('keeps a deleted supplier\'s rule until the rules change, and the change that drops it saves', async () => {
+    const w = await seedWorld()
+    await policy(w, null, { [w.alwaysId]: 'always', [w.otherId]: 'never' })
+    // A supplier without invoices can be deleted: its rule stays behind, inert.
+    await getPool().query(`DELETE FROM public.suppliers WHERE id = $1`, [w.otherId])
+    const save = (client: PoolClient, rules: string | null) =>
+      client.query(`SELECT public.save_company_attest_policy($1, true, 20000, 'any', $2::uuid[], false, NULL, NULL, $3, NULL, NULL, $4::jsonb)`, [
+        w.companyId,
+        [w.annaId],
+        w.ownerId,
+        rules,
+      ])
+    const rulesOf = async (client: PoolClient) =>
+      (await client.query<{ supplier_rules: Record<string, string> }>(`SELECT supplier_rules FROM public.company_attest_policies WHERE company_id = $1`, [w.companyId]))
+        .rows[0]!.supplier_rules
+
+    // A change that still names it is refused.
+    await expect(
+      withUserContext(w.ownerId, (client) => save(client, JSON.stringify({ [w.alwaysId]: 'always', [w.otherId]: 'never', [w.neverId]: 'never' }))),
+    ).rejects.toMatchObject({ code: '23503' })
+
+    await withUserContext(w.ownerId, async (client) => {
+      // Left out, as every save that does not change the rules: kept, the deleted supplier's too.
+      await save(client, null)
+      expect(await rulesOf(client)).toEqual({ [w.alwaysId]: 'always', [w.otherId]: 'never' })
+      // The application's next change leaves it out (saveAttestPolicy): saved.
+      await save(client, JSON.stringify({ [w.alwaysId]: 'always', [w.neverId]: 'never' }))
+      expect(await rulesOf(client)).toEqual({ [w.alwaysId]: 'always', [w.neverId]: 'never' })
     })
   })
 

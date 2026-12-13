@@ -10,9 +10,11 @@
 --
 -- 1. company_attest_policies.supplier_rules: {supplier id: 'always' |
 --    'never'}, at most 1000 suppliers, checked in shape by
---    attest_supplier_rules_valid. The server checks on save that each
---    supplier is the company's own. Empty: every supplier follows the
---    threshold, and the company is ruled exactly as before.
+--    attest_supplier_rules_valid. Each supplier is one of the company's
+--    own: the server checks it on save (ATTEST_SUPPLIER_NOT_FOUND), and
+--    guard_attest_supplier_rules holds every writer of the row to it.
+--    Empty: every supplier follows the threshold, and the company is ruled
+--    exactly as before.
 -- 2. The policy's audit logs a save that changes it.
 -- 3. supplier_invoice_attest_ruling: the ruling of 20261108180000 (copied
 --    unchanged but for the supplier's rule) reads the rule in its
@@ -58,7 +60,64 @@ ALTER TABLE public.company_attest_policies
     CHECK (public.attest_supplier_rules_valid(supplier_rules));
 
 COMMENT ON COLUMN public.company_attest_policies.supplier_rules IS
-  'Attest per supplier: {supplier id: ''always'' | ''never''}. always: every invoice from the supplier needs attest, whatever the amount; never: none does. A supplier left out follows threshold_amount. Checked by the server on save to be the company''s own suppliers.';
+  'Attest per supplier: {supplier id: ''always'' | ''never''}. always: every invoice from the supplier needs attest, whatever the amount; never: none does. A supplier left out follows threshold_amount. Only the company''s own suppliers (guard_attest_supplier_rules).';
+
+-- Whenever the rules change, or the row is moved to another company, every
+-- supplier they name must be one of the company's own, whoever writes them:
+-- the settings page and the API through save_company_attest_policy, or an
+-- owner's or admin's session updating the row itself. A supplier deleted after its rule was saved (only one without
+-- invoices can be) leaves its rule behind, inert, until the rules next
+-- change; the application drops it then (saveAttestPolicy), so that save
+-- passes. A value of the wrong shape is the CHECK's to refuse (23514).
+--
+-- SECURITY INVOKER on purpose: it only reads, a session sees its own
+-- companies' suppliers and the service role every one, and the company_id
+-- test decides. The trigger fires whatever EXECUTE grants say, so nobody
+-- needs to call the function directly.
+CREATE FUNCTION public.guard_attest_supplier_rules()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path TO ''
+AS $$
+DECLARE
+  v_strangers text[];
+BEGIN
+  IF NOT coalesce(public.attest_supplier_rules_valid(NEW.supplier_rules), false) THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT array_agg(k.supplier_id ORDER BY k.supplier_id)
+    INTO v_strangers
+    FROM jsonb_object_keys(NEW.supplier_rules) AS k(supplier_id)
+   WHERE NOT EXISTS (
+     SELECT 1 FROM public.suppliers s
+      WHERE s.id = k.supplier_id::uuid AND s.company_id = NEW.company_id);
+  IF v_strangers IS NOT NULL THEN
+    RAISE EXCEPTION 'Attest per leverantör gäller bara företagets egna leverantörer.'
+      USING ERRCODE = '23503',
+            DETAIL = format('company_attest_policies.supplier_rules: %s is not a supplier of company %s',
+                            array_to_string(v_strangers, ', '), NEW.company_id);
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.guard_attest_supplier_rules() FROM PUBLIC, anon, authenticated, service_role;
+
+COMMENT ON FUNCTION public.guard_attest_supplier_rules() IS
+  'Refuses a change of company_attest_policies.supplier_rules, or a move of the row to another company, that leaves it naming a supplier which is not one of the company''s own (23503).';
+
+CREATE TRIGGER guard_attest_supplier_rules_insert
+  BEFORE INSERT ON public.company_attest_policies
+  FOR EACH ROW
+  WHEN (NEW.supplier_rules <> '{}'::jsonb)
+  EXECUTE FUNCTION public.guard_attest_supplier_rules();
+
+CREATE TRIGGER guard_attest_supplier_rules_update
+  BEFORE UPDATE OF supplier_rules, company_id ON public.company_attest_policies
+  FOR EACH ROW
+  WHEN (NEW.supplier_rules IS DISTINCT FROM OLD.supplier_rules OR NEW.company_id IS DISTINCT FROM OLD.company_id)
+  EXECUTE FUNCTION public.guard_attest_supplier_rules();
 
 -- 2. The audit --------------------------------------------------------------------
 
