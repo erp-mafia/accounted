@@ -22,6 +22,7 @@ import {
 import { addOpenExpenseClaimsToPayslip } from '../expense-claim-lines'
 import { changesCalculationInput } from '../invalidate-calculation'
 import { setOpeningBalancesBulk } from '../opening-balances'
+import { deletePayInputs, upsertPayInputs } from '../pay-inputs'
 import { createPayslipLine, deletePayslipLine, updatePayslipLine } from '../payslip-lines'
 import { runSalaryCalculation } from '../run-calculation'
 import { addEmployeeToRun, removeEmployeeFromRun, setRunEmployeeSalary } from '../run-employees'
@@ -62,7 +63,7 @@ const RULE_INPUT = {
 }
 
 function seed() {
-  const anna = employee(C, 'anna', { monthly_salary: 40000, personnummer: 'x' })
+  const anna = employee(C, 'anna', { monthly_salary: 40000, personnummer: 'x', employee_number: 'A-17' })
   const bo = employee(C, 'bo', { monthly_salary: 30000, personnummer: 'x' })
   const calculated = (runId: string, emp: Row) =>
     rosterRow(C, runId, emp, { calculation_breakdown: CALCULATED, gross_salary: emp.monthly_salary })
@@ -87,6 +88,12 @@ function seed() {
     employee_opening_balances: [],
     expense_claims: [{ id: 'claim-1', company_id: C, employee_id: 'anna', status: 'registered', description: 'Tåg', expense_date: '2026-09-02', amount_sek: 420, liability_account: '2820' }],
     shift_premium_rules: [{ id: 'rule-1', company_id: C, ...RULE_INPUT }],
+    salary_pay_types: [
+      { id: 'pt-ob1', company_id: C, code: 'OB1', name: 'OB kväll', item_type: 'other', account_number: null, default_unit_price: 38.5, is_active: true },
+    ],
+    salary_pay_inputs: [
+      { id: 'pi-1', company_id: C, employee_id: 'anna', pay_type_id: 'pt-ob1', input_date: '2026-09-10', quantity: 5, unit_price: null, amount: null, description: null, dimensions: {}, source: 'planday', external_ref: '', carried_to_run_id: null },
+    ],
   }
 }
 
@@ -133,6 +140,9 @@ const DOORS: Door[] = [
   ['updateEmployee, F-skatt', (db) => updateEmployee(db.supabase, { companyId: C, employeeId: 'anna', patch: { f_skatt_status: 'f_skatt' } }), annaOnly],
   ['updateEmployee, the vacation rule', (db) => updateEmployee(db.supabase, { companyId: C, employeeId: 'anna', patch: { vacation_rule: 'sammaloneregeln' } }), annaOnly],
   ['updateEmployee, the salary', (db) => updateEmployee(db.supabase, { companyId: C, employeeId: 'anna', patch: { monthly_salary: 41000 } }), annaOnly],
+  ['updateEmployee, the regional support tick', (db) => updateEmployee(db.supabase, { companyId: C, employeeId: 'anna', patch: { regional_support: false } }), annaOnly],
+  ['upsertPayInputs', (db) => upsertPayInputs(db.supabase, { companyId: C, request: { source: 'planday', rows: [{ employee_number: 'A-17', pay_type_code: 'OB1', date: '2026-09-14', quantity: 10 }] } }), annaOnly],
+  ['deletePayInputs', (db) => deletePayInputs(db.supabase, { companyId: C, source: 'planday', from: '2026-09-01', to: '2026-09-30' }), annaOnly],
   ['setOpeningBalancesBulk', (db) => setOpeningBalancesBulk(db.supabase, { companyId: C, userId: 'u', items: [{ employee_id: 'anna', cutover_date: '2026-01-01', ytd_gross: 0, ytd_tax: 0, ytd_net: 0, vacation_paid_days_remaining: 0, vacation_days_taken_this_year: 0, vacation_saved_days_by_year: {}, opening_semester_liability: 0, opening_semester_liability_avgifter: 0, karens_periods_adjustment: 2 }] }), annaOnly],
   ['createShiftPremiumRule', (db) => createShiftPremiumRule(db.supabase, { companyId: C, userId: 'u', input: RULE_INPUT as never }), everyone],
   ['updateShiftPremiumRule', (db) => updateShiftPremiumRule(db.supabase, { companyId: C, ruleId: 'rule-1', input: { name: 'OB natt' } as never }), everyone],
@@ -205,6 +215,127 @@ describe('the line door, end to end', () => {
       '1930',
     )
     expect(booked.salaryLines.find((l) => l.account_number === '7210')?.debit_amount).toBe(50000)
+  })
+})
+
+describe('a write that lands while the run is being calculated', () => {
+  beforeEach(() => {
+    clearTaxTableCache()
+    vi.stubGlobal('fetch', vi.fn(skatteverketFetch))
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  /**
+   * A calculation of the draft with another session's whole write landing
+   * just before the calculation's statement number `at` (1 is its first).
+   */
+  async function racedCalculation(write: Door[1], at: (statement: { op: string }, index: number) => boolean) {
+    let statements = 0
+    let landed: Promise<{ ok: boolean }> | null = null
+    const db: Db = createPayrollFakeDb(seed(), {
+      beforeStatement: (statement) => {
+        if (landed) return
+        statements += 1
+        if (!at(statement, statements)) return
+        landed = Promise.resolve(write(db))
+        return landed.then(() => undefined)
+      },
+    })
+    const result = await calculateIn(db)()
+    // A write placed past the calculation's last statement lands after it.
+    landed ??= Promise.resolve(write(db))
+    return { db, result, written: await landed, statements }
+  }
+
+  const beforeTheFirstWrite = ({ op }: { op: string }) => op !== 'select'
+
+  it('an unraced calculation of the draft is current', async () => {
+    const db = fresh()
+    expect(await calculateIn(db)()).toMatchObject({ ok: true })
+    expect(stateOf(db, RUN)).toBe('current')
+  })
+
+  it.each(DOORS)('%s: after every read, before the first write, the calculation is refused and the run stays stale', async (_name, write) => {
+    const { db, result, written } = await racedCalculation(write, beforeTheFirstWrite)
+
+    expect(written).toMatchObject({ ok: true })
+    expect(result).toEqual({ ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' })
+    expect(stateOf(db, RUN)).toBe('stale')
+    // The refused calculation clears the run as a whole.
+    expect(staleEmployees(db, RUN)).toEqual(rosterOf(db, RUN).map((row) => row.employee_id).sort())
+
+    // Beräkna om: calculated again, the run reads the write and is current.
+    expect(await calculateIn(db)()).toMatchObject({ ok: true })
+    expect(stateOf(db, RUN)).toBe('current')
+  })
+
+  // A door clears, writes, and clears again. A calculation that read between
+  // the first clear and the write saw the input as it was: the clear after
+  // the write is what keeps its figures from reading current. Here a whole
+  // calculation runs inside that gap, the widest it can be.
+  it.each(DOORS)('%s: a calculation inside the gap between the clear and the write leaves the run stale', async (_name, write, expected) => {
+    let cleared = false
+    let calculated: { ok: boolean } | null = null
+    let inside = false
+    const db: Db = createPayrollFakeDb(seed(), {
+      beforeStatement: async ({ table, op }) => {
+        if (inside || calculated) return
+        if (!cleared) {
+          cleared = table === 'salary_run_employees' && op === 'update'
+          return
+        }
+        if (op === 'select') return
+        inside = true
+        calculated = await calculateIn(db)()
+        inside = false
+      },
+    })
+
+    expect(await write(db)).toMatchObject({ ok: true })
+
+    expect(calculated).toMatchObject({ ok: true })
+    expect(stateOf(db, RUN)).toBe('stale')
+    expect(staleEmployees(db, RUN)).toEqual(expected)
+  })
+
+  // Whichever statement of the calculation the write lands before, the run
+  // never reads current over it: the calculation is refused, or the write's
+  // clear comes after the save.
+  it.each(DOORS.filter(([name]) => ['updateEmployee, the tax table', 'updateDraftSalaryRun', 'createPayslipLine'].includes(name)))(
+    '%s: landing at any point after the first read leaves the run stale',
+    async (_name, write) => {
+      const { statements } = await racedCalculation(write, () => false)
+      expect(statements).toBeGreaterThan(10)
+      // Landed before the first read, the write is read in full: no false stale.
+      const before = await racedCalculation(write, (_statement, index) => index === 1)
+      expect(before.result).toMatchObject({ ok: true })
+      expect(stateOf(before.db, RUN)).toBe('current')
+      for (let at = 2; at <= statements; at += 1) {
+        const { db, written } = await racedCalculation(write, (_statement, index) => index === at)
+        expect(written, `landing before statement ${at}`).toMatchObject({ ok: true })
+        expect(stateOf(db, RUN), `landing before statement ${at}`).toBe('stale')
+      }
+    },
+    30_000,
+  )
+
+  it("another calculation of the run that saves first: this one is refused before it writes, and the other's result stands", async () => {
+    const other: Door[1] = (db) => calculateIn(db)()
+    // The roster check is the last read before the calculation's first write.
+    let firstWrite = 0
+    await racedCalculation(other, (statement, index) => {
+      if (!firstWrite && statement.op !== 'select') firstWrite = index
+      return false
+    })
+    const { db, result, written } = await racedCalculation(other, (_statement, index) => index === firstWrite - 1)
+
+    expect(written).toMatchObject({ ok: true })
+    expect(result).toEqual({ ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' })
+    expect(stateOf(db, RUN)).toBe('current')
+    // One calculation's payslip lines, not two.
+    const single = fresh()
+    expect(await calculateIn(single)()).toMatchObject({ ok: true })
+    expect(db.rows('salary_line_items')).toHaveLength(single.rows('salary_line_items').length)
   })
 })
 
@@ -381,6 +512,19 @@ describe('the inputs, read from the code', () => {
       doors.filter((file) => !NOT_A_DOOR.has(file) && !readFileSync(file, 'utf8').includes('invalidateRunCalculation')),
     ).toEqual([])
   }, 30_000) // reads all of src: a shared runner's disk took more than the default 5 s
+
+  it('every door clears again after its write', () => {
+    const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', 'src'], { encoding: 'utf8' })
+      .split('\n')
+      .filter((file) => /\.tsx?$/.test(file) && !file.includes('__tests__'))
+    const doors = files.filter(
+      (file) =>
+        !['src/lib/salary/invalidate-calculation.ts', 'src/lib/salary/run-calculation.ts'].includes(file) &&
+        readFileSync(file, 'utf8').includes('invalidateRunCalculation('),
+    )
+    expect(doors.length).toBeGreaterThan(10)
+    expect(doors.filter((file) => !readFileSync(file, 'utf8').includes('invalidateRunCalculationAgain('))).toEqual([])
+  }, 30_000)
 
   it('every employee column the calculation reads invalidates it', () => {
     const source = readFileSync('src/lib/salary/run-calculation.ts', 'utf8')

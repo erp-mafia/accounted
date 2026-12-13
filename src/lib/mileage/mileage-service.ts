@@ -7,7 +7,7 @@ import type {
 } from '@/types'
 import { loadPayrollConfig, type PayrollConfig } from '@/lib/salary/payroll-config'
 import { baseLineItemAccount } from '@/lib/salary/account-mapping'
-import { invalidateRunCalculation } from '@/lib/salary/invalidate-calculation'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { payslipLineFlags } from '@/lib/salary/line-item-roles'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
@@ -723,6 +723,7 @@ export async function pushMileageToSalaryRun(
     await revertClaim()
     throw new Error(`Failed to add mileage line items: ${itemError.message}`)
   }
+  await invalidateRunCalculationAgain(supabase, companyId, { salaryRunEmployeeId: sre.id })
 
   return { ok: true, tripCount: trips.length, totalAmount, summaries }
 }

@@ -34,6 +34,7 @@ import { encryptPersonnummer } from '@/lib/salary/personnummer'
 vi.mock('@/lib/salary/invalidate-calculation', async (original) => ({
   ...(await original<typeof import('@/lib/salary/invalidate-calculation')>()),
   invalidateRunCalculation: vi.fn(async () => null),
+  invalidateRunCalculationAgain: vi.fn(async () => undefined),
 }))
 
 const mockUser = { id: 'user-1', email: 'test@test.se' }

@@ -23,7 +23,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre, sumOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { listExpenseClaimsAwaitingPayout } from './expense-claim-payout-state'
-import { invalidateRunCalculation } from './invalidate-calculation'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
 import { payslipLineFlags } from './line-item-roles'
 import {
   assertRunDraft,
@@ -129,6 +129,7 @@ export async function addOpenExpenseClaimsToPayslip(
     }
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   }
+  await invalidateRunCalculationAgain(supabase, args.companyId, { salaryRunEmployeeId: sre.data.id })
 
   const lines = (created ?? []) as unknown as ExpenseClaimLineRow[]
   return {

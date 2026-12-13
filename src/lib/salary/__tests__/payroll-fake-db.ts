@@ -16,7 +16,9 @@
  *     row without one of them writes NULL (supabase-js `defaultToNull`);
  *     `undefined` values are dropped like JSON drops them;
  *   - an upsert checks NOT NULL on the proposed row before it resolves the
- *     conflict, so a partial upsert payload fails as it does in Postgres.
+ *     conflict, so a partial upsert payload fails as it does in Postgres;
+ *   - salary_run_employees.updated_at is stamped on insert and on every
+ *     update of the row, changed or not (UPDATED_AT_TABLES).
  *
  * Every executed statement is recorded in `queries`, which is what the
  * query-count measurements read.
@@ -79,6 +81,15 @@ const NOT_NULL: Record<string, string[]> = {
   ],
   salary_line_items: ['salary_run_employee_id', 'company_id', 'item_type', 'description', 'amount'],
 }
+
+/**
+ * Tables whose updated_at Postgres keeps: NOT NULL DEFAULT now(), and a BEFORE
+ * UPDATE trigger that stamps every updated row whether or not a value changed
+ * (sre_updated_at, 20260414120000_salary_module.sql). The calculation saves a
+ * roster row only while its updated_at is the one it read, so the fake keeps
+ * it as well, from a clock that moves on with every stamp.
+ */
+const UPDATED_AT_TABLES = new Set(['salary_run_employees'])
 
 const MAX_ROWS = 1000
 
@@ -208,13 +219,28 @@ export interface QueryRecord {
 export interface PayrollFakeDbOptions {
   /** Answer this statement with a database error instead of running it. */
   failOn?: (query: { table: string; op: QueryRecord['op'] }) => boolean
-  /** Called as each statement starts: a test can change rows in between. */
-  beforeStatement?: (query: { table: string; op: QueryRecord['op'] }) => void
+  /**
+   * Called as each statement starts: a test can change rows in between. A
+   * returned promise holds the statement until it settles, so another
+   * session's whole write can land at that point.
+   */
+  beforeStatement?: (query: { table: string; op: QueryRecord['op'] }) => void | Promise<void>
 }
 
 export function createPayrollFakeDb(seed: Record<string, Row[]>, options: PayrollFakeDbOptions = {}) {
+  let ticks = 0
+  const now = () => new Date(Date.UTC(2026, 0, 1) + ++ticks).toISOString()
+  /** What the database's default and trigger do to updated_at. */
+  const stamp = (table: string, row: Row, written: 'inserted' | 'updated') => {
+    if (!UPDATED_AT_TABLES.has(table)) return
+    if (written === 'updated' || row.updated_at == null) row.updated_at = now()
+  }
+
   const tables: Record<string, Row[]> = {}
-  for (const [name, rows] of Object.entries(seed)) tables[name] = rows.map((row) => wire(row))
+  for (const [name, rows] of Object.entries(seed)) {
+    tables[name] = rows.map((row) => wire(row))
+    for (const row of tables[name]) stamp(name, row, 'inserted')
+  }
   const queries: QueryRecord[] = []
   let sequence = 0
   const nextId = (table: string) => {
@@ -284,7 +310,6 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
     }
 
     const execute = () => {
-      options.beforeStatement?.({ table, op })
       if (options.failOn?.({ table, op })) {
         queries.push({ table, op, rows: 0 })
         return { data: null, error: { code: 'XX000', message: `injected failure: ${op} ${table}` } }
@@ -337,9 +362,11 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
               : undefined
           if (existing) {
             Object.assign(existing, row)
+            stamp(table, existing, 'updated')
             written.push(existing)
           } else {
             const inserted = { ...row, id: row.id ?? nextId(table) }
+            stamp(table, inserted, 'inserted')
             store.push(inserted)
             written.push(inserted)
           }
@@ -351,7 +378,10 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
       if (op === 'update') {
         const patch = wire(payload as Row)
         const updated = store.filter(rowMatches)
-        for (const row of updated) Object.assign(row, patch)
+        for (const row of updated) {
+          Object.assign(row, patch)
+          stamp(table, row, 'updated')
+        }
         queries.push({ table, op, rows: updated.length })
         return selectItems ? shape(updated.map((row) => wire(row))) : { data: null, error: null }
       }
@@ -429,6 +459,7 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
       },
       then(onFulfilled: (value: unknown) => unknown, onRejected?: (reason: unknown) => unknown) {
         return Promise.resolve()
+          .then(() => options.beforeStatement?.({ table, op }))
           .then(execute)
           .then(onFulfilled, onRejected)
       },
@@ -442,14 +473,24 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
 
   const supabase = { from } as unknown as SupabaseClient
 
-  /** Stored rows of one table, as a read would return them. */
-  const rows = (table: string): Row[] => (tables[table] ?? []).map((row) => wire(row))
+  /**
+   * Stored rows of one table, as a read would return them, less the fake
+   * clock: what a test compares is the data, and the statements the code
+   * under test sends see updated_at as Postgres keeps it.
+   */
+  const rows = (table: string): Row[] =>
+    (tables[table] ?? []).map((row) => {
+      const copy = wire(row)
+      if (UPDATED_AT_TABLES.has(table)) delete copy.updated_at
+      return copy
+    })
 
   /** Change one stored row, as another session's write would. */
   const edit = (table: string, id: string, patch: Row) => {
     const row = (tables[table] ?? []).find((candidate) => candidate.id === id)
     if (!row) throw new Error(`payroll-fake-db: no ${table} row ${id}`)
     Object.assign(row, wire(patch))
+    stamp(table, row, 'updated')
   }
 
   return { supabase, queries, rows, edit }

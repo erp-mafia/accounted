@@ -4,7 +4,7 @@ import { validateBody } from '@/lib/api/validate'
 import { BatchUpsertWorkedDaysSchema } from '@/lib/api/schemas'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
-import { invalidateRunCalculation } from '@/lib/salary/invalidate-calculation'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { runOfPayslip } from '@/lib/salary/late-days'
 import { planRegisterUpsert, registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { defaultDayHours } from '@/lib/salary/work-schedule'
@@ -106,6 +106,13 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     if (invalidated) {
       return NextResponse.json({ error: getUserErrorMessage(invalidated.details) }, { status: 500 })
     }
+    const invalidateAgain = () =>
+      invalidateRunCalculationAgain(
+        supabase,
+        companyId,
+        { employeeId, workedDays: { from: sortedDates[0], to: sortedDates[sortedDates.length - 1] } },
+        { employeeId, salaryRunIds: plan.carriedReaderRunIds },
+      )
 
     // A supplied shift window applies to every date in the batch; an omitted one
     // leaves each day's stored window alone. Resolved as a pair so a body start
@@ -168,6 +175,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         }
         // Unexpected error: the dates written so far stay written (each is a
         // complete day), the rest are untouched.
+        await invalidateAgain()
         return NextResponse.json(
           { error: getUserErrorMessage(error), inserted, conflicts },
           { status: 500 },
@@ -175,6 +183,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       }
       inserted += 1
     }
+    await invalidateAgain()
 
     return NextResponse.json(
       { data: { inserted, conflicts } },

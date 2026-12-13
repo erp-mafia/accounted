@@ -16,7 +16,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { invalidateRunCalculation } from './invalidate-calculation'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
 
 export type OpeningBalancesResult<T> =
   | { ok: true; data: T }
@@ -343,6 +343,7 @@ export async function setOpeningBalancesBulk(
     }
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   }
+  await invalidateRunCalculationAgain(supabase, args.companyId, { employeeId: employeeIds })
 
   const resultRows = ((upserted ?? []) as unknown as Array<Record<string, unknown>>).map((r) =>
     toRow(r, locks.data),

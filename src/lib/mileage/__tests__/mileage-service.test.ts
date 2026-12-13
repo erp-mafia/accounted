@@ -29,7 +29,7 @@ import {
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { createJournalEntry } from '@/lib/bookkeeping/engine'
 import { loadPayrollConfig } from '@/lib/salary/payroll-config'
-import { invalidateRunCalculation } from '@/lib/salary/invalidate-calculation'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 
@@ -37,6 +37,7 @@ import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 vi.mock('@/lib/salary/invalidate-calculation', async (original) => ({
   ...(await original<typeof import('@/lib/salary/invalidate-calculation')>()),
   invalidateRunCalculation: vi.fn(async () => null),
+  invalidateRunCalculationAgain: vi.fn(async () => undefined),
 }))
 
 const CONFIG = {
@@ -257,6 +258,11 @@ describe('pushMileageToSalaryRun', () => {
     // A run in review takes mileage too: its figures are stale until recalculated.
     expect(invalidateRunCalculation).toHaveBeenCalledWith(supabase, 'company-1', { salaryRunEmployeeId: 'sre-1' })
     expect(vi.mocked(invalidateRunCalculation).mock.invocationCallOrder[0]).toBeLessThan(
+      supabase.insert.mock.invocationCallOrder[0],
+    )
+    // And again after the insert: a calculation that read in between is refused.
+    expect(invalidateRunCalculationAgain).toHaveBeenCalledWith(supabase, 'company-1', { salaryRunEmployeeId: 'sre-1' })
+    expect(vi.mocked(invalidateRunCalculationAgain).mock.invocationCallOrder[0]).toBeGreaterThan(
       supabase.insert.mock.invocationCallOrder[0],
     )
     // The claim ran before the insert (retry cannot double-pay).
