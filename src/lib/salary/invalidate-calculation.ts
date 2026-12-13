@@ -15,11 +15,13 @@
  * order can leave a changed input under a run that still reads current, and a
  * retried insert would add its line twice.
  *
- * A calculation already under way when the clear lands does not write its
- * breakdown back: the clear's update moves the row's updated_at (the
- * sre_updated_at trigger), and the calculation saves a row only while its
- * updated_at is still the one it read before any input (run-calculation.ts,
- * step 9e). It is refused instead, and the run stays stale.
+ * And it clears again after it writes (invalidateRunCalculationAgain). A
+ * calculation saves a roster row only while its updated_at is still the one
+ * it read before any input (run-calculation.ts, step 9e), and a clear's update
+ * moves it (the sre_updated_at trigger). A calculation that read before the
+ * first clear is refused by it; one that read between the clear and the write
+ * saw the old input, and is refused by the clear after the write. A clear
+ * that lands after the calculation saved leaves the run stale.
  *
  * Only a run before approval is touched (PRE_APPROVAL_STATUSES). A review row
  * cleared here reads stale and "Beräkna om" takes it back through draft; an
@@ -133,6 +135,24 @@ export async function invalidateRunCalculation(
   if ('employeeId' in write) clear = clear.in('employee_id', [write.employeeId].flat())
   const { error } = await clear
   return error ? failure(error) : null
+}
+
+/**
+ * The same clears again, after the write: a calculation that read the inputs
+ * between the first clear and the write saw the input as it was, and this
+ * clear refuses its save (or, after the save, leaves the run stale). Call it
+ * once the write has succeeded, with the writes the first clears named.
+ *
+ * Its failure is not the caller's: the write has happened, and a refusal now
+ * would be retried, adding an inserted line twice. Failed, it leaves open only
+ * a calculation that read inside this one write's gap, as before.
+ */
+export async function invalidateRunCalculationAgain(
+  supabase: SupabaseClient,
+  companyId: string,
+  ...writes: CalculationInputWrite[]
+): Promise<void> {
+  for (const write of writes) await invalidateRunCalculation(supabase, companyId, write)
 }
 
 /**

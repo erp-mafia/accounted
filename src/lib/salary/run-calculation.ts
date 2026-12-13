@@ -31,8 +31,10 @@
  * breakdown back after it, and the run read as current with figures from the
  * inputs as they were. The roster is read first, before any other input, and
  * each roster row is written only while its updated_at is still the one read
- * then; the clear moves it (the sre_updated_at trigger), so such a
- * calculation is refused and the run stays stale until it is calculated again.
+ * then. Every write clears again after it writes, and a clear moves
+ * updated_at (the sre_updated_at trigger): a write that lands after any read
+ * of the calculation is followed by a clear after that read, and the
+ * calculation is refused, its run left stale until it is calculated again.
  *
  * The function does NOT advance the salary_runs status. That's the route's
  * responsibility: the dashboard leaves the run in `draft` (an explicit
@@ -94,6 +96,7 @@ import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { effectiveRow } from './effective-figures'
 import { runMonthlySalaryFor, swapBaseSalaryLine } from './base-salary-line'
+import { invalidateRunCalculation } from './invalidate-calculation'
 import { isBaseSalaryDisplayLine, payslipLineFlags, type PayslipLineFlags } from './line-item-roles'
 import { loadCompanyPayTypes, pricePayInput, type PayInputPayType } from './pay-inputs'
 import { computePriorYtd, loadOpeningBalances } from './ytd'
@@ -2173,13 +2176,12 @@ export async function runSalaryCalculation(
   //     column (employment_degree, monthly_salary) and its update half
   //     would then write back the values read at the start over an edit
   //     made since. Each update holds to the row's updated_at as step 0 read
-  //     it. A write to an input clears the calculation before it writes
-  //     (invalidate-calculation.ts) and the clear moves updated_at (the
+  //     it. A write to an input clears the calculation before and after it
+  //     writes (invalidate-calculation.ts), and a clear moves updated_at (the
   //     sre_updated_at trigger), so a row cleared, edited or removed after
-  //     the read matches nothing and the calculation is refused: what the
-  //     clear left stands, a run that reads stale until it is calculated
-  //     again. Ten at a time; the first failure in roster order is reported
-  //     and no further batch starts.
+  //     the read matches nothing and the calculation is refused. Ten at a
+  //     time; the first failure in roster order is reported and no further
+  //     batch starts.
   for (let offset = 0; offset < rosterWrites.length; offset += ROSTER_WRITE_CONCURRENCY) {
     const batch = rosterWrites.slice(offset, offset + ROSTER_WRITE_CONCURRENCY)
     const results = await Promise.all(batch.map((write) => writeRosterRowAsRead(supabase, companyId, write)))
@@ -2188,6 +2190,13 @@ export async function runSalaryCalculation(
       return { ok: false, code: 'DATABASE_ERROR', details: rosterError }
     }
     if (results.some((r) => !r.data)) {
+      // Refused part-way, the roster can hold rows this calculation saved
+      // beside rows another calculation of the run saved, every one with a
+      // breakdown, over the totals and params of an earlier calculation
+      // (step 10 is not reached). The run's calculation is cleared, so the
+      // run reads stale as a whole until it is calculated again.
+      const cleared = await invalidateRunCalculation(supabase, companyId, { salaryRunId: id })
+      if (cleared) return { ok: false, code: 'DATABASE_ERROR', details: cleared.details }
       return { ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' }
     }
   }

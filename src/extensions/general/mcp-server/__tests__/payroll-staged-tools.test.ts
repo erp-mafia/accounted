@@ -768,6 +768,8 @@ describe('gnubok_book_salary_run', () => {
 
   it('the calculation of a run in review names the same way out', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
+    // The calculation reads the roster first, then the run.
+    enqueue({ data: [] })
     enqueue({ data: RUN_ROW })
 
     const refused = (await calculateSalaryRun

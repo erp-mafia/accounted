@@ -10,7 +10,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
 import { createLogger } from '@/lib/logger'
 
 vi.mock('../payroll-config', async (importOriginal) => {
@@ -141,9 +141,19 @@ function rosterTable(roster: unknown[], changed = false) {
       : { data: roster }
 }
 
+/**
+ * salary_runs: the open runs as a list to a refused calculation's clear
+ * (invalidateRunCalculation reads them by status), every other await by
+ * `answer`.
+ */
+function runTable(answer: TableMockResolver = () => ({ data: RUN })): TableMockResolver {
+  return (calls) =>
+    calls.some((c) => c.method === 'in' && c.args[0] === 'status') ? { data: [RUN] } : answer(calls)
+}
+
 function client(roster: unknown[], lineItemsRead: unknown = [], options: { changed?: boolean } = {}) {
   return createTableMockSupabase({
-    salary_runs: [{ data: RUN }, { data: RUN }],
+    salary_runs: runTable(),
     company_settings: { data: null },
     salary_run_employees: rosterTable(roster, options.changed),
     shift_premium_rules: { data: [] },
@@ -322,10 +332,13 @@ describe('runSalaryCalculation: regionalt stöd per employee', () => {
       const corrected = { calculation_params: correctedParams, rows: ticks.map((_, i) => ({ employee_id: `emp-${i + 1}` })) }
       const run = { ...RUN, is_correction: true, corrects_run_id: 'run-0' }
       // The run, the chain of corrected runs (late-days.ts), then the rest.
-      mock.setTable('salary_runs', (calls: Array<{ method: string; args: unknown[] }>) =>
-        calls.some((c) => c.method === 'eq' && c.args[1] === 'run-0')
-          ? { data: { id: 'run-0', corrects_run_id: null, ...corrected } }
-          : { data: run },
+      mock.setTable(
+        'salary_runs',
+        runTable((calls) =>
+          calls.some((c) => c.method === 'eq' && c.args[1] === 'run-0')
+            ? { data: { id: 'run-0', corrects_run_id: null, ...corrected } }
+            : { data: run },
+        ),
       )
       const result = await calculate(mock)
       if (!result.ok) throw new Error(`calculation failed: ${JSON.stringify(result)}`)
@@ -505,12 +518,14 @@ describe('runSalaryCalculation: the save holds to the roster row as it was read'
     expect(mock.findCalls('salary_run_employees', 'eq')).toContainEqual(['updated_at', READ_AT])
   })
 
-  it('is refused, and leaves the run totals alone, when the row changed after the read', async () => {
+  it('is refused when the row changed after the read, clears the run and leaves its totals alone', async () => {
     const mock = client([rosterRow()], [], { changed: true })
 
     const result = await calculate(mock)
 
     expect(result).toEqual({ ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' })
     expect(runTotalsWrite(mock)).toBeUndefined()
+    // The whole run reads stale: no row is left with a breakdown over old totals.
+    expect(mock.payloads('salary_run_employees', 'update').at(-1)).toEqual({ calculation_breakdown: null })
   })
 })

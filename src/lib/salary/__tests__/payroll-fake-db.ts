@@ -18,7 +18,7 @@
  *   - an upsert checks NOT NULL on the proposed row before it resolves the
  *     conflict, so a partial upsert payload fails as it does in Postgres;
  *   - salary_run_employees.updated_at is stamped on insert and on every
- *     update of the row, changed or not (see UPDATED_AT_TABLES).
+ *     update of the row, changed or not (UPDATED_AT_TABLES).
  *
  * Every executed statement is recorded in `queries`, which is what the
  * query-count measurements read.
@@ -473,8 +473,17 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
 
   const supabase = { from } as unknown as SupabaseClient
 
-  /** Stored rows of one table, as a read would return them. */
-  const rows = (table: string): Row[] => (tables[table] ?? []).map((row) => wire(row))
+  /**
+   * Stored rows of one table, as a read would return them, less the fake
+   * clock: what a test compares is the data, and the statements the code
+   * under test sends see updated_at as Postgres keeps it.
+   */
+  const rows = (table: string): Row[] =>
+    (tables[table] ?? []).map((row) => {
+      const copy = wire(row)
+      if (UPDATED_AT_TABLES.has(table)) delete copy.updated_at
+      return copy
+    })
 
   /** Change one stored row, as another session's write would. */
   const edit = (table: string, id: string, patch: Row) => {

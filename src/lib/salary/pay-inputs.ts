@@ -50,7 +50,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { SalaryLineItemType } from '@/types'
 import { DERIVED_ABSENCE_TYPES, DERIVED_PREMIUM_TYPES } from './calculated-line-items'
 import { employeeNumberKey } from './employee-number'
-import { invalidateRunCalculation } from './invalidate-calculation'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
 import { CarriedToRunIdSchema } from './late-days'
 import { isBaseSalaryDisplayLine, isDeductionLineType } from './line-item-roles'
 import { PAY_TYPE_ITEM_TYPES } from './pay-type-item-types'
@@ -810,6 +810,15 @@ export async function upsertPayInputs(
     companyId,
     staleRows.map((row) => row.id),
   )
+  // The rows are written whatever the delete answered.
+  for (const [employeeId, span] of spans) {
+    await invalidateRunCalculationAgain(
+      supabase,
+      companyId,
+      { employeeId, payInputs: span },
+      { employeeId, salaryRunIds: Array.from(readerRunIds.get(employeeId) ?? []) },
+    )
+  }
   if (!removed.ok) return removed
 
   const codes = new Map(payTypesLoad.payTypes.map((p) => [p.id, p.code]))
@@ -873,6 +882,15 @@ export async function deletePayInputs(
     args.companyId,
     window.rows.map((row) => row.id),
   )
+  // A delete that failed part-way can have removed rows.
+  for (const [employeeId, dates] of byEmployee) {
+    await invalidateRunCalculationAgain(
+      supabase,
+      args.companyId,
+      { employeeId, payInputs: { from: dates[0], to: dates[dates.length - 1] } },
+      { employeeId, salaryRunIds: readers.get(employeeId) ?? [] },
+    )
+  }
   if (!removed.ok) return removed
   return { ok: true, data: { deleted_count: removed.deleted } }
 }

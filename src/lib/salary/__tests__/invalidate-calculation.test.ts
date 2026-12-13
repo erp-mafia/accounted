@@ -246,17 +246,47 @@ describe('a write that lands while the run is being calculated', () => {
     expect(stateOf(db, RUN)).toBe('current')
   })
 
-  it.each(DOORS)('%s: after every read, before the first write, the calculation is refused and the run stays stale', async (_name, write, expected) => {
+  it.each(DOORS)('%s: after every read, before the first write, the calculation is refused and the run stays stale', async (_name, write) => {
     const { db, result, written } = await racedCalculation(write, beforeTheFirstWrite)
 
     expect(written).toMatchObject({ ok: true })
     expect(result).toEqual({ ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' })
     expect(stateOf(db, RUN)).toBe('stale')
-    expect(staleEmployees(db, RUN)).toEqual(expected)
+    // The refused calculation clears the run as a whole.
+    expect(staleEmployees(db, RUN)).toEqual(rosterOf(db, RUN).map((row) => row.employee_id).sort())
 
     // Beräkna om: calculated again, the run reads the write and is current.
     expect(await calculateIn(db)()).toMatchObject({ ok: true })
     expect(stateOf(db, RUN)).toBe('current')
+  })
+
+  // A door clears, writes, and clears again. A calculation that read between
+  // the first clear and the write saw the input as it was: the clear after
+  // the write is what keeps its figures from reading current. Here a whole
+  // calculation runs inside that gap, the widest it can be.
+  it.each(DOORS)('%s: a calculation inside the gap between the clear and the write leaves the run stale', async (_name, write, expected) => {
+    let cleared = false
+    let calculated: { ok: boolean } | null = null
+    let inside = false
+    const db: Db = createPayrollFakeDb(seed(), {
+      beforeStatement: async ({ table, op }) => {
+        if (inside || calculated) return
+        if (!cleared) {
+          cleared = table === 'salary_run_employees' && op === 'update'
+          return
+        }
+        if (op === 'select') return
+        inside = true
+        calculated = await calculateIn(db)()
+        inside = false
+      },
+    })
+
+    expect(await write(db)).toMatchObject({ ok: true })
+
+    expect(calculated).toMatchObject({ ok: true })
+    expect(stateOf(db, RUN)).toBe('stale')
+    expect(staleEmployees(db, RUN)).toEqual(expected)
   })
 
   // Whichever statement of the calculation the write lands before, the run
@@ -450,6 +480,19 @@ describe('the inputs, read from the code', () => {
       doors.filter((file) => !NOT_A_DOOR.has(file) && !readFileSync(file, 'utf8').includes('invalidateRunCalculation')),
     ).toEqual([])
   }, 30_000) // reads all of src: a shared runner's disk took more than the default 5 s
+
+  it('every door clears again after its write', () => {
+    const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', 'src'], { encoding: 'utf8' })
+      .split('\n')
+      .filter((file) => /\.tsx?$/.test(file) && !file.includes('__tests__'))
+    const doors = files.filter(
+      (file) =>
+        !['src/lib/salary/invalidate-calculation.ts', 'src/lib/salary/run-calculation.ts'].includes(file) &&
+        readFileSync(file, 'utf8').includes('invalidateRunCalculation('),
+    )
+    expect(doors.length).toBeGreaterThan(10)
+    expect(doors.filter((file) => !readFileSync(file, 'utf8').includes('invalidateRunCalculationAgain('))).toEqual([])
+  }, 30_000)
 
   it('every employee column the calculation reads invalidates it', () => {
     const source = readFileSync('src/lib/salary/run-calculation.ts', 'utf8')

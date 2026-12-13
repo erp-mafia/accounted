@@ -3,18 +3,18 @@
  * calculation read it (lib/salary/run-calculation.ts, writeRosterRowAsRead),
  * on real Postgres.
  *
- * Every write to an input of the calculation clears it first
- * (invalidateRunCalculation). A calculation that read the inputs before that
- * clear used to write its breakdown back after it, and the run read as
- * current with figures from the inputs as they were. The save now holds to
- * the row's updated_at as read, which the sre_updated_at trigger moves on
- * every update of the row: also on the clear of a row it leaves as it was,
- * one without a breakdown already, which is the row a first calculation
- * reads.
+ * Every write to an input of the calculation clears it before and after it
+ * writes (invalidateRunCalculation, invalidateRunCalculationAgain). A
+ * calculation that read the inputs before a clear used to write its breakdown
+ * back after it, and the run read as current with figures from the inputs as
+ * they were. The save now holds to the row's updated_at as read, which the
+ * sre_updated_at trigger moves on every update of the row: also on the clear
+ * of a row it leaves as it was, one without a breakdown already, which is the
+ * row a first calculation reads.
  *
  * What is not real: the HTTP hop to PostgREST (tests/pg/postgrest-over-pg.ts).
  * The supabase-js query builder, RLS for the signed-in owner, the triggers on
- * salary_run_employees and the timestamps as PostgREST's JSON gives them back
+ * the salary tables and the timestamps as PostgREST's JSON gives them back
  * are.
  */
 import { randomUUID } from 'node:crypto'
@@ -54,6 +54,7 @@ const CALCULATED = { calculation_breakdown: { steps: [{ label: 'Bruttolön', out
 let userId: string
 let companyId: string
 let employeeId: string
+let runId: string
 let rowId: string
 
 beforeEach(async () => {
@@ -66,7 +67,7 @@ beforeEach(async () => {
      VALUES ($1, $2, $3, 'Anna', 'Anställd', 'enc-payload', '1234', 'employee', '2026-01-01', 100, 'monthly', 30000)`,
     [employeeId, companyId, userId],
   )
-  const runId = randomUUID()
+  runId = randomUUID()
   await getPool().query(
     `INSERT INTO public.salary_runs (id, company_id, user_id, period_year, period_month, payment_date, status)
      VALUES ($1, $2, $3, 2026, 9, '2026-09-25', 'draft')`,
@@ -81,18 +82,22 @@ beforeEach(async () => {
     [runId, employeeId, companyId],
   )
   rowId = rows[0]!.id
+  await getPool().query(
+    `INSERT INTO public.salary_line_items (salary_run_employee_id, company_id, item_type, description, amount)
+     VALUES ($1, $2, 'monthly_salary', 'Grundlön', 30000)`,
+    [rowId, companyId],
+  )
 })
 
-/** The roster row as the calculation reads it. */
-async function read(supabase: SupabaseClient): Promise<string> {
-  const { data, error } = await supabase
+/** The roster as the calculation reads it, first thing. */
+async function readAsTheCalculation(supabase: SupabaseClient) {
+  const roster = await supabase
     .from('salary_run_employees')
-    .select('id, updated_at')
-    .eq('id', rowId)
+    .select('*, employee:employees(*), line_items:salary_line_items(*)')
+    .eq('salary_run_id', runId)
     .eq('company_id', companyId)
-    .single()
-  expect(error).toBeNull()
-  return (data as { updated_at: string }).updated_at
+  expect(roster.error).toBeNull()
+  return { roster: roster.data as Array<{ id: string; updated_at: string }> }
 }
 
 async function stored() {
@@ -106,9 +111,9 @@ async function stored() {
 describe('the calculation saves a roster row only as it read it.pg', () => {
   it('writes the row when nothing touched it since the read', async () => {
     const supabase = session(userId)
-    const readAt = await read(supabase)
+    const { roster } = await readAsTheCalculation(supabase)
 
-    const saved = await writeRosterRowAsRead(supabase, companyId, { id: rowId, readAt, columns: CALCULATED })
+    const saved = await writeRosterRowAsRead(supabase, companyId, { id: rowId, readAt: roster[0]!.updated_at, columns: CALCULATED })
 
     expect(saved.error).toBeNull()
     expect(saved.data).toEqual({ id: rowId })
@@ -117,13 +122,13 @@ describe('the calculation saves a roster row only as it read it.pg', () => {
 
   it('writes nothing over a clear that came after the read, though the clear changed no value', async () => {
     const supabase = session(userId)
-    const readAt = await read(supabase)
+    const { roster } = await readAsTheCalculation(supabase)
 
     // Another session's input write: the clear first, then the write itself.
     expect(await invalidateRunCalculation(session(userId), companyId, { employeeId })).toBeNull()
     await getPool().query(`UPDATE public.employees SET tax_table_number = 34 WHERE id = $1`, [employeeId])
 
-    const saved = await writeRosterRowAsRead(supabase, companyId, { id: rowId, readAt, columns: CALCULATED })
+    const saved = await writeRosterRowAsRead(supabase, companyId, { id: rowId, readAt: roster[0]!.updated_at, columns: CALCULATED })
 
     expect(saved.error).toBeNull()
     expect(saved.data).toBeNull()
@@ -137,12 +142,12 @@ describe('the calculation saves a roster row only as it read it.pg', () => {
       [rowId, JSON.stringify(CALCULATED.calculation_breakdown)],
     )
     const supabase = session(userId)
-    const readAt = await read(supabase)
+    const { roster } = await readAsTheCalculation(supabase)
 
     expect(await invalidateRunCalculation(session(userId), companyId, { employeeId })).toBeNull()
     const saved = await writeRosterRowAsRead(supabase, companyId, {
       id: rowId,
-      readAt,
+      readAt: roster[0]!.updated_at,
       columns: { ...CALCULATED, gross_salary: 31000 },
     })
 

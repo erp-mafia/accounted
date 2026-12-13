@@ -244,6 +244,42 @@ describe('runSalaryCalculation statements', () => {
     expect(figures(row())).toEqual(figures(controlRow))
   })
 
+  it('refused part-way through the roster, leaves the whole run stale, not rows of two calculations over old totals', async () => {
+    // Calculated once: every row current, the run's totals and params set.
+    const { db } = await calculate(roster(3))
+    clearTaxTableCache()
+    const totalsBefore = db.rows('salary_runs')[0].total_gross
+    const second = `sre-${RUN}-emp-001`
+    let saves = 0
+    const racing = createPayrollFakeDb(
+      { ...roster(3), salary_runs: db.rows('salary_runs'), salary_run_employees: db.rows('salary_run_employees') },
+      {
+        // Another calculation of the run saves the second row just before
+        // this one does: the first row is this calculation's, the second the
+        // other's, both with a breakdown.
+        beforeStatement: ({ table, op }) => {
+          if (table !== 'salary_run_employees' || op !== 'update') return
+          saves += 1
+          if (saves === 2) racing.edit('salary_run_employees', second, { calculation_breakdown: { steps: [] }, gross_salary: 1 })
+        },
+      },
+    )
+
+    const result = await runSalaryCalculation({
+      supabase: racing.supabase,
+      companyId: COMPANY,
+      salaryRunId: RUN,
+      log: createLogger('test/run-calculation-query-count'),
+      requestId: 'req_count',
+    })
+
+    expect(result).toEqual({ ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' })
+    // The run's totals are an earlier calculation's: no row may read current over them.
+    expect(racing.rows('salary_runs')[0].total_gross).toBe(totalsBefore)
+    expect(racing.rows('salary_run_employees').every((row) => row.calculation_breakdown === null)).toBe(true)
+    expect(runCalculationState(racing.rows('salary_runs')[0] as never, racing.rows('salary_run_employees') as never)).toBe('stale')
+  })
+
   it('fetches each tax table once, whatever the number of columns used', async () => {
     await calculate(roster(10))
     // Tables 30-33 with columns 1 and 2: two section requests per table.

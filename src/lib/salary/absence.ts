@@ -32,7 +32,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { applyListPage } from '@/lib/api/v1/pagination'
-import { invalidateRunCalculation } from './invalidate-calculation'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
 import { checkRegisterRangeDelete, planRegisterUpsert } from './register-locks'
 import { namingReportClaim, type ReportClaim } from './report-claim'
 import { defaultDayHours } from './work-schedule'
@@ -300,6 +300,12 @@ export async function upsertAbsenceDay(
     const mapped = mapInsertError(error)
     return { ok: false, ...mapped }
   }
+  await invalidateRunCalculationAgain(
+    supabase,
+    args.companyId,
+    { employeeId: args.employeeId, absenceDays: { from: args.day.absence_date, to: args.day.absence_date } },
+    { employeeId: args.employeeId, salaryRunIds: plan.carriedReaderRunIds },
+  )
   return { ok: true, data: data as unknown as AbsenceDayRow }
 }
 
@@ -431,6 +437,12 @@ export async function upsertAbsenceRange(
     const mapped = mapInsertError(error)
     return { ok: false, ...mapped }
   }
+  await invalidateRunCalculationAgain(
+    supabase,
+    args.companyId,
+    { employeeId: args.employeeId, absenceDays: { from: args.from, to: args.to } },
+    { employeeId: args.employeeId, salaryRunIds: plan.carriedReaderRunIds },
+  )
 
   const inserted = (data ?? []) as unknown as AbsenceDayRow[]
   return { ok: true, data: { count: inserted.length, hours_per_day: hours, days: inserted } }
@@ -507,5 +519,11 @@ export async function deleteAbsenceRange(
   if (error) {
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   }
+  await invalidateRunCalculationAgain(
+    supabase,
+    args.companyId,
+    { employeeId: args.employeeId, absenceDays: { from: args.from, to: args.to } },
+    { employeeId: args.employeeId, salaryRunIds: checked.carriedReaderRunIds },
+  )
   return { ok: true, data: { deleted_count: count ?? 0 } }
 }

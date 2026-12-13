@@ -19,7 +19,7 @@ import { degreeAdjustedMonthlySalary } from '@/lib/salary/work-schedule'
 import { runDeviationWindow } from '@/lib/salary/deviation-period'
 import { HOURS_WORKED_MAX, SALARY_OVERRIDE_MAX } from '@/lib/api/schemas'
 import { refreshRunEmployeeSalaryType, runMonthlySalaryFor } from '@/lib/salary/base-salary-line'
-import { invalidateRunCalculation } from '@/lib/salary/invalidate-calculation'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { baseSalaryLineType, payslipLineFlags } from '@/lib/salary/line-item-roles'
 import { lateDayReaderRunIds, lateDaysCarriedTo } from '@/lib/salary/late-days'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
@@ -500,6 +500,7 @@ export async function setRunEmployeeSalary(
       .eq('item_type', 'hourly_salary')
   }
 
+  await invalidateRunCalculationAgain(supabase, args.companyId, { salaryRunEmployeeId: row.id })
   return { ok: true, data }
 }
 
@@ -641,5 +642,6 @@ export async function removeEmployeeFromRun(
   if (error) {
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   }
+  await invalidateRunCalculationAgain(supabase, args.companyId, { salaryRunId: args.salaryRunId })
   return { ok: true, data: { deleted: true, employee_id: args.employeeId } }
 }

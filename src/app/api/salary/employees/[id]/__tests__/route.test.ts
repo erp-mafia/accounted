@@ -56,6 +56,7 @@ import { decryptPersonnummer, encryptPersonnummer } from '@/lib/salary/personnum
 vi.mock('@/lib/salary/invalidate-calculation', async (original) => ({
   ...(await original<typeof import('@/lib/salary/invalidate-calculation')>()),
   invalidateRunCalculation: vi.fn(async () => null),
+  invalidateRunCalculationAgain: vi.fn(async () => undefined),
 }))
 
 const params = { params: Promise.resolve({ id: EMP_1 }) } as never

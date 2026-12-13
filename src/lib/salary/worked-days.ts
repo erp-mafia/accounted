@@ -31,7 +31,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import { applyListPage } from '@/lib/api/v1/pagination'
-import { invalidateRunCalculation } from './invalidate-calculation'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
 import { CarriedToRunIdSchema } from './late-days'
 import { checkRegisterRangeDelete, planRegisterUpsert } from './register-locks'
 import { namingReportClaim, type ReportClaim } from './report-claim'
@@ -410,6 +410,13 @@ export async function replaceWorkedDay(
     .select()
     .single()
 
+  // The day is deleted whatever the insert answers.
+  await invalidateRunCalculationAgain(
+    supabase,
+    args.companyId,
+    { employeeId: args.employeeId, workedDays: { from: args.day.work_date, to: args.day.work_date } },
+    { employeeId: args.employeeId, salaryRunIds: plan.carriedReaderRunIds },
+  )
   if (error) {
     return { ok: false, ...mapWorkedDaysWriteError(error) }
   }
@@ -564,6 +571,12 @@ export async function upsertWorkedDays(
   if (error) {
     return { ok: false, ...mapWorkedDaysWriteError(error) }
   }
+  await invalidateRunCalculationAgain(
+    supabase,
+    args.companyId,
+    { employeeId: args.employeeId, workedDays: { from: dates[0], to: dates[dates.length - 1] } },
+    { employeeId: args.employeeId, salaryRunIds: plan.carriedReaderRunIds },
+  )
 
   const stored = (data ?? []) as unknown as WorkedDayRow[]
   return { ok: true, data: { count: stored.length, days: stored } }
@@ -631,5 +644,11 @@ export async function deleteWorkedDaysRange(
   if (error) {
     return { ok: false, code: 'INTERNAL_ERROR', details: dbDetails(error) }
   }
+  await invalidateRunCalculationAgain(
+    supabase,
+    args.companyId,
+    { employeeId: args.employeeId, workedDays: { from: args.from, to: args.to } },
+    { employeeId: args.employeeId, salaryRunIds: checked.carriedReaderRunIds },
+  )
   return { ok: true, data: { deleted_count: count ?? 0 } }
 }

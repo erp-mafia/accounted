@@ -639,7 +639,7 @@ describe('PATCH /api/v1/companies/:companyId/salary-runs/:id', () => {
     const updated = { ...SAMPLE_RUN, payment_date: '2026-05-23' }
     const flex = createTableMockSupabase({
       company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
-      salary_runs: [{ data: SAMPLE_RUN, error: null }, { data: [SAMPLE_RUN], error: null }, { data: updated, error: null }],
+      salary_runs: [{ data: SAMPLE_RUN, error: null }, { data: [SAMPLE_RUN], error: null }, { data: updated, error: null }, { data: [SAMPLE_RUN], error: null }],
       salary_run_employees: { data: null, error: null },
       idempotency_keys: { data: null, error: null },
     }).supabase
@@ -666,7 +666,7 @@ describe('PATCH /api/v1/companies/:companyId/salary-runs/:id', () => {
     const marked = { ...SAMPLE_RUN, external_pay_lines: true, company_id: COMPANY_ID, user_id: USER_ID }
     const mock = createTableMockSupabase({
       company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
-      salary_runs: [{ data: marked, error: null }, { data: [marked], error: null }, { data: { ...marked, payment_date: '2026-05-23' }, error: null }],
+      salary_runs: [{ data: marked, error: null }, { data: [marked], error: null }, { data: { ...marked, payment_date: '2026-05-23' }, error: null }, { data: [marked], error: null }],
       salary_run_employees: { data: null, error: null },
       idempotency_keys: { data: null, error: null },
     })
@@ -684,9 +684,10 @@ describe('PATCH /api/v1/companies/:companyId/salary-runs/:id', () => {
     const data = (await res.json()).data
     expect(data.external_pay_lines).toBe(true)
     expect(Object.keys(data).sort()).toEqual([...SALARY_RUN_DETAIL_KEYS, 'external_pay_lines', 'handle'].sort())
-    // Both the read and the write-back answer read the whole row.
+    // Both the read and the write-back answer read the whole row (the
+    // clears before and after the write read the open runs' columns).
     expect(mock.findCall('salary_runs', 'select')?.[0]).toBe('*')
-    expect(mock.payloads('salary_runs', 'select').at(-1)).toBe('*')
+    expect(mock.payloads('salary_runs', 'select').filter((columns) => columns === '*')).toHaveLength(2)
   })
 
   it('accepts a cross-month payment_date: the AGI follows the payout month (#2191)', async () => {
@@ -695,7 +696,7 @@ describe('PATCH /api/v1/companies/:companyId/salary-runs/:id', () => {
     const updated = { ...SAMPLE_RUN, payment_date: '2026-06-05' }
     const flex = createTableMockSupabase({
       company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
-      salary_runs: [{ data: SAMPLE_RUN, error: null }, { data: [SAMPLE_RUN], error: null }, { data: updated, error: null }],
+      salary_runs: [{ data: SAMPLE_RUN, error: null }, { data: [SAMPLE_RUN], error: null }, { data: updated, error: null }, { data: [SAMPLE_RUN], error: null }],
       salary_run_employees: { data: null, error: null },
       idempotency_keys: { data: null, error: null },
     }).supabase
@@ -721,7 +722,7 @@ describe('PATCH /api/v1/companies/:companyId/salary-runs/:id', () => {
     const updated = { ...SAMPLE_RUN, payment_date: '2026-06-07' }
     const flex = createTableMockSupabase({
       company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
-      salary_runs: [{ data: grandfathered, error: null }, { data: [grandfathered], error: null }, { data: updated, error: null }],
+      salary_runs: [{ data: grandfathered, error: null }, { data: [grandfathered], error: null }, { data: updated, error: null }, { data: [grandfathered], error: null }],
       salary_run_employees: { data: null, error: null },
       idempotency_keys: { data: null, error: null },
     }).supabase

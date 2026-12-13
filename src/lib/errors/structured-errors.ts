@@ -9847,16 +9847,17 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   },
   // lib/salary/run-calculation.ts step 9e: an input of the run (an employee,
   // a payslip line, a register day, the run itself) changed after the
-  // calculation read it, so its figures were not saved as the run's.
+  // calculation read it, or another calculation of the run saved first. Its
+  // figures were not saved as the run's, and the run's calculation is cleared.
   SALARY_RUN_CALCULATE_INPUT_CHANGED: {
     httpStatus: 409,
     message_sv:
-      'Något som lönekörningen räknas på ändrades medan den beräknades, till exempel en anställds uppgifter eller en rad på ett lönebesked. Beräkna om lönekörningen.',
+      'Lönekörningen ändrades medan den beräknades: något den räknas på, till exempel en anställds uppgifter eller en rad på ett lönebesked, eller en annan beräkning av samma körning. Beräkna om lönekörningen.',
     message_en:
-      "Something the salary run is calculated from changed while it was being calculated, such as an employee's details or a payslip line. Calculate the run again.",
+      "The salary run changed while it was being calculated: something it is calculated from, such as an employee's details or a payslip line, or another calculation of the same run. Calculate the run again.",
     remediation: {
       description:
-        'Calculate the run again: gnubok_calculate_salary_run, or POST /salary-runs/{id}/calculate with a new Idempotency-Key (this refusal is stored under the old one). Until then the run is not current, and review, approval and booking refuse it.',
+        'Calculate the run again: gnubok_calculate_salary_run, or POST /salary-runs/{id}/calculate with a new Idempotency-Key (this refusal is stored under the old one). Until then the run reads as not calculated, and review, approval and booking refuse it.',
       tool: 'gnubok_calculate_salary_run',
     },
   },
