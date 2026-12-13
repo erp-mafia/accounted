@@ -103,7 +103,7 @@ describe('a saved fact keeps the person who saved it', () => {
     ).toEqual([{ content: 'Hyran betalas den 28:e.', is_pinned: true, created_by_user_id: author }])
   })
 
-  it('a deleted account leaves its facts, with no name on them', async () => {
+  it("where the author's auth.users row is deleted, the fact stays, with no name on it", async () => {
     const { companyId, colleague } = await seedColleagues()
     const [{ id }] = await asServer(SAVE, [companyId, colleague])
 
