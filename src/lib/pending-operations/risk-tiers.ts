@@ -250,6 +250,17 @@ const RISK_TIERS = {
   // calendar, as registering them by hand does: medium like worked days.
   decide_absence_request: 'medium',
   decide_worked_hours_report: 'medium',
+  // OB and övertid rules price every run not yet approved from their dates:
+  // medium like the pay inputs. A draft run's deletion takes its typed lines;
+  // nothing it held is booked or declared, so medium.
+  create_premium_rule: 'medium',
+  update_premium_rule: 'medium',
+  delete_premium_rule: 'medium',
+  delete_salary_run: 'medium',
+  // One verifikat with lines computed from the vacation ledger (7090/7290
+  // and 7519 against 2920 and 2940), no caller-supplied lines, reversible by
+  // storno: the bounded-booking tier of book_mileage_period.
+  reconcile_vacation_liability: 'medium',
   delete_employee: 'medium',
   create_supplier_payment_batch: 'high',
   cancel_supplier_payment_batch: 'medium',

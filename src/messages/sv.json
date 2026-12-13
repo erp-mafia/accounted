@@ -1829,7 +1829,12 @@
       "approve_absence_request": "Godkänn rapporterad frånvaro",
       "reject_absence_request": "Avslå rapporterad frånvaro",
       "approve_worked_hours_report": "Godkänn rapporterade timmar",
-      "reject_worked_hours_report": "Avslå rapporterade timmar"
+      "reject_worked_hours_report": "Avslå rapporterade timmar",
+      "create_premium_rule": "Ny tilläggsregel: {0}",
+      "update_premium_rule": "Ändra tilläggsregel",
+      "delete_premium_rule": "Ta bort tilläggsregel",
+      "delete_salary_run": "Ta bort lönekörning (utkast)",
+      "reconcile_vacation_liability": "Stäm av semesterlöneskuld per {0}"
     },
     "attach_adds_to_existing": "Läggs till bredvid {file}: båda blir underlag när transaktionen bokförs.",
     "attach_adds_to_existing_unnamed": "Läggs till bredvid dokumentet som redan finns: båda blir underlag när transaktionen bokförs.",
@@ -2965,7 +2970,17 @@
     "warning_decide_absence_request": "Genom att klicka godkänn fattar du beslutet om den anställdas frånvaro: godkänd frånvaro läggs in i lönekalendern och räknas med i lönen, avslagen frånvaro läggs inte in. Den anställda ser beslutet på sin sida.",
     "warning_decide_worked_hours_report": "Genom att klicka godkänn fattar du beslutet om den anställdas timmar: godkända timmar läggs in i lönekalendern och räknas med i lönen, avslagna läggs inte in. Den anställda ser beslutet på sin sida.",
     "type_decide_absence_request": "Beslut om rapporterad frånvaro",
-    "type_decide_worked_hours_report": "Beslut om rapporterade timmar"
+    "type_decide_worked_hours_report": "Beslut om rapporterade timmar",
+    "warning_create_premium_rule": "Genom att klicka godkänn så skapas regeln, och lönekörningar som inte är godkända räknas med den från dess startdatum när de räknas om.",
+    "warning_update_premium_rule": "Genom att klicka godkänn så ändras regeln, och lönekörningar som inte är godkända räknas med den ändrade regeln när de räknas om.",
+    "warning_delete_premium_rule": "Genom att klicka godkänn så tas regeln bort. Har ett lönebesked redan använt den stängs den av i stället.",
+    "warning_delete_salary_run": "Genom att klicka godkänn så tas lönekörningen bort med sina lönebesked och de rader som lagts till för hand. Frånvaro, arbetade timmar och löneunderlag finns kvar.",
+    "warning_reconcile_vacation_liability": "Genom att klicka godkänn så bokförs skillnaden mellan den beräknade semesterlöneskulden och det som står på 2920 och 2940 som en verifikation på datumet. En bokförd verifikation rättas med storno.",
+    "type_create_premium_rule": "Ny tilläggsregel (OB eller övertid)",
+    "type_update_premium_rule": "Ändra tilläggsregel",
+    "type_delete_premium_rule": "Ta bort tilläggsregel",
+    "type_delete_salary_run": "Ta bort lönekörning",
+    "type_reconcile_vacation_liability": "Stäm av semesterlöneskuld"
   },
   "deadlines": {
     "load_failed_title": "Kunde inte ladda deadlines",

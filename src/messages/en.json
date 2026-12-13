@@ -1829,7 +1829,12 @@
       "approve_absence_request": "Approve reported absence",
       "reject_absence_request": "Reject reported absence",
       "approve_worked_hours_report": "Approve reported hours",
-      "reject_worked_hours_report": "Reject reported hours"
+      "reject_worked_hours_report": "Reject reported hours",
+      "create_premium_rule": "New premium rule: {0}",
+      "update_premium_rule": "Change premium rule",
+      "delete_premium_rule": "Remove premium rule",
+      "delete_salary_run": "Delete salary run (draft)",
+      "reconcile_vacation_liability": "Reconcile the vacation liability as of {0}"
     },
     "attach_adds_to_existing": "Added next to {file}: both become supporting documents when the transaction is booked.",
     "attach_adds_to_existing_unnamed": "Added next to the document already there: both become supporting documents when the transaction is booked.",
@@ -2965,7 +2970,17 @@
     "warning_decide_absence_request": "By clicking approve you make the decision on the employee's absence: approved absence goes into the payroll calendar and counts in the pay, rejected absence does not. The employee sees the decision on their page.",
     "warning_decide_worked_hours_report": "By clicking approve you make the decision on the employee's hours: approved hours go into the payroll calendar and count in the pay, rejected hours do not. The employee sees the decision on their page.",
     "type_decide_absence_request": "Decision on reported absence",
-    "type_decide_worked_hours_report": "Decision on reported hours"
+    "type_decide_worked_hours_report": "Decision on reported hours",
+    "warning_create_premium_rule": "By clicking approve the rule is created, and salary runs not yet approved use it from its start date when they are calculated again.",
+    "warning_update_premium_rule": "By clicking approve the rule is changed, and salary runs not yet approved use the changed rule when they are calculated again.",
+    "warning_delete_premium_rule": "By clicking approve the rule is removed. If a payslip has already used it, it is switched off instead.",
+    "warning_delete_salary_run": "By clicking approve the salary run is deleted with its payslips and the lines added by hand. Absence, worked hours and pay inputs stay.",
+    "warning_reconcile_vacation_liability": "By clicking approve the difference between the computed vacation liability and what accounts 2920 and 2940 hold is booked as one voucher on the date. A posted voucher is corrected by reversal.",
+    "type_create_premium_rule": "New premium rule (OB or overtime)",
+    "type_update_premium_rule": "Change premium rule",
+    "type_delete_premium_rule": "Remove premium rule",
+    "type_delete_salary_run": "Delete salary run",
+    "type_reconcile_vacation_liability": "Reconcile vacation liability"
   },
   "deadlines": {
     "load_failed_title": "Could not load deadlines",

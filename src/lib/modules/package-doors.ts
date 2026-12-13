@@ -678,7 +678,6 @@ const PAYROLL: PackageDoors = {
     'PUT /api/v1/companies/:companyId/employees/:id/absence',
     'PUT /api/v1/companies/:companyId/employees/:id/opening-balances',
     'PUT /api/v1/companies/:companyId/employees/opening-balances',
-    'DELETE /api/v1/companies/:companyId/salary-runs/:id',
     'PATCH /api/v1/companies/:companyId/salary-runs/:id',
     'POST /api/v1/companies/:companyId/salary-runs/:id/book',
     'POST /api/v1/companies/:companyId/salary-runs/:id/calculate',
@@ -686,9 +685,6 @@ const PAYROLL: PackageDoors = {
     'POST /api/v1/companies/:companyId/salary-runs/:id/generate-agi',
     'PATCH /api/v1/companies/:companyId/salary-runs/:id/lines/:lineId',
     'POST /api/v1/companies/:companyId/salary-runs/:id/payment-file',
-    'POST /api/v1/companies/:companyId/salary/premium-rules',
-    'DELETE /api/v1/companies/:companyId/salary/premium-rules/:id',
-    'PATCH /api/v1/companies/:companyId/salary/premium-rules/:id',
     'PATCH /api/v1/companies/:companyId/salary/settings',
     'POST /api/v1/companies/:companyId/salary/vacation-year-close',
     'POST /api/v1/companies/:companyId/salary/vacation-liability/reconcile',
@@ -710,6 +706,12 @@ const PAYROLL: PackageDoors = {
     // calendar, like the dashboard's decision routes above.
     'op:salary.absence-requests.decide',
     'op:salary.worked-hours-reports.decide',
+    // OB and övertid rules and a draft run's deletion: the v1 routes share
+    // these ids with the MCP tools (lib/operations/salary-premium-rules.ts).
+    'op:salary.premium-rules.create',
+    'op:salary.premium-rules.update',
+    'op:salary.premium-rules.delete',
+    'op:salary-runs.delete',
     'op:salary.pay-types.create',
     'op:salary.pay-types.update',
     'op:salary-runs.approve',

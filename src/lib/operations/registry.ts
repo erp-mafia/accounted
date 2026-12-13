@@ -93,6 +93,13 @@ import {
   salaryWorkedHoursReportsDecide,
   salaryWorkedHoursReportsList,
 } from './salary-employee-reports'
+import {
+  salaryPremiumRulesCreate,
+  salaryPremiumRulesDelete,
+  salaryPremiumRulesList,
+  salaryPremiumRulesUpdate,
+  salaryRunsDelete,
+} from './salary-premium-rules'
 import { salaryPayTypesCreate, salaryPayTypesList, salaryPayTypesUpdate } from './salary-pay-types'
 import { salaryRunsPaymentFilesList } from './salary-payment-files'
 import { salaryRunsPrepareBankPayment } from './salary-run-bank-payment'
@@ -427,6 +434,12 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   salaryAbsenceRequestsDecide,
   salaryWorkedHoursReportsList,
   salaryWorkedHoursReportsDecide,
+  // salary-premium-rules (OB and övertid rules; deleting a draft run)
+  salaryPremiumRulesList,
+  salaryPremiumRulesCreate,
+  salaryPremiumRulesUpdate,
+  salaryPremiumRulesDelete,
+  salaryRunsDelete,
   // invoice-booking
   invoicesBook,
   invoicesBulkBook,

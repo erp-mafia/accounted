@@ -604,6 +604,14 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_decide_absence_request: 'payroll:write',
   gnubok_list_worked_hours_reports: 'payroll:read',
   gnubok_decide_worked_hours_report: 'payroll:write',
+  // OB and övertid rules, a draft run's deletion and the semesterlöneskuld
+  // (lib/operations/salary-premium-rules.ts, salary-vacation-liability.ts).
+  gnubok_list_premium_rules: 'payroll:read',
+  gnubok_create_premium_rule: 'payroll:write',
+  gnubok_update_premium_rule: 'payroll:write',
+  gnubok_delete_premium_rule: 'payroll:write',
+  gnubok_delete_salary_run: 'payroll:write',
+  gnubok_reconcile_vacation_liability: 'payroll:write',
   gnubok_delete_employee_recurring_line: 'payroll:write',
   gnubok_delete_employee: 'payroll:write',
   gnubok_preview_supplier_payment_batch: 'suppliers:read',
