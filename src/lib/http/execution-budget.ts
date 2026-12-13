@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { dbError } from '@/lib/errors/db-error'
 import { globalSingleton } from '@/lib/global-singleton'
 
 /** A work deadline is a deferral, never an authentication or provider failure. */
@@ -72,8 +73,31 @@ export async function fetchInExecutionBudget(input: RequestInfo | URL, init?: Re
   }
 }
 
-/** PostgREST cancellation bounds the request; a cancelled write may have committed. */
-export async function queryInExecutionBudget<T>(query: PromiseLike<T> & { abortSignal?: (signal: AbortSignal) => unknown }): Promise<T> {
+export interface QueryInExecutionBudgetOptions {
+  /**
+   * 'defer' reads a statement timeout as this budget running out, as every
+   * caller had it before, where that is the caller's own designed handling:
+   * cloud backup's cron gives a request that did not answer in time one more
+   * try and then fails the night with an alert, and a read of one consent or
+   * token row by its key times out only when the whole database stalls,
+   * which the flows that resolve a consent wait out like their deadline.
+   */
+  statementTimeout?: 'defer'
+}
+
+/**
+ * PostgREST cancellation bounds the request; a cancelled write may have committed.
+ *
+ * A statement the database cancelled (57014, its statement timeout) is thrown
+ * as the database error it is, its code kept, not as this budget running
+ * out: the budget's own end is the ExecutionBudgetExceeded checked first. A
+ * statement that cannot finish inside its timeout was read as a deferral and
+ * tried again, run after run, without a word.
+ */
+export async function queryInExecutionBudget<T>(
+  query: PromiseLike<T> & { abortSignal?: (signal: AbortSignal) => unknown },
+  options: QueryInExecutionBudgetOptions = {},
+): Promise<T> {
   checkExecutionBudget()
   const budget = budgets.getStore()
   if (budget) query.abortSignal?.(budget.signal)
@@ -81,8 +105,10 @@ export async function queryInExecutionBudget<T>(query: PromiseLike<T> & { abortS
     const result = await query
     // PostgREST normally returns cancellation as { error }, not a rejection.
     checkExecutionBudget()
-    if (budget && (result as { error?: { code?: string } } | null)?.error?.code === '57014') {
-      throw new ExecutionBudgetExceeded(budget.stage)
+    const failure = (result as { error?: { code?: string } } | null)?.error
+    // Thrown, as before, so that no caller reads it as an empty answer.
+    if (budget && failure?.code === '57014') {
+      throw options.statementTimeout === 'defer' ? new ExecutionBudgetExceeded(budget.stage) : dbError(failure, budget.stage)
     }
     return result
   } catch (error) {

@@ -54,6 +54,13 @@ export const SIZE_LIMIT_BYTES = 300 * 1024 * 1024
 /** Bump to force a re-upload of every file when the archive format changes. */
 export const ARCHIVE_FORMAT_VERSION = 3
 
+/**
+ * The sync's own reads keep a statement timeout as running out of time: the
+ * cron gives such a request one more try and then fails the night with an
+ * alert (queryInExecutionBudget).
+ */
+const DEFER_STATEMENT_TIMEOUT = { statementTimeout: 'defer' } as const
+
 export type SyncFailureReason =
   | 'not_connected'
   | 'needs_reauth'
@@ -265,7 +272,8 @@ export async function performSync(params: PerformSyncParams): Promise<PerformSyn
         .select('id, period_start, period_end')
         .eq('company_id', companyId)
         .order('period_start', { ascending: true })
-        .range(from, to)
+        .range(from, to),
+      DEFER_STATEMENT_TIMEOUT
     )
   )
   const entries = await fetchAllRows<{
@@ -280,7 +288,8 @@ export async function performSync(params: PerformSyncParams): Promise<PerformSyn
         .eq('company_id', companyId)
         .in('status', ['posted', 'reversed'])
         .order('id', { ascending: true })
-        .range(from, to)
+        .range(from, to),
+      DEFER_STATEMENT_TIMEOUT
     )
   )
   const docs = await fetchAllRows<{
@@ -295,7 +304,8 @@ export async function performSync(params: PerformSyncParams): Promise<PerformSyn
         .select('id, journal_entry_id, file_size_bytes, created_at')
         .eq('company_id', companyId)
         .order('id', { ascending: true })
-        .range(from, to)
+        .range(from, to),
+      DEFER_STATEMENT_TIMEOUT
     )
   )
   // Inline rättelse and dimension retag rewrite lines without touching the
@@ -310,7 +320,8 @@ export async function performSync(params: PerformSyncParams): Promise<PerformSyn
               .select('journal_entry_id, created_at')
               .eq('company_id', companyId)
               .order('id', { ascending: true })
-              .range(from, to)
+              .range(from, to),
+            DEFER_STATEMENT_TIMEOUT
           )
         )
       )
@@ -692,7 +703,8 @@ async function fetchLatestAuditAt(
       .neq('table_name', 'extension_data')
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })
-      .limit(1)
+      .limit(1),
+    DEFER_STATEMENT_TIMEOUT
   )
   if (error) throw new Error(`Failed to fetch backup audit watermark: ${error.message}`)
   const rows = (data as { created_at: string }[] | null) ?? []
@@ -711,7 +723,8 @@ export async function loadExtensionData<T>(
       .eq('company_id', companyId)
       .eq('extension_id', 'cloud-backup')
       .eq('key', key)
-      .maybeSingle()
+      .maybeSingle(),
+    DEFER_STATEMENT_TIMEOUT
   )
   return (data?.value as T) ?? null
 }
@@ -733,7 +746,8 @@ export async function saveExtensionData<T>(
         value,
       },
       { onConflict: 'company_id,extension_id,key' }
-    )
+    ),
+    DEFER_STATEMENT_TIMEOUT
   )
   if (error) throw new Error(`Failed to save extension data: ${error.message}`)
 }
@@ -747,7 +761,8 @@ async function fetchCompanyInfo(
       .from('company_settings')
       .select('company_name, org_number')
       .eq('company_id', companyId)
-      .maybeSingle()
+      .maybeSingle(),
+    DEFER_STATEMENT_TIMEOUT
   )
   const name = (data?.company_name as string) || 'företag'
   const orgNumber = (data?.org_number as string) || null

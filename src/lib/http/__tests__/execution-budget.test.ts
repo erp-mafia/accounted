@@ -28,10 +28,24 @@ describe('execution deadlines reach the actual work', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('reports a server statement timeout as a budget deferral', async () => {
-    await expect(withExecutionDeadline(Date.now() + 10_000, 'candidates', () =>
-      queryInExecutionBudget(Promise.resolve({ data: null, error: { code: '57014', message: 'statement timeout' } })),
-    )).rejects.toMatchObject({ name: 'ExecutionBudgetExceeded', stage: 'candidates' })
+  it('throws a server statement timeout as the database error it is, never as the budget running out', async () => {
+    const thrown = await withExecutionDeadline(Date.now() + 10_000, 'candidates', () =>
+      queryInExecutionBudget(Promise.resolve({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })),
+    ).catch((error: unknown) => error)
+    expect(thrown).not.toBeInstanceOf(ExecutionBudgetExceeded)
+    expect(thrown).toMatchObject({ code: '57014', message: 'candidates: canceling statement due to statement timeout' })
+  })
+
+  it('reads it as the budget running out where the caller keeps that handling', async () => {
+    await expect(withExecutionDeadline(Date.now() + 10_000, 'consent', () =>
+      queryInExecutionBudget(Promise.resolve({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }),
+        { statementTimeout: 'defer' }),
+    )).rejects.toMatchObject({ name: 'ExecutionBudgetExceeded', stage: 'consent' })
+  })
+
+  it('leaves a statement timeout outside any budget as the query\'s own answer', async () => {
+    const answer = { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+    await expect(queryInExecutionBudget(Promise.resolve(answer))).resolves.toBe(answer)
   })
 
   it('aborts the Fortnox request and never retries the invocation deadline', async () => {

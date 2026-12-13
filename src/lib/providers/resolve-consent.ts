@@ -15,6 +15,13 @@ import { readConsentTokens, resealConsentTokens, updateConsentTokens } from './c
 
 const log = createLogger('providers/resolve-consent');
 
+/**
+ * Every query here reads or writes one consent's row by its key: a statement
+ * timeout on it means the whole database stalled, which the flows that
+ * resolve a consent wait out like their own deadline (queryInExecutionBudget).
+ */
+const BY_KEY = { statementTimeout: 'defer' } as const;
+
 export interface ResolvedConsent {
   consent: Record<string, unknown>;
   accessToken: string;
@@ -47,7 +54,7 @@ export async function resolveConsent(
     .select('*')
     .eq('id', consentId)
     .eq('company_id', companyId)
-    .limit(1));
+    .limit(1), BY_KEY);
 
   if (!consentRows || consentRows.length === 0) {
     throw { status: 404, message: 'Consent not found' };
@@ -93,7 +100,7 @@ export async function resolveConsent(
       await queryInExecutionBudget(updateConsentTokens(supabase, consentId, {
         access_token: refreshed.access_token,
         token_expires_at: newExpiresAt,
-      }));
+      }), BY_KEY);
 
       return {
         consent,
@@ -210,7 +217,7 @@ export async function resolveConsent(
       // updateError and is misreported as "rotated tokens could not be saved"
       // AFTER the provider already rotated, permanently breaking the consent.
       ? guardedUpdate.select('consent_id, credential_revision')
-      : guardedUpdate.select('consent_id'));
+      : guardedUpdate.select('consent_id'), BY_KEY);
 
     if (updateError) {
       // The provider has ALREADY rotated the tokens but we failed to persist
