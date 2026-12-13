@@ -992,6 +992,21 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
       tool: 'gnubok_link_supplier_invoice_to_voucher',
     },
   },
+  // An invoice open on period end whose own stored data gives no right carry
+  // (CutoffCollection.uncarriable): a row on 244x, a foreign amount with no
+  // rate, rows that are not the header's amount. The other invoices are carried.
+  KONTANTMETOD_CUTOFF_INVOICE_NOT_CARRIABLE: {
+    httpStatus: 409,
+    message_sv:
+      'En faktura som var obetald vid bokslutet kan inte årsomföras som den är sparad: en rad ligger på leverantörsskuldkontot, valutakursen saknas eller raderna stämmer inte med fakturans belopp. Rätta fakturan och kör avgränsningen igen.',
+    message_en:
+      'An invoice unpaid at the year end cannot be carried as it is stored: a row sits on the payable account itself, a foreign invoice has no exchange rate, or its rows do not add up to the invoice. Nothing is guessed.',
+    remediation: {
+      description:
+        'For each invoice named, correct what the reason says. A 244x row that holds the cost: move it to the cost account it belongs on (gnubok_update_supplier_invoice_item_account). A 244x row beside rows that already add up to the invoice is its own skuld, copied in by an import: moving it would cancel the cost, so it has to be removed, which only support can do. A foreign invoice without a rate, or rows that do not add up to the invoice: ask the user to correct the invoice in Accounted. Then stage the cut-off again; the year end waits for these invoices.',
+      tool: 'gnubok_update_supplier_invoice_item_account',
+    },
+  },
   KONTANTMETOD_LEGACY_COVERED: {
     httpStatus: 409,
     message_sv:

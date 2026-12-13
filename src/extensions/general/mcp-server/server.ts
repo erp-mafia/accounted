@@ -736,8 +736,10 @@ import {
   KontantmetodManualCarryError,
   legacyKontantmetodVandningWarning,
   manualCarryInputOf,
+  overpaidInvoicesNote,
   previewPaidBeforePostingCorrections,
   resolveKontantmetodManualCarries,
+  uncarriableInvoicesMessage,
   undatedSettlementsNote,
 } from '@/lib/core/bookkeeping/kontantmetod-cutoff'
 import { allocateDocumentVat, statedVatFromExtraction, type DocumentRateVat } from '@/lib/vat/document-vat'
@@ -26881,6 +26883,10 @@ export const tools: McpTool[] = [
       // Disclosed wherever the cut-off is shown, including when the
       // assumption leaves nothing to post: that answer rests on it too.
       const undatedNote = undatedSettlementsNote(collection.undatedSettlements.length, period.period_end)
+      // Invoices paid beyond their amount are carried by nobody: said, never blocking.
+      const overpaidNote = overpaidInvoicesNote(collection.overpaid)
+      // Invoices whose own data gives no carry: named with why, the others go on.
+      const uncarriableNote = uncarriableInvoicesMessage(collection.uncarriable)
 
       let manualPlans
       try {
@@ -26925,6 +26931,14 @@ export const tools: McpTool[] = [
       if (allPlans.length === 0 && corrections.length === 0) {
         // Nothing automatic left. What remains (if anything) needs a person;
         // name the first kind by its code so the agent can branch on it.
+        if (collection.uncarriable.length > 0) {
+          throw codedRefusal(
+            'KONTANTMETOD_CUTOFF_INVOICE_NOT_CARRIABLE',
+            `${collection.uncarriable.length} invoice(s) unpaid at the year end cannot be carried as they stand: ` +
+              `${collection.uncarriable.slice(0, 10).map((u) => `${u.reference} (${u.reason})`).join(', ')}. Nothing was staged. ` +
+              'Correct each invoice as its reason says, then stage again: a 244x row that holds the cost is moved to its cost account (gnubok_update_supplier_invoice_item_account); a 244x row beside rows that already add up to the invoice is its own skuld and has to be removed, which support does; a foreign invoice needs its exchange rate; rows that do not add up to the invoice need correcting.',
+          )
+        }
         const legacyRefs = collection.legacyCovered.map((c) => c.reference)
         if (legacyRefs.length > 0) {
           throw codedRefusal(
@@ -26965,9 +26979,10 @@ export const tools: McpTool[] = [
             'Kontantmetodens bokslutsavgränsning är redan bokförd för perioden: inga fler fakturor att årsomföra.',
           )
         }
+        const nothingNotes = [undatedNote, overpaidNote].filter((note): note is string => !!note)
         throw new Error(
-          undatedNote
-            ? `Inga obetalda kund- eller leverantörsfakturor finns vid periodens slut. ${undatedNote}`
+          nothingNotes.length > 0
+            ? `Inga obetalda kund- eller leverantörsfakturor finns vid periodens slut. ${nothingNotes.join(' ')}`
             : 'Inga obetalda kund- eller leverantörsfakturor finns vid periodens slut',
         )
       }
@@ -27013,10 +27028,11 @@ export const tools: McpTool[] = [
           'Efter bokföringen ska en rättad momsdeklaration lämnas för perioden. ' +
           'Är periodens momsredovisning redan bokförd, för den tillkommande momsen till 2650 med en kompletterande momsredovisning daterad i perioden.'
         : null
-      const manualNote = rotPartialLeft.length + manualPayments.length + collection.legacyCovered.length > 0
-        ? 'Fakturor som inte kan hanteras automatiskt finns kvar (se manual i förhandsgranskningen): bokslutet blockeras tills de är hanterade.'
-        : null
-      const complianceNote = [undatedNote, amendedNote, legacyWarning, manualNote]
+      const manualNote =
+        rotPartialLeft.length + manualPayments.length + collection.legacyCovered.length + collection.uncarriable.length > 0
+          ? 'Fakturor som inte kan hanteras automatiskt finns kvar (se manual i förhandsgranskningen): bokslutet blockeras tills de är hanterade.'
+          : null
+      const complianceNote = [uncarriableNote, overpaidNote, undatedNote, amendedNote, legacyWarning, manualNote]
         .filter((note): note is string => !!note)
         .join(' ')
 
@@ -27060,6 +27076,12 @@ export const tools: McpTool[] = [
               invoice_id: c.invoiceId,
               reference: c.reference,
               legacy_period_end: c.legacyPeriodEnd,
+            })),
+            not_carriable: collection.uncarriable.map((u) => ({
+              side: u.side,
+              invoice_id: u.invoiceId,
+              reference: u.reference,
+              reason: u.reason,
             })),
           },
           legacy_cutoffs: assessment.legacyCutoffs.map((c) => ({
