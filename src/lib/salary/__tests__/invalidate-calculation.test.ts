@@ -23,6 +23,7 @@ import { addOpenExpenseClaimsToPayslip } from '../expense-claim-lines'
 import { changesCalculationInput } from '../invalidate-calculation'
 import { setOpeningBalancesBulk } from '../opening-balances'
 import { deletePayInputs, upsertPayInputs } from '../pay-inputs'
+import { updateSalaryPayType } from '../pay-types'
 import { createPayslipLine, deletePayslipLine, updatePayslipLine } from '../payslip-lines'
 import { runSalaryCalculation } from '../run-calculation'
 import { addEmployeeToRun, removeEmployeeFromRun, setRunEmployeeSalary } from '../run-employees'
@@ -147,6 +148,7 @@ const DOORS: Door[] = [
   ['createShiftPremiumRule', (db) => createShiftPremiumRule(db.supabase, { companyId: C, userId: 'u', input: RULE_INPUT as never }), everyone],
   ['updateShiftPremiumRule', (db) => updateShiftPremiumRule(db.supabase, { companyId: C, ruleId: 'rule-1', input: { name: 'OB natt' } as never }), everyone],
   ['deleteShiftPremiumRule', (db) => deleteShiftPremiumRule(db.supabase, { companyId: C, ruleId: 'rule-1' }), everyone],
+  ['updateSalaryPayType, the price', (db) => updateSalaryPayType({ supabase: db.supabase as never, companyId: C, log: createLogger('test') }, 'pt-ob1', { default_unit_price: 42 }), everyone],
 ]
 
 describe('every write to an engine input leaves the run stale', () => {
@@ -491,6 +493,9 @@ describe('the inputs, read from the code', () => {
     'employee_recurring_lines',
     'employee_opening_balances',
     'shift_premium_rules',
+    'salary_pay_inputs',
+    // A pay type prices the inputs that name it and gives their lines its name and account (run-calculation.ts, 8d4).
+    'salary_pay_types',
   ]
   // Writers that hold no calculated row. A new file is a door until it says otherwise.
   const NOT_A_DOOR = new Set([
