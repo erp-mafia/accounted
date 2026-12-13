@@ -53,6 +53,7 @@ import { employeeNumberKey } from './employee-number'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
 import { CarriedToRunIdSchema } from './late-days'
 import { isBaseSalaryDisplayLine, isDeductionLineType } from './line-item-roles'
+import { whileRunOpen } from './open-run'
 import { PAY_TYPE_ITEM_TYPES } from './pay-type-item-types'
 import { checkRegisterRangeDelete, loadRegisterRuns, planRegisterUpsert } from './register-locks'
 import { validatePayslipLineContent } from './text-rows'
@@ -600,11 +601,9 @@ async function deleteRows(
   // A bounded IN list per statement.
   for (let offset = 0; offset < ids.length; offset += 200) {
     const chunk = ids.slice(offset, offset + 200)
-    const { error: lineError } = await supabase
-      .from('salary_line_items')
-      .delete()
-      .eq('company_id', companyId)
-      .in('source_pay_input_id', chunk)
+    const { error: lineError } = await whileRunOpen(
+      supabase.from('salary_line_items').delete().eq('company_id', companyId).in('source_pay_input_id', chunk),
+    )
     if (lineError) return internal(lineError)
     const { data, error } = await supabase
       .from('salary_pay_inputs')

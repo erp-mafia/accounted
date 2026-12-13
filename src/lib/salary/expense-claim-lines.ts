@@ -25,6 +25,7 @@ import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { listExpenseClaimsAwaitingPayout } from './expense-claim-payout-state'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
 import { payslipLineFlags } from './line-item-roles'
+import { whileRunOpen } from './open-run'
 import {
   assertRunDraft,
   resolveRunEmployee,
@@ -119,10 +120,7 @@ export async function addOpenExpenseClaimsToPayslip(
   const invalidated = await invalidateRunCalculation(supabase, args.companyId, { salaryRunEmployeeId: sre.data.id })
   if (invalidated) return invalidated
 
-  const { data: created, error } = await supabase
-    .from('salary_line_items')
-    .insert(rows)
-    .select(LINE_COLUMNS)
+  const { data: created, error } = await whileRunOpen(supabase.from('salary_line_items').insert(rows)).select(LINE_COLUMNS)
   if (error) {
     if ((error as { code?: string }).code === '23505') {
       return { ok: false, code: 'EXPENSE_CLAIM_ALREADY_ON_PAYSLIP' }

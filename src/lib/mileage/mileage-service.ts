@@ -9,6 +9,7 @@ import { loadPayrollConfig, type PayrollConfig } from '@/lib/salary/payroll-conf
 import { baseLineItemAccount } from '@/lib/salary/account-mapping'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { payslipLineFlags } from '@/lib/salary/line-item-roles'
+import { whileRunOpen } from '@/lib/salary/open-run'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
 import { roundOre } from '@/lib/money'
@@ -705,7 +706,7 @@ export async function pushMileageToSalaryRun(
     throw new Error(`Failed to invalidate the salary run's calculation: ${invalidated.details.message}`)
   }
 
-  const { error: itemError } = await supabase.from('salary_line_items').insert(
+  const { error: itemError } = await whileRunOpen(supabase.from('salary_line_items').insert(
     summaries.map((s, index) => ({
       salary_run_employee_id: sre.id,
       company_id: companyId,
@@ -717,8 +718,8 @@ export async function pushMileageToSalaryRun(
       ...payslipLineFlags('mileage_taxfree'),
       account_number: MILEAGE_TAXFREE_ACCOUNT,
       sort_order: 100 + index,
-    }))
-  )
+    })),
+  ))
   if (itemError) {
     await revertClaim()
     throw new Error(`Failed to add mileage line items: ${itemError.message}`)

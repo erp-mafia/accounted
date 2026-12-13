@@ -20,7 +20,14 @@
  *   - salary_run_employees.updated_at is stamped on insert and on every
  *     update of the row, changed or not (UPDATED_AT_TABLES);
  *   - approve_salary_run moves a run to approved only while its roster is
- *     the one the approval checked (FUNCTIONS, the migration's own rule).
+ *     the one the approval checked, and begin_salary_run_save starts a
+ *     calculation's writes only while the run is a draft and its roster is
+ *     as read (FUNCTIONS, the migrations' own rules);
+ *   - a write to a run's roster rows or payslip lines that names a hold in
+ *     its x-accounted-salary-run-open header is refused ('refuse') or left
+ *     out ('skip') for a row whose run is past review (OPEN_RUN_HOLD_TABLES,
+ *     the salary_run_employees_while_open and salary_line_items_while_open
+ *     triggers).
  *
  * Every executed statement is recorded in `queries`, which is what the
  * query-count measurements read.
@@ -94,6 +101,10 @@ const NOT_NULL: Record<string, string[]> = {
 const UPDATED_AT_TABLES = new Set(['salary_run_employees'])
 
 const MAX_ROWS = 1000
+
+/** Tables whose writes a request can hold to their run being before approval (lib/salary/open-run.ts). */
+const OPEN_RUN_HOLD_TABLES = new Set(['salary_run_employees', 'salary_line_items'])
+const OPEN_RUN_HEADER = 'x-accounted-salary-run-open'
 
 interface SelectItem {
   kind: 'star' | 'column' | 'embed'
@@ -297,6 +308,30 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
     let range: [number, number] | null = null
     let limit: number | null = null
     let single: 'single' | 'maybeSingle' | null = null
+    const headers: Record<string, string> = {}
+
+    /**
+     * The rows of this write whose run is past review, under the request's
+     * hold: the run of a roster row, or of the roster row a line belongs to.
+     */
+    const heldOpen = (rows: Row[]): { refuse: boolean; closed: Set<Row> } => {
+      const hold = headers[OPEN_RUN_HEADER]
+      const closed = new Set<Row>()
+      if (!OPEN_RUN_HOLD_TABLES.has(table) || (hold !== 'refuse' && hold !== 'skip')) return { refuse: false, closed }
+      for (const row of rows) {
+        const runId =
+          table === 'salary_run_employees'
+            ? row.salary_run_id
+            : (tables.salary_run_employees ?? []).find((sre) => sre.id === row.salary_run_employee_id)?.salary_run_id
+        const status = (tables.salary_runs ?? []).find((run) => run.id === runId)?.status
+        if (status !== undefined && status !== 'draft' && status !== 'review') closed.add(row)
+      }
+      return { refuse: hold === 'refuse' && closed.size > 0, closed }
+    }
+    const notOpen = () => {
+      queries.push({ table, op, rows: 0 })
+      return { data: null, error: { code: 'PT409', message: 'SALARY_RUN_NOT_OPEN' } }
+    }
 
     const rowMatches = (row: Row) =>
       filters.every((filter) =>
@@ -348,7 +383,10 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
       }
 
       if (op === 'insert' || op === 'upsert') {
-        const proposed = proposedRows(payload as Row | Row[])
+        const allProposed = proposedRows(payload as Row | Row[])
+        const held = heldOpen(allProposed)
+        if (held.refuse) return notOpen()
+        const proposed = allProposed.filter((row) => !held.closed.has(row))
         for (const row of proposed) {
           const violation = notNullViolation(table, row)
           if (violation) {
@@ -380,7 +418,9 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
 
       if (op === 'update') {
         const patch = wire(payload as Row)
-        const updated = store.filter(rowMatches)
+        const held = heldOpen(store.filter(rowMatches))
+        if (held.refuse) return notOpen()
+        const updated = store.filter(rowMatches).filter((row) => !held.closed.has(row))
         for (const row of updated) {
           Object.assign(row, patch)
           stamp(table, row, 'updated')
@@ -391,7 +431,9 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
 
       // In place: several statements against one table may be in flight at
       // once, as against the real database.
-      const removed = store.filter(rowMatches)
+      const heldDelete = heldOpen(store.filter(rowMatches))
+      if (heldDelete.refuse) return notOpen()
+      const removed = store.filter(rowMatches).filter((row) => !heldDelete.closed.has(row))
       for (let i = store.length - 1; i >= 0; i--) {
         if (removed.includes(store[i])) store.splice(i, 1)
       }
@@ -460,6 +502,10 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
         single = 'maybeSingle'
         return builder
       },
+      setHeader(name: string, value: string) {
+        headers[name.toLowerCase()] = value
+        return builder
+      },
       then(onFulfilled: (value: unknown) => unknown, onRejected?: (reason: unknown) => unknown) {
         return Promise.resolve()
           .then(() => options.beforeStatement?.({ table, op }))
@@ -478,7 +524,7 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
    * The database functions the salary paths call, each the rule of its
    * migration over these tables. A set-returning function answers its rows.
    */
-  const FUNCTIONS: Record<string, (args: Row) => Row[]> = {
+  const FUNCTIONS: Record<string, (args: Row) => unknown> = {
     // 20261213213500_approve_salary_run_as_checked.sql
     approve_salary_run(args) {
       const run = (tables.salary_runs ?? []).find(
@@ -502,7 +548,29 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
       Object.assign(run, { status: 'approved', approved_by: args.p_approved_by, approved_at: now() })
       return [run]
     },
+    // 20261213220000_salary_run_writes_while_open.sql: a scalar jsonb, null when refused.
+    begin_salary_run_save(args) {
+      const run = (tables.salary_runs ?? []).find(
+        (candidate) =>
+          candidate.id === args.p_salary_run_id && candidate.company_id === args.p_company_id && candidate.status === 'draft',
+      )
+      if (!run) return null
+      const roster = (tables.salary_run_employees ?? []).filter(
+        (row) => row.salary_run_id === run.id && row.company_id === args.p_company_id,
+      )
+      const readAt = new Map(
+        ((args.p_roster ?? []) as Array<{ id: string; updated_at: string }>).map((row) => [row.id, row.updated_at]),
+      )
+      if (roster.length !== readAt.size || roster.some((row) => readAt.get(row.id as string) !== row.updated_at)) return null
+      for (const row of roster) {
+        row.calculation_breakdown = null
+        stamp('salary_run_employees', row, 'updated')
+      }
+      return roster.map((row) => ({ id: row.id, updated_at: row.updated_at }))
+    },
   }
+  /** The functions above that return a set of rows; the others return one value. */
+  const SET_RETURNING = new Set(['approve_salary_run'])
 
   const rpc = (fn: string, args: Row = {}) => {
     let single: 'single' | 'maybeSingle' | null = null
@@ -513,7 +581,12 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
       }
       const call = FUNCTIONS[fn]
       if (!call) throw new Error(`payroll-fake-db: no function ${fn}`)
-      const rows = call(wire(args)).map((row) => wire(row))
+      const answer = call(wire(args))
+      if (!SET_RETURNING.has(fn)) {
+        queries.push({ table: fn, op: 'rpc', rows: answer == null ? 0 : 1 })
+        return { data: answer == null ? null : wire(answer), error: null }
+      }
+      const rows = (answer as Row[]).map((row) => wire(row))
       queries.push({ table: fn, op: 'rpc', rows: rows.length })
       if (!single) return { data: rows, error: null }
       if (rows.length === 1) return { data: rows[0], error: null }

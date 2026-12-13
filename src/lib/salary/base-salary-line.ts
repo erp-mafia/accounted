@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { baseSalaryLineType, payslipLineFlags } from '@/lib/salary/line-item-roles'
+import { whileRunOpen } from '@/lib/salary/open-run'
 
 const BASE_LINE_TYPES = ['monthly_salary', 'hourly_salary'] as const
 
@@ -52,11 +53,13 @@ export async function refreshRunEmployeeSalaryType(
   const swapped = await swapBaseSalaryLine(supabase, args)
   if (swapped.error) return swapped
 
-  const { error: snapError } = await supabase
-    .from('salary_run_employees')
-    .update({ salary_type: args.salaryType, monthly_salary: args.monthlySalary })
-    .eq('id', args.salaryRunEmployeeId)
-    .eq('company_id', args.companyId)
+  const { error: snapError } = await whileRunOpen(
+    supabase
+      .from('salary_run_employees')
+      .update({ salary_type: args.salaryType, monthly_salary: args.monthlySalary })
+      .eq('id', args.salaryRunEmployeeId)
+      .eq('company_id', args.companyId),
+  )
   return { error: snapError }
 }
 
@@ -93,26 +96,30 @@ export async function swapBaseSalaryLine(
 
   const hasNewLine = ((existing ?? []) as Array<{ item_type: string }>).some((l) => l.item_type === lineType)
   if (!hasNewLine) {
-    const { error: insError } = await supabase.from('salary_line_items').insert({
-      salary_run_employee_id: args.salaryRunEmployeeId,
-      company_id: args.companyId,
-      item_type: lineType,
-      description: args.salaryType === 'monthly' ? 'Grundlön' : 'Timlön',
-      quantity: args.quantity,
-      unit_price: args.unitPrice,
-      amount: args.amount,
-      ...payslipLineFlags(lineType),
-      account_number: null,
-      sort_order: 0,
-    })
+    const { error: insError } = await whileRunOpen(
+      supabase.from('salary_line_items').insert({
+        salary_run_employee_id: args.salaryRunEmployeeId,
+        company_id: args.companyId,
+        item_type: lineType,
+        description: args.salaryType === 'monthly' ? 'Grundlön' : 'Timlön',
+        quantity: args.quantity,
+        unit_price: args.unitPrice,
+        amount: args.amount,
+        ...payslipLineFlags(lineType),
+        account_number: null,
+        sort_order: 0,
+      }),
+    )
     if (insError) return { error: insError }
   }
 
-  const { error: delError } = await supabase
-    .from('salary_line_items')
-    .delete()
-    .eq('salary_run_employee_id', args.salaryRunEmployeeId)
-    .eq('company_id', args.companyId)
-    .in('item_type', BASE_LINE_TYPES.filter((t) => t !== lineType))
+  const { error: delError } = await whileRunOpen(
+    supabase
+      .from('salary_line_items')
+      .delete()
+      .eq('salary_run_employee_id', args.salaryRunEmployeeId)
+      .eq('company_id', args.companyId)
+      .in('item_type', BASE_LINE_TYPES.filter((t) => t !== lineType)),
+  )
   return { error: delError }
 }

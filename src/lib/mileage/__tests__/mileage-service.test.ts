@@ -163,7 +163,12 @@ describe('pushMileageToSalaryRun', () => {
     claimIds?: string[]
     itemError?: { message: string } | null
   }) {
-    const insert = vi.fn(() => Promise.resolve({ error: opts.itemError ?? null }))
+    // The line insert names its hold on the run (whileRunOpen) before it is awaited.
+    const lineWrite: Record<string, unknown> = {}
+    lineWrite.setHeader = vi.fn(() => lineWrite)
+    lineWrite.then = (resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) =>
+      Promise.resolve({ error: opts.itemError ?? null }).then(resolve, reject)
+    const insert = vi.fn(() => lineWrite)
     const tripChain: Record<string, unknown> = {}
     for (const method of ['update', 'eq', 'in', 'is']) {
       tripChain[method] = vi.fn(() => tripChain)
@@ -191,6 +196,7 @@ describe('pushMileageToSalaryRun', () => {
         return tripChain
       }),
       insert,
+      lineWrite,
       tripChain,
     }
   }
@@ -255,6 +261,8 @@ describe('pushMileageToSalaryRun', () => {
       is_net_deduction: false,
       account_number: '7331',
     })
+    // Refused in the database if the run is approved before the insert lands.
+    expect(supabase.lineWrite.setHeader).toHaveBeenCalledWith('x-accounted-salary-run-open', 'refuse')
     // A run in review takes mileage too: its figures are stale until recalculated.
     expect(invalidateRunCalculation).toHaveBeenCalledWith(supabase, 'company-1', { salaryRunEmployeeId: 'sre-1' })
     expect(vi.mocked(invalidateRunCalculation).mock.invocationCallOrder[0]).toBeLessThan(

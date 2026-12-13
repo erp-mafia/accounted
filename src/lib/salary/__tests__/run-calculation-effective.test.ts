@@ -49,6 +49,8 @@ const RUN_ID = '11111111-1111-4111-8111-111111111111'
 const COMPANY_ID = '22222222-2222-4222-8222-222222222222'
 /** The roster row's updated_at as the calculation reads it. */
 const READ_AT = '2026-09-20T08:00:00.123456+00:00'
+/** Each row's updated_at once the save began (begin_salary_run_save cleared it). */
+const BEGUN_AT = '2026-09-20T08:00:01.654321+00:00'
 
 const RUN = {
   id: RUN_ID,
@@ -151,8 +153,23 @@ function runTable(answer: TableMockResolver = () => ({ data: RUN })): TableMockR
     calls.some((c) => c.method === 'in' && c.args[0] === 'status') ? { data: [RUN] } : answer(calls)
 }
 
-function client(roster: unknown[], lineItemsRead: unknown = [], options: { changed?: boolean } = {}) {
+/**
+ * begin_salary_run_save: every row as read, cleared, at BEGUN_AT. `refused`
+ * answers null, as for a roster that changed since the read.
+ */
+function beginSave(roster: unknown[], refused = false): TableMockResolver {
+  return () => ({
+    data: refused ? null : (roster as Array<{ id: string }>).map((row) => ({ id: row.id, updated_at: BEGUN_AT })),
+  })
+}
+
+function client(
+  roster: unknown[],
+  lineItemsRead: unknown = [],
+  options: { changed?: boolean; changedBeforeTheSave?: boolean } = {},
+) {
   return createTableMockSupabase({
+    'rpc:begin_salary_run_save': beginSave(roster, options.changedBeforeTheSave),
     salary_runs: runTable(),
     company_settings: { data: null },
     salary_run_employees: rosterTable(roster, options.changed),
@@ -509,23 +526,39 @@ describe('runSalaryCalculation: the save holds to the roster row as it was read'
     vi.mocked(calculateSalary).mockReturnValue(engineResult() as never)
   })
 
-  it('writes the row only while its updated_at is the one read', async () => {
+  it('begins the save with the row as read, and writes it only while its updated_at is the one the save began at', async () => {
     const mock = client([rosterRow()])
 
     const result = await calculate(mock)
 
     expect(result.ok).toBe(true)
-    expect(mock.findCalls('salary_run_employees', 'eq')).toContainEqual(['updated_at', READ_AT])
+    expect(mock.supabase.rpc).toHaveBeenCalledWith('begin_salary_run_save', {
+      p_company_id: COMPANY_ID,
+      p_salary_run_id: RUN_ID,
+      p_roster: [{ id: 'sre-1', updated_at: READ_AT }],
+    })
+    expect(mock.findCalls('salary_run_employees', 'eq')).toContainEqual(['updated_at', BEGUN_AT])
   })
 
-  it('is refused when the row changed after the read, clears the run and leaves its totals alone', async () => {
-    const mock = client([rosterRow()], [], { changed: true })
+  it('is refused before it writes anything when the roster changed between the read and the save', async () => {
+    const mock = client([rosterRow()], [], { changedBeforeTheSave: true })
 
     const result = await calculate(mock)
 
     expect(result).toEqual({ ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' })
     expect(runTotalsWrite(mock)).toBeUndefined()
-    // The whole run reads stale: no row is left with a breakdown over old totals.
+    expect(mock.findCalls('salary_run_employees', 'update')).toEqual([])
+    expect(mock.findCalls('salary_line_items', 'insert')).toEqual([])
+  })
+
+  it('is refused when the row changed after the save began, and clears the run', async () => {
+    const mock = client([rosterRow()], [], { changed: true })
+
+    const result = await calculate(mock)
+
+    expect(result).toEqual({ ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' })
+    // The whole run reads stale: no row is left with a breakdown, whatever
+    // totals this calculation wrote before its rows.
     expect(mock.payloads('salary_run_employees', 'update').at(-1)).toEqual({ calculation_breakdown: null })
   })
 })

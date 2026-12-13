@@ -70,6 +70,7 @@ import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/s
 import { isBaseSalaryDisplayLine, isBaseSalaryLineType, isDeductionLineType, payslipLineFlags } from '@/lib/salary/line-item-roles'
 import { RUN_COMPUTED_TAX_ACCOUNT_MESSAGE, isRunComputedTaxAccount } from '@/lib/salary/line-account-override'
 import { recordVariableVacationPayKollektivavtal } from '@/lib/salary/sammaloneregeln-kollektivavtal-record'
+import { whileRunOpen } from '@/lib/salary/open-run'
 import { GIVEN_VACATION_DEDUCTION_MESSAGE, isExternalPayLinesRun } from '@/lib/salary/external-pay-lines'
 import type { SalaryLineItemType } from '@/types'
 import {
@@ -572,9 +573,7 @@ export async function createPayslipLine(
     }
   }
 
-  const { data: created, error } = await supabase
-    .from('salary_line_items')
-    .insert(row)
+  const { data: created, error } = await whileRunOpen(supabase.from('salary_line_items').insert(row))
     .select(LINE_COLUMNS)
     .single()
 
@@ -819,11 +818,9 @@ export async function updatePayslipLine(
   })
   if (invalidated) return invalidated
 
-  const { data: updated, error } = await supabase
-    .from('salary_line_items')
-    .update(updates)
-    .eq('id', args.lineId)
-    .eq('company_id', args.companyId)
+  const { data: updated, error } = await whileRunOpen(
+    supabase.from('salary_line_items').update(updates).eq('id', args.lineId).eq('company_id', args.companyId),
+  )
     .select(LINE_COLUMNS)
     .maybeSingle()
 
@@ -879,11 +876,9 @@ export async function deletePayslipLine(
   })
   if (invalidated) return invalidated
 
-  const { error } = await supabase
-    .from('salary_line_items')
-    .delete()
-    .eq('id', args.lineId)
-    .eq('company_id', args.companyId)
+  const { error } = await whileRunOpen(
+    supabase.from('salary_line_items').delete().eq('id', args.lineId).eq('company_id', args.companyId),
+  )
 
   if (error) {
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }

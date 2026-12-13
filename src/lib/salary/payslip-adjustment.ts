@@ -37,6 +37,7 @@ import type { Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { negativeNetSentence } from './approve-run'
 import { effectiveRow, type EffectiveFiguresInput } from './effective-figures'
+import { whileRunOpen } from './open-run'
 import { refreshRunTotals, type OverrideAffectedTotals } from './refresh-run-totals'
 import type { RunEmployeeResult } from './run-employees'
 
@@ -300,12 +301,14 @@ export async function setPayslipAdjustment(
     }
   }
 
-  const { data, error } = await supabase
-    .from('salary_run_employees')
-    .update(patch)
-    .eq('salary_run_id', args.salaryRunId)
-    .eq('employee_id', args.employeeId)
-    .eq('company_id', args.companyId)
+  const { data, error } = await whileRunOpen(
+    supabase
+      .from('salary_run_employees')
+      .update(patch)
+      .eq('salary_run_id', args.salaryRunId)
+      .eq('employee_id', args.employeeId)
+      .eq('company_id', args.companyId),
+  )
     .select(ROW_COLUMNS)
     .maybeSingle()
   if (error) return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message, code: error.code } }

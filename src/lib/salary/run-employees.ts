@@ -21,6 +21,7 @@ import { HOURS_WORKED_MAX, SALARY_OVERRIDE_MAX } from '@/lib/api/schemas'
 import { refreshRunEmployeeSalaryType, runMonthlySalaryFor } from '@/lib/salary/base-salary-line'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { baseSalaryLineType, payslipLineFlags } from '@/lib/salary/line-item-roles'
+import { onlyOpenRuns, whileRunOpen } from '@/lib/salary/open-run'
 import { lateDayReaderRunIds, lateDaysCarriedTo } from '@/lib/salary/late-days'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import { findRosterClashes, readSiblingRuns, rosterClashDetails } from '@/lib/salary/extra-runs'
@@ -181,9 +182,7 @@ export async function addEmployeeToRun(
     return { ok: true, data: { ...snapshot, id: null } }
   }
 
-  const { data: sre, error: sreError } = await supabase
-    .from('salary_run_employees')
-    .insert(snapshot)
+  const { data: sre, error: sreError } = await whileRunOpen(supabase.from('salary_run_employees').insert(snapshot))
     .select()
     .single()
 
@@ -211,7 +210,7 @@ export async function addEmployeeToRun(
       ? degreeAdjustedMonthlySalary(emp.monthly_salary, emp.employment_degree)
       : roundOre((emp.hourly_rate || 0) * (args.hoursWorked || 0))
 
-  const { error: lineError } = await supabase.from('salary_line_items').insert({
+  const { error: lineError } = await whileRunOpen(supabase.from('salary_line_items').insert({
     salary_run_employee_id: (sre as { id: string }).id,
     company_id: args.companyId,
     item_type: baseSalaryType,
@@ -222,7 +221,7 @@ export async function addEmployeeToRun(
     ...payslipLineFlags(baseSalaryType),
     account_number: null,
     sort_order: 0,
-  })
+  }))
 
   if (lineError) {
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: lineError.message } }
@@ -459,16 +458,20 @@ export async function setRunEmployeeSalary(
   // Two literal payloads (not one conditional expression) so the
   // no-phantom-columns scanner can resolve every column statically.
   const { error: updError } = hasHours
-    ? await supabase
-        .from('salary_run_employees')
-        .update({ hours_worked: hours })
-        .eq('id', row.id)
-        .eq('company_id', args.companyId)
-    : await supabase
-        .from('salary_run_employees')
-        .update({ monthly_salary: monthly })
-        .eq('id', row.id)
-        .eq('company_id', args.companyId)
+    ? await whileRunOpen(
+        supabase
+          .from('salary_run_employees')
+          .update({ hours_worked: hours })
+          .eq('id', row.id)
+          .eq('company_id', args.companyId),
+      )
+    : await whileRunOpen(
+        supabase
+          .from('salary_run_employees')
+          .update({ monthly_salary: monthly })
+          .eq('id', row.id)
+          .eq('company_id', args.companyId),
+      )
 
   if (updError) {
     // The pay-type swap above has written whatever this update answers.
@@ -488,20 +491,24 @@ export async function setRunEmployeeSalary(
   // display row (matches the pre-refactor route behavior).
   if (hasMonthly) {
     const baseAmount = roundOre(monthly * (row.employment_degree / 100))
-    await supabase
-      .from('salary_line_items')
-      .update({ amount: baseAmount })
-      .eq('salary_run_employee_id', row.id)
-      .eq('company_id', args.companyId)
-      .eq('item_type', 'monthly_salary')
+    await whileRunOpen(
+      supabase
+        .from('salary_line_items')
+        .update({ amount: baseAmount })
+        .eq('salary_run_employee_id', row.id)
+        .eq('company_id', args.companyId)
+        .eq('item_type', 'monthly_salary'),
+    )
   } else {
     const baseAmount = roundOre((hourlyRate || 0) * (hours || 0))
-    await supabase
-      .from('salary_line_items')
-      .update({ amount: baseAmount, quantity: hours, unit_price: hourlyRate })
-      .eq('salary_run_employee_id', row.id)
-      .eq('company_id', args.companyId)
-      .eq('item_type', 'hourly_salary')
+    await whileRunOpen(
+      supabase
+        .from('salary_line_items')
+        .update({ amount: baseAmount, quantity: hours, unit_price: hourlyRate })
+        .eq('salary_run_employee_id', row.id)
+        .eq('company_id', args.companyId)
+        .eq('item_type', 'hourly_salary'),
+    )
   }
 
   await invalidateRunCalculationAgain(supabase, args.companyId, { salaryRunEmployeeId: row.id })
@@ -555,15 +562,17 @@ export async function followEmployeeSalaryInDraftRuns(
     .map((r) => r.id)
   if (draftRunIds.length === 0) return none
 
-  const { data: followed, error: followError } = await supabase
-    .from('salary_run_employees')
-    .update({ monthly_salary: salary })
-    .eq('company_id', args.companyId)
-    .eq('employee_id', args.employeeId)
-    .in('salary_run_id', draftRunIds)
-    .eq('salary_type', 'monthly')
-    .eq('monthly_salary', previousSalary)
-    .select('id')
+  // A draft approved since the read above is left as it is (onlyOpenRuns).
+  const { data: followed, error: followError } = await onlyOpenRuns(
+    supabase
+      .from('salary_run_employees')
+      .update({ monthly_salary: salary })
+      .eq('company_id', args.companyId)
+      .eq('employee_id', args.employeeId)
+      .in('salary_run_id', draftRunIds)
+      .eq('salary_type', 'monthly')
+      .eq('monthly_salary', previousSalary),
+  ).select('id')
   if (followError) {
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: followError.message } }
   }
@@ -574,12 +583,14 @@ export async function followEmployeeSalaryInDraftRuns(
   // only (the calculation prices the row's monthly salary and rewrites this
   // line), so a failure here does not undo the salary that now follows.
   const degree = args.current.employment_degree == null ? null : Number(args.current.employment_degree)
-  await supabase
-    .from('salary_line_items')
-    .update({ amount: degreeAdjustedMonthlySalary(salary, Number.isFinite(degree) ? degree : null) })
-    .in('salary_run_employee_id', ids)
-    .eq('company_id', args.companyId)
-    .eq('item_type', 'monthly_salary')
+  await onlyOpenRuns(
+    supabase
+      .from('salary_line_items')
+      .update({ amount: degreeAdjustedMonthlySalary(salary, Number.isFinite(degree) ? degree : null) })
+      .in('salary_run_employee_id', ids)
+      .eq('company_id', args.companyId)
+      .eq('item_type', 'monthly_salary'),
+  )
 
   return { ok: true, data: { salary_run_employee_ids: ids } }
 }
@@ -636,12 +647,14 @@ export async function removeEmployeeFromRun(
   if (invalidated) return invalidated
 
   // Cascades to salary_line_items via ON DELETE CASCADE.
-  const { error } = await supabase
-    .from('salary_run_employees')
-    .delete()
-    .eq('salary_run_id', args.salaryRunId)
-    .eq('employee_id', args.employeeId)
-    .eq('company_id', args.companyId)
+  const { error } = await whileRunOpen(
+    supabase
+      .from('salary_run_employees')
+      .delete()
+      .eq('salary_run_id', args.salaryRunId)
+      .eq('employee_id', args.employeeId)
+      .eq('company_id', args.companyId),
+  )
 
   if (error) {
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }

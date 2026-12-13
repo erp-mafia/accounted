@@ -29,13 +29,19 @@
  * calculation before it writes (invalidate-calculation.ts), but a
  * calculation that read the inputs before that clear used to write its
  * breakdown back after it, and the run read as current with figures from the
- * inputs as they were. The roster is read first, before any other input, and
- * each roster row is written only while its updated_at is still the one read
- * then. Every write clears again after it writes, and a clear moves
- * updated_at (the sre_updated_at trigger): a write that lands after any read
- * of the calculation is followed by a clear after that read, so the
- * calculation is refused, or, when it saved first, its run is left stale
- * until it is calculated again.
+ * inputs as they were. The roster is read first, before any other input. The
+ * save begins (begin_salary_run_save, step 9-) only while the run is still a
+ * draft and every roster row is still as read then, and it clears every row's
+ * calculation in that one statement; each row is then written last, only
+ * while its updated_at is still the one the begin answered. Every write
+ * clears again after it writes, and a clear moves updated_at (the
+ * sre_updated_at trigger): a write that lands after any read of the
+ * calculation is followed by a clear after that read, so the calculation is
+ * refused, or, when it saved first, its run is left stale until it is
+ * calculated again. And while the save runs the run has rows without a
+ * calculation, which approval refuses: a draft approved from draft (the MCP
+ * tools) is approved before the save begins, which then refuses, or after
+ * its last row is written, never in between.
  *
  * The function does NOT advance the salary_runs status. That's the route's
  * responsibility: the dashboard leaves the run in `draft` (an explicit
@@ -1033,8 +1039,8 @@ export async function runSalaryCalculation(
   const monthlyLineAmounts: Array<{ salaryRunEmployeeId: string; amount: number }> = []
   const derivedLineRows: Array<Record<string, unknown>> = []
   const lineFlagFixes: Array<{ id: string; itemType: SalaryLineItemType }> = []
-  // readAt: the row's updated_at as step 0 read it, which the write holds to (9e).
-  const rosterWrites: Array<{ id: string; readAt: string; columns: Record<string, unknown> }> = []
+  // Each row's save holds to its updated_at as the save began (9-, 9e).
+  const rosterWrites: Array<{ id: string; columns: Record<string, unknown> }> = []
 
   // 8. Per-employee calculation: in memory, no reads and no writes.
   for (const sre of roster) {
@@ -1951,7 +1957,7 @@ export async function runSalaryCalculation(
       ytd_tax: roundOre((ytdByEmployee.get(sre.employee_id)?.tax || 0) + effectiveTax),
       ytd_net: ytdByEmployee.get(sre.employee_id)?.net === null ? null : roundOre((ytdByEmployee.get(sre.employee_id)?.net ?? 0) + effectiveNet),
     }
-    rosterWrites.push({ id: sre.id, readAt: sre.updated_at, columns: rosterColumns })
+    rosterWrites.push({ id: sre.id, columns: rosterColumns })
 
     // 8h. The engine's own 'semesterersattning' line item (derived on every
     //     calculate). Replaced by provenance, not by item_type: a
@@ -2050,27 +2056,30 @@ export async function runSalaryCalculation(
     }
   }
 
-  // 9-. Before the first write, the roster rows are still as step 0 read
-  //     them. One that moved since (an input write's clear, or another
-  //     calculation of the run that saved first) refuses this calculation
-  //     before it writes anything: the clear has left the run stale, or the
-  //     other calculation's figures stand. What lands after this check meets
-  //     the save itself (9e).
-  const { data: rosterNow, error: rosterNowError } = await supabase
-    .from('salary_run_employees')
-    .select('id, updated_at')
-    .eq('salary_run_id', id)
-    .eq('company_id', companyId)
-  if (rosterNowError) {
-    return { ok: false, code: 'DATABASE_ERROR', details: rosterNowError }
+  // 9-. The save begins (begin_salary_run_save): in one statement, while the
+  //     run is still a draft and every roster row is still as step 0 read
+  //     it, every row's calculation is cleared. A row that moved since (an
+  //     input write's clear, or another calculation of the run that saved
+  //     first), a row added or removed, or a run that left draft (approved
+  //     from draft meanwhile) refuses this calculation before it writes
+  //     anything: the clear has left the run stale, the other calculation's
+  //     figures stand, or the approved run keeps what it was approved with.
+  //     From here until the last row is saved (9e) the run has rows without
+  //     a calculation, which approval refuses: no approval lands in the
+  //     middle of these writes. Each row's save holds to the updated_at this
+  //     step answers, so what lands after it meets the save itself (9e).
+  const { data: begun, error: beginError } = await supabase.rpc('begin_salary_run_save', {
+    p_company_id: companyId,
+    p_salary_run_id: id,
+    p_roster: runEmployees.map((sre) => ({ id: sre.id, updated_at: sre.updated_at })),
+  })
+  if (beginError) {
+    return { ok: false, code: 'DATABASE_ERROR', details: beginError }
   }
-  const readAtById = new Map(runEmployees.map((sre) => [sre.id as string, sre.updated_at as string]))
-  const rosterMoved =
-    (rosterNow ?? []).length !== readAtById.size ||
-    ((rosterNow ?? []) as Array<{ id: string; updated_at: string }>).some((row) => readAtById.get(row.id) !== row.updated_at)
-  if (rosterMoved) {
+  if (begun == null) {
     return { ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' }
   }
+  const savedAtById = new Map((begun as Array<{ id: string; updated_at: string }>).map((row) => [row.id, row.updated_at]))
 
   // 9. Write what the loop derived. Every employee was priced without a
   //    refusal, so from here the writes are the whole calculation: a handful
@@ -2199,31 +2208,9 @@ export async function runSalaryCalculation(
     }
   }
 
-  // 9e. Roster rows: one update each, carrying only the columns 8g
-  //     computed. Not an upsert: its insert half needs every NOT NULL
-  //     column (employment_degree, monthly_salary) and its update half
-  //     would then write back the values read at the start over an edit
-  //     made since. Each update holds to the row's updated_at as step 0 read
-  //     it. A write to an input clears the calculation before and after it
-  //     writes (invalidate-calculation.ts), and a clear moves updated_at (the
-  //     sre_updated_at trigger), so a row cleared, edited or removed after
-  //     the read matches nothing and the calculation is refused. Ten at a
-  //     time; the first failure in roster order is reported and no further
-  //     batch starts.
-  for (let offset = 0; offset < rosterWrites.length; offset += ROSTER_WRITE_CONCURRENCY) {
-    const batch = rosterWrites.slice(offset, offset + ROSTER_WRITE_CONCURRENCY)
-    const results = await Promise.all(batch.map((write) => writeRosterRowAsRead(supabase, companyId, write)))
-    const rosterError = results.find((r) => r.error)?.error
-    if (rosterError) {
-      return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: rosterError })
-    }
-    if (results.some((r) => !r.data)) {
-      return stopWriting({ ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' })
-    }
-  }
-
-  // 10. Update run totals + freeze the calculation_params snapshot. The
-  //     company's calculation conventions ride along under
+  // 10. Update run totals + freeze the calculation_params snapshot, before
+  //     the roster rows (9e) so the run is whole when its rows read
+  //     calculated. The company's calculation conventions ride along under
   //     salary_calculation_policy so the run keeps the conventions it was
   //     calculated with when the company changes them later.
   const { data: updatedRun, error: updateError } = await supabase
@@ -2261,6 +2248,35 @@ export async function runSalaryCalculation(
 
   if (updateError) {
     return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: updateError })
+  }
+
+  // 9e. Roster rows, last: one update each, carrying only the columns 8g
+  //     computed. Not an upsert: its insert half needs every NOT NULL
+  //     column (employment_degree, monthly_salary) and its update half
+  //     would then write back the values read at the start over an edit
+  //     made since. Each update holds to the row's updated_at as the save
+  //     began (9-). A write to an input clears the calculation before and
+  //     after it writes (invalidate-calculation.ts), and a clear moves
+  //     updated_at (the sre_updated_at trigger), so a row cleared, edited or
+  //     removed since matches nothing and the calculation is refused. Ten at
+  //     a time; the first failure in roster order is reported and no further
+  //     batch starts. Last, so the run reads calculated, and can be
+  //     approved, only once every other write of this calculation is in.
+  if (rosterWrites.some((write) => !savedAtById.has(write.id))) {
+    return stopWriting({ ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' })
+  }
+  for (let offset = 0; offset < rosterWrites.length; offset += ROSTER_WRITE_CONCURRENCY) {
+    const batch = rosterWrites.slice(offset, offset + ROSTER_WRITE_CONCURRENCY)
+    const results = await Promise.all(
+      batch.map((write) => writeRosterRowAsRead(supabase, companyId, { ...write, readAt: savedAtById.get(write.id)! })),
+    )
+    const rosterError = results.find((r) => r.error)?.error
+    if (rosterError) {
+      return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: rosterError })
+    }
+    if (results.some((r) => !r.data)) {
+      return stopWriting({ ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' })
+    }
   }
 
   // 11. Warnings: non-blocking annotations the caller should surface.
@@ -2408,9 +2424,9 @@ export async function runSalaryCalculation(
 }
 
 /**
- * Step 9e's write of one roster row, held to the row as the calculation read
- * it: the update matches only while the row's updated_at is still `readAt`.
- * No row back means the row was cleared, edited or removed since the read.
+ * Step 9e's write of one roster row, held to the row as the save began: the
+ * update matches only while the row's updated_at is still `readAt`. No row
+ * back means the row was cleared, edited or removed since.
  */
 export function writeRosterRowAsRead(
   supabase: SupabaseClient,

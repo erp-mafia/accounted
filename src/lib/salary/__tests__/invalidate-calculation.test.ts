@@ -260,14 +260,15 @@ describe('a write that lands while the run is being calculated', () => {
     expect(stateOf(db, RUN)).toBe('current')
   })
 
-  it.each(DOORS)('%s: after every read, before the first write, the calculation is refused and the run stays stale', async (_name, write) => {
+  it.each(DOORS)('%s: after every read, before the first write, the calculation is refused and the run stays stale', async (_name, write, expected) => {
     const { db, result, written } = await racedCalculation(write, beforeTheFirstWrite)
 
     expect(written).toMatchObject({ ok: true })
     expect(result).toEqual({ ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' })
     expect(stateOf(db, RUN)).toBe('stale')
-    // The refused calculation clears the run as a whole.
-    expect(staleEmployees(db, RUN)).toEqual(rosterOf(db, RUN).map((row) => row.employee_id).sort())
+    // Refused as its save begins, in the one statement that would have
+    // started it: nothing of it is written, and the door's clear stands.
+    expect(staleEmployees(db, RUN)).toEqual(expected)
 
     // Beräkna om: calculated again, the run reads the write and is current.
     expect(await calculateIn(db)()).toMatchObject({ ok: true })
@@ -467,6 +468,88 @@ describe('a write that lands while the run is being approved', () => {
   }, 30_000)
 })
 
+// The other half: a write that found the run before approval in an earlier
+// request, and lands after the approval committed. An approved run keeps
+// what it was approved with: no clear, line, roster change or calculation
+// may land on it afterwards.
+describe('a write that found the run before approval and lands after it', () => {
+  const approvalArgs = { companyId: C, userId: 'u', salaryRunId: RUN, log: createLogger('test') }
+  /** Another session approves the draft (the MCP approve tool, the book tool's walk). */
+  const approveFromDraft = (db: Db) =>
+    approveReviewedSalaryRun(db.supabase, approvalArgs, { fromDraft: true, columns: 'id, status, approved_at' })
+
+  /** The run's rows and payslip lines as they are: what an approved run keeps. */
+  const runAsItIs = (db: Db) => {
+    const rows = rosterOf(db, RUN)
+    const ids = new Set(rows.map((row) => row.id))
+    return { rows, lines: db.rows('salary_line_items').filter((line) => ids.has(line.salary_run_employee_id)) }
+  }
+  const statusOf = (db: Db) => db.rows('salary_runs').find((run) => run.id === RUN)?.status
+
+  /**
+   * `work` against the seeded draft, with the approval landing whole just
+   * before work's statement number `at` (1 is its first; a predicate picks
+   * the statement instead). Returns the run as the approval left it.
+   */
+  async function approvedDuring<T>(work: (db: Db) => Promise<T>, at: number | ((statement: { op: string }) => boolean)) {
+    let statements = 0
+    let landed: Promise<void> | null = null
+    let approval: { ok: boolean } | null = null
+    let approved: ReturnType<typeof runAsItIs> | null = null
+    const db: Db = createPayrollFakeDb(seed(), {
+      beforeStatement: (statement) => {
+        if (landed) return
+        statements += 1
+        if (typeof at === 'number' ? statements !== at : !at(statement)) return
+        landed = approveFromDraft(db).then((result) => {
+          approval = result
+          approved = runAsItIs(db)
+        })
+        return landed
+      },
+    })
+    const result = await work(db)
+    return { db, result, approval: approval as { ok: boolean } | null, approved: approved as ReturnType<typeof runAsItIs> | null, statements }
+  }
+
+  beforeEach(() => {
+    clearTaxTableCache()
+    vi.stubGlobal('fetch', vi.fn(skatteverketFetch))
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  // The door read the run as a draft (its own check, or the clear's choice
+  // of runs before approval); the approval commits before the door's first
+  // write: the clear, then the door's own write, then the clear again.
+  it.each(DOORS)('%s, approved from draft just before its first write: the approved run is left as approved', async (_name, write) => {
+    const { db, approval, approved } = await approvedDuring(write, ({ op }) => op !== 'select')
+
+    expect(approval).toMatchObject({ ok: true })
+    expect(statusOf(db)).toBe('approved')
+    expect(runAsItIs(db)).toEqual(approved)
+  })
+
+  // A calculation checks that the run is a draft long before it writes.
+  // Wherever the approval lands, the run is either approved as the approval
+  // checked it, with nothing of the calculation written after, or not
+  // approved at all and calculated.
+  it('a calculation approved from draft at any of its statements: never written over the approval', async () => {
+    const { statements } = await approvedDuring((db) => calculateIn(db)(), () => false)
+    expect(statements).toBeGreaterThan(10)
+    for (let at = 1; at <= statements; at += 1) {
+      const { db, result, approval, approved } = await approvedDuring((raced) => calculateIn(raced)(), at)
+      if (statusOf(db) === 'approved') {
+        expect(approval, `approved before statement ${at}`).toMatchObject({ ok: true })
+        expect(runAsItIs(db), `approved before statement ${at}`).toEqual(approved)
+      } else {
+        expect(approval, `refused before statement ${at}`).toMatchObject({ ok: false })
+        expect(result, `refused before statement ${at}`).toMatchObject({ ok: true })
+        expect(stateOf(db, RUN), `refused before statement ${at}`).toBe('current')
+      }
+    }
+  }, 60_000)
+})
+
 describe('what does not touch the calculation', () => {
   it('a dry run leaves the run current', async () => {
     const db = fresh()
@@ -643,6 +726,38 @@ describe('the inputs, read from the code', () => {
       doors.filter((file) => !NOT_A_DOOR.has(file) && !readFileSync(file, 'utf8').includes('invalidateRunCalculation')),
     ).toEqual([])
   }, 30_000) // reads all of src: a shared runner's disk took more than the default 5 s
+
+  it("every write to a run's roster rows or payslip lines holds to the run being before approval", () => {
+    // Writers that write past review on purpose, or hold another way.
+    const NOT_HELD = new Set([
+      'src/lib/salary/run-calculation.ts', // begin_salary_run_save holds the whole save
+      'src/lib/salary/create-run.ts', // a new run
+      'src/lib/salary/correct-run.ts', // a new correction run
+      'src/lib/salary/book-run.ts', // the booking of a paid run
+      'src/lib/salary/ytd.ts', // the approval's and the booking's YTD refresh
+      'src/lib/salary/payslips/vacation-balance-snapshot.ts', // the approval's and the booking's snapshot
+      'src/app/api/sandbox/seed/route.ts', // a seed writes whole runs
+    ])
+    const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', 'src'], { encoding: 'utf8' })
+      .split('\n')
+      .filter((file) => /\.tsx?$/.test(file) && !file.includes('__tests__') && !NOT_HELD.has(file))
+    const write = /from\('(?:salary_line_items|salary_run_employees)'\)\s*\.(?:insert|update|upsert|delete)\(/g
+    const unheld: string[] = []
+    let writes = 0
+    for (const file of files) {
+      const source = readFileSync(file, 'utf8')
+      for (const match of source.matchAll(write)) {
+        writes += 1
+        // The hold wraps the statement it holds: whileRunOpen( or onlyOpenRuns( just before it.
+        const before = source.slice(Math.max(0, match.index - 120), match.index)
+        if (!/(?:whileRunOpen|onlyOpenRuns)\(supabase\.$/.test(before.replace(/\s+/g, ''))) {
+          unheld.push(`${file}:${source.slice(0, match.index).split('\n').length}`)
+        }
+      }
+    }
+    expect(writes).toBeGreaterThan(15)
+    expect(unheld).toEqual([])
+  }, 30_000)
 
   it('every door clears again after its write', () => {
     const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', 'src'], { encoding: 'utf8' })
