@@ -36,12 +36,12 @@
  *     written together with the verifikat text the rättelse corrects. Both
  *     commit or neither does, so the invoice and its verifikat never name two
  *     suppliers. A write that comes later waits for the lock and then meets
- *     the invoice on the new supplier: a payment file, a settlement or a
- *     Bokför worked out for the old supplier is refused by its own write
+ *     the invoice on the new supplier: a payment file, a settlement, a Bokför
+ *     or a credit worked out for the old supplier is refused by its own write
  *     (create_supplier_payment_batch, settle-supplier-payment.ts,
- *     book-supplier-bank-match.ts, book-service.ts). An approval or the bank
- *     tick names no supplier and lands on the new one: what the person saw
- *     is not known here;
+ *     book-supplier-bank-match.ts, book-service.ts, credit.ts). An approval or
+ *     the bank tick names no supplier and lands on the new one: what the
+ *     person saw is not known here;
  *   - the payee check needs no write: what holds a payment back is derived
  *     from the invoice, the card and the decisions every time it is read
  *     (lib/payments/payee-alerts.ts), so the account the invoice states is
@@ -412,7 +412,9 @@ function moveFailure(
   if (error.code === '40P01' || error.code === '40001') {
     return { ok: false, code: 'SI_CHANGE_SUPPLIER_CONFLICT', details: { reason: 'race' } }
   }
-  if (entryId && (error.code === 'P0001' || error.code === 'PT409')) {
+  // The rättelse's own refusals: its rules (P0001, PT409) and a verifikat an
+  // unfinished SIE import holds (55000), answered as the rättelse answers them.
+  if (entryId && (error.code === 'P0001' || error.code === 'PT409' || error.code === '55000')) {
     return lockedOrRefused(rattelseRpcFailure(ctx, 'change_supplier_invoice_supplier', entryId, error))
   }
   if (error.code === '42501') return { ok: false, code: 'FORBIDDEN' }

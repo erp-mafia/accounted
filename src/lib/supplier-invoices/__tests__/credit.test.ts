@@ -365,6 +365,28 @@ describe('creditSupplierInvoice: plain Kreditera', () => {
     expect(cancelSchedulesMock).not.toHaveBeenCalled()
   })
 
+  it('takes its own verifikat back when the original moved to another supplier meanwhile: the credit note named the old one', async () => {
+    happyTables()
+    setTable('supplier_invoices', [
+      { data: original },
+      { data: creditNoteRow },
+      { data: null }, // link the verifikat to the credit note
+      { data: null }, // the flip, held on the supplier the credit note names, matches nothing
+      { data: { supplier_id: 'supplier-2' } }, // where the original stands now
+      { data: null }, // the credit note rolled back
+    ])
+    const outcome = await creditSupplierInvoice(ctx(), ORIGINAL_ID, {}, { emit })
+    expect(outcome).toMatchObject({
+      ok: false,
+      code: 'SI_SUPPLIER_CHANGED',
+      details: { supplier_id: 'supplier-2', planned_supplier_id: 'supplier-1' },
+    })
+    expect(findCalls('supplier_invoices', 'eq')).toContainEqual(['supplier_id', 'supplier-1'])
+    expect(reverseEntryMock).toHaveBeenCalledWith(expect.anything(), 'company-1', 'user-1', 'je-credit', '2026-09-27')
+    expect(cancelSchedulesMock).not.toHaveBeenCalled()
+    expect(emit).not.toHaveBeenCalled()
+  })
+
   it('writes nothing on a dry run and says whether a verifikat would post', async () => {
     happyTables()
     const outcome = await creditSupplierInvoice(ctx(), ORIGINAL_ID, {}, { dryRun: true, emit })

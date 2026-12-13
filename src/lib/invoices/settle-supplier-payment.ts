@@ -48,7 +48,7 @@ import {
   planRegistrationBeforeSettlement,
   type RegistrationFirstPlan,
 } from '@/lib/supplier-invoices/registration-first'
-import { supplierMovedFrom } from '@/lib/supplier-invoices/moved-supplier'
+import { supplierMovedFrom } from '@/lib/bookkeeping/supplier-invoice-moved'
 import type { CreateJournalEntryInput, CreateJournalEntryLineInput, Supplier, SupplierInvoice, SupplierInvoiceItem } from '@/types'
 
 /**

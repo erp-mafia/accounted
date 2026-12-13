@@ -1,13 +1,14 @@
 /**
  * A booking worked out for the supplier an invoice had, landing after Byt
- * leverantör moved it (change-supplier.ts). The settlements and Bokför state
- * the supplier they read in the compare-and-set of their final invoice write
- * (settle-supplier-payment.ts, book-supplier-bank-match.ts, book-service.ts),
- * as the payment file states it to create_supplier_payment_batch: the
- * verifikat they posted names that supplier as the motpart (BFL 5 kap 7 §),
- * so it never lands on the invoice once it stands on another. The move locks
- * the invoice and refuses one that is paid or booked since its checks, so a
- * booking that lands first stops the move instead.
+ * leverantör moved it (lib/supplier-invoices/change-supplier.ts). The
+ * settlements, Bokför and the credit state the supplier they read in the
+ * compare-and-set of their final invoice write (settle-supplier-payment.ts,
+ * book-supplier-bank-match.ts, book-service.ts, credit.ts), as the payment
+ * file states it to create_supplier_payment_batch: the verifikat they posted
+ * names that supplier as the motpart (BFL 5 kap 7 §), so it never lands on
+ * the invoice once it stands on another. The move locks the invoice and
+ * refuses one that is paid, booked or credited since its checks, so a booking
+ * that lands first stops the move instead.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 

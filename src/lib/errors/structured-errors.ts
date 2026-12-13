@@ -8940,14 +8940,15 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
     message_sv: 'Fakturan ändrades medan leverantören byttes. Ladda om fakturan och försök igen.',
     message_en: 'The invoice changed while the supplier was being changed (a payment, an attest or a booking landed). Read it again and retry.',
   },
-  // A payment or a registration worked out for the supplier an invoice had,
-  // after Byt leverantör moved it (lib/supplier-invoices/moved-supplier.ts).
+  // A payment, a registration or a credit worked out for the supplier an
+  // invoice had, after Byt leverantör moved it
+  // (lib/bookkeeping/supplier-invoice-moved.ts).
   SI_SUPPLIER_CHANGED: {
     httpStatus: 409,
     message_sv:
-      'Fakturan bytte leverantör medan den bokades. Inget registrerades på fakturan och verifikationen makulerades. Ladda om fakturan och försök igen.',
+      'Fakturan bytte leverantör medan den bokades. Det som bokades för den tidigare leverantören togs tillbaka och står inte på fakturan. Ladda om fakturan och försök igen.',
     message_en:
-      'The invoice moved to another supplier while this booking was being made (details.supplier_id: the supplier it stands on now; details.planned_supplier_id: the one the booking named). Nothing is recorded on the invoice and its verifikat is cancelled. Read the invoice again and retry.',
+      'The invoice moved to another supplier while this booking was being made (details.supplier_id: the supplier it stands on now; details.planned_supplier_id: the one the booking named). What this request booked for the old supplier is taken back, its verifikat cancelled (reversed for a credit), and is not on the invoice. A registration it booked first stands and names the supplier the invoice stands on (details.registration_journal_entry_id). Read the invoice again and retry.',
   },
   // The credit released the invoice's underlag and it was registered again
   // (lib/supplier-invoices/released-underlag.ts): undone, the credit would

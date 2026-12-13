@@ -100,6 +100,7 @@ AS $function$
 DECLARE
   v_invoice    record;
   v_card       record;
+  v_from_type  text;
   v_entry      record;
   v_batch_id   uuid;
   v_order_id   uuid;
@@ -218,22 +219,25 @@ BEGIN
 
   -- c. The new supplier: a live card of this company. Both cards of the kind
   --    the checks compared (p_expected from_supplier_type, to_supplier_type):
-  --    the kind decides how the moms is booked.
+  --    the kind decides how the moms is booked. Both held until the move
+  --    commits, so neither changes kind or goes away in between.
   SELECT s.supplier_type, s.archived_at
     INTO v_card
     FROM public.suppliers s
-   WHERE s.id = p_to_supplier_id AND s.company_id = p_company_id;
+   WHERE s.id = p_to_supplier_id AND s.company_id = p_company_id
+     FOR SHARE;
   IF NOT FOUND OR v_card.archived_at IS NOT NULL THEN
     RETURN jsonb_build_object('ok', false, 'code', 'SUPPLIER_NOT_FOUND',
                               'details', jsonb_build_object('supplier_id', p_to_supplier_id));
   END IF;
-  IF v_card.supplier_type IS DISTINCT FROM (p_expected ->> 'to_supplier_type')
-     OR NOT EXISTS (
-       SELECT 1 FROM public.suppliers s
-        WHERE s.id = p_from_supplier_id
-          AND s.company_id = p_company_id
-          AND s.supplier_type IS NOT DISTINCT FROM (p_expected ->> 'from_supplier_type')
-     )
+  SELECT s.supplier_type
+    INTO v_from_type
+    FROM public.suppliers s
+   WHERE s.id = p_from_supplier_id AND s.company_id = p_company_id
+     FOR SHARE;
+  IF NOT FOUND
+     OR v_from_type IS DISTINCT FROM (p_expected ->> 'from_supplier_type')
+     OR v_card.supplier_type IS DISTINCT FROM (p_expected ->> 'to_supplier_type')
   THEN
     RETURN jsonb_build_object('ok', false, 'code', 'SI_CHANGE_SUPPLIER_CONFLICT',
                               'details', jsonb_build_object('reason', 'supplier_kind'));

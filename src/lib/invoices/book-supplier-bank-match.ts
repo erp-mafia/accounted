@@ -99,7 +99,7 @@ import {
   bookRegistrationBeforeSettlement,
   planRegistrationBeforeSettlement,
 } from '@/lib/supplier-invoices/registration-first'
-import { supplierMovedFrom } from '@/lib/supplier-invoices/moved-supplier'
+import { supplierMovedFrom } from '@/lib/bookkeeping/supplier-invoice-moved'
 import { checkAccountingMethod } from '@/lib/company/accounting-method'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
@@ -685,7 +685,16 @@ export async function bookSupplierBankMatch(
     const movedTo = await supplierMovedFrom(supabase, companyId, supplierInvoiceId, invoice.supplier_id)
     if (movedTo) {
       await unwind('Automatiskt makulerad: fakturan bytte leverantör medan betalningen bokades', { invoice: false })
-      return { ok: false, code: 'SI_SUPPLIER_CHANGED', details: { supplier_id: movedTo, planned_supplier_id: invoice.supplier_id } }
+      return {
+        ok: false,
+        code: 'SI_SUPPLIER_CHANGED',
+        details: {
+          supplier_id: movedTo,
+          planned_supplier_id: invoice.supplier_id,
+          // A registration this match booked first stands: the move found it booked.
+          ...(registration.bookedHere ? { registration_journal_entry_id: registration.journalEntryId } : {}),
+        },
+      }
     }
     await unwind('Automatiskt makulerad: dubblettbokning förhindrad av samtidighetsskydd', { invoice: false })
     return { ok: false, code: 'MATCH_SI_NOT_OPEN' }

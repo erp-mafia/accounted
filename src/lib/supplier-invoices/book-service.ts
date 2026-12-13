@@ -51,7 +51,7 @@ import {
 } from '@/lib/bookkeeping/supplier-invoice-entries'
 import { anchorSupplierInvoiceDocument } from '@/lib/core/documents/supplier-invoice-underlag'
 import { findStandingRegistration } from '@/lib/supplier-invoices/standing-registration'
-import { supplierMovedFrom } from '@/lib/supplier-invoices/moved-supplier'
+import { supplierMovedFrom } from '@/lib/bookkeeping/supplier-invoice-moved'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import type { SupplierInvoice, SupplierInvoiceItem } from '@/types'
