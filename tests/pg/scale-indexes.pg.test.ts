@@ -15,42 +15,117 @@ import { getClient, getPool } from './setup'
  * (SQL functions and prepared statements never see the parameter values).
  * That proof is what this file checks: the statement is planned the way it
  * runs in production, with sequential scans, bitmap scans and sorts priced
- * out, and the plan must name the index. The tables are nearly empty here, so
- * nothing is said about speed: the before and after plans from production
- * are in the migrations.
+ * out, and the plan must name the index, or, for a company's rows, read them
+ * through an index that starts with company_id.
+ *
+ * A statement is planned on a copy of its table (statementPlan): the same
+ * columns and indexes, never analyzed, which the planner sizes at ten pages.
+ * On the table itself the plan turns on what the files before this one left
+ * there: once autovacuum has counted a table empty, or at one row, every index
+ * scan that returns the rows a statement asks for costs the same, and the
+ * planner keeps the newest index.
+ * A function's statements name their table and are planned on it, so those
+ * cases accept each index the planner may take there. Nothing is said about
+ * speed: the before and after plans from production are in the migrations.
  */
 
 interface PlanNode {
   'Node Type': string
+  'Relation Name'?: string
   'Index Name'?: string
+  'Index Cond'?: string
   Plans?: PlanNode[]
 }
 
 /** Priced out so the plan shows what an index can do for the statement, not what is cheapest on an empty table. */
 const PLANNER_SETTINGS = ['enable_seqscan = off', 'enable_bitmapscan = off', 'enable_sort = off']
 
-function indexNames(node: PlanNode): string[] {
-  return [...(node['Index Name'] ? [node['Index Name']] : []), ...(node.Plans ?? []).flatMap(indexNames)]
+/** Every node of a plan, the root first. */
+function planNodes(node: PlanNode): PlanNode[] {
+  return [node, ...(node.Plans ?? []).flatMap(planNodes)]
 }
 
-/** The indexes in the generic plan of one statement, planned as a prepared statement with its parameters unknown. */
-async function statementIndexes(sql: string, paramTypes: string[], args: string[]): Promise<string[]> {
+function indexNames(node: PlanNode): string[] {
+  return planNodes(node).flatMap((each) => (each['Index Name'] ? [each['Index Name']] : []))
+}
+
+/**
+ * The generic plan of one statement, planned as a prepared statement with its
+ * parameters unknown, on a copy of each table it names: the same columns, and
+ * the same indexes under the same names and in the same order, made in pg_temp
+ * and dropped with the transaction. The copy has never been analyzed, so the
+ * planner sizes it at ten pages, whatever the files before this one and
+ * autovacuum left in the table itself.
+ */
+async function statementPlan(sql: string, paramTypes: string[], args: string[]): Promise<PlanNode> {
   const client = await getClient()
   try {
     await client.query('BEGIN')
+    let statement = sql
+    for (const table of new Set([...sql.matchAll(/\bpublic\.(\w+)/g)].map((match) => match[1]))) {
+      await client.query(`CREATE TEMP TABLE ${table} (LIKE public.${table})`)
+      const { rows } = await client.query<{ definition: string }>(
+        `SELECT pg_get_indexdef(indexrelid) AS definition FROM pg_index
+          WHERE indrelid = $1::regclass AND indisvalid AND indisready AND indislive
+          ORDER BY indexrelid`,
+        [`public.${table}`],
+      )
+      for (const { definition } of rows) {
+        const copy = definition.replace(` ON public.${table} USING `, ` ON pg_temp.${table} USING `)
+        if (copy === definition) throw new Error(`not an index of public.${table}: ${definition}`)
+        await client.query(copy)
+      }
+      statement = statement.replace(new RegExp(`\\bpublic\\.${table}\\b`, 'g'), `pg_temp.${table}`)
+    }
     for (const setting of PLANNER_SETTINGS) await client.query(`SET LOCAL ${setting}`)
     await client.query('SET LOCAL plan_cache_mode = force_generic_plan')
-    await client.query(`PREPARE scale_index_probe${paramTypes.length ? ` (${paramTypes.join(', ')})` : ''} AS ${sql}`)
+    await client.query(`PREPARE scale_index_probe${paramTypes.length ? ` (${paramTypes.join(', ')})` : ''} AS ${statement}`)
     const { rows } = await client.query<{ 'QUERY PLAN': Array<{ Plan: PlanNode }> }>(
       `EXPLAIN (FORMAT JSON) EXECUTE scale_index_probe${args.length ? ` (${args.join(', ')})` : ''}`,
     )
-    return indexNames(rows[0]['QUERY PLAN'][0].Plan)
+    return rows[0]['QUERY PLAN'][0].Plan
   } finally {
     await client.query('ROLLBACK').catch(() => {})
     // A prepared statement outlives the transaction and the pool reuses the connection.
     await client.query('DEALLOCATE scale_index_probe').catch(() => {})
     client.release()
   }
+}
+
+/** The indexes in the generic plan of one statement (statementPlan). */
+async function statementIndexes(sql: string, paramTypes: string[], args: string[]): Promise<string[]> {
+  return indexNames(await statementPlan(sql, paramTypes, args))
+}
+
+/** The first key column of a public index; the copies statementPlan plans on carry the names of the indexes they copy. */
+async function leadingColumn(index: string): Promise<string | null> {
+  const { rows } = await getPool().query<{ column: string }>(
+    `SELECT a.attname AS column FROM pg_index i
+       JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+      WHERE i.indexrelid = to_regclass(format('public.%I', $1::text))`,
+    [index],
+  )
+  return rows[0]?.column ?? null
+}
+
+/**
+ * How a statement reads `table`: each scan of it in the generic plan
+ * (statementPlan), with the index it walks and that index's first key column,
+ * and the plan's sorts.
+ */
+async function tableRead(sql: string, paramTypes: string[], args: string[], table: string) {
+  const nodes = planNodes(await statementPlan(sql, paramTypes, args))
+  const scans = await Promise.all(
+    nodes
+      .filter((node) => node['Relation Name'] === table)
+      .map(async (node) => ({
+        type: node['Node Type'],
+        index: node['Index Name'] ?? null,
+        leading: node['Index Name'] ? await leadingColumn(node['Index Name']) : null,
+        cond: node['Index Cond'] ?? null,
+      })),
+  )
+  return { scans, sorts: nodes.map((node) => node['Node Type']).filter((type) => type.endsWith('Sort')) }
 }
 
 /**
@@ -143,33 +218,56 @@ describe('document_attachments: lookups and cron scans', () => {
 })
 
 describe("a company's rows by company", () => {
+  // 20261112214703: none of these tables had an index that starts with company_id, so each read walked every
+  // company's rows. What has to hold is that the read is bounded by the company: one index scan, on an index whose
+  // first column is company_id, with company_id = $1 in its Index Cond, and an ORDER BY served by the index, so
+  // nothing sorts. The Index Cond alone does not show it: an index that holds company_id further in checks it there
+  // too, on its way through every company's entries.
+  const byCompany = {
+    scans: [
+      expect.objectContaining({
+        type: expect.stringMatching(/^Index (Only )?Scan$/),
+        leading: 'company_id',
+        cond: expect.stringContaining('(company_id = $1)'),
+      }),
+    ],
+    sorts: [],
+  }
+
   it("locks a company's bank connections in id order", async () => {
     // lock_cash_account_booking_state() and guard_bank_booking_context(), on every bank row booked.
-    const locked = await statementIndexes(
+    // idx_bank_connections_company_id (company_id, id) serves it. bank_connections_id_company_id_key (id, company_id,
+    // 20261211063030) returns the rows in id order too, with company_id = $1 as its Index Cond, by walking every
+    // company's entries.
+    const read = await tableRead(
       `SELECT 1 FROM public.bank_connections WHERE company_id = $1 ORDER BY id FOR SHARE`,
       ['uuid'],
       [NO_ONE],
+      'bank_connections',
     )
-    expect(locked).toContain('idx_bank_connections_company_id')
+    expect(read).toEqual(byCompany)
   })
 
   it("reads a company's mapping rules by priority", async () => {
-    // lib/transactions/propose.ts, on every booking proposal.
-    const indexes = await statementIndexes(
+    // lib/transactions/propose.ts, on every booking proposal. idx_mapping_rules_priority returns every company's rules
+    // in priority order.
+    const read = await tableRead(
       `SELECT * FROM public.mapping_rules WHERE company_id = $1 AND is_active = $2 ORDER BY priority DESC`,
       ['uuid', 'boolean'],
       [NO_ONE, 'true'],
+      'mapping_rules',
     )
-    expect(indexes).toContain('idx_mapping_rules_company_priority')
+    expect(read).toEqual(byCompany)
   })
 
   it("reads a company's supplier payments from a date", async () => {
-    const indexes = await statementIndexes(
+    const read = await tableRead(
       `SELECT supplier_invoice_id, transaction_id FROM public.supplier_invoice_payments WHERE company_id = $1 AND payment_date >= $2`,
       ['uuid', 'date'],
       [NO_ONE, `'2026-01-01'::date`],
+      'supplier_invoice_payments',
     )
-    expect(indexes).toContain('idx_supplier_invoice_payments_company_date')
+    expect(read).toEqual(byCompany)
   })
 })
 
