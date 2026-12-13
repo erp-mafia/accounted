@@ -807,13 +807,19 @@ export const BANK_ROWS_MISSING_HINT =
  * period read as "the bank has no rows" while the verifikat's own bank rows
  * were among the ignored ones, and importing the statement again does not
  * clear the gate. A row is linked only once it is restored: the match itself
- * refuses an ignored row (TRANSACTION_IGNORED). Exported so the test can pin
- * the contract.
+ * refuses an ignored row (TRANSACTION_IGNORED). Verifikat dated before the
+ * bank's first row sit in bucket "before_history", not "unmatched_ledger".
+ * An ignored row that has a linked twin with the same date and amount is a
+ * feed duplicate: restoring and linking it would hide a verifikat booked
+ * twice, so the hint says not to. Exported so the test can pin the contract.
  */
 export const IGNORED_BANK_ROWS_HINT =
   'Jämför först de ignorerade raderna (gnubok_list_reconciliation_items, bucket "ignored") med verifikaten utan ' +
-  'bankrad (bucket "unmatched_ledger"). Är en ignorerad rad bankraden till ett verifikat: återställ den med ' +
+  'bankrad (bucket "unmatched_ledger", och "before_history" för datum före bankens första rad). Är en ignorerad rad ' +
+  'bankraden till ett verifikat och har ingen kopplad bankrad (bucket "matched") samma datum och belopp: återställ den med ' +
   'gnubok_ignore_transaction (restore: true) och koppla den med gnubok_reconcile_match, ingenting bokförs på nytt. ' +
+  'Har en kopplad bankrad samma datum och belopp är den ignorerade raden en dubblett: återställ den inte, och ' +
+  'kontrollera om verifikatet är samma affärshändelse bokförd två gånger. ' +
   'Bara för datum där banken saknar rad: ' + BANK_ROWS_MISSING_HINT
 
 /**

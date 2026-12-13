@@ -331,12 +331,12 @@ describe('gnubok_vat_close_check: verifikat without bank rows', () => {
     // has no rows" and the hint sent the agent to import the statement
     // again. The verifikat's own bank rows were among the ignored ones.
     const blocker = await bankBlockerFor({
-      difference: -7491.71,
+      difference: -3150.4,
       unmatched_transaction_count: 0,
       unmatched_gl_line_count: 2,
       unexplained_difference: 0,
-      ignored_transaction_count: 15,
-      ignored_transaction_total: -26412.04,
+      ignored_transaction_count: 6,
+      ignored_transaction_total: -9870.25,
     })
 
     expect(blocker).toMatchObject({
@@ -347,10 +347,32 @@ describe('gnubok_vat_close_check: verifikat without bank rows', () => {
     })
     expect(blocker.message).not.toContain('banken har inga rader')
     expect(blocker.message).toContain('2 verifikat på 1930')
-    expect(blocker.message).toContain('15 ignorerade bankrader')
+    expect(blocker.message).toContain('6 ignorerade bankrader')
     expect(IGNORED_BANK_ROWS_HINT).toContain('bucket "ignored"')
+    expect(IGNORED_BANK_ROWS_HINT).toContain('"before_history"')
     expect(IGNORED_BANK_ROWS_HINT).toContain('gnubok_ignore_transaction (restore: true)')
     expect(IGNORED_BANK_ROWS_HINT).toContain('gnubok_reconcile_match')
+    // A feed duplicate of a linked row is not restored: linking it would hide
+    // a verifikat booked twice.
+    expect(IGNORED_BANK_ROWS_HINT).toContain('bucket "matched"')
+    expect(IGNORED_BANK_ROWS_HINT).toContain('återställ den inte')
+  })
+
+  it('names the ignored rows when the verifikat without a bank row predate the bank history', async () => {
+    const blocker = await bankBlockerFor({
+      difference: -1200,
+      unmatched_transaction_count: 0,
+      unmatched_gl_line_count: 0,
+      unexplained_difference: 0,
+      before_history_count: 3,
+      before_history_total: 0,
+      ignored_transaction_count: 4,
+      ignored_transaction_total: -1200,
+    })
+
+    expect(blocker.hint).toBe(IGNORED_BANK_ROWS_HINT)
+    expect(blocker.message).toContain('3 verifikat på 1930')
+    expect(blocker.message).toContain('4 ignorerade bankrader')
   })
 
   it('keeps "the bank has no rows" when no bank row in the period is ignored', async () => {
