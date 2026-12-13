@@ -56,6 +56,8 @@ export interface PayrollCycle {
   next_step: CycleStepKey | null
   /** What waits on the employer from the employees, and how many employees report themselves. */
   waiting: { absence_requests: number; worked_hours_reports: number; employees_with_login: number }
+  /** The day the month's run is created by itself (lib/salary/auto-run.ts), while it has none; else null. */
+  auto_run_date: string | null
 }
 
 /** A salary run as the cycle reads it. */
@@ -79,6 +81,8 @@ export interface CycleFacts {
   runs: readonly CycleRun[]
   waiting: PayrollCycle['waiting']
   taxSettings: { vat_registered: boolean; vat_taxable_base_over_40m: boolean }
+  /** company_settings.salary_auto_run_days_before: null when off. */
+  autoRunDaysBefore?: number | null
 }
 
 const STATUS_RANK: Record<string, number> = { draft: 0, review: 1, approved: 2, paid: 3, booked: 4 }
@@ -140,8 +144,9 @@ export function buildPayrollCycle(facts: CycleFacts): PayrollCycle {
     // Reports that wait are the employer's to decide; with none waiting the
     // month's absence and hours come from the employees who report themselves.
     inputs: reports > 0 ? 'you' : facts.waiting.employees_with_login > 0 ? 'employees' : 'you',
-    // A person presses Räkna on the run page; Accounted computes.
-    calculate: 'you',
+    // A person presses Räkna on the run page; Accounted computes. A month
+    // whose run is created by itself starts with Accounted.
+    calculate: !open && facts.autoRunDaysBefore ? 'accounted' : 'you',
     approve: 'you',
     pay: 'you',
     payslips: 'you',
@@ -169,6 +174,7 @@ export function buildPayrollCycle(facts: CycleFacts): PayrollCycle {
     steps,
     next_step: nextStep,
     waiting: facts.waiting,
+    auto_run_date: !open && facts.autoRunDaysBefore ? addDaysIso(paymentDate, -facts.autoRunDaysBefore) : null,
   }
 }
 
@@ -206,7 +212,9 @@ export async function loadPayrollCycle(
   const [settingsResult, runsResult, absence, hours, logins] = await Promise.all([
     supabase
       .from('company_settings')
-      .select('salary_pay_day, vat_registered, vat_taxable_base_over_40m')
+      // Every column: the automatic run's (migration 20261213201000) is read
+      // where it exists, so a database without it still answers the cycle.
+      .select('*')
       .eq('company_id', companyId)
       .maybeSingle(),
     supabase
@@ -242,7 +250,12 @@ export async function loadPayrollCycle(
   ])
   if (settingsResult.error) throw settingsResult.error
   if (runsResult.error) throw runsResult.error
-  const settings = settingsResult.data as { salary_pay_day: number | null; vat_registered: boolean | null; vat_taxable_base_over_40m: boolean | null } | null
+  const settings = settingsResult.data as {
+    salary_pay_day: number | null
+    vat_registered: boolean | null
+    vat_taxable_base_over_40m: boolean | null
+    salary_auto_run_days_before?: number | null
+  } | null
   const rows = (runsResult.data ?? []) as RunRow[]
 
   const runs: CycleRun[] = await Promise.all(
@@ -304,5 +317,6 @@ export async function loadPayrollCycle(
       vat_registered: settings?.vat_registered === true,
       vat_taxable_base_over_40m: settings?.vat_taxable_base_over_40m === true,
     },
+    autoRunDaysBefore: settings?.salary_auto_run_days_before ?? null,
   })
 }

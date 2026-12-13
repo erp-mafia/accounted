@@ -78,7 +78,7 @@ export function PayrollCycleSection({
         if (step.state === 'done' && cycle.waiting.employees_with_login > 0) return t('inputs_done_employees', { count: cycle.waiting.employees_with_login })
         return t('inputs_done')
       case 'calculate':
-        if (!cycle.run) return t('calculate_no_run')
+        if (!cycle.run) return cycle.auto_run_date ? t('calculate_auto', { date: formatDate(cycle.auto_run_date) }) : t('calculate_no_run')
         if (step.state === 'done') return t('calculate_done')
         return cycle.run.calculation === 'stale' ? t('calculate_stale') : t('calculate_open')
       case 'approve':

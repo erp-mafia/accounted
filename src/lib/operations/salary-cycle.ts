@@ -54,6 +54,7 @@ export const salaryCycleGet = defineOperation({
           ],
           next_step: 'inputs',
           waiting: { absence_requests: 2, worked_hours_reports: 0, employees_with_login: 5 },
+          auto_run_date: null,
         },
         meta: META,
       },
@@ -77,6 +78,10 @@ export const salaryCycleGet = defineOperation({
       worked_hours_reports: z.number().int(),
       employees_with_login: z.number().int(),
     }),
+    auto_run_date: z
+      .string()
+      .nullable()
+      .describe('The day the month\'s run is created by itself (the company setting salary_auto_run_days_before), while it has none; else null.'),
   }),
   errorCodes: ['VALIDATION_ERROR'],
   http: { method: 'GET', path: '/api/v1/companies/:companyId/salary/cycle' },

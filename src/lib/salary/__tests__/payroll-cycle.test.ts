@@ -99,6 +99,13 @@ describe('buildPayrollCycle', () => {
     expect(cycle.run).toBeNull()
   })
 
+  it('a month without a run says when it is created by itself, and that Accounted does it', () => {
+    const cycle = buildPayrollCycle(facts({ autoRunDaysBefore: 5 }))
+    expect(cycle.auto_run_date).toBe('2026-12-20')
+    expect(cycle.steps.find((s) => s.key === 'calculate')).toMatchObject({ actor: 'accounted' })
+    expect(buildPayrollCycle(facts({ runs: [run()], autoRunDaysBefore: 5 })).auto_run_date).toBeNull()
+  })
+
   it('takes the oldest month not finished first', () => {
     const cycle = buildPayrollCycle(facts({
       today: '2027-01-08',

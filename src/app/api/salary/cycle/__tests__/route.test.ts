@@ -25,6 +25,7 @@ const CYCLE = {
   steps: [],
   next_step: 'calculate',
   waiting: { absence_requests: 0, worked_hours_reports: 0, employees_with_login: 0 },
+  auto_run_date: null,
 }
 
 function get() {

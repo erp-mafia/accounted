@@ -4861,7 +4861,11 @@
     "vacation_year_agreement_confirm": "Företaget omfattas av ett kollektivavtal som tillåter ett annat semesterår (semesterlagen 2 a §), och jag ansvarar för att det stämmer.",
     "vacation_rule_label": "Standard semesterregel",
     "info_payroll_scope": "Lönemodulen hanterar löner till dina anställda: skatteavdrag, arbetsgivaravgifter, semesterlöneskuld och arbetsgivardeklaration (AGI). Driver du enskild firma tar du som ägare ut pengar via eget uttag (konto 2013), inte lön.",
-    "info_current_year": "<strong>Aktuellt år:</strong> 2026 (Arbetsgivaravgifter 31,42 %, prisbasbelopp 59 200 SEK)"
+    "info_current_year": "<strong>Aktuellt år:</strong> 2026 (Arbetsgivaravgifter 31,42 %, prisbasbelopp 59 200 SEK)",
+    "auto_run_label": "Skapa lönekörningen automatiskt",
+    "auto_run_help": "Månadens lönekörning skapas som utkast så många dagar före utbetalningsdagen, om det inte redan finns en. Den räknas, godkänns och bokförs inte av sig själv. Den skapas i ditt namn; den som ändrar inställningen blir den den skapas för.",
+    "auto_run_off": "Av",
+    "auto_run_days": "{count, plural, one {# dag före utbetalningsdagen} other {# dagar före utbetalningsdagen}}"
   },
   "pay_types": {
     "heading": "Lönearter",
@@ -26100,6 +26104,7 @@
     "actor_accounted": "Accounted",
     "action_reports": "Visa rapporterna",
     "action_start": "Starta lönekörning",
-    "action_open_run": "Öppna lönekörningen"
+    "action_open_run": "Öppna lönekörningen",
+    "calculate_auto": "Lönekörningen skapas automatiskt {date}"
   }
 }

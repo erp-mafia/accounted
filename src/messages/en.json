@@ -4861,7 +4861,11 @@
     "vacation_year_agreement_confirm": "The company is covered by a collective agreement that allows another vacation year (semesterlagen 2 a §), and I am responsible for this being correct.",
     "vacation_rule_label": "Default vacation rule",
     "info_payroll_scope": "The payroll module handles salaries for your employees: tax deductions, employer contributions, vacation pay liability and the employer declaration (AGI). If you run a sole proprietorship (enskild firma), you as the owner take money out via owner's drawings (account 2013), not salary.",
-    "info_current_year": "<strong>Current year:</strong> 2026 (Arbetsgivaravgifter 31.42%, prisbasbelopp 59,200 SEK)"
+    "info_current_year": "<strong>Current year:</strong> 2026 (Arbetsgivaravgifter 31.42%, prisbasbelopp 59,200 SEK)",
+    "auto_run_label": "Create the salary run automatically",
+    "auto_run_help": "The month's salary run is created as a draft this many days before the payday, if there is none yet. It is not calculated, approved or booked by itself. It is created in your name; whoever changes the setting becomes the person it is created for.",
+    "auto_run_off": "Off",
+    "auto_run_days": "{count, plural, one {# day before the payday} other {# days before the payday}}"
   },
   "pay_types": {
     "heading": "Pay types",
@@ -26100,6 +26104,7 @@
     "actor_accounted": "Accounted",
     "action_reports": "Show the reports",
     "action_start": "Start salary run",
-    "action_open_run": "Open the salary run"
+    "action_open_run": "Open the salary run",
+    "calculate_auto": "The salary run is created automatically on {date}"
   }
 }

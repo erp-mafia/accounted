@@ -2523,7 +2523,8 @@ Response `200`:
     run: { salary_run_id: string, status: string, calculation: "not_calculated" | "stale" | "current" } | null,
     steps: { key: "inputs" | "calculate" | "approve" | "pay" | "payslips" | "agi" | "book", state: "done" | "current" | "attention" | "upcoming", actor: "you" | "employees" | "accounted", due_date: string | null }[],
     next_step: "inputs" | "calculate" | "approve" | "pay" | "payslips" | "agi" | "book" | null,
-    waiting: { absence_requests: number, worked_hours_reports: number, employees_with_login: number }
+    waiting: { absence_requests: number, worked_hours_reports: number, employees_with_login: number },
+    auto_run_date: string | null
   },
   meta: {
     request_id: string,
@@ -2561,7 +2562,7 @@ Example response `200`:
       {
         "key": "calculate",
         "state": "upcoming",
-        "actor": "accounted",
+        "actor": "you",
         "due_date": "2026-12-22"
       },
       {
@@ -2600,7 +2601,8 @@ Example response `200`:
       "absence_requests": 2,
       "worked_hours_reports": 0,
       "employees_with_login": 5
-    }
+    },
+    "auto_run_date": null
   },
   "meta": {
     "request_id": "req_…",
