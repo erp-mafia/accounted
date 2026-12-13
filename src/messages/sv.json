@@ -13466,6 +13466,7 @@
     "bulk_select_all": "Markera alla ({count})",
     "bulk_clear": "Rensa",
     "bulk_select_row": "Välj faktura",
+    "bulk_select_customer": "Välj alla fakturor till {customer}",
     "bulk_book_action": "Bokför ({count})",
     "bulk_book_and_send_action": "Bokför och markera som skickade ({count})",
     "bulk_book_confirm_title": "{count, plural, one {# faktura bokförs} other {# fakturor bokförs}}",

@@ -13466,6 +13466,7 @@
     "bulk_select_all": "Select all ({count})",
     "bulk_clear": "Clear",
     "bulk_select_row": "Select invoice",
+    "bulk_select_customer": "Select all invoices to {customer}",
     "bulk_book_action": "Book ({count})",
     "bulk_book_and_send_action": "Book and mark as sent ({count})",
     "bulk_book_confirm_title": "{count, plural, one {# invoice will be booked} other {# invoices will be booked}}",

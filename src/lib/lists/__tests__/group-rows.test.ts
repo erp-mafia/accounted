@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { groupRows, ungrouped } from '../group-rows'
+import { groupRows, listLines, ungrouped, type ListLine } from '../group-rows'
 
 interface Row {
   id: string
@@ -67,5 +67,42 @@ describe('groupRows', () => {
     const { rows: flat, meta } = groupRows([], byCustomer)
     expect(flat).toEqual([])
     expect(meta.size).toBe(0)
+  })
+})
+
+describe('listLines', () => {
+  // Sections c2 (b), c1 (a, c), c3 (d), as groupRows orders them.
+  const grouped = groupRows(rows, byCustomer).rows
+  const show = (lines: ListLine<Row>[]) =>
+    lines.map((line) => (line.kind === 'header' ? `${line.folded ? '+' : '-'}${line.key}` : line.row.id))
+  const nothingFolded = { headers: true, isFolded: () => false, limit: 100 }
+
+  it('puts a header before each section and pages by rows when nothing is folded', () => {
+    const { lines, total } = listLines(grouped, nothingFolded)
+    expect(show(lines)).toEqual(['-c2', 'b', '-c1', 'a', 'c', '-c3', 'd'])
+    expect(total).toBe(4)
+  })
+
+  it('shows a folded section as its header alone, counted as one line', () => {
+    const { lines, total } = listLines(grouped, { ...nothingFolded, isFolded: (key) => key === 'c1' })
+    expect(show(lines)).toEqual(['-c2', 'b', '+c1', '-c3', 'd'])
+    expect(total).toBe(3)
+  })
+
+  it('cuts at the limit without leaving an open header with no rows', () => {
+    const { lines, total } = listLines(grouped, { ...nothingFolded, limit: 1 })
+    expect(show(lines)).toEqual(['-c2', 'b'])
+    expect(total).toBe(4)
+  })
+
+  it('counts a folded header toward the limit', () => {
+    const { lines } = listLines(grouped, { headers: true, isFolded: () => true, limit: 2 })
+    expect(show(lines)).toEqual(['+c2', '+c1'])
+  })
+
+  it('never folds a list without headers: every row stays', () => {
+    const { lines, total } = listLines(ungrouped(rows).rows, { headers: false, isFolded: () => true, limit: 100 })
+    expect(show(lines)).toEqual(['a', 'b', 'c', 'd'])
+    expect(total).toBe(4)
   })
 })

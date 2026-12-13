@@ -70,3 +70,52 @@ export function groupRows<T>(rows: readonly T[], options: GroupRowsOptions<T>): 
   }
   return { rows: flat, meta }
 }
+
+/** One line of a grouped list as rendered: a section header, or a row. */
+export type ListLine<T> =
+  | { kind: 'header'; key: string; folded: boolean }
+  | { kind: 'row'; row: T; groupKey: string | null }
+
+export interface ListLinesOptions {
+  /** Whether sections get a header line at all. */
+  headers: boolean
+  /** A folded section shows its header alone. Only a section with a header folds. */
+  isFolded: (key: string) => boolean
+  /** How many lines "Visa fler" has let through. */
+  limit: number
+}
+
+/**
+ * The lines a grouped list renders, cut at `limit`. A section starts with its
+ * header, then its rows unless it is folded. Paging counts what takes a line
+ * of its own: a row, and a folded section (its header stands for its rows).
+ * An open section's header rides along with its first row, so a page never
+ * ends on a header without rows, and with nothing folded a list pages by rows
+ * as before. `total` is the count the whole list would take.
+ */
+export function listLines<T>(
+  rows: readonly GroupedRow<T>[],
+  options: ListLinesOptions,
+): { lines: ListLine<T>[]; total: number } {
+  const lines: ListLine<T>[] = []
+  let total = 0
+  let prevKey: string | null | undefined
+  for (const entry of rows) {
+    const key = entry.groupKey
+    const starts = options.headers && key !== null && key !== prevKey
+    prevKey = key
+    const folded = options.headers && key !== null && options.isFolded(key)
+    if (folded) {
+      if (!starts) continue
+      if (total < options.limit) lines.push({ kind: 'header', key, folded: true })
+      total += 1
+      continue
+    }
+    if (total < options.limit) {
+      if (starts) lines.push({ kind: 'header', key, folded: false })
+      lines.push({ kind: 'row', row: entry.row, groupKey: key })
+    }
+    total += 1
+  }
+  return { lines, total }
+}
