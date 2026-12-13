@@ -165,6 +165,18 @@ describe('kindHintFromTag', () => {
 })
 
 describe('extractSharedRecipientsForDomain (#2181)', () => {
+  it('reads the address out of angle brackets, with or without a display name', () => {
+    expect(
+      extractSharedRecipientsForDomain(
+        ['<acme-ab-x7f2+lev@arcim.io>', 'Acme AB <beta-ab-k3m9@arcim.io>', '"a@arcim.io" <x@acme.se>'],
+        'arcim.io',
+      ),
+    ).toEqual([
+      { localPart: 'acme-ab-x7f2', tag: 'lev' },
+      { localPart: 'beta-ab-k3m9', tag: null },
+    ])
+  })
+
   it('returns every shared-domain recipient in order with its tag', () => {
     expect(
       extractSharedRecipientsForDomain(

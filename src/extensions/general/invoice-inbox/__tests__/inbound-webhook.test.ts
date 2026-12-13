@@ -1613,6 +1613,9 @@ describe('POST /inbound with several recipients (#2181)', () => {
         { received_for: [OUTSIDE, 'bokforing-grupp@foretaget.example', 'acme-ab-x7f2+lev@arcim.io'] },
       ],
       ['Cc', { cc: ['acme-ab-x7f2+lev@arcim.io'], received_for: [] }],
+      ['Bcc named in its own field', { bcc: ['acme-ab-x7f2+lev@arcim.io'], received_for: [] }],
+      ['Bcc with no To header at all', { to: null, received_for: ['acme-ab-x7f2+lev@arcim.io'] }],
+      ['a delivery address in angle brackets', { received_for: ['<acme-ab-x7f2+lev@arcim.io>'] }],
     ])('files the attachment when the mail came through %s', async (_way, recipients) => {
       const { res, body, calls } = await deliver(recipients)
       expect(res.status).toBe(200)
