@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { mapTrialBalancesToK2 } from '@/lib/bokslut/ixbrl/k2-mapper'
 import { CURRENT, PREVIOUS } from '@/lib/bokslut/ixbrl/__tests__/fixtures'
-import { COMPARISON_FIGURE_LIMIT, comparisonFigureAmountIssue } from '../comparison-figure-amount'
+import { COMPARISON_FIGURE_LIMIT, comparisonFigureAmountIssue, parseComparisonFigureInput } from '../comparison-figure-amount'
 import {
   comparisonFigureConcepts,
   comparisonFiguresState,
@@ -36,6 +36,23 @@ describe('comparisonFigureAmountIssue', () => {
     expect(comparisonFigureAmountIssue(-125_000)).toBeNull()
     expect(comparisonFigureAmountIssue(12.5)).toBe('Jämförelsetalen anges i hela kronor.')
     expect(comparisonFigureAmountIssue(COMPARISON_FIGURE_LIMIT)).toBe('Beloppet är för stort.')
+  })
+})
+
+describe('parseComparisonFigureInput', () => {
+  it('reads whole kronor as typed, and an empty field as the books again', () => {
+    expect(parseComparisonFigureInput('')).toBeNull()
+    expect(parseComparisonFigureInput('  ')).toBeNull()
+    expect(parseComparisonFigureInput('12 500')).toBe(12_500)
+    expect(parseComparisonFigureInput('-2 500')).toBe(-2_500)
+    expect(parseComparisonFigureInput('0')).toBe(0)
+  })
+
+  it('refuses öre, also öre that round to a whole krona, and what is no amount', () => {
+    expect(parseComparisonFigureInput('1,001')).toBeUndefined()
+    expect(parseComparisonFigureInput('1.001')).toBeUndefined()
+    expect(parseComparisonFigureInput('12,50')).toBeUndefined()
+    expect(parseComparisonFigureInput('tolv')).toBeUndefined()
   })
 })
 

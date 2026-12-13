@@ -10,6 +10,19 @@ import { buildCanonicalAnnualReport } from '../model'
 import type { CanonicalAnnualReport } from '../compliance-types'
 import { annualReportContentHash } from '../version-service'
 
+// The comparison year's books can be made unreadable (unreadableYear).
+const unreadable = vi.hoisted(() => ({ periodId: null as string | null }))
+vi.mock('@/lib/reports/trial-balance', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/reports/trial-balance')>()
+  return {
+    ...actual,
+    generateTrialBalance: (...args: Parameters<typeof actual.generateTrialBalance>) => {
+      if (args[2] === unreadable.periodId) return Promise.reject(new Error('read failed'))
+      return actual.generateTrialBalance(...args)
+    },
+  }
+})
+
 const OPTIONS = { generatedAt: '2026-02-01T10:00:00.000Z', todayIso: '2026-02-01' }
 
 function ledger(figures?: Record<string, number>, options: { comparisonYearOpen?: boolean } = {}) {
@@ -50,6 +63,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.useRealTimers()
+  unreadable.periodId = null
 })
 
 describe('stated comparison figures', () => {
@@ -140,6 +154,20 @@ describe('stated comparison figures', () => {
     expect(previous?.soliditet_pct).not.toBe(before.find((row) => row.year.includes('2024'))?.soliditet_pct)
     // This year and the years before the comparison year are the books'.
     expect(years.filter((row) => !row.year.includes('2024'))).toEqual(before.filter((row) => !row.year.includes('2024')))
+  })
+
+  it("blocks the report when the comparison year's books cannot be read and figures are stated", async () => {
+    unreadable.periodId = 'fp-2024'
+    const stated = await build({ Nettoomsattning: 21_000 })
+    expect(stated.report.previous_period).toBeNull()
+    expect(stated.validation.issues.find((issue) => issue.code === 'AR-SOURCE-ERROR')?.message).toContain(
+      'jämförelsetalen som angetts för det kan inte skrivas ut',
+    )
+
+    // Nothing stated: the column is left out with a warning, as before.
+    const books = await build()
+    expect(issueCodes(books, 'error')).not.toContain('AR-SOURCE-ERROR')
+    expect(books.validation.issues.some((issue) => issue.message.includes('Jämförelsesiffror kunde inte hämtas'))).toBe(true)
   })
 
   it('refuses new figures while the comparison year is open, and still prints what is stated', async () => {

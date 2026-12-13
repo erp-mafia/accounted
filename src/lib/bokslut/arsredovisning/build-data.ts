@@ -484,9 +484,18 @@ export async function buildArsredovisningReport(
   const previousTb = prevPeriodRow ? tbPairs.get(prevPeriodRow.id) ?? null : null
   if (prevPeriodRow && !previousTb) {
     previousYearGap = 'unreadable'
-    statementWarnings.push(
-      'Jämförelsesiffror kunde inte hämtas för föregående räkenskapsår, balans- och resultaträkningen visas utan jämförelseår. Kontrollera det föregående årets bokföring.',
-    )
+    // Stated figures need that year's books for the posts left unstated:
+    // without them the column the person stated would not print, so the
+    // report is blocked instead of locked without it.
+    if (statesComparison) {
+      statementErrors.push(
+        `Bokföringen för räkenskapsåret ${prevPeriodRow.name} kunde inte hämtas, så jämförelsetalen som angetts för det kan inte skrivas ut. Försök igen, och kontakta supporten om felet kvarstår.`,
+      )
+    } else {
+      statementWarnings.push(
+        'Jämförelsesiffror kunde inte hämtas för föregående räkenskapsår, balans- och resultaträkningen visas utan jämförelseår. Kontrollera det föregående årets bokföring.',
+      )
+    }
   }
   // A previous year that exists but holds no bookkeeping in Accounted (the
   // year was done in another system and klarmarkerad here) yields an all-zero
@@ -518,6 +527,10 @@ export async function buildArsredovisningReport(
     currentYearOpen,
     ...(statesComparison && previousTb ? { statedPrevious: statedPreviousAmounts(statedFigures, legalForm) } : {}),
   })
+  // The comparison column as the books give it: the mapping itself unless
+  // figures are stated.
+  const booksMapping =
+    mapping.previousStated && previousTb ? mapTrialBalancesToK2(currentPair, previousTb, { legalForm, currentYearOpen }) : mapping
   // The editor's view of the column: each post as the books give it and as
   // stated. Only a K2 report with a comparison year read from its books has
   // one; the stated figures replace that reading.
@@ -527,7 +540,7 @@ export async function buildArsredovisningReport(
           year: prevPeriodRow.name,
           closed: prevPeriodRow.is_closed === true,
           legalForm,
-          books: mapping.previousStated ? mapTrialBalancesToK2(currentPair, previousTb, { legalForm, currentYearOpen }) : mapping,
+          books: booksMapping,
           stated: mapping.previousStated ? statedFigures : {},
         })
       : null
@@ -592,8 +605,9 @@ export async function buildArsredovisningReport(
     current: previousResult?.nextYear({ period, tbRows: tbFull.rows }) ?? { period, tbRows: tbFull.rows },
     // A stated comparison column has no books year behind it: this year
     // opens on it, and its own changes are not read (a K2 report prints this
-    // year's alone).
-    ...(mapping.previousStated ? { comparisonStated: true } : {}),
+    // year's alone). The books' column tells the stated part of the opening
+    // apart from what the books themselves moved.
+    ...(mapping.previousStated ? { comparisonStated: { books: booksMapping.br } } : {}),
     previous: prevPeriodRow && previousTb && !mapping.previousStated
       ? {
           period: prevPeriodRow,

@@ -9,18 +9,12 @@ import type {
   ComparisonFiguresState,
   ComparisonStatement,
 } from '@/lib/bokslut/arsredovisning/comparison-figures'
+import { parseComparisonFigureInput } from '@/lib/bokslut/arsredovisning/comparison-figure-amount'
 import { formatCurrency } from '@/lib/utils'
-import { FlowUnitInput, formatAmountField, parseAmountField, useFieldDraft } from './fields'
+import { FlowUnitInput, formatAmountField, useFieldDraft } from './fields'
 import { useAnnualReportFlow } from './flow-context'
 import { FlowSection } from './parts'
 import { useFlowSave } from './use-flow-save'
-
-/** A typed amount as a comparison figure: whole kronor only (comparison-figures.ts). */
-function parseWholeKronor(text: string): number | null | undefined {
-  const amount = parseAmountField(text)
-  if (amount === null || amount === undefined) return amount
-  return Number.isInteger(amount) ? amount : undefined
-}
 
 function ComparisonFigureField({
   post,
@@ -37,7 +31,7 @@ function ComparisonFigureField({
   const draft = useFieldDraft<number>({
     // Prefilled with the books: what prints until a figure is stated.
     value: post.stated ?? post.books,
-    parse: parseWholeKronor,
+    parse: parseComparisonFigureInput,
     format: formatAmountField,
     // An empty field, or the books' own figure, prints the books again.
     onCommit: (amount) => onSave(post.concept, amount === post.books ? null : amount),
@@ -169,9 +163,21 @@ export function ComparisonFiguresPanel({
 export function ComparisonFiguresEditor({ statement }: { statement: ComparisonStatement }) {
   const t = useTranslations('annualReportFlow.comparison_figures')
   const { compliance, canWrite, lockedTitle, lockingVersion } = useAnnualReportFlow()
-  const { saveNarrative } = useFlowSave({ failedTitle: t('save_failed') })
-  const state = compliance.comparison_figures ?? null
-  if (!state) return null
+  const { saveNarrative, inFlight } = useFlowSave({ failedTitle: t('save_failed') })
+  const stored = compliance.comparison_figures ?? null
+  if (!stored) return null
+  // What a save sent and the report does not show yet, also from a step left
+  // before it landed (save-queue.ts): shown, so a change is told against it.
+  const pending = inFlight.narrative.comparison_figures
+  const state: ComparisonFiguresState =
+    pending === undefined
+      ? stored
+      : {
+          ...stored,
+          posts: stored.posts.map((post) =>
+            pending === null ? { ...post, stated: null } : post.concept in pending ? { ...post, stated: pending[post.concept] ?? null } : post,
+          ),
+        }
   return (
     <ComparisonFiguresPanel
       state={state}
