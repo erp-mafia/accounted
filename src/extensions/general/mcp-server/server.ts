@@ -30039,7 +30039,8 @@ export const tools: McpTool[] = [
         }
       }
 
-      const originalLines = original.lines || []
+      const originalLines =
+        (await withAllLines(supabase, original, 'account_number, debit_amount, credit_amount, line_description')).lines || []
       const reversedPreviewLines = originalLines.map((l) => ({
         account_number: l.account_number,
         debit_amount: Number(l.credit_amount),

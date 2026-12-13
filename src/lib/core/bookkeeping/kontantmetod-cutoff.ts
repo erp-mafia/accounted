@@ -3291,9 +3291,10 @@ async function loadEntriesWithLines(
     if (error) {
       throw new Error(`Kontantmetodens bokslutsavgränsning kunde inte läsa verifikat: ${error.message}`)
     }
-    for (const row of (data ?? []) as Array<Record<string, unknown>>) {
-      entries.set(row.id as string, {
-        id: row.id as string,
+    for (const found of (data ?? []) as Array<Record<string, unknown> & { id: string; lines?: unknown[] | null }>) {
+      const row = await withAllLines(supabase, found)
+      entries.set(row.id, {
+        id: row.id,
         status: row.status as string,
         entry_date: row.entry_date as string,
         voucher_series: (row.voucher_series as string | null) ?? null,

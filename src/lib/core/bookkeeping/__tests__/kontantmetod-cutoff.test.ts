@@ -2702,7 +2702,7 @@ describe('postKontantmetodCutoff: correcting payments booked before the cut-off'
       .toBeLessThan(vi.mocked(correctEntry).mock.invocationCallOrder[0]!)
   })
 
-  it('builds the correction from every line of a verifikat the embed cut', async () => {
+  it('previews and builds the correction from every line of a verifikat the embed cut', async () => {
     const all = [
       ...Array.from({ length: 1_250 }, () => dr('1930', 1)),
       ...E_CUSTOMER.filter((line) => line.account_number !== '1930'),
@@ -2712,6 +2712,11 @@ describe('postKontantmetodCutoff: correcting payments booked before the cut-off'
       journal_entries: [{ ...t.journal_entries[0]!, lines: all.slice(0, 1_000) }, t.journal_entries[1]!],
       journal_entry_lines: all,
     })
+    // The approval shows this preview and posts only what it accepts.
+    const preview = await previewPaidBeforePostingCorrections(supabase as never, 'co-1', [item({ carryEntryId: 'je-1' })], [])
+    expect(preview.refusals).toEqual([])
+    expect(preview.corrections.map((c) => c.entryId)).toEqual(['je-cash'])
+
     const result = await postKontantmetodCutoff(supabase as never, 'co-1', 'user-1', opts())
 
     expect(result.correctionFailed).toEqual([])
