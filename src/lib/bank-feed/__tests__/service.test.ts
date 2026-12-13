@@ -1671,6 +1671,126 @@ describe('selectBankFeedAccounts', () => {
     })
   })
 
+  // A bank group and its savings bank, or a bank and its brand, are two names
+  // of one bank: connected again under the other name, the older connection
+  // is not among the rows the takeover by name finds. It read nothing more
+  // (its accounts moved with the save) and failed on every round.
+  describe('an older Open Payments connection of the same accounts under another bank name', () => {
+    const OLD = '7a6c1a2b-9c0d-4e8f-8a1b-2c3d4e5f6a7b'
+    const accounts = [{ uid: 'ACC003', enabled: true, ledgerAccount: '1930' }, { uid: 'ACC001', enabled: false, ledgerAccount: null }]
+    const iban = stored.find((a) => a.uid === 'ACC003')?.iban ?? ''
+    // The same account as the older connection wrote it, and one that only it reads.
+    const sameAccount = { uid: 'old-1', currency: 'SEK', enabled: true, iban: iban.replace(/(.{4})/g, '$1 ') }
+    const otherAccount = { uid: 'old-2', currency: 'SEK', enabled: true, iban: 'SE0000000000000000000071' }
+    const older = (overrides: Record<string, unknown> = {}) => row({ id: OLD, status: 'error', bank_name: 'Sparbanken Nord', affiliated_aspsp_id: '08999', session_id: 'consent-0', authorization_id: null, accounts_data: [sameAccount], consent_attempt: null, ...overrides })
+
+    /** live: the company's other live rows as the save reads them; afterLive: what the reads of an ended row answer. */
+    function save(live: unknown[], afterLive: Array<{ data: unknown; error: unknown }> = [], status: 'pending_selection' | 'active' = 'pending_selection') {
+      const connect = fakeConnect()
+      mocks.connect.mockReturnValue(connect)
+      mocks.readConfig.mockImplementation(async (_client: unknown, _company: unknown, id: unknown) => ({
+        token: id === OLD ? 'tok-old' : 'tok',
+        connection: { id, status, session_id: 'consent-1', bank_name: 'Swedbank', accounts_data: stored, aggregator: 'open_payments' },
+      }))
+      mocks.saveSelection.mockResolvedValue({ status: 'active', accounts: stored })
+      mocks.runSync.mockResolvedValue({ ok: true, connection_id: CONNECTION, bank: 'Swedbank', imported: 0, duplicates: 40, from_date: '2024-09-12', to_date: '2026-10-12', last_synced_at: 'x' })
+      mocks.disconnect.mockResolvedValue({ connection_id: OLD, session_id: 'consent-0', bank_name: 'Sparbanken Nord', released_cash_accounts: 0 })
+      mocks.serviceRpc.mockImplementation(async (name: string) => {
+        if (name === 'supersede_bank_connections') return { data: { superseded: [] }, error: null }
+        if (name === 'claim_bank_session_revocation') return { data: { claimed: true, token: 'claim-1' }, error: null }
+        return { data: true, error: null }
+      })
+      const picked = row({ status, accounts_data: stored, consent_attempt: { selection: { extended_history_days: 760, listing_only: false } } })
+      const saved = { data: { ...picked, status: 'active' }, error: null }
+      const stubbed = stub({
+        bank_connections: [
+          { data: picked, error: null },
+          // An active connection saved again first asks whether another of the bank is at its account step.
+          ...(status === 'active' ? [{ data: [], error: null }] : []),
+          { data: live, error: null },
+          ...afterLive,
+          saved,
+          saved,
+        ],
+        cash_accounts: [{ data: [{ id: 'cash-1', iban, currency: 'SEK', ledger_account: '1930' }], error: null }],
+        ...orgAnswers(),
+      })
+      return { ...stubbed, connect, outcome: selectBankFeedAccounts({ ...ctx, supabase: stubbed.supabase }, { connectionId: CONNECTION, accounts, signer, now: NOW }) }
+    }
+
+    it('is ended once the accounts are saved, its consent with it, and the new connection still gets its own first import', async () => {
+      const { supabase, connect, outcome, calls } = save([older()], [{ data: older(), error: null }])
+      expect(await outcome).toMatchObject({ ok: true, data: { sync: { duplicates: 40 }, connection: { status: 'active' } } })
+      expect(mocks.disconnect.mock.calls).toEqual([[supabase, 'co-1', 'user-1', OLD, 'tok-old']])
+      expect(connect.revokeConsent).toHaveBeenCalledTimes(1)
+      expect(connect.revokeConsent).toHaveBeenCalledWith('co-1', expect.objectContaining({ consentId: 'consent-0', party: expect.objectContaining({ affiliatedAspspId: '08999' }) }))
+      // Told as replaced by this connection, not as removed by the person.
+      expect(mocks.emit).toHaveBeenCalledWith({ type: 'bank_connection.superseded', payload: { connectionId: OLD, supersededById: CONNECTION, bankName: 'Sparbanken Nord', userId: 'user-1', companyId: 'co-1' } })
+      expect(mocks.emit).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'bank_connection.revoked' }))
+      expect(mocks.saveSelection.mock.invocationCallOrder[0]).toBeLessThan(mocks.disconnect.mock.invocationCallOrder[0])
+      expect(mocks.disconnect.mock.invocationCallOrder[0]).toBeLessThan(mocks.runSync.mock.invocationCallOrder[0])
+      expect(mocks.runSync).toHaveBeenCalledWith(mocks.service, expect.objectContaining({ connectionId: CONNECTION, trigger: 'initial' }))
+      // Only this company's rows are asked about.
+      expect(calls.filter((c) => c.table === 'bank_connections' && c.method === 'eq' && c.args[0] === 'company_id').every((c) => c.args[1] === 'co-1')).toBe(true)
+    })
+
+    it('is ended by a later save too, without a first import', async () => {
+      const { outcome } = save([older()], [{ data: older(), error: null }], 'active')
+      expect(await outcome).toMatchObject({ ok: true, data: { sync: null, sync_pending: false } })
+      expect(mocks.disconnect).toHaveBeenCalledTimes(1)
+      expect(mocks.runSync).not.toHaveBeenCalled()
+    })
+
+    it('stays when it reads another account as well, or is a newer attempt at its account step', async () => {
+      const { connect, outcome } = save([older({ accounts_data: [sameAccount, otherAccount] }), older({ status: 'pending_selection' })])
+      expect(await outcome).toMatchObject({ ok: true })
+      expect(mocks.disconnect).not.toHaveBeenCalled()
+      expect(connect.revokeConsent).not.toHaveBeenCalled()
+    })
+
+    it('stays when the account it reads is one the saved connection lists but the person left out', async () => {
+      const { connect, outcome } = save([older({ accounts_data: [{ ...sameAccount, iban: stored.find((a) => a.uid === 'ACC001')?.iban }] })])
+      expect(await outcome).toMatchObject({ ok: true })
+      expect(mocks.disconnect).not.toHaveBeenCalled()
+      expect(connect.revokeConsent).not.toHaveBeenCalled()
+    })
+
+    it('is asked for once more when a sync wrote the row in between', async () => {
+      const { connect, outcome } = save([older()], [{ data: older(), error: null }, { data: older(), error: null }])
+      mocks.disconnect.mockRejectedValueOnce(Object.assign(new Error('BANK_CONFIGURATION_CHANGED'), { code: 'PT409' }))
+      expect(await outcome).toMatchObject({ ok: true, data: { connection: { status: 'active' } } })
+      expect(mocks.disconnect).toHaveBeenCalledTimes(2)
+      expect(connect.revokeConsent).toHaveBeenCalledWith('co-1', expect.objectContaining({ consentId: 'consent-0' }))
+    })
+
+    it('is looked for among this company\'s live rows, by their status', async () => {
+      const { outcome, calls } = save([])
+      expect(await outcome).toMatchObject({ ok: true })
+      const on = calls.filter((c) => c.table === 'bank_connections')
+      const end = on.findIndex((c) => c.method === 'is' && c.args[0] === 'superseded_by')
+      const asked = on.slice(on.slice(0, end).map((c) => c.method).lastIndexOf('select'), end + 1)
+      expect(asked[0].args[0]).toMatch(/\bstatus\b/)
+      expect(asked).toContainEqual({ table: 'bank_connections', method: 'eq', args: ['company_id', 'co-1'] })
+    })
+
+    it('never fails the save: a row that cannot be read leaves it live, and the first import runs', async () => {
+      const { outcome } = save([older()], [{ data: null, error: { message: 'connection reset' } }])
+      expect(await outcome).toMatchObject({ ok: true, data: { connection: { status: 'active' } } })
+      expect(mocks.disconnect).not.toHaveBeenCalled()
+      expect(mocks.runSync).toHaveBeenCalledTimes(1)
+    })
+
+    it('never undoes the save: one that could not be ended is logged, and the first import runs', async () => {
+      const refused = save([older()], [{ data: older(), error: null }, { data: older(), error: null }])
+      mocks.disconnect.mockRejectedValue(Object.assign(new Error('BANK_CONFIGURATION_CHANGED'), { code: 'PT409' }))
+      expect(await refused.outcome).toMatchObject({ ok: true, data: { connection: { status: 'active' } } })
+      expect(mocks.disconnect).toHaveBeenCalledTimes(2)
+      expect(refused.connect.revokeConsent).not.toHaveBeenCalled()
+      expect((ctx.log as unknown as { warn: ReturnType<typeof vi.fn> }).warn).toHaveBeenCalledWith('open payments connection of the same accounts not ended', expect.objectContaining({ connectionId: CONNECTION, replaced: OLD }))
+      expect(mocks.runSync).toHaveBeenCalledTimes(1)
+    })
+  })
+
   // 2026-10-27: a two-year first import (3 447 rows, matching passes, the
   // SIE-overlap sweep) held the account picker's spinner for 243 s and the
   // platform cut the function at 300 s.
