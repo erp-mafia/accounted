@@ -67,6 +67,8 @@ export const SE_BAS_ACCOUNT_ROLES: Readonly<Record<AccountRole, string>> = Objec
   output_vat_reverse_charge_25: '2614',
   /** 1686 Fordringar för kontokort och kuponger. */
   payment_provider_balance: '1686',
+  /** 7699 Övriga personalkostnader. */
+  staff_wellness: '7699',
 })
 
 /**

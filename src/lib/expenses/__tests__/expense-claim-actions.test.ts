@@ -16,7 +16,14 @@ vi.mock('@/lib/bookkeeping/engine', () => ({
   findFiscalPeriod: vi.fn(async () => 'period-1'),
 }))
 
+const registerMock = vi.fn()
+vi.mock('@/lib/expenses/expense-claims-service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/expenses/expense-claims-service')>()),
+  registerExpenseClaim: (...args: unknown[]) => registerMock(...args),
+}))
+
 import { createExpenseClaim } from '../expense-claim-actions'
+import { expenseClaimsCreate } from '@/lib/operations/expense-claims'
 
 const COMPANY = 'company-1'
 const USER = 'user-1'
@@ -79,5 +86,124 @@ describe('createExpenseClaim dry run (the staged preview)', () => {
     const outcome = await createExpenseClaim(ctx, INPUT, { dryRun: true })
 
     expect(outcome).toMatchObject({ ok: false, code: 'INBOX_ITEM_ALREADY_BOOKED', details: { inbox_item_id: 'inbox-1', supplier_invoice_id: 'si-1' } })
+  })
+})
+
+describe("an employee's friskvård (7699)", () => {
+  const GYM = {
+    description: 'Gymkort',
+    expense_date: '2026-06-15',
+    amount: 1060,
+    vat_amount: 60,
+    currency: 'SEK' as const,
+    expense_account: '7699',
+    employee_id: 'emp-1',
+  }
+  const CONFIG = { data: { config_year: 2026, friskvard_cap: 5000 } }
+  const queueEmployeeClaim = () => {
+    enqueue({ data: { entity_type: 'aktiebolag' } }) // companies entity_type
+    enqueue({ data: { id: 'emp-1', first_name: 'Anna', last_name: 'Svensson' } }) // employees
+  }
+  const noteOf = (preview: Record<string, unknown>) =>
+    expenseClaimsCreate.mcp?.stage?.extras?.(GYM, preview).complianceNote?.replace(/\s/g, ' ')
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    reset()
+  })
+
+  it('previews what the person has used of the year, without a warning within the limit', async () => {
+    queueEmployeeClaim()
+    enqueue(CONFIG)
+    enqueue({ data: [{ id: 'claim-1', amount_sek: 3200 }] }) // the year's claims on 7699
+
+    const preview = previewOf(await createExpenseClaim(ctx, GYM, { dryRun: true }))
+
+    expect(preview.friskvard_allowance).toEqual({
+      year: 2026,
+      limit_sek: 5000,
+      used_before_sek: 3200,
+      used_after_sek: 4260,
+      over_limit: false,
+    })
+    expect(preview).not.toHaveProperty('warnings')
+    expect(noteOf(preview)).toBeUndefined()
+  })
+
+  it('warns in the preview when the claim takes the person over the limit, and still previews the verifikat', async () => {
+    queueEmployeeClaim()
+    enqueue(CONFIG)
+    enqueue({ data: [{ id: 'claim-1', amount_sek: 4000 }] })
+
+    const preview = previewOf(await createExpenseClaim(ctx, GYM, { dryRun: true }))
+
+    expect(preview.friskvard_allowance).toMatchObject({ used_after_sek: 5060, over_limit: true })
+    expect(preview.warnings).toEqual([
+      {
+        code: 'FRISKVARD_LIMIT_EXCEEDED',
+        message_sv: expect.stringContaining('hela beloppet skattepliktigt'),
+        message_en: expect.stringContaining('the whole amount is taxable'),
+      },
+    ])
+    expect(noteOf(preview)).toBe(
+      'Friskvård 2026: med det här utlägget har Anna Svensson utlägg på 7699 för 5 060 kr. Skattefritt upp till 5 000 kr per år. ' +
+        'Betalas mer än så ut som friskvårdsbidrag för året är hela beloppet skattepliktigt för den anställda, inte bara det som är över.',
+    )
+    expect(preview.verifikat).toMatchObject({ total_debit: 1060, total_credit: 1060 })
+  })
+
+  it('still previews the verifikat when the allowance cannot be read, and logs it', async () => {
+    queueEmployeeClaim()
+    enqueue({ error: { message: 'connection lost' } })
+
+    const preview = previewOf(await createExpenseClaim(ctx, GYM, { dryRun: true }))
+
+    expect(preview.verifikat).toMatchObject({ total_debit: 1060, total_credit: 1060 })
+    expect(preview).not.toHaveProperty('friskvard_allowance')
+    expect(log.error).toHaveBeenCalled()
+  })
+
+  it("says nothing for another account or for the owner's own receipt", async () => {
+    queueEmployeeClaim()
+    const otherAccount = previewOf(await createExpenseClaim(ctx, { ...GYM, expense_account: '7690' }, { dryRun: true }))
+    expect(otherAccount).not.toHaveProperty('friskvard_allowance')
+    expect(noteOf(otherAccount)).toBeUndefined()
+
+    reset()
+    enqueue({ data: { entity_type: 'aktiebolag' } })
+    const { employee_id: _employee, ...ownersClaim } = GYM
+    const owner = previewOf(await createExpenseClaim(ctx, { ...ownersClaim, claimant_name: 'Anna' }, { dryRun: true }))
+    expect(owner).not.toHaveProperty('friskvard_allowance')
+  })
+
+  const POSTED = {
+    id: 'claim-2',
+    employee_id: 'emp-1',
+    claimant_name: 'Anna Svensson',
+    expense_account: '7699',
+    expense_date: '2026-06-15',
+    amount_sek: 1060,
+  }
+
+  it('carries the warning on the posted claim, which the register already holds', async () => {
+    registerMock.mockResolvedValue({ ok: true, claim: POSTED })
+    enqueue(CONFIG)
+    enqueue({ data: [{ id: 'claim-1', amount_sek: 4000 }, { id: 'claim-2', amount_sek: 1060 }] })
+
+    const outcome = await createExpenseClaim(ctx, GYM)
+
+    expect(outcome).toMatchObject({ ok: true, created: true, warnings: [{ code: 'FRISKVARD_LIMIT_EXCEEDED' }] })
+    const [warning] = (outcome as { warnings: Array<{ message_sv: string }> }).warnings
+    expect(warning.message_sv.replace(/\s/g, ' ')).toContain('för 5 060 kr')
+  })
+
+  it('answers the posted claim when the allowance cannot be read, and logs it', async () => {
+    registerMock.mockResolvedValue({ ok: true, claim: POSTED })
+    enqueue({ error: { message: 'connection lost' } })
+
+    const outcome = await createExpenseClaim(ctx, GYM)
+
+    expect(outcome).toEqual({ ok: true, data: POSTED, created: true })
+    expect(log.error).toHaveBeenCalled()
   })
 })

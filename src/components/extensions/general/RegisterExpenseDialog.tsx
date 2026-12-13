@@ -19,6 +19,7 @@ import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { ExpenseClaimantFields } from '@/components/expenses/ExpenseClaimantFields'
+import { FriskvardAllowanceNote } from '@/components/expenses/FriskvardAllowanceNote'
 import { useLearnedExpenseAccount } from '@/components/expenses/use-learned-expense-account'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import { useAccounts, useCompanySettings } from '@/lib/reference-data/hooks'
@@ -397,6 +398,14 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
               <p className="attn text-xs">{t('expense_reverse_charge_account', { account: expenseAccount })}</p>
             )}
           </div>
+
+          <FriskvardAllowanceNote
+            employeeId={payer === 'employee' ? employeeId : null}
+            employeeName={employeeName}
+            expenseAccount={expenseAccount}
+            expenseDate={expenseDate}
+            amountSek={isLedgerCurrency(currency) ? amount : null}
+          />
 
           {/* Kostnadsställe/projekt on the cost line (VAT and the liability
               leg stay untagged). */}
