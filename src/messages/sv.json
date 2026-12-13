@@ -5607,7 +5607,7 @@
   },
   "settings_invoice_payment_accounts": {
     "heading": "Bankkonton för kundfakturor",
-    "description": "Varje bankkonto kan ha egna betaluppgifter (bankgiro, plusgiro, kontonummer, IBAN, Swish). Per valuta väljer du vilket konto en faktura visar som standard; i fakturan kan du välja ett annat. En faktura i utländsk valuta behöver ett konto med IBAN, eller för USD/GBP bankkod, kontonummer och BIC/SWIFT. Kontot kan vara i SEK: välj det som standard för valutan.",
+    "description": "Varje bankkonto kan ha egna betaluppgifter (bankgiro, plusgiro, kontonummer, IBAN, Swish). Per valuta väljer du vilket konto en faktura visar som standard; i fakturan kan du välja ett annat. En faktura i utländsk valuta behöver ett konto med IBAN, eller för USD, GBP och AUD bankkod, kontonummer och BIC/SWIFT. Kontot kan vara i SEK: välj det som standard för valutan.",
     "loading": "Hämtar bankkonton",
     "load_failed": "Kunde inte hämta bankkonton",
     "empty": "Inga bankkonton ännu. Lägg till ett nedan eller koppla en bank.",

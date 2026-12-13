@@ -56,4 +56,18 @@ describe('CURRENCIES', () => {
       expect(RIKSBANKEN_CURRENCIES, c).toContain(c)
     }
   })
+
+  it('no form writes its currency menu by hand', () => {
+    // A supplier's default currency is any of CURRENCIES, and a menu without
+    // it sets the form's currency to an empty string, which the API refuses.
+    // EUR alone is no such menu: an årsredovisning is in SEK or EUR only.
+    const telling = FOREIGN_CURRENCIES.filter((c) => c !== 'EUR')
+    const src = join(process.cwd(), 'src')
+    const byHand = readdirSync(src, { recursive: true, encoding: 'utf8' })
+      .filter((file) => file.endsWith('.tsx'))
+      .filter((file) =>
+        telling.some((c) => readFileSync(join(src, file), 'utf8').includes(`<SelectItem value="${c}"`)),
+      )
+    expect(byHand).toEqual([])
+  })
 })

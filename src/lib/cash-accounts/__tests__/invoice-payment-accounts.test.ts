@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   InvoicePaymentAccountMissingError,
+  NON_IBAN_CURRENCIES,
   assertInvoicePaymentAccountForRender,
   companyWithInvoicePaymentAccount,
   describeMissingInvoicePaymentAccount,
@@ -12,6 +13,9 @@ import {
   resolveInvoicePaymentAccount,
   summarizeInvoicePaymentAccount,
 } from '@/lib/cash-accounts/invoice-payment-accounts'
+import { invoicingRulesSkill } from '@/lib/agent-skills/workflows/invoicing-rules'
+import en from '@/messages/en.json'
+import sv from '@/messages/sv.json'
 import { makeInvoice } from '@/tests/helpers'
 import type { CompanySettings } from '@/types'
 
@@ -265,6 +269,17 @@ describe('describeMissingInvoicePaymentAccount (#2126)', () => {
     expect(describeMissingInvoicePaymentAccount('GBP').en).toContain('sort code')
     expect(describeMissingInvoicePaymentAccount('AUD').sv).toContain('(eller BSB, kontonummer och BIC)')
     expect(describeMissingInvoicePaymentAccount('AUD').en).toContain('(or its BSB, account number and BIC)')
+  })
+
+  it('the settings help and the agent text name every currency that needs no IBAN', () => {
+    const agentLine = invoicingRulesSkill.body
+      .split('\n')
+      .find((line) => line.includes('INVOICE_SEND_PAYMENT_ACCOUNT_MISSING'))
+    for (const currency of NON_IBAN_CURRENCIES) {
+      expect(sv.settings_invoice_payment_accounts.description).toContain(currency)
+      expect(en.settings_invoice_payment_accounts.description).toContain(currency)
+      expect(agentLine).toContain(`(${currency})`)
+    }
   })
 
   it('isInvoicePaymentAccountCurrency guards the details field', () => {

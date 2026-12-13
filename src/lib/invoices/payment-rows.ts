@@ -255,7 +255,7 @@ export function buildInvoicePaymentRows({
   push('iban', formatIbanForDisplay(clean(company.iban)))
   push('bic', clean(company.bic))
   // Non-IBAN foreign routing: the label names the identifier the customer's
-  // bank asks for (USD ABA routing number, GBP sort code).
+  // bank asks for (USD ABA routing number, GBP sort code, AUD BSB).
   push(bankCodeLabelKey((invoice.currency ?? 'SEK') as Currency), clean(company.bank_code))
   push('payment_link', clean(invoice.payment_link_url))
 

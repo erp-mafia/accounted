@@ -122,6 +122,7 @@ import {
   SpinnerIcon,
   TrashIcon,
 } from '@/components/icons'
+import { CURRENCIES } from '@/types'
 import type { Supplier, InvoiceExtractionResult } from '@/types'
 import { todayIsoStockholm, invoiceDueDate } from '@/lib/dates/iso'
 import { isIsoDateShaped } from '@/lib/invariants/iso-date'
@@ -3024,12 +3025,9 @@ export default function NewSupplierInvoiceForm({
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="SEK">SEK</SelectItem>
-                          <SelectItem value="EUR">EUR</SelectItem>
-                          <SelectItem value="USD">USD</SelectItem>
-                          <SelectItem value="GBP">GBP</SelectItem>
-                          <SelectItem value="NOK">NOK</SelectItem>
-                          <SelectItem value="DKK">DKK</SelectItem>
+                          {CURRENCIES.map((code) => (
+                            <SelectItem key={code} value={code}>{code}</SelectItem>
+                          ))}
                         </SelectContent>
                       </Select>
                     )}

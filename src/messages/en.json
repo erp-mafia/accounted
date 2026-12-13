@@ -5607,7 +5607,7 @@
   },
   "settings_invoice_payment_accounts": {
     "heading": "Bank accounts for customer invoices",
-    "description": "Each bank account can carry its own payment details (bankgiro, plusgiro, account number, IBAN, Swish). Per currency you choose which account an invoice shows by default; on the invoice you can pick another. An invoice in a foreign currency needs an account with an IBAN, or for USD/GBP a bank code, account number and BIC/SWIFT. The account can be in SEK: choose it as the default for that currency.",
+    "description": "Each bank account can carry its own payment details (bankgiro, plusgiro, account number, IBAN, Swish). Per currency you choose which account an invoice shows by default; on the invoice you can pick another. An invoice in a foreign currency needs an account with an IBAN, or for USD, GBP and AUD a bank code, account number and BIC/SWIFT. The account can be in SEK: choose it as the default for that currency.",
     "loading": "Loading bank accounts",
     "load_failed": "Could not load bank accounts",
     "empty": "No bank accounts yet. Add one below or connect a bank.",
