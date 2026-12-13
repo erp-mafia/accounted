@@ -922,18 +922,19 @@ interface FullLineRow {
   sort_order: number
 }
 
+const REDATE_LINE_COLUMNS =
+  'account_number, debit_amount, credit_amount, line_description, currency, amount_in_currency, dimensions, sort_order'
+
 async function previewRedate(
   ctx: OperationContext,
   entryId: string,
   input: RedateInput,
 ): Promise<OperationOutcome<RedateResult>> {
   const { supabase, companyId } = ctx
-  const lineColumns =
-    'account_number, debit_amount, credit_amount, line_description, currency, amount_in_currency, dimensions, sort_order' as const
   const { data, error } = await supabase
     .from('journal_entries')
     .select(
-      `id, status, entry_date, description, source_type, fiscal_period_id, voucher_series, voucher_number, correction_of_id, reverses_id, lines:journal_entry_lines(${lineColumns})`,
+      `id, status, entry_date, description, source_type, fiscal_period_id, voucher_series, voucher_number, correction_of_id, reverses_id, lines:journal_entry_lines(${REDATE_LINE_COLUMNS})`,
     )
     .eq('id', entryId)
     .eq('company_id', companyId)
@@ -949,7 +950,7 @@ async function previewRedate(
       reverses_id: string | null
       lines: FullLineRow[] | null
     },
-    lineColumns,
+    REDATE_LINE_COLUMNS,
   )
   if (original.status !== 'posted') return bookkeepingFailure(new CannotCorrectNonPostedError(original.status))
   // Its storno in a later open period already took it out (storno-target.ts):
