@@ -28,6 +28,7 @@ import { fetchCompanyGiroNumbers, type RegisteredGiroNumber } from '@/components
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import {
   INVOICE_PAYMENT_ACCOUNT_CURRENCIES,
+  bankCodeExample,
   bankCodeLabelKey,
   isInvoicePaymentAccountCurrency,
   isNonIbanCurrency,
@@ -693,7 +694,7 @@ export function InvoicePaymentAccountsSettings({
                 maxLength={11}
                 value={form.bank_code}
                 onChange={(event) => updateField('bank_code', event.target.value.replace(/[^\d-]/g, ''))}
-                placeholder={currency === 'USD' ? '021000021' : '12-34-56'}
+                placeholder={bankCodeExample(currency as Currency)}
                 className="max-w-40 flex-none tabular-nums"
               />
             </SettingsRow>

@@ -179,7 +179,7 @@ describe('Enum schemas', () => {
   })
 
   it('CurrencySchema accepts supported currencies', () => {
-    for (const c of ['SEK', 'EUR', 'USD', 'GBP', 'NOK', 'DKK', 'CHF', 'CAD']) {
+    for (const c of ['SEK', 'EUR', 'USD', 'GBP', 'NOK', 'DKK', 'CHF', 'CAD', 'AUD']) {
       expect(CurrencySchema.safeParse(c).success).toBe(true)
     }
     expect(CurrencySchema.safeParse('JPY').success).toBe(false)
@@ -2095,6 +2095,15 @@ describe('UpdateSettingsSchema', () => {
     const result = UpdateSettingsSchema.safeParse({
       invoice_payment_accounts: {
         GBP: { bic: 'NWBKGB2L', bank_code: '60-16-13', foreign_account_number: '31926819' },
+      },
+    })
+    expect(result.success).toBe(true)
+  })
+
+  it('accepts an AUD payment account with a BSB + account number + BIC and no IBAN', () => {
+    const result = UpdateSettingsSchema.safeParse({
+      invoice_payment_accounts: {
+        AUD: { bic: 'EXMPAU2S', bank_code: '123-456', foreign_account_number: '12345678' },
       },
     })
     expect(result.success).toBe(true)

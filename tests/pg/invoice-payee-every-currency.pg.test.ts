@@ -54,10 +54,10 @@ async function companyWithPayeeAccount(currency: string) {
   return { companyId, account }
 }
 
-describe('invoice payee for every supported currency (20261203103100)', () => {
+describe('invoice payee for every supported currency (20261203103100, 20261213114500)', () => {
   it('sets a payee default for each code in public.currencies and mirrors it into the map', async () => {
     const codes = await currencyCodes()
-    expect(codes).toEqual(expect.arrayContaining(['SEK', 'CHF', 'CAD']))
+    expect(codes).toEqual(expect.arrayContaining(['SEK', 'CHF', 'CAD', 'AUD']))
     const { companyId, account } = await companyWithPayeeAccount('CHF')
 
     for (const code of codes) {

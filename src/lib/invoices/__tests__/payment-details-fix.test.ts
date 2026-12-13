@@ -173,6 +173,7 @@ describe('invoicePayeeFormFields', () => {
     expect(invoicePayeeFormFields('SEK')).toEqual(['bankgiro', 'plusgiro', 'clearing_number', 'account_number', 'swish'])
     expect(invoicePayeeFormFields('EUR')).toEqual(['iban', 'bic'])
     expect(invoicePayeeFormFields('USD')).toEqual(['iban', 'bic', 'bank_code', 'foreign_account_number'])
+    expect(invoicePayeeFormFields('AUD')).toEqual(['iban', 'bic', 'bank_code', 'foreign_account_number'])
   })
 })
 
@@ -240,5 +241,6 @@ describe('payeeFieldProblem: the settings page rules, one definition', () => {
     expect(payeeFieldProblem({ bic: 'EXMPSESS' }, 'EUR')?.key).toBe('validation_foreign_iban')
     expect(payeeFieldProblem({ bank_code: '021000021', foreign_account_number: '12345678', bic: 'EXMPUS33' }, 'USD')).toBeNull()
     expect(payeeFieldProblem({ bank_code: '021000021' }, 'USD')?.key).toBe('validation_foreign_non_iban')
+    expect(payeeFieldProblem({ bank_code: '123-456', foreign_account_number: '12345678', bic: 'EXMPAU2S' }, 'AUD')).toBeNull()
   })
 })

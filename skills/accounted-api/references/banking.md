@@ -533,7 +533,7 @@ Request body:
 ```ts
 {
   name: string,
-  currency: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD",
+  currency: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD" | "AUD",
   ledger_account?: string,
   invoice_payee?: boolean,
   payee?: {
@@ -971,7 +971,7 @@ Sets (or clears with cash_account_id null) the default payee account for one cur
 Request body:
 ```ts
 {
-  currency: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD",
+  currency: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD" | "AUD",
   cash_account_id: string | null
 }
 ```

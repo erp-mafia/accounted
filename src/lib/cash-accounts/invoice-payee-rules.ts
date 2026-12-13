@@ -39,7 +39,7 @@ export function cashAccountPayee(account: CashAccountPayeeSource): InvoicePaymen
 /**
  * Whether the account can be printed on an invoice in `currency`: enabled,
  * flagged as a payee, and carrying the identifiers that currency needs (an
- * IBAN for anything but SEK, or the USD/GBP routing triple).
+ * IBAN for anything but SEK, or the USD, GBP or AUD routing triple).
  */
 export function isUsableInvoicePayee(account: CashAccount, currency: Currency): boolean {
   return account.enabled
