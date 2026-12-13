@@ -9,6 +9,7 @@ import {
   EntryAlreadyReversedError,
   isBookkeepingError,
 } from '@/lib/bookkeeping/errors'
+import { withAllLines } from '@/lib/bookkeeping/entry-lines'
 import { correctionBusinessEvents } from '@/lib/bookkeeping/ledger-business-events'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { linkBasisColumns } from '@/lib/links/stamp'
@@ -170,7 +171,9 @@ export const POST = withRouteContext(
       })
     }
 
-    const originalLines = (entry.lines as JournalEntryLine[]) || []
+    // The corrected verifikat is built from these lines and the storno takes
+    // all of the original's, so a cut list would leave the rest out of the books.
+    const originalLines = ((await withAllLines(supabase, entry)).lines as JournalEntryLine[]) || []
 
     // The kontoplan as the declaration and the gap scan read it.
     let accounts: DynamicVatAccounts

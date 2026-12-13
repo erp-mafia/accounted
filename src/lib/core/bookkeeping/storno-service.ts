@@ -15,6 +15,7 @@ import {
 } from '@/lib/bookkeeping/engine'
 import { linkBusinessEventToDraft, type BusinessEventLink } from '@/lib/bookkeeping/business-event-link'
 import { isCashAccountBusy, retryWhileCashAccountBusy } from '@/lib/bookkeeping/cash-account-busy'
+import { withAllLines } from '@/lib/bookkeeping/entry-lines'
 import { buildStornoLines } from '@/lib/bookkeeping/line-side'
 import { storedLineValues } from '@/lib/bookkeeping/line-balance'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
@@ -437,6 +438,8 @@ export async function correctEntry(
     }
     original = data as OriginalWithLines
   }
+  // A preloaded original was read with the same embed, so it is completed too.
+  original = await withAllLines(supabase, original)
 
   if (original.status !== 'posted') {
     throw new CannotCorrectNonPostedError(original.status)
@@ -1002,16 +1005,17 @@ export async function recordateEntry(
   }
 ): Promise<{ reversal: JournalEntry; corrected: JournalEntry }> {
   // Fetch original with lines
-  const { data: original, error: fetchError } = await supabase
+  const { data: found, error: fetchError } = await supabase
     .from('journal_entries')
     .select('*, lines:journal_entry_lines(*)')
     .eq('id', originalEntryId)
     .eq('company_id', companyId)
     .single()
 
-  if (fetchError || !original) {
+  if (fetchError || !found) {
     throw new JournalEntryNotFoundError()
   }
+  const original = await withAllLines(supabase, found)
   if (original.status !== 'posted') {
     throw new CannotCorrectNonPostedError(original.status)
   }

@@ -212,27 +212,21 @@ describe('GET /callback from Lundify (publicKey + extra)', () => {
     expect(html).toContain(`${APP_URL}/import?migration=connected&consentId=consent-bl`)
   })
 
-  it('shows the registry sentence when the company has not activated the integration', async () => {
-    vi.mocked(submitProviderToken).mockRejectedValue(
-      new ProviderTokenInvalidError('no scopes', 'integration-not-activated'),
-    )
+  // Lundify handed the key over: whatever BL then says about it, the person has
+  // no key to check and is led to the SIE import instead.
+  it.each(['connection-refused', 'company-key-not-found', 'credentials'] as const)(
+    "says that Björn Lundén refused, never to check a key, when BL's verdict is %s",
+    async (kind) => {
+      vi.mocked(submitProviderToken).mockRejectedValue(new ProviderTokenInvalidError('HTTP 500', kind))
 
-    const html = await (await callbackHandler(request({ publicKey: USER_KEY, extra: 'otc-code' }))).text()
+      const html = await (await callbackHandler(request({ publicKey: USER_KEY, extra: 'otc-code' }))).text()
 
-    expect(html).toContain('arcim-oauth-error')
-    expect(html).toContain(getErrorEntry('BL_INTEGRATION_NOT_ACTIVATED')!.message_sv)
-    expect(html).not.toContain('no scopes')
-  })
-
-  it('shows the registry sentence when BL knows no company for the key', async () => {
-    vi.mocked(submitProviderToken).mockRejectedValue(
-      new ProviderTokenInvalidError('HTTP 500', 'company-key-not-found'),
-    )
-
-    const html = await (await callbackHandler(request({ publicKey: USER_KEY, extra: 'otc-code' }))).text()
-
-    expect(html).toContain(getErrorEntry('BL_COMPANY_KEY_NOT_FOUND')!.message_sv)
-  })
+      expect(html).toContain('arcim-oauth-error')
+      expect(html).toContain(getErrorEntry('BL_CONNECTION_REFUSED')!.message_sv)
+      expect(html).not.toContain('HTTP 500')
+      expect(html).not.toMatch(/kontrollera/i)
+    },
+  )
 
   it('rejects a publicKey without our state before touching any row', async () => {
     const html = await (await callbackHandler(request({ publicKey: USER_KEY }))).text()

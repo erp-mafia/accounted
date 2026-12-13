@@ -1,7 +1,8 @@
 /**
  * Tests for the event_log cleanup cron: take the personal details out of
  * events past 30 days (remove_event_personal_details, a batch per call until
- * none is left), roll agent telemetry into the anonymous daily tables
+ * none is left; a batch that fails gets one more, smaller try), roll agent
+ * telemetry into the anonymous daily tables
  * (rollup_agent_telemetry), then delete agent telemetry (mcp.*, agent.*) past
  * 180 days, only after a rollup that succeeded. Event data is kept: no
  * business event, outbox row or delivery is deleted (prune_delivery_events
@@ -96,6 +97,14 @@ beforeEach(() => {
 
 const REMOVE = 'remove_event_personal_details'
 const ROLLUP = 'rollup_agent_telemetry'
+
+const TIMED_OUT: RpcResult = {
+  data: null,
+  error: { message: 'canceling statement due to statement timeout', code: '57014' },
+}
+
+/** The batch size of each call of step 1, in order. */
+const batchSizes = () => callsTo(REMOVE).map(([, args]) => (args as { p_limit: number }).p_limit)
 
 describe('GET /api/events/cleanup/cron', () => {
   it('rolls up, then deletes mcp.* and agent.* telemetry past 180 days and nothing else', async () => {
@@ -249,12 +258,66 @@ describe('GET /api/events/cleanup/cron', () => {
     expect(timeline.slice(40)).toEqual([ROLLUP, 'delete', 'delete'])
   })
 
-  it('ends the step at a failed batch, still runs the telemetry steps, and answers with an error', async () => {
-    removeResults = [{ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }]
+  it('tries a failed batch once more, smaller, and goes on with whole batches', async () => {
+    removeResults = [
+      { data: 4000, error: null },
+      TIMED_OUT,
+      { data: 1000, error: null },
+      { data: 3200, error: null },
+      { data: 0, error: null },
+    ]
 
     const response = await GET(createCronRequest('/api/events/cleanup/cron'))
 
-    expect(response.status).toBeGreaterThanOrEqual(500)
-    expect(timeline).toEqual([REMOVE, ROLLUP, 'delete', 'delete'])
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ success: true, removedPersonalDetails: 8200, deletedTelemetry: 0, rolledUpDays: 0 })
+    expect(batchSizes()).toEqual([2000, 2000, 500, 2000, 2000])
+    expect(timeline.slice(5)).toEqual([ROLLUP, 'delete', 'delete'])
+  })
+
+  it('gives every failed batch of the night a second try, within the forty calls', async () => {
+    removeResults = Array.from({ length: 50 }, (_, i) => (i % 2 === 0 ? TIMED_OUT : { data: 1000, error: null }))
+
+    const response = await GET(createCronRequest('/api/events/cleanup/cron'))
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ removedPersonalDetails: 20_000, deferred: ['personal_details'] })
+    expect(batchSizes()).toEqual(Array(20).fill([2000, 500]).flat())
+    expect(timeline.slice(40)).toEqual([ROLLUP, 'delete', 'delete'])
+  })
+
+  it('ends the step when the second try fails too, logs it, still runs the telemetry steps, and answers with an error', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      removeResults = [TIMED_OUT, TIMED_OUT, { data: 4000, error: null }]
+
+      const response = await GET(createCronRequest('/api/events/cleanup/cron'))
+
+      expect(response.status).toBeGreaterThanOrEqual(500)
+      expect(batchSizes()).toEqual([2000, 500])
+      expect(timeline).toEqual([REMOVE, REMOVE, ROLLUP, 'delete', 'delete'])
+      expect(JSON.stringify(logged.mock.calls)).toContain('removing personal details from events failed')
+    } finally {
+      logged.mockRestore()
+    }
+  })
+
+  it('starts no second try after 250 s, names the step for the next run and answers with the error', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      rpc.mockImplementation((name: string) => {
+        timeline.push(name)
+        vi.setSystemTime(new Date(Date.now() + 260_000))
+        return Promise.resolve(TIMED_OUT)
+      })
+
+      const response = await GET(createCronRequest('/api/events/cleanup/cron'))
+
+      expect(response.status).toBeGreaterThanOrEqual(500)
+      expect(timeline).toEqual([REMOVE])
+      expect(deleteCalls).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

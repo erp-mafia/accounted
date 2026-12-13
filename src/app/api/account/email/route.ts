@@ -7,7 +7,9 @@ import {
 } from '@/lib/domains/trusted-app-origin'
 import { validateBody } from '@/lib/api/validate'
 import { createLogger } from '@/lib/logger'
-import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { SECOND_STEP_REQUIRED, needsSecondStep } from '@/lib/auth/second-step'
+import { getErrorMessage, userFacingFailure } from '@/lib/errors/get-error-message'
+import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 
 const log = createLogger('api/account/email')
 
@@ -28,7 +30,9 @@ const FRESH_PENDING_MS = 30 * 60 * 1000
  * a stolen AAL1 cookie must not be able to move the account to another
  * mailbox. (Contrast app/api/account/password/route.ts, whose first-time-set
  * path may bypass AAL2 because there is no existing credential to protect;
- * an email change always has one.)
+ * an email change always has one.) That refusal is answered as
+ * AUTH_SECOND_STEP_REQUIRED, which the form takes to /mfa/verify and back
+ * (lib/auth/second-step.ts).
  *
  * Nothing changes immediately: with secure email change enabled, Supabase
  * sends `email_change_current` to the old address and `email_change` to the
@@ -44,7 +48,11 @@ const FRESH_PENDING_MS = 30 * 60 * 1000
  */
 export async function POST(request: Request) {
   const { user, supabase, error: authError } = await requireAuth()
-  if (authError) return authError
+  if (authError) {
+    // The guard's one 403: this session has not passed the user's second
+    // factor. Same way on as after the auth server's own refusal below.
+    return authError.status === 403 ? errorResponseFromCode(SECOND_STEP_REQUIRED, log) : authError
+  }
 
   const result = await validateBody(request, ChangeEmailSchema)
   if (!result.success) return result.response
@@ -172,12 +180,11 @@ export async function POST(request: Request) {
         { status: 409 },
       )
     }
+    if (needsSecondStep(updateError)) {
+      return errorResponseFromCode(SECOND_STEP_REQUIRED, log.child({ userId: user.id }))
+    }
     return NextResponse.json(
-      {
-        error:
-          getUserErrorMessage(updateError) ||
-          'Kunde inte begära e-poständring. Försök igen.',
-      },
+      { error: userFacingFailure(updateError, getErrorMessage(null)) },
       { status: 400 },
     )
   }

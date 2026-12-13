@@ -101,6 +101,30 @@ describe('reviewed legacy duplicate repair', () => {
     expect((await client.query('SELECT reversal_id FROM sie_duplicate_repair_items WHERE import_id=$1',[job.id])).rows[0].reversal_id).toBe(rows.find(r=>r.id===reverse).reversed_by_id)
     expect((await client.query('SELECT last_number FROM voucher_sequences WHERE company_id=$1',[company])).rows[0].last_number).toBe(3)
   })
+  it('reverses a duplicate larger than one batch, alone', async () => {
+    await client.query('RESET ROLE')
+    const [bigKeep,bigReverse]=[randomUUID(),randomUUID()]
+    // ALTER TABLE refuses while the first pair's deferred balance checks wait.
+    await client.query('SET CONSTRAINTS ALL IMMEDIATE')
+    await client.query('SET CONSTRAINTS ALL DEFERRED')
+    await client.query('ALTER TABLE journal_entries DISABLE TRIGGER guard_sie_entry_provenance')
+    for(const [index,id] of [bigKeep,bigReverse].entries()) {
+      await client.query("INSERT INTO journal_entries(id,company_id,user_id,fiscal_period_id,voucher_series,voucher_number,source_type,source_voucher_series,source_voucher_number,entry_date,description,status) VALUES($1,$2,$3,$4,'A',$5,'import','A',2,'2026-02-02','Large legacy duplicate','draft')",[id,company,actor,period,index+3])
+      await client.query("INSERT INTO journal_entry_lines(journal_entry_id,account_number,debit_amount,credit_amount,sort_order) SELECT $1,CASE WHEN i%2=0 THEN '1930' ELSE '3001' END,CASE WHEN i%2=0 THEN 10 ELSE 0 END,CASE WHEN i%2=0 THEN 0 ELSE 10 END,i FROM generate_series(0,2001) i",[id])
+    }
+    await client.query('ALTER TABLE journal_entries ENABLE TRIGGER guard_sie_entry_provenance')
+    await client.query("UPDATE journal_entries SET status='posted' WHERE id=ANY($1)",[[bigKeep,bigReverse]])
+    await client.query("UPDATE voucher_sequences SET last_number=4 WHERE company_id=$1 AND voucher_series='A'",[company])
+    const hash=(await client.query('SELECT sie_repair_content_hash($1) hash',[bigKeep])).rows[0].hash
+    await client.query('SET LOCAL ROLE service_role')
+    const job=await stage([...pairs,{keepId:bigKeep,reverseId:bigReverse,contentHash:hash,keepLinks:[],reverseLinks:[]}])
+    const claimed=await claim(job.id)
+    expect(await undo(job.id,claimed.job_attempt)).toMatchObject({reversed:1,done:false})
+    expect(await undo(job.id,claimed.job_attempt)).toMatchObject({reversed:1,done:false})
+    expect(await undo(job.id,claimed.job_attempt)).toMatchObject({done:true})
+    const status=(await client.query('SELECT id,status FROM journal_entries WHERE id=ANY($1)',[[bigKeep,bigReverse]])).rows
+    expect(Object.fromEntries(status.map(r=>[r.id,r.status]))).toEqual({[bigKeep]:'posted',[bigReverse]:'reversed'})
+  },60_000)
   it('refuses a changed content review before creating any storno', async () => {
     const job=await stage([{...pairs[0],contentHash:'f'.repeat(64)}])
     const owned=await claim(job.id)

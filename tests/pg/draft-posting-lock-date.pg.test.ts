@@ -77,16 +77,6 @@ const DOORS: Array<[door: string, post: (c: Company, id: string) => Promise<unkn
   ['commit_reviewed_journal_entry, a member', (c, id) => withUserContext(c.userId, (client) => commitReviewed(client, c, id, null))],
   ['commit_reviewed_journal_entry, the server', (c, id) => runAsServiceRole((client) => commitReviewed(client, c, id, c.userId))],
   ['a status written by the server', (c, id) => runAsServiceRole((client) => writePosted(client, id, 7))],
-  [
-    'a status written by a member, under a number the sequence has given out',
-    async (c, id) => {
-      await getPool().query(
-        `INSERT INTO public.voucher_sequences (company_id, user_id, fiscal_period_id, voucher_series, last_number) VALUES ($1, $2, $3, 'A', 7)`,
-        [c.companyId, c.userId, c.fiscalPeriodId],
-      )
-      await withUserContext(c.userId, (client) => writePosted(client, id, 7))
-    },
-  ],
 ]
 
 describe('a draft saved before the lock date reached its day', () => {

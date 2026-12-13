@@ -63,6 +63,7 @@ import {
   verifyInboundWebhook,
   fetchReceivingEmail,
   fetchInboundAttachment,
+  inboundRecipients,
   extractSharedRecipientsForDomain,
   groupSharedRecipientsByInbox,
   resolveKindHintForTags,
@@ -1456,7 +1457,7 @@ export const invoiceInboxExtension: Extension = {
         let sharedInboxStatus: string | null = null
         let localPart: string | null = null
 
-        const sharedRecipients = extractSharedRecipientsForDomain(to, domain)
+        const sharedRecipients = extractSharedRecipientsForDomain(inboundRecipients(event.data), domain)
         for (const group of groupSharedRecipientsByInbox(sharedRecipients)) {
           localPart ??= group.localPart
           const { data: inbox } = await serviceSupabase
@@ -1505,7 +1506,15 @@ export const invoiceInboxExtension: Extension = {
           if (sharedInboxStatus && sharedInboxStatus !== 'active') {
             return NextResponse.json({ error: 'Address no longer active' }, { status: 410 })
           }
-          console.warn('[invoice-inbox/inbound] No recipient matched', { to, domain })
+          // Counts for the other fields: enough to tell a mail that named no
+          // inbox from one whose delivery address Resend did not list.
+          console.warn('[invoice-inbox/inbound] No recipient matched', {
+            to,
+            domain,
+            cc: event.data.cc?.length ?? 0,
+            bcc: event.data.bcc?.length ?? 0,
+            receivedFor: event.data.received_for?.length ?? 0,
+          })
           return NextResponse.json(
             { error: localPart ? 'Address not found' : 'No matching recipient' },
             { status: 404 }

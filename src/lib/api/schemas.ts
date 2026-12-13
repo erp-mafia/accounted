@@ -6550,6 +6550,11 @@ export const CreateEmployeeAbsenceRequestSchema = z.object({
   message: 'Startdatum måste vara före eller lika med slutdatum',
   path: ['date_from'],
 })
+  // Vacation is whole days (Semesterlagen 3 a §).
+  .refine((data) => data.absence_type !== 'vacation' || data.hours_per_day == null, {
+    message: 'Semester anmäls i hela dagar, utan timmar per dag',
+    path: ['hours_per_day'],
+  })
 
 export const AcceptEmployeeLoginSchema = z.object({
   token: z.string().trim().min(20).max(200),

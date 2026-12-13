@@ -36,6 +36,7 @@ import { CorrectJournalEntrySchema } from '@/lib/api/schemas'
 import { validateBalance } from '@/lib/bookkeeping/engine'
 import { assertCorrectedImportVatBase } from '@/lib/bookkeeping/import-vat-base'
 import { debitTotal, unattendedCeilingRefusal } from '@/lib/bookkeeping/unattended-ceiling'
+import { withAllLines } from '@/lib/bookkeeping/entry-lines'
 import { correctionBusinessEvents } from '@/lib/bookkeeping/ledger-business-events'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { linkBasisColumns } from '@/lib/links/stamp'
@@ -146,7 +147,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
 
     // Pre-flight: confirm the original is posted (storno-service throws
     // CANNOT_CORRECT_NON_POSTED otherwise but we want the structured envelope).
-    const { data: original, error: fetchErr } = await ctx.supabase
+    const { data: found, error: fetchErr } = await ctx.supabase
       .from('journal_entries')
       .select('id, status, entry_date, fiscal_period_id, voucher_series, correction_of_id, reverses_id, source_type, source_id, lines:journal_entry_lines(account_number, debit_amount, credit_amount)')
       .eq('company_id', ctx.companyId!)
@@ -154,9 +155,10 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       .maybeSingle()
 
     if (fetchErr) return v1ErrorResponse(fetchErr, ctx.log, { requestId: ctx.requestId })
-    if (!original) {
+    if (!found) {
       return v1ErrorResponseFromCode('JOURNAL_ENTRY_NOT_FOUND', ctx.log, { requestId: ctx.requestId })
     }
+    const original = await withAllLines(ctx.supabase, found, 'account_number, debit_amount, credit_amount')
     const typed = original as {
       id: string
       status: string
