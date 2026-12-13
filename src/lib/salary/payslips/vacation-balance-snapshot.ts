@@ -42,7 +42,8 @@ export type SnapshotRunVacationBalancesResult =
   | { ok: true; updated: number }
   | { ok: false; message: string }
 
-function hasPaidVacationDays(rule: string | null | undefined): boolean {
+/** Whether the employee's vacation rule gives a pool of paid semesterdagar to draw from. */
+export function hasPaidVacationDays(rule: string | null | undefined): boolean {
   return rule !== 'none' && rule !== 'semesterersattning'
 }
 
