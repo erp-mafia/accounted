@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   party: vi.fn(),
   emit: vi.fn(),
   sweep: vi.fn(),
+  disconnect: vi.fn(),
+  readConfig: vi.fn(),
 }))
 vi.mock('@/lib/bank-sync/ingest-route', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/bank-sync/ingest-route')>()),
@@ -36,6 +38,8 @@ vi.mock('../party', async (importOriginal) => ({
 }))
 vi.mock('@/lib/events/bus', () => ({ eventBus: { emit: (...a: unknown[]) => mocks.emit(...a) } }))
 vi.mock('@/lib/bank-sync/post-sync-sweep', () => ({ sweepAfterOverlappingSync: (...a: unknown[]) => mocks.sweep(...a) }))
+vi.mock('../service', () => ({ disconnectBankFeedConnection: (...a: unknown[]) => mocks.disconnect(...a) }))
+vi.mock('@/lib/cash-accounts/configuration', () => ({ readBankConfiguration: (...a: unknown[]) => mocks.readConfig(...a) }))
 
 import { createTableMockSupabase, type TableMockResolver, type TableMockResult } from '@/tests/helpers'
 import { BankSyncResultObsoleteError } from '@/lib/bank-sync/persist-sync-result'
@@ -104,6 +108,8 @@ beforeEach(() => {
   mocks.party.mockResolvedValue({ ok: true, party: { orgNumber: '5595386219', accountContext: 'corporate', bic: 'SWEDSESS', personalNumber: null, psuIpAddress: null, psuUserAgent: null, affiliatedAspspId: null } })
   mocks.emit.mockResolvedValue(undefined)
   mocks.sweep.mockResolvedValue(0)
+  mocks.disconnect.mockResolvedValue({ ok: true, data: { connection_id: 'conn-1' } })
+  mocks.readConfig.mockResolvedValue({ token: 'tok-1', connection: { id: 'conn-1', status: 'error', accounts_data: [{ uid: 'A', currency: 'SEK', enabled: true, ledger_account: '1930', iban: 'SE8050000000052131234568' }] } })
 })
 
 describe('windows', () => {
@@ -949,5 +955,111 @@ describe('runOpenPaymentsSync', () => {
     const obsolete = stub({ bank_connections: [{ data: row(), error: null }], company_members: [{ data: { role: 'owner' }, error: null }], sie_imports: [{ data: null, error: null }] })
     expect(await run(obsolete.supabase)).toMatchObject({ ok: false, code: 'BANK_SYNC_FAILED' })
     expect(mocks.persistFailure).not.toHaveBeenCalled()
+  })
+
+  // The same bank connected again under another name: the newer connection's
+  // saved choice bound the account to it, and this one's read stops there.
+  // Saving this one's choice, as the advice says, would move it back.
+  describe('a read that stops on an account another active connection holds', () => {
+    const SCHEDULED = { trigger: 'cron', unattended: true, userId: 'owner-1' }
+    const IBAN = 'SE8050000000052131234568'
+    const left = () => row({ status: 'error', accounts_data: [{ uid: 'A', currency: 'SEK', enabled: true, ledger_account: '1930', iban: IBAN }] })
+    const newer = (overrides: Record<string, unknown> = {}) => ({ id: 'conn-2', aggregator: 'open_payments', status: 'active', accounts_data: [{ uid: 'B', currency: 'SEK', enabled: true, iban: IBAN }], ...overrides })
+    const unresolvedRead = (live: unknown[], bound: unknown[]) => {
+      mocks.resolveRoute.mockRejectedValueOnce(Object.assign(new Error('BANK_INGEST_ROUTE_UNRESOLVED'), { code: 'PT409' }))
+      return stub({ bank_connections: [{ data: left(), error: null }, { data: live, error: null }], cash_accounts: [{ data: bound, error: null }], company_members: [{ data: { role: 'owner' }, error: null }], sie_imports: [{ data: null, error: null }] })
+    }
+
+    it('is ended by the scheduled sync as replaced by that one, under the configuration read before the rows, without the advice to save again', async () => {
+      const stubbed = unresolvedRead([newer()], [{ bank_connection_id: 'conn-2', iban: IBAN, currency: 'SEK', enabled: true }])
+      let readAt = -1
+      mocks.readConfig.mockImplementationOnce(async () => {
+        readAt = stubbed.calls.length
+        return { token: 'tok-before', connection: { id: 'conn-1', status: 'error', accounts_data: left().accounts_data } }
+      })
+      expect(await run(stubbed.supabase, SCHEDULED)).toEqual({ ok: false, code: 'BANK_SYNC_NOT_ACTIVE', connection_id: 'conn-1', status: 'revoked' })
+      expect(mocks.readConfig).toHaveBeenCalledWith(stubbed.supabase, 'co-1', 'conn-1')
+      expect(mocks.disconnect).toHaveBeenCalledWith(expect.objectContaining({ supabase: stubbed.supabase, companyId: 'co-1', userId: 'owner-1' }), 'conn-1', 'conn-2', 'tok-before')
+      // Read before the company's live rows and cash accounts were looked at.
+      expect(readAt).toBeGreaterThanOrEqual(0)
+      expect(stubbed.calls.findIndex((c) => c.table === 'bank_connections' && c.method === 'neq')).toBeGreaterThan(readAt)
+      expect(mocks.persistRoute).not.toHaveBeenCalled()
+      // Only this company's rows are asked about: its own read, then the live ones.
+      expect(stubbed.calls.filter((c) => c.table === 'bank_connections' && c.method === 'eq' && c.args[0] === 'company_id').map((c) => c.args[1])).toEqual(['co-1', 'co-1'])
+      expect(stubbed.calls).toContainEqual({ table: 'cash_accounts', method: 'eq', args: ['company_id', 'co-1'] })
+      expect(stubbed.calls).toContainEqual({ table: 'bank_connections', method: 'neq', args: ['id', 'conn-1'] })
+    })
+
+    it('keeps the advice when the account is bound nowhere else, the other does not read it, or the other is not active', async () => {
+      for (const [live, bound] of [
+        [[newer()], []],
+        [[newer({ accounts_data: [{ uid: 'B', currency: 'SEK', enabled: false, iban: IBAN }] })], [{ bank_connection_id: 'conn-2', iban: IBAN, currency: 'SEK', enabled: true }]],
+        [[newer({ status: 'error' })], [{ bank_connection_id: 'conn-2', iban: IBAN, currency: 'SEK', enabled: true }]],
+        [[], []],
+      ] as const) {
+        mocks.persistRoute.mockClear()
+        const stubbed = unresolvedRead([...live], [...bound])
+        expect(await run(stubbed.supabase, SCHEDULED)).toMatchObject({ ok: false, code: 'BANK_SYNC_FAILED' })
+        expect(mocks.persistRoute).toHaveBeenCalledWith(stubbed.supabase, { companyId: 'co-1', connectionId: 'conn-1' })
+      }
+      expect(mocks.disconnect).not.toHaveBeenCalled()
+    })
+
+    it('keeps the advice when the configuration changed since it was read, the removal is refused, or nothing can be read', async () => {
+      // A save of either connection's choice, or a removal, after the configuration was read.
+      mocks.disconnect.mockResolvedValueOnce({ ok: false, code: 'BANK_CONFIGURATION_CHANGED' })
+      const changed = unresolvedRead([newer()], [{ bank_connection_id: 'conn-2', iban: IBAN, currency: 'SEK', enabled: true }])
+      expect(await run(changed.supabase, SCHEDULED)).toMatchObject({ ok: false, code: 'BANK_SYNC_FAILED' })
+      expect(mocks.persistRoute).toHaveBeenCalledTimes(1)
+
+      mocks.disconnect.mockRejectedValueOnce(new Error('connection reset'))
+      const thrown = unresolvedRead([newer()], [{ bank_connection_id: 'conn-2', iban: IBAN, currency: 'SEK', enabled: true }])
+      expect(await run(thrown.supabase, SCHEDULED)).toMatchObject({ ok: false, code: 'BANK_SYNC_FAILED' })
+      expect(mocks.persistRoute).toHaveBeenCalledTimes(2)
+
+      mocks.resolveRoute.mockRejectedValueOnce(Object.assign(new Error('BANK_INGEST_ROUTE_UNRESOLVED'), { code: 'PT409' }))
+      const unread = stub({ bank_connections: [{ data: left(), error: null }, { data: null, error: { message: 'timeout' } }], company_members: [{ data: { role: 'owner' }, error: null }], sie_imports: [{ data: null, error: null }] })
+      expect(await run(unread.supabase, SCHEDULED)).toMatchObject({ ok: false, code: 'BANK_SYNC_FAILED' })
+      expect(mocks.persistRoute).toHaveBeenCalledTimes(3)
+
+      mocks.readConfig.mockRejectedValueOnce(new Error('timeout'))
+      const noConfiguration = unresolvedRead([newer()], [{ bank_connection_id: 'conn-2', iban: IBAN, currency: 'SEK', enabled: true }])
+      expect(await run(noConfiguration.supabase, SCHEDULED)).toMatchObject({ ok: false, code: 'BANK_SYNC_FAILED' })
+      expect(mocks.persistRoute).toHaveBeenCalledTimes(4)
+      expect(mocks.disconnect).toHaveBeenCalledTimes(2)
+    })
+
+    it('decides on the connection as the configuration reads it: a choice saved or a removal since the sync began stands', async () => {
+      const bound = [{ bank_connection_id: 'conn-2', iban: IBAN, currency: 'SEK', enabled: true }, { bank_connection_id: 'conn-1', iban: 'SE4550000000058398257467', currency: 'SEK', enabled: true }]
+      // Saved meanwhile: A off, another account on, bound to this connection.
+      mocks.readConfig.mockResolvedValueOnce({ token: 'tok-2', connection: { id: 'conn-1', status: 'active', accounts_data: [{ uid: 'A', currency: 'SEK', enabled: false, iban: IBAN }, { uid: 'C', currency: 'SEK', enabled: true, iban: 'SE4550000000058398257467' }] } })
+      const saved = unresolvedRead([newer()], bound)
+      expect(await run(saved.supabase, SCHEDULED)).toMatchObject({ ok: false, code: 'BANK_SYNC_FAILED' })
+      // Removed meanwhile (by a person, or by the newer one's save): not removed twice.
+      mocks.readConfig.mockResolvedValueOnce({ token: 'tok-3', connection: { id: 'conn-1', status: 'revoked', accounts_data: left().accounts_data } })
+      const removed = unresolvedRead([newer()], bound)
+      expect(await run(removed.supabase, SCHEDULED)).toMatchObject({ ok: false, code: 'BANK_SYNC_FAILED' })
+      // Marked expired meanwhile: no longer one the sync reads, so not this path's to end.
+      mocks.readConfig.mockResolvedValueOnce({ token: 'tok-4', connection: { id: 'conn-1', status: 'expired', accounts_data: left().accounts_data } })
+      const expired = unresolvedRead([newer()], bound)
+      expect(await run(expired.supabase, SCHEDULED)).toMatchObject({ ok: false, code: 'BANK_SYNC_FAILED' })
+      expect(mocks.disconnect).not.toHaveBeenCalled()
+    })
+
+    it('ends nothing on a read a person or an agent asked for: the scheduled sync does it', async () => {
+      const asked = unresolvedRead([newer()], [{ bank_connection_id: 'conn-2', iban: IBAN, currency: 'SEK', enabled: true }])
+      expect(await run(asked.supabase, { trigger: 'manual' })).toMatchObject({ ok: false, code: 'BANK_SYNC_FAILED' })
+      expect(mocks.readConfig).not.toHaveBeenCalled()
+      expect(mocks.disconnect).not.toHaveBeenCalled()
+      expect(mocks.persistRoute).toHaveBeenCalledWith(asked.supabase, { companyId: 'co-1', connectionId: 'conn-1' })
+    })
+
+    it('ends nothing on a routing change a retry fixes', async () => {
+      mocks.resolveRoute.mockRejectedValueOnce(Object.assign(new Error('BANK_INGEST_CONNECTION_CHANGED'), { code: 'PT409' }))
+      const changed = stub({ bank_connections: [{ data: left(), error: null }, { data: [newer()], error: null }], cash_accounts: [{ data: [{ bank_connection_id: 'conn-2', iban: IBAN, currency: 'SEK', enabled: true }], error: null }], company_members: [{ data: { role: 'owner' }, error: null }], sie_imports: [{ data: null, error: null }] })
+      expect(await run(changed.supabase, SCHEDULED)).toMatchObject({ ok: false, code: 'BANK_SYNC_FAILED' })
+      expect(mocks.disconnect).not.toHaveBeenCalled()
+      expect(mocks.persistRoute).not.toHaveBeenCalled()
+    })
   })
 })

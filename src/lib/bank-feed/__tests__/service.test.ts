@@ -2056,6 +2056,25 @@ describe('selectBankFeedAccounts', () => {
 })
 
 describe('disconnectBankFeedConnection', () => {
+  it('removes under the configuration a caller read before deciding, never a newer one', async () => {
+    mocks.connect.mockReturnValue(fakeConnect())
+    mocks.disconnect.mockResolvedValue({ connection_id: CONNECTION, session_id: 'consent-1', bank_name: 'Swedbank', released_cash_accounts: 0 })
+    mocks.serviceRpc.mockImplementation(async (name: string) => name === 'claim_bank_session_revocation' ? { data: { claimed: true, token: 'claim-1' }, error: null } : { data: true, error: null })
+    const { supabase } = stub({ bank_connections: [{ data: row({ status: 'active' }), error: null }], ...orgAnswers() })
+    expect(await disconnectBankFeedConnection({ ...ctx, supabase }, CONNECTION, 'replacing-1', 'tok-before')).toEqual({ ok: true, data: { connection_id: CONNECTION } })
+    expect(mocks.readConfig).not.toHaveBeenCalled()
+    expect(mocks.disconnect).toHaveBeenCalledWith(supabase, 'co-1', 'user-1', CONNECTION, 'tok-before')
+    expect(mocks.emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'bank_connection.superseded', payload: expect.objectContaining({ connectionId: CONNECTION, supersededById: 'replacing-1' }) }))
+
+    // Changed since: the database refuses the token, and nothing is ended at the bank.
+    mocks.disconnect.mockRejectedValueOnce(Object.assign(new Error('BANK_CONFIGURATION_CHANGED'), { code: 'PT409' }))
+    const changed = fakeConnect()
+    mocks.connect.mockReturnValue(changed)
+    const again = stub({ bank_connections: [{ data: row({ status: 'active' }), error: null }], ...orgAnswers() })
+    expect(await disconnectBankFeedConnection({ ...ctx, supabase: again.supabase }, CONNECTION, 'replacing-1', 'tok-before')).toMatchObject({ ok: false, code: 'BANK_CONFIGURATION_CHANGED' })
+    expect(changed.revokeConsent).not.toHaveBeenCalled()
+  })
+
   it('releases the connection locally, then ends the consent under the openpayments claim', async () => {
     mocks.connect.mockReturnValue(fakeConnect())
     mocks.readConfig.mockResolvedValue({ token: 'tok', connection: { id: CONNECTION, aggregator: 'open_payments' } })

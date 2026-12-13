@@ -1921,18 +1921,25 @@ async function releaseHeldConsents(ctx: OperationContext, connect: BankFeedConne
   return freed
 }
 
-/** Remove the connection and end the consents it names at the bank; supersededById names the connection that replaced it, when no person removed it. */
+/**
+ * Remove the connection and end the consents it names at the bank;
+ * supersededById names the connection that replaced it, when no person
+ * removed it. expectedToken: the bank configuration a caller decided on, read
+ * before it looked (bank_configuration_token); the removal is then refused
+ * (BANK_CONFIGURATION_CHANGED) when anything changed since.
+ */
 export async function disconnectBankFeedConnection(
   ctx: OperationContext,
   connectionId: string,
   supersededById: string | null = null,
+  expectedToken: string | null = null,
 ): Promise<OperationOutcome<{ connection_id: string }>> {
   const row = await loadRow(ctx, connectionId)
   if (!row) return { ok: false, code: 'NOT_FOUND' }
   let released
   try {
-    const snapshot = await readBankConfiguration(ctx.supabase, ctx.companyId, connectionId)
-    released = await disconnectBankConnection(ctx.supabase, ctx.companyId, ctx.userId, connectionId, snapshot.token)
+    const token = expectedToken ?? (await readBankConfiguration(ctx.supabase, ctx.companyId, connectionId)).token
+    released = await disconnectBankConnection(ctx.supabase, ctx.companyId, ctx.userId, connectionId, token)
   } catch (error) {
     return databaseFailure(error)
   }
