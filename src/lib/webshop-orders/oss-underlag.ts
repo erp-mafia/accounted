@@ -57,14 +57,17 @@ import { readReleasedWebshopBookings } from './released-booking'
  * answered as a nil return.
  *
  * The declaration splits each country's figures into distance sales of goods
- * and supplies of services (ML 22 kap. 37 §; Regulation (EU) 2020/194, annex
- * III, gives each its own rates and amounts, parts 2(b) and 2(a); the
- * e-tjänst asks GOODS or SERVICES on every line), so a row is also keyed by
- * what it sells: what the order's store states (orderSupplyOf: services when
- * nothing on it ships, goods when every line does). An order whose store did
- * not say, an order that holds both, and a verifikat placed by its accounts
- * state neither, and their row says so (supply null) rather than taking a
- * side.
+ * and supplies of services (ML 22 kap. 37 §; the return declares services
+ * supplied from Sweden in part 2(a) and goods sent from Sweden in part 2(b),
+ * Regulation (EU) 2020/194, annex III; the e-tjänst asks GOODS or SERVICES on
+ * every line), so a row is also keyed by what it sells: what the order's
+ * store states (orderSupplyOf: services when nothing on it ships, goods when
+ * every line does). An order whose store did not say, an order that holds
+ * both, and a verifikat placed by its accounts state neither, and their row
+ * says so (supply null) rather than taking a side. Goods sent from another EU
+ * country, and services supplied from a fixed establishment there, are
+ * declared apart from these (ML 22 kap. 39-41 §§): the underlag does not know
+ * them from the rest.
  *
  * What the law asks (Skatteverket, "Deklarera och betala moms i One Stop
  * Shop"; VAT Directive art. 369h; the Commission's OSS guide, part 3):
@@ -405,8 +408,8 @@ const WARNING_TEXT: Record<string, { sv: string; en: string }> = {
     en: 'The VAT does not match the VAT rate on the marked rows. Check the vouchers on that country\'s accounts: a wrong VAT rate on the account, a wrong VAT amount, or VAT booked on an account that is not set as an OSS VAT account.',
   },
   supply_not_stated: {
-    sv: 'Raderna markerade Ej angivet kan vara varor, tjänster eller båda: deras ordrar och verifikat säger inte vilket. Deklarationen redovisar distansförsäljning av varor och tillhandahållande av tjänster var för sig (ML 22 kap. 37 §), så dela upp de raderna efter ditt eget försäljningsunderlag. Är beloppet negativt drar du av det från landets rad för varor eller tjänster, beroende på vad det gäller. En Shopify-order där allt skickas kan stå här för att den hämtades innan uppgiften började sparas. Hämta då äldre ordrar igen under Inställningar > Kopplingar > Shopify, så kan den räknas som varor.',
-    en: 'The rows marked Not stated can be goods, services or both: their orders and vouchers do not say which. The return declares distance sales of goods and supplies of services separately (ML 22 kap. 37 §), so split those rows using your own sales records. If the amount is negative, take it off the country\'s row for goods or services, depending on what it is for. A Shopify order where everything ships can be here because it was fetched before that was stored. Fetch older orders again under Settings > Connections > Shopify, and it can count as goods.',
+    sv: 'Raderna markerade Ej angivet kan vara varor, tjänster eller båda: deras ordrar och verifikat säger inte vilket. Deklarationen redovisar distansförsäljning av varor och tillhandahållande av tjänster var för sig (ML 22 kap. 37 §), så dela upp de raderna efter ditt eget försäljningsunderlag. Är beloppet negativt drar du av det från landets rad för varor eller tjänster med samma momssats, beroende på vad det gäller. En Shopify-order där allt skickas kan stå här för att den hämtades innan uppgiften började sparas. Hämta då äldre ordrar igen under Inställningar > Kopplingar > Shopify, så kan den räknas som varor.',
+    en: 'The rows marked Not stated can be goods, services or both: their orders and vouchers do not say which. The return declares distance sales of goods and supplies of services separately (ML 22 kap. 37 §), so split those rows using your own sales records. If the amount is negative, take it off the country\'s row for goods or services at the same VAT rate, depending on what it is for. A Shopify order where everything ships can be here because it was fetched before that was stored. Fetch older orders again under Settings > Connections > Shopify, and it can count as goods.',
   },
   rate_unavailable: {
     sv: 'ECB:s eurokurs för sista dagen i kvartalet finns inte än eller kunde inte hämtas, så eurobeloppen saknas. Beloppen i kronor stämmer.',

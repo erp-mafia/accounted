@@ -258,8 +258,12 @@ describe('classifyOssBookings + finalizeOssUnderlag', () => {
     const quarterOf = (count: number) => {
       const ids = Array.from({ length: count }, (_, i) => i + 1)
       return underlag(input({
-        entries: ids.map((id) => entry(`e${id}`)),
-        orders: ids.map((id) => order(`o${id}`, { journal_entry_id: `e${id}`, ...NOT_STATED })),
+        entries: [...ids.map((id) => entry(`e${id}`)), entry('e999', { net: -500, vat: -95 })],
+        orders: [
+          ...ids.map((id) => order(`o${id}`, { journal_entry_id: `e${id}`, ...NOT_STATED })),
+          // A refund has its order's number: still one order to look up.
+          order('r1', { journal_entry_id: 'e999', order_number: '#o1', row_type: 'refund', parent_order_id: 'o1', ...NOT_STATED, vat_breakdown: [{ rate: 19, net: 500, tax: 95 }] }),
+        ],
       })).warnings
     }
     expect(quarterOf(100).map((w) => [w.code, w.order_numbers.length])).toEqual([['supply_not_stated', 100]])
