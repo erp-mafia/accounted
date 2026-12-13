@@ -64,9 +64,10 @@ function MfaVerifyContent() {
   const searchParams = useSearchParams()
 
   // Step-up landing target. Set by callers that need AAL2 to do something
-  // sensitive (set/change password, unenroll MFA, etc.): /api/account/password
-  // and SecuritySettings redirect here when GoTrue rejects with "AAL2 session
-  // is required". Falls back to the dashboard for direct visits.
+  // sensitive (change the password or the sign-in e-mail, unenroll MFA, etc.):
+  // a form whose change the auth server refused sends the user here through
+  // secondStepUrl (lib/auth/second-step.ts). Falls back to the dashboard for
+  // direct visits.
   const returnTo = safeReturnTo(searchParams.get('returnTo'), '/')
 
   useEffect(() => {

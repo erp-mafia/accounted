@@ -69,11 +69,28 @@ describe('POST /api/salary/runs/[id]/calculate', () => {
       warnings: ['Semesterlön för uttagna semesterdagar har räknats fram för Vera Testsson.'],
     })
     const response = await calculate()
-    const { status, body } = await parseJsonResponse<{ data: { id: string }; warnings: string[] }>(response)
+    const { status, body } = await parseJsonResponse<{ data: { id: string }; warnings: string[]; warnings_en: string[] }>(response)
     expect(status).toBe(200)
     expect(body.data.id).toBe('run-1')
     expect(body.warnings).toHaveLength(1)
+    // Without an English list the run page in English shows the Swedish one.
+    expect(body.warnings_en).toEqual(body.warnings)
     expect(vi.mocked(runSalaryCalculation).mock.calls[0][0]).toMatchObject({ companyId: 'company-1', salaryRunId: 'run-1' })
+  })
+
+  it('returns the warnings in English too, for the run page in English', async () => {
+    authed()
+    vi.mocked(runSalaryCalculation).mockResolvedValue({
+      ok: true,
+      run: { id: 'run-1', status: 'draft' },
+      warnings: ['Den här lönekörningen läser inga avvikelser, men timmar som angetts som ett totalt antal betalas ändå: Vera Testsson (26 tim).'],
+      warningsEn: ['This salary run reads no deviations, but hours entered as one total are still paid: Vera Testsson (26 h).'],
+    })
+    const response = await calculate()
+    const { status, body } = await parseJsonResponse<{ warnings: string[]; warnings_en: string[] }>(response)
+    expect(status).toBe(200)
+    expect(body.warnings[0]).toContain('läser inga avvikelser')
+    expect(body.warnings_en[0]).toContain('reads no deviations')
   })
 
   it('returns 404 for a run that is not the company\'s', async () => {

@@ -378,6 +378,59 @@ describe('SIE database execution protocol', () => {
     expect((await client.query('SELECT job_state FROM sie_imports WHERE id=$1',[job])).rows[0].job_state).toBe('undone')
     expect(learn).toHaveBeenCalledTimes(1)
   },60_000)
+  // A voucher is never split between chunks, so the 2 000-row chunk budget was
+  // a limit on the source's own vouchers: one larger refused the whole file.
+  it('imports and undoes a voucher larger than one write chunk, whole and in order', async () => {
+    const pair=(amount:number)=>`#TRANS 1930 {} ${amount}\n#TRANS 3001 {} -${amount}`
+    const content = '#FLAGGA 0\n#PROGRAM "Synthetic" 1\n#SIETYP 4\n#FNAMN "Synthetic AB"\n#RAR 0 20260101 20261231\n#KONTO 1930 "Bank"\n#KONTO 3001 "Sales"\n'+
+      `#VER A 1 20260201 "Before"\n{\n${pair(100)}\n}\n`+
+      `#VER E 1 20260228 "Summary"\n{\n${Array.from({length:2_500},(_,i)=>pair(i+1)).join('\n')}\n}\n`+
+      `#VER E 2 20260301 "After"\n{\n${pair(50)}\n}`
+    const hash = createHash('sha256').update(content).digest('hex')
+    const mappings = ['1930','3001'].map(number=>({sourceAccount:number,targetAccount:number,sourceName:number === '1930' ? 'Bank' : 'Sales',
+      targetName:'Account',confidence:1,matchType:'exact',isOverride:false}))
+    const input = {version:1,sourceHash:hash,mappings,options:{filename:'synthetic.se',createFiscalPeriod:true,
+      importOpeningBalances:false,importTransactions:true}}
+    await client.query('RESET ROLE')
+    await client.query('UPDATE sie_imports SET manifest=$1,file_hash=$2,file_storage_path=$3 WHERE id=$4',
+      [JSON.stringify({input,prior_activity:false}),hash,`${company}/sie-jobs/${hash}.se`,job])
+    await client.query('SET LOCAL ROLE service_role')
+    const state = (await client.query('SELECT * FROM sie_imports WHERE id=$1',[job])).rows[0] as SIEJob
+    const supabase = stagingSIEClient(client,content)
+    expect(await prepareSIEJob(supabase,state,Date.now()+60_000)).toBe(true)
+    expect((await client.query("SELECT jsonb_array_length(payload) n FROM sie_import_chunks WHERE import_id=$1 AND phase='vouchers' ORDER BY chunk_no",[job]))
+      .rows.map(r=>r.n)).toEqual([1,1,1])
+    await client.query('SELECT yield_sie_import_job($1,$2,$3,$4)',[company,job,worker,attempt])
+    await runSIEWorker({supabase,importId:job,budgetMs:60_000})
+    const finished = (await client.query('SELECT * FROM sie_imports WHERE id=$1',[job])).rows[0]
+    expect(finished.error_message).toBeNull()
+    expect(finished.job_state).toBe('completed')
+    const sums = `SELECT j.voucher_series||j.voucher_number ref,j.status,count(*)::int lines,sum(l.debit_amount)::float debit,sum(l.credit_amount)::float credit
+      FROM journal_entries j JOIN journal_entry_lines l ON l.journal_entry_id=j.id WHERE j.company_id=$1 AND j.import_batch_id=$2
+      GROUP BY j.id ORDER BY j.source_ordinal`
+    expect((await client.query(sums,[company,job])).rows).toEqual([
+      {ref:'A1',status:'posted',lines:2,debit:100,credit:100},
+      {ref:'E1',status:'posted',lines:5_000,debit:3_126_250,credit:3_126_250},
+      {ref:'E2',status:'posted',lines:2,debit:50,credit:50}])
+
+    await client.query('SELECT request_sie_import_undo($1,$2,$3)',[company,job,actor])
+    await runSIEWorker({supabase,importId:job,budgetMs:60_000})
+    expect((await client.query('SELECT job_state,error_message FROM sie_imports WHERE id=$1',[job])).rows[0]).toEqual({job_state:'undone',error_message:null})
+    expect((await client.query(sums,[company,job])).rows.map(r=>r.status)).toEqual(['reversed','reversed','reversed'])
+    expect((await client.query(`SELECT l.account_number,sum(l.debit_amount-l.credit_amount)::float net FROM journal_entry_lines l
+      JOIN journal_entries j ON j.id=l.journal_entry_id WHERE j.company_id=$1 AND j.status IN ('posted','reversed') GROUP BY 1 ORDER BY 1`,[company])).rows)
+      .toEqual([{account_number:'1930',net:0},{account_number:'3001',net:0}])
+  },120_000)
+  it('keeps the chunk budget for several vouchers and 20 000 rows for one', async () => {
+    const save=(payload:unknown[])=>client.query('SELECT save_sie_import_chunk($1,$2,$3,$4,$5,$6,$7)',[company,job,worker,attempt,'vouchers',0,JSON.stringify(payload)])
+    const sized=(ordinal:number,rows:number)=>{
+      const entry=voucher(ordinal)
+      return {...entry,lines:Array.from({length:rows},(_,i)=>entry.lines[i%2])}
+    }
+    await rejects(()=>save([sized(0,20_002)]),/exceeds its limits/)
+    await rejects(()=>save([sized(0,2_000),sized(1,2)]),/exceeds its limits/)
+    await save([sized(0,20_000)])
+  })
   it('splits the IB per project from #OIB through the resumable job path (issue #3313)', async () => {
     const content = ['#FLAGGA 0','#PROGRAM "Synthetic" 1','#SIETYP 4','#FNAMN "Synthetic AB"','#RAR 0 20260101 20261231',
       '#KONTO 1470 "WIP"','#KONTO 2081 "Share capital"','#KONTO 3001 "Sales"','#DIM 6 "Projekt"',

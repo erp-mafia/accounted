@@ -575,7 +575,7 @@ describe('a run nobody started, after a register job finished', () => {
     }
   }
 
-  const start = (db: ReturnType<typeof startDatabase>, importDocuments: ReturnType<typeof vi.fn>) =>
+  const start = (db: { supabase: SupabaseClient }, importDocuments: ReturnType<typeof vi.fn>) =>
     runDocumentImportContinuation({
       supabase: db.supabase,
       deadline: clock + 11.5 * MINUTE,
@@ -680,6 +680,32 @@ describe('a run nobody started, after a register job finished', () => {
     expect(db.mock.payloads('extension_data', 'update')[0]).toMatchObject({ user_id: 'user-job' })
     expect(db.row()?.user_id).toBe('user-job')
     expect(importDocuments).toHaveBeenCalledWith(expect.objectContaining({ userId: 'user-job', cursor: null }))
+    expect(outcome).toMatchObject({ started: 1, completed: 1 })
+  })
+
+  it('starts again over an unfinished run a later ledger import made outdated, from the top', async () => {
+    // A migration in rounds: the server ran the first round's files, the next
+    // round's ledger landed and the server let the run go, then the next
+    // round's register job finished on a new connection.
+    const letGo = database(clock, {
+      run: stoppedRun(clock, { driver: 'server', consentId: 'consent-old' }),
+      consents: [{ id: 'consent-old', provider: 'fortnox', created_at: iso(clock - 26 * 60 * MINUTE) }],
+      ledger: { imported_at: iso(clock - 60 * MINUTE), created_at: iso(clock - 61 * MINUTE) },
+    })
+    await start(letGo, vi.fn())
+    expect(letGo.stored()).toMatchObject({ complete: false, scanned: 2740, serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES })
+
+    const db = startDatabase({
+      kept: letGo.stored(),
+      ledger: { imported_at: iso(clock - 60 * MINUTE), created_at: iso(clock - 61 * MINUTE) },
+    })
+    const importDocuments = vi.fn().mockResolvedValue(slice({ partial: false, nextCursor: null }))
+
+    const outcome = await start(db, importDocuments)
+
+    expect(db.writes[0]).toMatchObject({ driver: 'server', consentId: 'consent-1', scanned: 0, nextCursor: null })
+    expect(db.writes[0]).not.toHaveProperty('serverFailures')
+    expect(importDocuments).toHaveBeenCalledWith(expect.objectContaining({ userId: 'user-job', consentId: 'consent-1', cursor: null }))
     expect(outcome).toMatchObject({ started: 1, completed: 1 })
   })
 

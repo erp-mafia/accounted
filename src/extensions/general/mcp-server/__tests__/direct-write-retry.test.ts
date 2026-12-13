@@ -53,6 +53,8 @@ const DIRECT_WRITES_WITHOUT_KEY: Record<string, string> = {
     'One row per question and operation (unique pair): a repeat answers linked again and writes nothing.',
   gnubok_feedback:
     'Telemetry to event_log, rate-limited 1 per 60 s per actor: a duplicate report reaches the product team twice and nothing reaches the books.',
+  gnubok_email_summary:
+    'The same text to the same person within the hour carries the same provider key, so a repeat is one mail; nothing is written. SMTP has no such key: there a repeat is a second copy to the same person.',
   gnubok_create_document_upload:
     'Reserves a short-lived upload URL: a repeat reserves another slot that expires unused, and completion dedupes by content.',
   gnubok_complete_document_upload:

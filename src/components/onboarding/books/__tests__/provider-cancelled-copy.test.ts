@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { createTranslator } from 'next-intl'
 import sv from '@/messages/sv.json'
 import en from '@/messages/en.json'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 
 /**
  * The books act's provider step, after a cancel at the provider's login
@@ -37,5 +39,24 @@ describe('provider step, a cancel at the provider', () => {
     expect(stepSource).toContain(
       "setError(cancelled ? t('provider_cancelled', { provider: provName }) : getErrorMessage(reason, { locale }))",
     )
+  })
+})
+
+// Björn Lundén answers on both doors: the activation window (the callback
+// posts the sentence as a bare text) and the key typed by hand (the route's
+// answer). Either way the sentence names the SIE file, so the step must show
+// the upload beside it.
+describe('provider step, a connection Björn Lundén refused', () => {
+  const refused = getErrorEntry('BL_CONNECTION_REFUSED')!
+
+  it('shows the sentence as it is, from both doors', () => {
+    expect(getErrorMessage(refused.message_sv, { locale: 'sv' })).toBe(refused.message_sv)
+    const answer = { error: { code: 'BL_CONNECTION_REFUSED', message: refused.message_sv, message_en: refused.message_en } }
+    expect(getErrorMessage(answer, { locale: 'sv' })).toBe(refused.message_sv)
+    expect(getErrorMessage(answer, { locale: 'en' })).toBe(refused.message_en)
+  })
+
+  it('offers the SIE upload under the key fields as well as on the login screen', () => {
+    expect(stepSource).toContain("{phase === 'connect' || phase === 'connecting' || phase === 'token' ? (")
   })
 })

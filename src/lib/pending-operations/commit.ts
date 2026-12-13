@@ -62,6 +62,7 @@ import {
 } from '@/lib/cash-accounts/service'
 import { ingestTransactions } from '@/lib/transactions/ingest'
 import { findFiscalPeriod, validateBalance } from '@/lib/bookkeeping/engine'
+import { withAllLines } from '@/lib/bookkeeping/entry-lines'
 import { postingPort } from '@/lib/posting/port'
 import { approveSupplierInvoice, personalAttestCap } from '@/lib/supplier-invoices/attest-service'
 import type { AttestDecisionBatch } from '@/lib/supplier-invoices/attest-decision-notify'
@@ -5669,7 +5670,8 @@ async function commitCorrectEntry(
     // preview carries that advice (the same landing check every correction
     // door previews with). A proposal staged as moved carried it already.
     if (!stagedAsMovedCorrection(preview)) {
-      const landing = await correctionLanding(supabase, companyId, original, lines)
+      const whole = await withAllLines(supabase, original, 'account_number, debit_amount, credit_amount')
+      const landing = await correctionLanding(supabase, companyId, whole, lines)
       if (landing.target.moved && landing.vatWarning) {
         const entry = getErrorEntry('CORRECTION_MOVED_SINCE_STAGED')
         return {

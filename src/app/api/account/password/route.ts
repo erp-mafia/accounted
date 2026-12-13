@@ -9,7 +9,8 @@ import {
   PASSWORD_CHANGED_REVOCATION_UNCONFIRMED,
   type PasswordChangedDetails,
 } from '@/lib/auth/password-change-result'
-import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { SECOND_STEP_REQUIRED, needsSecondStep } from '@/lib/auth/second-step'
+import { getErrorMessage, userFacingFailure } from '@/lib/errors/get-error-message'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { sleep } from '@/lib/utils'
 
@@ -58,7 +59,9 @@ const SetPasswordSchema = z.object({
  *
  *   - Change-password (a known password): write via the user session so
  *     Supabase's AAL2 guard still fires. A stolen AAL1 cookie must not be
- *     able to rotate a known password.
+ *     able to rotate a known password. That refusal is answered as
+ *     AUTH_SECOND_STEP_REQUIRED, which the forms take to /mfa/verify and
+ *     back (lib/auth/second-step.ts).
  *
  * This route is the single write path for setting a password. SecuritySettings,
  * the reset-password page, and the /account/set-password page all funnel
@@ -105,7 +108,11 @@ const SetPasswordSchema = z.object({
  */
 export async function POST(request: Request) {
   const { user, supabase, error: authError } = await requireAuth()
-  if (authError) return authError
+  if (authError) {
+    // The guard's one 403: this session has not passed the user's second
+    // factor. Same way on as after the auth server's own refusal below.
+    return authError.status === 403 ? errorResponseFromCode(SECOND_STEP_REQUIRED, log) : authError
+  }
 
   const result = await validateBody(request, SetPasswordSchema)
   if (!result.success) return result.response
@@ -136,12 +143,11 @@ export async function POST(request: Request) {
       code: updateError.code,
       status: updateError.status,
     })
+    if (needsSecondStep(updateError)) {
+      return errorResponseFromCode(SECOND_STEP_REQUIRED, log.child({ userId: user.id }))
+    }
     return NextResponse.json(
-      {
-        error:
-          getUserErrorMessage(updateError) ||
-          'Kunde inte uppdatera lösenord. Försök igen.',
-      },
+      { error: userFacingFailure(updateError, getErrorMessage(null)) },
       { status: 400 },
     )
   }

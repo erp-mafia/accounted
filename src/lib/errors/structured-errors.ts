@@ -7059,17 +7059,16 @@ const PROVIDER_MIGRATION: Record<string, StructuredErrorEntry> = {
     message_en:
       "Bokio refuses API access because the company's plan does not include private integrations. They are included in Bokio's Plus, Premium and Business plans but not in Basic, and they stop when the plan has expired. Change or renew the plan in Bokio and try again, or import the bookkeeping with a SIE file, and customers, suppliers and articles with CSV or Excel under Import/Export.",
   },
-  BL_INTEGRATION_NOT_ACTIVATED: {
-    // 422, same reasoning as PROVIDER_TOKEN_INVALID. The User-Key opened a
-    // real company, but that company has granted our service provider no
-    // scopes (BL: "out of allowed scope for service provider"). Nothing the
-    // user re-pastes can fix this: the integration must be activated on the
-    // BL side, and until BL has released it for the company it cannot be.
+  BL_CONNECTION_REFUSED: {
+    // 422, same reasoning as PROVIDER_TOKEN_INVALID. BL stopped the call on
+    // its own side (isBjornLundenScopeError), or refused the key Lundify's
+    // activation had just handed back, which the person never typed. Nothing
+    // they can do again helps, so the sentence leads to what works.
     httpStatus: 422,
     message_sv:
-      'Företagsnyckeln stämmer, men företaget har inte aktiverat Accounted som integration i Björn Lundén. Aktivera integrationen under Integrationer i Lundify eller BL Administration och försök igen. Saknas Accounted i listan är integrationen inte släppt för ditt företag ännu: importera via SIE-fil så länge.',
+      'Björn Lundén släppte inte igenom anslutningen. Du har inte gjort något fel. Ta ut bokföringen som SIE-fil från Björn Lundén och importera den i stället.',
     message_en:
-      'The company key is valid, but the company has not activated Accounted as an integration in Björn Lundén. Activate the integration under Integrations in Lundify or BL Administration and try again. If Accounted is missing from the list, the integration has not been released for your company yet: import via a SIE file for now.',
+      'Björn Lundén did not let the connection through. You have done nothing wrong. Export the bookkeeping from Björn Lundén as a SIE file and import that instead.',
   },
   BL_COMPANY_KEY_NOT_FOUND: {
     // 422: BL could not bind any company to the pasted User-Key (typo,
@@ -10452,10 +10451,26 @@ const API_KEY: Record<string, StructuredErrorEntry> = {
 }
 
 // ─────────────────────────────────────────────────────────────────
-// The user's own account (POST /api/account/password)
+// The user's own account (POST /api/account/password, /api/account/email)
 // ─────────────────────────────────────────────────────────────────
 
 const ACCOUNT_SECURITY: Record<string, StructuredErrorEntry> = {
+  // The auth server wants the second step before it changes a password or a
+  // sign-in e-mail, and this session has not passed it: a BankID sign-in of a
+  // user who also has an authenticator app. The pages recognise the code
+  // (lib/auth/second-step.ts) and take the person to /mfa/verify and back.
+  AUTH_SECOND_STEP_REQUIRED: {
+    httpStatus: 403,
+    message_sv:
+      'Inget är ändrat än. Skriv koden från din autentiseringsapp och gör sedan ändringen igen.',
+    message_en:
+      'Nothing has been changed yet. Enter the code from your authenticator app, then make the change again.',
+    retryable: false,
+    remediation: {
+      description:
+        'The user confirms the second step on /mfa/verify in this same session, and then sends the same request again.',
+    },
+  },
   // The password WAS written, and the auth server did not confirm the logout
   // of the user's other sessions that follows it (CASA 2.2.2). A 500 and
   // never retryable: the same password sent again is refused as unchanged,

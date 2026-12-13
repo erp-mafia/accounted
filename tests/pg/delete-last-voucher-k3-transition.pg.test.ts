@@ -18,7 +18,8 @@ import { insertFiscalPeriod, seedCompany } from '@/tests/pg/fixtures'
  *
  *   1. delete_last_voucher refuses that verifikat with SQLSTATE PT409, the
  *      registered name JOURNAL_ENTRY_DELETE_K3_TRANSITION as its message and
- *      the verifikat's id as DETAIL;
+ *      the verifikat's id as DETAIL, behind the company's lock date too
+ *      (20261211075112);
  *   2. the way back the refusal names holds: a storno of the verifikat opens
  *      the transition again, its split is changed, undone and made again, and
  *      the transition is booked again with a new verifikat, which the delete
@@ -215,6 +216,25 @@ describe("delete_last_voucher and the K3 transition's verifikat (pg-real)", () =
         { name: 'Tak', useful_life_months: 480 },
         { name: 'Mark', useful_life_months: null },
       ],
+    })
+  })
+
+  it("keeps the registered name for the transition's verifikat behind the company's lock date", async () => {
+    const w = await company()
+    await getPool().query(`INSERT INTO public.k3_transitions (company_id, fiscal_period_id) VALUES ($1, $2)`, [
+      w.companyId,
+      w.fiscalPeriodId,
+    ])
+    const entryId = await bookTransition(w)
+    await getPool().query(`INSERT INTO public.company_settings (user_id, company_id) VALUES ($1, $2)`, [w.userId, w.companyId])
+    await getPool().query(`UPDATE public.company_settings SET bookkeeping_locked_through = '2026-01-31' WHERE company_id = $1`, [
+      w.companyId,
+    ])
+
+    expect(await raised(deleteAsOwner(w, entryId, async (result) => result))).toMatchObject({
+      code: 'PT409',
+      message: REFUSAL,
+      detail: entryId,
     })
   })
 

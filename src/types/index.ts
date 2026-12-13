@@ -5242,6 +5242,15 @@ export interface WebshopOrder {
    * and for every other platform.
    */
   ships_nothing: boolean
+  /**
+   * Shopify: true when the store reported that every line of the order needs
+   * shipping (goods only), on the order row and its refund rows. False when a
+   * line does not ship, when that is not known (a row stored before the
+   * column included), and for every other platform. Goods or services is read
+   * through orderSupplyOf (country-routing.ts), which says neither when both
+   * flags are false.
+   */
+  ships_everything: boolean
   payment_method: string | null
   payment_method_title: string | null
   gateway_reference: string | null
@@ -5304,7 +5313,7 @@ export interface WebshopPayout {
   reference: string | null
   payout_date: string
   currency: string
-  /** What reached the bank: the sum of `lines`. */
+  /** What the provider pays to the bank: the sum of `lines`. Shopify's is stored from the day it is scheduled. */
   amount: number
   lines: WebshopPayoutLine[]
   /** The bank row whose booking claimed the payout. */

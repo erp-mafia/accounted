@@ -14,6 +14,10 @@
  * draft or a verifikat, a locked or closed year, the company lock date, and
  * any row pointing at the year. Viewers and outsiders get FORBIDDEN; anon
  * cannot execute the function.
+ *
+ * An SIE import blocks while it is in place or unfinished, not once it is out
+ * of the ledger (20261212143500); the real import and undo RPCs run against
+ * the rule in sie-import-undone-at.pg.test.ts.
  */
 import { describe, expect, it } from 'vitest'
 import { getPool, runAsServiceRole } from '@/tests/pg/setup'
@@ -207,6 +211,48 @@ describe('delete_empty_fiscal_period', () => {
       [book.userId, book.companyId, book.ghostId],
     )
     expect(codes(await remove(book, book.ghostId))).toContain('voucher_numbers_issued')
+  })
+
+  // The states a sie_imports row can carry: a durable job has job_state, an
+  // import from before durable jobs has status alone.
+  it.each<{ status: string; jobState: string | null; jobKind?: string; blocks: boolean }>([
+    { status: 'pending', jobState: 'queued', blocks: true },
+    { status: 'pending', jobState: 'preparing', blocks: true },
+    { status: 'pending', jobState: 'running', blocks: true },
+    { status: 'pending', jobState: 'reconciling', blocks: true },
+    { status: 'pending', jobState: 'paused', blocks: true },
+    { status: 'pending', jobState: 'finalizing', blocks: true },
+    { status: 'completed', jobState: 'completed', blocks: true },
+    { status: 'completed', jobState: 'undoing', blocks: true },
+    { status: 'completed', jobState: null, blocks: true },
+    { status: 'replaced', jobState: 'undone', blocks: false },
+    { status: 'failed', jobState: 'failed', blocks: false },
+    { status: 'undone', jobState: 'completed', blocks: false },
+    { status: 'undone', jobState: null, blocks: false },
+    { status: 'replaced', jobState: null, blocks: false },
+    { status: 'failed', jobState: null, blocks: false },
+    // A finished duplicate repair is a job on the year, not an import in it.
+    { status: 'completed', jobState: 'completed', jobKind: 'duplicate_repair', blocks: false },
+    { status: 'completed', jobState: 'running', jobKind: 'duplicate_repair', blocks: true },
+  ])('an SIE import with status $status and job $jobState ($jobKind) blocks: $blocks', async ({ status, jobState, jobKind = 'import', blocks }) => {
+    const book = await seedBook()
+    const { rows } = await getPool().query<{ id: string }>(
+      `INSERT INTO public.sie_imports
+         (user_id, company_id, filename, file_hash, sie_type, status, job_state, job_kind, job_phase, fiscal_period_id)
+       VALUES ($1, $2, 'empty-year.se', md5(random()::text), 4, $3, $4::text, $6,
+               CASE WHEN $4::text IS NULL THEN NULL ELSE 'finalize' END, $5)
+       RETURNING id`,
+      [book.userId, book.companyId, status, jobState, book.ghostId, jobKind],
+    )
+    const result = await remove(book, book.ghostId)
+    expect(codes(result)).toEqual(blocks ? ['sie_import'] : [])
+    expect(await periodExists(book.ghostId)).toBe(blocks)
+    // The import's own row is history: it stays whichever way it goes.
+    const { rows: kept } = await getPool().query<{ fiscal_period_id: string | null }>(
+      `SELECT fiscal_period_id FROM public.sie_imports WHERE id = $1`,
+      [rows[0].id],
+    )
+    expect(kept).toEqual([{ fiscal_period_id: blocks ? book.ghostId : null }])
   })
 
   it('refuses a viewer and an outsider', async () => {

@@ -6,7 +6,6 @@ import { useRouter } from 'next/navigation'
 import {
   fetchMfaStatus,
   fetchSessionUser,
-  isInsufficientAal,
   unenrollFactor,
   verifiedTotpFactor,
 } from '@/lib/auth/session-client'
@@ -21,6 +20,7 @@ import { BankIdSettings } from '@/components/settings/BankIdSettings'
 import { SecurityKeySettings } from '@/components/settings/SecurityKeySettings'
 import { userHasPassword } from '@/lib/auth/has-password'
 import { passwordSavedDespiteFailure } from '@/lib/auth/password-change-result'
+import { needsSecondStep, secondStepUrl } from '@/lib/auth/second-step'
 import { getErrorMessage as getUserErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import {
   SettingsGroup,
@@ -99,13 +99,11 @@ export function SecuritySettings() {
 
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: unknown }
-        // Supabase rejects updateUser({password}) with this exact message when
-        // the user has a TOTP factor enrolled but is at AAL1. Send them through
-        // /mfa/verify to step up; on return they land back here and can retry.
-        if (typeof body.error === 'string' && body.error.includes('AAL2')) {
-          router.push(
-            `/mfa/verify?returnTo=${encodeURIComponent('/settings/account')}`,
-          )
+        // The auth server wants the code from the authenticator app first. The
+        // form is empty when they come back, so the sentence goes with them.
+        if (needsSecondStep(body)) {
+          toast({ title: getUserErrorMessage(body, { locale: errorLocale }) })
+          router.push(secondStepUrl())
           return
         }
         // The password IS saved; the auth server did not confirm that the
@@ -160,10 +158,8 @@ export function SecuritySettings() {
       if (error) {
         // mfa.unenroll requires AAL2: for BankID-linked users at AAL1 (the
         // shouldEnforceMfa skip path), this is the only way to step up.
-        if (isInsufficientAal(error)) {
-          router.push(
-            `/mfa/verify?returnTo=${encodeURIComponent('/settings/account')}`,
-          )
+        if (needsSecondStep(error)) {
+          router.push(secondStepUrl())
           return
         }
         toast({

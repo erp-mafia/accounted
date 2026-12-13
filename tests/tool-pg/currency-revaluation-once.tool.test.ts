@@ -156,31 +156,46 @@ async function numbersDrawn(company: Company, year: string): Promise<Record<stri
   return Object.fromEntries(rows.map((row) => [row.voucher_series, row.last_number]))
 }
 
-/**
- * A client whose first draft insert waits until released: a request that has
- * read the year and stopped before its first write, as two requests are when
- * they run side by side.
- */
-function heldWriter() {
-  let reachedWrite!: () => void
-  const atWrite = new Promise<void>((resolve) => {
-    reachedWrite = resolve
+/** A point where a request waits, the first time it comes there, until released. */
+function stop() {
+  let reach!: () => void
+  const reached = new Promise<void>((resolve) => {
+    reach = resolve
   })
   let release!: () => void
   const released = new Promise<void>((resolve) => {
     release = resolve
   })
-  let holding = true
+  let passed = false
+  return {
+    reached,
+    release,
+    wait: async () => {
+      if (passed) return
+      passed = true
+      reach()
+      await released
+    },
+  }
+}
+
+/**
+ * A client that waits at two points. At its first draft insert: a request
+ * that has read the year and stopped before its first write, as two requests
+ * are when they run side by side. At its first change of a fiscal year: a
+ * close on its way to lock the year.
+ */
+function heldWriter() {
+  const write = stop()
+  const yearChange = stop()
   const client = createToolPgClient({
     beforeRequest: async (method, url) => {
-      if (holding && method === 'POST' && new URL(url).pathname === '/journal_entries') {
-        holding = false
-        reachedWrite()
-        await released
-      }
+      const { pathname } = new URL(url)
+      if (method === 'POST' && pathname === '/journal_entries') await write.wait()
+      if (method === 'PATCH' && pathname === '/fiscal_periods') await yearChange.wait()
     },
   })
-  return { client, atWrite, release }
+  return { client, write, yearChange }
 }
 
 type Outcome<T> = { ok: true; value: T } | { ok: false; error: unknown }
@@ -197,6 +212,11 @@ function settle<T>(promise: Promise<T>): Promise<Outcome<T>> {
  * one has read the year and reached its first write, then let them all go.
  * A request that settles before its first write fails the test with what it
  * settled with, rather than leave the wait hanging.
+ *
+ * A close goes on to lock the year once every other request is answered, or
+ * has come as far itself. A locked year takes no write at all, so a request
+ * refused after the lock could not cancel its own draft there, and which of
+ * the two came first was left to the clock.
  */
 async function sideBySide<T>(count: number, run: (client: ReturnType<typeof createToolPgClient>) => Promise<T>) {
   const held = Array.from({ length: count }, () => heldWriter())
@@ -204,14 +224,18 @@ async function sideBySide<T>(count: number, run: (client: ReturnType<typeof crea
   await Promise.all(
     held.map((writer, i) =>
       Promise.race([
-        writer.atWrite,
+        writer.write.reached,
         runs[i]!.then((outcome) => {
           throw new Error(`request ${i} settled before its first write: ${JSON.stringify(outcome, ['ok', 'name', 'message', 'error'])}`)
         }),
       ]),
     ),
   )
-  for (const writer of held) writer.release()
+  for (const writer of held) writer.write.release()
+  held.forEach((writer, i) => {
+    const others = held.map((other, j) => (j === i ? null : Promise.race([runs[j]!, other.yearChange.reached])))
+    void Promise.all(others).then(writer.yearChange.release)
+  })
   return Promise.all(runs)
 }
 

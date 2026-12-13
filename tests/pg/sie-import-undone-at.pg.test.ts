@@ -7,7 +7,9 @@
  *   - no client write sets or moves undone_at;
  *   - fiscal_year_reset_snapshot refuses a year that holds a completed durable
  *     import (sie_import_in_place) until the import's own undo has run, and
- *     leaves a year with batch entries to retained_import_history.
+ *     leaves a year with batch entries to retained_import_history;
+ *   - delete_empty_fiscal_period (20261212143500) removes an empty first year
+ *     once the import that made it is undone, and keeps the import's own row.
  *
  * Everything runs in one transaction that is rolled back.
  */
@@ -244,5 +246,58 @@ describe('fiscal-year reset: a year whose SIE import is in place', () => {
     expect(result.eligible).toBe(false)
     expect(result.blockers).toContainEqual({ code: 'retained_import_history' })
     expect(result.blockers).not.toContainEqual({ code: 'sie_import_in_place' })
+  })
+})
+
+describe('removing the empty first year an undone SIE import left', () => {
+  type DeleteResult = { ok: boolean; code?: string; blockers?: Array<{ code: string }> }
+
+  async function removeYear(dryRun = false): Promise<DeleteResult> {
+    const fn = dryRun ? 'delete_empty_fiscal_period_preview' : 'delete_empty_fiscal_period'
+    return (await client.query(`SELECT public.${fn}($1,$2,$3) AS r`, [company, period, actor])).rows[0].r
+  }
+  const codes = (result: DeleteResult) => (result.blockers ?? []).map((b) => b.code)
+
+  // The year after, so 2024 is the first year and not the only one.
+  beforeEach(() => asOwner(() => client.query(
+    `INSERT INTO fiscal_periods(company_id,user_id,name,period_start,period_end,previous_period_id)
+     VALUES($1,$2,'2025','2025-01-01','2025-12-31',$3)`, [company, actor, period])))
+
+  it('is refused while the import is in place or being undone, and goes through once it is undone', async () => {
+    const job = await importYear(false)
+    expect(codes(await removeYear(true))).toEqual(['sie_import'])
+    expect(codes(await removeYear())).toEqual(['sie_import'])
+
+    await client.query('SELECT public.request_sie_import_undo($1,$2,$3)', [company, job, actor])
+    expect(codes(await removeYear())).toContain('sie_import')
+
+    const attempt = await claim(job)
+    expect((await undoChunk(job, attempt)).done).toBe(true)
+    expect(await removeYear(true)).toMatchObject({ ok: true })
+    expect(await removeYear()).toMatchObject({ ok: true })
+
+    await asOwner(async () => {
+      expect((await client.query('SELECT 1 FROM fiscal_periods WHERE id = $1', [period])).rowCount).toBe(0)
+      // The import stays in the history, with the dates of the year it was for.
+      expect((await client.query(
+        `SELECT job_state, undone_at IS NOT NULL AS stamped, fiscal_period_id,
+                fiscal_year_start::text, fiscal_year_end::text
+           FROM sie_imports WHERE id = $1`, [job])).rows).toEqual([{
+        job_state: 'undone', stamped: true, fiscal_period_id: null,
+        fiscal_year_start: '2024-01-01', fiscal_year_end: '2024-12-31',
+      }])
+      expect((await client.query(
+        `SELECT 1 FROM audit_log WHERE company_id = $1 AND table_name = 'fiscal_periods'
+            AND record_id = $2 AND action = 'DELETE' AND actor_id = $3`, [company, period, actor])).rowCount).toBeGreaterThan(0)
+    })
+  })
+
+  it('is still refused when the undone import left verifikat and their stornos', async () => {
+    const job = await importYear()
+    await undoImport(job)
+    const result = await removeYear()
+    expect(result).toMatchObject({ ok: false, code: 'FISCAL_PERIOD_DELETE_BLOCKED' })
+    expect(codes(result)).toEqual(expect.arrayContaining(['has_entries', 'voucher_numbers_issued']))
+    expect(codes(result)).not.toContain('sie_import')
   })
 })

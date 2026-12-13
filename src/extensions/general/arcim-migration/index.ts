@@ -842,10 +842,10 @@ export const arcimMigrationExtension: Extension = {
                 details: { provider, reason: error.message },
               })
             }
-            // BL: a valid key whose company never activated the integration
-            // is not a credentials problem; say what actually unblocks it.
-            if (error.kind === 'integration-not-activated') {
-              return errorResponseFromCode('BL_INTEGRATION_NOT_ACTIVATED', moduleLog, {
+            // BL stopped it on its own side: no key typed again can help, so
+            // the answer is the way that works (a SIE file).
+            if (error.kind === 'connection-refused') {
+              return errorResponseFromCode('BL_CONNECTION_REFUSED', moduleLog, {
                 details: { provider, reason: error.message },
               })
             }
@@ -1182,16 +1182,14 @@ export const arcimMigrationExtension: Extension = {
               getErrorEntry('PROVIDER_COMPANY_MISMATCH')?.message_sv,
             )
           }
-          // Björn Lundén via Lundify: the User-Key probe has the same three
-          // verdicts as /submit-token, so show the same registry sentences.
+          // Björn Lundén via Lundify, the only provider whose key is probed
+          // on this door. Lundify handed the key over and the person typed
+          // nothing, so whatever BL answered, "check the key" (what
+          // /submit-token says about a pasted key BL does not know) has no one
+          // to say it to.
           if (error instanceof ProviderTokenInvalidError) {
-            const registryCode = error.kind === 'integration-not-activated'
-              ? 'BL_INTEGRATION_NOT_ACTIVATED'
-              : error.kind === 'company-key-not-found'
-                ? 'BL_COMPANY_KEY_NOT_FOUND'
-                : 'PROVIDER_TOKEN_INVALID'
             return respondWithError(
-              getErrorEntry(registryCode)?.message_sv ?? error.message,
+              getErrorEntry('BL_CONNECTION_REFUSED')?.message_sv ?? error.message,
               callbackConsentId,
             )
           }
