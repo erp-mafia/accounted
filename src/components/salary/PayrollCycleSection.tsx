@@ -131,7 +131,7 @@ export function PayrollCycleSection({
                 <span className="date-figures">{sentence(step)}</span>
               </span>
               <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{step.state !== 'done' ? t(`actor_${step.actor}`) : ''}</span>
-              <span className="w-28 shrink-0 text-right">{now && step.state !== 'done' ? action(step.key) : null}</span>
+              <span className="w-36 shrink-0 whitespace-nowrap text-right">{now && step.state !== 'done' ? action(step.key) : null}</span>
             </li>
           )
         })}
