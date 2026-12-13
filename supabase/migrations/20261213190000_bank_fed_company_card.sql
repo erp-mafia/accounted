@@ -32,6 +32,18 @@
 --     keeps (reuse_cash_account_id), so a renewal never creates a card row.
 --     Everything else is the definition of 20261110120000, unchanged.
 --
+--   cash_accounts_card_admin_only (new trigger)
+--     Only an owner or admin decides that a synced account is a company card,
+--     as ledger-change.ts does in the application. cash_accounts is
+--     member-writable and save_bank_account_selection admits a member, so the
+--     database refuses an end-user session that is not owner or admin when a
+--     row changes kind or a card row is inserted with a bank connection. The
+--     service role and migrations (auth.uid() IS NULL) pass, as for
+--     cash_accounts_payee_admin_only. A card row that keeps its kind may be
+--     bound again by a member, so reconnecting a bank whose card row was
+--     released still works. A card added by hand (no connection) keeps the
+--     rules it had.
+--
 -- The chart rows a card ledger needs are added by the application before the
 -- save (lib/cash-accounts/ledger-change.ts), as when a card is created; the
 -- chart rows both functions insert stay 19xx bank accounts only.
@@ -455,3 +467,31 @@ BEGIN
     'superseded',v_supersede->'superseded');
 END;
 $function$;
+
+-- public.cash_accounts_card_admin_only: the owner/admin rule for a bank-fed
+-- card, held in the database (see the header).
+CREATE OR REPLACE FUNCTION public.cash_accounts_card_admin_only()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+BEGIN
+  IF CASE WHEN TG_OP = 'INSERT' THEN NEW.kind = 'card' AND NEW.bank_connection_id IS NOT NULL
+      ELSE NEW.kind IS DISTINCT FROM OLD.kind
+    END THEN
+    IF auth.uid() IS NOT NULL THEN
+      IF NOT public.user_is_company_admin(NEW.company_id) THEN
+        RAISE EXCEPTION 'CASH_ACCOUNT_CARD_ADMIN_ONLY: only owner or admin may turn an account into a company card or back into a bank account'
+          USING ERRCODE = '42501';
+      END IF;
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.cash_accounts_card_admin_only() FROM PUBLIC, anon, authenticated;
+
+CREATE TRIGGER cash_accounts_card_admin_only
+  BEFORE INSERT OR UPDATE OF kind ON public.cash_accounts
+  FOR EACH ROW EXECUTE FUNCTION public.cash_accounts_card_admin_only();
