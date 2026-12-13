@@ -51,6 +51,7 @@ import {
 } from '@/lib/bookkeeping/supplier-invoice-entries'
 import { anchorSupplierInvoiceDocument } from '@/lib/core/documents/supplier-invoice-underlag'
 import { findStandingRegistration } from '@/lib/supplier-invoices/standing-registration'
+import { supplierMovedFrom } from '@/lib/supplier-invoices/moved-supplier'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import type { SupplierInvoice, SupplierInvoiceItem } from '@/types'
@@ -259,30 +260,38 @@ export async function bookSupplierInvoice(
   // failures throw). Nothing was posted, so a plain error is safe.
   if (!journalEntry) return noPeriod
 
-  // CAS-guarded link: only claim the invoice if it is still unbooked AND
-  // still in a bookable status. A concurrent book/mark-paid/credit that got
-  // there first would otherwise leave this entry double-posting 2440 +
-  // ingående moms (mark-paid moves to paid without touching the
-  // registration link), so cancel it.
+  // CAS-guarded link: only claim the invoice if it is still unbooked, still
+  // in a bookable status and still on the supplier the verifikat names. A
+  // concurrent book/mark-paid/credit that got there first would otherwise
+  // leave this entry double-posting 2440 + ingående moms (mark-paid moves to
+  // paid without touching the registration link), and a Byt leverantör in
+  // between would leave the invoice and its verifikat naming two suppliers,
+  // so cancel it.
   const { data: linked, error: linkError } = await supabase
     .from('supplier_invoices')
     .update({ registration_journal_entry_id: journalEntry.id })
     .eq('id', supplierInvoiceId)
     .eq('company_id', companyId)
+    .eq('supplier_id', invoice.supplier_id)
     .is('registration_journal_entry_id', null)
     .in('status', SUPPLIER_INVOICE_BOOKABLE_STATUSES)
     .select()
     .single()
 
   if (linkError || !linked) {
+    const movedTo = await supplierMovedFrom(supabase, companyId, supplierInvoiceId, invoice.supplier_id)
     await cancelOrphanedPaymentEntry(
       supabase,
       companyId,
       userId,
       journalEntry.id,
-      'Bokföring av leverantörsfaktura avbröts: fakturan bokfördes samtidigt av en annan begäran.',
+      movedTo
+        ? 'Bokföring av leverantörsfaktura avbröts: fakturan bytte leverantör medan den bokades.'
+        : 'Bokföring av leverantörsfaktura avbröts: fakturan bokfördes samtidigt av en annan begäran.',
     )
-    return { ok: false, code: 'SI_BOOK_CONFLICT' }
+    return movedTo
+      ? { ok: false, code: 'SI_SUPPLIER_CHANGED', details: { supplier_id: movedTo, planned_supplier_id: invoice.supplier_id } }
+      : { ok: false, code: 'SI_BOOK_CONFLICT' }
   }
 
   // The invoice's retained source document (attached at registration) has

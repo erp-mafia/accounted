@@ -285,6 +285,7 @@ export const supplierInvoicesBook = defineOperation({
       'No open fiscal year covering the invoice date answers 400 SI_BOOK_NO_FISCAL_PERIOD.',
       'Booking does not attest the invoice: :approve is a separate step and may come before or after.',
       'Settling an unbooked invoice (mark-paid, a bank match, a samlingsbetalning, a link to an existing verifikat) runs this step first and refuses the payment with its code when it refuses: there is no need to call it before paying, and no way to pay around it.',
+      'An invoice moved to another supplier (POST /supplier-invoices/{id}/change-supplier) between this step\'s read and its claim answers 409 SI_SUPPLIER_CHANGED with details.supplier_id: the verifikat named the old supplier and is cancelled, its number documented as a gap, and the invoice stays unbooked. Read it again and retry.',
     ],
     example: {
       response: {
@@ -322,6 +323,7 @@ export const supplierInvoicesBook = defineOperation({
     'SI_ACCRUED_COST_PERIOD_LOCKED',
     'SI_PREPAID_COST_PERIOD_PAST',
     'SI_BOOK_CONFLICT',
+    'SI_SUPPLIER_CHANGED',
     'SI_BOOK_FAILED',
   ],
   http: {

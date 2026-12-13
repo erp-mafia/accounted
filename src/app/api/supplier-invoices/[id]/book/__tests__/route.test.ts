@@ -215,6 +215,31 @@ describe('POST /api/supplier-invoices/[id]/book', () => {
     expect(mockAnchorDocument).not.toHaveBeenCalled()
   })
 
+  it('cancels the entry and returns 409 SI_SUPPLIER_CHANGED when the invoice moved to another supplier while it was booked', async () => {
+    enqueue({ data: makeUnbookedInvoice(), error: null })
+    enqueue({ data: { accounting_method: 'accrual' }, error: null })
+    // Period-lock pre-check (company lock date, covering period): nothing locked.
+    enqueue({ data: null, error: null })
+    enqueue({ data: null, error: null })
+    mockCreateRegistrationEntry.mockResolvedValue({ id: 'je-1' })
+    // The link holds the supplier the verifikat names: Byt leverantör moved the invoice in between.
+    enqueue({ data: null, error: { code: 'PGRST116', message: 'no rows' } })
+    enqueue({ data: { supplier_id: 'supplier-2' }, error: null })
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details: Record<string, unknown> } }>(await bookRequest())
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('SI_SUPPLIER_CHANGED')
+    expect(body.error.details).toMatchObject({ supplier_id: 'supplier-2', planned_supplier_id: 'supplier-1' })
+    expect(mockCancelOrphan).toHaveBeenCalledWith(
+      mockSupabase,
+      'company-1',
+      'user-1',
+      'je-1',
+      'Bokföring av leverantörsfaktura avbröts: fakturan bytte leverantör medan den bokades.',
+    )
+    expect(mockAnchorDocument).not.toHaveBeenCalled()
+  })
+
   it('books the registration entry and links it', async () => {
     const invoice = makeUnbookedInvoice()
     enqueue({ data: invoice, error: null })
