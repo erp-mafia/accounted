@@ -330,7 +330,7 @@ describe('POST /api/v1/webhook-deliveries/:id/retry', () => {
   })
 
   it('does not send again a delivery whose personal details have left its payload, and enqueues nothing', async () => {
-    const { supabase: client } = createTableMockSupabase({
+    const { supabase: client, calls } = createTableMockSupabase({
       webhook_deliveries: [
         {
           data: {
@@ -360,6 +360,9 @@ describe('POST /api/v1/webhook-deliveries/:id/retry', () => {
     expect(body.error.code).toBe('VALIDATION_ERROR')
     expect(body.error.details).toMatchObject({ field: 'created_at' })
     expect(body.error.details.message).toMatch(/30 days/)
+    // The lookup reads the marker: a mock answers any select, so name it.
+    const lookup = calls.find((c) => c.table === 'webhook_deliveries' && c.method === 'select')
+    expect(String(lookup?.args[0])).toContain('personal_details_removed_at')
     // Only the lookup ran: no insert, no webhook read.
     expect(client.from.mock.calls.filter(([t]) => t === 'webhook_deliveries')).toHaveLength(1)
     expect(client.from).not.toHaveBeenCalledWith('webhooks')

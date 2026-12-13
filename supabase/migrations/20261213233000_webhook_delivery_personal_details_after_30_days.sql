@@ -25,8 +25,18 @@
 --        which that definition never keeps. response_status, the allowlisted
 --        response_headers and error (the dispatcher's own words) stay.
 --    Every other update of a delivered or dead row is refused as before;
---    DELETE is unchanged (block_webhook_delivery_terminal_delete). Body
+--    DELETE is unchanged (block_webhook_delivery_terminal_delete). A live row
+--    that has been through the removal (one whose webhook was deleted) keeps
+--    its reduced payload and a NULL response_body through any later write,
+--    such as an attempt that was in flight when the webhook went. Body
 --    otherwise identical to 20260515170000.
+--
+--    The removal leaves updated_at as it was: webhook_deliveries_updated_at
+--    (20260515200000) now skips the update that sets the marker. For a dead
+--    row updated_at is the time it died, which the dispatcher reads (the
+--    dead-streak disable and the given-up report); a removal stamping it
+--    would make a delivery that died 30 days ago look as if it died that
+--    night.
 --
 -- 3. remove_event_personal_details(p_limit), which the events cleanup cron
 --    runs each night, does one batch of webhook_deliveries as well: deliveries
@@ -70,9 +80,26 @@ BEGIN
     RAISE EXCEPTION 'webhook_deliveries row in terminal status (%) is immutable', OLD.status
       USING ERRCODE = 'check_violation';
   END IF;
+
+  -- A live row whose personal details are out keeps them out: an attempt
+  -- that ends after the removal (its webhook deleted while it was in flight)
+  -- writes its outcome, never the receiver's text or another payload.
+  IF OLD.personal_details_removed_at IS NOT NULL THEN
+    NEW.payload := OLD.payload;
+    NEW.previous_attributes := OLD.previous_attributes;
+    NEW.response_body := NULL;
+  END IF;
   RETURN NEW;
 END;
 $$;
+
+-- updated_at records the last write of the delivery itself; the removal is
+-- not one.
+CREATE OR REPLACE TRIGGER webhook_deliveries_updated_at
+  BEFORE UPDATE ON public.webhook_deliveries
+  FOR EACH ROW
+  WHEN (OLD.personal_details_removed_at IS NOT DISTINCT FROM NEW.personal_details_removed_at)
+  EXECUTE FUNCTION public.update_updated_at_column();
 
 -- 3. One batch of the removal, now of three tables.
 CREATE OR REPLACE FUNCTION public.remove_event_personal_details(p_limit integer)
@@ -156,6 +183,6 @@ COMMENT ON COLUMN public.webhook_deliveries.payload IS
 COMMENT ON COLUMN public.webhook_deliveries.response_body IS
   'The receiver''s answer to the last attempt (text/plain or JSON, at most 4 KB); NULL once personal_details_removed_at is set.';
 COMMENT ON COLUMN public.webhook_deliveries.personal_details_removed_at IS
-  'When remove_event_personal_details took the personal details out of payload, previous_attributes and response_body; NULL until then. The one change a delivered or dead row allows (enforce_webhook_delivery_immutability).';
+  'When remove_event_personal_details took the personal details out of payload, previous_attributes and response_body; NULL until then. The one change a delivered or dead row allows (enforce_webhook_delivery_immutability); it leaves updated_at as it was.';
 
 NOTIFY pgrst, 'reload schema';

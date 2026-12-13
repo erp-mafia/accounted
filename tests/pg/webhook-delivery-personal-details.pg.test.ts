@@ -104,6 +104,11 @@ async function insertWebhook(companyId: string): Promise<string> {
   return id
 }
 
+/**
+ * A delivery queued `days` ago and last written then. Its next attempt is a
+ * day ahead, so a claim of due deliveries in another file sharing the
+ * database never takes it.
+ */
 async function insertDelivery(params: {
   webhookId: string
   companyId: string
@@ -114,10 +119,13 @@ async function insertDelivery(params: {
   await getPool().query(
     `INSERT INTO public.webhook_deliveries
        (id, webhook_id, company_id, event_type, payload, previous_attributes, api_version, status, attempts,
-        response_status, response_body, response_headers, error, request_id, created_at, delivered_at)
+        response_status, response_body, response_headers, error, request_id, created_at, updated_at, delivered_at,
+        next_attempt_at)
      VALUES ($1, $2, $3, 'invoice.sent', $4::jsonb, $5::jsonb, '2026-05-12', $6, 1,
              $7, $8, '{"content-type": "application/json"}'::jsonb, $9, 'whfan_pg-test',
-             now() - make_interval(days => $10), CASE WHEN $6 = 'delivered' THEN now() - make_interval(days => $10) END)`,
+             now() - make_interval(days => $10), now() - make_interval(days => $10),
+             CASE WHEN $6 = 'delivered' THEN now() - make_interval(days => $10) END,
+             now() + interval '1 day')`,
     [
       id,
       params.webhookId,
@@ -140,6 +148,15 @@ async function deliveryRow(id: string): Promise<DeliveryRow> {
     [id],
   )
   return rows[0]!
+}
+
+/** The last write of the delivery itself: for a dead row, the time it died, which the dispatcher reads. */
+async function updatedAt(id: string): Promise<string> {
+  const { rows } = await getPool().query<{ updated_at: string }>(
+    `SELECT updated_at::text AS updated_at FROM public.webhook_deliveries WHERE id = $1`,
+    [id],
+  )
+  return rows[0]!.updated_at
 }
 
 async function removedAt(id: string): Promise<boolean> {
@@ -183,11 +200,16 @@ describe('remove_event_personal_details on webhook_deliveries (pg)', () => {
     const recent = await insertDelivery({ webhookId, companyId, status: 'delivered', days: 29 })
     // Still retried by the dispatcher, which sends the payload.
     const retrying = await insertDelivery({ webhookId, companyId, status: 'failed', days: 40 })
+    const diedAt = await updatedAt(dead)
+    const deliveredAt = await updatedAt(delivered)
 
     await removeBatch()
 
     expect(await deliveryRow(delivered)).toEqual(asKept('delivered'))
     expect(await deliveryRow(dead)).toEqual(asKept('dead'))
+    // The removal is not a write of the delivery: a dead row still says when it died.
+    expect(await updatedAt(dead)).toBe(diedAt)
+    expect(await updatedAt(delivered)).toBe(deliveredAt)
     expect(await deliveryRow(recent)).toEqual(asQueued('delivered'))
     expect(await deliveryRow(retrying)).toEqual(asQueued('failed'))
     expect(await removedAt(delivered)).toBe(true)
@@ -205,6 +227,26 @@ describe('remove_event_personal_details on webhook_deliveries (pg)', () => {
 
     expect(await removeBatch()).toBe(1)
     expect(await deliveryRow(dormant)).toEqual(asKept('failed'))
+  })
+
+  it('keeps them out when an attempt in flight at the removal ends afterwards', async () => {
+    await drain()
+    const webhookId = await insertWebhook(companyId)
+    const inFlight = await insertDelivery({ webhookId, companyId, status: 'in_flight', days: 40 })
+    await getPool().query(`DELETE FROM public.webhooks WHERE id = $1`, [webhookId])
+    expect(await removeBatch()).toBe(1)
+
+    // The dispatcher writes the outcome of the attempt, the receiver's text with it.
+    await getPool().query(
+      `UPDATE public.webhook_deliveries
+          SET status = 'delivered', attempts = 2, response_status = 200, response_body = $2,
+              payload = $3::jsonb, delivered_at = now(), error = NULL
+        WHERE id = $1`,
+      [inFlight, RESPONSE_BODY, JSON.stringify(PAYLOAD)],
+    )
+
+    expect(await deliveryRow(inFlight)).toEqual({ ...asKept('delivered'), error: null })
+    expect(await removedAt(inFlight)).toBe(true)
   })
 
   it('does at most p_limit deliveries per call, oldest first', async () => {
