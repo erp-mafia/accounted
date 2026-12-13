@@ -4213,13 +4213,13 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   DIGITAL_MAILBOX_SENDER_ELSEWHERE: {
     httpStatus: 409,
-    message_sv: 'Företaget skickar redan via Kivra genom en annan tjänst, och Kivra tog inte emot vår förfrågan om att Accounted också får skicka. Kontakta oss så löser vi det.',
-    message_en: 'The company already sends through Kivra via another service, and Kivra did not take our request for Accounted to send too. Contact us and we will sort it out.',
+    message_sv: 'Företaget skickar redan digital post genom en annan tjänst, och vår förfrågan om att Accounted också får skicka togs inte emot. Kontakta oss så löser vi det.',
+    message_en: 'The company already sends digital mail through another service, and our request for Accounted to send too was not taken. Contact us and we will sort it out.',
   },
   DIGITAL_MAILBOX_SENDER_REQUEST_REJECTED: {
     httpStatus: 409,
-    message_sv: 'Kivra nekade att Accounted skickar för företaget, eftersom det redan skickar via en annan tjänst. Kontakta oss så hjälper vi till.',
-    message_en: 'Kivra declined to let Accounted send for the company, since it already sends through another service. Contact us and we will help.',
+    message_sv: 'Accounted fick inte skicka för företaget, eftersom det redan skickar digital post genom en annan tjänst. Kontakta oss så hjälper vi till.',
+    message_en: 'Accounted was not allowed to send for the company, since it already sends digital mail through another service. Contact us and we will help.',
   },
   DIGITAL_MAILBOX_PROVIDER_FAILED: {
     httpStatus: 502,

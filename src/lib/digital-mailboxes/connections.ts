@@ -192,7 +192,7 @@ export async function findReceivingConnection(
 
 /**
  * provider_meta key for an access request to a sender the company already
- * has at the provider through another service (Kivra's request_access):
+ * has at the provider through another service (request_access):
  * { ref, status: 'pending' | 'rejected', requested_at, requested_by }. Kept
  * beside send_state, which stays off until the provider accepts: everything
  * that sends reads send_state 'active' and nothing else.

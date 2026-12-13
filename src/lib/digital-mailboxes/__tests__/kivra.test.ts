@@ -1,7 +1,7 @@
 import { createHash, createHmac } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SENDER_ELSEWHERE } from '../http'
 import {
-  KIVRA_SENDER_ELSEWHERE,
   KivraPartnerClient,
   KivraTenantClient,
   createKivraProvider,
@@ -230,7 +230,7 @@ describe('KivraTenantClient', () => {
       const client = new KivraTenantClient(BASE, CLIENT)
       await expect(client.registerSender({ orgNumber: '4420059208', name: 'Säljare AB' })).rejects.toMatchObject({
         kind: 'conflict',
-        providerCode: KIVRA_SENDER_ELSEWHERE,
+        providerCode: SENDER_ELSEWHERE,
       })
     })
 
