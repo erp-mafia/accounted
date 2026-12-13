@@ -38,21 +38,26 @@ describe('salary_payslip_checks', () => {
     const { runId, employeeId } = await seedRun(companyId, userId)
     const stranger = await insertAuthUser()
 
-    const created = await withUserContext(userId, (client) =>
-      client.query(
+    // withUserContext rolls back at its end: check, read and uncheck in one.
+    const counts = await withUserContext(userId, async (client) => {
+      const created = await client.query(
         `INSERT INTO public.salary_payslip_checks (salary_run_id, employee_id, company_id, checked_by, checked_net) VALUES ($1, $2, $3, $4, 100)`,
         [runId, employeeId, companyId, userId],
-      ),
-    )
-    expect(created.rowCount).toBe(1)
+      )
+      const seen = await client.query(`SELECT 1 FROM public.salary_payslip_checks WHERE salary_run_id = $1`, [runId])
+      const deleted = await client.query(
+        `DELETE FROM public.salary_payslip_checks WHERE salary_run_id = $1 AND employee_id = $2`,
+        [runId, employeeId],
+      )
+      return { created: created.rowCount, seen: seen.rows.length, deleted: deleted.rowCount }
+    })
+    expect(counts).toEqual({ created: 1, seen: 1, deleted: 1 })
+
+    await insertCheck(companyId, runId, employeeId, userId)
     const strangerView = await withUserContext(stranger, (client) =>
       client.query(`SELECT 1 FROM public.salary_payslip_checks WHERE salary_run_id = $1`, [runId]),
     )
     expect(strangerView.rows).toHaveLength(0)
-    const deleted = await withUserContext(userId, (client) =>
-      client.query(`DELETE FROM public.salary_payslip_checks WHERE salary_run_id = $1 AND employee_id = $2`, [runId, employeeId]),
-    )
-    expect(deleted.rowCount).toBe(1)
   })
 
   it("refuses a viewer's and a stranger's check", async () => {
@@ -79,8 +84,11 @@ describe('salary_payslip_checks', () => {
     await insertCheck(companyId, runId, employeeId, userId)
     await expect(insertCheck(companyId, runId, employeeId, userId)).rejects.toMatchObject({ code: '23505' })
 
+    // A run and employee of this company that have no check yet, named
+    // under another company: the composite foreign keys refuse it.
+    const unchecked = await seedRun(companyId, userId)
     const other = await seedCompany()
-    await expect(insertCheck(other.companyId, runId, employeeId, other.userId)).rejects.toMatchObject({ code: '23503' })
+    await expect(insertCheck(other.companyId, unchecked.runId, unchecked.employeeId, other.userId)).rejects.toMatchObject({ code: '23503' })
   })
 
   it('goes with its run', async () => {
