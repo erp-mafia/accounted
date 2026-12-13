@@ -9,6 +9,8 @@
 -- checked again. One row per run and employee; unchecking deletes it.
 
 CREATE TABLE public.salary_payslip_checks (
+  -- Its own id: the audit trigger records NEW.id, and the full archive pages by it.
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   salary_run_id uuid NOT NULL,
   employee_id   uuid NOT NULL,
   company_id    uuid NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
@@ -18,7 +20,8 @@ CREATE TABLE public.salary_payslip_checks (
   -- The payslip's net pay when it was checked.
   checked_net   numeric(14, 2) NOT NULL,
 
-  PRIMARY KEY (salary_run_id, employee_id),
+  -- One check per payslip: the upsert's conflict target.
+  CONSTRAINT salary_payslip_checks_run_employee_key UNIQUE (salary_run_id, employee_id),
   -- A check never names another company's run or employee; it goes with them.
   CONSTRAINT salary_payslip_checks_run_fkey
     FOREIGN KEY (salary_run_id, company_id) REFERENCES public.salary_runs (id, company_id) ON DELETE CASCADE,
