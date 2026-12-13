@@ -67,10 +67,13 @@ const company = makeCompanySettings({
   invoice_email_cc_addresses: ['kopia@saljare.example'],
 })
 
+// When the order was confirmed: its confirmation round.
+const CONFIRMED_AT = '2026-09-01T08:30:00.123456+00:00'
+
 function setOrder(overrides: Partial<SalesOrder> = {}) {
   // The order read, then the write that remembers the send.
   setTable('sales_orders', [
-    { data: makeSalesOrder({ status: 'confirmed', ...overrides }) },
+    { data: makeSalesOrder({ status: 'confirmed', confirmed_at: CONFIRMED_AT, ...overrides }) },
     { data: [{ id: IDS.order }] },
   ])
 }
@@ -165,21 +168,15 @@ describe('GET /api/sales-orders/[id]/confirmation/pdf', () => {
     expect((await pdf('?disposition=inline')).headers.get('Content-Disposition')).toMatch(/^inline;/)
   })
 
-  it('numbers an order that was saved without a number before it is named', async () => {
+  it('writes nothing for an order saved without a number: the read shows it as a preview', async () => {
     setOrder({ order_number: null })
-    setTable('rpc:generate_sales_order_number', { data: 'OR-12' })
     const download = await pdf()
     expect(download.status).toBe(200)
-    expect(decodeURIComponent(download.headers.get('Content-Disposition')!)).toContain('Orderbekräftelse nr OR-12')
+    expect(decodeURIComponent(download.headers.get('Content-Disposition')!)).toContain('Orderbekräftelse utkast')
     expect(renderMock).toHaveBeenCalledWith(
-      expect.objectContaining({ invoice: expect.objectContaining({ invoice_number: 'OR-12' }) }),
+      expect.objectContaining({ invoice: expect.objectContaining({ invoice_number: null }) }),
     )
-
-    renderMock.mockClear()
-    setOrder({ order_number: null })
-    setTable('rpc:generate_sales_order_number', { data: null, error: { message: 'no number' } })
-    expect((await pdf()).status).toBe(500)
-    expect(renderMock).not.toHaveBeenCalled()
+    expect(findCall('rpc:generate_sales_order_number', 'rpc')).toBeUndefined()
   })
 
   it('answers with its own code when the render fails', async () => {
@@ -224,6 +221,46 @@ describe('POST /api/sales-orders/[id]/confirmation/send', () => {
     // The one write: the time, on this order in this company. No status, nothing booked.
     expect(findCalls('sales_orders', 'update')).toEqual([[{ confirmation_sent_at: body.data.sent_at }]])
     expect(findCall('journal_entries', 'insert')).toBeUndefined()
+    // Only while the order is still confirmed, in the same round, for the
+    // customer the mail went to.
+    expect(findCalls('sales_orders', 'eq')).toEqual(
+      expect.arrayContaining([['customer_id', IDS.customer], ['status', 'confirmed'], ['confirmed_at', CONFIRMED_AT]]),
+    )
+  })
+
+  it('matches an order confirmed before its time was kept by the empty round', async () => {
+    setOrder({ confirmed_at: null })
+    expect((await send()).status).toBe(200)
+    expect(findCalls('sales_orders', 'is')).toEqual([['confirmed_at', null]])
+    expect(findCalls('sales_orders', 'eq')).not.toContainEqual(['confirmed_at', null])
+  })
+
+  it('numbers an order that was saved without a number before it is sent', async () => {
+    setOrder({ order_number: null })
+    setTable('rpc:generate_sales_order_number', { data: 'OR-12' })
+    expect((await send()).status).toBe(200)
+    expect(sendEmailMock.mock.calls[0][0]).toMatchObject({
+      subject: 'Orderbekräftelse OR-12 från Säljare AB',
+      attachments: [expect.objectContaining({ filename: 'Säljare AB x Testbrand AB Orderbekräftelse nr OR-12 20260901.pdf' })],
+    })
+
+    sendEmailMock.mockClear()
+    setOrder({ order_number: null })
+    setTable('rpc:generate_sales_order_number', { data: null, error: { message: 'no number' } })
+    expect((await send()).status).toBe(500)
+    expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+
+  it('says the time was not saved when the order changed customer, status or round during the send', async () => {
+    setTable('sales_orders', [
+      { data: makeSalesOrder({ status: 'confirmed' }) },
+      // The guarded update matched no row.
+      { data: [] },
+    ])
+    const { status, body } = await parseJsonResponse<{ data: { recorded: boolean } }>(await send())
+    expect(status).toBe(200)
+    expect(body.data.recorded).toBe(false)
+    expect(sendEmailMock).toHaveBeenCalledTimes(1)
   })
 
   it('sends this send\'s own subject and message', async () => {

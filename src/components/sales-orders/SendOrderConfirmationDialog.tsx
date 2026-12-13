@@ -117,13 +117,16 @@ export default function SendOrderConfirmationDialog({
       })
       const body = await response.json().catch(() => null)
       if (!response.ok) {
-        // No readable answer (a gateway's page, a timeout): the send may have
-        // run to the end, so it is said like the provider's unclear answer.
+        // Only this route's own answer, an error with a code, says that nothing
+        // went out. Anything else (a gateway's page, an error without a code, a
+        // timeout) may come after a send that ran to the end, so it is said
+        // like the provider's unclear answer.
+        const code: unknown = body?.error?.code
         setSendError(
-          body?.error
+          typeof code === 'string'
             ? {
                 text: getErrorMessage(body, { locale: errorLocale, statusCode: response.status }),
-                unclear: body.error.code === 'SALES_ORDER_CONFIRMATION_UNCONFIRMED',
+                unclear: code === 'SALES_ORDER_CONFIRMATION_UNCONFIRMED',
               }
             : { text: t('confirmation_send_no_answer'), unclear: true },
         )
@@ -276,7 +279,9 @@ export default function SendOrderConfirmationDialog({
           <Button
             onClick={handleSend}
             loading={isSending}
-            disabled={!emailText || !email || isSandbox || !canEmail}
+            // After an unclear answer the email may be out: no second click
+            // here. Opening the dialog again is the deliberate resend.
+            disabled={!emailText || !email || isSandbox || !canEmail || sendError?.unclear === true}
           >
             {t('action_send_confirmation')}
           </Button>

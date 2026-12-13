@@ -322,18 +322,23 @@ export async function sendOrderConfirmation(
 
   // The email has left: a failed write never turns that into a failed send,
   // which would invite a second one. The caller says what is missing. Only
-  // while the order is still confirmed for the customer it went to: an order
-  // that got another customer or was cancelled during the send was cleared
+  // while the order is still confirmed, in the same round (confirmed_at), for
+  // the customer it went to: an order that got another customer, or was
+  // cancelled or reopened and confirmed again during the send, was cleared
   // (write.ts, transitions.ts), and this send was not its confirmation.
   const sentAt = new Date().toISOString()
-  const { data: stamped, error: stampError } = await supabase
+  const { confirmed_at: round } = confirmation.order
+  const stamp = supabase
     .from('sales_orders')
     .update({ confirmation_sent_at: sentAt })
     .eq('id', orderId)
     .eq('company_id', companyId)
     .eq('customer_id', customer.id)
     .eq('status', 'confirmed')
-    .select('id')
+  const { data: stamped, error: stampError } = await (round
+    ? stamp.eq('confirmed_at', round)
+    : stamp.is('confirmed_at', null)
+  ).select('id')
   const recorded = !stampError && (stamped?.length ?? 0) > 0
   if (!recorded) log.error('order confirmation sent but its time was not saved', stampError ?? new Error('no row updated'))
   log.info('order confirmation sent', {

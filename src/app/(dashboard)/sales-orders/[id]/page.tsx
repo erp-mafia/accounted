@@ -174,6 +174,9 @@ export default function SalesOrderDetailPage({ params }: { params: Promise<{ id:
       return
     }
     setOrder(json.data as SalesOrder)
+    // A reopened order is confirmed, and sent, anew (transitions.ts clears its
+    // confirmation_sent_at): an earlier send's unsaved date is not this round's.
+    if (action === 'reopen') setConfirmationSentUnrecorded(false)
     toast({ title: t(TRANSITION_COPY[action].toast) })
     setPendingTransition(null)
   }
