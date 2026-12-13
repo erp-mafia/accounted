@@ -185,17 +185,28 @@ export async function fetchDynamicVatAccounts(
   supabase: SupabaseClient,
   companyId: string,
 ): Promise<DynamicVatAccounts> {
-  const rows = await fetchAllRows<DynamicVatAccountRow>(
+  return dynamicVatAccountsFromRows(await fetchDynamicVatAccountRows(supabase, companyId))
+}
+
+/**
+ * The kontoplan rows fetchDynamicVatAccounts classifies, for a caller that
+ * classifies the kontoplan as a change it judges will leave it (an SIE
+ * import's reviewed momskoder).
+ */
+export async function fetchDynamicVatAccountRows(
+  supabase: SupabaseClient,
+  companyId: string,
+): Promise<DynamicVatAccountRow[]> {
+  return fetchAllRows<DynamicVatAccountRow>(
     ({ from, to }) => supabase.from('chart_of_accounts')
       .select('account_number, account_name, account_class, default_vat_rate, default_vat_treatment, vat_box')
       .eq('company_id', companyId)
       // Class 2 rides along for the 26xx momsruta override (vat_box); every
-      // other class-2 row is dropped in the loop below.
+      // other class-2 row is dropped in dynamicVatAccountsFromRows.
       .in('account_class', [2, 3, 4, 5, 6])
       .order('account_number', { ascending: true })
       .range(from, to),
   )
-  return dynamicVatAccountsFromRows(rows)
 }
 
 /**
