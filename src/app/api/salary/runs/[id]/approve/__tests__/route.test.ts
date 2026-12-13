@@ -80,7 +80,7 @@ describe('POST /api/salary/runs/[id]/approve: bank-detail guard', () => {
           runEmp({ first_name: 'Anna', last_name: 'Exempelsson', net_salary: 0 }),
         ],
       }, // run employees
-      { data: { id: 'run-1', status: 'approved' } }, // update
+      { data: { id: 'run-1', status: 'approved' } }, // approve_salary_run
     ])
 
     const request = createMockRequest('/api/salary/runs/run-1/approve', { method: 'POST' })
@@ -236,7 +236,7 @@ describe('POST /api/salary/runs/[id]/approve: bank-detail guard', () => {
     enqueueMany([
       { data: { id: 'run-1', status: 'review', company_id: 'company-1' } },
       { data: [runEmp({ first_name: 'Test', last_name: 'Testsson', net_salary: 24000, tax_withheld: 8000 })] },
-      { data: { id: 'run-1', status: 'approved' } }, // update
+      { data: { id: 'run-1', status: 'approved' } }, // approve_salary_run
     ])
 
     const request = createMockRequest('/api/salary/runs/run-1/approve', {
