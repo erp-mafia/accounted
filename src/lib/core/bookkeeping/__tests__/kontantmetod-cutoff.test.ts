@@ -2439,6 +2439,12 @@ describe('assessKontantmetodCutoff', () => {
       }))
       expect(planned(turned)).toEqual(['inv-1', 'si-1'])
       expect(turned.collection.uncarriable.map((i) => i.reference)).toEqual(['L-2'])
+      // The same on 50 öre, where the wrong side is within the rounding.
+      const tiny = await assess(withSupplier({
+        subtotal: 0.5, vat_amount: 0, total: 0.5, remaining_amount: 0.5,
+        items: [supplierItem({ unit_price: -0.5, line_total: -0.5, vat_rate: 0, vat_amount: 0 })],
+      }))
+      expect(tiny.collection.uncarriable.map((i) => i.reference)).toEqual(['L-2'])
 
       // 60 öre: inside what the registration takes as rounding.
       const rounded = await assess(withSupplier({ total: 500.6, remaining_amount: 500.6 }))

@@ -1416,10 +1416,13 @@ export function buildKontantmetodCarryLines(
     // amount, or that put it on the other side, would book another skuld than
     // the one its payment clears. An invoice credits 2440; a kreditfaktura or
     // an invoice stored below zero (totalOwn below zero) debits it.
+    // The side is checked on its own: on an invoice of a few öre the gap of
+    // a wrong side fits inside the rounding tolerance.
     const anchor = anchorLineOf(full, anchorAccount)
     const totalSek = toSekOrThrow(Math.abs(doc.totalOwn), currency, exchangeRate) * Math.sign(doc.totalOwn)
-    const gapSek = Math.abs(roundOre(anchor.credit_amount - anchor.debit_amount - totalSek))
-    if (gapSek > supplierRowsPayableToleranceSek(invoice, doc.items.length)) {
+    const anchorSek = roundOre(anchor.credit_amount - anchor.debit_amount)
+    const gapSek = Math.abs(roundOre(anchorSek - totalSek))
+    if (anchorSek * totalSek < 0 || gapSek > supplierRowsPayableToleranceSek(invoice, doc.items.length)) {
       throw new UncarriableInvoiceError(doc.reference, ROWS_ARE_NOT_THE_INVOICE)
     }
   }
