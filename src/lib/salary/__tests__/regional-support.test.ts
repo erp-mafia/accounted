@@ -3,9 +3,13 @@ import {
   computeRegionalSupport,
   regionalSupportEnabled,
   regionalSupportForRun,
+  regionalSupportSnapshot,
+  supportAreaChanges,
+  worksInSupportArea,
   REGIONAL_SUPPORT_MAX_PER_PERIOD,
+  type RegionalSupportRunRow,
 } from '../regional-support'
-import { declaredAvgifterForRun, type DeclaredAvgifterRunRow } from '../declared-avgifter'
+import { declaredAvgifterForRun } from '../declared-avgifter'
 
 // Regionalt stöd (PH 208): lag (2001:1170) 2 §, Skatteverket kontroller
 // S_106/S_108/S_109 and B_002. 10 % of the underlag, at most 7 100 kr per
@@ -69,7 +73,8 @@ describe('computeRegionalSupport', () => {
 })
 
 describe('regionalSupportForRun', () => {
-  const runRow = (over: Partial<DeclaredAvgifterRunRow> = {}): DeclaredAvgifterRunRow => ({
+  const runRow = (over: Partial<RegionalSupportRunRow> = {}): RegionalSupportRunRow => ({
+    employee_id: 'a',
     avgifter_basis: 30000,
     avgifter_rate: 0.3142,
     avgifter_category: 'standard',
@@ -94,5 +99,74 @@ describe('regionalSupportForRun', () => {
     expect(regionalSupportForRun(rows, on)).toEqual({ underlag: 30000, deduction: 3000 })
     // The declared underlag of the same rows is the same 30 000.
     expect(declaredAvgifterForRun(rows, on).totalUnderlag).toBe(30000)
+  })
+})
+
+describe('regionalt stöd per employee', () => {
+  // 5 § second paragraph: only pay for work at the driftställe in the stödområde.
+  const row = (employee_id: string | null, avgifter_basis: number): RegionalSupportRunRow => ({
+    employee_id,
+    avgifter_basis,
+    avgifter_rate: 0.3142,
+    avgifter_category: 'standard',
+  })
+  const run = (employeeIds: string[]) => ({ avgifterTotal: 0.3142, ...regionalSupportSnapshot(true, employeeIds) })
+
+  it('counts only the employees the run names, while FK487 still reads every row', () => {
+    const rows = [row('inside', 30000), row('outside', 40000)]
+    expect(regionalSupportForRun(rows, run(['inside']))).toEqual({ underlag: 30000, deduction: 3000 })
+    expect(declaredAvgifterForRun(rows, run(['inside'])).totalUnderlag).toBe(70000)
+  })
+
+  it('caps the avdrag on the named employees alone', () => {
+    const rows = [row('a', 50000), row('b', 40000), row('outside', 60000)]
+    expect(regionalSupportForRun(rows, run(['a', 'b']))).toEqual({ underlag: 90000, deduction: 7100 })
+  })
+
+  it('declares nothing when the run names nobody', () => {
+    expect(regionalSupportForRun([row('a', 30000)], run([]))).toBeNull()
+  })
+
+  it('counts every employee in a run calculated before the list existed', () => {
+    const legacy = { avgifterTotal: 0.3142, salary_regional_support: true }
+    expect(regionalSupportForRun([row('a', 30000), row('b', 20000)], legacy)).toEqual({ underlag: 50000, deduction: 5000 })
+  })
+
+  it('never counts a row that cannot say whose it is, nor anyone when the list is unreadable', () => {
+    expect(regionalSupportForRun([row(null, 30000)], run(['a']))).toBeNull()
+    expect(
+      regionalSupportForRun([row('a', 30000)], {
+        salary_regional_support: true,
+        salary_regional_support_employee_ids: null,
+      }),
+    ).toBeNull()
+  })
+
+  it('leaves the snapshot alone when the company has it off', () => {
+    expect(regionalSupportSnapshot(false, ['a'])).toEqual({})
+  })
+
+  it('names the employees a correction counts differently from the run it corrects', () => {
+    const rows = [{ employee_id: 'a' }, { employee_id: 'b' }]
+    const changes = (corrected: Record<string, unknown> | null, correction: Record<string, unknown>) =>
+      supportAreaChanges({ calculation_params: corrected, rows }, correction)
+    expect(changes(run(['a', 'b']), run(['b']))).toEqual(['a'])
+    expect(changes(run(['a']), run(['a', 'b']))).toEqual(['b'])
+    expect(changes(run(['a']), run(['a']))).toEqual([])
+    // Somebody added in the correction was not in the corrected run.
+    expect(changes(run(['a']), run(['a', 'new']))).toEqual([])
+    // Calculated before the list existed: everybody counted.
+    expect(changes({ salary_regional_support: true }, run(['a']))).toEqual(['b'])
+    // The company's setting switched on, or off, in between.
+    expect(changes({}, run(['a']))).toEqual(['a'])
+    expect(changes(run(['a']), {})).toEqual(['a'])
+    expect(changes(null, {})).toEqual([])
+  })
+
+  it('reads the tick: yes, no, and a row from before the column', () => {
+    expect(worksInSupportArea({ regional_support: true })).toBe(true)
+    expect(worksInSupportArea({ regional_support: false })).toBe(false)
+    expect(worksInSupportArea({ regional_support: null })).toBe(false)
+    expect(worksInSupportArea({})).toBe(true)
   })
 })

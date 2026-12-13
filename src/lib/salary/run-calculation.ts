@@ -57,7 +57,7 @@ import {
   type PayrollConfig,
 } from './payroll-config'
 import { fetchAllTaxTableRatesForRun, TaxTableUnavailableError } from './tax-tables'
-import { REGIONAL_SUPPORT_PARAM } from './regional-support'
+import { regionalSupportSnapshot, supportAreaChanges, worksInSupportArea } from './regional-support'
 import { AbsenceInputError, deriveEmployeeAbsence, loadRunAbsence, type DerivedLineItem } from './derive-absence-line-items'
 import { isEmptyDeviationWindow, monthWindow, runDeviationWindow } from './deviation-period'
 import {
@@ -375,8 +375,9 @@ export async function runSalaryCalculation(
   }
   const calculationPolicy = policyParse.data
   // Regionalt stöd (regional-support.ts, PH 208): the company attests work
-  // at a fast driftställe in a stödområde. Frozen into the snapshot below so
-  // the run's booking and AGI read the answer it was calculated with.
+  // at a fast driftställe in a stödområde, and each employee's own tick says
+  // who works there. Frozen into the snapshot below so the run's booking and
+  // AGI read the answers it was calculated with.
   const regionalSupport = companySettings?.salary_regional_support === true
   // How the run's vacation verifikat books the semesterlöneskuld
   // (vacation-liability-remeasure.ts): frozen like the conventions, so the
@@ -404,6 +405,28 @@ export async function runSalaryCalculation(
   // then yields all-zero totals plus a frozen calculation_params snapshot,
   // and every downstream loop simply iterates zero times.
   const runEmployees = runEmployeesData ?? []
+  const supportAreaEmployeeIds = runEmployees
+    .filter((sre) => sre.employee && worksInSupportArea(sre.employee))
+    .map((sre) => sre.employee_id as string)
+  const supportSnapshot = regionalSupportSnapshot(regionalSupport, supportAreaEmployeeIds)
+  // A correction answers with today's ticks for the month it corrects.
+  let supportChangedSinceCorrected: string[] = []
+  const correctedRunId = (run as { corrects_run_id?: string | null }).corrects_run_id
+  if (correctedRunId) {
+    const { data: corrected, error: correctedError } = await supabase
+      .from('salary_runs')
+      .select('calculation_params, rows:salary_run_employees(employee_id)')
+      .eq('id', correctedRunId)
+      .eq('company_id', companyId)
+      .maybeSingle()
+    if (correctedError) return { ok: false, code: 'DATABASE_ERROR', details: { reason: correctedError.message } }
+    if (corrected) {
+      const changed = new Set(supportAreaChanges(corrected as Parameters<typeof supportAreaChanges>[0], supportSnapshot))
+      supportChangedSinceCorrected = runEmployees
+        .filter((sre) => sre.employee && changed.has(sre.employee_id as string))
+        .map((sre) => `${sre.employee.first_name} ${sre.employee.last_name}`)
+    }
+  }
 
   // 4. Pre-calculation validation: ensure every employee has the data the
   //    engine needs. We accumulate ALL errors so the caller sees a complete
@@ -2008,7 +2031,7 @@ export async function runSalaryCalculation(
         ...serializePayrollConfig(config),
         salary_calculation_policy: calculationPolicy,
         // Only when on, so a run calculated without it keeps its snapshot shape.
-        ...(regionalSupport ? { [REGIONAL_SUPPORT_PARAM]: true } : {}),
+        ...supportSnapshot,
         // Likewise only under 'remeasure': an accrual run's snapshot is unchanged.
         ...(remeasureVacationLiability ? { [VACATION_LIABILITY_METHOD_PARAM]: 'remeasure' } : {}),
         // The calendar sums hours_worked holds (8b2), for the next
@@ -2114,6 +2137,29 @@ export async function runSalaryCalculation(
   if (doubleAdjustmentWarning) warnings.push(doubleAdjustmentWarning)
   const vaxaStodWarning = vaxaStodRefundWarning(vaxaStodRefundEmployees)
   if (vaxaStodWarning) warnings.push(vaxaStodWarning)
+  // On for the company and ticked for nobody: the run claims nothing, which
+  // the person who switched it on should hear before filing.
+  if (regionalSupport && runEmployees.length > 0 && supportAreaEmployeeIds.length === 0) {
+    pushBilingual({
+      sv:
+        'Regionalt stöd är påslaget, men ingen anställd i körningen är markerad med Arbetar i stödområdet, så inget avdrag görs. ' +
+        'Markera dem som bara arbetar vid ett fast driftställe i stödområdet och beräkna om.',
+      en:
+        'Regional support is on, but no employee in the run is ticked as Works in the support area, so no deduction is made. ' +
+        'Tick those who work only at a permanent establishment in the support area and calculate again.',
+    })
+  }
+  if (supportChangedSinceCorrected.length > 0) {
+    const names = supportChangedSinceCorrected.join(', ')
+    pushBilingual({
+      sv:
+        `Avdraget för regionalt stöd räknas inte på samma anställda som i körningen som rättas: ${names}. ` +
+        'Rättelsen läser bolagets inställning och markeringen Arbetar i stödområdet som de är i dag. Stämmer de inte för månaden som rättas, ändra dem och beräkna om.',
+      en:
+        `The regional support deduction does not count the same employees as the run being corrected: ${names}. ` +
+        'The correction reads the company setting and the tick Works in the support area as they are today. If they are not right for the month being corrected, change them and calculate again.',
+    })
+  }
   if (variableVacationPayEmployees.length > 0) {
     warnings.push(
       `Semesterlön för rörliga lönedelar (Semesterlagen 16 a §) har lagts till för ${variableVacationPayEmployees.join(', ')}. ` +

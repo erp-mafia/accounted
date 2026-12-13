@@ -104,6 +104,7 @@ Creates a new employee for the company. Requires Idempotency-Key (UUID). Support
 - personnel_category defaults to tjansteman (72xx wage accounts). Set arbetare for kollektivanställda so their wages book on 7010, vacation pay on 7082 and the vacation liability change on 7090. Ignored for company_owner and board_member.
 - A worker reported to Fora every month (Avtalspension SAF-LO) needs fora_fok_id (FOK plus six digits, from Fora's Mina sidor) together with fora_fok_start_date; never on company_owner or board_member (400).
 - The response masks personnummer; never echo back the supplied value. Detail endpoint (deliberate drill-in) returns the full value.
+- regional_support (works only at a fast driftställe in a stödområde) counts the employee in the regionalt stöd avdrag, ruta 471 and 476, in runs calculated while the company has it on. Left out, the employee is not counted. Employee responses do not return it.
 - vaxa_stod_eligible never lowers the arbetsgivaravgifter: from redovisningsperiod 202601 (Lag 2025:1334) the AGI declares the full avgifter and the company applies to Skatteverket for the refund after filing. A salary run paid inside vaxa_stod_start..vaxa_stod_end (end optional; never past the 24th calendar month counted from the start month) notes the expected refund per employee and warns to apply.
 
 | Parameter | In | Type | Required | Notes |
@@ -158,7 +159,8 @@ Request body:
   workplace_street?: string,
   workplace_city?: string,
   workplace_several?: boolean,
-  arbetsstallenummer?: number
+  arbetsstallenummer?: number,
+  regional_support?: boolean
 }
 ```
 
@@ -383,6 +385,7 @@ Partial update of an employee. Only the fields supplied in the body are changed:
 - employee_number (anställningsnummer, 1 to 30 characters) is one per company whatever its case: a number another employee has, active or not, returns 409 EMPLOYEE_NUMBER_TAKEN with details.employee_id. null removes it.
 - An enskild firma cannot employ its owner or board: employment_type company_owner or board_member returns 400 VALIDATION_ERROR on employment_type (the owner takes eget uttag, not salary).
 - Changing employment_degree on a sammaloneregeln employee returns 400 EMPLOYEE_SAMMALONEREGELN_DEGREE_CHANGED (semesterlagen 16 § second paragraph points 3-4 then calculates holiday pay under procentregeln). Send vacation_rule: "procentregeln" in the same PATCH, or sammaloneregeln_kollektivavtal_confirmed: true when a central kollektivavtal keeps sammalöneregeln (2 a §); the confirmation is recorded in the audit trail. hours_per_week and workdays_per_week do not trigger it.
+- regional_support (works only at a fast driftställe in a stödområde) counts the employee in the regionalt stöd avdrag, ruta 471 and 476, in runs calculated while the company has it on. Employee responses do not return it.
 - vaxa_stod_eligible never lowers the arbetsgivaravgifter: from redovisningsperiod 202601 (Lag 2025:1334) the AGI declares the full avgifter and the company applies to Skatteverket for the refund after filing. A salary run paid inside vaxa_stod_start..vaxa_stod_end (end optional; never past the 24th calendar month counted from the start month) notes the expected refund per employee and warns to apply.
 
 | Parameter | In | Type | Required | Notes |
@@ -439,6 +442,7 @@ Request body:
   workplace_city?: string | null,
   workplace_several?: boolean,
   arbetsstallenummer?: number | null,
+  regional_support?: boolean,
   is_active?: boolean,
   sammaloneregeln_kollektivavtal_confirmed?: boolean
 }

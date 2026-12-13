@@ -4720,7 +4720,8 @@ export const UpdateSettingsSchema = z.object({
   salary_payslip_show_employer_cost: z.boolean().optional(),
   salary_payslip_show_breakdown: z.boolean().optional(),
   // Regionalt stöd (migration 20261026110000, lib/salary/regional-support.ts):
-  // employees work at a fast driftställe in a stödområde. Runs calculated
+  // the company has a fast driftställe in a stödområde, and
+  // employees.regional_support says who works there. Runs calculated
   // afterwards declare FK471/FK476 and book the avdrag.
   salary_regional_support: z.boolean().optional(),
   // Calculation conventions (migration 20260919120100): partial-month
@@ -5729,6 +5730,11 @@ const EmployeeSchemaBase = z.object({
   // Arbetsställenummer (AGI fält 060, from SCB): for an employer with more
   // than one arbetsställe.
   arbetsstallenummer: z.number().int('Arbetsställenumret är ett heltal').min(0).max(99999, 'Arbetsställenumret är högst 99999').optional(),
+  // Regionalt stöd (migration 20261213114634, lib/salary/regional-support.ts):
+  // the employee works at a fast driftställe in a stödområde. Counts only
+  // while the company's salary_regional_support is on. No default here: left
+  // out, the database says false.
+  regional_support: z.boolean().optional(),
 })
 
 export const CreateEmployeeSchema = EmployeeSchemaBase.superRefine((data, ctx) => {

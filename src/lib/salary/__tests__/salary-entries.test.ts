@@ -1928,6 +1928,20 @@ describe('salary entries: regionalt stöd avdrag (PH 208)', () => {
     assertBalanced(avgifter)
   })
 
+  it('counts only the employees the run names, and 2731 is still the FK487 the AGI files', async () => {
+    // Two at 30 000: declared avgift trunc(60 000 × 0,3142) = 18 852, avdrag
+    // 10 % of the one inside the stödområde = 3 000.
+    const run = regional([makeEmployee({ employee_id: 'inside' }), makeEmployee({ employee_id: 'outside' })])
+    await createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', {
+      ...run,
+      calculation_params: { ...run.calculation_params, salary_regional_support_employee_ids: ['inside'] },
+    })
+    const avgifter = entryByDescription('Arbetsgivaravgifter')
+    expect(linesOn(avgifter, '7510')).toContainEqual(expect.objectContaining({ debit_amount: 0, credit_amount: 3000 }))
+    expect(linesOn(avgifter, '2731')).toEqual([expect.objectContaining({ credit_amount: 15852 })])
+    assertBalanced(avgifter)
+  })
+
   it('books no avdrag without the snapshot flag or on rows that form no underlag', async () => {
     await createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', makeRun([makeEmployee()]))
     let avgifter = entryByDescription('Arbetsgivaravgifter')

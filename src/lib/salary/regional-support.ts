@@ -20,11 +20,17 @@ import {
  * ersättning under the lag. From 2026 the avdrag is a regionalt driftstöd
  * under GBER, and 4 § excludes stål, brunkol och kol, transport och
  * tillhörande infrastruktur, and a main activity in finans och försäkring or
- * koncernintern verksamhet. The company attests that its employees work at
- * such a driftställe and that no exclusion applies, with
- * company_settings.salary_regional_support; the setting is frozen into the
- * run's calculation_params at :calculate, so the booking and the AGI of one
- * run always read the same answer.
+ * koncernintern verksamhet.
+ *
+ * Two answers, both the employer's. company_settings.salary_regional_support:
+ * the company has such a driftställe and no exclusion applies.
+ * employees.regional_support (migration 20261213114634): this employee works
+ * there. 5 § second paragraph: "I avgiftsunderlaget [...] ska endast ingå
+ * sådan avgiftspliktig ersättning som avses i 2 § första stycket", pay for
+ * work at that driftställe, so a company with employees both inside and
+ * outside the stödområde declares the ones inside.
+ * Both are frozen into the run's calculation_params at :calculate, so the
+ * booking and the AGI of one run always read the same answer.
  *
  * AGI (Skatteverket, Teknisk beskrivning 1.1.18: Bilaga Fältlista, Kontroller,
  * Summering och beräkningsregler): HU fields UlagRegionaltStod FK471 and
@@ -40,10 +46,14 @@ import {
  * arbetsgivardeklarationen), the Teknisk beskrivning 1.1.18 files and the
  * proposition.
  *
- * Not covered (follow-up): FK463 Annat driftstöd (other driftstöd received
- * during the year, reported only by a company that has some), a lower cap
- * for a company sharing the 7 100 kr inside a koncern, and per-employee
- * eligibility for a company with employees outside the stödområde.
+ * Not covered (follow-up): FK463 Annat driftstöd, the driftstöd received
+ * earlier in the year (the avdrag of its earlier months included, says
+ * Skatteverket's page Regionalt stöd), which the settings text tells the
+ * employer to fill in; a lower cap for a company sharing the 7 100 kr inside
+ * a koncern; and an employee who works at driftställen both inside and
+ * outside the stödområde, where only the pay for the work inside counts
+ * (prop. 2001/02:45, commentary on 5 §). A ticked employee counts with all
+ * their pay, so the form says to leave such an employee unticked.
  */
 
 /** Avdrag in percent of the underlag (Skatteverket procentnyckel P_032). */
@@ -55,6 +65,13 @@ export const REGIONAL_SUPPORT_MAX_PER_PERIOD = 7100
 /** The key the run's calculation_params snapshot carries the setting under. */
 export const REGIONAL_SUPPORT_PARAM = 'salary_regional_support'
 
+/**
+ * The key beside it: the ids of the employees who worked in the stödområde
+ * when the run was calculated. A run without the key was calculated when the
+ * company answered for all its employees at once, and counts them all.
+ */
+export const REGIONAL_SUPPORT_EMPLOYEES_PARAM = 'salary_regional_support_employee_ids'
+
 export interface RegionalSupport {
   /** FK471 UlagRegionaltStod, whole kronor. */
   underlag: number
@@ -65,6 +82,52 @@ export interface RegionalSupport {
 /** True when the run was calculated with regionalt stöd on (its frozen snapshot). */
 export function regionalSupportEnabled(calculationParams: Record<string, unknown> | null | undefined): boolean {
   return calculationParams?.[REGIONAL_SUPPORT_PARAM] === true
+}
+
+/**
+ * Whether an employee counts for a company with the setting on. Undefined is
+ * a row read before the column's migration, when the company answered for
+ * every employee.
+ */
+export function worksInSupportArea(employee: { regional_support?: boolean | null }): boolean {
+  return employee.regional_support === undefined || employee.regional_support === true
+}
+
+/** The part of a run's snapshot this module reads back: nothing when the company's setting is off. */
+export function regionalSupportSnapshot(enabled: boolean, employeeIds: string[]): Record<string, unknown> {
+  if (!enabled) return {}
+  return { [REGIONAL_SUPPORT_PARAM]: true, [REGIONAL_SUPPORT_EMPLOYEES_PARAM]: employeeIds }
+}
+
+/**
+ * The run's rows whose employee counts. A row that cannot say which employee
+ * it is never counts in a run that names them: too low an avdrag can be
+ * corrected, one nobody was entitled to is an incorrect declaration.
+ */
+function rowsInSupportArea<T extends { employee_id?: string | null }>(
+  rows: T[],
+  calculationParams: Record<string, unknown> | null | undefined,
+): T[] {
+  const ids = calculationParams?.[REGIONAL_SUPPORT_EMPLOYEES_PARAM]
+  if (ids === undefined) return rows
+  const named = new Set(Array.isArray(ids) ? ids : [])
+  return rows.filter((row) => row.employee_id != null && named.has(row.employee_id))
+}
+
+/**
+ * The employees a correction counts differently from the run it corrects. The
+ * correction reads the answers as they are today, and the pay it corrects may
+ * be for a month when somebody worked elsewhere (2 §: where the work was done).
+ */
+export function supportAreaChanges(
+  corrected: { calculation_params: Record<string, unknown> | null; rows: Array<{ employee_id: string | null }> },
+  correctionParams: Record<string, unknown>,
+): string[] {
+  const counted = (params: Record<string, unknown> | null) =>
+    new Set(regionalSupportEnabled(params) ? rowsInSupportArea(corrected.rows, params).map((row) => row.employee_id) : [])
+  const before = counted(corrected.calculation_params)
+  const now = counted(correctionParams)
+  return corrected.rows.flatMap(({ employee_id: id }) => (id != null && before.has(id) !== now.has(id) ? [id] : []))
 }
 
 /**
@@ -97,15 +160,30 @@ export function computeRegionalSupport(rows: DeclaredAvgifterHybridRow[]): Regio
   return deduction > 0 ? { underlag, deduction } : null
 }
 
+/** A run row that says whose it is: a read that leaves employee_id out would lose the avdrag. */
+export type RegionalSupportRunRow = DeclaredAvgifterRunRow & { employee_id: string | null }
+
 /**
  * The regionalt stöd a run's AGI declares: null unless the run was
  * calculated with the setting on. Reads the rows exactly as the declared
  * avgifter do (declaredAvgifterRowsForRun).
  */
 export function regionalSupportForRun(
-  rows: DeclaredAvgifterRunRow[],
+  rows: RegionalSupportRunRow[],
   calculationParams: Record<string, unknown> | null | undefined,
 ): RegionalSupport | null {
+  return regionalSupportOf(rows, calculationParams, declaredAvgifterRowsForRun)
+}
+
+/**
+ * The same figure from rows of another shape (the booking's roster): the
+ * setting, then who counts, then the computation, in one place.
+ */
+export function regionalSupportOf<T extends { employee_id?: string | null }>(
+  rows: T[],
+  calculationParams: Record<string, unknown> | null | undefined,
+  toDeclaredRows: (rows: T[]) => DeclaredAvgifterHybridRow[],
+): RegionalSupport | null {
   if (!regionalSupportEnabled(calculationParams)) return null
-  return computeRegionalSupport(declaredAvgifterRowsForRun(rows))
+  return computeRegionalSupport(toDeclaredRows(rowsInSupportArea(rows, calculationParams)))
 }
