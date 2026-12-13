@@ -138,6 +138,10 @@ Some inputs decide where money goes: a supplier's or an employee's bank details,
 
 Each entry is an input property, or a dotted path to a nested one; a marked object covers everything inside it. The mark is on the tool in \`tools/list\`, and in \`accounted_search_tools\` with \`detail: "full"\`, which also reaches the tools \`tools/list\` leaves out (\`accounted_update_supplier\`, \`accounted_prepare_payments\` and others, staged through \`accounted_stage_tool\`). \`requires_approval\` beside it says whether the write waits for an approval. Read the marks when a session starts rather than keeping your own list: a tool that gains such an input names it in the mark from the release that adds it, so a changed definition is the signal.
 
+## Get a routine's summary by email
+
+A scheduled routine shows its result in Claude. To get it by email too, say so in the routine: *"Email me the summary through Accounted when you are done."* The mail goes to the address you sign in to Accounted with, whichever email provider you use, and never to anyone else. At most ten per company and 24 hours are sent.
+
 ## Try these prompts
 
 All three are read-only and safe to run against your real company (with a \`gnubok_sk_test_*\` key nothing can be booked at all). They exercise the read path end-to-end without booking anything.
