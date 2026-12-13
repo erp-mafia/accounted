@@ -30,6 +30,7 @@ import {
   semestertillaggRateFromPercentInput,
   semestertillaggRateToPercent,
   vacationDaysFromInput,
+  vacationPayRateBasis,
   vacationPayRateFromPercentInput,
   vacationPayRateToPercent,
 } from '@/lib/salary/vacation-pay-rate'
@@ -110,6 +111,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
   const [workplaceMode, setWorkplaceMode] = useState<WorkplaceMode>('')
   const [salaryType, setSalaryType] = useState('monthly')
   const [vacationRule, setVacationRule] = useState('procentregeln')
+  const payRateBasis = vacationPayRateBasis(vacationRule)
   // Controlled so the below-0,43 % warning follows the typed value. crm#1529
   const [semestertillaggInput, setSemestertillaggInput] = useState('')
   // The typed sysselsättningsgrad, watched so a change on a sammalöneregeln
@@ -303,8 +305,8 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
       vacation_rule: vacationRule,
       // 0 is a real value (vacation_rule none); only an empty field is "unchanged".
       vacation_days_per_year: vacationDaysFromInput(form.get('vacation_days_per_year')) ?? undefined,
-      // Always sent: an empty field (or a rule that hides it) clears the
-      // kollektivavtal rate back to the statutory one.
+      // Always sent: an empty field (or the rule none, which hides it) clears
+      // the kollektivavtal rate back to the statutory one.
       vacation_pay_rate: vacationPayRateFromPercentInput(form.get('vacation_pay_rate')),
       // Sent only while the field is visible (sammalöneregeln, the one rule
       // that reads it); an empty field is the statutory 0,43 %. Hidden, the
@@ -655,7 +657,11 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
           )}
         </DefRow>
         {employee.vacation_pay_rate != null && (
-          <DefRow label={t('form_vacation_pay_rate')}>
+          <DefRow
+            label={vacationPayRateBasis(employee.vacation_rule) === 'variable_pay'
+              ? t('form_vacation_pay_rate_variable')
+              : t('form_vacation_pay_rate')}
+          >
             <span className="tabular-nums">{vacationPayRateToPercent(employee.vacation_pay_rate)} %</span>
           </DefRow>
         )}
@@ -1081,9 +1087,13 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                         {vacationRule === 'none' ? t('form_vacation_days_hint_none') : t('form_vacation_days_hint')}
                       </p>
                     </div>
-                    {(vacationRule === 'procentregeln' || vacationRule === 'semesterersattning') && (
-                      <div className="space-y-2">
-                        <Label htmlFor="vacation_pay_rate">{t('form_vacation_pay_rate')}</Label>
+                    {/* Keyed by what the rate is a percentage of: the stored rate fills the
+                        field only for the basis it was entered for. */}
+                    {payRateBasis && (
+                      <div key={payRateBasis} className="space-y-2">
+                        <Label htmlFor="vacation_pay_rate">
+                          {payRateBasis === 'variable_pay' ? t('form_vacation_pay_rate_variable') : t('form_vacation_pay_rate')}
+                        </Label>
                         <Input
                           id="vacation_pay_rate"
                           name="vacation_pay_rate"
@@ -1092,10 +1102,14 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                           min="12"
                           max="30"
                           placeholder="12"
-                          defaultValue={vacationPayRateToPercent(employee.vacation_pay_rate)}
+                          defaultValue={payRateBasis === vacationPayRateBasis(employee.vacation_rule)
+                            ? vacationPayRateToPercent(employee.vacation_pay_rate)
+                            : ''}
                           disabled={!canWrite}
                         />
-                        <p className="text-xs text-muted-foreground">{t('form_vacation_pay_rate_hint')}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {payRateBasis === 'variable_pay' ? t('form_vacation_pay_rate_variable_hint') : t('form_vacation_pay_rate_hint')}
+                        </p>
                       </div>
                     )}
                     {vacationRule === 'sammaloneregeln' && (
