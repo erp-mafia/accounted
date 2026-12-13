@@ -363,6 +363,8 @@ export const NAV_V3_AREAS: NavV3Area[] = [
         items: [
           { href: '/salary', module: 'payroll', labelKey: 'v2_salary_runs', icon: BanknotesIcon },
           { href: '/salary/employees', module: 'payroll', labelKey: 'employees', icon: UsersIcon },
+          // The pay-input register: rows a time system's file, the API or an agent sent (lib/salary/pay-inputs.ts).
+          { href: '/salary/pay-inputs', module: 'payroll', labelKey: 'salary_pay_inputs', icon: QueueListIcon },
         ],
       },
     ],

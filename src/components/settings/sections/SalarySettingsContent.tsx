@@ -19,6 +19,7 @@ import { TaxTableStatus } from '@/components/salary/TaxTableStatus'
 import { VacationYearSettings } from '@/components/settings/sections/VacationYearSettings'
 import { ShiftPremiumRulesPanel } from '@/components/salary/premium-rules/ShiftPremiumRulesPanel'
 import { PayTypesPanel } from '@/components/salary/pay-types/PayTypesPanel'
+import { PayCodeMapsPanel } from '@/components/salary/pay-import/PayCodeMapsPanel'
 import { VacationLiabilitySettings } from '@/components/settings/sections/VacationLiabilitySettings'
 import { Switch } from '@/components/ui/switch'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
@@ -448,6 +449,10 @@ export function SalarySettingsContent() {
       {/* The company's own pay types (löneartsregister): their own list and
           dialog, outside the form like the premium rules. */}
       <PayTypesPanel />
+
+      {/* The codes other systems' files carry, mapped to the pay types by the
+          file import; shown once a file has been read in. */}
+      <PayCodeMapsPanel />
       </>
       ) : null}
     </div>
