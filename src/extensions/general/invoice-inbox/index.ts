@@ -63,6 +63,7 @@ import {
   verifyInboundWebhook,
   fetchReceivingEmail,
   fetchInboundAttachment,
+  inboundRecipients,
   extractSharedRecipientsForDomain,
   groupSharedRecipientsByInbox,
   resolveKindHintForTags,
@@ -1456,7 +1457,7 @@ export const invoiceInboxExtension: Extension = {
         let sharedInboxStatus: string | null = null
         let localPart: string | null = null
 
-        const sharedRecipients = extractSharedRecipientsForDomain(to, domain)
+        const sharedRecipients = extractSharedRecipientsForDomain(inboundRecipients(event.data), domain)
         for (const group of groupSharedRecipientsByInbox(sharedRecipients)) {
           localPart ??= group.localPart
           const { data: inbox } = await serviceSupabase

@@ -78,6 +78,20 @@ export async function fetchInboundAttachment(
   }
 }
 
+/**
+ * Every address the mail names as a recipient, To first. To alone misses the
+ * inbox whenever the sender wrote another address there: a mail rule, a group
+ * the inbox is a member of and Bcc all keep the original To, and the inbox is
+ * named only in `received_for`, the addresses the mail servers on the way
+ * delivered to. Those mails were answered 404 and lost without a trace.
+ */
+export function inboundRecipients(
+  data: Pick<EmailReceivedEvent['data'], 'to'> &
+    Partial<Pick<EmailReceivedEvent['data'], 'cc' | 'bcc' | 'received_for'>>,
+): string[] {
+  return [...data.to, ...(data.cc ?? []), ...(data.bcc ?? []), ...(data.received_for ?? [])]
+}
+
 export interface SharedInboxRecipient {
   /** The company_inboxes.local_part candidate, lowercased, without any +tag. */
   localPart: string
