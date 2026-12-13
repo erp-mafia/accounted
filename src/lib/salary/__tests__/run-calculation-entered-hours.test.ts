@@ -254,15 +254,19 @@ describe('runSalaryCalculation: hours entered as one total', () => {
       expect(named[0]!.sv).toContain('Tim Testsson (24 tim i kalendern, 26 tim angivna)')
     })
 
-    it('says nothing when the calendar is emptied and filled again (the stored hours are still its sum)', async () => {
+    it('names no replaced total when the calendar is emptied and filled again', async () => {
       const db = createPayrollFakeDb(scenario({ workedDays: [['2026-12-07', 8], ['2026-12-08', 6]] }))
       expect(timWarnings(await calculate(db))).toEqual([])
 
-      // The days move out of the window: no calendar hours, hours_worked keeps 14.
+      // The days move out of the window: the calendar's 14 h were no total,
+      // so they are cleared and named as no longer paid
+      // (run-calculation-calendar-hours-gone.test.ts), not as replaced.
       db.edit('salary_worked_days', 'wd-emp-tim-2026-12-07', { work_date: '2026-11-07' })
       db.edit('salary_worked_days', 'wd-emp-tim-2026-12-08', { work_date: '2026-11-08' })
-      expect(timWarnings(await calculate(db))).toEqual([])
-      expect(rosterOf(db).hours_worked).toBe(14)
+      const emptied = timWarnings(await calculate(db))
+      expect(emptied.map(({ sv }) => sv)).toEqual([expect.stringContaining('betalas inte: Tim Testsson (14 tim)')])
+      expect(rosterOf(db).hours_worked).toBeNull()
+      expect(rosterOf(db).gross_salary).toBe(0)
 
       const { error } = await db.supabase.from('salary_worked_days').insert(worked(H, 'emp-tim', [['2026-12-10', 10, null, null]]))
       expect(error).toBeNull()

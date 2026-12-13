@@ -11,7 +11,11 @@
  * The calculation also stores the calendar's sum in hours_worked (step 8g),
  * so the column alone cannot say whether it holds a total someone entered or
  * that sum. The run's calculation_params records the sums it stored
- * (HOURS_FROM_CALENDAR_PARAM), and isEnteredTotal compares against them.
+ * (HOURS_FROM_CALENDAR_PARAM), and holdsCalendarSum compares against them.
+ * Such a sum is no total: once every worked day it added up has left the
+ * run's window (deleted, moved to another date or carried to another run),
+ * the calculation pays none of it and clears it, so hours no day of the
+ * window holds are never paid as if someone had entered them.
  *
  * Pure: run-calculation.ts reads the rows, this says what they mean.
  */
@@ -39,20 +43,57 @@ export function hoursFromCalendarOf(calculationParams: unknown): Map<string, num
 }
 
 /**
+ * A correction run's record before its own first calculation. Its rows are
+ * copies of the rows of the run it corrects, hours_worked included
+ * (correct-run.ts), so that run's record says which of them hold the
+ * calendar's sum. A run has one row per employee: the rows are matched by
+ * employee. Null when the corrected run has no record either.
+ */
+export function hoursFromCalendarOfCorrected(
+  corrected: { calculation_params?: unknown; rows?: ReadonlyArray<{ id: string; employee_id: string | null }> | null },
+  roster: ReadonlyArray<{ id: string; employee_id: string }>,
+): Map<string, number> | null {
+  const recorded = hoursFromCalendarOf(corrected.calculation_params)
+  if (recorded === null) return null
+  const correctedRowOf = new Map((corrected.rows ?? []).map((row) => [row.employee_id, row.id]))
+  const sums = new Map<string, number>()
+  for (const row of roster) {
+    const correctedRow = correctedRowOf.get(row.employee_id)
+    const sum = correctedRow === undefined ? undefined : recorded.get(correctedRow)
+    if (sum !== undefined) sums.set(row.id, sum)
+  }
+  return sums
+}
+
+/**
+ * Whether a payslip's hours_worked is the calendar's sum the last calculation
+ * stored in it, by the record. Without a record nothing says so, and the
+ * hours are taken as entered, as before the record existed.
+ */
+export function holdsCalendarSum(
+  row: { id: string; hours_worked?: unknown },
+  storedFromCalendar: Map<string, number> | null,
+): boolean {
+  const hours = roundOre(Number(row.hours_worked) || 0)
+  return hours > 0 && storedFromCalendar?.get(row.id) === hours
+}
+
+/**
  * What a calculation records for a payslip: the calendar's sum when it prices
- * one (step 8g stores it in hours_worked), else the sum the last calculation
- * recorded while hours_worked still holds it (8g keeps hours_worked when no
- * calendar hours are priced, or the employee is not paid by the hour this
- * time). Undefined when hours_worked holds no such sum.
+ * one (step 8g stores it in hours_worked). A calculation that prices hourly
+ * pay without calendar hours records nothing, since 8g clears a sum whose
+ * days are gone. One that does not price by the hour this time (the employee
+ * is paid monthly, or the run's lines are given) keeps hours_worked, and the
+ * sum the last calculation recorded while hours_worked still holds it.
+ * Undefined when hours_worked holds no such sum.
  */
 export function calendarSumToRecord(
   row: { id: string; hours_worked?: unknown },
   calendarHours: number | null,
   storedFromCalendar: Map<string, number> | null,
 ): number | undefined {
-  if (calendarHours !== null && calendarHours > 0) return calendarHours
-  const stored = storedFromCalendar?.get(row.id)
-  return stored !== undefined && stored === roundOre(Number(row.hours_worked) || 0) ? stored : undefined
+  if (calendarHours !== null) return calendarHours > 0 ? calendarHours : undefined
+  return holdsCalendarSum(row, storedFromCalendar) ? roundOre(Number(row.hours_worked)) : undefined
 }
 
 /**
@@ -66,7 +107,7 @@ export function isEnteredTotal(
   storedFromCalendar: Map<string, number> | null,
 ): boolean {
   if (storedFromCalendar === null) return row.tax_table_year == null
-  return storedFromCalendar.get(row.id) !== roundOre(Number(row.hours_worked) || 0)
+  return !holdsCalendarSum(row, storedFromCalendar)
 }
 
 /** A warning with its text in both languages. */
@@ -86,6 +127,12 @@ export interface EnteredHoursReplacedByCalendar {
   employee: string
   enteredHours: number
   calendarHours: number
+}
+
+/** An employee whose hours_worked held the calendar's sum, with none of its worked days left in the window. */
+export interface CalendarHoursGone {
+  employee: string
+  hours: number
 }
 
 const HOURS_SV = new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 2 })
@@ -138,5 +185,25 @@ export function enteredHoursReplacedWarning(
     en:
       `Pay is calculated from the hours in the calendar, not from the total entered: ${en}. ` +
       "The entered total has been replaced by the calendar's. If the calendar is wrong, correct it and recalculate.",
+  }
+}
+
+/**
+ * The calendar's sum an earlier calculation stored in hours_worked is no
+ * total anyone entered: once every worked day it added up has left the
+ * window, the calculation pays none of it and clears it. Named, because the
+ * payslip page showed those hours as the period's total until then.
+ */
+export function calendarHoursGoneWarning(entries: readonly CalendarHoursGone[]): BilingualWarning | null {
+  if (entries.length === 0) return null
+  const sv = entries.map((e) => `${e.employee} (${HOURS_SV.format(e.hours)} tim)`).join(', ')
+  const en = entries.map((e) => `${e.employee} (${HOURS_EN.format(e.hours)} h)`).join(', ')
+  return {
+    sv:
+      `Timmar som räknades från kalendern vid förra beräkningen finns inte längre bland dagarna som den här lönekörningen läser, så de betalas inte: ${sv}. ` +
+      'Ska de betalas här, för in dem i kalendern igen eller ange dem som ett totalt antal timmar och beräkna om.',
+    en:
+      `Hours taken from the calendar at the last calculation are no longer among the days this salary run reads, so they are not paid: ${en}. ` +
+      'If they should be paid here, enter them in the calendar again or as a total number of hours, and recalculate.',
   }
 }
