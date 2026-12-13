@@ -8,11 +8,14 @@
 -- for an import that failed, and for one a year reset took out.
 --
 -- It now refuses while an import is unfinished or in place, the two readings
--- the code already has. What an undone import left behind is still caught by
--- the checks on verifikat and issued voucher numbers above it, which are
--- unchanged. The import's row stays: sie_imports.fiscal_period_id is ON DELETE
--- SET NULL, and the row carries the year's dates, the file and undone_at, which
--- the behandlingshistorik reads per company.
+-- the code already has. Verifikat and issued voucher numbers an undone import
+-- left in the year still refuse it, by the checks above this one, which are
+-- unchanged. A year that a reset or the support removal has emptied, with its
+-- numbering started over, holds nothing and can go, as a reset year that never
+-- had an import already could. The import's row stays:
+-- sie_imports.fiscal_period_id is ON DELETE SET NULL, and the row carries the
+-- year's dates, the file and undone_at, which the behandlingshistorik reads
+-- per company.
 --
 -- The function body is 20261030040501's, word for word, with that one check
 -- and its sentence changed; grants as there. delete_empty_fiscal_period calls

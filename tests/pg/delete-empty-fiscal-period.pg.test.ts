@@ -215,7 +215,7 @@ describe('delete_empty_fiscal_period', () => {
 
   // The states a sie_imports row can carry: a durable job has job_state, an
   // import from before durable jobs has status alone.
-  it.each<{ status: string; jobState: string | null; blocks: boolean }>([
+  it.each<{ status: string; jobState: string | null; jobKind?: string; blocks: boolean }>([
     { status: 'pending', jobState: 'queued', blocks: true },
     { status: 'pending', jobState: 'preparing', blocks: true },
     { status: 'pending', jobState: 'running', blocks: true },
@@ -231,15 +231,18 @@ describe('delete_empty_fiscal_period', () => {
     { status: 'undone', jobState: null, blocks: false },
     { status: 'replaced', jobState: null, blocks: false },
     { status: 'failed', jobState: null, blocks: false },
-  ])('an SIE import with status $status and job $jobState blocks: $blocks', async ({ status, jobState, blocks }) => {
+    // A finished duplicate repair is a job on the year, not an import in it.
+    { status: 'completed', jobState: 'completed', jobKind: 'duplicate_repair', blocks: false },
+    { status: 'completed', jobState: 'running', jobKind: 'duplicate_repair', blocks: true },
+  ])('an SIE import with status $status and job $jobState ($jobKind) blocks: $blocks', async ({ status, jobState, jobKind = 'import', blocks }) => {
     const book = await seedBook()
     const { rows } = await getPool().query<{ id: string }>(
       `INSERT INTO public.sie_imports
-         (user_id, company_id, filename, file_hash, sie_type, status, job_state, job_phase, fiscal_period_id)
-       VALUES ($1, $2, 'empty-year.se', md5(random()::text), 4, $3, $4::text,
+         (user_id, company_id, filename, file_hash, sie_type, status, job_state, job_kind, job_phase, fiscal_period_id)
+       VALUES ($1, $2, 'empty-year.se', md5(random()::text), 4, $3, $4::text, $6,
                CASE WHEN $4::text IS NULL THEN NULL ELSE 'finalize' END, $5)
        RETURNING id`,
-      [book.userId, book.companyId, status, jobState, book.ghostId],
+      [book.userId, book.companyId, status, jobState, book.ghostId, jobKind],
     )
     const result = await remove(book, book.ghostId)
     expect(codes(result)).toEqual(blocks ? ['sie_import'] : [])
