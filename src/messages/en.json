@@ -1825,7 +1825,11 @@
       "vacation_year_close": "Vacation year close {0} ({1} employees)",
       "voucher_series": "series {0}",
       "voucher_share": " ({0} {1} of the voucher)",
-      "withdraw_not_momsredovisning": "Remove the correction mark on {0}"
+      "withdraw_not_momsredovisning": "Remove the correction mark on {0}",
+      "approve_absence_request": "Approve reported absence",
+      "reject_absence_request": "Reject reported absence",
+      "approve_worked_hours_report": "Approve reported hours",
+      "reject_worked_hours_report": "Reject reported hours"
     },
     "attach_adds_to_existing": "Added next to {file}: both become supporting documents when the transaction is booked.",
     "attach_adds_to_existing_unnamed": "Added next to the document already there: both become supporting documents when the transaction is booked.",
@@ -2957,7 +2961,11 @@
     "refused_row": "Refused: {message}",
     "refused_show": "Show the proposal",
     "refused_marker_network": "Not sent",
-    "rutin_bulk_split": "{together, plural, one {# can be approved together} other {# can be approved together}}, {apart, plural, one {# is reviewed on its own} other {# are reviewed one by one}}."
+    "rutin_bulk_split": "{together, plural, one {# can be approved together} other {# can be approved together}}, {apart, plural, one {# is reviewed on its own} other {# are reviewed one by one}}.",
+    "warning_decide_absence_request": "By clicking approve you make the decision on the employee's absence: approved absence goes into the payroll calendar and counts in the pay, rejected absence does not. The employee sees the decision on their page.",
+    "warning_decide_worked_hours_report": "By clicking approve you make the decision on the employee's hours: approved hours go into the payroll calendar and count in the pay, rejected hours do not. The employee sees the decision on their page.",
+    "type_decide_absence_request": "Decision on reported absence",
+    "type_decide_worked_hours_report": "Decision on reported hours"
   },
   "deadlines": {
     "load_failed_title": "Could not load deadlines",

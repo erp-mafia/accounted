@@ -706,6 +706,10 @@ const PAYROLL: PackageDoors = {
     // write like worked days. The v1 PUT and DELETE share these ids.
     'op:salary.pay-inputs.delete',
     'op:salary.pay-inputs.upsert',
+    // A decision on what an employee reported writes the days into the
+    // calendar, like the dashboard's decision routes above.
+    'op:salary.absence-requests.decide',
+    'op:salary.worked-hours-reports.decide',
     'op:salary.pay-types.create',
     'op:salary.pay-types.update',
     'op:salary-runs.approve',

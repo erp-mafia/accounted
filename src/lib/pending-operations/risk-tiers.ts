@@ -246,6 +246,10 @@ const RISK_TIERS = {
   // payslip lines of when it is calculated, so medium like worked days.
   set_pay_inputs: 'medium',
   delete_pay_inputs: 'medium',
+  // A decision on what an employee reported writes the days into the payroll
+  // calendar, as registering them by hand does: medium like worked days.
+  decide_absence_request: 'medium',
+  decide_worked_hours_report: 'medium',
   delete_employee: 'medium',
   create_supplier_payment_batch: 'high',
   cancel_supplier_payment_batch: 'medium',

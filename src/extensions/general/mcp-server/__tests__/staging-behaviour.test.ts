@@ -1982,6 +1982,23 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     },
     empty: ['salary_runs', 'salary_pay_inputs'],
   },
+  // Absence an employee reported through their own login, still waiting:
+  // the preview reads it and counts the weekdays approval would write.
+  gnubok_decide_absence_request: {
+    args: { decision: 'approve' },
+    rows: {
+      employee_absence_requests: { date_from: '2026-03-02', date_to: '2026-03-04', absence_type: 'vacation', status: 'pending' },
+      employees: { first_name: 'Anna', last_name: 'Andersson' },
+    },
+  },
+  // Hours an employee reported for one day, still waiting.
+  gnubok_decide_worked_hours_report: {
+    args: { decision: 'approve' },
+    rows: {
+      employee_worked_hours_reports: { work_date: '2026-03-02', hours: 7.5, status: 'pending' },
+      employees: { first_name: 'Omar', last_name: 'Haddad' },
+    },
+  },
   // A hand-entered bonus line on a draft run's payslip, given a new amount.
   gnubok_update_payslip_line: {
     args: { amount: 1500 },

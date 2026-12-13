@@ -2356,6 +2356,142 @@ Example response `200`:
 
 ---
 
+### `GET /api/v1/companies/{companyId}/salary/absence-requests`
+
+**List the absence employees reported that waits for a decision.**
+`scope:payroll:read · risk:low · idempotent`
+
+Returns the absence and vacation employees reported through their own login and that nobody has approved or rejected yet, oldest first: who, which dates, which type, hours per day and their note. Narrow with employee_id.
+
+**Use when:** Before a salary run is calculated, to see what the employees have reported and still waits for the employer; or when the person asks what is waiting for them.
+**Do not use for:** Absence already in the payroll calendar (approved or registered by the employer): accounted_list_absence. Registering absence yourself: accounted_register_absence.
+
+**Pitfalls:**
+- Only waiting requests are listed: an approved one is in the calendar, a rejected or withdrawn one is gone.
+- The person who made the report never decides it, also when they write in the company (own: true in the list). On MCP the person who approves the proposal is the one who decides.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `employee_id` | query | `string` | no | Only this employee's requests. Default: every employee's. |
+
+Response `200`:
+```ts
+{
+  data: {
+    absence_requests: { absence_request_id: string, employee_id: string, employee_name: string, date_from: string, date_to: string, absence_type: "sick" | "vacation" | "vab" | "parental" | "pregnancy" | "care_relative" | "study" | "unpaid_leave" | "other_leave", hours_per_day: number | null, note: string | null, status: "pending" | "approving", created_at: string, own: boolean }[]
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "absence_requests": [
+      {
+        "absence_request_id": "5d2c…",
+        "employee_id": "a8f1…",
+        "employee_name": "Anna Andersson",
+        "date_from": "2026-12-21",
+        "date_to": "2026-12-23",
+        "absence_type": "vacation",
+        "hours_per_day": null,
+        "note": "Jul",
+        "status": "pending",
+        "created_at": "2026-12-10T08:12:00Z",
+        "own": false
+      }
+    ]
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `POST /api/v1/companies/{companyId}/salary/absence-requests/{id}/decision`
+
+**Approve or reject absence an employee reported.**
+`scope:payroll:write · risk:medium · idempotent · dry-run`
+
+Approve writes the request's weekdays into the payroll calendar as the reported type (vacation, sick, VAB...), with the reported hours or one scheduled day each, and marks the request approved; the salary run reads them like absence the employer registered. Reject writes nothing and marks it rejected. The employee sees the decision and the note on their page. The dry run (the staging preview) checks that the request still waits and counts the days approval would write.
+
+**Use when:** The person decides on what an employee reported ("approve Anna's vacation"), or before a salary run so the reported absence is in it.
+**Do not use for:** Absence nobody reported: accounted_register_absence. Changing the dates: reject, and the employee reports again, or register the right days yourself.
+
+**Pitfalls:**
+- Approving writes the days through the payroll calendar: a date a calculated, approved, paid or booked salary run has read is refused (SALARY_REGISTER_DATES_LOCKED_BY_RUN, or SALARY_REGISTER_LATE_DAY_REFUSED for a late day), nothing is written and the report waits again. Draft runs never lock.
+- The person who made the report never decides it, also when they write in the company (own: true in the list). On MCP the person who approves the proposal is the one who decides.
+- A request someone is approving right now answers EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS; one already decided or withdrawn answers EMPLOYEE_ABSENCE_REQUEST_DECIDED.
+- Vacation is whole days: a vacation request with hours under the scheduled day is refused (ABSENCE_VACATION_WHOLE_DAYS).
+- Approving does not recalculate a draft salary run: call accounted_calculate_salary_run afterwards.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+| `stage` | query | `string` | no | true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
+
+Request body:
+```ts
+{ decision: "approve" | "reject", note?: string | null }
+```
+
+Example request:
+```json
+{
+  "absence_request_id": "5d2c…",
+  "decision": "approve"
+}
+```
+
+Response `200`:
+```ts
+{
+  data: { status: "approved" | "rejected", days_registered: number, absence_request_id: string },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "absence_request_id": "5d2c…",
+    "status": "approved",
+    "days_registered": 3
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `GET /api/v1/companies/{companyId}/salary/fora-report`
 
 **The Fora monthly report for a payment month: each coded worker, their FOK code and the pay Fora is told about.**
@@ -3742,6 +3878,141 @@ Example response `200`:
     "request_id": "req_…",
     "api_version": "2026-05-12",
     "next_cursor": null
+  }
+}
+```
+
+---
+
+### `GET /api/v1/companies/{companyId}/salary/worked-hours-reports`
+
+**List the hours employees reported that wait for a decision.**
+`scope:payroll:read · risk:low · idempotent`
+
+Returns the worked hours employees reported through their own login and that nobody has approved or rejected yet, oldest day first: who, which day, hours, shift times and their note. Narrow with employee_id.
+
+**Use when:** Before a salary run is calculated for employees paid by the hour or with OB and overtime rules, to see what waits for the employer.
+**Do not use for:** Hours already in the calendar: accounted_list_worked_days. Registering hours yourself: accounted_set_worked_days.
+
+**Pitfalls:**
+- Only waiting reports are listed.
+- The person who made the report never decides it, also when they write in the company (own: true in the list). On MCP the person who approves the proposal is the one who decides.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `employee_id` | query | `string` | no | Only this employee's reports. Default: every employee's. |
+
+Response `200`:
+```ts
+{
+  data: {
+    worked_hours_reports: { worked_hours_report_id: string, employee_id: string, employee_name: string, work_date: string, hours: number, start_time: string | null, end_time: string | null, note: string | null, status: "pending" | "approving", created_at: string, own: boolean }[]
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "worked_hours_reports": [
+      {
+        "worked_hours_report_id": "0e7b…",
+        "employee_id": "a8f1…",
+        "employee_name": "Omar Haddad",
+        "work_date": "2026-12-12",
+        "hours": 7.5,
+        "start_time": "16:00:00",
+        "end_time": "23:30:00",
+        "note": null,
+        "status": "pending",
+        "created_at": "2026-12-12T23:41:00Z",
+        "own": false
+      }
+    ]
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `POST /api/v1/companies/{companyId}/salary/worked-hours-reports/{id}/decision`
+
+**Approve or reject hours an employee reported.**
+`scope:payroll:write · risk:medium · idempotent · dry-run`
+
+Approve writes the reported day into the payroll calendar (the worked-days register: hours and shift times, which hourly pay and the OB and overtime rules read) and marks the report approved. Reject writes nothing and marks it rejected. The employee sees the decision and the note. The dry run (the staging preview) checks that the report still waits.
+
+**Use when:** The person decides on hours an employee reported, or before a salary run so the reported hours are in it.
+**Do not use for:** Hours nobody reported: accounted_set_worked_days. Other hours than reported: reject, then register the right ones.
+
+**Pitfalls:**
+- Approving writes the days through the payroll calendar: a date a calculated, approved, paid or booked salary run has read is refused (SALARY_REGISTER_DATES_LOCKED_BY_RUN, or SALARY_REGISTER_LATE_DAY_REFUSED for a late day), nothing is written and the report waits again. Draft runs never lock.
+- The person who made the report never decides it, also when they write in the company (own: true in the list). On MCP the person who approves the proposal is the one who decides.
+- A report someone is approving right now answers EMPLOYEE_WORKED_HOURS_REPORT_IN_PROGRESS; one already decided or withdrawn answers EMPLOYEE_WORKED_HOURS_REPORT_DECIDED.
+- Approving does not recalculate a draft salary run: call accounted_calculate_salary_run afterwards.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+| `stage` | query | `string` | no | true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
+
+Request body:
+```ts
+{ decision: "approve" | "reject", note?: string | null }
+```
+
+Example request:
+```json
+{
+  "worked_hours_report_id": "0e7b…",
+  "decision": "approve"
+}
+```
+
+Response `200`:
+```ts
+{
+  data: { status: "approved" | "rejected", days_registered: number, worked_hours_report_id: string },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "worked_hours_report_id": "0e7b…",
+    "status": "approved",
+    "days_registered": 1
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
   }
 }
 ```
