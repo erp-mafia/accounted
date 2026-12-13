@@ -859,8 +859,9 @@ describe('the inputs, read from the code', () => {
     const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', 'src'], { encoding: 'utf8' })
       .split('\n')
       .filter((file) => /\.tsx?$/.test(file) && !file.includes('__tests__') && !NOT_HELD.has(file))
-    // A comment between the table and the write does not hide it.
-    const write = /from\('(?:salary_line_items|salary_run_employees)'\)(?:\s|\/\/[^\n]*)*\.(?:insert|update|upsert|delete)\(/g
+    // A comment between the table and the write does not hide it (a line
+    // comment runs to its newline, so the pattern has one way to match).
+    const write = /from\('(?:salary_line_items|salary_run_employees)'\)(?:\s|\/\/[^\n]*\n)*\.(?:insert|update|upsert|delete)\(/g
     const unheld: string[] = []
     let writes = 0
     for (const file of files) {
