@@ -23,7 +23,12 @@ vi.mock('@/lib/reconciliation/bank-reconciliation', () => ({
 
 import { getReconciliationStatus } from '@/lib/reconciliation/bank-reconciliation'
 import { tools } from '../server'
-import { BANK_ROWS_MISSING_HINT, SETTLED_ELSEWHERE_HINT, computeVatCloseCheck } from '@/lib/reports/vat-close-check'
+import {
+  BANK_ROWS_MISSING_HINT,
+  IGNORED_BANK_ROWS_HINT,
+  SETTLED_ELSEWHERE_HINT,
+  computeVatCloseCheck,
+} from '@/lib/reports/vat-close-check'
 import { toToolError } from '../tool-result'
 
 const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -318,6 +323,48 @@ describe('gnubok_vat_close_check: verifikat without bank rows', () => {
       message: '12 verifikat på 1930 saknar banktransaktion: banken har inga rader för de datumen',
       hint: BANK_ROWS_MISSING_HINT,
     })
+  })
+
+  it('does not say the bank has no rows when the period has ignored bank rows', async () => {
+    // The bank rows for those dates exist but were ignored: ignored rows are
+    // outside unmatched_transaction_count, so the period read as "the bank
+    // has no rows" and the hint sent the agent to import the statement
+    // again. The verifikat's own bank rows were among the ignored ones.
+    const blocker = await bankBlockerFor({
+      difference: -7491.71,
+      unmatched_transaction_count: 0,
+      unmatched_gl_line_count: 2,
+      unexplained_difference: 0,
+      ignored_transaction_count: 15,
+      ignored_transaction_total: -26412.04,
+    })
+
+    expect(blocker).toMatchObject({
+      kind: 'bank_unreconciled',
+      severity: 'high',
+      count: 2,
+      hint: IGNORED_BANK_ROWS_HINT,
+    })
+    expect(blocker.message).not.toContain('banken har inga rader')
+    expect(blocker.message).toContain('2 verifikat på 1930')
+    expect(blocker.message).toContain('15 ignorerade bankrader')
+    expect(IGNORED_BANK_ROWS_HINT).toContain('bucket "ignored"')
+    expect(IGNORED_BANK_ROWS_HINT).toContain('gnubok_ignore_transaction (restore: true)')
+    expect(IGNORED_BANK_ROWS_HINT).toContain('gnubok_reconcile_match')
+  })
+
+  it('keeps "the bank has no rows" when no bank row in the period is ignored', async () => {
+    const blocker = await bankBlockerFor({
+      difference: -45210.5,
+      unmatched_transaction_count: 0,
+      unmatched_gl_line_count: 12,
+      unexplained_difference: 0,
+      ignored_transaction_count: 0,
+      ignored_transaction_total: 0,
+    })
+
+    expect(blocker.message).toBe('12 verifikat på 1930 saknar banktransaktion: banken har inga rader för de datumen')
+    expect(blocker.hint).toBe(BANK_ROWS_MISSING_HINT)
   })
 
   it('keeps the gate when Stäm av moved those verifikat before the bank history (crm#1221)', async () => {
