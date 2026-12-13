@@ -20,10 +20,14 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { stockholmYearMonth } from '@/lib/dates/iso'
+import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
 import { isAdvanceOnlyOpening } from './opening-row'
+import { syncVacationLedgerForEmployees } from './vacation-ledger'
+
+const log = createLogger('salary/opening-balances')
 
 export type OpeningBalancesResult<T> =
   | { ok: true; data: T }
@@ -407,13 +411,18 @@ export async function setOpeningBalancesBulk(
         ? changedLockedFields(item, stored, { netUnknownIsEmpty: isAdvanceOnlyOpening(stored) })
         : changedLockedFields(item, NO_CUTOVER, AS_NO_CUTOVER)
       if (changed.length > 0) {
+        // The stored row keeps its date; name it, so a caller that cannot
+        // read the row (an MCP agent) can send it back.
+        const sentFields = changed.map((field) =>
+          field === 'cutover_date' && stored ? `cutover_date (stored ${String(stored.cutover_date)})` : field,
+        )
         itemErrors.push({
           index,
           employee_id: item.employee_id,
           code: 'OPENING_BALANCES_LOCKED',
           message:
             `Locked by booked salary run ${lockedBy}: only ${ADVANCE_FIELDS.join(' and ')} ` +
-            `can ${stored ? 'change' : 'be set'} (also sent: ${changed.join(', ')}).`,
+            `can ${stored ? 'change' : 'be set'} (also sent: ${sentFields.join(', ')}).`,
         })
       }
     }
@@ -433,11 +442,12 @@ export async function setOpeningBalancesBulk(
     const locked = locks.data.has(item.employee_id)
     const advanceOnly = becomesAdvanceOnly(item, stored, locked)
     let figures: Record<string, unknown>
-    if (advanceOnly) {
-      figures = { cutover_date: stored && locked ? stored.cutover_date : item.cutover_date, ...NO_CUTOVER }
-    } else if (stored && locked) {
-      // Exactly as stored: the lock trigger compares the row as stored.
+    if (stored && locked) {
+      // Exactly as stored, an advance_only row too (its ytd_net may be NULL):
+      // the lock trigger compares the row as stored.
       figures = Object.fromEntries(LOCKED_FIELDS.map((field) => [field, stored[field]]))
+    } else if (advanceOnly) {
+      figures = { cutover_date: item.cutover_date, ...NO_CUTOVER }
     } else {
       figures = {
         cutover_date: item.cutover_date,
@@ -526,6 +536,17 @@ export async function setOpeningBalancesBulk(
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   }
   await invalidateRunCalculationAgain(supabase, args.companyId, { employeeId: employeeIds })
+
+  // A locked employee already has open ledger rows from the booked runs;
+  // recompute them so the changed förskott pool shows before the next
+  // booking. Non-fatal, as after a booking: the next sync repairs it.
+  const lockedIds = employeeIds.filter((id) => locks.data.has(id))
+  if (lockedIds.length > 0) {
+    const ledgerSync = await syncVacationLedgerForEmployees(supabase, args.companyId, lockedIds)
+    if (!ledgerSync.ok) {
+      log.warn('vacation ledger sync failed after an opening-balances change', { message: ledgerSync.message })
+    }
+  }
 
   const resultRows = ((upserted ?? []) as unknown as Array<Record<string, unknown>>).map((r) =>
     toRow(r, locks.data),

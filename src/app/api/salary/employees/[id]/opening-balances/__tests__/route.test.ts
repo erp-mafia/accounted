@@ -40,6 +40,12 @@ vi.mock('@/lib/salary/invalidate-calculation', async (original) => ({
   invalidateRunCalculationAgain: vi.fn(async () => undefined),
 }))
 
+vi.mock('@/lib/salary/vacation-ledger', async (original) => ({
+  ...(await original<typeof import('@/lib/salary/vacation-ledger')>()),
+  syncVacationLedgerForEmployees: vi.fn(async () => ({ ok: true })),
+}))
+
+import { syncVacationLedgerForEmployees } from '@/lib/salary/vacation-ledger'
 import { GET, PUT } from '../route'
 
 const params = { params: Promise.resolve({ id: EMP_1 }) } as never
@@ -211,6 +217,24 @@ describe('PUT /api/salary/employees/[id]/opening-balances', () => {
     expect(body.code).toBe('OPENING_BALANCES_LOCKED')
     expect(body.error).toContain('vacation_paid_days_remaining')
     expect(findCalls('employee_opening_balances', 'upsert')).toHaveLength(0)
+    expect(syncVacationLedgerForEmployees).not.toHaveBeenCalled()
+  })
+
+  it('names the stored cutover date when a locked row is sent another one', async () => {
+    enqueue({ data: [{ id: EMP_1, employment_start: '2024-01-01', is_active: true }] }) // employees
+    enqueue({ data: [{ employee_id: EMP_1, salary_run: { id: 'run-1', status: 'booked' } }] })
+    enqueue({ data: [{ ...STORED_ROW, created_by: 'user-0' }] }) // stored row
+
+    const response = await PUT(
+      put({ cutover_date: `${CUTOVER_YEAR}-02-01`, vacation_paid_days_remaining: 10, vacation_advance_days_remaining: 5 }),
+      params,
+    )
+    const { status, body } = await parseJsonResponse<{ code: string; error: string }>(response)
+
+    expect(status).toBe(409)
+    expect(body.code).toBe('OPENING_BALANCES_LOCKED')
+    expect(body.error).toContain(`cutover_date (stored ${STORED_ROW.cutover_date})`)
+    expect(findCalls('employee_opening_balances', 'upsert')).toHaveLength(0)
   })
 
   it('changes only the förskott on a locked stored row, writing every other figure as stored', async () => {
@@ -244,6 +268,34 @@ describe('PUT /api/salary/employees/[id]/opening-balances', () => {
     // No row is or was advance_only: the key is left out, so the write works
     // before the migration that adds the column has run.
     expect(rows[0]).not.toHaveProperty('advance_only')
+    // The open ledger rows of the booked runs pick up the new förskott pool now.
+    expect(syncVacationLedgerForEmployees).toHaveBeenCalledWith(supabase, 'company-1', [EMP_1])
+  })
+
+  it('changes the förskott on a locked advance_only row whose stored net is NULL, keeping every other figure as stored', async () => {
+    const stored = {
+      ...STORED_ROW,
+      vacation_paid_days_remaining: 0,
+      ytd_net: null,
+      vacation_advance_days_remaining: 10,
+      advance_only: true,
+      created_by: 'user-0',
+    }
+    enqueue({ data: [{ id: EMP_1, employment_start: '2024-01-01', is_active: true }] }) // employees
+    enqueue({ data: [{ employee_id: EMP_1, salary_run: { id: 'run-1', status: 'booked' } }] })
+    enqueue({ data: [stored] })
+    enqueue({ data: [{ ...stored, opening_advance_vacation_debt: 2000 }] })
+
+    // The caller sends the row back as read, the unknown net as null.
+    const response = await PUT(
+      put({ cutover_date: STORED_ROW.cutover_date, ytd_net: null, vacation_advance_days_remaining: 10, opening_advance_vacation_debt: 2000 }),
+      params,
+    )
+
+    expect(response.status).toBe(200)
+    const [rows] = findCalls('employee_opening_balances', 'upsert')[0] as [Array<Record<string, unknown>>]
+    // NULL stays NULL: the lock trigger compares the row as stored.
+    expect(rows[0]).toMatchObject({ ytd_net: null, opening_advance_vacation_debt: 2000, advance_only: true })
   })
 
   it('gives a locked employee without a row an advance_only row holding only the förskott', async () => {

@@ -260,46 +260,56 @@ export function OpeningBalancesPanel({ employeeId, canWrite }: { employeeId: str
       if (Number.isFinite(days) && days > 0) saved[year] = days
     }
 
-    const res = await fetch(`/api/salary/employees/${employeeId}/opening-balances`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        cutover_date: advanceView && !hasRow ? firstOfCurrentMonth() : cutoverDate,
-        ytd_gross: parseFloat(ytdGross) || 0,
-        ytd_tax: parseFloat(ytdTax) || 0,
-        ytd_net: ytdNetUnknown && ytdNet.trim() === '' ? null : parseFloat(ytdNet) || 0,
-        vacation_paid_days_remaining: parseFloat(daysRemaining) || 0,
-        vacation_days_taken_this_year: parseFloat(daysTaken) || 0,
-        vacation_saved_days_by_year: saved,
-        opening_semester_liability: parseFloat(liability) || 0,
-        opening_semester_liability_avgifter: parseFloat(liabilityAvgifter) || 0,
-        karens_periods_adjustment: parseInt(karens, 10) || 0,
-        vacation_as_of_date: vacationAsOf.trim() === '' ? null : vacationAsOf,
-        vacation_extra_paid_days_remaining: parseFloat(daysExtraPaid) || 0,
-        vacation_unpaid_days_remaining: parseFloat(daysUnpaid) || 0,
-        vacation_advance_days_remaining: parseFloat(daysAdvance) || 0,
-        opening_advance_vacation_debt: parseFloat(advanceDebt) || 0,
-      }),
-    })
+    // A network failure rejects the fetch: the finally lets the user retry.
+    try {
+      const res = await fetch(`/api/salary/employees/${employeeId}/opening-balances`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cutover_date: advanceView && !hasRow ? firstOfCurrentMonth() : cutoverDate,
+          ytd_gross: parseFloat(ytdGross) || 0,
+          ytd_tax: parseFloat(ytdTax) || 0,
+          ytd_net: ytdNetUnknown && ytdNet.trim() === '' ? null : parseFloat(ytdNet) || 0,
+          vacation_paid_days_remaining: parseFloat(daysRemaining) || 0,
+          vacation_days_taken_this_year: parseFloat(daysTaken) || 0,
+          vacation_saved_days_by_year: saved,
+          opening_semester_liability: parseFloat(liability) || 0,
+          opening_semester_liability_avgifter: parseFloat(liabilityAvgifter) || 0,
+          karens_periods_adjustment: parseInt(karens, 10) || 0,
+          vacation_as_of_date: vacationAsOf.trim() === '' ? null : vacationAsOf,
+          vacation_extra_paid_days_remaining: parseFloat(daysExtraPaid) || 0,
+          vacation_unpaid_days_remaining: parseFloat(daysUnpaid) || 0,
+          vacation_advance_days_remaining: parseFloat(daysAdvance) || 0,
+          opening_advance_vacation_debt: parseFloat(advanceDebt) || 0,
+        }),
+      })
 
-    if (res.ok) {
-      const saved = ((await res.json().catch(() => null)) as { data?: OpeningBalancesData } | null)?.data
-      setHasRow(true)
-      if (saved) {
-        setAdvanceOnly(saved.advance_only === true)
-        setCutoverDate(saved.cutover_date)
+      if (res.ok) {
+        const saved = ((await res.json().catch(() => null)) as { data?: OpeningBalancesData } | null)?.data
+        setHasRow(true)
+        if (saved) {
+          setAdvanceOnly(saved.advance_only === true)
+          setCutoverDate(saved.cutover_date)
+        }
+        setBaseline(fingerprint(saved ? { ...currentValues, cutoverDate: saved.cutover_date } : currentValues))
+        toast({ title: t('opening_balances_saved') })
+      } else {
+        const result = await res.json().catch(() => null)
+        toast({
+          title: t('opening_balances_save_failed'),
+          description: getErrorMessage(result, { statusCode: res.status }),
+          variant: 'destructive',
+        })
       }
-      setBaseline(fingerprint(saved ? { ...currentValues, cutoverDate: saved.cutover_date } : currentValues))
-      toast({ title: t('opening_balances_saved') })
-    } else {
-      const result = await res.json()
+    } catch (error) {
       toast({
         title: t('opening_balances_save_failed'),
-        description: getErrorMessage(result, { statusCode: res.status }),
+        description: getErrorMessage(error),
         variant: 'destructive',
       })
+    } finally {
+      setSaving(false)
     }
-    setSaving(false)
   }
 
   if (loading) {
@@ -346,7 +356,7 @@ export function OpeningBalancesPanel({ employeeId, canWrite }: { employeeId: str
       align="baseline"
       borderless={advanceView}
     >
-      <SettingsInput id="ob-advance-debt" type="number" min={0} value={advanceDebt}
+      <SettingsInput id="ob-advance-debt" type="number" min={0} step={0.01} value={advanceDebt}
         onChange={(e) => setAdvanceDebt(e.target.value)} disabled={advanceReadOnly} className={FIELD_CLASS} />
     </SettingsRow>
   )
@@ -532,10 +542,16 @@ export function OpeningBalancesPanel({ employeeId, canWrite }: { employeeId: str
             <SettingsInput id="ob-days-unpaid" type="number" min={0} max={40} step={0.5} value={daysUnpaid}
               onChange={(e) => setDaysUnpaid(e.target.value)} disabled={readOnly} className={FIELD_CLASS} />
           </SettingsRow>
+          {/* An advance_only row holds a granted pool with no as-of date: every
+              advance day booked in its vacation year counts against it. */}
           <SettingsRow
-            label={t('opening_balances_days_advance')}
+            label={advanceOnly ? t('opening_balances_days_advance_granted') : t('opening_balances_days_advance')}
             htmlFor="ob-days-advance"
-            help={t('opening_balances_days_advance_hint')}
+            help={
+              advanceOnly
+                ? t('opening_balances_days_advance_granted_hint', { appName })
+                : t('opening_balances_days_advance_hint')
+            }
             align="baseline"
           >
             <SettingsInput id="ob-days-advance" type="number" min={0} max={40} step={0.5} value={daysAdvance}
