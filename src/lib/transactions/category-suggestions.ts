@@ -12,7 +12,7 @@ import { BOOKING_TEMPLATES, bookingTemplateTouchesSkattekonto, findMatchingTempl
 import { accountProposal, categoryForAccount, proposalFromTemplate, slateAccount, withUnknownVat, type BookingProposal } from '@/lib/bookkeeping/proposal'
 import { isSkatteverketPayment } from '@/lib/bookkeeping/skatteverket-payment'
 import { isCashLedger, mappingRuleAccount, transferCounterAccount } from '@/lib/bookkeeping/bank-leg'
-import { invoicePairLedger } from '@/lib/bookkeeping/invoice-clearing'
+import { clearingLedger, invoicePairLedger } from '@/lib/bookkeeping/invoice-clearing'
 import type { InvoiceBookingMoment } from '@/lib/bookkeeping/booking-mode'
 import { ruleReviewFlags } from './direct-booking'
 import type { VatRegistration } from '@/lib/bookkeeping/vat-registration'
@@ -501,7 +501,7 @@ export function buildCounterpartySuggestion(
 ): SuggestedTemplate {
   const invoiceLedger = opts.bookingMoment === 'payment' ? null : invoicePairLedger(template)
   if (opts.amount !== undefined && invoiceLedger) {
-    return invoicePaymentProposal(template, invoiceLedger, confidence, opts.amount, opts.directionMismatch)
+    return invoicePaymentProposal(template, invoiceLedger, confidence, opts.amount)
   }
   if (opts.amount !== undefined && reviewsUnknownVat(template, opts.vatRegistered)) {
     return unknownVatProposal(template, confidence, opts.amount, opts.entityType, opts.directionMismatch)
@@ -583,9 +583,12 @@ function invoicePaymentProposal(
   ledger: string,
   confidence: number,
   amount: number,
-  directionMismatch?: boolean,
 ): SuggestedTemplate {
   const learned = counterpartyProposal(template, confidence)
+  // Money in on a payable or out on a receivable. Read off the ledger, not the
+  // pair: an invoice with a discount line has no one direction, and a pair
+  // learned from a credit note has the opposite one.
+  const refund = (clearingLedger(ledger) === 'payables') === amount > 0
   return {
     ...accountProposal({
       id: learned.template_id,
@@ -596,7 +599,7 @@ function invoicePaymentProposal(
       vat_treatment: 'exempt',
       amount,
       confidence,
-      description: directionMismatch ? refundDescription(template) : `Motpartens fakturor bokförs på ${ledger}`,
+      description: `Motpartens fakturor bokförs på ${ledger}${refund ? ': trolig återbetalning' : ''}`,
     }),
     seen_count: learned.seen_count,
     rule_mode: 'proposed',
@@ -606,7 +609,7 @@ function invoicePaymentProposal(
     requires_review: true,
     clears_invoices: true,
     // The ledger is cleared either way; the refund is said, for its kreditfaktura.
-    ...(directionMismatch ? { direction_mismatch: true } : {}),
+    ...(refund ? { direction_mismatch: true } : {}),
   }
 }
 

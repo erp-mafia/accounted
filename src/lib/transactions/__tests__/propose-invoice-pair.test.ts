@@ -82,13 +82,30 @@ describe('a bank row of a counterparty whose invoices are learned', () => {
     const back = await counterpartOn(1250, registration())
     expect(back).toMatchObject({ debit_account: '1930', credit_account: '2440', vat_treatment: 'exempt', direction_mismatch: true })
     expect(whyKeyFor(back)).toEqual({ key: 'rec_why_counterparty_invoiced_refund', values: { account: '2440' } })
-    expect(whyTextSv(back)).toContain('Kostnaden och momsen minskas av kreditfakturans')
+    expect(whyTextSv(back)).toContain('Kostnaden och eventuell moms minskas av kreditfakturans')
     // Only offered: the booking screen fills in nothing that is likely a refund.
     expect(fillsUnasked(back)).toBe(false)
 
     const repaid = await counterpartOn(-1250, sale())
     expect(repaid).toMatchObject({ debit_account: '1510', credit_account: '1930', vat_treatment: 'exempt', direction_mismatch: true })
-    expect(whyTextSv(repaid)).toContain('Intäkten och momsen minskas av kreditfakturans')
+    expect(whyTextSv(repaid)).toContain('Intäkten och eventuell moms minskas av kreditfakturans')
+  })
+
+  it('tells a refund by the ledger and the sign, whatever direction the pair was learned in', async () => {
+    // An invoice with a discount line has a line on each side: no one direction.
+    const discounted = registration({
+      line_pattern: [
+        { account: '4010', type: 'business', side: 'debit', ratio: 1 },
+        { account: '4731', type: 'business', side: 'credit', ratio: 0.1 },
+        { account: '2641', type: 'vat', side: 'debit', ratio: 0.2 },
+      ],
+    })
+    expect(await counterpartOn(1250, discounted)).toMatchObject({ credit_account: '2440', direction_mismatch: true })
+    expect(await counterpartOn(-1250, discounted)).not.toHaveProperty('direction_mismatch')
+    // Learned from a credit note, D 2440 / K 5410: money out still pays.
+    const credited = registration({ debit_account: '2440', credit_account: '5410' })
+    expect(await counterpartOn(-1250, credited)).not.toHaveProperty('direction_mismatch')
+    expect(await counterpartOn(1250, credited)).toMatchObject({ direction_mismatch: true })
   })
 
   it('hands an agent and the app the clearing account, never the cost account', async () => {

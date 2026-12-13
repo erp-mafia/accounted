@@ -15066,6 +15066,8 @@ export const tools: McpTool[] = [
           credit_account: payment.credit_account,
           category: payment.booking.category,
         })
+        if (payment.direction_mismatch) shown.direction_mismatch = true
+        else delete shown.direction_mismatch
       }
       // A catalog template that names the skattekonto (1630) books the
       // company's skattekonto account (2012 for an enskild firma that runs it

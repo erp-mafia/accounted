@@ -873,9 +873,9 @@ function invoicedCounterpartySv(p: BookingProposal): string {
   const account = businessAccount(p)
   const booked = clearingLedger(account) === 'receivables' ? 'intäkten' : 'kostnaden'
   if (p.direction_mismatch) {
-    return `Motpartens fakturor bokförs på ${account}, men pengarna går åt andra hållet: troligen en återbetalning, som bokförs mot ${account} utan moms. ${booked[0].toUpperCase()}${booked.slice(1)} och momsen minskas av kreditfakturans eget verifikat: registrera den först om den saknas`
+    return `Motpartens fakturor bokförs på ${account}, men pengarna går åt andra hållet: troligen en återbetalning, som bokförs mot ${account} utan moms. ${booked[0].toUpperCase()}${booked.slice(1)} och eventuell moms minskas av kreditfakturans eget verifikat: registrera den först om den saknas`
   }
-  return `Motpartens fakturor bokförs på ${account}, så raden bokförs mot ${account} utan moms: ${booked} och momsen hör till fakturans eget verifikat. Matcha raden mot fakturan. Finns den inte i bokföringen, registrera den först: annars saknas ${booked} och momsen`
+  return `Motpartens fakturor bokförs på ${account}, så raden bokförs mot ${account} utan moms: ${booked} och eventuell moms hör till fakturans eget verifikat. Matcha raden mot fakturan. Finns den inte i bokföringen, registrera den först: annars saknas ${booked}`
 }
 
 function sourceWhySv(p: BookingProposal): string {

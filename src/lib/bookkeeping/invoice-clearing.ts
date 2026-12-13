@@ -1,7 +1,7 @@
 import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
-import { isBalanceSheetAccount } from '@/lib/invoices/posting-account'
 import { PINNED_JURISDICTION, resolveAccountRole } from './account-roles'
 import { isCashLedger } from './bank-leg'
+import { isBalanceSheetAccount } from './result-account-ranges'
 
 /**
  * The receivables and payables ledgers: the account groups of the
