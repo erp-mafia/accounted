@@ -691,7 +691,9 @@ export async function bookSupplierBankMatch(
         details: {
           supplier_id: movedTo,
           planned_supplier_id: invoice.supplier_id,
-          // A registration this match booked first stands: the move found it booked.
+          // A registration this match booked first stands and names the
+          // supplier the invoice stands on: booked after the move, or booked
+          // before it and its text corrected by the move.
           ...(registration.bookedHere ? { registration_journal_entry_id: registration.journalEntryId } : {}),
         },
       }

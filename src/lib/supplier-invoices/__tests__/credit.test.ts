@@ -617,6 +617,24 @@ describe('creditSupplierInvoice: a deferred original that was never booked (acco
     expectNothingWritten()
   })
 
+  it('answers SI_SUPPLIER_CHANGED when the original moved to another supplier while the Bokför step booked it, before the credit note exists', async () => {
+    deferredTables()
+    bookSupplierInvoiceMock.mockImplementation(async (_ctx: unknown, _id: string, options?: { dryRun?: boolean }) =>
+      options?.dryRun
+        ? { ok: true, dryRun: true, preview: { journal_entry: { lines: [] } } }
+        : { ok: false, code: 'SI_SUPPLIER_CHANGED', details: { supplier_id: 'supplier-2', planned_supplier_id: 'supplier-1' } },
+    )
+
+    const outcome = await creditSupplierInvoice(ctx(), ORIGINAL_ID, {}, { emit })
+
+    expect(outcome).toEqual({
+      ok: false,
+      code: 'SI_SUPPLIER_CHANGED',
+      details: { supplier_id: 'supplier-2', planned_supplier_id: 'supplier-1' },
+    })
+    expectNothingWritten()
+  })
+
   it('names the booked original when the credit fails after it (failed_partial, never a silent half)', async () => {
     deferredTables()
     createCreditEntryMock.mockResolvedValue(null)

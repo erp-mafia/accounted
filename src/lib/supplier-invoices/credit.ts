@@ -575,6 +575,10 @@ export async function creditSupplierInvoice(
   if (booksOriginalFirst) {
     const booked = await bookSupplierInvoice(ctx, original.id)
     if (!booked.ok) {
+      // The original moved to another supplier while it was booked: Bokför
+      // took its verifikat back, and this credit was worked out for the old
+      // supplier too.
+      if (booked.code === 'SI_SUPPLIER_CHANGED') return { ok: false, code: booked.code, details: booked.details }
       // A concurrent Bokför got there first: the credit reverses that verifikat.
       if (booked.code !== 'SI_BOOK_ALREADY_BOOKED') return originalBookingRefusal(original.id, booked)
     } else if (!booked.dryRun) {
@@ -754,7 +758,16 @@ export async function creditSupplierInvoice(
     await rollbackCreditNote(ctx, creditNote.id, movedTo ? 'supplier_changed' : 'credit_race', journalEntryId !== null)
     return afterOriginal(
       movedTo
-        ? { ok: false, code: 'SI_SUPPLIER_CHANGED', details: { supplier_id: movedTo, planned_supplier_id: original.supplier_id } }
+        ? {
+            ok: false,
+            code: 'SI_SUPPLIER_CHANGED',
+            details: {
+              supplier_id: movedTo,
+              planned_supplier_id: original.supplier_id,
+              // The original's registration, booked first, stands: SI_SUPPLIER_CHANGED names it so.
+              ...(originalJournalEntryId ? { registration_journal_entry_id: originalJournalEntryId } : {}),
+            },
+          }
         : { ok: false, code: 'SI_CREDIT_ALREADY_CREDITED', details: { reason: 'race' } },
     )
   }
