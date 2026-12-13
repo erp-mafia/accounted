@@ -379,6 +379,41 @@ describe('createCreditNoteJournalEntry: an original whose total was rounded befo
     ])
   })
 
+  it("the same for a ROT original: Cr 1510 the customer's share its verifikat holds", async () => {
+    const rot = roundedHeaderCredit({
+      deduction_total: 3000,
+      items: [item({ unit_price: -8862, line_total: -8862, vat_amount: -2215.5, deduction_type: 'rot', deduction_amount: 3000 })],
+    })
+    // 11 077,50 by its rows, 3 000 of them Skatteverket's.
+    const atRows = [{ ...roundedHeaderIssued(8077.5)[0], deduction_total: 3000 }]
+    expect((await creditedWith(atRows, rot)).booked).toEqual([
+      ['3001', 8862, 0],
+      ['2611', 2215.5, 0],
+      ['1510', 0, 8077.5],
+      ['1513', 0, 3000],
+    ])
+    // 11 078 as it asked for, or all of it on 1510 the way some systems book it.
+    for (const sek of [8078, 11078]) {
+      const { booked } = await creditedWith([{ ...roundedHeaderIssued(sek)[0], deduction_total: 3000 }], rot)
+      expect(booked).toContainEqual(['1510', 0, 8078])
+      expect(booked).toContainEqual(['3740', 0.5, 0])
+    }
+  })
+
+  it("the same for an original of a few kronor, where the öre are a large part", async () => {
+    // Rows 2,80 + 0,70 = 3,50 under a total of 4.
+    const small = roundedHeaderCredit({
+      subtotal: -3.3, subtotal_sek: -3.3, vat_amount: -0.7, vat_amount_sek: -0.7, total: -4, total_sek: -4,
+      items: [item({ unit_price: -2.8, line_total: -2.8, vat_amount: -0.7 })],
+    })
+    const { booked } = await creditedWith([{ ...roundedHeaderIssued(3.5)[0], total: 4 }], small)
+    expect(booked).toEqual([
+      ['3001', 2.8, 0],
+      ['2611', 0.7, 0],
+      ['1510', 0, 3.5],
+    ])
+  })
+
   it('a gap that is no rounding reads nothing and follows the rows, as before', async () => {
     // The moms is an öre off the rows', so the header's öre are not all rounding.
     const { booked, reads } = await creditedWith(

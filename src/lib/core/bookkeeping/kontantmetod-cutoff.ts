@@ -103,7 +103,7 @@ import { anchorSupplierInvoiceDocument } from '@/lib/core/documents/supplier-inv
 import { invoiceCustomerOutstanding, invoiceCustomerShare } from '@/lib/bookkeeping/customer-share'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
 import { createLogger } from '@/lib/logger'
-import { ORE_TOLERANCE, roundOre } from '@/lib/money'
+import { ORE_ROUNDING_ACCOUNT, ORE_TOLERANCE, roundOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { mappingVersion } from '@/lib/posting/mapping-version'
@@ -1258,7 +1258,7 @@ function scaleCarryLines(
  * (buildPaidBeforePostingCorrectionLines) clears exactly the carried figure
  * and keeps the payment's 3740 row. An invoice whose stated total already is
  * its rows' rounded to whole kronor (headerOreRounding) is carried at that
- * total with its öre on 3740, so nothing is left for the payment to round.
+ * total with its öre on 3740.
  *
  * When part of it was settled on period end (a legacy partial payment, or an
  * undated settlement the reskontra assumes), the same lines are scaled to the
@@ -3229,17 +3229,35 @@ export function buildPaidBeforePostingCorrectionLines(args: {
     (sum, line) => sum + toOre(line.debit_amount) - toOre(line.credit_amount),
     0,
   )
-  if (residualOre !== 0) {
-    if (!foreign) {
+  if (residualOre !== 0 && foreign) {
+    lines.push(residualOre > 0
+      ? { account_number: '3960', debit_amount: 0, credit_amount: toKronor(residualOre), line_description: 'Valutakursvinst' }
+      : { account_number: '7960', debit_amount: toKronor(-residualOre), credit_amount: 0, line_description: 'Valutakursförlust' })
+  } else if (residualOre !== 0) {
+    // A carry with öre on 3740 (the invoice's own rounding) took every 3740
+    // line out of E. What E booked there beyond it is the bank row's öre and
+    // belongs to the payment.
+    const bankOre = netOreOn(args.cashLines, ORE_ROUNDING_ACCOUNT) - netOreOn(args.carryLines, ORE_ROUNDING_ACCOUNT)
+    if (!dropped.has(ORE_ROUNDING_ACCOUNT) || residualOre !== -bankOre) {
       throw new KontantmetodCorrectionError(
         `betalningen (${toKronor(Math.abs(residualOre))} kr) stämmer inte med det årsomförda beloppet`,
       )
     }
-    lines.push(residualOre > 0
-      ? { account_number: '3960', debit_amount: 0, credit_amount: toKronor(residualOre), line_description: 'Valutakursvinst' }
-      : { account_number: '7960', debit_amount: toKronor(-residualOre), credit_amount: 0, line_description: 'Valutakursförlust' })
+    lines.push({
+      account_number: ORE_ROUNDING_ACCOUNT,
+      debit_amount: bankOre > 0 ? toKronor(bankOre) : 0,
+      credit_amount: bankOre < 0 ? toKronor(-bankOre) : 0,
+      line_description: 'Öresavrundning',
+    })
   }
   return lines
+}
+
+/** Debit less credit on one account, in öre. */
+function netOreOn(lines: readonly CorrectionSourceLine[], account: string): number {
+  return lines
+    .filter((line) => line.account_number === account)
+    .reduce((sum, line) => sum + toOre(Number(line.debit_amount ?? 0)) - toOre(Number(line.credit_amount ?? 0)), 0)
 }
 
 /** One correction as the preview shows it, and as it posts. */

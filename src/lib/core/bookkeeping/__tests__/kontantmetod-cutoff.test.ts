@@ -1595,14 +1595,21 @@ describe('buildKontantmetodCarryLines (årsomföring per invoice)', () => {
     expect(shape(half.lines)).toEqual([['1510', 5539, 0], ['2611', 0, 1107.75], ['3001', 0, 4431], ['3740', 0, 0.25]])
     // Paid after period end, before the cut-off posts: the carry holds the
     // sale with its öre, so the payment only clears 1510.
-    const corrected = buildPaidBeforePostingCorrectionLines({
-      side: 'customer',
-      reference: 'F-1',
-      carryLines: whole.lines.map((l) => ({ ...l, currency: l.currency ?? null })) as never,
-      cashLines: [dr('1930', 11078), cr('3001', 8862), cr('2611', 2215.5), cr('3740', 0.5)],
-      paymentAmount: 11078,
-    })
-    expect(shape(corrected)).toEqual([['1510', 0, 11078], ['1930', 11078, 0]])
+    const corrected = (bank: number, ...bankOre: ReturnType<typeof dr>[]) =>
+      shape(buildPaidBeforePostingCorrectionLines({
+        side: 'customer',
+        reference: 'F-1',
+        carryLines: whole.lines.map((l) => ({ ...l, currency: l.currency ?? null })) as never,
+        cashLines: [dr('1930', bank), cr('3001', 8862), cr('2611', 2215.5), cr('3740', 0.5), ...bankOre],
+        paymentAmount: 11078,
+      }))
+    expect(corrected(11078)).toEqual([['1510', 0, 11078], ['1930', 11078, 0]])
+    // A bank row öre off the total has a 3740 line of its own in the cash
+    // verifikat. Only that one is the payment's, and it stays.
+    expect(corrected(11077.5, dr('3740', 0.5))).toEqual([['1510', 0, 11078], ['1930', 11077.5, 0], ['3740', 0.5, 0]])
+    expect(corrected(11078.4, cr('3740', 0.4))).toEqual([['1510', 0, 11078], ['1930', 11078.4, 0], ['3740', 0, 0.4]])
+    // Öre the cash verifikat never booked are no rounding: by hand.
+    expect(() => corrected(11077.5)).toThrow(/stämmer inte/)
   })
 
   it('keeps the currency metadata on 1510 for a foreign invoice', () => {

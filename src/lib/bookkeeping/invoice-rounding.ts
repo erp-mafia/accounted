@@ -84,17 +84,17 @@ export function isWholeKronaRoundingOf(
  * The öresavrundning a customer document's header already holds: its total is
  * the rounded amount to pay while its rows carry the öre. An invoice imported
  * from a system that states Att betala as the total is stored that way, with
- * the rounding folded into the header's net. Every verifikat of such a
- * document books the customer's side at the header's total, revenue and moms
- * at the rows, and this gap on 3740 without moms, as the source system books
- * it.
+ * the rounding folded into the header's net. Its registration, kreditfaktura,
+ * kontantmetoden payment in full and year-end carry book the customer's side
+ * at the header's total, revenue and moms at the rows, and this gap on 3740
+ * without moms, as the source system books it.
  *
- * The one answer to whether that gap is rounding, for the registration, the
- * kreditfaktura, the kontantmetoden payment and the year-end carry: the
- * header's total is the rows' total rounded to whole kronor
- * (isWholeKronaRoundingOf) and its moms is the rows' moms, so the whole gap
- * sits in the amount to pay. Any other gap is a real difference and answers
- * 0: the entry then does not balance, and the engine refuses it.
+ * The one answer to whether that gap is rounding: the header's total is the
+ * rows' total rounded to whole kronor (isWholeKronaRoundingOf) and its moms
+ * is the rows' moms, so the whole gap sits in the amount to pay. Any other
+ * gap is a real difference and answers 0: the invoice's own entries then do
+ * not balance, and the engine refuses them. A kreditfaktura takes its 1510
+ * from the rows and balances without the gap.
  *
  * Header less rows, signed as the total: 0,50 for rows of 11 077,50 under
  * 11 078, -0,25 for 10 156,25 under 10 156, and the opposite sign on the

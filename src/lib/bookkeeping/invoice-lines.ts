@@ -776,7 +776,8 @@ export type IssueOreRounding =
  * when the öre is past FX_SAME_DOCUMENT_LIMIT of it (an invoice of a few
  * kronor): the settlement doors read a gap that large as a rättelse of the
  * debt, not rounding, so such an invoice keeps the exact total and its öre
- * lands on 3740 when it is paid, as before.
+ * lands on 3740 when it is paid, as before. A mirror rounds nothing: it takes
+ * back what the ledger holds, however few the kronor.
  *
  * `exactReceivableSek` is the 1510 figure without rounding, signed as the
  * document's total.
@@ -799,7 +800,7 @@ export function issueOreRoundingDelta(
   if (rounding === 0) return 0
   const rounded = roundOre(exactReceivableSek + rounding)
   if (rounded === 0 || Math.sign(rounded) !== Math.sign(exactReceivableSek)) return 0
-  if (fxDeviationTooLarge(rounded, exactReceivableSek)) return 0
+  if (!('mirror' in oreRounding) && fxDeviationTooLarge(rounded, exactReceivableSek)) return 0
   return rounding
 }
 

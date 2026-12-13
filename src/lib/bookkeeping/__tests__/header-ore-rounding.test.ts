@@ -115,12 +115,6 @@ const offBy = (lines: readonly CreateJournalEntryLineInput[]) =>
 const register = (inv: Invoice, oreRounding?: IssueOreRounding) =>
   buildInvoiceRegistrationLines(inv, 'aktiebolag', undefined, oreRounding ? { oreRounding } : {})
 
-/** A bank payment on the booked receivable: Dr 1930 / Cr 1510. */
-const payment = (amount: number): CreateJournalEntryLineInput[] => [
-  { account_number: '1930', debit_amount: amount, credit_amount: 0 },
-  { account_number: '1510', debit_amount: 0, credit_amount: amount },
-]
-
 describe('the registration of an invoice whose header total is rounded to whole kronor', () => {
   it('rounded up: 1510 the 11 078 to pay, revenue and moms the rows, 3740 credits the 0,50', () => {
     const lines = register(invoice())
@@ -228,16 +222,7 @@ describe('a real difference between the header and the rows stays unbalanced, so
   })
 })
 
-describe('1510 ends at zero', () => {
-  it.each([
-    ['rounded up', invoice(), 11078],
-    ['rounded down', roundedDown(), 10156],
-  ])('paid in full or in parts (%s)', (_name, inv, toPay) => {
-    const issued = register(inv)
-    expect(balances(issued, payment(toPay))['1510']).toBeUndefined()
-    expect(balances(issued, payment(5000), payment(toPay - 5000))['1510']).toBeUndefined()
-  })
-
+describe('credited, 1510 ends at zero', () => {
   it.each([
     ['rounded up', invoice()],
     ['rounded down', roundedDown()],

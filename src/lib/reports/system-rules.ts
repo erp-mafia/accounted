@@ -36,7 +36,7 @@ export const SUPPLIER_INVOICE_ROUNDING_RULES = {
  * kontantmetoden payment and the year-end carry alike.
  */
 export const ROUNDED_INVOICE_TOTAL_RULE =
-  'En kundfaktura vars totalbelopp redan är avrundat till hel krona, till exempel en importerad faktura, bokförs med det beloppet oavsett inställningen, och skillnaden mot fakturans rader bokförs på 3740 utan moms. Det gäller bara när totalbeloppet är radernas summa avrundad till hel krona och fakturans moms är radernas moms. Annars avvisas bokföringen. Regeln infördes för betalningar enligt kontantmetoden i PR #3985 och för övriga verifikat i PR #5032; programversion och driftsättning framgår av behandlingshistoriken.'
+  'En kundfaktura vars totalbelopp redan är avrundat till hel krona, till exempel en importerad faktura, bokförs med det beloppet oavsett inställningen, och skillnaden mot fakturans rader bokförs på 3740 utan moms. Det gäller bara när totalbeloppet är radernas summa avrundad till hel krona och fakturans moms är radernas moms. Annars avvisas fakturans bokföring, och en hel kreditfaktura bokförs med radernas belopp. Regeln infördes för betalningar enligt kontantmetoden i PR #3985 och för övriga verifikat i PR #5032; programversion och driftsättning framgår av behandlingshistoriken.'
 
 /**
  * Kontantmetoden: a part payment of a customer invoice that never reached the
