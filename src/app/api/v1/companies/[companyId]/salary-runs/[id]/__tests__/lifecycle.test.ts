@@ -240,7 +240,6 @@ describe('POST /salary-runs/:id/calculate', () => {
       ok: false,
       code: 'SALARY_RUN_TAX_TABLE_MISSING',
       details: { reason: 'Skatteverket API unreachable' },
-      status: 503,
     })
 
     const res = await calculate(

@@ -138,6 +138,7 @@ If the user finds another error in a booked run (wrong salary, forgotten benefit
 - **Validation** ("must be YYYY-MM-DD", "Invalid employee: ...", jämkning dates missing): fix the argument from facts you have, or ask. Never fill a field with a plausible guess.
 - **\`VALIDATION_ERROR\` from calculation:** an employee lacks required data (tax table for A-skatt, hourly rate, negative salary, a work schedule that does not fit the company's calculation rules). Check each employee with \`gnubok_get_employee\`, name the gap to the user, stage the fix, calculate again.
 - **\`SALARY_RUN_TAX_TABLE_MISSING\`:** tax tables could not be fetched. Retry once after a short wait; if it fails again, stop and tell the user.
+- **\`SALARY_RUN_TAX_TABLE_NOT_PUBLISHED\`:** Skatteverket has not published the payment year's tax tables yet (they usually come in December). Do not retry and do not move the payment date: tell the user, and calculate again once the tables are out.
 - **\`SALARY_RUN_NOT_CALCULATED\`:** an input changed after the last calculation (a line, a day, a förmån, the employee card), so approval and booking refuse the old figures. Draft: calculate again. In review: \`gnubok_revert_salary_run\`, approve that, then calculate.
 - **\`SALARY_RUN_CALCULATE_FAILED\`:** the run is not a draft. Read its status with \`gnubok_get_salary_run\`. In review: \`gnubok_revert_salary_run\`, approve that, then calculate. Booked: see "A run that is already booked".
 - **Not found** (run or employee): wrong id or wrong company. Recheck \`company_id\` first.

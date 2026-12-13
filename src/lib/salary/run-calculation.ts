@@ -273,7 +273,6 @@ export type RunSalaryCalculationResult =
       ok: false
       code: string
       details?: unknown
-      status?: number
       /**
        * The refusal's own sentences, for a code whose message names the
        * employees and what to do (thrown_message_sv in the registry). The
@@ -461,7 +460,8 @@ export async function runSalaryCalculation(
 
   // 5. Fetch every needed tax table in one batch. The Skatteverket API has
   //    fallback to local data; if both fail TaxTableUnavailableError surfaces
-  //    as a distinct retryable 503.
+  //    by name: a retryable 503 when the tables could not be fetched, a 409
+  //    when Skatteverket has not published the payment year's yet.
   const tableNumbers = [
     ...new Set(
       runEmployees
@@ -491,9 +491,8 @@ export async function runSalaryCalculation(
       if (err instanceof TaxTableUnavailableError) {
         return {
           ok: false,
-          code: 'SALARY_RUN_TAX_TABLE_MISSING',
+          code: err.notPublished ? 'SALARY_RUN_TAX_TABLE_NOT_PUBLISHED' : 'SALARY_RUN_TAX_TABLE_MISSING',
           details: { reason: err.message, paymentYear, tableNumbers },
-          status: 503,
         }
       }
       throw err
