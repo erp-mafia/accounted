@@ -77,6 +77,7 @@ import {
   type FiledPeriodChange,
 } from '@/lib/vat/voucher-filed-period-warning'
 import type { KontoplanAfter } from '@/lib/vat/voucher-vat-impact'
+import type { DynamicVatAccountRow } from '@/lib/reports/vat-revenue-accounts'
 import type { AccrualSchedule, EntityType, Invoice, InvoiceItem } from '@/types'
 import { verifikatBuiltAtApproval } from './built-at-approval'
 
@@ -819,7 +820,8 @@ function postsOn(calendar: PostingCalendar, date: string): boolean {
  * refused by the triggers.
  */
 function monthLanding(calendar: PostingCalendar, date: string, deferral: boolean): string | null {
-  const open = calendar.years.filter((year) => !year.is_closed)
+  // An open year as findFiscalPeriod and findNextOpenPeriodStart read one: is_closed false.
+  const open = calendar.years.filter((year) => year.is_closed === false)
   let day = date
   if (!open.some((year) => year.period_start <= day && day <= year.period_end)) {
     const next = deferral
@@ -1036,9 +1038,6 @@ async function scheduleUndoWarnings(ctx: FiledVatNoteContext, entryIds: readonly
 /** Placeholder batch id for vouchers prepared to be judged: nothing is written. */
 const JUDGED_IMPORT_ID = '00000000-0000-0000-0000-000000000000'
 
-/** The skips the job books a migration adjustment for (sie-job-preparation.ts, adjustmentCount). */
-const ADJUSTED_SKIPS: ReadonlySet<string> = new Set(['unbalanced', 'unmapped', 'single_line'])
-
 /** Every day from `start` to `end`, both included, at most a räkenskapsår's 18 months. */
 function daysOf(start: string, end: string): string[] {
   const days: string[] = []
@@ -1084,8 +1083,8 @@ async function sieImportWarnings(ctx: FiledVatNoteContext, params: Bag, preview:
       import('@/lib/import/sie-jobs'),
     ])
   // What the approval imports, read as commitImportSie reads it.
-  const flags = SIEImportFlagsSchema.safeParse({ importTransactions: params.import_transactions })
-  if (!append && (!flags.success || !flags.data.importTransactions)) return []
+  const flags = SIEImportFlagsSchema.safeParse({ importTransactions: params.import_transactions, updateAccountNames: params.update_account_names })
+  if (!flags.success || (!append && !flags.data.importTransactions)) return []
   const parsed = parseSIEFile(content)
   // A file without #RAR takes the year staging resolved, as the job does.
   if (stated) applySIEFiscalYear(parsed, stated)
@@ -1099,16 +1098,18 @@ async function sieImportWarnings(ctx: FiledVatNoteContext, params: Bag, preview:
   let posted: VoucherBlockWarningInput[] = vouchers
     .filter((entry) => filed.has(entry.date))
     .map((entry) => ({ entry_date: entry.date, lines: linesOf(entry.lines) ?? [] }))
-  let kontoplanAfter: KontoplanAfter | undefined
+  // An append carries none of the file's names and sets no momskod on an
+  // account already there (appendJobOptions, finalize); every import creates
+  // the accounts the kontoplan lacks.
+  const kontoplanAfter = await importedKontoplan(ctx, mappings, { reviewed: !append, names: !append && flags.data.updateAccountNames })
   if (append) {
     const added = await appendedVouchers(ctx, parsed, accountMap, vouchers.filter((entry) => filed.has(entry.date)), params.include_possible_duplicates === true)
     posted = added.map((entry) => ({ entry_date: entry.date, lines: linesOf(entry.lines) ?? [] }))
   } else {
-    kontoplanAfter = await importedKontoplan(ctx, mappings)
     // The omföringsverifikation for the vouchers left out, built as the job
     // builds it from the whole year's prepared vouchers (sie-job-preparation.ts).
     const yearEnd = parsed.stats.fiscalYearEnd
-    const skipped = prepared.skippedDetails.filter((skip) => ADJUSTED_SKIPS.has(skip.reason))
+    const skipped = prepared.skippedDetails.filter((skip) => sie.SIE_ADJUSTED_SKIP_REASONS.has(skip.reason))
     if (yearEnd && skipped.length > 0 && filed.has(yearEnd)) {
       const movements = new Map<string, number>()
       for (const entry of prepared.preparedEntries) {
@@ -1117,11 +1118,7 @@ async function sieImportWarnings(ctx: FiledVatNoteContext, params: Bag, preview:
         }
       }
       const effective = getEffectiveOpeningBalances(parsed).balances
-      const balances = {
-        ...parsed,
-        openingBalances: effective,
-        closingBalances: effective.length > 0 ? parsed.closingBalances : parsed.closingBalances.filter((balance) => balance.yearIndex !== -1),
-      }
+      const balances = sie.sieBookedBalances(parsed, effective, effective.length > 0)
       const closingAccount = resultClosingAccounts(await resolveCompanyEntityType(ctx.supabase, ctx.companyId)).closing
       const resultClosing = sie.resultClosingMovementsOf(prepared.preparedEntries, yearEnd, closingAccount)
       const adjustment = sie.buildSIEMigrationAdjustmentEntry('', balances, accountMap, movements, skipped, skipped.length, resultClosing)
@@ -1133,23 +1130,29 @@ async function sieImportWarnings(ctx: FiledVatNoteContext, params: Bag, preview:
 }
 
 /**
- * The kontoplan as a first import leaves it, for the declaration's reading
- * of its vouchers: every mapped account it creates, as it creates it
- * (buildSIEAccountRows), and the reviewed momskod of an account mapped to
- * itself set on the account already there (buildSIEVatDefaults, the job's
- * vat_defaults step). An append sets none.
+ * The kontoplan as an import leaves it, for the declaration's reading of
+ * its vouchers: every mapped account the kontoplan lacks, as the job creates
+ * it (buildSIEAccountRows, createMetadata); for a first import also the
+ * reviewed momskod of an account mapped to itself on the account already
+ * there (`reviewed`: buildSIEVatDefaults, the vat_defaults step) and the
+ * file's names (`names`: buildSIEAccountNames, the account_names step),
+ * which the declaration reads for an account without a momskod.
  */
-async function importedKontoplan(ctx: FiledVatNoteContext, mappings: AccountMapping[]): Promise<KontoplanAfter> {
-  const { buildSIEAccountRows, buildSIEVatDefaults } = await import('@/lib/import/account-sync')
-  const reviewed = buildSIEVatDefaults(mappings)
+async function importedKontoplan(
+  ctx: FiledVatNoteContext,
+  mappings: AccountMapping[],
+  steps: { reviewed: boolean; names: boolean },
+): Promise<KontoplanAfter> {
+  const { buildSIEAccountNames, buildSIEAccountRows, buildSIEVatDefaults } = await import('@/lib/import/account-sync')
   const created = buildSIEAccountRows(ctx.companyId, ctx.userId, mappings)
+  const reviewed: ReadonlyMap<string, { treatment: string | null; rate: number | null }> = steps.reviewed
+    ? buildSIEVatDefaults(mappings)
+    : new Map()
+  const names: ReadonlyMap<string, string> = steps.names ? buildSIEAccountNames(mappings) : new Map()
   return (rows) => {
     const present = new Set(rows.map((row) => row.account_number))
     return [
-      ...rows.map((row) => {
-        const set = reviewed.get(row.account_number)
-        return set ? { ...row, default_vat_treatment: set.treatment, default_vat_rate: set.rate } : row
-      }),
+      ...rows,
       ...created
         .filter((row) => !present.has(row.account_number))
         .map((row) => ({
@@ -1160,7 +1163,15 @@ async function importedKontoplan(ctx: FiledVatNoteContext, mappings: AccountMapp
           default_vat_rate: row.default_vat_rate,
           vat_box: null,
         })),
-    ]
+    ].map((row): DynamicVatAccountRow => {
+      const set = reviewed.get(row.account_number)
+      const name = names.get(row.account_number)
+      return {
+        ...row,
+        ...(set ? { default_vat_treatment: set.treatment, default_vat_rate: set.rate } : {}),
+        ...(name ? { account_name: name } : {}),
+      }
+    })
   }
 }
 
@@ -1224,6 +1235,20 @@ async function sieUndoWarnings(ctx: FiledVatNoteContext, importId: string): Prom
   const filed = await filedVatPeriodsOfDates(supabase, companyId, daysOf(start.slice(0, 10), end.slice(0, 10)))
   if (filed.size === 0) return []
   const dates = [...filed.keys()].sort()
+  // How many there are, before any is read: past the bound the note says nothing.
+  const { count, error: countError } = await supabase
+    .from('journal_entries')
+    .select('id', { count: 'exact', head: true })
+    .eq('company_id', companyId)
+    .eq('import_batch_id', importId)
+    .eq('status', 'posted')
+    .gte('entry_date', dates[0])
+    .lte('entry_date', dates[dates.length - 1])
+  if (countError) throw new Error(countError.message)
+  if ((count ?? 0) > UNDO_JUDGED_MAX) {
+    ctx.log.warn('filed VAT period note left out: the undone import holds too many verifikat in filed periods', { importId })
+    return []
+  }
   type ImportedEntry = { id: string; entry_date: string; source_type: string | null; lines: unknown[] | null }
   const entries = await fetchAllRows<ImportedEntry>(
     ({ from, to }) =>
@@ -1237,12 +1262,8 @@ async function sieUndoWarnings(ctx: FiledVatNoteContext, importId: string): Prom
         .lte('entry_date', dates[dates.length - 1])
         .order('id')
         .range(from, to),
-    { maxRows: UNDO_JUDGED_MAX + 1 },
+    { maxRows: UNDO_JUDGED_MAX },
   )
-  if (entries.length > UNDO_JUDGED_MAX) {
-    ctx.log.warn('filed VAT period note left out: the undone import holds too many verifikat in filed periods', { importId })
-    return []
-  }
   const { withAllLines } = await import('@/lib/bookkeeping/entry-lines')
   const whole = await mapWithConcurrency(
     entries.filter((entry) => entry.source_type !== 'opening_balance' && filed.has(entry.entry_date)),

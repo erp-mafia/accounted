@@ -11,6 +11,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { normalizeLineDimensions } from '@/lib/bookkeeping/dimension-resolver'
 import type {
   ParsedSIEFile,
+  SIEBalance,
   AccountMapping,
   ImportPreview,
   FiscalYearPrecheck,
@@ -1355,6 +1356,27 @@ export function movementsBeforeResultClosing(
     adjusted.set(account, roundOre((adjusted.get(account) ?? 0) - amount))
   }
   return adjusted
+}
+
+/** The reasons a voucher is left out that the omföringsverifikation answers for (an empty voucher moves nothing). */
+export const SIE_ADJUSTED_SKIP_REASONS: ReadonlySet<string> = new Set(['unbalanced', 'unmapped', 'single_line'])
+
+/**
+ * The file's balances as the import books its ingående balans and compares
+ * its omföringsverifikation: the effective #IB (getEffectiveOpeningBalances,
+ * sealed in the job's manifest), and the previous year's #UB only where it
+ * stands in for a missing #IB.
+ */
+export function sieBookedBalances(
+  parsed: ParsedSIEFile,
+  effectiveOpeningBalances: SIEBalance[],
+  hasCurrentYearIb: boolean,
+): ParsedSIEFile {
+  return {
+    ...parsed,
+    openingBalances: effectiveOpeningBalances,
+    closingBalances: hasCurrentYearIb ? parsed.closingBalances : parsed.closingBalances.filter((b) => b.yearIndex !== -1),
+  }
 }
 
 /**

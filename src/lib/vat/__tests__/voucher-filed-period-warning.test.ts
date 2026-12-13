@@ -361,6 +361,12 @@ describe('filedPeriodVouchersWarning: the many verifikat of one approval', () =>
     ])
   })
 
+  it('reads the accounts by the kontoplan the approval leaves, when the caller names one', async () => {
+    const kontoplanAfter = (rows: readonly never[]) => [...rows]
+    await filedPeriodVouchersWarning(supabase, 'c-1', [{ entry_date: '2026-09-27', lines: purchase(125) }], new Map([['2026-09-27', Q3]]), { kontoplanAfter })
+    expect(impact.plainVouchersRutorChanges).toHaveBeenCalledWith(supabase, 'c-1', expect.any(Array), { kontoplanAfter })
+  })
+
   it('says nothing, and reads nothing, when no verifikat lies in a filed period', async () => {
     expect(await filedPeriodVouchersWarning(supabase, 'c-1', [{ entry_date: '2026-10-05', lines: purchase(50) }], new Map([['2026-09-27', Q3]]))).toBeNull()
     expect(impact.plainVouchersRutorChanges).not.toHaveBeenCalled()
