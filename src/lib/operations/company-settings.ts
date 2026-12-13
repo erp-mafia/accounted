@@ -44,6 +44,7 @@ import { parseEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/enti
 import { INVOICE_LAYOUTS, INVOICE_QR_MODES } from '@/types'
 import { maskPersonnummer } from '@/lib/salary/personnummer-format'
 import { vacationYearAgreementWarnings } from '@/lib/salary/vacation-year'
+import { REGISTER_NOTES_PREVIEW_KEY } from '@/lib/company/registered-office-warning'
 import { resolveInboxAddress } from '@/lib/documents/inbox-address'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
@@ -341,6 +342,10 @@ async function runSettingsWrite(
         deadlines_will_regenerate: preview.deadlines_will_regenerate,
         dimension_codes_will_import: preview.dimension_codes_will_import,
         warnings: [...((preview.warnings as OperationWarning[] | undefined) ?? []), ...agreementWarnings],
+        // What the register answered about the change, when it differs: only
+        // settings.update can carry it (the säte is its field), and its
+        // preview token leaves the key out (volatilePreviewKeys).
+        ...(preview[REGISTER_NOTES_PREVIEW_KEY] ? { [REGISTER_NOTES_PREVIEW_KEY]: preview[REGISTER_NOTES_PREVIEW_KEY] } : {}),
       },
     }
   }
@@ -421,7 +426,7 @@ const GeneralSettingsInput = z
     ...pickShape(S, GENERAL_SETTINGS_FIELDS),
     contact_person: S.default_our_reference.describe('Default "Vår referens" on new invoices. Null clears it.'),
     registered_office: S.registered_office.describe(
-      "The säte: the municipality the company is registered in, printed in the annual report and on invoices (not the postal town). Filled from SCB's register when the company is created; another säte than the register answers is saved with the warning REGISTERED_OFFICE_DIFFERS_FROM_REGISTER. Null clears it.",
+      "The säte: the municipality the company is registered in, printed in the annual report and on invoices (not the postal town). Filled from SCB's register when the company is created; the preview of a change to another säte than the register answers says so in register_notes (REGISTERED_OFFICE_DIFFERS_FROM_REGISTER), and it is saved all the same. Null clears it.",
     ),
     bankgiro: S.bankgiro.describe('7-8 digit Bankgiro with a valid Luhn check digit. Null or empty string clears it.'),
     plusgiro: S.plusgiro.describe('Plusgiro with hyphen and a valid Luhn check digit. Null or empty string clears it.'),
@@ -473,7 +478,7 @@ export const settingsUpdate = defineOperation({
       'receipt_voucher_series is the series of vouchers whose underlag is a receipt, whatever way they are booked; it is not a key of default_voucher_series_per_source_type. null or "" clears it.',
       'salary_vacation_year_basis cannot change while open vacation balances exist.',
       'Turning dimensions_enabled on also registers the dimension codes already on journal lines as archived registry values, as the settings page does; the warning DIMENSION_CODES_IMPORTED says how many.',
-      'registered_office (the säte) is filled from SCB\'s register (Säteskommun) when the company is created, so it is the company\'s own entry only if somebody changed it. Changing it to another säte than the register answers is saved, with the warning REGISTERED_OFFICE_DIFFERS_FROM_REGISTER (registered_office, register_registered_office) in the answer and in the dry run\'s preview: the annual report must state the seat registered with Bolagsverket, so the bolagsordning is checked first. No warning when the register gives no answer.',
+      'registered_office (the säte) is filled from SCB\'s register (Säteskommun) when the company is created, so it is the company\'s own entry only if somebody changed it. The dry run of a change to another säte than the register answers (and so a staged change) carries preview.register_notes with REGISTERED_OFFICE_DIFFERS_FROM_REGISTER (registered_office, register_registered_office): the annual report must state the seat registered with Bolagsverket, so the bolagsordning is checked first. The note is advisory: the register is asked best effort, register_notes is outside what the preview token pins, and the commit asks nothing and is never refused or made stale by it. A commit without a dry run gets no note.',
     ],
     example: {
       request: { bankgiro: '991-2346', contact_person: 'Anna Andersson' },
@@ -509,6 +514,10 @@ export const settingsUpdate = defineOperation({
       upgradeParams: upgradeLegacyCompanySettingsParams,
     },
   },
+  // The register's answer about a changed säte is best effort: there at one
+  // dry run, absent at the next. It is no part of what the commit writes, so
+  // it is no part of the pin either (lib/company/registered-office-warning.ts).
+  volatilePreviewKeys: [REGISTER_NOTES_PREVIEW_KEY],
   run: async (ctx, { contact_person, ...fields }, { dryRun }) => {
     const outcome = await runSettingsWrite(ctx, { ...fields, default_our_reference: contact_person }, dryRun)
     if (!outcome.ok || outcome.dryRun) return outcome

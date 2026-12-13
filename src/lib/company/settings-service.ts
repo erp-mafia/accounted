@@ -16,7 +16,9 @@
  *   - org_number is writable only while no valid one is stored, then fixed
  *     (legal identifier; lib/company/org-number-rule.ts);
  *   - a säte (registered_office) changed to another one than the register
- *     answers is stored with a warning, never refused
+ *     answers is stored all the same, with a note saying so: in a dry run's
+ *     preview, outside what the preview token pins, or in the answer of the
+ *     settings page's save. The commit of a previewed change asks nothing
  *     (lib/company/registered-office-warning.ts);
  *   - enskild firma keeps a calendar fiscal year (BFL 3 kap.);
  *   - aktiekapital and antal aktier are set together (ÅRL 5 kap 34 §);
@@ -74,7 +76,11 @@ import { invoiceSeriesBehindMessages, readInvoiceSeries } from '@/lib/company/in
 import { quoteSeriesBehindMessages, readHighestQuoteNumber } from '@/lib/company/quote-number-series'
 import { resolveOrgNumberChange } from '@/lib/company/org-number'
 import { registeredOfficeUnlikeRegister } from '@/lib/company/registered-office'
-import { registeredOfficeRegisterWarning, sameRegisteredOffice } from '@/lib/company/registered-office-warning'
+import {
+  REGISTER_NOTES_PREVIEW_KEY,
+  registeredOfficeRegisterWarning,
+  sameRegisteredOffice,
+} from '@/lib/company/registered-office-warning'
 import { billingIdentityChanged, syncCompanyStripeIdentity } from '@/lib/stripe/customer-identity'
 import {
   checkAccountingMethodChange,
@@ -670,9 +676,15 @@ export async function updateCompanySettings(
     ...lockWarnings(oldSettings, body),
     ...reopenedFiledVatWarnings(reopenedFiledVatPeriods),
   ]
-  // Asked after the refusals above, so a refused save never waits for the
-  // register; a dry run asks too, so the preview says it.
-  const officeWarnings = await registeredOfficeWarnings(oldSettings, body, orgNumberFill)
+  // A säte typed over the register's is said once, where the change is first
+  // shown: in a dry run (a staged proposal, a v1 preview), and in the answer
+  // of the settings page's save, which has no preview. The commit of a
+  // previewed change never asks: the note changes nothing in what is written,
+  // so no answer of the register, late, missing or different, can hold up or
+  // refuse an approval. At most one question per save, after the refusals
+  // above, and it gives up at the register's own deadline.
+  const asksRegister = options.dryRun === true || options.via === 'app'
+  const registerNotes = asksRegister ? await registeredOfficeNotes(oldSettings, body, orgNumberFill) : []
 
   const payload = toUpdatePayload(body)
 
@@ -722,7 +734,12 @@ export async function updateCompanySettings(
         proposed: { ...oldSettings, ...changes },
         deadlines_will_regenerate: willRegenerate,
         dimension_codes_will_import: turnsDimensionsOn,
-        warnings: [...lockMoveWarnings, ...methodWarnings, ...officeWarnings],
+        warnings: [...lockMoveWarnings, ...methodWarnings],
+        // Beside the warnings, under a key of its own that the preview token
+        // leaves out (settings.update's volatilePreviewKeys): the register
+        // may answer at one dry run and not at the next, and the pin must
+        // not read that as a change.
+        ...(registerNotes.length > 0 ? { [REGISTER_NOTES_PREVIEW_KEY]: registerNotes } : {}),
       },
     }
   }
@@ -807,7 +824,7 @@ export async function updateCompanySettings(
     }
   }
 
-  const warnings = [...lockMoveWarnings, ...methodWarnings, ...officeWarnings]
+  const warnings = [...lockMoveWarnings, ...methodWarnings, ...registerNotes]
   if (methodChange.kind === 'correction') {
     const notRecorded = await recordAccountingMethodCorrection(
       ctx,
@@ -882,9 +899,10 @@ const DIMENSION_CODES_IMPORT_FAILED: OperationWarning = {
  * stored one on every save, and only to a säte: clearing it leaves nothing
  * to compare, and the annual report then asks for one. No answer from the
  * register (not a legal person, no row, a failure, the deadline) is no
- * warning.
+ * note. The one question waits no longer than the register's deadline
+ * (REGISTERED_OFFICE_LOOKUP_DEADLINE_MS).
  */
-async function registeredOfficeWarnings(
+async function registeredOfficeNotes(
   oldSettings: SettingsRow | null,
   body: CompanySettingsChanges,
   orgNumberFill: string | null,

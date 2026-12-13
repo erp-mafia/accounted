@@ -124,7 +124,8 @@ export const PUT = withRouteContext(
     // second scan (null: not attempted, or the registration failed). The
     // warnings of a save that went through ride along as on the API doors:
     // the company details form shows the one about a säte that differs from
-    // the register's (lib/company/registered-office-warning.ts).
+    // the register's (lib/company/registered-office-warning.ts), which this
+    // door asks for at the save, since the page has no preview.
     return NextResponse.json({
       data: outcome.data.settings,
       dimension_codes_imported: outcome.data.dimension_codes_imported,

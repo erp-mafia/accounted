@@ -2,13 +2,16 @@
  * A säte typed over the register's (lib/company/registered-office-warning.ts).
  *
  * `company_settings.registered_office` is filled from SCB's Säteskommun and
- * stays editable. The annual report prints what is stored, so a settings save
- * that changes the säte to another one than the register answers goes through
- * and says so, on every door: the settings page, v1 and the MCP tool
- * (settings.update). It is a note, never a refusal, and only for a real
- * change: the settings page resends the stored säte on every save.
+ * stays editable. The annual report prints what is stored, so a change of
+ * the säte to another one than the register answers goes through and says
+ * so, once, where the change is first shown: in a dry run's preview
+ * (`register_notes`: a staged proposal on the MCP and v1 doors) and in the
+ * answer of the settings page's save. It is a note, never a refusal, and
+ * only for a real change: the settings page resends the stored säte on every
+ * save. The register is asked best effort, so the note is kept out of what a
+ * preview token pins and the commit of a previewed change asks nothing.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 
 const scb = vi.hoisted(() => ({
@@ -26,8 +29,9 @@ vi.mock('@/lib/parties/scb/client', () => ({ createScbClient: scb.createScbClien
 import { eventBus } from '@/lib/events/bus'
 import { createLogger } from '@/lib/logger'
 import { settingsUpdate } from '@/lib/operations/company-settings'
+import { operationPreviewToken } from '@/lib/operations/preview-token'
 import type { OperationWarning } from '@/lib/operations/types'
-import { registeredOfficeUnlikeRegister } from '../registered-office'
+import { REGISTERED_OFFICE_LOOKUP_DEADLINE_MS, registeredOfficeUnlikeRegister } from '../registered-office'
 import {
   REGISTERED_OFFICE_DIFFERS_FROM_REGISTER,
   findRegisteredOfficeRegisterWarning,
@@ -70,7 +74,15 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
 
-/** One settings save through the service: the stored row is read, then (unless a dry run) updated. */
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+/**
+ * One settings save through the service: the stored row is read, then (unless
+ * a dry run) updated. `warnings` is what the save says about the register:
+ * the answer's warnings, or a dry run's `register_notes`.
+ */
 async function save(
   body: Record<string, unknown>,
   options: Partial<UpdateCompanySettingsOptions> = {},
@@ -88,7 +100,7 @@ async function save(
   const warnings: OperationWarning[] = !outcome.ok
     ? []
     : outcome.dryRun
-      ? ((outcome.preview.warnings as OperationWarning[] | undefined) ?? [])
+      ? ((outcome.preview.register_notes as OperationWarning[] | undefined) ?? [])
       : (outcome.warnings ?? [])
   return { outcome, warnings, updates: findCalls('company_settings', 'update') }
 }
@@ -179,48 +191,129 @@ describe('a settings save that changes the säte', () => {
     expect(scb.createScbClient).not.toHaveBeenCalled()
   })
 
-  it('says it in the preview of a dry run, and writes nothing', async () => {
-    const { outcome, warnings, updates } = await save({ registered_office: 'Mölndal' }, { dryRun: true })
+  it('says it in the preview of a dry run, beside the warnings the preview token pins, and writes nothing', async () => {
+    const { outcome, warnings, updates } = await save({ registered_office: 'Mölndal' }, { dryRun: true, via: 'api' })
     expect(outcome.ok && outcome.dryRun).toBe(true)
     expect(updates).toHaveLength(0)
     expect(warnings.map((w) => w.code)).toEqual([REGISTERED_OFFICE_DIFFERS_FROM_REGISTER])
+    if (outcome.ok && outcome.dryRun) expect(outcome.preview.warnings).toEqual([])
+  })
+
+  it('leaves the key out of a dry run that has nothing to say', async () => {
+    registerAnswers(null)
+    const { outcome } = await save({ registered_office: 'Mölndal' }, { dryRun: true, via: 'api' })
+    expect(outcome.ok && outcome.dryRun && 'register_notes' in outcome.preview).toBe(false)
+  })
+
+  it.each(['approval', 'api', 'auto_lock'] as const)(
+    'never asks the register at a commit that is not the settings page\'s save (%s): the change was previewed',
+    async (via) => {
+      const { outcome, warnings, updates } = await save({ registered_office: 'Mölndal' }, { via })
+      expect(outcome.ok).toBe(true)
+      expect(updates).toHaveLength(1)
+      expect(warnings).toEqual([])
+      expect(scb.createScbClient).not.toHaveBeenCalled()
+    },
+  )
+
+  it('waits for a register that never answers no longer than its deadline, then saves without a note', async () => {
+    vi.useFakeTimers()
+    scb.lookupByOrgNumber.mockReturnValue(new Promise(() => {}))
+    let answered = false
+    const pending = save({ registered_office: 'Mölndal' }).then((result) => {
+      answered = true
+      return result
+    })
+    await vi.advanceTimersByTimeAsync(REGISTERED_OFFICE_LOOKUP_DEADLINE_MS - 1)
+    expect(answered).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    const { outcome, warnings, updates } = await pending
+    expect(outcome.ok).toBe(true)
+    expect(updates).toHaveLength(1)
+    expect(warnings).toEqual([])
+    // One question for the save, not one per step of it.
+    expect(scb.lookupByOrgNumber).toHaveBeenCalledTimes(1)
   })
 })
 
 describe('settings.update (v1 and gnubok_update_company_settings)', () => {
+  const INPUT = { registered_office: 'Mölndal' }
+
   /** The operation as a door runs it: the service reads the caller's role itself. */
-  async function runOperation(dryRun: boolean) {
+  async function runOperation(dryRun: boolean, context: { pendingOperationId?: string } = {}, input: Record<string, unknown> = INPUT) {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: STORED })
     enqueue({ data: { role: 'owner' } })
-    if (!dryRun) enqueue({ data: { ...STORED, registered_office: 'Mölndal' } })
+    if (!dryRun) enqueue({ data: { ...STORED, ...input } })
     enqueue(HAS_DEADLINES)
     return settingsUpdate.run(
-      { supabase: supabase as never, companyId: COMPANY, userId: USER, log: createLogger('test') },
-      { registered_office: 'Mölndal' } as never,
+      { supabase: supabase as never, companyId: COMPANY, userId: USER, log: createLogger('test'), ...context },
+      input as never,
       { dryRun },
     )
   }
 
-  it('shows the agent the warning in the staged preview, with the register\'s säte as a field', async () => {
-    const outcome = await runOperation(true)
-    expect(outcome.ok && outcome.dryRun).toBe(true)
-    if (outcome.ok && outcome.dryRun) {
-      expect(outcome.preview.registered_office).toBe('Mölndal')
-      expect(findRegisteredOfficeRegisterWarning(outcome.preview.warnings)).toMatchObject({
-        registered_office: 'Mölndal',
-        register_registered_office: 'Göteborg',
-      })
-    }
+  /** The dry run's preview and the token every door pins it with (v1, v1 stage mode, MCP). */
+  async function preview(input: Record<string, unknown> = INPUT) {
+    const outcome = await runOperation(true, {}, input)
+    if (!outcome.ok || !outcome.dryRun) throw new Error('expected a dry run')
+    return { preview: outcome.preview, token: operationPreviewToken(settingsUpdate, COMPANY, input, outcome.preview) }
+  }
+
+  it('shows the agent the note in the staged preview, with the register\'s säte as a field', async () => {
+    const { preview: shown } = await preview()
+    expect(shown.registered_office).toBe('Mölndal')
+    expect(findRegisteredOfficeRegisterWarning(shown.register_notes)).toMatchObject({
+      registered_office: 'Mölndal',
+      register_registered_office: 'Göteborg',
+    })
+    // Not among the pinned warnings.
+    expect(shown.warnings).toEqual([])
   })
 
-  it('answers it again when the change is committed', async () => {
-    const outcome = await runOperation(false)
-    expect(outcome.ok).toBe(true)
-    if (outcome.ok && !outcome.dryRun) {
-      expect(outcome.data.registered_office).toBe('Mölndal')
-      expect(outcome.warnings?.map((w) => w.code)).toEqual([REGISTERED_OFFICE_DIFFERS_FROM_REGISTER])
+  it('pins the same preview whatever the register answers: a note that comes or goes never makes a token stale', async () => {
+    const answered = await preview()
+    registerAnswers(null)
+    const silent = await preview()
+    scb.lookupByOrgNumber.mockRejectedValue(new Error('SCB svarade 500'))
+    const failed = await preview()
+    registerAnswers('Stockholm')
+    const other = await preview()
+
+    expect(answered.preview).toHaveProperty('register_notes')
+    expect(silent.preview).not.toHaveProperty('register_notes')
+    expect(failed.preview).not.toHaveProperty('register_notes')
+    expect(other.preview).toHaveProperty('register_notes')
+    // Dry run with an answer, commit without one, and the reverse: one token.
+    expect(silent.token).toBe(answered.token)
+    expect(failed.token).toBe(answered.token)
+    expect(other.token).toBe(answered.token)
+  })
+
+  it('still pins what the commit writes: another säte is another token', async () => {
+    const one = await preview()
+    const another = await preview({ registered_office: 'Kungsbacka' })
+    expect(another.token).not.toBe(one.token)
+  })
+
+  it.each([
+    ['a direct commit', {}],
+    ['the approval of a staged change', { pendingOperationId: 'op-1' }],
+  ])('commits %s without asking the register, whatever it would answer', async (_name, context) => {
+    for (const arrange of [
+      () => registerAnswers('Göteborg'),
+      () => registerAnswers(null),
+      () => scb.lookupByOrgNumber.mockReturnValue(new Promise(() => {})),
+    ]) {
+      arrange()
+      const outcome = await runOperation(false, context)
+      expect(outcome.ok).toBe(true)
+      if (outcome.ok && !outcome.dryRun) {
+        expect(outcome.data.registered_office).toBe('Mölndal')
+        expect(outcome.warnings).toBeUndefined()
+      }
     }
+    expect(scb.createScbClient).not.toHaveBeenCalled()
   })
 })
 

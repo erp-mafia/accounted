@@ -400,7 +400,7 @@ export function arsredovisningNextStep(input: NextStepInput): ArsredovisningNext
         'fix_company',
         'agent',
         'gnubok_update_company_settings',
-        `Company details the årsredovisning prints are missing or wrong (see blockers). Stage the company name or registered_office (the säte) with gnubok_update_company_settings; an org number or a räkenskapsår is corrected by a person in the settings. ${REGISTERED_OFFICE_ORIGIN} A säte staged that differs from the register's comes back with the warning REGISTERED_OFFICE_DIFFERS_FROM_REGISTER: show it to the user.`,
+        `Company details the årsredovisning prints are missing or wrong (see blockers). Stage the company name or registered_office (the säte) with gnubok_update_company_settings; an org number or a räkenskapsår is corrected by a person in the settings. ${REGISTERED_OFFICE_ORIGIN} When the säte you stage differs from the register's, the staged preview says so in register_notes (REGISTERED_OFFICE_DIFFERS_FROM_REGISTER): show it to the user.`,
       )
     case 'save_text':
     case 'fix_content':
