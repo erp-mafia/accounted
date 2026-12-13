@@ -291,12 +291,13 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/arsredovisning/narrative', (
   it('saves the texts in the minutes before the flerarsoversikt_tkr column exists', async () => {
     // The editor sends the choice with every save. Off is what a database
     // without the column holds, so the save goes through without it (and
-    // without the column after it, which such a database lacks too).
+    // without the columns after it, which such a database lacks too).
     const { enqueue, findCalls } = setupSupabase()
     enqueue({ data: { id: PERIOD_1 } }) // fiscal_periods ownership check
     enqueue({ data: null }) // no registrerad submission
     const missing = Object.assign(new Error("Could not find the 'flerarsoversikt_tkr' column"), { code: 'PGRST204' })
     enqueue({ error: missing })
+    enqueue({ error: missing }) // without comparison_figures
     enqueue({ error: missing }) // without previous_year_equity_movements
     enqueue({ data: { ...narrativeRow, description: 'Ny text.' } }) // upsert without the column
     enqueue({ data: null }) // clear narrative confirmation
@@ -306,9 +307,9 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/arsredovisning/narrative', (
     expect(status).toBe(200)
     expect(body.data.description).toBe('Ny text.')
     const writes = findCalls('arsredovisning_narratives', 'upsert').map((args) => args[0])
-    expect(writes).toHaveLength(3)
-    expect(writes[2]).toMatchObject({ description: 'Ny text.' })
-    expect(writes[2]).not.toHaveProperty('flerarsoversikt_tkr')
+    expect(writes).toHaveLength(4)
+    expect(writes[3]).toMatchObject({ description: 'Ny text.' })
+    expect(writes[3]).not.toHaveProperty('flerarsoversikt_tkr')
   })
 
   it('returns 400 when the payload contains an unknown field', async () => {

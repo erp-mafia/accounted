@@ -30822,6 +30822,7 @@ export const tools: McpTool[] = [
           model.eligibility,
           model.company_id,
         ),
+        comparison_figures: model.comparison_figures ?? null,
       }
     },
   },

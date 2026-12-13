@@ -34,6 +34,7 @@ import {
   type FixedAssetStatedRow,
 } from './k2-fixed-asset-note'
 import { STATED_EQUITY_KINDS, STATED_EQUITY_POSTS, statedEquityAmountIssue } from './balance-file-equity'
+import { COMPARISON_FIGURE_LIMIT, comparisonFigureAmountIssue } from './comparison-figure-amount'
 
 /** Every requirement id of the disclosure matrix (disclosures/index.ts). */
 const DISCLOSURE_IDS = DISCLOSURE_REQUIREMENTS.map((requirement) => requirement.id) as [string, ...string[]]
@@ -248,6 +249,20 @@ export const narrativeShape = {
     .describe(
       'K3, a comparison year read from an SIE balance file: the movements in equity the file cannot show, per equity post (for example BalanseratResultat) and kind (utdelning, aktieagartillskott, nyemission, ...), whole SEK, an increase of the post positive (a dividend negative). Each post\'s rows must sum to within less than 1 SEK of what the file does not show of its change, to the öre (equity_specification.previous.balance_file.posts[].unexplained_exact). Merged per row: a row sent replaces that row, null removes a row, a post or everything.',
     ),
+  // K2: the comparison figures stated in place of the books'
+  // (comparison-figures.ts), by K2 concept. Merged per post; the save refuses
+  // a K3 year, a report without a comparison year, a comparison year still
+  // open and a concept that is no post (workflow-service.ts).
+  comparison_figures: z
+    .record(
+      z.string().max(120),
+      z.number().min(-COMPARISON_FIGURE_LIMIT).max(COMPARISON_FIGURE_LIMIT).nullable(),
+    )
+    .nullable()
+    .optional()
+    .describe(
+      "K2: the comparison year's figures (jämförelsetal) stated in place of the books', for a comparison year whose books are not what its adopted årsredovisning printed (for example a ledger changed after that report was adopted). Keys are the K2 concepts of the posts, as comparison_figures.posts of the report preview lists them with the books' figure beside each (for example Nettoomsattning, OvrigaExternaKostnader, KassaBankExklRedovisningsmedel, BalanseratResultat); values are whole SEK as the årsredovisning prints them, a cost negative. Every sum is computed from the posts. State them as last year's adopted årsredovisning shows them; the comparison year must be closed. Merged per post: a post sent replaces that post, null removes a post, and null for the whole field removes them all so the books' figures print again.",
+    ),
   // The flerårsöversikt in thousands of kronor, K2 and K3 alike: the PDF
   // prints and the iXBRL document tags (scale 3) nettoomsättning and resultat
   // efter finansiella poster in tkr. Everything else stays in whole kronor.
@@ -262,6 +277,7 @@ type NarrativeRuleInput = {
   agm_disposition_decision?: string | null
   fixed_asset_note_rows?: Partial<Record<string, Partial<Record<string, number | null>> | null>> | null
   previous_year_equity_movements?: Partial<Record<string, Partial<Record<string, number | null>> | null>> | null
+  comparison_figures?: Partial<Record<string, number | null>> | null
 }
 
 export function narrativeRule(value: NarrativeRuleInput, ctx: z.RefinementCtx): void {
@@ -296,6 +312,11 @@ export function narrativeRule(value: NarrativeRuleInput, ctx: z.RefinementCtx): 
       const issue = typeof amount === 'number' ? statedEquityAmountIssue(amount) : null
       if (issue) ctx.addIssue({ code: 'custom', path: ['previous_year_equity_movements', post, kind], message: issue })
     }
+  }
+  // The column prints whole kronor: an amount with öre is refused, never rounded.
+  for (const [concept, amount] of Object.entries(value.comparison_figures ?? {})) {
+    const issue = typeof amount === 'number' ? comparisonFigureAmountIssue(amount) : null
+    if (issue) ctx.addIssue({ code: 'custom', path: ['comparison_figures', concept], message: issue })
   }
 }
 

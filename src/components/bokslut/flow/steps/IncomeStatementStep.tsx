@@ -4,6 +4,7 @@ import { useTranslations } from 'next-intl'
 import { incomeStatementKeyRows } from '@/lib/bokslut/arsredovisning/flow/key-figures'
 import type { StatementRow } from '@/lib/bokslut/arsredovisning/types'
 import { formatCurrency } from '@/lib/utils'
+import { ComparisonFiguresEditor } from '../ComparisonFiguresEditor'
 import { useAnnualReportFlow } from '../flow-context'
 import { FlowFigures, FlowFooter, FlowStepHead, FlowStepIssues, FlowStepQuestions, type FlowFigure } from '../parts'
 import { StatementAccountsTable } from '../StatementAccounts'
@@ -52,6 +53,7 @@ export function IncomeStatementStep() {
       <FlowStepIssues issues={issues.income_statement.deviations} />
       <FlowStepQuestions step="income_statement" issues={issues.income_statement.questions} />
       <StatementAccountsTable list="income_statement" rows={rows} currentYear={year} previousYear={previousYear} />
+      <ComparisonFiguresEditor statement="income_statement" />
       <FlowFooter step="income_statement" note={t('income_statement.footer_note')} />
     </div>
   )

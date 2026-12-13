@@ -1015,6 +1015,13 @@ export interface BuildEquitySpecificationInput {
    * file (previous.balanceFile) and ignored otherwise.
    */
   previousYearMovements?: PreviousYearEquityMovements
+  /**
+   * K2: the balance sheet's comparison column is the one the person stated,
+   * not the books' (comparison-figures.ts). `previous` is then null, as no
+   * books year stands behind the column, and the year still opens on it:
+   * an opening in the books that differs shows as a difference to look at.
+   */
+  comparisonStated?: boolean
 }
 
 /** How a year read from an SIE balance file is presented (K3 only). */
@@ -1061,6 +1068,7 @@ function presentEquitySpecificationYear(
   openingOf: ((concept: string) => number | null) | null,
   warnings: string[],
   balanceFile?: PresentedBalanceFile,
+  openingCorrected = false,
 ): EquitySpecificationYear {
   const rows = posts.map((post) => {
     const exactPost = exact.posts.find((p) => p.concept === post.concept)
@@ -1083,6 +1091,19 @@ function presentEquitySpecificationYear(
   // is left to the warning below.
   if (openingOf) {
     const gaps = new Map(rows.map((row) => [row.post.concept, row.booksOpening - row.opening]))
+    // K2, a comparison column stated as last year's adopted report printed it
+    // (comparison-figures.ts) while the books open on what they hold now: the
+    // difference in total equity is the correction of an earlier year's
+    // error, made in this year's opening balance and shown as its own row
+    // (BFNAR 2016:10 punkt 2.12 with its comment), against balanserat
+    // resultat. What is left moves between the posts and is classified below,
+    // so last year's result is still the stämma's disposition.
+    const retained = openingCorrected ? rows.find((row) => row.post.concept === RETAINED_CONCEPT) : undefined
+    const correction = [...gaps.values()].reduce((a, b) => a + b, 0)
+    if (retained && Math.abs(correction) > posts.length) {
+      retained.movements.rattelse_av_fel = kr((retained.movements.rattelse_av_fel ?? 0) + correction)
+      gaps.set(RETAINED_CONCEPT, (gaps.get(RETAINED_CONCEPT) ?? 0) - correction)
+    }
     const gapTotal = [...gaps.values()].reduce((a, b) => a + b, 0)
     const material = [...gaps.values()].some((gap) => Math.abs(gap) > posts.length)
     if (material && Math.abs(gapTotal) <= posts.length) {
@@ -1259,6 +1280,9 @@ export function buildEquitySpecification(input: BuildEquitySpecificationInput): 
   const overrides = input.overrides ?? {}
   const { balanceSheet } = input
   const hasPreviousColumn = input.previous !== null && balanceSheet.totals.egetKapital.previous !== null
+  // The year opens on the comparison column, stated or the books'.
+  const opensOnComparison =
+    balanceSheet.totals.egetKapital.previous !== null && (input.previous !== null || input.comparisonStated === true)
   const presentedClosing = (field: 'current' | 'previous'): Record<string, number> =>
     Object.fromEntries(
       input.posts.flatMap((post) => {
@@ -1310,8 +1334,10 @@ export function buildEquitySpecification(input: BuildEquitySpecificationInput): 
     exactCurrent,
     input.posts,
     brValue('current'),
-    hasPreviousColumn ? brValue('previous') : null,
+    opensOnComparison ? brValue('previous') : null,
     warnings,
+    undefined,
+    input.comparisonStated === true,
   )
   const present = new Set<EquityMovementKind>()
   for (const year of [current, previous]) {
@@ -1680,6 +1706,7 @@ export async function loadEquitySpecification(
     rowLabels?: EquitySpecification['row_labels']
     comment?: string | null
     previousYearMovements?: PreviousYearEquityMovements
+    comparisonStated?: boolean
   },
 ): Promise<EquitySpecification> {
   const accounts = equityAccountNumbers(input.posts)
@@ -1729,5 +1756,6 @@ export async function loadEquitySpecification(
     rowLabels: input.rowLabels,
     comment: input.comment,
     previousYearMovements: input.previousYearMovements,
+    ...(input.comparisonStated ? { comparisonStated: true } : {}),
   })
 }

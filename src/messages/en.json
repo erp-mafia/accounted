@@ -16937,6 +16937,24 @@
         "saves_itself": "Saved as you go"
       }
     },
+    "comparison_figures": {
+      "title": "Comparison figures for {year}",
+      "open": "State comparison figures",
+      "close": "Hide",
+      "lead": "The comparison figures are read from the books for {year}. If they do not match the adopted annual report for {year}, for example because the books were changed after it was adopted, state the amounts here as they appear in it. The totals are computed.",
+      "hint": "Empty a field to show the amount from the books again.",
+      "stated_count": "{count, plural, one {# item is stated instead of the books. Check it} other {# items are stated instead of the books. Check them}} against the adopted annual report.",
+      "books": "Books: {amount}",
+      "invalid": "Enter an amount in whole kronor.",
+      "show_all": "Show all items",
+      "show_fewer": "Show only items with amounts",
+      "reset_all": "Show the amounts from the books for all items",
+      "reset_confirm": "{count, plural, one {The stated amount is removed} other {The # stated amounts are removed}}.",
+      "reset_yes": "Remove",
+      "reset_cancel": "Cancel",
+      "year_open": "The fiscal year {year} is not closed. Correct the books for that year instead, and the comparison figures are read from them.",
+      "save_failed": "The comparison figure could not be saved"
+    },
     "tax": {
       "lead": "The tax was worked out and booked in the year-end closing. The same figures fill in the income tax return, which you file on the Income tax return page.",
       "figure_booked": "Tax on the profit for the year",
