@@ -262,12 +262,12 @@ describe('a booked verifikat is marked reversed by its storno', () => {
     expect(otherwise).toEqual([])
   })
 
-  it('and nothing else, whatever ran before it in the transaction', async () => {
+  it.each(REQUESTS)('and nothing else, whatever ran before it in the transaction, %s', async (_name, runAs) => {
     const books = await seedBooks()
     const [entryId, reversedId] = [await book(books), await book(books)]
     await mark(getPool(), reversedId, await book(books, reversedId))
 
-    await withUserContext(books.userId, async (client) => {
+    await runAs(books.userId, async (client) => {
       for (const flag of ['allow_delete', 'allow_posted_cancel', 'allow_source_type_retag', 'allow_metadata_rattelse']) {
         await client.query(`SELECT set_config('gnubok.' || $1, 'true', true)`, [flag])
       }
