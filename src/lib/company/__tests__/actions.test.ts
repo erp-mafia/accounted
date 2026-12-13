@@ -491,7 +491,7 @@ describe('createCompanyFromOnboarding: TIC snapshot persistence', () => {
     )
   })
 
-  it('rolls back company creation when automatic deadlines cannot be created', async () => {
+  it('rolls back company creation, as the server, when automatic deadlines cannot be created', async () => {
     const { supabase, calls } = buildSupabase({
       user: { id: 'user-1' },
       rpcResults: {
@@ -500,6 +500,8 @@ describe('createCompanyFromOnboarding: TIC snapshot persistence', () => {
       },
     })
     mockCreateClient.mockResolvedValue(supabase as never)
+    const server = buildSupabase({ user: null })
+    vi.mocked(createServiceClient).mockReturnValueOnce(server.supabase as never)
     deadlineMocks.regenerate.mockRejectedValueOnce(new Error('deadline insert failed'))
 
     const result = await createCompanyFromOnboarding({
@@ -516,7 +518,15 @@ describe('createCompanyFromOnboarding: TIC snapshot persistence', () => {
     })
 
     expect(result).toEqual({ error: 'Kunde inte skapa skattedeadlines. Försök igen.' })
-    expect(calls).toContainEqual(expect.objectContaining({ table: 'companies', method: 'delete' }))
+    const deletedBy = (log: CapturedCall[]) => log.filter((c) => c.method === 'delete').map((c) => c.table)
+    expect(deletedBy(server.calls)).toEqual([
+      'company_settings',
+      'fiscal_periods',
+      'chart_of_accounts',
+      'company_members',
+      'companies',
+    ])
+    expect(deletedBy(calls)).toEqual([])
     expect(mockSetActiveCompany).not.toHaveBeenCalled()
   })
 
