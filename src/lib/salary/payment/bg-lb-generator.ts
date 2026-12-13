@@ -91,7 +91,11 @@ export interface BgLbResult {
   recordCount: number
 }
 
-/** Largest utbetalningsnummer base: five digits before the check digit. */
+/**
+ * Largest utbetalningsnummer base: five digits before the check digit. The
+ * base is employees.specification_number, which the schema holds to the same
+ * range (employees_specification_number_range).
+ */
 export const PAYEE_NUMBER_MAX = 99999
 
 /**
