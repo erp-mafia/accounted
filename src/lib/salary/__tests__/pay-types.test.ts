@@ -193,18 +193,42 @@ describe('updateSalaryPayType', () => {
 
   it.each([
     ['the price', { default_unit_price: 42 }, { ...STORED, default_unit_price: 42 }],
+    ['the line type', { item_type: 'other' }, { ...STORED, item_type: 'other' }],
     ['the name', { name: 'OB kväll Handels' }, { ...STORED, name: 'OB kväll Handels' }],
     ['the account', { account_number: null }, { ...STORED, account_number: null }],
-  ] as const)('clears every run before approval, before and after the write, when %s changes', async (_what, patch, after) => {
-    const { mock, ctx } = ctxWith({ salary_pay_types: [{ data: STORED }, { data: after }] })
+  ] as const)('clears every run before approval, before the write and again after it, when %s changes', async (_what, patch, after) => {
+    const { mock, ctx } = ctxWith({ salary_pay_types: [{ data: STORED }, { data: after }], salary_line_items: { data: [] } })
+    // Where each clear falls against the write: the first before it, the second after it.
+    const written = () => mock.findCall('salary_pay_types', 'update') !== undefined
+    let writtenAtFirstClear: boolean | null = null
+    let writtenAtSecondClear: boolean | null = null
+    vi.mocked(invalidateRunCalculation).mockImplementationOnce(async () => {
+      writtenAtFirstClear = written()
+      return null
+    })
+    vi.mocked(invalidateRunCalculationAgain).mockImplementationOnce(async () => {
+      writtenAtSecondClear = written()
+    })
     const outcome = await updateSalaryPayType(ctx, PAY_TYPE_ID, patch)
     expect(outcome.ok).toBe(true)
     expect(invalidateRunCalculation).toHaveBeenCalledWith(ctx.supabase, COMPANY_ID, { everyRun: true })
     expect(invalidateRunCalculationAgain).toHaveBeenCalledWith(ctx.supabase, COMPANY_ID, { everyRun: true })
-    // The first clear comes before the write: a calculation that read the old pay type cannot save as current.
-    const clearedAt = vi.mocked(invalidateRunCalculation).mock.invocationCallOrder[0]!
-    expect(clearedAt).toBeLessThan(vi.mocked(invalidateRunCalculationAgain).mock.invocationCallOrder[0]!)
+    expect(writtenAtFirstClear).toBe(false)
+    expect(writtenAtSecondClear).toBe(true)
+  })
+
+  it('clears nothing when the form sends every field unchanged', async () => {
+    const { mock, ctx } = ctxWith({ salary_pay_types: [{ data: STORED }, { data: STORED }], chart_of_accounts: { data: { is_active: true } } })
+    const outcome = await updateSalaryPayType(ctx, PAY_TYPE_ID, {
+      name: STORED.name,
+      item_type: STORED.item_type as never,
+      account_number: STORED.account_number,
+      default_unit_price: STORED.default_unit_price,
+    })
+    expect(outcome.ok).toBe(true)
     expect(mock.findCall('salary_pay_types', 'update')).toBeDefined()
+    expect(invalidateRunCalculation).not.toHaveBeenCalled()
+    expect(invalidateRunCalculationAgain).not.toHaveBeenCalled()
   })
 
   it('writes nothing when the clear before the write fails', async () => {
