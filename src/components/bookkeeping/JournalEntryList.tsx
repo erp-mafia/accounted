@@ -474,7 +474,8 @@ export default function JournalEntryList({
   // keeps a pure storno pair, so the series stays gapless (#3149); 'hide'
   // drops every storno and reversed original (PH 231); 'all' shows the chain.
   const [correctionView, setCorrectionView] = useState<'all' | 'collapse' | 'hide'>(initialQuery.correctionView)
-  const [draftCount, setDraftCount] = useState(0)
+  // null until the count is read: the Utkast segment then shows no number.
+  const [draftCount, setDraftCount] = useState<number | null>(null)
   // All-years emptiness, resolved only when the scoped list comes back empty:
   // the pristine start card must key on "this ledger has never had an entry",
   // not "the selected fiscal year is empty" (the default year selection used
@@ -1296,7 +1297,7 @@ export default function JournalEntryList({
   // the whole component: every other empty state (a draft exists, or we're in
   // the drafts view) must fall through to the main render below so the
   // Verifikat/Utkast toggle stays reachable.
-  if (!loading && entries.length === 0 && !loadFailed && !search && dialogFilterCount === 0 && whoFilter === null && ledgerHasAnyEntry === false && listMode === 'committed' && draftCount === 0) {
+  if (!loading && entries.length === 0 && !loadFailed && !search && dialogFilterCount === 0 && whoFilter === null && ledgerHasAnyEntry === false && listMode === 'committed' && (draftCount ?? 0) === 0) {
     if (pristineSlot) {
       return <>{pristineSlot}</>
     }
@@ -1332,7 +1333,7 @@ export default function JournalEntryList({
           onChange={switchMode}
           options={[
             { value: 'committed', label: t('mode_vouchers') },
-            { value: 'drafts', label: t('mode_drafts'), count: draftCount },
+            { value: 'drafts', label: t('mode_drafts'), count: draftCount ?? undefined },
           ]}
         />
         {/* Who booked: the quick filter after the view. A picker, not a

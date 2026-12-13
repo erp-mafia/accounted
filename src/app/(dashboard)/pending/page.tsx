@@ -2027,8 +2027,9 @@ export default function PendingOperationsPage() {
           options={[
             // The count stays whichever tab is open, as on every segmented
             // control: the headline stands on both tabs, so dropping it on
-            // Väntar only made the number blink with the tab.
-            { value: 'pending', label: t('tab_pending'), count: waitingCount },
+            // Väntar only made the number blink with the tab. Not known
+            // until the server has counted: a 0 then would be a claim.
+            { value: 'pending', label: t('tab_pending'), count: pendingCount === null ? undefined : waitingCount },
             { value: 'history', label: t('tab_history') },
           ]}
         />
