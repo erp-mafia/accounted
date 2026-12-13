@@ -8,7 +8,7 @@ import { seedCompany, insertAuthUser, insertCompanyMember } from './fixtures'
 // check per run and employee, a check that never names another company's
 // run or employee, and checks that go with their run.
 
-async function seedRun(companyId: string, userId: string): Promise<{ runId: string; employeeId: string }> {
+async function seedRun(companyId: string, userId: string, month = 12): Promise<{ runId: string; employeeId: string }> {
   const runId = randomUUID()
   const employeeId = randomUUID()
   await getPool().query(
@@ -19,8 +19,8 @@ async function seedRun(companyId: string, userId: string): Promise<{ runId: stri
   )
   await getPool().query(
     `INSERT INTO public.salary_runs (id, company_id, user_id, period_year, period_month, payment_date, status)
-     VALUES ($1, $2, $3, 2026, 12, '2026-12-23', 'review')`,
-    [runId, companyId, userId],
+     VALUES ($1, $2, $3, 2026, $4::int, make_date(2026, $4::int, 23), 'review')`,
+    [runId, companyId, userId, month],
   )
   return { runId, employeeId }
 }
@@ -84,9 +84,10 @@ describe('salary_payslip_checks', () => {
     await insertCheck(companyId, runId, employeeId, userId)
     await expect(insertCheck(companyId, runId, employeeId, userId)).rejects.toMatchObject({ code: '23505' })
 
-    // A run and employee of this company that have no check yet, named
-    // under another company: the composite foreign keys refuse it.
-    const unchecked = await seedRun(companyId, userId)
+    // A run and employee of this company that have no check yet (November:
+    // one run per period), named under another company: the composite
+    // foreign keys refuse it.
+    const unchecked = await seedRun(companyId, userId, 11)
     const other = await seedCompany()
     await expect(insertCheck(other.companyId, unchecked.runId, unchecked.employeeId, other.userId)).rejects.toMatchObject({ code: '23503' })
   })
