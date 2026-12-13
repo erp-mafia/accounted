@@ -4861,7 +4861,11 @@
     "vacation_year_agreement_confirm": "Företaget omfattas av ett kollektivavtal som tillåter ett annat semesterår (semesterlagen 2 a §), och jag ansvarar för att det stämmer.",
     "vacation_rule_label": "Standard semesterregel",
     "info_payroll_scope": "Lönemodulen hanterar löner till dina anställda: skatteavdrag, arbetsgivaravgifter, semesterlöneskuld och arbetsgivardeklaration (AGI). Driver du enskild firma tar du som ägare ut pengar via eget uttag (konto 2013), inte lön.",
-    "info_current_year": "<strong>Aktuellt år:</strong> 2026 (Arbetsgivaravgifter 31,42 %, prisbasbelopp 59 200 SEK)"
+    "info_current_year": "<strong>Aktuellt år:</strong> 2026 (Arbetsgivaravgifter 31,42 %, prisbasbelopp 59 200 SEK)",
+    "auto_run_label": "Skapa lönekörningen automatiskt",
+    "auto_run_help": "Månadens lönekörning skapas som utkast så många dagar före utbetalningsdagen, om det inte redan finns en. Den räknas, godkänns och bokförs inte av sig själv. Den skapas i ditt namn; den som ändrar inställningen blir den den skapas för.",
+    "auto_run_off": "Av",
+    "auto_run_days": "{count, plural, one {# dag före utbetalningsdagen} other {# dagar före utbetalningsdagen}}"
   },
   "pay_types": {
     "heading": "Lönearter",
@@ -26085,5 +26089,40 @@
     "settings_remove": "Ta bort kopplingen för {source} kod {code}",
     "absence_vacation": "semester",
     "left_vacation_part_day": "{count, plural, one {# rad} other {# rader}} semester för en del av en dag läses inte in: semester tas ut i hela dagar. Lägg in en halvdag på lönebeskedet."
+  },
+  "salary_cycle": {
+    "heading": "Lönen för {month}",
+    "progress": "{done} av {total} klara · utbetalning {date}",
+    "step_inputs": "Underlag",
+    "step_calculate": "Räkna",
+    "step_approve": "Godkänn",
+    "step_pay": "Betala ut",
+    "step_payslips": "Lönebesked",
+    "step_agi": "Arbetsgivardeklaration",
+    "step_book": "Bokför",
+    "inputs_waiting": "{count, plural, one {# rapport från anställda väntar på ditt beslut} other {# rapporter från anställda väntar på ditt beslut}}",
+    "inputs_done_employees": "{count, plural, one {# anställd rapporterar själv, inget väntar} other {# anställda rapporterar själva, inget väntar}}",
+    "inputs_done": "Inget väntar",
+    "calculate_no_run": "Ingen lönekörning för månaden ännu",
+    "calculate_open": "Lönekörningen är inte räknad",
+    "calculate_stale": "Något har ändrats sedan lönekörningen räknades",
+    "calculate_done": "Räknad",
+    "approve_by": "senast {date}, så att lönen når fram på lönedagen",
+    "approve_done": "Godkänd",
+    "pay_on": "lönedag {date}",
+    "pay_done": "Utbetald",
+    "payslips_open": "inte skickade",
+    "payslips_done": "Skickade",
+    "agi_by": "lämnas och betalas senast {date}",
+    "agi_done": "Lämnad",
+    "book_open": "när lönen är utbetald",
+    "book_done": "Bokförd",
+    "actor_you": "Du",
+    "actor_employees": "Anställda",
+    "actor_accounted": "Accounted",
+    "action_reports": "Visa rapporterna",
+    "action_start": "Starta lönekörning",
+    "action_open_run": "Öppna lönekörningen",
+    "calculate_auto": "Lönekörningen skapas automatiskt {date}"
   }
 }

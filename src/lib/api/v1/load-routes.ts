@@ -197,6 +197,8 @@ import '@/app/api/v1/companies/[companyId]/salary/absence-requests/route'
 import '@/app/api/v1/companies/[companyId]/salary/absence-requests/[id]/decision/route'
 import '@/app/api/v1/companies/[companyId]/salary/worked-hours-reports/route'
 import '@/app/api/v1/companies/[companyId]/salary/worked-hours-reports/[id]/decision/route'
+// Payroll phase 1: the month's payroll as a checklist.
+import '@/app/api/v1/companies/[companyId]/salary/cycle/route'
 import '@/app/api/v1/companies/[companyId]/salary/vacation-liability/reconcile/route'
 import '@/app/api/v1/companies/[companyId]/employees/[id]/worked-days/route'
 import '@/app/api/v1/companies/[companyId]/salary-runs/[id]/payment-file/route'

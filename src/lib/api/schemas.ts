@@ -4740,6 +4740,10 @@ export const UpdateSettingsSchema = z.object({
   // Avvikelseperiod (migration 20260918120000): which month's absence and
   // worked days a new run reads. Snapshotted onto each run at creation.
   salary_deviation_period: z.enum(['same_month', 'previous_month']).optional(),
+  // The month's draft salary run created by itself this many days before
+  // salary_pay_day (migration 20261213201000, lib/salary/auto-run.ts); null
+  // turns it off. The save records who turned it on (salary_auto_run_by).
+  salary_auto_run_days_before: z.number().int().min(1).max(20).nullable().optional(),
   // Vacation year basis (payroll gap-closure 3.1): the statutory Apr 1 - Mar
   // 31 split (a new company's default) or the sammanfallande calendar year.
   // The settings route blocks changing this while open vacation-ledger rows

@@ -8,7 +8,7 @@ description: >-
   transactions and reconciliation, payroll (lön), VAT/moms and financial
   reports, SIE import/export, documents, webhooks. Covers auth with
   gnubok_sk_ API keys, conventions (dry-run, idempotency, cursor
-  pagination, scopes), and all 534 endpoints.
+  pagination, scopes), and all 535 endpoints.
 ---
 
 <!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. Regenerate with `npm run apiskill:generate`. -->
@@ -225,7 +225,7 @@ call can undo it, e.g. invoice credit).
 
 ## Endpoint index
 
-API version `2026-05-12`, 534 operations. Paths are shown without
+API version `2026-05-12`, 535 operations. Paths are shown without
 their `/api/v1` prefix (full base URL: `https://app.accounted.se/api/v1`).
 
 ### Core (25)
@@ -676,7 +676,7 @@ POST /companies/{companyId}/webshop-orders/book-day : Book a store's orders and 
 GET /companies/{companyId}/webshop-orders/oss-underlag : Underlag for the OSS declaration (unionsordningen): a quarter's sales to consumers in other EU countries, per country and VAT rate, in euro [scope:reports:read risk:low idempotent]
 ```
 
-### Employees (47)
+### Employees (48)
 
 Full detail: [references/employees.md](references/employees.md)
 
@@ -710,6 +710,7 @@ POST /companies/{companyId}/mileage-trips/book : Book milersättning for a perio
 GET /companies/{companyId}/salary/absence-days : List every employee's absence days [scope:payroll:read risk:low idempotent]
 GET /companies/{companyId}/salary/absence-requests : List the absence employees reported that waits for a decision [scope:payroll:read risk:low idempotent]
 POST /companies/{companyId}/salary/absence-requests/{id}/decision : Approve or reject absence an employee reported [scope:payroll:write risk:medium idempotent dry-run]
+GET /companies/{companyId}/salary/cycle : The month's payroll as a checklist: what is done, what is next, who acts and by when [scope:payroll:read risk:low idempotent]
 GET /companies/{companyId}/salary/fora-report : The Fora monthly report for a payment month: each coded worker, their FOK code and the pay Fora is told about [scope:payroll:read risk:low idempotent]
 GET /companies/{companyId}/salary/pay-inputs : List the company's pay inputs [scope:payroll:read risk:low idempotent]
 PUT /companies/{companyId}/salary/pay-inputs : Send pay inputs (OB, overtime, bonus, traktamente) for any employees [scope:payroll:write risk:low idempotent dry-run reversible]

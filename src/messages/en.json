@@ -4861,7 +4861,11 @@
     "vacation_year_agreement_confirm": "The company is covered by a collective agreement that allows another vacation year (semesterlagen 2 a §), and I am responsible for this being correct.",
     "vacation_rule_label": "Default vacation rule",
     "info_payroll_scope": "The payroll module handles salaries for your employees: tax deductions, employer contributions, vacation pay liability and the employer declaration (AGI). If you run a sole proprietorship (enskild firma), you as the owner take money out via owner's drawings (account 2013), not salary.",
-    "info_current_year": "<strong>Current year:</strong> 2026 (Arbetsgivaravgifter 31.42%, prisbasbelopp 59,200 SEK)"
+    "info_current_year": "<strong>Current year:</strong> 2026 (Arbetsgivaravgifter 31.42%, prisbasbelopp 59,200 SEK)",
+    "auto_run_label": "Create the salary run automatically",
+    "auto_run_help": "The month's salary run is created as a draft this many days before the payday, if there is none yet. It is not calculated, approved or booked by itself. It is created in your name; whoever changes the setting becomes the person it is created for.",
+    "auto_run_off": "Off",
+    "auto_run_days": "{count, plural, one {# day before the payday} other {# days before the payday}}"
   },
   "pay_types": {
     "heading": "Pay types",
@@ -26085,5 +26089,40 @@
     "settings_remove": "Remove the mapping for {source} code {code}",
     "absence_vacation": "vacation",
     "left_vacation_part_day": "{count, plural, one {# row} other {# rows}} of vacation for part of a day {count, plural, one {is} other {are}} not read in: vacation is taken in whole days. Add a half day on the payslip."
+  },
+  "salary_cycle": {
+    "heading": "Payroll for {month}",
+    "progress": "{done} of {total} done · paid {date}",
+    "step_inputs": "Inputs",
+    "step_calculate": "Calculate",
+    "step_approve": "Approve",
+    "step_pay": "Pay out",
+    "step_payslips": "Payslips",
+    "step_agi": "Employer declaration",
+    "step_book": "Book",
+    "inputs_waiting": "{count, plural, one {# report from employees waits for your decision} other {# reports from employees wait for your decision}}",
+    "inputs_done_employees": "{count, plural, one {# employee reports themselves, nothing waits} other {# employees report themselves, nothing waits}}",
+    "inputs_done": "Nothing waits",
+    "calculate_no_run": "No salary run for the month yet",
+    "calculate_open": "The salary run is not calculated",
+    "calculate_stale": "Something changed since the salary run was calculated",
+    "calculate_done": "Calculated",
+    "approve_by": "by {date}, so the pay arrives on payday",
+    "approve_done": "Approved",
+    "pay_on": "payday {date}",
+    "pay_done": "Paid",
+    "payslips_open": "not sent",
+    "payslips_done": "Sent",
+    "agi_by": "filed and paid by {date}",
+    "agi_done": "Filed",
+    "book_open": "once the pay is out",
+    "book_done": "Booked",
+    "actor_you": "You",
+    "actor_employees": "Employees",
+    "actor_accounted": "Accounted",
+    "action_reports": "Show the reports",
+    "action_start": "Start salary run",
+    "action_open_run": "Open the salary run",
+    "calculate_auto": "The salary run is created automatically on {date}"
   }
 }
