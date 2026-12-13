@@ -10,7 +10,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { FiledVatPeriod } from '../filed-period-for-date'
-import type { VoucherImpactLine, VoucherVatDeclarationImpact } from '../voucher-vat-impact'
+import type { KontoplanAfter, VoucherImpactLine, VoucherVatDeclarationImpact } from '../voucher-vat-impact'
 
 const filed = vi.hoisted(() => ({ filedVatPeriodsOfDates: vi.fn() }))
 vi.mock('../filed-period-for-date', async (importOriginal) => ({
@@ -362,7 +362,7 @@ describe('filedPeriodVouchersWarning: the many verifikat of one approval', () =>
   })
 
   it('reads the accounts by the kontoplan the approval leaves, when the caller names one', async () => {
-    const kontoplanAfter = (rows: readonly never[]) => [...rows]
+    const kontoplanAfter: KontoplanAfter = (rows) => [...rows]
     await filedPeriodVouchersWarning(supabase, 'c-1', [{ entry_date: '2026-09-27', lines: purchase(125) }], new Map([['2026-09-27', Q3]]), { kontoplanAfter })
     expect(impact.plainVouchersRutorChanges).toHaveBeenCalledWith(supabase, 'c-1', expect.any(Array), { kontoplanAfter })
   })
