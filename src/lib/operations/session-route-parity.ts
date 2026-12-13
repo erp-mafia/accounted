@@ -563,6 +563,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/sales-orders/:id/transition': covered(['gnubok_transition_sales_order']),
   'POST /api/sales-orders/:id/deliver': covered(['gnubok_register_sales_order_delivery']),
   'POST /api/sales-orders/:id/create-invoice': covered(['gnubok_create_invoice_from_sales_order']),
+  'POST /api/sales-orders/:id/confirmation/send': gap('P3', 'email the order confirmation'),
 
   // ── Customer invoices ──────────────────────────────────────────────
   'POST /api/invoices': covered([`POST ${V}/invoices`, 'gnubok_create_invoice']),
@@ -1334,7 +1335,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * POST .../salary/absence-requests/:id/decision and
  * .../salary/worked-hours-reports/:id/decision and the staged
  * gnubok_decide_absence_request and gnubok_decide_worked_hours_report.
- * 162 -> 163: preparing an employee's utlägg as one bank payment
+ * 162 -> 163: emailing an order confirmation for a kundorder
+ * (POST /api/sales-orders/:id/confirmation/send), new and dashboard first.
+ * 163 -> 164: preparing an employee's utlägg as one bank payment
  * (POST /api/payments/orders/expense-payout), dashboard first.
  */
-export const GAP_CEILING = 163
+export const GAP_CEILING = 164

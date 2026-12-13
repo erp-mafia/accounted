@@ -240,6 +240,24 @@ describe('POST /api/bookkeeping/journal-entries/[id]/commit', () => {
     expect(mockLink).not.toHaveBeenCalled()
   })
 
+  it('answers a currency revaluation draft refused beside half of a month end pair left alone with 409 and its own words', async () => {
+    // refuse_revaluation_beside_month_end_half (20261212160200): a revaluation
+    // draft committed while half of a month end's pair stands alone.
+    mockCreateClient.mockResolvedValue(
+      clientWithDraft({ entry_date: '2026-09-30', description: 'Omvärdering utländsk valuta 2026-09-30', source_type: 'currency_revaluation', lines: [] }),
+    )
+    mockCommitEntry.mockRejectedValue(new BookkeepingDatabaseError('commit_entry', 'FX_MONTHLY_REVALUATION_HALF_STANDS', 'PT409'))
+
+    const request = createMockRequest(`/api/bookkeeping/journal-entries/${ENTRY_1}/commit`, { method: 'POST' })
+    const response = await POST(request, createMockRouteParams({ id: ENTRY_1 }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string; message_en: string } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('FX_MONTHLY_REVALUATION_HALF_STANDS')
+    expect(body.error.message).toMatch(/^Valutan omvärderas inte på det datumet: ena halvan av en valutaomvärdering per månadsskifte står kvar ensam/)
+    expect(body.error.message_en).toMatch(/^Currency is not revalued on that date: half of a month-end currency revaluation stands alone/)
+  })
+
   it('answers a bank-row draft without its bank link with 409 and where to book it, not a database error', async () => {
     // 2026-11-16: guard_bank_booking_context refused it (23514) and the
     // person read "Verifikationen kunde inte sparas. Försök igen.", twice.

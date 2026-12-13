@@ -5,6 +5,7 @@ import {
   type Currency,
   type Invoice,
   type InvoicePaymentAccount,
+  type PrintedInvoice,
 } from '@/types'
 import { formatIbanGroups } from '@/lib/company/connection-iban'
 
@@ -178,13 +179,15 @@ export function hasUsableInvoicePaymentAccount(
 }
 
 export function invoiceRequiresPaymentAccount(
-  invoice: Pick<Invoice, 'credited_invoice_id' | 'document_type'> & Partial<Pick<Invoice, 'total'>>,
+  invoice: Pick<PrintedInvoice, 'credited_invoice_id' | 'document_type'> & Partial<Pick<Invoice, 'total'>>,
 ): boolean {
   return !isCreditNoteDocument(invoice)
     && invoice.document_type !== 'delivery_note'
     && invoice.document_type !== 'proforma'
-    // A quote (offert) is never a payment request: nothing to pay to.
+    // A quote (offert) or an order confirmation is never a payment request:
+    // nothing to pay to.
     && invoice.document_type !== 'quote'
+    && invoice.document_type !== 'order_confirmation'
 }
 
 export function hasRequiredInvoicePaymentAccount(

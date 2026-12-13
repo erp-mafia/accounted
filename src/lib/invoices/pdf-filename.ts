@@ -1,4 +1,4 @@
-import type { InvoiceDocumentType } from '@/types'
+import type { PrintedDocumentType } from '@/types'
 
 const MAX_NAME_PART_LENGTH = 60
 const MAX_NUMBER_PART_LENGTH = 40
@@ -10,7 +10,7 @@ interface InvoicePdfFilenameInput {
   invoiceNumber?: string | null
   invoiceId?: string | null
   invoiceDate?: string | null
-  documentType?: InvoiceDocumentType | null
+  documentType?: PrintedDocumentType | null
   isCreditNote?: boolean
 }
 
@@ -27,11 +27,12 @@ function safeFilenamePart(value: string | null | undefined, fallback: string, ma
   return Array.from(normalized).slice(0, maxLength).join('').replace(/[ .]+$/g, '') || fallback
 }
 
-function documentLabel(documentType: InvoiceDocumentType, isCreditNote: boolean): string {
+function documentLabel(documentType: PrintedDocumentType, isCreditNote: boolean): string {
   if (isCreditNote) return 'Kreditfaktura'
   if (documentType === 'proforma') return 'Proformafaktura'
   if (documentType === 'quote') return 'Offert'
   if (documentType === 'delivery_note') return 'Följesedel'
+  if (documentType === 'order_confirmation') return 'Orderbekräftelse'
   return 'Faktura'
 }
 

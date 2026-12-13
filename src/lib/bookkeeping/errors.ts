@@ -1257,27 +1257,38 @@ export class MonthlyRevaluationCorrectionRefusedError extends Error {
  * A storno of half of a month end's currency revaluation pair that the
  * monthly revaluation could not follow by booking the month again, so the
  * pair would stay broken: dated another day than the half's own
- * (`own_date_only`), or of the återföring while its revaluation stands on a
- * month end that takes no write (`month_end_locked`). Behind a lock the pair
- * stands whole and nets to zero across the month end. Only the revaluation on
- * the balansdag, as the year-end close runs it, stornoes a half left alone on
- * another day, the balansdag (reverseEntry's monthEndPairRepair). Nothing is
- * written.
+ * (`own_date_only`), of the återföring while its revaluation stands on a
+ * month end that takes no write (`month_end_locked`), or of either half while
+ * the year's own revaluation stands on or after it
+ * (`year_revaluation_stands`), which would leave the other half beside that
+ * valuation. Behind a lock the pair stands whole and nets to zero across the
+ * month end. Only the revaluation on the balansdag, as the year-end close
+ * runs it, stornoes a half left alone on another day, the balansdag
+ * (reverseEntry's monthEndPairRepair), and once it is posted a half waits for
+ * its storno, as a reopened year makes. Nothing is written.
  */
 export class MonthlyRevaluationStornoRefusedError extends Error {
   readonly code = FX_MONTHLY_REVALUATION_STORNO_REFUSED
   constructor(
     public readonly journalEntryId: string,
-    public readonly reason: 'own_date_only' | 'month_end_locked',
+    public readonly reason: 'own_date_only' | 'month_end_locked' | 'year_revaluation_stands',
     public readonly entryDate: string,
-    /** The storno date asked for (own_date_only), or the month end that takes no write (month_end_locked). */
+    /**
+     * The storno date asked for (own_date_only), the month end that takes no
+     * write (month_end_locked), or the date of the year's own revaluation
+     * that stands (year_revaluation_stands).
+     */
     public readonly date: string,
+    /** year_revaluation_stands: the year's own revaluation, to be stornoed first. */
+    public readonly yearRevaluationId?: string,
   ) {
     // No å, ä or ö (see MonthlyRevaluationPostedInPairError).
     super(
       reason === 'own_date_only'
         ? `A month end currency revaluation or the entry that turns it back, dated ${entryDate}, is reversed only on that date, not ${date}`
-        : `The entry dated ${entryDate} turns back a month end currency revaluation on ${date}, which takes no write: the pair stands whole`,
+        : reason === 'month_end_locked'
+          ? `The entry dated ${entryDate} turns back a month end currency revaluation on ${date}, which takes no write: the pair stands whole`
+          : `The entry dated ${entryDate} is half of a month end currency revaluation pair, and the year's own currency revaluation of ${date} stands after it: reverse that revaluation first`,
     )
     this.name = 'MonthlyRevaluationStornoRefusedError'
   }
@@ -1289,7 +1300,11 @@ export function monthlyRevaluationStornoRefusedDetails(err: MonthlyRevaluationSt
     journal_entry_id: err.journalEntryId,
     reason: err.reason,
     entry_date: err.entryDate,
-    ...(err.reason === 'own_date_only' ? { storno_date: err.date } : { month_end: err.date }),
+    ...(err.reason === 'own_date_only'
+      ? { storno_date: err.date }
+      : err.reason === 'month_end_locked'
+        ? { month_end: err.date }
+        : { year_revaluation_date: err.date, year_revaluation_id: err.yearRevaluationId ?? null }),
   }
 }
 

@@ -37,6 +37,15 @@
  * calculation is refused, or, when it saved first, its run is left stale
  * until it is calculated again.
  *
+ * And the save is one calculation's from its first write to its last. It
+ * begins (begin_salary_run_save, step 9-) only while the run is still a
+ * draft and the roster is as read, holding the run with a save token; each
+ * write names the token and is refused once another save has taken the run
+ * over, and the run totals, written last, clear it. Approval refuses a run
+ * while a save holds it: a draft approved from draft (the MCP tools) is
+ * approved before the save begins, which then refuses, or after its last
+ * write, never in between.
+ *
  * The function does NOT advance the salary_runs status. That's the route's
  * responsibility: the dashboard leaves the run in `draft` (an explicit
  * `/review` verb does the freeze), while v1 collapses calculate+review into
@@ -97,7 +106,8 @@ import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { effectiveRow } from './effective-figures'
 import { runMonthlySalaryFor, swapBaseSalaryLine } from './base-salary-line'
-import { invalidateRunCalculation } from './invalidate-calculation'
+import { calculationClearedColumn } from './invalidate-calculation'
+import { heldToSave, heldToSaveOf, onlyOpenRuns, saveTakenOver } from './open-run'
 import { isBaseSalaryDisplayLine, payslipLineFlags, type PayslipLineFlags } from './line-item-roles'
 import { loadCompanyPayTypes, pricePayInput, type PayInputPayType } from './pay-inputs'
 import { computePriorYtd, loadOpeningBalances } from './ytd'
@@ -2050,27 +2060,31 @@ export async function runSalaryCalculation(
     }
   }
 
-  // 9-. Before the first write, the roster rows are still as step 0 read
-  //     them. One that moved since (an input write's clear, or another
-  //     calculation of the run that saved first) refuses this calculation
-  //     before it writes anything: the clear has left the run stale, or the
-  //     other calculation's figures stand. What lands after this check meets
-  //     the save itself (9e).
-  const { data: rosterNow, error: rosterNowError } = await supabase
-    .from('salary_run_employees')
-    .select('id, updated_at')
-    .eq('salary_run_id', id)
-    .eq('company_id', companyId)
-  if (rosterNowError) {
-    return { ok: false, code: 'DATABASE_ERROR', details: rosterNowError }
+  // 9-. The save begins (begin_salary_run_save): in one statement, while the
+  //     run is still a draft and every roster row is still as step 0 read
+  //     it, the run is held by a save token of this calculation's. A row
+  //     that moved since (an input write's clear, or another calculation of
+  //     the run that saved first), a row added or removed, or a run that left
+  //     draft (approved from draft meanwhile) refuses this calculation before
+  //     it writes anything: the clear has left the run stale, the other
+  //     calculation's figures stand, or the approved run keeps what it was
+  //     approved with. Every write below names the token (heldToSave) and is
+  //     refused once another save has taken the run over, and approval
+  //     refuses the run until the last write (10) clears the token: no
+  //     approval lands in the middle of this save. What lands on a roster
+  //     row after the begin meets the row's own save (9e).
+  const { data: saveToken, error: beginError } = await supabase.rpc('begin_salary_run_save', {
+    p_company_id: companyId,
+    p_salary_run_id: id,
+    p_roster: runEmployees.map((sre) => ({ id: sre.id, updated_at: sre.updated_at })),
+  })
+  if (beginError) {
+    return { ok: false, code: 'DATABASE_ERROR', details: beginError }
   }
-  const readAtById = new Map(runEmployees.map((sre) => [sre.id as string, sre.updated_at as string]))
-  const rosterMoved =
-    (rosterNow ?? []).length !== readAtById.size ||
-    ((rosterNow ?? []) as Array<{ id: string; updated_at: string }>).some((row) => readAtById.get(row.id) !== row.updated_at)
-  if (rosterMoved) {
+  if (typeof saveToken !== 'string' || !saveToken) {
     return { ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' }
   }
+  const token: string = saveToken
 
   // 9. Write what the loop derived. Every employee was priced without a
   //    refusal, so from here the writes are the whole calculation: a handful
@@ -2082,9 +2096,20 @@ export async function runSalaryCalculation(
   //    earlier calculation's totals, so it reads stale until it is
   //    calculated again, and the next calculation deletes and rewrites every
   //    derived row, so it repairs whatever a failed one left.
+  //    The clear holds to this save too: a save another calculation has
+  //    taken over (a later begin, finished or not) stops without it, since
+  //    the run is the other save's now.
   const stopWriting = async (failure: RunSalaryCalculationResult): Promise<RunSalaryCalculationResult> => {
-    const cleared = await invalidateRunCalculation(supabase, companyId, { salaryRunId: id })
-    return cleared ? { ok: false, code: 'DATABASE_ERROR', details: cleared.details } : failure
+    const takenOver = { ok: false as const, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' }
+    if (!failure.ok && saveTakenOver(failure.details)) return takenOver
+    const { error: clearError } = await heldToSave(
+      onlyOpenRuns(supabase.from('salary_run_employees').update({ ...calculationClearedColumn() })),
+      token,
+    )
+      .eq('salary_run_id', id)
+      .eq('company_id', companyId)
+    if (saveTakenOver(clearError)) return takenOver
+    return clearError ? { ok: false, code: 'DATABASE_ERROR', details: clearError } : failure
   }
   //
   // 9a. Stale pay-type snapshots: new Grundlön/Timlön line, old one deleted
@@ -2100,7 +2125,7 @@ export async function runSalaryCalculation(
       amount: hourly ? roundOre((emp.hourly_rate || 0) * (sre.hours_worked || 0)) : 0,
       quantity: hourly ? (sre.hours_worked ?? null) : null,
       unitPrice: hourly ? (emp.hourly_rate ?? null) : null,
-    })
+    }, heldToSaveOf(token))
     if (refreshError) {
       return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: refreshError })
     }
@@ -2109,9 +2134,7 @@ export async function runSalaryCalculation(
   // 9b. Grundlön amounts that changed. Display-only, so, as before, a failed
   //     update does not fail the calculation: the next one rewrites it.
   for (const { salaryRunEmployeeId, amount } of monthlyLineAmounts) {
-    await supabase
-      .from('salary_line_items')
-      .update({ amount })
+    await heldToSave(supabase.from('salary_line_items').update({ amount }), token)
       .eq('salary_run_employee_id', salaryRunEmployeeId)
       .eq('company_id', companyId)
       .eq('item_type', 'monthly_salary')
@@ -2119,9 +2142,10 @@ export async function runSalaryCalculation(
   //     Stored flags that were not the type's. Not display: the booking reads
   //     them, so a row that stays wrong fails the calculation.
   for (const { id: lineId, itemType } of lineFlagFixes) {
-    const { error: flagError } = await supabase
-      .from('salary_line_items')
-      .update({ ...payslipLineFlags(itemType) })
+    const { error: flagError } = await heldToSave(
+      supabase.from('salary_line_items').update({ ...payslipLineFlags(itemType) }),
+      token,
+    )
       .eq('id', lineId)
       .eq('company_id', companyId)
     if (flagError) return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: flagError })
@@ -2140,43 +2164,31 @@ export async function runSalaryCalculation(
     rosterRowIds.length === 0
       ? []
       : [
-          supabase
-            .from('salary_line_items')
-            .delete()
+          heldToSave(supabase.from('salary_line_items').delete(), token)
             .in('salary_run_employee_id', rosterRowIds)
             .eq('company_id', companyId)
             // Given lines: the absence and premium rows are the caller's, not derived.
             .in('item_type', payLinesAsGiven ? ['oresavrundning'] : [...DERIVED_ABSENCE_TYPES, ...DERIVED_PREMIUM_TYPES, 'oresavrundning']),
-          supabase
-            .from('salary_line_items')
-            .delete()
+          heldToSave(supabase.from('salary_line_items').delete(), token)
             .in('salary_run_employee_id', rosterRowIds)
             .eq('company_id', companyId)
             .not('source_benefit_id', 'is', null),
-          supabase
-            .from('salary_line_items')
-            .delete()
+          heldToSave(supabase.from('salary_line_items').delete(), token)
             .in('salary_run_employee_id', rosterRowIds)
             .eq('company_id', companyId)
             .not('source_recurring_line_id', 'is', null),
-          supabase
-            .from('salary_line_items')
-            .delete()
+          heldToSave(supabase.from('salary_line_items').delete(), token)
             .in('salary_run_employee_id', rosterRowIds)
             .eq('company_id', companyId)
             .not('source_pay_input_id', 'is', null),
-          supabase
-            .from('salary_line_items')
-            .delete()
+          heldToSave(supabase.from('salary_line_items').delete(), token)
             .in('salary_run_employee_id', rosterRowIds)
             .eq('company_id', companyId)
             .not('calculation_source', 'is', null),
           ...(hourlyLineRefreshIds.length === 0
             ? []
             : [
-                supabase
-                  .from('salary_line_items')
-                  .delete()
+                heldToSave(supabase.from('salary_line_items').delete(), token)
                   .in('salary_run_employee_id', hourlyLineRefreshIds)
                   .eq('company_id', companyId)
                   .eq('item_type', 'hourly_salary'),
@@ -2193,7 +2205,7 @@ export async function runSalaryCalculation(
   //     order. Rows without a back-link or provenance column get NULL there,
   //     which is the column default.
   if (derivedLineRows.length > 0) {
-    const { error: insertError } = await supabase.from('salary_line_items').insert(derivedLineRows)
+    const { error: insertError } = await heldToSave(supabase.from('salary_line_items').insert(derivedLineRows), token)
     if (insertError) {
       return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: insertError })
     }
@@ -2212,7 +2224,7 @@ export async function runSalaryCalculation(
   //     batch starts.
   for (let offset = 0; offset < rosterWrites.length; offset += ROSTER_WRITE_CONCURRENCY) {
     const batch = rosterWrites.slice(offset, offset + ROSTER_WRITE_CONCURRENCY)
-    const results = await Promise.all(batch.map((write) => writeRosterRowAsRead(supabase, companyId, write)))
+    const results = await Promise.all(batch.map((write) => writeRosterRowAsRead(supabase, companyId, write, token)))
     const rosterError = results.find((r) => r.error)?.error
     if (rosterError) {
       return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: rosterError })
@@ -2222,13 +2234,16 @@ export async function runSalaryCalculation(
     }
   }
 
-  // 10. Update run totals + freeze the calculation_params snapshot. The
-  //     company's calculation conventions ride along under
-  //     salary_calculation_policy so the run keeps the conventions it was
-  //     calculated with when the company changes them later.
+  // 10. Update run totals + freeze the calculation_params snapshot, the
+  //     save's last write: held to the save's token, which it clears, so the
+  //     run can be approved again. The company's calculation conventions
+  //     ride along under salary_calculation_policy so the run keeps the
+  //     conventions it was calculated with when the company changes them
+  //     later.
   const { data: updatedRun, error: updateError } = await supabase
     .from('salary_runs')
     .update({
+      save_token: null,
       total_gross: Math.round(totalGross * 100) / 100,
       total_tax: Math.round(totalTax * 100) / 100,
       total_net: Math.round(totalNet * 100) / 100,
@@ -2256,11 +2271,16 @@ export async function runSalaryCalculation(
     // intent is explicit at the SQL layer even if upstream code is later
     // refactored.
     .eq('company_id', companyId)
+    .eq('save_token', token)
     .select()
-    .single()
+    .maybeSingle()
 
   if (updateError) {
     return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: updateError })
+  }
+  if (!updatedRun) {
+    // Another calculation's save took the run over: its figures stand.
+    return { ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' }
   }
 
   // 11. Warnings: non-blocking annotations the caller should surface.
@@ -2409,17 +2429,18 @@ export async function runSalaryCalculation(
 
 /**
  * Step 9e's write of one roster row, held to the row as the calculation read
- * it: the update matches only while the row's updated_at is still `readAt`.
+ * it: the update matches only while the row's updated_at is still `readAt`,
+ * and, given the save's token, only while that save still holds the run.
  * No row back means the row was cleared, edited or removed since the read.
  */
 export function writeRosterRowAsRead(
   supabase: SupabaseClient,
   companyId: string,
   write: { id: string; readAt: string; columns: Record<string, unknown> },
+  saveToken?: string,
 ) {
-  return supabase
-    .from('salary_run_employees')
-    .update(write.columns)
+  const update = supabase.from('salary_run_employees').update(write.columns)
+  return (saveToken ? heldToSave(update, saveToken) : update)
     .eq('id', write.id)
     .eq('company_id', companyId)
     .eq('updated_at', write.readAt)

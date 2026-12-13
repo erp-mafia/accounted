@@ -69,7 +69,7 @@ describe('refreshRunEmployeeSalaryType', () => {
     const inCalls = mock.findCalls('salary_line_items', 'in')
     expect(inCalls.at(-1)).toEqual(['item_type', ['monthly_salary']])
     // The row's monthly salary goes with the pay type (crm#1337).
-    expect(mock.findCall('salary_run_employees', 'update')).toEqual([{ salary_type: 'hourly', monthly_salary: 0 }])
+    expect(mock.findCall('salary_run_employees', 'update')).toEqual([{ salary_type: 'hourly', monthly_salary: 0, calculation_breakdown: null }])
   })
 
   it("writes the employee's monthly salary with a switch to monthly pay", async () => {
@@ -89,7 +89,7 @@ describe('refreshRunEmployeeSalaryType', () => {
     })
 
     expect(error).toBeNull()
-    expect(mock.findCall('salary_run_employees', 'update')).toEqual([{ salary_type: 'monthly', monthly_salary: 32000 }])
+    expect(mock.findCall('salary_run_employees', 'update')).toEqual([{ salary_type: 'monthly', monthly_salary: 32000, calculation_breakdown: null }])
   })
 
   it('does not insert a second new line when a retry finds one (idempotent after a partial failure)', async () => {

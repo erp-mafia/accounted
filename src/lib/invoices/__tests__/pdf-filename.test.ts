@@ -37,6 +37,16 @@ describe('invoicePdfFilename', () => {
     })).toBe('Exempelbolaget x Kund AB Offert nr OF-001 20260902.pdf')
   })
 
+  it('labels an order confirmation with its order number', () => {
+    expect(invoicePdfFilename({
+      companyName: 'Exempelbolaget',
+      customerName: 'Kund AB',
+      invoiceNumber: 'OR-7',
+      invoiceDate: '2026-09-02',
+      documentType: 'order_confirmation',
+    })).toBe('Exempelbolaget x Kund AB Orderbekräftelse nr OR-7 20260902.pdf')
+  })
+
   it('keeps drafts identifiable without inventing an invoice number', () => {
     expect(invoicePdfFilename({
       companyName: 'Exempelbolaget',

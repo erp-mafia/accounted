@@ -295,7 +295,7 @@ describe('updateEmployee: a corrected monthly salary reaches draft runs (crm#133
     const result = await updateEmployee(supabase, args({ monthly_salary: 38000 }))
 
     expect(result.ok).toBe(true)
-    expect(mock.findCall('salary_run_employees', 'update')).toEqual([{ monthly_salary: 38000 }])
+    expect(mock.findCall('salary_run_employees', 'update')).toEqual([{ monthly_salary: 38000, calculation_breakdown: null }])
     // The calculation is cleared by the one step, before anything is written.
     expect(invalidateRunCalculation).toHaveBeenCalledWith(supabase, expect.anything(), { employeeId: expect.any(String) })
     // Only rows still on the old salary follow.

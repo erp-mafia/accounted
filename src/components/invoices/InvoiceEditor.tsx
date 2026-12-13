@@ -127,6 +127,7 @@ import { UNDECRYPTABLE_PERSONAL_NUMBER_MASK } from '@/lib/customers/mask-persona
 import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { oreRoundingAccountOff } from '@/lib/bookkeeping/ledger-carried-sek'
 import { selfBilledSaleAmounts } from '@/lib/invoices/self-billed-amounts'
+import { selfBilledDocumentVoucherId } from '@/lib/invoices/self-billed-document'
 import type { SelfBilledInboxSource, SelfBilledReadingRow } from '@/components/invoices/editor/self-billed-reading'
 import { isFiscalYear } from '@/lib/invariants'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -2732,11 +2733,13 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       })
       // From the Inkorg (PH 325): the document is the sale's verifikation
       // (BFL 5 kap. 6 §), put on the verifikat the registration posted, which
-      // also takes it out of the Inkorg. Under kontantmetoden nothing is
-      // posted yet and the document stays for the payment. A link that fails
-      // leaves the invoice registered: the person adds the document from the
-      // verifikat (Välj befintligt underlag).
-      const journalEntryId: string | null = result.data?.journal_entry_id ?? null
+      // also takes it out of the Inkorg (lib/invoices/self-billed-document.ts,
+      // the rule the Underlag upload follows too). Under kontantmetoden
+      // nothing is posted yet and the document stays for the payment. A link
+      // that fails leaves the invoice registered: the person adds the
+      // document from the verifikat (Välj befintligt underlag).
+      // Registered a moment ago, so no credit note stands against it.
+      const journalEntryId = result.data ? selfBilledDocumentVoucherId(result.data, { creditNoteStands: false }) : null
       if (fromInbox && journalEntryId) {
         const linked = await fetch(`/api/documents/${encodeURIComponent(fromInbox.documentId)}/link`, {
           method: 'POST',

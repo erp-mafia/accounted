@@ -171,27 +171,27 @@ function createRandom(seed: number) {
 
 type Random = ReturnType<typeof createRandom>
 
-const iso = (year: number, month: number, day: number) =>
+export const iso = (year: number, month: number, day: number) =>
   `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
 
-function addDays(date: string, days: number): string {
+export function addDays(date: string, days: number): string {
   const value = new Date(`${date}T12:00:00Z`)
   value.setUTCDate(value.getUTCDate() + days)
   return value.toISOString().slice(0, 10)
 }
 
-function lastDayOfMonth(year: number, month: number): number {
+export function lastDayOfMonth(year: number, month: number): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate()
 }
 
 /** The day itself, or the Monday after a weekend: nothing here is paid on a Sunday. */
-function weekday(date: string): string {
+export function weekday(date: string): string {
   const day = new Date(`${date}T12:00:00Z`).getUTCDay()
   return day === 6 ? addDays(date, 2) : day === 0 ? addDays(date, 1) : date
 }
 
 /** Fabricated: the +60 day marks a samordningsnummer, and none here belongs to anyone. */
-function samordningsnummer(year: number, month: number, day: number, serial: number): string {
+export function samordningsnummer(year: number, month: number, day: number, serial: number): string {
   const body = `${String(year).slice(2)}${String(month).padStart(2, '0')}${String(day + 60)}${String(serial).padStart(3, '0')}`
   const sum = [...body].reduce((total, digit, index) => {
     const doubled = Number(digit) * (index % 2 === 0 ? 2 : 1)
