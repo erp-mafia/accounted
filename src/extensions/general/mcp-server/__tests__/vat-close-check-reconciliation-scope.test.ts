@@ -353,9 +353,14 @@ describe('gnubok_vat_close_check: verifikat without bank rows', () => {
     expect(IGNORED_BANK_ROWS_HINT).toContain('gnubok_ignore_transaction (restore: true)')
     expect(IGNORED_BANK_ROWS_HINT).toContain('gnubok_reconcile_match')
     // A feed duplicate of a linked row is not restored: linking it would hide
-    // a verifikat booked twice.
+    // a verifikat booked twice. But a twin of the same date and amount can be
+    // a second, real payment: date and amount alone never call it a duplicate.
     expect(IGNORED_BANK_ROWS_HINT).toContain('bucket "matched"')
     expect(IGNORED_BANK_ROWS_HINT).toContain('återställ den inte')
+    expect(IGNORED_BANK_ROWS_HINT).toContain('kan den ignorerade raden vara en dubblett')
+    expect(IGNORED_BANK_ROWS_HINT).not.toContain('är den ignorerade raden en dubblett')
+    expect(IGNORED_BANK_ROWS_HINT).toContain('två olika betalningar, återställ och koppla den')
+    expect(IGNORED_BANK_ROWS_HINT).toContain('fråga användaren')
   })
 
   it('names the ignored rows when the verifikat without a bank row predate the bank history', async () => {

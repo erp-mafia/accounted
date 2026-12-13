@@ -809,17 +809,22 @@ export const BANK_ROWS_MISSING_HINT =
  * clear the gate. A row is linked only once it is restored: the match itself
  * refuses an ignored row (TRANSACTION_IGNORED). Verifikat dated before the
  * bank's first row sit in bucket "before_history", not "unmatched_ledger".
- * An ignored row that has a linked twin with the same date and amount is a
- * feed duplicate: restoring and linking it would hide a verifikat booked
- * twice, so the hint says not to. Exported so the test can pin the contract.
+ * An ignored row that has a linked twin with the same date and amount may be
+ * a feed duplicate (restoring and linking it would hide a verifikat booked
+ * twice) or a second, real payment of the same size. Date and amount do not
+ * tell them apart, so the hint has the texts compared and a person asked when
+ * those do not settle it, as the matcher leaves two same-amount rows on one
+ * date to a person. Exported so the test can pin the contract.
  */
 export const IGNORED_BANK_ROWS_HINT =
   'Jämför först de ignorerade raderna (gnubok_list_reconciliation_items, bucket "ignored") med verifikaten utan ' +
   'bankrad (bucket "unmatched_ledger", och "before_history" för datum före bankens första rad). Är en ignorerad rad ' +
-  'bankraden till ett verifikat och har ingen kopplad bankrad (bucket "matched") samma datum och belopp: återställ den med ' +
-  'gnubok_ignore_transaction (restore: true) och koppla den med gnubok_reconcile_match, ingenting bokförs på nytt. ' +
-  'Har en kopplad bankrad samma datum och belopp är den ignorerade raden en dubblett: återställ den inte, och ' +
-  'kontrollera om verifikatet är samma affärshändelse bokförd två gånger. ' +
+  'bankraden till ett verifikat: återställ den med gnubok_ignore_transaction (restore: true) och koppla den med ' +
+  'gnubok_reconcile_match, ingenting bokförs på nytt. ' +
+  'Har en kopplad bankrad (bucket "matched") samma datum och belopp kan den ignorerade raden vara en dubblett: ' +
+  'jämför texten på de två raderna. Är de samma bankhändelse, återställ den inte, och kontrollera om verifikatet är ' +
+  'samma affärshändelse bokförd två gånger. Är de två olika betalningar, återställ och koppla den. ' +
+  'Avgör inte texten saken, fråga användaren. ' +
   'Bara för datum där banken saknar rad: ' + BANK_ROWS_MISSING_HINT
 
 /**
