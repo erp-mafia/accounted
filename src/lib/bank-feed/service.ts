@@ -87,7 +87,7 @@ import { BANK_FEED_NOT_FOUND, BankFeedError, BankFeedRefusedError, ConsentOverEr
 import { openBankFeedDoor, reachesUncoveredBanks } from './door'
 import { consentFailureText, OPEN_BANKING_FAILURE_TEXTS, refusalNamesReason } from './failure-text'
 import { runOpenPaymentsSync } from './feed'
-import { enableBankingRowsTakenOver, type HandoverCandidate } from './handover'
+import { enableBankingRowsTakenOver, openPaymentsRowsTakenOver, type HandoverCandidate } from './handover'
 import { buildBankFeedParty, psuTypeOf, UNATTENDED_SIGNER, type BankFeedSignerInput, type PartyResult, type PsuType } from './party'
 import { BANK_CONNECT_SIGNATORY_TARGET, bankConnectReturnUrl, type BankConnectReturnTarget } from './return-url'
 import { viaCanonicalOrigin } from '@/lib/connect/return-bounce'
@@ -1507,15 +1507,16 @@ async function saveSelection(
   const replaced = row.consent_attempt?.selection?.replace_connection_id ?? row.consent_attempt?.replace_connection_id ?? null
   const { data: liveRows, error: liveError } = await ctx.supabase
     .from('bank_connections')
-    .select('id, aggregator, accounts_data')
+    .select('id, aggregator, status, accounts_data')
     .eq('company_id', ctx.companyId)
     .in('status', [...LIVE_CONNECTION_STATUSES])
     .is('superseded_by', null)
     .neq('id', connection.id)
-  if (liveError) ctx.log.warn('enable banking rows to take over not read', { connectionId: connection.id, message: liveError.message })
+  if (liveError) ctx.log.warn('rows to take over not read', { connectionId: connection.id, message: liveError.message })
+  const live = Array.isArray(liveRows) ? (liveRows as Array<HandoverCandidate & { status: string }>) : []
   const takenOver = liveError
     ? (replaced ? [replaced] : [])
-    : enableBankingRowsTakenOver({ reads: enabled, replaced, live: Array.isArray(liveRows) ? (liveRows as HandoverCandidate[]) : [] })
+    : enableBankingRowsTakenOver({ reads: enabled, replaced, live })
   for (const old of takenOver) {
     const { data: handover, error: supersedeError } = await ctx.supabase.rpc('supersede_enable_banking_connection', {
       p_company_id: ctx.companyId, p_user_id: ctx.userId, p_new: connection.id, p_old: old,
@@ -1532,6 +1533,21 @@ async function saveSelection(
         })
       }
     }
+  }
+
+  // The same bank connected under another name (a savings bank and its group)
+  // is not among the bank's older rows above, which are found by name, and a
+  // row of the same name the takeover left live (it refused, or the row
+  // changed meanwhile) is not taken over either. An Open Payments row whose
+  // every account this connection now reads is ended the way a person removes
+  // one: its history stays, nothing is carried over, so this connection still
+  // makes its own full first import. Asked once more when a sync wrote the row
+  // between the read and the write.
+  for (const old of openPaymentsRowsTakenOver({ reads: enabled, live })) {
+    const end = () => disconnectBankFeedConnection(ctx, old, connection.id).catch((error: unknown) => databaseFailure(error))
+    let ended = await end()
+    if (!ended.ok && ended.code === 'BANK_CONFIGURATION_CHANGED') ended = await end()
+    if (!ended.ok) ctx.log.warn('open payments connection of the same accounts not ended', { connectionId: connection.id, replaced: old, code: ended.code })
   }
 
   const after = await loadRow(ctx, row.id)
@@ -1905,8 +1921,12 @@ async function releaseHeldConsents(ctx: OperationContext, connect: BankFeedConne
   return freed
 }
 
-/** Remove the connection and end the consents it names at the bank. */
-export async function disconnectBankFeedConnection(ctx: OperationContext, connectionId: string): Promise<OperationOutcome<{ connection_id: string }>> {
+/** Remove the connection and end the consents it names at the bank; supersededById names the connection that replaced it, when no person removed it. */
+export async function disconnectBankFeedConnection(
+  ctx: OperationContext,
+  connectionId: string,
+  supersededById: string | null = null,
+): Promise<OperationOutcome<{ connection_id: string }>> {
   const row = await loadRow(ctx, connectionId)
   if (!row) return { ok: false, code: 'NOT_FOUND' }
   let released
@@ -1924,10 +1944,10 @@ export async function disconnectBankFeedConnection(ctx: OperationContext, connec
   if (row.bic && connect) {
     await endRemovedConsents(ctx, connect, row, consentsOf({ session_id: released.session_id, consent_attempt: row.consent_attempt }))
   }
-  await emitQuietly(ctx, {
-    type: 'bank_connection.revoked',
-    payload: { connectionId, bankName: released.bank_name, userId: ctx.userId, companyId: ctx.companyId },
-  })
+  const ended = { connectionId, bankName: released.bank_name, userId: ctx.userId, companyId: ctx.companyId }
+  await emitQuietly(ctx, supersededById
+    ? { type: 'bank_connection.superseded', payload: { ...ended, supersededById } }
+    : { type: 'bank_connection.revoked', payload: ended })
   return { ok: true, data: { connection_id: connectionId } }
 }
 
