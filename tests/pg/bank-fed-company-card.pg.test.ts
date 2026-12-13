@@ -17,15 +17,18 @@
  *     when the mirror names the row it keeps;
  *   - cash_accounts_card_admin_only: a member's session can neither save a
  *     synced account onto a card ledger or back, nor move a synced card onto
- *     another liability account, nor write a bank-connected card into
- *     cash_accounts directly, nor bind a card no connection holds; an
- *     owner's can, and a member's re-save that leaves a card where it is
- *     still goes through;
+ *     another liability account, nor, directly, write a bank-connected card
+ *     into cash_accounts, bind a card no connection holds, point a synced
+ *     card at another account, change its IBAN, delete it or add a card
+ *     with an IBAN; an owner's can, and a member's re-save that leaves a
+ *     card where it is still goes through;
  *   - promote_psd2_cash_account: a member's save cannot put a synced account
  *     onto a row of the other kind another row keeps (a card read from
  *     statement files, a bank account kept by hand), nor a synced card onto
- *     another card's row; a member's save on a connection that reads the
- *     account anew still carries its card over by the IBAN.
+ *     another card's row, nor a released card's account onto a bank row; a
+ *     member's save on a connection that reads the account anew still
+ *     carries its card over, or binds a card a disconnect released, by the
+ *     IBAN.
  */
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
@@ -307,6 +310,32 @@ describe('cash_accounts_card_admin_only', () => {
     })
   })
 
+  it('refuses a member who points a synced card at another account, changes its IBAN, deletes it or adds a card with an IBAN, directly', async () => {
+    await save(at('1930', '2899'))
+    const card = await row(accounts[1].uid)
+    for (const write of [
+      ["UPDATE cash_accounts SET external_uid='card-feed-bank' WHERE id=$1", [card.id]],
+      ['UPDATE cash_accounts SET iban=$2 WHERE id=$1', [card.id, IBAN_BANK]],
+      ['DELETE FROM cash_accounts WHERE id=$1', [card.id]],
+      [`INSERT INTO cash_accounts(company_id,ledger_account,currency,kind,iban,source) VALUES($1,'2890','SEK','card',$2,'manual')`, [owner.companyId, IBAN_BANK]],
+    ] as const) {
+      await memberRefused(async () => {
+        await as(memberId)
+        await client.query(write[0], [...write[1]])
+      })
+    }
+  })
+
+  it('refuses a member who releases a synced card and then saves the account as a bank account', async () => {
+    await save(at('1930', '2899'))
+    const card = await row(accounts[1].uid)
+    await as(memberId)
+    // Releasing a row is every member's (a disconnect does it).
+    await client.query('UPDATE cash_accounts SET bank_connection_id=NULL, external_uid=NULL WHERE id=$1', [card.id])
+
+    await memberRefused(() => saveAs(memberId, at('1930', '1935')))
+  })
+
   it('refuses a member who moves a synced card onto another liability account, and lets the owner', async () => {
     await save(at('1930', '2899'))
     await liability('2890')
@@ -368,6 +397,16 @@ describe('cash_accounts_card_admin_only', () => {
     it('lets a member carry a synced card over by its IBAN', async () => {
       await save(at('1930', '2899'))
       const card = await row(accounts[1].uid)
+
+      expect((await renewAs(memberId, card.id)).status).toBe('active')
+
+      expect(await row(renewed.uid)).toMatchObject({ id: card.id, ledger_account: '2899', kind: 'card', bank_connection_id: renewal })
+    })
+
+    it('lets a member bind a card a disconnect released, by its IBAN', async () => {
+      await save(at('1930', '2899'))
+      const card = await row(accounts[1].uid)
+      await client.query('UPDATE cash_accounts SET bank_connection_id=NULL, external_uid=NULL WHERE id=$1', [card.id])
 
       expect((await renewAs(memberId, card.id)).status).toBe('active')
 
