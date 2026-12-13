@@ -34,11 +34,13 @@ import { PAYMENT_ATTEST_GATE } from '@/lib/composition/payment-attest-gate'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { roundOre } from '@/lib/money'
 import { earliestExecutionDateIso, executionDateFor } from '@/lib/payments/bank-days'
+import { needsPlusgiroAccount } from '@/lib/payments/nordea-giro'
 import { giroMessage, resolveSupplierPayee, type SupplierPayee } from '@/lib/payments/supplier-payee'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { createServiceClient } from '@/lib/supabase/server'
 import { loadDebtor } from './debtor'
 import { manualCounterAccountProblem, type ManualCounterAccountCandidate, type ManualCounterAccountProblem } from './manual-counter-account'
+import { plusgiroAccountRequired } from './payment-accounts'
 import { openPaymentsDoor } from './switched-on'
 import type { PaymentOrderRow } from './types'
 
@@ -172,6 +174,7 @@ export async function prepareManualPaymentOrder(
   // An account in another currency is not payable (not_sek): kronor only.
   const debtor = await loadDebtor(supabase, companyId, input.cashAccountId)
   if (!debtor.ok) return { ok: false, code: 'PAYMENT_ORDERS_ACCOUNT_NOT_PAYABLE', details: { reason: debtor.reason } }
+  if (needsPlusgiroAccount(payee.payee.type, debtor.debtor)) return plusgiroAccountRequired(supabase, companyId)
 
   // The bank takes a banking day from tomorrow on.
   const executionDate = executionDateFor(input.executionDate ?? earliestExecutionDateIso(input.today), input.today)

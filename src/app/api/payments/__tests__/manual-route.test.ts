@@ -20,6 +20,8 @@ vi.mock('@/lib/payments/orders/prepare-manual', async (importOriginal) => ({
   prepareManualPaymentOrder: prepare,
 }))
 
+import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { plusgiroAccountRequiredEn, plusgiroAccountRequiredSv } from '@/lib/payments/nordea-giro'
 import { POST } from '../orders/manual/route'
 
 const ACCOUNT = '33333333-3333-4333-8333-333333333333'
@@ -96,6 +98,23 @@ describe('POST /api/payments/orders/manual', () => {
     expect(status).toBe(400)
     expect(body.error.code).toBe('MANUAL_PAYMENT_COUNTER_ACCOUNT_INVALID')
     expect(body.error.message).toContain('Motkontot går inte att använda')
+  })
+
+  it('names the account Nordea takes the payment from, in the language of the screen', async () => {
+    const refusal = {
+      ok: false,
+      code: 'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED',
+      messageSv: plusgiroAccountRequiredSv('Plusgirokonto (1920)'),
+      messageEn: plusgiroAccountRequiredEn('Plusgirokonto (1920)'),
+      details: { suggested_cash_account_id: 'plusgiro' },
+    }
+    prepare.mockResolvedValue(refusal)
+    const { status, body } = await parseJsonResponse<ErrorBody>(await POST(post({ ...BODY, payee: { type: 'bankgiro', number: '5050-1055', name: 'Långivaren AB' } }), none))
+    expect(status).toBe(400)
+    expect(body.error).toMatchObject({ code: refusal.code, details: refusal.details })
+    // What the dialog shows of it: the sentence that names the account, not the code's general one.
+    expect(getErrorMessage(body, { locale: 'sv' })).toBe(refusal.messageSv)
+    expect(getErrorMessage(body, { locale: 'en' })).toBe(refusal.messageEn)
   })
 
   it('answers an account the company does not have, or cannot pay from, as not payable', async () => {

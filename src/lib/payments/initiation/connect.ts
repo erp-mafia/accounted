@@ -30,6 +30,7 @@ import { PAYMENTS_OPERATIONS, PAYMENTS_WRITE_OPERATIONS, type PaymentsOperation,
 import { CONNECTOR_UNREACHABLE_CODE, ConnectorCallError, callConnectorOperation } from '@/lib/connect/instance/connector-fetch'
 import { paymentsConnectorMode, type ConnectorUpstream } from '@/lib/connect/instance/upstreams'
 import { createLogger } from '@/lib/logger'
+import { NORDEA_PLUSGIRO_ACCOUNT_REQUIRED, saysPlusgiroAccountRequired } from '@/lib/payments/nordea-giro'
 import {
   PAYMENT_NOT_FOUND,
   PaymentProviderError,
@@ -55,11 +56,14 @@ const WRITE_OPERATIONS: ReadonlySet<PaymentsOperation> = new Set(PAYMENTS_WRITE_
  * ("FORMAT_ERROR: Invalid ocrRef; OCR_REF_INVALID: ..."); Connect relays the
  * first code as providerCode and every message as detail, "CODE: text"
  * joined by "; ". For a create the specific code wins, so the person is told
- * what to fix. Every other operation keeps FORMAT_ERROR: the signing restart
- * reads it (isStaleAuthorisationRefusal in orders/signing.ts).
+ * what to fix; so does the one reason that comes in words alone, Nordea's
+ * demand for a PlusGiro account (nordea-giro.ts). Every other operation keeps
+ * FORMAT_ERROR: the signing restart reads it (isStaleAuthorisationRefusal in
+ * orders/signing.ts).
  */
 export function refusalProviderCode(providerCode: string | null, detail: string | null, operation: PaymentsOperation): string | null {
   if (providerCode !== 'FORMAT_ERROR' || !detail || operation !== 'createPayment') return providerCode
+  if (saysPlusgiroAccountRequired(detail)) return NORDEA_PLUSGIRO_ACCOUNT_REQUIRED
   for (const part of detail.split(';')) {
     const code = /^\s*([A-Z][A-Z0-9_]{2,}):/.exec(part)?.[1]
     if (code && code !== providerCode) return code

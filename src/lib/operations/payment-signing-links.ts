@@ -50,6 +50,7 @@ export const paymentSigningLinksCreate = defineOperation({
       'PAYMENT_SECOND_SIGNATURE_IN_ONLINE_BANK: the bank takes the second signature in its online bank; nothing to sign on a page.',
       'PAYMENT_SIGNING_LINK_ALREADY_OPEN: another open link covers an order (details.signing_link_ids); it is cancelled on the Betalningar page.',
       'PAYMENT_ORDERS_MIXED_ACCOUNTS / PAYMENT_ORDERS_MIXED_CURRENCY: one link is one signing, from one account in one currency.',
+      'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED: the payments in details.payment_order_ids leave from an account Nordea takes no bankgiro or plusgiro payment from; cancel them and prepare them again from details.suggested_cash_account_id.',
     ],
     example: {
       request: { payment_order_ids: ['7c2e…'], recipient_email: 'anna@example.se', note: 'Leverantörsbetalningar för oktober.' },
@@ -93,6 +94,7 @@ export const paymentSigningLinksCreate = defineOperation({
     'PAYMENT_SECOND_SIGNATURE_IN_ONLINE_BANK',
     'PAYMENT_ORDERS_MIXED_ACCOUNTS',
     'PAYMENT_ORDERS_MIXED_CURRENCY',
+    'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED',
     'PAYMENT_SIGNING_LINK_ALREADY_OPEN',
     'FORBIDDEN',
   ],
