@@ -852,6 +852,9 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     'POST /api/supplier-invoices/:id/bank-entered': PAYMENTS,
     'PUT /api/supplier-invoices/attest-policy': SETTINGS,
     '/api/payments': PAYMENTS,
+    // Släpp on an executed utlägg payment lets its claims be paid again:
+    // requireAdmin today, and release_expense_payout_claims asks again.
+    'POST /api/payments/orders/:id/release-claims': SETTINGS_LEDGER,
 
     // ── Payroll ────────────────────────────────────────────────────────
     '/api/salary': PAYROLL,

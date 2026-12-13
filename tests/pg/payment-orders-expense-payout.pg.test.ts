@@ -239,8 +239,8 @@ describe('create_expense_payout_payment_order', () => {
     const again = await create(s, [a], { key })
     expect(again).toMatchObject({ ok: true, order: { id: first.order!.id } })
     // The key names one payment: other claims or another message under it are refused, and the first stands.
-    const b = await insertClaim(s, 50, { employeeId: s.annaId })
-    expect(await create(s, [a, b], { key })).toMatchObject({ ok: false, code: 'idempotency_mismatch', details: { payment_order_id: first.order!.id } })
+    const extra = await insertClaim(s, 50, { employeeId: s.annaId })
+    expect(await create(s, [a, extra], { key })).toMatchObject({ ok: false, code: 'idempotency_mismatch', details: { payment_order_id: first.order!.id } })
     expect(await create(s, [a], { key, reference: 'Resa' })).toMatchObject({ ok: false, code: 'idempotency_mismatch' })
 
     await moveOrder(first.order!.id as string, 'executed')
