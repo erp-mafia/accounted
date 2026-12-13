@@ -2,7 +2,7 @@
 
 import { Fragment, useState, useEffect, useCallback, useId, useRef, useSyncExternalStore, type ComponentProps, type ComponentType } from 'react'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
-import { isInboxProposal } from '@/lib/pending-operations/inbox-proposal-actor'
+import { isInboxMailProposal, isInboxProposal } from '@/lib/pending-operations/inbox-proposal-actor'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
@@ -208,6 +208,7 @@ const FIXABLE_REFUSAL_COPY: Record<string, { note: string; link: string; noteInT
   INVOICE_SEND_PAYMENT_ACCOUNT_MISSING: { note: 'refusal_fix_payment_details', link: 'refusal_fix_invoicing_link' },
   INVOICE_SEND_VAT_NUMBER_MISSING: { note: 'refusal_fix_vat_number', link: 'refusal_fix_tax_link' },
   SIE_IMPORT_UNFINISHED: { note: 'refusal_fix_sie_import', link: 'refusal_fix_sie_import_link', noteInToast: true },
+  SIE_IMPORT_PERIOD_LOCKED: { note: 'refusal_fix_sie_locked', link: 'refusal_fix_bookkeeping_link' },
   CASH_ACCOUNT_DISABLED_PAYEE: { note: 'refusal_fix_disabled_payee', link: 'refusal_fix_bookkeeping_link' },
   ARSREDOVISNING_FILING_PERSONNUMMER_MISSING: { note: 'refusal_fix_filing_personnummer', link: 'refusal_fix_security_link', noteInToast: true },
   ARSREDOVISNING_FILING_NOT_CERTIFICATE_SIGNER: { note: 'refusal_fix_filing_signer', link: 'refusal_fix_security_link' },
@@ -366,8 +367,10 @@ function originLabel(
     case 'cron':
       return t('origin_cron')
     // A suggestion a detector staged on its own (lib/suggestions), or the
-    // inbox's ready proposal from its reading of the document.
+    // inbox's ready proposal from its reading of the document or from a mailed
+    // SIE file.
     case 'system':
+      if (isInboxMailProposal(op)) return t('origin_inbox_mail')
       return isInboxProposal(op) ? t('origin_inbox_reading') : t('origin_system')
     default:
       return null

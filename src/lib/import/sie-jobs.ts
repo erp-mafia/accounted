@@ -432,7 +432,8 @@ export function validateSIEJobInput(content: string, parsed: ParsedSIEFile, mapp
       accounts_without_target_count: withoutTarget.length,
     }), 'SIE_IMPORT_UNMAPPED_ACCOUNTS')
   }
-  if (/^\s*#VER\b/m.test(content) && !parsed.vouchers.length) throw new SIEJobValidationError('Filens verifikationer kunde inte tolkas.')
+  // Blanks before the record, not line breaks: \s would take quadratic time on a file of empty lines.
+  if (/^[^\S\r\n]*#VER\b/m.test(content) && !parsed.vouchers.length) throw new SIEJobValidationError('Filens verifikationer kunde inte tolkas.')
 }
 
 export function voucherDate(voucher: SIEVoucher): string {

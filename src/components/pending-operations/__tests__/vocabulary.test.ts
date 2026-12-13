@@ -43,6 +43,13 @@ const svPending = sv.pending as unknown as Record<string, string>
 /** The Swedish sentence of a type's own key. */
 const svWarning = (type: string) => svPending[SINGLE_ACTION_WARNING_KEYS[type]]
 
+describe('singleActionWarning: an SIE import', () => {
+  it.each(['append', 'append_if_imported'])('says that %s only adds verifikat: no fiscal year and no ingående balans', (onExistingYear) => {
+    expect(singleActionWarning('import_sie', { on_existing_year: onExistingYear }, tSv)).toBe(svPending.warning_import_sie_append)
+    expect(singleActionWarning('import_sie', {}, tSv)).toBe(svPending.warning_import_sie)
+  })
+})
+
 describe('singleActionWarning: rules for automatic booking', () => {
   it("says what a supplier's rule lets through, and keeps the bank-line sentence for a bank-line rule", () => {
     const supplier = singleActionWarning('create_grant', { operation_type: 'create_supplier_invoice_from_inbox', supplier_id: 's-1' }, tSv)

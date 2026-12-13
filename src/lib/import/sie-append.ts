@@ -135,7 +135,8 @@ const PREVIEW_IMPORT_ID = '00000000-0000-0000-0000-000000000000'
 const PLAN_REQUEST_BYTES = 900_000
 const PLAN_REQUEST_ENTRIES = 1_000
 
-function named(refs: string[]): string {
+/** The first ten refs of a refusal, and how many more there are. */
+export function namedRefs(refs: string[]): string {
   const shown = refs.slice(0, NAMED_LIMIT).join(', ')
   return refs.length > NAMED_LIMIT ? `${shown} och ${refs.length - NAMED_LIMIT} till` : shown
 }
@@ -246,7 +247,7 @@ export function appendConflictRefusal(conflicts: SIEAppendGroupResult['conflicts
   return {
     code: 'SIE_IMPORT_APPEND_CONFLICT',
     message: `${conflicts.length} av filens verifikationer har samma nummer som bokförda verifikationer men annat innehåll: ` +
-      `${named(conflicts.map(c => c.voucher && c.voucher !== c.sourceId ? `${c.sourceId} (bokförd som ${c.voucher})` : c.sourceId))}. ` +
+      `${namedRefs(conflicts.map(c => c.voucher && c.voucher !== c.sourceId ? `${c.sourceId} (bokförd som ${c.voucher})` : c.sourceId))}. ` +
       'En påfyllnad lägger bara till nya verifikationer och ändrar aldrig bokförda. Är filen den rätta: ersätt räkenskapsårets import i stället.',
     details: { conflicts: conflicts.slice(0, 200) },
   }
@@ -258,8 +259,8 @@ export function appendInvalidRefusal(invalid: SIEAppendGroupResult['invalid']): 
   return {
     code: 'SIE_IMPORT_APPEND_INVALID_VOUCHERS',
     message: [
-      unbalanced.length ? `${unbalanced.length} nya verifikationer balanserar inte på öret: ${named(unbalanced)}.` : '',
-      unmapped.length ? `${unmapped.length} nya verifikationer har konton utan mappning: ${named(unmapped)}.` : '',
+      unbalanced.length ? `${unbalanced.length} nya verifikationer balanserar inte på öret: ${namedRefs(unbalanced)}.` : '',
+      unmapped.length ? `${unmapped.length} nya verifikationer har konton utan mappning: ${namedRefs(unmapped)}.` : '',
       'En påfyllnad bokför verifikationerna exakt som i källsystemet. Rätta dem där eller mappa kontona, och försök igen.',
     ].filter(Boolean).join(' '),
     details: { vouchers: invalid.slice(0, 200) },
@@ -280,13 +281,13 @@ function openingBalanceRefusal(differences: OpeningBalanceDifference[]): SIEAppe
   const accounts = differences.map(d => `${d.account} (filen ${d.file}, bokfört ${d.books})`)
   return {
     code: 'SIE_IMPORT_APPEND_OPENING_BALANCE_DIFFERS',
-    message: `Filens ingående balans skiljer sig från räkenskapsårets bokförda på ${differences.length} konton: ${named(accounts)}. ` +
+    message: `Filens ingående balans skiljer sig från räkenskapsårets bokförda på ${differences.length} konton: ${namedRefs(accounts)}. ` +
       'En påfyllnad kan inte ändra ingående balansen. Är filen den rätta: rätta ingående balansen eller ersätt räkenskapsårets import.',
     details: { differences: differences.slice(0, 200) },
   }
 }
 
-function lockDateRefusal(lockedThrough: string, first: string): SIEAppendRefusal {
+export function lockDateRefusal(lockedThrough: string, first: string): SIEAppendRefusal {
   return {
     code: 'SIE_IMPORT_PERIOD_LOCKED',
     message: `Bokföringen är låst t.o.m. ${lockedThrough}, och filens första nya verifikation är daterad ${first}. ` +
@@ -523,7 +524,7 @@ async function appendWarnings(
     if (error) throw new Error(error.message)
     const nextYear = next as { name: string; opening_balance_entry_id: string | null } | null
     if (nextYear?.opening_balance_entry_id) {
-      warnings.push(`${yearEnd.length} av de nya verifikationerna är bokslutsverifikationer (${named(yearEnd.map(v => v.sourceId))}). ` +
+      warnings.push(`${yearEnd.length} av de nya verifikationerna är bokslutsverifikationer (${namedRefs(yearEnd.map(v => v.sourceId))}). ` +
         `Räkenskapsåret ${nextYear.name} har redan en bokförd ingående balans, som inte längre stämmer med årets utgående ` +
         `balans när de är tillagda. Rätta den ingående balansen för ${nextYear.name} efteråt (med följdändring till senare år).`)
     }

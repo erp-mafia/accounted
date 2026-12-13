@@ -181,6 +181,8 @@ import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
 import { sendInvoiceToDigitalMailbox } from '@/lib/invoices/digital-mailbox-send'
 import { createDimensionValue } from '@/lib/dimensions/registry-service'
 import { SIEJobDatabaseError, SIEJobValidationError, submitSIEJob } from '@/lib/import/sie-jobs'
+import { mailedSIEFileOf, mailedSIETopsUp } from '@/lib/import/sie-mail-proposal'
+import { kickSIEWorker } from '@/lib/operations/imports'
 import { userFacingCode } from '@/lib/errors/user-facing'
 import type { AccountMapping } from '@/lib/import/types'
 import {
@@ -5126,7 +5128,11 @@ async function commitImportSie(
   companyId: string,
   params: Record<string, unknown>
 ): Promise<ExecutorResult> {
-  const fileContent = params.file_content as string
+  // A file that came in a mail (lib/import/sie-mail-proposal.ts): its bytes
+  // are what the import archives, and whether it tops up the year's import or
+  // is its first is read now, below.
+  const mailed = mailedSIEFileOf(params)
+  const fileContent = mailed?.content ?? (params.file_content as string)
   const filename = params.filename as string
   const mappings = params.mappings as AccountMapping[] | undefined
   // An absent flag takes the job's default (import everything), the same
@@ -5158,7 +5164,7 @@ async function commitImportSie(
   const onlyUsedAccounts = params.only_used_accounts === true
   // Append the file's new vouchers to the year's import (issue #108): only
   // the literal value; the job plans again and refuses what changed since.
-  const append = params.on_existing_year === 'append'
+  let append = params.on_existing_year === 'append'
   const includePossibleDuplicates = params.include_possible_duplicates === true
   // The append's series map as staged (crm#1751); submitSIEJob checks its
   // shape with the schema the staging tool read it by.
@@ -5168,15 +5174,18 @@ async function commitImportSie(
     return { error: 'file_content, filename, and mappings are required', status: 400 }
   }
 
-  // Only an MCP tool stages import_sie: the agent sent the file, the person approved it.
+  // An MCP tool or a mail to the inbox stages import_sie: an agent or a mail
+  // brought the file, the person approved it.
+  const door = mailed ? 'email' : 'mcp'
   let job: Awaited<ReturnType<typeof submitSIEJob>>
   try {
+    if (mailed) append = await mailedSIETopsUp(supabase, companyId, fileContent)
     job = await submitSIEJob(supabase,companyId,userId,fileContent,mappings,{
       filename,createFiscalPeriod,importOpeningBalances,importTransactions,voucherSeries,openingBalanceSeries,updateAccountNames,
       confirmOrgNumberMismatch,...(onlyUsedAccounts ? { onlyUsedAccounts } : {}),
       ...(append ? { onExistingPeriod: 'append' as const, ...(includePossibleDuplicates ? { includePossibleDuplicates } : {}),
         ...(seriesMap ? { seriesMap } : {}) } : {}),
-    },undefined,'sie_file',{source:'sie',via:'mcp',fetchedBy:{type:'user',user_id:userId,label:'mcp-approval'}})
+    },mailed?.original,'sie_file',{source:'sie',via:door,fetchedBy:{type:'user',user_id:userId,label:`${door}-approval`}})
   } catch (err) {
     // A refusal the job RPC raised rolled back: nothing started. It answers
     // with its code, the reader's sentence and the registry's remediation,
@@ -5198,6 +5207,10 @@ async function commitImportSie(
     }
     throw err
   }
+  // Run it right after the answer, as the import page does: the next day's
+  // file waiting for approval is refused until this import is done, and the
+  // worker cron alone would leave that to its next minute.
+  if (mailed) kickSIEWorker(job.id)
   // The approval commits submission. The durable execution has its own status.
   return {data:{import_id:job.id,operation_id:job.id,state:job.job_state,accepted:true,
     status_tool:'gnubok_sie_import_status',fiscal_period_id:job.fiscal_period_id}}

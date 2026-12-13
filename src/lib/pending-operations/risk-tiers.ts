@@ -20,6 +20,7 @@
  */
 
 import { WEB_ONLY_CASE_ACTIONS } from '@/lib/collections/stages'
+import { APPEND_IF_IMPORTED } from './inbox-proposal-actor'
 
 export type RiskLevel = 'low' | 'medium' | 'high'
 
@@ -916,7 +917,7 @@ function paramEscalatedRisk(
  * tool refuses them and commitPendingOperation refuses every commit that is
  * not a web user's own approval. Depends on the params for case actions:
  * pausing or withdrawing a case is agent-approvable, approving the next step
- * is not.
+ * is not; and for an SIE import, where only a mailed file is web-only.
  */
 export const WEB_ONLY_APPROVAL_TYPES: ReadonlySet<string> = new Set([
   'open_collection_case',
@@ -961,6 +962,10 @@ export function requiresWebApproval(operationType: string, params?: Record<strin
     // Unknown or missing action: fail safe, a person approves.
     return typeof action !== 'string' || (WEB_ONLY_CASE_ACTIONS as ReadonlySet<string>).has(action)
   }
+  // An SIE file someone mailed to the inbox (lib/import/sie-mail-proposal.ts):
+  // a stranger may have written it, its texts included, so no agent that
+  // reads them approves it. An import an agent staged itself is as before.
+  if (operationType === 'import_sie') return params?.on_existing_year === APPEND_IF_IMPORTED
   return false
 }
 

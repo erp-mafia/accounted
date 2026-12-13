@@ -54,7 +54,7 @@ registerEndpoint({
   useWhen:
     'Your attest or approval flow (or the person it asked) has decided yes on an operation that was staged with `?stage=true` or by an agent.',
   doNotUseFor:
-    'Attesting a supplier invoice under the attest policy (POST /supplier-invoices/{id}/approve). Operations only a person may approve in the app (collections): those answer 403 COLLECTION_ATTESTATION_WEB_ONLY; a rule for automatic booking (create_grant) answers 403 GRANT_NEEDS_PERSON.',
+    'Attesting a supplier invoice under the attest policy (POST /supplier-invoices/{id}/approve). Operations only a person may approve in the app (collections, and an SIE file that came in a mail to the inbox): those answer 403 COLLECTION_ATTESTATION_WEB_ONLY; a rule for automatic booking (create_grant) answers 403 GRANT_NEEDS_PERSON.',
   pitfalls: [
     'Idempotency-Key is mandatory; a retry with the same key and body replays the first answer.',
     'risk_level high without confirmed=true answers 400 PENDING_OPERATION_CONFIRMATION_REQUIRED and commits nothing.',

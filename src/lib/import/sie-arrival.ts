@@ -28,7 +28,7 @@ export interface SIEArrivalDoor {
   source: 'sie' | 'migration'
   fetchedBy: ArrivalActor
   /** The surface that handed the file over. */
-  via: 'app' | 'partner_api' | 'mcp' | 'provider_migration'
+  via: 'app' | 'partner_api' | 'mcp' | 'provider_migration' | 'email'
 }
 
 /** What submitSIEJob archived as the import's original. */

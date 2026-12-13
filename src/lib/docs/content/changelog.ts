@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Inbox mail: an SIE file becomes a proposal (2026-12)
+
+- **New outcome \`proposed\` on \`GET /inbox-items/inbound-mail\`** (2026-12-13): an SIE file mailed to the company's inbox address (a cash register, a card provider or a payroll system that mails its vouchers) used to be \`rejected\` as an unsupported type. It is now staged as an \`import_sie\` proposal, and nothing is booked until a person approves it in the app: anyone can mail to the address, so \`POST /pending-operations/{id}/approve\` answers \`403 COLLECTION_ATTESTATION_WEB_ONLY\` for it and leaves it pending, and the MCP approve tools refuse it too. The attachment carries \`pending_operation_id\` and files no inbox item; a copy of a file that already waits is a \`duplicate\` with the waiting proposal's id. A file the import would not take (a locked year, another organisation number, an unbalanced voucher), one over 256 kB or 200 vouchers, and one past 60 waiting files is \`rejected\` with reason \`sie_refused\`, and its error row says why. Also in the MCP tool \`gnubok_list_inbound_mail\`. Additive; the API version date is unchanged.
+
 ### Webhooks: catching up across companies (2026-12)
 
 - **Docs fix: \`GET /api/events\` reads one company per key** (2026-12-12): the webhooks guide and the \`POST /webhooks\` reference said that a receiver that missed deliveries catches up from \`GET /api/events\`. The feed reads only the key's default company and takes no company parameter, so a key that reaches several companies cannot catch up on the others there, and it is not part of \`/api/v1\` or its OpenAPI document. Across several companies, catch up through each webhook's delivery log: \`GET /webhooks/{id}/deliveries\` lists what was queued and \`POST /webhook-deliveries/{id}/retry\` sends a dead delivery again ([event feed](/docs/api/webhooks#catching-up-the-event-feed)). Nothing on the wire changed.

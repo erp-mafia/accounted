@@ -322,6 +322,11 @@ export function singleActionWarning(
   if (operationType === 'convert_invoice' && (params?.percent !== undefined || params?.amount !== undefined)) {
     return t('warning_convert_invoice_partial')
   }
+  // An import into an existing year (a top-up, or a file mailed to the inbox)
+  // adds verifikat only: no fiscal year and no ingående balans.
+  if (operationType === 'import_sie' && params?.on_existing_year) {
+    return t('warning_import_sie_append')
+  }
   const ledger = registerBookedLedgerOf(operationType, params)
   if (ledger) return t(REGISTER_BOOKED_SENTENCE_KEYS[ledger])
   // Payslips to a Kivra or Billo mailbox: the email link only for whoever it does not reach.

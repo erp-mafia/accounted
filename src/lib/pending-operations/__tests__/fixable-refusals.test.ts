@@ -21,6 +21,8 @@ describe('fixable refusals', () => {
     // waits, and the link opens the import history.
     expect(fixableRefusalFor('import_sie', 'SIE_IMPORT_UNFINISHED')?.fixHref).toBe('/import?history=sie')
     expect(fixableRefusalFor('create_voucher', 'SIE_IMPORT_UNFINISHED')).toBeNull()
+    // Locked books: refused before the file is archived or a job is queued.
+    expect(fixableRefusalFor('import_sie', 'SIE_IMPORT_PERIOD_LOCKED')?.fixHref).toBe('/settings/bookkeeping')
     // A staged bank row on a turned-off invoice payee: refused before the
     // account or the row is written, and an owner or admin turns it on in the
     // bookkeeping settings.
