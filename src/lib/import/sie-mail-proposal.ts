@@ -76,8 +76,17 @@ const log = createLogger('import/sie-mail-proposal')
  * waiting one, and anyone can mail to the address. A day of cash sales is a
  * few kB; a whole year's export goes through the import page.
  */
-export const MAILED_SIE_MAX_BYTES = 256 * 1024
+export const MAILED_SIE_MAX_BYTES = 128 * 1024
 export const MAILED_SIE_MAX_WAITING = 60
+
+/**
+ * The most a proposal may show, as stored JSON. Every list of proposals
+ * carries what each one shows, at most a hundred in one answer, and the
+ * platform sends no answer over 4.5 MB: past this, a hundred mailed files,
+ * waiting or decided, would leave the approval page empty. Some 80 verifikat
+ * of three rows fit.
+ */
+export const MAILED_SIE_MAX_SHOWN_BYTES = 40_000
 
 /** The most verifikat one proposal may hold: each is listed for the approver, so none is added unseen. */
 export const MAILED_SIE_MAX_VOUCHERS = 200
@@ -415,6 +424,29 @@ export async function proposeMailedSIEFile(
       ...(checked.appendPlan?.warnings ?? []),
     ]
 
+    const previewData = {
+      file_name: file.filename,
+      email_from: file.from?.slice(0, MAX_MAIL_TEXT) ?? null,
+      email_subject: file.subject?.slice(0, MAX_MAIL_TEXT) ?? null,
+      voucher_count: entries.length,
+      journal_entries: entries.map((entry) => ({
+        ...toEntryPreview({
+          entry_date: entry.date,
+          description: entry.description,
+          source_type: 'import',
+          lines: entry.lines.map((line) => ({ ...line, line_description: line.line_description ?? undefined })),
+        }),
+        // The same English sentence on every verifikat, which no card shows.
+        note: undefined,
+        voucher_series: entry.series,
+      })),
+      will: 'add the file\'s new vouchers to the fiscal year; no opening balance, no fiscal year and no account name is changed',
+    }
+    const complianceNote = notes.join(' ')
+    if (Buffer.byteLength(JSON.stringify({ previewData, complianceNote })) > MAILED_SIE_MAX_SHOWN_BYTES) {
+      throw new MailedSIERefusal(`Filen innehåller mer än vad som går att granska i ett förslag. Läs in den under ${IMPORT_PAGE}.`)
+    }
+
     const { row } = await insertStagedOperation(
       supabase,
       {
@@ -435,25 +467,10 @@ export async function proposeMailedSIEFile(
           file_sha256: sha256,
           mail,
         },
-        previewData: {
-          file_name: file.filename,
-          email_from: file.from?.slice(0, MAX_MAIL_TEXT) ?? null,
-          email_subject: file.subject?.slice(0, MAX_MAIL_TEXT) ?? null,
-          voucher_count: entries.length,
-          journal_entries: entries.map((entry) => ({
-            ...toEntryPreview({
-              entry_date: entry.date,
-              description: entry.description,
-              source_type: 'import',
-              lines: entry.lines.map((line) => ({ ...line, line_description: line.line_description ?? undefined })),
-            }),
-            voucher_series: entry.series,
-          })),
-          will: 'add the file\'s new vouchers to the fiscal year; no opening balance, no fiscal year and no account name is changed',
-        },
+        previewData,
         actor: { type: 'system', label: INBOX_MAIL_ACTOR_LABEL },
         dateForPeriodCheck: entries[0]?.date,
-        complianceNote: notes.join(' '),
+        complianceNote,
       },
       log,
     )

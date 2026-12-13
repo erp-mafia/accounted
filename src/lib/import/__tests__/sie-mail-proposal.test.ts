@@ -26,7 +26,7 @@ import { isInboxMailProposal } from '@/lib/pending-operations/inbox-proposal-act
 import type { SIEPreparedEntry } from '../sie-job-contract'
 import type { SIEAppendVerdict } from '../sie-append'
 import {
-  MAILED_SIE_MAX_BYTES, MAILED_SIE_MAX_VOUCHERS, MAILED_SIE_MAX_WAITING, mailedSIEFileOf, mailedSIETopsUp, proposeMailedSIEFile,
+  MAILED_SIE_MAX_BYTES, MAILED_SIE_MAX_SHOWN_BYTES, MAILED_SIE_MAX_VOUCHERS, MAILED_SIE_MAX_WAITING, mailedSIEFileOf, mailedSIETopsUp, proposeMailedSIEFile,
 } from '../sie-mail-proposal'
 
 const ACCOUNTS = ['1910', '1930', '2611', '3001', '6110']
@@ -170,10 +170,12 @@ describe('proposeMailedSIEFile: what it stages', () => {
     expect(staged().complianceNote).toContain('2 nummer som saknas i filen hålls tomma')
   })
 
-  it('lists every verifikat of the fullest file it takes', async () => {
-    const many = Array.from({ length: MAILED_SIE_MAX_VOUCHERS }, (_, i) => ver(String(i + 1), '20260310', `Köp ${i + 1}`, [['1910', '10.00'], ['3001', '-10.00']]))
-    await propose(books(), register(many))
-    expect((staged().previewData as { journal_entries: unknown[] }).journal_entries).toHaveLength(MAILED_SIE_MAX_VOUCHERS)
+  it('lists every verifikat of a full file, in what a page of proposals can carry', async () => {
+    const many = Array.from({ length: 80 }, (_, i) => ver(String(i + 1), '20260310', `Köp ${i + 1}`, [['1910', '12.50'], ['3001', '-10.00'], ['2611', '-2.50']]))
+    expect(await propose(books(), register(many))).toMatchObject({ outcome: 'proposed' })
+    const { previewData, complianceNote } = staged()
+    expect((previewData as { journal_entries: unknown[] }).journal_entries).toHaveLength(80)
+    expect(Buffer.byteLength(JSON.stringify({ previewData, complianceNote }))).toBeLessThanOrEqual(MAILED_SIE_MAX_SHOWN_BYTES)
   })
 
   it("cuts what the mail's sender chose to write in From and Subject", async () => {
@@ -245,6 +247,14 @@ describe('proposeMailedSIEFile: what it refuses, in Swedish', () => {
   it('a file with more verifikat than one approval can read', async () => {
     const many = Array.from({ length: MAILED_SIE_MAX_VOUCHERS + 1 }, (_, i) => ver(String(i + 1), '20260310', 'Köp', [['1910', '10.00'], ['3001', '-10.00']]))
     expect(await refusal(books(), register(many))).toContain(`Filen innehåller ${MAILED_SIE_MAX_VOUCHERS + 1} verifikationer`)
+  })
+
+  // Anyone can mail one: a page of such proposals would be more than the platform sends.
+  it('a file that shows more than a page of proposals can carry, in rows or in texts', async () => {
+    const rows = ver('1', '20260310', 'Dagskassa', Array.from({ length: 500 }, () => [['1910', '10.00'], ['3001', '-10.00']] as Array<[string, string]>).flat())
+    expect(await refusal(books(), register([rows]))).toContain('mer än vad som går att granska i ett förslag')
+    const text = ver('1', '20260310', 'x'.repeat(MAILED_SIE_MAX_SHOWN_BYTES), [['1910', '10.00'], ['3001', '-10.00']])
+    expect(await refusal(books({ holds: null }), register([text]))).toContain('mer än vad som går att granska i ett förslag')
   })
 
   it('a file past what a company may have waiting, counted over mailed files only', async () => {
