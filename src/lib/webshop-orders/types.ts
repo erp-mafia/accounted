@@ -75,6 +75,11 @@ export interface WebshopOrderUpsert {
    * platforms, stored as false.
    */
   ships_nothing?: boolean
+  /**
+   * Shopify: every line of the order needs shipping (goods only); a refund row
+   * takes its order's. Omitted by the other platforms, stored as false.
+   */
+  ships_everything?: boolean
   payment_method: string | null
   payment_method_title: string | null
   gateway_reference: string | null

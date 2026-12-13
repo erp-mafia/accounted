@@ -18,6 +18,7 @@ import {
   taxedCountryOf,
   usesRevenueTemplate,
   usesSwedishAccounts,
+  type RoutableOrder,
 } from '../country-routing'
 import type { WebshopCountryAccountRule } from '@/types'
 
@@ -238,15 +239,43 @@ describe('an order with nothing to ship (#88)', () => {
     const sweden: WebshopCountryAccountRule = { country: 'SE', vat_rate: null, mode: 'swedish', revenue_account: '3011' }
     expect(routeOrderBuckets(digital('SE'), [{ rate: 25, net: 100, tax: 25 }], [sweden]).buckets[0].rule).toBe(sweden)
   })
+})
 
-  it('reads services when nothing ships, goods when a line ships, and neither for a platform that does not say', () => {
-    expect(orderSupplyOf({ platform: 'shopify', ships_nothing: true })).toBe('services')
-    expect(orderSupplyOf({ platform: 'api', ships_nothing: true })).toBe('services')
-    expect(orderSupplyOf({ platform: 'shopify', ships_nothing: false })).toBe('goods')
-    expect(orderSupplyOf({ platform: 'api', ships_nothing: false })).toBe('goods')
-    // WooCommerce stores no ships_nothing: its order says neither.
-    expect(orderSupplyOf({ platform: 'woocommerce', ships_nothing: false })).toBeNull()
-    expect(orderSupplyOf({ platform: null })).toBeNull()
+describe('orderSupplyOf', () => {
+  const PLATFORMS = ['shopify', 'api', 'woocommerce', 'zettle', null]
+  const order = (platform: string | null, flags: Pick<RoutableOrder, 'ships_nothing' | 'ships_everything'> = {}): RoutableOrder => ({
+    platform,
+    customer_country: 'DE',
+    ...flags,
+  })
+
+  it('reads services when the store states that nothing ships, and goods when it states that every line does', () => {
+    expect(orderSupplyOf(order('shopify', { ships_nothing: true, ships_everything: false }))).toBe('services')
+    expect(orderSupplyOf(order('api', { ships_nothing: true }))).toBe('services')
+    expect(orderSupplyOf(order('shopify', { ships_nothing: false, ships_everything: true }))).toBe('goods')
+  })
+
+  it('reads neither, never goods, when the store did not state it', () => {
+    // ships_nothing is false on every one of these: a row stored before the
+    // column, an order that holds both, a line page cut short, an api order
+    // whose sender left it out, a WooCommerce order.
+    for (const platform of PLATFORMS) {
+      expect(orderSupplyOf(order(platform, { ships_nothing: false, ships_everything: false }))).toBeNull()
+      expect(orderSupplyOf(order(platform, { ships_nothing: false }))).toBeNull()
+      expect(orderSupplyOf(order(platform, { ships_nothing: null, ships_everything: null }))).toBeNull()
+      expect(orderSupplyOf(order(platform))).toBeNull()
+    }
+  })
+
+  it('reads services from ships_nothing alone: the account choice and the invoice draft ask only for that', () => {
+    for (const platform of PLATFORMS) {
+      for (const ships_nothing of [true, false, null, undefined]) {
+        for (const ships_everything of [true, false, null, undefined]) {
+          const supply = orderSupplyOf(order(platform, { ships_nothing, ships_everything }))
+          expect(supply === 'services').toBe(ships_nothing === true)
+        }
+      }
+    }
   })
 })
 

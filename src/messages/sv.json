@@ -1158,7 +1158,7 @@
     "transaction_sync_disabled_toast": "Ordersynk avaktiverad.",
     "transaction_sync_toggle_failed": "Kunde inte spara inställningen. Försök igen.",
     "backfill_title": "Hämta äldre ordrar",
-    "backfill_description": "Synken hämtar ordrar från och med dagen du kopplade butiken, så att ordrar du redan bokfört via banken inte kommer in igen. Behöver du ordrar längre tillbaka, välj ett startdatum. Ordrar som redan finns på Ordersidan hämtas inte på nytt. Shopify lämnar bara ut ordrar äldre än 60 dagar om appen har behörigheten read_all_orders.",
+    "backfill_description": "Synken hämtar ordrar från och med dagen du kopplade butiken, så att ordrar du redan bokfört via banken inte kommer in igen. Behöver du ordrar längre tillbaka, välj ett startdatum. Ordrar som redan finns på Ordersidan läggs inte till igen. Shopify lämnar bara ut ordrar äldre än 60 dagar om appen har behörigheten read_all_orders.",
     "backfill_done_title": "Äldre ordrar hämtade",
     "shipping_country_withheld": "Leveransland saknas: ge appen Protected customer data access med fältet Address i Shopify (kräver planen Grow eller högre)."
   },

@@ -26,9 +26,9 @@ function supplyText(supply: OssUnderlagRow['supply']): string {
  * GET /api/webshop-orders/oss-underlag/xlsx?year=2026&quarter=3
  *
  * The OSS underlag as a workbook: the declaration's figures per country,
- * goods or services, and rate, the corrections, the OSS verifikat it does not cover, the refunds it
- * took off the quarter, and the ECB rates used. Headers are Swedish, as
- * Skatteverket's form is.
+ * goods or services, and rate, the corrections, the OSS verifikat it does not
+ * cover, the refunds it took off the quarter, and the ECB rates used. Headers
+ * are Swedish, as Skatteverket's form is.
  */
 export const GET = withRouteContext('webshop_orders.oss_underlag.xlsx', async (request, { supabase, companyId, user, log, requestId }) => {
   const query = validateQuery(request, OssUnderlagQuerySchema)

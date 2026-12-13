@@ -63,9 +63,13 @@ function order(id: string, overrides: Partial<OssOrder> = {}): OssOrder {
     paid_date: '2026-08-15',
     order_date: '2026-08-15',
     ships_nothing: false,
+    ships_everything: true,
     ...overrides,
   }
 }
+
+/** A Shopify, api or WooCommerce order whose store did not say whether its lines ship. */
+const NOT_STATED: Partial<OssOrder> = { ships_nothing: false, ships_everything: false }
 
 /** The order's lines: 1000 net at 19 %, which make up its 1190 and 190. */
 const LINES_19 = [{ name: 'Vara', quantity: 1, total: 1000, total_tax: 190, vat_rate: 19 }]
@@ -173,11 +177,11 @@ describe('classifyOssBookings + finalizeOssUnderlag', () => {
     const result = underlag(input({
       entries: [entry('e1'), entry('e2'), entry('e3', { net: -500, vat: -95 })],
       orders: [
+        // Every line ships (every line's requiresShipping true).
         order('o1', { journal_entry_id: 'e1' }),
-        // Nothing on it ships (every line's requiresShipping false): a service or a digital product.
-        order('o2', { journal_entry_id: 'e2', ships_nothing: true }),
-        // A refund row carries its order's ships_nothing.
-        order('r2', { journal_entry_id: 'e3', row_type: 'refund', parent_order_id: 'o2', ships_nothing: true, vat_breakdown: [{ rate: 19, net: 500, tax: 95 }] }),
+        // Nothing on it ships: a service or a digital product.
+        order('o2', { journal_entry_id: 'e2', ships_nothing: true, ships_everything: false }),
+        order('r2', { journal_entry_id: 'e3', row_type: 'refund', parent_order_id: 'o2', ships_nothing: true, ships_everything: false, vat_breakdown: [{ rate: 19, net: 500, tax: 95 }] }),
       ],
     }))
 
@@ -188,21 +192,46 @@ describe('classifyOssBookings + finalizeOssUnderlag', () => {
     expect(result.warnings).toEqual([])
   })
 
-  it('states neither goods nor services for a WooCommerce order, and says so beside the rows', () => {
-    const result = underlag(input({
-      entries: [entry('e1'), entry('e2')],
-      orders: [
-        order('o1', { journal_entry_id: 'e1', platform: 'api' }),
-        order('o2', { journal_entry_id: 'e2', platform: 'woocommerce' }),
-      ],
-    }))
+  it('states neither for an order whose store did not say, never goods, and says so beside the rows', () => {
+    // ships_nothing false alone is no answer: a Shopify order stored before
+    // the column, or one that holds both goods and services, an api order
+    // whose sender left it out, a WooCommerce order.
+    for (const platform of ['shopify', 'api', 'woocommerce'] as const) {
+      const result = underlag(input({
+        entries: [entry('e1'), entry('e2')],
+        orders: [
+          order('o1', { journal_entry_id: 'e1' }),
+          order('o2', { journal_entry_id: 'e2', platform, ...NOT_STATED }),
+        ],
+      }))
 
-    expect(result.rows.map((row) => [row.supply, row.order_count, row.vat_sek])).toEqual([['goods', 1, 190], [null, 1, 190]])
-    expect(result.warnings.map((w) => w.code)).toEqual(['supply_not_stated'])
-    expect(result.warnings[0].message_sv).toContain('ML 22 kap. 37 §')
-    // The amounts are in the underlag: no gap, and no nil return.
-    expect(result.totals.vat_sek).toBe(380)
-    expect(result.nil_return).toBe(false)
+      expect(result.rows.map((row) => [row.supply, row.order_count, row.vat_sek])).toEqual([['goods', 1, 190], [null, 1, 190]])
+      expect(result.warnings.map((w) => w.code)).toEqual(['supply_not_stated'])
+      expect(result.warnings[0].message_sv).toContain('ML 22 kap. 37 §')
+      // The amounts are in the underlag: no gap, and no nil return.
+      expect(result.totals.vat_sek).toBe(380)
+      expect(result.nil_return).toBe(false)
+    }
+  })
+
+  it('puts a refund on its order\'s row also when the two rows were stored at different times and say different things', () => {
+    const refund = (parent: string, entryId: string, answer: Partial<OssOrder>) =>
+      order(`r-${parent}`, { journal_entry_id: entryId, row_type: 'refund', parent_order_id: parent, vat_breakdown: [{ rate: 19, net: 500, tax: 95 }], ...answer })
+
+    // The order was booked before its store's answer was read; its refund came after.
+    const unanswered = underlag(input({
+      entries: [entry('e1'), entry('e2', { net: -500, vat: -95 })],
+      orders: [order('o1', { journal_entry_id: 'e1', ...NOT_STATED }), refund('o1', 'e2', { ships_everything: true })],
+    }))
+    expect(unanswered.rows.map((row) => [row.supply, row.net_sek, row.vat_sek, row.order_count])).toEqual([[null, 500, 95, 2]])
+
+    // And the other way round: the order says goods, its refund row says nothing.
+    const answered = underlag(input({
+      entries: [entry('e1'), entry('e2', { net: -500, vat: -95 })],
+      orders: [order('o1', { journal_entry_id: 'e1' }), refund('o1', 'e2', NOT_STATED)],
+    }))
+    expect(answered.rows.map((row) => [row.supply, row.net_sek, row.vat_sek, row.order_count])).toEqual([['goods', 500, 95, 2]])
+    expect(answered.warnings).toEqual([])
   })
 
   it('makes a refund of an earlier quarter\'s sale a correction of that quarter, at that quarter\'s rate', () => {

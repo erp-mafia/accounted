@@ -93,17 +93,21 @@ export function servicesRevenueAccountOf(account: string): string {
 export type OrderSupply = 'goods' | 'services'
 
 /**
- * What an order sells, as its platform states it: services when nothing on
- * it ships (ships_nothing: Shopify reads every line's requiresShipping, an
- * api sender states it), goods when a line ships. Null for every other
- * platform: WooCommerce does not say per line whether it ships, so its
- * order states neither. The country rules book an order that sells services
- * on the services account (routeOrderBuckets), and the OSS underlag splits
- * its rows by the same answer.
+ * What an order sells, as its store states it: services when it says that
+ * nothing on the order ships (ships_nothing: Shopify flags every line, an api
+ * sender states it), goods when it says that every line does
+ * (ships_everything: Shopify). Null for every other order, never goods:
+ * ships_nothing is false both when something ships and when nobody knows (a
+ * row stored before the column, an api sender who left it out, WooCommerce,
+ * which does not say), and an order that holds both is neither one.
+ *
+ * Services is ships_nothing alone, which is all the country rules
+ * (routeOrderBuckets) and the invoice draft (orderInvoiceDeliveryCountry) ask
+ * for. The OSS underlag splits its rows by the whole answer.
  */
-export function orderSupplyOf(order: Pick<RoutableOrder, 'platform' | 'ships_nothing'>): OrderSupply | null {
+export function orderSupplyOf(order: Pick<RoutableOrder, 'ships_nothing' | 'ships_everything'>): OrderSupply | null {
   if (order.ships_nothing === true) return 'services'
-  return order.platform === 'shopify' || order.platform === 'api' ? 'goods' : null
+  return order.ships_everything === true ? 'goods' : null
 }
 
 /**
@@ -254,6 +258,8 @@ export interface RoutableOrder {
   customer_country_taxed?: boolean | null
   /** webshop_orders.ships_nothing: no line of the order needs shipping. */
   ships_nothing?: boolean | null
+  /** webshop_orders.ships_everything: every line does. No rule reads it, only orderSupplyOf. */
+  ships_everything?: boolean | null
 }
 
 /**

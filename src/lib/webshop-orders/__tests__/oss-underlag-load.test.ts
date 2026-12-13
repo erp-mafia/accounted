@@ -15,6 +15,12 @@ const inArg = (chain: Chain, column: string): unknown[] | undefined =>
 const likeArg = (chain: Chain, column: string): unknown =>
   chain.find((call) => call.method === 'like' && call.args[0] === column)?.args[1]
 
+/** The rows as the database answers them: only the columns the read asks for. */
+const selected = (chain: Chain, rows: Array<Record<string, unknown>>) => {
+  const columns = String(chain.find((call) => call.method === 'select')?.args[0]).split(', ')
+  return rows.map((row) => Object.fromEntries(columns.filter((column) => column in row).map((column) => [column, row[column]])))
+}
+
 const ORDER = {
   id: 'o1',
   platform: 'shopify',
@@ -33,6 +39,8 @@ const ORDER = {
   is_paid: true,
   paid_date: '2026-08-15',
   order_date: '2026-08-15',
+  ships_nothing: false,
+  ships_everything: true,
 }
 
 // A refund in Q3 of a sale booked in Q2.
@@ -86,7 +94,7 @@ function mockSupabase(
     webshop_store_settings: { data: [{ country_account_rules: rules }] },
     'rpc:get_entries_with_account_lines': entriesAnswer,
     webshop_orders: (chain: Chain) => {
-      if (inArg(chain, 'journal_entry_id')) return { data: [ORDER, REFUND] }
+      if (inArg(chain, 'journal_entry_id')) return { data: selected(chain, [ORDER, REFUND]) }
       if (inArg(chain, 'manually_booked_journal_entry_id')) return { data: [] }
       if (inArg(chain, 'id')) return { data: [{ id: 'o0', journal_entry_id: 'e0', manually_booked_journal_entry_id: null }] }
       // The quarter's rows to other EU countries: the paid read.
