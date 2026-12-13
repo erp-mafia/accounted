@@ -64,7 +64,7 @@ import {
   isDimensionRuleExemptSource,
   isDimensionValidationExemptSource,
 } from '@/lib/bookkeeping/dimension-rules'
-import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
+import { fetchEntryLines, withAllLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { buildStornoLines } from '@/lib/bookkeeping/line-side'
 import { hasMonthEndRevaluationShapeInYear, isMonthEndRevaluationHalf } from '@/lib/bookkeeping/month-end-revaluation-shape'
 import { backfillStandardBASAccounts } from '@/lib/bookkeeping/account-backfill'
@@ -3305,20 +3305,21 @@ export async function reverseEntry(
 ): Promise<JournalEntry> {
 
   // Fetch original entry with lines
-  const { data: original, error } = await supabase
+  const { data: found, error } = await supabase
     .from('journal_entries')
     .select('*, lines:journal_entry_lines(*)')
     .eq('id', entryId)
     .eq('company_id', companyId)
     .single()
 
-  if (error || !original) {
+  if (error || !found) {
     throw new JournalEntryNotFoundError()
   }
 
-  if (original.status !== 'posted') {
-    throw new CannotReverseNonPostedError(original.status)
+  if (found.status !== 'posted') {
+    throw new CannotReverseNonPostedError(found.status)
   }
+  const original = await withAllLines(supabase, found)
 
   // A storno entry must never itself be reversed: a storno-of-a-storno makes
   // the original verifikat's cancellation chain ambiguous (BFL 5 kap 5§). A

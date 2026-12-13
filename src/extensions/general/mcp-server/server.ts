@@ -316,7 +316,7 @@ import { CustomerRecordSchema, readCustomerRecord, toCustomerRecord } from '@/li
 import { yourReferenceForNewInvoice } from '@/lib/customers/invoice-reference'
 import { invoiceMarkingForNewInvoice } from '@/lib/customers/invoice-marking'
 import { SupplierRecordSchema, readSupplierRecord } from '@/lib/suppliers/supplier-record'
-import { fetchEntryLines, fetchLinesByEntryIds, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
+import { fetchEntryLines, fetchLinesByEntryIds, withAllLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { generateARLedger } from '@/lib/reports/ar-ledger'
 import {
   fetchInvoiceRegisterCoverage,
@@ -29751,30 +29751,33 @@ export const tools: McpTool[] = [
           project: string | null
         }> | null
       }
+      const originalLineColumns =
+        'account_number, debit_amount, credit_amount, line_description, currency, amount_in_currency, exchange_rate, tax_code, dimensions, cost_center, project'
       const { data, error: origErr } = await supabase
         .from('journal_entries')
         .select(
           'id, status, entry_date, description, voucher_number, voucher_series, fiscal_period_id, correction_of_id, reverses_id, source_type, source_id, ' +
-          'lines:journal_entry_lines(account_number, debit_amount, credit_amount, line_description, currency, amount_in_currency, exchange_rate, tax_code, dimensions, cost_center, project)'
+          `lines:journal_entry_lines(${originalLineColumns})`
         )
         .eq('id', entryId)
         .eq('company_id', companyId)
         .maybeSingle()
-      const original = data as OriginalRow | null
+      const found = data as OriginalRow | null
 
       if (origErr) {
         throw dbError(origErr, `Database error looking up journal entry ${entryId}`)
       }
-      if (!original) {
+      if (!found) {
         throw new Error(
           `Journal entry not found: id=${entryId}. ` +
           `If this UUID came from an earlier tool result, re-fetch via gnubok_query_journal: ` +
           `UUIDs are frequently hallucinated when reused across turns. You can also pass a voucher ref like "A-113".`
         )
       }
-      if (original.status !== 'posted') {
-        throw new Error(`Only posted entries can be corrected. Current status: ${original.status}.`)
+      if (found.status !== 'posted') {
+        throw new Error(`Only posted entries can be corrected. Current status: ${found.status}.`)
       }
+      const original = await withAllLines(supabase, found, originalLineColumns)
       // The storno lands on the original's date in the original's year, or,
       // when that date takes no write, in the first open, unlocked period
       // after it: the engine's own check (assertStornoTarget, which
@@ -30036,7 +30039,8 @@ export const tools: McpTool[] = [
         }
       }
 
-      const originalLines = original.lines || []
+      const originalLines =
+        (await withAllLines(supabase, original, 'account_number, debit_amount, credit_amount, line_description')).lines || []
       const reversedPreviewLines = originalLines.map((l) => ({
         account_number: l.account_number,
         debit_amount: Number(l.credit_amount),
