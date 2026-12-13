@@ -463,7 +463,7 @@ export async function listSupplierInvoiceAttestsDue(
 
     const { data: invoices, error } = await supabase
       .from('supplier_invoices')
-      .select('id, user_id, supplier_invoice_number, arrival_number, total, total_sek, exchange_rate, currency, due_date, is_credit_note, supplier:suppliers(name)')
+      .select('id, user_id, supplier_id, supplier_invoice_number, arrival_number, total, total_sek, exchange_rate, currency, due_date, is_credit_note, supplier:suppliers(name)')
       .eq('company_id', companyId)
       .in('status', ['registered', 'overdue'])
       .is('approved_at', null)
@@ -477,6 +477,7 @@ export async function listSupplierInvoiceAttestsDue(
     type Row = {
       id: string
       user_id: string
+      supplier_id: string
       supplier_invoice_number: string | null
       arrival_number: number
       total: number

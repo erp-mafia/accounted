@@ -4718,6 +4718,12 @@ const SUPPLIER_INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Projektet finns inte bland företagets projekt (dimension 6). Lägg upp det under Dimensioner först.',
     message_en: 'The project is not one of the company\'s projects (dimension 6). Add it under Dimensions first.',
   },
+  // Attest per supplier.
+  ATTEST_SUPPLIER_NOT_FOUND: {
+    httpStatus: 400,
+    message_sv: 'Leverantören finns inte bland företagets leverantörer.',
+    message_en: 'The supplier is not one of the company\'s suppliers.',
+  },
   ATTEST_SUBSTITUTE_NOT_MEMBER: {
     httpStatus: 400,
     message_sv: 'En ersättare måste vara medlem i företaget: ägare, administratör, medlem eller med läsbehörighet.',

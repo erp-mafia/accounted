@@ -236,7 +236,7 @@ async function loadMailCompany(
   for (const part of chunk(invoiceIds, IN_CHUNK)) {
     const { data: invoiceRows, error: invoiceError } = await service
       .from('supplier_invoices')
-      .select('id, user_id, status, approved_at, is_credit_note, currency, total, total_sek, exchange_rate, supplier_invoice_number, arrival_number, due_date, supplier:suppliers(name)')
+      .select('id, user_id, supplier_id, status, approved_at, is_credit_note, currency, total, total_sek, exchange_rate, supplier_invoice_number, arrival_number, due_date, supplier:suppliers(name)')
       .eq('company_id', companyId)
       .in('id', part)
     if (invoiceError) throw invoiceError

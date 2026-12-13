@@ -2,7 +2,8 @@
  * What the supplier invoice list says about the attest of each open invoice,
  * for a company the attest policy governs (companyAttestsSupplierInvoices):
  * who attested it and when ("Anna 3 nov."), who it waits for ("Väntar på
- * Anna"), that it is below the policy's threshold ("Under gränsen"), that the
+ * Anna"), that it is below the policy's threshold ("Under gränsen") or that
+ * the policy never asks attest for its supplier, that the
  * latest decision was a rejection, or that nobody can attest it under the
  * rules. A settled invoice and a credit note say nothing: attest is the gate
  * before payment, and the invoice page keeps the whole trail.
@@ -13,7 +14,7 @@
  */
 
 import { attestMailStanding, type AttestMailCompany } from './attest-mail-plan'
-import { invoiceNeedsAttest, latestRejection, type AttestInvoiceFacts } from './attest-policy'
+import { invoiceNeedsAttest, latestRejection, supplierAttestRule, type AttestInvoiceFacts } from './attest-policy'
 import { companyAttestsSupplierInvoices } from './lifecycle'
 import { SETTLED_SUPPLIER_INVOICE_STATUSES } from './stages'
 import type { ListAttest } from './list-attest-line'
@@ -38,7 +39,9 @@ export function listAttestOf(company: AttestMailCompany, invoice: ListAttestRow)
   if (!companyAttestsSupplierInvoices(company.accountingMethod, company.policy.enabled)) return null
   if (invoice.is_credit_note || SETTLED_SUPPLIER_INVOICE_STATUSES.has(invoice.status)) return null
   if (invoice.approved_at) return { kind: 'attested', by: invoice.approved_by ?? null, at: invoice.approved_at }
-  if (!invoiceNeedsAttest(company.policy, company.accountingMethod, invoice)) return { kind: 'below_threshold' }
+  if (!invoiceNeedsAttest(company.policy, company.accountingMethod, invoice)) {
+    return supplierAttestRule(company.policy, invoice.supplier_id) === 'never' ? { kind: 'supplier_never' } : { kind: 'below_threshold' }
+  }
   // The mail's standing reads no due date; the list's rows may lack one.
   const standing = attestMailStanding(company, { ...invoice, due_date: invoice.due_date ?? '' })
   if (standing.kind === 'waiting') return { kind: 'waiting', on: standing.attesters }

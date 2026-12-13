@@ -16,6 +16,8 @@ export type ListAttest =
   | { kind: 'rejected'; by: string | null }
   | { kind: 'blocked' }
   | { kind: 'below_threshold' }
+  /** The policy says never attest for the invoice's supplier, whatever the amount. */
+  | { kind: 'supplier_never' }
 
 /** What the row's status cell adds after its status, and whether it carries the attest mark. */
 export interface ListAttestLine {

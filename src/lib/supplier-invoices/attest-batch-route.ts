@@ -136,6 +136,7 @@ export interface AttestBatchPageData {
 type BatchInvoiceRow = {
   id: string
   user_id: string
+  supplier_id: string
   status: string
   approved_at: string | null
   is_credit_note: boolean | null
@@ -180,7 +181,7 @@ export async function describeAttestBatch(
       service
         .from('supplier_invoices')
         .select(
-          'id, user_id, status, approved_at, is_credit_note, currency, total, total_sek, exchange_rate, supplier_invoice_number, arrival_number, invoice_date, due_date, remaining_amount, document_id, supplier:suppliers(name)',
+          'id, user_id, supplier_id, status, approved_at, is_credit_note, currency, total, total_sek, exchange_rate, supplier_invoice_number, arrival_number, invoice_date, due_date, remaining_amount, document_id, supplier:suppliers(name)',
         )
         .eq('company_id', companyId)
         .in('id', ids),
