@@ -26,7 +26,15 @@
  * operation that could never commit is refused at staging, not at approval.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
+import {
+  countsAsFriskvard,
+  friskvardAfter,
+  friskvardSentences,
+  type FriskvardAllowance,
+  type FriskvardAllowanceAfter,
+} from '@/lib/expenses/friskvard-allowance'
+import { readFriskvardAllowance } from '@/lib/expenses/friskvard-allowance-read'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { decodeDefaultCursor, encodeDefaultCursor } from '@/lib/api/v1/pagination'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
@@ -286,6 +294,37 @@ async function checkUnderlag(ctx: OperationContext, input: RegisterExpenseClaimI
 }
 
 /**
+ * What an employee's utlägg on 7699 does to the year's friskvårdsbidrag
+ * (friskvard-allowance.ts). Null for any other claim, and for a year whose
+ * figures are not loaded. `unregisteredSek` is the part the register does not
+ * hold yet: the claim's amount before it is registered, 0 after. The claim is
+ * right whatever this reads, so a failed read is logged and stops neither the
+ * preview nor the answer of a posted claim.
+ */
+async function friskvardOf(
+  ctx: OperationContext,
+  claim: { employeeId: string | null; claimantName: string; expenseAccount: string; expenseDate: string },
+  unregisteredSek: number,
+): Promise<{ allowance: FriskvardAllowanceAfter; warnings: OperationWarning[] } | null> {
+  if (!claim.employeeId || !countsAsFriskvard(claim.expenseAccount, claim.employeeId)) return null
+  let registered: FriskvardAllowance | null
+  try {
+    registered = await readFriskvardAllowance(ctx.supabase, ctx.companyId, {
+      employeeId: claim.employeeId,
+      year: Number(claim.expenseDate.slice(0, 4)),
+    })
+  } catch (err) {
+    ctx.log.error('friskvård allowance not read for an expense claim', err as Error, { employee_id: claim.employeeId })
+    return null
+  }
+  if (!registered) return null
+  const allowance = friskvardAfter(registered, unregisteredSek)
+  if (!allowance.over_limit) return { allowance, warnings: [] }
+  const { sv, en } = friskvardSentences(allowance, claim.claimantName, claim.expenseDate)
+  return { allowance, warnings: [{ code: 'FRISKVARD_LIMIT_EXCEEDED', message_sv: sv, message_en: en }] }
+}
+
+/**
  * Register a claim and post its verifikat. On success answers the claim row
  * as stored (the dashboard reads it raw; the operation maps it).
  */
@@ -322,6 +361,16 @@ export async function createExpenseClaim(
       if (unresolvable.length > 0) {
         return { ok: false, code: 'ACCOUNTS_NOT_IN_CHART', error: new AccountsNotInChartError(unresolvable) }
       }
+      const friskvard = await friskvardOf(
+        ctx,
+        {
+          employeeId: plan.employeeId,
+          claimantName: plan.claimantName,
+          expenseAccount: input.expense_account,
+          expenseDate: input.expense_date,
+        },
+        plan.amountSek,
+      )
       return {
         ok: true,
         dryRun: true,
@@ -351,13 +400,26 @@ export async function createExpenseClaim(
             total_debit: totalDebit,
             total_credit: totalCredit,
           },
+          ...(friskvard ? { friskvard_allowance: friskvard.allowance } : {}),
+          ...(friskvard?.warnings.length ? { warnings: friskvard.warnings } : {}),
         },
       }
     }
 
     const result = await registerExpenseClaim(supabase, companyId, userId, input)
     if (!result.ok) return registerFailure(ctx, result)
-    return { ok: true, data: result.claim, created: true }
+    const { claim } = result
+    const friskvard = await friskvardOf(
+      ctx,
+      {
+        employeeId: claim.employee_id,
+        claimantName: claim.claimant_name,
+        expenseAccount: claim.expense_account,
+        expenseDate: claim.expense_date,
+      },
+      0,
+    )
+    return { ok: true, data: claim, created: true, ...(friskvard?.warnings.length ? { warnings: friskvard.warnings } : {}) }
   } catch (err) {
     if (err instanceof BookingReviewRequiredError) return { ok: false, code: 'BOOKING_REVIEW_REQUIRED' }
     ctx.log.error('failed to register expense claim', err as Error)

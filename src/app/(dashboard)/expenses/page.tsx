@@ -49,6 +49,7 @@ import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import InboxDocumentPicker, { type AvailableInboxDoc } from '@/components/bookkeeping/InboxDocumentPicker'
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
+import { FriskvardAllowanceNote } from '@/components/expenses/FriskvardAllowanceNote'
 import { useAccounts, useBookingTemplates, useCompanySettings, useEmployees } from '@/lib/reference-data/hooks'
 import type { BookingTemplateWithUsage } from '@/lib/reference-data/fetchers'
 import { TemplateForm } from '@/components/settings/TemplateForm'
@@ -62,6 +63,7 @@ import { useCapability, useCompanyOptional } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { formatAmountInput } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
+import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
 import { useToast } from '@/components/ui/use-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
@@ -2001,6 +2003,13 @@ export default function ExpenseClaimsPage() {
                 </tbody>
               </table>
               </div>
+              <FriskvardAllowanceNote
+                employeeId={claimant === OWNER_VALUE ? null : claimant}
+                employeeName={claimantDisplay}
+                expenseAccount={claimExpenseAccount(editorRows, expenseAccount)}
+                expenseDate={expenseDate}
+                amountSek={isLedgerCurrency(currency) ? parsedAmount : null}
+              />
               <p className="text-xs text-muted-foreground">
                 {t('preview_summary', {
                   name: claimantDisplay,
