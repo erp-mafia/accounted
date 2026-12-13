@@ -11,6 +11,14 @@
  * nothing to pay out, and the MCP book tool let a draft through without the
  * review step's "is it calculated at all" rule.
  *
+ * The move itself is approveRunAsChecked, for every door: the run becomes
+ * approved only while its roster is the one the rules were checked against.
+ * Every write to a calculation input clears the rows it reaches
+ * (invalidate-calculation.ts), and the move used to hold to the run's status
+ * alone, so a clear that landed between the check and the move went unseen
+ * and the run was approved with a row whose calculation had just been
+ * cleared.
+ *
  * The rules:
  *   - blocking: a roster row without a calculation (calculation_breakdown),
  *     and, for a run still in draft (the MCP walks skip the review step), a
@@ -44,9 +52,9 @@ import { snapshotRunVacationBalances } from '@/lib/salary/payslips/vacation-bala
 import { roundOre } from '@/lib/money'
 import { formatAmount } from '@/lib/utils'
 
-/** The roster columns validateRunForApproval reads. */
+/** The roster columns validateRunForApproval reads, and the id and updated_at the move holds to. */
 export const APPROVAL_ROSTER_SELECT =
-  'employee_id, calculation_breakdown, net_salary, tax_withheld, tax_withheld_override, employee:employees(first_name, last_name, clearing_number, bank_account_number, email, f_skatt_status)'
+  'id, updated_at, employee_id, calculation_breakdown, net_salary, tax_withheld, tax_withheld_override, employee:employees(first_name, last_name, clearing_number, bank_account_number, email, f_skatt_status)'
 
 export interface ApprovalEmployee {
   first_name: string
@@ -63,6 +71,12 @@ export interface ApprovalRosterRow extends EffectiveNetInput {
   employee: ApprovalEmployee | null
 }
 
+/** A roster row as the approval read it: what approveRunAsChecked holds the move to. */
+export interface CheckedRosterRow {
+  id: string
+  updated_at: string
+}
+
 export interface RunApprovalVerdict {
   /** Employees without a calculation, by name (employee id when nameless). */
   uncalculated: string[]
@@ -74,6 +88,7 @@ export interface RunApprovalVerdict {
 }
 
 const NOT_CALCULATED_SV = 'Lönekörningen är inte beräknad: beräkna den först.'
+const CHANGED_WHILE_APPROVED_SV = 'Lönekörningen ändrades medan den godkändes: granska den och godkänn igen.'
 
 function employeeName(row: ApprovalRosterRow): string {
   const emp = row.employee
@@ -154,9 +169,96 @@ export function validateRunForApproval(
   return verdict
 }
 
+/** The columns a door asked for ('*', or plain column names), from the run approve_salary_run returns whole. */
+function pickColumns(run: Record<string, unknown>, columns: string): Record<string, unknown> {
+  const names = columns.split(',').map((name) => name.trim()).filter(Boolean)
+  if (names.includes('*')) return run
+  return Object.fromEntries(names.map((name) => [name, run[name] ?? null]))
+}
+
+/** Why an approval did not approve, as every door phrases it. */
+export type ApprovalRefusal = {
+  ok: false
+  code: string
+  details?: Record<string, unknown>
+  dbError?: unknown
+  verdict?: RunApprovalVerdict
+}
+
 export type ApproveRunResult =
   | { ok: true; data: { run: Record<string, unknown> | null; warnings: string[]; verdict: RunApprovalVerdict } }
-  | { ok: false; code: string; details?: Record<string, unknown>; dbError?: unknown; verdict?: RunApprovalVerdict }
+  | ApprovalRefusal
+
+export interface ApproveRunAsCheckedArgs {
+  companyId: string
+  userId: string
+  salaryRunId: string
+  /** The status the check found the run in: draft or review. */
+  fromStatus: string
+  /** The run as the check read it (the review step's rule reads it again on a refusal). */
+  run: RunCalculationSource
+  /** The roster rows as the check read them. */
+  checked: readonly CheckedRosterRow[]
+}
+
+/**
+ * The move to approved, for every door: held to the roster as the approval
+ * checked it (approve_salary_run). The run moves only while it is still in
+ * `fromStatus` and every roster row is the one checked, at the updated_at it
+ * was read at, and calculated. A clear of the calculation that lands after
+ * the check, a calculation saved since, or a review override changed since
+ * moves updated_at (the sre_updated_at trigger), so the approval is refused
+ * instead of approving rows it never checked.
+ *
+ * Refusals: SALARY_RUN_APPROVE_NOT_REVIEW { reason: 'race' } (the run left
+ * `fromStatus`: another approval won, or it was sent back),
+ * SALARY_RUN_NOT_FOUND, and SALARY_APPROVE_BLOCKED with the verdict on the
+ * roster as it is now, led by the sentence that the run changed while it was
+ * approved, so the person sees which employee to calculate again.
+ */
+export async function approveRunAsChecked(
+  supabase: SupabaseClient,
+  args: ApproveRunAsCheckedArgs,
+  columns = '*',
+): Promise<{ ok: true; run: Record<string, unknown> } | ApprovalRefusal> {
+  const { companyId, salaryRunId, fromStatus } = args
+  const { data: approved, error } = await supabase
+    .rpc('approve_salary_run', {
+      p_company_id: companyId,
+      p_salary_run_id: salaryRunId,
+      p_from_status: fromStatus,
+      p_roster: args.checked.map(({ id, updated_at }) => ({ id, updated_at })),
+      p_approved_by: args.userId,
+    })
+    .maybeSingle()
+  if (error) return { ok: false, code: 'SALARY_RUN_APPROVE_FAILED', dbError: error }
+  if (approved) return { ok: true, run: pickColumns(approved as Record<string, unknown>, columns) }
+
+  // Nothing moved. Say why: the run's status, else its roster.
+  const { data: current, error: currentError } = await supabase
+    .from('salary_runs')
+    .select('status')
+    .eq('id', salaryRunId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (currentError) return { ok: false, code: 'SALARY_RUN_APPROVE_FAILED', dbError: currentError }
+  if (!current) return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
+  if ((current as { status: string }).status !== fromStatus) {
+    return { ok: false, code: 'SALARY_RUN_APPROVE_NOT_REVIEW', details: { reason: 'race' } }
+  }
+  const { data: roster, error: rosterError } = await supabase
+    .from('salary_run_employees')
+    .select(APPROVAL_ROSTER_SELECT)
+    .eq('salary_run_id', salaryRunId)
+    .eq('company_id', companyId)
+  if (rosterError) return { ok: false, code: 'SALARY_RUN_APPROVE_FAILED', dbError: rosterError }
+  const now = validateRunForApproval((roster ?? []) as unknown as ApprovalRosterRow[], args.run)
+  return {
+    ok: false,
+    code: 'SALARY_APPROVE_BLOCKED',
+    verdict: { ...now, blocking: [CHANGED_WHILE_APPROVED_SV, ...now.blocking] },
+  }
+}
 
 export interface ApproveRunArgs {
   companyId: string
@@ -174,9 +276,10 @@ export interface ApproveRunArgs {
  * answers without writing (run: null). `fromDraft` also takes a draft whose
  * calculation is current, as the book tool's walk does: the MCP calculate
  * tool leaves the run in draft, and the review step's own rule (a run never
- * calculated is refused) is then part of the verdict. The update is
- * optimistic-locked on the status read, so a concurrent approval answers
- * NOT_REVIEW instead of approving and emitting twice.
+ * calculated is refused) is then part of the verdict. The move is
+ * approveRunAsChecked: held to the status and the roster as checked, so a
+ * concurrent approval answers NOT_REVIEW instead of approving and emitting
+ * twice, and a roster changed since the check is refused, never approved.
  */
 export async function approveReviewedSalaryRun(
   supabase: SupabaseClient,
@@ -206,7 +309,8 @@ export async function approveReviewedSalaryRun(
     .eq('company_id', companyId)
   if (rosterError) return { ok: false, code: 'SALARY_RUN_APPROVE_FAILED', dbError: rosterError }
 
-  const verdict = validateRunForApproval((roster ?? []) as unknown as ApprovalRosterRow[], runRow)
+  const checked = (roster ?? []) as unknown as Array<ApprovalRosterRow & CheckedRosterRow>
+  const verdict = validateRunForApproval(checked, runRow)
   if (verdict.blocking.length > 0) {
     return { ok: false, code: 'SALARY_APPROVE_BLOCKED', verdict }
   }
@@ -219,16 +323,13 @@ export async function approveReviewedSalaryRun(
 
   if (options.dryRun) return { ok: true, data: { run: null, warnings, verdict } }
 
-  const { data: approved, error } = await supabase
-    .from('salary_runs')
-    .update({ status: 'approved', approved_by: userId, approved_at: new Date().toISOString() })
-    .eq('id', salaryRunId)
-    .eq('company_id', companyId)
-    .eq('status', status)
-    .select(options.columns ?? '*')
-    .maybeSingle()
-  if (error) return { ok: false, code: 'SALARY_RUN_APPROVE_FAILED', dbError: error }
-  if (!approved) return { ok: false, code: 'SALARY_RUN_APPROVE_NOT_REVIEW', details: { reason: 'race' } }
+  const moved = await approveRunAsChecked(
+    supabase,
+    { companyId, userId, salaryRunId, fromStatus: status, run: runRow, checked },
+    options.columns,
+  )
+  if (!moved.ok) return moved
+  const approved = moved.run
 
   // Approval is the first status from which lönebesked can be sent, so the
   // payslip's "Ackumulerat" snapshot is brought up to date here: a run
@@ -254,5 +355,5 @@ export async function approveReviewedSalaryRun(
     log.warn('salary_run.approved emit failed', { salaryRunId, message: err instanceof Error ? err.message : String(err) })
   }
 
-  return { ok: true, data: { run: approved as unknown as Record<string, unknown>, warnings, verdict } }
+  return { ok: true, data: { run: approved, warnings, verdict } }
 }
