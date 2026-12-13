@@ -116,6 +116,15 @@ describe('findLinkableOrderForDebit', () => {
     expect(match?.order.id).toBe('s1')
   })
 
+  it("never links an utlägg payment by its message alone: a transfer typed in the online bank may say 'Utlägg' too", () => {
+    const utlagg = salaryOrder('e1', { purpose: 'expense_payout', salary_run_id: null, reference: 'Utlägg', payee_name: 'Anna Exempel' })
+    const typedByHand = debitOfTransaction(salaryDebit('tx-1', { description: 'UTLÄGG', original_description: 'UTLÄGG' }))
+    expect(findLinkableOrderForDebit(typedByHand, [utlagg])).toBeNull()
+    // The payee or the bank's end-to-end id names it.
+    expect(findLinkableOrderForDebit({ ...typedByHand, description: 'UTLÄGG ANNA EXEMPEL' }, [utlagg])).toMatchObject({ basis: 'payee' })
+    expect(findLinkableOrderForDebit({ ...typedByHand, end_to_end_id: utlagg.end_to_end_id }, [utlagg])).toMatchObject({ basis: 'end_to_end_id' })
+  })
+
   it('does not guess between two salary payments of the same amount the message cannot tell apart, and lets the payee account decide', () => {
     const twins = [salaryOrder('s1'), salaryOrder('s2', { payee_clearing: '6000', payee_account: '123456789' })]
     expect(findLinkableOrderForDebit(debitOfTransaction(salaryDebit('tx-1')), twins)).toBeNull()

@@ -327,7 +327,7 @@ describe('an expense_payout order', () => {
            (company_id, user_id, purpose, employee_id, status, amount, currency, requested_execution_date, cash_account_id, debtor_snapshot,
             payee_type, payee_clearing, payee_account, payee_name, payee_source, payee_check, reference_type, reference, idempotency_key)
          SELECT company_id, user_id, purpose, employee_id, status, amount, currency, requested_execution_date, cash_account_id, debtor_snapshot,
-                payee_type, payee_clearing, payee_account, payee_name, 'manual', payee_check, reference_type, reference, 'copy'
+                payee_type, payee_clearing, payee_account, payee_name, 'invoice', payee_check, reference_type, reference, 'copy'
            FROM public.payment_orders WHERE id = $1`,
         [orderId],
       ),

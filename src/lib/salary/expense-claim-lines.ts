@@ -120,9 +120,12 @@ export async function addOpenExpenseClaimsToPayslip(
   const invalidated = await invalidateRunCalculation(supabase, args.companyId, { salaryRunEmployeeId: sre.data.id })
   if (invalidated) return invalidated
 
+  // In claim id order: salary_line_items_bank_payment_hold locks each claim
+  // as its line goes in, and create_expense_payout_payment_order locks them
+  // in that order too, so the two never wait on each other in a circle.
   const { data: created, error } = await supabase
     .from('salary_line_items')
-    .insert(rows)
+    .insert([...rows].sort((a, b) => (a.source_expense_claim_id < b.source_expense_claim_id ? -1 : a.source_expense_claim_id > b.source_expense_claim_id ? 1 : 0)))
     .select(LINE_COLUMNS)
   if (error) {
     if ((error as { code?: string }).code === '23505') {
