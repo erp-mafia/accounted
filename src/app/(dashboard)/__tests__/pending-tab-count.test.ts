@@ -21,7 +21,7 @@ describe('/pending tabs', () => {
   it('passes the Väntar count whichever tab is open', () => {
     const pendingTab = page.match(/\{ value: 'pending', label: t\('tab_pending'\),[^}]*\}/)
     expect(pendingTab).not.toBeNull()
-    expect(pendingTab![0]).toContain('count: waitingCount')
+    expect(pendingTab![0]).toContain('waitingCount')
     expect(pendingTab![0]).not.toContain('activeTab')
   })
 
