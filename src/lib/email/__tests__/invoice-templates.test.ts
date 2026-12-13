@@ -1163,6 +1163,27 @@ describe('plain invoice email (invoice_email_simple)', () => {
     expect(generateInvoiceEmailText(linked)).toContain('Betala online: https://pay.example.com/x?a=1&b="2"')
   })
 
+  it('never asks the customer of an Autogiro invoice to pay online', () => {
+    const debited = {
+      ...data,
+      invoice: makeInvoice({ ...invoice, autogiro_payer_number: '556677', payment_link_url: 'https://pay.example.com/x' }),
+    }
+    for (const email of [generateInvoiceEmailHtml(debited), generateInvoiceEmailText(debited)]) {
+      expect(email).not.toContain('Betala online')
+      expect(email).not.toContain('pay.example.com')
+    }
+  })
+
+  it('leaves out a sole trader\'s number when the company hides it from private customers', () => {
+    const soleTrader = { ...simple, entity_type: 'enskild_firma' as const, org_number: '900101-1234', vat_registered: false, vat_number: null }
+    const hidden = { ...data, company: makeCompanySettings({ ...soleTrader, invoice_show_org_number: false }) }
+    const shown = { ...data, company: makeCompanySettings({ ...soleTrader, invoice_show_org_number: true }) }
+    for (const generate of [generateInvoiceEmailHtml, generateInvoiceEmailText]) {
+      expect(generate(shown)).toContain('900101-1234')
+      expect(generate(hidden)).not.toContain('900101-1234')
+    }
+  })
+
   it('uses the text typed for this send, and escapes it', () => {
     const typed = { ...data, overrides: { body: 'Hej igen <b>du</b>\nRad 2' } }
     expect(generateInvoiceEmailHtml(typed)).toContain('Hej igen &lt;b&gt;du&lt;/b&gt;<br>Rad 2')
