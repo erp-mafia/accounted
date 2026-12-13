@@ -1234,11 +1234,32 @@ describe('generateBehandlingshistorik', () => {
     it('reads a rättelse made after a date range for the text, without listing it in the range', async () => {
       mockResults = { ...tables(), journal_entry_rattelse_log: [{ data: [first, second] }] }
       rpcResults = { behandlingshistorik_sources: ledger({ entries: [corrected] }) }
-      const report = await generateBehandlingshistorik(makeClient(), 'company-1', {
+      const client = makeClient()
+      const report = await generateBehandlingshistorik(client, 'company-1', {
         periodId: 'period-1', fromDate: '2026-03-01', toDate: '2026-03-31',
       })
       expect(report!.events.map((e) => e.id)).toEqual(['entry:entry-1'])
       expect(report!.events[0].details.slice(0, 2)).toEqual(['Datum: 2026-03-09', 'Text: Hyra'])
+      // The mock answers any filter, so the read itself is checked: this
+      // company's header rättelser, from where the range ends.
+      const reads = client.from.mock.calls.flatMap(([table]: [string], i: number) =>
+        table === 'journal_entry_rattelse_log' ? [client.from.mock.results[i].value] : [],
+      )
+      expect(reads).toHaveLength(1)
+      expect(reads[0].eq.mock.calls).toEqual([['company_id', 'company-1'], ['rattelse_type', 'metadata']])
+      expect(reads[0].gt.mock.calls).toEqual([['created_at', '2026-03-31T23:59:59.999Z']])
+    })
+
+    it('takes the first rättelse when one was made inside a date range and one after it', async () => {
+      const inside = { ...first, created_at: '2026-03-20T08:00:00.000Z' }
+      mockResults = { ...tables(), journal_entry_rattelse_log: [{ data: [second] }] }
+      rpcResults = { behandlingshistorik_sources: ledger({ entries: [corrected], rattelse: [inside] }) }
+      const report = await generateBehandlingshistorik(makeClient(), 'company-1', {
+        periodId: 'period-1', fromDate: '2026-03-01', toDate: '2026-03-31',
+      })
+      expect(report!.events.map((e) => e.id).sort()).toEqual(['entry:entry-1', 'rattelse:r1'])
+      const booked = report!.events.find((e) => e.id === 'entry:entry-1')!
+      expect(booked.details.slice(0, 2)).toEqual(['Datum: 2026-03-09', 'Text: Hyra'])
     })
 
     it('leaves the booking as it is when only its lines were corrected', async () => {
