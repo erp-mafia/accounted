@@ -43,7 +43,9 @@ let pendingCounter = 0
  * here is the invoice's own document. The upload names the invoice
  * (self_billed_invoice_id), so it is stored straight onto that verifikat and
  * never reaches the Inkorg; the link here is the same reference. A document
- * picked from the archive stays a reference only, wherever it is.
+ * picked from the archive stays a reference only, wherever it is. The help
+ * and a line under the buttons say so, and the upload takes one file, since
+ * every file picked there lands on the verifikat for good.
  */
 export function InvoiceUnderlagSection({
   invoiceId,
@@ -217,9 +219,9 @@ export function InvoiceUnderlagSection({
       kicker={t('title')}
       help={
         <HelpPopover>
-          <p>{t('help_what')}</p>
+          {/* On a självfaktura the upload is the invoice itself, never a wholesaler's invoice. */}
+          <p>{selfBilledVoucher ? t('help_self_billed') : t('help_what')}</p>
           <p className="mt-2">{t('help_not_sent')}</p>
-          {selfBilledVoucher && <p className="mt-2">{t('help_self_billed')}</p>}
         </HelpPopover>
       }
       aside={
@@ -299,7 +301,8 @@ export function InvoiceUnderlagSection({
           <input
             ref={inputRef}
             type="file"
-            multiple
+            // A självfaktura's own document is one file: each one picked goes onto its verifikat for good.
+            multiple={!selfBilledVoucher}
             accept={DOCUMENT_UPLOAD_ACCEPT}
             className="hidden"
             onChange={(event) => {
@@ -310,6 +313,7 @@ export function InvoiceUnderlagSection({
           />
         </div>
       )}
+      {canWrite && selfBilledVoucher && <p className="mt-2 text-xs text-muted-foreground">{t('upload_self_billed_hint')}</p>}
 
       {error && (
         <p className="mt-2 text-sm text-destructive" role="alert">

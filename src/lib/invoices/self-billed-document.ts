@@ -18,12 +18,16 @@
  *
  * Where this names no verifikat, an upload is an ordinary one, as before:
  *   - not a självfaktura;
- *   - a registration that was credited: what is uploaded on it afterwards
- *     may be the customer's credit, whose verifikat is the credit note's;
+ *   - a registration a credit note stands against, in full (status
+ *     credited) or in part (a partial credit leaves the status as it was):
+ *     what is uploaded on it afterwards may be the customer's credit, whose
+ *     verifikat is the credit note's;
  *   - kontantmetoden, where the registration posts nothing until the payment.
  *
  * Pure and client-safe: the invoice page, the editor and the upload route
- * read one answer.
+ * read one answer. Whether a credit note stands is read by the caller (a
+ * credit note row with credited_invoice_id on the invoice, not cancelled: an
+ * undone credit is cancelled too).
  */
 
 /** The link evidence rule_id of a document stored onto its självfaktura's verifikat. */
@@ -40,10 +44,18 @@ export interface SelfBilledDocumentInvoice {
 /** A registration a credit undid, or a numbered draft made void: its verifikat takes no new document of its own. */
 const UNDONE_STATUSES: ReadonlySet<string> = new Set(['credited', 'cancelled'])
 
-/** The verifikat a självfaktura's own document goes onto, or null when an upload stays a reference. */
-export function selfBilledDocumentVoucherId(invoice: SelfBilledDocumentInvoice): string | null {
+/**
+ * The verifikat a självfaktura's own document goes onto, or null when an
+ * upload stays a reference. `creditNoteStands`: a credit note that is not
+ * cancelled references the invoice.
+ */
+export function selfBilledDocumentVoucherId(
+  invoice: SelfBilledDocumentInvoice,
+  credit: { creditNoteStands: boolean },
+): string | null {
   if (invoice.is_self_billed !== true) return null
   if ((invoice.document_type ?? 'invoice') !== 'invoice') return null
   if (invoice.status && UNDONE_STATUSES.has(invoice.status)) return null
+  if (credit.creditNoteStands) return null
   return invoice.journal_entry_id || null
 }

@@ -2738,7 +2738,8 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       // nothing is posted yet and the document stays for the payment. A link
       // that fails leaves the invoice registered: the person adds the
       // document from the verifikat (Välj befintligt underlag).
-      const journalEntryId = result.data ? selfBilledDocumentVoucherId(result.data) : null
+      // Registered a moment ago, so no credit note stands against it.
+      const journalEntryId = result.data ? selfBilledDocumentVoucherId(result.data, { creditNoteStands: false }) : null
       if (fromInbox && journalEntryId) {
         const linked = await fetch(`/api/documents/${encodeURIComponent(fromInbox.documentId)}/link`, {
           method: 'POST',

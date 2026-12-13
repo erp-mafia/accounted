@@ -223,7 +223,20 @@ async function selfBilledDocumentTarget(
     .maybeSingle()
   if (error) throw error
   if (!data) return { found: false }
-  return { found: true, journalEntryId: selfBilledDocumentVoucherId(data) }
+  // Only an invoice the rule would place asks whether a credit note stands
+  // against it: a partial credit leaves the invoice's own status as it was.
+  if (!selfBilledDocumentVoucherId(data, { creditNoteStands: false })) return { found: true, journalEntryId: null }
+  const { data: credits, error: creditsError } = await supabase
+    .from('invoices')
+    .select('id')
+    .eq('company_id', companyId)
+    .eq('credited_invoice_id', invoiceId)
+    // An undone credit note is cancelled too; a draft one still counts.
+    .neq('status', 'cancelled')
+    .limit(1)
+  if (creditsError) throw creditsError
+  const creditNoteStands = ((credits as unknown[] | null) ?? []).length > 0
+  return { found: true, journalEntryId: selfBilledDocumentVoucherId(data, { creditNoteStands }) }
 }
 
 /**

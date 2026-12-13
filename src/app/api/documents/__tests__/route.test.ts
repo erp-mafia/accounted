@@ -367,11 +367,14 @@ describe('POST /api/documents', () => {
       enqueue({
         data: { id: INVOICE_ID, is_self_billed: true, document_type: 'invoice', status: 'sent', journal_entry_id: REGISTRATION, ...over },
       })
+    /** The credit notes standing against the invoice: none unless a row is given. */
+    const creditsRead = (rows: unknown[] = []) => enqueue({ data: rows })
     const ownDocument = (fields: Record<string, string | File> = {}) =>
       makeRequest({ file: pdf('sjalvfaktura.pdf'), upload_source: 'file_upload', dedupe_by_content: 'true', self_billed_invoice_id: INVOICE_ID, ...fields })
 
     it('stores the file onto the registration verifikat as a person-created link the rule placed, never deduped', async () => {
       invoiceRead()
+      creditsRead()
       enqueue({ data: [] }) // nothing of these bytes on the verifikat yet
       uploadDocumentMock.mockResolvedValue(makeDocumentAttachment({ id: 'doc-sf', journal_entry_id: REGISTRATION }))
 
@@ -381,11 +384,15 @@ describe('POST /api/documents', () => {
       expect(status).toBe(200)
       expect(body.data).toMatchObject({ id: 'doc-sf', journal_entry_id: REGISTRATION })
       expect(body.data).not.toHaveProperty('deduplicated')
-      // The invoice is read as the company's, never by its id alone.
+      // The invoice is read as the company's, never by its id alone, and so
+      // are the credit notes standing against it (an undone one is cancelled).
       expect(findCalls('invoices', 'eq')).toEqual([
         ['id', INVOICE_ID],
         ['company_id', 'company-1'],
+        ['company_id', 'company-1'],
+        ['credited_invoice_id', INVOICE_ID],
       ])
+      expect(findCall('invoices', 'neq')).toEqual(['status', 'cancelled'])
       expect(uploadDocumentMock).toHaveBeenCalledOnce()
       expect(uploadDocumentMock.mock.calls[0][4]).toEqual({
         upload_source: 'file_upload',
@@ -401,6 +408,7 @@ describe('POST /api/documents', () => {
       const file = pdf('sjalvfaktura.pdf')
       const sha = await computeSHA256(await file.arrayBuffer())
       invoiceRead()
+      creditsRead()
       enqueue({ data: [makeDocumentAttachment({ id: 'doc-on-je', journal_entry_id: REGISTRATION, sha256_hash: sha })] })
 
       const res = await POST(ownDocument({ file }) as never, createMockRouteParams({}))
@@ -438,10 +446,37 @@ describe('POST /api/documents', () => {
         }),
       )
       expect(findCall('document_attachments', 'select')).toBeUndefined()
+      // The rule names no verifikat from the row alone: no credit note is read.
+      expect(findCalls('invoices', 'eq')).toHaveLength(2)
+    })
+
+    it("uploads an ordinary document while a credit note stands against it: a partial credit leaves the status as it was", async () => {
+      invoiceRead({ status: 'paid' })
+      creditsRead([{ id: 'credit-1' }])
+      uploadDocumentMock.mockResolvedValue(makeDocumentAttachment({ id: 'doc-ref', journal_entry_id: null }))
+
+      const res = await POST(ownDocument() as never, createMockRouteParams({}))
+
+      expect(res.status).toBe(200)
+      expect(uploadDocumentMock.mock.calls[0][4]).toEqual(
+        expect.objectContaining({ journal_entry_id: undefined, dedupeByContent: true }),
+      )
+      expect(findCall('document_attachments', 'select')).toBeUndefined()
+    })
+
+    it('returns 500 and stores nothing when the credit notes cannot be read', async () => {
+      invoiceRead()
+      enqueue({ data: null, error: { message: 'connection reset' } })
+
+      const res = await POST(ownDocument() as never, createMockRouteParams({}))
+
+      expect(res.status).toBe(500)
+      expect(uploadDocumentMock).not.toHaveBeenCalled()
     })
 
     it('refuses a locked year with its reason, and stores nothing elsewhere instead', async () => {
       invoiceRead()
+      creditsRead()
       enqueue({ data: [] })
       uploadDocumentMock.mockRejectedValue(new Error('Cannot attach to a locked/closed fiscal period'))
 
