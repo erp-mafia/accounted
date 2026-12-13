@@ -87,6 +87,7 @@ function mockSupabase(
   linkedEntries: Array<{ id: string; entry_date: string }> = [{ id: 'e0', entry_date: '2026-05-10' }],
   rules: unknown[] = [],
   quarterRows: unknown[] = [],
+  markedByHand: Array<Record<string, unknown>> = [],
 ) {
   const mock = createTableMockSupabase({
     chart_of_accounts: (chain: Chain) =>
@@ -95,7 +96,7 @@ function mockSupabase(
     'rpc:get_entries_with_account_lines': entriesAnswer,
     webshop_orders: (chain: Chain) => {
       if (inArg(chain, 'journal_entry_id')) return { data: selected(chain, [ORDER, REFUND]) }
-      if (inArg(chain, 'manually_booked_journal_entry_id')) return { data: [] }
+      if (inArg(chain, 'manually_booked_journal_entry_id')) return { data: selected(chain, markedByHand) }
       if (inArg(chain, 'id')) return { data: [{ id: 'o0', journal_entry_id: 'e0', manually_booked_journal_entry_id: null }] }
       // The quarter's rows to other EU countries: the paid read.
       if (inArg(chain, 'customer_country') && chain.some((call) => call.method === 'gte' && call.args[0] === 'paid_date')) {
@@ -157,6 +158,27 @@ describe('generateOssUnderlag', () => {
     expect(fetchEcbEuroRate.mock.calls).toEqual([
       ['SEK', '2026-06-30'],
       ['SEK', '2026-09-30'],
+    ])
+  })
+
+  it('reads goods or services on an order marked as booked by hand too', async () => {
+    const marked = (id: string, entryId: string, answer: Record<string, unknown>) => ({
+      ...ORDER, id, order_number: `#${id}`, journal_entry_id: null, manually_booked_journal_entry_id: entryId, manually_booked_at: '2026-08-16T10:00:00Z', ...answer,
+    })
+    const { supabase } = mockSupabase(
+      { data: ['e3', 'e4'].map((id) => ({ ...ENTRIES[0], id, source_type: 'manual', source_id: null })) },
+      SHARED_CHART,
+      [],
+      [],
+      [],
+      [marked('o3', 'e3', {}), marked('o4', 'e4', { ships_nothing: true, ships_everything: false })],
+    )
+
+    const result = await generateOssUnderlag(supabase as never, 'company-1', 2026, 3)
+
+    expect(result.rows.map((row) => [row.country, row.supply, row.vat_sek, row.order_count])).toEqual([
+      ['DE', 'goods', 190, 1],
+      ['DE', 'services', 190, 1],
     ])
   })
 

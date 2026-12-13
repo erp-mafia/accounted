@@ -141,6 +141,7 @@ export function OssUnderlagView() {
   const emptyNotNil = !!report && !report.nil_return && report.rows.length === 0 && report.corrections.length === 0
   const missing = report ? report.warnings.filter((w) => !IN_PLACE_WARNINGS.has(w.code)) : []
   const inPlace = (code: string) => report?.warnings.find((w) => w.code === code)
+  const supplyNotStated = inPlace('supply_not_stated')
   const incomplete =
     !!report && (emptyNotNil || report.unaccounted.length > 0 || missing.some((w) => w.code !== 'rate_unavailable'))
 
@@ -256,7 +257,19 @@ export function OssUnderlagView() {
                     </TableRow>
                   </TableFooter>
                 </Table>
-                {inPlace('supply_not_stated') && <p className="text-[13px]">{message(inPlace('supply_not_stated')!)}</p>}
+                {report.rows.some((row) => row.supply !== null) && (
+                  <p className="text-[13px] text-muted-foreground">{t('supply_basis')}</p>
+                )}
+                {supplyNotStated && (
+                  <div>
+                    <p className="text-[13px]">{message(supplyNotStated)}</p>
+                    {supplyNotStated.order_numbers.length > 0 && (
+                      <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+                        {t('orders_label', { numbers: supplyNotStated.order_numbers.join(', ') })}
+                      </p>
+                    )}
+                  </div>
+                )}
                 {inPlace('vat_rate_mismatch') && <p className="text-[13px]">{message(inPlace('vat_rate_mismatch')!)}</p>}
               </CardContent>
             </Card>

@@ -217,6 +217,10 @@ describe('an order with nothing to ship (#88)', () => {
     expect(
       routeOrderBuckets({ ...shopify('US'), ships_nothing: false }, breakdown, OSS_PRESET_RULES).buckets[0].rule,
     ).toBe(OSS_PRESET_RULES[1])
+    // That every line ships is for the OSS underlag: it changes no account.
+    expect(
+      routeOrderBuckets({ ...shopify('US'), ships_nothing: false, ships_everything: true }, breakdown, OSS_PRESET_RULES).buckets[0].rule,
+    ).toBe(OSS_PRESET_RULES[1])
   })
 
   it('keeps OSS on 3106/2670 for an EU sale with VAT', () => {

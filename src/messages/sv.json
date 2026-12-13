@@ -18216,6 +18216,7 @@
     "supply_goods": "Varor",
     "supply_services": "Tjänster",
     "supply_none": "Ej angivet",
+    "supply_basis": "Varor och tjänster följer vad butiken anger på ordern: varor när allt på den skickas, tjänster när inget skickas. En tjänst som är upplagd som fysisk produkt i butiken räknas alltså som varor. Kontrollera det innan du deklarerar.",
     "col_rate": "Momssats",
     "col_net_eur": "Exkl. moms (EUR)",
     "col_vat_eur": "Moms (EUR)",

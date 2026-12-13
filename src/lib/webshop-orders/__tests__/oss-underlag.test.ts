@@ -206,7 +206,7 @@ describe('classifyOssBookings + finalizeOssUnderlag', () => {
       }))
 
       expect(result.rows.map((row) => [row.supply, row.order_count, row.vat_sek])).toEqual([['goods', 1, 190], [null, 1, 190]])
-      expect(result.warnings.map((w) => w.code)).toEqual(['supply_not_stated'])
+      expect(result.warnings.map((w) => [w.code, w.order_numbers])).toEqual([['supply_not_stated', ['#o2']]])
       expect(result.warnings[0].message_sv).toContain('ML 22 kap. 37 §')
       // The amounts are in the underlag: no gap, and no nil return.
       expect(result.totals.vat_sek).toBe(380)
@@ -234,6 +234,54 @@ describe('classifyOssBookings + finalizeOssUnderlag', () => {
     expect(answered.warnings).toEqual([])
   })
 
+  it('splits a day verifikat by what each of its orders states', () => {
+    const day = { journal_entry_id: 'e1' }
+    const result = underlag(input({
+      entries: [entry('e1', { net: 2700, vat: 513 })],
+      orders: [
+        order('goods', day),
+        order('service', { ...day, ships_nothing: true, ships_everything: false, vat_breakdown: [{ rate: 19, net: 800, tax: 152 }] }),
+        order('both', { ...day, ...NOT_STATED, vat_breakdown: [{ rate: 19, net: 900, tax: 171 }] }),
+      ],
+    }))
+
+    expect(result.rows.map((row) => [row.country, row.supply, row.net_sek, row.vat_sek, row.order_count])).toEqual([
+      ['DE', 'goods', 1000, 190, 1],
+      ['DE', 'services', 800, 152, 1],
+      ['DE', null, 900, 171, 1],
+    ])
+    expect(result.unaccounted).toEqual([])
+    expect(result.totals.vat_sek).toBe(result.ledger_vat_sek)
+  })
+
+  it('names the orders to split, and none of them when there are more than a reader goes through', () => {
+    const quarterOf = (count: number) => {
+      const ids = Array.from({ length: count }, (_, i) => i + 1)
+      return underlag(input({
+        entries: ids.map((id) => entry(`e${id}`)),
+        orders: ids.map((id) => order(`o${id}`, { journal_entry_id: `e${id}`, ...NOT_STATED })),
+      })).warnings
+    }
+    expect(quarterOf(100).map((w) => [w.code, w.order_numbers.length])).toEqual([['supply_not_stated', 100]])
+    expect(quarterOf(101).map((w) => [w.code, w.order_numbers.length])).toEqual([['supply_not_stated', 0]])
+  })
+
+  it('names only orders that are on a row to split: not one at 0 %, nor the refund of an earlier quarter\'s sale', () => {
+    const result = underlag(input({
+      entries: [entry('e1'), entry('e2', { net: 1000, vat: 0 }), entry('e3', { net: -500, vat: -95 })],
+      orders: [
+        order('o1', { journal_entry_id: 'e1', ...NOT_STATED }),
+        order('o2', { journal_entry_id: 'e2', ...NOT_STATED, vat_breakdown: [{ rate: 0, net: 1000, tax: 0 }], total: 1000, total_tax: 0 }),
+        order('r0', { journal_entry_id: 'e3', ...NOT_STATED, row_type: 'refund', parent_order_id: 'o0', vat_breakdown: [{ rate: 19, net: 500, tax: 95 }] }),
+      ],
+      parentBookingDates: new Map([['o0', '2026-05-20']]),
+    }))
+
+    expect(result.rows.map((row) => [row.supply, row.vat_sek, row.order_count])).toEqual([[null, 190, 1]])
+    expect(result.corrections.map((c) => c.vat_sek)).toEqual([-95])
+    expect(result.warnings.map((w) => [w.code, w.order_numbers])).toEqual([['supply_not_stated', ['#o1']]])
+  })
+
   it('makes a refund of an earlier quarter\'s sale a correction of that quarter, at that quarter\'s rate', () => {
     const result = underlag(input({
       entries: [entry('e2', { net: -500, vat: -95 })],
@@ -253,6 +301,20 @@ describe('classifyOssBookings + finalizeOssUnderlag', () => {
     expect(result.totals.corrections_vat_sek).toBe(-95)
     expect(result.rates.map((rate) => rate.for_date)).toEqual(['2026-06-30'])
     expect(result.nil_return).toBe(false)
+  })
+
+  it('does not split a correction: what was sold does not matter to it', () => {
+    const refund = (id: string, entryId: string, answer: Partial<OssOrder>) =>
+      order(id, { journal_entry_id: entryId, row_type: 'refund', parent_order_id: 'o0', vat_breakdown: [{ rate: 19, net: 500, tax: 95 }], ...answer })
+    const result = underlag(input({
+      entries: ['e1', 'e2', 'e3'].map((id) => entry(id, { net: -500, vat: -95 })),
+      orders: [refund('r1', 'e1', {}), refund('r2', 'e2', { ships_nothing: true, ships_everything: false }), refund('r3', 'e3', NOT_STATED)],
+      parentBookingDates: new Map([['o0', '2026-05-20']]),
+    }))
+
+    expect(result.rows).toEqual([])
+    expect(result.corrections.map((c) => [c.country, c.period.label, c.vat_sek, c.refund_count])).toEqual([['DE', 'Q2 2026', -285, 3]])
+    expect(result.warnings).toEqual([])
   })
 
   it('leaves out a refund whose order was not booked as an OSS sale, and says so', () => {
@@ -790,6 +852,44 @@ describe('verifikat placed by the country their accounts name', () => {
     expect(result.warnings.map((w) => w.code)).toEqual(['refund_vouchers_netted', 'supply_not_stated'])
     expect(result.warnings[0].message_sv).toContain('rättelse')
     expect(result.warnings[0].message_en).toContain('correction')
+  })
+
+  it('takes a refund voucher off the row that states neither, not off the goods an order sold, and says where it goes', () => {
+    const result = underlag(byAccount({
+      entries: [
+        voucher('e1', [['3149', 1000], ['2671', 190]]),
+        voucher('e2', [['3149', -400], ['2671', -76]], { description: 'Kreditfaktura' }),
+      ],
+      orders: [order('o1', { journal_entry_id: 'e1' })],
+    }))
+
+    expect(result.rows.map((row) => [row.country, row.supply, row.net_sek, row.vat_sek, row.order_count, row.voucher_count])).toEqual([
+      ['DE', 'goods', 1000, 190, 1, 0],
+      ['DE', null, -400, -76, 0, 1],
+    ])
+    expect(result.totals).toMatchObject({ net_sek: 600, vat_sek: 114 })
+    const [netted, notStated] = result.warnings
+    expect([netted.code, notStated.code]).toEqual(['refund_vouchers_netted', 'supply_not_stated'])
+    expect(netted.message_sv).toContain('avräknade på raden Ej angivet')
+    expect(netted.message_en).toContain('taken off the Not stated row')
+    expect(notStated.message_sv).toContain('Är beloppet negativt')
+    expect(notStated.message_en).toContain('If the amount is negative')
+    // A voucher has no order number to name.
+    expect(notStated.order_numbers).toEqual([])
+  })
+
+  it('puts the refund of an order without a VAT split on the row its accounts place the order on', () => {
+    const result = underlag(byAccount({
+      entries: [voucher('e1', [['3149', 1000], ['2671', 190]]), voucher('e2', [['3149', -500], ['2671', -95]])],
+      orders: [
+        order('o1', { journal_entry_id: 'e1', vat_breakdown: [] }),
+        order('r1', { journal_entry_id: 'e2', row_type: 'refund', parent_order_id: 'o1', vat_breakdown: [{ rate: 19, net: 500, tax: 95 }] }),
+      ],
+    }))
+
+    expect(result.rows.map((row) => [row.country, row.supply, row.net_sek, row.vat_sek, row.order_count, row.voucher_count])).toEqual([
+      ['DE', null, 500, 95, 1, 1],
+    ])
   })
 
   it('marks a row whose booked VAT is not the rate of its sales, and lets a krona of rounding pass', () => {

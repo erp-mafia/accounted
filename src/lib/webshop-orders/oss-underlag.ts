@@ -57,12 +57,14 @@ import { readReleasedWebshopBookings } from './released-booking'
  * answered as a nil return.
  *
  * The declaration splits each country's figures into distance sales of goods
- * and supplies of services (ML 22 kap. 37 §; the e-tjänst asks GOODS or
- * SERVICES on every line), so a row is also keyed by what it sells: what the
- * order's store states (orderSupplyOf: services when nothing on it ships,
- * goods when every line does). An order whose store did not say, an order
- * that holds both, and a verifikat placed by its accounts state neither, and
- * their row says so (supply null) rather than taking a side.
+ * and supplies of services (ML 22 kap. 37 §; Regulation (EU) 2020/194, annex
+ * III, gives each its own rates and amounts, parts 2(b) and 2(a); the
+ * e-tjänst asks GOODS or SERVICES on every line), so a row is also keyed by
+ * what it sells: what the order's store states (orderSupplyOf: services when
+ * nothing on it ships, goods when every line does). An order whose store did
+ * not say, an order that holds both, and a verifikat placed by its accounts
+ * state neither, and their row says so (supply null) rather than taking a
+ * side.
  *
  * What the law asks (Skatteverket, "Deklarera och betala moms i One Stop
  * Shop"; VAT Directive art. 369h; the Commission's OSS guide, part 3):
@@ -361,6 +363,8 @@ export interface OssClassification {
   corrections: Map<string, Aggregate & { country: string; period: OssQuarterRef }>
   unaccounted: OssUnaccountedVoucher[]
   refundVouchers: OssUnaccountedVoucher[]
+  /** The numbers of the orders and refunds on a row that states neither goods nor services. */
+  supplyNotStated: string[]
   /** The sales accounts on verifikat in `unaccounted` that name no country. */
   accountsWithoutCountry: string[]
   ledgerVatSek: number
@@ -393,16 +397,16 @@ const WARNING_TEXT: Record<string, { sv: string; en: string }> = {
     en: 'Vouchers on OSS accounts in the quarter have no order with a VAT split behind them, and the accounts do not say which country and VAT rate they are for, so they are left out of the amounts. If you book the sales on one account per country and VAT rate, set the country and the rate on the account under Accounts per country and the vouchers are counted. Otherwise add the sale, or the refund, to the return yourself: take the country, VAT rate and amounts from your own sales records. Sales are converted to euro at the ECB rate for the last day of the quarter.',
   },
   refund_vouchers_netted: {
-    sv: 'Verifikat som minskar OSS-försäljningen är avräknade från kvartalets försäljning i samma land. Gäller ett av dem en försäljning i ett tidigare kvartal ska det i stället redovisas som rättelse av det kvartalet. Ett tidigare kvartals verifikat som rättas med storno redovisas redan som rättelse.',
-    en: 'Vouchers that reduce the OSS sales are taken off the quarter\'s sales in the same country. If one of them is for a sale in an earlier quarter, declare it as a correction of that quarter instead. A voucher of an earlier quarter corrected by reversal is already declared as a correction.',
+    sv: 'Verifikat som minskar OSS-försäljningen är avräknade på raden Ej angivet för samma land och momssats, eftersom de inte säger om de gäller varor eller tjänster. Gäller ett av dem försäljning på raden Varor eller Tjänster drar du av det där i stället. Gäller ett av dem en försäljning i ett tidigare kvartal ska det i stället redovisas som rättelse av det kvartalet. Ett tidigare kvartals verifikat som rättas med storno redovisas redan som rättelse.',
+    en: 'Vouchers that reduce the OSS sales are taken off the Not stated row for the same country and VAT rate, because they do not say whether they are for goods or services. If one of them is for sales on the Goods or Services row, take it off there instead. If one of them is for a sale in an earlier quarter, declare it as a correction of that quarter instead. A voucher of an earlier quarter corrected by reversal is already declared as a correction.',
   },
   vat_rate_mismatch: {
     sv: 'Momsen stämmer inte med momssatsen på de markerade raderna. Kontrollera verifikaten på landets konton: fel momssats på kontot, fel momsbelopp, eller moms bokförd på ett konto som inte är angivet som OSS-momskonto.',
     en: 'The VAT does not match the VAT rate on the marked rows. Check the vouchers on that country\'s accounts: a wrong VAT rate on the account, a wrong VAT amount, or VAT booked on an account that is not set as an OSS VAT account.',
   },
   supply_not_stated: {
-    sv: 'Raderna markerade Ej angivet kan vara varor, tjänster eller båda: deras ordrar och verifikat säger inte vilket. Deklarationen redovisar distansförsäljning av varor och tillhandahållande av tjänster var för sig (ML 22 kap. 37 §), så dela upp de raderna efter ditt eget försäljningsunderlag. En Shopify-order räknas som varor när butiken anger att allt på den skickas, och som tjänster när inget skickas. En order via API:t räknas som tjänster när avsändaren anger att inget skickas. Andra ordrar och verifikat utan order säger det inte. En Shopify-order som hämtades innan uppgiften började sparas kan få den när du hämtar äldre ordrar igen under Inställningar > Kopplingar > Shopify.',
-    en: 'The rows marked Not stated can be goods, services or both: their orders and vouchers do not say which. The return declares distance sales of goods and supplies of services separately (ML 22 kap. 37 §), so split those rows using your own sales records. A Shopify order counts as goods when the store states that everything on it ships, and as services when nothing does. An order over the API counts as services when its sender states that nothing ships. Other orders and vouchers without an order do not say. A Shopify order fetched before this was stored can get it when you fetch older orders again under Settings > Connections > Shopify.',
+    sv: 'Raderna markerade Ej angivet kan vara varor, tjänster eller båda: deras ordrar och verifikat säger inte vilket. Deklarationen redovisar distansförsäljning av varor och tillhandahållande av tjänster var för sig (ML 22 kap. 37 §), så dela upp de raderna efter ditt eget försäljningsunderlag. Är beloppet negativt drar du av det från landets rad för varor eller tjänster, beroende på vad det gäller. En Shopify-order där allt skickas kan stå här för att den hämtades innan uppgiften började sparas. Hämta då äldre ordrar igen under Inställningar > Kopplingar > Shopify, så kan den räknas som varor.',
+    en: 'The rows marked Not stated can be goods, services or both: their orders and vouchers do not say which. The return declares distance sales of goods and supplies of services separately (ML 22 kap. 37 §), so split those rows using your own sales records. If the amount is negative, take it off the country\'s row for goods or services, depending on what it is for. A Shopify order where everything ships can be here because it was fetched before that was stored. Fetch older orders again under Settings > Connections > Shopify, and it can count as goods.',
   },
   rate_unavailable: {
     sv: 'ECB:s eurokurs för sista dagen i kvartalet finns inte än eller kunde inte hämtas, så eurobeloppen saknas. Beloppen i kronor stämmer.',
@@ -696,6 +700,7 @@ export function classifyOssBookings(input: OssClassifyInput): OssClassification 
   }
   const notPlaceable: string[] = []
   const refundsWithoutOssParent: string[] = []
+  const supplyNotStated: string[] = []
   const accounted = new Set<string>()
   // Orders with no VAT split at all: neither the store's split nor the
   // order's lines give one (bookingBreakdown is empty).
@@ -746,13 +751,16 @@ export function classifyOssBookings(input: OssClassifyInput): OssClassification 
     accounted.add(entry.id)
     // A refund takes its order's answer, not its own row's, so it nets into
     // the row its sale is on: the two rows are stored at different times, and
-    // one can hold an answer that the other does not.
+    // one can hold an answer that the other does not. A sale without a split
+    // is placed by its accounts (below), on the row that states neither.
     const sale = booked.get(order.parent_order_id ?? '')?.order ?? order
-    const supply = orderSupplyOf(sale)
-    for (const bucket of signedBuckets(order, sekRate)) {
+    const supply = bookingBreakdown(sale).length > 0 ? orderSupplyOf(sale) : null
+    const buckets = signedBuckets(order, sekRate)
+    for (const bucket of buckets) {
       if (!corrects) addAmounts(rowFor(country, bucket.rate, supply), { orderId: order.id }, currency, bucket)
       else addAmounts(correctionFor(country, corrects), { orderId: order.id }, currency, bucket)
     }
+    if (!corrects && supply === null && buckets.length > 0) supplyNotStated.push(order.order_number)
   }
   // Never left out in silence: the verifikat of an order without a split
   // stays unaccounted, so it is placed by its accounts or listed under
@@ -870,6 +878,7 @@ export function classifyOssBookings(input: OssClassifyInput): OssClassification 
     corrections,
     unaccounted,
     refundVouchers,
+    supplyNotStated,
     accountsWithoutCountry: Array.from(accountsWithoutCountry).sort(),
     ledgerVatSek: roundOre(ledgerVatSek),
     warnings,
@@ -906,6 +915,13 @@ function toEur(byCurrency: Map<string, CurrencyAmounts>, date: string, rates: Re
   }
   return { net: roundOre(net), vat: roundOre(vat) }
 }
+
+/**
+ * The most orders `supply_not_stated` names. Above it the warning names none:
+ * such a quarter (a store that never says) is split from the store's own
+ * report, not order by order.
+ */
+const NAMED_ORDERS_MAX = 100
 
 /** A country's rows: goods, then services, then the rows that state neither. */
 const SUPPLY_ORDER: ReadonlyArray<OrderSupply | null> = ['goods', 'services', null]
@@ -981,7 +997,10 @@ export function finalizeOssUnderlag(
   })
 
   const warnings = [...classification.warnings]
-  if (rows.some((row) => row.supply === null)) warnings.push(warning('supply_not_stated'))
+  if (rows.some((row) => row.supply === null)) {
+    const toSplit = new Set(classification.supplyNotStated)
+    warnings.push(warning('supply_not_stated', toSplit.size <= NAMED_ORDERS_MAX ? Array.from(toSplit) : []))
+  }
   if (rows.some((row) => row.rate_mismatch)) warnings.push(warning('vat_rate_mismatch'))
   if (rateList.some((rate) => rate.unavailable)) warnings.push(warning('rate_unavailable'))
 

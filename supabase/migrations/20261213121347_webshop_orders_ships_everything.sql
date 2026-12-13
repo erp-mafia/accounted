@@ -10,9 +10,10 @@
 -- own here, and an order with neither is "not stated"
 -- (src/lib/webshop-orders/country-routing.ts: orderSupplyOf).
 --
--- Every row stored before this reads false, not stated, until the sync reads
--- its order again. A booked row gets it filled in then, once, and a sync never
--- changes or clears it after that. No account choice reads this column.
+-- Every row stored before this reads false until the sync reads its order
+-- again: not stated, unless ships_nothing already says services. A booked row
+-- gets it filled in then, once, and a sync never changes or clears it after
+-- that. No account choice reads this column.
 --
 -- Not a financial field: the freeze trigger does not cover it. A column with a
 -- constant default rewrites no row, and code that does not know the column

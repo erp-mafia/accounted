@@ -18216,6 +18216,7 @@
     "supply_goods": "Goods",
     "supply_services": "Services",
     "supply_none": "Not stated",
+    "supply_basis": "Goods and services follow what the store states on the order: goods when everything on it ships, services when nothing does. So a service set up as a physical product in the store counts as goods. Check that before you file.",
     "col_rate": "VAT rate",
     "col_net_eur": "Excl. VAT (EUR)",
     "col_vat_eur": "VAT (EUR)",

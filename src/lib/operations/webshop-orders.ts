@@ -878,18 +878,19 @@ export const webshopOrdersOssUnderlag = defineOperation({
       'The VAT is declared with two decimals, never rounded. A nil_return quarter still needs a declaration.',
       'nil_return is true only when nothing is left outside the underlag: no unaccounted verifikat, no warning about a missing order, no VAT on the OSS accounts. Empty rows with nil_return false is NOT a nil return: a sale booked as a manual voucher on an account that names no country has nothing to take its country from (warnings vouchers_without_order), so the account is given its country or the sale is declared by hand from the sales records.',
       'A correction uses the ECB rate of the quarter it corrects, so a full refund takes back exactly what was declared.',
-      'refund_vouchers are refunds booked as verifikat of their own, placed by their accounts: they are taken off the quarter they are booked in (warnings refund_vouchers_netted). One that belongs to an earlier quarter is declared as a correction of that quarter instead.',
+      'refund_vouchers are refunds booked as verifikat of their own, placed by their accounts: they are taken off the quarter they are booked in, on the row with supply null for their country and rate (warnings refund_vouchers_netted). When the sale is on the goods or services row, take the refund off there instead. One that belongs to an earlier quarter is declared as a correction of that quarter instead.',
       'rate_mismatch on a row (warnings vat_rate_mismatch): the VAT its verifikat book is not the row\'s rate of their sales. A wrong rate on the account, a wrong VAT amount, or VAT booked on an account that names no OSS country.',
-      'The declaration lists goods and services separately (ML 22 kap. 37 §). supply null on a row (warnings supply_not_stated): its orders or verifikat do not say which. A Shopify order says goods when every line of it ships and services when none does; an order sent over the API says services when ships_nothing is true. A WooCommerce order, an order that holds both, a Shopify order fetched before this was stored and a verifikat placed by its accounts say neither. Split the row from the sales records, never by assumption.',
+      'The declaration lists goods and services separately (ML 22 kap. 37 §). supply is what the order\'s store states: a Shopify order says goods when every line of it ships and services when none does, an order sent over the API says services when ships_nothing is true. So a service set up as a physical product in Shopify says goods: check the store\'s products before filing.',
+      'supply null on a row (warnings supply_not_stated): its orders or verifikat do not say which. A WooCommerce order, an order that holds both, a Shopify order fetched before its answer was stored and a verifikat placed by its accounts say neither. Split the row from the sales records, never by assumption, and take a negative one off the goods or services row it is for. The warning names the orders in order_numbers when they are at most 100.',
     ],
     example: {
       request: { year: 2026, quarter: 3 },
       response: {
         data: {
           period: { year: 2026, quarter: 3, start: '2026-07-01', end: '2026-09-30', label: 'Q3 2026', deadline: '2026-10-31' },
-          rows: [{ country: 'DE', supply: 'goods', vat_rate: 19, net_eur: 88.26, vat_eur: 16.77, net_sek: 1000, vat_sek: 190, order_count: 1, voucher_count: 0, rate_mismatch: false }],
+          rows: [{ country: 'DE', supply: 'goods', vat_rate: 19, net_eur: 88.25, vat_eur: 16.77, net_sek: 1000, vat_sek: 190, order_count: 1, voucher_count: 0, rate_mismatch: false }],
           corrections: [],
-          totals: { net_eur: 88.26, vat_eur: 16.77, corrections_vat_eur: 0, net_sek: 1000, vat_sek: 190, corrections_vat_sek: 0 },
+          totals: { net_eur: 88.25, vat_eur: 16.77, corrections_vat_eur: 0, net_sek: 1000, vat_sek: 190, corrections_vat_sek: 0 },
           rates: [{ currency: 'SEK', for_date: '2026-09-30', rate: 11.331, rate_date: '2026-09-30', unavailable: false }],
           ledger_vat_sek: 190,
           unaccounted: [],

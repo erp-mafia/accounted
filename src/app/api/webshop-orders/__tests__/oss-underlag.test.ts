@@ -121,7 +121,8 @@ describe('GET /api/webshop-orders/oss-underlag/xlsx', () => {
   })
 
   it('streams the workbook named after the company and the quarter', async () => {
-    getOssUnderlag.mockResolvedValue({ ok: true, data: UNDERLAG })
+    const rows = ['goods', 'services', null].map((supply) => ({ ...UNDERLAG.rows[0], supply }))
+    getOssUnderlag.mockResolvedValue({ ok: true, data: { ...UNDERLAG, rows } })
     enqueue({ data: { company_name: 'Testbolaget AB' } })
 
     const response = await GET_XLSX(createMockRequest('/api/webshop-orders/oss-underlag/xlsx?year=2026&quarter=3'), routeCtx)
@@ -133,11 +134,15 @@ describe('GET /api/webshop-orders/oss-underlag/xlsx', () => {
     // An xlsx is a zip: it starts with PK.
     expect(Array.from(bytes.slice(0, 2))).toEqual([0x50, 0x4b])
 
-    // Each row says goods or services, as the e-tjänst asks; this one states neither.
+    // Each row says goods or services, as the e-tjänst asks, or that neither is stated.
     const XLSX = await import('xlsx')
     const sheet = XLSX.read(bytes).Sheets['OSS Q3 2026']
-    const [header, row] = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1 })
-    expect(header.slice(0, 3)).toEqual(['Land', 'Varor eller tjänster', 'Momssats (%)'])
-    expect(row.slice(0, 3)).toEqual(['DE', 'Ej angivet', 19])
+    const table = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1 })
+    expect(table.slice(0, 4).map((line) => line.slice(0, 3))).toEqual([
+      ['Land', 'Varor eller tjänster', 'Momssats (%)'],
+      ['DE', 'Varor', 19],
+      ['DE', 'Tjänster', 19],
+      ['DE', 'Ej angivet', 19],
+    ])
   })
 })
