@@ -7,10 +7,40 @@ import { BjornLundenApiError, bjornLundenErrorSummary, isBjornLundenScopeError }
 const SCOPE_BODY =
   '{"headers":{},"body":{"status":"FORBIDDEN","timestamp":"2026-09-05 03:48:38","message":"Calls to details:READ is out of allowed scope for service provider Arcim ","debugMessage":"Calls to details:READ is out of allowed scope for service provider Arcim ","causeChain":[{"name":"ChainBreakingAuthException","message":"Calls to details:READ is out of allowed scope for service provider Arcim "}]},"statusCode":"FORBIDDEN","statusCodeValue":403}'
 
+/** A 500 in the shape above, around one of the messages BL has answered with. */
+const serverErrorBody = (message: string) =>
+  JSON.stringify({
+    headers: {},
+    body: { status: 'INTERNAL_SERVER_ERROR', message },
+    statusCode: 'INTERNAL_SERVER_ERROR',
+    statusCodeValue: 500,
+  })
+
+// BL's words for a key Lundify's activation had just handed back (2026-12-12).
+const NO_SCOPE_MESSAGE =
+  'Cannot invoke "blaapi.local.domain.ServiceScope.getServiceName()" because "scope" is null'
+
 describe('isBjornLundenScopeError', () => {
   it('recognises the live 403 "out of allowed scope" body', () => {
     const err = new BjornLundenApiError('Björn Lunden API error: 403 Forbidden', 403, SCOPE_BODY)
     expect(isBjornLundenScopeError(err)).toBe(true)
+  })
+
+  it('recognises the 500 that says BL holds no scope at all', () => {
+    const err = new BjornLundenApiError('500', 500, serverErrorBody(NO_SCOPE_MESSAGE))
+    expect(isBjornLundenScopeError(err)).toBe(true)
+  })
+
+  it('is false for the 500s of a key BL does not know', () => {
+    // The two kinds a made-up key got (2026-09-05, see the function's comment).
+    for (const message of [
+      'Cannot invoke "blaapi.local.domain.ServiceInfo.getCurrentUser()" because "serviceInfo" is null',
+      'Error creating bean with name databaseConnector: BeanCreationException',
+    ]) {
+      expect(isBjornLundenScopeError(new BjornLundenApiError('500', 500, serverErrorBody(message)))).toBe(false)
+    }
+    expect(isBjornLundenScopeError(new BjornLundenApiError('500', 500, ''))).toBe(false)
+    expect(isBjornLundenScopeError(new BjornLundenApiError('502', 502, serverErrorBody(NO_SCOPE_MESSAGE)))).toBe(false)
   })
 
   it('is false for a 403 without the scope wording, for other statuses, and for foreign errors', () => {

@@ -24,28 +24,34 @@ export class BjornLundenApiError extends Error {
 }
 
 /**
- * True when BL answered 403 because the company behind the User-Key has not
- * activated our integration: the service provider holds no scopes for that
- * company. Live-verified 2026-09-05 against a real customer key:
+ * True when BL stopped the call on its own side: it holds no scope for our
+ * service provider on this key. Two answers say so:
  *
- *   {"body":{"status":"FORBIDDEN","message":"Calls to details:READ is out of
- *    allowed scope for service provider Arcim "}, "statusCodeValue":403}
+ * - 403 "Calls to details:READ is out of allowed scope for service provider
+ *   Arcim". Seen 2026-09-05 for a company that had not activated the
+ *   integration, and 2026-12-11 for pasted keys minutes after Lundify's
+ *   activation had sent the same person back to us.
+ * - 500 `Cannot invoke "blaapi.local.domain.ServiceScope.getServiceName()"
+ *   because "scope" is null`. Seen 2026-12-07 to 2026-12-12 for the keys
+ *   Lundify's activation itself handed back, and for pasted ones.
  *
- * The key itself is right, so this must never be reported as "check what
- * you pasted": the fix is on the BL side (activate the integration).
+ * Neither says that the key is mistyped, so neither may be reported as "check
+ * what you pasted". Why BL holds no scope right after an activation is not
+ * known.
  *
  * An UNKNOWN key is a different signal: BL fails to bind the company database
  * and answers 500. That body is not stable (observed both a null
  * ServiceInfo.getCurrentUser() message and a Spring BeanCreationException for
  * databaseConnector), so callers key the unknown-key verdict on the status
- * alone; only the 403 case has a body worth matching.
+ * alone, after this check.
  */
 export function isBjornLundenScopeError(error: unknown): boolean {
+  if (!(error instanceof BjornLundenApiError)) return false;
+  if (error.statusCode === 403) return /out of allowed scope/i.test(error.body ?? '');
   return (
-    error instanceof BjornLundenApiError &&
-    error.statusCode === 403 &&
-    /out of allowed scope/i.test(error.body ?? '')
-  )
+    error.statusCode === 500 &&
+    /\bServiceScope\b.*"scope" is null/.test(bjornLundenErrorSummary(error.body).blMessage ?? '')
+  );
 }
 
 const BL_LOG_TEXT_MAX = 160;

@@ -535,27 +535,6 @@ export function ProviderStep({ ctx }: { ctx: BooksCtx }) {
           </Button>
         </div>
       ) : null}
-      {/* The SIE way round the login, on the same screen. Also while
-          connecting: a popup closed on the provider's licence page sends
-          no message back, so the step would otherwise wait there. */}
-      {phase === 'connect' || phase === 'connecting' ? (
-        <div className="bks-center-col" style={{ marginTop: 18 }}>
-          <Button variant="ghost" className="text-muted-foreground" onClick={() => dispatch({ type: 'PICK_SIE' })}>
-            {t('provider_sie_instead')}
-          </Button>
-          <p className="brandhint">
-            {BRANCH_PROVIDERS.some((p) => p.id === providerId)
-              ? t('provider_sie_instead_note', { provider: provName })
-              : t('provider_sie_instead_note_generic')}
-          </p>
-          {/* The login is not at hand: the bank need not wait for it, and the act comes back here after. */}
-          {phase === 'connect' && flags.hasBanking && !ctx.findings?.bank.connected ? (
-            <Button variant="ghost" className="mt-2 text-muted-foreground" onClick={() => dispatch({ type: 'BANK_FIRST', flags })}>
-              {t('bank_first')}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
       {phase === 'loading' ? <Wait text={t('provider_reading', { provider: provName })} /> : null}
       {phase === 'token' ? (
         <div className="tokfields">
@@ -571,6 +550,28 @@ export function ProviderStep({ ctx }: { ctx: BooksCtx }) {
             <Button variant="ghost" className="text-muted-foreground" onClick={() => setPhase('connect')}>‹ {t('back')}</Button>
             <Button size="lg" disabled={missingTokenCredential(providerId ?? '', { apiToken: tokenA, companyId: tokenB }) !== null} onClick={() => void submitToken()}>{t('tok_connect')}</Button>
           </div>
+        </div>
+      ) : null}
+      {/* The SIE way round the login, on the same screen. Also while
+          connecting: a popup closed on the provider's licence page sends
+          no message back, so the step would otherwise wait there. And under
+          the key fields: a refused key can be answered with the SIE file. */}
+      {phase === 'connect' || phase === 'connecting' || phase === 'token' ? (
+        <div className="bks-center-col" style={{ marginTop: 18 }}>
+          <Button variant="ghost" className="text-muted-foreground" onClick={() => dispatch({ type: 'PICK_SIE' })}>
+            {t('provider_sie_instead')}
+          </Button>
+          <p className="brandhint">
+            {BRANCH_PROVIDERS.some((p) => p.id === providerId)
+              ? t('provider_sie_instead_note', { provider: provName })
+              : t('provider_sie_instead_note_generic')}
+          </p>
+          {/* The login is not at hand: the bank need not wait for it, and the act comes back here after. */}
+          {phase === 'connect' && flags.hasBanking && !ctx.findings?.bank.connected ? (
+            <Button variant="ghost" className="mt-2 text-muted-foreground" onClick={() => dispatch({ type: 'BANK_FIRST', flags })}>
+              {t('bank_first')}
+            </Button>
+          ) : null}
         </div>
       ) : null}
 

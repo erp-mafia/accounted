@@ -49,7 +49,7 @@ vi.mock('../lib/provider-client', () => {
       readonly kind:
         | 'credentials'
         | 'company-not-found'
-        | 'integration-not-activated'
+        | 'connection-refused'
         | 'company-key-not-found'
         | 'plan-no-api' = 'credentials',
     ) {
@@ -918,11 +918,11 @@ describe('POST /submit-token Björn Lundén error mapping', () => {
     eventBus.clear()
   })
 
-  it('reports a valid key whose company never activated the integration as an activation problem, not bad credentials', async () => {
+  it("reports a key BL's own side stops as Björn Lundén's refusal, with the SIE import as the way on", async () => {
     ;(submitProviderToken as Mock).mockRejectedValue(
       new ProviderTokenInvalidError(
-        'Björn Lundén: the company behind this User-Key has not activated the integration',
-        'integration-not-activated',
+        'Björn Lundén holds no scope for our integration on this key (HTTP 403)',
+        'connection-refused',
       ),
     )
 
@@ -932,10 +932,11 @@ describe('POST /submit-token Björn Lundén error mapping', () => {
     }>(response)
 
     expect(status).toBe(422)
-    expect(body.error.code).toBe('BL_INTEGRATION_NOT_ACTIVATED')
-    expect(body.error.message).toContain('Aktivera integrationen')
-    expect(body.error.message).not.toContain('avvisade autentiseringen')
-    expect(body.error.message_en).toContain('Activate the integration')
+    expect(body.error.code).toBe('BL_CONNECTION_REFUSED')
+    expect(body.error.message).toContain('Björn Lundén släppte inte igenom anslutningen')
+    expect(body.error.message).toContain('SIE-fil')
+    expect(body.error.message).not.toMatch(/kontrollera|avvisade autentiseringen/i)
+    expect(body.error.message_en).toContain('did not let the connection through')
   })
 
   it('reports an unknown User-Key as a key problem with the place to copy it from', async () => {
