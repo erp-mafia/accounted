@@ -26,7 +26,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { useToast } from '@/components/ui/use-toast'
-import { formatCurrency, formatDate, cn, formatRowAmount } from '@/lib/utils'
+import { formatCurrency, formatDate, formatDateTime, cn, formatRowAmount } from '@/lib/utils'
 import { getVatTreatmentLabel } from '@/lib/invoices/vat-rules'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { invoiceDisplayNumber, isTextLikeLine } from '@/lib/invoices/display'
@@ -2186,7 +2186,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
 
   const metaParts = [
     customer?.name,
-    t('created_at', { date: formatDate(invoice.created_at) }),
+    // With the time: several drafts are often made the same day.
+    t('created_at', { date: formatDateTime(invoice.created_at) }),
     latestCompletedDelivery?.sent_at
       ? t('sent_on', { date: formatDate(latestCompletedDelivery.sent_at) })
       : null,
