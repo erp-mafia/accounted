@@ -27,6 +27,7 @@ vi.mock('@/lib/cron/run-ledger', async () => {
 })
 
 import { GET, maxDuration } from '../route'
+import { VALIDATOR_SERVICE_VERSION } from '@/lib/bokslut/ixbrl/validate/arelle-probe'
 import { createCronRequest } from '@/tests/helpers'
 
 const PATH = '/api/extensions/bolagsverket/arelle-validator/cron'
@@ -36,6 +37,7 @@ const GOOD_CHECK = {
   status: 'ok',
   samples: { good: 'passed', 'bad-concept': 'failed', 'wrong-sum': 'failed', 'duplicate-mismatch': 'failed' },
   seconds: 16.2,
+  validator_version: `arelle 2.48.0; service ${VALIDATOR_SERVICE_VERSION}`,
   issues: NOT_A_VERDICT,
 }
 
@@ -146,6 +148,19 @@ describe('GET /api/extensions/bolagsverket/arelle-validator/cron', () => {
     expect(recorded.error).toMatch(/^ArelleValidatorDown: Arelle validator token mismatch: /)
     expect(recorded.error).toContain('BOLAGSVERKET_ARELLE_VALIDATOR_TOKEN')
     expect(recorded.error).not.toContain('validator-token')
+  })
+
+  it('raises an outdated alarm when the validator runs an older rule, and says that filing goes on', async () => {
+    fetchMock.mockResolvedValue(json({ ...GOOD_CHECK, validator_version: 'arelle 2.48.0; service 1' }))
+
+    const response = await run()
+
+    expect(response.status).toBe(503)
+    expect((await response.json()).error.code).toBe('BOLAGSVERKET_ARELLE_OUTDATED')
+    const recorded = recordedRun()
+    expect(recorded).toMatchObject({ status: 'failed', httpStatus: 503 })
+    expect(recorded.error).toMatch(/^ArelleValidatorOutdated: Arelle validator runs an older rule: /)
+    expect(recorded.error).toContain('Filing goes on meanwhile, under the older rule.')
   })
 
   it('raises an unavailable alarm on a 5xx, with what the validator said', async () => {
