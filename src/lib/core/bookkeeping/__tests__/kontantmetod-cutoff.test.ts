@@ -2702,6 +2702,24 @@ describe('postKontantmetodCutoff: correcting payments booked before the cut-off'
       .toBeLessThan(vi.mocked(correctEntry).mock.invocationCallOrder[0]!)
   })
 
+  it('builds the correction from every line of a verifikat the embed cut', async () => {
+    const all = [
+      ...Array.from({ length: 1_250 }, () => dr('1930', 1)),
+      ...E_CUSTOMER.filter((line) => line.account_number !== '1930'),
+    ].map((line, i) => ({ ...line, id: `line-${String(i).padStart(5, '0')}`, journal_entry_id: 'je-cash', sort_order: i }))
+    const t = tables()
+    const supabase = makeTableSupabase({
+      journal_entries: [{ ...t.journal_entries[0]!, lines: all.slice(0, 1_000) }, t.journal_entries[1]!],
+      journal_entry_lines: all,
+    })
+    const result = await postKontantmetodCutoff(supabase as never, 'co-1', 'user-1', opts())
+
+    expect(result.correctionFailed).toEqual([])
+    const [, , , , lines, options] = vi.mocked(correctEntry).mock.calls[0]!
+    expect(lines.filter((l) => l.account_number === '1930').reduce((sum, l) => sum + (l.debit_amount ?? 0), 0)).toBe(1250)
+    expect(options?.preloadedOriginal?.lines).toHaveLength(all.length)
+  })
+
   it('leaves the correction for a later run when the invoice was not carried in this one', async () => {
     const supabase = makeTableSupabase(tables(), [{ data: { ok: false, code: 'CUTOFF_INVOICE_ALREADY_LINKED' }, error: null }])
     vi.mocked(reverseEntry).mockResolvedValueOnce({ id: 'storno-c' } as never)
