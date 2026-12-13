@@ -18089,6 +18089,7 @@
     "action_send_confirmation": "Skicka orderbekräftelse",
     "confirmation_sent_on": "Skickad {date}",
     "confirmation_not_sent": "Inte skickad",
+    "confirmation_sent_unrecorded": "Skickad, datumet sparades inte",
     "confirmation_download_pdf": "Ladda ner PDF",
     "confirmation_dialog_description": "Kunden får ordern som PDF. Inget bokförs.",
     "confirmation_attachment_label": "Bilaga",
@@ -18103,6 +18104,7 @@
     "confirmation_sent_to": "Skickad till {email}.",
     "confirmation_sent_not_recorded": "Skickad till {email}, men datumet kunde inte sparas på ordern. Skicka inte igen.",
     "confirmation_send_failed_title": "Kunde inte skicka orderbekräftelsen",
+    "confirmation_send_no_answer": "Vi fick inget svar, så orderbekräftelsen kan ha skickats. Fråga kunden innan du skickar den igen.",
     "confirmation_pdf_failed_title": "Kunde inte ladda ner orderbekräftelsen",
     "confirmation_pdf_timeout": "Det tog för lång tid. Försök igen."
   },

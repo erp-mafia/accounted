@@ -21,6 +21,7 @@ import {
   resolveInvoiceReplyTo,
 } from '@/lib/invoices/email-recipients'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
+import { roundOre, sumOre } from '@/lib/money'
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
 import { smallBusinessExemptionApplies } from '@/lib/invoices/small-business-exemption'
 import { deriveInvoiceVatHeader, getVatRules } from '@/lib/invoices/vat-rules'
@@ -78,7 +79,14 @@ export function orderConfirmationDocument(
       created_at: item.created_at,
     }
   })
-  const lineRates = [...new Set(items.filter((item) => item.line_type !== 'text').map((item) => item.vat_rate ?? 0))]
+  const amountLines = items.filter((item) => item.line_type !== 'text')
+  const lineRates = [...new Set(amountLines.map((item) => item.vat_rate ?? 0))]
+  // The totals of the rows it prints, summed as the invoice sums them
+  // (buildInvoiceWriteData), not the order's header: an order edit that saved
+  // its header and then failed on a line leaves the two apart (write.ts), and
+  // the document must not state amounts its rows do not add up to.
+  const subtotal = sumOre(amountLines.map((item) => item.line_total))
+  const vatAmount = sumOre(amountLines.map((item) => item.vat_amount ?? 0))
   const vatHeader = deriveInvoiceVatHeader(
     getVatRules(
       customer.customer_type,
@@ -111,11 +119,11 @@ export function orderConfirmationDocument(
     currency: order.currency as Currency,
     exchange_rate: null,
     exchange_rate_date: null,
-    subtotal: order.subtotal,
+    subtotal,
     subtotal_sek: null,
-    vat_amount: vatRegistered ? order.vat_amount : 0,
+    vat_amount: vatAmount,
     vat_amount_sek: null,
-    total: vatRegistered ? order.total : order.subtotal,
+    total: roundOre(subtotal + vatAmount),
     total_sek: null,
     vat_treatment: vatHeader.vat_treatment,
     vat_rate: lineRates.length > 1 ? null : (lineRates[0] ?? 0),
@@ -140,11 +148,17 @@ export function orderConfirmationDocument(
   return { invoice, items }
 }
 
-/** The order, its customer, the company and the document, or why it has no confirmation. */
+/**
+ * The order, its customer, the company and the document, or why it has no
+ * confirmation. allocateNumber is for the send only: a read (the PDF, the
+ * email preview) writes nothing, so a role that may only read gets the
+ * document of an order whose number was never allocated, marked as a preview.
+ */
 export async function loadOrderConfirmation(
   supabase: SupabaseClient,
   companyId: string,
   orderId: string,
+  { allocateNumber = false }: { allocateNumber?: boolean } = {},
 ): Promise<ServiceResult<{ confirmation: OrderConfirmation }>> {
   const loaded = await loadSalesOrder(supabase, companyId, orderId)
   if (!loaded.ok) return loaded
@@ -159,8 +173,8 @@ export async function loadOrderConfirmation(
   const vatChanged = customerVatChanged(order, customer)
   if (vatChanged) return vatChanged
   // createSalesOrder keeps an order whose number could not be allocated. The
-  // document names the order, so it gets its number here at the latest.
-  if (!order.order_number) {
+  // email names the order, so it gets its number at the send at the latest.
+  if (!order.order_number && allocateNumber) {
     try {
       order.order_number = await ensureSalesOrderNumber(supabase, companyId, orderId)
     } catch (err) {
@@ -249,7 +263,7 @@ export async function sendOrderConfirmation(
   const emailService = await getEmailService()
   if (!emailService.isConfigured()) return fail('INVOICE_SEND_EMAIL_NOT_CONFIGURED')
 
-  const loaded = await loadOrderConfirmation(supabase, companyId, orderId)
+  const loaded = await loadOrderConfirmation(supabase, companyId, orderId, { allocateNumber: true })
   if (!loaded.ok) return loaded
   const { confirmation } = loaded
   const { customer, company } = confirmation
@@ -307,13 +321,18 @@ export async function sendOrderConfirmation(
   }
 
   // The email has left: a failed write never turns that into a failed send,
-  // which would invite a second one. The caller says what is missing.
+  // which would invite a second one. The caller says what is missing. Only
+  // while the order is still confirmed for the customer it went to: an order
+  // that got another customer or was cancelled during the send was cleared
+  // (write.ts, transitions.ts), and this send was not its confirmation.
   const sentAt = new Date().toISOString()
   const { data: stamped, error: stampError } = await supabase
     .from('sales_orders')
     .update({ confirmation_sent_at: sentAt })
     .eq('id', orderId)
     .eq('company_id', companyId)
+    .eq('customer_id', customer.id)
+    .eq('status', 'confirmed')
     .select('id')
   const recorded = !stampError && (stamped?.length ?? 0) > 0
   if (!recorded) log.error('order confirmation sent but its time was not saved', stampError ?? new Error('no row updated'))

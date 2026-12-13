@@ -203,6 +203,8 @@ describe('invoice payment accounts', () => {
     expect(invoiceRequiresPaymentAccount(makeInvoice({ document_type: 'delivery_note' }))).toBe(false)
     expect(invoiceRequiresPaymentAccount(makeInvoice({ document_type: 'proforma' }))).toBe(false)
     expect(invoiceRequiresPaymentAccount(makeInvoice({ document_type: 'quote' }))).toBe(false)
+    // Render-only, so not an Invoice: a seller with no payee can still confirm an order.
+    expect(invoiceRequiresPaymentAccount({ credited_invoice_id: null, document_type: 'order_confirmation', total: 1250 })).toBe(false)
   })
 
   it('accepts non-payable documents without an account', () => {

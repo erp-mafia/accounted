@@ -117,10 +117,16 @@ export default function SendOrderConfirmationDialog({
       })
       const body = await response.json().catch(() => null)
       if (!response.ok) {
-        setSendError({
-          text: getErrorMessage(body, { locale: errorLocale, statusCode: response.status }),
-          unclear: body?.error?.code === 'SALES_ORDER_CONFIRMATION_UNCONFIRMED',
-        })
+        // No readable answer (a gateway's page, a timeout): the send may have
+        // run to the end, so it is said like the provider's unclear answer.
+        setSendError(
+          body?.error
+            ? {
+                text: getErrorMessage(body, { locale: errorLocale, statusCode: response.status }),
+                unclear: body.error.code === 'SALES_ORDER_CONFIRMATION_UNCONFIRMED',
+              }
+            : { text: t('confirmation_send_no_answer'), unclear: true },
+        )
         return
       }
       const sent = body.data as { sent_to: string; sent_at: string; recorded: boolean }
@@ -130,8 +136,9 @@ export default function SendOrderConfirmationDialog({
         title: t('confirmation_sent_toast'),
         description: t(sent.recorded ? 'confirmation_sent_to' : 'confirmation_sent_not_recorded', { email: sent.sent_to }),
       })
-    } catch (err) {
-      setSendError({ text: getErrorMessage(err, { locale: errorLocale }), unclear: false })
+    } catch {
+      // The request may have reached the server before the answer was lost.
+      setSendError({ text: t('confirmation_send_no_answer'), unclear: true })
     } finally {
       setIsSending(false)
     }

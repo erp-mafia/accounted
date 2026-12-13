@@ -509,7 +509,9 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
     company.vat_registered === false && invoice.vat_amount === 0
       ? smallBusinessNotice && company.vat_small_business_exemption === true
         ? L.smallBusinessExemptionNotice
-        : L.notVatRegisteredNotice
+        : isOrderConfirmation
+          ? L.notVatRegisteredOrderNotice
+          : L.notVatRegisteredNotice
       : invoice.reverse_charge_text && !smallBusinessNotice
         ? localizeVatNotice(invoice.reverse_charge_text, lang)
         : invoice.vat_treatment === 'exempt'

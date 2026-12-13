@@ -100,6 +100,8 @@ export default function SalesOrderDetailPage({ params }: { params: Promise<{ id:
   const [isInvoiceOpen, setIsInvoiceOpen] = useState(false)
   const [isConfirmationOpen, setIsConfirmationOpen] = useState(false)
   const [isDownloadingConfirmation, setIsDownloadingConfirmation] = useState(false)
+  // Sent in this visit, but the time could not be saved on the order.
+  const [confirmationSentUnrecorded, setConfirmationSentUnrecorded] = useState(false)
   // Invoices created from this order (GET /api/invoices?sales_order_id=).
   const [invoices, setInvoices] = useState<Invoice[]>([])
   // Failed reads say so where their content would be: the order in place of
@@ -374,9 +376,11 @@ export default function SalesOrderDetailPage({ params }: { params: Promise<{ id:
         {(canSendConfirmation || order.confirmation_sent_at) && (
           <DefRow label={t('def_confirmation')}>
             <span className="text-muted-foreground">
-              {order.confirmation_sent_at
-                ? t('confirmation_sent_on', { date: formatDate(order.confirmation_sent_at) })
-                : t('confirmation_not_sent')}
+              {confirmationSentUnrecorded
+                ? t('confirmation_sent_unrecorded')
+                : order.confirmation_sent_at
+                  ? t('confirmation_sent_on', { date: formatDate(order.confirmation_sent_at) })
+                  : t('confirmation_not_sent')}
             </span>
             {canSendConfirmation && (
               <>
@@ -611,6 +615,7 @@ export default function SalesOrderDetailPage({ params }: { params: Promise<{ id:
         onOpenChange={setIsConfirmationOpen}
         order={order}
         onSent={(sentAt) => {
+          setConfirmationSentUnrecorded(!sentAt)
           if (sentAt) setOrder((current) => current && { ...current, confirmation_sent_at: sentAt })
         }}
       />

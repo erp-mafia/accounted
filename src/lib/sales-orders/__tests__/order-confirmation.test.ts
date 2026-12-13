@@ -15,6 +15,7 @@ describe('orderConfirmationDocument', () => {
   it('carries the order as it stands: number, dates, references and exact totals', () => {
     const order = makeSalesOrder({
       status: 'confirmed',
+      items: [makeSalesOrderItem({ quantity: 1, unit_price: 1000.4, line_total: 1000.4 })],
       requested_delivery_date: '2026-09-20',
       your_reference: 'Anna',
       our_reference: 'Bo',
@@ -40,7 +41,23 @@ describe('orderConfirmationDocument', () => {
       // Öresavrundning belongs to the invoice: the order page shows the exact sum.
       ore_rounding: false,
     })
-    expect(items).toEqual([expect.objectContaining({ line_total: 1000, vat_rate: 25, vat_amount: 250 })])
+    expect(items).toEqual([expect.objectContaining({ line_total: 1000.4, vat_rate: 25, vat_amount: 250.1 })])
+  })
+
+  it('states the totals of the rows it prints when the order header was left behind by a failed edit', () => {
+    // The header was saved with a new price, the line update after it failed.
+    const order = makeSalesOrder({
+      items: [
+        makeSalesOrderItem({ id: 'a', quantity: 1, unit_price: 100, vat_rate: 25, line_total: 100 }),
+        makeSalesOrderItem({ id: 'b', quantity: 1, unit_price: 50.5, vat_rate: 12, line_total: 50.5 }),
+      ],
+      subtotal: 300,
+      vat_amount: 75,
+      total: 375,
+    })
+    const { invoice } = orderConfirmationDocument(order, makeOrderCustomer(), company)
+    // 100 + 50,50 net; 25,00 + 6,06 VAT; the same sums the invoice from these rows makes.
+    expect(invoice).toMatchObject({ subtotal: 150.5, vat_amount: 31.06, total: 181.56 })
   })
 
   it('never carries the order\'s notes: nothing says they reach the customer', () => {

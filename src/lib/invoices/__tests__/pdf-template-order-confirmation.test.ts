@@ -35,7 +35,11 @@ const company = makeCompanySettings({
   invoice_credit_terms_text: 'Betalningsvillkor 30 dagar.',
 })
 
-function renderText(overrides: Partial<PrintedPdfInvoice> = {}, language: 'sv' | 'en' = 'sv'): string {
+function renderText(
+  overrides: Partial<PrintedPdfInvoice> = {},
+  language: 'sv' | 'en' = 'sv',
+  seller = company,
+): string {
   const invoice: PrintedPdfInvoice = {
     ...makeInvoice({
       status: 'sent',
@@ -50,7 +54,7 @@ function renderText(overrides: Partial<PrintedPdfInvoice> = {}, language: 'sv' |
     document_type: 'order_confirmation',
     ...overrides,
   }
-  return treeText(InvoicePDF({ invoice, customer: makeCustomer({ language }), items, company, paymentQr: null }))
+  return treeText(InvoicePDF({ invoice, customer: makeCustomer({ language }), items, company: seller, paymentQr: null }))
 }
 
 describe('order confirmation PDF', () => {
@@ -99,5 +103,16 @@ describe('order confirmation PDF', () => {
     expect(text).toContain('Requested delivery')
     expect(text).toContain('This is an order confirmation and is not an invoice or a request for payment.')
     expect(text).not.toContain('Total due')
+  })
+
+  it('never calls itself an invoice when the seller is not VAT-registered', () => {
+    const seller = makeCompanySettings({ ...company, vat_registered: false, vat_small_business_exemption: false })
+    const noVat = { vat_amount: 0, total: 10000 }
+    const en = renderText(noVat, 'en', seller)
+    expect(en).toContain('The seller is not VAT-registered. No VAT is charged on this order.')
+    expect(en).not.toContain('on this invoice')
+    expect(renderText(noVat, 'sv', seller)).toContain('Företaget är inte momsregistrerat. Mervärdesskatt redovisas ej.')
+    // The same seller's invoice keeps its own wording.
+    expect(renderText({ ...noVat, document_type: 'invoice' }, 'en', seller)).toContain('No VAT is charged on this invoice.')
   })
 })

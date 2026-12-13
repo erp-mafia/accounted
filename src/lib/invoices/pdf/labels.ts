@@ -121,6 +121,7 @@ export const PDF_LABELS = {
     outsideScopeNotice: OUTSIDE_SCOPE_NOTICE_SV,
     smallBusinessExemptionNotice: SMALL_BUSINESS_EXEMPTION_NOTICE_SV,
     notVatRegisteredNotice: 'Företaget är inte momsregistrerat. Mervärdesskatt redovisas ej.',
+    notVatRegisteredOrderNotice: 'Företaget är inte momsregistrerat. Mervärdesskatt redovisas ej.',
     // Footer
     orgNoLong: 'Org.nr:',
     // Säte of a legal person (seller-registered-office.ts, crm#1604).
@@ -213,6 +214,8 @@ export const PDF_LABELS = {
     outsideScopeNotice: 'Outside the scope of Swedish VAT: no supply in Sweden.',
     smallBusinessExemptionNotice: 'Exempt from VAT under the small business exemption (ML 18 kap. 4 §, Swedish VAT Act).',
     notVatRegisteredNotice: 'The seller is not VAT-registered. No VAT is charged on this invoice.',
+    // On an order confirmation, which says itself that it is no invoice.
+    notVatRegisteredOrderNotice: 'The seller is not VAT-registered. No VAT is charged on this order.',
     orgNoLong: 'Reg. no.:',
     registeredOffice: 'Registered office:',
     vatRegNo: 'VAT reg. no.:',
