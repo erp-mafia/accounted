@@ -953,9 +953,11 @@ export function createTableMockSupabase(
  * The tables with the view imported_entries added as the database derives it
  * (migration 20261214000500): the journal_entries of source_type 'import',
  * each with the mailed_file of its batch in sie_imports, null without one.
- * The view holds the same row objects, so a test that changes a verifikat
- * changes it in both; an sie_imports row without mailed_file gets the
- * column's default, false. For createRowsMockSupabase.
+ * A view row reads every other column through its verifikat, so a test that
+ * changes a verifikat changes the view too, and journal_entries itself gets
+ * no mailed_file: a filter on the wrong table finds nothing. An sie_imports
+ * row without mailed_file gets the column's default, false. For
+ * createRowsMockSupabase.
  */
 export function withImportedEntries(
   tables: Record<string, Record<string, unknown>[]>,
@@ -965,8 +967,11 @@ export function withImportedEntries(
     batch.mailed_file ??= false
     batches.set(batch.id, batch)
   }
-  const imported = (tables.journal_entries ?? []).filter((entry) => entry.source_type === 'import')
-  for (const entry of imported) entry.mailed_file = batches.get(entry.import_batch_id)?.mailed_file ?? null
+  const imported = (tables.journal_entries ?? [])
+    .filter((entry) => entry.source_type === 'import')
+    .map((entry) => Object.create(entry, {
+      mailed_file: { value: batches.get(entry.import_batch_id)?.mailed_file ?? null, enumerable: true },
+    }) as Record<string, unknown>)
   return { ...tables, imported_entries: imported }
 }
 

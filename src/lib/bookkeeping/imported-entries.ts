@@ -94,8 +94,11 @@ export interface OverlapLog {
  * accounts it reads (mailedFileBooksAccounts). Its rows are then kept from
  * auto-categorization and swept to the verifikat already there, as in a year
  * an import holds, but only for a window and accounts a mailed file booked.
- * An unanswered read counts as an overlap: auto-booking a row a mailed file
- * already booked books it twice; suppressing and sweeping costs nothing.
+ * An account whose ledger account is not known (a bank account from before
+ * they had one, a file with no account chosen) may be any of the company's
+ * bank accounts, so every one of them is asked. An unanswered read counts as
+ * an overlap: auto-booking a row a mailed file already booked books it twice;
+ * suppressing and sweeping costs nothing.
  */
 export async function mailedFileSyncOverlap(
   supabase: SupabaseClient,
@@ -105,7 +108,11 @@ export async function mailedFileSyncOverlap(
   log: OverlapLog,
 ): Promise<boolean> {
   try {
-    return await mailedFileBooksAccounts(supabase, companyId, ledgerAccounts, window)
+    const known = ledgerAccounts.filter((account): account is string => typeof account === 'string' && account.length > 0)
+    const accounts = known.length < ledgerAccounts.length
+      ? [...known, ...await companyBankLedgers(supabase, companyId)]
+      : known
+    return await mailedFileBooksAccounts(supabase, companyId, accounts, window)
   } catch (error) {
     log.error('mailed SIE file overlap check failed: treating the window as covered by its verifikat', {
       companyId,
@@ -113,6 +120,15 @@ export async function mailedFileSyncOverlap(
     })
     return true
   }
+}
+
+/** The ledger account of every bank account of the company. Throws on a failed read. */
+async function companyBankLedgers(supabase: SupabaseClient, companyId: string): Promise<string[]> {
+  const { data, error } = await supabase.from('cash_accounts').select('ledger_account').eq('company_id', companyId)
+  if (error) throw new Error(`cash_accounts read failed: ${error.message}`)
+  return ((data ?? []) as Array<{ ledger_account: string | null }>)
+    .map((row) => row.ledger_account)
+    .filter((account): account is string => typeof account === 'string' && account.length > 0)
 }
 
 /** Which of `batchIds` (sie_imports ids) are mailed files' imports. Throws on a failed read. */

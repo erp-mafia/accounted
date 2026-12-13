@@ -37,6 +37,15 @@ ALTER TABLE public.sie_imports
 COMMENT ON COLUMN public.sie_imports.mailed_file IS
   'True for the import of an SIE file mailed to the company''s inbox address: it adds to the books kept here and never counts as a migration. Set at insert from manifest.input.mailedFile; never changed after.';
 
+-- A mailed file approved while the code that seals input.mailedFile already
+-- ran and this migration did not yet is marked from its input here, before
+-- the trigger below keeps every row's mark as it is. Only a recent row can be
+-- one: that code ships with this migration. created_at is compared first, so
+-- no older row's manifest is read.
+UPDATE public.sie_imports SET mailed_file = true
+ WHERE created_at > now() - interval '30 days'
+   AND (manifest #> '{input,mailedFile}') = 'true'::jsonb;
+
 CREATE OR REPLACE FUNCTION public.sie_imports_mailed_file()
 RETURNS trigger
 LANGUAGE plpgsql

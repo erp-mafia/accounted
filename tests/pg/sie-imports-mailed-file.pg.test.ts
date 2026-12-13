@@ -139,6 +139,23 @@ describe('the import of a mailed SIE file is marked, and its verifikat are told 
     expect(await mailedFileOf(uploaded)).toBe(false)
   })
 
+  it('takes the mark from the sealed input whatever an insert itself says', async () => {
+    const { company } = await companyWithYear()
+    const insert = async (manifest: unknown, mailedFile: boolean) => {
+      const id = randomUUID()
+      await client.query(
+        `INSERT INTO sie_imports (id, user_id, company_id, filename, file_hash, sie_type, status, manifest, mailed_file)
+         VALUES ($1, $2, $3, 'kassa.si', $4, 4, 'completed', $5, $6)`,
+        [id, actor, company, randomUUID(), JSON.stringify(manifest), mailedFile],
+      )
+      return id
+    }
+
+    expect(await mailedFileOf(await insert({ input: { mailedFile: true } }, false))).toBe(true)
+    expect(await mailedFileOf(await insert({ input: {} }, true))).toBe(false)
+    expect(await mailedFileOf(await insert({ input: { mailedFile: 'true' } }, true))).toBe(false)
+  })
+
   it('imported_entries names the verifikat a mailed file brought and leaves the others false', async () => {
     const register = await companyWithYear()
     const mailedJob = await startJob(register, true)

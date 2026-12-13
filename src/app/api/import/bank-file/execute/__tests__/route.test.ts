@@ -148,6 +148,7 @@ describe('POST /api/import/bank-file/execute (SIE overlap)', () => {
   it('runs no sweep and keeps categorization when there is no SIE overlap', async () => {
     enqueue({ data: { id: 'import-1' } }) // upsert
     enqueue({ data: null }) // sie_imports overlap: none
+    enqueue({ data: [] }) // cash_accounts: no account chosen, so every bank account is asked for a mailed SIE file's verifikat; none
     enqueue({ data: null }) // status update
     enqueue({ data: [{ id: 't-1' }] }) // imported tx for event
 
@@ -209,6 +210,7 @@ describe('POST /api/import/bank-file/execute (SIE overlap)', () => {
     }))
     enqueue({ data: { id: 'import-1' } }) // upsert
     enqueue({ data: null }) // sie_imports overlap: none
+    enqueue({ data: [] }) // cash_accounts: no account chosen, so every bank account is asked for a mailed SIE file's verifikat; none
     enqueue({ data: null }) // status update
 
     const request = createMockRequest('/api/import/bank-file/execute', {
@@ -918,6 +920,7 @@ describe('POST /api/import/bank-file/execute (row fields)', () => {
   it('hands ingest every field the parser read, the counterparty as merchant_name', async () => {
     enqueue({ data: { id: 'import-1' } }) // upsert
     enqueue({ data: null }) // sie_imports overlap: none
+    enqueue({ data: [] }) // cash_accounts: no account chosen, so every bank account is asked for a mailed SIE file's verifikat; none
     enqueue({ data: null }) // status update
     enqueue({ data: [{ id: 't-1' }] }) // imported tx for event
 
@@ -964,6 +967,7 @@ describe('POST /api/import/bank-file/execute (arrival)', () => {
   function execute(arrivalAnswers: Array<{ data?: unknown; error?: unknown }> = []) {
     enqueue({ data: { id: IMPORT_ID } }) // bank_file_imports upsert
     enqueue({ data: null }) // sie_imports overlap: none
+    enqueue({ data: [] }) // cash_accounts: no account chosen, so every bank account is asked for a mailed SIE file's verifikat; none
     enqueue({ data: null }) // bank_file_imports status update
     enqueue({ data: [{ id: 't-1' }, { id: 't-2' }] }) // imported tx for event
     for (const answer of arrivalAnswers) enqueue(answer)
@@ -1037,6 +1041,7 @@ describe('POST /api/import/bank-file/execute (the active company switched in ano
     ingestMock.mockResolvedValue(emptyIngestResult())
     enqueue({ data: { id: 'import-1' } }) // upsert
     enqueue({ data: null }) // sie_imports overlap: none
+    enqueue({ data: [] }) // cash_accounts: no account chosen, so every bank account is asked for a mailed SIE file's verifikat; none
     enqueue({ data: null }) // status update
     enqueue({ data: [{ id: 't-1' }, { id: 't-2' }] }) // imported tx for event
 

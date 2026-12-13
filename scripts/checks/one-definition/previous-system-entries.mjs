@@ -7,6 +7,6 @@ export default {
   sanctioned: ['lib/bookkeeping/imported-entries.ts'],
   allowed: {
     'extensions/general/arcim-migration/lib/underlag-not-fetched.ts':
-      'whether any imported verifikat has a document embeds document_attachments on journal_entries; a mailed file\'s verifikat bring none, and the count beside it reads previousSystemEntries.',
+      'whether any imported verifikat has a document embeds document_attachments on journal_entries, which the view cannot carry; a mailed file\'s import attaches none, one a person attaches later only keeps the line away, as any documented verifikat does, and the count beside it reads previousSystemEntries.',
   },
 }
