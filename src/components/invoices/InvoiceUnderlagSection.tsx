@@ -37,8 +37,24 @@ let pendingCounter = 0
  * archive, and nothing here is sent with the invoice. The files that go out
  * with the invoice are its Bilagor, chosen in the send step. Shown in every
  * state of the invoice, since the question usually comes after it went out.
+ *
+ * One exception, `selfBilledVoucher`: on a självfaktura whose registration
+ * posted a verifikat (lib/invoices/self-billed-document.ts), a file uploaded
+ * here is the invoice's own document. The upload names the invoice
+ * (self_billed_invoice_id), so it is stored straight onto that verifikat and
+ * never reaches the Inkorg; the link here is the same reference. A document
+ * picked from the archive stays a reference only, wherever it is.
  */
-export function InvoiceUnderlagSection({ invoiceId, canWrite }: { invoiceId: string; canWrite: boolean }) {
+export function InvoiceUnderlagSection({
+  invoiceId,
+  canWrite,
+  selfBilledVoucher = false,
+}: {
+  invoiceId: string
+  canWrite: boolean
+  /** A självfaktura whose upload goes onto the verifikat its registration posted (selfBilledDocumentVoucherId). */
+  selfBilledVoucher?: boolean
+}) {
   const t = useTranslations('invoice_underlag')
   const locale = useLocale() as 'sv' | 'en'
   const inputRef = useRef<HTMLInputElement>(null)
@@ -96,6 +112,11 @@ export function InvoiceUnderlagSection({ invoiceId, canWrite }: { invoiceId: str
       // The same bytes already in the books (a supplier invoice's file):
       // link that document instead of storing a second copy.
       form.append('dedupe_by_content', 'true')
+      // The självfaktura's own document: the route stores it onto the
+      // invoice's verifikat (where dedupe does not apply) and answers the copy
+      // already there on a repeat. A refusal there, such as a locked year,
+      // comes back as the error below and nothing is linked.
+      if (selfBilledVoucher) form.append('self_billed_invoice_id', invoiceId)
       const upload = await postDocumentForm('/api/documents', form, prepared.file)
       if (!upload.ok) return getResponseErrorMessage(upload, undefined, locale)
       const uploaded = (await upload.json()) as { data?: { id?: string } }
@@ -103,7 +124,7 @@ export function InvoiceUnderlagSection({ invoiceId, canWrite }: { invoiceId: str
       if (!documentId) return t('upload_failed', { name: file.name })
       return link([documentId])
     },
-    [link, locale, t],
+    [invoiceId, link, locale, selfBilledVoucher, t],
   )
 
   const handleFiles = useCallback(
@@ -198,6 +219,7 @@ export function InvoiceUnderlagSection({ invoiceId, canWrite }: { invoiceId: str
         <HelpPopover>
           <p>{t('help_what')}</p>
           <p className="mt-2">{t('help_not_sent')}</p>
+          {selfBilledVoucher && <p className="mt-2">{t('help_self_billed')}</p>}
         </HelpPopover>
       }
       aside={

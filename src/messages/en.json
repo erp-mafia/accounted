@@ -9624,6 +9624,7 @@
     "title": "Supporting documents",
     "help_what": "Documents the invoice rests on, for example the wholesaler's invoices for material you invoice onward. When the customer asks what a line rests on, they are here. Choose a document already in the archive or upload a new one.",
     "help_not_sent": "Supporting documents are not sent with the invoice. The document stays on its own voucher, and removing it here leaves it in the archive.",
+    "help_self_billed": "On a self-billing invoice, a file you upload here counts as the invoice itself: it goes onto the voucher the registration posted, is kept there and does not go to the inbox. A document you choose from the archive is only linked here and stays where it is.",
     "count": "{count, plural, one {# document} other {# documents}}",
     "empty": "No supporting documents linked to the invoice.",
     "choose_from_archive": "Choose from archive",

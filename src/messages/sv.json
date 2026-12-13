@@ -9624,6 +9624,7 @@
     "title": "Underlag",
     "help_what": "Dokument som fakturan bygger på, till exempel grossistens fakturor för material du fakturerar vidare. När kunden frågar vad en rad bygger på finns de här. Välj ett dokument som redan finns i arkivet eller ladda upp ett nytt.",
     "help_not_sent": "Underlagen skickas inte med fakturan. Dokumentet ligger kvar på sin egen verifikation, och tar du bort det härifrån finns det kvar i arkivet.",
+    "help_self_billed": "På en självfaktura räknas en fil du laddar upp här som självfakturan själv: den läggs på verifikationen som registreringen bokade, sparas där och hamnar inte i inkorgen. Ett dokument du väljer från arkivet kopplas bara hit och ligger kvar där det är.",
     "count": "{count, plural, one {# dokument} other {# dokument}}",
     "empty": "Inga underlag kopplade till fakturan.",
     "choose_from_archive": "Välj från arkivet",
