@@ -21,6 +21,12 @@ LOG = "\n".join(
     ]
 )
 
+# Arelle's levels from a warning up, by what a message on them does to a document.
+LEVELS = {
+    "warning": ("WARNING", "WARNING-SEMANTIC", "ASSERTION-SATISFIED"),
+    "error": ("INCONSISTENCY", "ERROR-SEMANTIC", "ASSERTION-NOT-SATISFIED", "ERROR", "CRITICAL"),
+}
+
 
 def completed(stdout="", stderr="", returncode=0):
     return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=stderr)
@@ -45,6 +51,14 @@ class ReadingTheLog(unittest.TestCase):
                 "exception": "error",
             },
         )
+
+    def test_each_level_arelle_logs_is_decided(self):
+        """Every level from a warning up, as Arelle registers them (tests/test_arelle_e2e.py compares)."""
+        for severity, levels in LEVELS.items():
+            for level in levels:
+                with self.subTest(level=level):
+                    issues = core.read_log(f"[{level}] [some:code] a message\n")
+                    self.assertEqual([(i.code, i.severity) for i in issues], [("some:code", severity)])
 
     def test_errors_come_first(self):
         severities = [issue.severity for issue in core.read_log(LOG)]
@@ -220,6 +234,8 @@ class RunningArelle(unittest.TestCase):
         for line in (
             "[ERROR] [e] x",
             "[CRITICAL] [e] x",
+            "[ERROR-SEMANTIC] [e] x",
+            "[ASSERTION-NOT-SATISFIED] [e] x",
             "[INCONSISTENCY] [calc11e:x] x",
             "[WARNING] [arelle:duplicateFacts] x",
         ):

@@ -22,8 +22,13 @@ behind `npm run validate:ixbrl`. This service runs the same check and adds no
 rule of its own:
 
 - the same Arelle arguments, log format and taxonomy packages,
-- the same three things fail a document: an `ERROR` or `CRITICAL` message,
-  inconsistent duplicate facts, and a sum that does not add up.
+- the same three things fail a document: a message on an error level (`ERROR`,
+  `CRITICAL`, `ERROR-SEMANTIC` or `ASSERTION-NOT-SATISFIED`), inconsistent
+  duplicate facts, and a sum that does not add up.
+
+Arelle has nothing to say about a file it does not read as Inline XBRL, and an
+empty log is a pass. `--requireInlineXbrl`, one of the arguments, makes Arelle
+report such a file itself, as an `ERROR`.
 
 `tests/test_script_parity.py` reads the script's source and fails when
 `arelle_validator/core.py` says anything else. `tests/test_arelle_e2e.py` runs
@@ -48,7 +53,7 @@ Authorization: Bearer <token>
 { "filename": "arsredovisning.xhtml", "content_base64": "<the exact bytes>" }
 
 200 { "ok": true|false,
-      "validator_version": "arelle 2.48.0; service 1; taxonomi-paket-...zip",
+      "validator_version": "arelle 2.48.0; service 2; taxonomi-paket-...zip",
       "issues": [ { "code": "...", "severity": "error"|"warning", "message": "..." } ] }
 ```
 
@@ -64,10 +69,12 @@ Everything else means no verdict was reached, and the application treats it as
 | 413 | a body over 4 MB or a document over 2.9 MB |
 | 503 | no token is configured, Arelle or a taxonomy package is missing or cannot be read, Arelle gave no answer in 50 seconds, or anything else went wrong |
 
-The application's client reads a 200 that does not say `ok: false` as a pass.
-So the address answers a 200 to a validation and to nothing else: a redirect in
-front of the service turns the client's POST into a GET of the same address,
-and that is a 405. Keep it so when adding anything here.
+The application's client reads a pass only from `ok: true`. A 200 that says
+neither `ok: true` nor `ok: false` is no verdict to it, and blocks the filing
+like the answers above. The address itself answers a 200 to a validation and to
+nothing else: a redirect in front of the service turns the client's POST into a
+GET of the same address, and that is a 405. Keep both so when adding anything
+here.
 
 The instance's own checks are asked for by name:
 
@@ -76,7 +83,8 @@ The instance's own checks are asked for by name:
 - `GET /api/validate?deep=1`, with the token: the instance validates its
   built-in samples, one that must pass and one broken copy for each of the
   three failure rules. Each broken copy trips its own rule and no other, so a
-  rule that stops working shows as a sample that passes. Then a pair for each
+  rule that stops working shows as a sample that passes. One more must fail
+  because Arelle does not read it as Inline XBRL. Then a pair for each
   other taxonomy a filing is checked against, K3's own package and the audit
   report's taxonomy (in K2's package): a document that must pass and a broken
   copy that only that taxonomy can tell from it, so an instance that cannot
@@ -84,9 +92,9 @@ The instance's own checks are asked for by name:
   "passed" because it checked nothing looks exactly like one that works; this
   is how to tell them apart. Run it after every deployment.
 
-A 200 from either of the two carries one error in `issues`, `NOT-A-VERDICT`.
-A redirect could lead the application's request to them as well, and with that
-error the client reads their answer as failed, never as a pass.
+A 200 from either of the two has no `ok` and carries one error in `issues`,
+`NOT-A-VERDICT`. A redirect could lead the application's request to them as
+well, and the client reads their answer as no verdict, never as a pass.
 
 Limits to know about:
 
@@ -95,12 +103,12 @@ Limits to know about:
   Bolagsverket does, so a document between the two cannot be filed, and the
   application shows it as the validator being unavailable. A report the
   application generates has no images and is some tens of kB.
-- A document Arelle does not read as Inline XBRL (a plain web page, or a file
-  whose `ix` namespace is misspelled) passes, here as in the script: Arelle
-  has nothing to remark on. An annual report the application generates has
-  been through the application's own pre-flight before this check. An audit
-  report is the auditor's own file and gets no pre-flight, only a check of its
-  shape, so for that file Bolagsverket's own check is what stops it.
+- A few files still pass without a fact having been checked, here as in the
+  script: an Inline XBRL document that holds no fact at all, and the files
+  `--requireInlineXbrl` leaves alone (an RSS feed, the index of a test suite, a
+  zip archive with no document in it). The application generates none of them.
+  An audit report is the auditor's own file and gets only a check of its shape
+  before this one, so for that file Bolagsverket's own check is what stops it.
 
 ## What is kept
 
@@ -197,7 +205,7 @@ done every validation is refused, and filing is blocked.
 
 After a deployment, `GET /api/validate?health=1` must answer 200,
 `GET /api/validate?deep=1` with the token must answer 200 with the three good
-samples (`good`, `k3-good`, `audit-report-good`) `passed` and the five broken
+samples (`good`, `k3-good`, `audit-report-good`) `passed` and the six broken
 ones `failed`, and `GET /api/validate` and `GET /requirements.txt` must answer
 405 and 404.
 
@@ -211,7 +219,10 @@ also when several run at the same moment.
 2. For Arelle: install the new `arelle-release` in an empty Python 3.12
    environment and write the frozen versions to `requirements.txt`.
 3. For a taxonomy package: add it under `docs/reference/bokslut/taxonomi/` and
-   name it in the script and in `core.py`.
+   name it in the script and in `core.py`. Neither of today's packages has
+   formula assertions. If a new one does, add
+   `--formulaUnmessagedUnsatisfiedAsser` to the arguments: without it Arelle
+   says nothing about a broken assertion that has no message of its own.
 4. Run the tests with `REQUIRE_ARELLE=1`. A new Arelle can word or level a
    message differently, and the broken samples are what notices: each must
    still fail for its own reason.

@@ -20,7 +20,7 @@
  */
 
 /**
- * The check validates the validator's eight built-in samples one after
+ * The check validates the validator's nine built-in samples one after
  * another, each Arelle run stopped at 50 s, in a function the host stops at
  * 300 s. A check that has not answered in 240 s is stuck or far slower than
  * usual, and the alarm job (maxDuration 300) still has time to record it.

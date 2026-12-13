@@ -2,17 +2,25 @@
 
 The script is the home of the rule. This test reads the script's own source, so a
 change to its arguments, its log format, its three failure patterns or its choice
-of taxonomy package turns this red until core.py says the same. Needs no Arelle.
+of taxonomy package turns this red until core.py says the same. One test also runs
+the script, on a stand-in for Arelle. Needs no Arelle.
 """
 
+import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 from arelle_validator import core
+from tests.test_core import LEVELS
 
 REPO = Path(__file__).resolve().parents[3]
-SCRIPT = (REPO / "scripts" / "validate-ixbrl.mjs").read_text(encoding="utf-8")
+SCRIPT_PATH = REPO / "scripts" / "validate-ixbrl.mjs"
+SCRIPT = SCRIPT_PATH.read_text(encoding="utf-8")
 
 
 def one(pattern: str) -> str:
@@ -66,6 +74,29 @@ class TheScriptIsTheHome(unittest.TestCase):
         self.assertEqual(one(r"const isK3 = /(.+?)/\.test\("), core.K3_SCHEMA_REF.pattern)
         directory = one(r"const TAXONOMY_DIR = resolve\(ROOT, '([^']+)'\)")
         self.assertEqual(core._REPO_TAXONOMY_DIR, REPO / directory)
+
+    @unittest.skipUnless(shutil.which("node"), "Node is not installed.")
+    def test_the_script_itself_fails_the_same_levels(self):
+        """Run on a stand-in for Arelle that prints one line: no sample makes Arelle use each level."""
+        with tempfile.TemporaryDirectory() as folder:
+            stand_in = Path(folder) / "arelleCmdLine"
+            stand_in.write_text(f"#!{sys.executable}\nimport os\nprint(os.environ['LOG'])\n", encoding="utf-8")
+            stand_in.chmod(0o755)
+            document = Path(folder) / "sample.xhtml"
+            document.write_text("<html/>", encoding="utf-8")
+            for severity, levels in LEVELS.items():
+                for level in levels:
+                    line = f"[{level}] [some:code] a message"
+                    path = f"{folder}{os.pathsep}{os.environ.get('PATH', '')}"
+                    run = subprocess.run(
+                        ["node", str(SCRIPT_PATH), str(document)],
+                        capture_output=True,
+                        text=True,
+                        env={**os.environ, "PATH": path, "LOG": line},
+                        timeout=60,
+                    )
+                    self.assertIn(line, run.stdout)
+                    self.assertEqual(run.returncode, 1 if severity == "error" else 0, level)
 
 
 if __name__ == "__main__":

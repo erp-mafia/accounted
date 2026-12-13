@@ -6,6 +6,10 @@ apart: one broken copy for each of the three things that fail a document, and
 each trips its own rule and no other (tests/test_arelle_e2e.py holds them to
 that), so a rule that stops working shows as a broken sample that passes.
 
+A file Arelle does not read as Inline XBRL leaves an empty log, and so does a
+faultless document. One more broken copy tells those two apart: nothing but
+--requireInlineXbrl stops it.
+
 A document is checked against the taxonomy its schemaRef names, and the K2
 sample names the K2 one. So each other taxonomy a filing is checked against has
 a pair of its own: a document that must pass, and a broken copy that only that
@@ -60,6 +64,8 @@ _UPPSKJUTEN_SKATTEFORDRAN = (
     '<ix:nonFraction contextRef="balans0" name="se-gen-base:UppskjutenSkattefordran" unitRef="SEK" '
     'decimals="0" scale="0" format="ixt:numspacecomma">5 000</ix:nonFraction>'
 )
+# The namespace that makes a web page Inline XBRL.
+_INLINE_XBRL = 'xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"'
 # Whom the audit report is addressed to: a concept of the audit report taxonomy.
 _MOTTAGARE = '<ix:nonNumeric name="se-ar-base:Mottagare" contextRef="period0">Till bolagsstämman</ix:nonNumeric>'
 
@@ -109,12 +115,19 @@ def samples() -> dict[str, tuple[bytes, bool]]:
             _swap(audit_report, _MOTTAGARE, _MOTTAGARE.replace("Mottagare", "MottagareFinnsInte"), 1),
             False,
         ),
+        # The Inline XBRL namespace one character short: a web page to Arelle, with nothing in it to check.
+        "audit-report-not-inline": (
+            _swap(audit_report, _INLINE_XBRL, _INLINE_XBRL.replace("inlineXBRL", "inlineXBR"), 1),
+            False,
+        ),
     }
 
 
 # What an instance checks itself with: the good sample and one copy per failure
-# rule, with the constant in core.py that holds the rule.
+# rule, with the constant in core.py that holds the rule, and the document that
+# is not Inline XBRL.
 RULE_OF = {"bad-concept": "ERROR_LINE", "wrong-sum": "INCONSISTENCY_LINE", "duplicate-mismatch": "DUPLICATE_FACTS_LINE"}
+NOT_INLINE_XBRL = "audit-report-not-inline"
 # Then each other taxonomy's pair: the document that must pass, and its broken copy.
 OTHER_TAXONOMIES = {"k3-good": "k3-wrong-period-type", "audit-report-good": "audit-report-bad-concept"}
-INSTANCE_CHECK = ("good", *RULE_OF, *(name for pair in OTHER_TAXONOMIES.items() for name in pair))
+INSTANCE_CHECK = ("good", *RULE_OF, NOT_INLINE_XBRL, *(name for pair in OTHER_TAXONOMIES.items() for name in pair))

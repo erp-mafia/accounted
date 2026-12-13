@@ -18,6 +18,12 @@
  *   2. `python -m arelle.CntlrCmdLine`
  *   3. docker image `arelleproject/arelle` (mounts the file + taxonomy package)
  *
+ * Arelle has nothing to say about a file it does not read as Inline XBRL (a
+ * plain web page, an `ix` namespace misspelled by one character), and an empty
+ * log is a pass. --requireInlineXbrl makes Arelle say so itself, as an ERROR
+ * (arelle:unsupportedDocumentType). It needs Arelle 2.47.0: an older one
+ * refuses the option and the run fails.
+ *
  * Arelle is asked for inconsistent duplicate facts (--validateDuplicateFacts
  * inconsistent): a concept tagged more than once for the same context must
  * state values that correspond, as the flerårsöversikt in tkr and the
@@ -36,10 +42,11 @@
  * src/lib/bokslut/arsredovisning/eligibility.ts), and the document, built on
  * the aktiebolag entry point, tags no rows under its bundet eget kapital.
  *
- * Arelle itself exits 0 whatever it finds, so the log is read: any ERROR or
- * CRITICAL message, any inconsistent duplicate facts (which Arelle logs as a
- * warning) and any INCONSISTENCY message (a sum that does not add up) fail the
- * run (exit 1); other warnings are printed and pass.
+ * Arelle itself exits 0 whatever it finds, so the log is read: any message on
+ * an error level (ERROR, CRITICAL, and the two Arelle ranks just below ERROR:
+ * ERROR-SEMANTIC and ASSERTION-NOT-SATISFIED), any inconsistent duplicate facts
+ * (which Arelle logs as a warning) and any INCONSISTENCY message (a sum that
+ * does not add up) fail the run (exit 1); other warnings are printed and pass.
  * Exits 0 with a notice when Arelle isn't available (CI machines without
  * Python shouldn't hard-fail), 2 on usage errors.
  */
@@ -84,6 +91,7 @@ const arelleArgs = (filePath, packagePath) => [
   '--packages',
   packagePath,
   '--validate',
+  '--requireInlineXbrl',
   '--validateDuplicateFacts',
   'inconsistent',
   ...(noCalc ? [] : ['--calc', 'c11r']),
@@ -94,7 +102,7 @@ const arelleArgs = (filePath, packagePath) => [
 ]
 
 /**
- * Run Arelle, echo its log, and turn ERROR/CRITICAL messages, inconsistent
+ * Run Arelle, echo its log, and turn messages on an error level, inconsistent
  * duplicate facts and INCONSISTENCY messages into exit 1.
  */
 function runArelle(cmd, argv, label) {
@@ -104,7 +112,7 @@ function runArelle(cmd, argv, label) {
   const output = `${run.stdout ?? ''}${run.stderr ?? ''}`
   if (output.trim()) process.stdout.write(output.endsWith('\n') ? output : `${output}\n`)
   const lines = output.split('\n')
-  const errors = lines.filter((line) => /^\[(ERROR|CRITICAL)\]/.test(line)).length
+  const errors = lines.filter((line) => /^\[(ERROR|CRITICAL|ERROR-SEMANTIC|ASSERTION-NOT-SATISFIED)\]/.test(line)).length
   // Logged as a warning: `[WARNING] [arelle:duplicateFacts] Duplicate fact set ...`.
   const duplicates = lines.filter((line) => /^\[[A-Z-]+\] \[arelle:duplicateFacts\]/.test(line)).length
   // Their own level: `[INCONSISTENCY] [calc11e:inconsistentCalculationUsingRounding] ...`.

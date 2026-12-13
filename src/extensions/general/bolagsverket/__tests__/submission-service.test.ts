@@ -623,6 +623,30 @@ describe('submitArsredovisning', () => {
     })
   })
 
+  it.each([
+    ['failed', 'BOLAGSVERKET_ARELLE_FAILED'],
+    ['unavailable', 'BOLAGSVERKET_ARELLE_UNAVAILABLE'],
+  ] as const)('stops an årsredovisning Arelle reports as %s before it is checked, archived or uploaded', async (status, code) => {
+    const issues = [{ code: 'ARELLE', severity: 'error' as const, message: 'Arelle reported a validation issue.' }]
+    vi.mocked(validateIxbrlWithArelle).mockResolvedValueOnce({ status, validator_version: null, issues })
+    const { supabase, inserts } = makeRecordingSupabase(queueToUpload())
+    const client = makeClientMock()
+
+    await expect(
+      submitArsredovisning({ supabase, client, appUrl: 'https://app.test', log: makeLog() }, submitParams),
+    ).rejects.toMatchObject({ code, details: { issues } })
+
+    // The run is kept as it was read, and no submission row exists.
+    expect(inserts.map((insert) => [insert.table, insert.payload.validation_layer, insert.payload.status])).toEqual([
+      ['annual_report_validation_runs', 'local', 'passed'],
+      ['annual_report_validation_runs', 'arelle', status],
+    ])
+    const mock = client as unknown as Record<string, ReturnType<typeof vi.fn>>
+    expect(mock.kontrollera).not.toHaveBeenCalled()
+    expect(mock.lamnaIn).not.toHaveBeenCalled()
+    expect(uploadDocument).not.toHaveBeenCalled()
+  })
+
   it('marks the submission as unknown and blocks an automatic retry when upload is uncertain', async () => {
     const { supabase, updates } = makeRecordingSupabase([
       { data: { org_number: '5560001111' } }, // getOrgnr

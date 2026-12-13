@@ -39,7 +39,7 @@ K2_PACKAGE = "taxonomi-paket-2024-09-12_rev20250312.zip"
 K3_PACKAGE = "taxonomi-paket-2026-08-31.zip"
 K3_SCHEMA_REF = re.compile(r"xbrl\.taxonomier\.se\/se\/fr\/gaap\/k3\/")
 
-ERROR_LINE = re.compile(r"^\[(ERROR|CRITICAL)\]")
+ERROR_LINE = re.compile(r"^\[(ERROR|CRITICAL|ERROR-SEMANTIC|ASSERTION-NOT-SATISFIED)\]")
 DUPLICATE_FACTS_LINE = re.compile(r"^\[[A-Z-]+\] \[arelle:duplicateFacts\]")
 INCONSISTENCY_LINE = re.compile(r"^\[INCONSISTENCY\]")
 
@@ -51,6 +51,7 @@ def arelle_arguments(file_path: str, package_path: str) -> list[str]:
         "--packages",
         package_path,
         "--validate",
+        "--requireInlineXbrl",
         "--validateDuplicateFacts",
         "inconsistent",
         "--calc",

@@ -7,6 +7,7 @@ missing Arelle is a failure: a run that skips would prove nothing.
     REQUIRE_ARELLE=1 python -m unittest discover -s tests -t .
 """
 
+import importlib.util
 import json
 import os
 import re
@@ -21,6 +22,7 @@ from pathlib import Path
 from unittest import mock
 
 from arelle_validator import core, selftest, service
+from tests.test_core import LEVELS
 
 SERVICE = Path(__file__).resolve().parents[1]
 REPO = SERVICE.parents[1]
@@ -91,6 +93,26 @@ class EverySample(unittest.TestCase):
         # The other taxonomies' broken copies: one error each, that only the taxonomy could raise.
         self.assertEqual(self.blocking_codes("k3-wrong-period-type"), ["xbrl.4.7.2:contextPeriodType"])
         self.assertEqual(self.blocking_codes("audit-report-bad-concept"), ["ix11.12.1.2:missingReferences"])
+        self.assertEqual(self.blocking_codes(selftest.NOT_INLINE_XBRL), ["arelle:unsupportedDocumentType"])
+
+    def test_a_document_that_is_not_inline_xbrl_is_stopped_by_the_requirement_alone(self):
+        """Without it Arelle has nothing to say about the document, which is how a good one looks."""
+        asked = core.arelle_arguments
+
+        def without_the_requirement(file_path, package_path):
+            return [argument for argument in asked(file_path, package_path) if argument != "--requireInlineXbrl"]
+
+        with mock.patch.object(core, "arelle_arguments", without_the_requirement):
+            verdict = core.validate_document(self.samples[selftest.NOT_INLINE_XBRL][0], "not-inline.xhtml")
+        self.assertEqual((verdict.ok, verdict.issues), (True, []))
+
+    def test_every_level_arelle_has_is_decided(self):
+        """A level a new Arelle adds has to be put on one side or the other, in the script first."""
+        source = Path(importlib.util.find_spec("arelle.Cntlr").origin).read_text(encoding="utf-8")
+        added = set(re.findall(r'addLevelName\([^,]+, "([A-Z-]+)"\)', source))
+        below_a_warning = {"INFO-RESULT", "INFO-SEMANTIC"}
+        pythons_own = {"WARNING", "ERROR", "CRITICAL"}
+        self.assertEqual(added | pythons_own, {*LEVELS["warning"], *LEVELS["error"], *below_a_warning})
 
     def test_each_rule_has_a_sample_that_only_it_stops(self):
         """With its rule taken away the sample passes: so the sample tests that rule and no other."""
@@ -276,8 +298,8 @@ class OverHttp(unittest.TestCase):
         # another origin (the front is one): refused, and no verdict either.
         for code in ("307", "308"):
             self.assertEqual(answers[code], ["unavailable", "ARELLE-HTTP-401"], code)
-        # A redirect to the health check gets its 200, which says it is no verdict: never a pass.
-        self.assertEqual(answers["303/health"], ["failed", "NOT-A-VERDICT"])
+        # A redirect to the health check gets its 200, which holds no verdict: never a pass.
+        self.assertEqual(answers["303/health"], ["unavailable", "ARELLE-NO-VERDICT"])
 
     def test_the_instance_checks_itself(self):
         status, body, _ = self.request(query="?deep=1", token=self.TOKEN)
@@ -289,6 +311,7 @@ class OverHttp(unittest.TestCase):
                 "bad-concept": "failed",
                 "wrong-sum": "failed",
                 "duplicate-mismatch": "failed",
+                "audit-report-not-inline": "failed",
                 "k3-good": "passed",
                 "k3-wrong-period-type": "failed",
                 "audit-report-good": "passed",
@@ -305,7 +328,7 @@ class OverHttp(unittest.TestCase):
         """src/lib/bokslut/ixbrl/validate/arelle-client.ts, unchanged, against this server."""
         with tempfile.TemporaryDirectory() as folder:
             paths = {}
-            for name in ("good", "bad-concept", "wrong-sum", "duplicate-mismatch"):
+            for name in ("good", "bad-concept", "wrong-sum", "duplicate-mismatch", selftest.NOT_INLINE_XBRL):
                 paths[name] = str(Path(folder) / f"{name}.xhtml")
                 Path(paths[name]).write_bytes(self.samples[name][0])
             program = """
@@ -345,6 +368,7 @@ class OverHttp(unittest.TestCase):
                 "bad-concept": "failed",
                 "wrong-sum": "failed",
                 "duplicate-mismatch": "failed",
+                "audit-report-not-inline": "failed",
                 "wrong-token": "unavailable",
             },
         )

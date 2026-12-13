@@ -177,10 +177,10 @@ class Verdicts(unittest.TestCase):
 
 def read_as_the_application_does(status, answer):
     """arelle-client.ts, in short: what the application makes of an answer."""
-    if not 200 <= status <= 299:
+    if not 200 <= status <= 299 or not isinstance(answer.get("ok"), bool):
         return "unavailable"
     issues = answer.get("issues") or []
-    if answer.get("ok") is False or any(issue.get("severity") not in ("warning", "info") for issue in issues):
+    if not answer["ok"] or any(issue.get("severity") not in ("warning", "info") for issue in issues):
         return "failed"
     return "warnings" if issues else "passed"
 
@@ -208,13 +208,13 @@ class OnlyAValidationIsAVerdict(unittest.TestCase):
                     validate=as_each_sample_must,
                 )
             self.assertEqual(status, 200, target)
-            self.assertEqual(read_as_the_application_does(status, answer), "failed", target)
+            self.assertEqual(read_as_the_application_does(status, answer), "unavailable", target)
             self.assertEqual([issue["code"] for issue in answer["issues"]], ["NOT-A-VERDICT"], target)
 
     def test_the_reading_used_here_is_the_applications(self):
         self.assertEqual(read_as_the_application_does(200, PASSED.as_json()), "passed")
         self.assertEqual(read_as_the_application_does(200, FAILED.as_json()), "failed")
-        self.assertEqual(read_as_the_application_does(200, {"status": "ok"}), "passed")
+        self.assertEqual(read_as_the_application_does(200, {"status": "ok"}), "unavailable")
         self.assertEqual(read_as_the_application_does(503, {"error": "ARELLE-TIMEOUT"}), "unavailable")
 
 
@@ -253,6 +253,7 @@ class Health(unittest.TestCase):
                 "bad-concept": "failed",
                 "wrong-sum": "failed",
                 "duplicate-mismatch": "failed",
+                "audit-report-not-inline": "failed",
                 "k3-good": "passed",
                 "k3-wrong-period-type": "failed",
                 "audit-report-good": "passed",
