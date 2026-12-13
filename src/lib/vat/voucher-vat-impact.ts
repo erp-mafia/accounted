@@ -43,7 +43,13 @@ import {
   vatRutaContributions,
   type MomsredovisningDetection,
 } from '@/lib/reports/vat-declaration'
-import { fetchDynamicVatAccounts, type DynamicVatAccounts } from '@/lib/reports/vat-revenue-accounts'
+import {
+  dynamicVatAccountsFromRows,
+  fetchDynamicVatAccountRows,
+  fetchDynamicVatAccounts,
+  type DynamicVatAccountRow,
+  type DynamicVatAccounts,
+} from '@/lib/reports/vat-revenue-accounts'
 import { vatPeriodHolding } from '@/lib/reports/vat-settlement'
 import { filedVatPeriodsOfDates } from './filed-period-for-date'
 
@@ -357,6 +363,13 @@ function isMomsPeriod(value: unknown): value is MomsPeriod {
   return value === 'monthly' || value === 'quarterly' || value === 'yearly'
 }
 
+/**
+ * The kontoplan's VAT classification as the approval being judged leaves it
+ * (an SIE import that sets reviewed momskoder on the accounts it books on),
+ * from its rows as they are now.
+ */
+export type KontoplanAfter = (rows: readonly DynamicVatAccountRow[]) => DynamicVatAccountRow[]
+
 /** The company's VAT registration and cadence, as the impact reads them. Throws when the read fails. */
 async function readVatSettings(
   supabase: SupabaseClient,
@@ -379,10 +392,13 @@ async function readVatSettings(
 async function readImpactAccounts(
   supabase: SupabaseClient,
   companyId: string,
+  kontoplanAfter?: KontoplanAfter,
 ): Promise<{ taxAccounts: string[]; dynamicVatAccounts: DynamicVatAccounts }> {
   const [taxAccountsResult, dynamicVatAccounts] = await Promise.all([
     supabase.rpc('skattekonto_shape_accounts', { p_company_id: companyId }),
-    fetchDynamicVatAccounts(supabase, companyId),
+    kontoplanAfter
+      ? fetchDynamicVatAccountRows(supabase, companyId).then((rows) => dynamicVatAccountsFromRows(kontoplanAfter(rows)))
+      : fetchDynamicVatAccounts(supabase, companyId),
   ])
   if (taxAccountsResult.error) throw new Error(taxAccountsResult.error.message)
   const taxAccounts = taxAccountsResult.data
@@ -407,9 +423,10 @@ export async function plainVouchersRutorChanges(
   supabase: SupabaseClient,
   companyId: string,
   vouchers: ReadonlyArray<{ entryDate: string; lines: readonly VoucherImpactLine[]; storno?: boolean }>,
+  options: { kontoplanAfter?: KontoplanAfter } = {},
 ): Promise<Array<Partial<Record<RutaKey, number>> | null> | null> {
   if ((await readVatSettings(supabase, companyId))?.vat_registered === false) return null
-  const { taxAccounts, dynamicVatAccounts } = await readImpactAccounts(supabase, companyId)
+  const { taxAccounts, dynamicVatAccounts } = await readImpactAccounts(supabase, companyId, options.kontoplanAfter)
   return vouchers.map((voucher) => {
     // The VAT period decides only an ingående balans and the sentence: neither is asked here.
     const reading = voucherDeclarationReading({

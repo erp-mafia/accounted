@@ -337,12 +337,17 @@ describe('filedPeriodVouchersWarning: the many verifikat of one approval', () =>
     )
 
     expect(impact.plainVouchersRutorChanges).toHaveBeenCalledTimes(1)
-    expect(impact.plainVouchersRutorChanges).toHaveBeenCalledWith(supabase, 'c-1', [
-      { entryDate: '2026-09-27', lines: purchase(125), storno: false },
-      { entryDate: '2026-09-30', lines: purchase(100), storno: false },
-      { entryDate: '2026-09-30', lines: settlement, storno: false },
-      { entryDate: '2026-06-30', lines: purchase(10), storno: true },
-    ])
+    expect(impact.plainVouchersRutorChanges).toHaveBeenCalledWith(
+      supabase,
+      'c-1',
+      [
+        { entryDate: '2026-09-27', lines: purchase(125), storno: false },
+        { entryDate: '2026-09-30', lines: purchase(100), storno: false },
+        { entryDate: '2026-09-30', lines: settlement, storno: false },
+        { entryDate: '2026-06-30', lines: purchase(10), storno: true },
+      ],
+      {},
+    )
     expect(impact.previewVoucherVatDeclaration).not.toHaveBeenCalled()
     expect(filed.filedVatPeriodsOfDates).not.toHaveBeenCalled()
     expect(warning?.code).toBe('VAT_PERIOD_ALREADY_FILED')

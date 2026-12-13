@@ -154,10 +154,14 @@ function stornoDissolution(
 }
 
 /**
- * The first day the company's lock date leaves open, or null without one:
- * the floor every month's posting date is held to (installmentEntryDate).
+ * The first day a lock date leaves open, or null without one: the floor
+ * every month's posting date is held to (installmentEntryDate).
  */
-export async function fetchLockDateFloor(
+export function lockDateFloorOf(lockedThrough: string | null | undefined): string | null {
+  return lockedThrough ? dayAfter(lockedThrough) : null
+}
+
+async function fetchLockDateFloor(
   supabase: SupabaseClient,
   companyId: string,
 ): Promise<string | null> {
@@ -166,9 +170,7 @@ export async function fetchLockDateFloor(
     .select('bookkeeping_locked_through')
     .eq('company_id', companyId)
     .maybeSingle()
-  const lockedThrough = (data as { bookkeeping_locked_through?: string | null } | null)
-    ?.bookkeeping_locked_through
-  return lockedThrough ? dayAfter(lockedThrough) : null
+  return lockDateFloorOf((data as { bookkeeping_locked_through?: string | null } | null)?.bookkeeping_locked_through)
 }
 
 /**
@@ -199,7 +201,7 @@ async function findNextOpenPeriodStart(
  * 17xx (upplupen intäkt): its months lie before the invoice, and the invoice
  * entry that clears the interim account comes after them.
  */
-function isAccruedSchedule(schedule: Pick<ScheduleRow, 'direction' | 'balance_account'>): boolean {
+export function isAccruedSchedule(schedule: Pick<ScheduleRow, 'direction' | 'balance_account'>): boolean {
   return schedule.direction === 'expense'
     ? isAccruedCostAccount(schedule.balance_account)
     : isAccruedIncomeAccount(schedule.balance_account)

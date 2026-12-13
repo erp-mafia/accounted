@@ -40,7 +40,9 @@
  *     note names the periods);
  *   - its plan cannot be built cheaply: book_collected_payment (its dry run
  *     states no rows; the payment is settled at the click, a recovery after a
- *     kundförlust included), match_ready_supplier_payments (its dry run names
+ *     kundförlust or a deferring company's sale first included, and so are
+ *     the collected payments book_collection_settlement books before its
+ *     payout), match_ready_supplier_payments (its dry run names
  *     up to 50 pairs, not their rows; under kontantmetoden each payment books
  *     the purchase, which the bank match plans per pair from the row, the
  *     invoice and a payment-day rate).
@@ -56,7 +58,8 @@ import type { VoucherBlockWarningInput } from '@/lib/bookkeeping/voucher-block-w
 import type { PlausibilityLine, VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import { itemHasAccrual } from '@/lib/bookkeeping/accruals/account-suggestions'
 import { requireAccountingMethod } from '@/lib/company/accounting-method'
-import { resolveCompanyEntityType } from '@/lib/company/entity-type'
+import { resolveCompanyEntityType, resultClosingAccounts } from '@/lib/company/entity-type'
+import { periodLockVerdict } from '@/lib/core/bookkeeping/period-status'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import type { SIEPreparedEntry } from '@/lib/import/sie-job-contract'
 import type { AccountMapping, ParsedSIEFile } from '@/lib/import/types'
@@ -73,6 +76,7 @@ import {
   filedPeriodVouchersWarning,
   type FiledPeriodChange,
 } from '@/lib/vat/voucher-filed-period-warning'
+import type { KontoplanAfter } from '@/lib/vat/voucher-vat-impact'
 import type { AccrualSchedule, EntityType, Invoice, InvoiceItem } from '@/types'
 import { verifikatBuiltAtApproval } from './built-at-approval'
 
@@ -779,17 +783,63 @@ async function ownDateStornoWarnings(ctx: FiledVatNoteContext, entryId: string):
   return filed.size > 0 ? judged(ctx, [{ entry_date: original.entry_date, lines: mirrored(original.lines) }], filed) : []
 }
 
+/** What decides where a month or a storno of a periodisering lands: the lock date and the fiscal years. */
+interface PostingCalendar {
+  lockedThrough: string | null
+  years: Array<{ period_start: string; period_end: string; is_closed: boolean | null; locked_at: string | null }>
+}
+
+/** The calendar, each read strictly: a failed read is no note, never a guess that nothing is locked. */
+async function readPostingCalendar(ctx: FiledVatNoteContext): Promise<PostingCalendar> {
+  const [settings, years] = await Promise.all([
+    ctx.supabase.from('company_settings').select('bookkeeping_locked_through').eq('company_id', ctx.companyId).maybeSingle(),
+    ctx.supabase.from('fiscal_periods').select('period_start, period_end, is_closed, locked_at').eq('company_id', ctx.companyId),
+  ])
+  if (settings.error) throw new Error(settings.error.message)
+  if (years.error) throw new Error(years.error.message)
+  return {
+    lockedThrough: (settings.data as { bookkeeping_locked_through?: string | null } | null)?.bookkeeping_locked_through ?? null,
+    years: (years.data ?? []) as PostingCalendar['years'],
+  }
+}
+
+/** Whether a verifikat can post on `date`, by the verdict the triggers enforce (periodLockVerdict). */
+function postsOn(calendar: PostingCalendar, date: string): boolean {
+  const covering = calendar.years.find((year) => year.period_start <= date && date <= year.period_end) ?? null
+  const facts = covering ? { id: 'covering', is_closed: covering.is_closed, locked_at: covering.locked_at } : null
+  return periodLockVerdict(date, calendar.lockedThrough, facts).status.status === 'open'
+}
+
 /**
- * The dates an open fiscal year covers, of those given (findFiscalPeriod,
- * the posting's own lookup): a month dated in a closed or missing year is
- * moved on or left pending by the posting (deferralPosting, accruedPosting),
- * never booked on that date, so it is not judged on it.
+ * Where the posting puts a month of a periodisering dated `date`, or null
+ * where it refuses it. A date no open fiscal year holds moves a deferral to
+ * the first day of the next open year (deferralPosting: findFiscalPeriod,
+ * findNextOpenPeriodStart) and leaves an upplupen month pending
+ * (accruedPosting); a day behind the lock date or in a locked year is
+ * refused by the triggers.
  */
-async function datesInOpenYears(ctx: FiledVatNoteContext, dates: readonly string[]): Promise<Set<string>> {
-  const { findFiscalPeriod } = await import('@/lib/bookkeeping/engine')
-  const distinct = [...new Set(dates)]
-  const open = await Promise.all(distinct.map((date) => findFiscalPeriod(ctx.supabase, ctx.companyId, date)))
-  return new Set(distinct.filter((_, index) => open[index] !== null))
+function monthLanding(calendar: PostingCalendar, date: string, deferral: boolean): string | null {
+  const open = calendar.years.filter((year) => !year.is_closed)
+  let day = date
+  if (!open.some((year) => year.period_start <= day && day <= year.period_end)) {
+    const next = deferral
+      ? open.filter((year) => year.period_start > day).sort((a, b) => a.period_start.localeCompare(b.period_start))[0]
+      : undefined
+    if (!next) return null
+    day = next.period_start
+  }
+  return postsOn(calendar, day) ? day : null
+}
+
+/** The warning about many plain verifikat of one approval, against one read of the VAT setup, as a list. */
+async function plainWarnings(
+  ctx: FiledVatNoteContext,
+  postings: ReadonlyArray<VoucherBlockWarningInput & { storno?: boolean }>,
+  filed: ReadonlyMap<string, FiledVatPeriod>,
+  options: { kontoplanAfter?: KontoplanAfter } = {},
+): Promise<VoucherWarning[]> {
+  const warning = await filedPeriodVouchersWarning(ctx.supabase, ctx.companyId, postings, filed, options)
+  return warning ? [warning] : []
 }
 
 interface ScheduleMonth {
@@ -803,15 +853,43 @@ type ScheduleOfMonths = Pick<
 >
 
 /**
+ * The months of `schedule` the approval posts at once (postDueInstallments):
+ * each one whose day has come, on the day installmentEntryDate gives it,
+ * moved or left out where the posting moves or refuses it (monthLanding),
+ * with the two lines dissolutionLines gives it. The declaration reads a
+ * month by its accounts unless the months are a customer invoice's sale
+ * with moms (readAsSale, asked by the caller): a revenue account moves its
+ * sales ruta, a reverse-charge basis account (45xx) its ruta, an ordinary
+ * cost account none.
+ */
+async function dueMonthsWarnings(
+  ctx: FiledVatNoteContext,
+  schedule: ScheduleOfMonths,
+  months: readonly ScheduleMonth[],
+): Promise<VoucherWarning[]> {
+  const today = todayIsoStockholm()
+  const { installmentDueDate, installmentEntryDate, isAccruedSchedule, lockDateFloorOf, dissolutionLines } = await import(
+    '@/lib/bookkeeping/accruals/service'
+  )
+  const due = months.filter((month) => installmentDueDate(schedule, month.period_month) <= today)
+  if (due.length === 0) return []
+  const calendar = await readPostingCalendar(ctx)
+  const lockFloor = lockDateFloorOf(calendar.lockedThrough)
+  const deferral = !isAccruedSchedule(schedule)
+  const postings = due.flatMap((month) => {
+    const day = monthLanding(calendar, installmentEntryDate(schedule, month.period_month, lockFloor), deferral)
+    return day ? [{ entry_date: day, lines: linesOf(dissolutionLines(schedule, month.amount, '')) ?? [] }] : []
+  })
+  const filed = await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, postings.map((posting) => posting.entry_date))
+  return filed.size > 0 ? plainWarnings(ctx, postings, filed) : []
+}
+
+/**
  * A manual periodisering created (createManualAccrualSchedule): the approval
- * creates it and at once posts every month whose day has come
- * (postDueInstallments), each on the day installmentEntryDate gives it (a
- * deferral on its release day, never before the posting floor or the day
- * after the lock date; an upplupen month on its own last day), with the two
- * lines dissolutionLines gives it. The staged dry run states the schedule and
- * its months; the lock date is read only when a month is due. The
- * declaration reads a manual periodisering by its accounts: a month on a
- * revenue account moves its ruta, a cost account none.
+ * creates it and at once posts every month that is due (dueMonthsWarnings).
+ * The staged dry run states the schedule and its months, and a new
+ * periodisering books on the first of each month (no release day). The
+ * lock date and the fiscal years are read only when a month is due.
  */
 async function manualScheduleWarnings(ctx: FiledVatNoteContext, preview: Bag): Promise<VoucherWarning[]> {
   const { direction, balanceAccount, targetAccount, posting_floor_date: floor } = preview
@@ -828,7 +906,6 @@ async function manualScheduleWarnings(ctx: FiledVatNoteContext, preview: Bag): P
     balance_account: balanceAccount,
     target_account: targetAccount,
     posting_floor_date: floor,
-    // A new periodisering books on the first of each month (no release day).
     release_day: null,
     dimensions: {},
   }
@@ -837,34 +914,17 @@ async function manualScheduleWarnings(ctx: FiledVatNoteContext, preview: Bag): P
     const amount = Number(row?.amount)
     return row && typeof row.period_month === 'string' && amount > 0 ? [{ period_month: row.period_month, amount }] : []
   })
-  const today = todayIsoStockholm()
-  const { installmentDueDate, installmentEntryDate, fetchLockDateFloor, dissolutionLines } = await import('@/lib/bookkeeping/accruals/service')
-  const due = months.filter((month) => installmentDueDate(schedule, month.period_month) <= today)
-  if (due.length === 0) return []
-  const lockFloor = await fetchLockDateFloor(ctx.supabase, ctx.companyId)
-  const postings = due
-    .map((month) => ({
-      entry_date: installmentEntryDate(schedule, month.period_month, lockFloor),
-      lines: linesOf(dissolutionLines(schedule, month.amount, '')) ?? [],
-    }))
-    // A deferral never posts before the lock date; an upplupen month dated
-    // behind it is refused and left pending (accruedPosting), posting nothing.
-    .filter((posting) => !lockFloor || posting.entry_date >= lockFloor)
-  const filed = await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, postings.map((posting) => posting.entry_date))
-  if (filed.size === 0) return []
-  const open = await datesInOpenYears(ctx, postings.filter((posting) => filed.has(posting.entry_date)).map((posting) => posting.entry_date))
-  return judged(ctx, postings.filter((posting) => open.has(posting.entry_date)), filed)
+  return dueMonthsWarnings(ctx, schedule, months)
 }
 
 /**
  * A periodisering re-planned (replanRemainingInstallments): the months its
- * new plan has already reached are posted at once, as at creation. A
- * re-plan is a deferral's (planReplan refuses an upplupen one), so a month
- * is due on its release day; the staged dry run states each month's posting
- * day (booking_date, its floors applied). The schedule is read for its
- * accounts only when a day lies in a filed period, and a customer invoice's
- * periodisering with moms moves nothing: the declaration reads it as the
- * sale in the invoice's own period (vat_invoice_deferral_schedules).
+ * new plan has already reached are posted at once, as at creation
+ * (dueMonthsWarnings, by the schedule's own accounts, floor and new release
+ * day). A re-plan is a deferral's (planReplan refuses an upplupen one), so a
+ * month is due on its release day: the cheap question is asked of the days
+ * the staged dry run states (booking_date) before the schedule is read, and
+ * a customer invoice's periodisering with moms moves nothing (readAsSale).
  */
 async function replanWarnings(ctx: FiledVatNoteContext, scheduleId: string, preview: Bag): Promise<VoucherWarning[]> {
   const releaseDay = typeof preview.release_day_after === 'number' ? preview.release_day_after : null
@@ -879,29 +939,27 @@ async function replanWarnings(ctx: FiledVatNoteContext, scheduleId: string, prev
       : []
   })
   if (due.length === 0) return []
-  const filed = await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, due.map((month) => month.date))
-  if (filed.size === 0) return []
+  // A month whose year is closed lands on the next open year's first day, so
+  // the first day of every later year is asked too.
+  const { data: years, error: yearsError } = await ctx.supabase
+    .from('fiscal_periods')
+    .select('period_start')
+    .eq('company_id', ctx.companyId)
+    .gt('period_start', due[0].date)
+  if (yearsError) throw new Error(yearsError.message)
+  const starts = ((years ?? []) as Array<{ period_start: string }>).map((year) => year.period_start)
+  const asked = await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, [...due.map((month) => month.date), ...starts])
+  if (asked.size === 0) return []
   const { data, error } = await ctx.supabase
     .from('accrual_schedules')
-    .select('direction, balance_account, target_account, posting_floor_date, release_day, dimensions, invoice_id')
+    .select('direction, balance_account, target_account, posting_floor_date, dimensions, invoice_id')
     .eq('id', scheduleId)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
   if (error) throw new Error(error.message)
   const schedule = data as (ScheduleOfMonths & { invoice_id: string | null }) | null
   if (!schedule || (await readAsSale(ctx, scheduleId, schedule))) return []
-  const inFiled = due.filter((month) => filed.has(month.date))
-  const [open, { dissolutionLines }] = await Promise.all([
-    datesInOpenYears(ctx, inFiled.map((month) => month.date)),
-    import('@/lib/bookkeeping/accruals/service'),
-  ])
-  return judged(
-    ctx,
-    inFiled
-      .filter((month) => open.has(month.date))
-      .map((month) => ({ entry_date: month.date, lines: linesOf(dissolutionLines(schedule, month.amount, '')) ?? [] })),
-    filed,
-  )
+  return dueMonthsWarnings(ctx, { ...schedule, release_day: releaseDay }, due)
 }
 
 /** Whether the declaration reads this schedule's months as a customer invoice's sale (with moms): its own test. */
@@ -921,78 +979,189 @@ async function readAsSale(
 }
 
 /**
- * A manual periodisering undone (cancelManualSchedule): every month it
- * posted is stornoed, on the day of the approval when that day lies in the
- * month's own fiscal year, else on the month's own date (monthStornos, as
- * cancelSchedules dates them). The day of the approval lies in no filed
- * period, so the cheap question is asked of the months' own dates: only a
- * month of an earlier, still open year can change a filed declaration.
+ * A manual periodisering undone (cancelManualSchedule, cancelSchedules):
+ * every month it posted is stornoed, on the day of the approval when that
+ * day lies in the month's own fiscal year, else on the month's own date
+ * (reversalDateWithin), and only where a storno can post (a closed or
+ * locked year refuses it). A month already stornoed by an earlier, partly
+ * failed undo posts nothing again; a month corrected since is stornoed
+ * through its live correction (stornoInstallmentDissolution, liveEntryOf).
+ * The day of the approval lies in no filed period, so the cheap question is
+ * asked of the months' own dates first.
  */
 async function scheduleUndoWarnings(ctx: FiledVatNoteContext, entryIds: readonly string[]): Promise<VoucherWarning[]> {
-  const read = await readInSlices<{ entry_date?: unknown; lines?: unknown }>(entryIds, (slice) =>
+  const read = await readInSlices<{ id: string; status?: unknown; entry_date?: unknown; lines?: unknown }>(entryIds, (slice) =>
     ctx.supabase
       .from('journal_entries')
-      .select('entry_date, lines:journal_entry_lines(account_number, debit_amount, credit_amount)')
+      .select('id, status, entry_date, lines:journal_entry_lines(account_number, debit_amount, credit_amount)')
       .in('id', slice)
       .eq('company_id', ctx.companyId),
   )
   if (read.error) throw new Error(read.error.message)
-  const months = read.data.flatMap((row): VoucherBlockWarningInput[] => {
+  const posted = read.data.filter((row) => row.status === 'posted')
+  const reversed = read.data.filter((row) => row.status === 'reversed')
+  if (reversed.length > 0) {
+    const { liveEntryOf } = await import('@/lib/core/bookkeeping/correction-chain')
+    for (const row of reversed) {
+      const live = await liveEntryOf(ctx.supabase, ctx.companyId, row.id)
+      if (!('id' in live)) continue
+      const { data, error } = await ctx.supabase
+        .from('journal_entries')
+        .select('id, status, entry_date, lines:journal_entry_lines(account_number, debit_amount, credit_amount)')
+        .eq('id', live.id)
+        .eq('company_id', ctx.companyId)
+        .maybeSingle()
+      if (error) throw new Error(error.message)
+      if (data) posted.push(data as (typeof posted)[number])
+    }
+  }
+  const months = posted.flatMap((row): VoucherBlockWarningInput[] => {
     const lines = postedLinesOf(row.lines)
     return typeof row.entry_date === 'string' && lines ? [{ entry_date: row.entry_date, lines }] : []
   })
   const filed = await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, months.map((month) => month.entry_date))
   if (filed.size === 0) return []
+  const [calendar, { reversalDateWithin }] = await Promise.all([readPostingCalendar(ctx), import('@/lib/bookkeeping/accruals/service')])
+  const today = todayIsoStockholm()
   // A storno lies on its month's own date or on the day of the approval,
   // which no filed period holds: the record read for the own dates answers both.
-  return judged(ctx, await monthStornos(ctx, months, todayIsoStockholm()), filed)
+  const stornos = months.flatMap((month) => {
+    const ownYear = calendar.years.find((year) => year.period_start <= month.entry_date && month.entry_date <= year.period_end)
+    const day = reversalDateWithin(ownYear, today) ?? month.entry_date
+    return postsOn(calendar, day) ? [{ entry_date: day, lines: mirrored(month.lines), storno: true }] : []
+  })
+  return plainWarnings(ctx, stornos, filed)
 }
 
 /** Placeholder batch id for vouchers prepared to be judged: nothing is written. */
 const JUDGED_IMPORT_ID = '00000000-0000-0000-0000-000000000000'
 
+/** The skips the job books a migration adjustment for (sie-job-preparation.ts, adjustmentCount). */
+const ADJUSTED_SKIPS: ReadonlySet<string> = new Set(['unbalanced', 'unmapped', 'single_line'])
+
+/** Every day from `start` to `end`, both included, at most a räkenskapsår's 18 months. */
+function daysOf(start: string, end: string): string[] {
+  const days: string[] = []
+  for (let day = start; day <= end && days.length < 550; day = addDaysIso(day, 1)) days.push(day)
+  return days
+}
+
 /**
  * An SIE file read in (commitImportSie, the durable job): every #VER the
  * job books, prepared as the job prepares it (prepareSIEVouchers: the
  * mappings applied, a voucher it cannot book left out, an öresutjämning
- * added), on its own date; for a file that tops up an imported year, only
- * the vouchers the books do not hold (the append's own verdicts and
- * selection, as the job reads them). An ingående balans, the file's #IB or
- * a #VER the job reads as one, is never a change one can name. The cheap
- * question first: the file's dates against the filing record; the append's
- * verdicts are read only for the vouchers dated in a filed period, and all
- * of them are judged against one read of the company's VAT setup
- * (filedPeriodVouchersWarning).
+ * added), on its own date; for a first import the omföringsverifikation the
+ * job books on the year's last day when it left vouchers out
+ * (buildSIEMigrationAdjustmentEntry); for a file that tops up an imported
+ * year, only the vouchers the books do not hold (the append's own verdicts
+ * and selection). An ingående balans, the file's #IB or a #VER the job reads
+ * as one, is never a change one can name.
+ *
+ * The cheap question first, before the file is parsed again: every day of
+ * the year staging resolved for it (preview_data.fiscal_year: the file's
+ * #RAR, else the company's year that holds its dates), which holds every
+ * voucher the job books (validateSIEJobInput). Then every voucher dated in
+ * a filed period is judged against one read of the company's VAT setup
+ * (filedPeriodVouchersWarning), a first import's by the kontoplan as it
+ * leaves it (importedKontoplan): an account it creates or gives a reviewed
+ * momskod is read as the declaration will read it.
  */
-async function sieImportWarnings(ctx: FiledVatNoteContext, params: Bag): Promise<VoucherWarning[]> {
+async function sieImportWarnings(ctx: FiledVatNoteContext, params: Bag, preview: Bag): Promise<VoucherWarning[]> {
   const content = params.file_content
   if (typeof content !== 'string' || !Array.isArray(params.mappings)) return []
-  const [{ SIEImportFlagsSchema }, { parseSIEFile }, { prepareSIEVouchers }, { mappingsToMap }] = await Promise.all([
-    import('@/lib/api/schemas'),
-    import('@/lib/import/sie-parser'),
-    import('@/lib/import/sie-import'),
-    import('@/lib/import/account-mapper'),
-  ])
+  // An append books the file's vouchers whatever the flag says (appendJobOptions).
+  const append = params.on_existing_year === 'append'
+  const year = bag(preview.fiscal_year)
+  const stated = typeof year?.start === 'string' && typeof year.end === 'string' ? { start: year.start, end: year.end } : null
+  const filedInYear = stated ? await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, daysOf(stated.start, stated.end)) : null
+  if (filedInYear && filedInYear.size === 0) return []
+  const [{ SIEImportFlagsSchema }, { parseSIEFile, getEffectiveOpeningBalances }, sie, { mappingsToMap }, { applySIEFiscalYear, resolveSIEFiscalYear }] =
+    await Promise.all([
+      import('@/lib/api/schemas'),
+      import('@/lib/import/sie-parser'),
+      import('@/lib/import/sie-import'),
+      import('@/lib/import/account-mapper'),
+      import('@/lib/import/sie-jobs'),
+    ])
   // What the approval imports, read as commitImportSie reads it.
   const flags = SIEImportFlagsSchema.safeParse({ importTransactions: params.import_transactions })
-  if (!flags.success || !flags.data.importTransactions) return []
+  if (!append && (!flags.success || !flags.data.importTransactions)) return []
   const parsed = parseSIEFile(content)
+  // A file without #RAR takes the year staging resolved, as the job does.
+  if (stated) applySIEFiscalYear(parsed, stated)
+  else await resolveSIEFiscalYear(ctx.supabase, ctx.companyId, parsed)
   const mappings = params.mappings as AccountMapping[]
   const accountMap = mappingsToMap(mappings)
   const series = typeof params.voucher_series === 'string' ? params.voucher_series : 'B'
-  const vouchers = prepareSIEVouchers(parsed, accountMap, series, JUDGED_IMPORT_ID, { startOrdinal: 0, accountIds: new Map() })
-    .preparedEntries.filter((entry) => entry.sourceType === 'import')
-  const filed = await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, vouchers.map((entry) => entry.date))
-  if (filed.size === 0) return []
-  let posted = vouchers.filter((entry) => filed.has(entry.date))
-  if (params.on_existing_year === 'append') posted = await appendedVouchers(ctx, parsed, accountMap, posted, params.include_possible_duplicates === true)
-  const warning = await filedPeriodVouchersWarning(
-    ctx.supabase,
-    ctx.companyId,
-    posted.map((entry) => ({ entry_date: entry.date, lines: linesOf(entry.lines) ?? [] })),
-    filed,
-  )
-  return warning ? [warning] : []
+  const prepared = sie.prepareSIEVouchers(parsed, accountMap, series, JUDGED_IMPORT_ID, { startOrdinal: 0, accountIds: new Map() })
+  const vouchers = prepared.preparedEntries.filter((entry) => entry.sourceType === 'import')
+  const filed = filedInYear ?? (await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, vouchers.map((entry) => entry.date)))
+  let posted: VoucherBlockWarningInput[] = vouchers
+    .filter((entry) => filed.has(entry.date))
+    .map((entry) => ({ entry_date: entry.date, lines: linesOf(entry.lines) ?? [] }))
+  let kontoplanAfter: KontoplanAfter | undefined
+  if (append) {
+    const added = await appendedVouchers(ctx, parsed, accountMap, vouchers.filter((entry) => filed.has(entry.date)), params.include_possible_duplicates === true)
+    posted = added.map((entry) => ({ entry_date: entry.date, lines: linesOf(entry.lines) ?? [] }))
+  } else {
+    kontoplanAfter = await importedKontoplan(ctx, mappings)
+    // The omföringsverifikation for the vouchers left out, built as the job
+    // builds it from the whole year's prepared vouchers (sie-job-preparation.ts).
+    const yearEnd = parsed.stats.fiscalYearEnd
+    const skipped = prepared.skippedDetails.filter((skip) => ADJUSTED_SKIPS.has(skip.reason))
+    if (yearEnd && skipped.length > 0 && filed.has(yearEnd)) {
+      const movements = new Map<string, number>()
+      for (const entry of prepared.preparedEntries) {
+        for (const line of entry.lines) {
+          movements.set(line.account_number, roundOre((movements.get(line.account_number) ?? 0) + line.debit_amount - line.credit_amount))
+        }
+      }
+      const effective = getEffectiveOpeningBalances(parsed).balances
+      const balances = {
+        ...parsed,
+        openingBalances: effective,
+        closingBalances: effective.length > 0 ? parsed.closingBalances : parsed.closingBalances.filter((balance) => balance.yearIndex !== -1),
+      }
+      const closingAccount = resultClosingAccounts(await resolveCompanyEntityType(ctx.supabase, ctx.companyId)).closing
+      const resultClosing = sie.resultClosingMovementsOf(prepared.preparedEntries, yearEnd, closingAccount)
+      const adjustment = sie.buildSIEMigrationAdjustmentEntry('', balances, accountMap, movements, skipped, skipped.length, resultClosing)
+      const lines = adjustment.input ? postedLinesOf(adjustment.input.lines) : null
+      if (adjustment.input && lines) posted.push({ entry_date: adjustment.input.entry_date, lines })
+    }
+  }
+  return plainWarnings(ctx, posted, filed, { kontoplanAfter })
+}
+
+/**
+ * The kontoplan as a first import leaves it, for the declaration's reading
+ * of its vouchers: every mapped account it creates, as it creates it
+ * (buildSIEAccountRows), and the reviewed momskod of an account mapped to
+ * itself set on the account already there (buildSIEVatDefaults, the job's
+ * vat_defaults step). An append sets none.
+ */
+async function importedKontoplan(ctx: FiledVatNoteContext, mappings: AccountMapping[]): Promise<KontoplanAfter> {
+  const { buildSIEAccountRows, buildSIEVatDefaults } = await import('@/lib/import/account-sync')
+  const reviewed = buildSIEVatDefaults(mappings)
+  const created = buildSIEAccountRows(ctx.companyId, ctx.userId, mappings)
+  return (rows) => {
+    const present = new Set(rows.map((row) => row.account_number))
+    return [
+      ...rows.map((row) => {
+        const set = reviewed.get(row.account_number)
+        return set ? { ...row, default_vat_treatment: set.treatment, default_vat_rate: set.rate } : row
+      }),
+      ...created
+        .filter((row) => !present.has(row.account_number))
+        .map((row) => ({
+          account_number: row.account_number,
+          account_name: row.account_name,
+          account_class: row.account_class,
+          default_vat_treatment: row.default_vat_treatment,
+          default_vat_rate: row.default_vat_rate,
+          vat_box: null,
+        })),
+    ]
+  }
 }
 
 /**
@@ -1025,21 +1194,19 @@ async function appendedVouchers(
   return selectSIEAppendEntries(vouchers, verdicts, (ordinal) => parsed.vouchers[ordinal], accountMap, { includePossibleDuplicates }).entries
 }
 
-/** Every day from `start` to `end`, both included, at most a räkenskapsår's 18 months. */
-function daysOf(start: string, end: string): string[] {
-  const days: string[] = []
-  for (let day = start; day <= end && days.length < 550; day = addDaysIso(day, 1)) days.push(day)
-  return days
-}
+/** How many of an import's verifikat an undo's note reads at most; past it, it says nothing. */
+const UNDO_JUDGED_MAX = 5000
 
 /**
  * An SIE import undone (requestSIEImportAction, the batch storno): every
  * verifikat the import posted is stornoed on its own date (assertStornoTarget
  * dates a storno like its original). The cheap question first: every day of
  * the import's year against the filing record; only then are the import's
- * verifikat in the filed periods read, and their stornos judged against one
- * read of the company's VAT setup (filedPeriodVouchersWarning). Its
- * ingående balans moves no ruta one can name.
+ * verifikat in the filed periods read, at most UNDO_JUDGED_MAX of them
+ * (beyond that the note says nothing rather than slow the staging), each
+ * with all its lines (withAllLines), and their stornos judged against one
+ * read of the company's VAT setup. Its ingående balans moves no ruta one
+ * can name.
  */
 async function sieUndoWarnings(ctx: FiledVatNoteContext, importId: string): Promise<VoucherWarning[]> {
   const { supabase, companyId } = ctx
@@ -1057,26 +1224,36 @@ async function sieUndoWarnings(ctx: FiledVatNoteContext, importId: string): Prom
   const filed = await filedVatPeriodsOfDates(supabase, companyId, daysOf(start.slice(0, 10), end.slice(0, 10)))
   if (filed.size === 0) return []
   const dates = [...filed.keys()].sort()
-  const entries = await fetchAllRows<{ entry_date: string; source_type: string | null; lines: unknown }>(({ from, to }) =>
-    supabase
-      .from('journal_entries')
-      .select('id, entry_date, source_type, lines:journal_entry_lines(account_number, debit_amount, credit_amount)')
-      .eq('company_id', companyId)
-      .eq('import_batch_id', importId)
-      .eq('status', 'posted')
-      .gte('entry_date', dates[0])
-      .lte('entry_date', dates[dates.length - 1])
-      .order('id')
-      .range(from, to),
+  type ImportedEntry = { id: string; entry_date: string; source_type: string | null; lines: unknown[] | null }
+  const entries = await fetchAllRows<ImportedEntry>(
+    ({ from, to }) =>
+      supabase
+        .from('journal_entries')
+        .select('id, entry_date, source_type, lines:journal_entry_lines(account_number, debit_amount, credit_amount)')
+        .eq('company_id', companyId)
+        .eq('import_batch_id', importId)
+        .eq('status', 'posted')
+        .gte('entry_date', dates[0])
+        .lte('entry_date', dates[dates.length - 1])
+        .order('id')
+        .range(from, to),
+    { maxRows: UNDO_JUDGED_MAX + 1 },
   )
-  const stornos = entries.flatMap((entry) => {
+  if (entries.length > UNDO_JUDGED_MAX) {
+    ctx.log.warn('filed VAT period note left out: the undone import holds too many verifikat in filed periods', { importId })
+    return []
+  }
+  const { withAllLines } = await import('@/lib/bookkeeping/entry-lines')
+  const whole = await mapWithConcurrency(
+    entries.filter((entry) => entry.source_type !== 'opening_balance' && filed.has(entry.entry_date)),
+    JUDGED_AT_ONCE,
+    (entry) => withAllLines(supabase, entry, 'account_number, debit_amount, credit_amount'),
+  )
+  const stornos = whole.flatMap((entry) => {
     const lines = postedLinesOf(entry.lines)
-    return entry.source_type !== 'opening_balance' && filed.has(entry.entry_date) && lines
-      ? [{ entry_date: entry.entry_date, lines: mirrored(lines), storno: true }]
-      : []
+    return lines ? [{ entry_date: entry.entry_date, lines: mirrored(lines), storno: true }] : []
   })
-  const warning = await filedPeriodVouchersWarning(supabase, companyId, stornos, filed)
-  return warning ? [warning] : []
+  return plainWarnings(ctx, stornos, filed)
 }
 
 /** What approving each judged operation type posts, read off the staged row. */
@@ -1311,7 +1488,8 @@ const PLANS: Readonly<Record<string, (op: StagedOperation) => Plan | BuiltPlan |
   // their own dates, prepared from the staged file as the job prepares them.
   import_sie: (op) => {
     const params = op.params
-    return params ? { what: 'importen', build: (ctx) => sieImportWarnings(ctx, params) } : null
+    const preview = op.preview_data ?? {}
+    return params ? { what: 'importen', build: (ctx) => sieImportWarnings(ctx, params, preview) } : null
   },
   // An SIE import undone: the storno of each verifikat it posted, on its own date.
   undo_sie_import: (op) => {
@@ -1387,7 +1565,10 @@ const PLANS: Readonly<Record<string, (op: StagedOperation) => Plan | BuiltPlan |
       ? { what: 'fakturans verifikation', build: (ctx) => peppolIssueWarnings(ctx, invoiceId) }
       : null
   },
-  // A payout from the collections provider: the voucher the preview states, on the payment date.
+  // A payout from the collections provider: the voucher the preview states,
+  // on the payment date. The collected payments of its cases that the
+  // booking books first (bookSettlement, step C) are not judged here, for
+  // the reason book_collected_payment is left out.
   book_collection_settlement: (op) =>
     op.preview_data?.already_booked === true
       ? null

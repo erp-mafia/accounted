@@ -462,6 +462,20 @@ describe('plainVouchersRutorChanges', () => {
     ])
   })
 
+  it('reads the accounts as the approval leaves the kontoplan: an account an import gives a momskod moves its ruta', async () => {
+    const { client } = company({ vat_registered: true, moms_period: 'quarterly' })
+    const exportSale = [{ entryDate: '2026-09-27', lines: toLines([['1930', 800, 0], ['3050', 0, 800]]) }]
+    // As the kontoplan is now, 3050 has no momskod and reaches no ruta.
+    expect(await plainVouchersRutorChanges(client, 'company-1', exportSale)).toEqual([{}])
+    const kontoplanAfter = (rows: readonly { account_number: string }[]) => [
+      ...rows,
+      { account_number: '3050', account_name: 'Export', account_class: 3, default_vat_treatment: 'export_goods', default_vat_rate: 0, vat_box: null },
+    ]
+    expect(await plainVouchersRutorChanges(client, 'company-1', exportSale, { kontoplanAfter: kontoplanAfter as never })).toEqual([
+      { ruta36: 800 },
+    ])
+  })
+
   it('answers null for a company that files no momsdeklaration, reading no further', async () => {
     const { client, calls } = company({ vat_registered: false, moms_period: null })
 

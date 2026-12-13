@@ -34,7 +34,12 @@ import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import { isSaneDateString } from '@/lib/invariants/iso-date'
 import { roundOre } from '@/lib/money'
 import { distinctFiledVatPeriods, filedVatPeriodsOfDates, type FiledVatPeriod } from './filed-period-for-date'
-import { plainVouchersRutorChanges, previewVoucherVatDeclaration, type VoucherImpactLine } from './voucher-vat-impact'
+import {
+  plainVouchersRutorChanges,
+  previewVoucherVatDeclaration,
+  type KontoplanAfter,
+  type VoucherImpactLine,
+} from './voucher-vat-impact'
 
 type RutaKey = keyof VatDeclarationRutor
 type RutorChange = Partial<Record<RutaKey, number>>
@@ -124,14 +129,16 @@ export async function filedPeriodVoucherWarning(
  * vouchers asks the database no more than one verifikat does. Plain
  * verifikat only, never a rättelse or an ingående balans, neither of which
  * moves a ruta this can name. `filed` is the filing record read for their
- * dates; a verifikat dated in no filed period is not read at all. Throws
- * when a read fails.
+ * dates; a verifikat dated in no filed period is not read at all.
+ * `options.kontoplanAfter` reads the accounts as the approval leaves the
+ * kontoplan (an SIE import's reviewed momskoder). Throws when a read fails.
  */
 export async function filedPeriodVouchersWarning(
   supabase: SupabaseClient,
   companyId: string,
   postings: ReadonlyArray<{ entry_date: string; lines: readonly VoucherImpactLine[]; storno?: boolean }>,
   filed: ReadonlyMap<string, FiledVatPeriod>,
+  options: { kontoplanAfter?: KontoplanAfter } = {},
 ): Promise<VoucherWarning | null> {
   const inFiled = postings.filter((posting) => filed.has(posting.entry_date))
   if (inFiled.length === 0) return null
@@ -139,6 +146,7 @@ export async function filedPeriodVouchersWarning(
     supabase,
     companyId,
     inFiled.map((posting) => ({ entryDate: posting.entry_date, lines: posting.lines, storno: posting.storno === true })),
+    options,
   )
   if (!changes) return null
   const net = new Map<string, RutorChange>()
