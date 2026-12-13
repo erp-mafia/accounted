@@ -120,6 +120,17 @@ describe('settings operations: field split', () => {
     expect(field.description).toMatch(/personnummer/i)
   })
 
+  it('lets the API and MCP read and write the plain invoice email', () => {
+    expect(keys(settingsUpdate.input)).toContain('invoice_email_simple')
+    expect(toSettingsResource('c1', { invoice_email_simple: true } as never).invoice_email_simple).toBe(true)
+    // A row read before the column exists reports it as unset.
+    expect(toSettingsResource('c1', {} as never).invoice_email_simple).toBeNull()
+    const field = (settingsUpdate.input as unknown as z.ZodObject<z.ZodRawShape>).shape.invoice_email_simple as z.ZodType
+    expect(field.safeParse(true).success).toBe(true)
+    expect(field.safeParse('yes').success).toBe(false)
+    expect(field.description).toMatch(/payment link/i)
+  })
+
   it('lets the API and MCP read and write the first förfallodag of debiterad preliminärskatt, in the tax profile', () => {
     expect(keys(settingsUpdateTaxProfile.input)).toContain('preliminary_tax_first_due_date')
     expect(keys(settingsUpdate.input)).not.toContain('preliminary_tax_first_due_date')

@@ -2737,6 +2737,7 @@
       "invoice_credit_terms_text_en": "Payment terms in English (footnote)",
       "invoice_payment_links_enabled": "Payment link on invoices",
       "invoice_email_texts": "Invoice email texts",
+      "invoice_email_simple": "Simple invoice email",
       "invoice_email_reply_to": "Reply-to address for invoice emails",
       "invoice_primary_color": "Invoice primary colour",
       "invoice_accent_color": "Invoice accent colour",
@@ -5517,6 +5518,8 @@
   "settings_email_texts": {
     "heading": "Email texts",
     "description": "The texts in the email sent with the invoice. Edit freely: only your changes are saved. Does not apply to credit notes, proforma invoices or delivery notes.",
+    "simple_label": "Simple email",
+    "simple_help": "The email is only the greeting, body text and sign-off below, with the invoice as a PDF. The heading, the table and the payment details are left out, since the invoice already states them. If the invoice has a payment link, its button stays. Your company name and details come last. Does not apply to credit notes, quotes, proforma invoices or delivery notes.",
     "reset_label": "Reset to standard",
     "tab_sv": "Swedish",
     "tab_en": "English",
