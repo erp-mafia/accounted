@@ -847,8 +847,8 @@ describe('tools/list payload size guard', () => {
     //   * 2026-12-13: semestertillagg_rate on gnubok_create_employee and
     //     gnubok_update_employee, paid for on the same two tools (shorter
     //     schedule, tax, dimension and Växa-stöd notes). The workplace fields
-    //     are accepted without being listed (undeclaredArgs). Measured 67 550
-    //     (main 67 547). Ceiling unchanged.
+    //     are accepted without being listed (undeclaredArgs). Measured 67 556
+    //     (main 67 557). Ceiling unchanged.
     expect(approxTokens).toBeLessThan(FULL_CATALOG_CEILING)
   })
 
@@ -1123,8 +1123,8 @@ describe('tools/list payload size guard', () => {
     // the same tools (see the full catalog case). Measured 63 139 (main
     // 63 147). Ceiling unchanged.
     // 2026-12-13: semestertillagg_rate on the two employee tools, paid for on
-    // the same tools (see the full catalog case). Measured 63 141 (main
-    // 63 138). Ceiling unchanged.
+    // the same tools (see the full catalog case). Measured 63 147 (main
+    // 63 149). Ceiling unchanged.
     expect(simple).toBeLessThan(SIMPLE_CATALOG_CEILING)
   })
 

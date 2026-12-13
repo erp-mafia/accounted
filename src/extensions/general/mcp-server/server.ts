@@ -24573,7 +24573,7 @@ export const tools: McpTool[] = [
         vacation_rule: { type: 'string', enum: ['procentregeln', 'sammaloneregeln', 'semesterersattning', 'none'] },
         vacation_days_per_year: { type: 'number', description: 'Min 25 unless rule none; keep 25 on a short week' },
         semestertillagg_rate: { type: 'number', description: 'Sammalöneregeln: of månadslön per paid day (0.008 = 0.8 %); default 0.0043' },
-        vacation_pay_rate: { type: ['number', 'null'], description: 'CBA fraction 0.12-0.30 (0.135 = 13.5 %); sammalöneregeln: of variable pay; null = statutory' },
+        vacation_pay_rate: { type: ['number', 'null'], description: 'CBA fraction 0.12-0.30; sammalöneregeln: of variable pay; null = statutory' },
         email: { type: 'string' },
         phone: { type: 'string' },
         address_line1: { type: 'string' },
