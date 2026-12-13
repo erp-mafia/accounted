@@ -941,12 +941,13 @@ export default function JournalEntryForm({
 
   // Svensk moms: the row's amount is split into the net and a row on 2641.
   // Where the purchase carries omvänd moms, the split is a choice against it:
-  // the seller charged Swedish moms, so the row takes no omvänd moms as well.
+  // the seller charged Swedish moms, so the row takes no omvänd moms as well,
+  // also when its 2641 row is there already (typed by hand, at the rate picked).
   const splitLineVat = (index: number, rate: VoucherLineVatRate) => {
     setDimPopoverRow(null)
     setLines((ls) => {
       const split = pickDomesticVat(ls, index, rate, domesticVatRowOf, makeBlankLine)
-      return purchaseVatCode && split !== ls
+      return purchaseVatCode && domesticVatStates(ls, domesticVatRowOf).get(index)?.status === 'ready'
         ? split.map((l, i) => (i === index ? { ...l, vat_code: null } : l))
         : split
     })

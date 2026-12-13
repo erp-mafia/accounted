@@ -463,7 +463,8 @@ export function withPurchaseVatCode<T extends PurchaseVatCodeLine>(
   const costRule = ruleOf(cost)
   if (costRule.mode === 'none' || cost.vat_code === null || (!cost.vat_code && !holdsService(cost))) return lines
   if (!cost.vat_code && lines.some(holdsPartWithoutVatCode)) return lines
-  const code = cost.vat_code ?? purchase.code
+  // A cost moved to an account with a box of its own (4531) declares the purchase there, so the rest follows it.
+  const code = cost.vat_code ?? (costRule.mode === 'fixed' ? costRule.code : purchase.code)
   const typed = new Set(lines.map((line) => line.account_number))
   const declaredByHand = costRule.mode === 'fixed' && vatCodeAccounts(costRule, costRule.code).some((account) => typed.has(account))
   return lines.map((line) => {

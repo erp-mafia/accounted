@@ -29,7 +29,7 @@ import {
   type PurchaseVatCodeLine,
   type VoucherVatCodeLine,
 } from '@/lib/bookkeeping/voucher-line-vat-code'
-import { pickDomesticVat } from '@/lib/bookkeeping/voucher-line-domestic-vat'
+import { domesticVatStates, pickDomesticVat } from '@/lib/bookkeeping/voucher-line-domestic-vat'
 import { ownerPaidLines } from '@/lib/inkorg/owner-paid'
 import { reading } from '@/lib/inkorg/__tests__/fixtures'
 import { planOneClick, type OneClickInput } from '@/lib/operations/inkorg-one-click'
@@ -334,6 +334,19 @@ describe('"Bokför direkt": the momskod follows the cost row', () => {
         ['2641', 26.62, 0],
         ['5420', 106.46, 0],
       ])
+      // A 2641 row typed by hand already holds the rate: the pick changes no line, only the choice.
+      expect(pickDomesticVat(split, 0, 0.25, () => undefined, blank)).toBe(split)
+      expect(domesticVatStates(split, () => undefined).get(0)).toMatchObject({ status: 'ready', rate: 0.25 })
+    })
+
+    it('a cost moved to 4531 declares the purchase there, and the row beside it follows', () => {
+      const split: PurchaseVatCodeLine[] = [
+        ...pick('4531').map((l) => (l.role === 'cost' ? { ...l, debit_amount: '100' } : l)),
+        { account_number: '6540', debit_amount: '33.08', credit_amount: '' },
+      ]
+      const lines = posted(withPurchaseVatCode(split, euCode))
+      expect(lines.filter((l) => l.account_number === '4535')).toEqual([])
+      expect(lines.filter((l) => l.account_number === '4531').map((l) => l.debit_amount)).toEqual([100, 33.08])
     })
   })
 
@@ -419,7 +432,7 @@ describe('the wiring', () => {
     expect(form).toContain('const [purchaseVatCode] = useState(initialPurchaseVatCode)')
     expect(form).toContain('const chosen = code ?? (purchaseVatCode ? null : code)')
     // Svensk moms split out of a row of such a purchase is a choice against its omvänd moms.
-    expect(form).toMatch(/purchaseVatCode && split !== ls\s*\? split\.map\(\(l, i\) => \(i === index \? \{ \.\.\.l, vat_code: null \} : l\)\)/)
+    expect(form).toMatch(/purchaseVatCode && domesticVatStates\(ls, domesticVatRowOf\)\.get\(index\)\?\.status === 'ready'\s*\? split\.map\(\(l, i\) => \(i === index \? \{ \.\.\.l, vat_code: null \} : l\)\)/)
   })
 
   it('a detail read that hangs holds the editors back no longer than the plan does', () => {
