@@ -395,7 +395,8 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     // expense_claims.employee_id references employees: a claim belongs to an employee.
     dependsOn: ['payroll'],
     layer: 'process',
-    uses: ['transactions', 'vat'],
+    // An employee's utlägg is paid through the bank like a salary (lib/expenses/bank-payment.ts).
+    uses: ['payments', 'transactions', 'vat'],
     libFolders: ['expenses', 'mileage'],
     operationPrefixes: ['expense-claims', 'mileage-trips'],
     v1Segments: ['expense-claims', 'mileage-trips'],

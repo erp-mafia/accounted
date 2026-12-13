@@ -38,7 +38,7 @@ import {
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { findPayslipLineForClaim } from '@/lib/salary/expense-claim-lines'
 import type { PayslipLineForClaim } from '@/lib/salary/expense-claim-lines'
-import { withExpenseClaimPayoutState, type ExpenseClaimPayoutState } from '@/lib/salary/expense-claim-payout-state'
+import { readLiveBankPaymentsForClaims, withExpenseClaimPayoutState, type ExpenseClaimPayoutState } from '@/lib/salary/expense-claim-payout-state'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { runNoLongerOpen, whileRunOpen } from '@/lib/salary/open-run'
 import { roundOre, sumOre } from '@/lib/money'
@@ -58,6 +58,7 @@ import type { BusinessEventDraft } from '@/lib/posting/types'
 import type { SqlBusinessEventLink } from '@/lib/bookkeeping/business-event-link'
 import { expensePayoutBusinessEvent, type PayoutClaimFacts } from '@/lib/bookkeeping/sql-posting-business-events'
 import { chunk } from '@/lib/utils'
+import { hintedRefusalCode } from '@/lib/errors/get-structured-error'
 import { refuseWhenPairBooked } from '@/lib/operations/inbox-pair-guard'
 
 const log = createLogger('expenses/claims')
@@ -743,7 +744,7 @@ export type DeleteExpenseClaimResult =
   | { ok: true; reversal_entry_id: string | null }
   | {
       ok: false
-      code: 'NOT_FOUND' | 'ALREADY_PAID' | 'ON_PAYSLIP' | 'DELETE_FAILED'
+      code: 'NOT_FOUND' | 'ALREADY_PAID' | 'ON_PAYSLIP' | 'IN_BANK_PAYMENT' | 'DELETE_FAILED'
       detail?: string
     }
 
@@ -791,6 +792,17 @@ export async function deleteExpenseClaim(
   if (error) return { ok: false, code: 'DELETE_FAILED', detail: error.message }
   if (!claim) return { ok: false, code: 'NOT_FOUND' }
   if (claim.status === 'paid') return { ok: false, code: 'ALREADY_PAID' }
+
+  // Held by a bank payment (migration 20261213235400): the database refuses
+  // the delete, so refuse before the storno rather than after it.
+  try {
+    const payment = (await readLiveBankPaymentsForClaims(supabase, companyId, [claimId])).get(claimId)
+    if (payment) {
+      return { ok: false, code: 'IN_BANK_PAYMENT', detail: `claim ${claimId} is paid by bank payment ${payment.payment_order_id} (${payment.status})` }
+    }
+  } catch (lookupError) {
+    return { ok: false, code: 'DELETE_FAILED', detail: lookupError instanceof Error ? lookupError.message : String(lookupError) }
+  }
 
   // Scheduled on a payslip (#2331). The FK is ON DELETE RESTRICT, so the
   // database refuses while a line references the claim. A run that has left
@@ -888,6 +900,13 @@ export async function deleteExpenseClaim(
     .eq('id', claimId)
     .eq('company_id', companyId)
   if (deleteError) {
+    // A bank payment took the claim after the check above: the database
+    // refuses the delete (expense_claim_bank_payment_hold), and the payment
+    // is refused when it is approved, since the claim's verifikat is
+    // reversed. Ta bort again, once the payment is cancelled, finishes this.
+    if (hintedRefusalCode(deleteError) === 'EXPENSE_CLAIM_IN_BANK_PAYMENT') {
+      return { ok: false, code: 'IN_BANK_PAYMENT', detail: deleteError.message }
+    }
     // The storno is already posted; report the register desync loudly rather
     // than pretending nothing happened.
     return { ok: false, code: 'DELETE_FAILED', detail: deleteError.message }
@@ -925,6 +944,7 @@ export type CreatePayoutBatchFailureCode =
   | 'TX_CURRENCY'
   | 'TX_AMOUNT_MISMATCH'
   | 'ON_PAYSLIP'
+  | 'IN_BANK_PAYMENT'
   | 'BATCH_INSERT_FAILED'
 
 export type CreatePayoutBatchResult =
@@ -960,6 +980,7 @@ const PAYOUT_RPC_CODES: ReadonlySet<string> = new Set<CreatePayoutBatchFailureCo
   'TX_CURRENCY',
   'TX_AMOUNT_MISMATCH',
   'ON_PAYSLIP',
+  'IN_BANK_PAYMENT',
 ])
 
 interface PayoutRpcRow {

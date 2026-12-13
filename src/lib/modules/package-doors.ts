@@ -424,7 +424,10 @@ const SUPPLIER_INVOICES_AND_PAYMENTS: PackageDoors = {
     'POST /api/payments/orders',
     'POST /api/payments/orders/:id/cancel',
     'POST /api/payments/orders/:id/resolve',
+    'POST /api/payments/orders/:id/release-claims',
     'POST /api/payments/orders/approve',
+    // Pays expense claims already registered, as the payout button does.
+    'POST /api/payments/orders/expense-payout',
     'POST /api/payments/orders/manual',
     'POST /api/payments/orders/skattekonto',
     'POST /api/payments/orders/unapprove',

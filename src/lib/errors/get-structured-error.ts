@@ -393,6 +393,9 @@ export function classifyError(error: unknown): ErrorClassification {
   const transient = isTransientFailure(error, message)
 
   if (isPostgresError(error)) {
+    // A refusal one of our triggers names in its HINT: the code it answers.
+    const hinted = hintedRefusalCode(error)
+    if (hinted) return { code: hinted, details: { pgCode: error.code }, transient: false }
     // Application conflicts use PT409 so PostgREST does not retry them as
     // serialization failures. A serialization failure or a statement timeout
     // is the opposite: the same statement may succeed on retry.
@@ -613,6 +616,27 @@ function isPostgresError(err: unknown): err is { code: string; message: string }
     typeof (err as { code?: unknown }).code === 'string' &&
     /^[0-9A-Z]{5}$/.test((err as { code: string }).code)
   )
+}
+
+/**
+ * The refusals our own triggers raise with a HINT that names them (RAISE ...
+ * USING HINT), by that hint: the registry code each one answers at every door
+ * instead of a bare 23514. Migration 20261213235400:
+ *   - expense_claim_in_bank_payment: a claim a bank payment holds is deleted,
+ *     changed or put on a payslip (expense_claim_bank_payment_hold,
+ *     salary_line_items_bank_payment_hold).
+ *   - expense_payout_claim_gone: an utlägg payment is approved or signed after
+ *     one of its claims was removed or paid (freeze_expense_payout_payment_order).
+ */
+const HINTED_REFUSALS: Readonly<Record<string, string>> = {
+  expense_claim_in_bank_payment: 'EXPENSE_CLAIM_IN_BANK_PAYMENT',
+  expense_payout_claim_gone: 'EXPENSE_BANK_PAYMENT_CLAIM_GONE',
+}
+
+/** The registry code of a refusal one of our triggers named in its HINT, or null. */
+export function hintedRefusalCode(error: unknown): string | null {
+  const hint = typeof error === 'object' && error !== null ? (error as { hint?: unknown }).hint : undefined
+  return typeof hint === 'string' ? (HINTED_REFUSALS[hint] ?? null) : null
 }
 
 export function isIgnoredTransactionJournalConstraint(error: unknown): boolean {

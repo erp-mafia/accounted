@@ -8,6 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { AttnLine } from '@/components/ui/attn-line'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
+import { formatDate } from '@/lib/utils'
 import { defaultPaymentAccount, PaymentAccountPicker, rememberAccountPaidFrom } from './PaymentAccountPicker'
 import { primaryPaymentAccount } from './payment-account-choice'
 import { PaymentsVerificationLine } from './PaymentsVerificationLine'
@@ -142,6 +143,97 @@ export function useBankPaymentDialog(
     if (next) setUsage(next)
   }, [])
   return { availability, usage, raiseIncluded, chargeOpened, accountId, setAccountId, payableAccounts, account, primaryAccount, unsupportedBank, readiness, verificationLine, rememberAccount, accountRefusal, refuseAccount, fail }
+}
+
+/**
+ * Creating the draft of a one-form payment dialog (Ny betalning, utlägg via
+ * banken): the account remembered, a toast that names a payment day the bank
+ * moved, the page told and the dialog closed; a failure as a toast in the
+ * person's language. The dialog's messages hold created_title,
+ * created_description, date_moved and create_failed_title.
+ */
+export function useDraftPaymentCreate(
+  messages: 'manual_payment' | 'expense_bank_payment',
+  setup: Pick<BankPaymentDialogSetup, 'rememberAccount' | 'fail'>,
+  { onCreated, onOpenChange }: { onCreated: () => void; onOpenChange: (open: boolean) => void },
+) {
+  const tDialog = useTranslations(messages)
+  const { toast } = useToast()
+  const [busy, setBusy] = useState(false)
+  const { rememberAccount, fail } = setup
+  const create = useCallback(
+    async (prepare: () => Promise<{ warnings: Array<{ code: 'date_moved'; from: string; to: string }> }>) => {
+      setBusy(true)
+      try {
+        const prepared = await prepare()
+        rememberAccount()
+        const moved = prepared.warnings.find((w) => w.code === 'date_moved')
+        toast({
+          title: tDialog('created_title'),
+          description: moved ? `${tDialog('created_description')} ${tDialog('date_moved', { date: formatDate(moved.to) })}` : tDialog('created_description'),
+        })
+        onCreated()
+        onOpenChange(false)
+      } catch (error) {
+        fail(tDialog('create_failed_title'), error)
+      } finally {
+        setBusy(false)
+      }
+    },
+    [tDialog, toast, rememberAccount, fail, onCreated, onOpenChange],
+  )
+  return { busy, create }
+}
+
+/**
+ * The frame of a one-form payment dialog (Ny betalning, utlägg via banken):
+ * title and description, the form behind the account gate, and Avbryt and
+ * Skapa betalning (title, description, cancel and create in the dialog's own
+ * messages). While the draft is being created the dialog stays open: a
+ * dismissal then would let a form opened again meet the first one's answer.
+ * The create closes it itself when it succeeds.
+ */
+export function DraftPaymentDialogFrame({
+  messages,
+  open,
+  onOpenChange,
+  setup,
+  busy,
+  ready,
+  onCreate,
+  children,
+}: {
+  messages: 'manual_payment' | 'expense_bank_payment'
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  setup: Pick<BankPaymentDialogSetup, 'availability' | 'payableAccounts' | 'unsupportedBank'>
+  busy: boolean
+  ready: boolean
+  onCreate: () => void
+  children: ReactNode
+}) {
+  const tDialog = useTranslations(messages)
+  return (
+    <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{tDialog('title')}</DialogTitle>
+          <DialogDescription>{tDialog('description')}</DialogDescription>
+        </DialogHeader>
+        <BankPaymentAccountGate availability={setup.availability} payableAccounts={setup.payableAccounts} unsupportedBank={setup.unsupportedBank}>
+          <div className="space-y-4 text-[13px]">{children}</div>
+        </BankPaymentAccountGate>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+            {tDialog('cancel')}
+          </Button>
+          <Button onClick={onCreate} disabled={!ready || busy}>
+            {tDialog('create')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
 }
 
 /**

@@ -2735,6 +2735,72 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Utbetalningen kunde inte bokföras.',
     message_en: 'The payout could not be booked.',
   },
+  EXPENSE_PAYOUT_IN_BANK_PAYMENT: {
+    httpStatus: 409,
+    message_sv:
+      'Något av utläggen betalas via banken. Det bokförs som betalt mot betalningens egen dragning från banken, tillsammans med betalningens övriga utlägg. Ska det betalas på annat sätt, avbryt betalningen under Betalningar innan den har gått till banken. Har banken redan betalat men dragningen bokförs inte, kan en ägare eller administratör släppa utläggen under Utlägg.',
+    message_en:
+      'One or more of the expense claims are being paid through the bank. They are booked as paid against that payment\'s own bank debit, together with its other claims. To pay them another way, cancel the payment under Payments before it has gone to the bank. If the bank has paid but the debit is not booked, an owner or admin can release the claims under Expenses.',
+  },
+  EXPENSE_CLAIM_IN_BANK_PAYMENT: {
+    httpStatus: 409,
+    message_sv:
+      'Utlägget betalas via banken och kan inte tas bort eller ändras. Avbryt betalningen under Betalningar först, så länge den inte har gått till banken. Har banken redan betalat kan en ägare eller administratör släppa utläggen under Utlägg.',
+    message_en:
+      'The expense claim is being paid through the bank and cannot be deleted or changed. Cancel the payment under Payments first, as long as it has not gone to the bank. If the bank has already paid, an owner or admin can release the claims under Expenses.',
+  },
+  EXPENSE_BANK_PAYMENT_ATTEST_POLICY: {
+    httpStatus: 403,
+    message_sv:
+      'Företaget attesterar leverantörsfakturor innan de betalas, och en betalning av utlägg har inget som kan attesteras. Därför går den inte att göra här. Betala i internetbanken och bokför utbetalningen under Utlägg.',
+    message_en:
+      'The company attests supplier invoices before they are paid, and a payment of expense claims has nothing to attest. So it cannot be made here. Pay it in the online bank and record the payout under Expenses.',
+    remediation: {
+      description:
+        "Ny betalning's rule (MANUAL_PAYMENT_ATTEST_POLICY): a company with faktureringsmetoden and its attest policy on gets no bank payment without an invoice, since no attester sees it. A policy that cannot be read refuses too.",
+    },
+  },
+  EXPENSE_BANK_PAYMENT_NOT_AN_EMPLOYEE: {
+    httpStatus: 422,
+    message_sv:
+      'Bara utlägg till en anställd med personalkort kan betalas via banken, till kontot på personalkortet. Betala ägarens utlägg i internetbanken och bokför utbetalningen under Utlägg.',
+    message_en:
+      "Only expense claims of an employee with an employee record can be paid through the bank, to the account on the record. Pay the owner's claims in the online bank and record the payout under Expenses.",
+  },
+  EXPENSE_BANK_PAYMENT_ALREADY_IN_PAYMENT: {
+    httpStatus: 409,
+    message_sv: 'Något av utläggen finns redan i en betalning under Betalningar.',
+    message_en: 'One or more of the expense claims are already in a payment under Payments.',
+  },
+  EXPENSE_BANK_PAYMENT_EMPLOYEE_BANK_MISSING: {
+    httpStatus: 422,
+    message_sv: 'Personalkortet saknar clearingnummer eller kontonummer. Fyll i bankuppgifterna under Anställda.',
+    message_en: 'The employee record lacks a clearing number or account number. Fill in the bank details under Employees.',
+  },
+  // The same form sent again with something changed, after a send whose answer was lost.
+  EXPENSE_BANK_PAYMENT_ALREADY_CREATED: {
+    httpStatus: 409,
+    message_sv:
+      'Betalningen är redan skapad, med de uppgifter som skickades först. Den ligger under Betalningar: avbryt den där om något ska ändras, och skapa en ny.',
+    message_en:
+      'The payment was already created, with the details sent first. It is under Payments: cancel it there if anything should change, and create a new one.',
+  },
+  // An utlägg payment approved or signed after one of its claims was removed or paid (freeze_expense_payout_payment_order).
+  EXPENSE_BANK_PAYMENT_CLAIM_GONE: {
+    httpStatus: 409,
+    message_sv: 'Ett utlägg i betalningen är borttaget eller redan betalt. Avbryt betalningen och skapa en ny från Utlägg.',
+    message_en: 'An expense claim in the payment was removed or is already paid. Cancel the payment and create a new one from Expenses.',
+  },
+  EXPENSE_BANK_PAYMENT_RELEASE_NOT_EXECUTED: {
+    httpStatus: 409,
+    message_sv: 'Bara en betalning som banken har genomfört kan släppa sina utlägg. Avbryt betalningen under Betalningar i stället.',
+    message_en: 'Only a payment the bank has executed can release its claims. Cancel the payment under Payments instead.',
+  },
+  EXPENSE_BANK_PAYMENT_RELEASE_NOTHING_HELD: {
+    httpStatus: 409,
+    message_sv: 'Betalningen håller inga obetalda utlägg längre: de är redan bokförda som betalda eller släppta.',
+    message_en: 'The payment no longer holds any unpaid claims: they are already booked as paid or released.',
+  },
   // Reclaim: Skatteverkets avslag booked back onto the customer
   ROT_RUT_RECLAIM_NO_BESLUT: {
     httpStatus: 400,

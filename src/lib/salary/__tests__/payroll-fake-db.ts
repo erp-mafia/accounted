@@ -597,9 +597,15 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
       run.save_token = `save-${String(saveTokens).padStart(4, '0')}`
       return run.save_token
     },
+    // 20261213235400_payment_orders_expense_payout.sql: the live bank
+    // payments of utlägg (expense-claim-payout-state.ts). The fixture holds
+    // no payment orders, so no claim is in one.
+    expense_claim_bank_payments() {
+      return []
+    },
   }
   /** The functions above that return a set of rows; the others return one value. */
-  const SET_RETURNING = new Set(['approve_salary_run'])
+  const SET_RETURNING = new Set(['approve_salary_run', 'expense_claim_bank_payments'])
 
   const rpc = (fn: string, args: Row = {}) => {
     let single: 'single' | 'maybeSingle' | null = null
