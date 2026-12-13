@@ -25954,7 +25954,7 @@
     "col_rows": "Rows",
     "route_worked": "Worked hours, for hourly pay and the OB rules",
     "route_absence": "Absence: {type}",
-    "route_vacation": "Not read in: vacation",
+    "route_vacation": "Not read in: saved, unpaid or advance vacation",
     "route_base_pay": "Not read in: monthly and hourly pay are computed by the payroll run",
     "route_ignored": "Not read in: no pay",
     "route_pay": "Pay inputs",
@@ -26000,7 +26000,7 @@
     "total": "Total",
     "absence_days": "{count, plural, one {# day} other {# days}}",
     "fact_replaces": "Reading in the same dates from {source} again replaces these rows.",
-    "left_vacation": "{count, plural, one {# vacation row is} other {# vacation rows are}} not read in: add the vacation days on the payslips.",
+    "left_vacation": "{count, plural, one {# row} other {# rows}} of saved, unpaid or advance vacation {count, plural, one {is} other {are}} not read in: add those days on the payslips.",
     "left_base_pay": "{count, plural, one {# row} other {# rows}} of monthly or hourly pay {count, plural, one {is} other {are}} not read in: the payroll run computes it from the employee's details.",
     "left_ignored": "{count, plural, one {# row} other {# rows}} without pay (schedule, flex or time bank) {count, plural, one {is} other {are}} not read in.",
     "left_monthly_hours": "{count, plural, one {# row} other {# rows}} of worked hours for monthly-paid staff {count, plural, one {is} other {are}} not read in: they do not change the pay.",
@@ -26039,6 +26039,8 @@
     "settings_help": "The codes in files from time and HR systems and which pay type each code is. A mapping is saved the first time a file is read in. Remove one and the next file asks again.",
     "settings_choose": "Pay type for {source} code {code}",
     "settings_skip": "Not read in",
-    "settings_remove": "Remove the mapping for {source} code {code}"
+    "settings_remove": "Remove the mapping for {source} code {code}",
+    "absence_vacation": "vacation",
+    "left_vacation_part_day": "{count, plural, one {# row} other {# rows}} of vacation for part of a day {count, plural, one {is} other {are}} not read in: vacation is taken in whole days. Add a half day on the payslip."
   }
 }

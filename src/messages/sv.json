@@ -25954,7 +25954,7 @@
     "col_rows": "Rader",
     "route_worked": "Arbetade timmar, för timlönen och OB-reglerna",
     "route_absence": "Frånvaro: {type}",
-    "route_vacation": "Läses inte in: semester",
+    "route_vacation": "Läses inte in: sparad, obetald eller förskottssemester",
     "route_base_pay": "Läses inte in: månadslön och timlön räknas av lönekörningen",
     "route_ignored": "Läses inte in: ingen lön",
     "route_pay": "Löneunderlag",
@@ -26000,7 +26000,7 @@
     "total": "Summa",
     "absence_days": "{count, plural, one {# dag} other {# dagar}}",
     "fact_replaces": "Läser du in samma datum från {source} igen ersätts raderna.",
-    "left_vacation": "{count, plural, one {# rad} other {# rader}} semester läses inte in: lägg in semesterdagarna på lönebeskeden.",
+    "left_vacation": "{count, plural, one {# rad} other {# rader}} sparad, obetald eller förskottssemester läses inte in: lägg in de dagarna på lönebeskeden.",
     "left_base_pay": "{count, plural, one {# rad} other {# rader}} månadslön eller timlön läses inte in: lönekörningen räknar den från den anställdas uppgifter.",
     "left_ignored": "{count, plural, one {# rad} other {# rader}} utan lön (schema, flex eller tidbank) läses inte in.",
     "left_monthly_hours": "{count, plural, one {# rad} other {# rader}} arbetade timmar för månadsavlönade läses inte in: de påverkar inte lönen.",
@@ -26039,6 +26039,8 @@
     "settings_help": "Koderna i filer från tid- och personalsystem och vilken löneart varje kod är. Kopplingen sparas när en fil läses in första gången. Tar du bort en koppling frågar nästa fil igen.",
     "settings_choose": "Löneart för {source} kod {code}",
     "settings_skip": "Läses inte in",
-    "settings_remove": "Ta bort kopplingen för {source} kod {code}"
+    "settings_remove": "Ta bort kopplingen för {source} kod {code}",
+    "absence_vacation": "semester",
+    "left_vacation_part_day": "{count, plural, one {# rad} other {# rader}} semester för en del av en dag läses inte in: semester tas ut i hela dagar. Lägg in en halvdag på lönebeskedet."
   }
 }
