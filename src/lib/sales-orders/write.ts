@@ -184,6 +184,8 @@ export async function updateSalesOrder(
     .from('sales_orders')
     .update({
       customer_id: input.customer_id,
+      // The order confirmation went to the customer the order had then.
+      confirmation_sent_at: customerChanged ? null : undefined,
       customer_type_snapshot: customer.customer_type,
       customer_vat_validated_snapshot: customer.vat_number_validated ?? false,
       order_date: input.order_date,

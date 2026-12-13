@@ -105,9 +105,10 @@ export interface SyncResult {
   /** True when the bank refused the requested window and the history was cut. */
   historyNarrowed: boolean
   /**
-   * True when the read stopped at the page cap while the bank still had
-   * pages: the window was not read to its end, so the result is partial and a
-   * first import built on it is not complete (PH 195).
+   * True when the read stopped before the bank was done (the page cap, or
+   * through Open Payments a paging loop on rows already read): the window was
+   * not read to its end, so the result is partial and a first import built on
+   * it is not complete (PH 195).
    */
   truncated?: boolean
 }

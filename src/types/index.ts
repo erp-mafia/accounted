@@ -391,6 +391,13 @@ export type InvoiceStatus =
 // Invoice document type
 export type InvoiceDocumentType = 'invoice' | 'proforma' | 'delivery_note' | 'quote'
 
+/**
+ * What the invoice PDF and the invoice email can print: an invoice row's own
+ * document, or the order confirmation made from a sales order
+ * (lib/sales-orders/order-confirmation.ts). Never a stored document_type.
+ */
+export type PrintedDocumentType = InvoiceDocumentType | 'order_confirmation'
+
 // Offert decision. Lives in invoices.quote_status for document_type 'quote'
 // only; the lifecycle column `status` keeps meaning draft / sent / cancelled.
 // "expired" is never stored: derive it with isQuoteExpired() (lib/invoices/quote-status.ts).
@@ -1600,6 +1607,8 @@ export interface SalesOrder {
   notes: string | null
   default_dimensions: Record<string, string>
   confirmed_at: string | null
+  /** When the order confirmation last went to the customer by email; null when it never has. */
+  confirmation_sent_at?: string | null
   completed_at: string | null
   cancelled_at: string | null
   created_at: string
@@ -2122,6 +2131,9 @@ export interface Invoice {
   items?: InvoiceItem[]
   payments?: InvoicePayment[]
 }
+
+/** An invoice, or a document laid out like one, as the PDF and the email read it. */
+export type PrintedInvoice = Omit<Invoice, 'document_type'> & { document_type: PrintedDocumentType }
 
 /**
  * email: sent from Accounted. manual: marked sent, delivered elsewhere.
