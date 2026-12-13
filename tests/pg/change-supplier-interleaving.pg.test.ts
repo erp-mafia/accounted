@@ -12,6 +12,11 @@
  *   5. a lock date that commits after the period check and before the write,
  *      when the verifikat text needs no correction.
  *
+ * And three more of the same class: a Bokför of the registration worked out
+ * for the old supplier that claims the invoice after the move (6), a hand
+ * correction of the verifikat text between the move's checks and its write
+ * (7), and a second move in that same moment (8).
+ *
  * The competing write is started from inside the move: the fetch the
  * services talk to PostgREST through runs it once, before or after the
  * request named (the move's write is the update of the invoice, or the
@@ -30,6 +35,8 @@ import { eventBus } from '@/lib/events/bus'
 import { CreateSupplierInvoiceSchema } from '@/lib/api/schemas'
 import { createSupplierInvoice } from '@/lib/supplier-invoices/create'
 import { changeSupplierInvoiceSupplier } from '@/lib/supplier-invoices/change-supplier'
+import { bookSupplierInvoice } from '@/lib/supplier-invoices/book-service'
+import { correctJournalEntryMetadata } from '@/lib/core/bookkeeping/journal-entry-corrections'
 import {
   bookSupplierSettlement,
   planSupplierSettlement,
@@ -178,6 +185,23 @@ async function registeredOnTheWrongSupplier(s: Seed): Promise<{ invoiceId: strin
   return { invoiceId, entryId: rows[0]!.registration_journal_entry_id }
 }
 
+/** Registered on the wrong supplier without a verifikat: the company books supplier invoices in a step of its own. */
+async function registeredUnbookedOnTheWrongSupplier(s: Seed): Promise<string> {
+  await getPool().query(`UPDATE public.company_settings SET defer_invoice_booking = true WHERE company_id = $1`, [s.companyId])
+  const body = CreateSupplierInvoiceSchema.parse({
+    supplier_id: s.wrong,
+    supplier_invoice_number: 'F-2041',
+    invoice_date: '2026-03-02',
+    due_date: '2099-04-01',
+    items: [{ description: 'Abonnemang', amount: 1000, account_number: '6200', vat_rate: 0.25 }],
+  })
+  const created = await runWithActor({ type: 'user' }, () => createSupplierInvoice(ctx(s), body))
+  expect(created.ok, JSON.stringify(created)).toBe(true)
+  const invoiceId = created.ok && !created.dryRun ? (created.invoice.id as string) : ''
+  expect((await invoiceRow(invoiceId)).registration_journal_entry_id).toBeNull()
+  return invoiceId
+}
+
 function move(s: Seed, invoiceId: string, supplierId: string) {
   return runWithActor({ type: 'user' }, () => changeSupplierInvoiceSupplier(ctx(s), invoiceId, supplierId))
 }
@@ -189,8 +213,10 @@ async function invoiceRow(invoiceId: string) {
     paid_amount: number
     approved_at: string | null
     payment_journal_entry_id: string | null
+    registration_journal_entry_id: string | null
   }>(
-    `SELECT supplier_id::text, status, paid_amount::float8 AS paid_amount, approved_at::text, payment_journal_entry_id::text
+    `SELECT supplier_id::text, status, paid_amount::float8 AS paid_amount, approved_at::text, payment_journal_entry_id::text,
+            registration_journal_entry_id::text
        FROM public.supplier_invoices WHERE id = $1`,
     [invoiceId],
   )
@@ -438,6 +464,80 @@ describe('Byt leverantör against what lands while it runs', () => {
     }
     expect((await invoiceRow(invoiceId)).supplier_id).toBe(s.wrong)
     expect(await textOf(entryId)).toBe(before)
+  })
+
+  it('6. a Bokför worked out on the old supplier that claims the invoice after the move is cancelled: the invoice never stands with a verifikat naming another supplier', { timeout: 90_000 }, async () => {
+    const s = await seed()
+    const invoiceId = await registeredUnbookedOnTheWrongSupplier(s)
+
+    let moved: unknown = null
+    // Bokför has posted the registration verifikat, naming the old supplier,
+    // and is about to claim the invoice with it.
+    when({
+      at: 'before',
+      matches: (request) => request.method === 'PATCH' && request.path === '/rest/v1/supplier_invoices',
+      run: async () => {
+        moved = await move(s, invoiceId, s.right)
+      },
+    })
+    const booked = await runWithActor({ type: 'user' }, () => bookSupplierInvoice(ctx(s), invoiceId))
+
+    expect(steps.fired).toBe(true)
+    expect(moved, JSON.stringify(moved)).toMatchObject({ ok: true, data: { supplier_id: s.right } })
+    expect(booked, JSON.stringify(booked)).toMatchObject({
+      ok: false,
+      code: 'SI_SUPPLIER_CHANGED',
+      details: { supplier_id: s.right, planned_supplier_id: s.wrong },
+    })
+    expect(await invoiceRow(invoiceId)).toMatchObject({ supplier_id: s.right, registration_journal_entry_id: null })
+    const { rows: posted } = await getPool().query(
+      `SELECT 1 FROM public.journal_entries WHERE company_id = $1 AND source_id = $2 AND status = 'posted'`,
+      [s.companyId, invoiceId],
+    )
+    expect(posted).toEqual([])
+  })
+
+  it('7. a verifikat text corrected by hand between the checks and the write: the move refuses and the hand correction stands', { timeout: 90_000 }, async () => {
+    const s = await seed()
+    const { invoiceId, entryId } = await registeredOnTheWrongSupplier(s)
+    const handText = `Leverantörsfaktura F-2041, ${WRONG_NAME}, bestridd enligt avtal (ankomstnr ${await arrivalNumberOf(invoiceId)})`
+
+    when({
+      at: 'before',
+      matches: MOVE_WRITE,
+      run: async () => {
+        const corrected = await runWithActor({ type: 'user' }, () => correctJournalEntryMetadata(ctx(s), entryId, { description: handText }))
+        expect(corrected.ok, JSON.stringify(corrected)).toBe(true)
+      },
+    })
+    const moved = await move(s, invoiceId, s.right)
+
+    expect(steps.fired).toBe(true)
+    expect(moved, JSON.stringify(moved)).toMatchObject({ ok: false, code: 'SI_CHANGE_SUPPLIER_CONFLICT', details: { reason: 'verifikat_text' } })
+    expect((await invoiceRow(invoiceId)).supplier_id).toBe(s.wrong)
+    expect(await textOf(entryId)).toBe(handText)
+  })
+
+  it('8. a second move that lands between the checks and the write: the first refuses, and the invoice and its text stay with the second', { timeout: 90_000 }, async () => {
+    const s = await seed()
+    const { invoiceId, entryId } = await registeredOnTheWrongSupplier(s)
+    const third = await supplier(s, 'Tredje Leverantör AB', '559900-9012')
+
+    let second: unknown = null
+    when({
+      at: 'before',
+      matches: MOVE_WRITE,
+      run: async () => {
+        second = await move(s, invoiceId, third)
+      },
+    })
+    const first = await move(s, invoiceId, s.right)
+
+    expect(steps.fired).toBe(true)
+    expect(second, JSON.stringify(second)).toMatchObject({ ok: true, data: { supplier_id: third } })
+    expect(first, JSON.stringify(first)).toMatchObject({ ok: false, code: 'SI_CHANGE_SUPPLIER_CONFLICT', details: { reason: 'race' } })
+    expect((await invoiceRow(invoiceId)).supplier_id).toBe(third)
+    expect(await textOf(entryId)).toBe(await registrationText(invoiceId, 'Tredje Leverantör AB'))
   })
 
   it('a payment file that lands between the checks and the move is found under the lock: nothing moves', { timeout: 90_000 }, async () => {
