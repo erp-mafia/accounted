@@ -87,6 +87,13 @@ import { z } from 'zod'
  * `bookedReference` on an account's balances (the bank's own day and type for
  * the booked balance) came without a new version as well (2026-12-11), for
  * the same reason.
+ *
+ * The bank sync's `truncated` and `pagingLoop` took one more reason without a
+ * new version (2026-12-13): a page under a continuation key the bank had not
+ * given before, whose rows had all been read already, ends the read, and the
+ * service reports it as both. No shape changed, and an installation that
+ * reads only `truncated` keeps such a window incomplete, as after the page
+ * cap.
  */
 
 export const CONTRACT_VERSION = '2026-11-30'
@@ -450,9 +457,18 @@ export const bankSyncResponseSchema = z.object({
   pages: z.number().int().min(0),
   // Added 2026-10-12 with the AIS family (syncTransactions); the Enable
   // Banking sync leaves them out.
-  /** The page cap was reached before the bank ran out of pages: the window is incomplete, ask again with a later date_from. */
+  /**
+   * The read stopped while the bank still offered a page under a key it had
+   * not given before: the window is incomplete. Either the page cap was
+   * reached (ask again with a later date_from), or a page held only rows
+   * already read (`pagingLoop` too).
+   */
   truncated: z.boolean().optional(),
-  /** The bank handed back a continuation key it had already given; paging stopped there. */
+  /**
+   * The bank's paging went round and the read stopped there: it handed back
+   * a continuation key it had already given, or a page whose rows had all
+   * been read already (then `truncated` too: the bank never said it was done).
+   */
   pagingLoop: z.boolean().optional(),
   /** Rows dropped as exact repeats of a row already read (same id, booking date and amount). */
   duplicates: z.number().int().min(0).optional(),
