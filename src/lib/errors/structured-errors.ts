@@ -3270,8 +3270,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   INVOICE_SEND_TOO_MANY_RECIPIENTS: {
     httpStatus: 400,
-    message_sv: 'Ett fakturautskick får ha högst 20 mottagare totalt.',
-    message_en: 'An invoice email may have at most 20 recipients in total.',
+    message_sv: 'Ett mejl får ha högst 20 mottagare totalt.',
+    message_en: 'An email may have at most 20 recipients in total.',
     remediation: { description: 'Remove CC or BCC recipients before sending the invoice.' },
   },
   INVOICE_SEND_COMPANY_SETTINGS_MISSING: {
@@ -4066,8 +4066,19 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   SALES_ORDER_CUSTOMER_MISSING: {
     httpStatus: 409,
-    message_sv: 'Kundordern saknar kund. Ange en kund innan du fakturerar.',
-    message_en: 'The sales order has no customer. Set a customer before invoicing.',
+    message_sv: 'Kundordern saknar kund. Ange en kund på ordern först.',
+    message_en: 'The sales order has no customer. Set a customer on the order first.',
+  },
+  SALES_ORDER_CONFIRMATION_PDF_FAILED: {
+    httpStatus: 500,
+    message_sv: 'Orderbekräftelsens PDF kunde inte skapas. Inget har skickats. Försök igen.',
+    message_en: 'The order confirmation PDF could not be created. Nothing was sent. Try again.',
+  },
+  // The mail provider gave no clear answer, so the email may have gone out.
+  SALES_ORDER_CONFIRMATION_UNCONFIRMED: {
+    httpStatus: 502,
+    message_sv: 'E-postleverantören gav inget säkert svar, så orderbekräftelsen kan ha kommit fram. Fråga kunden innan du skickar den igen.',
+    message_en: 'The email provider gave no clear answer, so the order confirmation may have arrived. Ask the customer before you send it again.',
   },
   SALES_ORDER_CREATE_FAILED: {
     httpStatus: 500,
@@ -4091,8 +4102,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   SALES_ORDER_CUSTOMER_VAT_CHANGED: {
     httpStatus: 409,
-    message_sv: 'Kundens momsuppgifter (kundtyp eller VAT-nummer) har ändrats sedan kundordern prissattes. Öppna och spara kundordern igen så att momssatserna kontrolleras innan du fakturerar.',
-    message_en: 'The customer VAT facts (customer type or VAT number validation) changed after the sales order was priced. Open and save the order again so the VAT rates are re-checked before invoicing.',
+    message_sv: 'Kundens momsuppgifter (kundtyp eller VAT-nummer) har ändrats sedan kundordern prissattes. Öppna och spara kundordern igen så att momssatserna kontrolleras, innan du fakturerar eller skickar en orderbekräftelse.',
+    message_en: 'The customer VAT facts (customer type or VAT number validation) changed after the sales order was priced. Open and save the order again so the VAT rates are re-checked, before you invoice it or send an order confirmation.',
   },
   INVOICE_UPDATE_DROPS_ORDER_LINK: {
     httpStatus: 409,

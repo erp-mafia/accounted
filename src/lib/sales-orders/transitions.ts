@@ -54,6 +54,8 @@ export async function transitionSalesOrder(
       confirmed_at: action === 'confirm' ? now : action === 'reopen' ? null : undefined,
       cancelled_at: action === 'cancel' ? now : action === 'reopen' ? null : undefined,
       completed_at: action === 'reopen' ? null : undefined,
+      // A reopened order is confirmed, and confirmed to the customer, anew.
+      confirmation_sent_at: action === 'reopen' ? null : undefined,
     })
     .eq('id', orderId)
     .eq('company_id', companyId)

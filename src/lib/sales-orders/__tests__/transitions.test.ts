@@ -139,6 +139,7 @@ describe('transitionSalesOrder', () => {
         status: 'cancelled',
         cancelled_at: '2026-09-02T10:00:00Z',
         confirmed_at: '2026-09-01T10:00:00Z',
+        confirmation_sent_at: '2026-09-01T11:00:00Z',
         items: [makeSalesOrderItem()],
       }),
     })
@@ -157,6 +158,7 @@ describe('transitionSalesOrder', () => {
       cancelled_at: null,
       confirmed_at: null,
       completed_at: null,
+      confirmation_sent_at: null,
     })
   })
 

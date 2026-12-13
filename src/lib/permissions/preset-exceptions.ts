@@ -70,6 +70,7 @@ export const INVOICER_OUTSIDE_ALLOWLIST: readonly string[] = [
   'POST /api/rot-rut/payout-file',
   'POST /api/rot-rut/payout-requests/:id/link-voucher',
   'POST /api/rot-rut/payout-requests/:id/reclaim',
+  'POST /api/sales-orders/:id/confirmation/send',
   'POST /api/sales-orders/:id/deliver',
   'POST /api/webshop-orders/:id/create-invoice',
   'PUT /api/invoices/autogiro/settings',

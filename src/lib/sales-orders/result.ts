@@ -6,7 +6,7 @@
  * executor translate identically.
  */
 export type ServiceFailure =
-  | { ok: false; code: string; details?: Record<string, unknown> }
+  | { ok: false; code: string; details?: Record<string, unknown>; messageSv?: string }
   | { ok: false; dbError: unknown }
 
 export type ServiceResult<T> = ({ ok: true } & T) | ServiceFailure

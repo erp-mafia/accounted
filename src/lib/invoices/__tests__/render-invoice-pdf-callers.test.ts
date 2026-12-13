@@ -26,6 +26,7 @@ const RENDER_SITES = [
   'src/lib/invoices/issue-and-book-invoice.ts',
   'src/lib/invoices/recurring-schedule-service.ts',
   'src/lib/collections/case-document.ts',
+  'src/lib/sales-orders/order-confirmation.ts',
 ]
 
 function sourceFiles(dir: string, out: string[] = []): string[] {
