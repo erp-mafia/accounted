@@ -373,15 +373,16 @@ export const cashAccountsChangeLedgers = defineOperation({
   risk: 'medium',
   reversible: true,
   docs: {
-    summary: 'Change which 19xx ledger account bank accounts book on from now on.',
+    summary: 'Change which ledger account bank accounts book on from now on (19xx, or a company card liability account).',
     description:
-      'Moves one or more accounts that one bank connection syncs (Enable Banking or Open Payments) to other 19xx ledger accounts, as the dashboard does under Inställningar > Kopplingar, or one account no connection holds (a payment service, a currency account, statement files) to another 1920-1999 account, as the dashboard does under Konton. The Stripe balance (the cash account the Stripe feed binds its rows to) may also move between 1686 and 1920-1999, as under Import och flytt > Stripe, and the feed follows it. Unbooked bank rows follow the account; posted verifikat stay on the old ledger account (move a balance with a voucher if needed). Another account of the connection on a requested ledger account swaps to the mover\'s old one. Owner/admin only. Dry-run first: the preview lists each move with booked and unbooked row counts.',
+      'Moves one or more accounts that one bank connection syncs (Enable Banking or Open Payments) to other 19xx ledger accounts, as the dashboard does under Inställningar > Kopplingar, or one account no connection holds (a payment service, a currency account, statement files) to another 1920-1999 account, as the dashboard does under Konton. The Stripe balance (the cash account the Stripe feed binds its rows to) may also move between 1686 and 1920-1999, as under Import och flytt > Stripe, and the feed follows it. A synced credit card may move to a company card liability account (2480-2489, 2890, 2894, 2896, 2899): it then books as a company card (purchases credit the card ledger), and moving it back to 19xx makes it a bank account again. Unbooked bank rows follow the account; posted verifikat stay on the old ledger account (move a balance with a voucher if needed). Another account of the connection on a requested ledger account swaps to the mover\'s old one. Owner/admin only. Dry-run first: the preview lists each move with booked and unbooked row counts.',
     useWhen: 'A company books a bank account, a PayPal balance, a currency account or its Stripe balance on another account than the one it got.',
-    doNotUseFor: 'Clearing accounts other than the Stripe balance, tills and company cards (outside 1920-1999), or rebooking posted verifikat (gnubok_correct_entry).',
+    doNotUseFor: 'Clearing accounts other than the Stripe balance, tills, company cards added by hand (statement files), or rebooking posted verifikat (gnubok_correct_entry).',
     pitfalls: [
       'Accounts named together must be synced by one active bank connection: 400 VALIDATION_ERROR with details.reason several_connections or not_bank_connected; a connection not active answers BANK_LEDGER_CHANGE_NOT_ACTIVE.',
       'An account no bank connection holds is named alone (details.reason unconnected_account_alone) and answers connection_id null; a ledger account another row holds returns CASH_ACCOUNT_LEDGER_TAKEN.',
-      'The Stripe balance outside 1686 and 1920-1999 returns VALIDATION_ERROR with details.reason not_a_provider_balance_account; any other account outside 1920-1999 details.reason not_a_bank_account.',
+      'The Stripe balance outside 1686 and 1920-1999 returns VALIDATION_ERROR with details.reason not_a_provider_balance_account; an unconnected account outside 1920-1999, or a synced one outside 19xx and the card liability accounts, details.reason not_a_bank_account.',
+      'A synced account may not become a card when it is the primary account (details.reason card_primary) or where customers pay invoices (card_invoice_payee), nor when a sibling would trade places across bank and card (swap_changes_kind).',
       'A ledger account another bank account holds is refused with a sentence naming it; two moves to the same ledger account return BANK_SELECTION_LEDGER_CONFLICT.',
       'Owner or admin only: a member key gets 403 FORBIDDEN.',
     ],
@@ -416,8 +417,8 @@ export const cashAccountsChangeLedgers = defineOperation({
           z
             .object({
               cash_account_id: CASH_ACCOUNT_ID,
-              // That it is a bank account (19xx) is the service's rule (isCashLedger).
-              ledger_account: accountNumberSchema.describe('The 19xx account to book on, as a string.'),
+              // That it is a bank account (19xx) or, for a synced account, a card liability account is the service's rule.
+              ledger_account: accountNumberSchema.describe('The 19xx account to book on, or for a synced credit card a liability account (2480-2489, 2890, 2894, 2896, 2899), as a string.'),
             })
             .strict(),
         )
@@ -442,8 +443,8 @@ export const cashAccountsChangeLedgers = defineOperation({
     name: 'gnubok_change_bank_ledgers',
     title: 'Change Bank Ledger Accounts',
     description:
-      'Stage moving bank accounts to other 19xx ledger accounts: those of one bank connection, or one unconnected account (PayPal, currency account). Unbooked rows follow; posted verifikat stay. The preview counts both. Owner/admin only.',
-    keywords: ['byt bokföringskonto bank', 'ändra 19xx', 'bankkonto fel konto', 'bokföringskonto bankkoppling'],
+      'Stage moving bank accounts to other 19xx ledger accounts (one bank connection\'s, or one unconnected account), or a synced credit card to a card liability account (2890, 2899, 248x) to book it as a company card. Unbooked rows follow; posted verifikat stay. Owner/admin only.',
+    keywords: ['byt bokföringskonto bank', 'ändra 19xx', 'bankkonto fel konto', 'bokföringskonto bankkoppling', 'kreditkort skuldkonto', 'företagskort 2890'],
     stage: {
       pendingType: 'change_bank_ledgers',
       title: (input) => {

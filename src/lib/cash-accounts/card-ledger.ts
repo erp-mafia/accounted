@@ -41,6 +41,13 @@ export const CARD_LEDGER_ORDER: readonly string[] = [
   ...Array.from({ length: 10 }, (_, n) => `248${n}`),
 ]
 
+/**
+ * The ledgers a picker offers for a card: the four 289x accounts and the
+ * first kontokredit. The add-card dialog and the ledger rows of a bank
+ * connection (a credit card the bank connection reads) list these.
+ */
+export const OFFERED_CARD_LEDGERS: readonly string[] = CARD_LEDGER_ORDER.slice(0, 5)
+
 /** A ledger a company card may book on (a string, never a number). */
 export function isCardLedgerAccount(account: string | null | undefined): account is string {
   return !!account && CARD_LEDGER_PATTERN.test(account)

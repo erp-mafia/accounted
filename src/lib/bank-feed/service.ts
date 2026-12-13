@@ -72,6 +72,7 @@ import { aggregatorOf, AGGREGATOR_SESSION_NAMESPACE, LIVE_CONNECTION_STATUSES, O
 import { disconnectBankConnection, readBankConfiguration, saveBankAccountSelection, type BankAccountSelection } from '@/lib/cash-accounts/configuration'
 import { resolvePsd2LedgerAccount } from '@/lib/cash-accounts/service'
 import { normalizeIban, physicalAccountKey } from '@/lib/cash-accounts/ledger-slots'
+import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import { mapWithConcurrency } from '@/lib/concurrency'
 import { endOfDayIsoStockholm } from '@/lib/dates/iso'
 import { hasErrorEntry } from '@/lib/errors/structured-errors'
@@ -1422,7 +1423,7 @@ async function saveSelection(
   if (selection.some((a) => !existing.some((e) => e.uid === a.uid))) {
     return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'accounts', reason: 'unknown_account' } }
   }
-  if (selection.some((a) => a.ledgerAccount && !LEDGER.test(a.ledgerAccount))) {
+  if (selection.some((a) => a.ledgerAccount && !LEDGER.test(a.ledgerAccount) && !isCardLedgerAccount(a.ledgerAccount))) {
     return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'ledger_account', reason: 'not_a_bank_account' } }
   }
   const enabled = existing.filter((a) => byUid.get(a.uid)?.enabled === true)
@@ -1440,6 +1441,31 @@ async function saveSelection(
     .eq('company_id', ctx.companyId)
   if (cashError) return databaseFailure(cashError)
   const rows = (cashRows ?? []) as Array<{ id: string; iban: string | null; currency: string; ledger_account: string }>
+  // A company card's liability account only for the account that already
+  // books there, as a renewal keeps it (the same IBAN on that row): the
+  // account step never makes an account a card; the ledger change does
+  // (lib/cash-accounts/ledger-change.ts).
+  const newCard = selection.find((a) => {
+    if (!a.ledgerAccount || !isCardLedgerAccount(a.ledgerAccount)) return false
+    const stored = existing.find((e) => e.uid === a.uid)
+    if (stored?.ledger_account === a.ledgerAccount) return false
+    const physical = physicalAccountKey(stored ?? {})
+    return !rows.some((r) => r.ledger_account === a.ledgerAccount && physical !== null && physicalAccountKey(r) === physical)
+  })
+  if (newCard) return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'ledger_account', reason: 'not_a_bank_account' } }
+  // And a card keeps it: the account step never turns one back into a bank account either.
+  const cardLedgerOf = (uid: string) => {
+    const stored = existing.find((e) => e.uid === uid)
+    const ledger = stored?.ledger_account
+    if (isCardLedgerAccount(ledger)) return ledger
+    const physical = physicalAccountKey(stored ?? {})
+    return rows.find((r) => isCardLedgerAccount(r.ledger_account) && physical !== null && physicalAccountKey(r) === physical)?.ledger_account ?? null
+  }
+  const leavesCard = selection.find((a) => {
+    const card = a.ledgerAccount ? cardLedgerOf(a.uid) : null
+    return card !== null && card !== a.ledgerAccount
+  })
+  if (leavesCard) return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'ledger_account', reason: 'card_keeps_ledger' } }
 
   // Selected accounts claim their BAS numbers first. An unselected account
   // keeps the number it already had only while no selected account wants it

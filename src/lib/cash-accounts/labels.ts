@@ -44,12 +44,10 @@ export function cashAccountBankName(account: CashAccountWithBank): string | null
  */
 export function cashAccountKontoLabel(account: CashAccountWithBank): string {
   const bank = cashAccountBankName(account) ?? ''
-  // A company card has no IBAN: its last four digits name it ("Eurocard
-  // ••3667"), its ledger account when none was given.
-  if (account.kind === 'card') {
-    const last4 = account.card_last4?.[0]
-    return `${bank} ${last4 ? `••${last4}` : account.ledger_account}`.trim()
-  }
+  // A company card is named by its card's last four digits ("Eurocard
+  // ••3667"); one the bank connection reads without them, by its IBAN below.
+  const last4 = account.kind === 'card' ? account.card_last4?.[0] : undefined
+  if (last4) return `${bank} ••${last4}`.trim()
   const iban = account.iban?.replace(/\s/g, '') ?? ''
   const tail = iban ? `••${iban.slice(-4)}` : account.ledger_account
   return `${bank} ${tail}`.trim()

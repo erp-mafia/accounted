@@ -49,6 +49,7 @@ import type { StoredAccount } from './types'
 import { createServiceClient } from '@/lib/supabase/server'
 import { attachSharedBankSession, readBankConfiguration, saveBankAccountSelection } from '@/lib/cash-accounts/configuration'
 import { physicalAccountKey } from '@/lib/cash-accounts/ledger-slots'
+import { CASH_OR_CARD_LEDGER_PATTERN, isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import { bankAccountLabel, ibanLast4, ledgerSyncedElsewhereMessage } from '@/lib/cash-accounts/selection-refusal'
 import { errorResponse } from '@/lib/errors/get-structured-error'
 import { aggregatorOf, ENABLE_BANKING_AGGREGATOR } from '@/lib/bank-sync/aggregator'
@@ -1213,7 +1214,12 @@ export const enableBankingExtension: Extension = {
         // ledger and momsdeklaration. The chart-of-accounts existence check
         // below is necessary but not sufficient: those accounts likely do
         // exist in the chart, but they're the wrong class.
-        const BAS_ACCOUNT_PATTERN = /^19[0-9]{2}$/
+        // A company card's liability account (2480-2489, 2890, 2894, 2896,
+        // 2899) is accepted only for the account that already books there,
+        // checked once the company's rows are read below: a card the bank
+        // connection reads keeps its ledger through a renewal, and only the
+        // ledger change makes an account a card (lib/cash-accounts/ledger-change.ts).
+        const BAS_ACCOUNT_PATTERN = CASH_OR_CARD_LEDGER_PATTERN
         type AccountMapping = { uid: string; ledger_account?: string | null }
         let mappings: AccountMapping[] = []
         if (account_mappings !== undefined) {
@@ -1232,7 +1238,7 @@ export const enableBankingExtension: Extension = {
             }
             if (m.ledger_account != null && (typeof m.ledger_account !== 'string' || !BAS_ACCOUNT_PATTERN.test(m.ledger_account))) {
               return NextResponse.json(
-                { error: 'account_mappings: ledger_account måste vara ett BAS-konto i klass 19 (1900-1999)' },
+                { error: 'account_mappings: ledger_account måste vara ett BAS-konto i klass 19 (1900-1999), eller skuldkontot ett företagskort redan bokförs på' },
                 { status: 400 }
               )
             }
@@ -1446,6 +1452,27 @@ export const enableBankingExtension: Extension = {
             .filter(r => r.bank_connection_id === connection.id && r.external_uid)
             .map(r => [r.external_uid as string, r.ledger_account])
         )
+        const newCardLedger = mappings.find(m => isCardLedgerAccount(m.ledger_account)
+          && reuseRowByUid.get(m.uid)?.ledger_account !== m.ledger_account
+          && existingLedgerByUid.get(m.uid) !== m.ledger_account)
+        if (newCardLedger) {
+          return NextResponse.json(
+            { error: `${newCardLedger.ledger_account} är ett skuldkonto för företagskort och kan inte väljas här. Välj ett konto i 1900-1999.` },
+            { status: 400 }
+          )
+        }
+        // A company card keeps its liability account here too: the picker
+        // neither makes a card nor turns one back into a bank account.
+        const cardLedgerOf = (uid: string) => [existingLedgerByUid.get(uid), reuseRowByUid.get(uid)?.ledger_account]
+          .find((ledger): ledger is string => isCardLedgerAccount(ledger)) ?? null
+        const leavesCard = mappings.find(m => m.ledger_account != null
+          && cardLedgerOf(m.uid) !== null && cardLedgerOf(m.uid) !== m.ledger_account)
+        if (leavesCard) {
+          return NextResponse.json(
+            { error: `Kontot bokförs som företagskort på ${cardLedgerOf(leavesCard.uid)} och byter inte bokföringskonto här.` },
+            { status: 400 }
+          )
+        }
         // Slots held by OTHER connections' PSD2 accounts - an explicit mapping
         // onto one of those would violate the unique constraint. Manual rows
         // are not foreign: upsertFromPsd2 promotes them in place. Rows held by

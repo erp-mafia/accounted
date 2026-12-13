@@ -1319,6 +1319,68 @@ describe('PATCH /accounts (enable-banking)', () => {
       expect(body.error).toMatch(/klass 19/)
     })
 
+    it('refuses making an account a company card in the picker', async () => {
+      const stub: SupabaseStub = {
+        authUser: { id: 'user-1' },
+        chartAccountNumbers: ['1930', '2899'],
+        connectionRow: {
+          id: 'conn-1',
+          status: 'pending_selection',
+          accounts_data: [{ uid: 'acc-1', currency: 'SEK', enabled: true }],
+        },
+      }
+      const res = await accountsRoute.handler(
+        makeRequest({ connection_id: 'conn-1', enabled_uids: ['acc-1'], account_mappings: [{ uid: 'acc-1', ledger_account: '2899' }] }),
+        makeContext(buildSupabase(stub))
+      )
+
+      expect(res.status).toBe(400)
+      expect((await res.json()).error).toBe('2899 är ett skuldkonto för företagskort och kan inte väljas här. Välj ett konto i 1900-1999.')
+      expect(stub.selectionCalls).toBeUndefined()
+    })
+
+    it('keeps a company card on its liability account when the selection is saved again', async () => {
+      mockedSync.mockResolvedValue({ requestedFromDate: '2026-01-01', historyNarrowed: false, imported: 0, duplicates: 0, errors: 0 })
+      const stub: SupabaseStub = {
+        authUser: { id: 'user-1' },
+        chartAccountNumbers: ['2899'],
+        cashAccountRows: [{ external_uid: 'acc-1', bank_connection_id: 'conn-1', ledger_account: '2899', iban: 'SE0000000000000000000082' }],
+        connectionRow: {
+          id: 'conn-1',
+          status: 'active',
+          accounts_data: [{ uid: 'acc-1', currency: 'SEK', enabled: true, iban: 'SE0000000000000000000082', ledger_account: '2899' }],
+        },
+      }
+      const res = await accountsRoute.handler(
+        makeRequest({ connection_id: 'conn-1', enabled_uids: ['acc-1'], account_mappings: [{ uid: 'acc-1', ledger_account: '2899' }] }),
+        makeContext(buildSupabase(stub))
+      )
+
+      expect(res.status).toBe(200)
+      expect((stub.selectionReceipts?.[0]?.accounts_data as StoredAccount[])[0].ledger_account).toBe('2899')
+    })
+
+    it('never turns a company card back into a bank account in the picker', async () => {
+      const stub: SupabaseStub = {
+        authUser: { id: 'user-1' },
+        chartAccountNumbers: ['1935', '2899'],
+        cashAccountRows: [{ external_uid: 'acc-1', bank_connection_id: 'conn-1', ledger_account: '2899', iban: 'SE0000000000000000000082' }],
+        connectionRow: {
+          id: 'conn-1',
+          status: 'active',
+          accounts_data: [{ uid: 'acc-1', currency: 'SEK', enabled: true, iban: 'SE0000000000000000000082', ledger_account: '2899' }],
+        },
+      }
+      const res = await accountsRoute.handler(
+        makeRequest({ connection_id: 'conn-1', enabled_uids: ['acc-1'], account_mappings: [{ uid: 'acc-1', ledger_account: '1935' }] }),
+        makeContext(buildSupabase(stub))
+      )
+
+      expect(res.status).toBe(400)
+      expect((await res.json()).error).toBe('Kontot bokförs som företagskort på 2899 och byter inte bokföringskonto här.')
+      expect(stub.selectionCalls).toBeUndefined()
+    })
+
     it('rejects ledger_account that is malformed (not 4 digits)', async () => {
       const stub: SupabaseStub = {
         authUser: { id: 'user-1' },

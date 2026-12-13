@@ -42,6 +42,10 @@ describe('suggestLedgerChanges: transactions', () => {
     expect(suggestLedgerChanges([account('a', '1940')], enough)).toHaveLength(1)
   })
 
+  it('says nothing for a company card the bank connection reads: it stays on its liability account', () => {
+    expect(suggestLedgerChanges([account('card', '2899')], [hits('card', '1935', 46), balance('card', '1935')])).toEqual([])
+  })
+
   it('says nothing when the rows sit on the current account', () => {
     expect(suggestLedgerChanges([account('a', '1930')], [hits('a', '1930', 80), hits('a', '1920', 2)])).toEqual([])
   })

@@ -49,6 +49,7 @@ import {
 } from './BankSyncProgressDialog'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
+import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import { classifyInitialSyncError } from '@/lib/bank-sync/initial-sync-error'
 import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
 
@@ -673,6 +674,10 @@ export function AccountPickerDialog({
     const isChecked = selected.has(account.uid)
     const ledger = ledgerByUid[account.uid] || ''
     const ledgerExistsInChart = chartAccounts.some(c => c.account_number === ledger)
+    // A company card keeps its liability account here: only the ledger change
+    // (lib/cash-accounts/ledger-change.ts) moves it, and the save refuses it.
+    const cardLedger = isCardLedgerAccount(ledger) ? ledger : null
+    const cardLedgerName = cardLedger ? allAccounts.find(a => a.account_number === cardLedger)?.account_name ?? '' : ''
     // Shown only while the preselected ledger account still stands: once the
     // user picks another one, nothing here is "förvalt" any more.
     const suggested = suggestedByUid.get(account.uid)
@@ -754,14 +759,19 @@ export function AccountPickerDialog({
                 ledgerTouched.current.add(account.uid)
                 setLedgerByUid(prev => ({ ...prev, [account.uid]: v }))
               }}
-              disabled={isSaving}
+              disabled={isSaving || cardLedger !== null}
             >
               <SelectTrigger className="w-full">
                 <SelectValue placeholder="Välj konto…" />
               </SelectTrigger>
               <SelectContent>
+                {cardLedger && (
+                  <SelectItem value={cardLedger} disabled>
+                    <span className="tabular-nums">{cardLedger}</span> {cardLedgerName}
+                  </SelectItem>
+                )}
                 {/* Surface a non-existent default so the user can see/correct it. */}
-                {ledger && !ledgerExistsInChart && (
+                {ledger && !cardLedger && !ledgerExistsInChart && (
                   <SelectItem value={ledger} disabled>
                     {ledger}: finns ej i kontoplan
                   </SelectItem>
