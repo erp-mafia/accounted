@@ -161,6 +161,7 @@ import {
 } from '@/lib/bookkeeping/supplier-invoice-line-totals'
 import { getErrorEntry, siCreateInvalidInputMessages } from '@/lib/errors/structured-errors'
 import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
+import { ABSENCE_TYPES } from '@/lib/salary/absence-types'
 import type { SIEAppendPlan } from '@/lib/import/sie-append'
 import { ACCOUNTS_NOT_IN_CHART } from '@/lib/bookkeeping/errors'
 import { dbError, errorCauseTag } from '@/lib/errors/db-error'
@@ -23956,7 +23957,7 @@ export const tools: McpTool[] = [
     catalogVisibility: 'search',
     keywords: ['frånvaro', 'sjukfrånvaro', 'semester', 'vab'],
     title: 'List Absence (Frånvaro)',
-    description: 'List an employee\'s registered absence days (sick, vab, parental, ...) in a date range, max 92 days. These per-day rows drive karensavdrag and sjuklön at calculation time.',
+    description: 'List an employee\'s registered absence days (sick, vacation, vab, ...) in a date range, max 92 days. These per-day rows drive karensavdrag and sjuklön at calculation time.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -23966,7 +23967,7 @@ export const tools: McpTool[] = [
         to: { type: 'string', description: 'YYYY-MM-DD inclusive, max 92 days' },
         absence_type: {
           type: 'string',
-          enum: ['sick', 'vab', 'parental', 'pregnancy', 'care_relative', 'study', 'unpaid_leave', 'other_leave'],
+          enum: [...ABSENCE_TYPES],
           description: 'Optional filter',
         },
       },
@@ -24309,7 +24310,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_register_absence',
     keywords: ['frånvaro', 'sjukanmälan', 'semester', 'vab'],
     title: 'Register Absence (Frånvaro)',
-    description: 'Stage absence (sick, vab, parental, ...) for an employee over a date range, max 92 days, weekends skipped unless included. A day a paid or declared run already read goes to the next draft run via carried_to_run_id. Commit via gnubok_approve_pending_operation; recalculate after.',
+    description: 'Stage absence (sick, vacation, vab, ...) for an employee over a date range, max 92 days, weekends skipped unless included. A day a paid or declared run already read goes to the next draft run via carried_to_run_id. Commit via gnubok_approve_pending_operation; recalculate after.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -24319,10 +24320,10 @@ export const tools: McpTool[] = [
         to: { type: 'string', description: 'YYYY-MM-DD inclusive; single day = same as from' },
         absence_type: {
           type: 'string',
-          enum: ['sick', 'vab', 'parental', 'pregnancy', 'care_relative', 'study', 'unpaid_leave', 'other_leave'],
+          enum: [...ABSENCE_TYPES],
           description: 'Absence type',
         },
-        hours_per_day: { type: 'number', description: 'Hours per day. Omitted: one scheduled day of the employee (use e.g. half that for half days)' },
+        hours_per_day: { type: 'number', description: 'Hours per day. Omitted: one scheduled day of the employee (use e.g. half that for half days). Vacation is whole days: omit' },
         notes: { type: 'string', description: 'Optional note' },
         include_weekends: { type: 'boolean', description: 'Also register Saturday/Sunday (default false)' },
         carried_to_run_id: {
@@ -24442,7 +24443,7 @@ export const tools: McpTool[] = [
         to: { type: 'string', description: 'YYYY-MM-DD inclusive' },
         absence_type: {
           type: 'string',
-          enum: ['sick', 'vab', 'parental', 'pregnancy', 'care_relative', 'study', 'unpaid_leave', 'other_leave'],
+          enum: [...ABSENCE_TYPES],
           description: 'Only this type (omit = all)',
         },
       },

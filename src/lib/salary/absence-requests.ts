@@ -24,12 +24,21 @@ import { assertEmployee, expandDateRange, listAbsenceDays, upsertAbsenceRange } 
 import type { AbsenceType } from './absence-types'
 import type { ResolvedEmployment } from './employee-logins'
 import { withEmployeeNames } from './employee-names'
+import { isWorkday } from './late-days'
+import { undeterminedVacationWeeks } from './register-vacation-days'
 import { approvalWriteWindow, failedWriteOutcome } from './report-claim'
 import { defaultDayHours } from './work-schedule'
 
 export type AbsenceRequestResult<T> =
   | { ok: true; data: T }
-  | { ok: false; code: string; details?: Record<string, unknown> }
+  | {
+      ok: false
+      code: string
+      details?: Record<string, unknown>
+      /** The refusal worded for this request, in place of the registry's text. */
+      messageSv?: string
+      messageEn?: string
+    }
 
 /** approving: claimed by an approver while the days are written (decideAbsenceRequest). */
 export type AbsenceRequestStatus = 'pending' | 'approving' | 'approved' | 'rejected' | 'withdrawn'
@@ -109,6 +118,27 @@ export async function createAbsenceRequest(
   // Payroll switched off for the company: nothing new starts there.
   const refusal = await packageStartRefusal(service, employment.companyId, 'payroll')
   if (refusal) return { ok: false, code: 'EMPLOYEE_ABSENCE_CLOSED' }
+
+  // Vacation the salary run could not count is refused here, where the person
+  // who knows which days they work can answer (register-vacation-days.ts).
+  if (input.absence_type === 'vacation') {
+    if (!days.some(isWorkday)) return { ok: false, code: 'EMPLOYEE_ABSENCE_REQUEST_NO_WEEKDAYS' }
+    const employee = await assertEmployee(service, employment.companyId, employment.employeeId)
+    if (!employee.ok) return { ok: false, code: 'INTERNAL_ERROR' }
+    const weeks = undeterminedVacationWeeks(days, employee.data.workdays_per_week)
+    if (weeks.length > 0) {
+      return {
+        ok: false,
+        code: 'EMPLOYEE_ABSENCE_REQUEST_VACATION_HOLIDAY_WEEK',
+        messageSv:
+          `Du arbetar färre än fem dagar i veckan, och veckan från ${weeks.join(', ')} har en helgdag. ` +
+          'Anmäl den veckan för sig, med bara de dagar du skulle ha arbetat.',
+        messageEn:
+          `You work fewer than five days a week, and the week from ${weeks.join(', ')} has a public holiday. ` +
+          'Report that week on its own, with only the days you would have worked.',
+      }
+    }
+  }
 
   const note = input.note?.trim() ? input.note.trim() : null
   const { data, error } = await service

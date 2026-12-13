@@ -36,7 +36,6 @@ export const POST = withRouteContext(
       return errorResponseFromCode(result.code, log, {
         requestId,
         details: result.details,
-        status: result.status,
         ...(result.messageSv ? { messageSv: result.messageSv } : {}),
         ...(result.messageEn ? { messageEn: result.messageEn } : {}),
       })

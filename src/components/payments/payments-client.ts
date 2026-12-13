@@ -8,6 +8,7 @@
  */
 
 import type { BankPaymentsAllowanceDetails } from '@/lib/payments/allowance'
+import type { BankPaymentsTranslator } from '@/lib/payments/orders/failed-payment-reason'
 import type { PaymentOrderStatus } from '@/lib/payments/orders/status'
 import type { VerificationState } from '@/lib/payments/orders/verification-state'
 import { paymentsReadiness, type PaymentAccountContext, type PaymentsReadiness } from '@/lib/payments/orders/readiness'
@@ -31,6 +32,12 @@ export interface PayableAccount {
   account_context?: PaymentAccountContext
   /** The company's primary bank account, which a skattekonto inbetalning is booked against. Absent from servers before it. */
   is_primary?: boolean
+  /**
+   * Set only on an account the bank pays no bankgiro or plusgiro number from
+   * (a company's ordinary account at Nordea): the company's PlusGiro account,
+   * which pays them, or null when none is connected. Absent elsewhere.
+   */
+  giro_account_id?: string | null
   /** A payment from the account is signed by the company's owner alone: the signing says whose BankID it takes (ownerMustSignFor). Absent elsewhere. */
   owner_must_sign?: boolean
   /** With owner_must_sign: the server is sure of the owner's number, so the signing asks for none (signerKnownFor). Absent elsewhere. */
@@ -282,6 +289,24 @@ export function providerCodeText(t: { has: (key: string) => boolean; (key: strin
   const key = `provider_${code}`
   return t.has(key) ? t(key) : null
 }
+
+/**
+ * Why an invoice was left out of a bank payment, as a sentence; the reason
+ * itself when a newer server names one without a text here. plusgiroAccount is
+ * the company's PlusGiro account by name, null when none is connected: the one
+ * reason that names an account says to pay from it, or how to get one.
+ */
+export function skipReasonText(t: BankPaymentsTranslator, reason: string, plusgiroAccount: string | null): string {
+  const key = `skip_${reason}`
+  return t.has(key) ? t(key, { account: plusgiroAccount ?? 'none' }) : reason
+}
+
+/**
+ * The server's refusal of an account Nordea pays no bankgiro or plusgiro
+ * number from. Its own sentence names the account to pay from, so a dialog
+ * shows it where the account is picked.
+ */
+export const PLUSGIRO_ACCOUNT_REQUIRED = 'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED'
 
 export class PaymentsClientError extends Error {
   constructor(

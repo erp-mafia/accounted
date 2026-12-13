@@ -327,7 +327,8 @@ export function registerRowReadByRun(
   return inWindow
 }
 
-function isWorkday(iso: string): boolean {
+/** Monday to Friday and not a public holiday (Midsummer, Christmas and New Year's Eve count as one). */
+export function isWorkday(iso: string): boolean {
   const weekday = new Date(`${iso}T00:00:00Z`).getUTCDay()
   return weekday !== 0 && weekday !== 6 && !isSwedishHolidayISO(iso)
 }

@@ -47,8 +47,9 @@ import { roundOre } from '@/lib/money'
  * inside the verifikat (2645 = 26x4, 45xx = 4598), so a momskod never changes
  * an amount the user typed or the balance. An ordinary domestic purchase has
  * no base ruta (its 2641 line is its whole declaration effect) and its moms
- * line changes what the verifikat pays, so it stays a line the user types,
- * as before.
+ * line changes what the verifikat pays, so it is never generated here: the
+ * same menu splits the row into the net and an ordinary 2641 row instead
+ * (./voucher-line-domestic-vat.ts).
  *
  * The v1 voucher API and the MCP tool create_voucher take the same momskod
  * as a line's vat_code, expanded here by expandVoucherLineVatCodes.

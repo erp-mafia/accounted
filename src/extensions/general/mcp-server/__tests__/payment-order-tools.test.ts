@@ -17,6 +17,7 @@ vi.mock('@/lib/supabase/server', () => ({
 
 import { tools, isStagingTool, STAGE_BRIDGE_TARGETS } from '../server'
 import { toToolError } from '../tool-result'
+import { makeSwedishIban } from '@/tests/helpers'
 import { TOOL_SCOPE_MAP } from '@/lib/auth/scope-catalog'
 import { paymentOrdersList } from '@/lib/operations/payment-orders'
 import {
@@ -203,6 +204,44 @@ describe('bank payment tools', () => {
       .then(() => null, (error: unknown) => error)
     expect(toToolError(refusal).error).toMatchObject({ code: 'PAYMENT_ORDERS_ACCOUNT_NOT_PAYABLE', details: { reason: 'bank_unknown' } })
     expect(unnamed.recording.mutations).toEqual([])
+  })
+
+  it.each([
+    ['a supplier invoice to a bankgiro', { supplier_invoice_ids: [INVOICE_ID] }],
+    ['a payment in to the skattekonto', { skattekonto: { source: 'next_charge', amount: 12000 } }],
+  ])("prepare refuses %s from a company's ordinary account at Nordea at staging, and tells the agent which account to pay from", async (_name, selection) => {
+    const nordea = { bank_name: 'Nordea', bic: 'NDEASESS', psu_type: 'business' }
+    const { client, recording } = recordingClient({
+      company_settings: { org_number: '5566778899', is_sandbox: false },
+      companies: { org_number: '554466-8808', entity_type: 'aktiebolag' },
+      cash_accounts: [
+        { id: ACCOUNT_ID, iban: makeSwedishIban('300'), currency: 'SEK', name: 'Företagskonto', ledger_account: '1930', enabled: true, bank_connection: nordea },
+        { id: 'plusgiro', iban: makeSwedishIban('950'), currency: 'SEK', name: 'Plusgirokonto', ledger_account: '1920', enabled: true, bank_connection: nordea },
+      ],
+      supplier_invoices: [
+        {
+          id: INVOICE_ID, supplier_id: 'sup-1', status: 'approved', approved_at: '2026-08-01T10:00:00Z', due_date: '2099-08-20', remaining_amount: 737.5,
+          currency: 'SEK', is_credit_note: false, payment_reference: null, supplier_invoice_number: 'F-1',
+          payee_bankgiro: null, payee_plusgiro: null, payee_clearing: null, payee_account: null,
+        },
+      ],
+      suppliers: [{ id: 'sup-1', name: 'Leverantör AB', bankgiro: '5050-1055', plusgiro: null, bank_account: null, clearing_number: null, account_number: null }],
+      supplier_payment_batch_items: [],
+      payment_orders: [],
+    })
+
+    const refusal = await tool('gnubok_prepare_payments')
+      .execute({ ...selection, cash_account_id: ACCOUNT_ID }, COMPANY_ID, USER_ID, client, { type: 'api_key', id: 'key-1' })
+      .then(() => null, (error: unknown) => error)
+
+    expect(toToolError(refusal).error).toMatchObject({
+      code: 'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED',
+      message_sv: expect.stringContaining('Betala från Plusgirokonto (1920) i stället.'),
+      message_en: expect.stringContaining('Pay from Plusgirokonto (1920) instead.'),
+      details: { suggested_cash_account_id: 'plusgiro' },
+    })
+    expect(recording.mutations).toEqual([])
+    expect(recording.rpcs).toEqual([])
   })
 
   it('prepare stages a payment in to the skattekonto from a filed AGI, with what it pays in the preview', async () => {

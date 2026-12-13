@@ -3713,7 +3713,7 @@ export interface SendingDomainDnsRecord {
   priority?: number
 }
 
-// Opt-in per-company sender identity for invoice email. Only a row with
+// Opt-in per-company sender identity for invoice and signing email. Only a row with
 // status = 'verified' AND enabled = true changes the From header; everything
 // else falls back to the platform sender.
 export interface CompanySendingDomain {
@@ -5836,8 +5836,8 @@ export interface SalaryLineItem {
   one_off_tax_percent?: number | null
   /** Engine provenance (migration 20260919120000): 'vacation_compensation' on the
    *  semesterersättning row run-calculation derives, 'vacation_pay' on the
-   *  vacation rows it derives from vacation days taken (migration
-   *  20261023142500); null on manual rows. */
+   *  vacation rows it derives (migration 20261023142500): the days from the
+   *  payroll calendar and the pay for vacation days; null on manual rows. */
   calculation_source?: 'vacation_compensation' | 'vacation_pay' | null
   /** Which vacation pool a vacation line draws from (migration 20260919130100);
    *  null = paid. Only on item_type 'vacation'. */
