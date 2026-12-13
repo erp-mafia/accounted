@@ -9948,6 +9948,7 @@
     "notes_placeholder": "Interna anteckningar om denna faktura...",
     "cancel": "Avbryt",
     "register_and_mark_paid": "Registrera & markera som betald",
+    "choose_bank_row": "Välj bankrad…",
     "settle_with_bank_row": "Betalningen kopplas till bankraden {date}: {counterparty}, {amount}.",
     "settle_with_bank_row_unknown": "okänd mottagare",
     "register_invoice": "Registrera faktura",

@@ -2138,11 +2138,15 @@ export default function NewSupplierInvoiceForm({
   const underlagCaption = !inboxItemId && extractionPhase === 'done' ? t('underlag_caption_done') : null
 
   // The primary action follows "Vem betalade?": a person -> book the utlägg,
-  // the company -> register and match the bank line, no one yet -> register.
+  // the company -> register and settle against the bank row the Inkorg
+  // already knows, or, with no row known, choose the row first (the click
+  // only opens the picker, use-supplier-invoice-submit), no one yet -> register.
   const primaryLabel = watchedPaidPrivately
     ? t('register_expense')
     : watchedPayer === 'company'
-      ? t('register_and_mark_paid')
+      ? settlesNow
+        ? t('register_and_mark_paid')
+        : t('choose_bank_row')
       : isEF
         ? t('register_invoice')
         : t('review_and_register')
@@ -3273,8 +3277,9 @@ export default function NewSupplierInvoiceForm({
         )
       })()}
 
-      {/* Bank transaction picker for "Registrera & markera som betald". The
-          target is the payable including the invoice rounding item. */}
+      {/* Bank transaction picker for "Välj bankrad…" (Företaget, no row
+          known). The target is the payable including the invoice rounding
+          item. */}
       <BankTransactionPicker
         open={showBankPicker}
         onOpenChange={setShowBankPicker}

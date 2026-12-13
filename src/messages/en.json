@@ -9948,6 +9948,7 @@
     "notes_placeholder": "Internal notes about this invoice...",
     "cancel": "Cancel",
     "register_and_mark_paid": "Register & mark as paid",
+    "choose_bank_row": "Choose bank row…",
     "settle_with_bank_row": "The payment is linked to the bank row of {date}: {counterparty}, {amount}.",
     "settle_with_bank_row_unknown": "unknown payee",
     "register_invoice": "Register invoice",
