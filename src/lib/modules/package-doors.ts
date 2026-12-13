@@ -335,6 +335,8 @@ const CUSTOMER_INVOICES: PackageDoors = {
     'POST /api/rot-rut/payout-requests/:id/settle',
     'DELETE /api/sales-orders/:id',
     'PATCH /api/sales-orders/:id',
+    // Emails the customer an order already confirmed; creates nothing.
+    'POST /api/sales-orders/:id/confirmation/send',
     'POST /api/sales-orders/:id/deliver',
     'POST /api/sales-orders/:id/transition',
     'POST /api/v1/companies/:companyId/articles',
