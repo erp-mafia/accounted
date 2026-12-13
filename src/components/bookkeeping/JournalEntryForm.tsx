@@ -81,7 +81,10 @@ import {
   vatCodeConflictAccounts,
   vatCodeRuleForAccount,
   type VoucherLineVatCode,
+  type VoucherLineVatRate,
 } from '@/lib/bookkeeping/voucher-line-vat-code'
+import { declaresPurchaseWithoutDomesticVat, domesticVatStates, pickDomesticVat } from '@/lib/bookkeeping/voucher-line-domestic-vat'
+import { isNotVatRegistered } from '@/lib/bookkeeping/vat-registration'
 import { useUnsavedChanges } from '@/lib/hooks/use-unsaved-changes'
 import { useCompany } from '@/contexts/CompanyContext'
 import type { UploadedFile } from '@/components/bookkeeping/DocumentUploadZone'
@@ -384,6 +387,9 @@ export default function JournalEntryForm({
     () => (chartReady ? (accountNumber: string) => accountByNumber.get(accountNumber) : null),
     [chartReady, accountByNumber],
   )
+  // A company without VAT registration books no svensk moms (vat-registration.ts), so
+  // its Moms menu offers the reverse charge alone.
+  const domesticVatRowOf = isNotVatRegistered(companySettings?.vat_registered) ? null : vatRowOf
   // Full BAS catalogue (static reference data, fetched once per session). Lets
   // the account picker surface standard accounts the company hasn't activated
   // yet; picking one activates it at commit via the existing rail.
@@ -865,17 +871,21 @@ export default function JournalEntryForm({
       return
     }
 
-    const updated = [...lines]
+    const newRule = field === 'account_number' && value !== lines[index]?.account_number
+      ? vatCodeRuleForAccount(value, accountByNumber.get(value))
+      : null
+    // An account that declares a purchase without svensk moms itself (4531):
+    // what was split out of the row goes back into it.
+    const updated = [
+      ...(newRule && vatRowOf && declaresPurchaseWithoutDomesticVat(value, vatRowOf)
+        ? pickDomesticVat(lines, index, null, domesticVatRowOf, makeBlankLine)
+        : lines),
+    ]
     updated[index] = { ...updated[index], [field]: value }
 
     // A new account decides the momskod again (crm#1096), except that a code
     // chosen on an ordinary cost account survives a correction to another one.
-    if (field === 'account_number' && value !== lines[index]?.account_number) {
-      updated[index].vat_code = vatCodeAfterAccountChange(
-        lines[index]?.vat_code,
-        vatCodeRuleForAccount(value, accountByNumber.get(value)),
-      )
-    }
+    if (newRule) updated[index].vat_code = vatCodeAfterAccountChange(updated[index].vat_code, newRule)
 
     // Auto-fill line description from account name when selecting an account.
     // NOTE: we intentionally do NOT auto-fill a balancing amount here: that was
@@ -901,8 +911,20 @@ export default function JournalEntryForm({
     setLines(updated)
   }
 
+  // A code the menu sets. Svensk moms the row was split into goes back into
+  // its amount first: with omvänd moms, or none, the row is all that was paid.
   const updateLineVatCode = (index: number, code: VoucherLineVatCode | null | undefined) => {
-    setLines((ls) => ls.map((l, i) => (i === index ? { ...l, vat_code: code } : l)))
+    setDimPopoverRow(null)
+    setLines((ls) =>
+      pickDomesticVat(ls, index, null, domesticVatRowOf, makeBlankLine)
+        .map((l, i) => (i === index ? { ...l, vat_code: code } : l)),
+    )
+  }
+
+  // Svensk moms: the row's amount is split into the net and a row on 2641.
+  const splitLineVat = (index: number, rate: VoucherLineVatRate) => {
+    setDimPopoverRow(null)
+    setLines((ls) => pickDomesticVat(ls, index, rate, domesticVatRowOf, makeBlankLine))
   }
 
   // Outstanding imbalance from every line except `excludeIndex`.
@@ -1027,6 +1049,8 @@ export default function JournalEntryForm({
     () => groupVoucherLinesWithVatCodes(lines, vatRowOf),
     [lines, vatRowOf],
   )
+  // The svensk moms each row has or can take.
+  const domesticVat = useMemo(() => domesticVatStates(lines, domesticVatRowOf), [lines, domesticVatRowOf])
   const bookedLines = useMemo<FormLine[]>(
     () => lineGroups.flatMap((group) => [group.line, ...group.generated]),
     [lineGroups],
@@ -2103,6 +2127,7 @@ export default function JournalEntryForm({
         renderRowActions={(index) => {
           const line = lines[index]
           const vatGroup = lineGroups[index]
+          const domesticState = domesticVat.get(index)
           return (
             <>
               {/* The momskod menu shows on some rows only: first, so the
@@ -2113,6 +2138,7 @@ export default function JournalEntryForm({
                   rule={vatGroup.rule}
                   code={vatGroup.code}
                   onChange={(code) => updateLineVatCode(index, code)}
+                  domestic={domesticState && { state: domesticState, onPick: (rate) => splitLineVat(index, rate) }}
                   compact={dimensionsEnabled}
                 />
               )}

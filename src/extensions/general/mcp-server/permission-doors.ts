@@ -54,6 +54,8 @@ export const MCP_TOOL_DOORS: Readonly<Record<string, DoorSpec | OutsideDoor>> = 
   gnubok_formation: OUTSIDE.newCompany,
   // Feedback to the product team: anyone who reads the books may send it.
   gnubok_feedback: D.READER_HOUSE,
+  // A mail to the connection's own user: anyone who reads the books may get one.
+  gnubok_email_summary: D.READER_HOUSE,
   // Periods and bokslut.
   gnubok_close_period: D.PERIODS,
   gnubok_lock_period: D.PERIODS,

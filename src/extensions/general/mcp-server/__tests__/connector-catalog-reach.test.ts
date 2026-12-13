@@ -93,6 +93,7 @@ import {
   isDefaultCatalogTool,
   callableViaFor,
   STAGE_BRIDGE_TARGETS,
+  DIRECT_BRIDGE_NOTES,
   WITHDRAW_TOOL_NAME,
   type CatalogViewer,
   type McpTool,
@@ -293,9 +294,11 @@ describe('gnubok_stage_tool carries exactly what the dispatcher says it carries'
   })
 
   it('STAGE_BRIDGE_TARGETS and callable_via agree for every tool in the registry', () => {
-    // Plus the one carried write that does not stage: the stager's own
-    // withdrawal (ridesStageBridge in server.ts).
-    const carried = new Set([...STAGE_BRIDGE_TARGETS.map((t) => t.name), WITHDRAW_TOOL_NAME])
+    // Plus the carried writes that do not stage: the stager's own withdrawal
+    // and the mail to the connection's own user (DIRECT_BRIDGE_NOTES in
+    // server.ts). A third is a decision, so the two are spelled out here.
+    expect([...DIRECT_BRIDGE_NOTES.keys()]).toEqual([WITHDRAW_TOOL_NAME, 'gnubok_email_summary'])
+    const carried = new Set([...STAGE_BRIDGE_TARGETS.map((t) => t.name), ...DIRECT_BRIDGE_NOTES.keys()])
     for (const tool of tools) {
       expect(reach(tool) === 'stage_tool', tool.name).toBe(
         carried.has(tool.name),
@@ -308,7 +311,7 @@ describe('gnubok_stage_tool carries exactly what the dispatcher says it carries'
     // gets past the bridge and stops at ITS OWN scope check (which also shows
     // the inner scope is what is enforced); anything else is bridge_refused.
     // Every carried tool is scoped: strict-schemas.test.ts guarantees it.
-    const carried = new Set(STAGE_BRIDGE_TARGETS.map((t) => t.name))
+    const carried = new Set([...STAGE_BRIDGE_TARGETS.map((t) => t.name), ...DIRECT_BRIDGE_NOTES.keys()])
     const { validateApiKey } = await import('@/lib/auth/api-keys')
     const disagreements: string[] = []
     for (const tool of tools) {
@@ -359,7 +362,9 @@ describe('gnubok_stage_tool carries exactly what the dispatcher says it carries'
     // idempotency if every carried tool does.
     const carrier = tools.find((t) => t.name === 'gnubok_stage_tool')!.annotations
     expect(carrier.readOnlyHint).toBe(false)
-    const targets = STAGE_BRIDGE_TARGETS.map((t) => t.annotations)
+    const targets = tools
+      .filter((t) => STAGE_BRIDGE_TARGETS.includes(t) || DIRECT_BRIDGE_NOTES.has(t.name))
+      .map((t) => t.annotations)
     expect(targets.some((a) => a.destructiveHint === true)).toBe(true)
     if (targets.some((a) => a.destructiveHint !== false)) expect(carrier.destructiveHint).toBe(true)
     if (targets.some((a) => a.openWorldHint !== false)) expect(carrier.openWorldHint).not.toBe(false)

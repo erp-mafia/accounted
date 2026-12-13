@@ -205,7 +205,7 @@ export function describeObjectBalancePlan(
  * - `registry`: the company's dimension registry refused an object (an
  *   archived project or dimension, with dimensions switched on).
  * - `line_limit`: the split IB is larger than one SIE job entry may be
- *   (2 000 lines or 1 MB, chunkSIEEntries), e.g. hundreds of projects on
+ *   (20 000 lines or 8 MB, chunkSIEEntries), e.g. hundreds of projects on
  *   every balance-sheet account.
  */
 export type OpeningBalanceSplitRefusal =
@@ -226,8 +226,8 @@ export function openingBalanceSplitRefusedNotice(
   }
   return {
     text:
-      `Ingående balans bokfördes utan fördelning per projekt: uppdelningen gav ${refusal.lines} rader och överskrider gränsen för en verifikation ` +
-      '(2 000 rader eller 1 MB). Kontonas saldon är oförändrade.',
+      `Ingående balans bokfördes utan fördelning per projekt: uppdelningen gav ${refusal.lines} rader, fler än importen tar i en verifikation. ` +
+      'Kontonas saldon är oförändrade.',
     notice: makeNotice('sie_ib_project_split_too_large', 'notice', { lines: refusal.lines }),
   }
 }

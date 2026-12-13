@@ -1,10 +1,11 @@
 import { getRedis } from '@/lib/auth/rate-limit-http'
 import { isSelfHosted } from '@/lib/env/public-flags'
+import { EMAIL_SUMMARY_TOOL_NAME } from './email-summary-tool'
 
 /**
  * Unattended MCP runs: a scheduled routine calls get_task with
  * `unattended: true`, and from then on it may read and stage but never
- * approve or commit. The routine's text says so too, but text can be
+ * approve or commit (it may mail its summary: UNATTENDED_WRITES). The routine's text says so too, but text can be
  * overridden by whatever the AI reads next (a skill, a document), so the
  * server enforces it.
  *
@@ -23,6 +24,18 @@ import { isSelfHosted } from '@/lib/env/public-flags'
  * call routed to another, so there an unattended run without Upstash is
  * refused instead (markUnattended throws, and the dispatcher refuses the run).
  */
+/**
+ * The direct writes a run without anyone present may still make. Only a tool
+ * that changes nothing in Accounted and reaches nobody but the connection's
+ * own user belongs here: what the run read cannot turn such a call against
+ * the books or aim it at somebody else.
+ */
+const UNATTENDED_WRITES: ReadonlySet<string> = new Set([EMAIL_SUMMARY_TOOL_NAME])
+
+export function allowedUnattended(toolName: string): boolean {
+  return UNATTENDED_WRITES.has(toolName)
+}
+
 export const SESSION_TTL_SECONDS = 6 * 60 * 60
 export const KEY_TTL_SECONDS = 60 * 60
 const PREFIX = 'mcp:unattended:'

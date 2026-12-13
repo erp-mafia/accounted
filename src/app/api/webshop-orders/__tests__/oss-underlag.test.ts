@@ -33,7 +33,7 @@ const routeCtx = createMockRouteParams({})
 
 const UNDERLAG = {
   period: { year: 2026, quarter: 3, start: '2026-07-01', end: '2026-09-30', label: 'Q3 2026', deadline: '2026-10-31' },
-  rows: [{ country: 'DE', vat_rate: 19, net_eur: 88.25, vat_eur: 16.77, net_sek: 1000, vat_sek: 190, order_count: 1, voucher_count: 1, rate_mismatch: true }],
+  rows: [{ country: 'DE', supply: null, vat_rate: 19, net_eur: 88.25, vat_eur: 16.77, net_sek: 1000, vat_sek: 190, order_count: 1, voucher_count: 1, rate_mismatch: true }],
   corrections: [
     { country: 'DE', period: { year: 2026, quarter: 2, label: 'Q2 2026' }, vat_eur: -3.49, vat_sek: -38, refund_count: 1, voucher_count: 0 },
   ],
@@ -121,7 +121,8 @@ describe('GET /api/webshop-orders/oss-underlag/xlsx', () => {
   })
 
   it('streams the workbook named after the company and the quarter', async () => {
-    getOssUnderlag.mockResolvedValue({ ok: true, data: UNDERLAG })
+    const rows = ['goods', 'services', null].map((supply) => ({ ...UNDERLAG.rows[0], supply }))
+    getOssUnderlag.mockResolvedValue({ ok: true, data: { ...UNDERLAG, rows } })
     enqueue({ data: { company_name: 'Testbolaget AB' } })
 
     const response = await GET_XLSX(createMockRequest('/api/webshop-orders/oss-underlag/xlsx?year=2026&quarter=3'), routeCtx)
@@ -132,5 +133,16 @@ describe('GET /api/webshop-orders/oss-underlag/xlsx', () => {
     const bytes = new Uint8Array(await response.arrayBuffer())
     // An xlsx is a zip: it starts with PK.
     expect(Array.from(bytes.slice(0, 2))).toEqual([0x50, 0x4b])
+
+    // Each row says goods or services, as the e-tjänst asks, or that neither is stated.
+    const XLSX = await import('xlsx')
+    const sheet = XLSX.read(bytes).Sheets['OSS Q3 2026']
+    const table = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1 })
+    expect(table.slice(0, 4).map((line) => line.slice(0, 3))).toEqual([
+      ['Land', 'Varor eller tjänster', 'Momssats (%)'],
+      ['DE', 'Varor', 19],
+      ['DE', 'Tjänster', 19],
+      ['DE', 'Ej angivet', 19],
+    ])
   })
 })

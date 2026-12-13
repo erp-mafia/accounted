@@ -14,7 +14,6 @@ vi.mock('@/lib/auth/browser-session-cookies', () => ({ scrubAuthCookies: mocks.s
 
 import {
   fetchSessionUser,
-  isInsufficientAal,
   onSignedOutElsewhere,
   signInWithPassword,
   signOut,
@@ -75,13 +74,6 @@ describe('sign-in helpers', () => {
 
     fetchMock.mockRejectedValueOnce(new TypeError('offline'))
     expect((await signInWithPassword({ email: 'a@b.se', password: 'x' })).error).toMatchObject({ code: 'network_error', status: 0 })
-  })
-
-  it('recognises an AAL2 refusal by code or message', () => {
-    expect(isInsufficientAal({ code: 'insufficient_aal', message: 'x', status: 403 })).toBe(true)
-    expect(isInsufficientAal({ message: 'AAL2 required', status: 403 })).toBe(true)
-    expect(isInsufficientAal({ message: 'nope', status: 400 })).toBe(false)
-    expect(isInsufficientAal(null)).toBe(false)
   })
 })
 

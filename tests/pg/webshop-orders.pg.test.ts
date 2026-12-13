@@ -22,6 +22,10 @@ import { seedCompany, insertDraftJournalEntry } from './fixtures'
  *      (20261204223514_webshop_orders_woocommerce_taxed_country): rows
  *      stored before read false and null, and the sync may fill the country
  *      and its reading in on a booked row (not financial fields).
+ *   8. ships_everything (20261213121347_webshop_orders_ships_everything): a
+ *      row stored without it reads false beside ships_nothing false, so it
+ *      states neither goods nor services, and the sync may fill it in on a
+ *      booked row whose financial fields stay frozen.
  */
 
 // Rows persist across pg-real runs; unique external ids per run.
@@ -198,6 +202,36 @@ describe('webshop_orders financial freeze', () => {
       [rowId],
     )
     expect(ok.rowCount).toBe(1)
+  })
+
+  it('stores an order without an answer as neither goods nor services, and lets the sync fill the goods answer in once booked', async () => {
+    const { userId, companyId, fiscalPeriodId } = await seedCompany()
+    const entryId = await insertDraftJournalEntry({
+      userId,
+      companyId,
+      fiscalPeriodId,
+      sourceType: 'webshop_order',
+    })
+    // The insert names neither flag, like the rows stored before the columns.
+    const rowId = await insertOrderRow({ companyId, userId, journalEntryId: entryId })
+    const flags = () =>
+      getPool().query(`SELECT ships_nothing, ships_everything FROM public.webshop_orders WHERE id = $1`, [rowId])
+    expect((await flags()).rows).toEqual([{ ships_nothing: false, ships_everything: false }])
+
+    // What the sync writes on a booked row once the store's answer is read.
+    const ok = await getPool().query(
+      `UPDATE public.webshop_orders SET ships_everything = true WHERE id = $1`,
+      [rowId],
+    )
+    expect(ok.rowCount).toBe(1)
+    expect((await flags()).rows).toEqual([{ ships_nothing: false, ships_everything: true }])
+
+    await expect(
+      getPool().query(
+        `UPDATE public.webshop_orders SET ships_everything = false, total = 600.00 WHERE id = $1`,
+        [rowId],
+      ),
+    ).rejects.toThrow(/financial fields are frozen/i)
   })
 
   it('leaves unbooked rows fully mutable', async () => {

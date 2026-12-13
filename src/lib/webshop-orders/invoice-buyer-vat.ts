@@ -1,4 +1,4 @@
-import { COUNTRY_SWEDEN, carriesTaxedCountry } from '@/lib/webshop-orders/country-routing'
+import { COUNTRY_SWEDEN, carriesTaxedCountry, orderSupplyOf } from '@/lib/webshop-orders/country-routing'
 import {
   checkCountryConsistency,
   isEuGoodsDestination,
@@ -117,7 +117,7 @@ export function orderInvoiceDeliveryCountry(
   order: OrderTaxFields & Pick<WebshopOrder, 'customer_vat_number'> & Partial<Pick<WebshopOrder, 'ships_nothing'>>,
   customer: Pick<Customer, 'customer_type' | 'vat_number' | 'vat_number_validated'>,
 ): string | null {
-  if (order.ships_nothing === true) return null
+  if (orderSupplyOf(order) === 'services') return null
   if (!order.customer_vat_number || customer.customer_type !== 'eu_business') return null
   if (!customer.vat_number_validated || !customer.vat_number) return null
   if (!isEuTradeVatPrefix(vatNumberCountryPrefix(customer.vat_number))) return null

@@ -104,6 +104,7 @@ type ExistingRow = Pick<
   | 'customer_city'
   | 'customer_vat_number'
   | 'ships_nothing'
+  | 'ships_everything'
   | 'vat_breakdown'
   | 'line_items'
 >
@@ -328,7 +329,7 @@ export async function upsertWebshopOrders(
     const { data: existingData, error: existingError } = await supabase
       .from('webshop_orders')
       .select(
-        'id, external_id, parent_order_id, journal_entry_id, invoice_id, manually_booked_at, legacy_transaction_id, remote_changed_after_freeze, total, total_tax, total_sek, exchange_rate, currency, order_date, paid_date, is_paid, payment_method, payment_method_title, gateway_reference, order_number, status, refunded_total, store_label, connection_id, customer_name, customer_company, customer_email, customer_orgnr, customer_country, customer_country_taxed, customer_address_country, customer_address_line1, customer_address_line2, customer_postal_code, customer_city, customer_vat_number, ships_nothing, vat_breakdown, line_items',
+        'id, external_id, parent_order_id, journal_entry_id, invoice_id, manually_booked_at, legacy_transaction_id, remote_changed_after_freeze, total, total_tax, total_sek, exchange_rate, currency, order_date, paid_date, is_paid, payment_method, payment_method_title, gateway_reference, order_number, status, refunded_total, store_label, connection_id, customer_name, customer_company, customer_email, customer_orgnr, customer_country, customer_country_taxed, customer_address_country, customer_address_line1, customer_address_line2, customer_postal_code, customer_city, customer_vat_number, ships_nothing, ships_everything, vat_breakdown, line_items',
       )
       .eq('company_id', companyId)
       .in('external_id', lookupIds)
@@ -414,6 +415,7 @@ export async function upsertWebshopOrders(
           customer_city: incoming.customer_city ?? null,
           customer_vat_number: incoming.customer_vat_number ?? null,
           ships_nothing: incoming.ships_nothing === true,
+          ships_everything: incoming.ships_everything === true,
           payment_method: incoming.payment_method,
           payment_method_title: incoming.payment_method_title,
           gateway_reference: incoming.gateway_reference,
@@ -455,12 +457,29 @@ export async function upsertWebshopOrders(
           update.customer_country = incoming.customer_country
           update.customer_country_taxed = incoming.customer_country_taxed === true
         }
+        // The store's statement that every line ships is filled in the same
+        // way, once, for the OSS underlag (orderSupplyOf): the row was booked
+        // before it was stored, or stored by a run that could not read it.
+        // Not when the store changed the order after it was booked, whose
+        // lines are then not the booked ones, and not over ships_nothing,
+        // which chose the account. ships_nothing itself stays as booked: a
+        // refund books by its order's.
+        const goodsFilled =
+          !drifted &&
+          existing.remote_changed_after_freeze !== true &&
+          existing.ships_nothing !== true &&
+          existing.ships_everything !== true &&
+          incoming.ships_everything === true
+        if (goodsFilled) {
+          update.ships_everything = true
+        }
         const changedSafe =
           existing.status !== incoming.status ||
           existing.refunded_total !== incoming.refunded_total ||
           existing.store_label !== incoming.store_label ||
           existing.connection_id !== incoming.connection_id ||
           countryFilled ||
+          goodsFilled ||
           update.remote_changed_after_freeze === true
         const frozenOutcome: WebshopOrderRowOutcome = {
           external_id: incoming.external_id,
@@ -528,6 +547,7 @@ export async function upsertWebshopOrders(
         customer_city: incoming.customer_city ?? null,
         customer_vat_number: incoming.customer_vat_number ?? null,
         ships_nothing: incoming.ships_nothing === true,
+        ships_everything: incoming.ships_everything === true,
         payment_method: incoming.payment_method,
         payment_method_title: incoming.payment_method_title,
         gateway_reference: incoming.gateway_reference,
@@ -574,6 +594,7 @@ export async function upsertWebshopOrders(
         (existing.customer_city ?? null) === (incoming.customer_city ?? null) &&
         (existing.customer_vat_number ?? null) === (incoming.customer_vat_number ?? null) &&
         (existing.ships_nothing ?? false) === (incoming.ships_nothing === true) &&
+        (existing.ships_everything ?? false) === (incoming.ships_everything === true) &&
         sameLineItems(existing.line_items, incoming.line_items)
       if (unchanged) {
         result.unchanged += 1

@@ -13,6 +13,8 @@ export function useAbsenceTypeLabel(): (type: string) => string {
     switch (type) {
       case 'sick':
         return tTypes('type_sick')
+      case 'vacation':
+        return tTypes('type_vacation')
       case 'vab':
         return tTypes('type_vab')
       case 'parental':

@@ -47,6 +47,8 @@ export async function POST(request: Request, { params }: Params) {
   if (!validation.success) return validation.response
 
   const result = await createAbsenceRequest(service, employment, userId, validation.data)
-  if (!result.ok) return errorResponseFromCode(result.code, log)
+  if (!result.ok) {
+    return errorResponseFromCode(result.code, log, { messageSv: result.messageSv, messageEn: result.messageEn })
+  }
   return NextResponse.json({ data: result.data }, { status: 201, headers: PRIVATE_NO_STORE_HEADERS })
 }

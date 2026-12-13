@@ -66,6 +66,9 @@ export function EmployeeAbsenceClient() {
   const [withdrawingId, setWithdrawingId] = useState<string | null>(null)
   const [mode, setMode] = useState<'absence' | 'worked'>('absence')
 
+  // Vacation is whole days (Semesterlagen 3 a §): no hours to give.
+  const isVacation = absenceType === 'vacation'
+
   const loadEmployments = useCallback(async () => {
     setLoadFailed(false)
     try {
@@ -103,7 +106,7 @@ export function EmployeeAbsenceClient() {
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
     if (!selectedId) return
-    const hoursGiven = hours.trim() !== ''
+    const hoursGiven = !isVacation && hours.trim() !== ''
     const hoursValue = hoursGiven ? parseDecimalInput(hours) : null
     if (hoursGiven && (hoursValue === null || !(hoursValue > 0 && hoursValue <= 24))) {
       setFormMessage({ text: t('form_hours_invalid'), sent: false })
@@ -269,17 +272,21 @@ export function EmployeeAbsenceClient() {
                 />
               </div>
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="hours">{t('form_hours')}</Label>
-              <Input
-                id="hours"
-                inputMode="decimal"
-                value={hours}
-                onChange={(e) => setHours(e.target.value)}
-                placeholder={t('form_hours_placeholder')}
-                className="max-w-40 tabular-nums"
-              />
-            </div>
+            {isVacation ? (
+              <p className="text-sm text-muted-foreground">{t('form_vacation_hint')}</p>
+            ) : (
+              <div className="space-y-1.5">
+                <Label htmlFor="hours">{t('form_hours')}</Label>
+                <Input
+                  id="hours"
+                  inputMode="decimal"
+                  value={hours}
+                  onChange={(e) => setHours(e.target.value)}
+                  placeholder={t('form_hours_placeholder')}
+                  className="max-w-40 tabular-nums"
+                />
+              </div>
+            )}
             <div className="space-y-1.5">
               <Label htmlFor="note">{t('form_note')}</Label>
               <Textarea id="note" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} rows={2} />

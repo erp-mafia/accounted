@@ -89,6 +89,27 @@ export function servicesRevenueAccountOf(account: string): string {
   return SERVICES_ACCOUNT_BY_GOODS_ACCOUNT.get(account) ?? account
 }
 
+/** Goods or services, the split the OSS declaration asks for (ML 22 kap. 37 §). */
+export type OrderSupply = 'goods' | 'services'
+
+/**
+ * What an order sells, as its store states it: services when it says that
+ * nothing on the order ships (ships_nothing: Shopify flags every line, an api
+ * sender states it), goods when it says that every line does
+ * (ships_everything: Shopify). Null for every other order, never goods:
+ * ships_nothing is false both when something ships and when nobody knows (a
+ * row stored before the column, an api sender who left it out, WooCommerce,
+ * which does not say), and an order that holds both is neither one.
+ *
+ * Services is ships_nothing alone, which is all the country rules
+ * (routeOrderBuckets) and the invoice draft (orderInvoiceDeliveryCountry) ask
+ * for. The OSS underlag splits its rows by the whole answer.
+ */
+export function orderSupplyOf(order: Pick<RoutableOrder, 'ships_nothing' | 'ships_everything'>): OrderSupply | null {
+  if (order.ships_nothing === true) return 'services'
+  return order.ships_everything === true ? 'goods' : null
+}
+
 /**
  * "We report OSS": EU orders with VAT book on 3106/2670, outside the
  * momsdeklaration; VAT-free orders outside the EU book as export on 3105.
@@ -237,6 +258,8 @@ export interface RoutableOrder {
   customer_country_taxed?: boolean | null
   /** webshop_orders.ships_nothing: no line of the order needs shipping. */
   ships_nothing?: boolean | null
+  /** webshop_orders.ships_everything: every line does. No rule reads it, only orderSupplyOf. */
+  ships_everything?: boolean | null
 }
 
 /**
@@ -424,7 +447,7 @@ export function routeOrderBuckets(
   const buckets = breakdown.map((bucket) => {
     let rule = resolveCountryRule(rules ?? [], country, bucket.rate)
     if (rule && rule.mode === 'accounts' && !rule.vat_account && bucket.tax !== 0) rule = null
-    if (rule && rule.mode === 'accounts' && order.ships_nothing === true) {
+    if (rule && rule.mode === 'accounts' && orderSupplyOf(order) === 'services') {
       const revenue = servicesRevenueAccountOf(rule.revenue_account)
       if (revenue !== rule.revenue_account) rule = { ...rule, revenue_account: revenue }
     }

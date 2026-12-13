@@ -97,6 +97,7 @@ import {
 } from '@/lib/bookkeeping/vat-entries'
 import { chartVatTreatmentsLoader } from '@/lib/bookkeeping/chart-vat-treatments'
 import type { ChartVatTreatments, ReverseChargeKind } from '@/lib/bookkeeping/vat-entries'
+import { withAllLines } from '@/lib/bookkeeping/entry-lines'
 import { correctionBusinessEvents } from '@/lib/bookkeeping/ledger-business-events'
 import { anchorCustomerInvoiceDocument } from '@/lib/core/documents/customer-invoice-underlag'
 import { anchorSupplierInvoiceDocument } from '@/lib/core/documents/supplier-invoice-underlag'
@@ -3290,9 +3291,10 @@ async function loadEntriesWithLines(
     if (error) {
       throw new Error(`Kontantmetodens bokslutsavgränsning kunde inte läsa verifikat: ${error.message}`)
     }
-    for (const row of (data ?? []) as Array<Record<string, unknown>>) {
-      entries.set(row.id as string, {
-        id: row.id as string,
+    for (const found of (data ?? []) as Array<Record<string, unknown> & { id: string; lines?: unknown[] | null }>) {
+      const row = await withAllLines(supabase, found)
+      entries.set(row.id, {
+        id: row.id,
         status: row.status as string,
         entry_date: row.entry_date as string,
         voucher_series: (row.voucher_series as string | null) ?? null,
@@ -3428,14 +3430,15 @@ async function correctPaidBeforePosting(
   carryEntryId: string,
   posting: (() => YearEndPostingContext) | undefined,
 ): Promise<{ stornoEntryId: string; correctionEntryId: string } | null> {
-  const { data: original, error } = await supabase
+  const { data: found, error } = await supabase
     .from('journal_entries')
     .select('*, lines:journal_entry_lines(*)')
     .eq('id', item.entryId)
     .eq('company_id', companyId)
     .maybeSingle()
   if (error) throw new Error(`Kontantverifikatet kunde inte läsas: ${error.message}`)
-  if (!original || (original as { status?: string }).status !== 'posted') return null
+  if (!found || (found as { status?: string }).status !== 'posted') return null
+  const original = await withAllLines(supabase, found)
 
   const carry = (await loadEntriesWithLines(supabase, companyId, [carryEntryId])).get(carryEntryId)
   if (!carry || carry.status !== 'posted') {

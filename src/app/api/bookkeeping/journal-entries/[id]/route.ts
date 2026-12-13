@@ -13,6 +13,7 @@ import { CreateJournalEntrySchema } from '@/lib/api/schemas'
 import { updateDraftJournalEntry } from '@/lib/core/bookkeeping/journal-entry-edits'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { bookkeepingErrorResponse } from '@/lib/bookkeeping/errors'
+import { withAllLines } from '@/lib/bookkeeping/entry-lines'
 import { reanchorOrphanedSupplierInvoiceDocuments } from '@/lib/core/documents/supplier-invoice-underlag'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { conflictCode } from '@/lib/errors/structured-errors'
@@ -45,7 +46,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       )
     }
 
-    return NextResponse.json({ data })
+    return NextResponse.json({ data: await withAllLines(supabase, data) })
   },
 )
 
