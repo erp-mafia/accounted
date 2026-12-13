@@ -128,7 +128,8 @@ async function loadLedgerUsage(): Promise<LedgerUsage> {
       `/api/bookkeeping/account-balances?accounts=${used.join(',')}&as_of=${todayIsoStockholm()}`,
     )
     if (balancesRes.ok) {
-      const rows = ((await balancesRes.json()).data ?? []) as { account_number: string; balance: number }[]
+      // balance null: no fiscal year holds today, so the sentence names no saldo.
+      const rows = ((await balancesRes.json()).data ?? []) as { account_number: string; balance: number | null }[]
       for (const row of rows) {
         if (usage[row.account_number]) usage[row.account_number].balance = Number(row.balance) || 0
       }

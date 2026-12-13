@@ -93,6 +93,7 @@ import type { UploadedFile } from '@/components/bookkeeping/DocumentUploadZone'
 import { CURRENCIES, type CreateJournalEntryLineInput, type FiscalPeriod, type JournalEntrySourceType, type Currency, type BookingTemplateLibrary, type BookingTemplateCategory } from '@/types'
 import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { isSaneDateString } from '@/lib/invariants/iso-date'
 import { NEEDS_DOC_SOURCE_TYPES } from '@/lib/worklist/types'
 
 const CURRENCY_OPTIONS: { value: Currency; label: string }[] = CURRENCIES.map((c) => ({ value: c, label: c }))
@@ -421,8 +422,11 @@ export default function JournalEntryForm({
   // month: guards against accidentally posting to the wrong month.
   const [lastPostedMonth, setLastPostedMonth] = useState<string | null>(null)
   // Per-account saldo as of entryDate, keyed by account_number.
-  // undefined = not fetched, null = fetch in flight.
-  const [accountBalances, setAccountBalances] = useState<Record<string, number | null>>({})
+  // undefined = not fetched, null = fetch in flight, 'unknown' = no balance
+  // could be read (shown as no figure, never as 0).
+  const [accountBalances, setAccountBalances] = useState<Record<string, number | null | 'unknown'>>({})
+  // The date the figures in accountBalances were read for.
+  const saldoReadFor = useRef<string | null>(null)
   // Inline account-creation: which line triggered the dialog, and what the
   // user typed in the combobox so we can prefill the dialog.
   const [creatingAccountForLine, setCreatingAccountForLine] = useState<number | null>(null)
@@ -704,12 +708,27 @@ export default function JournalEntryForm({
       return
     }
     const accountList = accountsKey.split(',')
-    // Carry forward any previously-known balances for these accounts so the
-    // value doesn't blank out on re-fetch; mark genuinely new accounts as
-    // loading (null).
+    // A balance the form could not read shows no figure, never 0: a 0 beside
+    // an account reads as an empty account to the person about to book
+    // against it.
+    const unknown = () => Object.fromEntries(accountList.map((a) => [a, 'unknown' as const]))
+    // A date still being typed (a cleared field, a year short of four digits)
+    // has no balance to ask for.
+    if (!isSaneDateString(entryDate)) {
+      setAccountBalances(unknown())
+      return
+    }
+    // Carry forward a balance already read on this same date (the accounts
+    // changed, the date did not) so the value doesn't blank out on re-fetch;
+    // the rest load (null). A figure read for another date never stands as
+    // this date's.
+    const sameDate = saldoReadFor.current === entryDate
     setAccountBalances((prev) => {
-      const next: Record<string, number | null> = {}
-      for (const a of accountList) next[a] = a in prev ? prev[a] : null
+      const next: Record<string, number | null | 'unknown'> = {}
+      for (const a of accountList) {
+        const known = prev[a]
+        next[a] = sameDate && typeof known === 'number' ? known : null
+      }
       return next
     })
 
@@ -718,32 +737,24 @@ export default function JournalEntryForm({
       try {
         const qs = new URLSearchParams({ accounts: accountsKey, as_of: entryDate })
         const res = await fetch(`/api/bookkeeping/account-balances?${qs}`)
+        if (cancelled) return
         if (!res.ok) {
-          // 4xx (e.g. future entryDate rejected by Zod) or 5xx: collapse the
-          // loading skeleton so the column doesn't get stuck. Saldo is a
-          // reference value, not authoritative: showing 0 here is preferable
-          // to an indefinite spinner.
-          if (cancelled) return
-          setAccountBalances((prev) => {
-            const next = { ...prev }
-            for (const a of accountList) {
-              if (next[a] == null) next[a] = 0
-            }
-            return next
-          })
+          setAccountBalances(unknown())
           return
         }
+        // balance null: no fiscal year holds the date.
         const body = (await res.json()) as {
-          data: Array<{ account_number: string; balance: number }>
+          data: Array<{ account_number: string; balance: number | null }>
         }
         if (cancelled) return
+        saldoReadFor.current = entryDate
         setAccountBalances((prev) => {
           const next = { ...prev }
-          for (const row of body.data) next[row.account_number] = row.balance
+          for (const row of body.data) next[row.account_number] = row.balance ?? 'unknown'
           return next
         })
       } catch {
-        // Reference value: failure is non-fatal, just leave previous state.
+        if (!cancelled) setAccountBalances(unknown())
       }
     }, 150)
 
@@ -2138,6 +2149,9 @@ export default function JournalEntryForm({
             if (bal === null || bal === undefined) {
               return <Skeleton className="ml-auto h-4 w-20" />
             }
+            // No balance could be read: no figure (a 0 would read as an
+            // empty account).
+            if (bal === 'unknown') return null
             // No "kr" in rows, and no wrap: a long saldo never makes its row
             // taller than two short lines. translate="no": a translated page
             // would keep a figure's old value once React updates it.
