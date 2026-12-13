@@ -7,6 +7,7 @@ import {
   semestertillaggRateToPercent,
   STATUTORY_SEMESTERTILLAGG_RATE,
   statutoryVacationPayRate,
+  vacationPayRateBasis,
   vacationPayRateFromPercentInput,
   vacationPayRateToPercent,
 } from '../vacation-pay-rate'
@@ -44,6 +45,15 @@ describe('resolveVacationPayRate', () => {
     expect(resolveVacationPayRate(25, 0)).toBe(0.12)
     expect(resolveVacationPayRate(25, Number.NaN)).toBe(0.12)
     expect(resolveVacationPayRate(25, '0.135' as unknown as number)).toBe(0.12)
+  })
+})
+
+describe('vacationPayRateBasis', () => {
+  it('gives every rule that reads the rate a basis, so the forms show the field', () => {
+    expect(vacationPayRateBasis('procentregeln')).toBe('all_pay')
+    expect(vacationPayRateBasis('semesterersattning')).toBe('all_pay')
+    expect(vacationPayRateBasis('sammaloneregeln')).toBe('variable_pay')
+    expect(vacationPayRateBasis('none')).toBeNull()
   })
 })
 

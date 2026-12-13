@@ -15216,6 +15216,8 @@
     "form_vacation_days_hint_none": "0 dagar går bara när semesterlagen inte gäller, t.ex. för en företagsledare. Annars minst 25.",
     "form_vacation_pay_rate": "Semesterlön, procentsats",
     "form_vacation_pay_rate_hint": "Lämna tomt för lagens 12 % (14,4 % vid 30 dagar). Ange kollektivavtalets procentsats, t.ex. 13,5. Lagens nivå gäller alltid som golv.",
+    "form_vacation_pay_rate_variable": "Semesterlön på rörlig lön, procentsats",
+    "form_vacation_pay_rate_variable_hint": "Gäller rörliga lönedelar som OB, övertid, bonus och provision. Lämna tomt för 12 % (semesterlagen 16 a §), 14,4 % vid 30 dagar. Ange kollektivavtalets procentsats om den är högre, t.ex. 12,8. En lägre används inte.",
     "form_semestertillagg_rate": "Semestertillägg, procentsats",
     "form_semestertillagg_rate_hint": "Procent av månadslönen per betald semesterdag. Lämna tomt för lagens 0,43 % (semesterlagen 16 a §); många kollektivavtal anger 0,8 %. Styr både semestertillägget på lönebeskedet och dagvärdet i semesterlöneskulden.",
     "form_semestertillagg_rate_below_statutory": "Lägre än lagens lägsta nivå 0,43 % (semesterlagen 16 a §). Kontrollera mot anställningsavtalet eller kollektivavtalet innan du sparar.",
