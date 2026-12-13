@@ -68,9 +68,9 @@ export class ProviderTokenInvalidError extends Error {
     public readonly kind:
       | 'credentials'
       | 'company-not-found'
-      // BL: the User-Key opened a company that has not activated our
-      // integration (no scopes granted to the service provider).
-      | 'integration-not-activated'
+      // BL: stopped on BL's side, where our integration holds no scope for
+      // the key. Nothing the user sends again can change that.
+      | 'connection-refused'
       // BL: no company could be bound to the User-Key at all.
       | 'company-key-not-found'
       // Bokio: the company's price plan has no API access (Basic, or an
@@ -938,25 +938,23 @@ export async function submitProviderToken(
     } catch (error) {
       if (error instanceof BjornLundenApiError) {
         // BL's status and its own status word and message, so a refused key
-        // can be told apart afterwards: a 403 "out of allowed scope" is BL's
-        // grant, a 500 or 404 a key BL binds to no company (a 401, 429 or
-        // 5xx above 500 is our token or BL itself, see below). The routes log
-        // only the verdict. Never the key, a token or a header: the summary
-        // masks and cuts BL's text.
+        // can be told apart afterwards: a 403 "out of allowed scope" or a 500
+        // "scope is null" is BL's grant, another 500 or a 404 a key BL binds
+        // to no company (a 401, 429 or 5xx above 500 is our token or BL
+        // itself, see below). The routes log only the verdict. Never the key,
+        // a token or a header: the summary masks and cuts BL's text.
         log.warn('Björn Lundén answered the company key probe with an error', {
           consentId,
           status: error.statusCode,
           ...bjornLundenErrorSummary(error.body, [providerCompanyId, accessToken]),
         })
-        // Live-verified 2026-09-05 against a real customer key: a company that
-        // has NOT activated our integration answers 403 "<service>:READ is out
-        // of allowed scope for service provider <name>". The key is right and
-        // the grant is missing, so this must not read as "check what you
-        // pasted": the fix is activating the integration in Lundify.
+        // BL holds no scope for our integration on this key: its side said
+        // no, also right after an accepted activation, so this must not read
+        // as "check what you pasted".
         if (isBjornLundenScopeError(error)) {
           throw new ProviderTokenInvalidError(
-            'Björn Lundén: the company behind this User-Key has not activated the integration (no scopes granted to the service provider)',
-            'integration-not-activated',
+            `Björn Lundén holds no scope for our integration on this key (HTTP ${error.statusCode})`,
+            'connection-refused',
           )
         }
         // 401 is OUR client_credentials token being refused, never the
@@ -966,9 +964,9 @@ export async function submitProviderToken(
         if (error.statusCode === 401 || error.statusCode === 429 || error.statusCode >= 501) {
           throw error
         }
-        // Per the sandbox finding above, 500 IS the unknown-key signal at BL
-        // (404 is the same verdict from the gateway). Tradeoff: a genuine BL
-        // 500 outage also reads as an unknown key.
+        // Per the sandbox finding above, any other 500 IS the unknown-key
+        // signal at BL (404 is the same verdict from the gateway). Tradeoff: a
+        // genuine BL 500 outage also reads as an unknown key.
         if (error.statusCode === 500 || error.statusCode === 404) {
           throw new ProviderTokenInvalidError(
             `Björn Lundén found no company for the key (HTTP ${error.statusCode})`,
