@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Webhooks: deleting a webhook that has delivered events (2026-12)
+
+- **Fix: \`DELETE /webhooks/{id}\` deletes a webhook that has delivered events** (2026-12-14). As soon as one delivery to the webhook was \`delivered\` or \`dead\`, the delete answered \`400 VALIDATION_ERROR\` and the webhook stayed. It now answers \`204\`, and every delivery to the webhook is kept without its reference to the webhook, as the endpoint's reference says. Nothing else on the wire changed.
+
 ### Webhooks: a delivery after 30 days (2026-12)
 
 - **Behaviour change: a webhook delivery keeps names and other text for 30 days** (2026-12-14), as an event in \`GET /api/events\` does. After that, a nightly run leaves its payload its ids, dates, amounts, flags, statuses and codes, and the rest becomes \`null\`; the delivery itself, its status, attempts, response status and error stay. \`GET /webhooks/{id}/deliveries\` answers \`response_body\` \`null\` for such a delivery, and \`POST /webhook-deliveries/{id}/retry\` does not send it again: \`400 VALIDATION_ERROR\` with \`details.field\` \`created_at\`. A delivery whose payload is whole is retried as before. The API version date is unchanged.
