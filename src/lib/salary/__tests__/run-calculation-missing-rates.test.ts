@@ -99,12 +99,13 @@ describe('runSalaryCalculation without the payment year\'s tax tables', () => {
     if (result.ok) throw new Error('expected a refusal')
     // What the calculate routes and the MCP tool make of it.
     const response = errorResponseFromCode(result.code, log, { details: result.details })
+    const { error } = (await response.json()) as { error: { message: string } }
     const forAgent = getStructuredError(Object.assign(new Error(result.code), { code: result.code }))
-    return { result, response, forAgent }
+    return { result, response, message: error.message, forAgent }
   }
 
   it('says the tables are not published, as a 409 no retry helps', async () => {
-    const { result, response, forAgent } = await calculateWith(async () =>
+    const { result, response, message, forAgent } = await calculateWith(async () =>
       new Response(JSON.stringify({ resultCount: 0, offset: 0, limit: 500, results: [] }), { status: 200 }),
     )
 
@@ -113,15 +114,18 @@ describe('runSalaryCalculation without the payment year\'s tax tables', () => {
       details: { paymentYear: 2099, tableNumbers: [33] },
     })
     expect(response.status).toBe(409)
+    expect(message).toContain('Skatteverket har inte publicerat skattetabellerna')
+    expect(message).toContain('Flytta inte utbetalningsdagen')
     expect(forAgent.retryable).toBe(false)
     expect(forAgent.remediation?.description).toContain('do not move the payment date')
   })
 
   it('keeps an outage of the API a 503 to try again', async () => {
-    const { result, response, forAgent } = await calculateWith(async () => new Response('', { status: 502 }))
+    const { result, response, message, forAgent } = await calculateWith(async () => new Response('', { status: 502 }))
 
     expect(result).toMatchObject({ code: 'SALARY_RUN_TAX_TABLE_MISSING', details: { paymentYear: 2099 } })
     expect(response.status).toBe(503)
+    expect(message).toContain('gick inte att hämta från Skatteverket')
     expect(forAgent.retryable).toBe(true)
   })
 })
