@@ -5531,6 +5531,24 @@ export const ArticleImportExecuteSchema = z.object({
   update_duplicates: z.boolean(),
 })
 
+// One employee row of the register import (lib/import/employees). The
+// employee and its ingående saldon are checked per row by the execute route
+// with CreateEmployeeSchema and OpeningBalancesFieldsSchema, so a bad row
+// fails alone with the dialog's sentence instead of refusing the file.
+const ImportedEmployeeRowSchema = z.object({
+  row_index: z.number().int().min(1),
+  name: z.string().max(401),
+  employee: z.record(z.string(), z.unknown()),
+  // The payload keys the file states: an update writes only these.
+  stated: z.array(z.string().max(40)).max(40),
+  opening_balances: z.record(z.string(), z.unknown()).nullable(),
+})
+
+export const EmployeeImportExecuteSchema = z.object({
+  rows: z.array(ImportedEmployeeRowSchema).min(1, 'At least one row is required').max(1000),
+  update_duplicates: z.boolean(),
+})
+
 // The keys a browser-parsed article file is matched on (POST
 // /api/import/articles/match). The client sends a larger file in batches.
 export const ArticleImportMatchSchema = z.object({

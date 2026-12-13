@@ -15921,7 +15921,8 @@
       "supplier_choice_same": "Samma leverantör",
       "customer_possible_title": "Samma namn som den befintliga kunden {name}. Välj om raden är den kunden eller en ny.",
       "supplier_possible_title": "Samma namn som den befintliga leverantören {name}. Välj om raden är den leverantören eller en ny.",
-      "articles_matched": "<strong>{count, plural, one {# rad} other {# rader}}</strong> matchar befintliga artiklar på artikelnummer eller benämning."
+      "articles_matched": "<strong>{count, plural, one {# rad} other {# rader}}</strong> matchar befintliga artiklar på artikelnummer eller benämning.",
+      "employees_matched": "<strong>{count, plural, one {# rad} other {# rader}}</strong> har samma personnummer som en anställd som redan finns."
     },
     "sie_title": "SIE-fil",
     "sie_description": "Bokföring från ett annat system eller från revisorn",
@@ -16172,6 +16173,11 @@
         "no_rows": "Inga giltiga artiklar hittades. Kontrollera att filen innehåller en benämningskolumn.",
         "parsed": "{count, plural, one {# artikel hittades} other {# artiklar hittades}}{matched, plural, =0 {} other { (# matchar befintliga)}}",
         "imported_title": "Artiklar importerade"
+      },
+      "employees": {
+        "no_rows": "Inga anställda hittades. Kontrollera att filen har kolumner för namn och personnummer.",
+        "parsed": "{count, plural, one {# anställd hittades} other {# anställda hittades}}{matched, plural, =0 {} other { (# finns redan)}}",
+        "imported_title": "Anställda importerade"
       }
     },
     "register_edit": {
@@ -16219,6 +16225,13 @@
         "update_existing": "Uppdatera befintliga artiklar med ny information",
         "skip_existing": "Hoppa över befintliga artiklar",
         "update_note": "Endast fält med värden i filen skrivs över. Typ, enhet och moms lämnas orörda."
+      },
+      "employees": {
+        "title": "Granska anställda",
+        "description": "Kontrollera att uppgifterna stämmer. En rad med fel rättar du i filen eller tar bort här. {created, plural, one {# ny anställd skapas} other {# nya anställda skapas}}{matched, plural, =0 {.} other { och # finns redan.}}",
+        "update_existing": "Uppdatera befintliga anställda med filens uppgifter",
+        "skip_existing": "Hoppa över befintliga anställda",
+        "update_note": "Bara fält med värden i filen skrivs över. En ändrad lön följer med till lönekörningar som är utkast."
       }
     },
     "register_column": {
@@ -16418,6 +16431,60 @@
       "skulder": "SKULDER",
       "intakter": "INTÄKTER",
       "kostnader": "KOSTNADER"
+    },
+    "csv_data_entity": {
+      "opening_balance": "Ingående balanser",
+      "customers": "Kunder",
+      "suppliers": "Leverantörer",
+      "articles": "Artiklar",
+      "employees": "Anställda"
+    },
+    "register_employees": {
+      "upload_title": "Ladda upp fil med anställda",
+      "upload_description": "Ladda upp en Excel- eller CSV-fil med personalregistret från ditt tidigare lönesystem. Varje rad behöver namn, personnummer, anställningsdatum, lön och folkbokföringskommun. Saknar filen skattetabell hämtas den från kommunen.",
+      "upload_hint": "Vanliga kolumner identifieras automatiskt: t.ex. \"Förnamn\", \"Efternamn\", \"Personnummer\", \"Anställningsnummer\", \"Anställningsdatum\", \"Månadslön\", \"Skattetabell\", \"Clearingnummer\", \"Kontonummer\". Med \"Brytdatum\" och \"Ingående bruttolön\", \"Ingående skatt\" eller \"Kvarvarande semesterdagar\" sparas ingående saldon också.",
+      "result_success_title": "Anställda importerade",
+      "result_fail_title": "Importen misslyckades",
+      "result_list_label": "Visa alla anställda",
+      "field_first_name": "Förnamn",
+      "field_last_name": "Efternamn",
+      "field_full_name": "Namn (för- och efternamn)",
+      "field_personnummer": "Personnummer",
+      "field_employee_number": "Anställningsnummer",
+      "field_employment_start": "Anställningsdatum",
+      "field_employment_degree": "Sysselsättningsgrad",
+      "field_personnel_category": "Personalkategori",
+      "field_salary_type": "Löneform",
+      "field_monthly_salary": "Månadslön",
+      "field_hourly_rate": "Timlön",
+      "field_tax_table": "Skattetabell",
+      "field_tax_column": "Skattekolumn",
+      "field_municipality": "Kommun",
+      "field_clearing_number": "Clearingnummer",
+      "field_bank_account": "Kontonummer",
+      "field_email": "E-post",
+      "field_phone": "Telefon",
+      "field_address": "Adress",
+      "field_postal_code": "Postnummer",
+      "field_city": "Ort",
+      "field_vacation_days": "Semesterdagar per år",
+      "field_hours_per_week": "Timmar per vecka",
+      "field_ytd_gross": "Ingående bruttolön",
+      "field_ytd_tax": "Ingående skatt",
+      "field_ytd_net": "Ingående nettolön",
+      "field_vacation_remaining": "Kvarvarande semesterdagar",
+      "field_cutover_date": "Brytdatum",
+      "category_arbetare": "Arbetare",
+      "category_tjansteman": "Tjänsteman",
+      "salary_type_monthly": "Månadslön",
+      "salary_type_hourly": "Timlön",
+      "col_personnummer": "Personnummer",
+      "col_employee_number": "Anst.nr",
+      "col_salary": "Lön",
+      "col_tax": "Skatt",
+      "salary_monthly": "{amount} kr/mån",
+      "salary_hourly": "{amount} kr/tim",
+      "tax_table_column": "Tabell {table}, kol. {column}"
     }
   },
   "k3Disclosures": {
@@ -19024,7 +19091,13 @@
     "possible_duplicate_customers": "{count, plural, one {# rad har} other {# rader har}} samma namn som en befintlig kund men inget annat som matchar. Välj Ny eller Samma kund på raden.",
     "possible_duplicate_suppliers": "{count, plural, one {# rad har} other {# rader har}} samma namn som en befintlig leverantör men inget annat som matchar. Välj Ny eller Samma leverantör på raden.",
     "vat_reinterpreted": "{count, plural, one {# rad} other {# rader}} fick momssatsen omtolkad. Kontrollera de markerade raderna: fel momssats ger fel moms på fakturan.",
-    "bank_duplicate_rows": "{count, plural, one {# rad finns redan} other {# rader finns redan}} i bokföringen och hoppas över automatiskt."
+    "bank_duplicate_rows": "{count, plural, one {# rad finns redan} other {# rader finns redan}} i bokföringen och hoppas över automatiskt.",
+    "employees_too_few_rows": "Filen innehåller för få rader: den behöver en rubrikrad och minst en anställd.",
+    "employees_no_personnummer_column": "Ingen personnummerkolumn hittades. Välj den i kolumnmappningen.",
+    "employees_no_rows": "Inga anställda hittades i filen. Kontrollera att kolumnerna för namn och personnummer är rätt valda.",
+    "employees_kommun_unmapped": "{count, plural, one {# rad har} other {# rader har}} en kommun men ingen skattetabell, och kommunen kunde inte matchas mot Skatteverkets tabeller. Ange skattetabellen på den anställda efter importen.",
+    "employees_opening_balances_detected": "Ingående saldon finns för {count, plural, one {# anställd} other {# anställda}} och sparas med importen.",
+    "employees_opening_balances_set": "Ingående saldon sparades för {count, plural, one {# anställd} other {# anställda}}."
   },
   "import_review": {
     "columns_all_imported": "Alla {total} kolumner i filen importeras.",

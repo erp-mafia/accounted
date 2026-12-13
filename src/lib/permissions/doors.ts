@@ -761,6 +761,10 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     'POST /api/import/customers/execute': INVOICING_RECORD,
     'POST /api/import/articles/execute': INVOICING_RECORD,
     'POST /api/import/suppliers/execute': BOOK_RECORD,
+    // The employee register from a file: the parse decrypts the roster to
+    // match personnummer, so both are payroll writes (requireWrite).
+    'POST /api/import/employees/parse': PAYROLL_RECORD,
+    'POST /api/import/employees/execute': PAYROLL_RECORD,
     '/api/import/registers': BOOK_RECORD,
     '/api/bank': BOOK_HOUSE,
     'PATCH /api/bank/connections/:id/ledgers': BOOK_RECORD,

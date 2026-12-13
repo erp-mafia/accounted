@@ -15921,7 +15921,8 @@
       "supplier_choice_same": "Same supplier",
       "customer_possible_title": "Same name as the existing customer {name}. Choose whether the row is that customer or a new one.",
       "supplier_possible_title": "Same name as the existing supplier {name}. Choose whether the row is that supplier or a new one.",
-      "articles_matched": "<strong>{count, plural, one {# row} other {# rows}}</strong> {count, plural, one {matches} other {match}} existing articles by article number or name."
+      "articles_matched": "<strong>{count, plural, one {# row} other {# rows}}</strong> {count, plural, one {matches} other {match}} existing articles by article number or name.",
+      "employees_matched": "<strong>{count, plural, one {# row} other {# rows}}</strong> {count, plural, one {has} other {have}} the personal identity number of an existing employee."
     },
     "sie_title": "SIE file",
     "sie_description": "Bookkeeping from another system or from your accountant",
@@ -16172,6 +16173,11 @@
         "no_rows": "No valid articles found. Check that the file has a name column.",
         "parsed": "{count, plural, one {# article found} other {# articles found}}{matched, plural, =0 {} other { (# match existing ones)}}",
         "imported_title": "Articles imported"
+      },
+      "employees": {
+        "no_rows": "No employees found. Check that the file has columns for name and personal identity number.",
+        "parsed": "{count, plural, one {# employee found} other {# employees found}}{matched, plural, =0 {} other { (# already exist)}}",
+        "imported_title": "Employees imported"
       }
     },
     "register_edit": {
@@ -16219,6 +16225,13 @@
         "update_existing": "Update existing articles with the new information",
         "skip_existing": "Skip existing articles",
         "update_note": "Only fields with values in the file are overwritten. Type, unit and VAT are left untouched."
+      },
+      "employees": {
+        "title": "Review employees",
+        "description": "Check that the details are right. Fix a row with errors in the file, or remove it here. {created, plural, one {# new employee will be created} other {# new employees will be created}}{matched, plural, =0 {.} other {, and # already exist.}}",
+        "update_existing": "Update existing employees with the file's details",
+        "skip_existing": "Skip existing employees",
+        "update_note": "Only fields with values in the file are overwritten. A changed salary carries over to draft salary runs."
       }
     },
     "register_column": {
@@ -16418,6 +16431,60 @@
       "skulder": "LIABILITIES",
       "intakter": "REVENUE",
       "kostnader": "COSTS"
+    },
+    "csv_data_entity": {
+      "opening_balance": "Opening balances",
+      "customers": "Customers",
+      "suppliers": "Suppliers",
+      "articles": "Articles",
+      "employees": "Employees"
+    },
+    "register_employees": {
+      "upload_title": "Upload a file of employees",
+      "upload_description": "Upload an Excel or CSV file with the employee register from your previous payroll system. Each row needs a name, a personal identity number, an employment start date, a salary and the municipality of registration. Without a tax table in the file, it is looked up from the municipality.",
+      "upload_hint": "Common columns are recognised automatically, e.g. \"Förnamn\", \"Efternamn\", \"Personnummer\", \"Anställningsnummer\", \"Anställningsdatum\", \"Månadslön\", \"Skattetabell\", \"Clearingnummer\", \"Kontonummer\". With \"Brytdatum\" and \"Ingående bruttolön\", \"Ingående skatt\" or \"Kvarvarande semesterdagar\", opening balances are saved too.",
+      "result_success_title": "Employees imported",
+      "result_fail_title": "The import failed",
+      "result_list_label": "Show all employees",
+      "field_first_name": "First name",
+      "field_last_name": "Last name",
+      "field_full_name": "Name (first and last)",
+      "field_personnummer": "Personal identity number",
+      "field_employee_number": "Employee number",
+      "field_employment_start": "Employment start",
+      "field_employment_degree": "Employment rate",
+      "field_personnel_category": "Personnel category",
+      "field_salary_type": "Pay form",
+      "field_monthly_salary": "Monthly salary",
+      "field_hourly_rate": "Hourly rate",
+      "field_tax_table": "Tax table",
+      "field_tax_column": "Tax column",
+      "field_municipality": "Municipality",
+      "field_clearing_number": "Clearing number",
+      "field_bank_account": "Account number",
+      "field_email": "Email",
+      "field_phone": "Phone",
+      "field_address": "Address",
+      "field_postal_code": "Postal code",
+      "field_city": "City",
+      "field_vacation_days": "Vacation days per year",
+      "field_hours_per_week": "Hours per week",
+      "field_ytd_gross": "Opening gross pay",
+      "field_ytd_tax": "Opening tax",
+      "field_ytd_net": "Opening net pay",
+      "field_vacation_remaining": "Vacation days remaining",
+      "field_cutover_date": "Cutover date",
+      "category_arbetare": "Blue-collar",
+      "category_tjansteman": "White-collar",
+      "salary_type_monthly": "Monthly salary",
+      "salary_type_hourly": "Hourly rate",
+      "col_personnummer": "Personal ID",
+      "col_employee_number": "Emp. no.",
+      "col_salary": "Pay",
+      "col_tax": "Tax",
+      "salary_monthly": "SEK {amount}/month",
+      "salary_hourly": "SEK {amount}/hour",
+      "tax_table_column": "Table {table}, col. {column}"
     }
   },
   "k3Disclosures": {
@@ -19024,7 +19091,13 @@
     "possible_duplicate_customers": "{count, plural, one {# row has} other {# rows have}} the same name as an existing customer but nothing else matches. Choose New or Same customer on the row.",
     "possible_duplicate_suppliers": "{count, plural, one {# row has} other {# rows have}} the same name as an existing supplier but nothing else matches. Choose New or Same supplier on the row.",
     "vat_reinterpreted": "{count, plural, one {# row} other {# rows}} had its VAT rate reinterpreted. Check the marked rows: a wrong VAT rate gives wrong VAT on the invoice.",
-    "bank_duplicate_rows": "{count, plural, one {# row already exists} other {# rows already exist}} in the bookkeeping and will be skipped automatically."
+    "bank_duplicate_rows": "{count, plural, one {# row already exists} other {# rows already exist}} in the bookkeeping and will be skipped automatically.",
+    "employees_too_few_rows": "The file has too few rows: it needs a header row and at least one employee.",
+    "employees_no_personnummer_column": "No personal identity number column was found. Choose it in the column mapping.",
+    "employees_no_rows": "No employees were found in the file. Check that the name and personal identity number columns are the right ones.",
+    "employees_kommun_unmapped": "{count, plural, one {# row has} other {# rows have}} a municipality but no tax table, and the municipality could not be matched to the Swedish Tax Agency's tables. Set the tax table on the employee after the import.",
+    "employees_opening_balances_detected": "Opening balances are given for {count, plural, one {# employee} other {# employees}} and are saved with the import.",
+    "employees_opening_balances_set": "Opening balances were saved for {count, plural, one {# employee} other {# employees}}."
   },
   "import_review": {
     "columns_all_imported": "All {total} columns in the file are imported.",

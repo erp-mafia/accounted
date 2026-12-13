@@ -5,7 +5,7 @@ import { useTranslations } from 'next-intl'
 import { ExclamationTriangleIcon } from '@/components/icons'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { cn } from '@/lib/utils'
+import { cn, formatAmount } from '@/lib/utils'
 import { parseAmountInput } from '@/lib/money'
 import { makeNotice, type ImportNotice } from '@/lib/import/notices'
 import type { RegisterImportEntity } from '@/lib/import/register-import-link'
@@ -13,17 +13,19 @@ import type { RegisterColumnSpec } from '@/components/import/RegisterColumnMappi
 import {
   useArticleReviewFields,
   useCustomerReviewFields,
+  useEmployeeReviewFields,
   useSupplierReviewFields,
   type ReviewField,
 } from '@/components/import/register-review-fields'
 import type { AnnotatedCustomerRow } from '@/lib/import/customers/types'
 import type { AnnotatedSupplierRow } from '@/lib/import/suppliers/types'
 import type { AnnotatedArticleRow, DetectedArticleColumns } from '@/lib/import/articles/types'
+import type { AnnotatedEmployeeRow } from '@/lib/import/employees/types'
 import { parseArticleFileInBrowser, type ArticleBrowserParseOutcome } from '@/lib/import/articles/browser-parse'
 
 /**
  * What differs between the register imports (Kunder, Leverantörer,
- * Artiklar). The wizard (RegisterImportFlow) and its review step
+ * Artiklar, Anställda). The wizard (RegisterImportFlow) and its review step
  * (RegisterEditStep) are one component each; everything a register needs of
  * its own is a value here.
  */
@@ -129,6 +131,42 @@ const articleColumnSpecs = (tColumn: ColumnLabels): RegisterColumnSpec<string>[]
   { key: 'notes_col', label: tColumn('notes'), required: false },
 ]
 
+/** Reads import.register_employees: the field names of the employee register. */
+type EmployeeLabels = (key: string) => string
+
+// Only the personnummer must be chosen: a name comes from the two halves or
+// one combined column, which the parse checks row by row.
+const employeeColumnSpecs = (tEmployees: EmployeeLabels): RegisterColumnSpec<string>[] => [
+  { key: 'first_name_col', label: tEmployees('field_first_name'), required: false },
+  { key: 'last_name_col', label: tEmployees('field_last_name'), required: false },
+  { key: 'full_name_col', label: tEmployees('field_full_name'), required: false },
+  { key: 'personnummer_col', label: tEmployees('field_personnummer'), required: true },
+  { key: 'employee_number_col', label: tEmployees('field_employee_number'), required: false },
+  { key: 'employment_start_col', label: tEmployees('field_employment_start'), required: false },
+  { key: 'employment_degree_col', label: tEmployees('field_employment_degree'), required: false },
+  { key: 'personnel_category_col', label: tEmployees('field_personnel_category'), required: false },
+  { key: 'salary_type_col', label: tEmployees('field_salary_type'), required: false },
+  { key: 'monthly_salary_col', label: tEmployees('field_monthly_salary'), required: false },
+  { key: 'hourly_rate_col', label: tEmployees('field_hourly_rate'), required: false },
+  { key: 'tax_table_col', label: tEmployees('field_tax_table'), required: false },
+  { key: 'tax_column_col', label: tEmployees('field_tax_column'), required: false },
+  { key: 'municipality_col', label: tEmployees('field_municipality'), required: false },
+  { key: 'clearing_number_col', label: tEmployees('field_clearing_number'), required: false },
+  { key: 'bank_account_col', label: tEmployees('field_bank_account'), required: false },
+  { key: 'email_col', label: tEmployees('field_email'), required: false },
+  { key: 'phone_col', label: tEmployees('field_phone'), required: false },
+  { key: 'address_line1_col', label: tEmployees('field_address'), required: false },
+  { key: 'postal_code_col', label: tEmployees('field_postal_code'), required: false },
+  { key: 'city_col', label: tEmployees('field_city'), required: false },
+  { key: 'vacation_days_col', label: tEmployees('field_vacation_days'), required: false },
+  { key: 'hours_per_week_col', label: tEmployees('field_hours_per_week'), required: false },
+  { key: 'ytd_gross_col', label: tEmployees('field_ytd_gross'), required: false },
+  { key: 'ytd_tax_col', label: tEmployees('field_ytd_tax'), required: false },
+  { key: 'ytd_net_col', label: tEmployees('field_ytd_net'), required: false },
+  { key: 'vacation_paid_days_remaining_col', label: tEmployees('field_vacation_remaining'), required: false },
+  { key: 'cutover_date_col', label: tEmployees('field_cutover_date'), required: false },
+]
+
 const VAT_RATES = [25, 12, 6, 0] as const
 
 const MUTED_CELL = 'text-muted-foreground tabular-nums'
@@ -190,7 +228,9 @@ export function useRegisterImportConfig(entity: RegisterImportEntity): RegisterI
   const tSuppliers = useTranslations('suppliers')
   const tArticles = useTranslations('articles')
   const tCustomerForm = useTranslations('form_customer')
+  const tEmployees = useTranslations('import.register_employees')
   const customerFields = useCustomerReviewFields()
+  const employeeFields = useEmployeeReviewFields()
   const supplierFields = useSupplierReviewFields()
   const articleFields = useArticleReviewFields()
 
@@ -279,6 +319,58 @@ export function useRegisterImportConfig(entity: RegisterImportEntity): RegisterI
             headClassName: 'w-32',
             cellClassName: `${MUTED_CELL} truncate max-w-[10rem]`,
             cell: (row) => row.bankgiro || row.plusgiro || row.iban || '-',
+          },
+        ],
+      }
+      return config as unknown as RegisterImportConfig
+    }
+
+    if (entity === 'employees') {
+      const config: RegisterImportConfig<AnnotatedEmployeeRow> = {
+        entity,
+        columnSpecs: employeeColumnSpecs(tEmployees),
+        // The masked number is the review's; the full one rides in the payload.
+        executeReviewOnly: ['personnummer_masked'],
+        reviewFields: employeeFields,
+        possibleDuplicate: null,
+        columns: [
+          { key: 'name', header: t('col_name'), cell: (row) => row.name || '-' },
+          {
+            key: 'personnummer',
+            header: tEmployees('col_personnummer'),
+            headClassName: 'w-32',
+            cellClassName: `${MUTED_CELL} whitespace-nowrap`,
+            cell: (row) => row.personnummer_masked || '-',
+          },
+          {
+            key: 'employee_number',
+            header: tEmployees('col_employee_number'),
+            headClassName: 'w-20',
+            cellClassName: MUTED_CELL,
+            cell: (row) => row.employee.employee_number || '-',
+          },
+          {
+            key: 'salary',
+            header: tEmployees('col_salary'),
+            headClassName: 'text-right w-32',
+            cellClassName: 'text-right tabular-nums whitespace-nowrap',
+            cell: (row) => {
+              const amount = row.employee.salary_type === 'hourly' ? row.employee.hourly_rate : row.employee.monthly_salary
+              if (amount === undefined) return '-'
+              return tEmployees(row.employee.salary_type === 'hourly' ? 'salary_hourly' : 'salary_monthly', {
+                amount: formatAmount(amount),
+              })
+            },
+          },
+          {
+            key: 'tax',
+            header: tEmployees('col_tax'),
+            headClassName: 'w-32',
+            cellClassName: `${MUTED_CELL} whitespace-nowrap`,
+            cell: (row) =>
+              row.employee.tax_table_number === undefined
+                ? '-'
+                : tEmployees('tax_table_column', { table: row.employee.tax_table_number, column: row.employee.tax_column }),
           },
         ],
       }
@@ -376,5 +468,5 @@ export function useRegisterImportConfig(entity: RegisterImportEntity): RegisterI
       },
     }
     return config as unknown as RegisterImportConfig
-  }, [entity, t, tColumn, tCustomers, tSuppliers, tArticles, tCustomerForm, customerFields, supplierFields, articleFields])
+  }, [entity, t, tColumn, tCustomers, tSuppliers, tArticles, tCustomerForm, tEmployees, customerFields, supplierFields, articleFields, employeeFields])
 }
