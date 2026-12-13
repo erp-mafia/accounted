@@ -1,6 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
 import type { Logger } from '@/lib/logger'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
+
+// The step every input write takes has its own suite (invalidate-calculation.test.ts).
+vi.mock('@/lib/salary/invalidate-calculation', async (original) => ({
+  ...(await original<typeof import('@/lib/salary/invalidate-calculation')>()),
+  invalidateRunCalculation: vi.fn(async () => null),
+  invalidateRunCalculationAgain: vi.fn(async () => undefined),
+}))
 import {
   applyPayTypeToLine,
   createSalaryPayType,
@@ -181,6 +189,41 @@ describe('updateSalaryPayType', () => {
     expect(outcome.ok && outcome.dryRun).toBe(true)
     if (outcome.ok && outcome.dryRun) expect(outcome.preview.pay_type).toMatchObject({ code: 'OB1', account_number: '7010' })
     expect(mock.findCall('salary_pay_types', 'update')).toBeUndefined()
+  })
+
+  it.each([
+    ['the price', { default_unit_price: 42 }, { ...STORED, default_unit_price: 42 }],
+    ['the name', { name: 'OB kväll Handels' }, { ...STORED, name: 'OB kväll Handels' }],
+    ['the account', { account_number: null }, { ...STORED, account_number: null }],
+  ] as const)('clears every run before approval, before and after the write, when %s changes', async (_what, patch, after) => {
+    const { mock, ctx } = ctxWith({ salary_pay_types: [{ data: STORED }, { data: after }] })
+    const outcome = await updateSalaryPayType(ctx, PAY_TYPE_ID, patch)
+    expect(outcome.ok).toBe(true)
+    expect(invalidateRunCalculation).toHaveBeenCalledWith(ctx.supabase, COMPANY_ID, { everyRun: true })
+    expect(invalidateRunCalculationAgain).toHaveBeenCalledWith(ctx.supabase, COMPANY_ID, { everyRun: true })
+    // The first clear comes before the write: a calculation that read the old pay type cannot save as current.
+    const clearedAt = vi.mocked(invalidateRunCalculation).mock.invocationCallOrder[0]!
+    expect(clearedAt).toBeLessThan(vi.mocked(invalidateRunCalculationAgain).mock.invocationCallOrder[0]!)
+    expect(mock.findCall('salary_pay_types', 'update')).toBeDefined()
+  })
+
+  it('writes nothing when the clear before the write fails', async () => {
+    vi.mocked(invalidateRunCalculation).mockResolvedValueOnce({ ok: false, code: 'INTERNAL_ERROR', details: { message: 'down' } })
+    const { mock, ctx } = ctxWith({ salary_pay_types: { data: STORED } })
+    const outcome = await updateSalaryPayType(ctx, PAY_TYPE_ID, { default_unit_price: 42 })
+    expect(outcome).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' })
+    expect(mock.findCall('salary_pay_types', 'update')).toBeUndefined()
+  })
+
+  it('clears nothing when only switched off, on a dry run, or with nothing to change', async () => {
+    const off = ctxWith({ salary_pay_types: [{ data: STORED }, { data: { ...STORED, is_active: false } }] })
+    await updateSalaryPayType(off.ctx, PAY_TYPE_ID, { is_active: false })
+    const dry = ctxWith({ salary_pay_types: { data: STORED } })
+    await updateSalaryPayType(dry.ctx, PAY_TYPE_ID, { default_unit_price: 42 }, { dryRun: true })
+    const same = ctxWith({ salary_pay_types: { data: STORED } })
+    await updateSalaryPayType(same.ctx, PAY_TYPE_ID, {})
+    expect(invalidateRunCalculation).not.toHaveBeenCalled()
+    expect(invalidateRunCalculationAgain).not.toHaveBeenCalled()
   })
 
   it('clears the account with null, with no chart read', async () => {

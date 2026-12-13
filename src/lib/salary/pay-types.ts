@@ -30,6 +30,7 @@ import type { CreateSalaryPayTypeSchema, UpdateSalaryPayTypeSchema } from '@/lib
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { escapeLikePattern } from '@/lib/supabase/like-pattern'
 import { RUN_COMPUTED_TAX_ACCOUNT_MESSAGE, isRunComputedTaxAccount } from '@/lib/salary/line-account-override'
 import type { SalaryLineItemType, SalaryPayType } from '@/types'
@@ -261,6 +262,19 @@ export async function updateSalaryPayType(
     return { ok: true, data: { pay_type: existing.row } }
   }
 
+  // The calculation prices a pay input through its pay type and copies the
+  // line type, the name and the account into the payslip line
+  // (run-calculation.ts, 8d4), so a run calculated before such a change would
+  // read as current with the old figures. Every run before approval is
+  // cleared, before the write and again after it, as for a shift premium
+  // rule. Switching a pay type off changes no figure: the calculation still
+  // prices the inputs that name it, and only a new input is refused.
+  const changesFigures = Object.keys(updates).some((key) => key !== 'is_active')
+  if (changesFigures) {
+    const invalidated = await invalidateRunCalculation(ctx.supabase, ctx.companyId, { everyRun: true })
+    if (invalidated) return invalidated
+  }
+
   const { data, error } = await ctx.supabase
     .from('salary_pay_types')
     .update(updates)
@@ -273,6 +287,7 @@ export async function updateSalaryPayType(
     return { ok: false, code: 'INTERNAL_ERROR', error }
   }
   if (!data) return { ok: false, code: 'PAY_TYPE_NOT_FOUND', details: { pay_type_id: payTypeId } }
+  if (changesFigures) await invalidateRunCalculationAgain(ctx.supabase, ctx.companyId, { everyRun: true })
   return { ok: true, data: { pay_type: toRow(data as Record<string, unknown>) } }
 }
 
