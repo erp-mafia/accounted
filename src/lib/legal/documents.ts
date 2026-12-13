@@ -54,7 +54,7 @@ export const LEGAL_DOCUMENTS: Record<LegalDocumentKey, LegalDocument> = {
   privacy: {
     key: 'privacy',
     path: '/privacy',
-    updatedAt: '2026-11-23',
+    updatedAt: '2026-12-14',
     acceptanceVersion: null,
   },
   dpa: {
