@@ -52,7 +52,7 @@ export const API_KEY_SCOPES = {
   'documents:write':    { label: 'Dokument: skriv',     description: 'Ladda upp och koppla dokument till verifikationer' },
   'compliance:read':    { label: 'Compliance: läs',     description: 'Pre-flight-kontroller: momsstängning, bokslutsberedskap, voucher-gap, IB/UB-kontinuitet; Skatteverket-status (moms + AGI)' },
   'skatteverket:write': { label: 'Skatteverket: skriv', description: 'Lämna momsdeklaration och arbetsgivardeklaration (AGI) till Skatteverket (stagas; signeras med BankID)' },
-  'agent:read':         { label: 'Agent: läs',          description: 'Specialiserad bokföringsassistent: profil, laddade specialister/atomer, minnen (briefing + skill-katalog)' },
+  'agent:read':         { label: 'Agent: läs',          description: 'Specialiserad bokföringsassistent: profil, laddade specialister/atomer, minnen (briefing + skill-katalog); mejla dig en sammanfattning, bara till din egen inloggningsadress' },
   'agent:write':        { label: 'Agent: skriv',        description: 'Spara och ta bort agentens minnen om företaget (remember_fact, forget_fact), ställa och stänga frågor till företaget och koppla egna förslag till en fråga (ask_question, close_question, link_question_operation) och spara, ändra och ta bort egna skills (create_skill)' },
   // Shown to users as "Agentförslag", the name of the review list under
   // Att göra (issue #3408): "stagade operationer" read as developer jargon.
@@ -858,6 +858,9 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   // list_skills adds private company skills only with agent:read.
   gnubok_get_agent_briefing:              'agent:read',
   gnubok_get_task:                        'agent:read',
+  // Writes nothing in the company and mails only the connection's own user:
+  // whoever may start a routine (gnubok_get_task) may have its summary mailed.
+  gnubok_email_summary:                   'agent:read',
   // Agent memory write (previously UNMAPPED → callable by any key). Mapping to
   // agent:write; existing non-revoked keys are grandfathered in the
   // 20260619140000 migration so this does not regress them.

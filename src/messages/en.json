@@ -6147,7 +6147,7 @@
     "scope_operations_read": "Read: status of long-running operations (import, year-end, revaluation)",
     "scope_compliance_read": "Read: pre-flight: VAT closing, year-end readiness, voucher gaps, IB/UB continuity; Skatteverket status (VAT + AGI)",
     "group_agent": "Agent",
-    "scope_agent_read": "Read: agent briefing: profile, loaded specialists, saved memories",
+    "scope_agent_read": "Read: agent briefing: profile, loaded specialists, saved memories. Email you a summary, only to your own login address",
     "scope_agent_write": "Write: save and remove the agent's memories about the company",
     "group_skatteverket": "Skatteverket",
     "scope_skatteverket_write": "Write: file VAT (momsdeklaration) and employer (AGI) declarations to Skatteverket (staged; BankID-signed)",

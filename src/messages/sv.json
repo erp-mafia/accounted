@@ -6147,7 +6147,7 @@
     "scope_operations_read": "Läs: status för långkörande operationer (import, bokslut, omvärdering)",
     "scope_compliance_read": "Läs: pre-flight: momsstängning, bokslutsberedskap, voucher-gap, IB/UB-kontinuitet; Skatteverket-status (moms + AGI)",
     "group_agent": "Agent",
-    "scope_agent_read": "Läs: agentens briefing: profil, laddade specialister, sparade minnen",
+    "scope_agent_read": "Läs: agentens briefing: profil, laddade specialister, sparade minnen. Mejla dig en sammanfattning, bara till din egen inloggningsadress",
     "scope_agent_write": "Skriv: spara och ta bort agentens minnen om företaget",
     "group_skatteverket": "Skatteverket",
     "scope_skatteverket_write": "Skriv: lämna momsdeklaration och arbetsgivardeklaration (AGI) till Skatteverket (stagas; signeras med BankID)",
