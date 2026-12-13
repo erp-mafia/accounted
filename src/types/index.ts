@@ -3713,7 +3713,7 @@ export interface SendingDomainDnsRecord {
   priority?: number
 }
 
-// Opt-in per-company sender identity for invoice email. Only a row with
+// Opt-in per-company sender identity for invoice and signing email. Only a row with
 // status = 'verified' AND enabled = true changes the From header; everything
 // else falls back to the platform sender.
 export interface CompanySendingDomain {
