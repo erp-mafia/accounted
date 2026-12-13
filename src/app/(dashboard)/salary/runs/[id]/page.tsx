@@ -71,6 +71,8 @@ import {
   formatAgiPeriodDashed,
 } from '@/lib/salary/agi/reporting-period'
 import { runCalculationState } from '@/lib/salary/calculation-state'
+import { calculationWarningsIn } from '@/lib/salary/calculation-warnings'
+import { calculationWarningsDescription } from '@/components/salary/calculation-warnings-description'
 import { parseAmountInput, roundOre } from '@/lib/money'
 import { fetchActiveSendingProviders } from '@/lib/digital-mailboxes/sending-status'
 import {
@@ -719,13 +721,11 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
       if (res.ok) {
         const payload = await res.json().catch(() => ({}))
         await loadRun()
-        const warnings = (payload.warnings as string[] | undefined) ?? []
+        const warnings = calculationWarningsIn(payload, errorLocale)
         if (warnings.length === 0) {
           toast({ title: t('toast_calculation_done') })
         } else {
-          for (const warning of warnings) {
-            toast({ title: t('toast_calculation_warning'), description: warning })
-          }
+          toast({ title: t('toast_calculation_warning'), description: calculationWarningsDescription(warnings) })
         }
       } else {
         const result = await res.json().catch(() => ({}))
@@ -1077,14 +1077,14 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
       const calculated = await post('calculate')
       if (await stoppedAt(calculated)) return
       const payload = await calculated.json().catch(() => ({}))
-      const warnings = (payload.warnings as string[] | undefined) ?? []
+      const warnings = calculationWarningsIn(payload, errorLocale)
       if (await stoppedAt(await post('review'))) return
       toast({
         title: t('toast_payday_moved', { date: formatDate(date) }),
         description: t('toast_payday_moved_hint'),
       })
-      for (const warning of warnings) {
-        toast({ title: t('toast_calculation_warning'), description: warning })
+      if (warnings.length > 0) {
+        toast({ title: t('toast_calculation_warning'), description: calculationWarningsDescription(warnings) })
       }
     } catch (err) {
       toast({

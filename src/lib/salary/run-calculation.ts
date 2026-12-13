@@ -59,7 +59,18 @@ import {
 import { fetchAllTaxTableRatesForRun, TaxTableUnavailableError } from './tax-tables'
 import { REGIONAL_SUPPORT_PARAM } from './regional-support'
 import { AbsenceInputError, deriveEmployeeAbsence, loadRunAbsence, type DerivedLineItem } from './derive-absence-line-items'
-import { monthWindow, runDeviationWindow } from './deviation-period'
+import { isEmptyDeviationWindow, monthWindow, runDeviationWindow } from './deviation-period'
+import {
+  enteredHoursReplacedWarning,
+  enteredHoursWithoutDeviationsWarning,
+  calendarSumToRecord,
+  HOURS_FROM_CALENDAR_PARAM,
+  hoursFromCalendarOf,
+  isEnteredTotal,
+  type BilingualWarning,
+  type EnteredHoursPaidWithoutDeviations,
+  type EnteredHoursReplacedByCalendar,
+} from './entered-hours-warnings'
 import { describeLateDates, isHandDeductionLine, lateDayReaderRunIds, lateDaysSuffix, registerRowReadByRun } from './late-days'
 import type { MoneyLineItemType } from './account-mapping'
 import { RECURRING_TEXT_SORT_ORDER, isTextRow } from './text-rows'
@@ -246,7 +257,18 @@ export interface RunSalaryCalculationArgs {
 }
 
 export type RunSalaryCalculationResult =
-  | { ok: true; run: Record<string, unknown>; warnings: string[] }
+  | {
+      ok: true
+      run: Record<string, unknown>
+      /** Non-blocking notes for whoever approves the run, in Swedish. */
+      warnings: string[]
+      /**
+       * The same warnings in the same order, in English where a warning has
+       * an English text; the others repeat the Swedish one. Set by every
+       * calculation, for the run page in English and the v1 API.
+       */
+      warningsEn?: string[]
+    }
   | {
       ok: false
       code: string
@@ -835,6 +857,15 @@ export async function runSalaryCalculation(
   const handLinesBesideLateDays: string[] = []
   const fkReportingEmployees: string[] = []
   const hourlyKarensEmployees: string[] = []
+  // Hourly totals entered on the run row that the calculation pays or
+  // replaces by rule (8b2, entered-hours-warnings.ts), told from the sums the
+  // last calculation stored from the calendar; what this one stores, for the
+  // next (step 10).
+  const enteredHoursWithoutDeviations: EnteredHoursPaidWithoutDeviations[] = []
+  const enteredHoursReplaced: EnteredHoursReplacedByCalendar[] = []
+  const storedFromCalendar = hoursFromCalendarOf(run.calculation_params)
+  const hoursFromCalendar: Record<string, number> = {}
+  let pricesHourlyPay = false
   // Given runs: förmåner and standing rows registered on the employee that
   // the sent lines hold no row of the same type for.
   const unsentRegisteredLines: string[] = []
@@ -1094,6 +1125,30 @@ export async function runSalaryCalculation(
     // a schedule left at the default is seen before the run is approved.
     if (!payLinesAsGiven && hourlyPay && absenceResult.lineItems.some((li) => li.item_type === 'sick_karens')) {
       hourlyKarensEmployees.push(`${employeeName} (${emp.hours_per_week > 0 ? emp.hours_per_week : 40} tim/vecka)`)
+    }
+
+    // 8b2. Hours entered as one total on the run row (8b prices them only
+    //      without calendar days). Never refused: the calculation cannot
+    //      tell hours paid twice from hours paid late on purpose, so it says
+    //      what it did. A run that reads no deviations still pays the total,
+    //      which the run that reads the days can pay again. Calendar days
+    //      win over a total that differs, and 8g stores their sum in its
+    //      place: named unless the stored figure is that sum from the last
+    //      calculation (a day corrected in the calendar since).
+    if (derivedHoursWorked !== null) pricesHourlyPay = true
+    const calendarSum = calendarSumToRecord(sre, derivedHoursWorked, storedFromCalendar)
+    if (calendarSum !== undefined) hoursFromCalendar[sre.id] = calendarSum
+    const enteredHours = Number(sre.hours_worked) || 0
+    if (derivedHoursWorked !== null && enteredHours > 0) {
+      if (isEmptyDeviationWindow(deviation)) {
+        enteredHoursWithoutDeviations.push({ employee: employeeName, hours: enteredHours })
+      } else if (
+        derivedHoursWorked > 0 &&
+        roundOre(enteredHours) !== derivedHoursWorked &&
+        isEnteredTotal(sre, storedFromCalendar)
+      ) {
+        enteredHoursReplaced.push({ employee: employeeName, enteredHours, calendarHours: derivedHoursWorked })
+      }
     }
 
     // 8d. Derive benefit line items from employee_benefits. Given lines
@@ -1956,6 +2011,11 @@ export async function runSalaryCalculation(
         ...(regionalSupport ? { [REGIONAL_SUPPORT_PARAM]: true } : {}),
         // Likewise only under 'remeasure': an accrual run's snapshot is unchanged.
         ...(remeasureVacationLiability ? { [VACATION_LIABILITY_METHOD_PARAM]: 'remeasure' } : {}),
+        // The calendar sums hours_worked holds (8b2), for the next
+        // calculation; only with hourly pay priced or such a sum kept.
+        ...(pricesHourlyPay || Object.keys(hoursFromCalendar).length > 0
+          ? { [HOURS_FROM_CALENDAR_PARAM]: hoursFromCalendar }
+          : {}),
       },
     })
     .eq('id', id)
@@ -1974,6 +2034,13 @@ export async function runSalaryCalculation(
 
   // 11. Warnings: non-blocking annotations the caller should surface.
   const warnings: string[] = []
+  // The English of a warning that has one, by its place in warnings.
+  const englishAt = new Map<number, string>()
+  const pushBilingual = (warning: BilingualWarning | null) => {
+    if (!warning) return
+    englishAt.set(warnings.length, warning.en)
+    warnings.push(warning.sv)
+  }
   // First: it is the one warning that stops the run.
   if (unreadablePersonnummerEmployees.length > 0) {
     warnings.push(
@@ -2022,6 +2089,8 @@ export async function runSalaryCalculation(
         'Gäller raden samma dagar, ta bort den och beräkna om, annars dras dagarna två gånger.',
     )
   }
+  pushBilingual(enteredHoursWithoutDeviationsWarning(enteredHoursWithoutDeviations))
+  pushBilingual(enteredHoursReplacedWarning(enteredHoursReplaced))
   if (unsentRegisteredLines.length > 0) {
     warnings.push(
       `Förmåner och stående lönerader läggs inte på en lönekörning vars lönerader kommer från ett annat system, och de här finns registrerade utan någon skickad rad av samma typ: ${unsentRegisteredLines.join(', ')}. ` +
@@ -2074,7 +2143,12 @@ export async function runSalaryCalculation(
     taxTableSource,
   })
 
-  return { ok: true, run: updatedRun as Record<string, unknown>, warnings }
+  return {
+    ok: true,
+    run: updatedRun as Record<string, unknown>,
+    warnings,
+    warningsEn: warnings.map((text, index) => englishAt.get(index) ?? text),
+  }
 }
 
 /**
