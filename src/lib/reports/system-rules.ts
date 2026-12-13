@@ -30,6 +30,15 @@ export const SUPPLIER_INVOICE_ROUNDING_RULES = {
 } as const
 
 /**
+ * A customer invoice whose stated total is its rows' total rounded to whole
+ * kronor before it came here (lib/bookkeeping/invoice-rounding.ts
+ * headerOreRounding), in the registration, the kreditfaktura, the
+ * kontantmetoden payment and the year-end carry alike.
+ */
+export const ROUNDED_INVOICE_TOTAL_RULE =
+  'En kundfaktura vars totalbelopp redan är avrundat till hel krona, till exempel en importerad faktura, bokförs med det beloppet oavsett inställningen, och skillnaden mot fakturans rader bokförs på 3740 utan moms. Det gäller bara när totalbeloppet är radernas summa avrundad till hel krona och fakturans moms är radernas moms. Annars avvisas fakturans bokföring, och en hel kreditfaktura bokförs med radernas belopp. Regeln infördes för betalningar enligt kontantmetoden i PR #3985 och för övriga verifikat i PR #5032; programversion och driftsättning framgår av behandlingshistoriken.'
+
+/**
  * Kontantmetoden: a part payment of a customer invoice that never reached the
  * ledger as a fordran (lib/bookkeeping/invoice-lines.ts
  * buildInvoiceCashPartialLines, checked against the earlier installments by
@@ -103,7 +112,7 @@ export const SUPPLIER_PAYMENT_RULES = {
  * vändning. Shown in the systemdokumentation as a behandlingsregel.
  */
 export const KONTANTMETOD_CUTOFF_RULES =
-  'Enligt kontantmetoden bokförs kund- och leverantörsfakturor som är obetalda vid räkenskapsårets utgång (BFL 5 kap 2 §) genom årsomföring: en verifikation per faktura, daterad räkenskapsårets sista dag och bokförd som fakturans registrering enligt faktureringsmetoden (intäkt eller kostnad, moms på de ordinarie momskontona, kundfordran på 1510 eller leverantörsskuld på 2440 och för ROT/RUT Skatteverkets del på 1513). Verifikationen kopplas till fakturan, så betalningen nästa år bokförs mot 1510 eller 2440 utan intäkt, kostnad eller moms, och momsen redovisas en gång, i den momsperiod som innehåller räkenskapsårets sista dag. Ingen vändning bokförs. En faktura som betalades efter årsskiftet men innan årsomföringen bokfördes rättas genom storno och rättelse av betalningsverifikationen på dess eget datum. En årsomföring kan bara ångras genom storno daterad samma dag, och bara så länge fakturan saknar betalningar och krediteringar. Äldre bokslutsavgränsningar med vändning ändras inte. Regeln infördes med ärende #3440; programversion och driftsättning framgår av behandlingshistoriken.'
+  'Enligt kontantmetoden bokförs kund- och leverantörsfakturor som är obetalda vid räkenskapsårets utgång (BFL 5 kap 2 §) genom årsomföring: en verifikation per faktura, daterad räkenskapsårets sista dag och bokförd som fakturans registrering enligt faktureringsmetoden (intäkt eller kostnad, moms på de ordinarie momskontona, kundfordran på 1510 eller leverantörsskuld på 2440 och för ROT/RUT Skatteverkets del på 1513). Verifikationen kopplas till fakturan, så betalningen nästa år bokförs mot 1510 eller 2440 utan intäkt, kostnad eller moms, och momsen redovisas en gång, i den momsperiod som innehåller räkenskapsårets sista dag. Ingen vändning bokförs. En faktura som betalades efter årsskiftet men innan årsomföringen bokfördes rättas genom storno och rättelse av betalningsverifikationen på dess eget datum. En faktura som vid räkenskapsårets utgång var betald med mer än sitt belopp årsomförs inte, eftersom inget av den är obetalt; den nämns i en varning så att betalningarna kan kontrolleras, utom när en faktura i kronor betalades med mindre än en krona för mycket, vilket betalningen bokförde som öresavrundning. En obetald faktura vars sparade uppgifter inte ger en riktig verifikation (en rad på leverantörsskuldkontot, en valutakurs som saknas eller rader som inte stämmer med fakturans belopp) årsomförs inte förrän den har rättats: den nämns med skälet, bokslutet väntar på den och övriga fakturor årsomförs. En årsomföring kan bara ångras genom storno daterad samma dag, och bara så länge fakturan saknar betalningar och krediteringar. Äldre bokslutsavgränsningar med vändning ändras inte. Regeln infördes med ärende #3440; programversion och driftsättning framgår av behandlingshistoriken.'
 
 /**
  * Kontantmetoden and an EU goods acquisition (#73): booked at registration,

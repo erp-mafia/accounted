@@ -992,6 +992,21 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
       tool: 'gnubok_link_supplier_invoice_to_voucher',
     },
   },
+  // An invoice open on period end whose own stored data gives no right carry
+  // (CutoffCollection.uncarriable): a row on 244x, a foreign amount with no
+  // rate, rows that are not the header's amount. The other invoices are carried.
+  KONTANTMETOD_CUTOFF_INVOICE_NOT_CARRIABLE: {
+    httpStatus: 409,
+    message_sv:
+      'En faktura som var obetald vid bokslutet kan inte årsomföras som den är sparad: en rad ligger på leverantörsskuldkontot, valutakursen saknas eller raderna stämmer inte med fakturans belopp. Rätta fakturan och kör avgränsningen igen.',
+    message_en:
+      'An invoice unpaid at the year end cannot be carried as it is stored: a row sits on the payable account itself, a foreign invoice has no exchange rate, or its rows do not add up to the invoice. Nothing is guessed.',
+    remediation: {
+      description:
+        'For each invoice named, correct what the reason says. A 244x row that holds the cost: move it to the cost account it belongs on (gnubok_update_supplier_invoice_item_account). A 244x row beside rows that already add up to the invoice is its own skuld, copied in by an import: moving it would cancel the cost, so it has to be removed, which only support can do. A foreign invoice without a rate, or rows that do not add up to the invoice: ask the user to correct the invoice in Accounted. Then stage the cut-off again; the year end waits for these invoices.',
+      tool: 'gnubok_update_supplier_invoice_item_account',
+    },
+  },
   KONTANTMETOD_LEGACY_COVERED: {
     httpStatus: 409,
     message_sv:
@@ -4213,13 +4228,13 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   DIGITAL_MAILBOX_SENDER_ELSEWHERE: {
     httpStatus: 409,
-    message_sv: 'Företaget skickar redan via Kivra genom en annan tjänst, och Kivra tog inte emot vår förfrågan om att Accounted också får skicka. Kontakta oss så löser vi det.',
-    message_en: 'The company already sends through Kivra via another service, and Kivra did not take our request for Accounted to send too. Contact us and we will sort it out.',
+    message_sv: 'Företaget skickar redan digital post genom en annan tjänst, och vår förfrågan om att Accounted också får skicka togs inte emot. Kontakta oss så löser vi det.',
+    message_en: 'The company already sends digital mail through another service, and our request for Accounted to send too was not taken. Contact us and we will sort it out.',
   },
   DIGITAL_MAILBOX_SENDER_REQUEST_REJECTED: {
     httpStatus: 409,
-    message_sv: 'Kivra nekade att Accounted skickar för företaget, eftersom det redan skickar via en annan tjänst. Kontakta oss så hjälper vi till.',
-    message_en: 'Kivra declined to let Accounted send for the company, since it already sends through another service. Contact us and we will help.',
+    message_sv: 'Accounted fick inte skicka för företaget, eftersom det redan skickar digital post genom en annan tjänst. Kontakta oss så hjälper vi till.',
+    message_en: 'Accounted was not allowed to send for the company, since it already sends digital mail through another service. Contact us and we will help.',
   },
   DIGITAL_MAILBOX_PROVIDER_FAILED: {
     httpStatus: 502,
@@ -8940,13 +8955,15 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
     message_sv: 'Fakturan ändrades medan leverantören byttes. Ladda om fakturan och försök igen.',
     message_en: 'The invoice changed while the supplier was being changed (a payment, an attest or a booking landed). Read it again and retry.',
   },
-  // The change was refused after the invoice moved, and moving it back failed.
-  SI_CHANGE_SUPPLIER_PARTIAL: {
-    httpStatus: 500,
+  // A payment, a registration or a credit worked out for the supplier an
+  // invoice had, after Byt leverantör moved it
+  // (lib/bookkeeping/supplier-invoice-moved.ts).
+  SI_SUPPLIER_CHANGED: {
+    httpStatus: 409,
     message_sv:
-      'Fakturan flyttades till en annan leverantör, men bytet kunde varken slutföras eller ångras. Ladda om fakturan och kontakta supporten innan du ändrar något mer på den.',
+      'Fakturan bytte leverantör medan den bokades. Det som bokades för den tidigare leverantören togs tillbaka och står inte på fakturan. Ladda om fakturan och försök igen.',
     message_en:
-      'The invoice moved to another supplier, but the change could neither be finished nor undone (details: supplier_id where it stands now, previous_supplier_id, refused what stopped the change, journal_entry_id when it is booked). Do not retry, a retry changes nothing. Reload the invoice and resolve what details.refused names, or hand over to the user, before any other change to it.',
+      'The invoice moved to another supplier while this booking was being made (details.supplier_id: the supplier it stands on now; details.planned_supplier_id: the one the booking named). What this request booked for the old supplier is taken back, its verifikat cancelled (reversed for a credit), and is not on the invoice. A registration it booked first stands and names the supplier the invoice stands on (details.registration_journal_entry_id). Read the invoice again and retry.',
   },
   // The credit released the invoice's underlag and it was registered again
   // (lib/supplier-invoices/released-underlag.ts): undone, the credit would
@@ -9033,6 +9050,11 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     httpStatus: 404,
     message_sv: 'Anställd finns inte i denna lönekörning.',
     message_en: 'Employee is not part of this salary run.',
+  },
+  SALARY_PAYSLIP_CHECK_NOT_REVIEWABLE: {
+    httpStatus: 409,
+    message_sv: 'Lönebeskeden kan bara bockas av som kontrollerade innan lönekörningen godkänns.',
+    message_en: 'Payslips can only be marked checked before the salary run is approved.',
   },
   SALARY_RUN_EMPLOYEE_HAS_LATE_DAYS: {
     httpStatus: 409,
@@ -9829,6 +9851,22 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     httpStatus: 400,
     message_sv: 'Lönekörningen måste vara i status draft för beräkning.',
     message_en: 'Salary run must be in draft status to calculate.',
+  },
+  // lib/salary/run-calculation.ts steps 9- and 9e: an input of the run (an
+  // employee, a payslip line, a register day, the run itself) changed after
+  // the calculation read it, or another calculation of the run saved first.
+  // Its figures were not saved as the run's.
+  SALARY_RUN_CALCULATE_INPUT_CHANGED: {
+    httpStatus: 409,
+    message_sv:
+      'Lönekörningen ändrades medan den beräknades: något den räknas på, till exempel en anställds uppgifter eller en rad på ett lönebesked, eller en annan beräkning av samma körning. Beräkna om lönekörningen.',
+    message_en:
+      "The salary run changed while it was being calculated: something it is calculated from, such as an employee's details or a payslip line, or another calculation of the same run. Calculate the run again.",
+    remediation: {
+      description:
+        'Calculate the run again: gnubok_calculate_salary_run, or POST /salary-runs/{id}/calculate with a new Idempotency-Key (this refusal is stored under the old one); a run in review goes back to draft first (gnubok_revert_salary_run or POST /salary-runs/{id}/revert). When another calculation of the run finished first its figures stand; otherwise the run reads stale until it is calculated again, and review, approval and booking refuse it.',
+      tool: 'gnubok_calculate_salary_run',
+    },
   },
   SALARY_RUN_APPROVE_NOT_REVIEW: {
     httpStatus: 400,
@@ -10645,6 +10683,32 @@ const AGENT_IDENTITY: Record<string, StructuredErrorEntry> = {
     remediation: {
       description:
         'Stop and tell the user the agent is paused; do not retry or reconnect. The person responsible for the agent resumes it under Settings in Accounted.',
+    },
+  },
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Agent feedback (the gnubok_feedback MCP tool)
+// ─────────────────────────────────────────────────────────────────
+
+const AGENT_FEEDBACK: Record<string, StructuredErrorEntry> = {
+  // A report the relay turns into a support case
+  // (lib/events/handlers/agent-feedback-relay-handler.ts) is sent only with
+  // the person's yes: the case is in their company's name and the answer is
+  // mailed to them. Praise without a suggestion is never relayed and never
+  // refused.
+  FEEDBACK_NEEDS_USER_APPROVAL: {
+    httpStatus: 409,
+    message_sv:
+      'Rapporten skickades inte. Den blir ett supportärende hos Accounted i företagets namn, och supporten svarar med e-post till den användare som anslutningen tillhör. Fråga personen först och skicka rapporten när hen har sagt ja.',
+    message_en:
+      'Not sent: the person has not agreed to this report. It becomes a support case with Accounted in this company\'s name, and support answers by e-mail to the Accounted user this connection belongs to. Ask the person first: quote the context and the suggestion you will send and say where the answer goes. Call again with user_approved=true only after they said yes.',
+    retryable: false,
+    remediation: {
+      description:
+        'Nothing was sent or saved. Quote the report to the person and ask whether to send it. On a yes, send the same call again with user_approved=true. On a no, send nothing.',
+      tool: 'gnubok_feedback',
+      args: { user_approved: true },
     },
   },
 }
@@ -12274,6 +12338,15 @@ const BOLAGSVERKET: Record<string, StructuredErrorEntry> = {
     message_en:
       'Arelle taxonomy validation is unavailable. Filing was stopped before anything was sent.',
     retryable: true,
+  },
+  // Only the validator alarm job raises it: filing goes on, under the older rule.
+  BOLAGSVERKET_ARELLE_OUTDATED: {
+    httpStatus: 503,
+    message_sv:
+      'Arelle-valideraren kör en äldre regel än appen. Inlämningen fortsätter med den äldre regeln tills valideraren har driftsatts.',
+    message_en:
+      'The Arelle validator runs an older rule than this application. Filing goes on, under the older rule, until the validator is deployed.',
+    retryable: false,
   },
   BOLAGSVERKET_ARELLE_FAILED: {
     httpStatus: 409,
@@ -17126,6 +17199,7 @@ const REGISTRY: Record<string, StructuredErrorEntry> = {
   ...ACCOUNT_SECURITY,
   ...SERVICE_ACCOUNT,
   ...AGENT_IDENTITY,
+  ...AGENT_FEEDBACK,
   ...ASSISTANT_CHAT,
   ...PACKAGE,
   ...GRANT,

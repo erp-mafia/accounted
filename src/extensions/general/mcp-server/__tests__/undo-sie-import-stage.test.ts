@@ -14,6 +14,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { tools } from '../server'
 import { getStructuredError } from '@/lib/errors/get-structured-error'
+// The filed-momsperiod note (lib/pending-operations/filed-vat-note.ts, tested
+// there) reads the filing record at staging: stubbed, so the queued reads stay
+// the tool's own.
+vi.mock('@/lib/pending-operations/filed-vat-note', () => ({ stagedFiledVatNote: async () => null }))
 
 const undoTool = tools.find((t) => t.name === 'gnubok_undo_sie_import')!
 

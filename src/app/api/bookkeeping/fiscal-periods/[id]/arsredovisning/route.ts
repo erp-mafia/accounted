@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { buildCanonicalAnnualReport } from '@/lib/bokslut/arsredovisning/model'
-import { getAnnualReportCapabilities } from '@/lib/bokslut/arsredovisning/capabilities'
+import { complianceResponseData } from '@/lib/bokslut/arsredovisning/workflow-service'
 
 export const GET = withRouteContext(
   'period.arsredovisning_data',
@@ -16,18 +16,8 @@ export const GET = withRouteContext(
       })
       return NextResponse.json({
         data: model.report,
-        compliance: {
-          profile: model.profile,
-          disclosures: model.disclosures,
-          eligibility: model.eligibility,
-          validation: model.validation,
-          capabilities: getAnnualReportCapabilities(
-            model.entity_type,
-            model.report.accounting_framework,
-            model.eligibility,
-            model.company_id,
-          ),
-        },
+        // The compliance view every route answers, the comparison column included.
+        compliance: complianceResponseData(model),
       })
     } catch (err) {
       const message = err instanceof Error ? err.message : ''

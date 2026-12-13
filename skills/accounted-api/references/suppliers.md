@@ -105,6 +105,7 @@ Books a business cost someone paid privately: Debit the cost account (net), Debi
 - A date in a locked period or behind the company lock date returns 400 PERIOD_LOCKED; no open fiscal year returns EXPENSE_CLAIM_NO_FISCAL_PERIOD.
 - expense_account is a STRING in class 4-8 ("5410"), never a number.
 - A dry run answers the would-be verifikat in preview.verifikat.lines (account_number, debit_amount, credit_amount) and refuses what the commit refuses: a line account that is deactivated or not in BAS 2026 returns 400 ACCOUNTS_NOT_IN_CHART. A BAS account merely missing from the chart passes; the commit adds it.
+- On 7699 with employee_id, the preview's friskvard_allowance says what the employee's claims on 7699 with a receipt date in the year use of the tax-free friskvårdsbidrag (limit_sek, used_before_sek, used_after_sek, over_limit). Over the limit the preview and the answer carry the warning FRISKVARD_LIMIT_EXCEEDED: the claim is booked all the same, but if it is paid out as friskvårdsbidrag the whole amount for the year is taxable, not only the part above. Say the figures to the person. Not counted: purchases on the company's own card, and other proposals still waiting for approval, so add those when you stage several. The figures are left out when the year's limit is not loaded or they cannot be read, and they are part of what a preview token pins: another claim on 7699 registered in between answers PREVIEW_STALE with the new figures.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -119,7 +120,7 @@ Request body:
   expense_date: string,
   amount: number,
   vat_amount?: number,
-  currency?: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD",
+  currency?: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD" | "AUD",
   exchange_rate?: number,
   expense_account: string,
   employee_id?: string | null,
@@ -1672,7 +1673,7 @@ Request body:
   invoice_date: string,
   due_date?: string,
   delivery_date?: string | "",
-  currency?: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD",
+  currency?: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD" | "AUD",
   exchange_rate?: number,
   vat_treatment?: "standard_25" | "reduced_12" | "reduced_6" | "reverse_charge" | "export" | "exempt",
   reverse_charge?: boolean,
@@ -2302,6 +2303,7 @@ For companies with defer_invoice_booking=true (Registrera men bokför inte): POS
 - No open fiscal year covering the invoice date answers 400 SI_BOOK_NO_FISCAL_PERIOD.
 - Booking does not attest the invoice: :approve is a separate step and may come before or after.
 - Settling an unbooked invoice (mark-paid, a bank match, a samlingsbetalning, a link to an existing verifikat) runs this step first and refuses the payment with its code when it refuses: there is no need to call it before paying, and no way to pay around it.
+- An invoice moved to another supplier (POST /supplier-invoices/{id}/change-supplier) between this step's read and its claim answers 409 SI_SUPPLIER_CHANGED with details.supplier_id: the verifikat named the old supplier and is cancelled, its number documented as a gap, and the invoice stays unbooked. Read it again and retry.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -2370,8 +2372,8 @@ Byt leverantör: for a supplier invoice registered on the wrong supplier. Only w
 - A payment recorded, or a paid or credited status, answers 409 SI_CHANGE_SUPPLIER_NOT_UNPAID; a payment file, bank payment or the inlagd-i-banken mark answers 409 SI_CHANGE_SUPPLIER_PAYMENT_UNDER_WAY.
 - A new supplier of another kind answers 409 SI_CHANGE_SUPPLIER_OTHER_KIND; one already holding the number answers 409 SI_CHANGE_SUPPLIER_DUPLICATE_NUMBER with details.existing.
 - A registration verifikat in a closed or locked period, or behind the lock date, answers 409 SI_CHANGE_SUPPLIER_PERIOD_LOCKED, also when its text needs no correction: past a lock only a credit and a new registration correct it.
-- A payment or credit that lands between staging and approval answers the refusal the approval reads: 409 SI_CHANGE_SUPPLIER_NOT_UNPAID (an attest: SI_CHANGE_SUPPLIER_ATTESTED). A change that lands after the approval read the invoice and before the move is written answers 409 SI_CHANGE_SUPPLIER_CONFLICT: read the invoice again and stage anew. A payment row, approval or payment file that lands while the invoice moves puts the old supplier back and answers its own refusal.
-- A move that cannot be put back after a refusal answers 500 SI_CHANGE_SUPPLIER_PARTIAL (a staged approval lands in failed_partial): details.supplier_id is where the invoice stands, details.refused what stopped the change. Do not retry; reload the invoice and resolve what details.refused names, or hand over to the user.
+- A payment or credit that lands between staging and approval answers the refusal the approval reads: 409 SI_CHANGE_SUPPLIER_NOT_UNPAID (an attest: SI_CHANGE_SUPPLIER_ATTESTED).
+- The move is one database transaction on the locked invoice, the verifikat text included. A change to the invoice after the approval read it answers 409 SI_CHANGE_SUPPLIER_CONFLICT (read the invoice again and stage anew); a payment row, approval, payment file or bank payment committed before the move answers its own refusal. Every refusal leaves the invoice on its supplier and the verifikat text as it was. A write that comes after the move meets the invoice on the new supplier: a payment file, a payment recorded by mark-paid or a bank match, a Bokför of the registration or a credit, worked out for the old supplier, is refused (409 SI_BATCH_PAYEE_CHANGED, 409 SI_SUPPLIER_CHANGED). A bank payment order checks its payee against the account the invoice states or the new supplier's card. An approval or the inlagd-i-banken mark carries no supplier and lands on the new one.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -2451,6 +2453,7 @@ Creates a kreditfaktura that reverses the whole original supplier invoice. When 
 - The reversal is built from the invoice's stored rows. Rows that do not add up to the invoice total, or no rows at all (typically an invoice imported from another system), return 409 SI_CREDIT_ROWS_MISMATCH with details.rows_payable_sek and details.invoice_payable_sek, on a dry run too and before anything is written. Do not retry: book the credit note as a verifikat of its own (debit 2440 by the invoice total, credit the cost accounts and 2641), then settle a still unpaid invoice against that verifikat in the app or with the MCP tool accounted_link_supplier_invoice_to_voucher.
 - Cash basis (kontantmetoden): an unpaid original gets no reversing JE; recognition waits for the refund. The credit-note row is still created so the AP audit trail stays consistent.
 - The original SI is flipped to `credited` regardless of how much of it was already paid; reconcile the bank refund via the transactions endpoints.
+- An SI moved to another supplier (POST /supplier-invoices/{id}/change-supplier) while it was credited returns 409 SI_SUPPLIER_CHANGED with details.supplier_id: the credit note named the old supplier, so it is taken back: its verifikat reversed and the credit note marked reversed, or, when no verifikat was posted, the credit note removed. A registration of the original booked first stands (details.registration_journal_entry_id). Read the SI again and retry; a credit note from an inbox item read as the old supplier's then answers SI_CREDIT_DOCUMENT_MISMATCH.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -2611,6 +2614,7 @@ Books the payment journal entry (Debit 2440 / Credit the payment account under a
 - Kontantmetoden company paying an SI that was registered on 2440 (booked at receipt, before a switch of method): the payment clears 2440 like under faktureringsmetoden, so a foreign-currency one needs amount_sek or exchange_rate_difference too. Only an SI never registered gets the cash entry (expense + ingående moms at payment).
 - Faktureringsmetoden with defer_invoice_booking (Registrera men bokför inte): an SI registered without its verifikat is booked first by the :book step (Debit cost + 2641 / Credit 2440, dated on the invoice date, periodiseringar included), then the payment clears that 2440. registration_journal_entry_id in the response names it, and the dry run returns it as registration_journal_entry. When the book step refuses (invoice date in a locked period PERIOD_LOCKED, no fiscal year SI_BOOK_NO_FISCAL_PERIOD, a locked accrual month SI_ACCRUED_COST_PERIOD_LOCKED, a partially paid SI SI_BOOK_INVALID_STATUS), the payment is refused with that code, details.registration_first is true, and nothing is booked.
 - A failure while booking changes nothing: a voucher left without its payment row or status is cancelled and its number documented as a gap (500 SI_PAID_FAILED). Retry the call.
+- An SI moved to another supplier (POST /supplier-invoices/{id}/change-supplier) between this request's read and its write returns 409 SI_SUPPLIER_CHANGED with details.supplier_id and records no payment: its verifikat named the old supplier and is cancelled, its number documented as a gap. Read the SI again and retry.
 - Cash basis (kontantmetoden) recognizes the expense + ingående moms HERE, not at :create.
 - Cash basis + öresavrundning: a SEK invoice with ore_rounding on and an öre-bearing total is paid in whole kronor, so the generated entry credits the payment account with the rounded amount and books the residual on 3740 (no VAT). amount, paid_amount and remaining_amount stay in exact öre. Invoices whose rounding is already an invoice row on 3740 have a whole-krona total and are unaffected.
 - payment_account picks the BAS account credited for the payment (the company's primary bank account when omitted, on both the accrual and the cash path). It must be active in the chart of accounts: an unknown or deactivated account returns 400 ACCOUNTS_NOT_IN_CHART and books nothing. Beyond that it is credited exactly as given, with no range check: 19xx bank or kassa is the ordinary choice, but 1630 (betald via skattekontot) and 2893 / 2018 / 2820 (someone else paid, utlägg) are equally valid, so choosing an account that does not represent where the money actually came from is the caller's error to avoid. Unlike the dashboard dialog, this endpoint does not read the company's last-used payment account: omitting the field always means the primary bank account.
@@ -3318,7 +3322,7 @@ Request body:
   invoice_date: string,
   due_date?: string,
   delivery_date?: string | "",
-  currency?: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD",
+  currency?: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD" | "AUD",
   exchange_rate?: number,
   vat_treatment?: "standard_25" | "reduced_12" | "reduced_6" | "reverse_charge" | "export" | "exempt",
   reverse_charge?: boolean,
@@ -3738,6 +3742,7 @@ Creates a payment batch: an immutable snapshot of one credit transfer per invoic
 - A Swedbank company (swedbank_signer_id set, or swedbank_ids missing) can only pay bank accounts in a file: a bankgiro or plusgiro payee is ineligible with reason swedbank_iso2_giro_payee. A Svea Bank company's LB file pays bankgiro and plusgiro only: a bank-account payee is ineligible with reason lb_bank_account_payee. Leave those invoices out (the preview already does) and create the batch with the rest.
 - A payment_date in the past is moved to today (banks reject passed execution dates). Only SEK invoices; at most 100 per batch.
 - Between two requests (dry run, then create) a supplier's bank details can change: pass expected_payees from the dry run's items (payee.fingerprint, amount) and create answers 409 SI_BATCH_PAYEE_CHANGED instead of paying a changed account. A staged MCP create is pinned this way automatically.
+- An invoice moved to another supplier (POST /supplier-invoices/{id}/change-supplier) after create read it answers 409 SI_BATCH_PAYEE_CHANGED for that invoice, with or without expected_payees: its payee was worked out for the old supplier. Preview again and create the batch from the new preview.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -4285,7 +4290,7 @@ Request body:
   account_number?: string,
   default_expense_account?: string,
   default_payment_terms?: number,
-  default_currency?: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD" | null,
+  default_currency?: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD" | "AUD" | null,
   self_billing_agreement_ref?: string,
   auto_debit?: boolean,
   default_dimensions?: Record<string, string>,
@@ -4547,7 +4552,7 @@ Request body:
   account_number?: string,
   default_expense_account?: string | null,
   default_payment_terms?: number,
-  default_currency?: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD" | null,
+  default_currency?: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD" | "AUD" | null,
   self_billing_agreement_ref?: string | null,
   auto_debit?: boolean,
   default_dimensions?: Record<string, string>,
@@ -4707,7 +4712,7 @@ Bulk-create endpoint mirroring /customers/bulk-create. Each supplier is validate
 Request body:
 ```ts
 {
-  suppliers: { name: string, supplier_type?: "swedish_business" | "eu_business" | "non_eu_business", email?: string, phone?: string, address_line1?: string, address_line2?: string, postal_code?: string, city?: string, country?: string, org_number?: string, vat_number?: string, bankgiro?: string, plusgiro?: string, bank_account?: string, iban?: string, bic?: string, bank_name?: string | null, clearing_number?: string, account_number?: string, default_expense_account?: string, default_payment_terms?: number, default_currency?: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD" | null, self_billing_agreement_ref?: string, auto_debit?: boolean, default_dimensions?: Record<string, string>, notes?: string }[],
+  suppliers: { name: string, supplier_type?: "swedish_business" | "eu_business" | "non_eu_business", email?: string, phone?: string, address_line1?: string, address_line2?: string, postal_code?: string, city?: string, country?: string, org_number?: string, vat_number?: string, bankgiro?: string, plusgiro?: string, bank_account?: string, iban?: string, bic?: string, bank_name?: string | null, clearing_number?: string, account_number?: string, default_expense_account?: string, default_payment_terms?: number, default_currency?: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD" | "AUD" | null, self_billing_agreement_ref?: string, auto_debit?: boolean, default_dimensions?: Record<string, string>, notes?: string }[],
   all_or_nothing?: boolean
 }
 ```

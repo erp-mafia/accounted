@@ -42,7 +42,7 @@ import {
   type UpdateEmployeeBenefitSchema,
 } from '@/lib/api/schemas'
 import { calculateBikeBenefit } from '@/lib/salary/benefits'
-import { invalidateRunCalculation } from '@/lib/salary/invalidate-calculation'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 
 export type EmployeeBenefitResult<T> =
   | { ok: true; data: T }
@@ -276,6 +276,7 @@ export async function createEmployeeBenefit(
   if (error) {
     return { ok: false, ...mapWriteError(error) }
   }
+  await invalidateRunCalculationAgain(supabase, args.companyId, { employeeId: args.employeeId })
   return { ok: true, data: { committed: true, row: data as unknown as EmployeeBenefitRow } }
 }
 
@@ -401,6 +402,7 @@ export async function updateEmployeeBenefit(
     // Deleted or moved out of the company between fetch and update.
     return { ok: false, code: 'NOT_FOUND', details: NOT_FOUND_DETAILS }
   }
+  await invalidateRunCalculationAgain(supabase, args.companyId, { employeeId: args.employeeId })
   return { ok: true, data: { committed: true, row: data as unknown as EmployeeBenefitRow } }
 }
 
@@ -450,6 +452,7 @@ export async function deleteEmployeeBenefit(
     if (keepError) {
       return { ok: false, ...mapWriteError(keepError) }
     }
+    await invalidateRunCalculationAgain(supabase, args.companyId, { employeeId: args.employeeId })
     const found = Array.isArray(kept) && kept.length > 0
     return { ok: true, data: { committed: true, deleted: false, deactivated: found } }
   }
@@ -494,6 +497,7 @@ export async function deleteEmployeeBenefit(
   if (error) {
     return { ok: false, ...mapWriteError(error) }
   }
+  await invalidateRunCalculationAgain(supabase, args.companyId, { employeeId: args.employeeId })
   return { ok: true, data: { committed: true, deleted: Array.isArray(data) && data.length > 0 } }
 }
 

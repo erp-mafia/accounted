@@ -13,9 +13,11 @@
  * after it, the Bolagsverket submission until registrering. Pure: the
  * status read (status-service.ts) loads the inputs.
  */
+import { REGISTERED_OFFICE_ORIGIN } from '@/lib/company/registered-office-warning'
 import type { SigningRequestState } from '@/lib/signing/types'
 import { ACTIVE_SUBMISSION_STATUSES } from './bolagsverket-submissions'
 import type { AnnualReportVersionSummary } from './compliance-types'
+import { K2_NOTES_ARE_FIXED } from './note-overrides'
 import type { SignatureRequest } from './signature-service'
 import type { ArsredovisningSigningTrack } from './signing-track'
 import { isAuditorRole } from './workflow-schemas'
@@ -75,6 +77,8 @@ export interface SigningRequestSummary {
 
 export interface NextStepInput {
   workflow: AnnualReportWorkflow
+  /** The framework the year is reported under (report.accounting_framework): 'k2' or 'k3'; null when it could not be read. */
+  framework: string | null
   /** Accounted files this årsredovisning with Bolagsverket itself (capabilities.connected_filing.enabled). */
   connectedFiling: boolean
   /** The version the workflow counts as locked for signing (ready_for_signature, signed, filed or registered). */
@@ -341,6 +345,14 @@ function fileStep(input: NextStepInput): ArsredovisningNextStep {
 }
 
 /**
+ * What the content step adds for a K2 year: an agent that learns it only
+ * from a refused or ignored note has already proposed one to the user.
+ */
+function k2NotesRule(input: NextStepInput): string {
+  return input.framework === 'k2' ? ` ${K2_NOTES_ARE_FIXED}` : ''
+}
+
+/**
  * The next step for the agent to take or to hand to a person. Null once the
  * årsredovisning is registered at Bolagsverket.
  */
@@ -388,7 +400,7 @@ export function arsredovisningNextStep(input: NextStepInput): ArsredovisningNext
         'fix_company',
         'agent',
         'gnubok_update_company_settings',
-        'Company details the årsredovisning prints are missing or wrong (see blockers). Stage the company name or registered_office (the säte) with gnubok_update_company_settings; an org number or a räkenskapsår is corrected by a person in the settings.',
+        `Company details the årsredovisning prints are missing or wrong (see blockers). Stage the company name or registered_office (the säte) with gnubok_update_company_settings; an org number or a räkenskapsår is corrected by a person in the settings. ${REGISTERED_OFFICE_ORIGIN} When the säte you stage differs from the register's, the staged preview says so in register_notes (REGISTERED_OFFICE_DIFFERS_FROM_REGISTER): show it to the user.`,
       )
     case 'save_text':
     case 'fix_content':
@@ -397,7 +409,7 @@ export function arsredovisningNextStep(input: NextStepInput): ArsredovisningNext
         'fix_content',
         'agent',
         'gnubok_update_arsredovisning_narrative',
-        'Fix each blocker. Texts, notes and disclosures go through gnubok_update_arsredovisning_narrative; the figures come from the books, so a statements blocker is fixed in the books. Each blocker\'s remediation says what it needs.',
+        `Fix each blocker. Texts, notes and disclosures go through gnubok_update_arsredovisning_narrative; the figures come from the books, so a statements blocker is fixed in the books. Each blocker's remediation says what it needs.${k2NotesRule(input)}`,
       )
     case 'confirm_content':
       return step(
@@ -405,7 +417,7 @@ export function arsredovisningNextStep(input: NextStepInput): ArsredovisningNext
         'confirm_content',
         'agent',
         'gnubok_update_arsredovisning_compliance',
-        'Show the user the årsredovisning (gnubok_preview_arsredovisning) and, once they have read it, stage narrative_confirmed: true. Their approval of the proposal is the confirmation.',
+        `Show the user the årsredovisning (gnubok_preview_arsredovisning) and, once they have read it, stage narrative_confirmed: true. Their approval of the proposal is the confirmation. Name the säte it prints (report.company.registered_office) and where it comes from: ${REGISTERED_OFFICE_ORIGIN}${k2NotesRule(input)}`,
       )
     case 'add_signer':
       return step(

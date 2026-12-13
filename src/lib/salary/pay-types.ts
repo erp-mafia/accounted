@@ -23,6 +23,10 @@
  *   - A payslip line made from a pay type copies its type, name, account and
  *     price when it is added: changing a pay type never changes an existing
  *     line or a posted verifikat.
+ *   - A pay input is priced through its pay type at every calculation, so a
+ *     change to the price, line type, name or account leaves every run before
+ *     approval to be calculated again (updateSalaryPayType, the step every
+ *     input write takes in invalidate-calculation.ts).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { z } from 'zod'
@@ -30,6 +34,7 @@ import type { CreateSalaryPayTypeSchema, UpdateSalaryPayTypeSchema } from '@/lib
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { escapeLikePattern } from '@/lib/supabase/like-pattern'
 import { RUN_COMPUTED_TAX_ACCOUNT_MESSAGE, isRunComputedTaxAccount } from '@/lib/salary/line-account-override'
 import type { SalaryLineItemType, SalaryPayType } from '@/types'
@@ -226,6 +231,9 @@ async function payTypeInUse(ctx: PayTypeContext, payTypeId: string): Promise<{ u
  * line type while no line uses it. The code never changes. The dry run
  * answers the merged row.
  */
+/** The pay type fields a payslip line priced from a pay input takes (run-calculation.ts, 8d4). */
+const FIGURE_FIELDS = ['name', 'item_type', 'account_number', 'default_unit_price'] as const
+
 export async function updateSalaryPayType(
   ctx: PayTypeContext,
   payTypeId: string,
@@ -261,6 +269,22 @@ export async function updateSalaryPayType(
     return { ok: true, data: { pay_type: existing.row } }
   }
 
+  // The calculation prices a pay input through its pay type and copies the
+  // line type, the name and the account into the payslip line
+  // (run-calculation.ts, 8d4), so a run calculated before such a change would
+  // read as current with the old figures. Every run before approval is
+  // cleared, before the write and again after it, as for a shift premium
+  // rule. Switching a pay type off changes no figure: the calculation still
+  // prices the inputs that name it, and only a new input is refused.
+  // Compared with the stored row: a form sends every field, and a save that
+  // changes nothing must not send every run back for a new calculation.
+  const stored = existing.row
+  const changesFigures = FIGURE_FIELDS.some((field) => field in updates && updates[field] !== stored[field])
+  if (changesFigures) {
+    const invalidated = await invalidateRunCalculation(ctx.supabase, ctx.companyId, { everyRun: true })
+    if (invalidated) return invalidated
+  }
+
   const { data, error } = await ctx.supabase
     .from('salary_pay_types')
     .update(updates)
@@ -273,6 +297,7 @@ export async function updateSalaryPayType(
     return { ok: false, code: 'INTERNAL_ERROR', error }
   }
   if (!data) return { ok: false, code: 'PAY_TYPE_NOT_FOUND', details: { pay_type_id: payTypeId } }
+  if (changesFigures) await invalidateRunCalculationAgain(ctx.supabase, ctx.companyId, { everyRun: true })
   return { ok: true, data: { pay_type: toRow(data as Record<string, unknown>) } }
 }
 

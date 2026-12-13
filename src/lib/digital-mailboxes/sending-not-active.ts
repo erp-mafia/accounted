@@ -35,16 +35,19 @@ const SWITCH_SV = 'Utskick av fakturor och lönebesked'
 /** Where the switch is, in the app's own words. */
 const switchPath = (name: string) => `Inställningar › Kopplingar › ${name} › ${SWITCH_SV}`
 
-function texts(state: SendingNotActiveState, name: string): Omit<SendingNotActiveRefusal, 'code' | 'details'> {
+function texts(state: SendingNotActiveState, provider: DigitalMailboxProviderId): Omit<SendingNotActiveRefusal, 'code' | 'details'> {
+  const name = DIGITAL_MAILBOX_PROVIDER_NAMES[provider]
+  // How long Billo takes to answer an access request is not known, so nothing is said about it.
+  const quick = provider === 'kivra'
   switch (state) {
     case 'pending':
       return {
         messageSv:
           `Utskick via ${name} är påslaget men väntar på att ${name} godkänner det: företaget skickar redan via ${name} genom en annan tjänst, och vi har bett om att Accounted också får skicka. ` +
-          `Utskicken startar av sig själva när ${name} har godkänt, det brukar gå fort under kontorstid. Skicka med e-post så länge.`,
+          `Utskicken startar av sig själva när ${name} har godkänt${quick ? ', det brukar gå fort under kontorstid' : ''}. Skicka med e-post så länge.`,
         messageEn:
           `Sending through ${name} is switched on and waits for ${name} to approve it: the company already sends through ${name} via another service, and we have asked for Accounted to send too. ` +
-          `Sending starts by itself once ${name} approves, usually quickly during office hours. Send by email meanwhile.`,
+          `Sending starts by itself once ${name} approves${quick ? ', usually quickly during office hours' : ''}. Send by email meanwhile.`,
         remediation: {
           description:
             `details.state pending: sending is switched on and waits for ${name} to accept Accounted's access request (the company already sends through ${name} via another service). ` +
@@ -107,6 +110,6 @@ export function sendingNotActiveRefusal(
   return {
     code: 'DIGITAL_MAILBOX_SENDING_NOT_ACTIVE',
     details: { state },
-    ...texts(state, DIGITAL_MAILBOX_PROVIDER_NAMES[provider]),
+    ...texts(state, provider),
   }
 }

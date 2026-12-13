@@ -24,8 +24,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CompanySettings } from '@/types'
 import { isKronorCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
+import { invoiceCustomerShare } from '@/lib/bookkeeping/customer-share'
 import { bookedOreRounding } from '@/lib/bookkeeping/ore-rounding'
-import { hasOreToRound } from '@/lib/bookkeeping/invoice-rounding'
+import { hasOreToRound, storedHeaderOre } from '@/lib/bookkeeping/invoice-rounding'
 import { issueOreRoundingDelta } from '@/lib/bookkeeping/invoice-lines'
 import { dbError } from '@/lib/errors/db-error'
 import { ORE_ROUNDING_ACCOUNT, ORE_TOLERANCE, equalOre, roundOre } from '@/lib/money'
@@ -253,28 +254,39 @@ export async function fetchIssueBookedFacts(
   invoiceIds: readonly string[],
 ): Promise<Map<string, IssueBookedFacts>> {
   const out = new Map<string, IssueBookedFacts>()
+  for (const row of await fetchIssueReceivables(supabase, companyId, invoiceIds)) {
+    const ore = issueBookedOre(row, roundOre(Number(row.sek)))
+    if (ore === 0) continue
+    out.set(row.invoice_id, {
+      ore,
+      total: roundOre(Number(row.total) || 0),
+      payments: (row.payments ?? []).map((payment) => ({
+        id: payment.id,
+        journal_entry_id: payment.journal_entry_id,
+        amount: roundOre(Number(payment.amount) || 0),
+        voucher_before: roundOre(Number(payment.voucher_before) || 0),
+      })),
+    })
+  }
+  return out
+}
+
+/** The rows of public.invoice_issue_receivable_sek, read in batches. Throws on a read error. */
+async function fetchIssueReceivables(
+  supabase: Pick<SupabaseClient, 'rpc'>,
+  companyId: string,
+  invoiceIds: readonly string[],
+): Promise<IssueReceivableRow[]> {
+  const rows: IssueReceivableRow[] = []
   for (const batch of chunk([...new Set(invoiceIds)], ISSUE_RECEIVABLE_BATCH)) {
     const { data, error } = await supabase.rpc('invoice_issue_receivable_sek', {
       p_company_id: companyId,
       p_invoice_ids: batch,
     })
     if (error) throw dbError(error, 'issue receivable')
-    for (const row of (Array.isArray(data) ? data : []) as IssueReceivableRow[]) {
-      const ore = issueBookedOre(row, roundOre(Number(row.sek)))
-      if (ore === 0) continue
-      out.set(row.invoice_id, {
-        ore,
-        total: roundOre(Number(row.total) || 0),
-        payments: (row.payments ?? []).map((payment) => ({
-          id: payment.id,
-          journal_entry_id: payment.journal_entry_id,
-          amount: roundOre(Number(payment.amount) || 0),
-          voucher_before: roundOre(Number(payment.voucher_before) || 0),
-        })),
-      })
-    }
+    if (Array.isArray(data)) rows.push(...(data as IssueReceivableRow[]))
   }
-  return out
+  return rows
 }
 
 /** fetchIssueBookedFacts, the öre alone. */
@@ -287,6 +299,9 @@ export async function fetchIssueBookedOre(
   return new Map([...facts].map(([id, fact]) => [id, fact.ore]))
 }
 
+/** What creditNoteIssueOre reads off the credit note itself: its signed header and its rows. */
+type CreditIssueOreSource = Pick<Parameters<typeof storedHeaderOre>[0], 'total' | 'vat_amount' | 'items'>
+
 /**
  * The öresavrundning a kreditfaktura mirrors (buildCreditNoteLines'
  * { mirror }): exactly what its original's own issue verifikat booked on
@@ -298,19 +313,41 @@ export async function fetchIssueBookedOre(
  * clears what 1510 carries. 0 for an original booked at the exact total
  * (issued before the issue verifikat booked the öre, or imported that way):
  * the credit reverses the exact total, as before. Read from the ledger, never
- * from a flag or the company setting of today. A credit without öre in its
- * total costs no read. Throws on a read error.
+ * from a flag or the company setting of today.
+ *
+ * An original imported at its rounded total (storedHeaderOre) is credited at
+ * that total, so one whose verifikat stands at its rows' total mirrors the
+ * difference. That holds for a ROT/RUT original too, read against the
+ * customer's share or the whole total, whichever its verifikat put on 1510:
+ * no issue rounds one (issueBookedOre), but its verifikat may still stand at
+ * the stated figure or the rows'.
+ *
+ * A credit without öre in its total or between its total and its rows costs
+ * no read. Throws on a read error.
  */
 export async function creditNoteIssueOre(
   supabase: Pick<SupabaseClient, 'rpc'>,
   companyId: string,
-  credit: { credited_invoice_id?: string | null; currency?: string | null; total?: number | string | null },
+  credit: CreditIssueOreSource & { credited_invoice_id?: string | null; currency?: string | null },
 ): Promise<number> {
   const originalId = credit.credited_invoice_id
-  if (!originalId || !hasOreToRound(credit)) return 0
-  const original = (await fetchIssueBookedFacts(supabase, companyId, [originalId])).get(originalId)
-  if (!original || !equalOre(-(Number(credit.total) || 0), original.total)) return 0
-  return original.ore
+  const roundedHeader = storedHeaderOre(credit) !== 0
+  if (!originalId || !(hasOreToRound(credit) || roundedHeader)) return 0
+  const [original] = await fetchIssueReceivables(supabase, companyId, [originalId])
+  const total = roundOre(Number(original?.total) || 0)
+  if (!original || !equalOre(-(Number(credit.total) || 0), total)) return 0
+  const sek = roundOre(Number(original.sek))
+  if (!roundedHeader) return issueBookedOre(original, sek)
+  // A ROT/RUT original's verifikat holds on 1510 either the customer's share
+  // (1513 beside it) or, the way some systems book it, the whole total, with
+  // Skatteverket's share moved to 1513 by a verifikat of its own.
+  const deduction = Number(original.deduction_total) || 0
+  const figures = deduction !== 0 ? [invoiceCustomerShare({ total, deduction_total: deduction }), total] : [total]
+  for (const figure of figures) {
+    const ore = issueBookedOre({ currency: original.currency, total: figure }, sek)
+    if (ore !== 0) return ore
+  }
+  return 0
 }
 
 /**
@@ -340,8 +377,8 @@ export async function fetchOreRoundingAccountOff(
 }
 
 /**
- * creditNoteIssueOre for a preview of a credit of `original` whose total is
- * `creditTotal` (negative). When the credit books the original first (a
+ * creditNoteIssueOre for a preview of `credit`, the credit note of `original`
+ * (its total is negative). When the credit books the original first (a
  * deferred original never booked, creditBooksOriginalFirst), the original's
  * verifikat does not exist yet: it will round as its own issue does
  * (issueOreRoundingDelta with the invoice's choice, else the company
@@ -360,12 +397,12 @@ export async function creditPreviewIssueOre(
     ore_rounding?: boolean | null
     is_self_billed?: boolean | null
   },
-  creditTotal: number,
+  credit: CreditIssueOreSource & { total: number },
   booksOriginalFirst: boolean,
   company: Pick<CompanySettings, 'ore_rounding'> | null,
 ): Promise<number> {
   if (booksOriginalFirst) {
-    if (!equalOre(-creditTotal, original.total)) return 0
+    if (!equalOre(-credit.total, original.total)) return 0
     const exact = roundOre(original.total - Math.max(0, Number(original.deduction_total) || 0))
     const ore = issueOreRoundingDelta(original, exact, { company })
     if (ore === 0) return 0
@@ -379,9 +416,9 @@ export async function creditPreviewIssueOre(
   }
   try {
     return await creditNoteIssueOre(supabase, companyId, {
+      ...credit,
       credited_invoice_id: original.id,
       currency: original.currency,
-      total: creditTotal,
     })
   } catch {
     // A preview only: the credit door reads the ledger again when it books,

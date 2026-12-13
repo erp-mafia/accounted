@@ -330,10 +330,9 @@ describe('POST /salary-runs/:id/approve', () => {
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({
         company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
-        salary_runs: [
-          { data: { id: RUN_ID, status: 'review' }, error: null },
-          { data: { id: RUN_ID, status: 'approved', approved_at: '2026-05-14T12:00:00Z', approved_by: USER_ID }, error: null },
-        ],
+        salary_runs: { data: { id: RUN_ID, status: 'review' }, error: null },
+        // The move, held to the roster as checked.
+        'rpc:approve_salary_run': { data: { id: RUN_ID, status: 'approved', approved_at: '2026-05-14T12:00:00Z', approved_by: USER_ID }, error: null },
         salary_run_employees: { data: [validEmployee], error: null },
         idempotency_keys: { data: null, error: null },
       }).supabase,
@@ -450,10 +449,9 @@ describe('POST /salary-runs/:id/approve', () => {
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({
         company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
-        salary_runs: [
-          { data: { id: RUN_ID, status: 'review' }, error: null },
-          { data: { id: RUN_ID, status: 'approved', approved_at: '2026-05-14T12:00:00Z', approved_by: USER_ID }, error: null },
-        ],
+        salary_runs: { data: { id: RUN_ID, status: 'review' }, error: null },
+        // The move, held to the roster as checked.
+        'rpc:approve_salary_run': { data: { id: RUN_ID, status: 'approved', approved_at: '2026-05-14T12:00:00Z', approved_by: USER_ID }, error: null },
         salary_run_employees: { data: [zeroNetEmployee], error: null },
         idempotency_keys: { data: null, error: null },
       }).supabase,

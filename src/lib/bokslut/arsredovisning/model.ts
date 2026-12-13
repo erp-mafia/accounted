@@ -367,5 +367,6 @@ export async function buildCanonicalAnnualReport(
     eligibility,
     validation,
     ixbrl,
+    comparison_figures: built.comparisonFigures ?? null,
   }
 }

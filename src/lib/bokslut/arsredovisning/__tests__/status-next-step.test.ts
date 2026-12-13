@@ -24,6 +24,7 @@ function workflowInput(overrides: Partial<AnnualReportWorkflowInput> = {}): Annu
 function input(workflow: Partial<AnnualReportWorkflowInput> = {}, rest: Partial<NextStepInput> = {}): NextStepInput {
   return {
     workflow: deriveAnnualReportWorkflow(workflowInput(workflow)),
+    framework: 'k2',
     connectedFiling: true,
     version: null,
     slots: [],
@@ -83,6 +84,49 @@ describe('arsredovisningNextStep', () => {
     expect(
       arsredovisningNextStep(input({ issues: [{ code: 'AR-MANAGEMENT-UNCONFIRMED', severity: 'error', section: 'management_report' }] })),
     ).toMatchObject({ step: 'content', action: 'confirm_content', tool: 'gnubok_update_arsredovisning_compliance' })
+  })
+
+  describe('the content step says upfront what a K2 year does not take', () => {
+    const blocked = { issues: [{ code: 'AR-MANAGEMENT-DESCRIPTION', severity: 'error' as const, section: 'management_report' as const }] }
+    const unconfirmed = { issues: [{ code: 'AR-MANAGEMENT-UNCONFIRMED', severity: 'error' as const, section: 'management_report' as const }] }
+
+    it.each([
+      ['fixing the content', blocked, 'fix_content'],
+      ['confirming it', unconfirmed, 'confirm_content'],
+    ])('K2, %s: no own notes, and where their content goes instead', (_name, workflow, action) => {
+      const next = arsredovisningNextStep(input(workflow, { framework: 'k2' }))
+      expect(next).toMatchObject({ step: 'content', action })
+      expect(next?.instruction).toContain('K2: a note of your own cannot be added and the text of a note cannot be rewritten')
+      expect(next?.instruction).toContain('note_overrides is read only under K3')
+      // The free text a K2 year does have, by the names the narrative tool takes.
+      expect(next?.instruction).toContain('förvaltningsberättelse texts: description (allmänt om verksamheten) or important_events (väsentliga händelser under räkenskapsåret)')
+    })
+
+    it.each([
+      ['K3', 'k3'],
+      ['a year whose framework could not be read', null],
+    ])('%s: nothing says a note cannot be written', (_name, framework) => {
+      for (const workflow of [blocked, unconfirmed]) {
+        const next = arsredovisningNextStep(input(workflow, { framework }))
+        expect(next?.step).toBe('content')
+        expect(next?.instruction).not.toContain('cannot be added')
+        expect(next?.instruction).not.toContain('K2:')
+      }
+    })
+  })
+
+  it('says where the säte comes from when the company details are fixed and when the document is confirmed', () => {
+    const origin = "filled from SCB's register (Säteskommun) when the company is created"
+    const fix = arsredovisningNextStep(input({ issues: [{ code: 'AR-COMPANY-REGISTERED-OFFICE', severity: 'error', section: 'company' }] }))
+    expect(fix).toMatchObject({ step: 'scope', action: 'fix_company', tool: 'gnubok_update_company_settings' })
+    expect(fix?.instruction).toContain(origin)
+    expect(fix?.instruction).toContain('the user checks it against the bolagsordning')
+    expect(fix?.instruction).toContain('REGISTERED_OFFICE_DIFFERS_FROM_REGISTER')
+
+    const confirm = arsredovisningNextStep(input({ issues: [{ code: 'AR-MANAGEMENT-UNCONFIRMED', severity: 'error', section: 'management_report' }] }))
+    expect(confirm?.action).toBe('confirm_content')
+    expect(confirm?.instruction).toContain('Name the säte it prints (report.company.registered_office)')
+    expect(confirm?.instruction).toContain(origin)
   })
 
   it('asks for the board, then its confirmation, then the lock', () => {

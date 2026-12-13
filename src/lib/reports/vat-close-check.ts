@@ -802,6 +802,32 @@ export const BANK_ROWS_MISSING_HINT =
   'eller en signerad avstämning ersätter inte bankraderna.'
 
 /**
+ * Hint for the same situation as BANK_ROWS_MISSING_HINT when the period has
+ * ignored bank rows. Ignored rows are outside the unmatched count, so the
+ * period read as "the bank has no rows" while the verifikat's own bank rows
+ * were among the ignored ones, and importing the statement again does not
+ * clear the gate. A row is linked only once it is restored: the match itself
+ * refuses an ignored row (TRANSACTION_IGNORED). Verifikat dated before the
+ * bank's first row sit in bucket "before_history", not "unmatched_ledger".
+ * An ignored row that has a linked twin with the same date and amount may be
+ * a feed duplicate (restoring and linking it would hide a verifikat booked
+ * twice) or a second, real payment of the same size. Date and amount do not
+ * tell them apart, so the hint has the texts compared and a person asked when
+ * those do not settle it, as the matcher leaves two same-amount rows on one
+ * date to a person. Exported so the test can pin the contract.
+ */
+export const IGNORED_BANK_ROWS_HINT =
+  'Jämför först de ignorerade raderna (gnubok_list_reconciliation_items, bucket "ignored") med verifikaten utan ' +
+  'bankrad (bucket "unmatched_ledger", och "before_history" för datum före bankens första rad). Är en ignorerad rad ' +
+  'bankraden till ett verifikat: återställ den med gnubok_ignore_transaction (restore: true) och koppla den med ' +
+  'gnubok_reconcile_match, ingenting bokförs på nytt. ' +
+  'Har en kopplad bankrad (bucket "matched") samma datum och belopp kan den ignorerade raden vara en dubblett: ' +
+  'jämför texten på de två raderna. Är de samma bankhändelse, återställ den inte, och kontrollera om verifikatet är ' +
+  'samma affärshändelse bokförd två gånger. Är de två olika betalningar, återställ och koppla den. ' +
+  'Avgör inte texten saken, fråga användaren. ' +
+  'Bara för datum där banken saknar rad: ' + BANK_ROWS_MISSING_HINT
+
+/**
  * Hint for bank_unreconciled when nothing is left to match and the period's
  * whole difference is verifikat settled against a rättelse dated outside the
  * period (crm#1074). There is no bank row to import and nothing to link, so
@@ -1455,6 +1481,10 @@ export async function computeVatCloseCheck(
       ledgerWithoutBankRow > 0 &&
       typeof reconRes.unexplained_difference === 'number' &&
       Math.abs(reconRes.unexplained_difference) < 0.005
+    // Ignored rows are outside unmatched_transaction_count. When the period
+    // has any, "the bank has no rows for those dates" may be false: the
+    // verifikat's own bank rows can be among them.
+    const ignoredInPeriod = reconRes.ignored_transaction_count ?? 0
     // Nothing is left to match, and the whole difference is verifikat that
     // are settled against a rättelse dated outside the period (crm#1074).
     // The gate itself is unchanged (the period's bank and ledger movements do
@@ -1489,6 +1519,9 @@ export async function computeVatCloseCheck(
       // account with no lines on it.
       message: settledElsewhere
         ? `${reconRes.settled_gl_entry_count} verifikat på ${recon.scope.accountNumber} är kopplade mot verifikat daterade utanför perioden: periodens differens ${AGENT_AMOUNT_FORMAT.format(periodDifference)} kr är rättad i en annan period`
+        : bankRowsMissing && ignoredInPeriod > 0
+        ? `${ledgerWithoutBankRow} verifikat på ${recon.scope.accountNumber} saknar kopplad banktransaktion, och perioden har ` +
+          `${ignoredInPeriod} ignorerade bankrader: kontrollera om någon av dem är bankraden till ett verifikat innan kontoutdraget importeras`
         : bankRowsMissing
         ? `${ledgerWithoutBankRow} verifikat på ${recon.scope.accountNumber} saknar banktransaktion: banken har inga rader för de datumen`
         : `Bankavstämning visar differens ${AGENT_AMOUNT_FORMAT.format(periodDifference)} kr i rörelsen på ${recon.scope.accountNumber}: ` +
@@ -1500,6 +1533,8 @@ export async function computeVatCloseCheck(
             : ''),
       hint: settledElsewhere
         ? SETTLED_ELSEWHERE_HINT
+        : bankRowsMissing && ignoredInPeriod > 0
+        ? IGNORED_BANK_ROWS_HINT
         : bankRowsMissing
         ? BANK_ROWS_MISSING_HINT
         : 'Granska via gnubok_get_reconciliation_status och matcha: moms beräknas från huvudboken så differenser döljer fel.',

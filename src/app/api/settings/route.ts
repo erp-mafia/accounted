@@ -64,9 +64,14 @@ function settingsFailureResponse(
     return sessionFailureResponse(outcome, log, requestId)
   }
   const entry = getErrorEntry(outcome.code)
+  const status = entry?.httpStatus ?? 400
+  // Which rule refused the save, so a refusal can be read in the logs. The
+  // code alone: the sentence and the details can name the company's own
+  // figures, and nothing the person typed (an org number) goes in a log.
+  log.warn('settings save refused', { code: outcome.code, status })
   return NextResponse.json(
     { error: outcome.messageSv ?? entry?.message_sv ?? outcome.code },
-    { status: entry?.httpStatus ?? 400 },
+    { status },
   )
 }
 
@@ -116,10 +121,15 @@ export const PUT = withRouteContext(
     }
     // The save itself registers the codes already on journal lines when it
     // turns dimensions on; the count lets the toggle confirm it without a
-    // second scan (null: not attempted, or the registration failed).
+    // second scan (null: not attempted, or the registration failed). The
+    // warnings of a save that went through ride along as on the API doors:
+    // the company details form shows the one about a säte that differs from
+    // the register's (lib/company/registered-office-warning.ts), which this
+    // door asks for at the save, since the page has no preview.
     return NextResponse.json({
       data: outcome.data.settings,
       dimension_codes_imported: outcome.data.dimension_codes_imported,
+      ...(outcome.warnings && outcome.warnings.length > 0 ? { warnings: outcome.warnings } : {}),
     })
   },
   // company_settings is writable by owner/admin only (RLS,

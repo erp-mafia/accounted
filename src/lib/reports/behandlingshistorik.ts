@@ -627,7 +627,7 @@ const BOOKING_TEMPLATE_FIELDS: Record<string, string> = {
 
 /**
  * An employee's pay basis: the columns audit_employee_pay_basis (migration
- * 20261101003400) writes to audit_log, in its order. A unit test holds this
+ * 20261213114634) writes to audit_log, in its order. A unit test holds this
  * list and the trigger's together.
  */
 export const EMPLOYEE_PAY_FIELDS: Record<string, string> = {
@@ -660,6 +660,7 @@ export const EMPLOYEE_PAY_FIELDS: Record<string, string> = {
   vaxa_stod_eligible: 'Växa-stöd',
   vaxa_stod_start: 'Växa-stöd från',
   vaxa_stod_end: 'Växa-stöd till',
+  regional_support: 'Arbetar i stödområdet (regionalt stöd)',
   fora_fok_id: 'Fora-kod',
   fora_fok_start_date: 'Fora-kod gäller från',
   default_dimensions: 'Dimensioner (standard)',

@@ -39,7 +39,7 @@ import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { findPayslipLineForClaim } from '@/lib/salary/expense-claim-lines'
 import type { PayslipLineForClaim } from '@/lib/salary/expense-claim-lines'
 import { withExpenseClaimPayoutState, type ExpenseClaimPayoutState } from '@/lib/salary/expense-claim-payout-state'
-import { invalidateRunCalculation } from '@/lib/salary/invalidate-calculation'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { roundOre, sumOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { ownerSettlementAccount, parseEntityType } from '@/lib/company/entity-type'
@@ -814,6 +814,7 @@ export async function deleteExpenseClaim(
       .eq('id', payslip.line_id)
       .eq('company_id', companyId)
     if (lineError) return { ok: false, code: 'DELETE_FAILED', detail: lineError.message }
+    await invalidateRunCalculationAgain(supabase, companyId, { salaryRunId: payslip.salary_run_id })
   }
 
   let entryId = claim.journal_entry_id as string | null

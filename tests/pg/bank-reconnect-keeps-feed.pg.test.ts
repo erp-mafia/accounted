@@ -69,11 +69,16 @@ async function finalize() {
 async function token() {
   return (await client.query('SELECT bank_configuration_token($1) AS token', [owner.companyId])).rows[0].token
 }
-/** Closing the flow at the account step: the half-made connection is removed (the DELETE route, as the person). */
-async function closeAtAccountStep() {
+/** A connection is removed, as the person (the DELETE route, and the save that ends an older row). */
+async function disconnect(id: string) {
   await asRole('authenticated')
-  await client.query('SELECT disconnect_bank_connection($1,$2,$3,$4)', [owner.companyId, owner.userId, newId, await token()])
+  const released = (await client.query('SELECT disconnect_bank_connection($1,$2,$3,$4) AS result', [owner.companyId, owner.userId, id, await token()])).rows[0].result
   await reset()
+  return released
+}
+/** Closing the flow at the account step: the half-made connection is removed. */
+async function closeAtAccountStep() {
+  await disconnect(newId)
 }
 /** Saving the accounts: the selection as the person, then the takeover through the service role, as saveSelection does. */
 async function saveAccounts() {
@@ -138,6 +143,32 @@ describe('reconnecting a bank that already has a working Open Payments feed', ()
     expect(survivor.accounts_data).toEqual([expect.objectContaining({ uid: 'new-uid', ledger_account: '1930', dedup_scope: 'legacy-scope' })])
     expect(survivor.last_synced_at).toEqual(new Date('2026-11-30T06:00:00Z'))
     expect(survivor.initial_sync_completed_at).toEqual(new Date('2026-11-14T15:00:00Z'))
+  })
+
+  // A savings bank and its group are two names of one bank. The takeover
+  // finds the bank's older rows by name, so the save ends this one itself
+  // (openPaymentsRowsTakenOver in lib/bank-feed/handover.ts) by removing it.
+  it('under another bank name: the takeover finds nothing, and removing the older connection keeps the account, its history and the new connection\'s own first import', async () => {
+    await client.query("UPDATE bank_connections SET bank_name='Test savings bank' WHERE id=$1", [newId])
+    const { accounts } = await finalize()
+    const { saved, takeover } = await saveAccounts()
+    expect(saved).toMatchObject({ status: 'active' })
+    expect(takeover).toMatchObject({ superseded: [], moved_transactions: 0 })
+    expect(await row(oldId)).toMatchObject({ status: 'active', session_id: oldSession, superseded_by: null })
+
+    // The account moved to the new connection with the save: the older row holds no cash account any more.
+    expect(await disconnect(oldId)).toMatchObject({ connection_id: oldId, session_id: oldSession, released_cash_accounts: 0 })
+    expect(await row(oldId)).toMatchObject({ status: 'revoked', session_id: null })
+    expect((await client.query('SELECT id, ledger_account, bank_connection_id, external_uid, is_primary FROM cash_accounts WHERE company_id=$1', [owner.companyId])).rows)
+      .toEqual([{ id: cashId, ledger_account: '1930', bank_connection_id: newId, external_uid: 'new-uid', is_primary: true }])
+    expect((await client.query('SELECT cash_account_id FROM transactions WHERE id=$1', [txId])).rows).toEqual([{ cash_account_id: cashId }])
+    // Nothing of the older row's sync history is carried over, so an account only the new one reads gets its whole first import.
+    const survivor = await row(newId)
+    expect(survivor).toMatchObject({ status: 'active', session_id: newSession, last_synced_at: null, initial_sync_completed_at: null })
+    // It keeps the scope its own consent was given; the older row's ('legacy-scope') is not carried over, so the rows
+    // that row imported are told from new ones by their content, as after any removal.
+    expect(survivor.accounts_data).toEqual([expect.objectContaining({ uid: 'new-uid', ledger_account: '1930' })])
+    expect(survivor.accounts_data[0].dedup_scope).toEqual(accounts[0].dedup_scope)
   })
 
   it('keeps the dedup scope finalize took from an Enable Banking feed of the same account when the accounts are saved', async () => {

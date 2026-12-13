@@ -599,6 +599,23 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_list_pay_inputs: 'payroll:read',
   gnubok_set_pay_inputs: 'payroll:write',
   gnubok_delete_pay_inputs: 'payroll:write',
+  // What employees report through their own login (lib/operations/salary-employee-reports.ts).
+  gnubok_list_absence_requests: 'payroll:read',
+  gnubok_decide_absence_request: 'payroll:write',
+  gnubok_list_worked_hours_reports: 'payroll:read',
+  gnubok_decide_worked_hours_report: 'payroll:write',
+  // OB and övertid rules, a draft run's deletion and the semesterlöneskuld
+  // (lib/operations/salary-premium-rules.ts, salary-vacation-liability.ts).
+  gnubok_list_premium_rules: 'payroll:read',
+  gnubok_create_premium_rule: 'payroll:write',
+  gnubok_update_premium_rule: 'payroll:write',
+  gnubok_delete_premium_rule: 'payroll:write',
+  gnubok_delete_salary_run: 'payroll:write',
+  gnubok_reconcile_vacation_liability: 'payroll:write',
+  // The month's payroll as a checklist (lib/operations/salary-cycle.ts).
+  gnubok_get_payroll_cycle: 'payroll:read',
+  // A run as it is checked before approval (lib/operations/salary-run-review.ts).
+  gnubok_get_run_review: 'payroll:read',
   gnubok_delete_employee_recurring_line: 'payroll:write',
   gnubok_delete_employee: 'payroll:write',
   gnubok_preview_supplier_payment_batch: 'suppliers:read',

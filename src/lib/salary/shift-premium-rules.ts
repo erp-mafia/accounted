@@ -28,7 +28,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ShiftPremiumAmountForm, ShiftPremiumRule } from '@/types'
-import { invalidateRunCalculation } from './invalidate-calculation'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
 import {
   shiftPremiumAmountFieldError,
   shiftPremiumAmountMessage,
@@ -216,6 +216,7 @@ export async function createShiftPremiumRule(
     )
     .single()
   if (error || !data) return mapWriteError(error, 'insert returned no row')
+  await invalidateRunCalculationAgain(supabase, companyId, { everyRun: true })
   return { ok: true, data: normaliseRow(data as Record<string, unknown>) }
 }
 
@@ -386,6 +387,7 @@ export async function updateShiftPremiumRule(
     if (error?.code === 'PGRST116') return { ok: false, code: 'SHIFT_PREMIUM_RULE_NOT_FOUND' }
     return mapWriteError(error, 'update returned no row')
   }
+  await invalidateRunCalculationAgain(supabase, companyId, { everyRun: true })
   return { ok: true, data: normaliseRow(data as Record<string, unknown>) }
 }
 
@@ -427,9 +429,11 @@ export async function deleteShiftPremiumRule(
       .select('id')
     if (offError) return { ok: false, code: 'INTERNAL_ERROR', details: { message: offError.message } }
     if (!off || off.length === 0) return { ok: false, code: 'SHIFT_PREMIUM_RULE_NOT_FOUND' }
+    await invalidateRunCalculationAgain(supabase, args.companyId, { everyRun: true })
     return { ok: true, data: { id: args.ruleId, deleted: false, deactivated: true } }
   }
   if (error) return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   if (!data || data.length === 0) return { ok: false, code: 'SHIFT_PREMIUM_RULE_NOT_FOUND' }
+  await invalidateRunCalculationAgain(supabase, args.companyId, { everyRun: true })
   return { ok: true, data: { id: args.ruleId, deleted: true, deactivated: false } }
 }

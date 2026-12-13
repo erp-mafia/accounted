@@ -3,6 +3,7 @@
 import { useTranslations } from 'next-intl'
 import { formatCurrency } from '@/lib/utils'
 import { CASH_FLOW_ANSWERED_HERE, CashFlowSection } from '../CashFlowSection'
+import { ComparisonFiguresEditor } from '../ComparisonFiguresEditor'
 import { useAnnualReportFlow } from '../flow-context'
 import { FlowFigures, FlowFooter, FlowOkLine, FlowSection, FlowStepHead, FlowStepIssues, FlowStepQuestions, type FlowFigure } from '../parts'
 import { StatementAccountsTable } from '../StatementAccounts'
@@ -68,6 +69,7 @@ export function BalanceSheetStep() {
         <StatementAccountsTable list="equity_liabilities" rows={br.equity_liabilities} currentYear={year} previousYear={previousYear} />
       </FlowSection>
       {balances ? <FlowOkLine>{t('balance_sheet.balances', { amount: formatCurrency(br.total_assets) })}</FlowOkLine> : null}
+      <ComparisonFiguresEditor statement="balance_sheet" />
       <CashFlowSection />
       <FlowFooter step="balance_sheet" note={t('income_statement.footer_note')} disabled={saving} />
     </div>

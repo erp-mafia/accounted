@@ -18,6 +18,11 @@ import { SettingsLoadingSkeleton } from '@/components/settings/SettingsLoadingSk
 import { SettingsSectionHeader, SettingsViewerScope } from '@/components/settings/SettingsRows'
 import { ShareCapitalForm } from '@/components/settings/ShareCapitalForm'
 import { useSettings } from '@/components/settings/useSettings'
+import {
+  findRegisteredOfficeRegisterWarning,
+  sameRegisteredOffice,
+  type RegisteredOfficeRegisterWarning,
+} from '@/lib/company/registered-office-warning'
 import { WRONG_COMPANY_HASH } from '@/lib/company/wrong-company-route'
 import type { CompanySettings } from '@/types'
 
@@ -36,6 +41,10 @@ export function CompanySettingsContent() {
   // is the owner's alone (CompanyDangerZone renders nothing for anyone else),
   // and a sandbox has no "Lägg till företag" to continue to.
   const canReplaceCompany = role === 'owner' && !isSandbox
+  // The save's answer when the säte it stored is another one than the
+  // register's. Kept while that säte is the stored one, so the note under the
+  // field outlives the next save of another field and goes with the säte.
+  const [officeWarning, setOfficeWarning] = useState<RegisteredOfficeRegisterWarning | null>(null)
 
   // Members moved to their own section (2026-09-24): old links to
   // /settings/company#members land there instead.
@@ -99,8 +108,10 @@ export function CompanySettingsContent() {
     }
     return {
       updates,
-      onSuccess: (data: Record<string, unknown>) => {
+      onSuccess: (data: Record<string, unknown>, response: Record<string, unknown>) => {
         updateSettings(data as Partial<CompanySettings>)
+        const warning = findRegisteredOfficeRegisterWarning(response.warnings)
+        if (warning) setOfficeWarning(warning)
         // Refresh server components so the company switcher and DashboardNav
         // pick up the new company_name (rendered from server in the dashboard layout).
         if ('company_name' in updates) {
@@ -132,6 +143,11 @@ export function CompanySettingsContent() {
           settings={settings}
           companyOrgNumber={company?.org_number ?? null}
           onWrongCompany={canReplaceCompany ? () => setDeleteDoor('wrong_company') : undefined}
+          registeredOfficeInRegister={
+            officeWarning && sameRegisteredOffice(officeWarning.registered_office, settings.registered_office)
+              ? officeWarning.register_registered_office
+              : null
+          }
         />
         {settings.entity_type === 'aktiebolag' && (
           <ShareCapitalForm

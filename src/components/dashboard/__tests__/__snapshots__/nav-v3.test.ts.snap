@@ -96,6 +96,7 @@ exports[`every dashboard route belongs to an area > places each route as the cov
   "/salary": "payroll > /salary",
   "/salary/employees": "payroll > /salary/employees",
   "/salary/employees/x-id": "payroll > /salary/employees",
+  "/salary/pay-inputs": "payroll > /salary/pay-inputs",
   "/salary/runs/x-id": "payroll > /salary",
   "/salary/runs/x-id/employees/x-employeeId": "payroll > /salary",
   "/sales-orders": "sales > /sales-orders",

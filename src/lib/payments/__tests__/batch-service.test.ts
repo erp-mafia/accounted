@@ -91,6 +91,7 @@ const SWEDBANK_IDS = {
 function invoiceRow(overrides: Record<string, unknown> = {}) {
   return {
     id: 'inv-1',
+    supplier_id: 'sup-1',
     status: 'approved',
     approved_at: '2026-08-01T10:00:00Z',
     due_date: '2099-08-20',
@@ -503,6 +504,9 @@ describe('createSupplierPaymentBatch', () => {
       payee_city: 'Veddige',
       reference_type: 'invoice_number',
       reference: 'CD3014794407',
+      // The supplier the payee was worked out for: the RPC refuses the line
+      // when the invoice has moved to another supplier since.
+      supplier_id: 'sup-1',
     })
     // batch_id and company_id come from p_batch_id / p_company_id in SQL.
     expect(items[0]).not.toHaveProperty('batch_id')
@@ -586,6 +590,29 @@ describe('createSupplierPaymentBatch', () => {
       ok: false,
       code: 'amount_exceeds_remaining',
       details: [{ id: 'inv-1' }],
+    })
+  })
+
+  it('maps an invoice that moved to another supplier after the plan onto payee_changed, naming the payee it was worked out for', async () => {
+    const mock = createQueuedMockSupabase()
+    mock.enqueueMany([
+      { data: companyRow },
+      { data: settingsRow },
+      { data: [invoiceRow()] },
+      { data: [] },
+      { data: [] }, // open bank payment orders: none
+      { data: null }, // attest policy: none
+      { data: { ok: false, code: 'supplier_changed', details: [{ id: 'inv-1', supplier_id: 'sup-2' }] } },
+    ])
+
+    const result = await createSupplierPaymentBatch(mock.supabase as unknown as SupabaseClient, COMPANY_ID, USER_ID, {
+      items: [{ supplier_invoice_id: 'inv-1' }],
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      code: 'payee_changed',
+      details: [{ id: 'inv-1', supplier_name: 'Derome Bygg & Industri AB', changed: ['payee'] }],
     })
   })
 

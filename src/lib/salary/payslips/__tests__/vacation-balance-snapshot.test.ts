@@ -230,6 +230,29 @@ describe('snapshotRunVacationBalances', () => {
     ])
   })
 
+  it('reads an advance_only opening row as no cutover: every figure of the year is printed', async () => {
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: { id: RUN_ID, payment_date: '2026-11-25' } },
+      { data: [{ id: 'sre-1', employee_id: 'e1', vacation_balance: null, employee: { vacation_rule: 'procentregeln', ...fullWeek } }] },
+      {
+        data: [
+          { employee_id: 'e1', cutover_date: '2026-09-01', vacation_days_taken_this_year: 0, advance_only: true, vacation_advance_days_remaining: 5 },
+        ],
+      },
+      { data: null }, // update sre-1
+    ])
+    const ledger = ledgerRow({ entitled_days: 18, taken_days: 2, saved_days_taken: { '2025': 1 } })
+    vi.mocked(deriveOpenVacationLedgerRows).mockResolvedValue({ ok: true, rows: [ledger] })
+
+    const result = await snapshotRunVacationBalances(supabase as never, { companyId: COMPANY_ID, salaryRunId: RUN_ID })
+
+    expect(result).toEqual({ ok: true, updated: 1 })
+    const noOpening = payslipBalanceFromLedger([ledger], fullWeek, '2026-11-25')
+    expect(noOpening).toMatchObject({ paid_days_entitled: 18, paid_days_taken: 2, saved_days_taken: 1 })
+    expect(findCalls('salary_run_employees', 'update')).toEqual([[{ vacation_balance: noOpening }]])
+  })
+
   it('reports a ledger failure without writing, for the caller to log', async () => {
     const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
     enqueueMany([

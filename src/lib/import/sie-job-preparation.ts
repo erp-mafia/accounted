@@ -6,7 +6,7 @@ import { buildSIEAccountRows } from './account-sync'
 import { mappingsToMap } from './account-mapper'
 import { collectSIEDimensionUsage } from './sie-dimensions'
 import { buildSIEMigrationAdjustmentEntry, buildSIEOpeningBalanceEntry, prepareSIEVouchers, resolveAccumulatingDimensions, resultClosingMovementsOf, seriesNumberedInOrder, validateIBBalance,
-  type SIEPendingNumberGaps } from './sie-import'
+  SIE_ADJUSTED_SKIP_REASONS, sieBookedBalances, type SIEPendingNumberGaps } from './sie-import'
 import { getEffectiveObjectOpeningBalances, getEffectiveOpeningBalances, hasOpeningBalanceVoucherCandidate, parseSIEFile,
   selectObjectOpeningBalances, type ObjectOpeningBalanceSource } from './sie-parser'
 import { dimensionBagKey } from '@/lib/bookkeeping/dimension-carry'
@@ -454,7 +454,7 @@ export async function prepareSIEJob(supabase: SupabaseClient, job: SIEJob, deadl
         skipped.reason === 'single_line' ? 'singleLine' : 'empty'
       totals.skippedCounts[key]++
     }
-    const adjustment = [...totals.skippedSample,...summary.skipped.filter(s=>['unbalanced','unmapped','single_line'].includes(s.reason))]
+    const adjustment = [...totals.skippedSample,...summary.skipped.filter(s=>SIE_ADJUSTED_SKIP_REASONS.has(s.reason))]
     // The complete list remains in immutable group checkpoints. Retain only
     // boundary references needed in the generated voucher's description.
     totals.skippedSample = adjustment.length > 8 ? [adjustment[0],...adjustment.slice().sort((a,b)=>a.date.localeCompare(b.date)).slice(0,1),
@@ -478,8 +478,7 @@ export async function prepareSIEJob(supabase: SupabaseClient, job: SIEJob, deadl
   assertSIEReportingAccounts(movements.keys())
   // Use the globally resolved IB set from the sealed parse, including the
   // explicit absence of IB when a source voucher represents it instead.
-  const parsed = {...snapshot.parsed,openingBalances:job.manifest.effectiveOpeningBalances as ParsedSIEFile['openingBalances']}
-  if (!snapshot.hasCurrentYearIb) parsed.closingBalances = parsed.closingBalances.filter(b => b.yearIndex !== -1)
+  const parsed = sieBookedBalances(snapshot.parsed,job.manifest.effectiveOpeningBalances as ParsedSIEFile['openingBalances'],snapshot.hasCurrentYearIb)
   const finalEntries: SIEPreparedEntry[] = []
   // Every voucher group is prepared: sourceOrdinal is the first ordinal past them.
   const finalOrdinals = sieFinalOrdinals(sourceOrdinal)

@@ -26,7 +26,7 @@ describe('loadSuggestedMatches', () => {
       { id: 't-1', potential_invoice_id: 'inv-open' },
       { id: 't-2', potential_invoice_id: 'inv-credited' },
     ])
-    expect(out.get('t-1')).toEqual({ kind: 'customer_invoice', invoice_id: 'inv-open', invoice_number: '231', remaining_amount: 6000 })
+    expect(out.get('t-1')).toEqual({ kind: 'customer_invoice', invoice_id: 'inv-open', invoice_number: '231', customer_name: null, remaining_amount: 6000 })
     expect(out.has('t-2')).toBe(false)
   })
 
@@ -37,7 +37,24 @@ describe('loadSuggestedMatches', () => {
     const out = await loadSuggestedMatches(supabase as never, 'company-1', [
       { id: 't-1', potential_supplier_invoice_id: 'si-1', potential_journal_entry_id: 'je-1' },
     ])
-    expect(out.get('t-1')).toEqual({ kind: 'supplier_invoice', supplier_invoice_id: 'si-1', invoice_number: null, remaining_amount: null })
+    expect(out.get('t-1')).toEqual({ kind: 'supplier_invoice', supplier_invoice_id: 'si-1', invoice_number: null, supplier_name: null, remaining_amount: null })
+  })
+
+  it("names whose invoice it is, so a match on the amount alone to another party's invoice can be seen", async () => {
+    // Matched on the amount and the credit period only: the bank row names
+    // one supplier, the suggested invoice is another's.
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({
+      data: [{ id: 'si-1', supplier_invoice_number: '8100', remaining_amount: 286, status: 'approved', party: { name: 'Leverantör Två AB' } }],
+      error: null,
+    })
+    enqueue({ data: [{ id: 'inv-1', invoice_number: '231', remaining_amount: 6000, status: 'sent', party: { name: 'Kund AB' } }], error: null })
+    const out = await loadSuggestedMatches(supabase as never, 'company-1', [
+      { id: 't-1', potential_supplier_invoice_id: 'si-1' },
+      { id: 't-2', potential_invoice_id: 'inv-1' },
+    ])
+    expect(out.get('t-1')).toMatchObject({ kind: 'supplier_invoice', invoice_number: '8100', supplier_name: 'Leverantör Två AB' })
+    expect(out.get('t-2')).toMatchObject({ kind: 'customer_invoice', invoice_number: '231', customer_name: 'Kund AB' })
   })
 
   it('fails loudly on a failed read instead of dropping the suggestion', async () => {

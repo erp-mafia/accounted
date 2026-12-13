@@ -481,7 +481,7 @@ export type BankConnectionStatus = 'pending' | 'pending_selection' | 'active' | 
  * (lib/currency/riksbanken.ts), which is the wider set a rate exists for;
  * lib/currency/__tests__/currencies.test.ts pins both.
  */
-export const CURRENCIES = ['SEK', 'EUR', 'USD', 'GBP', 'NOK', 'DKK', 'CHF', 'CAD'] as const
+export const CURRENCIES = ['SEK', 'EUR', 'USD', 'GBP', 'NOK', 'DKK', 'CHF', 'CAD', 'AUD'] as const
 export type Currency = (typeof CURRENCIES)[number]
 /** Currencies that need an exchange rate to reach SEK. */
 export const FOREIGN_CURRENCIES: readonly Currency[] = CURRENCIES.filter((c) => c !== 'SEK')
@@ -834,6 +834,10 @@ export interface CompanySettings {
 
   // Editable invoice email texts. null = all defaults.
   invoice_email_texts: InvoiceEmailTexts | null
+  // The plain invoice email: only greeting, message and sign-off beside the
+  // PDF (default false). Optional in TS: absent on a row read before the
+  // column's migration, which sends the full email.
+  invoice_email_simple?: boolean
   // Fixed invoice-email recipients. null and [] both mean no fixed copies
   // (the company-email fallback ended with migration 20260914110000).
   invoice_email_cc_addresses?: string[] | null
@@ -927,8 +931,9 @@ export interface CompanySettings {
   // the employer's own view always prints both (build-payslip-data).
   salary_payslip_show_employer_cost: boolean
   salary_payslip_show_breakdown: boolean
-  // Regionalt stöd (migration 20261026110000): employees work at a fast
-  // driftställe in a stödområde (lag 2001:1170). Snapshotted into each run's
+  // Regionalt stöd (migration 20261026110000): the company has a fast
+  // driftställe in a stödområde (lag 2001:1170); employees.regional_support
+  // says who works there. Both are snapshotted into each run's
   // calculation_params at :calculate (lib/salary/regional-support.ts).
   salary_regional_support: boolean
   // The company's tjänsteställe for the arbetsgivardeklaration (migration
@@ -941,6 +946,11 @@ export interface CompanySettings {
   // reads absence and worked days from. 'previous_month' is the common
   // Swedish setup (innevarande månads lön, föregående månads avvikelser).
   salary_deviation_period: 'same_month' | 'previous_month'
+  // The month's draft salary run created by itself (migration
+  // 20261213201000, lib/salary/auto-run.ts): days before salary_pay_day, and
+  // the person it is created as. Null: off; absent until the migration ran.
+  salary_auto_run_days_before?: number | null
+  salary_auto_run_by?: string | null
   // Semesterår basis (migration 20260713122000): 'statutory_apr_mar'
   // (Semesterlagen 3 §, a new company's default since 20261124191700) or
   // 'calendar' (Jan to Dec, under a kollektivavtal). Cannot change while
@@ -5636,6 +5646,13 @@ export interface Employee {
   workplace_city?: string | null
   workplace_several?: boolean
   arbetsstallenummer?: number | null
+  /**
+   * Regionalt stöd: works at a fast driftställe in a stödområde
+   * (lib/salary/regional-support.ts, migration 20261213114634). Counts only
+   * while company_settings.salary_regional_support is on. Absent before the
+   * migration.
+   */
+  regional_support?: boolean
   employment_type: EmploymentType
   // Which BAS wage series the employee books on (employment_type 'employee'
   // only): arbetare 70xx, tjänstemän 72xx. lib/salary/account-mapping.ts.

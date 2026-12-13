@@ -68,7 +68,8 @@ export const ROW_CHECKBOX_HIT_AREA_CLASS = 'relative after:absolute after:-inset
 const DENSE_HIT_AREA_CLASS = 'after:-inset-y-1 pointer-coarse:after:-inset-y-1'
 
 type RowSelectCheckboxProps = Omit<ComponentPropsWithoutRef<typeof Checkbox>, 'checked'> & {
-  checked: boolean
+  /** 'indeterminate' on a row that stands for several, some of them selected. */
+  checked: boolean | 'indeterminate'
   /** Solid while unchecked too, e.g. once any row in the list is selected. */
   revealed?: boolean
   /** The list renders compact rows. */

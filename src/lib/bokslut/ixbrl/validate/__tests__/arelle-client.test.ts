@@ -63,4 +63,43 @@ describe('validateIxbrlWithArelle', () => {
       { code: 'xbrl.5.2.5.2', severity: 'error', message: 'Invalid fact' },
     ])
   })
+
+  async function read(answer: unknown) {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(answer))))
+    return validateIxbrlWithArelle('<html />', { url: 'https://validator.example/validate' })
+  }
+
+  const warning = { code: 'w', severity: 'warning', message: 'A remark' }
+  const error = { code: 'e', severity: 'error', message: 'A fault' }
+
+  it.each([
+    ['ok: true and nothing to remark on', { ok: true, issues: [] }, 'passed'],
+    ['ok: true with warnings', { ok: true, issues: [warning] }, 'warnings'],
+    ['ok: true with an error among its issues', { ok: true, issues: [warning, error] }, 'failed'],
+    ['ok: false without a reason', { ok: false }, 'failed'],
+  ])('reads %s as a verdict', async (_case, answer, status) => {
+    expect((await read(answer)).status).toBe(status)
+  })
+
+  it.each([
+    ['an empty object', {}],
+    ['another service', { status: 'ok' }],
+    ['a list of issues with no ok', { validator_version: 'arelle 2.48.0', issues: [] }],
+    ['warnings with no ok', { issues: [warning] }],
+    ['ok as text', { ok: 'true', issues: [] }],
+    ['ok: null', { ok: null, issues: [] }],
+    [
+      "the validator's check of itself",
+      { status: 'ok', validator_version: 'arelle 2.48.0', issues: [{ ...error, code: 'NOT-A-VERDICT' }] },
+    ],
+    ['null', null],
+    ['a list', []],
+    ['a text', 'ok'],
+  ])('reads a 200 that is no verdict (%s) as unavailable, never as a pass', async (_case, answer) => {
+    expect(await read(answer)).toEqual({
+      status: 'unavailable',
+      validator_version: null,
+      issues: [{ code: 'ARELLE-NO-VERDICT', severity: 'error', message: expect.any(String) }],
+    })
+  })
 })

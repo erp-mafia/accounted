@@ -124,7 +124,7 @@ export type InvoicePayeeFormField =
 /**
  * SEK: the ways a Swedish payer pays (bankgiro, plusgiro, Swish, or the
  * bank account). Any other currency: the account's IBAN and BIC, and for a
- * currency whose banks use no IBAN (USD, GBP) the routing code and account
+ * currency whose banks use no IBAN (USD, GBP, AUD) the routing code and account
  * number too. The same fields, labels and rules as the settings page.
  */
 export function invoicePayeeFormFields(currency: Currency): InvoicePayeeFormField[] {
@@ -143,7 +143,7 @@ export interface PayeeFieldProblem {
  * The payee field rules of the settings page (the same as
  * InvoicePaymentAccountSchema, so a form refuses what the route would):
  * each typed field in its format, and an account in a currency other than
- * SEK carries an IBAN, or for USD and GBP a routing code, account number
+ * SEK carries an IBAN, or for USD, GBP and AUD a routing code, account number
  * and BIC. `currency` is the currency the details are for.
  */
 export function payeeFieldProblem(

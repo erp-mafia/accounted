@@ -48,6 +48,27 @@ describe('viewableUnderlag', () => {
     expect(viewableUnderlag(files).map((u) => u.id)).toEqual(['doc-x'])
   })
 
+  it('shows a document picked from the inbox after the uploads, with the type the inbox knew', () => {
+    const picked = {
+      inbox_item_id: 'inbox-1',
+      document_id: 'doc-inbox',
+      file_name: 'kvitto.jpg',
+      mime_type: 'image/jpeg',
+      file_size_bytes: 2048,
+      source: 'email',
+      created_at: '2026-12-01T10:00:00Z',
+      supplier_name: 'Leverantör AB',
+      amount: 100,
+      currency: 'SEK',
+      invoice_date: '2026-12-01',
+    }
+    expect(viewableUnderlag([file('a', 'uploaded', { id: 'doc-a' })], [picked])).toEqual([
+      { id: 'doc-a', fileName: 'a.pdf', mime: 'application/pdf' },
+      { id: 'doc-inbox', fileName: 'kvitto.jpg', mime: 'image/jpeg' },
+    ])
+    expect(viewableUnderlag([], [picked]).map((u) => u.id)).toEqual(['doc-inbox'])
+  })
+
   it('is empty with nothing uploaded yet', () => {
     expect(viewableUnderlag([])).toEqual([])
     expect(viewableUnderlag([file('a', 'uploading')])).toEqual([])

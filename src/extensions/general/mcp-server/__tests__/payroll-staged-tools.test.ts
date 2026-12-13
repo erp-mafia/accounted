@@ -16,6 +16,7 @@ vi.mock('@/lib/salary/semesterberedning', () => ({
 }))
 
 import { tools } from '../server'
+import { findUnknownArgKeys } from '../arg-guard'
 import { decryptPersonnummer } from '@/lib/salary/personnummer'
 
 const updatePayslipLine = tools.find((t) => t.name === 'gnubok_update_payslip_line')!
@@ -768,6 +769,8 @@ describe('gnubok_book_salary_run', () => {
 
   it('the calculation of a run in review names the same way out', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
+    // The calculation reads the roster first, then the run.
+    enqueue({ data: [] })
     enqueue({ data: RUN_ROW })
 
     const refused = (await calculateSalaryRun
@@ -921,6 +924,22 @@ describe('gnubok_create_employee', () => {
     expect(JSON.stringify(inserted.params)).not.toContain(SAMPLE_PERSONNUMMER)
     expect(JSON.stringify(inserted.preview_data)).not.toContain(SAMPLE_PERSONNUMMER)
     expect(inserted.title).not.toContain(SAMPLE_PERSONNUMMER)
+  })
+
+  it.each([true, undefined])('shows the approver the stödområde tick when it is set (%s)', async (regional_support) => {
+    const supabaseMock = makeCapturingSupabase({
+      company_settings: { data: { entity_type: 'ab' } },
+      fiscal_periods: { data: null },
+      pending_operations: { data: { id: 'op-regional' }, error: null },
+    })
+
+    const result = (await createEmployee.execute(
+      { ...validArgs, regional_support }, 'company-1', 'user-1', supabaseMock as never, { type: 'mcp_oauth' },
+    )) as { preview: Record<string, unknown> }
+
+    expect(result.preview.regional_support).toBe(regional_support)
+    const inserted = supabaseMock.inserts.pending_operations?.[0] as { params: Record<string, unknown> }
+    expect(inserted.params.regional_support).toBe(regional_support)
   })
 
   it('stages default_dimensions on the employee (free-text passthrough while dims are off)', async () => {
@@ -1113,6 +1132,31 @@ describe('gnubok_create_employee', () => {
     expect(dropped).toEqual([])
     // A new employee is active: the flag is an update-only key.
     expect(advertised).not.toContain('is_active')
+  })
+
+  it('takes every field the create writes (door parity, the other way)', async () => {
+    // A column the app and v1 write and this tool does not know is refused as
+    // an unknown parameter before execute() runs, so an agent has no way to
+    // set what gnubok_get_employee shows it.
+    const { EMPLOYEE_CREATE_COLUMNS } = await import('@/lib/salary/employee-commands')
+    const args = Object.fromEntries([...EMPLOYEE_CREATE_COLUMNS].map((field) => [field, null]))
+    expect(findUnknownArgKeys(createEmployee.inputSchema, args, createEmployee.undeclaredArgs)).toEqual([])
+  })
+
+  it('stages the collective agreement rates of sammalöneregeln', async () => {
+    const supabaseMock = makeCapturingSupabase({
+      company_settings: { data: { entity_type: 'aktiebolag' } },
+      fiscal_periods: { data: null },
+      pending_operations: { data: { id: 'op-cba-rates' }, error: null },
+    })
+
+    const args = { ...validArgs, vacation_rule: 'sammaloneregeln', semestertillagg_rate: 0.008, vacation_pay_rate: 0.128 }
+    // The dispatcher's guard runs before execute(), which alone never saw it.
+    expect(findUnknownArgKeys(createEmployee.inputSchema, args, createEmployee.undeclaredArgs)).toEqual([])
+    await createEmployee.execute(args, 'company-1', 'user-1', supabaseMock as never, { type: 'user' })
+
+    const inserted = supabaseMock.inserts.pending_operations?.[0] as { params: Record<string, unknown> }
+    expect(inserted.params).toMatchObject({ semestertillagg_rate: 0.008, vacation_pay_rate: 0.128 })
   })
 })
 
@@ -1401,6 +1445,46 @@ describe('gnubok_update_employee', () => {
     }
     expect(dropped).toEqual([])
     expect(mismatches).toEqual([])
+  })
+
+  it('takes every field the update writes (door parity, the other way)', async () => {
+    const { EMPLOYEE_UPDATE_COLUMNS } = await import('@/lib/salary/employee-commands')
+    const args = Object.fromEntries([...EMPLOYEE_UPDATE_COLUMNS].map((field) => [field, null]))
+    expect(findUnknownArgKeys(updateEmployee.inputSchema, args, updateEmployee.undeclaredArgs)).toEqual([])
+  })
+
+  it('stages a workplace address as the schema trims it, so the database check passes at approval', async () => {
+    const supabaseMock = makeCapturingSupabase({
+      employees: { data: EXISTING },
+      fiscal_periods: { data: null },
+      company_settings: { data: null },
+      pending_operations: { data: { id: 'op-workplace' }, error: null },
+    })
+
+    const args = { employee_id: 'emp-1', workplace_street: ' Storgatan 1 ', workplace_city: 'Lund ' }
+    expect(findUnknownArgKeys(updateEmployee.inputSchema, args, updateEmployee.undeclaredArgs)).toEqual([])
+    await updateEmployee.execute(args, 'company-1', 'user-1', supabaseMock as never, { type: 'user' })
+
+    const inserted = supabaseMock.inserts.pending_operations?.[0] as { params: { patch: Record<string, unknown> } }
+    expect(inserted.params.patch).toEqual({ workplace_street: 'Storgatan 1', workplace_city: 'Lund' })
+  })
+
+  it('stages the collective agreement semestertillägg with a from/to preview', async () => {
+    const supabaseMock = makeCapturingSupabase({
+      employees: { data: { ...EXISTING, vacation_rule: 'sammaloneregeln', semestertillagg_rate: 0.0043 } },
+      fiscal_periods: { data: null },
+      company_settings: { data: null },
+      pending_operations: { data: { id: 'op-semestertillagg' }, error: null },
+    })
+
+    const args = { employee_id: 'emp-1', semestertillagg_rate: 0.008 }
+    expect(findUnknownArgKeys(updateEmployee.inputSchema, args, updateEmployee.undeclaredArgs)).toEqual([])
+    const result = (await updateEmployee.execute(
+      args, 'company-1', 'user-1', supabaseMock as never, { type: 'user' },
+    )) as { staged: boolean; preview: { changes: Array<{ field: string; from: unknown; to: unknown }> } }
+
+    expect(result.staged).toBe(true)
+    expect(result.preview.changes).toContainEqual({ field: 'semestertillagg_rate', from: 0.0043, to: 0.008 })
   })
 
   // Semesterlagen 16 § andra stycket 3-4 (#31): the executor's rule in dry

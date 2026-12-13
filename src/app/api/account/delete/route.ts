@@ -1,5 +1,5 @@
 import { createServiceClient } from '@/lib/supabase/server'
-import { NextResponse } from 'next/server'
+import { NextResponse, after } from 'next/server'
 import { z } from 'zod'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { validateBody } from '@/lib/api/validate'
@@ -7,6 +7,7 @@ import { eventBus } from '@/lib/events'
 import { createLogger } from '@/lib/logger'
 import { getMailSearchService, type PreparedGrantRevocation } from '@/lib/mail-search/service'
 import { deletePostHogPerson } from '@/lib/analytics/delete-person'
+import { prepareConsentEnds } from '@/lib/bank-feed/service'
 
 const log = createLogger('api/account/delete')
 
@@ -62,6 +63,16 @@ export async function POST(request: Request) {
     log.error('could not read mailbox grants before erasure', { userId: user.id, err })
   }
 
+  // The same for the bank consents the person gave: the RPC removes the
+  // connections and the numbers the consents were created with, and ends
+  // nothing at the banks.
+  let endBankConsents: (() => Promise<void>) | null = null
+  try {
+    endBankConsents = await prepareConsentEnds(user.id, log)
+  } catch (err) {
+    log.error('could not read bank consents before erasure', { userId: user.id, err })
+  }
+
   // Anonymize in the DB. Runs as SECURITY DEFINER and checks auth.uid()
   // internally, so we don't need service role here.
   const { error: rpcError } = await supabase.rpc('anonymize_user_account', {
@@ -108,6 +119,12 @@ export async function POST(request: Request) {
     } catch (err) {
       log.error('mailbox grants not revoked after erasure', { userId: user.id, err })
     }
+  }
+
+  // After the answer: each is a call to a bank.
+  if (endBankConsents) {
+    const end = endBankConsents
+    after(() => end().catch((err) => log.error('bank consents not ended after erasure', { userId: user.id, err })))
   }
 
   // The person's analytics at PostHog (profile, events, session recordings).

@@ -48,7 +48,7 @@ import {
   type UpdateEmployeeRecurringLineSchema,
 } from '@/lib/api/schemas'
 import { ACCOUNT_NUMBER_MESSAGE, ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
-import { invalidateRunCalculation } from '@/lib/salary/invalidate-calculation'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { RUN_COMPUTED_TAX_ACCOUNT_MESSAGE, isRunComputedTaxAccount } from '@/lib/salary/line-account-override'
 import { roundOre } from '@/lib/money'
 import {
@@ -365,6 +365,7 @@ export async function createEmployeeRecurringLine(
     .single()
 
   if (error) return mapWriteError(error)
+  await invalidateRunCalculationAgain(supabase, args.companyId, { employeeId: args.employeeId })
   return { ok: true, data: data as unknown as EmployeeRecurringLineRow }
 }
 
@@ -495,6 +496,7 @@ export async function updateEmployeeRecurringLine(
     return mapWriteError(error)
   }
   if (!data) return lineNotFound(args.lineId)
+  await invalidateRunCalculationAgain(supabase, args.companyId, { employeeId: args.employeeId })
 
   return { ok: true, data: data as unknown as EmployeeRecurringLineRow }
 }
@@ -566,9 +568,11 @@ export async function deleteEmployeeRecurringLine(
       .eq('company_id', args.companyId)
 
     if (deactivateError) return dbFailure(deactivateError)
+    await invalidateRunCalculationAgain(supabase, args.companyId, { employeeId: args.employeeId })
     return { ok: true, data: { id: args.lineId, deleted: false, deactivated: true } }
   }
 
   if (!deleted) return lineNotFound(args.lineId)
+  await invalidateRunCalculationAgain(supabase, args.companyId, { employeeId: args.employeeId })
   return { ok: true, data: { id: args.lineId, deleted: true } }
 }

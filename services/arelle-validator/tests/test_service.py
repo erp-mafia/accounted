@@ -8,7 +8,7 @@ import json
 import unittest
 from unittest import mock
 
-from arelle_validator import core, selftest, service
+from arelle_validator import SERVICE_VERSION, core, selftest, service
 
 TOKEN = "test-token"
 ENV = {service.TOKEN_VARIABLE: TOKEN}
@@ -177,10 +177,10 @@ class Verdicts(unittest.TestCase):
 
 def read_as_the_application_does(status, answer):
     """arelle-client.ts, in short: what the application makes of an answer."""
-    if not 200 <= status <= 299:
+    if not 200 <= status <= 299 or not isinstance(answer.get("ok"), bool):
         return "unavailable"
     issues = answer.get("issues") or []
-    if answer.get("ok") is False or any(issue.get("severity") not in ("warning", "info") for issue in issues):
+    if not answer["ok"] or any(issue.get("severity") not in ("warning", "info") for issue in issues):
         return "failed"
     return "warnings" if issues else "passed"
 
@@ -208,13 +208,13 @@ class OnlyAValidationIsAVerdict(unittest.TestCase):
                     validate=as_each_sample_must,
                 )
             self.assertEqual(status, 200, target)
-            self.assertEqual(read_as_the_application_does(status, answer), "failed", target)
+            self.assertEqual(read_as_the_application_does(status, answer), "unavailable", target)
             self.assertEqual([issue["code"] for issue in answer["issues"]], ["NOT-A-VERDICT"], target)
 
     def test_the_reading_used_here_is_the_applications(self):
         self.assertEqual(read_as_the_application_does(200, PASSED.as_json()), "passed")
         self.assertEqual(read_as_the_application_does(200, FAILED.as_json()), "failed")
-        self.assertEqual(read_as_the_application_does(200, {"status": "ok"}), "passed")
+        self.assertEqual(read_as_the_application_does(200, {"status": "ok"}), "unavailable")
         self.assertEqual(read_as_the_application_does(503, {"error": "ARELLE-TIMEOUT"}), "unavailable")
 
 
@@ -253,12 +253,20 @@ class Health(unittest.TestCase):
                 "bad-concept": "failed",
                 "wrong-sum": "failed",
                 "duplicate-mismatch": "failed",
+                "audit-report-not-inline": "failed",
+                "audit-report-zip-record": "failed",
+                "audit-report-rss-root": "failed",
+                "audit-report-other-target": "failed",
+                "audit-report-utf7-target": "failed",
                 "k3-good": "passed",
                 "k3-wrong-period-type": "failed",
                 "audit-report-good": "passed",
                 "audit-report-bad-concept": "failed",
             },
         )
+        # The rule this instance runs, which the application's alarm job holds it to.
+        self.assertEqual(answer["validator_version"], core.validator_version())
+        self.assertIn(f"service {SERVICE_VERSION}", answer["validator_version"])
 
     def test_the_instance_check_catches_a_k3_package_that_does_not_load(self):
         """The K2 samples never reach the K3 package: without the K3 pair this instance would pass."""
@@ -311,6 +319,13 @@ class Health(unittest.TestCase):
         )
         for constant in selftest.RULE_OF.values():
             self.assertTrue(hasattr(core, constant), constant)
+
+    def test_the_instance_check_has_a_copy_for_each_refusal(self):
+        samples = selftest.samples()
+        self.assertEqual(sorted(selftest.REFUSED_AS.values()), sorted(code for code, _, _ in core.REFUSED_BEFORE_ARELLE))
+        for name in selftest.REFUSED_AS:
+            self.assertIs(samples[name][1], False, name)
+            self.assertIn(name, selftest.INSTANCE_CHECK)
 
     def test_the_instance_check_has_a_pair_for_each_other_taxonomy(self):
         samples = selftest.samples()

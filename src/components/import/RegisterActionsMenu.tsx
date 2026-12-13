@@ -22,13 +22,20 @@ import { registerImportHref, type RegisterImportEntity } from '@/lib/import/regi
 
 /**
  * The ⋯ beside "Ny ..." in a register list page's top bar (Kunder,
- * Leverantörer, Artiklar): Importera opens the CSV/Excel wizard on the
+ * Leverantörer, Artiklar, Anställda): Importera opens the CSV/Excel wizard on the
  * import page with this register already selected, and the register exports
  * as Excel or CSV. Import and export are occasional, so they sit behind one
  * icon instead of two outline buttons beside the primary. Viewers see
  * Importera locked, like every other write action; export stays open.
  */
-export function RegisterActionsMenu({ entity }: { entity: RegisterImportEntity }) {
+export function RegisterActionsMenu({
+  entity,
+  withExport = true,
+}: {
+  entity: RegisterImportEntity
+  /** False where the register has no export (Anställda: an export would carry personnummer). */
+  withExport?: boolean
+}) {
   const t = useTranslations('import')
   const tCommon = useTranslations('common')
   const { canWrite } = useCanWrite()
@@ -56,15 +63,19 @@ export function RegisterActionsMenu({ entity }: { entity: RegisterImportEntity }
             {t('register_import_button')}
           </DropdownMenuItem>
         )}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => void download(exportHref, `${entity}.xlsx`)}>
-          <ArrowDownTrayIcon className="mr-2 h-4 w-4" />
-          {t('register_export_xlsx')}
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => void download(`${exportHref}?format=csv`, `${entity}.csv`)}>
-          <ArrowDownTrayIcon className="mr-2 h-4 w-4" />
-          {t('register_export_csv')}
-        </DropdownMenuItem>
+        {withExport && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => void download(exportHref, `${entity}.xlsx`)}>
+              <ArrowDownTrayIcon className="mr-2 h-4 w-4" />
+              {t('register_export_xlsx')}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void download(`${exportHref}?format=csv`, `${entity}.csv`)}>
+              <ArrowDownTrayIcon className="mr-2 h-4 w-4" />
+              {t('register_export_csv')}
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   )

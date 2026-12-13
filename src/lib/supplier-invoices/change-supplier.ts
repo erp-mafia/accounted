@@ -27,15 +27,21 @@
  *     also one whose text needs no correction, and the way is the one there
  *     was: credit the invoice and register its underlag again. The lines
  *     keep their texts; the amounts and accounts do not change;
- *   - the invoice row is written first, a compare-and-set on every payment
- *     fact the row carries as the checks read it; then what the row cannot
- *     show (a payment row, an approval, a payment file or bank payment) is
- *     read again, and a hit puts the old supplier back; then the verifikat,
- *     whose refused rättelse puts the old supplier back too, so the invoice
- *     and its verifikat never name two suppliers. A move back that fails or
- *     matches no row is answered as the partial change it leaves
- *     (SI_CHANGE_SUPPLIER_PARTIAL, failed_partial when staged), never as the
- *     refusal;
+ *   - the move itself is one database transaction
+ *     (change_supplier_invoice_supplier, migration 20261213153217): the
+ *     invoice row locked and compared with the row these checks read, what
+ *     the row cannot show (a payment row, an approval in the attest round, a
+ *     bank payment, an open payment file) read again under that lock, a
+ *     booked invoice's verifikat, period and lock date held, and the supplier
+ *     written together with the verifikat text the rättelse corrects. Both
+ *     commit or neither does, so the invoice and its verifikat never name two
+ *     suppliers. A write that comes later waits for the lock and then meets
+ *     the invoice on the new supplier: a payment file, a settlement, a Bokför
+ *     or a credit worked out for the old supplier is refused by its own write
+ *     (create_supplier_payment_batch, settle-supplier-payment.ts,
+ *     book-supplier-bank-match.ts, book-service.ts, credit.ts). An approval or
+ *     the bank tick names no supplier and lands on the new one: what the
+ *     person saw is not known here;
  *   - the payee check needs no write: what holds a payment back is derived
  *     from the invoice, the card and the decisions every time it is read
  *     (lib/payments/payee-alerts.ts), so the account the invoice states is
@@ -48,8 +54,10 @@
  * preview); it writes nothing.
  */
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import { isMissingRpcSignature, rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
 import { buildSupplierDescription } from '@/lib/bookkeeping/supplier-invoice-description'
-import { correctJournalEntryMetadata } from '@/lib/core/bookkeeping/journal-entry-corrections'
+import { correctJournalEntryMetadata, rattelseRpcFailure } from '@/lib/core/bookkeeping/journal-entry-corrections'
+import { createServiceClient } from '@/lib/supabase/server'
 import { readDuplicateNumberHolder } from './duplicate-lookup'
 import { loadOpenPaymentInstructions } from './lifecycle-stages'
 import { currentRound, type AttestationRecord } from './attest-policy'
@@ -90,12 +98,13 @@ interface InvoiceRow {
 }
 
 /**
- * What the move compares on the row, as the checks read it: every payment
- * fact the invoice carries (the status, which a credit sets too, the paid and
- * remaining amount, the paid date, the payment verifikat and the matched bank
- * row), the attest mark, the bank tick and the booking. A payment, credit,
- * match, attest or booking that lands after the checks changes one of them,
- * and the move then matches no row.
+ * What the move compares on the locked row, as the checks read it (the
+ * function's p_expected): every payment fact the invoice carries (the status,
+ * which a credit sets too, the paid and remaining amount, the paid date, the
+ * payment verifikat and the matched bank row), the attest mark, the bank tick
+ * and the booking. A payment, credit, match, attest or booking that lands
+ * after the checks changes one of them, and the move answers
+ * SI_CHANGE_SUPPLIER_CONFLICT.
  */
 const MOVE_GUARDS = [
   'status',
@@ -197,7 +206,8 @@ async function approvalRefusal(ctx: OperationContext, invoiceId: string): Promis
 /**
  * The checks that need reads: a payment row, an approval in the attest
  * round, an open payment file or bank payment. Null when none applies. Asked
- * before the move and again after it: none of them is on the invoice row.
+ * here for the preview and the answer it gives; the move asks them again
+ * under the invoice's lock, since none of them is on the invoice row.
  */
 async function readRefusal(ctx: OperationContext, invoice: InvoiceRow): Promise<Failure | null> {
   const { supabase, companyId } = ctx
@@ -286,6 +296,7 @@ export async function changeSupplierInvoiceSupplier(
 
   // The text the registration verifikat gets, and whether its period takes the rättelse.
   const entryId = invoice.registration_journal_entry_id
+  let entryText: string | null = null
   let newText: string | null = null
   if (entryId) {
     const { data: entry, error: entryError } = await supabase
@@ -296,7 +307,8 @@ export async function changeSupplierInvoiceSupplier(
       .maybeSingle()
     if (entryError) return { ok: false, code: 'UNKNOWN_ERROR', error: entryError }
     if (!entry) return { ok: false, code: 'JOURNAL_ENTRY_NOT_FOUND', details: { journal_entry_id: entryId } }
-    newText = verifikatTextWithSupplier((entry.description as string | null) ?? '', invoice, from.name, to.name)
+    entryText = (entry.description as string | null) ?? null
+    newText = verifikatTextWithSupplier(entryText ?? '', invoice, from.name, to.name)
     // The period decides for every booked invoice, also one whose text needs
     // no correction (two cards with one name, a text that names no
     // supplier): the rättelse's own rules, asked with no change to make
@@ -326,106 +338,92 @@ export async function changeSupplierInvoiceSupplier(
     }
   }
 
-  // The checks read a row a moment ago: the write holds only while the
-  // invoice is still exactly that (no payment, credit, match, attest, tick or
-  // booking since).
-  let guarded = supabase
-    .from('supplier_invoices')
-    .update({ supplier_id: to.id })
-    .eq('id', invoice.id)
-    .eq('company_id', companyId)
-    .eq('supplier_id', invoice.supplier_id)
-  for (const column of MOVE_GUARDS) {
-    const value = invoice[column]
-    guarded = value === null || value === undefined ? guarded.is(column, null) : guarded.eq(column, value)
+  // One transaction from here: the invoice locked and still the row the
+  // checks above read (the supplier and every guard column), what the row
+  // cannot show read again under that lock, a booked invoice's verifikat,
+  // period and lock date held, and the supplier written with the verifikat
+  // text, the rättelse's own rules deciding. The function is the service
+  // role's only, whichever door called: this person was authenticated by it,
+  // and the function asks again that they keep the books in the company.
+  const { data, error } = await rpcWithActor(createServiceClient(), 'change_supplier_invoice_supplier', {
+    p_company_id: companyId,
+    p_supplier_invoice_id: invoice.id,
+    p_user_id: ctx.userId,
+    p_from_supplier_id: invoice.supplier_id,
+    p_to_supplier_id: to.id,
+    p_expected: {
+      ...Object.fromEntries(MOVE_GUARDS.map((column) => [column, invoice[column] ?? null])),
+      // The two kinds the checks compared: the kind decides how the moms is booked.
+      from_supplier_type: from.supplier_type,
+      to_supplier_type: to.supplier_type,
+    },
+    p_old_description: entryId ? entryText : null,
+    p_new_description: newText,
+  })
+  if (error) return moveFailure(ctx, error, invoice.id, entryId)
+
+  const answer = data as MoveAnswer | null
+  if (!answer) {
+    log.error('supplier invoice supplier change answered nothing', undefined, { supplierInvoiceId })
+    return { ok: false, code: 'UNKNOWN_ERROR' }
   }
-  const { data: moved, error: moveError } = await guarded.select('id')
-  if (moveError) {
+  if (!answer.ok) {
     // The number is unique per supplier among live invoices: one registered on the new supplier in between.
-    if ((moveError as { code?: string }).code === '23505') {
+    if (answer.code === 'SI_CHANGE_SUPPLIER_DUPLICATE_NUMBER') {
       return {
         ok: false,
-        code: 'SI_CHANGE_SUPPLIER_DUPLICATE_NUMBER',
+        code: answer.code,
         details: { existing: await readDuplicateNumberHolder(supabase, companyId, to.id, invoice.supplier_invoice_number) },
       }
     }
-    log.error('supplier invoice supplier change failed', moveError as unknown as Error, { supplierInvoiceId })
-    return { ok: false, code: 'UNKNOWN_ERROR', error: moveError }
+    return { ok: false, code: answer.code, ...(answer.details ? { details: answer.details } : {}) }
   }
-  if (!moved || moved.length === 0) {
+  return {
+    ok: true,
+    data: {
+      supplier_invoice_id: invoice.id,
+      supplier_id: to.id,
+      previous_supplier_id: invoice.supplier_id,
+      changed: true,
+      corrected_journal_entry_id: answer.corrected_journal_entry_id ?? null,
+    },
+  }
+}
+
+/** What change_supplier_invoice_supplier answers when it does not raise. */
+type MoveAnswer =
+  | { ok: true; corrected_journal_entry_id: string | null }
+  | { ok: false; code: string; details?: Record<string, unknown> }
+
+/**
+ * The move raised: nothing of it was written, the supplier and the verifikat
+ * text included. A refused rättelse raises inside it (a closed or locked
+ * period, the lock date, a verifikat already corrected by a storno) and is
+ * answered as the rättelse answers it; a deadlock or serialization failure
+ * is the race it is; code deployed before its migration meets no function
+ * yet, and a retry once the migration is in moves the invoice.
+ */
+function moveFailure(
+  ctx: OperationContext,
+  error: { code?: string; message?: string; hint?: string | null; details?: string | null },
+  supplierInvoiceId: string,
+  entryId: string | null,
+): Failure {
+  if (error.code === '40P01' || error.code === '40001') {
     return { ok: false, code: 'SI_CHANGE_SUPPLIER_CONFLICT', details: { reason: 'race' } }
   }
-
-  // The old supplier back, answering `refusal`. A move back that fails leaves
-  // the invoice on the new supplier with its verifikat text unchanged: that
-  // is answered as it is, never as the refusal, which says nothing moved.
-  const moveBack = async (why: string, refusal: Failure): Promise<Failure> => {
-    const { data: back, error: revertError } = await supabase
-      .from('supplier_invoices')
-      .update({ supplier_id: invoice.supplier_id })
-      .eq('id', invoice.id)
-      .eq('company_id', companyId)
-      .eq('supplier_id', to.id)
-      .select('id')
-    // Put back only when the row came back: an update that matched none
-    // means another change moved the invoice on meanwhile.
-    if (!revertError && Array.isArray(back) && back.length > 0) return refusal
-    const { data: now } = await supabase
-      .from('supplier_invoices')
-      .select('supplier_id')
-      .eq('id', invoice.id)
-      .eq('company_id', companyId)
-      .maybeSingle()
-    const standsOn = (now as { supplier_id?: string } | null)?.supplier_id ?? to.id
-    log.error(
-      `supplier change: ${why}, and moving the invoice back ${revertError ? 'failed' : 'matched no row'}: it stays on another supplier than it had, its verifikat text unchanged`,
-      (revertError ?? undefined) as unknown as Error | undefined,
-      {
-        supplierInvoiceId: invoice.id,
-        journalEntryId: entryId,
-        fromSupplierId: invoice.supplier_id,
-        toSupplierId: to.id,
-        standsOnSupplierId: standsOn,
-      },
-    )
-    return {
-      ok: false,
-      code: 'SI_CHANGE_SUPPLIER_PARTIAL',
-      // The invoice moved and stays moved: a staged approval lands in
-      // failed_partial, not rejected.
-      partialPostedIds: { supplier_invoice_id: invoice.id },
-      details: {
-        supplier_invoice_id: invoice.id,
-        supplier_id: standsOn,
-        previous_supplier_id: invoice.supplier_id,
-        journal_entry_id: entryId,
-        refused: refusal.code,
-        reason: revertError ? 'move_back_failed' : 'move_back_matched_nothing',
-      },
-    }
+  // The rättelse's own refusals: its rules (P0001, PT409) and a verifikat an
+  // unfinished SIE import holds (55000), answered as the rättelse answers them.
+  if (entryId && (error.code === 'P0001' || error.code === 'PT409' || error.code === '55000')) {
+    return lockedOrRefused(rattelseRpcFailure(ctx, 'change_supplier_invoice_supplier', entryId, error))
   }
-
-  // What the row cannot show, read again now that the move has committed: a
-  // payment row, an approval in the attest round (one of two sets no
-  // approved_at), a payment file or a bank payment. Whatever committed
-  // before the move is seen here, whatever its timestamp, and each was made
-  // out to the old supplier: the invoice goes back to it.
-  const landed = await readRefusal(ctx, invoice)
-  if (landed) return moveBack('a payment, approval or payment file landed while it moved', landed)
-
-  const done: ChangeSupplierResult = {
-    supplier_invoice_id: invoice.id,
-    supplier_id: to.id,
-    previous_supplier_id: invoice.supplier_id,
-    changed: true,
-    corrected_journal_entry_id: null,
-  }
-  if (!entryId || !newText) return { ok: true, data: done }
-
-  const corrected = await correctJournalEntryMetadata(ctx, entryId, { description: newText })
-  // The verifikat still names the old supplier: so does the invoice again.
-  if (!corrected.ok) return moveBack('the rättelse was refused', lockedOrRefused(corrected))
-  return { ok: true, data: { ...done, corrected_journal_entry_id: entryId } }
+  if (error.code === '42501') return { ok: false, code: 'FORBIDDEN' }
+  ctx.log.error('supplier invoice supplier change failed', new Error(error.message ?? 'change_supplier_invoice_supplier'), {
+    supplierInvoiceId,
+    pgCode: error.code,
+  })
+  if (isMissingRpcSignature(error)) return { ok: false, code: 'TRANSIENT_ERROR' }
+  return { ok: false, code: 'UNKNOWN_ERROR', error }
 }
 
 /**

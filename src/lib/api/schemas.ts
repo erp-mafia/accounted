@@ -148,7 +148,6 @@ import {
   PERIOD_PLACEHOLDER_REQUIRES_START_MESSAGE,
 } from '@/lib/invoices/recurring-placeholders'
 import { accrualPeriodProblem } from '@/lib/invoices/recurring-accrual'
-import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
 import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-quantity'
 import { amountOnlyIssueField, amountOnlyLineIssue, AMOUNT_ONLY_LINE_MESSAGES } from '@/lib/invoices/amount-only-line'
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
@@ -4068,8 +4067,9 @@ const InvoicePaymentAccountSchema = z.object({
     .nullable()
     .optional()
     .or(z.literal('')),
-  // Foreign non-IBAN routing (USD ABA routing number, GBP sort code): digits
-  // with optional dashes, 6-9 digits after stripping (ABA = 9, sort code = 6).
+  // Foreign non-IBAN routing (USD ABA routing number, GBP sort code, AUD BSB):
+  // digits with optional dashes, 6-9 digits after stripping (ABA = 9, sort
+  // code and BSB = 6).
   bank_code: z.string()
     .transform((value) => value.replace(/\s/g, ''))
     .pipe(z.string().regex(/^\d{2,3}(-?\d{2,3}){1,2}$|^\d{6,9}$/, 'Ogiltig bankkod'))
@@ -4270,7 +4270,7 @@ const InvoicePaymentAccountsSchema = z
     for (const [currency, account] of Object.entries(accounts)) {
       if (currency === 'SEK' || !account) continue
       if (account.iban) continue
-      // Non-IBAN banking systems (US, UK): bank code + account number + BIC
+      // Non-IBAN banking systems (US, UK, Australia): bank code + account number + BIC
       // identifies the account. Requiring an IBAN there forced users to paste
       // one from another currency, which then printed on the invoice.
       const nonIban = NON_IBAN_CURRENCIES.includes(currency as Currency)
@@ -4608,6 +4608,13 @@ export const UpdateSettingsSchema = z.object({
   // all overrides. Without this entry the generic PUT would silently strip
   // the field (the schema is the de-facto column whitelist).
   invoice_email_texts: InvoiceEmailTextsSchema.nullable().optional(),
+  // The plain invoice email (lib/email/invoice-templates.ts). Default off.
+  invoice_email_simple: z
+    .boolean()
+    .optional()
+    .describe(
+      'true: the invoice email is only the greeting, message and sign-off (invoice_email_texts) and the company details line, with the invoice as a PDF: no heading, summary table or payment details, which the PDF states. An invoice with a payment link keeps its pay-online button. Applies to ordinary invoices, not credit notes, quotes, proformas or delivery notes. Default false.',
+    ),
   invoice_email_cc_addresses: invoiceEmailAddressList.nullable().optional(),
   invoice_email_bcc_addresses: invoiceEmailAddressList.nullable().optional(),
   // Reply-To for invoice mail; null falls back to the company email, then the
@@ -4720,7 +4727,8 @@ export const UpdateSettingsSchema = z.object({
   salary_payslip_show_employer_cost: z.boolean().optional(),
   salary_payslip_show_breakdown: z.boolean().optional(),
   // Regionalt stöd (migration 20261026110000, lib/salary/regional-support.ts):
-  // employees work at a fast driftställe in a stödområde. Runs calculated
+  // the company has a fast driftställe in a stödområde, and
+  // employees.regional_support says who works there. Runs calculated
   // afterwards declare FK471/FK476 and book the avdrag.
   salary_regional_support: z.boolean().optional(),
   // Calculation conventions (migration 20260919120100): partial-month
@@ -4732,6 +4740,10 @@ export const UpdateSettingsSchema = z.object({
   // Avvikelseperiod (migration 20260918120000): which month's absence and
   // worked days a new run reads. Snapshotted onto each run at creation.
   salary_deviation_period: z.enum(['same_month', 'previous_month']).optional(),
+  // The month's draft salary run created by itself this many days before
+  // salary_pay_day (migration 20261213201000, lib/salary/auto-run.ts); null
+  // turns it off. The save records who turned it on (salary_auto_run_by).
+  salary_auto_run_days_before: z.number().int().min(1).max(20).nullable().optional(),
   // Vacation year basis (payroll gap-closure 3.1): the statutory Apr 1 - Mar
   // 31 split (a new company's default) or the sammanfallande calendar year.
   // The settings route blocks changing this while open vacation-ledger rows
@@ -5124,15 +5136,12 @@ export const AccountBalancesQuerySchema = z.object({
     .string()
     .transform((s) => s.split(',').map((a) => a.trim()).filter(Boolean))
     .pipe(z.array(accountNumber).min(1).max(50)),
-  // Reject future dates: a saldo "as of tomorrow" would include unposted
-  // future entries (if any) and mislead the bookkeeper about the true
-  // pre-entry state of the ledger. Compared in Europe/Stockholm so a Swedish
-  // bookkeeper working in the 00:00-02:00 CET window (after midnight UTC has
-  // not yet passed) isn't rejected for entering their local today's date.
-  as_of: isoDate.refine(
-    (d) => d <= todayIsoStockholm(),
-    { message: 'as_of cannot be in the future' },
-  ),
+  // The voucher date, a real calendar date; one after today included. A
+  // voucher dated after today (the year-end voucher on 31 December, booked
+  // in December) books against the balance on its own date, and only posted
+  // verifikat count toward it, so the route answers that date. A date no
+  // fiscal year holds gets no balance (null), never 0.
+  as_of: saneIsoDate,
 })
 
 // ============================================================
@@ -5525,6 +5534,24 @@ export const ArticleImportExecuteSchema = z.object({
   update_duplicates: z.boolean(),
 })
 
+// One employee row of the register import (lib/import/employees). The
+// employee and its ingående saldon are checked per row by the execute route
+// with CreateEmployeeSchema and OpeningBalancesFieldsSchema, so a bad row
+// fails alone with the dialog's sentence instead of refusing the file.
+const ImportedEmployeeRowSchema = z.object({
+  row_index: z.number().int().min(1),
+  name: z.string().max(401),
+  employee: z.record(z.string(), z.unknown()),
+  // The payload keys the file states: an update writes only these.
+  stated: z.array(z.string().max(40)).max(40),
+  opening_balances: z.record(z.string(), z.unknown()).nullable(),
+})
+
+export const EmployeeImportExecuteSchema = z.object({
+  rows: z.array(ImportedEmployeeRowSchema).min(1, 'At least one row is required').max(1000),
+  update_duplicates: z.boolean(),
+})
+
 // The keys a browser-parsed article file is matched on (POST
 // /api/import/articles/match). The client sends a larger file in batches.
 export const ArticleImportMatchSchema = z.object({
@@ -5729,6 +5756,11 @@ const EmployeeSchemaBase = z.object({
   // Arbetsställenummer (AGI fält 060, from SCB): for an employer with more
   // than one arbetsställe.
   arbetsstallenummer: z.number().int('Arbetsställenumret är ett heltal').min(0).max(99999, 'Arbetsställenumret är högst 99999').optional(),
+  // Regionalt stöd (migration 20261213114634, lib/salary/regional-support.ts):
+  // the employee works at a fast driftställe in a stödområde. Counts only
+  // while the company's salary_regional_support is on. No default here: left
+  // out, the database says false.
+  regional_support: z.boolean().optional(),
 })
 
 export const CreateEmployeeSchema = EmployeeSchemaBase.superRefine((data, ctx) => {
@@ -6668,15 +6700,10 @@ const openingBalancesRefine = (
         path: ['cutover_date'],
       })
     }
+    // Whether cutover_date lies in the current or the previous year is judged
+    // in setOpeningBalancesBulk: a locked employee's stored date is kept, and
+    // a förskott edit years later re-sends it.
     const cutoverYear = Number(data.cutover_date.slice(0, 4))
-    const currentYear = stockholmYearMonth().year
-    if (cutoverYear < currentYear - 1 || cutoverYear > currentYear) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'cutover_date måste ligga i innevarande eller föregående år',
-        path: ['cutover_date'],
-      })
-    }
     if (data.ytd_tax > data.ytd_gross) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

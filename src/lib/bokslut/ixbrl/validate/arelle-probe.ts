@@ -17,13 +17,29 @@
  * is what catches a token that differs between the application and the
  * validator, which `?health=1` (no token) cannot see. What a passing check is
  * stays the validator's rule; this reads its answer.
+ *
+ * The answer also names the rule the validator runs (`service N` in its
+ * validator_version). The validator is deployed by hand, apart from this
+ * application, so after a change to the rule an instance check can pass on a
+ * validator that still runs the older one. That raises the alarm too, as
+ * `outdated`, until the validator is deployed. It stops no filing: filing goes
+ * on, under the older rule.
  */
 
 /**
- * The check validates the validator's eight built-in samples one after
- * another, each Arelle run stopped at 50 s, in a function the host stops at
- * 300 s. A check that has not answered in 240 s is stuck or far slower than
- * usual, and the alarm job (maxDuration 300) still has time to record it.
+ * The rule this application expects the validator to run: SERVICE_VERSION in
+ * services/arelle-validator/arelle_validator/__init__.py, which is raised with
+ * every change to the rule (a test holds the two together). A validator that
+ * runs a newer rule passes.
+ */
+export const VALIDATOR_SERVICE_VERSION = 2
+
+/**
+ * The check validates the validator's thirteen built-in samples one after
+ * another (four are refused before Arelle runs), each Arelle run stopped at
+ * 50 s, in a function the host stops at 300 s. A check that has not answered
+ * in 240 s is stuck or far slower than usual, and the alarm job (maxDuration
+ * 300) still has time to record it.
  */
 export const ARELLE_PROBE_TIMEOUT_MS = 240_000
 
@@ -42,6 +58,8 @@ export type ArelleProbeProblem =
   | 'unavailable'
   /** Any other answer: a wrong address, a redirect, or something else answering. */
   | 'unexpected_answer'
+  /** The instance check passes, but on an older rule than VALIDATOR_SERVICE_VERSION: filing goes on, under that rule. */
+  | 'outdated'
 
 export type ArelleProbeResult =
   | { ok: true; httpStatus: number; samples: Record<string, string>; seconds: number | null }
@@ -50,16 +68,19 @@ export type ArelleProbeResult =
 /**
  * Thrown by the alarm job so its run fails: the message lands in the run
  * ledger and from there in the cron watch's mail, and the code is the one a
- * filing gets for the same outage.
+ * filing gets for the same outage. An outdated validator is no outage: it has
+ * a name and a code of its own, and its message says that filing goes on.
  */
 export class ArelleValidatorDownError extends Error {
-  readonly code = 'BOLAGSVERKET_ARELLE_UNAVAILABLE'
+  readonly code: 'BOLAGSVERKET_ARELLE_UNAVAILABLE' | 'BOLAGSVERKET_ARELLE_OUTDATED'
   readonly problem: ArelleProbeProblem
   readonly httpStatus: number | null
 
   constructor(result: Extract<ArelleProbeResult, { ok: false }>) {
     super(result.message)
-    this.name = 'ArelleValidatorDown'
+    const outdated = result.problem === 'outdated'
+    this.name = outdated ? 'ArelleValidatorOutdated' : 'ArelleValidatorDown'
+    this.code = outdated ? 'BOLAGSVERKET_ARELLE_OUTDATED' : 'BOLAGSVERKET_ARELLE_UNAVAILABLE'
     this.problem = result.problem
     this.httpStatus = result.httpStatus
   }
@@ -69,8 +90,15 @@ function clip(text: string): string {
   return text.length > DETAIL_MAX ? `${text.slice(0, DETAIL_MAX)}...` : text
 }
 
-function down(problem: ArelleProbeProblem, httpStatus: number | null, what: string): ArelleProbeResult {
-  return { ok: false, problem, httpStatus, message: `${what} ${CONSEQUENCE}` }
+function down(problem: ArelleProbeProblem, httpStatus: number | null, what: string, consequence = CONSEQUENCE): ArelleProbeResult {
+  return { ok: false, problem, httpStatus, message: `${what} ${consequence}` }
+}
+
+/** The N of `service N` in a validator_version such as "arelle 2.48.0; service 2". */
+function serviceVersion(validatorVersion: unknown): number | null {
+  if (typeof validatorVersion !== 'string') return null
+  const match = /(?:^|; )service (\d+)(?:;|$)/.exec(validatorVersion)
+  return match ? Number(match[1]) : null
 }
 
 /** What a refusal's body says, in the validator's own codes: never a document, only codes and counts. */
@@ -95,7 +123,9 @@ function unreachableReason(error: unknown, timeoutMs: number): string {
   return clip(`${error.message}${code}`)
 }
 
-function isInstanceCheckPass(body: unknown): body is { samples: Record<string, string>; seconds?: unknown } {
+function isInstanceCheckPass(
+  body: unknown,
+): body is { samples: Record<string, string>; seconds?: unknown; validator_version?: unknown } {
   if (typeof body !== 'object' || body === null) return false
   const fields = body as Record<string, unknown>
   return (
@@ -166,6 +196,15 @@ export async function probeArelleValidator(options: {
   }
 
   if (status === 200 && isInstanceCheckPass(body)) {
+    const service = serviceVersion(body.validator_version)
+    if (service === null || service < VALIDATOR_SERVICE_VERSION) {
+      return down(
+        'outdated',
+        status,
+        `Arelle validator runs an older rule: its instance check passes, on ${service === null ? 'a validator that names no rule' : `service ${service}`}, and this application expects service ${VALIDATOR_SERVICE_VERSION}. Deploy the validator from a clean checkout of main (services/arelle-validator/README.md, Deploy).`,
+        'Filing goes on meanwhile, under the older rule.',
+      )
+    }
     return { ok: true, httpStatus: status, samples: body.samples, seconds: typeof body.seconds === 'number' ? body.seconds : null }
   }
   if (status === 401) {

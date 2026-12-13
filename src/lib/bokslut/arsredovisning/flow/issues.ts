@@ -205,6 +205,11 @@ export function inFlowTerms(issue: AnnualReportComplianceIssue): AnnualReportCom
 /** Codes whose step is not the one their section names. */
 const STEP_BY_CODE: Readonly<Record<string, AnnualReportFlowStepKey>> = {
   'AR-BALANCE-MISMATCH': 'balance_sheet',
+  // Stated comparison figures (comparison-figures.ts): the resultaträkning
+  // shows the column first, and the balance sheet holds what does not balance.
+  'AR-COMPARISON-STATED': 'income_statement',
+  'AR-COMPARISON-RESULT-MISMATCH': 'income_statement',
+  'AR-COMPARISON-UNBALANCED': 'balance_sheet',
   'AR-IXBRL-STATEMENT-MISMATCH': 'balance_sheet',
   'AR-K3-CASHFLOW-REQUIRED': 'balance_sheet',
   'AR-K3-CASHFLOW-CONFIRMATION-MISSING': 'balance_sheet',

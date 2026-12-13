@@ -9,6 +9,7 @@ import type {
   AnnualReportValidationResult,
   AnnualReportVersionSummary,
 } from '@/lib/bokslut/arsredovisning/compliance-types'
+import type { ComparisonFiguresState } from '@/lib/bokslut/arsredovisning/comparison-figures'
 import type { FlowStepIssues } from '@/lib/bokslut/arsredovisning/flow/issues'
 import type { FlowStepState, FlowTaxFacts } from '@/lib/bokslut/arsredovisning/flow/state'
 import type { AnnualReportFlowStepKey, ApprovableStepKey } from '@/lib/bokslut/arsredovisning/flow/steps'
@@ -22,6 +23,8 @@ export interface FlowCompliance {
   eligibility: AnnualReportEligibilityResult
   validation: AnnualReportValidationResult
   capabilities: AnnualReportCapabilities
+  /** K2: the comparison column post by post (comparison-figures.ts); null when none can be stated. */
+  comparison_figures?: ComparisonFiguresState | null
 }
 
 /**

@@ -211,7 +211,8 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
           ).map((f) => ({
             value: f,
             label: filterLabel[f],
-            count: counts[f],
+            // Not known until the rows are read: a 0 then would be a claim.
+            count: loading || failed ? undefined : counts[f],
           }))}
         />
       </div>
