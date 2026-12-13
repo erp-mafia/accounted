@@ -9122,15 +9122,17 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     },
     retryable: false,
   },
-  // A pay input a payslip line on a run past draft still names: the run moved
-  // on between the lock check and the delete.
+  // A pay input a payslip line on a run past draft still names: a corrected
+  // run, whose line stays as it was paid while its correction reads the row
+  // (refused before anything is written, dry run included), or a run that
+  // moved on between the lock check and the delete.
   PAY_INPUT_IN_USE: {
     httpStatus: 409,
     message_sv: 'Raden i löneunderlaget används av en lönekörning som har gått vidare och kan inte tas bort.',
     message_en: 'The pay input is used by a salary run that has moved on, and cannot be deleted.',
     remediation: {
       description:
-        'A run in review, approved, paid or booked read the row. Revert the run to draft to change it, or settle a difference on the next run.',
+        'A run in review, approved, paid, booked or corrected has a payslip line made from the row (details.salary_pay_input_ids). Revert a run in review or approved to draft to change it. A corrected run keeps the line it paid: while its correction is a draft, send the row again with what is owed now, which the correction pays. Otherwise settle a difference on the next run.',
     },
     retryable: false,
   },

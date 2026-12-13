@@ -106,6 +106,7 @@ beforeEach(() => {
         : [],
     },
   }))
+  svc.deletePayInputs.mockResolvedValue({ ok: true, data: { deleted_count: 0 } })
   svc.createSalaryPayType.mockResolvedValue({ ok: true, created: true, data: { pay_type: { id: NEW_TYPE, code: 'BON' } } })
 })
 
@@ -152,6 +153,27 @@ describe('previewPayImport', () => {
       code: 'SALARY_REGISTER_DATES_LOCKED_BY_RUN',
       details: { salary_run_id: 'r', employee_id: OMAR },
     })
+  })
+
+  it("asks the removal's dry run when the file has no pay input left to price, and answers its refusal", async () => {
+    const refusal = { ok: false, code: 'PAY_INPUT_IN_USE', details: { salary_pay_input_ids: ['in-1'] } }
+    svc.deletePayInputs.mockResolvedValue(refusal)
+    const { client } = fakeSupabase({ employees: EMPLOYEES })
+    // Hours only: the sender's earlier rows on these dates go.
+    const hoursOnly = await previewPayImport(client, { companyId: COMPANY_ID, text: 'Anstnr;Datum;Kod;Antal\n117;2026-11-14;ARB;8\n' })
+    // A bonus on a pay type still to be created: the replace takes every earlier row on these dates.
+    const newTypeOnly = await previewPayImport(client, {
+      companyId: COMPANY_ID,
+      text: 'Anstnr;Datum;Kod;Antal;Belopp\n107;2026-11-20;410;;1500\n',
+      decisions: DECISIONS,
+    })
+    for (const result of [hoursOnly, newTypeOnly]) {
+      if (!result.ok) throw new Error(result.code)
+      expect(result.data.refusal).toEqual(refusal)
+    }
+    expect(svc.deletePayInputs).toHaveBeenCalledWith(client, { companyId: COMPANY_ID, source: 'csv', from: '2026-11-14', to: '2026-11-14', dryRun: true })
+    expect(svc.deletePayInputs).toHaveBeenCalledWith(client, { companyId: COMPANY_ID, source: 'csv', from: '2026-11-20', to: '2026-11-20', dryRun: true })
+    expect(svc.upsertPayInputs).not.toHaveBeenCalled()
   })
 
   it('refuses a file that would take more register calls than one import may, asking none of them', async () => {
@@ -264,6 +286,18 @@ describe('commitPayImport', () => {
       code: 'PAY_IMPORT_PARTLY_WRITTEN',
       details: { cause: 'ABSENCE_HOURS_CONFLICT', written: { pay_inputs: 2, worked_days: 1, absence_days: 0 } },
     })
+  })
+
+  it("stops before any write when the removal's dry run refuses", async () => {
+    svc.deletePayInputs.mockImplementation(async (_s, args) =>
+      args.dryRun ? { ok: false, code: 'PAY_INPUT_IN_USE', details: { salary_pay_input_ids: ['in-1'] } } : { ok: true, data: { deleted_count: 1 } },
+    )
+    const { client, calls } = fakeSupabase({ employees: EMPLOYEES })
+    const result = await commitPayImport(ctx(client), { text: 'Anstnr;Datum;Kod;Antal\n117;2026-11-14;ARB;8\n' })
+    expect(result).toEqual({ ok: false, code: 'PAY_INPUT_IN_USE', details: { salary_pay_input_ids: ['in-1'] } })
+    expect(svc.deletePayInputs.mock.calls.every(([, args]) => args.dryRun)).toBe(true)
+    expect(svc.upsertWorkedDays.mock.calls.every(([, args]) => args.dryRun)).toBe(true)
+    expect(calls.filter((c) => c.op !== 'select')).toEqual([])
   })
 
   it('removes the sender\'s earlier rows in the window when the file has none left', async () => {
