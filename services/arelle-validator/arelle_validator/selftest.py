@@ -10,6 +10,11 @@ A file Arelle does not read as Inline XBRL leaves an empty log, and so does a
 faultless document. One more broken copy tells those two apart: nothing but
 --requireInlineXbrl stops it.
 
+Three more are the broken audit report in a shape Arelle checks in part or not
+at all, with nothing in its log: after a zip archive's end record, inside an rss
+element, and with its wrong fact given a target of its own. Each is refused
+before Arelle runs by its own rule (core.REFUSED_BEFORE_ARELLE) and no other.
+
 A document is checked against the taxonomy its schemaRef names, and the K2
 sample names the K2 one. So each other taxonomy a filing is checked against has
 a pair of its own: a document that must pass, and a broken copy that only that
@@ -68,6 +73,10 @@ _UPPSKJUTEN_SKATTEFORDRAN = (
 _INLINE_XBRL = 'xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"'
 # Whom the audit report is addressed to: a concept of the audit report taxonomy.
 _MOTTAGARE = '<ix:nonNumeric name="se-ar-base:Mottagare" contextRef="period0">Till bolagsstämman</ix:nonNumeric>'
+# The same fact with a concept the audit report taxonomy does not have.
+_MOTTAGARE_FINNS_INTE = _MOTTAGARE.replace("Mottagare", "MottagareFinnsInte")
+# The end record of a zip archive with nothing in it.
+_EMPTY_ZIP_END_RECORD = b"PK\x05\x06" + b"\x00" * 18
 
 
 def _swap(text: str, old: str, new: str, occurrences: int) -> bytes:
@@ -76,11 +85,21 @@ def _swap(text: str, old: str, new: str, occurrences: int) -> bytes:
     return text.replace(old, new, 1).encode("utf-8")
 
 
+def _in_another_target(text: str) -> bytes:
+    """The wrong fact given a target of its own, with ix:references for that target."""
+    start = text.index("<ix:references>")
+    references = text[start : text.index("</ix:references>", start) + len("</ix:references>")]
+    second = references.replace("<ix:references>", '<ix:references target="rev">', 1)
+    text = _swap(text, references, references + second, 1).decode("utf-8")
+    return _swap(text, _MOTTAGARE, _MOTTAGARE_FINNS_INTE.replace("<ix:nonNumeric ", '<ix:nonNumeric target="rev" ', 1), 1)
+
+
 def samples() -> dict[str, tuple[bytes, bool]]:
     """Each sample by name, with whether it must pass."""
     text = SAMPLE_PATH.read_text(encoding="utf-8")
     k3 = K3_SAMPLE_PATH.read_text(encoding="utf-8")
     audit_report = AUDIT_REPORT_SAMPLE_PATH.read_text(encoding="utf-8")
+    broken_audit_report = _swap(audit_report, _MOTTAGARE, _MOTTAGARE_FINNS_INTE, 1)
     return {
         "good": (text.encode("utf-8"), True),
         # A concept the taxonomy does not have: an ERROR.
@@ -111,15 +130,21 @@ def samples() -> dict[str, tuple[bytes, bool]]:
         ),
         "audit-report-good": (audit_report.encode("utf-8"), True),
         # A concept the audit report taxonomy does not have: an ERROR.
-        "audit-report-bad-concept": (
-            _swap(audit_report, _MOTTAGARE, _MOTTAGARE.replace("Mottagare", "MottagareFinnsInte"), 1),
-            False,
-        ),
+        "audit-report-bad-concept": (broken_audit_report, False),
         # The Inline XBRL namespace one character short: a web page to Arelle, with nothing in it to check.
         "audit-report-not-inline": (
             _swap(audit_report, _INLINE_XBRL, _INLINE_XBRL.replace("inlineXBRL", "inlineXBR"), 1),
             False,
         ),
+        # The broken audit report followed by a zip archive's end record: Arelle reads the archive.
+        "audit-report-zip-record": (broken_audit_report + _EMPTY_ZIP_END_RECORD, False),
+        # The broken audit report inside an rss element: Arelle reads an RSS feed.
+        "audit-report-rss-root": (
+            _swap(broken_audit_report.decode("utf-8"), "<html ", "<rss><html ", 1) + b"</rss>\n",
+            False,
+        ),
+        # The broken audit report's wrong fact in a target of its own: Arelle checks the default target.
+        "audit-report-other-target": (_in_another_target(audit_report), False),
     }
 
 
@@ -128,6 +153,18 @@ def samples() -> dict[str, tuple[bytes, bool]]:
 # is not Inline XBRL.
 RULE_OF = {"bad-concept": "ERROR_LINE", "wrong-sum": "INCONSISTENCY_LINE", "duplicate-mismatch": "DUPLICATE_FACTS_LINE"}
 NOT_INLINE_XBRL = "audit-report-not-inline"
+# The copies refused before Arelle runs, with the code of the rule that refuses each.
+REFUSED_AS = {
+    "audit-report-zip-record": "ZIP-ARCHIVE",
+    "audit-report-rss-root": "ROOT-NOT-HTML",
+    "audit-report-other-target": "INLINE-TARGET",
+}
 # Then each other taxonomy's pair: the document that must pass, and its broken copy.
 OTHER_TAXONOMIES = {"k3-good": "k3-wrong-period-type", "audit-report-good": "audit-report-bad-concept"}
-INSTANCE_CHECK = ("good", *RULE_OF, NOT_INLINE_XBRL, *(name for pair in OTHER_TAXONOMIES.items() for name in pair))
+INSTANCE_CHECK = (
+    "good",
+    *RULE_OF,
+    NOT_INLINE_XBRL,
+    *REFUSED_AS,
+    *(name for pair in OTHER_TAXONOMIES.items() for name in pair),
+)

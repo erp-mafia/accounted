@@ -22,12 +22,13 @@ from pathlib import Path
 from unittest import mock
 
 from arelle_validator import core, selftest, service
-from tests.test_core import LEVELS
+from tests.test_core import LEVELS, shapes_arelle_checks_in_full
 
 SERVICE = Path(__file__).resolve().parents[1]
 REPO = SERVICE.parents[1]
 SCRIPT = REPO / "scripts" / "validate-ixbrl.mjs"
 CLIENT = REPO / "src" / "lib" / "bokslut" / "ixbrl" / "validate" / "arelle-client.ts"
+PROBE = REPO / "src" / "lib" / "bokslut" / "ixbrl" / "validate" / "arelle-probe.ts"
 # The official K3 example annual report, kept in the repository as reference material.
 K3_EXAMPLE = (
     REPO / "docs" / "reference" / "bokslut" / "exempel" / "k3" / "faststalld-arsredovisning-exempel-1-rev20240214.xhtml"
@@ -58,6 +59,9 @@ def script_verdict(document: bytes) -> bool:
             ["node", str(SCRIPT), str(path)], capture_output=True, text=True, env=env, cwd=REPO, timeout=300
         )
     output = run.stdout + run.stderr
+    # A file refused before Arelle runs fails without Arelle having been looked for.
+    if run.returncode == 1 and "Refused before Arelle ran:" in output:
+        return False
     # The script exits 0 when it finds no Arelle. That must never count as "passes".
     if "with arelleCmdLine" not in output or "Arelle is not installed" in output:
         raise AssertionError(f"The script did not run Arelle from this environment:\n{output}")
@@ -94,6 +98,8 @@ class EverySample(unittest.TestCase):
         self.assertEqual(self.blocking_codes("k3-wrong-period-type"), ["xbrl.4.7.2:contextPeriodType"])
         self.assertEqual(self.blocking_codes("audit-report-bad-concept"), ["ix11.12.1.2:missingReferences"])
         self.assertEqual(self.blocking_codes(selftest.NOT_INLINE_XBRL), ["arelle:unsupportedDocumentType"])
+        for name, code in selftest.REFUSED_AS.items():
+            self.assertEqual(self.blocking_codes(name), [code], name)
 
     def test_a_document_that_is_not_inline_xbrl_is_stopped_by_the_requirement_alone(self):
         """Without it Arelle has nothing to say about the document, which is how a good one looks."""
@@ -105,6 +111,14 @@ class EverySample(unittest.TestCase):
         with mock.patch.object(core, "arelle_arguments", without_the_requirement):
             verdict = core.validate_document(self.samples[selftest.NOT_INLINE_XBRL][0], "not-inline.xhtml")
         self.assertEqual((verdict.ok, verdict.issues), (True, []))
+
+    def test_each_refusal_has_a_sample_that_only_it_stops(self):
+        """Without its rule Arelle passes the sample with nothing to say: the hole each rule closes."""
+        for name, code in selftest.REFUSED_AS.items():
+            others = tuple(rule for rule in core.REFUSED_BEFORE_ARELLE if rule[0] != code)
+            with mock.patch.object(core, "REFUSED_BEFORE_ARELLE", others):
+                verdict = core.validate_document(self.samples[name][0], f"{name}.xhtml")
+            self.assertEqual((verdict.ok, verdict.issues), (True, []), name)
 
     def test_every_level_arelle_has_is_decided(self):
         """A level a new Arelle adds has to be put on one side or the other, in the script first."""
@@ -157,6 +171,17 @@ class EverySample(unittest.TestCase):
         with self.assertRaises(core.ValidatorUnavailable) as raised:
             core.validate_document(self.samples["good"][0], "good.xhtml", timeout=0.05)
         self.assertEqual(raised.exception.code, "ARELLE-TIMEOUT")
+
+
+class WhatTheRefusalsLeaveAlone(unittest.TestCase):
+    """The audit report written in other ways Arelle reads as one Inline XBRL document: none is refused."""
+
+    def test_the_service_and_the_script_pass_each(self):
+        for name, document in shapes_arelle_checks_in_full().items():
+            verdict = core.validate_document(document, f"{name}.xhtml")
+            self.assertEqual((verdict.ok, verdict.issues), (True, []), name)
+            if HAVE_NODE:
+                self.assertIs(script_verdict(document), True, name)
 
 
 class TheOtherPackage(unittest.TestCase):
@@ -312,12 +337,35 @@ class OverHttp(unittest.TestCase):
                 "wrong-sum": "failed",
                 "duplicate-mismatch": "failed",
                 "audit-report-not-inline": "failed",
+                "audit-report-zip-record": "failed",
+                "audit-report-rss-root": "failed",
+                "audit-report-other-target": "failed",
                 "k3-good": "passed",
                 "k3-wrong-period-type": "failed",
                 "audit-report-good": "passed",
                 "audit-report-bad-concept": "failed",
             },
         )
+
+    @unittest.skipUnless(HAVE_NODE, "Node is not installed.")
+    def test_the_applications_alarm_job_reads_the_instance_check_as_this_rule(self):
+        """src/lib/bokslut/ixbrl/validate/arelle-probe.ts, unchanged: this instance runs the rule it expects."""
+        program = """
+            const { probeArelleValidator } = await import(process.env.PROBE)
+            console.log(JSON.stringify(await probeArelleValidator({ url: process.env.URL, token: process.env.TOKEN })))
+        """
+        env = {**os.environ, "PROBE": PROBE.as_uri(), "URL": self.url, "TOKEN": self.TOKEN}
+        run = subprocess.run(
+            ["node", "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", program],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=600,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        result = json.loads(run.stdout)
+        self.assertIs(result["ok"], True, result)
+        self.assertEqual(set(result["samples"]), set(selftest.INSTANCE_CHECK))
 
     def test_no_token_no_validation(self):
         status, body, _ = self.request("POST", body=b"{}")
@@ -328,7 +376,7 @@ class OverHttp(unittest.TestCase):
         """src/lib/bokslut/ixbrl/validate/arelle-client.ts, unchanged, against this server."""
         with tempfile.TemporaryDirectory() as folder:
             paths = {}
-            for name in ("good", "bad-concept", "wrong-sum", "duplicate-mismatch", selftest.NOT_INLINE_XBRL):
+            for name in ("good", "bad-concept", "wrong-sum", "duplicate-mismatch", selftest.NOT_INLINE_XBRL, *selftest.REFUSED_AS):
                 paths[name] = str(Path(folder) / f"{name}.xhtml")
                 Path(paths[name]).write_bytes(self.samples[name][0])
             program = """
@@ -369,6 +417,9 @@ class OverHttp(unittest.TestCase):
                 "wrong-sum": "failed",
                 "duplicate-mismatch": "failed",
                 "audit-report-not-inline": "failed",
+                "audit-report-zip-record": "failed",
+                "audit-report-rss-root": "failed",
+                "audit-report-other-target": "failed",
                 "wrong-token": "unavailable",
             },
         )

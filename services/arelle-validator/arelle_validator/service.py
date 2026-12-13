@@ -104,7 +104,14 @@ def _instance_check(validate: Validate) -> Response:
             wrong.append(name)
     seconds = round(time.monotonic() - started, 1)
     _log("instance-check", results=results, seconds=seconds)
-    body = {"status": "unavailable" if wrong else "ok", "samples": results, "seconds": seconds}
+    # The version names the rule this instance runs: the application's alarm job
+    # (arelle-probe.ts) holds it to the one the application was built with.
+    body = {
+        "status": "unavailable" if wrong else "ok",
+        "samples": results,
+        "seconds": seconds,
+        "validator_version": core.validator_version(),
+    }
     return (503, body) if wrong else (200, {**body, "issues": NOT_A_VERDICT})
 
 

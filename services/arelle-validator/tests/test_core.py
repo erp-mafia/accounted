@@ -3,6 +3,7 @@
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -26,6 +27,55 @@ LEVELS = {
     "warning": ("WARNING", "WARNING-SEMANTIC", "ASSERTION-SATISFIED"),
     "error": ("INCONSISTENCY", "ERROR-SEMANTIC", "ASSERTION-NOT-SATISFIED", "ERROR", "CRITICAL"),
 }
+
+
+AUDIT_REPORT = (Path(core.__file__).resolve().parent / "samples" / "audit-report-sample.xhtml").read_text(encoding="utf-8")
+
+
+def _swap(text: str, old: str, new: str) -> str:
+    if text.count(old) != 1:
+        raise AssertionError(f"The audit report sample changed: {old!r} is not in it once.")
+    return text.replace(old, new, 1)
+
+
+def shapes_arelle_checks_in_full() -> dict[str, bytes]:
+    """The audit report sample written in other ways that Arelle still checks in full.
+
+    None may be refused before Arelle runs. tests/test_arelle_e2e.py has Arelle and the
+    script pass each, so each is a shape Arelle reads as one Inline XBRL document.
+    """
+    declaration, _, rest = AUDIT_REPORT.partition("\n")
+    root = '<html xmlns="http://www.w3.org/1999/xhtml"'
+    ix = ' xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"'
+    xhtml_doctype = (
+        '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">'
+    )
+    shapes = {
+        "byte-order-mark": "\ufeff" + AUDIT_REPORT,
+        "crlf": AUDIT_REPORT.replace("\n", "\r\n"),
+        "no-declaration": rest,
+        "html5-doctype": f"{declaration}\n<!DOCTYPE html>\n{rest}",
+        "xhtml-doctype": f"{declaration}\n{xhtml_doctype}\n{rest}",
+        "internal-subset": f'{declaration}\n<!DOCTYPE html [<!ENTITY nbsp "&#160;"><!-- ]> --><?pi ]>?>]>\n{rest}',
+        "comment-and-pi-first": f'{declaration}\n<!-- a > b -->\n<?xml-stylesheet type="text/css" href="x.css"?>\n{rest}',
+        "root-prefixed": _swap(
+            _swap(AUDIT_REPORT, root, '<h:html xmlns:h="http://www.w3.org/1999/xhtml" xmlns="http://www.w3.org/1999/xhtml"'),
+            "</html>",
+            "</h:html>",
+        ),
+        "ix-another-prefix": _swap(AUDIT_REPORT, ix, ix.replace("xmlns:ix", "xmlns:inl"))
+        .replace("<ix:", "<inl:")
+        .replace("</ix:", "</inl:"),
+        "ix-declared-on-body": _swap(_swap(AUDIT_REPORT, ix, ""), "<body>", f"<body{ix}>"),
+    }
+    if not declaration.startswith("<?xml") or not rest.startswith("<html "):
+        raise AssertionError("The audit report sample no longer opens with its declaration and then its root.")
+    return {name: text.encode("utf-8") for name, text in shapes.items()}
+
+
+def refused_codes(document: bytes) -> list[str]:
+    markup = document.decode("latin-1")
+    return [code for code, pattern, _ in core.REFUSED_BEFORE_ARELLE if pattern.search(markup)]
 
 
 def completed(stdout="", stderr="", returncode=0):
@@ -332,6 +382,88 @@ class RunningArelle(unittest.TestCase):
         folder = str(core.taxonomy_dir())
         result, _ = self.validate(lambda *a: completed(f"[WARNING] [w] read {folder}{os.sep}{core.K2_PACKAGE}\n"))
         self.assertEqual(result.issues[0].message, f"read {core.K2_PACKAGE}")
+
+
+
+class RefusedBeforeArelle(unittest.TestCase):
+    """Files Arelle would check in part or not at all, with nothing in its log."""
+
+    HTML = '<html xmlns="http://www.w3.org/1999/xhtml"><body/></html>'
+    DECLARATION = '<?xml version="1.0" encoding="utf-8"?>\n'
+
+    def test_each_shape_is_refused_by_its_own_rule(self):
+        d, html = self.DECLARATION, self.HTML
+        for expected, document in (
+            ("ZIP-ARCHIVE", d + html + "PK\x05\x06" + "\x00" * 18),
+            ("ZIP-ARCHIVE", d + html + "<!-- PK\x05\x06 -->"),
+            ("ROOT-NOT-HTML", d + "<rss>" + html + "</rss>"),
+            ("ROOT-NOT-HTML", d + "<testcase>" + html + "</testcase>"),
+            ("ROOT-NOT-HTML", d + '<a:rss xmlns:a="x">' + html + "</a:rss>"),
+            ("ROOT-NOT-HTML", d + '<xhtml xmlns="http://www.w3.org/1999/xhtml"/>'),
+            ("ROOT-NOT-HTML", "text " + html),
+            ("ROOT-NOT-HTML", (d.replace("utf-8", "utf-16") + html).encode("utf-16").decode("latin-1")),
+            # An html that is not the root, behind what only looks like the end of the prolog.
+            ("ROOT-NOT-HTML", d + "<!-- <html> --><rss>" + html + "</rss>"),
+            ("ROOT-NOT-HTML", d + "<?pi <html> ?><rss>" + html + "</rss>"),
+            ("ROOT-NOT-HTML", d + "<?a?><rss> <?b?>" + html + "</rss>"),
+            ("ROOT-NOT-HTML", d + '<!DOCTYPE rss SYSTEM "x><html>"><rss>' + html + "</rss>"),
+            ("ROOT-NOT-HTML", d + '<!DOCTYPE rss [<!ENTITY x "]><html>">]><rss>' + html + "</rss>"),
+            ("ROOT-NOT-HTML", d + "<!DOCTYPE rss [<!-- ]><html> -->]><rss>" + html + "</rss>"),
+            ("ROOT-NOT-HTML", d + '<!DOCTYPE rss [<!ATTLIST x y CDATA "]>">]><rss>' + html + "</rss>"),
+            ("INLINE-TARGET", '<html><ix:nonNumeric target="rev" name="a">1</ix:nonNumeric></html>'),
+            ("INLINE-TARGET", '<html><ix:nonFraction\tname="a>b" target = \'\'>1</ix:nonFraction></html>'),
+            ("INLINE-TARGET", '<html><inl:fraction a="1"\n  target="rev">1</inl:fraction></html>'),
+            ("INLINE-TARGET", '<html><tuple xmlns="http://www.xbrl.org/2013/inlineXBRL" target="rev"/></html>'),
+            ("INLINE-TARGET", '<html><\u00e4:references target="rev"/></html>'.encode("utf-8").decode("latin-1")),
+        ):
+            with self.subTest(document=document[:80]):
+                self.assertEqual(refused_codes(document.encode("latin-1")), [expected])
+
+    def test_what_arelle_checks_in_full_is_not_refused(self):
+        documents = shapes_arelle_checks_in_full()
+        documents["audit-report-sample"] = AUDIT_REPORT.encode("utf-8")
+        for path in (Path(core.__file__).resolve().parent / "samples").glob("*.xhtml"):
+            documents[path.name] = path.read_bytes()
+        for path in (core._REPO_TAXONOMY_DIR.parent / "exempel").glob("*/*.xhtml"):
+            documents[str(path)] = path.read_bytes()
+        for name, document in documents.items():
+            with self.subTest(name=name):
+                self.assertEqual(refused_codes(document), [])
+
+    def test_what_only_looks_like_a_target_or_a_zip_is_not_refused(self):
+        for document in (
+            '<html><a href="x" target="_blank">x</a><form target="f"/></html>',
+            '<html><ix:nonNumeric name="target=x" format=\'a target="b"\'>x</ix:nonNumeric></html>',
+            '<html><ix:nonNumeric xtarget="x" p:target="y" target-z="z">x</ix:nonNumeric></html>',
+            '<html><ix:header target="x"/>PK and PK\x05 apart</html>',
+        ):
+            with self.subTest(document=document):
+                self.assertEqual(refused_codes(document.encode("latin-1")), [])
+
+    def test_a_refused_document_never_reaches_arelle(self):
+        document = self.HTML.replace("<body/>", '<body><ix:nonNumeric target="rev" name="a">1</ix:nonNumeric></body>')
+        with ready(), mock.patch.object(core, "run_arelle") as runner:
+            verdict = core.validate_document(document.encode("utf-8"), "rapport.xhtml")
+        runner.assert_not_called()
+        self.assertIs(verdict.ok, False)
+        self.assertEqual([(i.code, i.severity) for i in verdict.issues], [("INLINE-TARGET", "error")])
+        self.assertIn("service", verdict.validator_version)
+
+    def test_the_patterns_take_time_in_proportion_to_the_file(self):
+        """No input of the largest size the service takes makes a pattern backtrack without end."""
+        size = 2_900_000
+        for document in (
+            "<html>" + "<ix:nonNumeric " * (size // 16),
+            "<html><ix:nonNumeric " + 'a="' * (size // 3),
+            "<html><" + "a" * size,
+            "<!DOCTYPE html [" + "<!-- > -->" * (size // 10),
+            "<!--" + "-" * size,
+            "<?" + "?" * size,
+            " " * size + "<rss/>",
+        ):
+            started = time.monotonic()
+            refused_codes(document.encode("latin-1"))
+            self.assertLess(time.monotonic() - started, 10, document[:40])
 
 
 if __name__ == "__main__":

@@ -24,6 +24,28 @@
  * (arelle:unsupportedDocumentType). It needs Arelle 2.47.0: an older one
  * refuses the option and the run fails.
  *
+ * Three kinds of file get past that option and are still checked in part or not
+ * at all, again with nothing in the log. They are refused before Arelle runs
+ * (REFUSED_BEFORE_ARELLE):
+ *
+ * - ZIP-ARCHIVE: a zip archive's end record anywhere in the file. Arelle opens
+ *   such a file as the archive, finds no document in it and checks nothing.
+ * - ROOT-NOT-HTML: a root element other than html, after the XML declaration,
+ *   comments, processing instructions and a doctype. Arelle reads a root named
+ *   rss or testcase as an RSS feed or a test case, which the option lets
+ *   through, and checks nothing. That the html is XHTML's, Arelle checks itself
+ *   (ix11.3.3.1:rootElement).
+ * - INLINE-TARGET: a target attribute on a fact, a tuple or ix:references.
+ *   Arelle checks the facts of the default target only, so a fact with a target
+ *   goes unchecked.
+ *
+ * The patterns read the file one byte to one character (latin1), so that the
+ * zip record and the markup are read alike. They refuse no UTF-8 document that
+ * Arelle checks in full: XML allows no 0x05 or 0x06 byte, the root of an Inline
+ * XBRL document is html, and none of its facts has a target (a comment that
+ * quotes one is refused as well). A UTF-16 document is refused: the application
+ * sends UTF-8 only.
+ *
  * Arelle is asked for inconsistent duplicate facts (--validateDuplicateFacts
  * inconsistent): a concept tagged more than once for the same context must
  * state values that correspond, as the flerårsöversikt in tkr and the
@@ -47,6 +69,7 @@
  * ERROR-SEMANTIC and ASSERTION-NOT-SATISFIED), any inconsistent duplicate facts
  * (which Arelle logs as a warning) and any INCONSISTENCY message (a sum that
  * does not add up) fail the run (exit 1); other warnings are printed and pass.
+ * A file refused before Arelle runs exits 1 too, with or without Arelle.
  * Exits 0 with a notice when Arelle isn't available (CI machines without
  * Python shouldn't hard-fail), 2 on usage errors.
  */
@@ -83,6 +106,17 @@ if (!existsSync(TAXONOMY_PACKAGE)) {
   console.error(`Taxonomy package missing: ${TAXONOMY_PACKAGE}`)
   process.exit(2)
 }
+
+/**
+ * What is refused before Arelle runs (see the top of this file): its code, the
+ * pattern that finds it in the file read as latin1, and what is wrong. One line
+ * each, as tests/test_script_parity.py in services/arelle-validator reads them.
+ */
+const REFUSED_BEFORE_ARELLE = [
+  ['ZIP-ARCHIVE', /PK\x05\x06/, 'The file holds a zip archive end record: Arelle would read the archive and check no document in it.'],
+  ['ROOT-NOT-HTML', /^(?!(?:\xEF\xBB\xBF)?(?:[ \t\r\n]|<\?(?:[^?]|\?(?!>))*\?>|<!--(?:[^-]|-(?!->))*-->|<!DOCTYPE(?:[^"'<>[]|"[^"]*"|'[^']*'|\[(?:[^"'<\]]|"[^"]*"|'[^']*'|<!--(?:[^-]|-(?!->))*-->|<\?(?:[^?]|\?(?!>))*\?>|<!(?!--)(?:[^"'<>]|"[^"]*"|'[^']*')*>)*\])*>)*<(?:[^ \t\r\n<>/:="'!?]+:)?html[ \t\r\n/>])/, 'The root element is not html: Arelle would not check the file as an Inline XBRL document.'],
+  ['INLINE-TARGET', /<(?:[^ \t\r\n<>/:="'!?]+:)?(?:fraction|nonFraction|nonNumeric|references|tuple)(?=[ \t\r\n])(?:[^<>"']|"[^<"]*"|'[^<']*')*[ \t\r\n]target[ \t\r\n]*=/, 'An Inline XBRL element has a target attribute: Arelle checks only the facts without one.'],
+]
 
 const LOG_FORMAT = '[%(levelname)s] [%(messageCode)s] %(message)s'
 const arelleArgs = (filePath, packagePath) => [
@@ -131,6 +165,15 @@ function runArelle(cmd, argv, label) {
 function available(cmd, probeArgs) {
   const probe = spawnSync(cmd, probeArgs, { encoding: 'utf8', shell: false })
   return !probe.error && probe.status === 0
+}
+
+// Before Arelle is looked for: a refusal needs no Arelle.
+const markup = readFileSync(file, 'latin1')
+const refused = REFUSED_BEFORE_ARELLE.filter(([, pattern]) => pattern.test(markup))
+if (refused.length > 0) {
+  for (const [code, , message] of refused) console.log(`[ERROR] [${code}] ${message}`)
+  console.error(`Refused before Arelle ran: ${refused.map(([code]) => code).join(', ')}.`)
+  process.exit(1)
 }
 
 let status = null

@@ -8,7 +8,7 @@ import json
 import unittest
 from unittest import mock
 
-from arelle_validator import core, selftest, service
+from arelle_validator import SERVICE_VERSION, core, selftest, service
 
 TOKEN = "test-token"
 ENV = {service.TOKEN_VARIABLE: TOKEN}
@@ -254,12 +254,18 @@ class Health(unittest.TestCase):
                 "wrong-sum": "failed",
                 "duplicate-mismatch": "failed",
                 "audit-report-not-inline": "failed",
+                "audit-report-zip-record": "failed",
+                "audit-report-rss-root": "failed",
+                "audit-report-other-target": "failed",
                 "k3-good": "passed",
                 "k3-wrong-period-type": "failed",
                 "audit-report-good": "passed",
                 "audit-report-bad-concept": "failed",
             },
         )
+        # The rule this instance runs, which the application's alarm job holds it to.
+        self.assertEqual(answer["validator_version"], core.validator_version())
+        self.assertIn(f"service {SERVICE_VERSION}", answer["validator_version"])
 
     def test_the_instance_check_catches_a_k3_package_that_does_not_load(self):
         """The K2 samples never reach the K3 package: without the K3 pair this instance would pass."""
@@ -312,6 +318,13 @@ class Health(unittest.TestCase):
         )
         for constant in selftest.RULE_OF.values():
             self.assertTrue(hasattr(core, constant), constant)
+
+    def test_the_instance_check_has_a_copy_for_each_refusal(self):
+        samples = selftest.samples()
+        self.assertEqual(sorted(selftest.REFUSED_AS.values()), sorted(code for code, _, _ in core.REFUSED_BEFORE_ARELLE))
+        for name in selftest.REFUSED_AS:
+            self.assertIs(samples[name][1], False, name)
+            self.assertIn(name, selftest.INSTANCE_CHECK)
 
     def test_the_instance_check_has_a_pair_for_each_other_taxonomy(self):
         samples = selftest.samples()

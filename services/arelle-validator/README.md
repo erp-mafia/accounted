@@ -24,11 +24,21 @@ rule of its own:
 - the same Arelle arguments, log format and taxonomy packages,
 - the same three things fail a document: a message on an error level (`ERROR`,
   `CRITICAL`, `ERROR-SEMANTIC` or `ASSERTION-NOT-SATISFIED`), inconsistent
-  duplicate facts, and a sum that does not add up.
+  duplicate facts, and a sum that does not add up,
+- the same three kinds of file are refused before Arelle runs
+  (`REFUSED_BEFORE_ARELLE`): a zip archive's end record anywhere in the file, a
+  root element other than `html`, and a `target` on a fact, a tuple or
+  `ix:references`.
 
 Arelle has nothing to say about a file it does not read as Inline XBRL, and an
 empty log is a pass. `--requireInlineXbrl`, one of the arguments, makes Arelle
-report such a file itself, as an `ERROR`.
+report such a file itself, as an `ERROR`. Three kinds of file get past that
+option and are still checked in part or not at all, again with an empty log:
+Arelle opens a file that holds a zip archive's end record as that archive,
+reads a root named `rss` or `testcase` as an RSS feed or a test case, and checks
+only the facts that have no `target`. Those are the three refused before Arelle
+runs. The script says why each, and why none of them refuses a UTF-8 document
+that Arelle checks in full.
 
 `tests/test_script_parity.py` reads the script's source and fails when
 `arelle_validator/core.py` says anything else. `tests/test_arelle_e2e.py` runs
@@ -84,13 +94,18 @@ The instance's own checks are asked for by name:
   built-in samples, one that must pass and one broken copy for each of the
   three failure rules. Each broken copy trips its own rule and no other, so a
   rule that stops working shows as a sample that passes. One more must fail
-  because Arelle does not read it as Inline XBRL. Then a pair for each
+  because Arelle does not read it as Inline XBRL, and three more because they
+  are refused before Arelle runs, one for each kind. Then a pair for each
   other taxonomy a filing is checked against, K3's own package and the audit
   report's taxonomy (in K2's package): a document that must pass and a broken
   copy that only that taxonomy can tell from it, so an instance that cannot
   load either shows it here and not at a filing. A validator that answers
   "passed" because it checked nothing looks exactly like one that works; this
-  is how to tell them apart. Run it after every deployment.
+  is how to tell them apart. Run it after every deployment. Its answer names
+  the rule the instance runs (`service N` in `validator_version`), and the
+  application's alarm job reports the validator as `outdated` while that is
+  older than the rule the application was built with: filing goes on, under the
+  older rule, until the validator is deployed.
 
 A 200 from either of the two has no `ok` and carries one error in `issues`,
 `NOT-A-VERDICT`. A redirect could lead the application's request to them as
@@ -103,12 +118,13 @@ Limits to know about:
   Bolagsverket does, so a document between the two cannot be filed, and the
   application shows it as the validator being unavailable. A report the
   application generates has no images and is some tens of kB.
-- A few files still pass without a fact having been checked, here as in the
-  script: an Inline XBRL document that holds no fact at all, and the files
-  `--requireInlineXbrl` leaves alone (an RSS feed, the index of a test suite, a
-  zip archive with no document in it). The application generates none of them.
-  An audit report is the auditor's own file and gets only a check of its shape
-  before this one, so for that file Bolagsverket's own check is what stops it.
+- An Inline XBRL document that holds no fact at all passes, here as in the
+  script: Arelle reads it as one and finds nothing in it to check. An annual
+  report the application generates has passed the application's own
+  pre-flight before this check. An audit report is the auditor's own file and
+  gets only a check of its shape before this one (an `html`, an `ix:header` and
+  a schemaRef to the audit report taxonomy), so for that file the only check
+  left after this one is Bolagsverket's own `kontrollera`.
 
 ## What is kept
 
@@ -205,9 +221,10 @@ done every validation is refused, and filing is blocked.
 
 After a deployment, `GET /api/validate?health=1` must answer 200,
 `GET /api/validate?deep=1` with the token must answer 200 with the three good
-samples (`good`, `k3-good`, `audit-report-good`) `passed` and the six broken
-ones `failed`, and `GET /api/validate` and `GET /requirements.txt` must answer
-405 and 404.
+samples (`good`, `k3-good`, `audit-report-good`) `passed`, the nine broken
+ones `failed`, and in `validator_version` the `SERVICE_VERSION` of the commit
+deployed (`arelle_validator/__init__.py`), and `GET /api/validate` and
+`GET /requirements.txt` must answer 405 and 404.
 
 One validation takes about 6 seconds on a laptop and about 16 on the host,
 also when several run at the same moment.
@@ -215,7 +232,11 @@ also when several run at the same moment.
 ## Upgrading Arelle or a taxonomy package
 
 1. Change the script (`scripts/validate-ixbrl.mjs`) if the rule changes, and
-   `core.py` to match.
+   `core.py` to match. Then raise `SERVICE_VERSION` in
+   `arelle_validator/__init__.py`, and `VALIDATOR_SERVICE_VERSION` in
+   `src/lib/bokslut/ixbrl/validate/arelle-probe.ts` with it (a test holds the
+   two together): from the application's deployment until the validator's,
+   the alarm job reports the validator as `outdated`.
 2. For Arelle: install the new `arelle-release` in an empty Python 3.12
    environment and write the frozen versions to `requirements.txt`.
 3. For a taxonomy package: add it under `docs/reference/bokslut/taxonomi/` and

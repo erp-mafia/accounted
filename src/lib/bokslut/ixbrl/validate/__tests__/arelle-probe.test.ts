@@ -1,8 +1,11 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ArelleValidatorDownError, probeArelleValidator } from '../arelle-probe'
+import { ArelleValidatorDownError, probeArelleValidator, VALIDATOR_SERVICE_VERSION } from '../arelle-probe'
 
 const URL_ = 'https://validator.example/api/validate'
 const NOT_A_VERDICT = [{ code: 'NOT-A-VERDICT', severity: 'error', message: "This is the validator's check of itself." }]
+const VERSION = `arelle 2.48.0; service ${VALIDATOR_SERVICE_VERSION}`
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -22,11 +25,41 @@ afterEach(() => {
 })
 
 describe('probeArelleValidator', () => {
-  it('passes on the instance check: status ok, its samples and the NOT-A-VERDICT marker', async () => {
+  it('passes on the instance check: status ok, its samples, the rule it runs and the NOT-A-VERDICT marker', async () => {
     const samples = { good: 'passed', 'bad-concept': 'failed', 'wrong-sum': 'failed', 'duplicate-mismatch': 'failed' }
-    answering(json({ status: 'ok', samples, seconds: 15.9, issues: NOT_A_VERDICT }))
+    answering(json({ status: 'ok', samples, seconds: 15.9, validator_version: VERSION, issues: NOT_A_VERDICT }))
 
     expect(await probeArelleValidator({ url: URL_, token: 't' })).toEqual({ ok: true, httpStatus: 200, samples, seconds: 15.9 })
+  })
+
+  it('raises the alarm for a validator on an older rule, and says that filing goes on', async () => {
+    const samples = { good: 'passed', 'bad-concept': 'failed' }
+    for (const version of ['arelle 2.48.0; service 1', 'arelle 2.48.0', undefined]) {
+      answering(json({ status: 'ok', samples, seconds: 15.9, validator_version: version, issues: NOT_A_VERDICT }))
+
+      const result = await probeArelleValidator({ url: URL_, token: 't' })
+
+      expect(result).toMatchObject({ ok: false, problem: 'outdated', httpStatus: 200 })
+      if (result.ok) throw new Error('expected a failure')
+      expect(result.message).toContain(`this application expects service ${VALIDATOR_SERVICE_VERSION}`)
+      expect(result.message).toContain('services/arelle-validator/README.md, Deploy')
+      expect(result.message).toContain('Filing goes on meanwhile, under the older rule.')
+      expect(result.message).not.toContain('Every Bolagsverket filing stops')
+    }
+  })
+
+  it('passes a validator on a newer rule, with the package named after it', async () => {
+    const samples = { good: 'passed' }
+    const version = `arelle 2.48.0; service ${VALIDATOR_SERVICE_VERSION + 1}; taxonomi-paket-2024-09-12_rev20250312.zip`
+    answering(json({ status: 'ok', samples, validator_version: version, issues: NOT_A_VERDICT }))
+
+    expect(await probeArelleValidator({ url: URL_, token: 't' })).toMatchObject({ ok: true })
+  })
+
+  it('expects the rule the validator in this repository runs', () => {
+    const init = fs.readFileSync(path.resolve(__dirname, '../../../../../../services/arelle-validator/arelle_validator/__init__.py'), 'utf8')
+
+    expect(init).toContain(`SERVICE_VERSION = "${VALIDATOR_SERVICE_VERSION}"`)
   })
 
   it('keeps a query the address already has and adds deep=1', async () => {
