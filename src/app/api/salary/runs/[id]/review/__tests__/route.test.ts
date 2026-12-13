@@ -95,6 +95,8 @@ describe('POST /api/salary/runs/[id]/review', () => {
     expect(body.data.status).toBe('review')
     // The roster read is scoped to the company, not only to the run id.
     expect(findCalls('salary_run_employees', 'eq')).toContainEqual(['company_id', 'company-1'])
+    // Not while a calculation's save holds the run: its rows may be half written.
+    expect(findCalls('salary_runs', 'is')).toContainEqual(['save_token', null])
   })
 
   it('moves a calculated empty roster (a nolldeklaration) to review', async () => {

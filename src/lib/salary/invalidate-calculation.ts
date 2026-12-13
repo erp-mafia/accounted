@@ -73,6 +73,16 @@ export type InvalidationFailure = { ok: false; code: 'INTERNAL_ERROR'; details: 
 
 const log = createLogger('salary/invalidate-calculation')
 
+/**
+ * The cleared calculation of a roster row, for a payload to spread: a write
+ * of the row's own input clears it in the same statement, so that no
+ * approval can read the row between the write and a separate clear. The
+ * schema guard (tests/schema) reads the spread as this one column.
+ */
+export function calculationClearedColumn(): { calculation_breakdown: null } {
+  return { calculation_breakdown: null }
+}
+
 const failure = (error: { message: string }): InvalidationFailure => ({
   ok: false,
   code: 'INTERNAL_ERROR',

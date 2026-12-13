@@ -316,7 +316,7 @@ describe('PATCH /api/salary/runs/[id]/employees/[employeeId]: hourly total hours
 
     expect(status).toBe(200)
     expect(body.data).toMatchObject({ hours_worked: 26, salary_type: 'hourly' })
-    expect(findCalls('salary_run_employees', 'update')[0]![0]).toEqual({ hours_worked: 26 })
+    expect(findCalls('salary_run_employees', 'update')[0]![0]).toEqual({ hours_worked: 26, calculation_breakdown: null })
     expect(findCalls('salary_line_items', 'update')[0]![0]).toEqual({ amount: 4875, quantity: 26, unit_price: 187.5 })
   })
 

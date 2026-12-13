@@ -980,6 +980,8 @@ const SPREAD_COLUMN_HELPERS: Record<string, readonly string[]> = {
   removedItemColumn: ['removed_item'],
   // lib/salary/line-item-roles.ts: the flags of a payslip row, from its type.
   payslipLineFlags: ['is_taxable', 'is_avgift_basis', 'is_vacation_basis', 'is_gross_deduction', 'is_net_deduction'],
+  // lib/salary/invalidate-calculation.ts: a roster row's calculation, cleared with its input.
+  calculationClearedColumn: ['calculation_breakdown'],
 }
 
 function spreadHelperColumns(expr: ts.Expression): readonly string[] | null {

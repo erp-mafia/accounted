@@ -202,6 +202,8 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       .eq('company_id', ctx.companyId!)
       .eq('id', salaryRunId)
       .eq('status', 'draft')
+      // Not while another calculation's save holds the run.
+      .is('save_token', null)
       .select('id, status, period_year, period_month, total_gross, total_tax, total_net, total_avgifter, total_employer_cost')
       .maybeSingle()
 

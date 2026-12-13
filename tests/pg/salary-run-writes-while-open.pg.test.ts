@@ -293,6 +293,31 @@ describe("a calculation's save holds the run from its first write to its last.pg
     expect(await breakdown(annaDraftRow)).not.toBeNull()
   })
 
+  it("a save's roster write waits for a later begin in flight, then is refused as taken over", async () => {
+    const first = (await begin(draftRun, await rosterAsRead(draftRun)))!
+    const roster = await rosterAsRead(draftRun)
+    const other = await getClient()
+    const writer = await getClient()
+    try {
+      await other.query('BEGIN')
+      expect(await begin(draftRun, roster, other)).not.toBeNull()
+
+      const pid = await backendPid(writer)
+      const pending = asRequest(
+        { save: first },
+        (c) => c.query(`UPDATE public.salary_run_employees SET gross_salary = 1 WHERE id = $1`, [annaDraftRow]),
+        writer,
+      )
+      await waitUntilBlockedOnLock(pid)
+      await other.query('COMMIT')
+      await expect(pending).rejects.toMatchObject({ code: 'PT409', message: 'SALARY_RUN_SAVE_TAKEN_OVER' })
+    } finally {
+      await other.query('ROLLBACK').catch(() => {})
+      other.release()
+      writer.release()
+    }
+  })
+
   it('refuses a roster changed or grown since the read, and a run that is no longer a draft', async () => {
     const roster = await rosterAsRead(draftRun)
     await getPool().query(`UPDATE public.salary_run_employees SET monthly_salary = 31000 WHERE id = $1`, [annaDraftRow])

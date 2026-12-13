@@ -564,10 +564,15 @@ describe('a write that found the run before approval and lands after it', () => 
   // checked it, with nothing of the calculation written after, or not
   // approved at all and calculated.
   it('a calculation approved from draft at any of its statements: never written over the approval', async () => {
-    const { statements } = await approvedDuring((db) => calculateIn(db)(), () => false)
+    // Paid out once calculated, so only the save itself can hold an approval off.
+    const payable = () => {
+      const seeded = seed()
+      return { ...seeded, employees: seeded.employees.map((emp) => ({ ...emp, clearing_number: '8327', bank_account_number: '123456789' })) }
+    }
+    const { statements } = await approvedDuring((db) => calculateIn(db)(), () => false, payable)
     expect(statements).toBeGreaterThan(10)
     for (let at = 1; at <= statements; at += 1) {
-      const { db, result, approval, approved } = await approvedDuring((raced) => calculateIn(raced)(), at)
+      const { db, result, approval, approved } = await approvedDuring((raced) => calculateIn(raced)(), at, payable)
       if (statusOf(db) === 'approved') {
         expect(approval, `approved before statement ${at}`).toMatchObject({ ok: true })
         expect(runAsItIs(db), `approved before statement ${at}`).toEqual(approved)
@@ -593,6 +598,42 @@ describe('a write that found the run before approval and lands after it', () => 
       }
     }
   }, 60_000)
+
+  // A calculation runs in the door's own gap, after its first clear, and
+  // saves the row; the door then writes this month's salary. The row's
+  // calculation goes in that same write, so an approval that reads the row
+  // next cannot take the new salary with the old figures.
+  it("this month's salary written after a calculation in the door's gap: the approval that follows is refused", async () => {
+    let writes = 0
+    let inside = false
+    let calculated: { ok: boolean } | null = null
+    let approval: { ok: boolean } | null = null
+    const db: Db = createPayrollFakeDb(seed(), {
+      beforeStatement: async ({ op }) => {
+        if (inside || op === 'select') return
+        writes += 1
+        if (writes === 2) {
+          inside = true
+          calculated = await calculateIn(db)()
+          inside = false
+        }
+        if (writes === 3) {
+          inside = true
+          approval = await approveFromDraft(db)
+          inside = false
+        }
+      },
+    })
+    for (const id of everyone) db.edit('employees', id, { clearing_number: '8327', bank_account_number: '123456789' })
+
+    const door = await setRunEmployeeSalary(db.supabase, { ...lineTarget, employeeId: 'anna', monthlySalary: 41000 })
+
+    expect(door).toMatchObject({ ok: true })
+    expect(calculated).toMatchObject({ ok: true })
+    expect(approval).toMatchObject({ ok: false, code: 'SALARY_APPROVE_BLOCKED' })
+    expect(statusOf(db)).toBe('draft')
+    expect(staleEmployees(db, RUN)).toEqual(['anna'])
+  })
 
   // One calculation's save begins; a bonus is added and a second calculation
   // of the run saves in full; the draft is approved; the first one writes on.

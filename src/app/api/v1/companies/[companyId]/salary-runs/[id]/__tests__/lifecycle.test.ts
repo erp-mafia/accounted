@@ -126,17 +126,16 @@ describe('POST /salary-runs/:id/calculate', () => {
       total_gross: 105000, total_tax: 28500, total_net: 76500,
       total_avgifter: 32991, total_employer_cost: 137991,
     }
-    mockServiceClient.mockReturnValue(
-      createTableMockSupabase({
-        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
-        salary_runs: [
-          { data: draftRun, error: null }, // pre-flight read
-          { data: advancedRun, error: null }, // status flip
-        ],
-        salary_run_employees: { data: [], error: null }, // for F-skatt scan
-        idempotency_keys: { data: null, error: null },
-      }).supabase,
-    )
+    const db = createTableMockSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      salary_runs: [
+        { data: draftRun, error: null }, // pre-flight read
+        { data: advancedRun, error: null }, // status flip
+      ],
+      salary_run_employees: { data: [], error: null }, // for F-skatt scan
+      idempotency_keys: { data: null, error: null },
+    })
+    mockServiceClient.mockReturnValue(db.supabase)
     mocks.runSalaryCalculation.mockResolvedValue({
       ok: true,
       run: { id: RUN_ID, status: 'draft' },
@@ -154,6 +153,8 @@ describe('POST /salary-runs/:id/calculate', () => {
     const body = await res.json()
     expect(body.data.status).toBe('review')
     expect(mocks.runSalaryCalculation).toHaveBeenCalledOnce()
+    // Not while another calculation's save holds the run.
+    expect(db.findCalls('salary_runs', 'is')).toContainEqual(['save_token', null])
   })
 
   it('returns the warnings in Swedish and in English in the same order, the F-skatt ones last in both', async () => {

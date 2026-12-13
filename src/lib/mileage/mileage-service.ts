@@ -685,15 +685,17 @@ export async function pushMileageToSalaryRun(
     throw new Error(`Failed to claim mileage trips: ${claimError.message}`)
   }
   const claimedIds = (claimed ?? []).map((row) => row.id as string)
-  const revertClaim = async () => {
-    if (claimedIds.length === 0) return
-    await supabase
+  /** Hands the claimed trips back to draft; true when that write went through. */
+  const revertClaim = async (): Promise<boolean> => {
+    if (claimedIds.length === 0) return true
+    const { error } = await supabase
       .from('mileage_trips')
       .update({ status: 'draft', salary_run_id: null })
       .eq('company_id', companyId)
       .eq('status', 'booked')
       .is('journal_entry_id', null)
       .in('id', claimedIds)
+    return !error
   }
   if (claimedIds.length !== tripIds.length) {
     await revertClaim()
@@ -721,9 +723,10 @@ export async function pushMileageToSalaryRun(
     })),
   ))
   if (itemError) {
-    await revertClaim()
-    // Approved since the check above: as that check answers it.
-    if (runNoLongerOpen(itemError)) return { ok: false, code: 'RUN_NOT_EDITABLE' }
+    const released = await revertClaim()
+    // Approved since the check above: as that check answers it, once the
+    // trips are free again for another run.
+    if (released && runNoLongerOpen(itemError)) return { ok: false, code: 'RUN_NOT_EDITABLE' }
     throw new Error(`Failed to add mileage line items: ${itemError.message}`)
   }
   await invalidateRunCalculationAgain(supabase, companyId, { salaryRunEmployeeId: sre.id })

@@ -106,8 +106,8 @@ import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { effectiveRow } from './effective-figures'
 import { runMonthlySalaryFor, swapBaseSalaryLine } from './base-salary-line'
-import { invalidateRunCalculation } from './invalidate-calculation'
-import { heldToSave, heldToSaveOf, saveTakenOver } from './open-run'
+import { calculationClearedColumn } from './invalidate-calculation'
+import { heldToSave, heldToSaveOf, onlyOpenRuns, saveTakenOver } from './open-run'
 import { isBaseSalaryDisplayLine, payslipLineFlags, type PayslipLineFlags } from './line-item-roles'
 import { loadCompanyPayTypes, pricePayInput, type PayInputPayType } from './pay-inputs'
 import { computePriorYtd, loadOpeningBalances } from './ytd'
@@ -2096,12 +2096,20 @@ export async function runSalaryCalculation(
   //    earlier calculation's totals, so it reads stale until it is
   //    calculated again, and the next calculation deletes and rewrites every
   //    derived row, so it repairs whatever a failed one left.
-  //    A save another calculation has taken over (a later begin) stops
-  //    without that clear: the run is the other save's now.
+  //    The clear holds to this save too: a save another calculation has
+  //    taken over (a later begin, finished or not) stops without it, since
+  //    the run is the other save's now.
   const stopWriting = async (failure: RunSalaryCalculationResult): Promise<RunSalaryCalculationResult> => {
-    if (!failure.ok && saveTakenOver(failure.details)) return { ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' }
-    const cleared = await invalidateRunCalculation(supabase, companyId, { salaryRunId: id })
-    return cleared ? { ok: false, code: 'DATABASE_ERROR', details: cleared.details } : failure
+    const takenOver = { ok: false as const, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' }
+    if (!failure.ok && saveTakenOver(failure.details)) return takenOver
+    const { error: clearError } = await heldToSave(
+      onlyOpenRuns(supabase.from('salary_run_employees').update({ ...calculationClearedColumn() })),
+      token,
+    )
+      .eq('salary_run_id', id)
+      .eq('company_id', companyId)
+    if (saveTakenOver(clearError)) return takenOver
+    return clearError ? { ok: false, code: 'DATABASE_ERROR', details: clearError } : failure
   }
   //
   // 9a. Stale pay-type snapshots: new Grundlön/Timlön line, old one deleted

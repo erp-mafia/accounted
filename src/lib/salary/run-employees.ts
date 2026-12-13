@@ -19,7 +19,7 @@ import { degreeAdjustedMonthlySalary } from '@/lib/salary/work-schedule'
 import { runDeviationWindow } from '@/lib/salary/deviation-period'
 import { HOURS_WORKED_MAX, SALARY_OVERRIDE_MAX } from '@/lib/api/schemas'
 import { refreshRunEmployeeSalaryType, runMonthlySalaryFor } from '@/lib/salary/base-salary-line'
-import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
+import { calculationClearedColumn, invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { baseSalaryLineType, payslipLineFlags } from '@/lib/salary/line-item-roles'
 import { onlyOpenRuns, runNoLongerOpen, whileRunOpen } from '@/lib/salary/open-run'
 import { lateDayReaderRunIds, lateDaysCarriedTo } from '@/lib/salary/late-days'
@@ -460,19 +460,22 @@ export async function setRunEmployeeSalary(
   }
 
   // Two literal payloads (not one conditional expression) so the
-  // no-phantom-columns scanner can resolve every column statically.
+  // no-phantom-columns scanner can resolve every column statically. The
+  // row's calculation goes in the same statement: a calculation that ran
+  // since the clear above saved the row, and an approval must not take the
+  // new salary with the old figures.
   const { error: updError } = hasHours
     ? await whileRunOpen(
         supabase
           .from('salary_run_employees')
-          .update({ hours_worked: hours })
+          .update({ hours_worked: hours, ...calculationClearedColumn() })
           .eq('id', row.id)
           .eq('company_id', args.companyId),
       )
     : await whileRunOpen(
         supabase
           .from('salary_run_employees')
-          .update({ monthly_salary: monthly })
+          .update({ monthly_salary: monthly, ...calculationClearedColumn() })
           .eq('id', row.id)
           .eq('company_id', args.companyId),
       )
@@ -568,11 +571,12 @@ export async function followEmployeeSalaryInDraftRuns(
     .map((r) => r.id)
   if (draftRunIds.length === 0) return none
 
-  // A draft approved since the read above is left as it is (onlyOpenRuns).
+  // A draft approved since the read above is left as it is (onlyOpenRuns);
+  // the row's calculation goes with the salary, in the same statement.
   const { data: followed, error: followError } = await onlyOpenRuns(
     supabase
       .from('salary_run_employees')
-      .update({ monthly_salary: salary })
+      .update({ monthly_salary: salary, ...calculationClearedColumn() })
       .eq('company_id', args.companyId)
       .eq('employee_id', args.employeeId)
       .in('salary_run_id', draftRunIds)

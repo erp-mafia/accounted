@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { baseSalaryLineType, payslipLineFlags } from '@/lib/salary/line-item-roles'
+import { calculationClearedColumn } from '@/lib/salary/invalidate-calculation'
 import { whileRunOpen, type HoldWrite } from '@/lib/salary/open-run'
 
 const BASE_LINE_TYPES = ['monthly_salary', 'hourly_salary'] as const
@@ -56,7 +57,8 @@ export async function refreshRunEmployeeSalaryType(
   const { error: snapError } = await whileRunOpen(
     supabase
       .from('salary_run_employees')
-      .update({ salary_type: args.salaryType, monthly_salary: args.monthlySalary })
+      // The row's calculation goes with its pay type, in the same statement.
+      .update({ salary_type: args.salaryType, monthly_salary: args.monthlySalary, ...calculationClearedColumn() })
       .eq('id', args.salaryRunEmployeeId)
       .eq('company_id', args.companyId),
   )

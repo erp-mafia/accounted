@@ -99,7 +99,13 @@ BEGIN
   FOREACH v_run IN ARRAY v_runs LOOP
     v_status := NULL;
     v_token := NULL;
-    IF TG_OP = 'INSERT' THEN
+    -- A new row, and a calculation's write, take the run FOR SHARE: they
+    -- wait for an approval or a save's begin in flight (FOR NO KEY UPDATE)
+    -- and then see it. An approval takes only a run no save holds: a save's
+    -- write meets one only after another save took the run over and ended,
+    -- and is refused then either way. A door's update or delete reads the
+    -- run once it has the row (see above).
+    IF TG_OP = 'INSERT' OR v_save IS NOT NULL THEN
       SELECT r.status, r.save_token INTO v_status, v_token FROM public.salary_runs r WHERE r.id = v_run FOR SHARE;
     ELSE
       SELECT r.status, r.save_token INTO v_status, v_token FROM public.salary_runs r WHERE r.id = v_run;

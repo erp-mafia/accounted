@@ -81,13 +81,16 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     }
 
     // Optimistic lock on status='draft': a concurrent step that advanced the
-    // run since the read above fails this write instead of repeating it.
+    // run since the read above fails this write instead of repeating it. Not
+    // while a calculation's save holds the run (save_token): its rows may be
+    // half written.
     const { data: run, error } = await supabase
       .from('salary_runs')
       .update({ status: 'review' })
       .eq('id', id)
       .eq('company_id', companyId)
       .eq('status', 'draft')
+      .is('save_token', null)
       .select()
       .single()
 
