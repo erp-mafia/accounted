@@ -1086,10 +1086,42 @@ function isBookedStatus(status: unknown): boolean {
   return status === 'posted' || status === 'reversed'
 }
 
-export function commitEventFromEntry(entry: EntryRow): RawBehandlingshistorikEvent | null {
+/** What a header rättelse (text or date) replaced. */
+type HeaderRattelseRow = Pick<RattelseRow, 'journal_entry_id' | 'rattelse_type' | 'old_description' | 'old_entry_date' | 'created_at'>
+
+/** The text and date a verifikat was booked with. */
+interface BookedHeader {
+  description: string | null
+  entry_date: string
+}
+
+/**
+ * The text and date each corrected verifikat was booked with: what its first
+ * header rättelse replaced. The verifikat row itself holds the corrected ones,
+ * and the booking is the post as it was added, with each rättelse an event of
+ * its own (BFNAR 2013:2 p. 5.15 and 9.16). A verifikat without a header
+ * rättelse is not in the map.
+ */
+function bookedHeaders(rows: readonly HeaderRattelseRow[], entryById: ReadonlyMap<string, EntryRow>): Map<string, BookedHeader> {
+  const first = new Map<string, HeaderRattelseRow>()
+  for (const row of rows) {
+    if (row.rattelse_type !== 'metadata') continue
+    const seen = first.get(row.journal_entry_id)
+    if (!seen || toMs(row.created_at) < toMs(seen.created_at)) first.set(row.journal_entry_id, row)
+  }
+  const headers = new Map<string, BookedHeader>()
+  for (const [entryId, row] of first) {
+    const entry = entryById.get(entryId)
+    if (entry) headers.set(entryId, { description: row.old_description, entry_date: row.old_entry_date ?? entry.entry_date })
+  }
+  return headers
+}
+
+/** `booked` is the header the verifikat was booked with, when a rättelse has changed it since. */
+export function commitEventFromEntry(entry: EntryRow, booked: BookedHeader = entry): RawBehandlingshistorikEvent | null {
   if (!isBookedStatus(entry.status) || !entry.committed_at) return null
-  const details: string[] = [`Datum: ${entry.entry_date}`]
-  if (entry.description) details.push(`Text: ${truncate(entry.description)}`)
+  const details: string[] = [`Datum: ${booked.entry_date}`]
+  if (booked.description) details.push(`Text: ${truncate(booked.description)}`)
   details.push(`Källa: ${sourceTypeLabel(entry.source_type)}`)
   if (entry.commit_method === 'migration' && entry.reverses_id) {
     // A storno posted by an SIE undo or a reviewed duplicate repair
@@ -3690,6 +3722,25 @@ async function fetchLedgerHistory(
   }
 }
 
+/**
+ * The header rättelser made after a date range. The report does not list them,
+ * but a verifikat booked inside the range shows the text it had then, which
+ * only they still hold (bookedHeaders). Fiscal-year mode has every rättelse of
+ * the year's verifikat already.
+ */
+async function fetchHeaderRattelserAfter(supabase: SupabaseClient, companyId: string, toTs: string): Promise<HeaderRattelseRow[]> {
+  return fetchAllRows<HeaderRattelseRow>(({ from, to }) =>
+    supabase
+      .from('journal_entry_rattelse_log')
+      .select('journal_entry_id, rattelse_type, old_description, old_entry_date, created_at')
+      .eq('company_id', companyId)
+      .eq('rattelse_type', 'metadata')
+      .gt('created_at', toTs)
+      .order('id', { ascending: true })
+      .range(from, to),
+  )
+}
+
 /** The audit tables whose rows name a verifikat they were linked to or moved from. */
 const LINK_AUDIT_TABLES: ReadonlySet<string> = new Set([
   'skattekonto_transactions',
@@ -4093,7 +4144,7 @@ export async function generateBehandlingshistorik(
   const window = { fromTs, toTs }
   const fiscalYear = mode === 'fiscal_year'
 
-  const [company, ledger, decisions, resets, sieImports, bankImports, releases, globalAuditRows, companyFacts, arkivActivities, collectionCases, collectionDecisions] = await Promise.all([
+  const [company, ledger, decisions, resets, sieImports, bankImports, releases, globalAuditRows, companyFacts, arkivActivities, collectionCases, collectionDecisions, laterHeaderRattelser] = await Promise.all([
     fetchCompany(supabase, companyId),
     fetchLedgerHistory(supabase, companyId, period.id, window, fiscalYear),
     // Decisions on bank lines and underlag: those registered in the window,
@@ -4109,6 +4160,7 @@ export async function generateBehandlingshistorik(
     fetchArkivActivities(supabase, companyId),
     fetchCollectionCases(supabase, companyId),
     fetchCollectionDecisions(supabase, companyId, window),
+    fiscalYear ? Promise.resolve([] as HeaderRattelseRow[]) : fetchHeaderRattelserAfter(supabase, companyId, window.toTs),
   ])
   const { entries, audit: auditRows, rattelse: rattelseRows } = ledger
   const entryById = new Map(entries.map((e) => [e.id, e]))
@@ -4129,9 +4181,10 @@ export async function generateBehandlingshistorik(
   }
 
   // (a) bokföringsposter: from journal_entries, the complete source.
+  const bookedHeaderById = bookedHeaders([...rattelseRows, ...laterHeaderRattelser], entryById)
   for (const entry of entries) {
     if (mode === 'date_range' && !isWithin(entry.committed_at, fromMs, toMsBound)) continue
-    const ev = commitEventFromEntry(entry)
+    const ev = commitEventFromEntry(entry, bookedHeaderById.get(entry.id))
     if (ev) raw.push(ev)
   }
 
