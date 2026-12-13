@@ -4317,6 +4317,7 @@
     "city_label": "Ort",
     "registered_office_label": "Säte",
     "registered_office_help": "Kommunen där företaget har sitt registrerade säte. Skrivs ut som säte i årsredovisningen och på fakturor. Kan skilja sig från orten i postadressen.",
+    "registered_office_register_differs": "Registret (SCB) anger säte {registry}. Årsredovisningen ska ange det säte som är registrerat hos Bolagsverket: kontrollera bolagsordningen.",
     "phone_label": "Telefon",
     "email_label": "E-post",
     "website_label": "Webbplats",

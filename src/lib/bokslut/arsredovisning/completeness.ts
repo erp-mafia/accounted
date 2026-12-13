@@ -384,7 +384,7 @@ export function validateAnnualReportCompleteness(
       'error',
       'company',
       'Företagets registrerade säte saknas.',
-      'Ange säte under Inställningar → Företaget → Företagsuppgifter. Sätet är kommunen där företaget är registrerat och kan skilja sig från orten i postadressen.',
+      'Ange säte under Inställningar → Företaget → Företagsuppgifter. Sätet är kommunen där företaget är registrerat och kan skilja sig från orten i postadressen. Accounted hämtar det från SCB:s register när företaget skapas; här finns inget sparat, så ange det säte som är registrerat hos Bolagsverket (se bolagsordningen).',
     )
   }
   if (!report.forvaltningsberattelse.description.trim()) {

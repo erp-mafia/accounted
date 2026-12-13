@@ -54,6 +54,11 @@
  *     stays pinned through it.
  *   - suppliers.archive: archived_at, the moment of the call, taken at the
  *     dry run and again at the commit.
+ *   - settings.update: register_notes, what an outside register answered
+ *     about the change (a typed säte against SCB's). The register is asked
+ *     best effort, so the answer can be there at one dry run and missing at
+ *     the next, and the commit writes the same row either way: it never
+ *     reads the note and never asks the register.
  *
  * Kept in on purpose: values that move with the calendar or with other
  * writers (a payment date moved to the next banking day, overdue days, an

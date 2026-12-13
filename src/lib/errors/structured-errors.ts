@@ -10665,6 +10665,32 @@ const AGENT_IDENTITY: Record<string, StructuredErrorEntry> = {
 }
 
 // ─────────────────────────────────────────────────────────────────
+// Agent feedback (the gnubok_feedback MCP tool)
+// ─────────────────────────────────────────────────────────────────
+
+const AGENT_FEEDBACK: Record<string, StructuredErrorEntry> = {
+  // A report the relay turns into a support case
+  // (lib/events/handlers/agent-feedback-relay-handler.ts) is sent only with
+  // the person's yes: the case is in their company's name and the answer is
+  // mailed to them. Praise without a suggestion is never relayed and never
+  // refused.
+  FEEDBACK_NEEDS_USER_APPROVAL: {
+    httpStatus: 409,
+    message_sv:
+      'Rapporten skickades inte. Den blir ett supportärende hos Accounted i företagets namn, och supporten svarar med e-post till den användare som anslutningen tillhör. Fråga personen först och skicka rapporten när hen har sagt ja.',
+    message_en:
+      'Not sent: the person has not agreed to this report. It becomes a support case with Accounted in this company\'s name, and support answers by e-mail to the Accounted user this connection belongs to. Ask the person first: quote the context and the suggestion you will send and say where the answer goes. Call again with user_approved=true only after they said yes.',
+    retryable: false,
+    remediation: {
+      description:
+        'Nothing was sent or saved. Quote the report to the person and ask whether to send it. On a yes, send the same call again with user_approved=true. On a no, send nothing.',
+      tool: 'gnubok_feedback',
+      args: { user_approved: true },
+    },
+  },
+}
+
+// ─────────────────────────────────────────────────────────────────
 // The built-in assistant chat (lib/env/assistant-chat-switch.ts)
 // ─────────────────────────────────────────────────────────────────
 
@@ -17150,6 +17176,7 @@ const REGISTRY: Record<string, StructuredErrorEntry> = {
   ...ACCOUNT_SECURITY,
   ...SERVICE_ACCOUNT,
   ...AGENT_IDENTITY,
+  ...AGENT_FEEDBACK,
   ...ASSISTANT_CHAT,
   ...PACKAGE,
   ...GRANT,

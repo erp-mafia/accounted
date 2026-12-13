@@ -844,6 +844,14 @@ describe('tools/list payload size guard', () => {
     //     create and update descriptions (their schemas list them), and a
     //     shorter masking note and active_only description on the list.
     //     Measured 67 548 (main 67 556). Ceiling unchanged.
+    //   * 2026-12-12: gnubok_feedback says what a report sets off (a support
+    //     case for the company, answered by e-mail to the person) and takes
+    //     the person's yes as a required input (user_approved, bare: the
+    //     description names it), paid for on the same tool: the descriptions
+    //     of suggestion, tool_name and skill_slug (their names say it), a
+    //     shorter context and upvote description, and the rate limit, which
+    //     the server instructions and the briefing state. Measured 67 547
+    //     (main 67 547). Ceiling unchanged.
     //   * 2026-12-13: regional_support on gnubok_create_employee and
     //     gnubok_update_employee (bare on the update), paid for on the same
     //     tools and gnubok_list_employees: a shorter Växa-stöd note, jämkning
@@ -1128,6 +1136,9 @@ describe('tools/list payload size guard', () => {
     // 2026-12-11: employee_number on the three employee tools, paid for on
     // the same tools (see the full catalog case). Measured 63 139 (main
     // 63 147). Ceiling unchanged.
+    // 2026-12-12: gnubok_feedback says what a report sets off and takes the
+    // person's yes (user_approved), paid for on the same tool (see the full
+    // catalog case). Measured 63 138 (main 63 138). Ceiling unchanged.
     // 2026-12-13: regional_support on the two employee tools, paid for on the
     // same tools (see the full catalog case). Measured 63 149 (main 63 149).
     // Ceiling unchanged.

@@ -4317,6 +4317,7 @@
     "city_label": "City",
     "registered_office_label": "Registered office",
     "registered_office_help": "The municipality where the company has its registered office. Printed as the registered office (säte) in the annual report and on invoices. May differ from the town in the postal address.",
+    "registered_office_register_differs": "The register (SCB) gives the registered office as {registry}. The annual report must state the office registered with Bolagsverket: check the articles of association.",
     "phone_label": "Phone",
     "email_label": "Email",
     "website_label": "Website",

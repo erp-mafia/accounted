@@ -135,6 +135,9 @@ describe('operationPreviewToken', () => {
     )
     expect(declared).toEqual({
       'arsredovisning.record-signature': ['signed_at'],
+      // What the register answered about a changed säte: best effort, and no
+      // part of what the commit writes.
+      'settings.update': ['register_notes'],
       'suppliers.archive': ['archived_at'],
     })
   })
