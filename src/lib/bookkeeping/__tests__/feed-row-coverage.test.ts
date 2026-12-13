@@ -167,6 +167,47 @@ describe('coveredFeedRows after samlingsverifikat made by bulk book', () => {
   })
 })
 
+describe('a mailed SIE file\'s verifikat on the settlement account (lib/import/sie-mail-proposal.ts)', () => {
+  const on1686 = ledgerOf({ held: '1686', 'same-day': '1686', after: '1686' })
+  const stripe = (id: string, date: string) => ({ id, date, import_source: 'stripe' })
+
+  beforeEach(async () => {
+    const actual = await vi.importActual<typeof import('@/lib/bookkeeping/ledger-coverage')>(
+      '@/lib/bookkeeping/ledger-coverage',
+    )
+    covered.mockImplementation(actual.ledgerCoverage)
+  })
+
+  it('refuses the days it holds on that account, as a hand-entered verifikat does, and names it', async () => {
+    // A card provider mails its days: no migration, so only its own account.
+    vi.mocked(fetchEntryLines).mockImplementation(
+      fakeLedger([{ id: 'k-1', entry_date: '2026-11-10', voucher_series: 'K', voucher_number: 7, source_type: 'import', mailed_file: true }]),
+    )
+    const result = await coveredFeedRows(
+      supabase,
+      'company-1',
+      [stripe('held', '2026-11-02'), stripe('same-day', '2026-11-10'), stripe('after', '2026-11-12')],
+      on1686,
+    )
+    expect(result).toEqual([
+      {
+        settlement_account: '1686',
+        covered_through: '2026-11-10',
+        covered_by: 'mailed_file',
+        covering_voucher: { journal_entry_id: 'k-1', voucher_label: 'K7' },
+        transaction_ids: ['held', 'same-day'],
+      },
+    ])
+  })
+
+  it('refuses nothing on an account it does not book', async () => {
+    vi.mocked(fetchEntryLines).mockImplementation(
+      fakeLedger([{ id: 'k-1', entry_date: '2026-11-10', voucher_number: 7, source_type: 'import', mailed_file: true, accounts: ['1910'] }]),
+    )
+    expect(await coveredFeedRows(supabase, 'company-1', [stripe('held', '2026-11-02')], on1686)).toEqual([])
+  })
+})
+
 describe('coveredDayReason', () => {
   it('names the migrated ledger and its last day, so nobody blames a verifikat that did not set it', () => {
     const reason = coveredDayReason(MIGRATED)
@@ -174,6 +215,17 @@ describe('coveredDayReason', () => {
       'Bokföringen du importerade från ditt förra program når till och med 2026-10-15 (dess sista verifikat). Verifikat som det förra programmet daterade efter importen räknas inte. Transaktioner som hämtats till konto 1686 räknas som redan bokförda där till och med den dagen.',
     )
     expect(reason.en).toContain('reaches 2026-10-15 (its last imported verifikat, on any account)')
+  })
+
+  it('names a mailed SIE file\'s verifikat on the settlement account as such', () => {
+    const reason = coveredDayReason({
+      settlement_account: '1686',
+      covered_through: '2026-11-10',
+      covered_by: 'mailed_file',
+      covering_voucher: { journal_entry_id: 'k-1', voucher_label: 'K7' },
+    })
+    expect(reason.sv).toContain('SIE-fil som mejlades till inkorgen, daterat 2026-11-10 (K7)')
+    expect(reason.en).toContain('an SIE file mailed to the inbox, dated 2026-11-10 (K7)')
   })
 
   it('names the hand-entered verifikat on the settlement account', () => {

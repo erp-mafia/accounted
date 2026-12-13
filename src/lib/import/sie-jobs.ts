@@ -102,6 +102,13 @@ export interface SIEJobInput {
   options: SIEJobOptions
   sourceHash: string
   fiscalYear?: {start:string;end:string}
+  /**
+   * The file came in a mail to the inbox address (arrival via 'email',
+   * lib/import/sie-mail-proposal.ts): it adds to the books kept here and is
+   * never a migration. Sealed only then, so every other input stays as it
+   * was; the database marks the import sie_imports.mailed_file from it.
+   */
+  mailedFile?: true
 }
 
 /**
@@ -432,8 +439,10 @@ export function validateSIEJobInput(content: string, parsed: ParsedSIEFile, mapp
       accounts_without_target_count: withoutTarget.length,
     }), 'SIE_IMPORT_UNMAPPED_ACCOUNTS')
   }
-  // Blanks before the record, not line breaks: \s would take quadratic time on a file of empty lines.
-  if (/^[^\S\r\n]*#VER\b/m.test(content) && !parsed.vouchers.length) throw new SIEJobValidationError('Filens verifikationer kunde inte tolkas.')
+  // Spaces and tabs before the record, nothing else: \s (and [^\S\r\n], which
+  // still takes U+2028 and U+2029) would take quadratic time on a file of
+  // empty lines.
+  if (/^[ \t]*#VER\b/m.test(content) && !parsed.vouchers.length) throw new SIEJobValidationError('Filens verifikationer kunde inte tolkas.')
 }
 
 export function voucherDate(voucher: SIEVoucher): string {
@@ -593,7 +602,8 @@ export async function submitSIEJob(supabase: SupabaseClient, companyId: string, 
     await checkSIEJob(supabase, companyId, content, submittedMappings, submittedOptions)
   const sourceHash = await calculateFileHash(content)
   const input: SIEJobInput = { version: SIE_JOB_VERSION, sourceHash, mappings, options,
-    fiscalYear:{start:parsed.stats.fiscalYearStart!,end:parsed.stats.fiscalYearEnd!} }
+    fiscalYear:{start:parsed.stats.fiscalYearStart!,end:parsed.stats.fiscalYearEnd!},
+    ...(arrival?.via === 'email' ? { mailedFile: true as const } : {}) }
   if (Buffer.byteLength(JSON.stringify(input),'utf8') > 900_000) throw new SIEJobValidationError('Kontomappningen är för stor. Dela upp importen.')
   const path = `${companyId}/sie-jobs/${sourceHash}.se`
   const { error: uploadError } = await supabase.storage.from('sie-files').upload(path, new Blob([content],{type:'text/plain'}),{upsert:false})

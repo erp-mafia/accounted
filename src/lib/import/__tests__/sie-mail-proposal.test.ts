@@ -47,6 +47,8 @@ interface Books {
   holds?: { reason: string; import_id?: string | null } | null
   base?: string | null
   closed?: boolean
+  /** The year is locked (Lås), not closed. */
+  locked?: boolean
   noYear?: boolean
   lockedThrough?: string | null
   verdicts?: Record<string, SIEAppendVerdict>
@@ -60,7 +62,7 @@ interface Books {
 function books(config: Books = {}) {
   const year = {
     id: 'period-2026', name: '2026', period_start: '2026-01-01', period_end: '2026-12-31', is_closed: config.closed ?? false,
-    locked_at: null, closed_externally: null, closing_entry_id: config.closed ? 'closing' : null,
+    locked_at: config.locked ? '2026-06-01T08:00:00Z' : null, closed_externally: null, closing_entry_id: config.closed ? 'closing' : null,
   }
   const mock = createTableMockSupabase({
     fiscal_periods: (calls) => {
@@ -285,6 +287,12 @@ describe('proposeMailedSIEFile: what it refuses, in Swedish', () => {
     expect(await refusal(books({ closed: true }), register())).toMatch(/stängt|låst|avslutat/i)
   })
 
+  it('a year that is closed or locked, also as the year\'s first file', async () => {
+    expect(await refusal(books({ closed: true, holds: null }), register())).toMatch(/stängt med ett årsbokslut/)
+    expect(await refusal(books({ locked: true, holds: null }), register())).toContain('är låst. Lås upp det under Inställningar > Bokföring > Räkenskapsår')
+    expect(await refusal(books({ locked: true }), register())).toContain('är låst')
+  })
+
   it('dates behind the company lock date, as a top-up and as a first file', async () => {
     const locked = { lockedThrough: '2026-03-31' }
     expect(await refusal(books(locked), register())).toContain('Bokföringen är låst t.o.m. 2026-03-31')
@@ -348,6 +356,19 @@ describe('mailedSIETopsUp: decided at approval', () => {
   it('tops up a year that holds an import and imports first into one that holds none', async () => {
     expect(await mailedSIETopsUp(books().db, 'company-1', register())).toBe(true)
     expect(await mailedSIETopsUp(books({ holds: null }).db, 'company-1', register())).toBe(false)
+  })
+
+  it('refuses a year\'s first file into books closed or locked since it was staged, so the proposal waits', async () => {
+    // A top-up's plan asks this at the approval; a year's first file has none.
+    for (const config of [{ closed: true }, { locked: true }, { lockedThrough: '2026-03-31' }]) {
+      await expect(mailedSIETopsUp(books({ ...config, holds: null }).db, 'company-1', register()))
+        .rejects.toMatchObject({ code: 'SIE_IMPORT_PERIOD_LOCKED' })
+    }
+    // A top-up into a year closed or locked since: the same wait, not a validation error that uses it up.
+    for (const config of [{ closed: true }, { locked: true }]) {
+      await expect(mailedSIETopsUp(books(config).db, 'company-1', register()))
+        .rejects.toMatchObject({ code: 'SIE_IMPORT_PERIOD_LOCKED' })
+    }
   })
 
   it('answers an import still running as the job would: wait for it', async () => {

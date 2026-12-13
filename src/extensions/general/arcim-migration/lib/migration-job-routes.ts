@@ -19,7 +19,7 @@ import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { subscriptionRefusal } from '@/lib/providers/with-provider-call'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { whereMigrationImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
 
 const CreateSchema = z.object({
   consentId: z.uuid(), resources: z.array(z.enum(MIGRATION_RESOURCES)).min(1).max(4),
@@ -251,7 +251,7 @@ export const migrationJobRoutes: ApiRouteDefinition[] = [
         .eq('id', body.data.consentId).eq('company_id', ctx.companyId).in('status', [0, 1]).maybeSingle()
       if (consentError) return error('MIGRATION_LOOKUP_FAILED', 500)
       if (!consent) return registryRefusal('PROVIDER_CONSENT_NOT_FOUND', 404)
-      const { data: imports, error: importsError } = await whereSieImportInPlace(ctx.supabase.from('sie_imports')
+      const { data: imports, error: importsError } = await whereMigrationImportInPlace(ctx.supabase.from('sie_imports')
         .select('fiscal_year_start,fiscal_year_end').eq('company_id', ctx.companyId))
       if (importsError) return error('MIGRATION_LOOKUP_FAILED', 500)
       if (!imports?.length) return registryRefusal('PROVIDER_SIE_IMPORT_REQUIRED', 400)

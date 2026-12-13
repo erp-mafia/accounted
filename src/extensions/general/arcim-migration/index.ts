@@ -116,7 +116,7 @@ import { requestCspNonce } from '@/lib/security/csp'
 import { resolveBrandByHost } from '@/lib/branding/resolve'
 import { findUnfinishedConnect } from '@/lib/providers/unfinished-connect'
 import { providerKeyUse, readProviderKeyUseFacts } from './lib/key-use'
-import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { whereMigrationImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
 
 const moduleLog = createLogger('extensions/arcim-migration')
 
@@ -442,7 +442,7 @@ export const arcimMigrationExtension: Extension = {
           // completed one out of the newest-10 window, and the wizard then
           // gated Visma/Bokio behind "SIE krävs först" for a company that had
           // imported. Same predicate as the /migrate guard.
-          const { data: latestCompletedSieImport } = await whereSieImportInPlace(
+          const { data: latestCompletedSieImport } = await whereMigrationImportInPlace(
             supabase
               .from('sie_imports')
               .select(SIE_IMPORT_COLUMNS)
@@ -1332,7 +1332,7 @@ export const arcimMigrationExtension: Extension = {
           // Check if the company already has completed SIE imports (from manual upload)
           // and which fiscal years they hold: a history longer than one run
           // continues from the oldest year not imported yet (crm#1686).
-          const { data: completedImports, count: sieImportCount } = await whereSieImportInPlace(
+          const { data: completedImports, count: sieImportCount } = await whereMigrationImportInPlace(
             supabase
               .from('sie_imports')
               .select('fiscal_year_start', { count: 'exact' })
@@ -1942,7 +1942,7 @@ export const arcimMigrationExtension: Extension = {
           // something against an imported chart of accounts.
           const importsEntities = importAssets
           const { count: completedSieImports } = importsEntities
-            ? await whereSieImportInPlace(
+            ? await whereMigrationImportInPlace(
                 supabase
                   .from('sie_imports')
                   .select('id', { count: 'exact', head: true })
@@ -2311,7 +2311,7 @@ export const arcimMigrationExtension: Extension = {
           try {
             const [allConsents, ledger] = await Promise.all([
               listConsents(companyId),
-              whereSieImportInPlace(
+              whereMigrationImportInPlace(
                 supabase
                   .from('sie_imports')
                   .select('imported_at, created_at')

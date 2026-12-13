@@ -102,6 +102,14 @@ describe('approving a mailed SIE file', () => {
     expect(await approve()).toMatchObject({ status: 'failed', code: 'SIE_IMPORT_PERIOD_LOCKED', operation_status: 'pending' })
   })
 
+  it('keeps the proposal waiting when its year was closed or locked since it was staged', async () => {
+    vi.mocked(mailedSIETopsUp).mockRejectedValue(sieAppendRefusalError({
+      code: 'SIE_IMPORT_PERIOD_LOCKED', message: 'Räkenskapsåret 2026 (2026-01-01 till 2026-12-31) är låst.', details: { fiscal_period_id: 'fp-1' },
+    }))
+    expect(await approve()).toMatchObject({ status: 'failed', code: 'SIE_IMPORT_PERIOD_LOCKED', operation_status: 'pending' })
+    expect(submitSIEJob).not.toHaveBeenCalled()
+  })
+
   it("runs the import at once, so the next day's file can be approved after it", async () => {
     vi.mocked(mailedSIETopsUp).mockResolvedValue(true)
     await approve()

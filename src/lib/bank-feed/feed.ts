@@ -64,7 +64,8 @@ import { accountDedupScope } from './account-scope'
 import { readBankConfiguration } from '@/lib/cash-accounts/configuration'
 import { takenOverBy, type BoundAccount, type HandoverCandidate } from './handover'
 import { disconnectBankFeedConnection } from './service'
-import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { whereMigrationImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { mailedFileSyncOverlap } from '@/lib/bookkeeping/imported-entries'
 
 /** Shown on a connection whose consent is over; the bank notices surface it. */
 export const CONSENT_EXPIRED_MESSAGE = 'Samtycket till banken har löpt ut. Koppla banken igen med BankID för att fortsätta synka.'
@@ -598,7 +599,7 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
     window = incrementalWindow(connection, now, limits.maxDays)
   }
   const lookbackDays = Math.max(1, Math.round((new Date(`${window.toDate}T00:00:00Z`).getTime() - new Date(`${window.fromDate}T00:00:00Z`).getTime()) / DAY_MS))
-  const { data: sieImport, error: sieOverlapError } = await whereSieImportInPlace(
+  const { data: sieImport, error: sieOverlapError } = await whereMigrationImportInPlace(
     supabase
       .from('sie_imports')
       .select('id')
@@ -647,6 +648,9 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
     let returnedMax: string | null = null
     let truncated = false
     const ledgerAccounts: string[] = []
+    // The accounts whose window a mailed SIE file booked (imported-entries.ts):
+    // no migration, but its verifikat may book the rows read now.
+    const mailedLedgers: string[] = []
     const includeEnrichment = shouldAskForEnrichment(connection, input.unattended === true, now)
     let deadlineReached = false
     for (const account of readOrder) {
@@ -659,10 +663,17 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
       if (account.ledger_account && account.ledger_account !== bankRoute.ledgerAccount) {
         throw Object.assign(new Error('Bank account configuration changed before sync; reload the connection'), { code: 'PT409' })
       }
+      const accountFromDate = accountFrom.get(account.uid) ?? window.fromDate
+      const mailedOverlap = !sieOverlap && await mailedFileSyncOverlap(
+        supabase, companyId, [bankRoute.ledgerAccount], { fromDate: accountFromDate, toDate: window.toDate }, log)
+      if (mailedOverlap) mailedLedgers.push(bankRoute.ledgerAccount)
       const result = await syncOpenPaymentsAccount(supabase, {
         companyId, userId, connectionId, account, bankRoute, party: party.party as AisParty, bankName: connection.bank_name,
-        fromDate: accountFrom.get(account.uid) ?? window.fromDate, toDate: window.toDate, ingest: input.ingest, connect, now,
-        options: { ...(rawInsertOnly ? { rawInsertOnly: true } : {}), ...(sieOverlap ? { skipAutoCategorization: true } : {}) },
+        fromDate: accountFromDate, toDate: window.toDate, ingest: input.ingest, connect, now,
+        options: {
+          ...(rawInsertOnly ? { rawInsertOnly: true } : {}),
+          ...(sieOverlap || mailedOverlap ? { skipAutoCategorization: true } : {}),
+        },
         ...(includeEnrichment ? { includeEnrichment: true } : {}),
         onStored: (ids) => { storedByFailingAccount = ids },
       })
@@ -684,12 +695,13 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
         log.warn('open payments sync: the bank had more pages than the service read', { connectionId, accountUid: account.uid })
       }
     }
-    // History the books already hold (a completed SIE import over the window)
-    // is linked to its verifikat, never left as unhandled rows. A viewer
-    // cannot update transactions, so a viewer's sync never sweeps.
-    if (sieOverlap && imported > 0 && !rawInsertOnly) {
+    // History the books already hold (a completed SIE import over the window,
+    // or a mailed SIE file's verifikat on an account read) is linked to its
+    // verifikat, never left as unhandled rows. A viewer cannot update
+    // transactions, so a viewer's sync never sweeps.
+    if ((sieOverlap || mailedLedgers.length > 0) && imported > 0 && !rawInsertOnly) {
       await sweepAfterOverlappingSync(supabase, {
-        companyId, userId, connectionId, ledgerAccounts,
+        companyId, userId, connectionId, ledgerAccounts: sieOverlap ? ledgerAccounts : mailedLedgers,
         fromDate: window.fromDate, toDate: window.toDate, returnedMin, log,
       })
     }

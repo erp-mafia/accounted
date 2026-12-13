@@ -51,7 +51,7 @@ import {
   namedRefs,
   type SIEAppendGroupResult,
 } from './sie-append'
-import { loadMappings, prepareSIEVouchers, seriesNumberedInOrder } from './sie-import'
+import { closedPeriodRefusal, loadMappings, prepareSIEVouchers, seriesNumberedInOrder } from './sie-import'
 import type { SIEPreparedEntry } from './sie-job-contract'
 import {
   acceptsSIEJobs,
@@ -60,6 +60,7 @@ import {
   sieAdmissionRefusalError,
   sieAppendRefusalError,
   SIEJobValidationError,
+  voucherDate,
   type CheckedSIEJob,
   type SIEJobOptions,
 } from './sie-jobs'
@@ -173,6 +174,11 @@ async function yearHolds(
 ): Promise<'import' | 'no_import' | SIEAdmissionRefusal> {
   if (!isVoucherOnlySIE(parsed)) return 'import'
   await resolveSIEFiscalYear(supabase, companyId, parsed)
+  // Before the admission, whose precheck refuses the same year as a plain
+  // validation error: an approval refused so is used up, where a closed or
+  // locked year is the books' to open (SIE_IMPORT_PERIOD_LOCKED keeps the
+  // proposal waiting), as a top-up's plan refuses it.
+  await refuseClosedYear(supabase, companyId, parsed.stats.fiscalYearStart!)
   const { fiscalYear, refusal } = await checkSIEImportAdmission(
     supabase,
     companyId,
@@ -191,9 +197,52 @@ async function yearHolds(
  * waiting): until it is done nobody knows which of the two it is.
  */
 export async function mailedSIETopsUp(supabase: SupabaseClient, companyId: string, content: string): Promise<boolean> {
-  const held = await yearHolds(supabase, companyId, parseSIEFile(content))
+  const parsed = parseSIEFile(content)
+  const held = await yearHolds(supabase, companyId, parsed)
   if (typeof held !== 'string') throw sieAdmissionRefusalError(held)
+  // A top-up's plan refuses a date behind the company's lock date at the
+  // approval; a year's first file has no plan, so it is asked here, as at
+  // staging. Its first verifikat with an amount is the one the job books first.
+  if (held === 'no_import') {
+    const first = parsed.vouchers
+      .filter((voucher) => voucher.lines.some((line) => line.amount !== 0))
+      .map(voucherDate)
+      .sort()[0]
+    if (first) await refuseLockedDate(supabase, companyId, first)
+  }
   return held === 'import'
+}
+
+/**
+ * Refuses a file whose fiscal year (the one holding `day`) takes no verifikat:
+ * closed, klarmarkerad or locked, in the import's own sentence
+ * (closedPeriodRefusal), with the code a top-up's plan refuses it with
+ * (SIE_IMPORT_PERIOD_LOCKED), which keeps a waiting proposal until the year
+ * opens.
+ */
+async function refuseClosedYear(supabase: SupabaseClient, companyId: string, day: string): Promise<void> {
+  const { data: period, error } = await supabase
+    .from('fiscal_periods')
+    .select('id, name, period_start, period_end, is_closed, locked_at, closed_externally, closing_entry_id')
+    .eq('company_id', companyId)
+    .lte('period_start', day)
+    .gte('period_end', day)
+    .maybeSingle()
+  if (error) throw new Error(`mailed SIE file: the fiscal year could not be read: ${error.message}`)
+  const year = period as ({ id: string } & Parameters<typeof closedPeriodRefusal>[0]) | null
+  const closed = year ? closedPeriodRefusal(year) : null
+  if (year && closed) {
+    throw sieAppendRefusalError({ code: 'SIE_IMPORT_PERIOD_LOCKED', message: closed, details: { fiscal_period_id: year.id } })
+  }
+}
+
+/** Refuses a first verifikat (`first`) behind the company's lock date, as a top-up's plan does. */
+async function refuseLockedDate(supabase: SupabaseClient, companyId: string, first: string): Promise<void> {
+  const lock = await resolvePeriodLockForDate(supabase, companyId, first)
+  if (lock.status.lookup_failed) throw new Error('mailed SIE file: the company lock date could not be read')
+  if (lock.layer === 'company_lock_date') {
+    throw sieAppendRefusalError(lockDateRefusal(lock.status.lock_date ?? first, first))
+  }
 }
 
 /** What a mailed file may do, whichever way it is imported. */
@@ -218,8 +267,9 @@ async function mappingsFor(supabase: SupabaseClient, companyId: string, parsed: 
  * The verifikat an approval would add, as the job prepares them. A top-up's
  * plan has refused what it cannot add and says which are already booked; a
  * year's first file is held to the same bar here (balanced to the öre, every
- * account with a target, no date behind the lock date), where the import
- * itself would skip such a verifikat or stop half-way.
+ * account with a target, no date behind the lock date; the year's being open
+ * is asked before, in yearHolds), where the import itself would skip such a
+ * verifikat or stop half-way.
  */
 async function entriesToAdd(supabase: SupabaseClient, companyId: string, checked: CheckedSIEJob): Promise<SIEPreparedEntry[]> {
   const { parsed, appendPlan } = checked
@@ -243,12 +293,7 @@ async function entriesToAdd(supabase: SupabaseClient, companyId: string, checked
   ]
   if (invalid.length > 0) throw sieAppendRefusalError(appendInvalidRefusal(invalid))
   if (prepared.preparedEntries.length === 0) throw new MailedSIERefusal('Filen innehåller inga verifikationer med belopp.')
-  const first = prepared.preparedEntries.map((entry) => entry.date).sort()[0]
-  const lock = await resolvePeriodLockForDate(supabase, companyId, first)
-  if (lock.status.lookup_failed) throw new Error('mailed SIE file: the company lock date could not be read')
-  if (lock.layer === 'company_lock_date') {
-    throw sieAppendRefusalError(lockDateRefusal(lock.status.lock_date ?? first, first))
-  }
+  await refuseLockedDate(supabase, companyId, prepared.preparedEntries.map((entry) => entry.date).sort()[0])
   if (heldNumbers(prepared.preparedEntries) > MAX_HELD_NUMBERS) {
     throw new MailedSIERefusal(`Numren på filens verifikationer ligger för långt ifrån varandra för att läsas in i en serie. ${FIX_AT_SOURCE}`)
   }

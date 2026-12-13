@@ -742,6 +742,32 @@ describe('markPeriodClosedExternally', () => {
     ).rejects.toThrow('vanliga årsbokslutet')
   })
 
+  it('reads a migrated year from the previous system\'s verifikat only: a register\'s mailed SIE files book the year here', async () => {
+    // A cash register mails its days as SIE files (lib/import/sie-mail-proposal.ts):
+    // its verifikat are imports, but the year is bookkept here and needs
+    // the real year-end, never Klarmarkera.
+    const period = makeFiscalPeriod({ id: 'fp-1', period_end: '2024-12-31' })
+    results = [
+      { data: period, error: null },                  // fetch
+      { count: 0, data: null, error: null },          // the previous system's verifikat: none
+      { data: [{ id: 'mailed-1' }], error: null },    // period entries: the register's day
+      { count: 2, data: null, error: null },          // its sales on 3xxx
+    ]
+
+    const supabase = makeClient()
+    await expect(
+      markPeriodClosedExternally(supabase as never, 'company-1', 'user-1', 'fp-1')
+    ).rejects.toThrow('vanliga årsbokslutet')
+    const tables = supabase.from.mock.calls.map(([table]) => table)
+    expect(tables).toContain('imported_entries')
+    const count = supabase.from.mock.results[tables.indexOf('imported_entries')].value as {
+      eq: ReturnType<typeof vi.fn>
+      not: ReturnType<typeof vi.fn>
+    }
+    expect(count.not).toHaveBeenCalledWith('mailed_file', 'is', true)
+    expect(count.eq).not.toHaveBeenCalledWith('source_type', 'import')
+  })
+
   it('refuses a period bookkept natively in Accounted (result accounts, no imported verifikat)', async () => {
     const period = makeFiscalPeriod({ id: 'fp-1', period_end: '2024-12-31' })
     results = [
