@@ -151,7 +151,7 @@ import { accrualSuggestionForReading, accrualSummary, statedPeriodDefaults } fro
 import { invoiceAmountOfRows } from '@/lib/bookkeeping/accruals/stated-period'
 import { foldSellerVatIntoCost, sellerVatAsCostNote, sellerVatIsCost } from '@/lib/bookkeeping/vat-registration'
 import { supplierInvoiceRoundingItem } from '@/lib/bookkeeping/supplier-invoice-rounding-item'
-import { isWholeKronaRoundingOf } from '@/lib/supplier-invoices/total-first'
+import { isWholeKronaRoundingOf } from '@/lib/bookkeeping/invoice-rounding'
 import {
   exceedsSupplierInvoiceTotalsTolerance,
   readSupplierInvoiceLinesAsGross,

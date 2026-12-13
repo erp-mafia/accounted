@@ -1582,6 +1582,29 @@ describe('buildKontantmetodCarryLines (årsomföring per invoice)', () => {
     expect(shape(lines)).toEqual([['1510', 0, 999.75], ['1930', 1000, 0], ['3740', 0, 0.25]])
   })
 
+  it('carries an invoice imported at its rounded total as it states it, its öre on 3740', () => {
+    // Rows 8 862 + 2 215,50 moms = 11 077,50 under a total of 11 078.
+    const doc = customerDoc({}, {
+      subtotal: 8862.5, vat_amount: 2215.5, total: 11078, remaining_amount: 11078,
+      items: [customerItem({ unit_price: 8862, line_total: 8862, vat_amount: 2215.5 })],
+    })
+    const whole = buildKontantmetodCarryPlan(doc, 'aktiebolag')
+    expect(shape(whole.lines)).toEqual([['1510', 11078, 0], ['2611', 0, 2215.5], ['3001', 0, 8862], ['3740', 0, 0.5]])
+    // Half of it open: half of every row, the moms and the öre included.
+    const half = buildKontantmetodCarryPlan({ ...doc, outstandingOwn: 5539 } as never, 'aktiebolag')
+    expect(shape(half.lines)).toEqual([['1510', 5539, 0], ['2611', 0, 1107.75], ['3001', 0, 4431], ['3740', 0, 0.25]])
+    // Paid after period end, before the cut-off posts: the carry holds the
+    // sale with its öre, so the payment only clears 1510.
+    const corrected = buildPaidBeforePostingCorrectionLines({
+      side: 'customer',
+      reference: 'F-1',
+      carryLines: whole.lines.map((l) => ({ ...l, currency: l.currency ?? null })) as never,
+      cashLines: [dr('1930', 11078), cr('3001', 8862), cr('2611', 2215.5), cr('3740', 0.5)],
+      paymentAmount: 11078,
+    })
+    expect(shape(corrected)).toEqual([['1510', 0, 11078], ['1930', 11078, 0]])
+  })
+
   it('keeps the currency metadata on 1510 for a foreign invoice', () => {
     // EUR 100 + 25 at 11.00: moms locked at the invoice rate.
     const doc = customerDoc({ outstandingOwn: 125, customerShareOwn: 125 }, {

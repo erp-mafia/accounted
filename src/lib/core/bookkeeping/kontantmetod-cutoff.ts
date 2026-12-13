@@ -1256,7 +1256,9 @@ function scaleCarryLines(
  * oreRounding option): the year-2 doors clear what the carry put on 1510 and
  * book the öre at the payment, and the paid-after rättelse
  * (buildPaidBeforePostingCorrectionLines) clears exactly the carried figure
- * and keeps the payment's 3740 row.
+ * and keeps the payment's 3740 row. An invoice whose stated total already is
+ * its rows' rounded to whole kronor (headerOreRounding) is carried at that
+ * total with its öre on 3740, so nothing is left for the payment to round.
  *
  * When part of it was settled on period end (a legacy partial payment, or an
  * undated settlement the reskontra assumes), the same lines are scaled to the

@@ -194,8 +194,12 @@ describe('an invoice booked from its header books the VAT it states', () => {
   // A header that does not add up is not bookable: the entry stays unbalanced
   // and the engine refuses it, as the trigger would.
   it('a header that does not add up does not balance', () => {
-    const lines = buildInvoiceRegistrationLines({ ...header, subtotal: 100, vat_amount: 24.99, total: 125 }, entity)
-    expect(validateBalance(lines).valid).toBe(false)
+    const odd = { ...header, subtotal: 100, vat_amount: 24.99, total: 125 }
+    const note = { ...header, subtotal: -100, vat_amount: -24.99, total: -125 }
+    expect(validateBalance(buildInvoiceRegistrationLines(odd, entity)).valid).toBe(false)
+    expect(validateBalance(buildInvoiceCashLines(odd, entity, undefined, '1930').lines).valid).toBe(false)
+    // The credit takes 1510 from its lines, so it never books the gap anywhere.
+    expect(buildCreditNoteLines(note, entity).some((l) => l.account_number === '3740')).toBe(false)
   })
 
   // A treatment without Swedish VAT, or none, has no output account: the debit

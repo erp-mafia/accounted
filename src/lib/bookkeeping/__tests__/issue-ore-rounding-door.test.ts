@@ -323,11 +323,87 @@ describe('createCreditNoteJournalEntry: the credit mirrors what its original\'s 
   })
 })
 
+/**
+ * A credit of an invoice imported at its rounded amount to pay: total 11 078
+ * over rows of 11 077,50 (8 862 + 2 215,50 moms). Its total holds no öre, its
+ * rows do, and the verifikat of the system it came from may have put either
+ * figure on 1510.
+ */
+const roundedHeaderCredit = (overrides: Partial<Invoice> = {}) =>
+  invoice({
+    id: 'cr-1',
+    invoice_number: 'K-1',
+    credited_invoice_id: 'inv-1',
+    subtotal: -8862.5,
+    subtotal_sek: -8862.5,
+    vat_amount: -2215.5,
+    vat_amount_sek: -2215.5,
+    total: -11078,
+    total_sek: -11078,
+    items: [item({ unit_price: -8862, line_total: -8862, vat_amount: -2215.5 })],
+    ...overrides,
+  })
+const roundedHeaderIssued = (sek: number) => [{ invoice_id: 'inv-1', sek, currency: 'SEK', total: 11078, deduction_total: 0 }]
+
+describe('createCreditNoteJournalEntry: an original whose total was rounded before it came here', () => {
+  async function creditedWith(issueRows: unknown[], doc = roundedHeaderCredit()) {
+    const { supabase, reads } = client({ issueRows })
+    await createCreditNoteJournalEntry(supabase, 'company-1', 'user-1', doc, 'aktiebolag', undefined, 'A-1')
+    const lines = mockedCreateEntry.mock.calls.at(-1)![3].lines
+    return { reads, booked: lines.map((l) => [l.account_number, l.debit_amount, l.credit_amount]) }
+  }
+
+  it('booked at the 11 078 it asked for: Cr 1510 11 078, Dr 3740 0,50', async () => {
+    const { booked, reads } = await creditedWith(roundedHeaderIssued(11078))
+    expect(booked).toEqual([
+      ['3001', 8862, 0],
+      ['2611', 2215.5, 0],
+      ['1510', 0, 11078],
+      ['3740', 0.5, 0],
+    ])
+    expect(reads).toEqual(['rpc:invoice_issue_receivable_sek'])
+  })
+
+  it('no issue verifikat to read: credited at the stated total, like one booked at it', async () => {
+    const { booked } = await creditedWith([])
+    expect(booked).toContainEqual(['1510', 0, 11078])
+    expect(booked).toContainEqual(['3740', 0.5, 0])
+  })
+
+  it("booked at its rows' 11 077,50: exactly that is credited, and no 3740 line", async () => {
+    const { booked } = await creditedWith(roundedHeaderIssued(11077.5))
+    expect(booked).toEqual([
+      ['3001', 8862, 0],
+      ['2611', 2215.5, 0],
+      ['1510', 0, 11077.5],
+    ])
+  })
+
+  it('a gap that is no rounding reads nothing and follows the rows, as before', async () => {
+    // The moms is an öre off the rows', so the header's öre are not all rounding.
+    const { booked, reads } = await creditedWith(
+      roundedHeaderIssued(11077.5),
+      roundedHeaderCredit({ subtotal: -8862.49, subtotal_sek: -8862.49, vat_amount: -2215.51, vat_amount_sek: -2215.51 }),
+    )
+    expect(booked).toContainEqual(['1510', 0, 11077.5])
+    expect(booked.some(([account]) => account === '3740')).toBe(false)
+    expect(reads).toEqual([])
+  })
+
+  it('the preview mirrors what the credit books', async () => {
+    const original = { id: 'inv-1', currency: 'SEK', total: 11078 }
+    const preview = (issueRows: unknown[]) =>
+      creditPreviewIssueOre(client({ issueRows }).supabase, 'company-1', original, roundedHeaderCredit(), false, null)
+    expect(await preview(roundedHeaderIssued(11078))).toBe(0)
+    expect(await preview(roundedHeaderIssued(11077.5))).toBe(-0.5)
+  })
+})
+
 describe('creditPreviewIssueOre: a credit that books its deferred original first previews what that issue books', () => {
   const original = { id: 'inv-1', currency: 'SEK', total: 999.75, ore_rounding: true }
   const preview = (opts: Parameters<typeof client>[0], doc = original) => {
     const { supabase, reads } = client(opts)
-    return { ore: creditPreviewIssueOre(supabase, 'company-1', doc, -999.75, true, null), reads }
+    return { ore: creditPreviewIssueOre(supabase, 'company-1', doc, { total: -999.75 }, true, null), reads }
   }
 
   it('3740 active or not yet in the kontoplan: the full credit mirrors 0,25', async () => {
