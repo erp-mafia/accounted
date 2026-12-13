@@ -47,6 +47,8 @@ const collection: CutoffCollection = {
   strayVatOnZeroRate: [],
   undatedSettlements: [],
   rowlessSupplierInvoices: [],
+  uncarriable: [],
+  overpaid: [],
   carries: [],
   rotPartialManual: [],
   rotPartialManualInvoices: [],
