@@ -24,5 +24,9 @@ export const GET = withCronContext('cron.arcim_migration_complete_invoice_lines'
   })
   const summary = await runInvoiceCompletion(supabase, deadline)
   ctx.log.info('complete-invoice-lines run finished', summary)
-  return NextResponse.json({ data: summary, supplierCompletion })
+  // A run whose company discovery failed worked the companies already due,
+  // and answers 500 so that the run ledger records it as failed: answered
+  // as ok, a discovery that never finishes was silent for as long as it
+  // lasted.
+  return NextResponse.json({ data: summary, supplierCompletion }, { status: summary.discoveryFailed ? 500 : 200 })
 }, { requireExtension: 'arcim-migration' })

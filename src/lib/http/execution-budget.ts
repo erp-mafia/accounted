@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { dbError } from '@/lib/errors/db-error'
 import { globalSingleton } from '@/lib/global-singleton'
 
 /** A work deadline is a deferral, never an authentication or provider failure. */
@@ -72,7 +73,15 @@ export async function fetchInExecutionBudget(input: RequestInfo | URL, init?: Re
   }
 }
 
-/** PostgREST cancellation bounds the request; a cancelled write may have committed. */
+/**
+ * PostgREST cancellation bounds the request; a cancelled write may have committed.
+ *
+ * A statement the database cancelled (57014, its statement timeout) is thrown
+ * as the database error it is, its code kept, never as this budget running
+ * out: the budget's own end is the ExecutionBudgetExceeded checked first. A
+ * statement that cannot finish inside its timeout was read as a deferral and
+ * tried again, run after run, without a word.
+ */
 export async function queryInExecutionBudget<T>(query: PromiseLike<T> & { abortSignal?: (signal: AbortSignal) => unknown }): Promise<T> {
   checkExecutionBudget()
   const budget = budgets.getStore()
@@ -81,9 +90,9 @@ export async function queryInExecutionBudget<T>(query: PromiseLike<T> & { abortS
     const result = await query
     // PostgREST normally returns cancellation as { error }, not a rejection.
     checkExecutionBudget()
-    if (budget && (result as { error?: { code?: string } } | null)?.error?.code === '57014') {
-      throw new ExecutionBudgetExceeded(budget.stage)
-    }
+    const failure = (result as { error?: { code?: string } } | null)?.error
+    // Thrown, as before, so that no caller reads it as an empty answer.
+    if (budget && failure?.code === '57014') throw dbError(failure, budget.stage)
     return result
   } catch (error) {
     checkExecutionBudget()
