@@ -42,6 +42,12 @@ describe('CURRENCIES', () => {
     expect(CurrencySchema.safeParse('CAD').success).toBe(true)
   })
 
+  it('includes AUD (Riksbanken series SEKAUDPMI)', () => {
+    expect(CURRENCIES).toContain('AUD')
+    expect(FOREIGN_CURRENCIES).toContain('AUD')
+    expect(CurrencySchema.safeParse('AUD').success).toBe(true)
+  })
+
   it('every bookable foreign currency has a Riksbanken rate series', () => {
     // The rate set (RIKSBANKEN_CURRENCIES) is wider than the bookable set: a
     // bank row can be in PLN although no invoice can. The other direction

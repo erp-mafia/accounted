@@ -5657,6 +5657,7 @@
     "bic_label": "BIC/SWIFT",
     "routing_number": "Routing number (ABA)",
     "sort_code": "Sort code",
+    "bsb": "BSB",
     "bank_code": "Bankkod",
     "foreign_account_number_label": "Kontonummer (utländskt)",
     "non_iban_hint": "Konton i {currency} saknar ofta IBAN. Ange då bankkod, kontonummer och BIC/SWIFT i stället; IBAN kan lämnas tomt.",

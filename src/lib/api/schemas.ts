@@ -4068,8 +4068,9 @@ const InvoicePaymentAccountSchema = z.object({
     .nullable()
     .optional()
     .or(z.literal('')),
-  // Foreign non-IBAN routing (USD ABA routing number, GBP sort code): digits
-  // with optional dashes, 6-9 digits after stripping (ABA = 9, sort code = 6).
+  // Foreign non-IBAN routing (USD ABA routing number, GBP sort code, AUD BSB):
+  // digits with optional dashes, 6-9 digits after stripping (ABA = 9, sort
+  // code and BSB = 6).
   bank_code: z.string()
     .transform((value) => value.replace(/\s/g, ''))
     .pipe(z.string().regex(/^\d{2,3}(-?\d{2,3}){1,2}$|^\d{6,9}$/, 'Ogiltig bankkod'))
@@ -4270,7 +4271,7 @@ const InvoicePaymentAccountsSchema = z
     for (const [currency, account] of Object.entries(accounts)) {
       if (currency === 'SEK' || !account) continue
       if (account.iban) continue
-      // Non-IBAN banking systems (US, UK): bank code + account number + BIC
+      // Non-IBAN banking systems (US, UK, Australia): bank code + account number + BIC
       // identifies the account. Requiring an IBAN there forced users to paste
       // one from another currency, which then printed on the invoice.
       const nonIban = NON_IBAN_CURRENCIES.includes(currency as Currency)

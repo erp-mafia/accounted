@@ -259,10 +259,12 @@ describe('describeMissingInvoicePaymentAccount (#2126)', () => {
     expect(en).toContain('Default EUR')
   })
 
-  it('USD/GBP: also offers the non-IBAN routing path', () => {
+  it('USD/GBP/AUD: also offers the non-IBAN routing path', () => {
     expect(describeMissingInvoicePaymentAccount('USD').sv).toContain('routing number')
     expect(describeMissingInvoicePaymentAccount('GBP').sv).toContain('sort code')
     expect(describeMissingInvoicePaymentAccount('GBP').en).toContain('sort code')
+    expect(describeMissingInvoicePaymentAccount('AUD').sv).toContain('(eller BSB, kontonummer och BIC)')
+    expect(describeMissingInvoicePaymentAccount('AUD').en).toContain('(or its BSB, account number and BIC)')
   })
 
   it('isInvoicePaymentAccountCurrency guards the details field', () => {

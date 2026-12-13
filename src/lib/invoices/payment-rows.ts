@@ -8,7 +8,7 @@
  * payment area has a known height:
  *
  *   Bankgiro, Plusgiro, Bankkonto (bank + clearing + account in one row),
- *   Swish, IBAN, BIC, routing number / sort code / bank code by currency,
+ *   Swish, IBAN, BIC, routing number / sort code / BSB / bank code by currency,
  *   Betala online, and exactly one reference row.
  *
  * The reference row is the OCR reference when a giro prints and the invoice
@@ -52,6 +52,7 @@ export type InvoicePaymentRowKey =
   | 'bic'
   | 'routing_number'
   | 'sort_code'
+  | 'bsb'
   | 'bank_code'
   | 'payment_link'
   | 'ocr'
@@ -79,6 +80,7 @@ export const INVOICE_PAYMENT_ROW_LABELS: Record<Lang, Record<InvoicePaymentRowKe
     bic: 'BIC/SWIFT:',
     routing_number: 'Routing number (ABA):',
     sort_code: 'Sort code:',
+    bsb: 'BSB:',
     bank_code: 'Bankkod:',
     payment_link: 'Betala online:',
     // The value is the OCR reference (invoice number + Luhn check digit),
@@ -96,6 +98,7 @@ export const INVOICE_PAYMENT_ROW_LABELS: Record<Lang, Record<InvoicePaymentRowKe
     bic: 'BIC/SWIFT:',
     routing_number: 'Routing number (ABA):',
     sort_code: 'Sort code:',
+    bsb: 'BSB:',
     bank_code: 'Bank code:',
     payment_link: 'Pay online:',
     ocr: 'Reference:',

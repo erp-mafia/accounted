@@ -1,3 +1,4 @@
+import { FOREIGN_CURRENCIES } from '@/types'
 import type { Skill } from '../types'
 
 const body = `# Fakturera rätt: Accounted
@@ -97,7 +98,7 @@ When \`vat_registered\` is false, Accounted zeroes every line rate and books the
 - With \`article_id\`, the article prefills description, unit, price and revenue account; values on the line win. Without it, description, unit and unit_price are required.
 - An article's stored \`vat_rate\` is a domestic rate: a reverse-charge or export customer keeps 0 % unless the line sets \`vat_rate\` explicitly.
 - Prices are excl. moms. If the user gives a price incl. moms, convert with dividing by 1.25 and rounding to whole öre (or the right rate) and show both numbers before staging. Never invent an amount.
-- Currency: SEK by default; EUR, USD, GBP, NOK, DKK possible. The verifikat is always in SEK.
+- Currency: SEK by default; ${FOREIGN_CURRENCIES.join(', ')} possible. The verifikat is always in SEK.
 - Show the staged preview (lines, moms, total, \`vat_warnings\`) to the user.
 
 Approval creates a **draft**: no number and no verifikat yet. The F-number is allocated when the invoice is sent or marked as sent, atomically and gap-free.

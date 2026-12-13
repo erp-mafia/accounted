@@ -5657,6 +5657,7 @@
     "bic_label": "BIC/SWIFT",
     "routing_number": "Routing number (ABA)",
     "sort_code": "Sort code",
+    "bsb": "BSB",
     "bank_code": "Bank code",
     "foreign_account_number_label": "Account number (foreign)",
     "non_iban_hint": "{currency} accounts often have no IBAN. Enter the bank code, account number and BIC/SWIFT instead; IBAN can be left empty.",
