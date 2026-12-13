@@ -278,7 +278,8 @@ export async function updateSalaryPayType(
   // prices the inputs that name it, and only a new input is refused.
   // Compared with the stored row: a form sends every field, and a save that
   // changes nothing must not send every run back for a new calculation.
-  const changesFigures = FIGURE_FIELDS.some((field) => field in updates && updates[field] !== existing.row[field])
+  const stored = existing.row
+  const changesFigures = FIGURE_FIELDS.some((field) => field in updates && updates[field] !== stored[field])
   if (changesFigures) {
     const invalidated = await invalidateRunCalculation(ctx.supabase, ctx.companyId, { everyRun: true })
     if (invalidated) return invalidated
