@@ -2496,6 +2496,121 @@ Example response `200`:
 
 ---
 
+### `GET /api/v1/companies/{companyId}/salary/cycle`
+
+**The month's payroll as a checklist: what is done, what is next, who acts and by when.**
+`scope:payroll:read · risk:low · idempotent`
+
+Returns the payroll month in progress: the oldest salary run of the last months whose payroll is not finished (booked with its AGI filed), else the next month with no run yet. Seven steps in order: inputs (absence, vacation and hours employees reported through their own login wait for a decision), calculate, approve (by the banking day before payday, so the pay reaches the employees on the day), pay, payslips, agi (the arbetsgivardeklaration of the payout month, with the day its tax and avgifter are due) and book. next_step is the first step not done. waiting counts what waits on the employer from the employees, and how many employees report through a login of their own.
+
+**Use when:** Running the month: start here to know what to do next, and come back after each step.
+**Do not use for:** A run's figures: accounted_get_salary_run. The list of runs: accounted_list_salary_runs.
+
+**Pitfalls:**
+- run is null when the month has no salary run yet: next_step is then inputs or calculate, and the run is created with accounted_create_salary_run.
+- A step can be done before the step listed above it (payslips sent before payment): read each step's state, not only next_step.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+
+Response `200`:
+```ts
+{
+  data: {
+    period: { period_year: number, period_month: number },
+    payment_date: string,
+    run: { salary_run_id: string, status: string, calculation: "not_calculated" | "stale" | "current" } | null,
+    steps: { key: "inputs" | "calculate" | "approve" | "pay" | "payslips" | "agi" | "book", state: "done" | "current" | "attention" | "upcoming", actor: "you" | "employees" | "accounted", due_date: string | null }[],
+    next_step: "inputs" | "calculate" | "approve" | "pay" | "payslips" | "agi" | "book" | null,
+    waiting: { absence_requests: number, worked_hours_reports: number, employees_with_login: number }
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "period": {
+      "period_year": 2026,
+      "period_month": 12
+    },
+    "payment_date": "2026-12-23",
+    "run": {
+      "salary_run_id": "7e2a…",
+      "status": "draft",
+      "calculation": "stale"
+    },
+    "steps": [
+      {
+        "key": "inputs",
+        "state": "attention",
+        "actor": "you",
+        "due_date": "2026-12-22"
+      },
+      {
+        "key": "calculate",
+        "state": "upcoming",
+        "actor": "accounted",
+        "due_date": "2026-12-22"
+      },
+      {
+        "key": "approve",
+        "state": "upcoming",
+        "actor": "you",
+        "due_date": "2026-12-22"
+      },
+      {
+        "key": "pay",
+        "state": "upcoming",
+        "actor": "you",
+        "due_date": "2026-12-23"
+      },
+      {
+        "key": "payslips",
+        "state": "upcoming",
+        "actor": "you",
+        "due_date": "2026-12-23"
+      },
+      {
+        "key": "agi",
+        "state": "upcoming",
+        "actor": "you",
+        "due_date": "2027-01-18"
+      },
+      {
+        "key": "book",
+        "state": "upcoming",
+        "actor": "you",
+        "due_date": null
+      }
+    ],
+    "next_step": "inputs",
+    "waiting": {
+      "absence_requests": 2,
+      "worked_hours_reports": 0,
+      "employees_with_login": 5
+    }
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `GET /api/v1/companies/{companyId}/salary/fora-report`
 
 **The Fora monthly report for a payment month: each coded worker, their FOK code and the pay Fora is told about.**

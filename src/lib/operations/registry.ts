@@ -100,6 +100,7 @@ import {
   salaryPremiumRulesUpdate,
   salaryRunsDelete,
 } from './salary-premium-rules'
+import { salaryCycleGet } from './salary-cycle'
 import { salaryPayTypesCreate, salaryPayTypesList, salaryPayTypesUpdate } from './salary-pay-types'
 import { salaryRunsPaymentFilesList } from './salary-payment-files'
 import { salaryRunsPrepareBankPayment } from './salary-run-bank-payment'
@@ -440,6 +441,8 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   salaryPremiumRulesUpdate,
   salaryPremiumRulesDelete,
   salaryRunsDelete,
+  // salary-cycle (the month's payroll as a checklist)
+  salaryCycleGet,
   // invoice-booking
   invoicesBook,
   invoicesBulkBook,
