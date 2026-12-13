@@ -203,6 +203,8 @@ describe('updateSalesOrder', () => {
     expect(result.ok).toBe(true)
     expect(findCall('sales_orders', 'update')![0]).toMatchObject({
       customer_id: IDS.otherCustomer,
+      // The new customer never got the confirmation the old one did.
+      confirmation_sent_at: null,
       customer_type_snapshot: 'eu_business',
       customer_vat_validated_snapshot: true,
     })
@@ -292,7 +294,7 @@ describe('updateSalesOrder', () => {
       customer_vat_validated_snapshot: false,
     })
     // Omitted inputs stay undefined so PostgREST leaves the columns alone.
-    for (const key of ['customer_id', 'currency', 'order_date', 'your_reference', 'our_reference', 'invoice_marking', 'default_dimensions']) {
+    for (const key of ['customer_id', 'confirmation_sent_at', 'currency', 'order_date', 'your_reference', 'our_reference', 'invoice_marking', 'default_dimensions']) {
       expect(headerUpdate).toHaveProperty(key)
       expect(headerUpdate[key]).toBeUndefined()
     }

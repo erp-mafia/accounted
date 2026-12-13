@@ -10,6 +10,7 @@ import {
   invoiceEmailMessage,
 } from '../invoice-templates'
 import { makeCustomer, makeInvoice, makeCompanySettings } from '@/tests/helpers'
+import type { PrintedInvoice } from '@/types'
 
 const company = makeCompanySettings({
   company_name: 'Acme AB',
@@ -505,6 +506,74 @@ describe('invoice email templates', () => {
       expect(
         invoiceEmailMessage({ invoice: numbered, customer: svCustomer, company, overrides: { body: 'Faktura {fakturanummer} bifogad.' } }),
       ).toBe('Faktura F-2026-7 bifogad.')
+    })
+  })
+
+  // An order confirmation is not a payment request either: the mail names the
+  // order, the delivery it asks for and its sum.
+  describe('order confirmation (orderbekräftelse)', () => {
+    const confirmation: PrintedInvoice = {
+      ...makeInvoice({
+        invoice_number: 'OR-7',
+        invoice_date: '2026-09-02',
+        due_date: '2026-09-02',
+        delivery_date: '2026-09-20',
+        currency: 'SEK',
+        total: 12500,
+      }),
+      document_type: 'order_confirmation',
+    }
+    const svCustomer = makeCustomer({ name: 'Kund AB', customer_type: 'swedish_business', email: 'kund@example.se', language: 'sv' })
+    const enCustomer = makeCustomer({ name: 'Buyer Ltd', customer_type: 'swedish_business', email: 'buyer@example.com', language: 'en' })
+    const sv = { invoice: confirmation, customer: svCustomer, company, replyTo: 'order@acme.se' }
+
+    it('is named an order confirmation in the subject, in both languages', () => {
+      expect(generateInvoiceEmailSubject(sv)).toBe('Orderbekräftelse OR-7 från Acme AB')
+      expect(generateInvoiceEmailSubject({ ...sv, customer: enCustomer })).toBe('Order confirmation OR-7 from Acme AB')
+    })
+
+    it('states the order and asks for no payment, in the HTML and the text alike', () => {
+      for (const mail of [generateInvoiceEmailHtml(sv), generateInvoiceEmailText(sv)]) {
+        expect(mail).toContain('Tack för din beställning! Bifogat hittar du vår orderbekräftelse.')
+        expect(mail).toContain('Ordernummer:')
+        expect(mail).toContain('Orderdatum:')
+        expect(mail).toContain('Önskad leverans:')
+        expect(mail).toContain('2026-09-20')
+        expect(mail).toContain('Summa:')
+        expect(mail).toContain('Har du frågor om ordern?')
+        expect(mail).not.toContain('Förfallodatum')
+        expect(mail).not.toContain('Att betala')
+        expect(mail).not.toContain('Betalningsinformation')
+        expect(mail).not.toContain('faktura')
+      }
+    })
+
+    it('leaves out the seller\'s VAT number, as its PDF does; the quote keeps it', () => {
+      const seller = makeCompanySettings({ company_name: 'Acme AB' })
+      const quote: PrintedInvoice = { ...confirmation, document_type: 'quote' }
+      for (const generate of [generateInvoiceEmailHtml, generateInvoiceEmailText]) {
+        expect(generate({ ...sv, company: seller })).not.toContain(seller.vat_number)
+        expect(generate({ ...sv, company: seller, invoice: quote })).toContain(seller.vat_number)
+      }
+    })
+
+    it('leaves the delivery row out of an order without one', () => {
+      const noDelivery = { ...sv, invoice: { ...confirmation, delivery_date: null } }
+      for (const mail of [generateInvoiceEmailHtml(noDelivery), generateInvoiceEmailText(noDelivery)]) {
+        expect(mail).not.toContain('Önskad leverans')
+        expect(mail).not.toContain('Förfallodatum')
+      }
+    })
+
+    it('takes this send\'s own text, never the company\'s invoice texts', () => {
+      const own = makeCompanySettings({
+        company_name: 'Acme AB',
+        invoice_email_texts: { sv: { subject: 'Faktura från oss', body: 'Här är fakturan.' } },
+      })
+      expect(generateInvoiceEmailSubject({ ...sv, company: own })).toBe('Orderbekräftelse OR-7 från Acme AB')
+      expect(invoiceEmailMessage({ ...sv, company: own })).toBe('Tack för din beställning! Bifogat hittar du vår orderbekräftelse.')
+      expect(generateInvoiceEmailText({ ...sv, company: own, overrides: { body: 'Vi har tagit emot ordern.' } }))
+        .toContain('Vi har tagit emot ordern.')
     })
   })
 

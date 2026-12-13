@@ -16,11 +16,11 @@
  *                       payer number under an "Autogiro" heading that says the
  *                       amount is debited on the due date; never a QR code
  *   offert              Summa, Giltig till and who to ask; no rows, no code
- *   proforma, följesedel  no payment area at all
+ *   proforma, följesedel, orderbekräftelse  no payment area at all
  *
  * Pure: the template renders the model, tests read it directly.
  */
-import type { Invoice, InvoiceDocumentType } from '@/types'
+import type { Invoice, PrintedDocumentType, PrintedInvoice } from '@/types'
 import { partlyPaidRemainder } from '@/lib/invoices/amount-due'
 import {
   buildInvoicePaymentRows,
@@ -50,8 +50,8 @@ export interface PdfPaidState {
 }
 
 export function resolvePdfPaidState(
-  invoice: Invoice,
-  docType: InvoiceDocumentType,
+  invoice: PrintedInvoice,
+  docType: PrintedDocumentType,
   isCreditNote: boolean,
   amountToPay: number,
 ): PdfPaidState | null {
@@ -160,7 +160,7 @@ export interface PdfPaymentAreaInput {
   /** The company with the invoice's payee applied, as the PDF renders it. */
   company: InvoicePaymentRowsCompany & { email?: string | null; phone?: string | null }
   lang: PdfLang
-  docType: InvoiceDocumentType
+  docType: PrintedDocumentType
   isCreditNote: boolean
   /** The grand total the totals block prints: Att betala, Att kreditera or the quote's Summa. */
   amountToPay: number
@@ -170,9 +170,9 @@ export interface PdfPaymentAreaInput {
 }
 
 /** Whether the document has a payment area (and reserves its height). */
-export function documentHasPaymentArea(docType: InvoiceDocumentType, isCreditNote: boolean): boolean {
+export function documentHasPaymentArea(docType: PrintedDocumentType, isCreditNote: boolean): boolean {
   if (isCreditNote) return true
-  return docType !== 'proforma' && docType !== 'delivery_note'
+  return docType !== 'proforma' && docType !== 'delivery_note' && docType !== 'order_confirmation'
 }
 
 const LINK_DISPLAY_MAX_CHARS = 40

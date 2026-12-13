@@ -8,6 +8,7 @@ import {
   CheckIcon,
   ClipboardDocumentListIcon,
   DocumentTextIcon,
+  EnvelopeIcon,
   LockClosedIcon,
   PencilIcon,
   TruckIcon,
@@ -15,7 +16,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { DetailSection, DefRow, DefEmpty } from '@/components/ui/detail-section'
-import { TH_CLASS, TD_CLASS } from '@/components/ui/dry-table'
+import { QUIET_LINK_CLASS, TH_CLASS, TD_CLASS } from '@/components/ui/dry-table'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { DetailPageSkeleton } from '@/components/common/DetailPageSkeleton'
@@ -24,11 +25,15 @@ import { LoadError, NotFoundState } from '@/components/ui/empty-state'
 import { PageHeader } from '@/components/ui/page-header'
 import { RecordHeader } from '@/components/ui/record-header'
 import { useToast } from '@/components/ui/use-toast'
+import { useCompany } from '@/contexts/CompanyContext'
+import { isInvoicerRole } from '@/lib/auth/invoicer-role'
+import { downloadFile, RENDERED_DOWNLOAD_TIMEOUT_MS } from '@/lib/browser/download-file'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import RegisterDeliveryDialog from '@/components/sales-orders/RegisterDeliveryDialog'
 import CreateInvoiceDialog from '@/components/sales-orders/CreateInvoiceDialog'
+import SendOrderConfirmationDialog from '@/components/sales-orders/SendOrderConfirmationDialog'
 import {
   DELIVERY_LABEL_KEY,
   INVOICING_LABEL_KEY,
@@ -85,6 +90,7 @@ export default function SalesOrderDetailPage({ params }: { params: Promise<{ id:
   const router = useRouter()
   const { toast } = useToast()
   const { canWrite } = useCanWrite()
+  const { role } = useCompany()
   const { dialogProps: deleteDialogProps, confirm: confirmDelete } = useDestructiveConfirm()
 
   const [order, setOrder] = useState<SalesOrder | null>(null)
@@ -92,6 +98,8 @@ export default function SalesOrderDetailPage({ params }: { params: Promise<{ id:
   const [pendingTransition, setPendingTransition] = useState<Transition | null>(null)
   const [isDeliveryOpen, setIsDeliveryOpen] = useState(false)
   const [isInvoiceOpen, setIsInvoiceOpen] = useState(false)
+  const [isConfirmationOpen, setIsConfirmationOpen] = useState(false)
+  const [isDownloadingConfirmation, setIsDownloadingConfirmation] = useState(false)
   // Invoices created from this order (GET /api/invoices?sales_order_id=).
   const [invoices, setInvoices] = useState<Invoice[]>([])
   // Failed reads say so where their content would be: the order in place of
@@ -168,6 +176,26 @@ export default function SalesOrderDetailPage({ params }: { params: Promise<{ id:
     setPendingTransition(null)
   }
 
+  async function downloadConfirmation() {
+    if (!order) return
+    setIsDownloadingConfirmation(true)
+    const result = await downloadFile({
+      url: `/api/sales-orders/${order.id}/confirmation/pdf`,
+      filename: `${order.order_number ?? 'order'}.pdf`,
+      preferServerFilename: true,
+      locale: errorLocale,
+      timeoutMs: RENDERED_DOWNLOAD_TIMEOUT_MS,
+    })
+    setIsDownloadingConfirmation(false)
+    if (!result.ok) {
+      toast({
+        title: t('confirmation_pdf_failed_title'),
+        description: result.reason === 'timeout' ? t('confirmation_pdf_timeout') : result.message,
+        variant: 'destructive',
+      })
+    }
+  }
+
   async function handleDelete() {
     if (!order) return
     const number = order.order_number ?? ''
@@ -223,6 +251,8 @@ export default function SalesOrderDetailPage({ params }: { params: Promise<{ id:
   const canConfirm = status === 'draft'
   const canDeliver = status === 'confirmed' || status === 'completed'
   const canInvoice = status === 'confirmed'
+  // The routes answer for a confirmed order; the Fakturering role does not reach them.
+  const canSendConfirmation = status === 'confirmed' && !isInvoicerRole(role)
   const canCancel = status === 'draft' || status === 'confirmed'
   const canReopen = status === 'cancelled'
   const canDelete = status === 'draft' || status === 'cancelled'
@@ -260,6 +290,18 @@ export default function SalesOrderDetailPage({ params }: { params: Promise<{ id:
                   {t('action_edit')}
                 </span>
               )}
+            </Button>
+          )}
+          {canSendConfirmation && (
+            <Button
+              size="toolbar"
+              variant="outline"
+              onClick={() => setIsConfirmationOpen(true)}
+              disabled={!canWrite}
+              title={lockTitle}
+            >
+              {canWrite ? <EnvelopeIcon className="h-4 w-4" /> : <LockClosedIcon className="h-4 w-4" />}
+              {t('action_send_confirmation')}
             </Button>
           )}
           {canDeliver && (
@@ -329,6 +371,28 @@ export default function SalesOrderDetailPage({ params }: { params: Promise<{ id:
             {tList(INVOICING_LABEL_KEY[order.invoicing_progress ?? 'none'])}
           </span>
         </DefRow>
+        {(canSendConfirmation || order.confirmation_sent_at) && (
+          <DefRow label={t('def_confirmation')}>
+            <span className="text-muted-foreground">
+              {order.confirmation_sent_at
+                ? t('confirmation_sent_on', { date: formatDate(order.confirmation_sent_at) })
+                : t('confirmation_not_sent')}
+            </span>
+            {canSendConfirmation && (
+              <>
+                {' · '}
+                <button
+                  type="button"
+                  className={QUIET_LINK_CLASS}
+                  onClick={() => void downloadConfirmation()}
+                  disabled={isDownloadingConfirmation}
+                >
+                  {t('confirmation_download_pdf')}
+                </button>
+              </>
+            )}
+          </DefRow>
+        )}
         <DefRow label={t('def_currency')}>{order.currency}</DefRow>
         {order.your_reference && <DefRow label={t('def_your_reference')}>{order.your_reference}</DefRow>}
         {order.our_reference && <DefRow label={t('def_our_reference')}>{order.our_reference}</DefRow>}
@@ -540,6 +604,14 @@ export default function SalesOrderDetailPage({ params }: { params: Promise<{ id:
         onCreated={(next) => {
           setOrder(next)
           void fetchInvoices()
+        }}
+      />
+      <SendOrderConfirmationDialog
+        open={isConfirmationOpen}
+        onOpenChange={setIsConfirmationOpen}
+        order={order}
+        onSent={(sentAt) => {
+          if (sentAt) setOrder((current) => current && { ...current, confirmation_sent_at: sentAt })
         }}
       />
       <DestructiveConfirmDialog {...deleteDialogProps} />

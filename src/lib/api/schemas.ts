@@ -1648,6 +1648,9 @@ export const SendInvoiceSchema = MarkInvoiceSentSchema.extend({
   },
 )
 
+/** POST /api/sales-orders/[id]/confirmation/send: the order confirmation's own subject and message, for this send. */
+export const SendOrderConfirmationSchema = z.object(InvoiceEmailOverrideShape)
+
 /**
  * POST /api/invoices/[id]/attachments: attach documents already in the
  * archive (uploaded through POST /api/documents) to a draft invoice. The

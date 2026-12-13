@@ -558,6 +558,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/sales-orders/:id/transition': covered(['gnubok_transition_sales_order']),
   'POST /api/sales-orders/:id/deliver': covered(['gnubok_register_sales_order_delivery']),
   'POST /api/sales-orders/:id/create-invoice': covered(['gnubok_create_invoice_from_sales_order']),
+  'POST /api/sales-orders/:id/confirmation/send': gap('P3', 'email the order confirmation'),
 
   // ── Customer invoices ──────────────────────────────────────────────
   'POST /api/invoices': covered([`POST ${V}/invoices`, 'gnubok_create_invoice']),
@@ -1320,5 +1321,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 163 -> 164: deleting a finansiellt leasingavtal whose start is not booked
  * (DELETE /api/bookkeeping/finance-leases/:id), dashboard first like the
  * register's other two routes, behind NEXT_PUBLIC_FINANCE_LEASE_ENABLED.
+ * 164 -> 165: emailing an order confirmation for a kundorder
+ * (POST /api/sales-orders/:id/confirmation/send), new and dashboard first.
  */
-export const GAP_CEILING = 164
+export const GAP_CEILING = 165

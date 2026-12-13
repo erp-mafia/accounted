@@ -31,8 +31,8 @@ describe('the Kundorder switch placement (crm#1513)', () => {
     expect(en.settings_nav.keywords_bookkeeping).not.toContain('Sales orders')
   })
 
-  it('says what is not built yet: order confirmations to the customer', () => {
-    expect(sv.sales_orders.settings_toggle_help).toContain('Orderbekräftelser kan inte skickas')
-    expect(en.sales_orders.settings_toggle_help).toContain('Order confirmations cannot be sent')
+  it('says that a confirmed order can be sent to the customer', () => {
+    expect(sv.sales_orders.settings_toggle_help).toContain('skickas till kunden som orderbekräftelse')
+    expect(en.sales_orders.settings_toggle_help).toContain('emailed to the customer as an order confirmation')
   })
 })

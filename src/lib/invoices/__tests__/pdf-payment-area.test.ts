@@ -129,9 +129,10 @@ describe('buildPdfPaymentArea', () => {
     ])
   })
 
-  it('proforma and följesedel: no payment area at all', () => {
+  it('proforma, följesedel and orderbekräftelse: no payment area at all', () => {
     expect(buildPdfPaymentArea(input({ docType: 'proforma' }))).toBeNull()
     expect(buildPdfPaymentArea(input({ docType: 'delivery_note' }))).toBeNull()
+    expect(buildPdfPaymentArea(input({ docType: 'order_confirmation' }))).toBeNull()
     expect(documentHasPaymentArea('proforma', false)).toBe(false)
     expect(documentHasPaymentArea('delivery_note', false)).toBe(false)
     expect(documentHasPaymentArea('invoice', true)).toBe(true)

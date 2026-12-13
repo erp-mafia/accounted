@@ -3,9 +3,9 @@
  *
  * Every surface that produces an invoice PDF (send, v1 send, mark-sent
  * archive, recurring auto-send, the agent send, the dashboard and v1
- * downloads, the betalningsbekräftelse and the editor preview) calls
- * renderInvoicePdfBuffer, so they cannot disagree on the payee, the branding
- * or the payment QR code:
+ * downloads, the betalningsbekräftelse, the orderbekräftelse and the editor
+ * preview) calls renderInvoicePdfBuffer, so they cannot disagree on the
+ * payee, the branding or the payment QR code:
  *
  *   1. prepareInvoicePdfRender: branding, the invoice's payee applied to the
  *      company, the logo embedded;
@@ -20,7 +20,7 @@
  *      renderInvoiceDocument).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { InvoicePDFProps, InvoicePdfInvoice, InvoicePdfPlacement } from '@/lib/invoices/pdf-template'
+import type { InvoicePDFProps, InvoicePdfPlacement, PrintedPdfInvoice } from '@/lib/invoices/pdf-template'
 import {
   resolveInvoicePaymentQr,
   type InvoicePdfPaymentQr,
@@ -48,7 +48,7 @@ export interface RenderInvoicePdfInput {
    * column lists leave invoices.company_id out of the row.
    */
   companyId: string
-  invoice: InvoicePdfInvoice
+  invoice: PrintedPdfInvoice
   customer: Customer
   items: InvoiceItem[]
   /** The company settings row as stored: the payee and logo are applied here. */
