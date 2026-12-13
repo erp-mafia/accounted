@@ -266,14 +266,15 @@ describe('a statement the database cancels is its error, never the run out of ti
     db.state.discoveryError = { code: '42501', message: 'permission denied for function enqueue_invoice_completion_work' }
     expect(await runInvoiceCompletion(db.supabase, Date.now() + 240_000)).toMatchObject({ discoveryFailed: '42501', companies: 1 })
   })
-  it('fails the run when a claim gets no answer within its query budget while the run has time', async () => {
-    const { work, rows } = fixture(); const db = database(rows, work)
-    db.state.claimHangs = true
-    const run = runInvoiceCompletion(db.supabase, Date.now() + 240_000)
-    const failed = expect(run).rejects.toMatchObject({ name: 'ExecutionBudgetExceeded', stage: 'claim_invoice_completion_work' })
-    await vi.advanceTimersByTimeAsync(10_000)
-    await failed
-  })
+  it.each([['with most of the run left', 240_000], ['started just before the last claim', 25_000]])(
+    'fails the run when a claim gets no answer within its query budget, %s', async (_when, budget) => {
+      const { work, rows } = fixture(); const db = database(rows, work)
+      db.state.claimHangs = true
+      const run = runInvoiceCompletion(db.supabase, Date.now() + budget)
+      const failed = expect(run).rejects.toMatchObject({ name: 'ExecutionBudgetExceeded', stage: 'claim_invoice_completion_work' })
+      await vi.advanceTimersByTimeAsync(10_000)
+      await failed
+    })
   it('works them too when discovery gets no answer within its query budget while the run has time', async () => {
     const { work, rows } = fixture(); const db = database(rows, work)
     db.state.discoveryHangs = true

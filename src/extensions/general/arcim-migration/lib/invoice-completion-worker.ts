@@ -351,39 +351,37 @@ export async function runInvoiceCompletion(supabase: SupabaseClient, deadline: n
   const visited: string[] = []
   const claimUntil = deadline - WRITE_RESERVE_MS - 5000
   try {
-    try {
-      await stage('company-discovery', deadline, {}, () => rpc(supabase, 'enqueue_invoice_completion_work', {}, deadline))
-    } catch (error) {
-      // The run's own deadline is a deferral, as everywhere in the run.
-      if (error instanceof ExecutionBudgetExceeded && Date.now() >= claimUntil) throw error
-      // Anything else, the database's statement timeout among it, failed
-      // discovery and not the run: the companies already queued and due are
-      // still worked, and the run is recorded as failed (the cron route).
-      // Read as out of time, it stopped every run here with nothing done.
-      result.discoveryFailed = errorCode(error)
-      log.error('invoice completion discovery failed; the companies already due are still worked', toError(error),
-        { code: result.discoveryFailed })
-    }
-    while (Date.now() < claimUntil) {
-      const workerId = crypto.randomUUID()
-      const work = await stage('company-selection', deadline - 5000, {}, () => rpc<InvoiceCompletionWork | null>(supabase,
-        'claim_invoice_completion_work', { p_worker_id: workerId, p_exclude: visited }, deadline - 5000))
-      if (!work?.company_id) break
-      visited.push(work.company_id)
-      const companyDeadline = Math.min(deadline - 2000, Date.now() + COMPANY_BUDGET_MS)
-      const completed = await completeInvoiceCompletionWork(supabase, work, companyDeadline)
-      for (const key of Object.keys(completed) as (keyof InvoiceCompletionSummary)[]) {
-        if (typeof completed[key] === 'number') (result[key] as number) += completed[key] as number
-      }
-      if (completed.budgetReachedAt) result.budgetReachedAt = completed.budgetReachedAt
-    }
-    if (Date.now() >= claimUntil) result.budgetReachedAt ??= 'company-selection'
+    await stage('company-discovery', deadline, {}, () => rpc(supabase, 'enqueue_invoice_completion_work', {}, deadline))
   } catch (error) {
-    // Only the run's own deadline is a deferral. A claim that got no answer
-    // within its query budget while the run had time left failed, and the
-    // run with it.
-    if (!(error instanceof ExecutionBudgetExceeded) || Date.now() < claimUntil) throw error
-    result.budgetReachedAt = error.stage
+    // The run's own deadline is a deferral, as everywhere in the run.
+    if (error instanceof ExecutionBudgetExceeded && Date.now() >= claimUntil) {
+      result.budgetReachedAt = error.stage
+      return result
+    }
+    // Anything else, the database's statement timeout among it, failed
+    // discovery and not the run: the companies already queued and due are
+    // still worked, and the run is recorded as failed (the cron route).
+    // Read as out of time, it stopped every run here with nothing done.
+    result.discoveryFailed = errorCode(error)
+    log.error('invoice completion discovery failed; the companies already due are still worked', toError(error),
+      { code: result.discoveryFailed })
   }
+  while (Date.now() < claimUntil) {
+    const workerId = crypto.randomUUID()
+    // A claim always starts well before the run's deadline, so its own query
+    // budget is what can end it: no answer in time fails the run, as any
+    // other error of the claim does.
+    const work = await stage('company-selection', deadline - 5000, {}, () => rpc<InvoiceCompletionWork | null>(supabase,
+      'claim_invoice_completion_work', { p_worker_id: workerId, p_exclude: visited }, deadline - 5000))
+    if (!work?.company_id) break
+    visited.push(work.company_id)
+    const companyDeadline = Math.min(deadline - 2000, Date.now() + COMPANY_BUDGET_MS)
+    const completed = await completeInvoiceCompletionWork(supabase, work, companyDeadline)
+    for (const key of Object.keys(completed) as (keyof InvoiceCompletionSummary)[]) {
+      if (typeof completed[key] === 'number') (result[key] as number) += completed[key] as number
+    }
+    if (completed.budgetReachedAt) result.budgetReachedAt = completed.budgetReachedAt
+  }
+  if (Date.now() >= claimUntil) result.budgetReachedAt ??= 'company-selection'
   return result
 }

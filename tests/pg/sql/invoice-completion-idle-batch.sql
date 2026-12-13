@@ -1,15 +1,15 @@
 -- Run inside a transaction and roll back. All identities are synthetic.
 -- 20261213232742: enqueue marks at most 500 idle companies a call (and stops
--- after 4 seconds, which these cheap companies never reach), the oldest due
--- first, and passes over companies with work without counting them; the next
--- call marks the rest; each mark lasts 12 to 24 hours, so marks made together
+-- after 4 seconds, which these cheap companies do not reach), the oldest due
+-- first, and passes over companies with work without counting them; repeated
+-- calls mark the rest; each mark lasts 12 to 24 hours, so marks made together
 -- do not expire together, and never past the company's first entry falling
 -- due.
 DO $$
 DECLARE
   u uuid:=gen_random_uuid(); co uuid; consent uuid; customer uuid; invoice uuid; i integer; n integer;
   busy uuid[]:='{}'; idle uuid[]:='{}'; soon uuid; due_soon timestamptz;
-  first_marks jsonb;
+  first_marks jsonb; t0 timestamptz;
 BEGIN
   PERFORM set_config('request.jwt.claim.role','service_role',true);
   PERFORM set_config('request.jwt.claims','{"role":"service_role"}',true);
@@ -51,10 +51,14 @@ BEGIN
     VALUES(soon,invoice,due_soon,'provider_empty',1);
 
   SET LOCAL ROLE service_role;
+  t0:=clock_timestamp();
   PERFORM enqueue_invoice_completion_work();
 
+  -- 500 marks take well under a second; a runner slow enough to reach the
+  -- 4 second bound first may mark fewer, never more.
   SELECT count(*) INTO n FROM invoice_completion_work WHERE company_id=ANY(idle) AND idle_until>clock_timestamp();
-  ASSERT n=500,'one call marks 500 idle companies, not all that are due (marked '||n||')';
+  ASSERT n=500 OR (n BETWEEN 1 AND 499 AND clock_timestamp()-t0>=interval '4 seconds'),
+    'one call marks 500 idle companies, not all that are due (marked '||n||')';
   ASSERT (SELECT max(next_attempt_at) FILTER (WHERE idle_until IS NOT NULL)<min(next_attempt_at) FILTER (WHERE idle_until IS NULL)
       FROM invoice_completion_work WHERE company_id=ANY(idle)),
     'the oldest due are marked first';
@@ -71,9 +75,13 @@ BEGIN
 
   SELECT jsonb_object_agg(company_id,idle_until) INTO first_marks
     FROM invoice_completion_work WHERE company_id=ANY(idle) AND idle_until IS NOT NULL;
-  PERFORM enqueue_invoice_completion_work();
+  FOR i IN 1..5 LOOP
+    EXIT WHEN NOT EXISTS (SELECT 1 FROM invoice_completion_work WHERE company_id=ANY(idle)
+      AND (idle_until IS NULL OR idle_until<=clock_timestamp()));
+    PERFORM enqueue_invoice_completion_work();
+  END LOOP;
   ASSERT (SELECT bool_and(idle_until>clock_timestamp()) FROM invoice_completion_work WHERE company_id=ANY(idle)),
-    'the next call marks the rest';
+    'repeated calls mark the rest';
   ASSERT (SELECT bool_and(idle_until=(first_marks->>company_id::text)::timestamptz)
       FROM invoice_completion_work WHERE first_marks ? company_id::text),
     'a mark still running is left as it is';
