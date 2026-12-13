@@ -9091,6 +9091,11 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_sv: 'Anställd finns inte i denna lönekörning.',
     message_en: 'Employee is not part of this salary run.',
   },
+  SALARY_PAYSLIP_CHECK_NOT_REVIEWABLE: {
+    httpStatus: 409,
+    message_sv: 'Lönebeskeden kan bara bockas av som kontrollerade innan lönekörningen godkänns.',
+    message_en: 'Payslips can only be marked checked before the salary run is approved.',
+  },
   SALARY_RUN_EMPLOYEE_HAS_LATE_DAYS: {
     httpStatus: 409,
     message_sv:

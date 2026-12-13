@@ -27,7 +27,7 @@ export type RegisterResult = {
 }
 
 interface RegisterResultStepProps {
-  entity: 'customers' | 'suppliers' | 'articles'
+  entity: 'customers' | 'suppliers' | 'articles' | 'employees'
   result: RegisterResult
   onNewImport: () => void
 }
@@ -59,7 +59,16 @@ export default function RegisterResultStep({
   onNewImport,
 }: RegisterResultStepProps) {
   const t = useTranslations('import.register_flow')
-  const copy = ENTITY_COPY[entity]
+  const tEmployees = useTranslations('import.register_employees')
+  const copy =
+    entity === 'employees'
+      ? {
+          successTitle: tEmployees('result_success_title'),
+          failTitle: tEmployees('result_fail_title'),
+          listLabel: tEmployees('result_list_label'),
+          listHref: '/salary/employees',
+        }
+      : ENTITY_COPY[entity]
   const totalProcessed = result.created + result.updated + result.skipped + result.failed
   const isPartial = result.failed > 0 && result.created + result.updated > 0
 

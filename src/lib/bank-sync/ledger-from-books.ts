@@ -27,17 +27,23 @@
  * save_bank_account_selection stays the one writer of a bank account's
  * ledger account and event_log keeps the change as behandlingshistorik. It
  * writes no journal entry and changes no verifikat: the caller's sweep then
- * links what it links at its own floor and proposes the rest.
+ * links what it links at its own floor and proposes the rest. A primary on
+ * 1930 that only makes room hands its flag to the account that takes 1930
+ * (keepPrimaryOnMainLedger).
  *
- * Never throws: a failure leaves the mapping as it was, and the suggestion
- * stays on the bank pages for a person to take.
+ * Never throws: after a failure an account not moved yet stays where it was,
+ * and its suggestion stays on the bank pages for a person to take.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { dbError } from '@/lib/errors/db-error'
+import { isCashAccountBusy, retryWhileCashAccountBusy } from '@/lib/bookkeeping/cash-account-busy'
 import { changeBankAccountLedgers } from '@/lib/cash-accounts/ledger-change'
 import { loadLedgerSuggestions } from '@/lib/cash-accounts/ledger-suggestions'
 import type { LedgerSuggestionView } from '@/lib/cash-accounts/ledger-suggestion-view'
+import { primaryIneligibleReason } from '@/lib/cash-accounts/primary'
+import { DEFAULT_SETTLEMENT_ACCOUNT } from '@/lib/reconciliation/cash-account-scope'
+import type { CashAccount } from '@/types'
 
 const log = createLogger('bank-sync/ledger-from-books')
 
@@ -95,65 +101,154 @@ async function hasAccountWithNothingLinked(
 }
 
 /**
+ * The company's primary cash account when it is on 1930. A company starts
+ * with its primary there (the seeded Företagskonto row), and the account its
+ * bank lists first takes that row over; a primary on another ledger account
+ * is one a person chose.
+ */
+async function primaryOnMainLedger(supabase: SupabaseClient, companyId: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('cash_accounts')
+    .select('id')
+    .eq('company_id', companyId)
+    .eq('ledger_account', DEFAULT_SETTLEMENT_ACCOUNT)
+    .eq('is_primary', true)
+    .maybeSingle()
+  if (error) throw dbError(error, 'Cash accounts')
+  return (data as { id: string } | null)?.id ?? null
+}
+
+/**
+ * A booking that names no bank account (net pay, an invoice marked as paid, a
+ * dividend) lands on the primary account's ledger account
+ * (lib/bookkeeping/settlement-account.ts), and a payment file pays from the
+ * primary (lib/payments/paying-account.ts). The save leaves the flag on the
+ * bank account it moves. When the primary on 1930 (`primaryId`, read before
+ * the first move) only made room for an account that took 1930 on evidence of
+ * its own, nothing places the primary where it went, and the flag goes to the
+ * account now on 1930: a change nobody asked for does not send those bookings
+ * to a ledger account nobody chose. A primary that moved on evidence of its
+ * own went where the books keep it and keeps the flag, as on any move. The
+ * flag is handed over only while it is still on `primaryId`, so a primary a
+ * person chooses meanwhile stays.
+ */
+async function keepPrimaryOnMainLedger(supabase: SupabaseClient, companyId: string, primaryId: string): Promise<void> {
+  try {
+    // Read again on every attempt, so that a wait for a busy lock does not
+    // widen the window for a person's own choice.
+    const { error } = await retryWhileCashAccountBusy(
+      async (): Promise<{ error: unknown }> => {
+        const { data, error: readError } = await supabase
+          .from('cash_accounts')
+          .select('id, ledger_account, enabled, currency, is_primary')
+          .eq('company_id', companyId)
+        if (readError) return { error: readError }
+        const rows = (data ?? []) as Array<Pick<CashAccount, 'id' | 'ledger_account' | 'enabled' | 'currency' | 'is_primary'>>
+        const primary = rows.find((row) => row.is_primary)
+        const onMain = rows.find((row) => row.ledger_account === DEFAULT_SETTLEMENT_ACCOUNT)
+        if (primary?.id !== primaryId) return { error: null }
+        if (!onMain || onMain.is_primary || primaryIneligibleReason(onMain) !== null) return { error: null }
+        const { error: rpcError } = await supabase.rpc('set_cash_account_primary', {
+          p_company_id: companyId,
+          p_cash_account_id: onMain.id,
+        })
+        return { error: rpcError }
+      },
+      (outcome) => isCashAccountBusy(outcome.error),
+    )
+    if (error) throw dbError(error, 'Primary cash account')
+  } catch (error) {
+    log.error('primary account not kept on 1930 after a move from the books', {
+      companyId,
+      message: error instanceof Error ? error.message : String(error),
+    })
+  }
+}
+
+/**
  * Move the company's bank accounts (one connection's, when `connectionId` is
  * given) onto the ledger accounts the books keep them on, where that is sure.
- * Returns the moves made, or with `dryRun` the moves that would be made, and
- * an empty list when there is none or anything failed.
+ * Returns the moves made, also those made before something failed: the sweep
+ * has to cover the moved accounts' history. With `dryRun` it returns the
+ * moves that would be made first.
  */
 export async function moveBankAccountsToBooksLedgers(
   supabase: SupabaseClient,
   input: { companyId: string; userId: string; connectionId?: string; dryRun?: boolean },
 ): Promise<BooksLedgerMove[]> {
   const { companyId, userId, connectionId } = input
+  const moves: BooksLedgerMove[] = []
+  // The ledger accounts given out in this run, and the accounts that only
+  // made room.
+  const given = new Set<string>()
+  const madeRoom = new Set<string>()
+  let primaryOnMain: string | null = null
   try {
     if (!(await hasAccountWithNothingLinked(supabase, companyId, connectionId))) return []
-    const { suggestions } = await loadLedgerSuggestions(supabase, companyId, connectionId ? { connectionId } : {})
-    const sure = suggestions.filter(isSureWithoutReview)
-    if (input.dryRun) {
-      return sure.flatMap((suggestion) =>
-        suggestion.accounts.map((account) => ({
-          cashAccountId: account.cash_account_id,
-          from: account.from_ledger,
-          to: account.to_ledger,
-        })),
+    // A move can free the ledger account the next one needs (the busy account
+    // wants 1930, held by a savings account whose rows the books keep on
+    // 1940), so the suggestions are read again after one. A ledger account
+    // given out in this run stays with the account that got it, so this ends.
+    let movesBefore: number
+    do {
+      movesBefore = moves.length
+      const { suggestions } = await loadLedgerSuggestions(supabase, companyId, connectionId ? { connectionId } : {})
+      const sure = suggestions.filter(
+        (suggestion) =>
+          isSureWithoutReview(suggestion) &&
+          !suggestion.accounts.some((account) => given.has(account.from_ledger) || given.has(account.to_ledger)),
       )
-    }
+      if (input.dryRun) {
+        return sure.flatMap((suggestion) =>
+          suggestion.accounts.map((account) => ({
+            cashAccountId: account.cash_account_id,
+            from: account.from_ledger,
+            to: account.to_ledger,
+          })),
+        )
+      }
 
-    const moves: BooksLedgerMove[] = []
-    for (const suggestion of sure) {
-      const selection = suggestion.selection
-      if (!selection) continue
-      const outcome = await changeBankAccountLedgers(
-        { supabase, companyId, userId, log },
-        { connectionId: selection.connection_id, accounts: selection.account_mappings },
-      )
-      if (!outcome.ok) {
-        // Refused by name (a ledger account held elsewhere, the connection
-        // changed meanwhile): nothing changed, and the suggestion stays.
-        log.warn('ledger move from the books refused; the suggestion stays for a person', {
-          companyId,
-          connectionId: selection.connection_id,
-          code: outcome.code,
-        })
-        continue
+      for (const suggestion of sure) {
+        const selection = suggestion.selection
+        if (!selection) continue
+        if (moves.length === 0) primaryOnMain = await primaryOnMainLedger(supabase, companyId)
+        const outcome = await changeBankAccountLedgers(
+          { supabase, companyId, userId, log },
+          { connectionId: selection.connection_id, accounts: selection.account_mappings },
+        )
+        if (!outcome.ok) {
+          // Refused by name (a ledger account held elsewhere, the connection
+          // changed meanwhile): nothing changed, and the suggestion stays.
+          log.warn('ledger move from the books refused; the suggestion stays for a person', {
+            companyId,
+            connectionId: selection.connection_id,
+            code: outcome.code,
+          })
+          continue
+        }
+        if (outcome.dryRun) continue
+        for (const account of suggestion.accounts) {
+          given.add(account.to_ledger)
+          if (account.basis === null) madeRoom.add(account.cash_account_id)
+        }
+        for (const move of outcome.data.moves) {
+          moves.push({ cashAccountId: move.cash_account_id, from: move.from_ledger, to: move.to_ledger })
+        }
       }
-      if (outcome.dryRun) continue
-      for (const move of outcome.data.moves) {
-        moves.push({ cashAccountId: move.cash_account_id, from: move.from_ledger, to: move.to_ledger })
-      }
-    }
-    if (moves.length > 0) {
-      log.info('bank accounts moved to the ledger accounts the books keep them on', { companyId, connectionId, moves })
-    }
-    return moves
+    } while (moves.length > movesBefore)
   } catch (error) {
-    log.warn('ledger move from the books not made; the mapping stays as it was', {
+    log.warn('ledger move from the books stopped; an account not moved yet stays where it was', {
       companyId,
       connectionId,
       message: error instanceof Error ? error.message : String(error),
     })
-    return []
   }
+  if (moves.length > 0) {
+    log.info('bank accounts moved to the ledger accounts the books keep them on', { companyId, connectionId, moves })
+    // The account that made room for it took 1930 on its own rows.
+    if (primaryOnMain && madeRoom.has(primaryOnMain)) await keepPrimaryOnMainLedger(supabase, companyId, primaryOnMain)
+  }
+  return moves
 }
 
 /**

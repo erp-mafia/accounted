@@ -183,10 +183,8 @@ export async function computeVacationLiability(
 
   const { data: openingData, error: openingError } = await supabase
     .from('employee_opening_balances')
-    // One literal string, so the schema guard can check every column.
-    .select(
-      'employee_id, cutover_date, vacation_paid_days_remaining, vacation_days_taken_this_year, vacation_saved_days_by_year, vacation_as_of_date, vacation_unpaid_days_remaining, vacation_advance_days_remaining, vacation_extra_paid_days_remaining',
-    )
+    // Every column: advance_only may not exist yet (lib/salary/opening-row.ts).
+    .select('*')
     .eq('company_id', companyId)
   if (openingError) throw openingError
   const openingByEmployee = new Map(

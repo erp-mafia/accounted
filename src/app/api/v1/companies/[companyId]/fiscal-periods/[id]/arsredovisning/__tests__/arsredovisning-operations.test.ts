@@ -726,6 +726,92 @@ describe('POST .../arsredovisning/narrative', () => {
       expect(buildCanonicalAnnualReport).not.toHaveBeenCalled()
     })
   })
+
+  describe('the comparison figures stated in place of the books (K2)', () => {
+    const post2024 = (concept: string, books: number) => ({ concept, label: concept, section: null, statement: 'income_statement', books, stated: null })
+    const STATE = { year: '2024', refused: null, posts: [post2024('Nettoomsattning', 480_000), post2024('OvrigaExternaKostnader', -90_000)] }
+    const narrative = (figures: Record<string, unknown> = {}) => ({
+      data: { id: 'narr-1', company_id: COMPANY_ID, fiscal_period_id: PERIOD_ID, comparison_figures: figures, updated_at: 'x' },
+      error: null,
+    })
+    const k2Tables = (figures: Record<string, unknown> = {}) => ({
+      fiscal_periods: PERIOD,
+      arsredovisning_submissions: NONE,
+      arsredovisning_narratives: narrative(figures),
+    })
+    const saved = (client: Client) =>
+      (client.calls.find((c) => c.table === 'arsredovisning_narratives' && c.method === 'update')?.args[0] as Record<string, unknown>)
+        .comparison_figures
+
+    beforeEach(() => {
+      vi.mocked(buildCanonicalAnnualReport).mockResolvedValue({ ...MODEL, comparison_figures: STATE } as never)
+    })
+
+    it('saves a stated post merged with the stored ones', async () => {
+      const client = use(k2Tables({ OvrigaExternaKostnader: -95_000 }))
+      const res = await post({ comparison_figures: { Nettoomsattning: 500_000 } })
+      expect(res.status).toBe(200)
+      expect(saved(client)).toEqual({ OvrigaExternaKostnader: -95_000, Nettoomsattning: 500_000 })
+      expect(buildCanonicalAnnualReport).toHaveBeenCalledWith(expect.anything(), COMPANY_ID, PERIOD_ID, { stage: 'draft', includeIxbrl: false })
+    })
+
+    it('400 on an amount with öre, and saves nothing', async () => {
+      const client = use(k2Tables())
+      const res = await post({ comparison_figures: { Nettoomsattning: 500_000.5 } })
+      expect(res.status).toBe(400)
+      expect(JSON.stringify(await res.json())).toContain('hela kronor')
+      expect(wrote(client)).toBe(false)
+    })
+
+    it('400 unknown_post for a concept that is no post of the statements', async () => {
+      const client = use(k2Tables())
+      const res = await post({ comparison_figures: { Kassa: 1 } })
+      expect(res.status).toBe(400)
+      expect((await res.json()).error.details).toMatchObject({ field: 'comparison_figures', rule: 'unknown_post', posts: ['Kassa'] })
+      expect(wrote(client)).toBe(false)
+    })
+
+    it('400 comparison_year_open while the comparison year is open', async () => {
+      vi.mocked(buildCanonicalAnnualReport).mockResolvedValue({ ...MODEL, comparison_figures: { ...STATE, refused: 'comparison_year_open' } } as never)
+      const client = use(k2Tables())
+      const res = await post({ comparison_figures: { Nettoomsattning: 500_000 } })
+      expect(res.status).toBe(400)
+      const { error } = await res.json()
+      expect(error.details).toMatchObject({ rule: 'comparison_year_open' })
+      expect(JSON.stringify(error)).toContain('2024')
+      expect(wrote(client)).toBe(false)
+    })
+
+    it('400 no_comparison_year when the report has no comparison column to state', async () => {
+      vi.mocked(buildCanonicalAnnualReport).mockResolvedValue({ ...MODEL, comparison_figures: null } as never)
+      const client = use(k2Tables())
+      const res = await post({ comparison_figures: { Nettoomsattning: 500_000 } })
+      expect(res.status).toBe(400)
+      expect((await res.json()).error.details).toMatchObject({ rule: 'no_comparison_year' })
+      expect(wrote(client)).toBe(false)
+    })
+
+    it('400 k2_only on a K3 year, before the report is built', async () => {
+      const client = use({ ...k2Tables(), fiscal_period_frameworks: { data: { fiscal_period_id: PERIOD_ID, framework: 'k3', source: 'user' }, error: null } })
+      const res = await post({ comparison_figures: { Nettoomsattning: 500_000 } })
+      expect(res.status).toBe(400)
+      expect((await res.json()).error.details).toMatchObject({ field: 'comparison_figures', rule: 'k2_only' })
+      expect(buildCanonicalAnnualReport).not.toHaveBeenCalled()
+      expect(wrote(client)).toBe(false)
+    })
+
+    it('removes a post, or all of them, without a check: removing states nothing', async () => {
+      const client = use(k2Tables({ Nettoomsattning: 500_000, OvrigaExternaKostnader: -95_000 }))
+      const res = await post({ comparison_figures: { Nettoomsattning: null } })
+      expect(res.status).toBe(200)
+      expect(saved(client)).toEqual({ OvrigaExternaKostnader: -95_000 })
+
+      const cleared = use(k2Tables({ Nettoomsattning: 500_000 }))
+      expect((await post({ comparison_figures: null })).status).toBe(200)
+      expect(saved(cleared)).toEqual({})
+      expect(buildCanonicalAnnualReport).not.toHaveBeenCalled()
+    })
+  })
 })
 
 // ─────────────────────────────────────────────────────────────────

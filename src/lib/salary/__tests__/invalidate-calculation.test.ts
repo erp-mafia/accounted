@@ -8,9 +8,12 @@
  */
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
+import { eventBus } from '@/lib/events'
 import { createLogger } from '@/lib/logger'
 import { upsertAbsenceDay, upsertAbsenceRange, deleteAbsenceRange } from '../absence'
+import { approveReviewedSalaryRun } from '../approve-run'
+import { advanceAndBookSalaryRun } from '../book-run'
 import { runCalculationState, rosterRowsWithoutCalculation } from '../calculation-state'
 import { createEmployeeBenefit, deleteEmployeeBenefit, updateEmployeeBenefit } from '../employee-benefits'
 import { updateEmployee } from '../employee-commands'
@@ -339,6 +342,129 @@ describe('a write that lands while the run is being calculated', () => {
     expect(await calculateIn(single)()).toMatchObject({ ok: true })
     expect(db.rows('salary_line_items')).toHaveLength(single.rows('salary_line_items').length)
   })
+})
+
+// An approval checks the roster and then moves the run to approved. A write
+// whose clear lands between the two used to go unseen: the run was approved
+// with a row the clear had just left without a calculation.
+describe('a write that lands while the run is being approved', () => {
+  const approvalArgs = { companyId: C, userId: 'u', salaryRunId: RUN, log: createLogger('test') }
+
+  type Refusal = { ok: false; code: string; verdict?: { uncalculated: string[]; blocking: string[] }; details?: { employees?: string[] } }
+  /** A door that approves the run, the status it approves from, and how it refuses a roster without a calculation. */
+  type Approval = [name: string, from: 'draft' | 'review', approve: (db: Db) => Promise<{ ok: boolean }>, refusal: string]
+  const APPROVALS: Approval[] = [
+    ['the dashboard', 'review', (db) => approveReviewedSalaryRun(db.supabase, approvalArgs), 'SALARY_APPROVE_BLOCKED'],
+    ['v1 :approve', 'review', (db) => approveReviewedSalaryRun(db.supabase, approvalArgs, { columns: 'id, status, approved_at, approved_by' }), 'SALARY_APPROVE_BLOCKED'],
+    ['the MCP approve tool', 'draft', (db) => approveReviewedSalaryRun(db.supabase, approvalArgs, { fromDraft: true, columns: 'id, status, approved_at' }), 'SALARY_APPROVE_BLOCKED'],
+    // The book tool walks the run through approval on its way to booked.
+    ['the MCP book tool, from review', 'review', (db) => advanceAndBookSalaryRun(db.supabase, approvalArgs), 'SALARY_RUN_NOT_CALCULATED'],
+    ['the MCP book tool, from draft', 'draft', (db) => advanceAndBookSalaryRun(db.supabase, approvalArgs), 'SALARY_RUN_NOT_CALCULATED'],
+  ]
+  const MCP_APPROVE = APPROVALS[2]!
+
+  /**
+   * An approval of the run in `from`, with another session's whole write
+   * landing just before the approval's first write: after it read and
+   * checked the roster, before the run moves.
+   */
+  async function racedApproval(write: Door[1], [, from, approve]: Approval, prepare?: (db: Db) => void) {
+    let landed: Promise<{ ok: boolean }> | null = null
+    const db: Db = createPayrollFakeDb(seed(), {
+      beforeStatement: ({ op }) => {
+        if (landed || op === 'select') return
+        landed = Promise.resolve(write(db))
+        return landed.then(() => undefined)
+      },
+    })
+    db.edit('salary_runs', RUN, { status: from })
+    prepare?.(db)
+    const result = await approve(db)
+    return { db, result, written: await landed }
+  }
+
+  const statusOf = (db: Db) => db.rows('salary_runs').find((run) => run.id === RUN)?.status
+  /** The employees a refusal names as without a calculation. */
+  const refusedFor = (result: { ok: boolean }) => {
+    const refusal = result as Refusal
+    return (refusal.verdict?.uncalculated ?? refusal.details?.employees ?? []).slice().sort()
+  }
+  const names = (ids: string[]) => ids.map((id) => `${id} Testsson`)
+
+  let emit: MockInstance<typeof eventBus.emit>
+  beforeEach(() => {
+    emit = vi.spyOn(eventBus, 'emit')
+    clearTaxTableCache()
+    vi.stubGlobal('fetch', vi.fn(skatteverketFetch))
+  })
+  afterEach(() => {
+    emit.mockRestore()
+    vi.unstubAllGlobals()
+  })
+  const announcedApproval = () => emit.mock.calls.some(([event]) => (event as { type: string }).type === 'salary_run.approved')
+
+  it.each(APPROVALS.filter(([name]) => !name.startsWith('the MCP book tool')))('%s: unraced, the run is approved', async (_name, from, approve) => {
+    const db = fresh()
+    db.edit('salary_runs', RUN, { status: from })
+    expect(await approve(db)).toMatchObject({ ok: true })
+    expect(statusOf(db)).toBe('approved')
+    expect(stateOf(db, RUN)).toBe('current')
+  })
+
+  it.each(DOORS)('%s, between the check and the move of an approval from draft: refused, and the run stays a draft to calculate again', async (_name, write, expected) => {
+    const { db, result, written } = await racedApproval(write, MCP_APPROVE)
+
+    expect(written).toMatchObject({ ok: true })
+    expect(result).toMatchObject({ ok: false, code: 'SALARY_APPROVE_BLOCKED' })
+    expect(refusedFor(result)).toEqual(names(expected))
+    expect(statusOf(db)).toBe('draft')
+    expect(stateOf(db, RUN)).toBe('stale')
+    expect(announcedApproval()).toBe(false)
+  })
+
+  // Since a pay type change clears every run before approval, every run is
+  // exposed: through every door that approves.
+  const payTypeChange = DOORS.find(([name]) => name === 'updateSalaryPayType, the price')![1]
+  it.each(APPROVALS)('%s: a pay type change between the check and the move refuses the approval', async (...approval) => {
+    const [, from, , refusal] = approval
+    const { db, result, written } = await racedApproval(payTypeChange, approval)
+
+    expect(written).toMatchObject({ ok: true })
+    expect(result).toMatchObject({ ok: false, code: refusal })
+    expect(refusedFor(result)).toEqual(names(everyone))
+    // The book tool hands back a run it moved to review on the way.
+    expect(statusOf(db)).toBe(from)
+    expect(stateOf(db, RUN)).toBe('stale')
+    expect(announcedApproval()).toBe(false)
+  })
+
+  // Not only a cleared row: the approval holds to every row as it checked
+  // it, so figures calculated after its check are not approved unseen.
+  it('a calculation between the check and the move: refused, and the run is approved once it is checked again', async () => {
+    // Calculated for real, both are paid out: the approval asks for an account.
+    const payable = (db: Db) => {
+      for (const id of everyone) db.edit('employees', id, { clearing_number: '8327', bank_account_number: '123456789' })
+    }
+    const { db, result, written } = await racedApproval((raced) => calculateIn(raced)(), MCP_APPROVE, payable)
+
+    expect(written).toMatchObject({ ok: true })
+    expect(result).toMatchObject({ ok: false, code: 'SALARY_APPROVE_BLOCKED', verdict: { uncalculated: [] } })
+    expect((result as Refusal).verdict?.blocking[0]).toMatch(/ändrades medan den godkändes/)
+    expect(statusOf(db)).toBe('draft')
+    expect(stateOf(db, RUN)).toBe('current')
+    expect(announcedApproval()).toBe(false)
+
+    expect(await MCP_APPROVE[2](db)).toMatchObject({ ok: true })
+    expect(statusOf(db)).toBe('approved')
+  })
+
+  it('every door moves a run to approved through approve_salary_run, the one write that holds to the roster as checked', () => {
+    const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', 'src'], { encoding: 'utf8' })
+      .split('\n')
+      .filter((file) => /\.tsx?$/.test(file) && !file.includes('__tests__'))
+    const directApproval = /from\('salary_runs'\)\s*\.update\(\s*\{[^}]*\bstatus:\s*'approved'/
+    expect(files.filter((file) => directApproval.test(readFileSync(file, 'utf8')))).toEqual([])
+  }, 30_000)
 })
 
 describe('what does not touch the calculation', () => {

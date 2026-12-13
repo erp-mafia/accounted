@@ -8,7 +8,7 @@
     "ledger -> import": 9,
     "ledger -> inbox": 2,
     "ledger -> parties": 4,
-    "ledger -> payroll": 7,
+    "ledger -> payroll": 8,
     "ledger -> skatteverket": 5,
     "ledger -> transactions": 11,
     "ledger -> vat": 20,

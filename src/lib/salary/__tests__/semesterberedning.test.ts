@@ -425,7 +425,7 @@ describe('previewVacationYearClose: categorized cutover pools', () => {
     ...over,
   })
 
-  it('lapses unpaid days and lets förskott days taken reduce next year\'s entitlement', async () => {
+  it('lapses unpaid days and counts förskott days taken without cutting next year\'s paid days', async () => {
     queuePreview({
       // Cutover pool granted 3 förskott days; the ledger still holds 1, so 2 were taken.
       ledger: [ledgerRow({ unpaid_days: 4, advance_days: 1 })],
@@ -444,7 +444,9 @@ describe('previewVacationYearClose: categorized cutover pools', () => {
     for (const column of ['unpaid_days', 'advance_days', 'saved_days_taken']) {
       expect(ledgerSelect).toContain(column)
     }
-    expect(row.next_year_entitled).toBe(23)
+    // Semesterlagen 7 §: next year's paid days follow the employment time
+    // alone; förskott is settled only at termination (29 a §).
+    expect(row.next_year_entitled).toBe(25)
   })
 
   it('ignores the förskott pool of a cutover outside the closing year', async () => {

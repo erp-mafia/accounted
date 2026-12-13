@@ -623,6 +623,9 @@ const PAYROLL: PackageDoors = {
     'POST /api/salary/worked-hours-reports/:id/decision',
     'DELETE /api/salary/employees/:id/absence-login',
     'POST /api/salary/employees',
+    // The employee register read from a file: employees made and updated like POST/PATCH above.
+    'POST /api/import/employees/parse',
+    'POST /api/import/employees/execute',
     'DELETE /api/salary/employees/:id',
     'PATCH /api/salary/employees/:id',
     'DELETE /api/salary/employees/:id/absence',
@@ -659,6 +662,8 @@ const PAYROLL: PackageDoors = {
     'DELETE /api/salary/runs/:id/employees/:employeeId',
     'PATCH /api/salary/runs/:id/employees/:employeeId',
     'POST /api/salary/runs/:id/employees/:employeeId/expense-claims',
+    // A person's mark that they checked a payslip before approval (lib/salary/run-review.ts).
+    'POST /api/salary/runs/:id/employees/:employeeId/check',
     'POST /api/salary/runs/:id/lines',
     'DELETE /api/salary/runs/:id/lines/:lineId',
     'PATCH /api/salary/runs/:id/lines/:lineId',
@@ -677,7 +682,6 @@ const PAYROLL: PackageDoors = {
     'PUT /api/v1/companies/:companyId/employees/:id/absence',
     'PUT /api/v1/companies/:companyId/employees/:id/opening-balances',
     'PUT /api/v1/companies/:companyId/employees/opening-balances',
-    'DELETE /api/v1/companies/:companyId/salary-runs/:id',
     'PATCH /api/v1/companies/:companyId/salary-runs/:id',
     'POST /api/v1/companies/:companyId/salary-runs/:id/book',
     'POST /api/v1/companies/:companyId/salary-runs/:id/calculate',
@@ -685,9 +689,6 @@ const PAYROLL: PackageDoors = {
     'POST /api/v1/companies/:companyId/salary-runs/:id/generate-agi',
     'PATCH /api/v1/companies/:companyId/salary-runs/:id/lines/:lineId',
     'POST /api/v1/companies/:companyId/salary-runs/:id/payment-file',
-    'POST /api/v1/companies/:companyId/salary/premium-rules',
-    'DELETE /api/v1/companies/:companyId/salary/premium-rules/:id',
-    'PATCH /api/v1/companies/:companyId/salary/premium-rules/:id',
     'PATCH /api/v1/companies/:companyId/salary/settings',
     'POST /api/v1/companies/:companyId/salary/vacation-year-close',
     'POST /api/v1/companies/:companyId/salary/vacation-liability/reconcile',
@@ -705,6 +706,16 @@ const PAYROLL: PackageDoors = {
     // write like worked days. The v1 PUT and DELETE share these ids.
     'op:salary.pay-inputs.delete',
     'op:salary.pay-inputs.upsert',
+    // A decision on what an employee reported writes the days into the
+    // calendar, like the dashboard's decision routes above.
+    'op:salary.absence-requests.decide',
+    'op:salary.worked-hours-reports.decide',
+    // OB and övertid rules and a draft run's deletion: the v1 routes share
+    // these ids with the MCP tools (lib/operations/salary-premium-rules.ts).
+    'op:salary.premium-rules.create',
+    'op:salary.premium-rules.update',
+    'op:salary.premium-rules.delete',
+    'op:salary-runs.delete',
     'op:salary.pay-types.create',
     'op:salary.pay-types.update',
     'op:salary-runs.approve',

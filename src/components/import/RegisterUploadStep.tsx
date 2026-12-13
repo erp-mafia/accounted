@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback } from 'react'
+import { useTranslations } from 'next-intl'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import {
@@ -14,7 +15,7 @@ import { ARTICLE_BROWSER_MAX_FILE_BYTES } from '@/lib/import/articles/browser-pa
 import { isHostedDeployment } from '@/lib/documents/upload-size'
 import { registerParseMaxFileBytes } from '@/lib/import/register-import-flow'
 
-export type RegisterEntity = 'customers' | 'suppliers' | 'articles'
+export type RegisterEntity = 'customers' | 'suppliers' | 'articles' | 'employees'
 
 interface RegisterUploadStepProps {
   entity: RegisterEntity
@@ -23,7 +24,7 @@ interface RegisterUploadStepProps {
   error: string | null
 }
 
-const COPY: Record<RegisterEntity, { title: string; description: string; hint: string }> = {
+const COPY: Record<Exclude<RegisterEntity, 'employees'>, { title: string; description: string; hint: string }> = {
   customers: {
     title: 'Ladda upp fil med kunder',
     description:
@@ -53,7 +54,13 @@ export default function RegisterUploadStep({
   isLoading,
   error,
 }: RegisterUploadStepProps) {
-  const copy = COPY[entity]
+  const tEmployees = useTranslations('import.register_employees')
+  // Anställda reads its words from the catalogue; the older registers still
+  // carry theirs here.
+  const copy =
+    entity === 'employees'
+      ? { title: tEmployees('upload_title'), description: tEmployees('upload_description'), hint: tEmployees('upload_hint') }
+      : COPY[entity]
 
   const handleFile = useCallback((file: File) => {
     const ext = file.name.split('.').pop()?.toLowerCase()

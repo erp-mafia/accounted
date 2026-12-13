@@ -18,7 +18,9 @@
  *   - an upsert checks NOT NULL on the proposed row before it resolves the
  *     conflict, so a partial upsert payload fails as it does in Postgres;
  *   - salary_run_employees.updated_at is stamped on insert and on every
- *     update of the row, changed or not (UPDATED_AT_TABLES).
+ *     update of the row, changed or not (UPDATED_AT_TABLES);
+ *   - approve_salary_run moves a run to approved only while its roster is
+ *     the one the approval checked (FUNCTIONS, the migration's own rule).
  *
  * Every executed statement is recorded in `queries`, which is what the
  * query-count measurements read.
@@ -211,8 +213,9 @@ function wire<T>(value: T): T {
 }
 
 export interface QueryRecord {
+  /** The table, or for a function call (op 'rpc') the function's name. */
   table: string
-  op: 'select' | 'insert' | 'update' | 'upsert' | 'delete'
+  op: 'select' | 'insert' | 'update' | 'upsert' | 'delete' | 'rpc'
   rows: number
 }
 
@@ -471,12 +474,75 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
     return builder
   }
 
-  // The one read RPC the payroll paths reach: the live bank payments of
-  // utlägg (expense-claim-payout-state.ts). The fixture has no payments, so
-  // no claim is in one. Any other RPC is a gap in the fake, not an answer.
-  const rpc = async (name: string) => {
-    if (name === 'expense_claim_bank_payments') return { data: [], error: null }
-    throw new Error(`payroll-fake-db: rpc ${name} is not faked`)
+  /**
+   * The database functions the salary paths call, each the rule of its
+   * migration over these tables. A set-returning function answers its rows.
+   */
+  const FUNCTIONS: Record<string, (args: Row) => Row[]> = {
+    // 20261213213500_approve_salary_run_as_checked.sql
+    approve_salary_run(args) {
+      const run = (tables.salary_runs ?? []).find(
+        (candidate) =>
+          candidate.id === args.p_salary_run_id &&
+          candidate.company_id === args.p_company_id &&
+          candidate.status === args.p_from_status &&
+          ['draft', 'review'].includes(args.p_from_status as string),
+      )
+      if (!run) return []
+      const roster = (tables.salary_run_employees ?? []).filter(
+        (row) => row.salary_run_id === run.id && row.company_id === args.p_company_id,
+      )
+      const checkedAt = new Map(
+        ((args.p_roster ?? []) as Array<{ id: string; updated_at: string }>).map((row) => [row.id, row.updated_at]),
+      )
+      const asChecked =
+        roster.length === checkedAt.size &&
+        roster.every((row) => row.calculation_breakdown != null && checkedAt.get(row.id as string) === row.updated_at)
+      if (!asChecked) return []
+      Object.assign(run, { status: 'approved', approved_by: args.p_approved_by, approved_at: now() })
+      return [run]
+    },
+    // 20261213210000_payment_orders_expense_payout.sql: the live bank
+    // payments of utlägg (expense-claim-payout-state.ts). The fixture holds
+    // no payment orders, so no claim is in one.
+    expense_claim_bank_payments() {
+      return []
+    },
+  }
+
+  const rpc = (fn: string, args: Row = {}) => {
+    let single: 'single' | 'maybeSingle' | null = null
+    const execute = () => {
+      if (options.failOn?.({ table: fn, op: 'rpc' })) {
+        queries.push({ table: fn, op: 'rpc', rows: 0 })
+        return { data: null, error: { code: 'XX000', message: `injected failure: rpc ${fn}` } }
+      }
+      const call = FUNCTIONS[fn]
+      if (!call) throw new Error(`payroll-fake-db: no function ${fn}`)
+      const rows = call(wire(args)).map((row) => wire(row))
+      queries.push({ table: fn, op: 'rpc', rows: rows.length })
+      if (!single) return { data: rows, error: null }
+      if (rows.length === 1) return { data: rows[0], error: null }
+      if (rows.length === 0 && single === 'maybeSingle') return { data: null, error: null }
+      return { data: null, error: { code: 'PGRST116', message: `expected one row, got ${rows.length}` } }
+    }
+    const builder: Record<string, unknown> = {
+      single() {
+        single = 'single'
+        return builder
+      },
+      maybeSingle() {
+        single = 'maybeSingle'
+        return builder
+      },
+      then(onFulfilled: (value: unknown) => unknown, onRejected?: (reason: unknown) => unknown) {
+        return Promise.resolve()
+          .then(() => options.beforeStatement?.({ table: fn, op: 'rpc' }))
+          .then(execute)
+          .then(onFulfilled, onRejected)
+      },
+    }
+    return builder
   }
 
   const supabase = { from, rpc } as unknown as SupabaseClient

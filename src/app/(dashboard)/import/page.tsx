@@ -1622,12 +1622,8 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport }: {
 // CSV/Excel Data Import Wizard, entity selector + sub-flow
 // ============================================================
 
-const ENTITY_OPTIONS: { value: CsvDataEntity; label: string }[] = [
-  { value: 'opening_balance', label: 'Ingående balanser' },
-  { value: 'customers', label: 'Kunder' },
-  { value: 'suppliers', label: 'Leverantörer' },
-  { value: 'articles', label: 'Artiklar' },
-]
+// Labels in import.csv_data_entity, in the order the picker shows them.
+const ENTITY_OPTIONS: readonly CsvDataEntity[] = ['opening_balance', 'customers', 'suppliers', 'articles', 'employees']
 
 function CSVDataImportWizard({
   initialEntity,
@@ -1641,15 +1637,16 @@ function CSVDataImportWizard({
   // Opens on "Ingående balanser" unless a register page deep-linked a tab
   // (/import?mode=csv_data&entity=customers, see register-import-link.ts).
   const [entity, setEntity] = useState<CsvDataEntity>(initialEntity ?? 'opening_balance')
+  const tEntity = useTranslations('import.csv_data_entity')
 
   // The register picker sits under the flow's rail, so the back crumb stays
   // the first thing on the row like in every other wizard.
   const entityPicker = (
       <div className="flex flex-wrap gap-3">
-        {ENTITY_OPTIONS.map((opt) => {
-          const selected = entity === opt.value
+        {ENTITY_OPTIONS.map((value) => {
+          const selected = entity === value
           return (
-            <div key={opt.value} className="relative">
+            <div key={value} className="relative">
               {selected && (
                 <svg
                   aria-hidden
@@ -1672,7 +1669,7 @@ function CSVDataImportWizard({
               )}
               <button
                 type="button"
-                onClick={() => setEntity(opt.value)}
+                onClick={() => setEntity(value)}
                 aria-pressed={selected}
                 className={cn(
                   'relative h-9 rounded-lg px-4 text-sm font-medium transition-colors bg-control shadow-raised',
@@ -1681,7 +1678,7 @@ function CSVDataImportWizard({
                     : 'bg-card text-foreground hover:ring-1 hover:ring-foreground/30 hover:bg-secondary/60',
                 )}
               >
-                {opt.label}
+                {tEntity(value)}
               </button>
             </div>
           )

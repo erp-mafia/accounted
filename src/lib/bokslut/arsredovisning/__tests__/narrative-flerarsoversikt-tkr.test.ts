@@ -6,8 +6,8 @@
  * without the column holds). A save goes through without the column unless
  * it turns tkr on: that choice cannot be stored yet, so the save fails
  * instead of losing it silently. A database without the column lacks the
- * column after it too (previous_year_equity_movements; migrations run in
- * order), which is left out first.
+ * columns after it too (previous_year_equity_movements, comparison_figures;
+ * migrations run in order), which are left out first.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -59,15 +59,16 @@ describe('getNarrative', () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ error: undefinedColumn })
     enqueue({ error: undefinedColumn })
+    enqueue({ error: undefinedColumn })
     enqueue({ data: narrativeRow })
     const row = await getNarrative(client(supabase), 'company-1', 'period-1')
     // The texts the user wrote are still read; the year is stated in kronor.
     expect(row).toEqual(narrativeRow)
     expect(row?.flerarsoversikt_tkr).toBeUndefined()
-    const [first, , retry] = findCalls(TABLE, 'select').map((args) => String(args[0]))
+    const [first, , , retry] = findCalls(TABLE, 'select').map((args) => String(args[0]))
     expect(first).toContain('flerarsoversikt_tkr')
     // The last retry asks for everything else the first read asked for.
-    expect(retry).toBe(first.replace(', flerarsoversikt_tkr, previous_year_equity_movements', ''))
+    expect(retry).toBe(first.replace(', flerarsoversikt_tkr, previous_year_equity_movements, comparison_figures', ''))
   })
 
   it('does not retry a read that failed for another reason', async () => {
@@ -100,19 +101,19 @@ describe('upsertNarrative', () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ error: undefinedColumn })
     enqueue({ error: undefinedColumn })
+    enqueue({ error: undefinedColumn })
     enqueue({ data: narrativeRow })
     const row = await upsertNarrative(client(supabase), 'company-1', 'user-1', 'period-1', {
       description: 'Bolaget bedriver konsultverksamhet.',
     })
     expect(row).toEqual(narrativeRow)
-    const [first, , retry] = findCalls(TABLE, 'select').map((args) => String(args[0]))
+    const [first, , , retry] = findCalls(TABLE, 'select').map((args) => String(args[0]))
     expect(first).toContain('flerarsoversikt_tkr')
     expect(retry).not.toContain('flerarsoversikt_tkr')
     // Every attempt writes the same row: only what is read back differs.
     const writes = findCalls(TABLE, 'upsert').map((args) => args[0])
-    expect(writes).toHaveLength(3)
-    expect(writes[1]).toEqual(writes[0])
-    expect(writes[2]).toEqual(writes[0])
+    expect(writes).toHaveLength(4)
+    for (const write of writes) expect(write).toEqual(writes[0])
   })
 
   it('saves a year that leaves tkr off without the column: off is what the database holds', async () => {
@@ -121,21 +122,23 @@ describe('upsertNarrative', () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ error: unknownColumn })
     enqueue({ error: unknownColumn })
+    enqueue({ error: unknownColumn })
     enqueue({ data: narrativeRow })
     const row = await upsertNarrative(client(supabase), 'company-1', 'user-1', 'period-1', {
       description: 'Bolaget bedriver konsultverksamhet.',
       flerarsoversikt_tkr: false,
     })
     expect(row).toEqual(narrativeRow)
-    const [first, , retry] = findCalls(TABLE, 'upsert').map((args) => args[0] as Record<string, unknown>)
+    const [first, , , retry] = findCalls(TABLE, 'upsert').map((args) => args[0] as Record<string, unknown>)
     expect(first).toMatchObject({ description: 'Bolaget bedriver konsultverksamhet.', flerarsoversikt_tkr: false })
     expect(retry).toMatchObject({ description: 'Bolaget bedriver konsultverksamhet.' })
     expect(retry).not.toHaveProperty('flerarsoversikt_tkr')
-    expect(String(findCalls(TABLE, 'select')[2][0])).not.toContain('flerarsoversikt_tkr')
+    expect(String(findCalls(TABLE, 'select')[3][0])).not.toContain('flerarsoversikt_tkr')
   })
 
   it('fails a save that turns tkr on instead of losing the choice', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ error: unknownColumn })
     enqueue({ error: unknownColumn })
     enqueue({ error: unknownColumn })
     enqueue({ data: narrativeRow })
@@ -144,9 +147,9 @@ describe('upsertNarrative', () => {
       flerarsoversikt_tkr: true,
     }).catch((e: unknown) => e)
     expect(error).toMatchObject({ code: 'PGRST204' })
-    // Tried again without the column after it only, never without the column.
+    // Tried again without the columns after it only, never without the column.
     const writes = findCalls(TABLE, 'upsert').map((args) => args[0])
-    expect(writes).toHaveLength(2)
+    expect(writes).toHaveLength(3)
     for (const write of writes) expect(write).toMatchObject({ flerarsoversikt_tkr: true })
   })
 

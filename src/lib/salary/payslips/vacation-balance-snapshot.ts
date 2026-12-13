@@ -25,6 +25,7 @@ import { deriveOpenVacationLedgerRows, type OpenVacationLedgerRow } from '@/lib/
 import { openBalanceDays } from '@/lib/salary/vacation-balance'
 import { sumDays } from '@/lib/salary/vacation-category'
 import { cutoverFallsInVacationYear } from '@/lib/salary/vacation-year'
+import { isAdvanceOnlyOpening } from '@/lib/salary/opening-row'
 import type { PayslipVacationBalance } from './vacation-balance-lines'
 
 interface SnapshotRosterRow {
@@ -153,11 +154,14 @@ export async function snapshotRunVacationBalances(
     if (withPaidDays.length > 0) {
       const { data: openings, error: openingError } = await supabase
         .from('employee_opening_balances')
-        .select('employee_id, cutover_date, vacation_days_taken_this_year')
+        // Every column: advance_only may not exist yet (lib/salary/opening-row.ts).
+        .select('*')
         .eq('company_id', companyId)
         .in('employee_id', withPaidDays.map((row) => row.employee_id))
       if (openingError) return { ok: false, message: openingError.message }
-      for (const opening of (openings ?? []) as SnapshotOpeningRow[]) {
+      for (const opening of (openings ?? []) as Array<SnapshotOpeningRow & { advance_only?: boolean | null }>) {
+        // An advance_only row holds only the förskott: the year is no cutover year.
+        if (isAdvanceOnlyOpening(opening)) continue
         openingByEmployee.set(opening.employee_id, opening)
       }
     }

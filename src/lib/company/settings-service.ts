@@ -304,6 +304,7 @@ function toUpdatePayload(c: CompanySettingsChanges) {
     salary_regional_support: c.salary_regional_support,
     salary_calculation_policy: c.salary_calculation_policy,
     salary_deviation_period: c.salary_deviation_period,
+    salary_auto_run_days_before: c.salary_auto_run_days_before,
     salary_vacation_year_basis: c.salary_vacation_year_basis,
     agi_workplace_street: c.agi_workplace_street,
     agi_workplace_city: c.agi_workplace_city,
@@ -686,7 +687,18 @@ export async function updateCompanySettings(
   const asksRegister = options.dryRun === true || options.via === 'app'
   const registerNotes = asksRegister ? await registeredOfficeNotes(oldSettings, body, orgNumberFill) : []
 
-  const payload = toUpdatePayload(body)
+  const payload: Record<string, unknown> = toUpdatePayload(body)
+  // The automatic salary run is created as the person who turned it on or
+  // changed it (lib/salary/auto-run.ts). A save that leaves the choice as it
+  // is writes neither column, so it keeps that person, and a settings page
+  // that always sends the field saves before the column's migration
+  // (20261213201000) has reached the database; turning it off forgets them.
+  if (body.salary_auto_run_days_before !== undefined) {
+    const stored = (oldSettings?.salary_auto_run_days_before as number | null | undefined) ?? null
+    const unchanged = body.salary_auto_run_days_before === stored && (stored === null || Boolean(oldSettings?.salary_auto_run_by))
+    if (unchanged) delete payload.salary_auto_run_days_before
+    else payload.salary_auto_run_by = body.salary_auto_run_days_before === null ? null : ctx.userId
+  }
 
   // Regenerate when the save touches tax-relevant fields: the statutory
   // dates are derived from them, and re-running also repairs rows created

@@ -15,7 +15,12 @@ export type StandardCodeRoute =
   | { kind: 'worked' }
   /** A day of absence of this type: the absence register. */
   | { kind: 'absence'; absenceType: AbsenceType }
-  /** Vacation days: read and named, not brought in (vacation pay has its own rules per employee). */
+  /**
+   * Saved, unpaid or advance vacation: read and named, not brought in. The
+   * payroll calendar's vacation days are the year's paid days (absence type
+   * 'vacation', register-vacation-days.ts); these other pools have no day
+   * there, so they stay on the payslip by hand.
+   */
   | { kind: 'vacation' }
   /** Monthly or hourly base pay: the salary run computes it from the employee record. */
   | { kind: 'base_pay' }
@@ -50,8 +55,11 @@ const ROUTES: Record<string, StandardCodeRoute> = {
   TJL: { kind: 'absence', absenceType: 'unpaid_leave' },
   SMB: { kind: 'absence', absenceType: 'other_leave' },
   MIL: { kind: 'absence', absenceType: 'other_leave' },
-  SEM: { kind: 'vacation' },
-  SEM_BET: { kind: 'vacation' },
+  // Paid vacation days go into the payroll calendar like other absence: the
+  // salary run counts the days and prices them by the employee's vacation
+  // rule (#5035, Semesterlagen 3 a and 12 a §§).
+  SEM: { kind: 'absence', absenceType: 'vacation' },
+  SEM_BET: { kind: 'absence', absenceType: 'vacation' },
   SEM_SPA: { kind: 'vacation' },
   SEM_OBE: { kind: 'vacation' },
   SEM_FÖR: { kind: 'vacation' },

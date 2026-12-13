@@ -37,7 +37,10 @@ function k3Model(companyId: string) {
   return {
     company_id: companyId,
     entity_type: 'aktiebolag',
-    report: { accounting_framework: 'k3' },
+    report: {
+      accounting_framework: 'k3',
+      forvaltningsberattelse: { proposed_dividend: 0, resultatdisposition_amounts: { total: 0 } },
+    },
     profile: {},
     disclosures: {},
     eligibility: { digital_filing_eligible: false, issues: [], digital_issues: [] },

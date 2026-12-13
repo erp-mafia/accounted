@@ -1985,6 +1985,57 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     },
     empty: ['salary_runs', 'salary_pay_inputs'],
   },
+  // An OB rule for everyone at kronor per hour: no named employee to check.
+  gnubok_create_premium_rule: {
+    args: {
+      name: 'OB kväll',
+      day_of_week: [1, 2, 3, 4, 5],
+      start_time: '18:00',
+      end_time: '22:00',
+      amount_form: 'sek_per_hour',
+      sek_per_hour: 25,
+      valid_from: '2026-01-01',
+      item_type: 'ob_weekday_evening',
+      applies_to_all_employees: true,
+      applies_to_employee_ids: [],
+    },
+  },
+  // A stored kronor-per-hour rule for everyone, given a new amount.
+  gnubok_update_premium_rule: {
+    args: { changes: { sek_per_hour: 30 } },
+    rows: {
+      shift_premium_rules: {
+        name: 'OB kväll', applies_to_all_employees: true, applies_to_employee_ids: [], day_of_week: [1, 2, 3, 4, 5],
+        start_time: '18:00:00', end_time: '22:00:00', amount_form: 'sek_per_hour', premium_percent: null, monthly_divisor: null,
+        sek_per_hour: 25, hourly_divisor: null, valid_from: '2026-01-01', valid_to: null, item_type: 'ob_weekday_evening',
+        priority: 0, is_active: true,
+      },
+    },
+  },
+  // A company with no employees and nothing booked on 2920/2940: the
+  // remeasurement computes nothing to book, and the preview says so.
+  gnubok_reconcile_vacation_liability: {
+    args: { as_of: '2026-03-31' },
+    rows: { fiscal_periods: FISCAL_YEAR_2026 },
+    empty: ['employees', 'salary_runs', 'salary_run_employees', 'salary_line_items', 'journal_entries', 'journal_entry_lines', 'employee_opening_balances', 'employee_vacation_balances', 'vacation_year_closures', 'vacation_liability_remeasurements', 'salary_absence_days'],
+  },
+  // Absence an employee reported through their own login, still waiting:
+  // the preview reads it and counts the weekdays approval would write.
+  gnubok_decide_absence_request: {
+    args: { decision: 'approve' },
+    rows: {
+      employee_absence_requests: { date_from: '2026-03-02', date_to: '2026-03-04', absence_type: 'vacation', status: 'pending' },
+      employees: { first_name: 'Anna', last_name: 'Andersson' },
+    },
+  },
+  // Hours an employee reported for one day, still waiting.
+  gnubok_decide_worked_hours_report: {
+    args: { decision: 'approve' },
+    rows: {
+      employee_worked_hours_reports: { work_date: '2026-03-02', hours: 7.5, status: 'pending' },
+      employees: { first_name: 'Omar', last_name: 'Haddad' },
+    },
+  },
   // A hand-entered bonus line on a draft run's payslip, given a new amount.
   gnubok_update_payslip_line: {
     args: { amount: 1500 },

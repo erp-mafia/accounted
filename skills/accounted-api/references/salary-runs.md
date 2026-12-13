@@ -1814,6 +1814,98 @@ Example response `200`:
 
 ---
 
+### `GET /api/v1/companies/{companyId}/salary-runs/{id}/review`
+
+**Check a salary run before approval: what changed per employee and why, and what to look at.**
+`scope:payroll:read · risk:low · idempotent`
+
+Returns one row per employee, sorted by the size of the change: gross and net, last booked run's gross and net, the change, the reasons from the run's own inputs (a salary, degree or tax table other than last month's, absence, vacation and worked hours in the avvikelseperiod, OB and övertid, pay inputs, one-off lines), warnings (blocking: no calculation, negative net; the rest as listed), and whether a person marked the payslip checked (a check holds for the net it was made at). Totals: checked of total, blocking and other warnings.
+
+**Use when:** After accounted_calculate_salary_run and before approval: summarise for the person what changed and what to look at ("3 changes worth a look, all explained; Anna has no bank account").
+**Do not use for:** A payslip's lines: accounted_get_salary_run. The month's steps: accounted_get_payroll_cycle.
+
+**Pitfalls:**
+- Read it after calculating: an uncalculated payslip carries the blocking warning not_calculated and gross 0.
+- A reason explains, it does not price: the amounts are on the payslip lines.
+- The checked mark is a person's; there is no tool to set it.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+
+Response `200`:
+```ts
+{
+  data: {
+    salary_run_id: string,
+    status: string,
+    previous_run: { salary_run_id: string, period_year: number, period_month: number } | null,
+    employees: { employee_id: string, name: string, gross: number, net: number, previous: { gross: number, net: number } | null, change: number, reasons: { code: string }[], warnings: { code: string, blocking: boolean }[], checked: { at: string, by: string | null } | null }[],
+    checked: number,
+    total: number,
+    blocking: number,
+    warnings: number
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "salary_run_id": "7e2a…",
+    "status": "review",
+    "previous_run": {
+      "salary_run_id": "5c1b…",
+      "period_year": 2026,
+      "period_month": 11
+    },
+    "employees": [
+      {
+        "employee_id": "a8f1…",
+        "name": "Anna Andersson",
+        "gross": 33240,
+        "net": 25110,
+        "previous": {
+          "gross": 35000,
+          "net": 26300
+        },
+        "change": -1760,
+        "reasons": [
+          {
+            "code": "absence",
+            "absence_type": "sick",
+            "days": 2
+          }
+        ],
+        "warnings": [],
+        "checked": null
+      }
+    ],
+    "checked": 0,
+    "total": 1,
+    "blocking": 0,
+    "warnings": 0
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `POST /api/v1/companies/{companyId}/salary-runs/{id}/send-payslips`
 
 **Send the employees on an approved salary run their payslip: a secure email link, or the PDF to their Kivra or Billo mailbox.**
