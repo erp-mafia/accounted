@@ -15,6 +15,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
+import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { degreeAdjustedMonthlySalary } from '@/lib/salary/work-schedule'
 import { runDeviationWindow } from '@/lib/salary/deviation-period'
 import { HOURS_WORKED_MAX, SALARY_OVERRIDE_MAX } from '@/lib/api/schemas'
@@ -501,7 +502,7 @@ export async function setRunEmployeeSalary(
   // new salary with the old figures. Hours written here are entered, also
   // when they equal the calendar's sum a calculation stored before
   // (entered-hours-warnings.ts).
-  const { error: updError } = hasHours
+  let { error: updError } = hasHours
     ? await whileRunOpen(
         supabase
           .from('salary_run_employees')
@@ -516,6 +517,19 @@ export async function setRunEmployeeSalary(
           .eq('id', row.id)
           .eq('company_id', args.companyId),
       )
+  // The code can reach production before the migration that adds
+  // hours_worked_from_calendar (the migration job does not wait for the
+  // deploy): until then the hours are written without it, as before. The
+  // refused write wrote nothing.
+  if (hasHours && isMissingColumnError(updError)) {
+    ;({ error: updError } = await whileRunOpen(
+      supabase
+        .from('salary_run_employees')
+        .update({ hours_worked: hours, ...calculationClearedColumn() })
+        .eq('id', row.id)
+        .eq('company_id', args.companyId),
+    ))
+  }
 
   if (updError) {
     const status = runNoLongerOpen(updError)

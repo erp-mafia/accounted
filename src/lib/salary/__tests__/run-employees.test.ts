@@ -906,6 +906,33 @@ describe('setRunEmployeeSalary', () => {
     })
   })
 
+  it('writes the hours as before while hours_worked_from_calendar does not exist yet', async () => {
+    // The code can reach production before its migration: PostgREST refuses
+    // the unknown column (PGRST204), and that write wrote nothing.
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft', period_year: 2026, period_month: 6 } })
+    mock.enqueue({ data: { ...SRE_ROW, salary_type: 'hourly', monthly_salary: 0, hours_worked: null } })
+    mock.enqueue({ data: [] }) // no calendar days
+    mock.enqueue({ data: { hourly_rate: 210.5 } }) // employees.hourly_rate
+    mock.enqueue({
+      data: null,
+      error: { code: 'PGRST204', message: "Could not find the 'hours_worked_from_calendar' column of 'salary_run_employees' in the schema cache" },
+    })
+    mock.enqueue({ data: null }) // the same write without the column
+    mock.enqueue({ data: null }) // hourly_salary line update
+
+    const result = await setRunEmployeeSalary(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      employeeId: EMPLOYEE_ID,
+      hoursWorked: 160,
+    })
+    expect(result.ok).toBe(true)
+    expect(mock.findCalls('salary_run_employees', 'update').map((call) => call[0])).toEqual([
+      { hours_worked: 160, hours_worked_from_calendar: false, calculation_breakdown: null },
+      { hours_worked: 160, calculation_breakdown: null },
+    ])
+  })
+
   it('dry-run for hours resolves the change without writing', async () => {
     mock.enqueue({ data: { id: RUN_ID, status: 'draft', period_year: 2026, period_month: 6 } })
     mock.enqueue({ data: { ...SRE_ROW, salary_type: 'hourly', hours_worked: 120, monthly_salary: 0 } })

@@ -106,6 +106,7 @@ import type { MoneyLineItemType } from './account-mapping'
 import { RECURRING_TEXT_SORT_ORDER, isTextRow } from './text-rows'
 import { computePremiumLines, premiumPayBasis } from './shift-premium-engine'
 import { roundOre } from '@/lib/money'
+import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { effectiveRow } from './effective-figures'
 import { rowsTheSwapTakesOver, rowTheSwapTakesOverMessage, runMonthlySalaryFor, swapBaseSalaryLine } from './base-salary-line'
@@ -2492,20 +2493,31 @@ export async function runSalaryCalculation(
  * it: the update matches only while the row's updated_at is still `readAt`,
  * and, given the save's token, only while that save still holds the run.
  * No row back means the row was cleared, edited or removed since the read.
+ *
+ * The code can reach production before the migration that adds
+ * hours_worked_from_calendar (the migration job does not wait for the
+ * deploy). While PostgREST does not know the column, the row is written
+ * without it, as before it existed; a write that fails that way wrote nothing.
  */
-export function writeRosterRowAsRead(
+export async function writeRosterRowAsRead(
   supabase: SupabaseClient,
   companyId: string,
   write: { id: string; readAt: string; columns: Record<string, unknown> },
   saveToken?: string,
 ) {
-  const update = supabase.from('salary_run_employees').update(write.columns)
-  return (saveToken ? heldToSave(update, saveToken) : update)
-    .eq('id', write.id)
-    .eq('company_id', companyId)
-    .eq('updated_at', write.readAt)
-    .select('id')
-    .maybeSingle()
+  const attempt = (columns: Record<string, unknown>) => {
+    const update = supabase.from('salary_run_employees').update(columns)
+    return (saveToken ? heldToSave(update, saveToken) : update)
+      .eq('id', write.id)
+      .eq('company_id', companyId)
+      .eq('updated_at', write.readAt)
+      .select('id')
+      .maybeSingle()
+  }
+  const saved = await attempt(write.columns)
+  if (!isMissingColumnError(saved.error) || !('hours_worked_from_calendar' in write.columns)) return saved
+  const { hours_worked_from_calendar: _unknownColumn, ...columns } = write.columns
+  return attempt(columns)
 }
 
 /**
