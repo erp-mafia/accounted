@@ -24751,6 +24751,13 @@ export const tools: McpTool[] = [
       if (!parsedPatch.success) {
         throw fieldValidationError('Invalid employee update', zodFieldIssues(parsedPatch.error, patch))
       }
+      // Stage the values the schema gives, as the app and v1 write them: it
+      // trims a workplace address or an employee number and uppercases a
+      // FORA id, and the database checks refuse the raw form at approval.
+      const normalised = parsedPatch.data as Record<string, unknown>
+      for (const key of Object.keys(patch)) {
+        if (key in normalised) patch[key] = normalised[key]
+      }
 
       // The executor's update in dry run: the merged-state rules every update
       // door runs (salary amount, tax table, Växa-stöd, jämkning #2058, bank

@@ -54,8 +54,8 @@ export function resolveVacationPayRate(
  * semesterlönegrundande pay under procentregeln and semesterersättning, the
  * rörliga lönedelar under sammalöneregeln (16 a § tredje stycket), nothing
  * under none (null). The employee forms show the field wherever this is not
- * null: a field they hide is cleared by the next save. A rate entered for one
- * basis is never carried over to the other when the rule changes.
+ * null: a field they hide is cleared by the next save. The forms never carry
+ * a rate entered for one basis over to the other when the rule changes.
  */
 export function vacationPayRateBasis(rule: string): 'all_pay' | 'variable_pay' | null {
   if (rule === 'none') return null

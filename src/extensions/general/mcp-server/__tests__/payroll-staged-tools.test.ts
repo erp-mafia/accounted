@@ -1435,6 +1435,22 @@ describe('gnubok_update_employee', () => {
     expect(findUnknownArgKeys(updateEmployee.inputSchema, args, updateEmployee.undeclaredArgs)).toEqual([])
   })
 
+  it('stages a workplace address as the schema trims it, so the database check passes at approval', async () => {
+    const supabaseMock = makeCapturingSupabase({
+      employees: { data: EXISTING },
+      fiscal_periods: { data: null },
+      company_settings: { data: null },
+      pending_operations: { data: { id: 'op-workplace' }, error: null },
+    })
+
+    const args = { employee_id: 'emp-1', workplace_street: ' Storgatan 1 ', workplace_city: 'Lund ' }
+    expect(findUnknownArgKeys(updateEmployee.inputSchema, args, updateEmployee.undeclaredArgs)).toEqual([])
+    await updateEmployee.execute(args, 'company-1', 'user-1', supabaseMock as never, { type: 'user' })
+
+    const inserted = supabaseMock.inserts.pending_operations?.[0] as { params: { patch: Record<string, unknown> } }
+    expect(inserted.params.patch).toEqual({ workplace_street: 'Storgatan 1', workplace_city: 'Lund' })
+  })
+
   it('stages the collective agreement semestertillägg with a from/to preview', async () => {
     const supabaseMock = makeCapturingSupabase({
       employees: { data: { ...EXISTING, vacation_rule: 'sammaloneregeln', semestertillagg_rate: 0.0043 } },
