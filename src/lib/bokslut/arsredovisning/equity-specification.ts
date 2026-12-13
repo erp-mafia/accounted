@@ -1654,6 +1654,8 @@ export interface ReportEquityYear {
   tbRows: EquityYearInput['tbRows']
   /** The year came in as an SIE balance file (balance-file-year.ts). */
   balanceFile?: BalanceFileYearInput
+  /** The year's verifikat as the report reads them beside tbRows (result-before-disposition.ts). As booked when absent. */
+  readEntries?: (entries: EquityEntry[]) => EquityEntry[]
 }
 
 /**
@@ -1710,8 +1712,8 @@ export async function loadEquitySpecification(
     period_start: year.period.period_start,
     period_end: year.period.period_end,
     tbRows: year.tbRows,
-    entries: entries.map((entry) => {
-      const recorded = input.recordedKind?.(entry)
+    entries: (year.readEntries?.(entries) ?? entries).map((entry) => {
+      const recorded = entry.recorded_kind ?? input.recordedKind?.(entry)
       return recorded ? { ...entry, recorded_kind: recorded } : entry
     }),
     ...(year.balanceFile ? { balanceFile: year.balanceFile } : {}),
