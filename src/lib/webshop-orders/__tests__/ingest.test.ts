@@ -511,6 +511,104 @@ describe('upsertWebshopOrders', () => {
     })
   })
 
+  describe('ships_everything', () => {
+    it('stores it on insert, false when the platform does not state it', async () => {
+      mock.enqueueMany([
+        { data: [] },
+        { data: [] },
+        {
+          data: [
+            { id: 'new-1', external_id: 'a' },
+            { id: 'new-2', external_id: 'b' },
+          ],
+        },
+      ])
+
+      await upsertWebshopOrders(supabase(), COMPANY, USER, [
+        makeUpsert({ external_id: 'a', ships_everything: true }),
+        makeUpsert({ external_id: 'b' }),
+      ])
+
+      const payloads = mock.findCall('webshop_orders', 'insert')![0] as Record<string, unknown>[]
+      expect(payloads.map((p) => p.ships_everything)).toEqual([true, false])
+    })
+
+    it('reads it on the stored row, so a change is seen', async () => {
+      mock.enqueueMany([{ data: [] }, { data: [] }, { data: [{ id: 'new-1', external_id: 'a' }] }])
+
+      await upsertWebshopOrders(supabase(), COMPANY, USER, [makeUpsert({ external_id: 'a' })])
+
+      const columns = String(mock.findCall('webshop_orders', 'select')![0]).split(', ')
+      expect(columns).toEqual(expect.arrayContaining(['ships_nothing', 'ships_everything']))
+    })
+
+    it('gives an unbooked row stored before the column its answer, and takes it back when the order no longer says so', async () => {
+      mock.enqueueMany([{ data: [existingRow()] }, { data: [] }, { data: null }])
+      const answered = await upsertWebshopOrders(supabase(), COMPANY, USER, [makeUpsert({ ships_everything: true })])
+      expect(answered).toMatchObject({ updated: 1, unchanged: 0 })
+      expect((mock.findCall('webshop_orders', 'update')![0] as Record<string, unknown>).ships_everything).toBe(true)
+
+      mock = createQueuedMockSupabase()
+      mock.enqueueMany([{ data: [existingRow({ ships_everything: true })] }, { data: [] }, { data: null }])
+      const edited = await upsertWebshopOrders(supabase(), COMPANY, USER, [makeUpsert({ ships_everything: false })])
+      expect(edited).toMatchObject({ updated: 1, unchanged: 0 })
+      expect((mock.findCall('webshop_orders', 'update')![0] as Record<string, unknown>).ships_everything).toBe(false)
+    })
+
+    it('fills it in on a booked row stored before the column, and nothing the booking was made from', async () => {
+      for (const link of [{ journal_entry_id: 'je-1' }, { invoice_id: 'inv-1' }, { manually_booked_at: '2026-08-02T10:00:00Z' }]) {
+        mock = createQueuedMockSupabase()
+        mock.enqueueMany([
+          { data: [existingRow({ ...link, ships_nothing: false, ships_everything: false })] },
+          { data: [] },
+          { data: null },
+        ])
+
+        const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [makeUpsert({ ships_everything: true })])
+
+        expect(result).toMatchObject({ updated: 1, unchanged: 0, frozenFlagged: 0 })
+        const update = mock.findCall('webshop_orders', 'update')![0] as Record<string, unknown>
+        expect(update.ships_everything).toBe(true)
+        for (const field of ['ships_nothing', 'total', 'vat_breakdown', 'customer_country', 'remote_changed_after_freeze']) {
+          expect(update).not.toHaveProperty(field)
+        }
+      }
+    })
+
+    it('never clears it on a booked row, nor answers for one that was booked as shipping nothing', async () => {
+      for (const [stored, incoming] of [
+        [{ ships_everything: true }, { ships_everything: false }],
+        [{ ships_everything: true }, { ships_nothing: true }],
+        [{ ships_nothing: true }, { ships_everything: true }],
+      ]) {
+        mock = createQueuedMockSupabase()
+        mock.enqueueMany([{ data: [existingRow({ journal_entry_id: 'je-1', ...stored })] }, { data: [] }])
+
+        const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [makeUpsert(incoming)])
+
+        expect(result).toMatchObject({ updated: 0, unchanged: 1 })
+        expect(mock.findCall('webshop_orders', 'update')).toBeUndefined()
+      }
+    })
+
+    it('leaves a booked row unanswered when the store changed the order after it was booked', async () => {
+      // What every line of the changed order does says nothing of the order that was booked.
+      const changedNow = makeUpsert({ ships_everything: true, total: 900, total_tax: 180 })
+      const changedEarlier = makeUpsert({ ships_everything: true, status: 'completed' })
+      for (const [stored, incoming] of [
+        [{}, changedNow],
+        [{ remote_changed_after_freeze: true }, changedEarlier],
+      ] as const) {
+        mock = createQueuedMockSupabase()
+        mock.enqueueMany([{ data: [existingRow({ journal_entry_id: 'je-1', ...stored })] }, { data: [] }, { data: null }])
+
+        await upsertWebshopOrders(supabase(), COMPANY, USER, [incoming])
+
+        expect(mock.findCall('webshop_orders', 'update')![0]).not.toHaveProperty('ships_everything')
+      }
+    })
+  })
+
   describe('billing address', () => {
     const address = {
       customer_address_line1: 'Storgatan 1',

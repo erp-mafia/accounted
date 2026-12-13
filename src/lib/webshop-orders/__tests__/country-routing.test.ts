@@ -7,6 +7,7 @@ import {
   isDestinationUnknown,
   isEuRuleCountry,
   isOssRule,
+  orderSupplyOf,
   presetAccountsFor,
   resolveCountryRule,
   routeOrderBuckets,
@@ -17,6 +18,7 @@ import {
   taxedCountryOf,
   usesRevenueTemplate,
   usesSwedishAccounts,
+  type RoutableOrder,
 } from '../country-routing'
 import type { WebshopCountryAccountRule } from '@/types'
 
@@ -215,6 +217,10 @@ describe('an order with nothing to ship (#88)', () => {
     expect(
       routeOrderBuckets({ ...shopify('US'), ships_nothing: false }, breakdown, OSS_PRESET_RULES).buckets[0].rule,
     ).toBe(OSS_PRESET_RULES[1])
+    // That every line ships is for the OSS underlag: it changes no account.
+    expect(
+      routeOrderBuckets({ ...shopify('US'), ships_nothing: false, ships_everything: true }, breakdown, OSS_PRESET_RULES).buckets[0].rule,
+    ).toBe(OSS_PRESET_RULES[1])
   })
 
   it('keeps OSS on 3106/2670 for an EU sale with VAT', () => {
@@ -236,6 +242,44 @@ describe('an order with nothing to ship (#88)', () => {
     expect(routeOrderBuckets(digital('DE'), [{ rate: 19, net: 100, tax: 19 }], [DE_OWN]).buckets[0].rule).toBe(DE_OWN)
     const sweden: WebshopCountryAccountRule = { country: 'SE', vat_rate: null, mode: 'swedish', revenue_account: '3011' }
     expect(routeOrderBuckets(digital('SE'), [{ rate: 25, net: 100, tax: 25 }], [sweden]).buckets[0].rule).toBe(sweden)
+  })
+})
+
+describe('orderSupplyOf', () => {
+  const PLATFORMS = ['shopify', 'api', 'woocommerce', 'zettle', null]
+  const order = (platform: string | null, flags: Pick<RoutableOrder, 'ships_nothing' | 'ships_everything'> = {}): RoutableOrder => ({
+    platform,
+    customer_country: 'DE',
+    ...flags,
+  })
+
+  it('reads services when the store states that nothing ships, and goods when it states that every line does', () => {
+    expect(orderSupplyOf(order('shopify', { ships_nothing: true, ships_everything: false }))).toBe('services')
+    expect(orderSupplyOf(order('api', { ships_nothing: true }))).toBe('services')
+    expect(orderSupplyOf(order('shopify', { ships_nothing: false, ships_everything: true }))).toBe('goods')
+  })
+
+  it('reads neither, never goods, when the store did not state it', () => {
+    // ships_nothing is false on every one of these: a row stored before the
+    // column, an order that holds both, a line page cut short, an api order
+    // whose sender left it out, a WooCommerce order.
+    for (const platform of PLATFORMS) {
+      expect(orderSupplyOf(order(platform, { ships_nothing: false, ships_everything: false }))).toBeNull()
+      expect(orderSupplyOf(order(platform, { ships_nothing: false }))).toBeNull()
+      expect(orderSupplyOf(order(platform, { ships_nothing: null, ships_everything: null }))).toBeNull()
+      expect(orderSupplyOf(order(platform))).toBeNull()
+    }
+  })
+
+  it('reads services from ships_nothing alone: the account choice and the invoice draft ask only for that', () => {
+    for (const platform of PLATFORMS) {
+      for (const ships_nothing of [true, false, null, undefined]) {
+        for (const ships_everything of [true, false, null, undefined]) {
+          const supply = orderSupplyOf(order(platform, { ships_nothing, ships_everything }))
+          expect(supply === 'services').toBe(ships_nothing === true)
+        }
+      }
+    }
   })
 })
 

@@ -9,6 +9,7 @@ import {
   type RefundParent,
   type WebshopOrdersImportInput,
 } from '../api-import'
+import { orderSupplyOf } from '../country-routing'
 
 type OrderIn = NonNullable<WebshopOrdersImportInput['orders']>[number]
 type RefundIn = NonNullable<WebshopOrdersImportInput['refunds']>[number]
@@ -309,6 +310,15 @@ describe('an order row', () => {
       gateway_reference: 'pay_123',
       refunded_total: 100,
     })
+  })
+
+  it('states services when its sender says that nothing ships, and neither goods nor services otherwise', () => {
+    const supplyOf = (ships_nothing?: boolean) =>
+      rowsOf(request({ orders: [order({ ships_nothing })], refunds: [refund()] })).map((row) => orderSupplyOf(row))
+    expect(supplyOf(true)).toEqual(['services', 'services'])
+    // Left out, the sender never said; false says that something on it ships, not that everything does.
+    expect(supplyOf()).toEqual([null, null])
+    expect(supplyOf(false)).toEqual([null, null])
   })
 
   it('refuses a VAT number no member state writes that way', () => {

@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### OSS underlag: goods and services on rows of their own (2026-12)
+
+- **Behaviour change: \`GET /webshop-orders/oss-underlag\` splits each country and VAT rate into goods and services** (2026-12-13), as the OSS declaration does. \`data.rows[]\` has the new field \`supply\`: \`goods\`, \`services\`, or \`null\` when the orders and verifikat behind the row do not say which. A country and VAT rate can now have up to three rows, so key them on \`country\`, \`vat_rate\` and \`supply\`. A Shopify order is goods when every line of it ships and services when none does; an order sent with \`PUT /webshop-orders\` is services when \`ships_nothing\` is true. Any other order is on a row with \`supply\` \`null\`, and so are a goods order from Shopify fetched before this change, until it is fetched again, and a verifikat placed by its accounts (a refund booked as a verifikat of its own included). Such a row can be negative, and the new warning \`supply_not_stated\` says to split it from the sales records. The warning names the orders in \`order_numbers\` when they are at most 100. Corrections of earlier quarters are not split. The API version date is unchanged.
+
 ### Webhooks: catching up across companies (2026-12)
 
 - **Docs fix: \`GET /api/events\` reads one company per key** (2026-12-12): the webhooks guide and the \`POST /webhooks\` reference said that a receiver that missed deliveries catches up from \`GET /api/events\`. The feed reads only the key's default company and takes no company parameter, so a key that reaches several companies cannot catch up on the others there, and it is not part of \`/api/v1\` or its OpenAPI document. Across several companies, catch up through each webhook's delivery log: \`GET /webhooks/{id}/deliveries\` lists what was queued and \`POST /webhook-deliveries/{id}/retry\` sends a dead delivery again ([event feed](/docs/api/webhooks#catching-up-the-event-feed)). Nothing on the wire changed.
