@@ -15,8 +15,16 @@ import { getPool, runAsServiceRole, withUserContext } from '@/tests/pg/setup'
 
 const POSTED_BY_THE_SERVER = /commit_journal_entry posts a draft and stamps when it was booked/
 const MARKED_BY_ITS_STORNO = /marked reversed by the posted storno that reverses it/
+const NOTHING_ELSE = /a booked entry gets its note, or its storno's mark, and nothing else changes/
 
 type Queryable = Pick<PoolClient, 'query'>
+
+/** The two keys the app writes with: a person's session and the server's. */
+type RunAs = <T>(userId: string, work: (client: PoolClient) => Promise<T>) => Promise<T>
+const REQUESTS: Array<[string, RunAs]> = [
+  ['in a person\'s session', withUserContext],
+  ['with the server\'s key', (_userId, work) => runAsServiceRole(work)],
+]
 
 interface Books {
   companyId: string
@@ -131,6 +139,7 @@ describe('a booked verifikat is marked reversed by its storno', () => {
       ['no verifikat', async () => null],
       ['a verifikat that reverses none', (books) => book(books)],
       ['the storno of another verifikat', async (books) => book(books, await book(books))],
+      ['a verifikat of another company', async (_books, entryId) => book(await seedBooks(), entryId)],
       ['its storno while that is a draft', (books, entryId) => insertDraft(books, entryId)],
       [
         'its cancelled storno',
@@ -183,12 +192,25 @@ describe('a booked verifikat is marked reversed by its storno', () => {
     })
   })
 
-  it('and nothing else in its header changes with the mark', async () => {
+  it.each(REQUESTS)('and nothing else in its header changes with the mark, %s', async (_name, runAs) => {
     const books = await seedBooks()
+    const elsewhere = await seedBooks()
     const entryId = await book(books)
     const stornoId = await book(books, entryId)
+    const colleagueId = await person(books, 'member')
 
-    const anotherValue: Record<string, (column: string) => string> = {
+    // Values the columns' own constraints take, so a refusal is the rule's.
+    const value: Record<string, string> = {
+      user_id: `'${colleagueId}'`,
+      company_id: `'${elsewhere.companyId}'`,
+      reverses_id: `'${stornoId}'`,
+      correction_of_id: `'${stornoId}'`,
+      source_type: `'year_end'`,
+      created_via: `'system'`,
+      commit_method: `'legacy'`,
+      committed_actor_type: `'cron'`,
+    }
+    const valueOfType: Record<string, (column: string) => string> = {
       uuid: () => 'gen_random_uuid()',
       text: (column) => `coalesce(${column}, '') || 'x'`,
       integer: (column) => `coalesce(${column}, 0) + 1`,
@@ -197,6 +219,17 @@ describe('a booked verifikat is marked reversed by its storno', () => {
       jsonb: () => `'[{"x": 1}]'::jsonb`,
       ARRAY: () => `ARRAY['x']`,
     }
+    // The rule's refusal, or that of a trigger which runs before it.
+    const refused = new RegExp(
+      [
+        NOTHING_ELSE.source,
+        'Cannot modify fields of a posted entry during reversal',
+        'BANK_BOOKING_CONTEXT_IMMUTABLE',
+        'SIE entry provenance is immutable',
+        'no write access to company',
+      ].join('|'),
+    )
+
     // Every column the table has, so one added later is covered.
     const { rows: columns } = await getPool().query<{ column_name: string; data_type: string }>(
       `SELECT column_name, data_type FROM information_schema.columns
@@ -205,28 +238,50 @@ describe('a booked verifikat is marked reversed by its storno', () => {
     )
     expect(columns.map((c) => c.column_name)).toEqual(expect.arrayContaining(['voucher_series', 'committed_at', 'created_at', 'user_id']))
 
-    const written = await withUserContext(books.userId, async (client) => {
-      const through: string[] = []
+    const otherwise = await runAs(books.userId, async (client) => {
+      const outcomes: Array<[column: string, outcome: string]> = []
       for (const { column_name, data_type } of columns) {
         await client.query('SAVEPOINT attempt')
-        const changed = await client
+        const outcome = await client
           .query(
             `UPDATE public.journal_entries
-                SET status = 'reversed', reversed_by_id = $2, ${column_name} = ${anotherValue[data_type]!(column_name)}
+                SET status = 'reversed', reversed_by_id = $2, ${column_name} = ${value[column_name] ?? valueOfType[data_type]!(column_name)}
               WHERE id = $1`,
             [entryId, stornoId],
           )
           .then(
-            () => true,
-            () => false,
+            () => 'written',
+            (error: Error) => error.message,
           )
-        if (changed) through.push(column_name)
+        if (!refused.test(outcome)) outcomes.push([column_name, outcome])
         await client.query('ROLLBACK TO SAVEPOINT attempt')
       }
       expect((await mark(client, entryId, stornoId)).rowCount).toBe(1)
-      return through
+      return outcomes
     })
-    expect(written).toEqual([])
+    expect(otherwise).toEqual([])
+  })
+
+  it('and nothing else, whatever ran before it in the transaction', async () => {
+    const books = await seedBooks()
+    const [entryId, reversedId] = [await book(books), await book(books)]
+    await mark(getPool(), reversedId, await book(books, reversedId))
+
+    await withUserContext(books.userId, async (client) => {
+      for (const flag of ['allow_delete', 'allow_posted_cancel', 'allow_source_type_retag', 'allow_metadata_rattelse']) {
+        await client.query(`SELECT set_config('gnubok.' || $1, 'true', true)`, [flag])
+      }
+      for (const [id, change] of [
+        [reversedId, `status = 'posted'`],
+        [entryId, `status = 'cancelled'`],
+        [entryId, `source_type = 'opening_balance'`],
+        [entryId, `entry_date = '2026-07-01'`],
+      ]) {
+        await client.query('SAVEPOINT attempt')
+        await expect(client.query(`UPDATE public.journal_entries SET ${change} WHERE id = $1`, [id])).rejects.toThrow(NOTHING_ELSE)
+        await client.query('ROLLBACK TO SAVEPOINT attempt')
+      }
+    })
   })
 
   it('and its note can be written before and after', async () => {

@@ -328,7 +328,7 @@ describe('C. posting integrity for direct statements (pg)', () => {
       withUserContext(userId, (c) =>
         c.query(`UPDATE public.journal_entries SET status = 'posted' WHERE id = $1`, [draft]),
       ),
-    ).rejects.toMatchObject({ code: '42501' })
+    ).rejects.toMatchObject({ code: '42501', message: expect.stringMatching(/was not issued by the sequence/) })
   })
 
   it('commit_journal_entry (SECURITY DEFINER) still posts drafts for members', async () => {
