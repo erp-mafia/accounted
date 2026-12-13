@@ -5304,7 +5304,7 @@ export interface WebshopPayout {
   reference: string | null
   payout_date: string
   currency: string
-  /** What reached the bank: the sum of `lines`. */
+  /** What the provider pays to the bank: the sum of `lines`. Shopify's is stored from the day it is scheduled. */
   amount: number
   lines: WebshopPayoutLine[]
   /** The bank row whose booking claimed the payout. */
