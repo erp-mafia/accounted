@@ -149,9 +149,8 @@ export interface SendReceipt {
 /**
  * Where registering the company as a sender stands. Pending: the company is
  * already a sender at the provider through another service, so Accounted has
- * asked for access to that sender and the provider decides (Kivra's
- * request_access); requestRef is the request to follow up, or the one the
- * provider rejected.
+ * asked for access to that sender and the provider decides (request_access);
+ * requestRef is the request to follow up, or the one the provider rejected.
  */
 export type SenderRegistration =
   | { status: 'active'; tenantRef: string }
