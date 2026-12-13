@@ -303,6 +303,24 @@ describe('approveReviewedSalaryRun', () => {
     expect(eventBus.emit).not.toHaveBeenCalled()
   })
 
+  // A clear of several rows of the run can wait on the approval's row locks
+  // while the approval waits on the clear's: Postgres cancels one of the two.
+  it('answers a deadlock with a clear like the race it is: nothing moved, and who lost the calculation', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: { id: 'run-1', status: 'review' } },
+      { data: [{ ...row(), ...CHECKED }] },
+      { error: { code: '40P01', message: 'deadlock detected' } },
+      { data: { status: 'review' } },
+      { data: [{ ...row({ calculation_breakdown: null }), ...CHECKED }] },
+    ])
+
+    const result = await approveReviewedSalaryRun(supabase as never, ARGS)
+
+    expect(result).toMatchObject({ ok: false, code: 'SALARY_APPROVE_BLOCKED', verdict: { uncalculated: ['Anna Svensson'] } })
+    expect(eventBus.emit).not.toHaveBeenCalled()
+  })
+
   it('answers SALARY_RUN_NOT_FOUND for a run deleted since the check', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([

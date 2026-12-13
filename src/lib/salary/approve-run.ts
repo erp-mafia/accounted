@@ -50,6 +50,7 @@ import { runCalculationState, type RunCalculationSource } from '@/lib/salary/cal
 import { refreshRunYtd } from '@/lib/salary/ytd'
 import { snapshotRunVacationBalances } from '@/lib/salary/payslips/vacation-balance-snapshot'
 import { roundOre } from '@/lib/money'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { formatAmount } from '@/lib/utils'
 
 /** The roster columns validateRunForApproval reads, and the id and updated_at the move holds to. */
@@ -89,6 +90,8 @@ export interface RunApprovalVerdict {
 
 const NOT_CALCULATED_SV = 'Lönekörningen är inte beräknad: beräkna den först.'
 const CHANGED_WHILE_APPROVED_SV = 'Lönekörningen ändrades medan den godkändes: granska den och godkänn igen.'
+/** Postgres cancelled one of two transactions waiting on each other's row locks. */
+const DEADLOCK_DETECTED = '40P01'
 
 function employeeName(row: ApprovalRosterRow): string {
   const emp = row.employee
@@ -169,6 +172,33 @@ export function validateRunForApproval(
   return verdict
 }
 
+/**
+ * Every roster row of the run as the approval checks it. Paged: PostgREST
+ * answers at most 1000 rows to one read, and the move holds to the whole
+ * roster, so a row left unread would refuse every approval of the run.
+ */
+async function readApprovalRoster(
+  supabase: SupabaseClient,
+  companyId: string,
+  salaryRunId: string,
+): Promise<{ ok: true; rows: Array<ApprovalRosterRow & CheckedRosterRow> } | { ok: false; dbError: unknown }> {
+  try {
+    const rows = await fetchAllRows(({ from, to }) =>
+      supabase
+        .from('salary_run_employees')
+        .select(APPROVAL_ROSTER_SELECT)
+        .eq('salary_run_id', salaryRunId)
+        .eq('company_id', companyId)
+        .order('id')
+        .range(from, to),
+    )
+    // The employee embed is one row (many-to-one); the client types it as a list.
+    return { ok: true, rows: rows as unknown as Array<ApprovalRosterRow & CheckedRosterRow> }
+  } catch (err) {
+    return { ok: false, dbError: err }
+  }
+}
+
 /** The columns a door asked for ('*', or plain column names), from the run approve_salary_run returns whole. */
 function pickColumns(run: Record<string, unknown>, columns: string): Record<string, unknown> {
   const names = columns.split(',').map((name) => name.trim()).filter(Boolean)
@@ -215,6 +245,10 @@ export interface ApproveRunAsCheckedArgs {
  * SALARY_RUN_NOT_FOUND, and SALARY_APPROVE_BLOCKED with the verdict on the
  * roster as it is now, led by the sentence that the run changed while it was
  * approved, so the person sees which employee to calculate again.
+ *
+ * A write that found the run before approval in an earlier request and lands
+ * after the approval has committed is not held here: that is the writer's to
+ * hold (accounted#5082).
  */
 export async function approveRunAsChecked(
   supabase: SupabaseClient,
@@ -231,7 +265,11 @@ export async function approveRunAsChecked(
       p_approved_by: args.userId,
     })
     .maybeSingle()
-  if (error) return { ok: false, code: 'SALARY_RUN_APPROVE_FAILED', dbError: error }
+  // A deadlock with a clear of the same rows (Postgres cancels one of the
+  // two) moved nothing either: the same race, answered the same way below.
+  if (error && (error as { code?: string }).code !== DEADLOCK_DETECTED) {
+    return { ok: false, code: 'SALARY_RUN_APPROVE_FAILED', dbError: error }
+  }
   if (approved) return { ok: true, run: pickColumns(approved as Record<string, unknown>, columns) }
 
   // Nothing moved. Say why: the run's status, else its roster.
@@ -246,13 +284,9 @@ export async function approveRunAsChecked(
   if ((current as { status: string }).status !== fromStatus) {
     return { ok: false, code: 'SALARY_RUN_APPROVE_NOT_REVIEW', details: { reason: 'race' } }
   }
-  const { data: roster, error: rosterError } = await supabase
-    .from('salary_run_employees')
-    .select(APPROVAL_ROSTER_SELECT)
-    .eq('salary_run_id', salaryRunId)
-    .eq('company_id', companyId)
-  if (rosterError) return { ok: false, code: 'SALARY_RUN_APPROVE_FAILED', dbError: rosterError }
-  const now = validateRunForApproval((roster ?? []) as unknown as ApprovalRosterRow[], args.run)
+  const roster = await readApprovalRoster(supabase, companyId, salaryRunId)
+  if (!roster.ok) return { ok: false, code: 'SALARY_RUN_APPROVE_FAILED', dbError: roster.dbError }
+  const now = validateRunForApproval(roster.rows, args.run)
   return {
     ok: false,
     code: 'SALARY_APPROVE_BLOCKED',
@@ -302,14 +336,10 @@ export async function approveReviewedSalaryRun(
     return { ok: false, code: 'SALARY_RUN_APPROVE_NOT_REVIEW', details: { current_status: status } }
   }
 
-  const { data: roster, error: rosterError } = await supabase
-    .from('salary_run_employees')
-    .select(APPROVAL_ROSTER_SELECT)
-    .eq('salary_run_id', salaryRunId)
-    .eq('company_id', companyId)
-  if (rosterError) return { ok: false, code: 'SALARY_RUN_APPROVE_FAILED', dbError: rosterError }
+  const roster = await readApprovalRoster(supabase, companyId, salaryRunId)
+  if (!roster.ok) return { ok: false, code: 'SALARY_RUN_APPROVE_FAILED', dbError: roster.dbError }
 
-  const checked = (roster ?? []) as unknown as Array<ApprovalRosterRow & CheckedRosterRow>
+  const checked = roster.rows
   const verdict = validateRunForApproval(checked, runRow)
   if (verdict.blocking.length > 0) {
     return { ok: false, code: 'SALARY_APPROVE_BLOCKED', verdict }

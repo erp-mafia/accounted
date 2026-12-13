@@ -14,10 +14,12 @@
 -- sre_updated_at trigger moves it on every write of the row, a clear
 -- included), and every one calculated. It locks the run and then every row
 -- of its roster (FOR SHARE): a clear, a calculation's save or a review
--- override still in flight is waited for and then seen, and none can start
--- before the approval commits. One row back is the approved run. No row
--- means nothing changed: the run is not in p_from_status (another approval
--- won, it was sent back), or its roster is not the one checked.
+-- override still in flight is waited for and then seen, and none lands
+-- between the check and the approval's commit. One row back is the approved
+-- run. No row means nothing changed: the run is not in p_from_status
+-- (another approval won, it was sent back), or its roster is not the one
+-- checked. A write that found the run before approval and lands after the
+-- commit is the writer's to hold (accounted#5082).
 --
 -- SECURITY INVOKER: RLS and the writer-role trigger apply to the caller as
 -- they did to the update this replaces, and approved_by is the caller's

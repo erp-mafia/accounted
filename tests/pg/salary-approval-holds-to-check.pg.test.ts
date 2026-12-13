@@ -316,6 +316,9 @@ describe('the approval locks the roster while it decides.pg', () => {
       )
       expect(rows[0]!.uncalculated).toBe(0)
       await approver.query('COMMIT')
+      // The clear then lands on the approved run: a write that found the run
+      // before approval and writes after the commit is the writer's to hold
+      // (accounted#5082), not the approval's.
       await pending
     } finally {
       await approver.query('ROLLBACK').catch(() => {})
