@@ -315,14 +315,16 @@ describe('importProviderDocuments', () => {
     const ARCHIVED = { id: 'earlier-doc', sha256_hash: 'sha-PDFBYTES', journal_entry_id: 'je-1', upload_source: 'api' }
     const rateLimited = () => new BokioApiError('Bokio API error: 429 Too Many Requests', 429, '')
 
-    function wireRecorded(opts: { existing?: ExistingAttachment[]; periods?: PeriodFixture[] } = {}) {
+    function wireRecorded(
+      opts: { existing?: ExistingAttachment[]; periods?: PeriodFixture[]; vouchers?: typeof GNUBOK_VOUCHERS } = {},
+    ) {
       mockFetchUploads.mockResolvedValue([UPLOAD] as never)
       mockFetchVoucherIndex.mockResolvedValue(new Map([['bokio-je-1', VOUCHER_REF]]))
       mockDownload.mockResolvedValue({ bytes: bytesOf('PDFBYTES'), contentType: 'application/pdf' })
       mockArchivedForOwnEntry.mockResolvedValue(true)
       return rangeMockSupabase({
         fiscal_periods: opts.periods ?? PERIODS,
-        journal_entries: GNUBOK_VOUCHERS,
+        journal_entries: opts.vouchers ?? GNUBOK_VOUCHERS,
         document_attachments: opts.existing ?? [ARCHIVED],
         migration_source_records: [{ id: 'record-1', source_id: 'up-1', target_id: 'earlier-doc' }],
       })
@@ -363,12 +365,21 @@ describe('importProviderDocuments', () => {
       expect(mockDownload).not.toHaveBeenCalled()
     })
 
-    it('is fetched when the recorded file sits on another verifikat', async () => {
-      const supabase = wireRecorded({ existing: [{ ...ARCHIVED, journal_entry_id: 'je-other' }] })
+    it('is fetched for the live verifikat when the recorded file sits on its reversed copy', async () => {
+      const reversedCopy = { ...GNUBOK_VOUCHERS[0], id: 'je-reversed', status: 'reversed' }
+      const supabase = wireRecorded({
+        existing: [{ ...ARCHIVED, journal_entry_id: 'je-reversed' }],
+        vouchers: [reversedCopy, ...GNUBOK_VOUCHERS],
+      })
+      // The database keeps an upload's first document and refuses the new one.
+      vi.mocked(supabase.rpc).mockResolvedValue(
+        { data: null, error: { message: 'BOKIO_UPLOAD_IDENTITY_CONFLICT', code: 'P0001' } } as never,
+      )
 
       const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
 
       expect(result).toMatchObject({ linked: 1, skipped: 0, failed: 0 })
+      expect(mockDownload).toHaveBeenCalledTimes(1)
       expect(mockUpload.mock.calls[0][4]).toMatchObject({ journal_entry_id: 'je-1' })
     })
 
