@@ -18,8 +18,9 @@
  *   - cash_accounts_card_admin_only: a member's session can neither save a
  *     synced account onto a card ledger or back, nor move a synced card onto
  *     another liability account, nor write a bank-connected card into
- *     cash_accounts directly; an owner's can, and a member's re-save that
- *     leaves a card where it is still goes through;
+ *     cash_accounts directly, nor bind a card no connection holds; an
+ *     owner's can, and a member's re-save that leaves a card where it is
+ *     still goes through;
  *   - promote_psd2_cash_account: a member's save cannot put a synced account
  *     onto a row of the other kind another row keeps (a card read from
  *     statement files, a bank account kept by hand), nor a synced card onto
@@ -294,6 +295,15 @@ describe('cash_accounts_card_admin_only', () => {
       await as(memberId)
       await client.query(`INSERT INTO cash_accounts(company_id,ledger_account,currency,kind,bank_connection_id,external_uid,source)
         VALUES($1,'2899','SEK','card',$2,'card-feed-extra','open_payments')`, [owner.companyId, connectionId])
+    })
+  })
+
+  it('refuses a member who binds a card read from statement files to the bank connection directly', async () => {
+    const card = await keptByHand('2899', 'card')
+    await memberRefused(async () => {
+      await as(memberId)
+      await client.query("UPDATE cash_accounts SET bank_connection_id=$2, external_uid='card-feed-extra', source='open_payments' WHERE id=$1",
+        [card, connectionId])
     })
   })
 

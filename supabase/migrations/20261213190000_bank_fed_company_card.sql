@@ -583,8 +583,8 @@ BEGIN
         OR (v_iban IS NOT NULL AND public.normalize_iban(v_holder.iban) IS NOT DISTINCT FROM v_iban)))
       AND auth.uid() IS NOT NULL AND NOT public.user_is_company_admin(p_company_id)
     THEN
-      RAISE EXCEPTION 'CASH_ACCOUNT_CARD_ADMIN_ONLY: only owner or admin may make an account a company card, move a card the bank connection reads, or make a card a bank account again'
-        USING ERRCODE = '42501';
+      RAISE EXCEPTION 'CASH_ACCOUNT_CARD_ADMIN_ONLY' USING ERRCODE = '42501',
+        HINT = 'Only an owner or admin makes an account a company card, moves a card the bank connection reads, or makes it a bank account again.';
     END IF;
     v_target := v_holder.id;
   ELSIF v_own.id IS NOT NULL THEN
@@ -751,8 +751,8 @@ BEGIN
     END) THEN
     IF auth.uid() IS NOT NULL THEN
       IF NOT public.user_is_company_admin(NEW.company_id) THEN
-        RAISE EXCEPTION 'CASH_ACCOUNT_CARD_ADMIN_ONLY: only owner or admin may make an account a company card, move a card the bank connection reads, or make a card a bank account again'
-          USING ERRCODE = '42501';
+        RAISE EXCEPTION 'CASH_ACCOUNT_CARD_ADMIN_ONLY' USING ERRCODE = '42501',
+          HINT = 'Only an owner or admin makes an account a company card, moves a card the bank connection reads, or makes it a bank account again.';
       END IF;
     END IF;
   END IF;
