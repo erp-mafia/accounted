@@ -6,10 +6,11 @@
  * Mid-year switchers from another payroll system enter per-employee state
  * here: YTD accumulators, vacation balances (incl. sparade dagar per
  * origin year), opening semesterlöneskuld SEK, and the karens adjustment.
- * Locked (read-only) once the employee has a booked salary run; the lock
- * self-releases if that run is corrected. The lock applies before any
- * balances exist too: then there is nothing to show and nothing that can be
- * saved, so the panel explains the lock instead of offering the form.
+ * Locked once the employee has a booked salary run; the lock self-releases
+ * if that run is corrected. Only the förskott pool and the förskottsskuld
+ * stay editable then: no booked run was calculated from them. An employee
+ * locked before any balances exist gets just those two fields, saved as an
+ * advance_only row that holds nothing else (lib/salary/opening-balances.ts).
  */
 
 import { useEffect, useState } from 'react'
@@ -26,6 +27,13 @@ import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { useBranding } from '@/lib/branding/brand-context'
 import { stockholmYearMonth } from '@/lib/dates/iso'
+
+/** First day of the current Stockholm month: the cutover_date of a new
+ *  advance_only row, which puts the förskott in the current vacation year. */
+function firstOfCurrentMonth(): string {
+  const { year, month } = stockholmYearMonth()
+  return `${year}-${String(month).padStart(2, '0')}-01`
+}
 
 interface OpeningBalancesData {
   cutover_date: string
@@ -44,6 +52,8 @@ interface OpeningBalancesData {
   vacation_advance_days_remaining?: number
   vacation_extra_paid_days_remaining?: number
   opening_advance_vacation_debt?: number
+  /** Added after the first booked run: only the förskott is set. */
+  advance_only?: boolean
   locked: boolean
   locked_by_run_id: string | null
 }
@@ -122,6 +132,7 @@ export function OpeningBalancesPanel({ employeeId, canWrite }: { employeeId: str
   const [locked, setLocked] = useState(false)
   const [lockedByRunId, setLockedByRunId] = useState<string | null>(null)
   const [hasRow, setHasRow] = useState(false)
+  const [advanceOnly, setAdvanceOnly] = useState(false)
   // Collapsed by default: this is a one-time form for switching payroll
   // system, and 14 empty input rows on every employee is clutter. Opens by
   // itself once balances exist, so stored values are never hidden.
@@ -191,6 +202,7 @@ export function OpeningBalancesPanel({ employeeId, canWrite }: { employeeId: str
             advanceDebt: poolValue(data.opening_advance_vacation_debt),
           }
           setHasRow(true)
+          setAdvanceOnly(data.advance_only === true)
           setYtdNetUnknown(data.ytd_net === null)
           setCutoverDate(values.cutoverDate)
           setYtdGross(values.ytdGross)
@@ -236,6 +248,9 @@ export function OpeningBalancesPanel({ employeeId, canWrite }: { employeeId: str
     advanceDebt,
   }
   const dirty = fingerprint(currentValues) !== baseline
+  // Locked with no cutover row (none yet, or one holding only the förskott):
+  // the panel offers the förskott pool and the förskottsskuld alone.
+  const advanceView = locked && (!hasRow || advanceOnly)
 
   async function handleSave() {
     setSaving(true)
@@ -245,41 +260,56 @@ export function OpeningBalancesPanel({ employeeId, canWrite }: { employeeId: str
       if (Number.isFinite(days) && days > 0) saved[year] = days
     }
 
-    const res = await fetch(`/api/salary/employees/${employeeId}/opening-balances`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        cutover_date: cutoverDate,
-        ytd_gross: parseFloat(ytdGross) || 0,
-        ytd_tax: parseFloat(ytdTax) || 0,
-        ytd_net: ytdNetUnknown && ytdNet.trim() === '' ? null : parseFloat(ytdNet) || 0,
-        vacation_paid_days_remaining: parseFloat(daysRemaining) || 0,
-        vacation_days_taken_this_year: parseFloat(daysTaken) || 0,
-        vacation_saved_days_by_year: saved,
-        opening_semester_liability: parseFloat(liability) || 0,
-        opening_semester_liability_avgifter: parseFloat(liabilityAvgifter) || 0,
-        karens_periods_adjustment: parseInt(karens, 10) || 0,
-        vacation_as_of_date: vacationAsOf.trim() === '' ? null : vacationAsOf,
-        vacation_extra_paid_days_remaining: parseFloat(daysExtraPaid) || 0,
-        vacation_unpaid_days_remaining: parseFloat(daysUnpaid) || 0,
-        vacation_advance_days_remaining: parseFloat(daysAdvance) || 0,
-        opening_advance_vacation_debt: parseFloat(advanceDebt) || 0,
-      }),
-    })
+    // A network failure rejects the fetch: the finally lets the user retry.
+    try {
+      const res = await fetch(`/api/salary/employees/${employeeId}/opening-balances`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cutover_date: advanceView && !hasRow ? firstOfCurrentMonth() : cutoverDate,
+          ytd_gross: parseFloat(ytdGross) || 0,
+          ytd_tax: parseFloat(ytdTax) || 0,
+          ytd_net: ytdNetUnknown && ytdNet.trim() === '' ? null : parseFloat(ytdNet) || 0,
+          vacation_paid_days_remaining: parseFloat(daysRemaining) || 0,
+          vacation_days_taken_this_year: parseFloat(daysTaken) || 0,
+          vacation_saved_days_by_year: saved,
+          opening_semester_liability: parseFloat(liability) || 0,
+          opening_semester_liability_avgifter: parseFloat(liabilityAvgifter) || 0,
+          karens_periods_adjustment: parseInt(karens, 10) || 0,
+          vacation_as_of_date: vacationAsOf.trim() === '' ? null : vacationAsOf,
+          vacation_extra_paid_days_remaining: parseFloat(daysExtraPaid) || 0,
+          vacation_unpaid_days_remaining: parseFloat(daysUnpaid) || 0,
+          vacation_advance_days_remaining: parseFloat(daysAdvance) || 0,
+          opening_advance_vacation_debt: parseFloat(advanceDebt) || 0,
+        }),
+      })
 
-    if (res.ok) {
-      setHasRow(true)
-      setBaseline(fingerprint(currentValues))
-      toast({ title: t('opening_balances_saved') })
-    } else {
-      const result = await res.json()
+      if (res.ok) {
+        const saved = ((await res.json().catch(() => null)) as { data?: OpeningBalancesData } | null)?.data
+        setHasRow(true)
+        if (saved) {
+          setAdvanceOnly(saved.advance_only === true)
+          setCutoverDate(saved.cutover_date)
+        }
+        setBaseline(fingerprint(saved ? { ...currentValues, cutoverDate: saved.cutover_date } : currentValues))
+        toast({ title: t('opening_balances_saved') })
+      } else {
+        const result = await res.json().catch(() => null)
+        toast({
+          title: t('opening_balances_save_failed'),
+          description: getErrorMessage(result, { statusCode: res.status }),
+          variant: 'destructive',
+        })
+      }
+    } catch (error) {
       toast({
         title: t('opening_balances_save_failed'),
-        description: getErrorMessage(result, { statusCode: res.status }),
+        description: getErrorMessage(error),
         variant: 'destructive',
       })
+    } finally {
+      setSaving(false)
     }
-    setSaving(false)
   }
 
   if (loading) {
@@ -302,6 +332,8 @@ export function OpeningBalancesPanel({ employeeId, canWrite }: { employeeId: str
   }
 
   const readOnly = locked || !canWrite
+  // The förskott stays editable after the lock.
+  const advanceReadOnly = !canWrite
   const open = expanded ?? hasRow
 
   const lockedRunLink = lockedByRunId ? (
@@ -316,17 +348,60 @@ export function OpeningBalancesPanel({ employeeId, canWrite }: { employeeId: str
     </>
   ) : null
 
-  if (locked && !hasRow) {
+  const advanceDebtRow = (
+    <SettingsRow
+      label={t('opening_balances_advance_debt')}
+      htmlFor="ob-advance-debt"
+      help={t('opening_balances_advance_debt_hint')}
+      align="baseline"
+      borderless={advanceView}
+    >
+      <SettingsInput id="ob-advance-debt" type="number" min={0} step={0.01} value={advanceDebt}
+        onChange={(e) => setAdvanceDebt(e.target.value)} disabled={advanceReadOnly} className={FIELD_CLASS} />
+    </SettingsRow>
+  )
+
+  const saveButton = canWrite && (
+    <div className="mt-4 flex justify-end">
+      <Button type="submit" disabled={saving || !dirty}>
+        {saving
+          ? t('opening_balances_saving')
+          : hasRow
+            ? t('opening_balances_update')
+            : t('opening_balances_save')}
+      </Button>
+    </div>
+  )
+
+  if (advanceView) {
     return (
-      <DetailSection
-        kicker={t('opening_balances_title')}
-        help={<HelpPopover>{t('opening_balances_description', { appName })}</HelpPopover>}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          handleSave()
+        }}
       >
-        <p className="text-sm text-muted-foreground">
-          {t('opening_balances_locked_none')}
-          {lockedRunLink}
-        </p>
-      </DetailSection>
+        <DetailSection
+          kicker={t('opening_balances_title')}
+          help={<HelpPopover>{t('opening_balances_description', { appName })}</HelpPopover>}
+        >
+          <p className="mb-3 text-sm text-muted-foreground">
+            {t('opening_balances_locked_none')}
+            {lockedRunLink}
+          </p>
+          <SettingsRow
+            label={t('opening_balances_days_advance_granted')}
+            htmlFor="ob-days-advance"
+            help={t('opening_balances_days_advance_granted_hint', { appName })}
+            align="baseline"
+          >
+            <SettingsInput id="ob-days-advance" type="number" min={0} max={40} step={0.5} value={daysAdvance}
+              onChange={(e) => setDaysAdvance(e.target.value)} disabled={advanceReadOnly} className={FIELD_CLASS} />
+          </SettingsRow>
+          {advanceDebtRow}
+          {saveButton}
+        </DetailSection>
+      </form>
     )
   }
 
@@ -467,14 +542,20 @@ export function OpeningBalancesPanel({ employeeId, canWrite }: { employeeId: str
             <SettingsInput id="ob-days-unpaid" type="number" min={0} max={40} step={0.5} value={daysUnpaid}
               onChange={(e) => setDaysUnpaid(e.target.value)} disabled={readOnly} className={FIELD_CLASS} />
           </SettingsRow>
+          {/* An advance_only row holds a granted pool with no as-of date: every
+              advance day booked in its vacation year counts against it. */}
           <SettingsRow
-            label={t('opening_balances_days_advance')}
+            label={advanceOnly ? t('opening_balances_days_advance_granted') : t('opening_balances_days_advance')}
             htmlFor="ob-days-advance"
-            help={t('opening_balances_days_advance_hint')}
+            help={
+              advanceOnly
+                ? t('opening_balances_days_advance_granted_hint', { appName })
+                : t('opening_balances_days_advance_hint')
+            }
             align="baseline"
           >
             <SettingsInput id="ob-days-advance" type="number" min={0} max={40} step={0.5} value={daysAdvance}
-              onChange={(e) => setDaysAdvance(e.target.value)} disabled={readOnly} className={FIELD_CLASS} />
+              onChange={(e) => setDaysAdvance(e.target.value)} disabled={advanceReadOnly} className={FIELD_CLASS} />
           </SettingsRow>
           <SettingsRow label={t('opening_balances_liability')} htmlFor="ob-liability" align="baseline">
             <SettingsInput id="ob-liability" type="number" min={0} value={liability}
@@ -484,15 +565,7 @@ export function OpeningBalancesPanel({ employeeId, canWrite }: { employeeId: str
             <SettingsInput id="ob-liability-avgifter" type="number" min={0} value={liabilityAvgifter}
               onChange={(e) => setLiabilityAvgifter(e.target.value)} disabled={readOnly} className={FIELD_CLASS} />
           </SettingsRow>
-          <SettingsRow
-            label={t('opening_balances_advance_debt')}
-            htmlFor="ob-advance-debt"
-            help={t('opening_balances_advance_debt_hint')}
-            align="baseline"
-          >
-            <SettingsInput id="ob-advance-debt" type="number" min={0} value={advanceDebt}
-              onChange={(e) => setAdvanceDebt(e.target.value)} disabled={readOnly} className={FIELD_CLASS} />
-          </SettingsRow>
+          {advanceDebtRow}
         </SettingsGroup>
 
         <SettingsGroup
@@ -523,17 +596,7 @@ export function OpeningBalancesPanel({ employeeId, canWrite }: { employeeId: str
           ))}
         </SettingsGroup>
 
-        {!readOnly && (
-          <div className="mt-4 flex justify-end">
-            <Button type="submit" disabled={saving || !dirty}>
-              {saving
-                ? t('opening_balances_saving')
-                : hasRow
-                  ? t('opening_balances_update')
-                  : t('opening_balances_save')}
-            </Button>
-          </div>
-        )}
+        {saveButton}
         </>
         )}
       </DetailSection>

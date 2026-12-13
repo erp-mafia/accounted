@@ -1095,6 +1095,7 @@ Returns the opening balances set for a mid-year migration (YTD gross/tax/net, th
 **Pitfalls:**
 - 404 NOT_FOUND when no opening balances have been set: distinct from an all-zeros row.
 - locked_by_run_id names the booked run that froze the row; correcting that run unlocks it.
+- advance_only=true: the row was added after the first booked run and holds only the förskott pool and the förskottsskuld; every other figure reads as no cutover.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -1122,6 +1123,7 @@ Response `200`:
     vacation_advance_days_remaining: number,
     vacation_extra_paid_days_remaining: number,
     opening_advance_vacation_debt: number,
+    advance_only: boolean,
     locked: boolean,
     locked_by_run_id: string | null
   },
@@ -1161,7 +1163,7 @@ Example response `200`:
 **Set an employee's payroll cutover opening balances.**
 `scope:payroll:write · risk:medium · idempotent · dry-run · reversible`
 
-Full-replace upsert of the cutover state: YTD gross/tax/net for the cutover year, the vacation pools in the previous system's own terms (vacation_paid_days_remaining = Betalda, vacation_saved_days_by_year = Sparade per år, vacation_unpaid_days_remaining = Obetalda, vacation_advance_days_remaining = Förskott, vacation_extra_paid_days_remaining = Extra betalda), paid days already taken this vacation year, vacation_as_of_date (the day those pools are struck per), opening semesterlöneskuld SEK (+avgifter), opening_advance_vacation_debt (förskottsskuld SEK), and karens periods not covered by imported absence rows. cutover_date must be the first of a month in the current or previous year, on/after employment_start.
+Full-replace upsert of the cutover state: YTD gross/tax/net for the cutover year, the vacation pools in the previous system's own terms (vacation_paid_days_remaining = Betalda, vacation_saved_days_by_year = Sparade per år, vacation_unpaid_days_remaining = Obetalda, vacation_advance_days_remaining = Förskott, vacation_extra_paid_days_remaining = Extra betalda), paid days already taken this vacation year, vacation_as_of_date (the day those pools are struck per), opening semesterlöneskuld SEK (+avgifter), opening_advance_vacation_debt (förskottsskuld SEK), and karens periods not covered by imported absence rows. cutover_date must be the first of a month in the current or previous year, on/after employment_start (an advance_only row: on/after the first of its month); the stored row of a locked employee keeps its date.
 
 **Use when:** Onboarding one employee during a mid-year migration from Fortnox/Azets/Visma/etc. For whole-company onboarding, prefer the bulk PUT /employees/opening-balances.
 **Do not use for:** SIE opening balances on the LEDGER (2920/2940 arrive via the SIE import). Ongoing sick cases: import pre-cutover days via PUT /employees/{id}/absence instead.
@@ -1170,9 +1172,10 @@ Full-replace upsert of the cutover state: YTD gross/tax/net for the cutover year
 - Full replace: omitted numeric fields reset to 0 (their defaults) and an omitted vacation_as_of_date resets to null. Send the complete state every time.
 - vacation_as_of_date defaults to the day before cutover_date. Booked runs whose avvikelseperiod ends on or before it are treated as already inside the balance and not deducted again, so with salary_deviation_period = previous_month send the last day BEFORE the month the first run deducts (cutover 2026-09-01, first run deducts August: send 2026-07-31) or August's leave is never deducted.
 - ytd_net: send null when the previous system cannot export historical net pay; the payslip prints "Underlag saknas" instead of a false 0. Never send gross minus tax as net.
-- 409 OPENING_BALANCES_LOCKED once the employee has a booked run; correcting that run unlocks.
+- Once the employee has a booked run only vacation_advance_days_remaining and opening_advance_vacation_debt can change: send every other field as stored, or 409 OPENING_BALANCES_LOCKED names the ones that differ. Correcting that run unlocks everything.
+- An employee with a booked run and no row gets an advance_only row holding just the förskott pool and the förskottsskuld (every other field 0, null or {}). Its cutover_date picks the vacation year the förskott belongs to: every Förskott vacation line booked in that year counts against the pool.
 - The opening liability and the förskottsskuld are NOT booked by Accounted: they only feed the vacation-liability report (the förskottsskuld as its own row, subtracted from the net liability).
-- Extra betalda join the paid pool: the ledger's entitled days = Betalda + Extra betalda + days already taken. Obetalda lapse at the vacation-year close; Förskott days taken reduce the next year's entitlement.
+- Extra betalda join the paid pool: the ledger's entitled days = Betalda + Extra betalda + days already taken. Obetalda lapse at the vacation-year close. Förskott days taken do not reduce the next year's paid days (Semesterlagen 7 §); the pool reads 0 after the year closes.
 - YTD affects payslip display and reports only; per-month tax and avgifter caps never read it.
 
 | Parameter | In | Type | Required | Notes |
@@ -1246,6 +1249,7 @@ Response `200`:
     vacation_advance_days_remaining: number,
     vacation_extra_paid_days_remaining: number,
     opening_advance_vacation_debt: number,
+    advance_only: boolean,
     locked: boolean,
     locked_by_run_id: string | null
   },
@@ -1895,7 +1899,7 @@ Example response `200`:
 **Bulk-set payroll cutover opening balances (atomic).**
 `scope:payroll:write · risk:medium · idempotent · dry-run · reversible`
 
-Upserts opening balances for up to 200 employees in one call. Validation is all-or-nothing: any invalid item (unknown/inactive employee, cutover before employment_start, locked by a booked run) fails the WHOLE request with a per-item error list and zero writes.
+Upserts opening balances for up to 200 employees in one call. Validation is all-or-nothing: any invalid item (unknown/inactive employee, cutover before employment_start, a change other than the förskott pool and the förskottsskuld for an employee with a booked run) fails the WHOLE request with a per-item error list and zero writes.
 
 **Use when:** Onboarding a whole company mid-year from another payroll system: one call per migration file instead of N sequential PUTs.
 **Do not use for:** Single-employee corrections after go-live: PUT /employees/{id}/opening-balances. Ledger opening balances (SIE import).

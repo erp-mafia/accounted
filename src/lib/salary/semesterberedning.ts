@@ -111,8 +111,11 @@ export interface VacationCloseEmployeeRow {
   earning_days?: number
   /** Obetalda days still unused at close: they lapse (Semesterlagen 8 §), never carry. */
   unpaid_days_lapsed: number
-  /** Förskott days taken during the closing year: they reduce next year's
-   *  entitlement; the förskottsskuld itself stays on the opening row. */
+  /** Förskott days taken during the closing year, for information. They do
+   *  not reduce next year's paid days, which follow Semesterlagen 7 § from
+   *  the employment time alone; förskott is settled only against the
+   *  semesterersättning when the employment ends within five years (29 a §),
+   *  and the förskottsskuld stays on the opening row. */
   advance_days_taken: number
   saved_days_before: Record<string, number>
   saved_days_after: Record<string, number>
@@ -359,9 +362,10 @@ export async function previewVacationYearClose(
     ((ledgerRows ?? []) as unknown as VacationBalanceRow[]).map((r) => [r.employee_id, r]),
   )
 
-  // Cutover pools: förskott days taken during the closing year are the
-  // imported pool minus what the ledger still holds, and only the year that
-  // contains cutover_date ever seeded that pool.
+  // Opening pools: förskott days taken during the closing year are the
+  // opening row's pool minus what the ledger still holds, and only the year
+  // that contains cutover_date ever seeded that pool (an advance_only row
+  // included).
   const { data: openingRows, error: openingErr } = await supabase
     .from('employee_opening_balances')
     .select('employee_id, cutover_date, vacation_advance_days_remaining')
@@ -486,12 +490,10 @@ export async function previewVacationYearClose(
       advance_days_taken: advanceTaken,
       saved_days_before: savedBefore,
       saved_days_after: savedAfter,
-      // Förskott days taken this year were paid before they were earned:
-      // they come off the new year's entitlement.
-      next_year_entitled: Math.max(
-        0,
-        roundOre(nextYearEntitled(emp, basis, newYearStart) - advanceTaken),
-      ),
+      // Semesterlagen 7 §: next year's paid days follow the employment time
+      // in the intjänandeår, with no deduction for förskott taken (29 a §
+      // settles förskott only at termination).
+      next_year_entitled: nextYearEntitled(emp, basis, newYearStart),
       variable_vacation_pay_sek: variableVacationPay,
       ...(days.earning_days > 0 ? { earning_days: days.earning_days } : {}),
       liability_change_account: vacationLiabilityChangeAccount({
