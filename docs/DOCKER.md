@@ -219,6 +219,8 @@ ZETTLE_CREDENTIALS_ENCRYPTION_KEY=...   # openssl rand -base64 32; encrypts the 
 
 Do not change the encryption key once a company has connected: tokens stored under the old key cannot be read with a new one. Without all three variables the Zettle settings page says the integration is not configured.
 
+After editing `.env`, run `docker compose up -d` again (with the same `-f` overlays you started with) so the app container picks up the new variables. The variables only make the integration available: each company then opens the Zettle settings page and connects its own Zettle account ("Anslut Zettle"). The nightly sync reads only connected accounts.
+
 ---
 
 ## Updating
