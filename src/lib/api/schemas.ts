@@ -148,7 +148,7 @@ import {
   PERIOD_PLACEHOLDER_REQUIRES_START_MESSAGE,
 } from '@/lib/invoices/recurring-placeholders'
 import { accrualPeriodProblem } from '@/lib/invoices/recurring-accrual'
-import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
+import { stockholmYearMonth } from '@/lib/dates/iso'
 import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-quantity'
 import { amountOnlyIssueField, amountOnlyLineIssue, AMOUNT_ONLY_LINE_MESSAGES } from '@/lib/invoices/amount-only-line'
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
@@ -5133,15 +5133,12 @@ export const AccountBalancesQuerySchema = z.object({
     .string()
     .transform((s) => s.split(',').map((a) => a.trim()).filter(Boolean))
     .pipe(z.array(accountNumber).min(1).max(50)),
-  // Reject future dates: a saldo "as of tomorrow" would include unposted
-  // future entries (if any) and mislead the bookkeeper about the true
-  // pre-entry state of the ledger. Compared in Europe/Stockholm so a Swedish
-  // bookkeeper working in the 00:00-02:00 CET window (after midnight UTC has
-  // not yet passed) isn't rejected for entering their local today's date.
-  as_of: isoDate.refine(
-    (d) => d <= todayIsoStockholm(),
-    { message: 'as_of cannot be in the future' },
-  ),
+  // The voucher date, a real calendar date; one after today included. A
+  // voucher dated after today (the year-end voucher on 31 December, booked
+  // in December) books against the balance on its own date, and only posted
+  // verifikat count toward it, so the route answers that date. A date no
+  // fiscal year holds gets no balance (null), never 0.
+  as_of: saneIsoDate,
 })
 
 // ============================================================
