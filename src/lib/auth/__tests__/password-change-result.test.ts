@@ -24,9 +24,9 @@ describe('passwordSavedDespiteFailure', () => {
   })
 
   it('is false for every failure where the password was not written', () => {
-    // The route's own refusals: a string, the AAL2 step-up among them.
+    // The route's own refusals: a string, or the second step asked for first.
     expect(passwordSavedDespiteFailure({ error: 'Något gick fel. Försök igen.' })).toBe(false)
-    expect(passwordSavedDespiteFailure({ error: 'AAL2 session is required to update email or password when MFA is enabled' })).toBe(false)
+    expect(passwordSavedDespiteFailure({ error: { code: 'AUTH_SECOND_STEP_REQUIRED', message: 'Inget är ändrat än.' } })).toBe(false)
     expect(passwordSavedDespiteFailure({ error: { code: 'VALIDATION_ERROR', details: { issues: [] } } })).toBe(false)
     expect(passwordSavedDespiteFailure({ error: { code: 'INTERNAL_ERROR', details: { passwordChanged: false } } })).toBe(false)
     // A body that could not be parsed (the callers read it with .catch(() => ({}))).

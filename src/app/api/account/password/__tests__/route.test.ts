@@ -370,14 +370,40 @@ describe('POST /api/account/password', () => {
       expect(flagFlipCall(updateUserById)).toBeUndefined()
     })
 
-    it('surfaces the AAL2 error verbatim so the client can step up via /mfa/verify', async () => {
+    it.each([
+      ['with its code', { status: 401, code: 'insufficient_aal' }],
+      ['with its sentence alone', { status: 422 }],
+    ])('answers AUTH_SECOND_STEP_REQUIRED when GoTrue wants the second step, %s', async (_how, refusal) => {
       mockUserClient({
         user: { id: 'user-1', app_metadata: { has_password: true } },
         updateUserError: {
           message:
             'AAL2 session is required to update email or password when MFA is enabled',
-          status: 422,
+          ...refusal,
         },
+      })
+      const { updateUserById } = mockService({ priorAppMetadata: { has_password: true } })
+
+      const req = createMockRequest('/api/account/password', {
+        method: 'POST',
+        body: { password: STRONG_PASSWORD },
+      })
+      const { status, body } = await parseJsonResponse<{
+        error?: { code?: string; message?: string }
+      }>(await POST(req))
+
+      expect(status).toBe(403)
+      expect(body.error?.code).toBe('AUTH_SECOND_STEP_REQUIRED')
+      expect(body.error?.message).toContain('Inget är ändrat än')
+      expect(JSON.stringify(body)).not.toContain('AAL2')
+      // Never written another way: the admin API would pass the check by.
+      expect(updateUserById).not.toHaveBeenCalled()
+    })
+
+    it("never answers with GoTrue's own words", async () => {
+      mockUserClient({
+        user: { id: 'user-1', app_metadata: { has_password: true } },
+        updateUserError: { message: 'Auth session missing!', status: 400 },
       })
       mockService({ priorAppMetadata: { has_password: true } })
 
@@ -385,12 +411,10 @@ describe('POST /api/account/password', () => {
         method: 'POST',
         body: { password: STRONG_PASSWORD },
       })
-      const { status, body } = await parseJsonResponse<{ error?: string }>(
-        await POST(req),
-      )
+      const { status, body } = await parseJsonResponse<{ error?: string }>(await POST(req))
 
       expect(status).toBe(400)
-      expect(body.error).toContain('AAL2')
+      expect(body.error).toBe('Något gick fel. Försök igen, och kontakta support om det fortsätter.')
     })
   })
 

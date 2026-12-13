@@ -15,6 +15,7 @@ import { INVITE_PROBLEM_MESSAGE_KEYS } from '@/lib/auth/consume-invite-cookie'
 import { handoffPendingInvite } from './invite-handoff'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { passwordSavedDespiteFailure } from '@/lib/auth/password-change-result'
+import { needsSecondStep, secondStepUrl } from '@/lib/auth/second-step'
 
 /**
  * Three entry modes:
@@ -152,6 +153,14 @@ function ResetPasswordInner() {
 
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string }
+        // A user with an authenticator app: the code first, then this page
+        // again, where the session they now have opens the form. The address
+        // is named without its one-time token, which is used up.
+        if (needsSecondStep(body)) {
+          toast({ title: getErrorMessage(body, { locale: errorLocale }) })
+          router.push(secondStepUrl('/reset-password'))
+          return
+        }
         setFormError(
           getErrorMessage(body, {
             locale: errorLocale,
