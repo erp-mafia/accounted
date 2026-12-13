@@ -37,7 +37,7 @@ The first stable release of the public REST API. Six phases of development cover
 
 ### Webhooks: a delivery after 30 days (2026-12)
 
-- **Behaviour change: a webhook delivery keeps names and other text for 30 days** (2026-12-13), as an event in \`GET /api/events\` does. After that, a nightly run leaves its payload its ids, dates, amounts, flags, statuses and codes, and the rest becomes \`null\`; the delivery itself, its status, attempts, response status and error stay. \`GET /webhooks/{id}/deliveries\` answers \`response_body\` \`null\` for such a delivery, and \`POST /webhook-deliveries/{id}/retry\` does not send it again: \`400 VALIDATION_ERROR\` with \`details.field\` \`created_at\`. A delivery whose payload is whole is retried as before. The API version date is unchanged.
+- **Behaviour change: a webhook delivery keeps names and other text for 30 days** (2026-12-14), as an event in \`GET /api/events\` does. After that, a nightly run leaves its payload its ids, dates, amounts, flags, statuses and codes, and the rest becomes \`null\`; the delivery itself, its status, attempts, response status and error stay. \`GET /webhooks/{id}/deliveries\` answers \`response_body\` \`null\` for such a delivery, and \`POST /webhook-deliveries/{id}/retry\` does not send it again: \`400 VALIDATION_ERROR\` with \`details.field\` \`created_at\`. A delivery whose payload is whole is retried as before. The API version date is unchanged.
 
 ### Webhooks: deduplicating a replayed delivery (2026-12)
 
