@@ -144,6 +144,8 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
   delete_worked_days: 'warning_delete_worked_days',
   set_pay_inputs: 'warning_set_pay_inputs',
   delete_pay_inputs: 'warning_delete_pay_inputs',
+  decide_absence_request: 'warning_decide_absence_request',
+  decide_worked_hours_report: 'warning_decide_worked_hours_report',
   add_employee_benefit: 'warning_add_employee_benefit',
   update_employee_benefit: 'warning_update_employee_benefit',
   delete_employee_benefit: 'warning_delete_employee_benefit',

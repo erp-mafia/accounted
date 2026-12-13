@@ -1825,7 +1825,11 @@
       "vacation_year_close": "Semesterårsavslut {0} ({1} anställda)",
       "voucher_series": "serie {0}",
       "voucher_share": " ({0} {1} av verifikatet)",
-      "withdraw_not_momsredovisning": "Ta bort markeringen som rättelse på {0}"
+      "withdraw_not_momsredovisning": "Ta bort markeringen som rättelse på {0}",
+      "approve_absence_request": "Godkänn rapporterad frånvaro",
+      "reject_absence_request": "Avslå rapporterad frånvaro",
+      "approve_worked_hours_report": "Godkänn rapporterade timmar",
+      "reject_worked_hours_report": "Avslå rapporterade timmar"
     },
     "attach_adds_to_existing": "Läggs till bredvid {file}: båda blir underlag när transaktionen bokförs.",
     "attach_adds_to_existing_unnamed": "Läggs till bredvid dokumentet som redan finns: båda blir underlag när transaktionen bokförs.",
@@ -2957,7 +2961,11 @@
     "refused_row": "Nekades: {message}",
     "refused_show": "Visa förslaget",
     "refused_marker_network": "Inte skickat",
-    "rutin_bulk_split": "{together, plural, one {# kan godkännas tillsammans} other {# kan godkännas tillsammans}}, {apart, plural, one {# granskas för sig} other {# granskas var för sig}}."
+    "rutin_bulk_split": "{together, plural, one {# kan godkännas tillsammans} other {# kan godkännas tillsammans}}, {apart, plural, one {# granskas för sig} other {# granskas var för sig}}.",
+    "warning_decide_absence_request": "Genom att klicka godkänn fattar du beslutet om den anställdas frånvaro: godkänd frånvaro läggs in i lönekalendern och räknas med i lönen, avslagen frånvaro läggs inte in. Den anställda ser beslutet på sin sida.",
+    "warning_decide_worked_hours_report": "Genom att klicka godkänn fattar du beslutet om den anställdas timmar: godkända timmar läggs in i lönekalendern och räknas med i lönen, avslagna läggs inte in. Den anställda ser beslutet på sin sida.",
+    "type_decide_absence_request": "Beslut om rapporterad frånvaro",
+    "type_decide_worked_hours_report": "Beslut om rapporterade timmar"
   },
   "deadlines": {
     "load_failed_title": "Kunde inte ladda deadlines",

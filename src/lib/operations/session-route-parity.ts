@@ -889,8 +889,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'DELETE /api/salary/employees/:id/absence': covered([`DELETE ${V}/employees/:id/absence`, 'gnubok_delete_absence']),
   'POST /api/salary/employees/:id/absence-login': uiOnly(PRIVILEGE),
   'DELETE /api/salary/employees/:id/absence-login': uiOnly(PRIVILEGE),
-  'POST /api/salary/absence-requests/:id/decision': gap('P3', 'approving absence an employee reported; the days themselves are registered over PUT /employees/:id/absence and gnubok_register_absence'),
-  'POST /api/salary/worked-hours-reports/:id/decision': gap('P3', 'approving hours an employee reported; the day itself is registered over PUT /employees/:id/worked-days and gnubok_set_worked_days'),
+  'POST /api/salary/absence-requests/:id/decision': covered([`POST ${V}/salary/absence-requests/:id/decision`, 'gnubok_decide_absence_request']),
+  'POST /api/salary/worked-hours-reports/:id/decision': covered([`POST ${V}/salary/worked-hours-reports/:id/decision`, 'gnubok_decide_worked_hours_report']),
   'POST /api/salary/employees/:id/benefits': covered([`POST ${V}/employees/:id/benefits`, 'gnubok_add_employee_benefit']),
   'PATCH /api/salary/employees/:id/benefits/:benefitId': covered([`PATCH ${V}/employees/:id/benefits/:benefitId`, 'gnubok_update_employee_benefit']),
   'DELETE /api/salary/employees/:id/benefits/:benefitId': covered([`DELETE ${V}/employees/:id/benefits/:benefitId`, 'gnubok_delete_employee_benefit']),
@@ -1325,5 +1325,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 163 -> 164: deleting a finansiellt leasingavtal whose start is not booked
  * (DELETE /api/bookkeeping/finance-leases/:id), dashboard first like the
  * register's other two routes, behind NEXT_PUBLIC_FINANCE_LEASE_ENABLED.
+ * 164 -> 162: deciding absence and hours an employee reported, through
+ * POST .../salary/absence-requests/:id/decision and
+ * .../salary/worked-hours-reports/:id/decision and the staged
+ * gnubok_decide_absence_request and gnubok_decide_worked_hours_report.
  */
-export const GAP_CEILING = 164
+export const GAP_CEILING = 162
