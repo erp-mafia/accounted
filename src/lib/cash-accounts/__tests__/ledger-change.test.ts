@@ -464,6 +464,44 @@ describe('changeBankAccountLedgers', () => {
       expect(saved()).toBeUndefined()
     })
 
+    it('never moves a card onto a liability account another card holds', async () => {
+      const { ctx, saved } = setup({
+        accounts: cardAccounts(),
+        cash: [cashRow('cash-a', '1111', '1930'), cashRow('cash-card', '2222', '2899', { kind: 'card' }), cashRow('cash-amex', null, '2890', { kind: 'card' })],
+      })
+
+      const outcome = await changeBankAccountLedgers(ctx, { connectionId: CONNECTION, accounts: [{ uid: '2222', ledger_account: '2890' }] }, { dryRun: true })
+
+      expect(outcome).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { reason: 'card_ledger_taken', ledger_account: '2890' } })
+      expect(saved()).toBeUndefined()
+    })
+
+    it('moves a card onto a free liability account', async () => {
+      const { ctx, saved } = setup({
+        accounts: cardAccounts(),
+        cash: [cashRow('cash-a', '1111', '1930'), cashRow('cash-card', '2222', '2899', { kind: 'card' })],
+      })
+
+      const outcome = await changeBankAccountLedgers(ctx, { connectionId: CONNECTION, accounts: [{ uid: '2222', ledger_account: '2890' }] })
+
+      expect(outcome.ok && !outcome.dryRun && outcome.data.moves.map((m) => [m.from_ledger, m.to_ledger])).toEqual([['2899', '2890']])
+      expect(requireCompanyAdmin).toHaveBeenCalled()
+      expect(saved()?.p_selections).toContainEqual({ uid: '2222', enabled: true, currency: 'SEK', ledger_account: '2890', reuse_cash_account_id: null })
+    })
+
+    it('never makes an account without an IBAN a card: a renewed connection could not find it', async () => {
+      const { ctx, saved } = setup({
+        accounts: [account('1111'), account('2222', { iban: null })],
+        cash: [cashRow('cash-a', '1111', '1930'), cashRow('cash-card', '2222', '1935', { iban: null })],
+      })
+
+      const outcome = await changeBankAccountLedgers(ctx, toCard, { dryRun: true })
+
+      expect(outcome).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { reason: 'card_without_iban', ledger_account: '2899' } })
+      expect(outcome.ok ? null : outcome.messageSv).toMatch(/IBAN/)
+      expect(saved()).toBeUndefined()
+    })
+
     it('refuses a swap that would make a sibling a card or a bank account nobody named', async () => {
       const { ctx, saved } = setup({
         accounts: cardAccounts(),

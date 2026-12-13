@@ -5,7 +5,7 @@
  */
 
 import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
-import { isCardLedgerAccount, OFFERED_CARD_LEDGERS } from '@/lib/cash-accounts/card-ledger'
+import { CARD_LEDGER_ORDER, isCardLedgerAccount, OFFERED_CARD_LEDGERS } from '@/lib/cash-accounts/card-ledger'
 import type { ChartBankAccount } from './account-selection'
 
 /** The fields of a cash_accounts row (with its connection) read here. */
@@ -110,7 +110,9 @@ export function ledgerChoices(
  * The company card liability accounts a synced account may move to, for a
  * credit card the bank connection reads (lib/cash-accounts/ledger-change.ts):
  * the ones the add-card dialog offers, and the account's own when it already
- * is a card, minus those `held` names (ledgersHeldByOtherRows). Named by the chart, else
+ * is a card, minus those `held` names (ledgersHeldByOtherRows). When `held`
+ * takes every offered one, the first free card ledger in suggestion order
+ * stands in, as the add-card dialog suggests one. Named by the chart, else
  * by `fallbackName`. In suggestion order.
  */
 export function cardLedgerChoices(
@@ -122,7 +124,11 @@ export function cardLedgerChoices(
   const offered = OFFERED_CARD_LEDGERS.includes(current) || !isCardLedgerAccount(current)
     ? OFFERED_CARD_LEDGERS
     : [current, ...OFFERED_CARD_LEDGERS]
-  return offered
-    .filter((ledger) => ledger === current || !held.has(ledger))
+  const choices = offered.filter((ledger) => ledger === current || !held.has(ledger))
+  if (!choices.some((ledger) => ledger !== current)) {
+    const free = CARD_LEDGER_ORDER.find((ledger) => ledger !== current && !held.has(ledger))
+    if (free) choices.push(free)
+  }
+  return choices
     .map((ledger) => chart.find((account) => account.account_number === ledger) ?? { account_number: ledger, account_name: fallbackName(ledger) })
 }

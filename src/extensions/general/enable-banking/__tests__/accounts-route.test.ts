@@ -1360,6 +1360,48 @@ describe('PATCH /accounts (enable-banking)', () => {
       expect((stub.selectionReceipts?.[0]?.accounts_data as StoredAccount[])[0].ledger_account).toBe('2899')
     })
 
+    describe('a bound bank account beside a card left with the same IBAN', () => {
+      const IBAN = 'SE0000000000000000000082'
+      const stubWith = (): SupabaseStub => ({
+        authUser: { id: 'user-1' },
+        chartAccountNumbers: ['1935', '1936', '2899'],
+        // The card first: the account's own row decides, whatever order the rows come in.
+        cashAccountRows: [
+          { id: 'cash-left', external_uid: null, bank_connection_id: null, ledger_account: '2899', iban: IBAN, currency: 'SEK' },
+          { id: 'cash-bank', external_uid: 'acc-1', bank_connection_id: 'conn-1', ledger_account: '1935', iban: IBAN, currency: 'SEK' },
+        ],
+        connectionRow: {
+          id: 'conn-1',
+          status: 'active',
+          accounts_data: [{ uid: 'acc-1', currency: 'SEK', enabled: true, iban: IBAN, ledger_account: '1935' }],
+        },
+      })
+
+      it('does not make the bank account a card through the card\'s row', async () => {
+        const stub = stubWith()
+        const res = await accountsRoute.handler(
+          makeRequest({ connection_id: 'conn-1', enabled_uids: ['acc-1'], account_mappings: [{ uid: 'acc-1', ledger_account: '2899' }] }),
+          makeContext(buildSupabase(stub))
+        )
+
+        expect(res.status).toBe(400)
+        expect((await res.json()).error).toBe('2899 är ett skuldkonto för företagskort och kan inte väljas här. Välj ett konto i 1900-1999.')
+        expect(stub.selectionCalls).toBeUndefined()
+      })
+
+      it('moves the bank account onto another 19xx account as before', async () => {
+        mockedSync.mockResolvedValue({ requestedFromDate: '2026-01-01', historyNarrowed: false, imported: 0, duplicates: 0, errors: 0 })
+        const stub = stubWith()
+        const res = await accountsRoute.handler(
+          makeRequest({ connection_id: 'conn-1', enabled_uids: ['acc-1'], account_mappings: [{ uid: 'acc-1', ledger_account: '1936' }] }),
+          makeContext(buildSupabase(stub))
+        )
+
+        expect(res.status).toBe(200)
+        expect((stub.selectionReceipts?.[0]?.accounts_data as StoredAccount[])[0].ledger_account).toBe('1936')
+      })
+    })
+
     it('never turns a company card back into a bank account in the picker', async () => {
       const stub: SupabaseStub = {
         authUser: { id: 'user-1' },

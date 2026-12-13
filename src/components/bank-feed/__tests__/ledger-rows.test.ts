@@ -77,6 +77,14 @@ describe('cardLedgerChoices', () => {
     expect(cardLedgerChoices('2485', withCards, new Set(['2890', '2485']), name).map((c) => c.account_number))
       .toEqual(['2485', '2899', '2894', '2896', '2480'])
   })
+
+  it('offers the first free card ledger when other rows hold every offered one', () => {
+    const offered = new Set(['2890', '2899', '2894', '2896', '2480'])
+    expect(cardLedgerChoices('1935', withCards, offered, name).map((c) => c.account_number)).toEqual(['2481'])
+    expect(cardLedgerChoices('2899', withCards, new Set(['2890', '2894', '2896', '2480', '2481']), name).map((c) => c.account_number))
+      .toEqual(['2899', '2482'])
+    expect(cardLedgerChoices('1935', withCards, new Set([...offered, ...Array.from({ length: 10 }, (_, n) => `248${n}`)]), name)).toEqual([])
+  })
 })
 
 describe('ledgersHeldByOtherRows', () => {

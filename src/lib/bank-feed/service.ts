@@ -1437,29 +1437,39 @@ async function saveSelection(
   // feed or connection) keeps its row and history when its IBAN matches.
   const { data: cashRows, error: cashError } = await ctx.supabase
     .from('cash_accounts')
-    .select('id, iban, currency, ledger_account')
+    .select('id, iban, currency, ledger_account, bank_connection_id, external_uid')
     .eq('company_id', ctx.companyId)
   if (cashError) return databaseFailure(cashError)
-  const rows = (cashRows ?? []) as Array<{ id: string; iban: string | null; currency: string; ledger_account: string }>
+  const rows = (cashRows ?? []) as Array<{
+    id: string; iban: string | null; currency: string; ledger_account: string; bank_connection_id?: string | null; external_uid?: string | null
+  }>
+  // What an account books on now: the row this connection binds it to. An
+  // account it binds no row to yet (a renewal or a reconnect is a new
+  // connection) by its stored ledger, else by a row with its IBAN and
+  // currency. A row left with the same IBAN never speaks for a bound account.
+  const boundRow = (uid: string) => rows.find((r) => r.bank_connection_id === connection.id && r.external_uid === uid)
+  const sameAccountRows = (uid: string) => {
+    const physical = physicalAccountKey(existing.find((e) => e.uid === uid) ?? {})
+    return physical === null ? [] : rows.filter((r) => physicalAccountKey(r) === physical)
+  }
   // A company card's liability account only for the account that already
-  // books there, as a renewal keeps it (the same IBAN on that row): the
-  // account step never makes an account a card; the ledger change does
-  // (lib/cash-accounts/ledger-change.ts).
+  // books there, as a renewal keeps it: the account step never makes an
+  // account a card; the ledger change does (lib/cash-accounts/ledger-change.ts).
   const newCard = selection.find((a) => {
     if (!a.ledgerAccount || !isCardLedgerAccount(a.ledgerAccount)) return false
-    const stored = existing.find((e) => e.uid === a.uid)
-    if (stored?.ledger_account === a.ledgerAccount) return false
-    const physical = physicalAccountKey(stored ?? {})
-    return !rows.some((r) => r.ledger_account === a.ledgerAccount && physical !== null && physicalAccountKey(r) === physical)
+    const bound = boundRow(a.uid)
+    if (bound) return bound.ledger_account !== a.ledgerAccount
+    if (existing.find((e) => e.uid === a.uid)?.ledger_account === a.ledgerAccount) return false
+    return !sameAccountRows(a.uid).some((r) => r.ledger_account === a.ledgerAccount)
   })
   if (newCard) return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'ledger_account', reason: 'not_a_bank_account' } }
   // And a card keeps it: the account step never turns one back into a bank account either.
   const cardLedgerOf = (uid: string) => {
-    const stored = existing.find((e) => e.uid === uid)
-    const ledger = stored?.ledger_account
+    const bound = boundRow(uid)
+    if (bound) return isCardLedgerAccount(bound.ledger_account) ? bound.ledger_account : null
+    const ledger = existing.find((e) => e.uid === uid)?.ledger_account
     if (isCardLedgerAccount(ledger)) return ledger
-    const physical = physicalAccountKey(stored ?? {})
-    return rows.find((r) => isCardLedgerAccount(r.ledger_account) && physical !== null && physicalAccountKey(r) === physical)?.ledger_account ?? null
+    return sameAccountRows(uid).find((r) => isCardLedgerAccount(r.ledger_account))?.ledger_account ?? null
   }
   const leavesCard = selection.find((a) => {
     const card = a.ledgerAccount ? cardLedgerOf(a.uid) : null

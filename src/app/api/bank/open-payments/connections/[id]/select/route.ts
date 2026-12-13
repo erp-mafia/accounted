@@ -5,6 +5,7 @@ import { validateBody } from '@/lib/api/validate'
 import { returnOriginFor } from '@/lib/bank-feed/request-return'
 import { BANK_CONNECT_RETURN_SURFACES } from '@/lib/bank-feed/return-url'
 import { selectBankFeedAccounts } from '@/lib/bank-feed/service'
+import { CASH_OR_CARD_LEDGER_PATTERN } from '@/lib/cash-accounts/card-ledger'
 import { requireCapability } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { sessionFailureResponse } from '@/lib/operations/session'
@@ -23,8 +24,12 @@ const SelectSchema = z.object({
       z.object({
         uid: z.string().min(1),
         enabled: z.boolean(),
-        /** A BAS 19xx account; null (an unselected account, or "let the allocator choose"). */
-        ledger_account: z.string().regex(/^19\d{2}$/).nullish(),
+        /**
+         * A BAS 19xx account, or the liability account a company card the
+         * connection reads already books on (the service refuses any other
+         * card ledger); null (an unselected account, or "let the allocator choose").
+         */
+        ledger_account: z.string().regex(CASH_OR_CARD_LEDGER_PATTERN).nullish(),
       }),
     )
     .min(1)

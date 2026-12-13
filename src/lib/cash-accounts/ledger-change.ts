@@ -43,9 +43,10 @@
  * account then is a company card (cash_accounts kind 'card'; the save sets
  * the kind from the ledger), and moving it back onto 19xx makes it a bank
  * account again. Only an owner or admin decides that, as for a card added by
- * hand. The primary account and an account customers pay invoices to never
- * become a card, a sibling never trades places across the two kinds, and the
- * chart row the card ledger needs is added before the save.
+ * hand. The primary account, an account customers pay invoices to and an
+ * account without an IBAN never become a card, a sibling never trades places
+ * across the two kinds, and the chart row the card ledger needs is added
+ * before the save.
  *
  * An account no bank connection holds (a payment service, a currency account,
  * an account fed by statement files) has no selection to save:
@@ -452,15 +453,18 @@ const CARD_ADMIN_MESSAGE = 'Bara företagets ägare eller en administratör kan 
 
 /**
  * The refusal for a move that turns a synced account into a company card or
- * back, or null when there is none. Who: an owner or admin, as for a card
- * added by hand (lib/cash-accounts/manage.ts). Which: the account's own row
- * moves in place onto a ledger account no other row holds (the save would
- * otherwise take that row over: a card read from statement files would
- * become this account, or a row left behind would keep the card's IBAN), it
- * is neither the primary nor where customers pay invoices (a card is never
- * either, cash_accounts_card_shape), and no sibling trades places across
- * the two kinds, which would make an account nobody named a card or a bank
- * account.
+ * back, or moves a card between liability accounts, or null when there is
+ * none. Who: an owner or admin, as for a card added by hand
+ * (lib/cash-accounts/manage.ts); the database holds the same rule
+ * (cash_accounts_card_admin_only, promote_psd2_cash_account). Which: the
+ * account's own row moves in place onto a ledger account no other row holds
+ * (the save would otherwise take that row over: a card read from statement
+ * files would become this account, or a row left behind would keep the
+ * card's IBAN), an account that becomes a card carries an IBAN (a renewed
+ * connection finds the card by it), it is neither the primary nor where
+ * customers pay invoices (a card is never either, cash_accounts_card_shape),
+ * and no sibling trades places across the two kinds, which would make an
+ * account nobody named a card or a bank account.
  */
 async function refuseCardMove(ctx: OperationContext, moves: LedgerChangeMove[], cashRows: CashRow[]): Promise<Failure | null> {
   const kindChanges = (move: LedgerChangeMove) => isCardLedgerAccount(move.to_ledger) !== isCardLedgerAccount(move.from_ledger)
@@ -479,9 +483,11 @@ async function refuseCardMove(ctx: OperationContext, moves: LedgerChangeMove[], 
         details: { field: 'ledger_account', reason: 'swap_changes_kind', ledger_account: move.to_ledger },
       }
     }
-    // A sibling that trades places is the swap rule's, above or below.
+    // A sibling that trades places is the swap rule's, above or below. Any
+    // other row on the ledger account would be taken over, a card moving
+    // between liability accounts included.
     const holder = cashRows.find((r) => r.ledger_account === move.to_ledger && !moves.some((m) => m.cash_account_id === r.id))
-    if (kindChanges(move) && holder) {
+    if (holder) {
       return {
         ok: false,
         code: 'VALIDATION_ERROR',
@@ -497,6 +503,18 @@ async function refuseCardMove(ctx: OperationContext, moves: LedgerChangeMove[], 
     if (!becomesCard) continue
     const row = move.cash_account_id ? cashRows.find((r) => r.id === move.cash_account_id) : undefined
     if (!row) return invalid('not_synced', { uid: move.uid })
+    // A renewed connection, or one that takes over from another bank feed,
+    // finds a card's row by its IBAN. Without one the card would land on a
+    // new 19xx account then, so the account stays a bank account.
+    if (kindChanges(move) && !row.iban && !move.iban_last4) {
+      return {
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        messageSv: 'Kontot saknar IBAN, och när bankkopplingen förnyas känns ett kort igen på sitt IBAN. Därför kan kontot inte bokföras som företagskort. Inget sparades.',
+        messageEn: 'The account has no IBAN, and a renewed bank connection recognises a card by its IBAN. So the account cannot be booked as a company card. Nothing was saved.',
+        details: { field: 'ledger_account', reason: 'card_without_iban', ledger_account: move.to_ledger },
+      }
+    }
     if (row.is_primary || row.invoice_payee) {
       return {
         ok: false,

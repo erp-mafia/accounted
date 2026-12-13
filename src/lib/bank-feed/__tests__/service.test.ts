@@ -1981,6 +1981,33 @@ describe('selectBankFeedAccounts', () => {
     ])
   })
 
+  it('reads a bound account by its own row: a row left with the same IBAN on a card ledger neither holds it back nor makes it a card', async () => {
+    mocks.connect.mockReturnValue(fakeConnect())
+    const bankStored = stored.map((a) => (a.uid === 'ACC003' ? { ...a, ledger_account: '1935' } : a))
+    mocks.readConfig.mockResolvedValue({ token: 'tok', connection: { id: CONNECTION, status: 'active', session_id: 'consent-1', bank_name: 'Danske Bank', accounts_data: bankStored, aggregator: 'open_payments' } })
+    mocks.saveSelection.mockResolvedValue({ status: 'active', accounts: bankStored })
+    const active = row({ status: 'active', accounts_data: bankStored })
+    const iban = ACCOUNTS[0].iban.replace(/ /g, '')
+    const picker = () => stub({
+      bank_connections: [{ data: active, error: null }, { data: [], error: null }, { data: [], error: null }, { data: active, error: null }],
+      cash_accounts: [{ data: [
+        { id: 'cash-bank', iban, currency: 'SEK', ledger_account: '1935', bank_connection_id: CONNECTION, external_uid: 'ACC003' },
+        { id: 'cash-left', iban, currency: 'SEK', ledger_account: '2899', bank_connection_id: null, external_uid: null },
+      ], error: null }],
+    })
+
+    expect(await selectBankFeedAccounts({ ...ctx, supabase: picker().supabase }, { connectionId: CONNECTION, accounts: [{ uid: 'ACC003', enabled: true, ledgerAccount: '1935' }] }))
+      .toMatchObject({ ok: true })
+    expect(mocks.saveSelection).toHaveBeenLastCalledWith(expect.anything(), 'co-1', 'user-1', CONNECTION, 'tok', expect.arrayContaining([
+      { uid: 'ACC003', enabled: true, currency: 'SEK', ledger_account: '1935', reuse_cash_account_id: 'cash-bank' },
+    ]))
+    mocks.saveSelection.mockClear()
+
+    expect(await selectBankFeedAccounts({ ...ctx, supabase: picker().supabase }, { connectionId: CONNECTION, accounts: [{ uid: 'ACC003', enabled: true, ledgerAccount: '2899' }] }))
+      .toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { reason: 'not_a_bank_account' } })
+    expect(mocks.saveSelection).not.toHaveBeenCalled()
+  })
+
   it('never turns a company card back into a bank account at the account step', async () => {
     mocks.connect.mockReturnValue(fakeConnect())
     const cardStored = stored.map((a) => (a.uid === 'ACC003' ? { ...a, ledger_account: '2899' } : a))

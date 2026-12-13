@@ -32,24 +32,38 @@
 --     keeps (reuse_cash_account_id), so a renewal never creates a card row.
 --     Everything else is the definition of 20261110120000, unchanged.
 --
+--   promote_psd2_cash_account
+--     The save binds a synced account to the row that holds the ledger it
+--     names. When that is another row and either row is a card, the binding
+--     decides the account's kind or the card's ledger, which is owner or
+--     admin only (cash_accounts_card_admin_only below): an end-user session
+--     that is not owner or admin is refused, failing closed. A row that
+--     already is this account passes: one this connection holds (a renewal
+--     clears its uid first) or one with the account's IBAN (a renewal or a
+--     reconnect on a new connection), so a member's renewal still carries a
+--     card over. Everything else is the definition of 20261102173000,
+--     unchanged.
+--
 --   cash_accounts_card_admin_only (new trigger)
---     Only an owner or admin decides that a synced account is a company card,
---     as ledger-change.ts does in the application. cash_accounts is
---     member-writable and save_bank_account_selection admits a member, so the
---     database refuses an end-user session that is not owner or admin when a
---     row changes kind or a card row is inserted with a bank connection. The
---     service role and migrations (auth.uid() IS NULL) pass, as for
---     cash_accounts_payee_admin_only. A card row that keeps its kind may be
---     bound again by a member, so reconnecting a bank whose card row was
---     released still works. A card added by hand (no connection) keeps the
---     rules it had.
+--     Only an owner or admin decides that a synced account is a company card
+--     and which liability account a synced card books on, as ledger-change.ts
+--     does in the application. cash_accounts is member-writable and
+--     save_bank_account_selection admits a member, so the database refuses
+--     an end-user session that is not owner or admin when a row changes
+--     kind, when a card row with a bank connection changes ledger account,
+--     or when a card row is inserted with a bank connection. The service role
+--     and migrations (auth.uid() IS NULL) pass, as for
+--     cash_accounts_payee_admin_only. A member's re-save that leaves a card
+--     on its ledger, and a renewal that keeps it there, still work. A card
+--     added by hand (no connection) keeps the rules it had.
 --
 -- The chart rows a card ledger needs are added by the application before the
 -- save (lib/cash-accounts/ledger-change.ts), as when a card is created; the
 -- chart rows both functions insert stay 19xx bank accounts only.
 --
--- Same signatures, so CREATE OR REPLACE keeps the grants. Schema only, no
--- data UPDATE.
+-- Same signatures, so CREATE OR REPLACE keeps the grants (restated for
+-- promote_psd2_cash_account as its newest copy states them). Schema only,
+-- no data UPDATE.
 --
 -- pg-test: tests/pg/bank-fed-company-card.pg.test.ts
 
@@ -468,6 +482,258 @@ BEGIN
 END;
 $function$;
 
+-- public.promote_psd2_cash_account: last full definition in
+-- 20261102173000_bank_move_carries_payee. Changed: the owner/admin check
+-- before another row is taken over.
+CREATE OR REPLACE FUNCTION public.promote_psd2_cash_account(p_company_id uuid, p_input jsonb, p_retire_cash_account_ids uuid[] DEFAULT '{}'::uuid[])
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+DECLARE
+  v_connection_id uuid := (p_input->>'bank_connection_id')::uuid;
+  v_uid text := nullif(p_input->>'external_uid', '');
+  v_currency text := upper(p_input->>'currency');
+  v_ledger text := p_input->>'ledger_account';
+  v_iban text := public.normalize_iban(p_input->>'iban');
+  v_reuse uuid := nullif(p_input->>'reuse_cash_account_id', '')::uuid;
+  v_connection public.bank_connections;
+  v_holder public.cash_accounts;
+  v_own public.cash_accounts;
+  v_retired public.cash_accounts;
+  v_target uuid;
+  v_entry jsonb;
+  v_entry_count integer;
+  v_retire_ids uuid[];
+  v_moved integer := 0;
+  v_count integer;
+  v_primary boolean := false;
+  v_retirement jsonb := '[]';
+  v_outcome text;
+  v_row_iban text;
+  -- Set by save_bank_account_selection only: the user picked this ledger for
+  -- the account in the bank picker. Every other caller keeps the strict rules.
+  v_user_chosen boolean := coalesce(p_input->'user_chosen_ledger' = 'true'::jsonb, false);
+  v_dependencies text[];
+  v_carry_payee boolean;
+BEGIN
+  IF jsonb_typeof(p_input) IS DISTINCT FROM 'object' OR p_company_id IS NULL
+    OR v_connection_id IS NULL OR v_uid IS NULL OR v_currency IS NULL
+    OR v_currency !~ '^[A-Z]{3}$' OR v_ledger IS NULL OR v_ledger !~ '^[0-9]{4}$'
+  THEN
+    RAISE EXCEPTION 'CASH_ACCOUNT_PROMOTION_INVALID_INPUT' USING ERRCODE = '22023';
+  END IF;
+
+  -- Identity writers serialize per company. Connection-before-cash matches
+  -- the bank insertion RPC; no provider HTTP request holds these locks.
+  PERFORM public.lock_cash_account_company(p_company_id);
+  PERFORM 1 FROM public.bank_connections WHERE company_id = p_company_id ORDER BY id FOR UPDATE;
+  SELECT * INTO v_connection FROM public.bank_connections
+    WHERE company_id = p_company_id AND id = v_connection_id;
+  IF NOT FOUND OR v_connection.status NOT IN ('active', 'error', 'pending_selection')
+    OR v_connection.superseded_by IS NOT NULL OR v_connection.session_id IS NULL
+  THEN
+    RAISE EXCEPTION 'CASH_ACCOUNT_CONNECTION_CHANGED' USING ERRCODE = 'PT409';
+  END IF;
+  IF p_input ? 'expected_session_id'
+    AND v_connection.session_id IS DISTINCT FROM p_input->>'expected_session_id'
+  THEN
+    RAISE EXCEPTION 'CASH_ACCOUNT_SESSION_CHANGED' USING ERRCODE = 'PT409';
+  END IF;
+  SELECT count(*) INTO v_entry_count FROM jsonb_array_elements(v_connection.accounts_data) a
+    WHERE a->>'uid' = v_uid;
+  SELECT a INTO v_entry FROM jsonb_array_elements(v_connection.accounts_data) a WHERE a->>'uid' = v_uid;
+  IF v_entry_count <> 1 OR upper(v_entry->>'currency') IS DISTINCT FROM v_currency
+    OR (nullif(v_entry->>'iban', '') IS NOT NULL AND
+      public.normalize_iban(v_entry->>'iban') IS DISTINCT FROM v_iban)
+  THEN
+    RAISE EXCEPTION 'CASH_ACCOUNT_IDENTITY_CHANGED' USING ERRCODE = 'PT409';
+  END IF;
+
+  PERFORM 1 FROM public.cash_accounts WHERE company_id = p_company_id ORDER BY id FOR UPDATE;
+  SELECT * INTO v_holder FROM public.cash_accounts
+    WHERE company_id = p_company_id AND ledger_account = v_ledger;
+  SELECT * INTO v_own FROM public.cash_accounts
+    WHERE company_id = p_company_id AND bank_connection_id = v_connection_id AND external_uid = v_uid;
+
+  IF v_reuse IS NOT NULL AND v_holder.id IS DISTINCT FROM v_reuse THEN
+    RAISE EXCEPTION 'CASH_ACCOUNT_KEEPER_CHANGED' USING ERRCODE = 'PT409';
+  END IF;
+  IF v_holder.id IS NOT NULL THEN
+    v_row_iban := public.normalize_iban(v_holder.iban);
+    IF v_holder.currency <> v_currency OR (v_row_iban IS NOT NULL AND v_row_iban IS DISTINCT FROM v_iban) THEN
+      RAISE EXCEPTION 'CASH_ACCOUNT_KEEPER_IDENTITY_CONFLICT' USING ERRCODE = '23514',
+        DETAIL = public.cash_account_refusal_detail(p_company_id, v_holder.id, v_ledger);
+    END IF;
+    IF v_holder.bank_connection_id IS NOT NULL AND v_holder.id IS DISTINCT FROM v_own.id
+      AND v_holder.id IS DISTINCT FROM v_reuse
+      AND NOT EXISTS (SELECT 1 FROM public.bank_connections b
+        WHERE b.company_id = p_company_id AND b.id = v_holder.bank_connection_id AND b.status = 'revoked')
+    THEN
+      RAISE EXCEPTION 'CASH_ACCOUNT_LEDGER_CLAIMED' USING ERRCODE = '23505',
+        DETAIL = public.cash_account_refusal_detail(p_company_id, v_holder.id, v_ledger);
+    END IF;
+    -- Taking another row over decides the account's kind, or the card's
+    -- ledger, when either row is a card: owner or admin only, as
+    -- cash_accounts_card_admin_only (20261213190000). A row that already is
+    -- this account passes: one this connection holds, or one with its IBAN.
+    IF (v_holder.kind = 'card' OR v_own.kind = 'card')
+      AND v_holder.id IS DISTINCT FROM v_own.id
+      AND NOT (v_own.id IS NULL AND (v_holder.bank_connection_id IS NOT DISTINCT FROM v_connection_id
+        OR (v_iban IS NOT NULL AND public.normalize_iban(v_holder.iban) IS NOT DISTINCT FROM v_iban)))
+      AND auth.uid() IS NOT NULL AND NOT public.user_is_company_admin(p_company_id)
+    THEN
+      RAISE EXCEPTION 'CASH_ACCOUNT_CARD_ADMIN_ONLY: only owner or admin may make an account a company card, move a card the bank connection reads, or make a card a bank account again'
+        USING ERRCODE = '42501';
+    END IF;
+    v_target := v_holder.id;
+  ELSIF v_own.id IS NOT NULL THEN
+    -- Changing the BAS number on an existing row would change the meaning of
+    -- its historical bindings. Only a genuinely unused row can change slots.
+    IF EXISTS (SELECT 1 FROM public.transactions WHERE company_id = p_company_id AND cash_account_id = v_own.id)
+      OR cardinality(public.cash_account_retirement_dependencies(p_company_id, v_own.id)) > 0
+      OR EXISTS (SELECT 1 FROM public.journal_entry_lines l JOIN public.journal_entries e ON e.id = l.journal_entry_id
+        WHERE e.company_id = p_company_id AND e.status IN ('posted', 'reversed') AND l.account_number = v_own.ledger_account)
+    THEN
+      RAISE EXCEPTION 'CASH_ACCOUNT_LEDGER_IN_USE' USING ERRCODE = '23514';
+    END IF;
+    v_target := v_own.id;
+  ELSE
+    INSERT INTO public.cash_accounts(company_id, bank_connection_id, external_uid, currency, ledger_account, iban)
+    VALUES (p_company_id, v_connection_id, v_uid, v_currency, v_ledger, p_input->>'iban')
+    RETURNING id INTO v_target;
+  END IF;
+
+  SELECT coalesce(array_agg(DISTINCT id ORDER BY id), '{}') INTO v_retire_ids
+  FROM unnest(coalesce(p_retire_cash_account_ids, '{}') || ARRAY[v_own.id]) id
+  WHERE id IS NOT NULL AND id <> v_target;
+  IF EXISTS (SELECT 1 FROM unnest(v_retire_ids) AS requested(id) WHERE NOT EXISTS (
+    SELECT 1 FROM public.cash_accounts c WHERE c.id = requested.id AND c.company_id = p_company_id))
+  THEN
+    RAISE EXCEPTION 'CASH_ACCOUNT_RETIREMENT_CHANGED' USING ERRCODE = 'PT409';
+  END IF;
+  -- Lock every source transaction before evaluating any anchor predicate.
+  PERFORM 1 FROM public.transactions WHERE company_id = p_company_id AND cash_account_id = ANY(v_retire_ids)
+    ORDER BY id FOR UPDATE;
+  FOR v_retired IN SELECT * FROM public.cash_accounts WHERE company_id = p_company_id AND id = ANY(v_retire_ids) ORDER BY id LOOP
+    -- The account's own row (same connection and uid) is the account itself.
+    -- When the user picked the ledger it only has to pass the keeper rule (no
+    -- IBAN, or the same one), so an account without an IBAN can move as well.
+    IF v_retired.currency <> v_currency OR (CASE WHEN v_user_chosen AND v_retired.id = v_own.id
+        THEN public.normalize_iban(v_retired.iban) IS NOT NULL
+          AND public.normalize_iban(v_retired.iban) IS DISTINCT FROM v_iban
+        ELSE v_iban IS NULL
+          OR public.normalize_iban(v_retired.iban) IS DISTINCT FROM v_iban END)
+    THEN
+      RAISE EXCEPTION 'CASH_ACCOUNT_RETIREMENT_IDENTITY_CONFLICT' USING ERRCODE = '23514',
+        DETAIL = public.cash_account_refusal_detail(p_company_id, v_retired.id, v_ledger);
+    END IF;
+    -- A sign-off is append-only history: it never holds back a move the user
+    -- asked for and stays, unchanged, under the retired row's key. Reconciliation
+    -- attachments (underlag) and invoice ties still refuse, as everywhere else.
+    v_dependencies := public.cash_account_retirement_dependencies(p_company_id, v_retired.id);
+    v_carry_payee := false;
+    IF v_user_chosen AND v_retired.id = v_own.id THEN
+      v_dependencies := array_remove(v_dependencies, 'reconciliation');
+      -- The payee details and the payee default describe this bank account,
+      -- so they move with it onto the keeper (crm#1445), when the keeper has
+      -- none of its own, the ledger may be printed as payee (BAS 1920-1999)
+      -- and the caller may change the payee: the rules of
+      -- cash_accounts_payee_admin_only. Issued invoices naming the row still
+      -- refuse.
+      IF v_dependencies && ARRAY['invoice-configuration', 'invoice-default']
+        AND v_ledger ~ '^19[2-9][0-9]$'
+        AND (auth.uid() IS NULL OR public.user_is_company_admin(p_company_id))
+        AND NOT (public.cash_account_retirement_dependencies(p_company_id, v_target)
+          && ARRAY['invoice-configuration', 'invoice-default'])
+      THEN
+        v_dependencies := array_remove(array_remove(v_dependencies, 'invoice-configuration'), 'invoice-default');
+        v_carry_payee := true;
+      END IF;
+    END IF;
+    IF cardinality(v_dependencies) > 0 THEN
+      RAISE EXCEPTION 'CASH_ACCOUNT_RETIREMENT_HAS_DEPENDENCIES' USING ERRCODE = '23514',
+        DETAIL = public.cash_account_refusal_detail(p_company_id, v_retired.id, v_ledger, v_dependencies);
+    END IF;
+    IF v_retired.id IS DISTINCT FROM v_own.id AND EXISTS (
+      SELECT 1 FROM public.bank_connections b, LATERAL jsonb_array_elements(b.accounts_data) a
+      WHERE b.company_id = p_company_id AND b.id = v_retired.bank_connection_id
+        AND b.status IN ('active', 'error', 'pending_selection') AND b.superseded_by IS NULL
+        AND a->>'uid' = v_retired.external_uid
+    ) THEN
+      RAISE EXCEPTION 'CASH_ACCOUNT_RETIREMENT_STILL_LIVE' USING ERRCODE = '23514',
+        DETAIL = public.cash_account_refusal_detail(p_company_id, v_retired.id, v_ledger);
+    END IF;
+    v_primary := v_primary OR v_retired.is_primary;
+    IF v_carry_payee THEN
+      UPDATE public.cash_accounts t SET invoice_payee = s.invoice_payee,
+          payee_iban = s.payee_iban, bank_name = s.bank_name, clearing_number = s.clearing_number,
+          account_number = s.account_number, bankgiro = s.bankgiro, plusgiro = s.plusgiro, swish = s.swish,
+          bic = s.bic, bank_code = s.bank_code, foreign_account_number = s.foreign_account_number
+        FROM public.cash_accounts s
+        WHERE t.company_id = p_company_id AND t.id = v_target AND s.company_id = p_company_id AND s.id = v_retired.id;
+      -- Before the row lets go of the flag: clearing it drops the defaults it still holds.
+      UPDATE public.invoice_payee_defaults SET cash_account_id = v_target
+        WHERE company_id = p_company_id AND cash_account_id = v_retired.id;
+      UPDATE public.cash_accounts SET invoice_payee = false, payee_iban = NULL, bank_name = NULL,
+          clearing_number = NULL, account_number = NULL, bankgiro = NULL, plusgiro = NULL, swish = NULL,
+          bic = NULL, bank_code = NULL, foreign_account_number = NULL
+        WHERE company_id = p_company_id AND id = v_retired.id;
+    END IF;
+    UPDATE public.transactions t SET cash_account_id = v_target
+      WHERE t.company_id = p_company_id AND t.cash_account_id = v_retired.id
+        AND public.cash_transaction_is_movable(p_company_id, t.id);
+    GET DIAGNOSTICS v_count = ROW_COUNT;
+    v_moved := v_moved + v_count;
+    IF v_retired.bank_connection_id IS NULL THEN
+      v_outcome := 'kept-manual';
+    ELSIF EXISTS (SELECT 1 FROM public.transactions WHERE company_id = p_company_id AND cash_account_id = v_retired.id) THEN
+      UPDATE public.cash_accounts SET bank_connection_id = NULL, external_uid = NULL
+        WHERE company_id = p_company_id AND id = v_retired.id;
+      v_outcome := 'demoted-to-manual';
+    ELSE
+      DELETE FROM public.cash_accounts WHERE company_id = p_company_id AND id = v_retired.id;
+      v_outcome := 'deleted';
+    END IF;
+    v_retirement := v_retirement || jsonb_build_array(jsonb_build_object('id', v_retired.id,
+      'ledger_account', v_retired.ledger_account, 'outcome', v_outcome, 'moved', v_count));
+  END LOOP;
+
+  UPDATE public.cash_accounts c SET
+    bank_connection_id = v_connection_id, external_uid = v_uid, currency = v_currency, ledger_account = v_ledger,
+    iban = coalesce(p_input->>'iban', c.iban), bban = coalesce(nullif(p_input->>'bban', ''), c.bban),
+    name = coalesce(p_input->>'name', c.name), enabled = coalesce((p_input->>'enabled')::boolean, c.enabled),
+    source = v_connection.aggregator
+    WHERE c.company_id = p_company_id AND c.id = v_target;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'CASH_ACCOUNT_KEEPER_CHANGED' USING ERRCODE = 'PT409';
+  END IF;
+  -- A stale configuration response must not replace a newer balance.
+  IF nullif(p_input->>'balance_updated_at', '') IS NOT NULL THEN
+    UPDATE public.cash_accounts c SET
+      balance = CASE WHEN p_input ? 'balance' THEN (p_input->>'balance')::numeric ELSE c.balance END,
+      available_balance = CASE WHEN p_input ? 'available_balance' THEN (p_input->>'available_balance')::numeric ELSE c.available_balance END,
+      balance_updated_at = (p_input->>'balance_updated_at')::timestamptz
+    WHERE c.company_id = p_company_id AND c.id = v_target
+      AND (c.balance_updated_at IS NULL OR c.balance_updated_at <= (p_input->>'balance_updated_at')::timestamptz);
+  END IF;
+  IF v_primary THEN
+    PERFORM public.set_cash_account_primary(p_company_id, v_target);
+  END IF;
+  UPDATE public.bank_connections b SET accounts_data = (
+    SELECT jsonb_agg(CASE WHEN a->>'uid' = v_uid THEN
+      a || jsonb_build_object('ledger_account', v_ledger, 'enabled', c.enabled) ELSE a END ORDER BY n)
+    FROM jsonb_array_elements(b.accounts_data) WITH ORDINALITY x(a, n)
+    CROSS JOIN public.cash_accounts c WHERE c.company_id = p_company_id AND c.id = v_target
+  ) WHERE b.company_id = p_company_id AND b.id = v_connection_id;
+
+  RETURN jsonb_build_object('cashAccountId', v_target, 'moved', v_moved, 'retired', v_retirement);
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.promote_psd2_cash_account(uuid, jsonb, uuid[]) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.promote_psd2_cash_account(uuid, jsonb, uuid[]) TO authenticated, service_role;
+
+
 -- public.cash_accounts_card_admin_only: the owner/admin rule for a bank-fed
 -- card, held in the database (see the header).
 CREATE OR REPLACE FUNCTION public.cash_accounts_card_admin_only()
@@ -480,10 +746,12 @@ BEGIN
   -- CASE's own included.
   IF (CASE WHEN TG_OP = 'INSERT' THEN NEW.kind = 'card' AND NEW.bank_connection_id IS NOT NULL
       ELSE NEW.kind IS DISTINCT FROM OLD.kind
+        OR (NEW.kind = 'card' AND NEW.ledger_account IS DISTINCT FROM OLD.ledger_account
+          AND (NEW.bank_connection_id IS NOT NULL OR OLD.bank_connection_id IS NOT NULL))
     END) THEN
     IF auth.uid() IS NOT NULL THEN
       IF NOT public.user_is_company_admin(NEW.company_id) THEN
-        RAISE EXCEPTION 'CASH_ACCOUNT_CARD_ADMIN_ONLY: only owner or admin may turn an account into a company card or back into a bank account'
+        RAISE EXCEPTION 'CASH_ACCOUNT_CARD_ADMIN_ONLY: only owner or admin may make an account a company card, move a card the bank connection reads, or make a card a bank account again'
           USING ERRCODE = '42501';
       END IF;
     END IF;
@@ -495,5 +763,5 @@ $$;
 REVOKE EXECUTE ON FUNCTION public.cash_accounts_card_admin_only() FROM PUBLIC, anon, authenticated;
 
 CREATE TRIGGER cash_accounts_card_admin_only
-  BEFORE INSERT OR UPDATE OF kind ON public.cash_accounts
+  BEFORE INSERT OR UPDATE OF kind, ledger_account ON public.cash_accounts
   FOR EACH ROW EXECUTE FUNCTION public.cash_accounts_card_admin_only();

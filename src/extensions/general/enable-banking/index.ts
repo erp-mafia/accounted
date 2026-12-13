@@ -1452,9 +1452,14 @@ export const enableBankingExtension: Extension = {
             .filter(r => r.bank_connection_id === connection.id && r.external_uid)
             .map(r => [r.external_uid as string, r.ledger_account])
         )
-        const newCardLedger = mappings.find(m => isCardLedgerAccount(m.ledger_account)
-          && reuseRowByUid.get(m.uid)?.ledger_account !== m.ledger_account
-          && existingLedgerByUid.get(m.uid) !== m.ledger_account)
+        // What an account books on now: the row this connection binds it to,
+        // else (new uids after a re-authorization, a fresh connect) the row
+        // its IBAN matches. A row left with the same IBAN never speaks for a
+        // bound account.
+        const currentLedgerOf = (uid: string) => existingLedgerByUid.get(uid) ?? reuseRowByUid.get(uid)?.ledger_account ?? null
+        // A card's liability account only for the account already on it: the
+        // picker never makes a card (only the ledger change does).
+        const newCardLedger = mappings.find(m => isCardLedgerAccount(m.ledger_account) && currentLedgerOf(m.uid) !== m.ledger_account)
         if (newCardLedger) {
           return NextResponse.json(
             { error: `${newCardLedger.ledger_account} är ett skuldkonto för företagskort och kan inte väljas här. Välj ett konto i 1900-1999.` },
@@ -1462,14 +1467,14 @@ export const enableBankingExtension: Extension = {
           )
         }
         // A company card keeps its liability account here too: the picker
-        // neither makes a card nor turns one back into a bank account.
-        const cardLedgerOf = (uid: string) => [existingLedgerByUid.get(uid), reuseRowByUid.get(uid)?.ledger_account]
-          .find((ledger): ledger is string => isCardLedgerAccount(ledger)) ?? null
-        const leavesCard = mappings.find(m => m.ledger_account != null
-          && cardLedgerOf(m.uid) !== null && cardLedgerOf(m.uid) !== m.ledger_account)
+        // never turns one back into a bank account.
+        const leavesCard = mappings.find(m => {
+          const current = currentLedgerOf(m.uid)
+          return m.ledger_account != null && isCardLedgerAccount(current) && current !== m.ledger_account
+        })
         if (leavesCard) {
           return NextResponse.json(
-            { error: `Kontot bokförs som företagskort på ${cardLedgerOf(leavesCard.uid)} och byter inte bokföringskonto här.` },
+            { error: `Kontot bokförs som företagskort på ${currentLedgerOf(leavesCard.uid)} och byter inte bokföringskonto här.` },
             { status: 400 }
           )
         }
