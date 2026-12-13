@@ -1,4 +1,7 @@
+import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import { PINNED_JURISDICTION, resolveAccountRole } from './account-roles'
+import { isCashLedger } from './bank-leg'
+import { isBalanceSheetAccount } from './result-account-ranges'
 
 /**
  * The receivables and payables ledgers: the account groups of the
@@ -39,4 +42,25 @@ export function clearingLedger(account: string): 'receivables' | 'payables' | nu
  */
 export function clearsAnInvoice(accounts: readonly string[]): boolean {
   return accounts.some(isClearingAccount)
+}
+
+/**
+ * The ledger a learned pair books its counterparty's invoices on, when the
+ * pair is an invoice's own verifikat: 2440 of D 5410 / K 2440, 1510 of
+ * D 1510 / K 3001. An imported history registered under faktureringsmetoden
+ * teaches such pairs, and they say nothing of the payment: the cost or the
+ * revenue, and its moms, are in the invoice's verifikat, so the bank row
+ * clears this ledger. Null for any other pair: no clearing leg, two of them (a
+ * set-off), one against a bank or card ledger (the payment itself), or one
+ * settled on another balance account (a payment provider's D 1686 / K 1510,
+ * the owner's D 2440 / K 2893).
+ */
+export function invoicePairLedger(pair: { debit_account: string; credit_account: string }): string | null {
+  const [ledger, ...rest] = [pair.debit_account, pair.credit_account].filter(isClearingAccount)
+  if (!ledger || rest.length > 0) return null
+  const debited = ledger === pair.debit_account
+  const other = debited ? pair.credit_account : pair.debit_account
+  if (isCashLedger(other) || isCardLedgerAccount(other)) return null
+  const settled = debited === (clearingLedger(ledger) === 'payables')
+  return settled && isBalanceSheetAccount(other) ? null : ledger
 }

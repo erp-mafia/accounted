@@ -11,6 +11,7 @@ import {
 } from '@/lib/bookkeeping/counterparty-templates'
 import { loadCounterLegTopology, type CounterLegTopology } from '@/lib/cash-accounts/service'
 import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
+import { invoiceBookingMoment } from '@/lib/bookkeeping/booking-mode'
 import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import type { AssistantRead } from '@/lib/agent/categorize/read'
 import { ASSISTANT_READS } from '@/lib/composition/assistant-reads'
@@ -106,7 +107,7 @@ import type { Transaction, EntityType, CategorizationTemplate, MappingRule } fro
  * same row changes on purpose: a source added or dropped, the order, the
  * contest or box-dispute rules.
  */
-export const BANK_PROPOSAL_RULES_REVISION = 'bank-proposals.8'
+export const BANK_PROPOSAL_RULES_REVISION = 'bank-proposals.9'
 
 /**
  * The revision the proposals of this company come from: the common one, or
@@ -169,7 +170,7 @@ export async function proposeForTransactions(
     readDirectBookingSettings(supabase, companyId),
     supabase
       .from('company_settings')
-      .select('entity_type, vat_registered')
+      .select('entity_type, vat_registered, accounting_method, defer_invoice_booking')
       .eq('company_id', companyId)
       .single(),
     // Batch counterparty template matching (1 DB query, in-memory matching)
@@ -231,6 +232,7 @@ export async function proposeForTransactions(
 
   const entityType = (settingsRead.data?.entity_type as EntityType) || undefined
   const vatRegistered = (settingsRead.data as { vat_registered?: boolean | null } | null)?.vat_registered
+  const bookingMoment = invoiceBookingMoment(settingsRead.data)
 
   // The one account the saved facts name for a row (./memory-account.ts).
   // Best effort: a failed read of the chart names none.
@@ -353,7 +355,7 @@ export async function proposeForTransactions(
     // counterpart learned as a cost is shown as the refund it books as.
     const directionMismatch = contradictsLearnedDirection(cpMatch.template, tx.amount)
     proposals[tx.id] = [
-      buildCounterpartySuggestion(template, cpMatch.confidence, { directionMismatch, amount: tx.amount, entityType, vatRegistered, ownLedger: await ownLedgerOf(template, tx) }),
+      buildCounterpartySuggestion(template, cpMatch.confidence, { directionMismatch, amount: tx.amount, entityType, vatRegistered, ownLedger: await ownLedgerOf(template, tx), bookingMoment }),
       ...(proposals[tx.id] || []),
     ]
   }

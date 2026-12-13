@@ -40,6 +40,7 @@ import { grossVat, rateOfStatedVat, treatmentForRate } from '@/lib/bookkeeping/g
 import { stripBankNoise as stripBankMethodPhrases } from './booking-templates'
 import { bankSideOf, isMoneyLedger, learnableBankPair, settleBankLeg, type BankSide } from './bank-leg'
 import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
+import { invoicePairLedger } from './invoice-clearing'
 import { isSkatteverketPayment } from './skatteverket-payment'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -1997,6 +1998,32 @@ export async function upsertCounterpartyTemplate(
     // Booked on this template: the lines are its replay, moms included.
     momsAsTemplate: !!existing && existing.id === options.bookedOnTemplateId,
   }, existing, moneyLedgers)
+}
+
+/**
+ * Whether a booking on a clearing account (2440, 1510) pays invoices the row's
+ * counterpart was learned from (invoicePairLedger). It then teaches nothing,
+ * as a bank link to such a verifikat does (clearsAnInvoice): learned, the
+ * payment replaced the pair that knows the invoices' cost account, and after a
+ * few of them the counterpart booked a clearing from the row with no invoice
+ * behind it. A failed read teaches nothing either.
+ */
+export async function paysLearnedInvoices(
+  supabase: SupabaseClient,
+  companyId: string,
+  transaction: Transaction,
+  clearingAccount: string,
+): Promise<boolean> {
+  try {
+    const match = await findCounterpartyTemplate(supabase, companyId, transaction)
+    return !!match && invoicePairLedger(match.template) === clearingAccount
+  } catch (err) {
+    log.warn('learned counterpart read failed; the clearing booking teaches nothing', {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return true
+  }
 }
 
 /**
