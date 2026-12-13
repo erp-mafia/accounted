@@ -77,6 +77,7 @@ import type {
 } from '@/types'
 import { getRevenueAccount } from '@/lib/bookkeeping/invoice-entries'
 import { InvoiceFxRateMissingError } from '@/lib/bookkeeping/invoice-accounts'
+import { oreSettlementResidual } from '@/lib/bookkeeping/ore-rounding'
 import {
   buildCreditNoteLines,
   buildDeductionCarryLines,
@@ -110,7 +111,6 @@ import { invoiceCustomerOutstanding, invoiceCustomerShare } from '@/lib/bookkeep
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
 import { createLogger } from '@/lib/logger'
 import { ORE_TOLERANCE, roundOre } from '@/lib/money'
-import { oreSettlementResidual } from '@/lib/bookkeeping/ore-rounding'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { mappingVersion } from '@/lib/posting/mapping-version'
@@ -898,10 +898,11 @@ export interface CutoffCollection {
    */
   uncarriable: UncarriableInvoice[]
   /**
-   * Invoices paid with more than their amount on period end (paidBeyondShare):
+   * Invoices paid with more than their amount on period end (isPaidBeyondShare):
    * nothing is owed on them, so nothing is carried and nothing blocks. Named
-   * in a warning, because a payment registered twice is the usual reason.
-   * Öresavrundning is not named. Per invoice only.
+   * in a warning, because a payment registered twice is the usual reason. A
+   * surplus under a krona on a SEK invoice is not named: the payment booked
+   * it on 3740 (isOreSurplus). Per invoice only.
    */
   overpaid: string[]
   /** Per-invoice årsomföring: every unlinked invoice to carry, one verifikat each. */
@@ -1412,10 +1413,12 @@ export function buildKontantmetodCarryLines(
     currency = invoice.currency
     exchangeRate = invoice.exchange_rate
     // 2440 is booked by the rows' balance: rows that are not the invoice's
-    // amount would book another skuld than the one its payment clears.
+    // amount, or that put it on the other side, would book another skuld than
+    // the one its payment clears. An invoice credits 2440; a kreditfaktura or
+    // an invoice stored below zero (totalOwn below zero) debits it.
     const anchor = anchorLineOf(full, anchorAccount)
-    const totalSek = toSekOrThrow(Math.abs(doc.totalOwn), currency, exchangeRate)
-    const gapSek = Math.abs(roundOre(anchor.debit_amount + anchor.credit_amount - totalSek))
+    const totalSek = toSekOrThrow(Math.abs(doc.totalOwn), currency, exchangeRate) * Math.sign(doc.totalOwn)
+    const gapSek = Math.abs(roundOre(anchor.credit_amount - anchor.debit_amount - totalSek))
     if (gapSek > supplierRowsPayableToleranceSek(invoice, doc.items.length)) {
       throw new UncarriableInvoiceError(doc.reference, ROWS_ARE_NOT_THE_INVOICE)
     }
@@ -1481,14 +1484,21 @@ export function buildKontantmetodCarryPlan(
   doc: KontantmetodCarryDoc,
   entityType: EntityType,
 ): KontantmetodCarryPlan {
-  // The carry writes the skuld itself: a row on it books it twice, and no cost.
+  // The carry writes the skuld itself: a row on it books it twice, and no
+  // cost. When every row is on 244x, the cost was keyed onto the skuld
+  // account and moving the row puts it right. Beside other rows it is the
+  // invoice's own skuld, copied in from the source voucher (#3181): moved, it
+  // would cancel the cost, so it has to be removed.
   const onPayable = doc.side === 'supplier'
-    ? doc.items.find((item) => item.account_number?.startsWith(CARRY_ANCHOR_PREFIX.supplier))
-    : undefined
-  if (onPayable) {
+    ? doc.items.filter((item) => item.account_number?.startsWith(CARRY_ANCHOR_PREFIX.supplier))
+    : []
+  if (onPayable.length > 0) {
+    const account = onPayable[0]!.account_number
     throw new UncarriableInvoiceError(
       doc.reference,
-      `en rad ligger på skuldkontot ${onPayable.account_number} i stället för på ett kostnadskonto`,
+      onPayable.length === doc.items.length
+        ? `raden ligger på skuldkontot ${account} i stället för på ett kostnadskonto`
+        : `en rad på skuldkontot ${account} är fakturans egen skuld, inte en kostnad, och ska tas bort`,
     )
   }
   let built: KontantmetodCarryLines
@@ -1817,9 +1827,12 @@ function supplierOutstandingAsOf(
   row: Record<string, unknown>,
   payments: PaymentsAsOf,
   asOf: string,
+  legacy = false,
 ): SupplierAsOf {
   const stored = Number(row.total ?? 0)
-  const total = row.is_credit_note ? Math.abs(stored) : stored
+  // A legacy cut-off was built reading an invoice stored below zero as one
+  // above it, and is judged against what it booked: legacy keeps that read.
+  const total = row.is_credit_note || legacy ? Math.abs(stored) : stored
   const side = row.is_credit_note ? -1 : 1
   const asOfResult = resolveOutstandingAsOf(
     { id: row.id as string, paid_at: (row.paid_at as string | null) ?? null },
@@ -1856,8 +1869,9 @@ export function isPaidBeyondShare(outstandingOwn: number, shareOwn: number): boo
 }
 
 /**
- * Whether the surplus is a payment in whole kronor, whose öre the payment
- * booked on 3740 (oreSettlementResidual): nothing to check on the invoice.
+ * Whether the surplus is inside the öre band (oreSettlementResidual): a SEK
+ * payment less than a krona over the invoice booked the difference on 3740
+ * as öresavrundning, so there is nothing to check on the invoice.
  */
 function isOreSurplus(row: Record<string, unknown>, outstandingOwn: number): boolean {
   return isLedgerCurrency(row.currency as string | null) && oreSettlementResidual(outstandingOwn, 0) !== 0
@@ -2209,7 +2223,7 @@ export async function collectKontantmetodCutoff(
   const loadChart = chartVatTreatmentsLoader(supabase, companyId)
   for (const row of supplierInvoices) {
     const reference = (row.supplier_invoice_number as string) ?? ''
-    const asOf = supplierOutstandingAsOf(row, supplierPayments, periodEnd)
+    const asOf = supplierOutstandingAsOf(row, supplierPayments, periodEnd, !perInvoice)
     const { totalOwn, outstandingOwn } = asOf
     if (asOf.basis === 'assumed' && Math.abs(outstandingOwn - totalOwn) >= ORE_TOLERANCE) {
       undatedSettlements.push(reference || (row.id as string))

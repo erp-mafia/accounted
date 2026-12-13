@@ -1003,7 +1003,7 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
       'An invoice unpaid at the year end cannot be carried as it is stored: a row sits on the payable account itself, a foreign invoice has no exchange rate, or its rows do not add up to the invoice. Nothing is guessed.',
     remediation: {
       description:
-        'For each invoice named, correct what the reason says: move a supplier invoice row on 244x to the cost account it belongs on (gnubok_update_supplier_invoice_item_account), or ask the user to add the exchange rate or correct the rows on the invoice in Accounted. Then stage the cut-off again; the year end waits for these invoices.',
+        'For each invoice named, correct what the reason says. A supplier invoice whose only row sits on 244x: move the row to the cost account it belongs on (gnubok_update_supplier_invoice_item_account). A 244x row beside the invoice\'s other rows is its own skuld, copied in by an import: moving it would cancel the cost, so it has to be removed, which only support can do. A foreign invoice without a rate, or rows that do not add up to the invoice: ask the user to correct the invoice in Accounted. Then stage the cut-off again; the year end waits for these invoices.',
       tool: 'gnubok_update_supplier_invoice_item_account',
     },
   },

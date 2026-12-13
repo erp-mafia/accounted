@@ -1928,6 +1928,19 @@ describe('collectKontantmetodCutoff: per-invoice årsomföring', () => {
     // #4739: a credit keyed in as an invoice is stored below zero throughout,
     // payment rows included. Open, it is a claim on the supplier, never an
     // invoice that was paid too much.
+    // A legacy cut-off is judged against what it booked, and it was built
+    // reading such an invoice as one above zero.
+    it('keeps the legacy figures of a supplier invoice below zero', async () => {
+      const tables = supplierTables([], {
+        status: 'paid', subtotal: -400, vat_amount: -100, total: -500, remaining_amount: 0, paid_at: '2027-01-10T10:00:00Z',
+        items: [supplierItem({ unit_price: -400, line_total: -400, vat_amount: -100 })],
+      })
+      const legacy = await collectPerInvoice(tables, { mode: 'legacy' })
+      expect(legacy.payables).toEqual([expect.objectContaining({ id: 'si-1', outstanding: 500, vat: 100 })])
+      const perInvoice = await collectPerInvoice(tables)
+      expect(perInvoice.carries).toEqual([expect.objectContaining({ side: 'supplier', totalOwn: -500, outstandingOwn: -500 })])
+    })
+
     it('still carries a supplier invoice below zero that is open, and not one that was settled', async () => {
       const belowZero = {
         status: 'registered', subtotal: -400, vat_amount: -100, total: -500, remaining_amount: -500,
@@ -2409,6 +2422,45 @@ describe('assessKontantmetodCutoff', () => {
         { side: 'customer', invoiceId: 'inv-2', reference: 'F-2', reason: expect.stringMatching(/raderna/) },
       ])
       expect(result.complete).toBe(false)
+    })
+
+    // Rows that are not the invoice: the carry would book another skuld on
+    // 2440 than the one the payment clears next year.
+    it('names a supplier invoice whose rows are not its amount or are on the other side, and carries one within the rounding', async () => {
+      const off = await assess(withSupplier({ total: 501.01, remaining_amount: 501.01 }))
+      expect(planned(off)).toEqual(['inv-1', 'si-1'])
+      expect(off.collection.uncarriable).toEqual([
+        { side: 'supplier', invoiceId: 'si-2', reference: 'L-2', reason: expect.stringMatching(/raderna/) },
+      ])
+
+      // A 500 kr skuld by its header, a 500 kr claim by its rows.
+      const turned = await assess(withSupplier({
+        items: [supplierItem({ unit_price: -400, line_total: -400, vat_amount: -100 })],
+      }))
+      expect(planned(turned)).toEqual(['inv-1', 'si-1'])
+      expect(turned.collection.uncarriable.map((i) => i.reference)).toEqual(['L-2'])
+
+      // 60 öre: inside what the registration takes as rounding.
+      const rounded = await assess(withSupplier({ total: 500.6, remaining_amount: 500.6 }))
+      expect(planned(rounded)).toEqual(['inv-1', 'si-1', 'si-2'])
+      expect(rounded.collection.uncarriable).toEqual([])
+    })
+
+    // Moved to a cost account, a skuld leg would cancel the cost: the
+    // reason says to remove it, and to move only a row that is all there is.
+    it('says to move a row on 244x that is the only one, and to remove one beside the cost', async () => {
+      const only = await assess(withSupplier({
+        subtotal: 500, vat_amount: 0,
+        items: [supplierItem({ account_number: '2440', line_total: 500, vat_rate: 0, vat_amount: 0 })],
+      }))
+      expect(only.collection.uncarriable[0]!.reason).toBe('raden ligger på skuldkontot 2440 i stället för på ett kostnadskonto')
+      const beside = await assess(withSupplier({
+        items: [
+          supplierItem({ line_total: 400, vat_amount: 100 }),
+          supplierItem({ id: 'si-item-2', sort_order: 1, account_number: '2440', line_total: -500, vat_rate: 0, vat_amount: 0 }),
+        ],
+      }))
+      expect(beside.collection.uncarriable[0]!.reason).toBe('en rad på skuldkontot 2440 är fakturans egen skuld, inte en kostnad, och ska tas bort')
     })
 
     it('names an open foreign invoice with no rate, on either side', async () => {
