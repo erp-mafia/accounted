@@ -700,6 +700,16 @@ export interface K2MappingOptions {
    * preflight's ACC-2099).
    */
   currentYearOpen?: boolean
+  /**
+   * The comparison year's figures the user stated for its posts, by K2
+   * concept, in whole kronor and in the concept's own orientation (cost posts
+   * positive): the column then prints these instead of the books for those
+   * posts, and every sum is computed from them
+   * (lib/bokslut/arsredovisning/comparison-figures.ts). Ignored without a
+   * comparison year. The books' checks of the comparison year are not made
+   * on a stated column: completeness checks what it prints.
+   */
+  statedPrevious?: Readonly<Record<string, number>>
 }
 
 /**
@@ -834,6 +844,11 @@ export interface K2MappingResult {
    * closed into equity yet. Absent otherwise.
    */
   currentYearDerived?: { result: number; carriedIn: number }
+  /**
+   * With `statedPrevious`: the posts whose comparison figure is the stated
+   * one, not the books'. Absent when nothing is stated.
+   */
+  previousStated?: string[]
 }
 
 function netBalance(row: TrialBalanceRowLike, orientation: 'debit' | 'credit'): number {
@@ -1192,6 +1207,19 @@ export function mapTrialBalancesToK2(
   }
   if (smoothedAny) totals = computeTotals(rr, br)
 
+  const statedPrevious = previous ? statedPreviousOf(options.statedPrevious, K2_RR_MAPPINGS, brMappings) : []
+  // The comparison figures the user stated replace the books' for their
+  // posts, after the books' rounding: they are whole kronor as printed in
+  // last year's årsredovisning, and every sum is computed from them.
+  if (statedPrevious.length > 0) {
+    const stated = options.statedPrevious ?? {}
+    for (const concept of statedPrevious) {
+      const amounts = concept in rr ? rr : br
+      amounts[concept] = { ...amounts[concept], previous: stated[concept] }
+    }
+    totals = computeTotals(rr, br)
+  }
+
   // Internal consistency: the RR result must equal BR 2099 (årets resultat)
   // EXACTLY: if the year-end closing hasn't booked the result yet, warn
   // (the BR will not balance against RR otherwise). Rounding residuals were
@@ -1212,8 +1240,12 @@ export function mapTrialBalancesToK2(
   // never closed has been derived above and passes them; what is left is a
   // difference the books do not explain, and a comparison figure is never
   // adjusted on a guess: the figures stay as booked and the reader is told.
-  warnings.push(...unclosedYearNotices)
-  if (previous) {
+  // A stated column is checked by completeness on what it prints
+  // (comparison-figures.ts), so these two checks of the books are not made on
+  // it. The posts left unstated still print the books, so what is said about
+  // the books stays, unless it is about the result and the result is stated.
+  if (!statedPrevious.includes(ARETS_RESULTAT_EGET_KAPITAL)) warnings.push(...unclosedYearNotices)
+  if (previous && statedPrevious.length === 0) {
     if (totals.aretsResultat.previous !== brResult.previous) {
       warnings.push(
         `Jämförelseårets resultat enligt resultaträkningen (${totals.aretsResultat.previous ?? 0} kr) stämmer inte med konto ${resultAccount} (${brResult.previous ?? 0} kr), och skillnaden kan inte förklaras av ett år som aldrig avslutades. Jämförelsetalen visas som de är bokförda: stäm av dem mot föregående års fastställda årsredovisning.`,
@@ -1234,7 +1266,24 @@ export function mapTrialBalancesToK2(
     warnings,
     unmappedAccounts,
     ...(currentYearDerived ? { currentYearDerived } : {}),
+    ...(statedPrevious.length > 0 ? { previousStated: statedPrevious } : {}),
   }
+}
+
+/**
+ * The concepts of `stated` that are posts of these tables, in table order:
+ * a concept the tables do not have (another legal form's equity post) is
+ * not a post of this report and is left out.
+ */
+function statedPreviousOf(
+  stated: Readonly<Record<string, number>> | undefined,
+  rrMappings: PostMapping[],
+  brMappings: PostMapping[],
+): string[] {
+  if (!stated) return []
+  return [...rrMappings, ...brMappings]
+    .map((mapping) => mapping.concept)
+    .filter((concept, index, all) => Number.isFinite(stated[concept]) && all.indexOf(concept) === index)
 }
 
 function adjustConcept(

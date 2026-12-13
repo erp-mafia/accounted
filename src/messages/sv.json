@@ -17029,6 +17029,24 @@
         "saves_itself": "Sparas direkt"
       }
     },
+    "comparison_figures": {
+      "title": "Jämförelsetal för {year}",
+      "open": "Ange jämförelsetal",
+      "close": "Dölj",
+      "lead": "Jämförelsetalen hämtas ur bokföringen för {year}. Stämmer den inte med den fastställda årsredovisningen för {year}, till exempel för att bokföringen ändrades efter att årsredovisningen fastställdes, anger du beloppen här så som de står i den. Summorna räknas fram.",
+      "hint": "Töm ett fält så visas bokföringens belopp igen.",
+      "stated_count": "{count, plural, one {# post är angiven i stället för bokföringen. Stäm av den} other {# poster är angivna i stället för bokföringen. Stäm av dem}} mot den fastställda årsredovisningen.",
+      "books": "Bokföringen: {amount}",
+      "invalid": "Ange ett belopp i hela kronor.",
+      "show_all": "Visa alla poster",
+      "show_fewer": "Visa bara poster med belopp",
+      "reset_all": "Visa bokföringens belopp för alla poster",
+      "reset_confirm": "{count, plural, one {Det angivna beloppet tas bort} other {De # angivna beloppen tas bort}}.",
+      "reset_yes": "Ta bort",
+      "reset_cancel": "Avbryt",
+      "year_open": "Räkenskapsåret {year} är inte avslutat. Rätta bokföringen för det året i stället, så hämtas jämförelsetalen därifrån.",
+      "save_failed": "Jämförelsetalet kunde inte sparas"
+    },
     "tax": {
       "lead": "Skatten räknades fram och bokfördes i bokslutet. Samma siffror fyller i inkomstdeklarationen, som du lämnar på sidan Inkomstdeklaration.",
       "figure_booked": "Skatt på årets resultat",

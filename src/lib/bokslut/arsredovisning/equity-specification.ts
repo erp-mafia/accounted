@@ -1015,6 +1015,15 @@ export interface BuildEquitySpecificationInput {
    * file (previous.balanceFile) and ignored otherwise.
    */
   previousYearMovements?: PreviousYearEquityMovements
+  /**
+   * K2: the balance sheet's comparison column is the one the person stated,
+   * not the books' (comparison-figures.ts). `previous` is then null, as no
+   * books year stands behind the column, and the year still opens on it.
+   * `books` is the comparison column as the books give it: what the stated
+   * column differs from it by is told apart from what the books themselves
+   * move into this year's opening (presentEquitySpecificationYear).
+   */
+  comparisonStated?: { books: EquityBalanceSheet['br'] }
 }
 
 /** How a year read from an SIE balance file is presented (K3 only). */
@@ -1030,6 +1039,86 @@ interface PresentedBalanceFile {
  * year's result is the balance sheet's.
  */
 const kr = roundWhole
+
+/** A post of the year being presented, before its rounding is tied (presentEquitySpecificationYear). */
+interface PresentingRow {
+  post: EquityPostDefinition
+  opening: number
+  booksOpening: number
+  /** The books' opening to the öre: a gap can be rounding only where it has öre. */
+  exactOpening: number
+  movements: Partial<Record<EquityMovementKind, number>>
+}
+
+/**
+ * K2, a comparison column stated as last year's adopted report printed it
+ * (comparison-figures.ts): the year opens on it, while the books open on what
+ * they hold. Prints what that part of each post's opening gap is and takes it
+ * out of `gaps`, so what is left is read as for any other year: the books'
+ * own disposition written into the opening, rounding, or a gap to warn of.
+ *
+ * - The correction of an earlier year's error, made in this year's opening
+ *   balance and shown as its own row (BFNAR 2016:10 punkt 2.12 with its
+ *   comment), post by post. Årets resultat and balanserat resultat are read
+ *   together, as the disposition moves between them, and their correction is
+ *   on balanserat resultat. Where the books open on their own comparison
+ *   column (within rounding, a krona per post), it is exactly what the
+ *   stated column differs from that column by, a whole krona included.
+ *   Otherwise it is what the books' opening differs from the stated column
+ *   by (a comparison year without books, an opening entered by hand), none
+ *   where that is only rounding: within a krona per post, with öre to round.
+ * - The disposition is of the result the column states, as the stämma
+ *   decided on that report: a disposition booked in the year takes what the
+ *   stated result differs from the books' opening by, so a part of the
+ *   result paid out straight from it (a dividend) stays its own row, and one
+ *   written into the opening takes Årets resultat's gap.
+ */
+function presentStatedOpening(
+  rows: PresentingRow[],
+  gaps: Map<string, number>,
+  statedOf: (concept: string) => number | null,
+  booksOf: (concept: string) => number | null,
+): void {
+  const sum = (amounts: number[]) => amounts.reduce((a, b) => a + b, 0)
+  const print = (concept: string, kind: EquityMovementKind, amount: number) => {
+    const row = rows.find((r) => r.post.concept === concept)
+    if (!row || amount === 0) return
+    row.movements[kind] = kr((row.movements[kind] ?? 0) + amount)
+    if (row.movements[kind] === 0) delete row.movements[kind]
+    gaps.set(concept, (gaps.get(concept) ?? 0) - amount)
+  }
+  const statedDifference = (concept: string) => (booksOf(concept) ?? 0) - (statedOf(concept) ?? 0)
+  const concepts = rows.map((row) => row.post.concept)
+  const pairs = (concept: string) => concept === RESULT_CONCEPT || concept === RETAINED_CONCEPT
+  const groups: string[][] = [concepts.filter(pairs), ...concepts.filter((concept) => !pairs(concept)).map((concept) => [concept])]
+  for (const group of groups) {
+    const gap = sum(group.map((concept) => gaps.get(concept) ?? 0))
+    const stated = sum(group.map(statedDifference))
+    const rounding = rows.some((row) => group.includes(row.post.concept) && hasOre(row.exactOpening))
+    const correction =
+      Math.abs(gap - stated) <= group.length && Math.abs(gap - stated) <= Math.abs(gap)
+        ? stated
+        : rounding && Math.abs(gap) <= group.length
+          ? 0
+          : gap
+    print(group.includes(RETAINED_CONCEPT) ? RETAINED_CONCEPT : group[0], 'rattelse_av_fel', correction)
+  }
+
+  const result = rows.find((row) => row.post.concept === RESULT_CONCEPT)
+  if (!result) return
+  const booked = result.movements.resultatdisposition
+  const disposition =
+    booked !== undefined
+      ? statedDifference(RESULT_CONCEPT) !== 0
+        ? gaps.get(RESULT_CONCEPT) ?? 0
+        : 0
+      : // Moved on in the opening, or no result to move: the gap is the disposition.
+        Math.abs(result.booksOpening) <= 1 || Math.abs(gaps.get(RESULT_CONCEPT) ?? 0) > rows.length
+        ? gaps.get(RESULT_CONCEPT) ?? 0
+        : 0
+  print(RESULT_CONCEPT, 'resultatdisposition', disposition)
+  print(RETAINED_CONCEPT, 'resultatdisposition', -disposition)
+}
 
 /**
  * The exact (öre) year as the årsredovisning prints it, in whole kronor: each
@@ -1061,6 +1150,7 @@ function presentEquitySpecificationYear(
   openingOf: ((concept: string) => number | null) | null,
   warnings: string[],
   balanceFile?: PresentedBalanceFile,
+  comparisonBooksOf: ((concept: string) => number | null) | null = null,
 ): EquitySpecificationYear {
   const rows = posts.map((post) => {
     const exactPost = exact.posts.find((p) => p.concept === post.concept)
@@ -1072,7 +1162,15 @@ function presentEquitySpecificationYear(
       const rounded = kr(amount)
       if (rounded !== 0) movements[kind] = rounded
     }
-    return { post, closing, opening, booksOpening, movements, exactMovements: exactPost?.movements ?? {} }
+    return {
+      post,
+      closing,
+      opening,
+      booksOpening,
+      exactOpening: exactPost?.opening ?? 0,
+      movements,
+      exactMovements: exactPost?.movements ?? {},
+    }
   })
 
   // The year's ingående balans may already carry last year's result moved
@@ -1083,6 +1181,8 @@ function presentEquitySpecificationYear(
   // is left to the warning below.
   if (openingOf) {
     const gaps = new Map(rows.map((row) => [row.post.concept, row.booksOpening - row.opening]))
+    const retained = rows.find((row) => row.post.concept === RETAINED_CONCEPT)
+    if (comparisonBooksOf && retained) presentStatedOpening(rows, gaps, openingOf, comparisonBooksOf)
     const gapTotal = [...gaps.values()].reduce((a, b) => a + b, 0)
     const material = [...gaps.values()].some((gap) => Math.abs(gap) > posts.length)
     if (material && Math.abs(gapTotal) <= posts.length) {
@@ -1259,6 +1359,9 @@ export function buildEquitySpecification(input: BuildEquitySpecificationInput): 
   const overrides = input.overrides ?? {}
   const { balanceSheet } = input
   const hasPreviousColumn = input.previous !== null && balanceSheet.totals.egetKapital.previous !== null
+  // The year opens on the comparison column, stated or the books'.
+  const opensOnComparison =
+    balanceSheet.totals.egetKapital.previous !== null && (input.previous !== null || input.comparisonStated !== undefined)
   const presentedClosing = (field: 'current' | 'previous'): Record<string, number> =>
     Object.fromEntries(
       input.posts.flatMap((post) => {
@@ -1310,8 +1413,15 @@ export function buildEquitySpecification(input: BuildEquitySpecificationInput): 
     exactCurrent,
     input.posts,
     brValue('current'),
-    hasPreviousColumn ? brValue('previous') : null,
+    opensOnComparison ? brValue('previous') : null,
     warnings,
+    undefined,
+    input.comparisonStated
+      ? (concept) => {
+          const value = input.comparisonStated?.books[concept]?.previous
+          return value === null || value === undefined ? null : kr(value)
+        }
+      : null,
   )
   const present = new Set<EquityMovementKind>()
   for (const year of [current, previous]) {
@@ -1680,6 +1790,7 @@ export async function loadEquitySpecification(
     rowLabels?: EquitySpecification['row_labels']
     comment?: string | null
     previousYearMovements?: PreviousYearEquityMovements
+    comparisonStated?: BuildEquitySpecificationInput['comparisonStated']
   },
 ): Promise<EquitySpecification> {
   const accounts = equityAccountNumbers(input.posts)
@@ -1729,5 +1840,6 @@ export async function loadEquitySpecification(
     rowLabels: input.rowLabels,
     comment: input.comment,
     previousYearMovements: input.previousYearMovements,
+    ...(input.comparisonStated ? { comparisonStated: input.comparisonStated } : {}),
   })
 }

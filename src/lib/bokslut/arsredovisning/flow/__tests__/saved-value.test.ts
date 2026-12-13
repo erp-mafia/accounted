@@ -63,6 +63,11 @@ describe('fieldCommit', () => {
     expect(fieldCommit(50_000, 150_000, { value: 150_000 })).toBe('send')
   })
 
+  it('sends the stored value typed back while a save of another is on its way, on a page that shows only what is stored', () => {
+    // The one-page view's comparison figures: 200 is on its way, the page still shows 100, and 100 is typed back.
+    expect(fieldCommit(100, 100, { value: 200 })).toBe('send')
+  })
+
   it('sends a refused value again, though it reads as stored while another save of the year keeps it on the page', () => {
     // The dividend was refused while the text's save was still out: the page shows the dividend as sent.
     expect(fieldCommit(150_000, 150_000, null, true)).toBe('send')
