@@ -9345,10 +9345,30 @@ const SALARY: Record<string, StructuredErrorEntry> = {
       tool: 'gnubok_get_employee',
     },
   },
+  // The tax tables come from Skatteverket's open data at every calculation
+  // (lib/salary/tax-tables.ts), never from an import by the user. This is the
+  // outage: the tables exist and could not be read.
   SALARY_RUN_TAX_TABLE_MISSING: {
-    httpStatus: 400,
-    message_sv: 'Skattetabellen saknas för perioden. Importera skattetabellen först.',
-    message_en: 'Tax table is missing for the period.',
+    httpStatus: 503,
+    message_sv: 'Skattetabellerna gick inte att hämta från Skatteverket just nu. Försök igen om en stund.',
+    message_en: 'The tax tables could not be fetched from Skatteverket right now. Try again in a while.',
+    retryable: true,
+  },
+  // Skatteverket answered and has no tables for the payment year: they come in
+  // December of the year before (lib/salary/rates-calendar.ts), so a run paid
+  // in January can be prepared before they are out. The calculation works by
+  // itself from the day they are.
+  SALARY_RUN_TAX_TABLE_NOT_PUBLISHED: {
+    httpStatus: 409,
+    message_sv:
+      'Lönen går inte att beräkna än. Skatteverket har inte publicerat skattetabellerna för året då lönen betalas ut. De brukar komma i december, och då fungerar beräkningen direkt. Flytta inte utbetalningsdagen för att komma runt det.',
+    message_en:
+      'The pay cannot be calculated yet. Skatteverket has not published the tax tables for the year the pay is paid out. They usually come in December, and the calculation works as soon as they do. Do not move the payment date to get around it.',
+    remediation: {
+      description:
+        'Skatteverket publishes a year\'s tax tables in December of the year before. Nothing in the input is wrong: do not move the payment date to get around it. Calculate again once the tables are out; nothing needs to be imported.',
+    },
+    retryable: false,
   },
   // salary_payroll_config has no row for the year (lib/salary/payroll-config.ts,
   // PayrollConfigMissingError). The year's figures ship as a migration once they
