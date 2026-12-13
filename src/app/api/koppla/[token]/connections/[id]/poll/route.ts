@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
-import { typedPersonalNumber, withInviteToken } from '@/lib/bank-feed/invite-route'
+import { consumeInviteOnceSaved, typedPersonalNumber, withInviteToken } from '@/lib/bank-feed/invite-route'
 import { pollBankFeedConsent } from '@/lib/bank-feed/service'
 import { isUuid } from '@/lib/invariants/uuid'
 import { sessionFailureResponse } from '@/lib/operations/session'
@@ -29,9 +29,11 @@ async function readOptionalBody(request: Request): Promise<z.infer<typeof PollSc
  * one difference: the typed personnummer is required. The context acts as the
  * sender, and the party never looks their number up here, so without a typed
  * one the poll would name nobody: 400 BANK_CONSENT_PERSONAL_NUMBER_REQUIRED
- * instead. The poll has a budget of its own in the token limiter.
+ * instead. The poll has a budget of its own in the token limiter. A poll
+ * that finds the connection active consumes the link: for Svea it is the poll
+ * that saves the choice made before the second consent.
  */
-export const POST = withInviteToken<{ token: string; id: string }>('bank_feed.poll', { stage: 'follow_up', limiter: 'poll' }, async (request, { op, log, requestId, signer, signerRequired }, { id }) => {
+export const POST = withInviteToken<{ token: string; id: string }>('bank_feed.poll', { stage: 'follow_up', limiter: 'poll' }, async (request, { invite, service, op, log, requestId, signer, signerRequired }, { id }) => {
   if (!isUuid(id)) return sessionFailureResponse({ ok: false, code: 'NOT_FOUND' }, log, requestId)
   const body = await readOptionalBody(request)
   const personalNumber = typedPersonalNumber(body.personal_number)
@@ -39,5 +41,6 @@ export const POST = withInviteToken<{ token: string; id: string }>('bank_feed.po
   const outcome = await pollBankFeedConsent(op, { connectionId: id, signer: signer(personalNumber, body.psu_authoriser_id) })
   if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
   if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
+  if (outcome.data.status === 'active') await consumeInviteOnceSaved({ invite, service, log }, id)
   return NextResponse.json({ data: outcome.data })
 })

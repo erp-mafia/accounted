@@ -19,7 +19,7 @@ import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structure
 import { createLogger, type Logger } from '@/lib/logger'
 import type { OperationContext } from '@/lib/operations/types'
 import { signerFromRequest } from '@/lib/payments/orders/request-signer'
-import { CONSUMED_INVITE_GRACE_MS, isValidInviteTokenFormat, resolveInviteToken, type BankConnectInviteRow } from './invites'
+import { CONSUMED_INVITE_GRACE_MS, consumeInvite, isValidInviteTokenFormat, resolveInviteToken, type BankConnectInviteRow } from './invites'
 import type { BankFeedSignerInput } from './party'
 
 // 60 requests per token per 10 minutes for everything a sitting does by hand
@@ -54,6 +54,23 @@ export interface InviteRouteContext {
 export function typedPersonalNumber(value: string | null | undefined): string | null {
   const trimmed = (value ?? '').trim()
   return trimmed.length > 0 ? trimmed : null
+}
+
+/**
+ * The account choice is saved: the link has done its work and names the
+ * connection it made. Called by the route that saved it, the select for most
+ * banks and the poll for Svea's second consent; until then the link stays
+ * open for a new choice and for a return from the bank's page. Best effort:
+ * the choice stands either way, and a link that stays open a little longer
+ * is the lesser harm. A link already consumed is left as it is.
+ */
+export async function consumeInviteOnceSaved(ctx: Pick<InviteRouteContext, 'invite' | 'service' | 'log'>, connectionId: string): Promise<void> {
+  if (ctx.invite.consumed_at) return
+  try {
+    await consumeInvite(ctx.service, ctx.invite.id, connectionId)
+  } catch (error) {
+    ctx.log.warn('signatory link not marked consumed', { message: error instanceof Error ? error.message : String(error) })
+  }
 }
 
 export interface InviteRouteOptions {
