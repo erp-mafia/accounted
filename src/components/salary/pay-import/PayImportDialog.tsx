@@ -21,7 +21,7 @@ import { StatusGlyph } from '@/components/ui/status-glyph'
 import { TOTAL_TD_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { roundOre } from '@/lib/money'
+import { parseAmountInput, roundOre } from '@/lib/money'
 import { useEmployees } from '@/lib/reference-data/hooks'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
 import type { SalaryPayType } from '@/types'
@@ -486,8 +486,7 @@ function NewPayType({
   const commit = (patch: Partial<typeof draft>) => {
     const next = { ...draft, ...patch }
     setDraft(next)
-    const price = next.price.trim() === '' ? null : Number(next.price.replace(',', '.'))
-    onChange({ code: next.code.trim(), name: next.name.trim(), item_type: next.item_type, default_unit_price: Number.isFinite(price) ? price : null })
+    onChange({ code: next.code.trim(), name: next.name.trim(), item_type: next.item_type, default_unit_price: parseAmountInput(next.price) })
   }
   return (
     <div className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-2 gap-y-2 [&>*]:min-w-0">
