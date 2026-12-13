@@ -79,6 +79,8 @@ These tools are search-only: stage them through \`gnubok_stage_tool\` (reads thr
 
 Each of these stages a pending operation. Get them approved before calculating, or the calculation will not see them.
 
+After calculating, read \`gnubok_get_run_review({ salary_run_id })\` (search-only read, via \`gnubok_call_tool\` when not listed) before you propose approval: per employee the change since last month and its reasons, and the warnings. Tell the user in two or three sentences what changed and why, and name every warning (a blocking one must be fixed first). Never mark payslips checked: that mark is the person's.
+
 ### Step 3: Questions before calculating
 
 Confirm in one short message: the employees on the run (and anyone expected but missing), each owner or variable salary, the absence registered, benefits and extra lines in place, and the payment date. Calculate only when the user says it is complete.

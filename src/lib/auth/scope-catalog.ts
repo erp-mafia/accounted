@@ -614,6 +614,8 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_reconcile_vacation_liability: 'payroll:write',
   // The month's payroll as a checklist (lib/operations/salary-cycle.ts).
   gnubok_get_payroll_cycle: 'payroll:read',
+  // A run as it is checked before approval (lib/operations/salary-run-review.ts).
+  gnubok_get_run_review: 'payroll:read',
   gnubok_delete_employee_recurring_line: 'payroll:write',
   gnubok_delete_employee: 'payroll:write',
   gnubok_preview_supplier_payment_batch: 'suppliers:read',

@@ -941,6 +941,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'PATCH /api/salary/runs/:id/employees/:employeeId': covered([`PATCH ${V}/salary-runs/:id/employees/:employeeId`, 'gnubok_set_run_salary', 'gnubok_set_payslip_adjustment']),
   'DELETE /api/salary/runs/:id/employees/:employeeId': covered([`DELETE ${V}/salary-runs/:id/employees/:employeeId`, 'gnubok_remove_salary_run_employee']),
   'POST /api/salary/runs/:id/employees/:employeeId/expense-claims': covered([`POST ${V}/salary-runs/:id/employees/:employeeId/expense-claims`, 'gnubok_attach_salary_expense_claims']),
+  'POST /api/salary/runs/:id/employees/:employeeId/check': uiOnly("a person's own mark that they checked a payslip before approval; it never blocks, and an agent reads the run's review (gnubok_get_run_review) instead"),
   'POST /api/salary/runs/:id/lines': covered([`POST ${V}/salary-runs/:id/employees/:employeeId/lines`, 'gnubok_add_payslip_line']),
   'PATCH /api/salary/runs/:id/lines/:lineId': covered([`PATCH ${V}/salary-runs/:id/lines/:lineId`, 'gnubok_update_payslip_line']),
   'DELETE /api/salary/runs/:id/lines/:lineId': covered([`DELETE ${V}/salary-runs/:id/lines/:lineId`, 'gnubok_delete_payslip_line']),

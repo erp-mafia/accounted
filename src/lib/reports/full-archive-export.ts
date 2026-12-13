@@ -1390,6 +1390,7 @@ export const MASTER_DATA_DUMP_TABLES: MasterDataTableSpec[] = [
   // underlag behind the payslip lines whose source_pay_input_id names them.
   { name: 'salary_pay_inputs', file: 'salary_pay_inputs.json', orderBy: 'created_at' },
   { name: 'salary_pay_code_maps', file: 'salary_pay_code_maps.json', orderBy: 'created_at' },
+  { name: 'salary_payslip_checks', file: 'salary_payslip_checks.json', orderBy: 'checked_at' },
   { name: 'agi_declarations', file: 'agi_declarations.json', orderBy: 'created_at' },
   // Every AGI kvittens as received, an original's beside its correction's:
   // the filing receipts, kept as received (BFL 7 kap. 1 §).

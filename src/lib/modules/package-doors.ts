@@ -660,6 +660,8 @@ const PAYROLL: PackageDoors = {
     'DELETE /api/salary/runs/:id/employees/:employeeId',
     'PATCH /api/salary/runs/:id/employees/:employeeId',
     'POST /api/salary/runs/:id/employees/:employeeId/expense-claims',
+    // A person's mark that they checked a payslip before approval (lib/salary/run-review.ts).
+    'POST /api/salary/runs/:id/employees/:employeeId/check',
     'POST /api/salary/runs/:id/lines',
     'DELETE /api/salary/runs/:id/lines/:lineId',
     'PATCH /api/salary/runs/:id/lines/:lineId',
