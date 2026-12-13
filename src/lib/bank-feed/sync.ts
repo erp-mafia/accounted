@@ -125,7 +125,7 @@ export interface BankFeedAccountSyncResult {
   requestedFromDate: string
   effectiveFromDate?: string
   historyNarrowed: boolean
-  /** The service hit its page cap before the bank ran out of pages: the window is incomplete. */
+  /** The service stopped before the bank was done (its page cap, or a paging loop on rows already read): the window is incomplete. */
   truncated: boolean
   /** What the account details said about the bank's enrichment; null when the bank or an older service reports nothing. */
   enrichment: { lastEnrichedAt: string | null; windowEnriched: boolean } | null

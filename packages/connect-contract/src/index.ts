@@ -88,12 +88,12 @@ import { z } from 'zod'
  * the booked balance) came without a new version as well (2026-12-11), for
  * the same reason.
  *
- * The bank sync's `truncated` and `pagingLoop` took one more reason without a
- * new version (2026-12-13): a page under a continuation key the bank had not
- * given before, whose rows had all been read already, ends the read, and the
- * service reports it as both. No shape changed, and an installation that
- * reads only `truncated` keeps such a window incomplete, as after the page
- * cap.
+ * The bank sync's `pagingLoop` and `truncated` took one more reason each
+ * without a new version (2026-12-13): pages under new continuation keys that
+ * hold only rows already read end the read as a paging loop, and a paging
+ * loop whose last page held only rows already read is reported `truncated`
+ * too. No shape changed, and an installation that reads only `truncated`
+ * keeps such a window incomplete, as after the page cap.
  */
 
 export const CONTRACT_VERSION = '2026-11-30'
@@ -458,16 +458,17 @@ export const bankSyncResponseSchema = z.object({
   // Added 2026-10-12 with the AIS family (syncTransactions); the Enable
   // Banking sync leaves them out.
   /**
-   * The read stopped while the bank still offered a page under a key it had
-   * not given before: the window is incomplete. Either the page cap was
-   * reached (ask again with a later date_from), or a page held only rows
-   * already read (`pagingLoop` too).
+   * The read stopped before the bank said it was done: the window is
+   * incomplete. Either the page cap was reached (ask again with a later
+   * date_from), or the bank's paging went round on a page that held only
+   * rows already read (`pagingLoop` too).
    */
   truncated: z.boolean().optional(),
   /**
    * The bank's paging went round and the read stopped there: it handed back
-   * a continuation key it had already given, or a page whose rows had all
-   * been read already (then `truncated` too: the bank never said it was done).
+   * a continuation key it had already given, or pages under new keys that
+   * held only rows already read. With `truncated` when the last page held
+   * only rows already read.
    */
   pagingLoop: z.boolean().optional(),
   /** Rows dropped as exact repeats of a row already read (same id, booking date and amount). */
