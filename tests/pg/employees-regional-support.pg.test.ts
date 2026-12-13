@@ -43,12 +43,11 @@ describe('employees.regional_support', () => {
   it('carries over the answer of a company that has the setting on, and no other', async () => {
     const on = await seedEmployee()
     const off = await seedEmployee()
-    for (const [companyId, enabled] of [[on.companyId, true], [off.companyId, false]] as const) {
-      const { rowCount } = await getPool().query(
-        'UPDATE public.company_settings SET salary_regional_support = $2 WHERE company_id = $1',
-        [companyId, enabled],
+    for (const [{ userId, companyId }, enabled] of [[on, true], [off, false]] as const) {
+      await getPool().query(
+        'INSERT INTO public.company_settings (user_id, company_id, salary_regional_support) VALUES ($1, $2, $3)',
+        [userId, companyId, enabled],
       )
-      expect(rowCount).toBe(1)
     }
 
     const carryOver = readFileSync(MIGRATION, 'utf8').match(/^UPDATE public\.employees[\s\S]*?;/m)
