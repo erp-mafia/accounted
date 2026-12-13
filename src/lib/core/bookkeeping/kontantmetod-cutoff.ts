@@ -1485,21 +1485,28 @@ export function buildKontantmetodCarryPlan(
   entityType: EntityType,
 ): KontantmetodCarryPlan {
   // The carry writes the skuld itself: a row on it books it twice, and no
-  // cost. When every row is on 244x, the cost was keyed onto the skuld
-  // account and moving the row puts it right. Beside other rows it is the
-  // invoice's own skuld, copied in from the source voucher (#3181): moved, it
-  // would cancel the cost, so it has to be removed.
-  const onPayable = doc.side === 'supplier'
-    ? doc.items.filter((item) => item.account_number?.startsWith(CARRY_ANCHOR_PREFIX.supplier))
-    : []
-  if (onPayable.length > 0) {
-    const account = onPayable[0]!.account_number
-    throw new UncarriableInvoiceError(
-      doc.reference,
-      onPayable.length === doc.items.length
-        ? `raden ligger på skuldkontot ${account} i stället för på ett kostnadskonto`
-        : `en rad på skuldkontot ${account} är fakturans egen skuld, inte en kostnad, och ska tas bort`,
-    )
+  // cost. When the other rows add up to the invoice to the öre (the test the
+  // #3181 repair uses), the row is the invoice's own skuld, copied in from the
+  // source voucher: moved, it would cancel the cost, so it has to be removed.
+  // Otherwise the cost was keyed onto the skuld account, and moving the row
+  // puts it right.
+  if (doc.side === 'supplier') {
+    const isPayable = (item: SupplierInvoiceItem) => item.account_number?.startsWith(CARRY_ANCHOR_PREFIX.supplier)
+    const onPayable = doc.items.filter(isPayable)
+    if (onPayable.length > 0) {
+      const others = doc.items.filter((item) => !isPayable(item))
+      const othersTotal = roundOre(
+        others.reduce((sum, item) => sum + Number(item.line_total ?? 0) + Number(item.vat_amount ?? 0), 0),
+      )
+      const skuldLeg = others.length > 0 && Math.abs(roundOre(Math.abs(othersTotal) - Math.abs(doc.totalOwn))) < ORE_TOLERANCE
+      const account = onPayable[0]!.account_number
+      throw new UncarriableInvoiceError(
+        doc.reference,
+        skuldLeg
+          ? `en rad på skuldkontot ${account} är fakturans egen skuld, inte en kostnad, och ska tas bort`
+          : `raden ligger på skuldkontot ${account} i stället för på ett kostnadskonto`,
+      )
+    }
   }
   let built: KontantmetodCarryLines
   try {

@@ -2448,7 +2448,7 @@ describe('assessKontantmetodCutoff', () => {
 
     // Moved to a cost account, a skuld leg would cancel the cost: the
     // reason says to remove it, and to move only a row that is all there is.
-    it('says to move a row on 244x that is the only one, and to remove one beside the cost', async () => {
+    it('says to remove a row on 244x when the other rows are the invoice, and to move it otherwise', async () => {
       const only = await assess(withSupplier({
         subtotal: 500, vat_amount: 0,
         items: [supplierItem({ account_number: '2440', line_total: 500, vat_rate: 0, vat_amount: 0 })],
@@ -2461,6 +2461,15 @@ describe('assessKontantmetodCutoff', () => {
         ],
       }))
       expect(beside.collection.uncarriable[0]!.reason).toBe('en rad på skuldkontot 2440 är fakturans egen skuld, inte en kostnad, och ska tas bort')
+      // Part of the cost keyed onto 2440: the rest does not add up, so it is moved.
+      const split = await assess(withSupplier({
+        subtotal: 1000, vat_amount: 0, total: 1000, remaining_amount: 1000,
+        items: [
+          supplierItem({ line_total: 600, unit_price: 600, vat_rate: 0, vat_amount: 0 }),
+          supplierItem({ id: 'si-item-2', sort_order: 1, account_number: '2440', line_total: 400, unit_price: 400, vat_rate: 0, vat_amount: 0 }),
+        ],
+      }))
+      expect(split.collection.uncarriable[0]!.reason).toBe('raden ligger på skuldkontot 2440 i stället för på ett kostnadskonto')
     })
 
     it('names an open foreign invoice with no rate, on either side', async () => {

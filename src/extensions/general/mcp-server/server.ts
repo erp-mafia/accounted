@@ -26915,7 +26915,7 @@ export const tools: McpTool[] = [
             'KONTANTMETOD_CUTOFF_INVOICE_NOT_CARRIABLE',
             `${collection.uncarriable.length} invoice(s) unpaid at the year end cannot be carried as they stand: ` +
               `${collection.uncarriable.slice(0, 10).map((u) => `${u.reference} (${u.reason})`).join(', ')}. Nothing was staged. ` +
-              'Correct each invoice as its reason says, then stage again: a supplier invoice whose only row sits on 244x gets its cost account (gnubok_update_supplier_invoice_item_account); a 244x row beside other rows is the invoice\'s own skuld and has to be removed, which support does; a foreign invoice needs its exchange rate; rows that do not add up to the invoice need correcting.',
+              'Correct each invoice as its reason says, then stage again: a 244x row that holds the cost is moved to its cost account (gnubok_update_supplier_invoice_item_account); a 244x row beside rows that already add up to the invoice is its own skuld and has to be removed, which support does; a foreign invoice needs its exchange rate; rows that do not add up to the invoice need correcting.',
           )
         }
         const legacyRefs = collection.legacyCovered.map((c) => c.reference)
