@@ -45,6 +45,20 @@ export function hoursFromCalendarOf(calculationParams: unknown): Map<string, num
   )
 }
 
+/**
+ * The run's calculation_params without its record of one payslip's calendar
+ * sum, or null when the record names none for it. For a total written while
+ * the payslip row cannot yet say where its hours came from (run-employees.ts):
+ * the record is then all that would call the total the calendar's.
+ */
+export function withoutCalendarSum(calculationParams: unknown, rowId: string): Record<string, unknown> | null {
+  if (!hoursFromCalendarOf(calculationParams)?.has(rowId)) return null
+  const params = calculationParams as Record<string, unknown>
+  const sums = { ...(params[HOURS_FROM_CALENDAR_PARAM] as Record<string, unknown>) }
+  delete sums[rowId]
+  return { ...params, [HOURS_FROM_CALENDAR_PARAM]: sums }
+}
+
 /** A payslip as these rules read it. */
 interface HoursRow {
   id: string

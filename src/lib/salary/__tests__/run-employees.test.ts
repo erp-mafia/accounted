@@ -918,6 +918,7 @@ describe('setRunEmployeeSalary', () => {
       error: { code: 'PGRST204', message: "Could not find the 'hours_worked_from_calendar' column of 'salary_run_employees' in the schema cache" },
     })
     mock.enqueue({ data: null }) // the same write without the column
+    mock.enqueue({ data: { calculation_params: null, updated_at: '2026-06-01T00:00:00Z' } }) // the run's record: none
     mock.enqueue({ data: null }) // hourly_salary line update
 
     const result = await setRunEmployeeSalary(supabase, {

@@ -313,6 +313,23 @@ describe('runSalaryCalculation: the calendar sum stored in hours_worked once its
     expect(payslip(db)).toMatchObject({ gross: 1875, hoursWorked: 10 })
   })
 
+  it('pays a total entered while hours_worked_from_calendar does not exist yet, also the same hours', async () => {
+    const db = createPayrollFakeDb(seed(), BEFORE_THE_MIGRATION)
+    // Postgres stamps it on every write of the run (salary_runs_updated_at).
+    db.edit('salary_runs', DEC, { updated_at: '2026-12-01T00:00:00.000Z' })
+    await calculate(db)
+    await deleteTimsDays(db)
+
+    const set = await setRunEmployeeSalary(db.supabase, { companyId: H, salaryRunId: DEC, employeeId: TIM, hoursWorked: 14 })
+    expect(set.ok).toBe(true)
+    // The record no longer calls the row's hours the calendar's.
+    expect(recorded(db)).toEqual({})
+
+    const result = await calculate(db)
+    expect(payslip(db)).toMatchObject({ gross: 2625, hoursWorked: 14 })
+    expect(timWarnings(result)).toEqual([])
+  })
+
   it('keeps paying hours_worked on a run whose last calculation recorded no sums', async () => {
     // Calculated before the record existed: nothing says the 14 h are the
     // calendar's, so they are paid as before.
