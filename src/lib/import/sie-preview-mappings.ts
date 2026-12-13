@@ -2,6 +2,9 @@ import { isAccountNumber } from '@/lib/invariants/account-number'
 // The client-safe number list (this module reaches the import wizards), not
 // the full BAS reference: the same answer without 315 KB in the bundle.
 import { isStandardBASAccountNumber } from '@/lib/bookkeeping/bas-account-numbers'
+import { isBasRevenueAccount } from '@/lib/bookkeeping/result-account-ranges'
+import { roundOre } from '@/lib/money'
+import { ACCOUNT_TO_BOX } from '@/lib/vat/moms-box-mapping'
 import { isGroupHeaderRedirect, isSystemAccount, isValidBASRange, suggestMappings, type MappableAccount } from './account-mapper'
 import { emptyRcBasisPairTally, rcBasisPairEvidence, tallyRcBasisPairs, type RcBasisPairTally } from './rc-basis-pairs'
 import type { AccountMapping, ParsedSIEFile, SIEAccount, SIEAccountMappingRecord, SIEVoucher } from './types'
@@ -44,13 +47,51 @@ export interface SIEVoucherUsage {
   /** Every account on a voucher line with an amount. */
   financial: Set<string>
   rcBasisPairs: RcBasisPairTally
+  /** Every class 3 account of a voucher that is one sale taxed in full. */
+  soldWithOutputVat: Set<string>
+}
+
+/** The sats of the utgående moms each ruta for the company's own sales holds. */
+const SALES_OUTPUT_VAT_RATES: Readonly<Record<string, number>> = { '10': 0.25, '11': 0.12, '12': 0.06 }
+
+/** What rounding may move a voucher's moms by, in kronor, before it no longer fits its sales. */
+const OUTPUT_VAT_TOLERANCE = 0.5
+
+/**
+ * Adds the class 3 accounts of a voucher whose utgående moms (rutor 10-12) is
+ * the moms on all of its class 3 lines: a sale or a credit note taxed in
+ * full. Moms that fits only part of them (a rent or a gain on sold equipment
+ * beside a taxed sale) says nothing about which account it belongs to, so
+ * such a voucher adds none.
+ */
+function tallySoldWithOutputVat(voucher: SIEVoucher, accounts: Set<string>): void {
+  const sales = new Map<string, number>()
+  let salesTotal = 0
+  const moms = new Map<number, number>()
+  for (const line of voucher.lines) {
+    const rate = SALES_OUTPUT_VAT_RATES[ACCOUNT_TO_BOX[line.account]]
+    if (rate !== undefined) moms.set(rate, (moms.get(rate) ?? 0) + line.amount)
+    else if (isBasRevenueAccount(line.account)) {
+      sales.set(line.account, (sales.get(line.account) ?? 0) + line.amount)
+      salesTotal += line.amount
+    }
+  }
+  let taxedBase = 0
+  let tolerance = 0
+  for (const [rate, amount] of moms) {
+    taxedBase += amount / rate
+    tolerance += OUTPUT_VAT_TOLERANCE / rate
+  }
+  if (Math.abs(taxedBase) <= tolerance || Math.abs(taxedBase - salesTotal) > tolerance) return
+  for (const [account, amount] of sales) if (roundOre(amount) !== 0) accounts.add(account)
 }
 
 /** Adds the vouchers to `usage` (a new tally when absent) and returns it. */
 export function tallySIEVoucherUsage(vouchers: readonly SIEVoucher[], usage: SIEVoucherUsage = {
-  referenced: new Set(), financial: new Set(), rcBasisPairs: emptyRcBasisPairTally(),
+  referenced: new Set(), financial: new Set(), rcBasisPairs: emptyRcBasisPairTally(), soldWithOutputVat: new Set(),
 }): SIEVoucherUsage {
   for (const voucher of vouchers) {
+    tallySoldWithOutputVat(voucher, usage.soldWithOutputVat)
     for (const line of voucher.lines) {
       usage.referenced.add(line.account)
       if (line.amount !== 0) usage.financial.add(line.account)
@@ -203,7 +244,10 @@ export function prepareSIEPreviewMappings(parsed: ParsedSIEFile, suggested: Acco
     // decides whether a reverse-charge momskod may be prefilled (crm#1096).
     const rcBasisPair = rcBasisPairs.get(mapping.sourceAccount)
     return rcBasisPair ? { ...mapping, rcBasisPair } : mapping
-  })
+  }).map(mapping =>
+    // Whether the file sells on the account with moms, which decides whether
+    // the bulk confirm may settle it without a momskod (needsMomskodChoice).
+    usage.soldWithOutputVat.has(mapping.sourceAccount) ? { ...mapping, soldWithOutputVat: true as const } : mapping)
   // What the "only the accounts the file uses" option (#63) leaves out of the
   // chart (unused BAS definitions) and what it keeps although unused (the
   // company's own accounts): the wizard counts both beside the switch and
