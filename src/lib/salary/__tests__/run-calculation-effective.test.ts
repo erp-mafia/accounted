@@ -400,12 +400,12 @@ describe('runSalaryCalculation: a stale salary_type snapshot (agent feedback seq
           (c.table === 'salary_run_employees' && c.method === 'update'),
       )
       .map((c) => `${c.table}.${c.method}`)
-    // New Grundlön first, then the stale Timlön goes, then the monthly
+    // The stale Timlön goes first, then the new Grundlön, then the monthly
     // branch prices the new line; the snapshot comes last, with the
     // calculated row, in the one write that holds to the row as read.
     expect(order.slice(0, 3)).toEqual([
-      'salary_line_items.insert',
       'salary_line_items.delete',
+      'salary_line_items.insert',
       'salary_line_items.update',
     ])
     expect(order.filter((write) => write === 'salary_run_employees.update')).toHaveLength(1)

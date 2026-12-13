@@ -105,7 +105,7 @@ import { computePremiumLines, premiumPayBasis } from './shift-premium-engine'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { effectiveRow } from './effective-figures'
-import { runMonthlySalaryFor, swapBaseSalaryLine } from './base-salary-line'
+import { rowsTheSwapTakesOver, rowTheSwapTakesOverMessage, runMonthlySalaryFor, swapBaseSalaryLine } from './base-salary-line'
 import { calculationClearedColumn } from './invalidate-calculation'
 import { heldToSave, heldToSaveOf, onlyOpenRuns, saveTakenOver } from './open-run'
 import { isBaseSalaryDisplayLine, payslipLineFlags, type PayslipLineFlags } from './line-item-roles'
@@ -530,6 +530,34 @@ export async function runSalaryCalculation(
       ok: false,
       code: 'VALIDATION_ERROR',
       details: { issues: validationErrors, reason: 'employee_data_incomplete' },
+    }
+  }
+
+  // 4b. A payslip whose pay type step 9a will swap, holding a Grundlön or
+  //     Timlön row typed as pay on top under the old one: the swap would
+  //     make it the display, never paid (base-salary-line.ts
+  //     rowsTheSwapTakesOver). Refused by name, as a pay input of that kind
+  //     is (8d4). Given lines are never swapped.
+  if (!payLinesAsGiven) {
+    const takenOver = runEmployees.flatMap((sre) =>
+      sre.employee
+        ? rowsTheSwapTakesOver((sre.line_items || []) as Array<Record<string, unknown>>, sre.salary_type, sre.employee.salary_type).map(
+            (li) => ({ employee: `${sre.employee.first_name} ${sre.employee.last_name}`, line: li, message: rowTheSwapTakesOverMessage(li) }),
+          )
+        : [],
+    )
+    if (takenOver.length > 0) {
+      return {
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        details: {
+          reason: 'pay_type_swap_takes_over_line',
+          issues: takenOver.map(({ employee, message }) => `${employee}: ${message.sv}`),
+          salary_line_item_ids: takenOver.map(({ line }) => line.id),
+        },
+        messageSv: takenOver.map(({ employee, message }) => `${employee}: ${message.sv}`).join(' '),
+        messageEn: takenOver.map(({ employee, message }) => `${employee}: ${message.en}`).join(' '),
+      }
     }
   }
 
@@ -2112,9 +2140,9 @@ export async function runSalaryCalculation(
     return clearError ? { ok: false, code: 'DATABASE_ERROR', details: clearError } : failure
   }
   //
-  // 9a. Stale pay-type snapshots: new Grundlön/Timlön line, old one deleted
-  //     (lib/salary/base-salary-line.ts). The snapshot itself is rewritten
-  //     with the row in 9e, still last.
+  // 9a. Stale pay-type snapshots: old Grundlön/Timlön line deleted, new one
+  //     inserted (lib/salary/base-salary-line.ts). The snapshot itself is
+  //     rewritten with the row in 9e, still last.
   for (const sre of staleSalaryTypeRows) {
     const emp = sre.employee
     const hourly = emp.salary_type === 'hourly'

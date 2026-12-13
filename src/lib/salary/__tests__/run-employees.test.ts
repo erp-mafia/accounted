@@ -602,9 +602,10 @@ describe('setRunEmployeeSalary', () => {
         employee: { salary_type: 'monthly', employment_type: 'employee' },
       },
     })
+    mock.enqueue({ data: [{ id: 'li-old', item_type: 'hourly_salary', description: 'Timlön' }] }) // rows the swap would take over: none
     mock.enqueue({ data: [{ id: 'li-old', item_type: 'hourly_salary' }] }) // base lines read
-    mock.enqueue({ data: null }) // Grundlön line insert
     mock.enqueue({ data: null }) // stale Timlön line delete
+    mock.enqueue({ data: null }) // Grundlön line insert
     mock.enqueue({ data: null }) // snapshot salary_type refresh
     mock.enqueue({ data: null }) // sre monthly_salary update
     mock.enqueue({ data: null }) // Grundlön line amount update
@@ -654,6 +655,79 @@ describe('setRunEmployeeSalary', () => {
     expect(result.ok).toBe(true)
     expect(mock.findCalls('salary_run_employees', 'update')).toHaveLength(0)
     expect(mock.findCalls('salary_line_items', 'insert')).toHaveLength(0)
+  })
+
+  it('refuses by name, on a dry run too, a Timlön row typed as mertid once the employee is paid by the hour, and writes nothing', async () => {
+    for (const dryRun of [true, false]) {
+      mock = createQueuedMockSupabase()
+      supabase = mock.supabase as unknown as SupabaseClient
+      mock.enqueue({ data: { id: RUN_ID, status: 'draft', period_year: 2026, period_month: 6 } })
+      // The run row was made while the employee was paid monthly; the payslip has its
+      // Grundlön row and a Timlön row typed as mertid, 10 h x 200 kr.
+      mock.enqueue({
+        data: { ...SRE_ROW, hours_worked: null, employee: { salary_type: 'hourly', employment_type: 'employee' } },
+      })
+      mock.enqueue({
+        data: [
+          { id: 'li-base', item_type: 'monthly_salary', description: 'Grundlön' },
+          { id: 'li-mertid', item_type: 'hourly_salary', description: 'Mertid' },
+        ],
+      })
+
+      const result = await setRunEmployeeSalary(supabase, {
+        companyId: COMPANY_ID,
+        salaryRunId: RUN_ID,
+        employeeId: EMPLOYEE_ID,
+        hoursWorked: 120,
+        dryRun,
+      })
+
+      expect(result).toMatchObject({
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        details: { reason: 'pay_type_swap_takes_over_line', salary_line_item_ids: ['li-mertid'] },
+      })
+      if (!result.ok) expect(String(result.details?.message)).toContain('Raden Mertid är Timlön')
+      expect(mock.findCalls('salary_run_employees', 'update')).toHaveLength(0)
+      expect(mock.findCalls('salary_line_items', 'insert')).toHaveLength(0)
+      expect(mock.findCalls('salary_line_items', 'update')).toHaveLength(0)
+      expect(mock.findCalls('salary_line_items', 'delete')).toHaveLength(0)
+    }
+  })
+
+  it('refuses by name a Grundlön row typed on top of hourly pay once the employee is paid monthly', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft', period_year: 2026, period_month: 6 } })
+    mock.enqueue({
+      data: {
+        ...SRE_ROW,
+        salary_type: 'hourly',
+        monthly_salary: 0,
+        hours_worked: 160,
+        employee: { salary_type: 'monthly', employment_type: 'employee' },
+      },
+    })
+    mock.enqueue({
+      data: [
+        { id: 'li-base', item_type: 'hourly_salary', description: 'Timlön' },
+        { id: 'li-fixed', item_type: 'monthly_salary', description: 'Fast tillägg' },
+      ],
+    })
+
+    const result = await setRunEmployeeSalary(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      employeeId: EMPLOYEE_ID,
+      monthlySalary: 30000,
+    })
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      details: { reason: 'pay_type_swap_takes_over_line', salary_line_item_ids: ['li-fixed'] },
+    })
+    expect(mock.findCalls('salary_run_employees', 'update')).toHaveLength(0)
+    expect(mock.findCalls('salary_line_items', 'update')).toHaveLength(0)
+    expect(mock.findCalls('salary_line_items', 'delete')).toHaveLength(0)
   })
 
   it('still refuses hours on an employee who is paid monthly now, even with a stale hourly snapshot', async () => {
