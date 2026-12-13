@@ -112,6 +112,8 @@ const CONDITIONAL_DELETE_GUARDS: Record<string, string> = {
   lock_cash_history_for_journal_line: 'takes a lock; raises only on lock contention',
   guard_bank_configuration_writer: 'takes the company cash-account lock; raises only on contention',
   guard_bank_provider_session_claim: 'takes the bank session lock; raises only on a started revocation for INSERT/UPDATE',
+  expense_claim_bank_payment_hold:
+    'refuses only a claim a live expense_payout payment order holds; a sandbox company holds no payment order (the service refuses it)',
   unsettle_payment_order_on_supplier_payment_delete:
     'never refuses: it clears the settlement of the order the deleted row settled and returns OLD; a sandbox company holds no payment order',
   block_document_deletion:
@@ -119,6 +121,10 @@ const CONDITIONAL_DELETE_GUARDS: Record<string, string> = {
   block_sent_invoice_document_deletion:
     'only while a sent invoice_deliveries row points at the PDF; the teardown deletes deliveries first',
   remove_team_member_from_companies: 'never raises',
+  salary_run_employees_while_open:
+    'only for a request naming an x-accounted-salary-run-open or x-accounted-salary-save hold (a salary door, a calculation); the teardown names none',
+  salary_line_items_while_open:
+    'only for a request naming an x-accounted-salary-run-open or x-accounted-salary-save hold (a salary door, a calculation); the teardown names none, and cascades pass',
   arrivals_append_only:
     'refuses only while the company row exists; the teardown reaches arrivals through the companies cascade, after that row is gone',
   arrival_outputs_append_only:

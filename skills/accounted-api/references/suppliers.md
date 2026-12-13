@@ -18,7 +18,7 @@ Returns the utlägg register newest first: each claim's claimant, SEK amount, VA
 **Do not use for:** Supplier invoices (GET /supplier-invoices) or salary (the payroll endpoints).
 
 **Pitfalls:**
-- A registered claim waits for a payout only while salary_run_id is null. One put on a payslip stays registered until the salary run is booked, with salary_run_id naming the run: it is paid with that salary, so never pay it out or match a bank transfer to it (409 EXPENSE_PAYOUT_ON_PAYSLIP).
+- A registered claim waits for a payout only while salary_run_id and payment_order_id are both null. One put on a payslip stays registered until the salary run is booked, with salary_run_id naming the run: it is paid with that salary, so never pay it out or match a bank transfer to it (409 EXPENSE_PAYOUT_ON_PAYSLIP). One in a bank payment (payment_order_id) is booked paid against that payment's debit with the payment's other claims; any other payout is refused (409 EXPENSE_PAYOUT_IN_BANK_PAYMENT).
 - amount_sek is gross incl. VAT: the amount owed, not the cost.
 - A claim on 2018 (enskild firma owner) is an egen insättning, not a debt; it is listed but is not normally paid back.
 - The page is in data.expense_claims with data.next_cursor; a cursor that no longer decodes starts from the first page.
@@ -35,7 +35,7 @@ Response `200`:
 ```ts
 {
   data: {
-    expense_claims: { expense_claim_id: string, handle?: string, employee_id: string | null, claimant_name: string, description: string, expense_date: string, amount_sek: number, vat_sek: number, currency: string, amount_in_currency: number | null, exchange_rate: number | null, expense_account: string, liability_account: string, document_id: string | null, status: "registered" | "paid", journal_entry_id: string | null, payout_batch_id: string | null, salary_run_id: string | null, created_at: string }[],
+    expense_claims: { expense_claim_id: string, handle?: string, employee_id: string | null, claimant_name: string, description: string, expense_date: string, amount_sek: number, vat_sek: number, currency: string, amount_in_currency: number | null, exchange_rate: number | null, expense_account: string, liability_account: string, document_id: string | null, status: "registered" | "paid", journal_entry_id: string | null, payout_batch_id: string | null, salary_run_id: string | null, payment_order_id: string | null, created_at: string }[],
     next_cursor: string | null
   },
   meta: {
@@ -73,6 +73,7 @@ Example response `200`:
         "journal_entry_id": "9c1e…",
         "payout_batch_id": null,
         "salary_run_id": null,
+        "payment_order_id": null,
         "created_at": "2026-09-01T09:12:00Z"
       }
     ],
@@ -167,6 +168,7 @@ Response `200`:
     journal_entry_id: string | null,
     payout_batch_id: string | null,
     salary_run_id: string | null,
+    payment_order_id: string | null,
     created_at: string
   },
   meta: {
@@ -202,6 +204,7 @@ Example response `200`:
     "journal_entry_id": "9c1e…",
     "payout_batch_id": null,
     "salary_run_id": null,
+    "payment_order_id": null,
     "created_at": "2026-09-01T09:12:00Z"
   },
   "meta": {
@@ -253,6 +256,7 @@ Response `200`:
     journal_entry_id: string | null,
     payout_batch_id: string | null,
     salary_run_id: string | null,
+    payment_order_id: string | null,
     created_at: string
   },
   meta: {
@@ -288,6 +292,7 @@ Example response `200`:
     "journal_entry_id": "9c1e…",
     "payout_batch_id": null,
     "salary_run_id": null,
+    "payment_order_id": null,
     "created_at": "2026-09-01T09:12:00Z"
   },
   "meta": {

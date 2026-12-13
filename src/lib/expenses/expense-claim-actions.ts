@@ -41,6 +41,8 @@ import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
 import { bankRowRefusalCode, decideBankRowRebooking, type GatedBankRow } from '@/lib/transactions/is-booked'
 import { findPayslipLineForClaim } from '@/lib/salary/expense-claim-lines'
 import {
+  bankPaymentLetsBankRowPay,
+  readLiveBankPaymentsForClaims,
   readPayslipLinesForClaims,
   withExpenseClaimPayoutState,
   type ExpenseClaimPayoutState,
@@ -94,6 +96,8 @@ export interface ExpenseClaimPublic {
   payout_batch_id: string | null
   /** The salary run that repays the claim, while it is registered and on a payslip. */
   salary_run_id: string | null
+  /** The bank payment that pays the claim, while it is registered and in one. */
+  payment_order_id: string | null
   created_at: string
 }
 
@@ -122,6 +126,7 @@ export function toPublicClaim(
     journal_entry_id: row.journal_entry_id ?? null,
     payout_batch_id: row.payout_batch_id ?? null,
     salary_run_id: row.salary_run?.salary_run_id ?? null,
+    payment_order_id: row.bank_payment?.payment_order_id ?? null,
     created_at: row.created_at ?? '',
   }
 }
@@ -435,6 +440,7 @@ const DELETE_CODES: Record<string, string> = {
   NOT_FOUND: 'EXPENSE_CLAIM_NOT_FOUND',
   ALREADY_PAID: 'EXPENSE_CLAIM_ALREADY_PAID',
   ON_PAYSLIP: 'EXPENSE_CLAIM_ON_PAYSLIP',
+  IN_BANK_PAYMENT: 'EXPENSE_CLAIM_IN_BANK_PAYMENT',
   DELETE_FAILED: 'EXPENSE_CLAIM_DELETE_FAILED',
 }
 
@@ -457,6 +463,15 @@ async function previewDeletion(
   if (error) return failed(error)
   if (!claim) return { ok: false, code: 'EXPENSE_CLAIM_NOT_FOUND' }
   if (claim.status === 'paid') return { ok: false, code: 'EXPENSE_CLAIM_ALREADY_PAID' }
+
+  const bankPayment = (await readLiveBankPaymentsForClaims(supabase, companyId, [claimId])).get(claimId)
+  if (bankPayment) {
+    return {
+      ok: false,
+      code: 'EXPENSE_CLAIM_IN_BANK_PAYMENT',
+      details: { payment_order_id: bankPayment.payment_order_id, payment_order_status: bankPayment.status },
+    }
+  }
 
   const payslip = await findPayslipLineForClaim(supabase, companyId, claimId)
   if (payslip && payslip.run_status !== 'draft') {
@@ -553,6 +568,7 @@ const PAYOUT_CODES: Record<CreatePayoutBatchFailureCode, string> = {
   TX_CURRENCY: 'EXPENSE_PAYOUT_MATCH_CURRENCY',
   TX_AMOUNT_MISMATCH: 'EXPENSE_PAYOUT_MATCH_AMOUNT',
   ON_PAYSLIP: 'EXPENSE_PAYOUT_ON_PAYSLIP',
+  IN_BANK_PAYMENT: 'EXPENSE_PAYOUT_IN_BANK_PAYMENT',
   BATCH_INSERT_FAILED: 'EXPENSE_PAYOUT_FAILED',
 }
 
@@ -618,6 +634,20 @@ async function previewPayout(
         claim_id: onPayslip,
         ...(run ? { salary_run_id: run.salary_run_id, salary_run_status: run.status } : {}),
       },
+    }
+  }
+
+  const bankPayments = await readLiveBankPaymentsForClaims(supabase, companyId, claimIds)
+  const inBankPayment = claimIds.find((id) => {
+    const payment = bankPayments.get(id)
+    return payment !== undefined && !bankPaymentLetsBankRowPay(payment, transaction?.transaction_id ?? null, claimIds)
+  })
+  if (inBankPayment) {
+    const payment = bankPayments.get(inBankPayment)!
+    return {
+      ok: false,
+      code: 'EXPENSE_PAYOUT_IN_BANK_PAYMENT',
+      details: { claim_id: inBankPayment, payment_order_id: payment.payment_order_id, payment_order_status: payment.status },
     }
   }
 

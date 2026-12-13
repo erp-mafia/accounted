@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server'
-import { declaredDocumentType, uploadDocument, validateDocumentFile } from '@/lib/core/documents/document-service'
+import { computeSHA256, declaredDocumentType, uploadDocument, validateDocumentFile } from '@/lib/core/documents/document-service'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { readUploadedFile } from '@/lib/core/documents/staged-upload'
 import { missingUploadTarget, type MissingUploadTarget } from '@/lib/core/documents/upload-target'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { errorResponse, errorResponseFromCode, isPeriodLockRefusal } from '@/lib/errors/get-structured-error'
+import { isUuid } from '@/lib/invariants/uuid'
+import { SELF_BILLED_DOCUMENT_RULE, selfBilledDocumentVoucherId } from '@/lib/invoices/self-billed-document'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { DocumentUploadSource } from '@/types'
+import type { DocumentAttachment, DocumentUploadSource } from '@/types'
 import { linkBasisColumns } from '@/lib/links/stamp'
 
 /**
@@ -18,13 +20,21 @@ import { linkBasisColumns } from '@/lib/links/stamp'
  *   upload_source (optional): 'camera' | 'file_upload' | 'email' | …
  *   journal_entry_id (optional): a verifikat of the company's, else 404
  *   journal_entry_line_id (optional): a line of that verifikat, else 404
+ *   self_billed_invoice_id (optional): the självfaktura whose own document
+ *     the file is (lib/invoices/self-billed-document.ts), an invoice of the
+ *     company's, else 404. Where that rule names the verifikat its
+ *     registration posted, the file is stored onto it, so Arkiv never files
+ *     it in the Inkorg, and the same bytes already on it answer instead of a
+ *     second copy; elsewhere the upload is an ordinary one. Sent by the
+ *     Underlag upload on a självfaktura. Not together with journal_entry_id
+ *     or journal_entry_line_id.
  *   dedupe_by_content (optional): 'true' returns the archived document when
  *     the same bytes are already there and reached a verifikat or Underlag
  *     (`deduplicated: true`, `duplicate_of`) instead of storing a copy. Sent
  *     by the Arkiv drop, whose upload is free-floating. Ignored when the
- *     upload names a verifikat or a line: the same underlag legitimately sits
- *     on several verifikat as one copy each, and a document another verifikat
- *     holds cannot be linked to this one
+ *     upload goes onto a verifikat or a line: the same underlag legitimately
+ *     sits on several verifikat as one copy each, and a document another
+ *     verifikat holds cannot be linked to this one
  *     (enforce_document_journal_entry_immutability). The verifikat attachment
  *     zone and the supplier invoice form, which upload first and link after,
  *     therefore do not send it.
@@ -37,12 +47,23 @@ export const POST = withRouteContext(
     const formData = await request.formData()
     const journalEntryId = formData.get('journal_entry_id') as string | null
     const journalEntryLineId = formData.get('journal_entry_line_id') as string | null
+    const selfBilledInvoiceId = formData.get('self_billed_invoice_id') as string | null
+    if (selfBilledInvoiceId && (journalEntryId || journalEntryLineId)) {
+      // The rule names the självfaktura's verifikat: a second target is a contradiction, not a choice.
+      return errorResponseFromCode('VALIDATION_ERROR', log, { requestId, details: { field: 'self_billed_invoice_id' } })
+    }
 
     // The verifikat, and the line of it, that the document goes onto: checked
     // before the file is read, so a refused upload stores nothing.
     let missingTarget: MissingUploadTarget | null
+    let ownVoucherId: string | null = null
     try {
       missingTarget = await missingUploadTarget(supabase, companyId, { journalEntryId, journalEntryLineId })
+      if (selfBilledInvoiceId) {
+        const target = await selfBilledDocumentTarget(supabase, companyId, selfBilledInvoiceId)
+        if (!target.found) return errorResponseFromCode('INVOICE_NOT_FOUND', log, { requestId })
+        ownVoucherId = target.journalEntryId
+      }
     } catch (err) {
       return errorResponse(err, log, { requestId })
     }
@@ -84,9 +105,17 @@ export const POST = withRouteContext(
         typeof rawSource === 'string' && VALID_SOURCES.includes(rawSource as DocumentUploadSource)
           ? (rawSource as DocumentUploadSource)
           : 'file_upload'
-      const dedupeByContent = formData.get('dedupe_by_content') === 'true' && !journalEntryId && !journalEntryLineId
+      const dedupeByContent =
+        formData.get('dedupe_by_content') === 'true' && !journalEntryId && !journalEntryLineId && !ownVoucherId
 
       const buffer = await file.arrayBuffer()
+      if (ownVoucherId) {
+        // A repeat (the Underlag link failed after the file was stored, or
+        // the file was put on the verifikat by hand before) is answered with
+        // the copy already there, never stored a second time.
+        const already = await ownDocumentOnVoucher(supabase, companyId, ownVoucherId, await computeSHA256(buffer))
+        if (already) return NextResponse.json({ data: { ...already, deduplicated: true, duplicate_of: already.id } })
+      }
       const upload = (dedupe: boolean) =>
         uploadDocument(supabase, user.id, companyId!, {
           name: file.name,
@@ -94,10 +123,14 @@ export const POST = withRouteContext(
           type: declaredType,
         }, {
           upload_source: uploadSource,
-          journal_entry_id: journalEntryId || undefined,
+          journal_entry_id: ownVoucherId ?? (journalEntryId || undefined),
           journal_entry_line_id: journalEntryLineId || undefined,
-          // The person uploaded it onto the verifikat they named.
-          linkBasis: linkBasisColumns('user_confirmed'),
+          linkBasis: ownVoucherId
+            // The person added the självfaktura's own document; the rule, not
+            // the person, named the verifikat its registration posted.
+            ? linkBasisColumns('user_created', { rule_id: SELF_BILLED_DOCUMENT_RULE })
+            // The person uploaded it onto the verifikat they named.
+            : linkBasisColumns('user_confirmed'),
           // The response is the stored row and nothing else; extraction is
           // read later through /api/documents/:id/extraction-status, which
           // reports 'running' until the handler stamps the row. Awaiting the
@@ -168,6 +201,67 @@ async function reachedTheBooks(
     .limit(1)
   if (error) return false
   return ((data as unknown[] | null) ?? []).length > 0
+}
+
+/**
+ * The självfaktura an upload names (self_billed_invoice_id), and the
+ * verifikat its own document goes onto: null when the rule names none
+ * (selfBilledDocumentVoucherId) and the upload is an ordinary one. Not found
+ * when the invoice is not the company's. Throws when it cannot be read.
+ */
+async function selfBilledDocumentTarget(
+  supabase: SupabaseClient,
+  companyId: string,
+  invoiceId: string,
+): Promise<{ found: false } | { found: true; journalEntryId: string | null }> {
+  if (!isUuid(invoiceId)) return { found: false }
+  const { data, error } = await supabase
+    .from('invoices')
+    .select('id, is_self_billed, document_type, status, journal_entry_id')
+    .eq('id', invoiceId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (error) throw error
+  if (!data) return { found: false }
+  // Only an invoice the rule would place asks whether a credit note stands
+  // against it: a partial credit leaves the invoice's own status as it was.
+  if (!selfBilledDocumentVoucherId(data, { creditNoteStands: false })) return { found: true, journalEntryId: null }
+  const { data: credits, error: creditsError } = await supabase
+    .from('invoices')
+    .select('id')
+    .eq('company_id', companyId)
+    .eq('credited_invoice_id', invoiceId)
+    // An undone credit note is cancelled too; a draft one still counts.
+    .neq('status', 'cancelled')
+    .limit(1)
+  if (creditsError) throw creditsError
+  const creditNoteStands = ((credits as unknown[] | null) ?? []).length > 0
+  return { found: true, journalEntryId: selfBilledDocumentVoucherId(data, { creditNoteStands }) }
+}
+
+/**
+ * These bytes already on the verifikat: the current version, its link not
+ * struck (a struck row is not the verifikat's underlag, lib/documents/strike-link.ts).
+ * The oldest wins, so repeats converge on one row.
+ */
+async function ownDocumentOnVoucher(
+  supabase: SupabaseClient,
+  companyId: string,
+  journalEntryId: string,
+  sha256: string,
+): Promise<DocumentAttachment | null> {
+  const { data, error } = await supabase
+    .from('document_attachments')
+    .select('*')
+    .eq('company_id', companyId)
+    .eq('journal_entry_id', journalEntryId)
+    .eq('sha256_hash', sha256)
+    .eq('is_current_version', true)
+    .is('link_struck_at', null)
+    .order('created_at', { ascending: true })
+    .limit(1)
+  if (error) throw error
+  return ((data as DocumentAttachment[] | null) ?? [])[0] ?? null
 }
 
 /**

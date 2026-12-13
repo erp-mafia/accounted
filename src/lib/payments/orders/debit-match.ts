@@ -320,12 +320,19 @@ function debitNamesPayeeAccount(debit: OrderDebit, order: DebitLinkCandidate): b
   return [debit.description, debit.reference].some((text) => containsGiroNumber(text, account))
 }
 
-/** What in the debit names this order besides its amount, or null when nothing does. */
+/**
+ * What in the debit names this order besides its amount, or null when nothing
+ * does. An utlägg payment's message is never enough: it is a person's own
+ * words ('Utlägg' unless they write another), which a transfer typed into the
+ * online bank may carry as well, and its debit books the claims paid
+ * (lib/expenses/bank-payment-debit.ts). Only the end-to-end id or the payee
+ * names it; a debit with neither is booked by a person.
+ */
 export function debitLinkEvidence(debit: OrderDebit, order: DebitLinkCandidate): DebitLinkBasis | null {
   const endToEndId = debit.end_to_end_id?.trim().toLowerCase() ?? ''
   if (endToEndId && endToEndId === order.end_to_end_id.toLowerCase()) return 'end_to_end_id'
   if (debitNamesPayee(debit, order) || debitNamesPayeeAccount(debit, order)) return 'payee'
-  if (debitCarriesReference(debit, order.reference)) return 'reference'
+  if (order.purpose !== 'expense_payout' && debitCarriesReference(debit, order.reference)) return 'reference'
   return null
 }
 

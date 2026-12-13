@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { rosterRowsWithoutCalculation, runCalculationState } from '@/lib/salary/calculation-state'
+import { BEING_CALCULATED_SV } from '@/lib/salary/approve-run'
 
 function notDraftResponse() {
   return NextResponse.json({ error: 'Lönekörningen måste vara i utkaststatus' }, { status: 400 })
@@ -81,17 +82,34 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     }
 
     // Optimistic lock on status='draft': a concurrent step that advanced the
-    // run since the read above fails this write instead of repeating it.
+    // run since the read above fails this write instead of repeating it. Not
+    // while a calculation's save holds the run (save_token): its rows may be
+    // half written.
     const { data: run, error } = await supabase
       .from('salary_runs')
       .update({ status: 'review' })
       .eq('id', id)
       .eq('company_id', companyId)
       .eq('status', 'draft')
+      .is('save_token', null)
       .select()
       .single()
 
-    if (error || !run) return notDraftResponse()
+    if (error || !run) {
+      // Still a draft, held by a calculation's save: in flight, or stopped
+      // half-way. Not a status the user has to change.
+      const { data: now } = await supabase
+        .from('salary_runs')
+        .select('status, save_token')
+        .eq('id', id)
+        .eq('company_id', companyId)
+        .maybeSingle()
+      const held = now as { status?: string; save_token?: string | null } | null
+      if (held?.status === 'draft' && held.save_token) {
+        return NextResponse.json({ error: BEING_CALCULATED_SV }, { status: 409 })
+      }
+      return notDraftResponse()
+    }
 
     return NextResponse.json({
       data: run,

@@ -322,6 +322,43 @@ describe('deletePayInputs', () => {
     expect(db.rows('salary_pay_inputs').map((row) => row.id)).toEqual(['in-2'])
   })
 
+  it("refuses, on a dry run too, to remove a row a corrected run's paid line names, by DELETE or by replace, and writes nothing", async () => {
+    const anna = employee(C, 'emp-anna', { first_name: 'Anna', employee_number: 'A-17' })
+    const window = { period_year: 2026, period_month: 10, payment_date: '2026-10-23', deviation_period_start: '2026-10-01', deviation_period_end: '2026-10-31' }
+    const line = { company_id: C, item_type: 'other', description: 'OB kväll', amount: 38.5, source_pay_input_id: 'in-oct' }
+    const input = { company_id: C, employee_id: 'emp-anna', pay_type_id: 'pt-ob1', quantity: 1, source: 'planday', external_ref: '', dimensions: {} }
+    const db = seed({
+      salary_runs: [
+        draftRun(C, OCTOBER, { ...window, status: 'corrected' }),
+        draftRun(C, 'run-2026-10-correction', { ...window, is_correction: true, corrects_run_id: OCTOBER }),
+      ],
+      salary_run_employees: [
+        { ...rosterRow(C, OCTOBER, anna), id: 'sre-oct-anna' },
+        { ...rosterRow(C, 'run-2026-10-correction', anna), id: 'sre-oct-correction-anna' },
+      ],
+      salary_pay_inputs: [
+        { ...input, id: 'in-oct', input_date: '2026-10-05' },
+        { ...input, id: 'in-resent', input_date: '2026-10-20' },
+      ],
+      salary_line_items: [
+        { ...line, id: 'li-paid', salary_run_employee_id: 'sre-oct-anna' },
+        { ...line, id: 'li-copy', salary_run_employee_id: 'sre-oct-correction-anna' },
+      ],
+    })
+    const refused = { ok: false, code: 'PAY_INPUT_IN_USE', details: { salary_pay_input_ids: ['in-oct'] } }
+    const replace = request({
+      rows: [{ employee_number: 'A-17', pay_type_code: 'OB1', date: '2026-10-20', quantity: 2 }],
+      replace: { from: '2026-10-01', to: '2026-10-31' },
+    })
+
+    for (const dryRun of [true, false]) {
+      expect(await deletePayInputs(db.supabase as never, { companyId: C, source: 'planday', from: '2026-10-01', to: '2026-10-31', dryRun })).toEqual(refused)
+      expect(await upsertPayInputs(db.supabase as never, { companyId: C, request: replace, dryRun })).toEqual(refused)
+    }
+    expect(db.rows('salary_line_items').map((row) => row.id)).toEqual(['li-paid', 'li-copy'])
+    expect(db.rows('salary_pay_inputs').map((row) => [row.id, row.quantity])).toEqual([['in-oct', 1], ['in-resent', 1]])
+  })
+
   it('refuses to delete a row a booked run read', async () => {
     const db = seed({
       salary_pay_inputs: [

@@ -112,6 +112,7 @@ import RefundCreditNoteDialog from '@/components/invoices/RefundCreditNoteDialog
 import SendInvoiceDialog from '@/components/invoices/SendInvoiceDialog'
 import { InvoiceAttachmentsSection } from '@/components/invoices/InvoiceAttachmentsSection'
 import { InvoiceUnderlagSection } from '@/components/invoices/InvoiceUnderlagSection'
+import { selfBilledDocumentVoucherId } from '@/lib/invoices/self-billed-document'
 import { InvoiceDueDate } from '@/components/invoices/InvoiceDueDate'
 import { offersInvoiceAttachments } from '@/lib/invoices/invoice-attachment-limits'
 import QuotePartDialog from '@/components/invoices/QuotePartDialog'
@@ -3221,7 +3222,13 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
 
           {/* Underlag (accounted#42): the documents the invoice rests on, in
               every state, since the question usually comes after it went out. */}
-          {isRealInvoice && !isInvoicer && <InvoiceUnderlagSection invoiceId={invoice.id} canWrite={canWrite} />}
+          {isRealInvoice && !isInvoicer && (
+            <InvoiceUnderlagSection
+              invoiceId={invoice.id}
+              canWrite={canWrite}
+              selfBilledVoucher={selfBilledDocumentVoucherId(invoice, { creditNoteStands: creditNote !== null }) !== null}
+            />
+          )}
         </div>
         <div className="min-w-0 space-y-8">
           {/* Kund and Detaljer: who it is for, then the facts. */}

@@ -41,8 +41,10 @@ interface DatabaseErrorLike {
  * An Error carrying the driver's SQLSTATE and diagnostics.
  *
  * `details` and `hint` are preserved for the server log, not for the agent:
- * `getStructuredError` never reads them, so they cannot leak into a tool
- * result. They are what makes a production failure debuggable after the fact.
+ * `getStructuredError` never passes them on, so they cannot leak into a tool
+ * result; a hint our own triggers set only picks the registry code
+ * (hintedRefusalCode). They are what makes a production failure debuggable
+ * after the fact.
  */
 export interface DatabaseError extends Error {
   code?: string

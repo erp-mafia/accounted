@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Webhooks: a delivery after 30 days (2026-12)
+
+- **Behaviour change: a webhook delivery keeps names and other text for 30 days** (2026-12-14), as an event in \`GET /api/events\` does. After that, a nightly run leaves its payload its ids, dates, amounts, flags, statuses and codes, and the rest becomes \`null\`; the delivery itself, its status, attempts, response status and error stay. \`GET /webhooks/{id}/deliveries\` answers \`response_body\` \`null\` for such a delivery, and \`POST /webhook-deliveries/{id}/retry\` does not send it again: \`400 VALIDATION_ERROR\` with \`details.field\` \`created_at\`. A delivery whose payload is whole is retried as before. The API version date is unchanged.
+
 ### Inbox mail: an SIE file becomes a proposal (2026-12)
 
 - **New outcome \`proposed\` on \`GET /inbox-items/inbound-mail\`** (2026-12-13): an SIE file mailed to the company's inbox address (a cash register, a card provider or a payroll system that mails its vouchers) used to be \`rejected\` as an unsupported type. It is now staged as an \`import_sie\` proposal, and nothing is booked until a person approves it in the app: anyone can mail to the address, so \`POST /pending-operations/{id}/approve\` answers \`403 COLLECTION_ATTESTATION_WEB_ONLY\` for it and leaves it pending, and the MCP approve tools refuse it too. The attachment carries \`pending_operation_id\` and files no inbox item; a copy of a file that already waits is a \`duplicate\` with the waiting proposal's id. A file the import would not take (a locked year, another organisation number, an unbalanced voucher), one over 128 kB, over 200 vouchers or with more rows than one proposal can show (some 80 vouchers of three rows), and one past 60 waiting files is \`rejected\` with reason \`sie_refused\`, and its error row says why. Also in the MCP tool \`gnubok_list_inbound_mail\`. Additive; the API version date is unchanged.

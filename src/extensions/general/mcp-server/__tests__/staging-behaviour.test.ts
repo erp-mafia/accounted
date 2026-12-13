@@ -340,6 +340,9 @@ const READ_ONLY_RPCS = new Set([
   // The ruta drill-down's source lines: STABLE, the gnubok_set_eu_sale_buyer
   // preview asks it whether the declaration counts the verifikat as an EU sale.
   'get_vat_ruta_source_lines',
+  // The live bank payments of utlägg (migration 20261213235400): STABLE SQL,
+  // the payout, delete and payslip previews read which claims a payment holds.
+  'expense_claim_bank_payments',
 ])
 
 /**
@@ -1982,6 +1985,8 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     },
     empty: ['salary_runs', 'salary_pay_inputs'],
   },
+  // A source's pay inputs in a window that no payslip line names.
+  gnubok_delete_pay_inputs: { empty: ['salary_line_items'] },
   // An OB rule for everyone at kronor per hour: no named employee to check.
   gnubok_create_premium_rule: {
     args: {

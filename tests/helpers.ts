@@ -1142,6 +1142,23 @@ export function routeRpcCalls(rpc: { mock: { calls: unknown[][] } }): unknown[][
 }
 
 /**
+ * The read RPCs a route's preview reaches: STABLE SQL that writes nothing, so
+ * "the route wrote nothing" leaves them out too. expense_claim_bank_payments
+ * is which utlägg a bank payment holds (lib/salary/expense-claim-payout-state.ts).
+ */
+export const ROUTE_READ_RPCS: ReadonlySet<string> = new Set(['expense_claim_bank_payments'])
+
+/** A recorded rpc call that only reads, in the hand-rolled shape (name first). */
+export function isRouteReadRpc(call: { args?: unknown[] }): boolean {
+  return ROUTE_READ_RPCS.has(String(call.args?.[0]))
+}
+
+/** The `rpc` calls a route made that could write: no idempotency claim, no read. */
+export function routeWriteRpcCalls(rpc: { mock: { calls: unknown[][] } }): unknown[][] {
+  return routeRpcCalls(rpc).filter(([name]) => !ROUTE_READ_RPCS.has(String(name)))
+}
+
+/**
  * The company_members read keepRowsOfCurrentMembers makes before a
  * Skatteverket token row may serve a company
  * (src/extensions/general/skatteverket/lib/resolve-auth.ts), answering that

@@ -17,7 +17,9 @@ import { errorResponse } from '@/lib/errors/get-structured-error'
  * webhooks retry it and GET /api/events serves it in full. Then the event
  * keeps its ids, dates, amounts, statuses and codes, and loses names, e-mail
  * addresses, addresses and other text (remove_event_personal_details; the
- * database defines both the 30 days and what stays).
+ * database defines both the 30 days and what stays). The webhook delivery log
+ * (webhook_deliveries) holds a copy of each event it sent, and the same
+ * removal takes it out of a delivery 30 days after the delivery was queued.
  *
  * Agent telemetry (mcp.*, agent.*) is the one thing deleted. The privacy
  * policy (app/(public)/privacy) promises that API and agent call metadata is
@@ -25,9 +27,10 @@ import { errorResponse } from '@/lib/errors/get-structured-error'
  * declared in the record of processing activities (id: mcp.telemetry).
  *
  * The steps:
- * 1. Take the personal details out of events past 30 days, a batch per call,
- *    until none is left (remove_event_personal_details). A batch that fails is
- *    tried once more, smaller; when that fails too the step ends.
+ * 1. Take the personal details out of events and webhook deliveries past 30
+ *    days, a batch per call, until none is left (remove_event_personal_details).
+ *    A batch that fails is tried once more, smaller; when that fails too the
+ *    step ends.
  * 2. Roll whole days of telemetry into anonymous daily counts that are kept
  *    (rollup_agent_telemetry, ropa id mcp.telemetry_rollup).
  * 3. Delete telemetry past 180 days, only when step 2 succeeded: a telemetry

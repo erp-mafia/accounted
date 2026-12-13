@@ -203,6 +203,18 @@ async function dryRun(
     for (const row of result.data.rows as PayInputPreview[]) {
       amounts[row.employee_id] = roundOre((amounts[row.employee_id] ?? 0) + row.amount)
     }
+  } else if (plan.window) {
+    // No row to price: every row of the sender's in the window goes, by the
+    // delete or by the replace on pay types still to be created, whose rows
+    // no stored row can match. Asked as the delete.
+    const result = await deletePayInputs(supabase, {
+      companyId,
+      source: plan.source,
+      from: plan.window.from,
+      to: plan.window.to,
+      dryRun: true,
+    })
+    if (!result.ok) return { refusal: result, amounts: {} }
   }
   return { refusal: null, amounts }
 }

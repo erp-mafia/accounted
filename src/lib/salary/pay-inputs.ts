@@ -47,12 +47,15 @@ import { applyListPage } from '@/lib/api/v1/pagination'
 import { DimensionsBagSchema } from '@/lib/bookkeeping/dimension-resolver'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import type { SalaryLineItemType } from '@/types'
 import { DERIVED_ABSENCE_TYPES, DERIVED_PREMIUM_TYPES } from './calculated-line-items'
+import { PRE_APPROVAL_STATUSES } from './calculation-state'
 import { employeeNumberKey } from './employee-number'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
 import { CarriedToRunIdSchema } from './late-days'
 import { isBaseSalaryDisplayLine, isDeductionLineType } from './line-item-roles'
+import { onlyOpenRuns } from './open-run'
 import { PAY_TYPE_ITEM_TYPES } from './pay-type-item-types'
 import { checkRegisterRangeDelete, loadRegisterRuns, planRegisterUpsert } from './register-locks'
 import { validatePayslipLineContent } from './text-rows'
@@ -582,13 +585,57 @@ async function loadWindowRows(
   }
 }
 
+/** A line made from a pay input, with the status of the run it is on. */
+interface DerivedLine {
+  source_pay_input_id: string
+  salary_run_employee: { salary_run: { status: string } | null } | null
+}
+
+/**
+ * Refuses removing an input a payslip line on a run past review names: that
+ * line is what the run approved, paid or booked, and keeps its input (the
+ * NO ACTION key from salary_line_items.source_pay_input_id), since the line
+ * delete leaves it (onlyOpenRuns). The register locks refuse most such
+ * removals already; this one is a corrected run's, whose correction reads the
+ * row in its place while its own line still says what was paid. Judged
+ * before any write, read in id slices (read-in-slices.ts), so a dry run
+ * answers what the write would, and a replace writes none of its rows.
+ */
+async function inUseRefusal(
+  supabase: SupabaseClient,
+  companyId: string,
+  ids: readonly string[],
+): Promise<{ ok: false; code: string; details: Record<string, unknown> } | null> {
+  const read = await readInSlices<DerivedLine>(ids, async (slice) => ({
+    data: await fetchAllRows<DerivedLine>(
+      ({ from, to }) =>
+        supabase
+          .from('salary_line_items')
+          .select('source_pay_input_id, salary_run_employee:salary_run_employees(salary_run:salary_runs(status))')
+          .eq('company_id', companyId)
+          .in('source_pay_input_id', slice)
+          .order('id', { ascending: true })
+          .range(from, to) as unknown as PromiseLike<{ data: DerivedLine[] | null; error: { message: string } | null }>,
+    ),
+    error: null,
+  }))
+  if (read.error) return internal(read.error)
+  const open: readonly string[] = PRE_APPROVAL_STATUSES
+  const inUse = new Set(
+    read.data
+      .filter((line) => !open.includes(line.salary_run_employee?.salary_run?.status ?? ''))
+      .map((line) => line.source_pay_input_id),
+  )
+  return inUse.size > 0 ? { ok: false, code: 'PAY_INPUT_IN_USE', details: { salary_pay_input_ids: Array.from(inUse) } } : null
+}
+
 /**
  * Remove rows the register no longer holds: first the lines draft runs
  * derived from them (the next calculation would drop them anyway, and the
  * NO ACTION key keeps an input a line still names), then the rows. A line
  * on a run past draft keeps its input: the database refuses (23503,
- * PAY_INPUT_IN_USE), which the lock check before this already rules out
- * unless the run moved on in between.
+ * PAY_INPUT_IN_USE), which the checks before this (register-locks.ts,
+ * inUseRefusal) rule out unless the run moved on in between.
  */
 async function deleteRows(
   supabase: SupabaseClient,
@@ -600,11 +647,11 @@ async function deleteRows(
   // A bounded IN list per statement.
   for (let offset = 0; offset < ids.length; offset += 200) {
     const chunk = ids.slice(offset, offset + 200)
-    const { error: lineError } = await supabase
-      .from('salary_line_items')
-      .delete()
-      .eq('company_id', companyId)
-      .in('source_pay_input_id', chunk)
+    // A line on a run past review since the lock check stays (onlyOpenRuns),
+    // and the key then refuses its input as above.
+    const { error: lineError } = await onlyOpenRuns(
+      supabase.from('salary_line_items').delete().eq('company_id', companyId).in('source_pay_input_id', chunk),
+    )
     if (lineError) return internal(lineError)
     const { data, error } = await supabase
       .from('salary_pay_inputs')
@@ -734,6 +781,12 @@ export async function upsertPayInputs(
     for (const id of checked.carriedReaderRunIds) readers.add(id)
     readerRunIds.set(employeeId, readers)
   }
+  const staleInUse = await inUseRefusal(
+    supabase,
+    companyId,
+    staleRows.map((row) => row.id),
+  )
+  if (staleInUse) return staleInUse
 
   const carryOf = (row: ResolvedRow) =>
     carriedTo.get(naturalKey({ employeeId: row.employeeId, date: row.date, payTypeId: row.payType.id, externalRef: row.externalRef })) ??
@@ -866,6 +919,12 @@ export async function deletePayInputs(
     if (!checked.ok) return { ...checked, details: { ...checked.details, employee_id: employeeId } }
     readers.set(employeeId, checked.carriedReaderRunIds)
   }
+  const inUse = await inUseRefusal(
+    supabase,
+    args.companyId,
+    window.rows.map((row) => row.id),
+  )
+  if (inUse) return inUse
   if (args.dryRun) return { ok: true, data: { deleted_count: window.rows.length } }
 
   for (const [employeeId, dates] of byEmployee) {
