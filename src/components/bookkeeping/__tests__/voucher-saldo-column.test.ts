@@ -56,8 +56,20 @@ describe('JournalEntryForm: the saldo column', () => {
     expect(FORM_SRC).toContain("import { isSaneDateString } from '@/lib/invariants/iso-date'")
   })
 
-  it('keeps a balance already read in view while the next read runs, and loads the rest', () => {
-    expect(saldoEffect()).toContain("next[a] = typeof known === 'number' ? known : null")
+  // A calendar pick moves the date in one step: the previous date's figures
+  // must not stand as the new date's while its read runs.
+  it('keeps a figure in view during the next read only on the date it was read for', () => {
+    const effect = saldoEffect()
+    expect(effect).toContain('const sameDate = saldoReadFor.current === entryDate')
+    expect(effect).toContain("next[a] = sameDate && typeof known === 'number' ? known : null")
+    expect(FORM_SRC).toContain('const saldoReadFor = useRef<string | null>(null)')
+  })
+
+  it('writes nothing from a read the form has moved on from, and records the date of one it keeps', () => {
+    const effect = saldoEffect()
+    const afterFetch = effect.slice(effect.indexOf('fetch('))
+    expect(afterFetch).toMatch(/^[^]*?if \(cancelled\) return\s*if \(!res\.ok\)/)
+    expect(afterFetch).toMatch(/res\.json\(\)[^]*?if \(cancelled\) return\s*saldoReadFor\.current = entryDate\s*setAccountBalances\(\(prev\)/)
   })
 
   it('shows no figure for an unknown balance, before any amount is formatted', () => {

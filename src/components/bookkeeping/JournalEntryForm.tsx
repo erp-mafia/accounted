@@ -425,6 +425,8 @@ export default function JournalEntryForm({
   // undefined = not fetched, null = fetch in flight, 'unknown' = no balance
   // could be read (shown as no figure, never as 0).
   const [accountBalances, setAccountBalances] = useState<Record<string, number | null | 'unknown'>>({})
+  // The date the figures in accountBalances were read for.
+  const saldoReadFor = useRef<string | null>(null)
   // Inline account-creation: which line triggered the dialog, and what the
   // user typed in the combobox so we can prefill the dialog.
   const [creatingAccountForLine, setCreatingAccountForLine] = useState<number | null>(null)
@@ -716,13 +718,16 @@ export default function JournalEntryForm({
       setAccountBalances(unknown())
       return
     }
-    // Carry forward any balance already read for these accounts so the
-    // value doesn't blank out on re-fetch; the rest load (null).
+    // Carry forward a balance already read on this same date (the accounts
+    // changed, the date did not) so the value doesn't blank out on re-fetch;
+    // the rest load (null). A figure read for another date never stands as
+    // this date's.
+    const sameDate = saldoReadFor.current === entryDate
     setAccountBalances((prev) => {
       const next: Record<string, number | null | 'unknown'> = {}
       for (const a of accountList) {
         const known = prev[a]
-        next[a] = typeof known === 'number' ? known : null
+        next[a] = sameDate && typeof known === 'number' ? known : null
       }
       return next
     })
@@ -742,6 +747,7 @@ export default function JournalEntryForm({
           data: Array<{ account_number: string; balance: number | null }>
         }
         if (cancelled) return
+        saldoReadFor.current = entryDate
         setAccountBalances((prev) => {
           const next = { ...prev }
           for (const row of body.data) next[row.account_number] = row.balance ?? 'unknown'
