@@ -15,11 +15,13 @@
  * the order (findLinkableOrderForDebit, linkOrderToDebit): the row is booked
  * the way it always is, so the pass answers 'none' and the matchers after it
  * and the mapping rule still run on it. A manual payment's debit is booked
- * against the account the person chose for it (manual-booking.ts), an utlägg
- * payment's books its claims paid (EXPENSE_PAYOUT_DEBIT), and the pass
- * answers 'explained' when it was; a refused booking answers 'none'. A
- * link from a bank-feed debit that fails here is made by the status sync's
- * sweep.
+ * against the account the person chose for it (manual-booking.ts), and the
+ * pass answers 'explained' when it was; a refused booking answers 'none'. An
+ * utlägg payment's debit books its claims paid (EXPENSE_PAYOUT_DEBIT), and
+ * the pass answers 'explained' either way: the claims are booked against
+ * that row alone, so a refused booking leaves it for a person rather than for
+ * a pass after this one (a supplier invoice it happens to match). A link
+ * from a bank-feed debit that fails here is made by the status sync's sweep.
  *
  * The batch's client may be a person's session (a poll, a file import),
  * which may only read payment orders: the booking runs on it, and for a
@@ -59,8 +61,8 @@ export function debitForOrderMatch(stored: Transaction, raw: RawTransaction): Or
  * Link the order without an invoice this debit pays, if one. Books only a
  * manual payment's debit, against the account the person chose for it
  * (bookManualOrderDebit), and an utlägg payment's, against the claims it pays
- * (EXPENSE_PAYOUT_DEBIT), and answers whether the row was booked: only then
- * is it explained.
+ * (EXPENSE_PAYOUT_DEBIT), and answers whether the row is explained: a manual
+ * payment's once it was booked, an utlägg payment's once it was linked.
  */
 async function linkOrderWithoutInvoice(
   batch: IngestBatch,
@@ -85,8 +87,10 @@ async function linkOrderWithoutInvoice(
     return booked.ok
   }
   if (link.order.purpose === 'expense_payout') {
-    const booked = await EXPENSE_PAYOUT_DEBIT.book(batch.supabase, { order: link.order, transaction: tx, log: batch.log })
-    return booked.ok
+    // Booked or refused, the row is the debit the payment's claims are
+    // booked against: no later pass books it as something else.
+    await EXPENSE_PAYOUT_DEBIT.book(batch.supabase, { order: link.order, transaction: tx, log: batch.log })
+    return true
   }
   return false
 }

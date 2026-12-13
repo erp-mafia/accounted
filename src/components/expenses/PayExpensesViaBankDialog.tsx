@@ -3,12 +3,14 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
+import { AttnLine } from '@/components/ui/attn-line'
 import { Input } from '@/components/ui/input'
 import { DraftPaymentDialogFrame, useBankPaymentDialog, useDraftPaymentCreate } from '@/components/payments/bank-payment-dialog'
 import { PaymentAccountPicker } from '@/components/payments/PaymentAccountPicker'
 import { prepareExpensePayoutPayment } from '@/components/payments/payments-client'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { earliestExecutionDateIso } from '@/lib/payments/bank-days'
+import { EXPENSE_PAYOUT_MAX_CLAIMS } from '@/lib/salary/expense-claim-bank-payment'
 import { GIRO_MESSAGE_MAX } from '@/lib/payments/supplier-payee'
 import { formatCurrency } from '@/lib/utils'
 
@@ -50,7 +52,9 @@ export default function PayExpensesViaBankDialog({
   const [executionDate, setExecutionDate] = useState('')
 
   const earliest = earliestExecutionDateIso(todayIsoStockholm())
-  const ready = Boolean(accountId) && claimIds.length > 0
+  // One payment pays at most EXPENSE_PAYOUT_MAX_CLAIMS claims: said here, never dropped.
+  const tooMany = claimIds.length > EXPENSE_PAYOUT_MAX_CLAIMS
+  const ready = Boolean(accountId) && claimIds.length > 0 && !tooMany
 
   async function create() {
     if (!ready) return
@@ -75,6 +79,7 @@ export default function PayExpensesViaBankDialog({
       ready={ready}
       onCreate={() => void create()}
     >
+      {tooMany && <AttnLine>{t('too_many_claims', { max: EXPENSE_PAYOUT_MAX_CLAIMS })}</AttnLine>}
       <PaymentAccountPicker accounts={payableAccounts} accountId={accountId} onChange={setAccountId} />
       <dl className="space-y-2">
         <div className={FIELD_ROW}>

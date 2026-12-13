@@ -10,8 +10,10 @@
  * repaid by that salary run, and the payout RPC refuses it (ON_PAYSLIP).
  *
  * A third way holds a claim too: a bank payment of it (purpose
- * expense_payout, migration 20261213210000) from its draft until the bank has
- * paid it. Its debit books the claim paid, and no other payout may.
+ * expense_payout, migration 20261213235400) from its draft until the claim is
+ * paid. Its debit books the claim paid, and no other payout may; an executed
+ * payment whose debit never books it is let go only by an owner or admin
+ * (release_expense_payout_claims).
  *
  * The one definition (crm#1942): a claim waits for a payout when it is
  * registered, on no payslip line and in no live bank payment. Every reader that offers a payout asks
@@ -28,7 +30,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
 import type { ClaimBankPayment } from './expense-claim-bank-payment'
 
-export { bankPaymentLetsBankRowPay, LIVE_BANK_PAYMENT_STATUSES, type ClaimBankPayment } from './expense-claim-bank-payment'
+export { bankPaymentLetsBankRowPay, EXPENSE_PAYOUT_MAX_CLAIMS, LIVE_BANK_PAYMENT_STATUSES, type ClaimBankPayment } from './expense-claim-bank-payment'
 
 /**
  * Claim ids per `.in()` read: the ids travel in the GET query string, and a
@@ -121,10 +123,12 @@ export async function readPayslipLinesForClaims(
 }
 
 /**
- * The live bank payments the given claims are in, by claim id. A claim in
- * none has no entry. Read through expense_claim_bank_payments, which holds
- * when a payment holds its claims (migration 20261213210000), so this list
- * and the database's refusals never disagree.
+ * The bank payments that hold the given claims, by claim id. A claim in none
+ * has no entry. Read through expense_claim_bank_payments, which holds when a
+ * payment holds its claims (migration 20261213235400), so this list and the
+ * database's refusals never disagree. At most one row per claim, read in
+ * parts of CLAIM_ID_READ_CHUNK ids: one call for a whole register would pass
+ * the PostgREST row cap, and a hold left out reads as none.
  */
 export async function readLiveBankPaymentsForClaims(
   supabase: SupabaseDataClient,
@@ -132,18 +136,18 @@ export async function readLiveBankPaymentsForClaims(
   claimIds: string[],
 ): Promise<Map<string, ClaimBankPayment>> {
   const payments = new Map<string, ClaimBankPayment>()
-  const ids = [...new Set(claimIds)]
-  if (ids.length === 0) return payments
-  const { data, error } = await supabase.rpc('expense_claim_bank_payments', { p_company_id: companyId, p_claim_ids: ids })
-  if (error) throw new Error(`Failed to read the claims' bank payments: ${error.message}`)
-  for (const row of (data ?? []) as Array<ClaimBankPayment & { expense_claim_id: string }>) {
-    payments.set(row.expense_claim_id, {
-      payment_order_id: row.payment_order_id,
-      status: row.status,
-      requested_execution_date: row.requested_execution_date,
-      matched_transaction_id: row.matched_transaction_id,
-      claim_ids: row.claim_ids ?? [],
-    })
+  for (const part of chunk([...new Set(claimIds)], CLAIM_ID_READ_CHUNK)) {
+    const { data, error } = await supabase.rpc('expense_claim_bank_payments', { p_company_id: companyId, p_claim_ids: part })
+    if (error) throw new Error(`Failed to read the claims' bank payments: ${error.message}`)
+    for (const row of (data ?? []) as Array<ClaimBankPayment & { expense_claim_id: string }>) {
+      payments.set(row.expense_claim_id, {
+        payment_order_id: row.payment_order_id,
+        status: row.status,
+        requested_execution_date: row.requested_execution_date,
+        matched_transaction_id: row.matched_transaction_id,
+        claim_ids: row.claim_ids ?? [],
+      })
+    }
   }
   return payments
 }
@@ -154,7 +158,7 @@ export interface ExpenseClaimPayoutState {
   awaits_payout: boolean
   /** The salary run that repays the claim, while it is registered and on a payslip. */
   salary_run: ClaimSalaryRun | null
-  /** The bank payment that pays the claim, while it is registered and in one. */
+  /** The bank payment that holds the claim, while it is registered and in one. */
   bank_payment: ClaimBankPayment | null
 }
 

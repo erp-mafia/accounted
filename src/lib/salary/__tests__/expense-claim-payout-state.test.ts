@@ -6,6 +6,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
+  bankPaymentLetsBankRowPay,
   listExpenseClaimsAwaitingPayout,
   readLiveBankPaymentsForClaims,
   readPayslipLinesForClaims,
@@ -189,6 +190,16 @@ describe('readLiveBankPaymentsForClaims', () => {
     expect(supabase.rpc).not.toHaveBeenCalled()
   })
 
+  it('reads a long list in parts of 100 ids, so no hold falls past the row cap', async () => {
+    const ids = Array.from({ length: 150 }, (_, i) => `c-${i}`)
+    enqueueMany([{ data: [livePayment('c-7', 'po-1')] }, { data: [livePayment('c-140', 'po-2')] }])
+    const payments = await readLiveBankPaymentsForClaims(sb, COMPANY, ids)
+    expect([...payments.keys()]).toEqual(['c-7', 'c-140'])
+    expect((supabase.rpc as ReturnType<typeof vi.fn>).mock.calls.map(([, args]) => (args as { p_claim_ids: string[] }).p_claim_ids.length)).toEqual([
+      100, 50,
+    ])
+  })
+
   it('throws when the read fails: a missing answer must never read as "in no payment"', async () => {
     enqueue({ error: { message: 'boom' } })
     await expect(readLiveBankPaymentsForClaims(sb, COMPANY, ['c-a'])).rejects.toThrow('boom')
@@ -228,5 +239,28 @@ describe('listExpenseClaimsAwaitingPayout', () => {
   it('throws when the claims cannot be read', async () => {
     enqueue({ error: { message: 'boom' } })
     await expect(listExpenseClaimsAwaitingPayout(sb, COMPANY)).rejects.toThrow('boom')
+  })
+})
+
+describe('bankPaymentLetsBankRowPay', () => {
+  const executed = { status: 'executed' as const, matched_transaction_id: 'tx-own', claim_ids: ['c-a', 'c-b'] }
+
+  it("lets the payment's own linked debit book all of its claims together", () => {
+    expect(bankPaymentLetsBankRowPay(executed, 'tx-own')).toBe(true)
+    expect(bankPaymentLetsBankRowPay(executed, 'tx-own', ['c-b', 'c-a'])).toBe(true)
+  })
+
+  it('refuses a payout with no row, another row, part of the payment and a claim beside it', () => {
+    expect(bankPaymentLetsBankRowPay(executed, null)).toBe(false)
+    expect(bankPaymentLetsBankRowPay(executed, 'tx-other')).toBe(false)
+    expect(bankPaymentLetsBankRowPay(executed, 'tx-own', ['c-a'])).toBe(false)
+    expect(bankPaymentLetsBankRowPay(executed, 'tx-own', ['c-a', 'c-b', 'c-c'])).toBe(false)
+  })
+
+  it('refuses any row before the bank has paid, and while no debit is linked: the release lets those claims go', () => {
+    for (const status of ['draft', 'approved', 'accepted'] as const) {
+      expect(bankPaymentLetsBankRowPay({ ...executed, status }, 'tx-own')).toBe(false)
+    }
+    expect(bankPaymentLetsBankRowPay({ ...executed, matched_transaction_id: null }, 'tx-any')).toBe(false)
   })
 })

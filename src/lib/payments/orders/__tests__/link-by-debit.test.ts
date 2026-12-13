@@ -387,10 +387,10 @@ describe('the payment-order ingest pass and a debit of an order without an invoi
       expect(mockBookManual).not.toHaveBeenCalled()
     })
 
-    it('leaves the row to the passes after it when the booking is refused', async () => {
+    it('keeps the row from the passes after it when the booking is refused: its claims are booked against it alone', async () => {
       mockBookExpensePayout.mockResolvedValueOnce({ ok: false, reason: 'booking_refused', code: 'PERIOD_LOCKED' })
       const outcome = await paymentOrderIngestMatcher.match(ingestBatch(), { orders: [utlagg()] }, { tx: rcvdTaxDebit({ journal_entry_id: null }), raw, reread: false })
-      expect(outcome).toBe('none')
+      expect(outcome).toBe('explained')
     })
   })
 

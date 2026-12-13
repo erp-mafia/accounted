@@ -9,13 +9,15 @@
  * (createPayoutBatch, create_expense_payout_batch): one verifikat debiting the
  * claims' liability account and crediting the paying account on the debit's
  * own day, the claims marked paid and the row linked, all in one transaction.
- * The database lets exactly this row book them (migration 20261213210000);
+ * The database lets exactly this row book them (migration 20261213235400);
  * a payout of the same claims by any other way is refused while the payment
- * holds them.
+ * holds them. The row's own underlag goes onto the verifikat afterwards, as
+ * when a person books the row against the claims (matchExpensePayout).
  *
  * Every refusal is a refusal, never a throw: the row stays in Att bokföra with
  * the order linked to it, and a person books it against the claims from the
- * row (the claim picker offers a payment's claims for its own debit).
+ * row (the claim picker offers a payment's claims for its own debit). A read
+ * that fails is booking_failed, never mistaken for a refusal.
  *
  * Payments calls it through the seam lib/composition/expense-payout-debit.ts
  * (contract: lib/payments/orders/expense-payout-debit.ts): payments sits
@@ -27,6 +29,7 @@ import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { roundOre } from '@/lib/money'
 import type { BookExpensePayoutDebitArgs, ExpensePayoutDebitBookingResult } from '@/lib/payments/orders/expense-payout-debit'
 import type { PaymentOrderRow } from '@/lib/payments/orders/types'
+import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
 import type { Transaction } from '@/types'
 import { createPayoutBatch } from './expense-claims-service'
 
@@ -45,24 +48,26 @@ export async function bookExpensePayoutOrderDebit(
 ): Promise<ExpensePayoutDebitBookingResult> {
   const companyId = args.order.company_id
   try {
-    const { data: orderData } = await supabase
+    const { data: orderData, error: orderError } = await supabase
       .from('payment_orders')
       .select('*')
       .eq('id', args.order.id)
       .eq('company_id', companyId)
       .maybeSingle()
+    if (orderError) throw orderError
     const order = (orderData ?? null) as PaymentOrderRow | null
     // Only an utlägg payment linked to exactly this debit.
     if (!order || order.purpose !== 'expense_payout' || order.matched_transaction_id !== args.transaction.id) {
       return { ok: false, reason: 'order_not_expense_payout' }
     }
 
-    const { data: txData } = await supabase
+    const { data: txData, error: txError } = await supabase
       .from('transactions')
       .select('id, amount, currency, date, journal_entry_id, is_ignored')
       .eq('id', args.transaction.id)
       .eq('company_id', companyId)
       .maybeSingle()
+    if (txError) throw txError
     const transaction = (txData ?? null) as Pick<Transaction, 'id' | 'amount' | 'currency' | 'date' | 'journal_entry_id' | 'is_ignored'> | null
     if (!transaction || transaction.journal_entry_id || transaction.is_ignored || !(transaction.amount < 0)) {
       return { ok: false, reason: 'transaction_not_open' }
@@ -105,6 +110,9 @@ export async function bookExpensePayoutOrderDebit(
       args.log.info('expense payout debit left for a person', { orderId: order.id, transactionId: transaction.id, code: outcome.code })
       return { ok: false, reason: 'booking_refused', code: outcome.code }
     }
+    // The bank row's own underlag, as on every booking of a row (BFL 5 kap
+    // 6-7 §). Never throws: the payout stands either way.
+    await propagateUnderlagForBookedTransaction(supabase, companyId, transaction.id, outcome.journal_entry_id)
     args.log.info('expense payout debit booked', { orderId: order.id, transactionId: transaction.id, journalEntryId: outcome.journal_entry_id })
     return { ok: true, journalEntryId: outcome.journal_entry_id }
   } catch (err) {

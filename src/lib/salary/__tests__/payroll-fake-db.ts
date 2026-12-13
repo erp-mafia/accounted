@@ -502,7 +502,7 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
       Object.assign(run, { status: 'approved', approved_by: args.p_approved_by, approved_at: now() })
       return [run]
     },
-    // 20261213210000_payment_orders_expense_payout.sql: the live bank
+    // 20261213235400_payment_orders_expense_payout.sql: the live bank
     // payments of utlägg (expense-claim-payout-state.ts). The fixture holds
     // no payment orders, so no claim is in one.
     expense_claim_bank_payments() {

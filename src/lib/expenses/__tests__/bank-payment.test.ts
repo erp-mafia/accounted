@@ -30,13 +30,15 @@ vi.mock('@/lib/salary/expense-claim-payout-state', () => ({
   readLiveBankPaymentsForClaims: (...a: unknown[]) => mock.bankPayments(...a),
 }))
 
-import { prepareExpensePayoutOrder, type PrepareExpensePayoutInput } from '../bank-payment'
+import { prepareExpensePayoutOrder, releaseExpensePayoutClaims, type PrepareExpensePayoutInput } from '../bank-payment'
 
 const COMPANY = 'company-1'
 // A Friday: the earliest day the bank takes is Monday 2026-10-19.
 const TODAY = '2026-10-16'
 const DEBTOR = { iban: 'SE4550000000058398257466', currency: 'SEK' }
 const CREATED = { id: 'order-1', purpose: 'expense_payout', status: 'draft', amount: 1446.5, payee_check: 'unchecked' }
+/** CREATED as the database holds it: the account it leaves from, the message and the form's key. */
+const DRAFT = { ...CREATED, cash_account_id: 'acct-1', reference: 'Utlägg', idempotency_key: '7d1b1f56-9a4e-4c6c-8a35-2f0f3f7a1e11' }
 
 const claim = (id: string, overrides: Record<string, unknown> = {}) => ({
   id,
@@ -124,22 +126,54 @@ describe('prepareExpensePayoutOrder', () => {
   })
 
   it('answers a second send of the same form with the draft it made, although that draft now holds the claims', async () => {
-    const draft = { ...CREATED, idempotency_key: BASE.idempotencyKey }
-    db.setTable('payment_orders', { data: draft })
+    db.setTable('payment_orders', { data: DRAFT })
+    db.setTable('payment_order_expense_claims', { data: [{ expense_claim_id: 'c-b' }, { expense_claim_id: 'c-a' }] })
     mock.bankPayments.mockResolvedValue(
       new Map([['c-a', { payment_order_id: 'order-1', status: 'draft', requested_execution_date: '2026-10-19', matched_transaction_id: null, claim_ids: ['c-a', 'c-b'] }]]),
     )
-    expect(await prepareExpensePayoutOrder(ctx, BASE)).toEqual({ ok: true, data: { order: draft, warnings: [] } })
+    expect(await prepareExpensePayoutOrder(ctx, BASE)).toEqual({ ok: true, data: { order: DRAFT, warnings: [] } })
     expect(db.findCalls('payment_orders', 'eq')).toEqual([
       ['company_id', COMPANY],
       ['idempotency_key', BASE.idempotencyKey],
     ])
+    expect(db.findCalls('payment_order_expense_claims', 'eq')).toEqual([
+      ['company_id', COMPANY],
+      ['payment_order_id', 'order-1'],
+    ])
     expect(rpcCalls()).toEqual([])
   })
 
-  it('refuses a key another payment already used', async () => {
-    db.setTable('payment_orders', { data: { ...CREATED, id: 'order-9', purpose: 'manual' } })
-    expect(await prepareExpensePayoutOrder(ctx, BASE)).toMatchObject({ ok: false, code: 'PAYMENT_ORDERS_IDEMPOTENCY_MISMATCH' })
+  it('answers that second send with its draft also once the day it asked for has passed', async () => {
+    db.setTable('payment_orders', { data: DRAFT })
+    db.setTable('payment_order_expense_claims', { data: [{ expense_claim_id: 'c-a' }, { expense_claim_id: 'c-b' }] })
+    expect(await prepareExpensePayoutOrder(ctx, { ...BASE, executionDate: '2026-10-15' })).toEqual({ ok: true, data: { order: DRAFT, warnings: [] } })
+    expect(rpcCalls()).toEqual([])
+  })
+
+  it.each([
+    ['another payment', { data: { ...DRAFT, id: 'order-9', purpose: 'manual' } }, {}],
+    ['another paying account', { data: DRAFT }, { cashAccountId: 'acct-2' }],
+    ['another message', { data: DRAFT }, { message: 'Resa' }],
+    ['other claims', { data: DRAFT }, { claimIds: ['c-a'] }],
+  ])('refuses the key once it made %s: the first payment stands as it was made', async (_label, order, change) => {
+    db.setTable('payment_orders', order)
+    db.setTable('payment_order_expense_claims', { data: [{ expense_claim_id: 'c-a' }, { expense_claim_id: 'c-b' }] })
+    expect(await prepareExpensePayoutOrder(ctx, { ...BASE, ...change })).toMatchObject({
+      ok: false,
+      code: 'EXPENSE_BANK_PAYMENT_ALREADY_CREATED',
+      details: { payment_order_id: order.data.id },
+    })
+    expect(rpcCalls()).toEqual([])
+  })
+
+  it('answers two sends of the same form that crossed with the draft the first one made', async () => {
+    // The first read of the key finds nothing; by the time the holds are read the first send's draft holds the claims.
+    db.setTable('payment_orders', [{ data: null }, { data: DRAFT }])
+    db.setTable('payment_order_expense_claims', { data: [{ expense_claim_id: 'c-a' }, { expense_claim_id: 'c-b' }] })
+    mock.bankPayments.mockResolvedValue(
+      new Map([['c-a', { payment_order_id: 'order-1', status: 'draft', requested_execution_date: '2026-10-19', matched_transaction_id: null, claim_ids: ['c-a', 'c-b'] }]]),
+    )
+    expect(await prepareExpensePayoutOrder(ctx, BASE)).toEqual({ ok: true, data: { order: DRAFT, warnings: [] } })
     expect(rpcCalls()).toEqual([])
   })
 
@@ -225,10 +259,39 @@ describe('prepareExpensePayoutOrder', () => {
     ['mixed_liability', 'EXPENSE_PAYOUT_MIXED_LIABILITY'],
     ['on_payslip', 'EXPENSE_PAYOUT_ON_PAYSLIP'],
     ['employee_bank_missing', 'EXPENSE_BANK_PAYMENT_EMPLOYEE_BANK_MISSING'],
-    ['idempotency_mismatch', 'PAYMENT_ORDERS_IDEMPOTENCY_MISMATCH'],
+    ['idempotency_mismatch', 'EXPENSE_BANK_PAYMENT_ALREADY_CREATED'],
     ['something_new', 'UNKNOWN_ERROR'],
   ])('names the database refusal %s as %s', async (rpcCode, code) => {
     db.setTable('rpc:create_expense_payout_payment_order', { data: { ok: false, code: rpcCode } })
     expect(await prepareExpensePayoutOrder(ctx, BASE)).toMatchObject({ ok: false, code, details: { rpc_code: rpcCode } })
+  })
+})
+
+describe('releaseExpensePayoutClaims', () => {
+  it('asks the database to let the claims go as the person, and answers which it let go', async () => {
+    db.setTable('rpc:release_expense_payout_claims', { data: { ok: true, payment_order_id: 'order-1', claim_ids: ['c-a', 'c-b'] } })
+    expect(await releaseExpensePayoutClaims(ctx, { orderId: 'order-1' })).toEqual({
+      ok: true,
+      data: { payment_order_id: 'order-1', claim_ids: ['c-a', 'c-b'] },
+    })
+    expect(db.findCalls('rpc:release_expense_payout_claims', 'rpc').map(([args]) => args)).toEqual([
+      { p_company_id: COMPANY, p_payment_order_id: 'order-1', p_user_id: 'user-1' },
+    ])
+  })
+
+  it.each([
+    ['not_found', 'PAYMENT_ORDER_NOT_FOUND'],
+    ['not_executed', 'EXPENSE_BANK_PAYMENT_RELEASE_NOT_EXECUTED'],
+    ['already_released', 'EXPENSE_BANK_PAYMENT_RELEASE_NOTHING_HELD'],
+    ['nothing_held', 'EXPENSE_BANK_PAYMENT_RELEASE_NOTHING_HELD'],
+    ['something_new', 'UNKNOWN_ERROR'],
+  ])('names the refusal %s as %s', async (rpcCode, code) => {
+    db.setTable('rpc:release_expense_payout_claims', { data: { ok: false, code: rpcCode } })
+    expect(await releaseExpensePayoutClaims(ctx, { orderId: 'order-1' })).toMatchObject({ ok: false, code, details: { rpc_code: rpcCode } })
+  })
+
+  it('throws what the database refused outright (no owner or admin role), for the route to answer', async () => {
+    db.setTable('rpc:release_expense_payout_claims', { data: null, error: { code: '42501', message: 'unauthorized' } })
+    await expect(releaseExpensePayoutClaims(ctx, { orderId: 'order-1' })).rejects.toMatchObject({ code: '42501' })
   })
 })

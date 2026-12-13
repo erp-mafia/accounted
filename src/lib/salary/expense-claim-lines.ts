@@ -22,6 +22,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre, sumOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import { hintedRefusalCode } from '@/lib/errors/get-structured-error'
 import { listExpenseClaimsAwaitingPayout } from './expense-claim-payout-state'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
 import { payslipLineFlags } from './line-item-roles'
@@ -127,6 +128,10 @@ export async function addOpenExpenseClaimsToPayslip(
     if ((error as { code?: string }).code === '23505') {
       return { ok: false, code: 'EXPENSE_CLAIM_ALREADY_ON_PAYSLIP' }
     }
+    // A bank payment took one of the claims after the list was read
+    // (salary_line_items_bank_payment_hold): it is paid through the bank.
+    const hinted = hintedRefusalCode(error)
+    if (hinted) return { ok: false, code: hinted }
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   }
   await invalidateRunCalculationAgain(supabase, args.companyId, { salaryRunEmployeeId: sre.data.id })

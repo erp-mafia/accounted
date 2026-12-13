@@ -98,6 +98,13 @@ describe('POST /api/payments/orders/expense-payout', () => {
     expect(body.error.message).toContain('attesterar leverantörsfakturor')
   })
 
+  it('answers 404 for claims the company does not have', async () => {
+    prepare.mockResolvedValue({ ok: false, code: 'EXPENSE_PAYOUT_CLAIMS_NOT_FOUND' })
+    const { status, body } = await parseJsonResponse<ErrorBody>(await POST(post(BODY), none))
+    expect(status).toBe(404)
+    expect(body.error.code).toBe('EXPENSE_PAYOUT_CLAIMS_NOT_FOUND')
+  })
+
   it('answers claims already in a bank payment as a conflict', async () => {
     prepare.mockResolvedValue({ ok: false, code: 'EXPENSE_BANK_PAYMENT_ALREADY_IN_PAYMENT', details: { claim_id: CLAIM_A } })
     const { status, body } = await parseJsonResponse<ErrorBody>(await POST(post(BODY), none))

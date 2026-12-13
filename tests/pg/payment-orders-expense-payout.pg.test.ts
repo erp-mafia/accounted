@@ -1,18 +1,30 @@
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { getClient, getPool, withUserContext } from './setup'
-import { insertAuthUser, insertCashAccount, insertCompanyMember, insertPostedBankJournalEntry, insertTransaction, seedCompany } from './fixtures'
+import {
+  insertAuthUser,
+  insertCashAccount,
+  insertCompanyMember,
+  insertDraftJournalEntry,
+  insertPostedBankJournalEntry,
+  insertPostedJournalEntry,
+  insertTransaction,
+  seedCompany,
+} from './fixtures'
 
-// pg-real coverage for 20261213210000_payment_orders_expense_payout.sql:
+// pg-real coverage for 20261213235400_payment_orders_expense_payout.sql:
 // create_expense_payout_payment_order (the claims' total to the account on the
-// employee card, the links and the 'created' event, idempotent replay, each
-// refusal, the role and EXECUTE guards), the CHECK that pins what such an
-// order is, the freeze of what it pays, the hold on a claim while a live
-// payment pays it (delete, amount, payslip line; released when the payment is
-// cancelled or rejected, or when an executed payment's debit is booked), the
-// read policy on the links, expense_claim_bank_payments, and
-// create_expense_payout_batch booking a held payment's claims, all of them
-// together, only against the payment's own bank row once the bank has taken it.
+// employee card, the links and the 'created' event, idempotent replay of the
+// same payment only, each refusal, the role and EXECUTE guards), the CHECK
+// that pins what such an order is, the freeze of what it pays and of a
+// release, the approval refused once a claim is no longer owed, the hold on a
+// claim until it is paid (delete, amount, payslip line; let go when the
+// payment is cancelled or rejected, never by a debit booked some other way),
+// release_expense_payout_claims (owner or admin, executed only, its record
+// and event, what it lets go), the read policy on the links,
+// expense_claim_bank_payments, and create_expense_payout_batch booking a held
+// payment's claims, all of them together, only against the payment's own
+// linked debit.
 
 const DEBTOR = { iban: 'SE4550000000058398257466', bic: 'ESSESESS', name: 'Företagskonto', currency: 'SEK', bank_name: 'SEB' }
 
@@ -138,6 +150,21 @@ async function payout(s: Seed, claimIds: string[], transactionId: string | null 
 const debit = (s: Seed, amount: number) =>
   insertTransaction({ companyId: s.companyId, userId: s.userId, amount: -amount, date: '2026-08-31', cashAccountId: s.cashAccountId })
 
+type ReleaseResult = { ok: boolean; code?: string; payment_order_id?: string; claim_ids?: string[] }
+
+// Service-role style, as the route calls it: the person is p_user_id.
+async function release(s: Pick<Seed, 'companyId' | 'userId'>, orderId: string, userId = s.userId): Promise<ReleaseResult> {
+  const { rows } = await getPool().query<{ r: ReleaseResult }>(`SELECT public.release_expense_payout_claims($1, $2, $3) AS r`, [
+    s.companyId,
+    orderId,
+    userId,
+  ])
+  return rows[0]!.r
+}
+
+const linkDebit = (orderId: string, transactionId: string) =>
+  getPool().query(`UPDATE public.payment_orders SET matched_transaction_id = $2, matched_at = now() WHERE id = $1`, [orderId, transactionId])
+
 // The row booked some other way than the payout (a voucher by hand): a posted
 // bank verifikat the row points at.
 async function bookByHand(s: Seed, transactionId: string, amount: number) {
@@ -211,6 +238,10 @@ describe('create_expense_payout_payment_order', () => {
     const first = await create(s, [a], { key })
     const again = await create(s, [a], { key })
     expect(again).toMatchObject({ ok: true, order: { id: first.order!.id } })
+    // The key names one payment: other claims or another message under it are refused, and the first stands.
+    const b = await insertClaim(s, 50, { employeeId: s.annaId })
+    expect(await create(s, [a, b], { key })).toMatchObject({ ok: false, code: 'idempotency_mismatch', details: { payment_order_id: first.order!.id } })
+    expect(await create(s, [a], { key, reference: 'Resa' })).toMatchObject({ ok: false, code: 'idempotency_mismatch' })
 
     await moveOrder(first.order!.id as string, 'executed')
     const b = await insertClaim(s, 200, { employeeId: s.annaId })
@@ -241,6 +272,13 @@ describe('create_expense_payout_payment_order', () => {
     expect(await create(s, [anna])).toMatchObject({ ok: false, code: 'already_in_payment' })
     const { rows } = await getPool().query(`SELECT count(*)::int AS n FROM public.payment_orders WHERE company_id = $1`, [s.companyId])
     expect(rows[0].n).toBe(1)
+  })
+
+  it('refuses a claim whose verifikat Ta bort has already reversed', async () => {
+    const s = await seed()
+    const a = await insertClaim(s, 100, { employeeId: s.annaId })
+    await setClaimVerifikat(s, a, 'reversed')
+    expect(await create(s, [a])).toMatchObject({ ok: false, code: 'claims_not_found', details: { claim_id: a } })
   })
 
   it('refuses a claim on a payslip line', async () => {
@@ -281,19 +319,48 @@ describe('an expense_payout order', () => {
   it('is an employee payment to a domestic account and nothing else', async () => {
     const s = await seed()
     const orderId = await created(s, [await insertClaim(s, 100, { employeeId: s.annaId })])
-    // Inserted beside the function: a copy whose payee is not the employee
-    // card breaks this CHECK, and only this one.
+    // Inserted beside the function: a copy of a valid draft whose payee
+    // source alone is not the employee card breaks this CHECK, and only this one.
     await expect(
       getPool().query(
         `INSERT INTO public.payment_orders
-           (company_id, user_id, purpose, status, amount, currency, requested_execution_date, cash_account_id, debtor_snapshot,
+           (company_id, user_id, purpose, employee_id, status, amount, currency, requested_execution_date, cash_account_id, debtor_snapshot,
             payee_type, payee_clearing, payee_account, payee_name, payee_source, payee_check, reference_type, reference, idempotency_key)
-         SELECT company_id, user_id, purpose, status, amount, currency, requested_execution_date, cash_account_id, debtor_snapshot,
+         SELECT company_id, user_id, purpose, employee_id, status, amount, currency, requested_execution_date, cash_account_id, debtor_snapshot,
                 payee_type, payee_clearing, payee_account, payee_name, 'manual', payee_check, reference_type, reference, 'copy'
            FROM public.payment_orders WHERE id = $1`,
         [orderId],
       ),
     ).rejects.toMatchObject({ code: '23514', constraint: 'payment_orders_expense_payout_instruction' })
+  })
+
+  it('is not approved once a claim it pays is no longer owed: Ta bort reversed its verifikat', async () => {
+    const s = await seed()
+    const a = await insertClaim(s, 100, { employeeId: s.annaId })
+    const orderId = await created(s, [a])
+    await setClaimVerifikat(s, a, 'reversed')
+    await expect(getPool().query(`UPDATE public.payment_orders SET status = 'approved' WHERE id = $1`, [orderId])).rejects.toMatchObject({
+      code: '23514',
+      hint: 'expense_payout_claim_gone',
+    })
+    // A posted verifikat is no obstacle.
+    const b = await insertClaim(s, 100, { employeeId: s.annaId })
+    const other = await created(s, [b])
+    await setClaimVerifikat(s, b, 'posted')
+    await moveOrder(other, 'approved')
+  })
+
+  it('is released only once the bank has paid it, and a release is final', async () => {
+    const s = await seed()
+    const orderId = await created(s, [await insertClaim(s, 100, { employeeId: s.annaId })])
+    await expect(
+      getPool().query(`UPDATE public.payment_orders SET expense_claims_released_at = now() WHERE id = $1`, [orderId]),
+    ).rejects.toMatchObject({ code: '23514', constraint: 'payment_orders_expense_claims_release' })
+    await moveOrder(orderId, 'executed')
+    expect(await release(s, orderId)).toMatchObject({ ok: true })
+    await expect(
+      getPool().query(`UPDATE public.payment_orders SET expense_claims_released_at = NULL WHERE id = $1`, [orderId]),
+    ).rejects.toMatchObject({ code: '23514' })
   })
 })
 
@@ -335,7 +402,7 @@ describe('a claim in a live bank payment is held', () => {
     await getPool().query(`UPDATE public.expense_claims SET amount_sek = 90 WHERE id = $1`, [a])
   })
 
-  it("stays held after the payment is executed until its debit is booked, also when it is booked by hand", async () => {
+  it('stays held once the bank has paid, also when its debit is booked some other way: the claim is never paid twice', async () => {
     const s = await seed()
     const a = await insertClaim(s, 100, { employeeId: s.annaId })
     const orderId = await created(s, [a])
@@ -343,12 +410,17 @@ describe('a claim in a live bank payment is held', () => {
     await moveOrder(orderId, 'executed')
     await expect(getPool().query(`DELETE FROM public.expense_claims WHERE id = $1`, [a])).rejects.toMatchObject({ code: '23514' })
 
-    await getPool().query(`UPDATE public.payment_orders SET matched_transaction_id = $2, matched_at = now() WHERE id = $1`, [orderId, tx])
-    expect(await bankPayments(s, [a])).toHaveLength(1)
+    await linkDebit(orderId, tx)
     await bookByHand(s, tx, 100)
 
-    expect(await bankPayments(s, [a])).toEqual([])
-    await getPool().query(`UPDATE public.expense_claims SET amount_sek = 90 WHERE id = $1`, [a])
+    expect(await bankPayments(s, [a])).toHaveLength(1)
+    await expect(getPool().query(`UPDATE public.expense_claims SET amount_sek = 90 WHERE id = $1`, [a])).rejects.toMatchObject({
+      code: '23514',
+      hint: 'expense_claim_in_bank_payment',
+    })
+    await expect(insertPayslipLine(s, a)).rejects.toMatchObject({ code: '23514' })
+    expect(await payout(s, [a])).toMatchObject({ ok: false, code: 'IN_BANK_PAYMENT' })
+    expect(await payout(s, [a], await debit(s, 100))).toMatchObject({ ok: false, code: 'IN_BANK_PAYMENT' })
   })
 
   it('names each claim with every claim of its payment, for members of the company alone', async () => {
@@ -421,12 +493,14 @@ describe('create_expense_payout_batch with a claim in a bank payment', () => {
     expect(row.rows[0].journal_entry_id).toBe(booked.journal_entry_id)
   })
 
-  it('books against a row of the total while the bank has taken the payment and no debit is linked yet', async () => {
+  it('books against no row while no debit is linked: a row of the same total may be another payment', async () => {
     const s = await seed()
     const a = await insertClaim(s, 120, { employeeId: s.annaId })
     const orderId = await created(s, [a])
     await moveOrder(orderId, 'accepted')
-    expect(await payout(s, [a], await debit(s, 120))).toMatchObject({ ok: true })
+    expect(await payout(s, [a], await debit(s, 120))).toMatchObject({ ok: false, code: 'IN_BANK_PAYMENT', details: { payment_order_status: 'accepted' } })
+    await getPool().query(`UPDATE public.payment_orders SET status = 'executed', executed_at = now() WHERE id = $1`, [orderId])
+    expect(await payout(s, [a], await debit(s, 120))).toMatchObject({ ok: false, code: 'IN_BANK_PAYMENT', details: { payment_order_status: 'executed' } })
   })
 
   it('leaves a claim in no payment as it was', async () => {
@@ -435,6 +509,104 @@ describe('create_expense_payout_batch with a claim in a bank payment', () => {
     expect(await payout(s, [a])).toMatchObject({ ok: true })
   })
 })
+
+describe('release_expense_payout_claims', () => {
+  it('lets an executed payment\'s unpaid claims go, for an owner, with who and when on the order and an event', async () => {
+    const s = await seed()
+    const a = await insertClaim(s, 100, { employeeId: s.annaId })
+    const b = await insertClaim(s, 50, { employeeId: s.annaId })
+    const orderId = await created(s, [a, b])
+    await moveOrder(orderId, 'executed')
+
+    const released = await release(s, orderId)
+    expect(released).toEqual({ ok: true, payment_order_id: orderId, claim_ids: [a, b].sort() })
+    const { rows } = await getPool().query(
+      `SELECT expense_claims_released_at IS NOT NULL AS released, expense_claims_released_by AS by FROM public.payment_orders WHERE id = $1`,
+      [orderId],
+    )
+    expect(rows[0]).toEqual({ released: true, by: s.userId })
+    const events = await getPool().query(
+      `SELECT from_status, to_status, actor_user_id, detail FROM public.payment_order_events WHERE payment_order_id = $1 AND event_type = 'claims_released'`,
+      [orderId],
+    )
+    expect(events.rows).toEqual([
+      { from_status: 'executed', to_status: 'executed', actor_user_id: s.userId, detail: { claim_ids: [a, b].sort(), matched_transaction_id: null } },
+    ])
+
+    // Owed like any other claim again: listed as in no payment, paid another way, or removed.
+    expect(await bankPayments(s, [a, b])).toEqual([])
+    expect(await payout(s, [a])).toMatchObject({ ok: true })
+    await getPool().query(`DELETE FROM public.expense_claims WHERE id = $1`, [b])
+    expect(await release(s, orderId)).toMatchObject({ ok: false, code: 'already_released' })
+  })
+
+  it('refuses a payment the bank has not paid, one whose claims its debit booked, and another company\'s', async () => {
+    const s = await seed()
+    const other = await seed()
+    const a = await insertClaim(s, 100, { employeeId: s.annaId })
+    const orderId = await created(s, [a])
+    await moveOrder(orderId, 'accepted')
+    expect(await release(s, orderId)).toMatchObject({ ok: false, code: 'not_executed' })
+
+    const b = await insertClaim(s, 80, { employeeId: s.annaId })
+    const paidId = await created(s, [b])
+    const own = await debit(s, 80)
+    await moveOrder(paidId, 'executed')
+    await linkDebit(paidId, own)
+    expect(await payout(s, [b], own)).toMatchObject({ ok: true })
+    expect(await release(s, paidId)).toMatchObject({ ok: false, code: 'nothing_held' })
+
+    expect(await release({ companyId: other.companyId, userId: other.userId }, paidId)).toMatchObject({ ok: false, code: 'not_found' })
+  })
+
+  it('is an owner\'s or admin\'s alone, and a session cannot call it', async () => {
+    const s = await seed()
+    const orderId = await created(s, [await insertClaim(s, 100, { employeeId: s.annaId })])
+    await moveOrder(orderId, 'executed')
+    for (const role of ['member', 'viewer'] as const) {
+      const person = await insertAuthUser()
+      await insertCompanyMember({ companyId: s.companyId, userId: person, role })
+      await expect(release(s, orderId, person)).rejects.toMatchObject({ code: '42501' })
+    }
+    const admin = await insertAuthUser()
+    await insertCompanyMember({ companyId: s.companyId, userId: admin, role: 'admin' })
+    await expect(
+      withUserContext(admin, (client) => client.query(`SELECT public.release_expense_payout_claims($1, $2)`, [s.companyId, orderId])),
+    ).rejects.toMatchObject({ code: '42501' })
+    expect(await release(s, orderId, admin)).toMatchObject({ ok: true })
+  })
+})
+
+// The claim's verifikat, in the state Ta bort leaves it in mid-way
+// ('reversed') or as registered ('posted').
+async function setClaimVerifikat(s: Seed, claimId: string, status: 'posted' | 'reversed') {
+  const entryId =
+    status === 'posted'
+      ? await insertPostedJournalEntry({
+          userId: s.userId,
+          companyId: s.companyId,
+          fiscalPeriodId: s.fiscalPeriodId,
+          entryDate: '2026-08-25',
+          voucherNumber: 950,
+          sourceType: 'expense_claim',
+          sourceId: claimId,
+          lines: [
+            { accountNumber: '1930', debitAmount: 100, creditAmount: 0 },
+            { accountNumber: '2820', debitAmount: 0, creditAmount: 100 },
+          ],
+        })
+      : await insertDraftJournalEntry({
+          userId: s.userId,
+          companyId: s.companyId,
+          fiscalPeriodId: s.fiscalPeriodId,
+          entryDate: '2026-08-25',
+          status: 'reversed',
+          voucherNumber: 951,
+          sourceType: 'expense_claim',
+          sourceId: claimId,
+        })
+  await getPool().query(`UPDATE public.expense_claims SET journal_entry_id = $2 WHERE id = $1`, [claimId, entryId])
+}
 
 async function insertPayslipLine(s: Seed, claimId: string) {
   const runId = randomUUID()

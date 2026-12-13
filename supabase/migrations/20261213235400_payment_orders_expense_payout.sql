@@ -7,30 +7,40 @@
 -- Until now a repaid utlägg took three steps: the transfer typed into the
 -- online bank (or Ny betalning, purpose manual), the payout booked under
 -- Utlägg, and the bank row matched to it. This migration adds the payment
--- itself, holding the claims it pays from the draft until the bank has paid:
+-- itself, holding the claims it pays from the draft until they are paid:
 --   1. widens purpose with 'expense_payout';
 --   2. lets an expense_payout order carry the employee it pays and the payee
 --      source 'employee' (until now a salary order's alone), and pins what
 --      such an order is: no invoice and no salary run, a domestic account
 --      (clearing + account, digits only), a message, SEK, no counter account;
---   3. freezes what an expense_payout order pays from the insert on, draft
---      included, as a salary order's is: the claims are the only source;
---   4. adds payment_order_expense_claims, the claims each order pays;
---   5. holds a claim while an order that pays it is live (from the draft
---      until the bank has paid, and an executed order until its debit is
---      booked): it is not deleted and its amount, person and liability
---      account do not change (expense_claim_bank_payment_hold), it is not put
---      on a payslip (salary_line_items_bank_payment_hold), and no other
---      payout books it (create_expense_payout_batch, step 7). A cancelled,
---      rejected or failed order lets it go;
---   6. adds create_expense_payout_payment_order(), the one way to create one;
---   7. restates create_expense_payout_batch (newest copy:
+--   3. adds expense_claims_released_at and _by: when and by whom an owner or
+--      admin let an executed order's claims go (step 8);
+--   4. freezes what an expense_payout order pays from the insert on, draft
+--      included, as a salary order's is: the claims are the only source. On
+--      its way to the bank (approved, claimed for signing) every claim it
+--      pays is still owed, and a release is final;
+--   5. adds payment_order_expense_claims, the claims each order pays;
+--   6. holds a claim while an order pays it: from the draft until the bank
+--      has paid, and an executed order until its claims are booked paid
+--      against its debit or a person releases them. A held claim is not
+--      deleted and its amount, person and liability account do not change
+--      (expense_claim_bank_payment_hold), it is not put on a payslip
+--      (salary_line_items_bank_payment_hold), and no other payout books it
+--      (create_expense_payout_batch, step 10). A cancelled, rejected or
+--      failed order lets it go; nothing else does, so a claim is never paid
+--      twice;
+--   7. adds create_expense_payout_payment_order(), the one way to create one;
+--   8. adds release_expense_payout_claims(), the one way to let an executed
+--      order's claims go, for an owner or admin;
+--   9. widens payment_order_events.event_type with 'claims_released';
+--  10. restates create_expense_payout_batch (newest copy:
 --      20261018210500_create_expense_payout_batch_business_events) with the
---      hold: a claim in a live bank payment is booked only against a bank row,
---      the payment's own debit once it is linked to one, only after the bank
---      took the payment, and only together with the payment's other claims. The service books that debit through the same
---      function (lib/expenses/bank-payment-debit.ts), so the claims
---      are paid, the verifikat posted and the row linked in one transaction.
+--      hold: a claim in a bank payment is booked only against that payment's
+--      own debit, once the bank has executed it and the debit is linked to
+--      it, and only together with the payment's other claims. The service
+--      books that debit through the same function
+--      (lib/expenses/bank-payment-debit.ts), so the claims are paid, the
+--      verifikat posted and the row linked in one transaction.
 --
 -- claim_payment_orders_for_signing, rebatch_payment_orders_for_signing and
 -- release_payment_order stay as they are: their invoice re-checks join
@@ -100,14 +110,46 @@ ALTER TABLE public.payment_orders
 ALTER TABLE public.payment_orders
   VALIDATE CONSTRAINT payment_orders_expense_payout_instruction;
 
+
 -- ---------------------------------------------------------------------------
--- 3. What an expense_payout order pays never changes
+-- 3. Who let an executed order's claims go, and when
+-- ---------------------------------------------------------------------------
+-- Written by release_expense_payout_claims alone (step 8), once. Only an
+-- executed expense_payout order is released: before the bank has paid, the
+-- payment is cancelled instead. The person is informational (a deleted user
+-- leaves NULL); the time is what ends the hold.
+ALTER TABLE public.payment_orders
+  ADD COLUMN expense_claims_released_at timestamptz,
+  ADD COLUMN expense_claims_released_by uuid REFERENCES auth.users (id) ON DELETE SET NULL;
+
+COMMENT ON COLUMN public.payment_orders.expense_claims_released_at IS
+  'An executed expense_payout order whose claims an owner or admin let go (release_expense_payout_claims): from then on the order holds them no more. NULL on every other order (20261213235400).';
+COMMENT ON COLUMN public.payment_orders.expense_claims_released_by IS
+  'Who released the claims of an executed expense_payout order (expense_claims_released_at).';
+
+ALTER TABLE public.payment_orders
+  ADD CONSTRAINT payment_orders_expense_claims_release CHECK (
+    expense_claims_released_at IS NULL
+    OR (purpose = 'expense_payout' AND status = 'executed')
+  ) NOT VALID;
+ALTER TABLE public.payment_orders
+  VALIDATE CONSTRAINT payment_orders_expense_claims_release;
+
+-- ---------------------------------------------------------------------------
+-- 4. What an expense_payout order pays never changes
 -- ---------------------------------------------------------------------------
 -- The employee is frozen for every purpose already
 -- (freeze_salary_payment_order). The amount is the claims' total and the
 -- account the employee card's: an edited draft would pay something no claim
 -- says, so the rest is frozen from the insert on. The day may still move to a
 -- banking day (approval and signing do that).
+-- On its way to the bank (approved, then claimed for signing) every claim the
+-- order pays is still owed: registered, and its verifikat still posted. Ta
+-- bort reverses a claim's verifikat before it removes the claim, so a payment
+-- prepared in between would pay a cost the books no longer hold; it is
+-- cancelled and prepared again instead.
+-- A release (step 8) is final: the claims are owed like any other from then
+-- on, and may already be paid another way.
 CREATE OR REPLACE FUNCTION public.freeze_expense_payout_payment_order()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -128,6 +170,31 @@ BEGIN
     RAISE EXCEPTION 'payment_orders: an utlägg payment pays what its claims hold; prepare a new one instead of editing it'
       USING ERRCODE = 'check_violation';
   END IF;
+  IF OLD.expense_claims_released_at IS NOT NULL
+     AND NEW.expense_claims_released_at IS DISTINCT FROM OLD.expense_claims_released_at THEN
+    RAISE EXCEPTION 'payment_orders: the claims an utlägg payment let go stay released'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  -- Forward only: an order the bank let go of goes back to approved
+  -- (release_payment_order) whatever its claims are.
+  IF OLD.purpose = 'expense_payout'
+     AND ((OLD.status = 'draft' AND NEW.status = 'approved')
+          OR (OLD.status = 'approved' AND NEW.status = 'submitted'))
+     AND EXISTS (
+       SELECT 1
+         FROM public.payment_order_expense_claims poec
+         JOIN public.expense_claims ec
+           ON ec.id = poec.expense_claim_id AND ec.company_id = poec.company_id
+         LEFT JOIN public.journal_entries je
+           ON je.id = ec.journal_entry_id AND je.company_id = ec.company_id
+        WHERE poec.payment_order_id = OLD.id
+          AND poec.company_id = OLD.company_id
+          AND (ec.status <> 'registered'
+               OR (ec.journal_entry_id IS NOT NULL AND je.status IS DISTINCT FROM 'posted'))) THEN
+    RAISE EXCEPTION 'payment_orders: utlägg payment % pays a claim that is no longer owed; cancel it and prepare a new one', OLD.id
+      USING ERRCODE = 'check_violation',
+            HINT = 'expense_payout_claim_gone';
+  END IF;
   RETURN NEW;
 END;
 $$;
@@ -139,12 +206,12 @@ CREATE TRIGGER freeze_expense_payout_payment_order
   FOR EACH ROW EXECUTE FUNCTION public.freeze_expense_payout_payment_order();
 
 -- ---------------------------------------------------------------------------
--- 4. The claims an order pays
+-- 5. The claims an order pays
 -- ---------------------------------------------------------------------------
 -- Written only by create_expense_payout_payment_order, never changed. Both
 -- links are composite FKs within the company. A claim deleted after its
--- payment was cancelled takes its link with it; a live payment's claim is
--- never deleted (step 5). The id is the one-column key the full archive
+-- payment was cancelled takes its link with it; a held claim is never
+-- deleted (step 6). The id is the one-column key the full archive
 -- export pages by (lib/reports/full-archive-export.ts).
 CREATE TABLE public.payment_order_expense_claims (
   id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -162,7 +229,7 @@ CREATE TABLE public.payment_order_expense_claims (
 );
 
 COMMENT ON TABLE public.payment_order_expense_claims IS
-  'The expense claims (utlägg) a payment order with purpose expense_payout pays. Written once by create_expense_payout_payment_order; a live order holds its claims (20261213210000).';
+  'The expense claims (utlägg) a payment order with purpose expense_payout pays. Written once by create_expense_payout_payment_order; a live order holds its claims (20261213235400).';
 
 CREATE INDEX idx_payment_order_expense_claims_company_claim
   ON public.payment_order_expense_claims (company_id, expense_claim_id);
@@ -180,29 +247,31 @@ REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.payment_order_expense_cl
 GRANT SELECT ON TABLE public.payment_order_expense_claims TO authenticated;
 GRANT ALL ON TABLE public.payment_order_expense_claims TO service_role;
 
+
 -- ---------------------------------------------------------------------------
--- 5. A claim in a live bank payment is held
+-- 6. A claim in a bank payment is held until it is paid
 -- ---------------------------------------------------------------------------
--- Live: from the draft until the bank has executed it, and an executed
--- payment until its debit is booked. The money has left by then, and the
--- claims are booked paid against that debit (step 7). A debit booked any
--- other way (by hand, by a rule) lets them go, so no claim is held for good.
+-- From the draft until the bank has executed the payment, and an executed
+-- payment until an owner or admin releases its claims (step 8). The money
+-- has left by then: its debit books the claims paid (step 10), and nothing
+-- else lets them go while they are unpaid, so they are never paid a second
+-- time. A debit booked some other way (a voucher by hand, a rule) leaves them
+-- held; a person undoes that booking and books the row against the claims,
+-- or releases them. A cancelled, rejected or failed payment never paid them.
 -- The one definition: the app reads it through expense_claim_bank_payments.
-CREATE OR REPLACE FUNCTION public.expense_payout_holds_claims(p_status text, p_matched_transaction_id uuid)
+CREATE OR REPLACE FUNCTION public.expense_payout_holds_claims(p_status text, p_claims_released_at timestamptz)
 RETURNS boolean
 LANGUAGE sql
-STABLE
+IMMUTABLE
 SET search_path TO 'public'
 AS $$
   SELECT p_status IN ('draft', 'approved', 'submitted', 'awaiting_signature',
                       'awaiting_second_signer', 'accepted')
-      OR (p_status = 'executed'
-          AND (p_matched_transaction_id IS NULL
-               OR NOT public.is_transaction_booked(p_matched_transaction_id)))
+      OR (p_status = 'executed' AND p_claims_released_at IS NULL)
 $$;
 
-REVOKE ALL ON FUNCTION public.expense_payout_holds_claims(text, uuid) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.expense_payout_holds_claims(text, uuid) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.expense_payout_holds_claims(text, timestamptz) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.expense_payout_holds_claims(text, timestamptz) TO authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.expense_claim_live_bank_payment(p_company_id uuid, p_claim_id uuid)
 RETURNS uuid
@@ -218,14 +287,14 @@ AS $$
    WHERE poec.company_id = p_company_id
      AND poec.expense_claim_id = p_claim_id
      AND po.purpose = 'expense_payout'
-     AND public.expense_payout_holds_claims(po.status, po.matched_transaction_id)
+     AND public.expense_payout_holds_claims(po.status, po.expense_claims_released_at)
    ORDER BY po.created_at DESC
    LIMIT 1
 $$;
 
 REVOKE ALL ON FUNCTION public.expense_claim_live_bank_payment(uuid, uuid) FROM PUBLIC, anon, authenticated;
 
--- The live payments of the given claims, as the app lists them (the Utlägg
+-- The payments that hold the given claims, as the app lists them (the Utlägg
 -- page, Att göra, the claim picker): each with the claims it pays.
 -- SECURITY INVOKER: a session sees only its own company's rows.
 CREATE OR REPLACE FUNCTION public.expense_claim_bank_payments(p_company_id uuid, p_claim_ids uuid[])
@@ -252,15 +321,15 @@ AS $$
    WHERE poec.company_id = p_company_id
      AND poec.expense_claim_id = ANY(p_claim_ids)
      AND po.purpose = 'expense_payout'
-     AND public.expense_payout_holds_claims(po.status, po.matched_transaction_id)
+     AND public.expense_payout_holds_claims(po.status, po.expense_claims_released_at)
 $$;
 
 REVOKE ALL ON FUNCTION public.expense_claim_bank_payments(uuid, uuid[]) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.expense_claim_bank_payments(uuid, uuid[]) TO authenticated, service_role;
 
 -- The claim itself: not deleted, and what it is owed, to whom and on which
--- account does not change while a payment pays it. Its status may: the
--- payout that books it paid (step 7) and the undo of that payout write it.
+-- account does not change while a payment holds it. Its status may: the
+-- payout that books it paid (step 10) writes it.
 -- SECURITY DEFINER: a member's session deletes claims and may not read every
 -- payment order column the check needs.
 CREATE OR REPLACE FUNCTION public.expense_claim_bank_payment_hold()
@@ -336,15 +405,15 @@ CREATE TRIGGER salary_line_items_bank_payment_hold
   FOR EACH ROW EXECUTE FUNCTION public.salary_line_items_bank_payment_hold();
 
 -- ---------------------------------------------------------------------------
--- 6. create_expense_payout_payment_order(): the one way to create one
+-- 7. create_expense_payout_payment_order(): the one way to create one
 -- ---------------------------------------------------------------------------
 -- The caller names the claims, the account the money leaves from (with its
 -- debtor snapshot, as every create takes it), the day, the message the
 -- employee sees and an idempotency key. What is paid is read here: the
 -- claims' total, to the clearing and account on the employee card. Every
--- claim must be registered, one employee's (an owner without an employee card
--- is paid another way) on one liability account, on no payslip line and in no
--- other live payment.
+-- claim must be registered with its verifikat still posted, one employee's
+-- (an owner without an employee card is paid another way) on one liability
+-- account, on no payslip line and in no other payment that holds it.
 -- payee_check is 'known' when an executed salary or utlägg payment already
 -- went to that employee's account, 'unchecked' otherwise: an employee account
 -- is the employer's own record, with no invoice to compare it with (the
@@ -417,7 +486,7 @@ BEGIN
 
   -- 2. Payload. The table's CHECKs hold the rest (the debtor's account in
   --    the same company through the composite FK).
-  SELECT ARRAY(SELECT DISTINCT unnest(p_claim_ids)) INTO v_ids;
+  SELECT ARRAY(SELECT DISTINCT x FROM unnest(p_claim_ids) AS x ORDER BY x) INTO v_ids;
   IF p_idempotency_key IS NULL OR length(p_idempotency_key) NOT BETWEEN 1 AND 200
      OR p_cash_account_id IS NULL
      OR p_requested_execution_date IS NULL
@@ -430,13 +499,32 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'code', 'invalid_payload', 'details', 'the message is 1 to 25 characters');
   END IF;
 
-  -- 3. Replays: an existing idempotency_key returns its order, but only an
-  --    expense_payout order; a key used for another payment is a caller bug.
+  -- 3. The claims, locked before anything is read: a payout, a payslip
+  --    line, another payment or a second send of this form for any of them
+  --    queues here and then sees this one.
+  PERFORM 1
+     FROM public.expense_claims ec
+    WHERE ec.id = ANY(v_ids)
+      AND ec.company_id = p_company_id
+    ORDER BY ec.id
+    FOR UPDATE;
+
+  -- 4. Replays: an existing idempotency_key returns its order when it is the
+  --    same payment, an expense_payout order of exactly these claims from the
+  --    same account with the same message. A key used for anything else (a
+  --    form changed after a send whose answer was lost, another payment) is
+  --    refused: the first payment stands as it was made.
   SELECT * INTO v_existing
     FROM public.payment_orders po
    WHERE po.company_id = p_company_id AND po.idempotency_key = p_idempotency_key;
   IF FOUND THEN
-    IF v_existing.purpose IS DISTINCT FROM 'expense_payout' THEN
+    IF v_existing.purpose IS DISTINCT FROM 'expense_payout'
+       OR v_existing.cash_account_id IS DISTINCT FROM p_cash_account_id
+       OR v_existing.reference IS DISTINCT FROM v_reference
+       OR ARRAY(SELECT o.expense_claim_id
+                  FROM public.payment_order_expense_claims o
+                 WHERE o.payment_order_id = v_existing.id AND o.company_id = p_company_id
+                 ORDER BY o.expense_claim_id) IS DISTINCT FROM v_ids THEN
       RETURN jsonb_build_object('ok', false, 'code', 'idempotency_mismatch',
                                 'details', jsonb_build_object('idempotency_key', p_idempotency_key,
                                                               'payment_order_id', v_existing.id));
@@ -444,19 +532,25 @@ BEGIN
     RETURN jsonb_build_object('ok', true, 'order', to_jsonb(v_existing));
   END IF;
 
-  -- 4. The claims, locked: a payout, a payslip line or another payment for
-  --    any of them queues here and then sees this one.
+  -- 5. Each claim, as it stands under the lock.
   FOR v_claim IN
-    SELECT ec.id, ec.status, ec.employee_id, ec.liability_account, ec.amount_sek
+    SELECT ec.id, ec.status, ec.employee_id, ec.liability_account, ec.amount_sek, ec.journal_entry_id
       FROM public.expense_claims ec
      WHERE ec.id = ANY(v_ids)
        AND ec.company_id = p_company_id
      ORDER BY ec.id
-     FOR UPDATE
   LOOP
     v_count := v_count + 1;
     IF v_claim.status <> 'registered' THEN
       RETURN jsonb_build_object('ok', false, 'code', 'claim_not_registered',
+                                'details', jsonb_build_object('claim_id', v_claim.id));
+    END IF;
+    -- Its verifikat still stands: Ta bort reverses it before the claim goes.
+    IF EXISTS (SELECT 1 FROM public.journal_entries je
+                WHERE je.id = v_claim.journal_entry_id
+                  AND je.company_id = p_company_id
+                  AND je.status <> 'posted') THEN
+      RETURN jsonb_build_object('ok', false, 'code', 'claims_not_found',
                                 'details', jsonb_build_object('claim_id', v_claim.id));
     END IF;
     IF v_claim.employee_id IS NULL OR v_claim.liability_account = '2018' THEN
@@ -493,7 +587,7 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'code', 'invalid_payload', 'details', 'the claims total must be above zero');
   END IF;
 
-  -- 5. The employee card's account, digits only (the salary payment's rule).
+  -- 6. The employee card's account, digits only (the salary payment's rule).
   SELECT regexp_replace(coalesce(e.clearing_number, ''), '\D', '', 'g'),
          regexp_replace(coalesce(e.bank_account_number, ''), '\D', '', 'g'),
          left(btrim(coalesce(e.first_name, '') || ' ' || coalesce(e.last_name, '')), 70)
@@ -505,7 +599,7 @@ BEGIN
                               'details', jsonb_build_object('employee_id', v_employee_id));
   END IF;
 
-  -- 6. How well the account is known: paid before by the bank, as salary or
+  -- 7. How well the account is known: paid before by the bank, as salary or
   --    utlägg, to this employee; else unchecked.
   v_check := CASE WHEN EXISTS (
       SELECT 1 FROM public.payment_orders prior
@@ -517,8 +611,7 @@ BEGIN
          AND prior.payee_account = v_account)
     THEN 'known' ELSE 'unchecked' END;
 
-  -- 7. Insert, with its event and its claims. A replay that raced this one
-  --    past step 3 queued on the claim locks and was refused there.
+  -- 8. Insert, with its event and its claims.
   INSERT INTO public.payment_orders (
     company_id, user_id, purpose, supplier_invoice_id, employee_id, status,
     amount, currency, requested_execution_date, cash_account_id, debtor_snapshot,
@@ -548,17 +641,150 @@ REVOKE ALL ON FUNCTION public.create_expense_payout_payment_order(uuid, uuid[], 
 GRANT EXECUTE ON FUNCTION public.create_expense_payout_payment_order(uuid, uuid[], uuid, jsonb, date, text, text, uuid) TO service_role;
 
 -- ---------------------------------------------------------------------------
--- 7. create_expense_payout_batch: a claim in a live bank payment is that
---    payment's to book
+-- 8. release_expense_payout_claims(): an owner or admin lets the claims of
+--    an executed payment go
 -- ---------------------------------------------------------------------------
--- Restated from 20261018210500 with one check after ON_PAYSLIP. A claim held
--- by a live bank payment (step 5) is booked paid only against a bank row
--- (p_transaction_id): the payment's own debit once it is linked to one, any
--- row of the claims' total while the bank has taken the payment and no debit
--- is linked yet, and only all of the payment's claims together. Anything
--- else (a payout with no bank row, another row, a payment the bank has not
--- taken, some of its claims) would pay the person twice or leave a claim
--- behind: IN_BANK_PAYMENT, with the payment named.
+-- An executed payment holds its claims until its debit books them paid. When
+-- that never happens (a fee on the same bank row, a debit nobody could link
+-- to the payment, a row booked some other way), an owner or admin, having
+-- checked the bank, releases them here: they are owed like any other claim
+-- again, and booked paid the way that person chooses (from the bank row, or
+-- Betala ut). The payment keeps its history. Recorded on the order (who and
+-- when, step 3) and as a 'claims_released' event naming the claims it let
+-- go. Only the service role holds EXECUTE; the route requires an owner or
+-- admin as well.
+--
+-- Returns {ok: true, payment_order_id, claim_ids} or {ok: false, code} with
+-- code one of: not_found, not_executed, already_released, nothing_held.
+CREATE OR REPLACE FUNCTION public.release_expense_payout_claims(
+  p_company_id       uuid,
+  p_payment_order_id uuid,
+  p_user_id          uuid DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO 'public'
+AS $function$
+DECLARE
+  v_jwt_role    text := coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'role', '');
+  v_actor       uuid := COALESCE(p_user_id, auth.uid());
+  v_caller_role text;
+  v_order       public.payment_orders%ROWTYPE;
+  v_claims      uuid[];
+BEGIN
+  -- Actor + tenant guard, as create_expense_payout_payment_order's, with the
+  -- owner or admin role on top.
+  IF v_jwt_role IN ('anon', 'authenticated') THEN
+    IF NOT public.caller_is_company_member(p_company_id) THEN
+      RAISE EXCEPTION 'unauthorized: caller is not a member of company %', p_company_id
+        USING ERRCODE = '42501';
+    END IF;
+    v_actor := auth.uid();
+  END IF;
+  IF v_actor IS NULL THEN
+    RAISE EXCEPTION 'unauthorized: no actor' USING ERRCODE = '42501';
+  END IF;
+  SELECT cm.role INTO v_caller_role
+    FROM public.company_members cm
+   WHERE cm.company_id = p_company_id AND cm.user_id = v_actor;
+  IF v_caller_role IS NULL OR v_caller_role NOT IN ('owner', 'admin') THEN
+    RAISE EXCEPTION 'unauthorized: only an owner or admin releases the claims of a bank payment in company %', p_company_id
+      USING ERRCODE = '42501';
+  END IF;
+
+  -- The order, locked: a debit being linked to it right now queues here.
+  SELECT * INTO v_order
+    FROM public.payment_orders po
+   WHERE po.id = p_payment_order_id
+     AND po.company_id = p_company_id
+     AND po.purpose = 'expense_payout'
+   FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'not_found');
+  END IF;
+  -- Before the bank has paid, the payment is cancelled instead.
+  IF v_order.status <> 'executed' THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'not_executed',
+                              'details', jsonb_build_object('status', v_order.status));
+  END IF;
+  IF v_order.expense_claims_released_at IS NOT NULL THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'already_released');
+  END IF;
+
+  -- Its claims, locked: a payout booking them right now either finishes
+  -- first, and they are paid, or queues here and finds them released.
+  PERFORM 1
+     FROM public.expense_claims ec
+     JOIN public.payment_order_expense_claims poec
+       ON poec.expense_claim_id = ec.id AND poec.company_id = ec.company_id
+    WHERE poec.payment_order_id = v_order.id
+      AND poec.company_id = p_company_id
+    ORDER BY ec.id
+    FOR UPDATE OF ec;
+  SELECT ARRAY(
+           SELECT ec.id
+             FROM public.expense_claims ec
+             JOIN public.payment_order_expense_claims poec
+               ON poec.expense_claim_id = ec.id AND poec.company_id = ec.company_id
+            WHERE poec.payment_order_id = v_order.id
+              AND poec.company_id = p_company_id
+              AND ec.status = 'registered'
+            ORDER BY ec.id)
+    INTO v_claims;
+  -- All of them paid (its debit booked them): nothing is held to let go.
+  IF cardinality(v_claims) = 0 THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'nothing_held');
+  END IF;
+
+  UPDATE public.payment_orders
+     SET expense_claims_released_at = now(),
+         expense_claims_released_by = v_actor
+   WHERE id = v_order.id
+     AND company_id = p_company_id;
+
+  INSERT INTO public.payment_order_events (company_id, payment_order_id, event_type, from_status, to_status, actor_user_id, detail)
+  VALUES (p_company_id, v_order.id, 'claims_released', v_order.status, v_order.status, v_actor,
+          jsonb_build_object('claim_ids', to_jsonb(v_claims),
+                             'matched_transaction_id', v_order.matched_transaction_id));
+
+  RETURN jsonb_build_object('ok', true, 'payment_order_id', v_order.id, 'claim_ids', to_jsonb(v_claims));
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION public.release_expense_payout_claims(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.release_expense_payout_claims(uuid, uuid, uuid) TO service_role;
+
+-- ---------------------------------------------------------------------------
+-- 9. One more event on a payment order: 'claims_released'
+-- ---------------------------------------------------------------------------
+-- The list is the CHECK on payment_order_events.event_type (newest:
+-- 20261013001000); this widens it by that one value and changes nothing else.
+ALTER TABLE public.payment_order_events
+  DROP CONSTRAINT IF EXISTS payment_order_events_event_type_check;
+ALTER TABLE public.payment_order_events
+  ADD CONSTRAINT payment_order_events_event_type_check CHECK (event_type IN (
+    'created', 'edited', 'approved', 'unapproved', 'submitted',
+    'signing_started', 'status_changed', 'cancel_requested',
+    'cancelled', 'matched', 'unmatched', 'error',
+    'outcome_unknown', 'provider_cancelled', 'released', 'rebatched',
+    'invoice_closed', 'recreated_after_expired_signing', 'claims_released')) NOT VALID;
+ALTER TABLE public.payment_order_events
+  VALIDATE CONSTRAINT payment_order_events_event_type_check;
+
+-- ---------------------------------------------------------------------------
+-- 10. create_expense_payout_batch: a claim in a bank payment is that
+--     payment's debit's to book
+-- ---------------------------------------------------------------------------
+-- Restated from 20261018210500 with one check after ON_PAYSLIP. A claim a
+-- bank payment holds (step 6) is booked paid only against that payment's own
+-- debit: the bank row linked to the payment once the bank has executed it
+-- (p_transaction_id = matched_transaction_id), and only all of the payment's
+-- claims together. Anything else (a payout with no bank row, another row, a
+-- payment the bank has not paid or whose debit is not linked, some of its
+-- claims) would pay the person twice or leave a claim behind:
+-- IN_BANK_PAYMENT, with the payment named. A debit that never links is the
+-- release's (step 8): after it the claims are booked like any other.
 CREATE OR REPLACE FUNCTION public.create_expense_payout_batch(p_company_id uuid, p_claim_ids uuid[], p_payout_date date, p_cash_account text, p_notes text DEFAULT NULL::text, p_user_id uuid DEFAULT NULL::uuid, p_transaction_id uuid DEFAULT NULL::uuid, p_actor_type text DEFAULT NULL::text, p_actor_label text DEFAULT NULL::text, p_event_ids uuid[] DEFAULT NULL::uuid[], p_event_mode text DEFAULT NULL::text)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -655,10 +881,9 @@ BEGIN
           'salary_run_status', v_payslip.status,
           'period', v_payslip.period_year::text || '-' || lpad(v_payslip.period_month::text, 2, '0')));
     END IF;
-    -- A claim a live bank payment pays (20261213210000) is booked against a
-    -- bank row only: the payment's own debit once it is linked, any row of
-    -- the total while the bank has taken it and no debit is linked yet.
-    -- Anything else would pay the person twice.
+    -- A claim a bank payment holds (20261213235400) is booked against that
+    -- payment's own debit only, with the payment's other claims: anything
+    -- else would pay the person twice.
     SELECT po.id, po.status, po.matched_transaction_id
       INTO v_bank_payment
     FROM public.payment_orders po
@@ -667,9 +892,8 @@ BEGIN
     IF v_bank_payment.id IS NOT NULL
        AND NOT (
          p_transaction_id IS NOT NULL
-         AND v_bank_payment.status IN ('accepted', 'executed')
-         AND (v_bank_payment.matched_transaction_id IS NULL
-              OR v_bank_payment.matched_transaction_id = p_transaction_id)
+         AND v_bank_payment.status = 'executed'
+         AND v_bank_payment.matched_transaction_id IS NOT DISTINCT FROM p_transaction_id
          -- Exactly the payment's claims: one booked alone would leave the
          -- others with a debit they no longer add up to.
          AND cardinality(v_ids) = (SELECT count(*) FROM public.payment_order_expense_claims o
@@ -865,6 +1089,6 @@ REVOKE ALL ON FUNCTION public.create_expense_payout_batch(uuid, uuid[], date, te
 GRANT EXECUTE ON FUNCTION public.create_expense_payout_batch(uuid, uuid[], date, text, text, uuid, uuid, text, text, uuid[], text) TO authenticated, service_role;
 
 COMMENT ON FUNCTION public.create_expense_payout_batch(uuid, uuid[], date, text, text, uuid, uuid, text, text, uuid[], text) IS
-  'Books one reimbursement transfer for N registered expense claims atomically: locks the claims (and the bank transaction when given), posts liability -> cash via commit_journal_entry, marks the claims paid and links the transaction. Refuses claims scheduled on a payslip line (ON_PAYSLIP) and claims a live bank payment pays, unless booked against that payment''s debit (IN_BANK_PAYMENT, 20261213210000). p_event_ids (the posting port''s expense.paid_out events, one per claim) are linked to the verifikat before its number is drawn; p_event_mode strict makes a refused link fail the payout, anything else logs it (20261018210500).';
+  'Books one reimbursement transfer for N registered expense claims atomically: locks the claims (and the bank transaction when given), posts liability -> cash via commit_journal_entry, marks the claims paid and links the transaction. Refuses claims scheduled on a payslip line (ON_PAYSLIP) and claims a bank payment holds, unless booked against that payment''s own linked debit with all of its claims (IN_BANK_PAYMENT, 20261213235400). p_event_ids (the posting port''s expense.paid_out events, one per claim) are linked to the verifikat before its number is drawn; p_event_mode strict makes a refused link fail the payout, anything else logs it (20261018210500).';
 
 NOTIFY pgrst, 'reload schema';

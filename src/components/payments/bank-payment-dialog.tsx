@@ -189,7 +189,9 @@ export function useDraftPaymentCreate(
  * The frame of a one-form payment dialog (Ny betalning, utlägg via banken):
  * title and description, the form behind the account gate, and Avbryt and
  * Skapa betalning (title, description, cancel and create in the dialog's own
- * messages).
+ * messages). While the draft is being created the dialog stays open: a
+ * dismissal then would let a form opened again meet the first one's answer.
+ * The create closes it itself when it succeeds.
  */
 export function DraftPaymentDialogFrame({
   messages,
@@ -212,7 +214,7 @@ export function DraftPaymentDialogFrame({
 }) {
   const tDialog = useTranslations(messages)
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>{tDialog('title')}</DialogTitle>

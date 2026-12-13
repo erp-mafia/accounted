@@ -107,8 +107,11 @@ interface ExpenseClaim {
   awaits_payout: boolean
   /** The salary run that repays the claim, while it is registered and on a payslip. */
   salary_run: { salary_run_id: string; payment_date: string } | null
-  /** The bank payment that pays the claim, while it is registered and in one. */
-  bank_payment?: { payment_order_id: string; requested_execution_date: string } | null
+  /**
+   * The bank payment that holds the claim, while it is registered and in one;
+   * executed: the bank has paid and the debit has not booked the claim yet.
+   */
+  bank_payment?: { payment_order_id: string; requested_execution_date: string; status: string; claim_ids?: string[] } | null
   journal_entry_id: string | null
   document: { id: string; file_name: string | null } | null
   batch: { id: string; payout_date: string } | null
@@ -218,6 +221,8 @@ export default function ExpenseClaimsPage() {
   const [bankPaymentsAvailable, setBankPaymentsAvailable] = useState<boolean | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [deleting, setDeleting] = useState<ExpenseClaim | null>(null)
+  /** Släpp: the claim whose executed bank payment an owner or admin lets its claims go. */
+  const [releasing, setReleasing] = useState<ExpenseClaim | null>(null)
 
   // Create form
   const [description, setDescription] = useState('')
@@ -405,7 +410,10 @@ export default function ExpenseClaimsPage() {
   // Entity type drives the owner liability account (AB creditor vs enskild
   // firma egen insättning); the server resolves the same way and is the
   // authority. Outside a provider we fall back to AB's 2893.
-  const entityType = useCompanyOptional()?.company?.entity_type ?? null
+  const companyContext = useCompanyOptional()
+  const entityType = companyContext?.company?.entity_type ?? null
+  // Only an owner or admin releases the claims of an executed bank payment (the route requires it too).
+  const isAdmin = companyContext?.role === 'owner' || companyContext?.role === 'admin'
   const ownerLiability = isEntityType(entityType) ? ownerSettlementAccount(entityType, 'contribution') : '2893'
   const liabilityAccount = claimant === OWNER_VALUE ? ownerLiability : '2820'
   const parsedAmount = parseFloat(amount) || 0
@@ -1095,6 +1103,31 @@ export default function ExpenseClaimsPage() {
     }
   }
 
+  async function handleRelease() {
+    const payment = releasing?.bank_payment
+    if (!payment) return
+    setSubmitting(true)
+    try {
+      const res = await fetch(`/api/payments/orders/${payment.payment_order_id}/release-claims`, { method: 'POST' })
+      if (res.ok) {
+        toast({ title: t('released') })
+        setReleasing(null)
+        await load()
+      } else {
+        const result = await res.json().catch(() => null)
+        toast({
+          title: t('release_failed'),
+          description: getErrorMessage(result, { statusCode: res.status }),
+          variant: 'destructive',
+        })
+      }
+    } catch {
+      toast({ title: t('release_failed'), variant: 'destructive' })
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   async function handlePayout() {
     setSubmitting(true)
     try {
@@ -1324,13 +1357,32 @@ export default function ExpenseClaimsPage() {
                       {t('status_on_salary_run', { date: formatDate(c.salary_run.payment_date) })}
                     </Link>
                   ) : c.bank_payment ? (
-                    <Link
-                      href="/payments"
-                      className={`${QUIET_LINK_CLASS} whitespace-nowrap tabular-nums`}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {t('status_in_bank_payment', { date: formatDate(c.bank_payment.requested_execution_date) })}
-                    </Link>
+                    <>
+                      <Link
+                        href="/payments"
+                        className={`${QUIET_LINK_CLASS} whitespace-nowrap tabular-nums`}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {t(c.bank_payment.status === 'executed' ? 'status_bank_paid_unbooked' : 'status_in_bank_payment', {
+                          date: formatDate(c.bank_payment.requested_execution_date),
+                        })}
+                      </Link>
+                      {/* The bank has paid and its debit has not booked the
+                          claims: an owner or admin may let them go, to book
+                          the payout another way. */}
+                      {c.bank_payment.status === 'executed' && isAdmin && (
+                        <button
+                          type="button"
+                          className={`${QUIET_LINK_CLASS} ml-2`}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setReleasing(c)
+                          }}
+                        >
+                          {t('release_action')}
+                        </button>
+                      )}
+                    </>
                   ) : (
                     <span className="text-xs text-muted-foreground">{t(`status_${c.status}`)}</span>
                   )}
@@ -2181,6 +2233,31 @@ export default function ExpenseClaimsPage() {
             </Button>
             <Button type="button" variant="destructive" onClick={handleDelete} loading={submitting}>
               {t('delete_confirm')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Släpp: an executed bank payment lets its claims go */}
+      <Dialog open={!!releasing} onOpenChange={(open) => !open && !submitting && setReleasing(null)}>
+        <DialogContent size="confirm">
+          <DialogHeader>
+            <DialogTitle>{t('release_title')}</DialogTitle>
+            <DialogDescription>
+              {releasing?.bank_payment &&
+                t('release_help', {
+                  count: releasing.bank_payment.claim_ids?.length || 1,
+                  name: releasing.claimant_name,
+                  date: formatDate(releasing.bank_payment.requested_execution_date),
+                })}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setReleasing(null)} disabled={submitting}>
+              {t('form_cancel')}
+            </Button>
+            <Button type="button" variant="destructive" onClick={handleRelease} loading={submitting}>
+              {t('release_confirm')}
             </Button>
           </DialogFooter>
         </DialogContent>

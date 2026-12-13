@@ -4,9 +4,10 @@
  * account on the employee card, from one of the company's own accounts. The
  * draft is approved and signed with BankID under Betalningar like any other;
  * when the bank's debit arrives it books exactly these claims paid
- * (bank-payment-debit.ts). While the payment is live the claims are held:
+ * (bank-payment-debit.ts). The payment holds the claims until they are paid:
  * no other payout, payslip line or deletion takes them (migration
- * 20261213210000).
+ * 20261213235400). An executed payment whose debit never books them is let
+ * go by an owner or admin (releaseExpensePayoutClaims).
  *
  * What is paid is never the caller's choice beyond the claims:
  * create_expense_payout_payment_order reads their total and the employee
@@ -29,6 +30,7 @@ import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { earliestExecutionDateIso, executionDateFor } from '@/lib/payments/bank-days'
 import { describePayeeAccountProblems, payeeAccountProblem } from '@/lib/payments/bank-account'
 import { giroMessage } from '@/lib/payments/supplier-payee'
+import { EXPENSE_PAYOUT_MAX_CLAIMS } from '@/lib/salary/expense-claim-bank-payment'
 import { readLiveBankPaymentsForClaims, readPayslipLinesForClaims } from '@/lib/salary/expense-claim-payout-state'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -39,8 +41,7 @@ import type { PaymentOrderRow } from '@/lib/payments/orders/types'
 /** The message the employee sees when nobody writes another. */
 export const EXPENSE_PAYOUT_DEFAULT_MESSAGE = 'Utlägg'
 
-/** The most claims one payment pays: their ids are read in one request. */
-export const EXPENSE_PAYOUT_MAX_CLAIMS = 100
+export { EXPENSE_PAYOUT_MAX_CLAIMS }
 
 export interface PrepareExpensePayoutInput {
   claimIds: string[]
@@ -70,7 +71,7 @@ export interface PreparedExpensePayout {
 const RPC_CODES: Record<string, string> = {
   sandbox: 'PAYMENTS_UNAVAILABLE',
   invalid_payload: 'VALIDATION_ERROR',
-  idempotency_mismatch: 'PAYMENT_ORDERS_IDEMPOTENCY_MISMATCH',
+  idempotency_mismatch: 'EXPENSE_BANK_PAYMENT_ALREADY_CREATED',
   claims_not_found: 'EXPENSE_PAYOUT_CLAIMS_NOT_FOUND',
   claim_not_registered: 'EXPENSE_PAYOUT_ALREADY_PAID',
   not_an_employee: 'EXPENSE_BANK_PAYMENT_NOT_AN_EMPLOYEE',
@@ -114,9 +115,6 @@ export async function prepareExpensePayoutOrder(
   if (await PAYMENT_ATTEST_GATE.attestsSupplierInvoices(supabase, companyId)) {
     return { ok: false, code: 'EXPENSE_BANK_PAYMENT_ATTEST_POLICY' }
   }
-  if (input.executionDate && input.executionDate < input.today) {
-    return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'execution_date', reason: 'in_the_past' } }
-  }
   const claimIds = [...new Set(input.claimIds)]
   if (claimIds.length === 0) return { ok: false, code: 'EXPENSE_PAYOUT_NO_CLAIMS' }
   if (claimIds.length > EXPENSE_PAYOUT_MAX_CLAIMS) {
@@ -124,16 +122,16 @@ export async function prepareExpensePayoutOrder(
   }
   const message = giroMessage(input.message?.trim() || EXPENSE_PAYOUT_DEFAULT_MESSAGE)
   if (!message) return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'message', reason: 'missing' } }
+  const instruction: ExpensePayoutInstruction = { claimIds, cashAccountId: input.cashAccountId, message }
 
   // A second send of the same form (a lost answer, a retry): the draft it
-  // made holds the claims, so the checks below would refuse it. The database
-  // function answers the key alone.
-  const replay = input.idempotencyKey ? await readOrderByKey(supabase, companyId, input.idempotencyKey) : null
-  if (replay) {
-    if (replay.purpose !== 'expense_payout') {
-      return { ok: false, code: 'PAYMENT_ORDERS_IDEMPOTENCY_MISMATCH', details: { payment_order_id: replay.id } }
-    }
-    return { ok: true, data: { order: replay, warnings: [] } }
+  // made holds the claims, so the checks below would refuse it. Asked before
+  // the day, which may have passed since the first send.
+  const replay = input.idempotencyKey ? await replayOfKey(supabase, companyId, input.idempotencyKey, instruction) : null
+  if (replay) return replay
+
+  if (input.executionDate && input.executionDate < input.today) {
+    return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'execution_date', reason: 'in_the_past' } }
   }
 
   // The claims, read first so each refusal names what is wrong; the
@@ -164,6 +162,10 @@ export async function prepareExpensePayoutOrder(
   const held = await readLiveBankPaymentsForClaims(supabase, companyId, claimIds)
   const heldId = claimIds.find((id) => held.has(id))
   if (heldId) {
+    // Two sends of the same form that crossed: the first one's draft holds
+    // the claims by now, and it is this form's answer.
+    const crossed = input.idempotencyKey ? await replayOfKey(supabase, companyId, input.idempotencyKey, instruction) : null
+    if (crossed) return crossed
     return {
       ok: false,
       code: 'EXPENSE_BANK_PAYMENT_ALREADY_IN_PAYMENT',
@@ -229,12 +231,28 @@ export async function prepareExpensePayoutOrder(
   return { ok: true, data: { order: result.order, warnings } }
 }
 
-/** The payment a form's idempotency key already made, if any. */
-async function readOrderByKey(
+/** What a form asks to pay: the same three make the same payment. */
+interface ExpensePayoutInstruction {
+  claimIds: string[]
+  cashAccountId: string
+  /** As stored on the order (giroMessage). */
+  message: string
+}
+
+/**
+ * The answer to a form whose idempotency key already made a payment: that
+ * draft when it is the same payment (an utlägg payment of exactly these
+ * claims, from the same account, with the same message), a refusal when the
+ * form changed since (the first payment stands as it was made), and null when
+ * the key made nothing yet. create_expense_payout_payment_order holds the
+ * same rule.
+ */
+async function replayOfKey(
   supabase: OperationContext['supabase'],
   companyId: string,
   idempotencyKey: string,
-): Promise<PaymentOrderRow | null> {
+  instruction: ExpensePayoutInstruction,
+): Promise<OperationOutcome<PreparedExpensePayout> | null> {
   const { data, error } = await supabase
     .from('payment_orders')
     .select('*')
@@ -242,5 +260,67 @@ async function readOrderByKey(
     .eq('idempotency_key', idempotencyKey)
     .maybeSingle()
   if (error) throw error
-  return (data ?? null) as PaymentOrderRow | null
+  const order = (data ?? null) as PaymentOrderRow | null
+  if (!order) return null
+  if (order.purpose === 'expense_payout' && order.cash_account_id === instruction.cashAccountId && order.reference === instruction.message) {
+    const { data: links, error: linkError } = await supabase
+      .from('payment_order_expense_claims')
+      .select('expense_claim_id')
+      .eq('company_id', companyId)
+      .eq('payment_order_id', order.id)
+    if (linkError) throw linkError
+    const paid = new Set(((links ?? []) as Array<{ expense_claim_id: string }>).map((row) => row.expense_claim_id))
+    if (paid.size === instruction.claimIds.length && instruction.claimIds.every((id) => paid.has(id))) {
+      return { ok: true, data: { order, warnings: [] } }
+    }
+  }
+  return { ok: false, code: 'EXPENSE_BANK_PAYMENT_ALREADY_CREATED', details: { payment_order_id: order.id } }
+}
+
+export interface ReleasedExpensePayoutClaims {
+  payment_order_id: string
+  /** The claims the payment held until now: owed like any other again. */
+  claim_ids: string[]
+}
+
+const RELEASE_CODES: Record<string, string> = {
+  not_found: 'PAYMENT_ORDER_NOT_FOUND',
+  not_executed: 'EXPENSE_BANK_PAYMENT_RELEASE_NOT_EXECUTED',
+  already_released: 'EXPENSE_BANK_PAYMENT_RELEASE_NOTHING_HELD',
+  nothing_held: 'EXPENSE_BANK_PAYMENT_RELEASE_NOTHING_HELD',
+}
+
+/**
+ * Let the claims of an executed utlägg payment go (Släpp on the Utlägg page):
+ * the bank has paid, but its debit never booked them (a fee on the same row,
+ * a debit that could not be linked, a row booked some other way). An owner
+ * or admin, who has checked the bank, releases them, and they are owed like
+ * any other claim again: booked paid from the bank row or with Betala ut.
+ * Nothing else releases them while they are unpaid, so they are never paid
+ * twice. release_expense_payout_claims checks the role, the payment and its
+ * claims under a lock, and records who released them and when, on the order
+ * and as a 'claims_released' event.
+ */
+export async function releaseExpensePayoutClaims(
+  ctx: OperationContext,
+  input: { orderId: string },
+): Promise<OperationOutcome<ReleasedExpensePayoutClaims>> {
+  const writer = createServiceClient()
+  const { data, error } = await writer.rpc('release_expense_payout_claims', {
+    p_company_id: ctx.companyId,
+    p_payment_order_id: input.orderId,
+    p_user_id: ctx.userId,
+  })
+  if (error) throw error
+  const result = data as { ok: boolean; code?: string; details?: Record<string, unknown>; payment_order_id?: string; claim_ids?: string[] }
+  if (!result.ok || !result.payment_order_id) {
+    ctx.log.info('release_expense_payout_claims refused', { orderId: input.orderId, code: result.code })
+    return {
+      ok: false,
+      code: RELEASE_CODES[result.code ?? ''] ?? 'UNKNOWN_ERROR',
+      details: { rpc_code: result.code, ...(result.details ?? {}) },
+    }
+  }
+  ctx.log.info('expense payout claims released', { orderId: result.payment_order_id, claimCount: result.claim_ids?.length ?? 0 })
+  return { ok: true, data: { payment_order_id: result.payment_order_id, claim_ids: result.claim_ids ?? [] } }
 }

@@ -340,7 +340,7 @@ const READ_ONLY_RPCS = new Set([
   // The ruta drill-down's source lines: STABLE, the gnubok_set_eu_sale_buyer
   // preview asks it whether the declaration counts the verifikat as an EU sale.
   'get_vat_ruta_source_lines',
-  // The live bank payments of utlägg (migration 20261213210000): STABLE SQL,
+  // The live bank payments of utlägg (migration 20261213235400): STABLE SQL,
   // the payout, delete and payslip previews read which claims a payment holds.
   'expense_claim_bank_payments',
 ])

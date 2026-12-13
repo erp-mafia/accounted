@@ -8,8 +8,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
 
 const createPayoutBatchMock = vi.hoisted(() => vi.fn())
+const propagateUnderlagMock = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/expenses/expense-claims-service', () => ({
   createPayoutBatch: (...args: unknown[]) => createPayoutBatchMock(...args),
+}))
+vi.mock('@/lib/transactions/inbox-underlag', () => ({
+  propagateUnderlagForBookedTransaction: (...args: unknown[]) => propagateUnderlagMock(...args),
 }))
 
 import { bookExpensePayoutOrderDebit, expensePayoutBookingNote } from '../bank-payment-debit'
@@ -59,6 +63,8 @@ describe('bookExpensePayoutOrderDebit', () => {
       transaction_id: 'tx-1',
     })
     expect(db.findCall('payment_order_expense_claims', 'eq')).toEqual(['company_id', COMPANY])
+    // The row's own underlag goes onto the verifikat, as when a person books the row against the claims.
+    expect(propagateUnderlagMock).toHaveBeenCalledWith(db.supabase, COMPANY, 'tx-1', 'je-1')
   })
 
   it.each([
@@ -81,6 +87,17 @@ describe('bookExpensePayoutOrderDebit', () => {
   it('reports the refusal of the payout and leaves the row', async () => {
     createPayoutBatchMock.mockResolvedValueOnce({ ok: false, code: 'PERIOD_LOCKED' })
     expect(await book()).toEqual({ ok: false, reason: 'booking_refused', code: 'PERIOD_LOCKED' })
+    expect(propagateUnderlagMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['the order', 'payment_orders'],
+    ['the row', 'transactions'],
+  ])('answers a failed read of %s as booking_failed, never as a refusal of the row', async (_label, table) => {
+    db.setTable(table, { data: null, error: { message: 'boom' } })
+    expect(await book()).toEqual({ ok: false, reason: 'booking_failed' })
+    expect(createPayoutBatchMock).not.toHaveBeenCalled()
+    expect(log.warn).toHaveBeenCalledTimes(1)
   })
 
   it('never throws: a failed read leaves the row', async () => {

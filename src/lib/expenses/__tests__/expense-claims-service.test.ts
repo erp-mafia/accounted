@@ -40,7 +40,7 @@ vi.mock('@/lib/salary/expense-claim-lines', () => ({
   findPayslipLineForClaim: (...args: unknown[]) => findPayslipLineForClaimMock(...args),
 }))
 
-// A claim in a live bank payment (migration 20261213210000): the delete
+// A claim in a live bank payment (migration 20261213235400): the delete
 // guard's lookup is mocked for the same reason; in none by default.
 const readLiveBankPaymentsMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => new Map()))
 vi.mock('@/lib/salary/expense-claim-payout-state', async (importOriginal) => ({
@@ -976,6 +976,17 @@ describe('deleteExpenseClaim', () => {
     expect(result).toEqual({ ok: true, reversal_entry_id: 'je-storno' })
     expect(reverseEntryMock).toHaveBeenCalledWith(sb, COMPANY, USER, 'je-1', undefined, { expenseClaimRemoval: true })
     expect(findCall('expense_claims', 'delete')).toBeTruthy()
+  })
+
+  it('names a bank payment that took the claim during the storno, rather than a failed delete', async () => {
+    // The payment was made between the check and the delete: the hold refuses
+    // the delete, and the payment's approval refuses the stornoed claim.
+    enqueue({ data: { id: 'c1', status: 'registered', journal_entry_id: 'je-1' } })
+    enqueue({ data: { status: 'posted', reversed_by_id: null } }) // entry status
+    enqueue({ data: null, error: { code: '23514', message: 'expense claim c1 is paid by bank payment po-1', hint: 'expense_claim_in_bank_payment' } })
+
+    const result = await deleteExpenseClaim(sb, COMPANY, USER, 'c1')
+    expect(result).toEqual({ ok: false, code: 'IN_BANK_PAYMENT', detail: 'expense claim c1 is paid by bank payment po-1' })
   })
 
   // After a rättelse the claim names the corrected verifikat (correctEntry
