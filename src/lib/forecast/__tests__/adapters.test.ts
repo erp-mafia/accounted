@@ -245,6 +245,17 @@ describe('payment queue and supplier invoices', () => {
     expect(queue.flows.map((f) => [f.ref?.id, f.date, f.amount])).toEqual([['waiting', TODAY, 300]])
   })
 
+  it('leaves out an executed utlägg payment once its debit is linked, since the link books its claims', () => {
+    const utlagg = (overrides: Partial<PaymentOrderRow>) =>
+      order({ purpose: 'expense_payout', supplier_invoice_id: null, status: 'executed', executed_at: '2026-10-27T10:00:00Z', ...overrides })
+    const queue = paymentOrderFlows(
+      [utlagg({ id: 'linked', matched_at: '2026-10-27T12:00:00Z' }), utlagg({ id: 'waiting', amount: 300 })],
+      WINDOW,
+      new Map(),
+    )
+    expect(queue.flows.map((f) => [f.ref?.id, f.date, f.amount])).toEqual([['waiting', TODAY, 300]])
+  })
+
   it('lets a skattekonto draft pay nothing, as Hem counts it', () => {
     const queue = paymentOrderFlows(
       [

@@ -1235,6 +1235,7 @@ describe('listExpensePayoutSuggestions', () => {
       ],
     })
     enqueue({ data: [] }) // none of them is on a payslip
+    enqueue({ data: [] }) // nor in a bank payment
     // Unbooked outflows: one repays Anna exactly, one is a different amount.
     enqueue({
       data: [

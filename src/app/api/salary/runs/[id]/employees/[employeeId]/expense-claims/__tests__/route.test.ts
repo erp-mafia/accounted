@@ -105,6 +105,7 @@ describe('POST /api/salary/runs/[id]/employees/[employeeId]/expense-claims', () 
         ],
       },
       { data: [] }, // nothing scheduled elsewhere
+      { data: [] }, // in no bank payment
       { data: [{ id: 'li-1', source_expense_claim_id: 'c-a', amount: 250.5 }] },
     ])
 

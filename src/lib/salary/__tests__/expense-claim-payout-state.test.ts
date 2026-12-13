@@ -3,10 +3,11 @@
  * lib/salary/expense-claim-payout-state.ts. A claim on a payslip line stays
  * 'registered' until the salary run is booked, and must not read as owed.
  */
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
   listExpenseClaimsAwaitingPayout,
+  readLiveBankPaymentsForClaims,
   readPayslipLinesForClaims,
   withExpenseClaimPayoutState,
 } from '../expense-claim-payout-state'
@@ -19,6 +20,7 @@ const sb = supabase as never
 
 beforeEach(() => {
   reset()
+  vi.clearAllMocks()
 })
 
 /** A payslip line that repays `claimId`, as PostgREST embeds its run. */
@@ -38,6 +40,17 @@ function payslipLine(claimId: string, run: Record<string, unknown> = {}) {
     },
   }
 }
+
+/** A row of expense_claim_bank_payments: one claim and the live payment that pays it. */
+const livePayment = (claimId: string, orderId: string, overrides: Record<string, unknown> = {}) => ({
+  expense_claim_id: claimId,
+  payment_order_id: orderId,
+  status: 'approved',
+  requested_execution_date: '2026-06-25',
+  matched_transaction_id: null,
+  claim_ids: [claimId],
+  ...overrides,
+})
 
 const claim = (id: string, overrides: Record<string, unknown> = {}) => ({
   id,
@@ -108,14 +121,15 @@ describe('withExpenseClaimPayoutState', () => {
     ])
 
     expect(claims).toEqual([
-      { id: 'c-open', status: 'registered', awaits_payout: true, salary_run: null },
+      { id: 'c-open', status: 'registered', awaits_payout: true, salary_run: null, bank_payment: null },
       {
         id: 'c-run',
         status: 'registered',
         awaits_payout: false,
         salary_run: { salary_run_id: RUN, status: 'draft', period_year: 2026, period_month: 6, payment_date: '2026-06-25' },
+        bank_payment: null,
       },
-      { id: 'c-paid', status: 'paid', awaits_payout: false, salary_run: null },
+      { id: 'c-paid', status: 'paid', awaits_payout: false, salary_run: null, bank_payment: null },
     ])
     // Only registered claims are looked up: a paid one waits for nothing.
     expect(findCall('salary_line_items', 'in')).toEqual(['source_expense_claim_id', ['c-open', 'c-run']])
@@ -133,21 +147,65 @@ describe('withExpenseClaimPayoutState', () => {
 
   it('reads no payslip lines when no claim is registered', async () => {
     const claims = await withExpenseClaimPayoutState(sb, COMPANY, [{ id: 'c-paid', status: 'paid' }])
-    expect(claims).toEqual([{ id: 'c-paid', status: 'paid', awaits_payout: false, salary_run: null }])
+    expect(claims).toEqual([{ id: 'c-paid', status: 'paid', awaits_payout: false, salary_run: null, bank_payment: null }])
     expect(findCalls('salary_line_items', 'select')).toEqual([])
+    expect(supabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it('a registered claim in a live bank payment waits for no payout and names the payment', async () => {
+    enqueueMany([
+      { data: [] }, // on no payslip
+      { data: [livePayment('c-bank', 'po-1')] },
+    ])
+    const claims = await withExpenseClaimPayoutState(sb, COMPANY, [
+      { id: 'c-open', status: 'registered' },
+      { id: 'c-bank', status: 'registered' },
+    ])
+    expect(claims.map((c) => [c.id, c.awaits_payout, c.bank_payment?.payment_order_id ?? null])).toEqual([
+      ['c-open', true, null],
+      ['c-bank', false, 'po-1'],
+    ])
+  })
+})
+
+describe('readLiveBankPaymentsForClaims', () => {
+  it('answers the live payment of each held claim, with all the claims it pays, from the database function', async () => {
+    enqueue({ data: [livePayment('c-a', 'po-1', { status: 'accepted', matched_transaction_id: 'tx-1', claim_ids: ['c-a', 'c-z'] })] })
+    const payments = await readLiveBankPaymentsForClaims(sb, COMPANY, ['c-a', 'c-b', 'c-a'])
+    expect([...payments.keys()]).toEqual(['c-a'])
+    expect(payments.get('c-a')).toEqual({
+      payment_order_id: 'po-1',
+      status: 'accepted',
+      requested_execution_date: '2026-06-25',
+      matched_transaction_id: 'tx-1',
+      claim_ids: ['c-a', 'c-z'],
+    })
+    // Which payments hold their claims is the database's one definition (expense_payout_holds_claims).
+    expect(supabase.rpc).toHaveBeenCalledWith('expense_claim_bank_payments', { p_company_id: COMPANY, p_claim_ids: ['c-a', 'c-b'] })
+  })
+
+  it('reads nothing for no ids', async () => {
+    expect((await readLiveBankPaymentsForClaims(sb, COMPANY, [])).size).toBe(0)
+    expect(supabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it('throws when the read fails: a missing answer must never read as "in no payment"', async () => {
+    enqueue({ error: { message: 'boom' } })
+    await expect(readLiveBankPaymentsForClaims(sb, COMPANY, ['c-a'])).rejects.toThrow('boom')
   })
 })
 
 describe('listExpenseClaimsAwaitingPayout', () => {
-  it('lists the registered claims of the company, less the ones on a payslip', async () => {
+  it('lists the registered claims of the company, less the ones on a payslip or in a bank payment', async () => {
     enqueueMany([
       { data: [claim('c-a'), claim('c-b', { expense_date: '2026-06-03' }), claim('c-owner', { employee_id: null, liability_account: '2893' })] },
       { data: [payslipLine('c-a')] }, // c-a sits on a draft salary run
+      { data: [livePayment('c-b', 'po-1')] }, // c-b is in a bank payment
     ])
 
     const open = await listExpenseClaimsAwaitingPayout(sb, COMPANY)
 
-    expect(open.map((c) => c.id)).toEqual(['c-b', 'c-owner'])
+    expect(open.map((c) => c.id)).toEqual(['c-owner'])
     expect(findCalls('expense_claims', 'eq')).toEqual([
       ['company_id', COMPANY],
       ['status', 'registered'],

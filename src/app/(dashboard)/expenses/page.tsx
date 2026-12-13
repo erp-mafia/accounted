@@ -5,6 +5,7 @@ import { isEntityType, ownerSettlementAccount } from '@/lib/company/entity-type'
 import { useTranslations } from 'next-intl'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
+import dynamic from 'next/dynamic'
 import {
   ArrowUpTrayIcon,
   ChevronLeftIcon,
@@ -85,6 +86,9 @@ import { INBOX_UPLOAD_ACCEPT } from '@/lib/documents/upload-types'
 import { CURRENCIES, type BookingTemplateLibrary } from '@/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 
+// The bank payment dialog and the payments client it uses load when it opens.
+const PayExpensesViaBankDialog = dynamic(() => import('@/components/expenses/PayExpensesViaBankDialog'), { ssr: false })
+
 interface ExpenseClaim {
   id: string
   employee_id: string | null
@@ -99,10 +103,12 @@ interface ExpenseClaim {
   liability_account: string
   status: 'registered' | 'paid'
   created_at: string
-  /** Registered and on no payslip: the server's answer (lib/salary/expense-claim-payout-state.ts). */
+  /** Registered, on no payslip and in no bank payment: the server's answer (lib/salary/expense-claim-payout-state.ts). */
   awaits_payout: boolean
   /** The salary run that repays the claim, while it is registered and on a payslip. */
   salary_run: { salary_run_id: string; payment_date: string } | null
+  /** The bank payment that pays the claim, while it is registered and in one. */
+  bank_payment?: { payment_order_id: string; requested_execution_date: string } | null
   journal_entry_id: string | null
   document: { id: string; file_name: string | null } | null
   batch: { id: string; payout_date: string } | null
@@ -207,6 +213,9 @@ export default function ExpenseClaimsPage() {
   const [creating, setCreating] = useState(false)
   const [step, setStep] = useState<1 | 2>(1)
   const [paying, setPaying] = useState(false)
+  const [payingViaBank, setPayingViaBank] = useState(false)
+  /** Whether the company pays through the bank from Accounted; null until read, false when it cannot be read. */
+  const [bankPaymentsAvailable, setBankPaymentsAvailable] = useState<boolean | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [deleting, setDeleting] = useState<ExpenseClaim | null>(null)
 
@@ -372,6 +381,26 @@ export default function ExpenseClaimsPage() {
     selectedClaims.length > 0 &&
     new Set(selectedClaims.map(expenseClaimantKey)).size === 1 &&
     new Set(selectedClaims.map((c) => c.liability_account)).size === 1
+  // An employee's claims can be paid through the bank, to the account on the
+  // employee card; an owner has no card (lib/expenses/bank-payment.ts).
+  const selectionPaysViaBank = selectionValid && selectedClaims.every((c) => c.employee_id !== null)
+
+  useEffect(() => {
+    if (!canWrite) return
+    let cancelled = false
+    fetch('/api/payments/availability')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!cancelled) setBankPaymentsAvailable(json?.data?.available === true)
+      })
+      .catch(() => {
+        // Without an answer Betala via banken stays away; Betala ut still books a payout.
+        if (!cancelled) setBankPaymentsAvailable(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [canWrite])
 
   // Entity type drives the owner liability account (AB creditor vs enskild
   // firma egen insättning); the server resolves the same way and is the
@@ -1178,6 +1207,11 @@ export default function ExpenseClaimsPage() {
             {t('payout_action', { count: selected.size, total: formatCurrency(selectedTotal) })}
           </Button>
         )}
+        {canWrite && bankPaymentsAvailable && selectionPaysViaBank && (
+          <Button size="toolbar" variant="outline" onClick={() => setPayingViaBank(true)}>
+            {t('pay_via_bank_action')}
+          </Button>
+        )}
       </div>
 
       {/* A failed reload keeps the claims on screen, with one line above them. */}
@@ -1288,6 +1322,14 @@ export default function ExpenseClaimsPage() {
                       onClick={(e) => e.stopPropagation()}
                     >
                       {t('status_on_salary_run', { date: formatDate(c.salary_run.payment_date) })}
+                    </Link>
+                  ) : c.bank_payment ? (
+                    <Link
+                      href="/payments"
+                      className={`${QUIET_LINK_CLASS} whitespace-nowrap tabular-nums`}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {t('status_in_bank_payment', { date: formatDate(c.bank_payment.requested_execution_date) })}
                     </Link>
                   ) : (
                     <span className="text-xs text-muted-foreground">{t(`status_${c.status}`)}</span>
@@ -2198,6 +2240,23 @@ export default function ExpenseClaimsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Betala via banken: one bank payment of the picked claims, approved
+          and signed under Betalningar. Mounted only while open, so each
+          opening gets its own idempotency key. */}
+      {payingViaBank && selectionPaysViaBank && (
+        <PayExpensesViaBankDialog
+          open={payingViaBank}
+          onOpenChange={setPayingViaBank}
+          onCreated={() => {
+            setSelected(new Set())
+            void load()
+          }}
+          claimIds={selectedClaims.map((c) => c.id)}
+          claimantName={selectedClaims[0]?.claimant_name ?? ''}
+          total={selectedTotal}
+        />
+      )}
     </div>
   )
 }

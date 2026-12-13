@@ -709,6 +709,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/payments/orders/:id/cancel': covered([`POST ${V}/payment-orders/:id/cancel`, 'gnubok_cancel_payment_order']),
   'POST /api/payments/orders/skattekonto': covered([`POST ${V}/payment-orders`, 'gnubok_prepare_payments'], 'payment-orders.prepare with skattekonto: the same service (prepare-skattekonto.ts); approving and signing are the supplier payments\' doors'),
   'POST /api/payments/orders/manual': uiOnly('a payment to a payee a person types in, with no invoice, card or run behind it: only a person enters one, never an agent or an API key'),
+  'POST /api/payments/orders/expense-payout': gap('P3', "an employee's utlägg prepared as one bank payment to the employee card's account (lib/expenses/bank-payment.ts); dashboard first, v1 and MCP later"),
   'POST /api/payments/orders/:id/resolve': uiOnly('a person attests what the bank cannot tell (a payment that never reached the bank, or one paid): never an agent'),
   'POST /api/payments/signing': uiOnly(PAYMENT_SIGNING),
   'POST /api/payments/signing/:id/poll': uiOnly(PAYMENT_SIGNING),
@@ -1320,5 +1321,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 163 -> 164: deleting a finansiellt leasingavtal whose start is not booked
  * (DELETE /api/bookkeeping/finance-leases/:id), dashboard first like the
  * register's other two routes, behind NEXT_PUBLIC_FINANCE_LEASE_ENABLED.
+ * 164 -> 165: preparing an employee's utlägg as one bank payment
+ * (POST /api/payments/orders/expense-payout), dashboard first.
  */
-export const GAP_CEILING = 164
+export const GAP_CEILING = 165

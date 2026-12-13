@@ -471,7 +471,15 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
     return builder
   }
 
-  const supabase = { from } as unknown as SupabaseClient
+  // The one read RPC the payroll paths reach: the live bank payments of
+  // utlägg (expense-claim-payout-state.ts). The fixture has no payments, so
+  // no claim is in one. Any other RPC is a gap in the fake, not an answer.
+  const rpc = async (name: string) => {
+    if (name === 'expense_claim_bank_payments') return { data: [], error: null }
+    throw new Error(`payroll-fake-db: rpc ${name} is not faked`)
+  }
+
+  const supabase = { from, rpc } as unknown as SupabaseClient
 
   /**
    * Stored rows of one table, as a read would return them, less the fake

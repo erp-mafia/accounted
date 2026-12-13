@@ -24,6 +24,11 @@ vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => mock.writer
 // A manual payment's debit is booked once linked (manual-booking.test.ts covers the booking itself).
 const mockBookManual = vi.hoisted(() => vi.fn())
 vi.mock('../manual-booking', () => ({ bookManualOrderDebit: mockBookManual }))
+// An utlägg payment's debit books its claims paid (bank-payment-debit.test.ts covers the booking itself).
+const mockBookExpensePayout = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/composition/expense-payout-debit', () => ({
+  EXPENSE_PAYOUT_DEBIT: { id: 'expense-claims-bank-payment', module: 'expenses', book: mockBookExpensePayout },
+}))
 
 import { linkOrderToDebit, loadOpenPaymentOrders, PAYMENT_ORDER_MATCH_METHOD } from '../auto-settle'
 import { debitOfTransaction, findLinkableOrderForDebit, findOrderForDebit, isDebitLinkableOrder } from '../debit-match'
@@ -357,10 +362,43 @@ describe('the payment-order ingest pass and a debit of an order without an invoi
     })
   })
 
+  describe('an utlägg payment', () => {
+    /** The skattekonto fixture as a payment of an employee's utlägg. */
+    const utlagg = (overrides = {}) =>
+      signedTaxOrder({ purpose: 'expense_payout', payee_source: 'employee', payee_name: 'Anna Berg', reference_type: 'message', reference: 'Utlägg', ...overrides })
+
+    beforeEach(() => {
+      db = createTableMockSupabase(asSession({ ...linkAnswers(), payment_orders: [{ data: utlagg() }, { data: [] }, { data: [{ id: RCVD_TAX.orderId }] }] }))
+    })
+
+    it('books its claims paid once linked, and explains the row', async () => {
+      mockBookExpensePayout.mockResolvedValueOnce({ ok: true, journalEntryId: 'je-1' })
+      const batch = ingestBatch()
+      const tx = rcvdTaxDebit({ journal_entry_id: null })
+
+      const outcome = await paymentOrderIngestMatcher.match(batch, { orders: [utlagg()] }, { tx, raw, reread: false })
+
+      expect(outcome).toBe('explained')
+      expect(mockBookExpensePayout).toHaveBeenCalledWith(db.supabase, {
+        order: expect.objectContaining({ id: RCVD_TAX.orderId, purpose: 'expense_payout' }),
+        transaction: tx,
+        log,
+      })
+      expect(mockBookManual).not.toHaveBeenCalled()
+    })
+
+    it('leaves the row to the passes after it when the booking is refused', async () => {
+      mockBookExpensePayout.mockResolvedValueOnce({ ok: false, reason: 'booking_refused', code: 'PERIOD_LOCKED' })
+      const outcome = await paymentOrderIngestMatcher.match(ingestBatch(), { orders: [utlagg()] }, { tx: rcvdTaxDebit({ journal_entry_id: null }), raw, reread: false })
+      expect(outcome).toBe('none')
+    })
+  })
+
   it('books nothing for a skattekonto order it links', async () => {
     const batch = ingestBatch()
     await paymentOrderIngestMatcher.match(batch, { orders: [signedTaxOrder()] }, { tx: rcvdTaxDebit({ journal_entry_id: null }), raw, reread: false })
     expect(mockBookManual).not.toHaveBeenCalled()
+    expect(mockBookExpensePayout).not.toHaveBeenCalled()
   })
 
   it('does nothing for an order whose signing did not finish', async () => {

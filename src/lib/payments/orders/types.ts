@@ -13,11 +13,12 @@ export interface PaymentOrderRow {
    * skattekonto: a payment in to Skatteverket's bankgiro with the company's OCR number (migration 20261016180000).
    * salary: one employee's net pay on a salary run, to the account on the employee card (migration 20261027100000).
    * manual: a payment a person entered by hand, booked against counter_account when its debit arrives (migration 20261208210000).
+   * expense_payout: one employee's utlägg, to the account on the employee card; its debit books the claims paid (migration 20261213210000).
    * None of them has a supplier invoice.
    */
-  purpose: 'supplier_invoice' | 'skattekonto' | 'salary' | 'manual'
+  purpose: 'supplier_invoice' | 'skattekonto' | 'salary' | 'manual' | 'expense_payout'
   supplier_invoice_id: string | null
-  /** The salary run and employee a salary payment pays; null for every other purpose. */
+  /** The salary run a salary payment pays, and the employee a salary or utlägg payment pays; null for every other purpose. */
   salary_run_id: string | null
   employee_id: string | null
   batch_id: string | null

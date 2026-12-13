@@ -38,7 +38,7 @@ import {
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { findPayslipLineForClaim } from '@/lib/salary/expense-claim-lines'
 import type { PayslipLineForClaim } from '@/lib/salary/expense-claim-lines'
-import { withExpenseClaimPayoutState, type ExpenseClaimPayoutState } from '@/lib/salary/expense-claim-payout-state'
+import { readLiveBankPaymentsForClaims, withExpenseClaimPayoutState, type ExpenseClaimPayoutState } from '@/lib/salary/expense-claim-payout-state'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { roundOre, sumOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
@@ -742,7 +742,7 @@ export type DeleteExpenseClaimResult =
   | { ok: true; reversal_entry_id: string | null }
   | {
       ok: false
-      code: 'NOT_FOUND' | 'ALREADY_PAID' | 'ON_PAYSLIP' | 'DELETE_FAILED'
+      code: 'NOT_FOUND' | 'ALREADY_PAID' | 'ON_PAYSLIP' | 'IN_BANK_PAYMENT' | 'DELETE_FAILED'
       detail?: string
     }
 
@@ -790,6 +790,17 @@ export async function deleteExpenseClaim(
   if (error) return { ok: false, code: 'DELETE_FAILED', detail: error.message }
   if (!claim) return { ok: false, code: 'NOT_FOUND' }
   if (claim.status === 'paid') return { ok: false, code: 'ALREADY_PAID' }
+
+  // In a live bank payment (migration 20261213210000): the database refuses
+  // the delete, so refuse before the storno rather than after it.
+  try {
+    const payment = (await readLiveBankPaymentsForClaims(supabase, companyId, [claimId])).get(claimId)
+    if (payment) {
+      return { ok: false, code: 'IN_BANK_PAYMENT', detail: `claim ${claimId} is paid by bank payment ${payment.payment_order_id} (${payment.status})` }
+    }
+  } catch (lookupError) {
+    return { ok: false, code: 'DELETE_FAILED', detail: lookupError instanceof Error ? lookupError.message : String(lookupError) }
+  }
 
   // Scheduled on a payslip (#2331). The FK is ON DELETE RESTRICT, so the
   // database refuses while a line references the claim. A run that has left
@@ -920,6 +931,7 @@ export type CreatePayoutBatchFailureCode =
   | 'TX_CURRENCY'
   | 'TX_AMOUNT_MISMATCH'
   | 'ON_PAYSLIP'
+  | 'IN_BANK_PAYMENT'
   | 'BATCH_INSERT_FAILED'
 
 export type CreatePayoutBatchResult =
@@ -955,6 +967,7 @@ const PAYOUT_RPC_CODES: ReadonlySet<string> = new Set<CreatePayoutBatchFailureCo
   'TX_CURRENCY',
   'TX_AMOUNT_MISMATCH',
   'ON_PAYSLIP',
+  'IN_BANK_PAYMENT',
 ])
 
 interface PayoutRpcRow {

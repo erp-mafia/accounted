@@ -778,6 +778,30 @@ export function prepareManualPayment(input: ManualPaymentInput): Promise<Prepare
   })
 }
 
+/** An employee's utlägg paid through the bank, from the Utlägg page (POST /api/payments/orders/expense-payout). */
+export interface ExpensePayoutPaymentInput {
+  claimIds: string[]
+  cashAccountId: string
+  executionDate: string | null
+  /** The message the employee sees; "Utlägg" when empty. */
+  message: string | null
+  /** One per opened form: a second send of the same form returns the same draft. */
+  idempotencyKey: string
+}
+
+export function prepareExpensePayoutPayment(input: ExpensePayoutPaymentInput): Promise<PreparedManualPayment> {
+  return send<PreparedManualPayment>('/api/payments/orders/expense-payout', {
+    method: 'POST',
+    body: JSON.stringify({
+      claim_ids: input.claimIds,
+      cash_account_id: input.cashAccountId,
+      execution_date: input.executionDate,
+      message: input.message,
+      idempotency_key: input.idempotencyKey,
+    }),
+  })
+}
+
 export function unapprovePaymentOrders(orderIds: string[]): Promise<{ unapproved: string[] }> {
   return send<{ unapproved: string[] }>('/api/payments/orders/unapprove', {
     method: 'POST',

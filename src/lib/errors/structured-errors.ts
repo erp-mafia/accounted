@@ -2735,6 +2735,46 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Utbetalningen kunde inte bokföras.',
     message_en: 'The payout could not be booked.',
   },
+  EXPENSE_PAYOUT_IN_BANK_PAYMENT: {
+    httpStatus: 409,
+    message_sv:
+      'Något av utläggen betalas via banken. Det bokförs som betalt mot bankens dragning, tillsammans med betalningens övriga utlägg. Ska det betalas på annat sätt, avbryt betalningen under Betalningar innan den har gått till banken.',
+    message_en:
+      'One or more of the expense claims are being paid through the bank. They are booked as paid against the bank debit, together with the payment\'s other claims. To pay them another way, cancel the payment under Payments before it has gone to the bank.',
+  },
+  EXPENSE_CLAIM_IN_BANK_PAYMENT: {
+    httpStatus: 409,
+    message_sv: 'Utlägget betalas via banken och kan inte tas bort. Avbryt betalningen under Betalningar först, så länge den inte har gått till banken.',
+    message_en: 'The expense claim is being paid through the bank and cannot be deleted. Cancel the payment under Payments first, as long as it has not gone to the bank.',
+  },
+  EXPENSE_BANK_PAYMENT_ATTEST_POLICY: {
+    httpStatus: 403,
+    message_sv:
+      'Företaget attesterar leverantörsfakturor innan de betalas, och en betalning av utlägg har inget som kan attesteras. Därför går den inte att göra här. Betala i internetbanken och bokför utbetalningen under Utlägg.',
+    message_en:
+      'The company attests supplier invoices before they are paid, and a payment of expense claims has nothing to attest. So it cannot be made here. Pay it in the online bank and record the payout under Expenses.',
+    remediation: {
+      description:
+        "Ny betalning's rule (MANUAL_PAYMENT_ATTEST_POLICY): a company with faktureringsmetoden and its attest policy on gets no bank payment without an invoice, since no attester sees it. A policy that cannot be read refuses too.",
+    },
+  },
+  EXPENSE_BANK_PAYMENT_NOT_AN_EMPLOYEE: {
+    httpStatus: 422,
+    message_sv:
+      'Bara utlägg till en anställd med personalkort kan betalas via banken, till kontot på personalkortet. Betala ägarens utlägg i internetbanken och bokför utbetalningen under Utlägg.',
+    message_en:
+      "Only expense claims of an employee with an employee record can be paid through the bank, to the account on the record. Pay the owner's claims in the online bank and record the payout under Expenses.",
+  },
+  EXPENSE_BANK_PAYMENT_ALREADY_IN_PAYMENT: {
+    httpStatus: 409,
+    message_sv: 'Något av utläggen finns redan i en betalning under Betalningar.',
+    message_en: 'One or more of the expense claims are already in a payment under Payments.',
+  },
+  EXPENSE_BANK_PAYMENT_EMPLOYEE_BANK_MISSING: {
+    httpStatus: 422,
+    message_sv: 'Personalkortet saknar clearingnummer eller kontonummer. Fyll i bankuppgifterna under Anställda.',
+    message_en: 'The employee record lacks a clearing number or account number. Fill in the bank details under Employees.',
+  },
   // Reclaim: Skatteverkets avslag booked back onto the customer
   ROT_RUT_RECLAIM_NO_BESLUT: {
     httpStatus: 400,

@@ -112,6 +112,8 @@ const CONDITIONAL_DELETE_GUARDS: Record<string, string> = {
   lock_cash_history_for_journal_line: 'takes a lock; raises only on lock contention',
   guard_bank_configuration_writer: 'takes the company cash-account lock; raises only on contention',
   guard_bank_provider_session_claim: 'takes the bank session lock; raises only on a started revocation for INSERT/UPDATE',
+  expense_claim_bank_payment_hold:
+    'refuses only a claim a live expense_payout payment order holds; a sandbox company holds no payment order (the service refuses it)',
   unsettle_payment_order_on_supplier_payment_delete:
     'never refuses: it clears the settlement of the order the deleted row settled and returns OLD; a sandbox company holds no payment order',
   block_document_deletion:

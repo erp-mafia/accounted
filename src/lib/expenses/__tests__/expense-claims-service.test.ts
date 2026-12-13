@@ -40,6 +40,14 @@ vi.mock('@/lib/salary/expense-claim-lines', () => ({
   findPayslipLineForClaim: (...args: unknown[]) => findPayslipLineForClaimMock(...args),
 }))
 
+// A claim in a live bank payment (migration 20261213210000): the delete
+// guard's lookup is mocked for the same reason; in none by default.
+const readLiveBankPaymentsMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => new Map()))
+vi.mock('@/lib/salary/expense-claim-payout-state', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/salary/expense-claim-payout-state')>()),
+  readLiveBankPaymentsForClaims: (...args: unknown[]) => readLiveBankPaymentsMock(...args),
+}))
+
 // The receipts series reads its setting and the underlag itself
 // (lib/bookkeeping/receipt-voucher-series, tested there); blank by default.
 const resolveReceiptSeriesMock = vi.fn()
@@ -878,6 +886,28 @@ describe('deleteExpenseClaim', () => {
     reset()
     reverseEntryMock.mockResolvedValue({ id: 'je-storno' })
     findPayslipLineForClaimMock.mockResolvedValue(null)
+  })
+
+  it('refuses a claim in a live bank payment, before any storno', async () => {
+    enqueue({ data: { id: 'c1', status: 'registered', journal_entry_id: 'je-1' } })
+    readLiveBankPaymentsMock.mockResolvedValueOnce(
+      new Map([['c1', { payment_order_id: 'po-1', status: 'approved', requested_execution_date: '2026-06-25', matched_transaction_id: null }]]),
+    )
+
+    const result = await deleteExpenseClaim(sb, COMPANY, USER, 'c1')
+    expect(result).toMatchObject({ ok: false, code: 'IN_BANK_PAYMENT' })
+    expect(readLiveBankPaymentsMock).toHaveBeenCalledWith(sb, COMPANY, ['c1'])
+    expect(reverseEntryMock).not.toHaveBeenCalled()
+    expect(findCall('expense_claims', 'delete')).toBeUndefined()
+  })
+
+  it('refuses when the bank payment lookup fails: an unknown answer never deletes', async () => {
+    enqueue({ data: { id: 'c1', status: 'registered', journal_entry_id: 'je-1' } })
+    readLiveBankPaymentsMock.mockRejectedValueOnce(new Error('boom'))
+
+    const result = await deleteExpenseClaim(sb, COMPANY, USER, 'c1')
+    expect(result).toEqual({ ok: false, code: 'DELETE_FAILED', detail: 'boom' })
+    expect(reverseEntryMock).not.toHaveBeenCalled()
   })
 
   it('refuses a claim scheduled on a payslip that has left draft, before any storno', async () => {

@@ -17713,6 +17713,7 @@
     "status_registered": "Registered",
     "status_paid": "Paid out",
     "status_on_salary_run": "Paid with the salary {date}",
+    "status_in_bank_payment": "Paid through the bank {date}",
     "empty_title": "No expense claims yet",
     "empty_description": "Register receipts that you or employees paid privately, and reimburse them in batches whenever it suits.",
     "th_date": "Date",
@@ -17734,6 +17735,7 @@
     "payout_failed": "Could not create the payout",
     "payout_selection_invalid": "A payout can only cover one person with the same liability account",
     "payout_action": "Pay out {count, plural, one {# claim} other {# claims}} · {total}",
+    "pay_via_bank_action": "Pay via bank",
     "payout_title": "Pay out expense claims",
     "payout_help": "{count, plural, =1 {One claim} other {# claims}} to {name}, {total} in total. One verifikat is booked: the liability account is debited and the cash account credited. Make the actual bank transfer for the same amount.",
     "payout_date": "Payout date",
@@ -20942,6 +20944,25 @@
   "bank_held_payment": {
     "check_failed": "Could not check whether the bank holds a payment of the invoice. Look under Payments before you go on.",
     "open_payments": "Open Payments"
+  },
+  "expense_bank_payment": {
+    "title": "Pay expense claims via bank",
+    "description": "One payment of the claims to the account on the employee record. When the bank has debited the money, the claims are booked as paid out.",
+    "payee_label": "To",
+    "amount_label": "Amount",
+    "amount_value": "{count, plural, one {# claim} other {# claims}} · {total}",
+    "message_label": "Message",
+    "message_placeholder": "Utlägg",
+    "date_label": "Payment date",
+    "account_hint": "The money goes to the clearing and account number on the employee record under Employees.",
+    "next_step": "The payment lands under To approve. There it is approved and signed with BankID like other payments.",
+    "next_step_link": "Go to Payments",
+    "cancel": "Cancel",
+    "create": "Create payment",
+    "created_title": "The payment is created",
+    "created_description": "It is under To approve on Payments.",
+    "date_moved": "The payment date moved to {date}, the next banking day.",
+    "create_failed_title": "The payment could not be created"
   },
   "manual_payment": {
     "title": "New payment",

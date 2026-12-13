@@ -15,8 +15,9 @@
  * the order (findLinkableOrderForDebit, linkOrderToDebit): the row is booked
  * the way it always is, so the pass answers 'none' and the matchers after it
  * and the mapping rule still run on it. A manual payment's debit is booked
- * against the account the person chose for it (manual-booking.ts), and the
- * pass answers 'explained' when it was; a refused booking answers 'none'. A
+ * against the account the person chose for it (manual-booking.ts), an utlägg
+ * payment's books its claims paid (EXPENSE_PAYOUT_DEBIT), and the pass
+ * answers 'explained' when it was; a refused booking answers 'none'. A
  * link from a bank-feed debit that fails here is made by the status sync's
  * sweep.
  *
@@ -26,6 +27,7 @@
  * service writer (orderWriter). A debit from a file the person uploaded
  * links with their own client, as before.
  */
+import { EXPENSE_PAYOUT_DEBIT } from '@/lib/composition/expense-payout-debit'
 import type { IngestBatch, IngestMatcher } from '@/lib/transactions/ingest-matcher'
 import type { RawTransaction, Transaction } from '@/types'
 import { findLinkableOrderForDebit, findOrderForDebit, type OrderDebit } from './debit-match'
@@ -56,7 +58,8 @@ export function debitForOrderMatch(stored: Transaction, raw: RawTransaction): Or
 /**
  * Link the order without an invoice this debit pays, if one. Books only a
  * manual payment's debit, against the account the person chose for it
- * (bookManualOrderDebit), and answers whether the row was booked: only then
+ * (bookManualOrderDebit), and an utlägg payment's, against the claims it pays
+ * (EXPENSE_PAYOUT_DEBIT), and answers whether the row was booked: only then
  * is it explained.
  */
 async function linkOrderWithoutInvoice(
@@ -76,9 +79,16 @@ async function linkOrderWithoutInvoice(
     basis: link.basis,
     ...(linked.ok ? {} : { reason: linked.reason }),
   })
-  if (!linked.ok || link.order.purpose !== 'manual') return false
-  const booked = await bookManualOrderDebit(batch.supabase, { order: link.order, transaction: tx, log: batch.log })
-  return booked.ok
+  if (!linked.ok) return false
+  if (link.order.purpose === 'manual') {
+    const booked = await bookManualOrderDebit(batch.supabase, { order: link.order, transaction: tx, log: batch.log })
+    return booked.ok
+  }
+  if (link.order.purpose === 'expense_payout') {
+    const booked = await EXPENSE_PAYOUT_DEBIT.book(batch.supabase, { order: link.order, transaction: tx, log: batch.log })
+    return booked.ok
+  }
+  return false
 }
 
 interface PaymentOrderIngestState {

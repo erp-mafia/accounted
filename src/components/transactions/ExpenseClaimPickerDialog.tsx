@@ -27,6 +27,7 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { roundOre } from '@/lib/money'
 import { expenseClaimantKey, groupExpenseClaimsByPerson } from '@/lib/expenses/expense-payout-candidates'
+import { bankPaymentLetsBankRowPay, type ClaimBankPayment } from '@/lib/salary/expense-claim-bank-payment'
 import type { ExpensePayoutDue } from '@/lib/worklist/types'
 import type { TransactionWithInvoice } from './transaction-types'
 
@@ -38,8 +39,10 @@ interface ClaimRow {
   amount_sek: number | string
   expense_date: string
   description: string
-  /** Registered and on no payslip: the server's answer (lib/salary/expense-claim-payout-state.ts). */
+  /** Registered, on no payslip and in no bank payment: the server's answer (lib/salary/expense-claim-payout-state.ts). */
   awaits_payout: boolean
+  /** The bank payment that pays the claim, while it is in one. */
+  bank_payment?: ClaimBankPayment | null
 }
 
 interface Props {
@@ -70,6 +73,7 @@ export default function ExpenseClaimPickerDialog({ open, onOpenChange, transacti
   const [submitting, setSubmitting] = useState(false)
 
   const transferOre = transaction ? Math.round(Math.abs(transaction.amount) * 100) : 0
+  const transactionId = transaction?.id ?? null
 
   useEffect(() => {
     if (!open) return
@@ -85,9 +89,13 @@ export default function ExpenseClaimPickerDialog({ open, onOpenChange, transacti
         if (cancelled) return
         setLoadFailed(false)
         // A claim on a salary run is repaid with that salary: it is no
-        // transfer to match, and the booking would refuse it.
+        // transfer to match, and the booking would refuse it. A claim in a
+        // bank payment is offered for the payment's own debit alone, once the
+        // bank has taken it (a debit its booking could not book by itself).
         const rows = ((json?.data ?? []) as ClaimRow[]).filter(
-          (r) => r.awaits_payout && r.liability_account !== '2018',
+          (r) =>
+            r.liability_account !== '2018' &&
+            (r.awaits_payout || (r.bank_payment != null && bankPaymentLetsBankRowPay(r.bank_payment, transactionId))),
         )
         setClaims(rows)
         const people = groupExpenseClaimsByPerson(rows)
@@ -110,7 +118,7 @@ export default function ExpenseClaimPickerDialog({ open, onOpenChange, transacti
     return () => {
       cancelled = true
     }
-  }, [open, transferOre, attempt])
+  }, [open, transferOre, transactionId, attempt])
 
   const people: ExpensePayoutDue[] = useMemo(() => groupExpenseClaimsByPerson(claims), [claims])
   const personClaims = useMemo(

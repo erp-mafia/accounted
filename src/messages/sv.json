@@ -17713,6 +17713,7 @@
     "status_registered": "Registrerat",
     "status_paid": "Utbetalt",
     "status_on_salary_run": "Betalas ut med lönen {date}",
+    "status_in_bank_payment": "Betalas via banken {date}",
     "empty_title": "Inga utlägg ännu",
     "empty_description": "Registrera kvitton som du eller anställda betalat privat, och betala ut dem i klump när det passar.",
     "th_date": "Datum",
@@ -17734,6 +17735,7 @@
     "payout_failed": "Kunde inte skapa utbetalningen",
     "payout_selection_invalid": "En utbetalning kan bara avse en person med samma skuldkonto",
     "payout_action": "Betala ut {count} utlägg · {total}",
+    "pay_via_bank_action": "Betala via banken",
     "payout_title": "Betala ut utlägg",
     "payout_help": "{count, plural, =1 {Ett utlägg} other {# utlägg}} till {name}, totalt {total}. Ett verifikat bokförs: skuldkontot debiteras och likvidkontot krediteras. Gör själva banköverföringen med samma belopp.",
     "payout_date": "Utbetalningsdatum",
@@ -20942,6 +20944,25 @@
   "bank_held_payment": {
     "check_failed": "Det gick inte att kontrollera om banken har en betalning av fakturan. Titta under Betalningar innan du fortsätter.",
     "open_payments": "Öppna Betalningar"
+  },
+  "expense_bank_payment": {
+    "title": "Betala utlägg via banken",
+    "description": "En betalning av utläggen till kontot på personalkortet. När banken har dragit pengarna bokförs utläggen som utbetalda.",
+    "payee_label": "Till",
+    "amount_label": "Belopp",
+    "amount_value": "{count} utlägg · {total}",
+    "message_label": "Meddelande",
+    "message_placeholder": "Utlägg",
+    "date_label": "Betaldag",
+    "account_hint": "Pengarna går till clearing- och kontonumret på personalkortet under Anställda.",
+    "next_step": "Betalningen hamnar under Att godkänna. Där godkänns den och signeras med BankID som andra betalningar.",
+    "next_step_link": "Till Betalningar",
+    "cancel": "Avbryt",
+    "create": "Skapa betalning",
+    "created_title": "Betalningen är skapad",
+    "created_description": "Den ligger under Att godkänna på Betalningar.",
+    "date_moved": "Betaldagen flyttades till {date}, nästa bankdag.",
+    "create_failed_title": "Betalningen kunde inte skapas"
   },
   "manual_payment": {
     "title": "Ny betalning",
