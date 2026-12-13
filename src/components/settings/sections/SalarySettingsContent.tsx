@@ -326,8 +326,9 @@ export function SalarySettingsContent() {
         </SettingsGroup>
 
         {/* Regionalt stöd (lib/salary/regional-support.ts): the company
-            attests work at a fast driftställe in a stödområde; runs
-            calculated afterwards declare FK471/FK476 and book the avdrag. */}
+            attests a fast driftställe in a stödområde, and the employee page
+            who works there; runs calculated afterwards declare FK471/FK476
+            and book the avdrag. */}
         <SettingsGroup label={t('avgifter_heading')}>
           <SettingsRow label={t('regional_support_label')} help={t('regional_support_help')}>
             <Switch

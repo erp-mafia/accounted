@@ -10,8 +10,9 @@ import type { Logger } from '@/lib/logger'
 
 /**
  * Mail a signer their link to a signing request (lib/signing/requests.ts).
- * The sender reads "<company> via <platform>", or the company's brand
- * (WL-13) when its team has one (./signing-mail-sender.ts). A send failure
+ * The sender reads "<company> via <platform>", the company's brand (WL-13)
+ * when its team has one, or the company's own verified sending domain when it
+ * has set one up (./signing-mail-sender.ts). A send failure
  * never throws: the link stays valid and the sender can copy it instead,
  * with emailSent false.
  */
@@ -29,7 +30,7 @@ export async function sendSigningRequestMail(params: {
   pageCount?: number | null
   /** How many are asked to sign. */
   signerCount?: number | null
-  /** The address of the person who sent it: a signer's reply goes there (a brand's own reply-to wins). */
+  /** The address of the person who sent it: a signer's reply goes there (a brand's own reply-to wins, unless the mail leaves from the company's own domain). */
   replyTo?: string | null
   log: Logger
 }): Promise<{ emailSent: boolean }> {
@@ -40,6 +41,9 @@ export async function sendSigningRequestMail(params: {
     return { emailSent: false }
   }
   const sender = await resolveSigningMailIdentity(companyId, params.companyName)
+  // The own domain only with someone to reply to: its address need not have a
+  // mailbox, so without one the mail goes as it does for a company without it.
+  const from = params.replyTo ? sender.from : null
   const data = {
     companyName: params.companyName,
     requester: params.requester,
@@ -58,9 +62,10 @@ export async function sendSigningRequestMail(params: {
     subject: generateSigningRequestEmailSubject(data),
     html: generateSigningRequestEmailHtml(data),
     text: generateSigningRequestEmailText(data),
+    from: from ?? undefined,
     fromName: sender.fromName ?? undefined,
     fromAddress: sender.fromAddress ?? undefined,
-    replyTo: sender.replyTo ?? params.replyTo ?? undefined,
+    replyTo: (from ? null : sender.replyTo) ?? params.replyTo ?? undefined,
   })
   if (result.success) {
     // The address is the recipient's, the URL carries the token: neither is logged.

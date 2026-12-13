@@ -126,7 +126,7 @@ describe('buildLedgerContext', () => {
       templates: [
         // counterparty_name is stored through normalizeCounterpartyName(),
         // i.e. legal suffix stripped: matches counterparty_key exactly.
-        { counterparty_name: 'klarna', debit_account: '6580', vat_treatment: 'standard_25', occurrence_count: 8, confidence: 0.9, last_seen_date: '2026-07-01' },
+        { counterparty_name: 'klarna', debit_account: '6580', credit_account: '1930', vat_treatment: 'standard_25', occurrence_count: 8, confidence: 0.9, last_seen_date: '2026-07-01' },
       ],
     })
     const ctx = await buildLedgerContext(mock.supabase as unknown as SupabaseClient, COMPANY_ID, NOW)
@@ -134,6 +134,31 @@ describe('buildLedgerContext', () => {
     expect(ctx.counterparty_patterns[0].source).toBe('template')
     expect(ctx.counterparty_patterns[0].dominant.account_number).toBe('6580')
     expect(ctx.counterparty_patterns[0].dominant.vat_treatment).toBe('standard_25')
+  })
+
+  // The registered invoices taught D 5410 / K 2440 with 25 % moms; the bank
+  // rows that paid them were booked on 2440. Read off the template, the
+  // briefing told the agent to book the next payment as the cost again.
+  it.each([
+    ['accrual', { source: 'history', dominant: { account_number: '2440', vat_treatment: null } }],
+    ['cash', { source: 'template', dominant: { account_number: '5410', vat_treatment: 'standard_25' } }],
+  ])('a pair learned from invoices does not describe their payments (%s)', async (accounting_method, expected) => {
+    enqueueAll(mock, {
+      settings: { vat_registered: true, moms_period: 'quarterly', accounting_method, pays_salaries: false },
+      stats: {
+        ...emptyStats(),
+        counterparty_patterns: [
+          { counterparty: 'Zqxw Vrpt', counterparty_key: 'zqxw vrpt', occurrences: 4, last_booked: '2026-07-01', dominant_category: 'expense_other', dominant_category_count: 4, dominant_account_number: '2440' },
+        ],
+      },
+      templates: [
+        { counterparty_name: 'zqxw vrpt', debit_account: '5410', credit_account: '2440', vat_treatment: 'standard_25', occurrence_count: 12, confidence: 0.9, last_seen_date: '2026-07-01' },
+      ],
+    })
+    const ctx = await buildLedgerContext(mock.supabase as unknown as SupabaseClient, COMPANY_ID, NOW)
+
+    expect(ctx.counterparty_patterns).toHaveLength(1)
+    expect(ctx.counterparty_patterns[0]).toMatchObject(expected)
   })
 
   // Imported verifikat (migration 20261109090100): a second basis that
@@ -518,6 +543,7 @@ describe('buildLedgerContext', () => {
       templates: Array.from({ length: 50 }, (_, i) => ({
         counterparty_name: `leverantör aktiebolag med långt namn nr ${i}`,
         debit_account: '4010',
+        credit_account: '1930',
         vat_treatment: 'standard_25',
         occurrence_count: 10,
         confidence: 0.9,

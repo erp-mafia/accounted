@@ -101,9 +101,9 @@ export interface OperationWarning {
  * code but speaks another registry entry's answer (a document on a locked
  * year: PERIOD_LOCKED with DOC_UPLOAD_PERIOD_LOCKED's) brings `messageEn`
  * and `remediation` too. The v1 and dashboard doors answer all three in the
- * envelope; a thrown failure (MCP) keeps the Swedish and the next step; an
- * approved staged operation keeps the Swedish as its error and the other two
- * in its result data.
+ * envelope, and a thrown failure (MCP) carries all three; an approved staged
+ * operation keeps the Swedish as its error and the other two in its result
+ * data.
  */
 export type OperationOutcome<O> =
   | { ok: true; dryRun: true; preview: Record<string, unknown> }

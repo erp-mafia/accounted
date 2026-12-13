@@ -12,6 +12,7 @@ import {
   useEditedSinceOpen,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -207,6 +208,9 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
   // company_settings.dimensions_enabled: same UI gate as the voucher form.
   const { settings: companySettings } = useCompanySettings()
   const dimensionsEnabled = companySettings?.dimensions_enabled === true
+  // Regionalt stöd: asked only while the company claims the avdrag.
+  const asksRegionalSupport = companySettings?.salary_regional_support === true
+  const [regionalSupport, setRegionalSupport] = useState(false)
   const [dimensions, setDimensions] = useState<Record<string, string>>({})
   const [tax, setTax] = useState<EmployeeTaxValue>({
     f_skatt_status: 'a_skatt',
@@ -299,6 +303,7 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
         : undefined,
       // Always sent: {} means no default dimensions.
       default_dimensions: dimensions,
+      regional_support: asksRegionalSupport && regionalSupport ? true : undefined,
     }
 
     // `saving` is released in finally no matter how the request ends: a
@@ -461,6 +466,20 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
               </Field>
             )}
           </div>
+          {asksRegionalSupport && (
+            <div className="flex items-start gap-2">
+              <Checkbox
+                id="regional_support"
+                checked={regionalSupport}
+                onCheckedChange={(checked) => setRegionalSupport(checked === true)}
+                className="mt-0.5"
+              />
+              <div className="space-y-1">
+                <Label htmlFor="regional_support">{tEmployee('form_regional_support')}</Label>
+                <p className="text-xs text-muted-foreground">{tEmployee('form_regional_support_hint')}</p>
+              </div>
+            </div>
+          )}
         </section>
 
         {/* Skatt */}

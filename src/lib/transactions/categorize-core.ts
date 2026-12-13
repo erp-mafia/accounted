@@ -48,6 +48,7 @@ import { applySettlementAccount, saveUserMappingRule } from '@/lib/bookkeeping/m
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
 import { coveredDayMessage, coveredFeedRows } from '@/lib/bookkeeping/feed-row-coverage'
 import { BANK_LEG_PLACEHOLDER, learnableBankPair } from '@/lib/bookkeeping/bank-leg'
+import { isClearingAccount } from '@/lib/bookkeeping/invoice-clearing'
 import { loadCardLedgers, needsCardLedgers } from '@/lib/cash-accounts/load-card-ledgers'
 import { guardCounterLegs, type CurrencyCounterLeg } from '@/lib/cash-accounts/service'
 import { buildTransactionEntryLines, createTransactionJournalEntry } from '@/lib/bookkeeping/transaction-entries'
@@ -62,6 +63,7 @@ import { insertFiscalYearAfter } from '@/lib/core/bookkeeping/period-service'
 import { missingFiscalYears, scheduledFiscalYear } from '@/lib/bookkeeping/suggest-fiscal-period'
 import {
   upsertCounterpartyTemplate,
+  paysLearnedInvoices,
   buildMappingResultFromCounterpartyTemplate,
   loadCounterpartyTemplateMatch,
   momsKindOfTemplate,
@@ -1707,8 +1709,14 @@ export async function categorizeTransaction(
   // A clearing booking teaches nothing: its lines are one payout's, never a
   // counterparty's habit.
   // An unattended booking teaches nothing either: nobody chose its kontering
-  // for the counterparty's next row.
-  if (isBusiness && transaction.merchant_name && !mappingResult.direction_mismatch && !clearingBooking && !options.unattended) {
+  // for the counterparty's next row. Nor does the payment of invoices the
+  // counterpart was learned from (paysLearnedInvoices).
+  const counterAccount = transaction.amount < 0 ? mappingResult.debit_account : mappingResult.credit_account
+  const teaches =
+    !clearingBooking &&
+    !options.unattended &&
+    !(isClearingAccount(counterAccount) && (await paysLearnedInvoices(supabase, companyId, transaction, counterAccount)))
+  if (isBusiness && transaction.merchant_name && !mappingResult.direction_mismatch && teaches) {
     try {
       // A card row teaches the 1930 placeholder, never its card ledger, so the
       // rule replays on a bank row too (bank-leg.ts learnableBankPair).
@@ -1727,7 +1735,7 @@ export async function categorizeTransaction(
       txLog.warn('failed to save mapping rule (non-critical)', err as Error)
     }
   }
-  if (!clearingBooking && !options.unattended) {
+  if (teaches) {
     try {
       // Booked on a counterpart template: a text it does not carry yet becomes
       // its alias instead of a second template (accounted#36).

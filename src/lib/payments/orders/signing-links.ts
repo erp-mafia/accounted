@@ -39,9 +39,11 @@ import { sumOre } from '@/lib/money'
 import { COMPANY_ADMIN_ROLES } from '@/lib/operations/access'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { maskPayeeAccount } from '@/lib/payments/account-mask'
+import { needsPlusgiroAccount } from '@/lib/payments/nordea-giro'
 import { formatPayeeLabel } from '@/lib/payments/supplier-payee'
 import { createServiceClient } from '@/lib/supabase/server'
 import type { DebtorSnapshot } from './debtor'
+import { plusgiroAccountRequired } from './payment-accounts'
 import { masksPayeeAccount } from './person-approval'
 import type { SkattekontoPaymentWarning } from './prepare-skattekonto'
 import { OPEN_SKATTEKONTO_ORDER_STATUSES, skattekontoOrdersDuplicates } from './skattekonto-day'
@@ -201,8 +203,8 @@ function secondSignatureBatchOf(orders: readonly LinkOrderRow[]): string | null 
  * Every rule a link is made under, shared by the mint and its dry run:
  * bank payments switched on, the orders the company's, the sender allowed,
  * every order approved (or all of one signing waiting for a second signatory
- * the bank takes through the API) and from one account in one currency, no
- * other open link over any of them.
+ * the bank takes through the API), payable from its account (nordea-giro.ts)
+ * and from one account in one currency, no other open link over any of them.
  */
 async function checkBasket(ctx: OperationContext, input: IssuePaymentSigningLinkInput): Promise<{ ok: true; basket: CheckedBasket } | Failure> {
   const ids = [...new Set(input.orderIds)]
@@ -233,6 +235,9 @@ async function checkBasket(ctx: OperationContext, input: IssuePaymentSigningLink
     if (notApproved.length > 0) {
       return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS', details: { orders: notApproved.map((o) => ({ id: o.id, status: o.status })) } }
     }
+    // The bank would refuse it when the person at the link signs.
+    const wrongAccount = orders.filter((o) => needsPlusgiroAccount(o.payee_type, o.debtor_snapshot))
+    if (wrongAccount.length > 0) return plusgiroAccountRequired(ctx.supabase, ctx.companyId, { payment_order_ids: wrongAccount.map((o) => o.id) }, true)
   }
   if (new Set(orders.map((o) => o.cash_account_id)).size > 1) return { ok: false, code: 'PAYMENT_ORDERS_MIXED_ACCOUNTS' }
   if (new Set(orders.map((o) => o.currency)).size > 1) return { ok: false, code: 'PAYMENT_ORDERS_MIXED_CURRENCY' }

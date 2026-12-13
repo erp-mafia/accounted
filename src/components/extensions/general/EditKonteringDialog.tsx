@@ -24,6 +24,7 @@
  */
 import { useTranslations } from 'next-intl'
 import { formatCurrency, formatDate } from '@/lib/utils'
+import type { PurchaseVatCode } from '@/lib/bookkeeping/voucher-line-vat-code'
 import JournalEntryForm from '@/components/bookkeeping/JournalEntryForm'
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import {
@@ -41,6 +42,8 @@ export interface ProposedLine {
   /** SIE dimension map the proposal would post on this line, e.g. the
    *  counterparty template's learned {"6":"P001"}. */
   dimensions?: Record<string, string>
+  /** The purchase's own cost line, the one `purchaseVatCode` is laid on. */
+  role?: 'cost'
 }
 
 export default function EditKonteringDialog({
@@ -56,6 +59,7 @@ export default function EditKonteringDialog({
   description,
   lines,
   matchedTransaction = null,
+  purchaseVatCode = null,
   onBooked,
 }: {
   open: boolean
@@ -74,6 +78,8 @@ export default function EditKonteringDialog({
       clears the rows: on a foreign-currency invoice this is the only place
       the SEK amount exists at all. */
   matchedTransaction?: { amount_sek: number; date: string } | null
+  /** The omvänd moms the purchase carries (the Inkorg's plan), on the cost line until the person chooses. */
+  purchaseVatCode?: PurchaseVatCode | null
   onBooked: (entryId: string) => void
 }) {
   const t = useTranslations('inbox_workspace')
@@ -114,9 +120,11 @@ export default function EditKonteringDialog({
                       // The proposal's tags seed the row pickers; dropping them
                       // here would book the learned kontering untagged.
                       ...(l.dimensions ? { dimensions: l.dimensions } : {}),
+                      ...(l.role ? { role: l.role } : {}),
                     }))
                   : undefined
               }
+              purchaseVatCode={purchaseVatCode}
               initialDate={entryDate}
               initialDescription={description}
               submitUrl={`/api/extensions/ext/invoice-inbox/items/${itemId}/book-direct`}

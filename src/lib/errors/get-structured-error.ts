@@ -425,8 +425,11 @@ export function classifyError(error: unknown): ErrorClassification {
 
   const code = extractCode(error)
   if (code) {
+    // An operation's refusal that brought both its sentences (OperationError).
+    const messageEn = (error as { messageEn?: unknown }).messageEn
     return {
       code,
+      ...(typeof messageEn === 'string' && messageEn ? { message_sv: message, message_en: messageEn } : {}),
       ...(code === 'VALIDATION_ERROR' ? { details: thrownIssues(error) } : {}),
       ...(remediation ? { remediation } : {}),
       transient,

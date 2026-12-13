@@ -72,6 +72,7 @@ import { resolveDomesticBankAccount } from '@/lib/payments/bank-account'
 import { openPaymentsDoor } from './switched-on'
 import { crossBorderPaymentsAdmitted } from './pilot'
 import { abroadQuoteLapsed, isAbroadOrder, loadAbroadPayees, quoteAbroadOrder } from './cross-border'
+import { NORDEA_PLUSGIRO_ACCOUNT_REQUIRED, needsPlusgiroAccount } from '@/lib/payments/nordea-giro'
 import type { ForeignPayee } from '@/lib/payments/supplier-payee'
 import { swedbankClearingMissesFifthDigit } from '@/lib/payments/swedbank'
 import { paymentSigningReturnUrl } from './return-url'
@@ -315,6 +316,7 @@ export const SWEDBANK_CLEARING_FIVE_DIGITS = 'SWEDBANK_CLEARING_FIVE_DIGITS'
  * before the bank is asked; null when nothing here stands in the way.
  */
 function payeeRefusalCode(order: PaymentOrderRow, payerBic: string): string | null {
+  if (needsPlusgiroAccount(order.payee_type, order.debtor_snapshot)) return NORDEA_PLUSGIRO_ACCOUNT_REQUIRED
   if (order.payee_type === 'bank_account' && swedbankClearingMissesFifthDigit(order.payee_clearing, order.payee_account, payerBic)) return SWEDBANK_CLEARING_FIVE_DIGITS
   return null
 }

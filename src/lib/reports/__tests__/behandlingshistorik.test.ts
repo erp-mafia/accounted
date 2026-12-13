@@ -1061,7 +1061,7 @@ function ledger(rows: { entries?: unknown[]; audit?: unknown[]; rattelse?: unkno
 
 function makeBuilder(table: string) {
   const b: Record<string, unknown> = {}
-  for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'or', 'order', 'range']) {
+  for (const m of ['select', 'eq', 'in', 'gt', 'gte', 'lte', 'or', 'order', 'range']) {
     b[m] = vi.fn().mockReturnValue(b)
   }
   const consume = (): MockResult => {
@@ -1202,6 +1202,78 @@ describe('generateBehandlingshistorik', () => {
     // No record-id union in date-range mode.
     const window = { p_company_id: 'company-1', p_period_id: 'period-1', p_from: '2026-03-01T00:00:00.000Z', p_to: '2026-03-31T23:59:59.999Z', p_fiscal_year: false }
     expect(client.rpc.mock.calls).toEqual([['behandlingshistorik_sources', window], ['behandlingshistorik_decisions', window]])
+  })
+
+  describe('a verifikat whose text or date was corrected later', () => {
+    const corrected = { ...baseEntry, description: 'Hyra april', entry_date: '2026-03-31' }
+    const headerRattelse = (over: Record<string, unknown>) => ({
+      id: 'r1', journal_entry_id: 'entry-1', rattelse_type: 'metadata', struck_lines: null, added_lines: null, actor: 'user-1', ...over,
+    })
+    const first = headerRattelse({
+      id: 'r1', old_description: 'Hyra', new_description: 'Hyra mars', old_entry_date: '2026-03-09', new_entry_date: '2026-03-09', created_at: '2026-04-02T08:00:00.000Z',
+    })
+    const second = headerRattelse({
+      id: 'r2', old_description: 'Hyra mars', new_description: 'Hyra april', old_entry_date: '2026-03-09', new_entry_date: '2026-03-31', created_at: '2026-04-03T08:00:00.000Z',
+    })
+    const tables = () => ({
+      fiscal_periods: [{ data: period }],
+      company_settings: [{ data: { company_name: 'T', org_number: null } }],
+    })
+
+    it('shows the booking with the text and date it was booked with, and each rättelse as its own event', async () => {
+      mockResults = tables()
+      // The log's rows come in no promised order.
+      rpcResults = { behandlingshistorik_sources: ledger({ entries: [corrected], rattelse: [second, first] }) }
+      const report = await generateBehandlingshistorik(makeClient(), 'company-1', { periodId: 'period-1' })
+      const byId = Object.fromEntries(report!.events.map((e) => [e.id, e]))
+      expect(byId['entry:entry-1'].details.slice(0, 2)).toEqual(['Datum: 2026-03-09', 'Text: Hyra'])
+      expect(byId['rattelse:r1'].details).toEqual(['Beskrivning: Hyra → Hyra mars'])
+      expect(byId['rattelse:r2'].details).toEqual(['Beskrivning: Hyra mars → Hyra april', 'Datum: 2026-03-09 → 2026-03-31'])
+    })
+
+    it('reads a rättelse made after a date range for the text, without listing it in the range', async () => {
+      mockResults = { ...tables(), journal_entry_rattelse_log: [{ data: [first, second] }] }
+      rpcResults = { behandlingshistorik_sources: ledger({ entries: [corrected] }) }
+      const client = makeClient()
+      const report = await generateBehandlingshistorik(client, 'company-1', {
+        periodId: 'period-1', fromDate: '2026-03-01', toDate: '2026-03-31',
+      })
+      expect(report!.events.map((e) => e.id)).toEqual(['entry:entry-1'])
+      expect(report!.events[0].details.slice(0, 2)).toEqual(['Datum: 2026-03-09', 'Text: Hyra'])
+      // The mock answers any filter, so the read itself is checked: this
+      // company's header rättelser, from where the range ends.
+      const reads = client.from.mock.calls.flatMap(([table]: [string], i: number) =>
+        table === 'journal_entry_rattelse_log' ? [client.from.mock.results[i].value] : [],
+      )
+      expect(reads).toHaveLength(1)
+      expect(reads[0].eq.mock.calls).toEqual([['company_id', 'company-1'], ['rattelse_type', 'metadata']])
+      expect(reads[0].gt.mock.calls).toEqual([['created_at', '2026-03-31T23:59:59.999Z']])
+    })
+
+    it('takes the first rättelse when one was made inside a date range and one after it', async () => {
+      const inside = { ...first, created_at: '2026-03-20T08:00:00.000Z' }
+      mockResults = { ...tables(), journal_entry_rattelse_log: [{ data: [second] }] }
+      rpcResults = { behandlingshistorik_sources: ledger({ entries: [corrected], rattelse: [inside] }) }
+      const report = await generateBehandlingshistorik(makeClient(), 'company-1', {
+        periodId: 'period-1', fromDate: '2026-03-01', toDate: '2026-03-31',
+      })
+      expect(report!.events.map((e) => e.id).sort()).toEqual(['entry:entry-1', 'rattelse:r1'])
+      const booked = report!.events.find((e) => e.id === 'entry:entry-1')!
+      expect(booked.details.slice(0, 2)).toEqual(['Datum: 2026-03-09', 'Text: Hyra'])
+    })
+
+    it('leaves the booking as it is when only its lines were corrected', async () => {
+      mockResults = tables()
+      rpcResults = {
+        behandlingshistorik_sources: ledger({
+          entries: [baseEntry],
+          rattelse: [headerRattelse({ rattelse_type: 'lines', old_description: null, new_description: null, old_entry_date: null, new_entry_date: null, struck_lines: [], added_lines: [], created_at: '2026-04-02T08:00:00.000Z' })],
+        }),
+      }
+      const report = await generateBehandlingshistorik(makeClient(), 'company-1', { periodId: 'period-1' })
+      const booked = report!.events.find((e) => e.id === 'entry:entry-1')!
+      expect(booked.details.slice(0, 2)).toEqual(['Datum: 2026-03-09', 'Text: Hyra mars'])
+    })
   })
 
   it('shows the verified principal beside the asserted actor, resolving its user, and nothing on older verifikat', async () => {

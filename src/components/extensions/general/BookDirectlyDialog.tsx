@@ -47,7 +47,17 @@ import {
   type BookDirectFormLine,
   type BookDirectLineRole,
 } from '@/lib/bookkeeping/book-direct-prefill'
+import {
+  groupVoucherLinesWithVatCodes,
+  vatCodeConflictAccounts,
+  vatCodeRuleForAccount,
+  withPurchaseVatCode,
+  type PurchaseVatCode,
+  type VoucherLineVatCode,
+} from '@/lib/bookkeeping/voucher-line-vat-code'
+import { isNotVatRegistered } from '@/lib/bookkeeping/vat-registration'
 import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
+import { LineVatCodeBadge, LineVatCodeMenu } from '@/components/bookkeeping/LineVatCodeMenu'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { loadBasCatalog, type CatalogAccount } from '@/lib/bookkeeping/bas-catalog-client'
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
@@ -153,10 +163,14 @@ interface Props {
       the underlag can be shown beside the form without an extra round-trip. */
   docUrl?: string | null
   docMime?: string | null
+  /** The omvänd moms the purchase carries (the Inkorg's plan), on the cost until the person chooses. */
+  purchaseVatCode?: PurchaseVatCode | null
+  /** That plan is being read: whether the purchase carries omvänd moms is not known yet. */
+  purchaseVatPending?: boolean
   onSuccess: () => void | Promise<void>
 }
 
-export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = null, docMime = null, onSuccess }: Props) {
+export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = null, docMime = null, purchaseVatCode = null, purchaseVatPending = false, onSuccess }: Props) {
   const { toast } = useToast()
   const { company } = useCompany()
 
@@ -176,7 +190,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
   const { cashAccounts: cachedCashAccounts, isLoading: cashAccountsLoading } = useCashAccounts()
   const cashAccounts: CashAccount[] | null = cashAccountsLoading ? null : cachedCashAccounts
   const { periods } = useFiscalPeriods()
-  const { accounts } = useAccounts()
+  const { accounts, isLoading: accountsLoading, error: accountsError } = useAccounts()
   // Per-line kostnadsställe/projekt (the route posts each line's bag). Same
   // gate and row affordance as the voucher form, so its wording is reused.
   const { settings: companySettings } = useCompanySettings()
@@ -211,6 +225,24 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
   const [lines, setLines] = useState<BookDirectFormLine[]>(() =>
     buildBookDirectPrefillLines(item.extracted_data, null, '1930', { vatRegistered }),
   )
+  // The rows with the lines their momskod books, as the verifikat form derives
+  // them (JournalEntryForm): read-only under the row, never stored. What a
+  // momskod may be follows the account's chart row, so no row takes one until
+  // the chart is known. None in a company that is not VAT-registered either: a
+  // momskod books ingående moms, which it has no right to deduct.
+  // bookedLines is the verifikat that is summed, saved as a template and posted.
+  const chartReady = !accountsLoading && !(accountsError && accounts.length === 0)
+  const vatRowOf = useMemo(() => {
+    if (!chartReady || isNotVatRegistered(vatRegistered)) return null
+    const byNumber = new Map(accounts.map((a) => [a.account_number, a]))
+    return (accountNumber: string) => byNumber.get(accountNumber)
+  }, [chartReady, accounts, vatRegistered])
+  const lineGroups = useMemo(
+    () => groupVoucherLinesWithVatCodes(withPurchaseVatCode(lines, purchaseVatCode, vatRowOf ?? undefined), vatRowOf),
+    [lines, purchaseVatCode, vatRowOf],
+  )
+  const bookedLines = useMemo(() => lineGroups.flatMap((group) => [group.line, ...group.generated]), [lineGroups])
+  const vatCodeConflicts = vatCodeConflictAccounts(lineGroups).join(', ')
   // Generated roles the user deleted since this item opened. Every later
   // prefill refresh leaves them out, so picking a transaction or the cash
   // account resolving cannot bring back a row the user removed (a deleted
@@ -391,8 +423,8 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
   const fxRefusal = useMemo(
     () => (selectedTransactionId && !selectedTransaction
       ? null
-      : bookDirectFxRefusal(item.extracted_data, selectedTransaction, lines.map(toBookDirectPayloadLine))),
-    [item.extracted_data, selectedTransactionId, selectedTransaction, lines],
+      : bookDirectFxRefusal(item.extracted_data, selectedTransaction, bookedLines.map(toBookDirectPayloadLine))),
+    [item.extracted_data, selectedTransactionId, selectedTransaction, bookedLines],
   )
 
   // The settlement currency to resolve against:
@@ -470,9 +502,9 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
   }, [filteredTransactions, selectedTransactionId])
 
   const totals = useMemo(() => {
-    const { totalDebit, totalCredit, balanced, difference } = lineBalance(lines)
+    const { totalDebit, totalCredit, balanced, difference } = lineBalance(bookedLines)
     return { debit: totalDebit, credit: totalCredit, balanced, diff: difference }
-  }, [lines])
+  }, [bookedLines])
 
   // Account number → BAS name, so derived template lines get meaningful labels.
   const accountNameMap = useMemo(
@@ -483,15 +515,23 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
   // Template lines derived from the current booking. Empty (<2 usable lines)
   // disables the "Spara som mall" button.
   const derivedTemplateLines = useMemo(
-    () => deriveTemplateLinesFromBooking(lines, accountNameMap),
-    [lines, accountNameMap],
+    () => deriveTemplateLinesFromBooking(bookedLines, accountNameMap),
+    [bookedLines, accountNameMap],
   )
 
   const updateLine = useCallback((
     idx: number,
     patch: Partial<Pick<BookDirectFormLine, 'account_number' | 'debit_amount' | 'credit_amount'>>,
   ) => {
-    setLines((prev) => prev.map((l, i) => (i === idx ? withExplicitAccountEdit(l, patch) : l)))
+    const rule = patch.account_number === undefined
+      ? undefined
+      : vatCodeRuleForAccount(patch.account_number, vatRowOf?.(patch.account_number))
+    setLines((prev) => prev.map((l, i) => (i === idx ? withExplicitAccountEdit(l, patch, rule) : l)))
+  }, [vatRowOf])
+
+  // "Ingen momskod" is a choice of its own (null): the purchase's does not come back.
+  const updateLineVatCode = useCallback((idx: number, code: VoucherLineVatCode | null | undefined) => {
+    setLines((prev) => prev.map((l, i) => (i === idx ? { ...l, vat_code: code ?? null } : l)))
   }, [])
 
   const addLine = useCallback(() => {
@@ -598,9 +638,12 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
     if (derivedPeriodBlocked) return 'Räkenskapsperioden är låst eller stängd'
     if (description.trim().length === 0) return 'Fyll i beskrivning'
     if (lines.some((l) => l.account_number.trim().length === 0)) return 'Alla rader behöver ett konto'
+    // Until the plan and the chart are read the purchase's omvänd moms is on no row: it would be posted without it.
+    if (purchaseVatPending || (purchaseVatCode && !chartReady)) return tInbox('book_direct_vat_pending')
+    if (vatCodeConflicts) return tJournal('validation_vat_code_conflict', { accounts: vatCodeConflicts })
     if (!totals.balanced) return 'Debet och kredit måste vara lika'
     return null
-  }, [isSubmitting, fxRefusal, tInbox, targetCurrency, entryDate, periodId, derivedPeriodBlocked, description, lines, totals.balanced])
+  }, [isSubmitting, fxRefusal, tInbox, tJournal, targetCurrency, entryDate, periodId, derivedPeriodBlocked, description, lines, purchaseVatPending, purchaseVatCode, chartReady, vatCodeConflicts, totals.balanced])
 
   const canSubmit = !isSubmitting && disabledReason === null
 
@@ -614,7 +657,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
       // the user's own value. Sending undefined for a cleared prefill would
       // resurrect the text the user just deleted onto an immutable verifikat.
       notes: notes.trim(),
-      lines: lines.map(toBookDirectPayloadLine),
+      lines: bookedLines.map(toBookDirectPayloadLine),
       transaction_id: selectedTransactionId ?? undefined,
       ...(acknowledgedWarningsRef.current ? { acknowledged_warnings: acknowledgedWarningsRef.current } : {}),
     }
@@ -629,7 +672,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
     return (await throwOnStructuredError(res)) as {
       data?: { journal_entry?: { voucher_series: string; voucher_number: number } }
     }
-  }, [periodId, entryDate, description, notes, lines, selectedTransactionId, item.id])
+  }, [periodId, entryDate, description, notes, bookedLines, selectedTransactionId, item.id])
 
   const { runSubmit, dialog: activationDialog, confirm: confirmActivation, cancel: cancelActivation } =
     useSubmitWithAccountActivation(postBooking)
@@ -972,9 +1015,8 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
               )}
               {targetCurrency !== 'SEK' && selectedTransactionAmount != null && (
                 <p className={HELP_CLASS}>
-                  Underlaget är i {targetCurrency}. Bokföringen sker i SEK enligt
-                  transaktionens belopp. Momsraden har lämnats bort: vid behov
-                  lägg till en rad för omvänd skattskyldighet manuellt.
+                  {tInbox('book_direct_fx_bank_amount', { currency: targetCurrency })}
+                  {(vatRowOf || isNotVatRegistered(vatRegistered)) && !lineGroups.some((group) => group.code) && ` ${tInbox('book_direct_fx_no_vat_row')}`}
                 </p>
               )}
               {accountSuggestion && lines.some((l) => l.role === 'cost' && l.account_number === accountSuggestion.account) && (
@@ -984,14 +1026,14 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
                 </p>
               )}
               {/* Below sm (a phone) the columns narrow and the account's name
-                  hides beside its number, so a line is about 310px and fits
+                  hides beside its number, so a line is about 340px and fits
                   the dialog. overflow-x-auto stays for the one case that is
                   still wider: the dimensions toggle on every line. */}
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-[13px]">
                   <thead>
                     <tr>
-                      <th className={cn(VTH_CLASS, 'pr-3')}>Konto</th>
+                      <th className={cn(VTH_CLASS, 'pr-1 sm:pr-3')}>Konto</th>
                       <th className={cn(VTH_CLASS, 'w-[88px] pr-2 text-right sm:w-[112px]')}>Debet</th>
                       <th className={cn(VTH_CLASS, 'w-[88px] pr-2 text-right sm:w-[112px]')}>Kredit</th>
                       <th className={cn(VTH_CLASS, 'w-8 pr-0')}>
@@ -1000,12 +1042,12 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
                     </tr>
                   </thead>
                   <tbody>
-                    {lines.flatMap((line, idx) => [
+                    {lineGroups.flatMap(({ line, rule, code, generated }, idx) => [
                       <tr key={`line-${idx}`}>
-                        <td className={cn(LINE_TD_CLASS, 'pr-3')}>
-                          {/* The account, its name, and the line's tag toggle:
-                              a bag describes the account's line. */}
-                          <div className="flex items-center gap-2">
+                        <td className={cn(LINE_TD_CLASS, 'pr-1 sm:pr-3')}>
+                          {/* The account, its name, the line's momskod and its tag
+                              toggle: a bag describes the account's line. */}
+                          <div className="flex items-center gap-1 sm:gap-2">
                             <div className="w-[80px] shrink-0 sm:w-[120px]">
                               <AccountCombobox
                                 value={line.account_number}
@@ -1018,6 +1060,16 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
                             <span className="hidden min-w-0 flex-1 truncate text-muted-foreground sm:block">
                               {accountLabel(line.account_number)}
                             </span>
+                            {rule.mode !== 'none' && (
+                              <fieldset disabled={isSubmitting} className="contents">
+                                <LineVatCodeMenu
+                                  rule={rule}
+                                  code={code}
+                                  onChange={(next) => updateLineVatCode(idx, next)}
+                                  compact={dimensionsEnabled}
+                                />
+                              </fieldset>
+                            )}
                             {dimensionsEnabled && (
                               <Button
                                 type="button"
@@ -1092,6 +1144,36 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
                             </tr>,
                           ]
                         : []),
+                      // The row's momskod, on a row of its own (beside the account it
+                      // would narrow the amounts on a phone), and what it books:
+                      // read-only, follows the row.
+                      ...(rule.mode !== 'none' && code
+                        ? [
+                            <tr key={`code-${idx}`}>
+                              <td colSpan={4} className="border-b-hairline pb-1 pr-0">
+                                <LineVatCodeBadge rule={rule} code={code} />
+                              </td>
+                            </tr>,
+                          ]
+                        : []),
+                      ...generated.map((g, gi) => (
+                        <tr
+                          key={`vat-${idx}-${gi}`}
+                          title={tJournal('vat_code_generated_title', { account: line.account_number })}
+                          className="text-[12px] text-muted-foreground"
+                        >
+                          <td className={cn(LINE_TD_CLASS, 'h-7 max-w-0 truncate pl-3 pr-3')}>
+                            <span className="tabular-nums">{g.account_number}</span> {g.line_description}
+                          </td>
+                          <td translate="no" className={cn(LINE_TD_CLASS, 'h-7 text-right tabular-nums')}>
+                            {g.debit_amount && formatAmount(parseFloat(g.debit_amount))}
+                          </td>
+                          <td translate="no" className={cn(LINE_TD_CLASS, 'h-7 text-right tabular-nums')}>
+                            {g.credit_amount && formatAmount(parseFloat(g.credit_amount))}
+                          </td>
+                          <td className={cn(LINE_TD_CLASS, 'h-7 pr-0')} />
+                        </tr>
+                      )),
                     ])}
                   </tbody>
                   <tfoot>
