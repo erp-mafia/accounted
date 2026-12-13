@@ -136,6 +136,8 @@ interface World {
   claimUnbooked?: { data?: unknown; error?: unknown }
   /** The invoice status CAS's answer. */
   invoiceCas?: { data?: unknown; error?: unknown }
+  /** The invoice read after a CAS that matched nothing: where it stands now. */
+  invoiceNow?: { data?: unknown; error?: unknown }
   paymentInsert?: { data?: unknown; error?: unknown }
   linksError?: boolean
 }
@@ -146,7 +148,7 @@ function world(w: World = {}) {
     transaction_voucher_links: w.linksError ? { error: { message: 'timeout' } } : { data: w.links ?? [] },
     journal_entries: { data: w.entries ?? [] },
     transactions: [w.claim ?? { data: [{ id: TX }] }, ...(w.claimUnbooked ? [w.claimUnbooked] : []), { data: [{ id: TX }] }],
-    supplier_invoices: [w.invoiceCas ?? { data: [{ id: SI }] }, { data: [{ id: SI }] }],
+    supplier_invoices: [w.invoiceCas ?? { data: [{ id: SI }] }, w.invoiceNow ?? { data: [{ id: SI }] }],
     supplier_invoice_payments: byMethod({ insert: w.paymentInsert ?? { data: { id: 'pay-1' } } }),
     document_attachments: { data: null },
     business_events: { data: null },
@@ -395,6 +397,20 @@ describe('bookSupplierBankMatch after the payment verifikat posts', () => {
     })
     expect(findCalls('transactions', 'eq')).toContainEqual(['journal_entry_id', PAYMENT_JE])
     expect(cancelOrphanedEntry).toHaveBeenCalledTimes(1)
+  })
+
+  it('releases the row and cancels the verifikat when the invoice moved to another supplier since it was read', async () => {
+    const { supabase, payloads, findCalls } = world({ invoiceCas: { data: [] }, invoiceNow: { data: { supplier_id: 'sup-2' } } })
+    const result = await match(supabase, {})
+
+    expect(result).toEqual({ ok: false, code: 'SI_SUPPLIER_CHANGED', details: { supplier_id: 'sup-2', planned_supplier_id: 'sup-1' } })
+    // The compare-and-set holds the supplier the payment verifikat names.
+    expect(findCalls('supplier_invoices', 'eq')).toContainEqual(['supplier_id', 'sup-1'])
+    expect(payloads('transactions', 'update')[1]).toMatchObject({ supplier_invoice_id: null, journal_entry_id: null })
+    expect(cancelOrphanedEntry).toHaveBeenCalledWith(expect.anything(), COMPANY, USER, PAYMENT_JE, {
+      gapExplanation: 'Automatiskt makulerad: fakturan bytte leverantör medan betalningen bokades',
+    })
+    expect(payloads('supplier_invoice_payments', 'insert')).toEqual([])
   })
 
   it('on a 23505 payment row undoes the ledger update and the claim and cancels the verifikat', async () => {

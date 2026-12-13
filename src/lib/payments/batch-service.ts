@@ -526,8 +526,13 @@ type CreateBatchRpcResult =
   | { ok: true; batch: SupplierPaymentBatch }
   | { ok: false; code: string; details?: unknown }
 
-/** One planned batch line: the item row to insert plus the warnings the preview showed for it. */
-export type PlannedBatchItem = Omit<SupplierPaymentBatchItem, 'id' | 'batch_id' | 'created_at'>
+/**
+ * One planned batch line: the item row to insert, and the supplier its payee
+ * was worked out for. The create RPC refuses the line when the invoice has
+ * moved to another supplier since (Byt leverantör); the batch item stores no
+ * supplier of its own.
+ */
+export type PlannedBatchItem = Omit<SupplierPaymentBatchItem, 'id' | 'batch_id' | 'created_at'> & { supplier_id: string }
 
 export interface SupplierPaymentBatchPlan {
   /** The file form the company's bank takes. */
@@ -662,6 +667,7 @@ export async function planSupplierPaymentBatch(
     itemRows.push({
       company_id: companyId,
       supplier_invoice_id: invoice.id,
+      supplier_id: invoice.supplier_id,
       amount,
       payment_date: paymentDate,
       payee_type: payee.type,
@@ -778,6 +784,19 @@ export async function createSupplierPaymentBatch(
           code: 'ineligible',
           details: result.details as Array<{ id: string; reason: string }>,
         }
+      case 'supplier_changed': {
+        // The invoice moved to another supplier (Byt leverantör) after the
+        // plan worked its payee out: the payee changed, as a staged line
+        // whose supplier card changed is answered.
+        const moved = new Set((result.details as Array<{ id: string }>).map((line) => line.id))
+        return {
+          ok: false,
+          code: 'payee_changed',
+          details: itemRows
+            .filter((row) => moved.has(row.supplier_invoice_id))
+            .map((row) => ({ id: row.supplier_invoice_id, supplier_name: row.payee_name, changed: ['payee' as const] })),
+        }
+      }
       default:
         // An RPC refusal code with no client mapping (a code added in SQL
         // without this switch learning it, or the RPC's own payload-shape

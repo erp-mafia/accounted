@@ -245,22 +245,19 @@ describe('getErrorMessage: English locale uses registry English (C9)', () => {
   })
 })
 
-describe('getErrorMessage: a supplier change left half done', () => {
-  it('says in each language that the invoice moved while its verifikat text did not, never the refusal', async () => {
-    // The envelope the change-supplier route answers, as its dialog hands it over.
+describe('getErrorMessage: a payment for the supplier an invoice no longer has', () => {
+  it('says in each language that the invoice moved and the payment is not recorded', async () => {
+    // The envelope mark-paid and the bank match answer, as their dialogs hand it over.
     const quiet = { error: () => {}, warn: () => {} }
-    const body = (await errorResponseFromCode('SI_CHANGE_SUPPLIER_PARTIAL', quiet, {
-      details: { supplier_id: 's-new', previous_supplier_id: 's-old', journal_entry_id: 'je-1', refused: 'SI_CHANGE_SUPPLIER_PERIOD_LOCKED' },
+    const body = (await errorResponseFromCode('SI_SUPPLIER_CHANGED', quiet, {
+      details: { supplier_id: 's-new', planned_supplier_id: 's-old' },
     }).json()) as unknown
-    const sv = getErrorMessage(body, { statusCode: 500, context: 'supplier_invoice' })
-    const en = getErrorMessage(body, { statusCode: 500, context: 'supplier_invoice', locale: 'en' })
-    expect(sv).toBe(getErrorEntry('SI_CHANGE_SUPPLIER_PARTIAL')!.message_sv)
-    expect(sv).toContain('flyttades till en annan leverantör')
-    expect(en).toBe(getErrorEntry('SI_CHANGE_SUPPLIER_PARTIAL')!.message_en)
+    const sv = getErrorMessage(body, { statusCode: 409, context: 'supplier_invoice' })
+    const en = getErrorMessage(body, { statusCode: 409, context: 'supplier_invoice', locale: 'en' })
+    expect(sv).toBe(getErrorEntry('SI_SUPPLIER_CHANGED')!.message_sv)
+    expect(sv).toContain('bytte leverantör')
+    expect(en).toBe(getErrorEntry('SI_SUPPLIER_CHANGED')!.message_en)
     expect(en).toContain('moved to another supplier')
-    // Neutral on the verifikat: an unbooked invoice has none to name.
-    expect(sv).not.toMatch(/verifikation/i)
-    expect(en).not.toMatch(/verifikat text/i)
   })
 })
 

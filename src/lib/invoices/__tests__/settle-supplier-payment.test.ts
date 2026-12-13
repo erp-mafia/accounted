@@ -343,6 +343,27 @@ describe('bookSupplierSettlement: one write path', () => {
     expect(mocks.clear).not.toHaveBeenCalled()
   })
 
+  it('an invoice moved to another supplier since the plan read it: the payment named the old one, so nothing of it stays', async () => {
+    const { db, book: run } = await book({ paymentDate: '2026-05-12' }, invoice({ supplier_id: 'supplier-old' }))
+
+    // The row, the compare-and-set that matches nothing, the invoice where it stands now, the row's delete.
+    const result = await run([{ data: { id: 'pay-1' } }, { data: [] }, { data: { supplier_id: 'supplier-new' } }, { data: null }])
+
+    expect(result).toEqual({
+      ok: false,
+      code: 'SI_SUPPLIER_CHANGED',
+      details: { supplier_id: 'supplier-new', planned_supplier_id: 'supplier-old' },
+    })
+    // The compare-and-set holds the supplier the payment verifikat names.
+    expect(db.findCalls('supplier_invoices', 'eq')).toContainEqual(['supplier_id', 'supplier-old'])
+    expect(mocks.cancel).toHaveBeenCalledWith(
+      expect.anything(), 'company-1', 'user-1', 'je-pay',
+      'Automatiskt makulerad: fakturan bytte leverantör medan betalningen bokades',
+    )
+    expect(db.findCalls('supplier_invoice_payments', 'delete')).toHaveLength(1)
+    expect(mocks.paidEvent).not.toHaveBeenCalled()
+  })
+
   it('a failed status update: the same way out', async () => {
     const { db, book: run } = await book()
 
