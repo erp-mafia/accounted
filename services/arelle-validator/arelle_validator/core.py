@@ -63,7 +63,7 @@ REFUSED_BEFORE_ARELLE = (
     (
         "ENCODING-NOT-UTF8",
         re.compile(r"""^[\s\S]{0,119}?encoding=['"](?![Uu][Tt][Ff]-?8['"])"""),
-        "The file names an encoding other than UTF-8 near its start: Arelle would decode it with that encoding, "
+        "The file names an encoding other than UTF-8 near its start: Arelle may decode it with that encoding, "
         "and Bolagsverket takes UTF-8 only.",
     ),
     (

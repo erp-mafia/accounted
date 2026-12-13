@@ -130,6 +130,17 @@ class EverySample(unittest.TestCase):
             verdict = core.validate_document(document, "doctype-target.xhtml")
         self.assertEqual((verdict.ok, verdict.issues), (True, []))
 
+    def test_arelle_reads_an_encoding_from_the_first_120_bytes_only(self):
+        """The window ENCODING-NOT-UTF8 looks in: Arelle honours a name ending at byte 120, and none starting there."""
+        from arelle import XmlUtil
+
+        opening, naming = '<?xml version="1.0"', ' encoding="utf-7"?>'
+        honoured = opening + " " * (120 - len(opening) - len(naming)) + naming
+        ignored = opening + " " * (120 - len(opening)) + naming.lstrip()
+        self.assertEqual((len(honoured), ignored.index("encoding=")), (120, 120))
+        self.assertEqual(XmlUtil.encoding(f"{honoured}\n<html/>".encode("latin-1")), "utf-7")
+        self.assertEqual(XmlUtil.encoding(f"{ignored}\n<html/>".encode("latin-1")), "utf-8")
+
     def test_every_level_arelle_has_is_decided(self):
         """A level a new Arelle adds has to be put on one side or the other, in the script first."""
         source = Path(importlib.util.find_spec("arelle.Cntlr").origin).read_text(encoding="utf-8")

@@ -42,8 +42,8 @@ that have no `target` (which a doctype's internal subset can also give an
 element without the file showing it), and decodes a file with the encoding it
 finds named near its start, so that UTF-7 can write markup the refusals do not
 see. Those are the files refused before Arelle runs. The script says why each,
-and why none of them refuses a UTF-8 document without an internal subset that
-Arelle checks in full.
+and why none of them refuses a UTF-8 document that Arelle checks in full, has
+no internal subset and names no other encoding in its first 120 bytes.
 
 `tests/test_script_parity.py` reads the script's source and fails when
 `arelle_validator/core.py` says anything else. `tests/test_arelle_e2e.py` runs

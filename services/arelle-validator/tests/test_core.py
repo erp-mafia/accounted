@@ -481,6 +481,14 @@ class RefusedBeforeArelle(unittest.TestCase):
             with self.subTest(document=document):
                 self.assertEqual(refused_codes(document.encode("latin-1")), [])
 
+    def test_the_encoding_is_looked_for_in_the_first_120_bytes(self):
+        """As far as Arelle looks for it (tests/test_arelle_e2e.py holds Arelle to that)."""
+        head = '<?xml version="1.0"?><!--'
+        for start, refused in ((100, True), (119, True), (120, False)):
+            document = head + " " * (start - len(head)) + 'encoding="utf-7" -->' + self.HTML
+            self.assertEqual(document.index("encoding="), start)
+            self.assertEqual(refused_codes(document.encode("latin-1")), ["ENCODING-NOT-UTF8"] if refused else [], start)
+
     def test_a_refused_document_never_reaches_arelle(self):
         document = self.HTML.replace("<body/>", '<body><ix:nonNumeric target="rev" name="a">1</ix:nonNumeric></body>')
         with ready(), mock.patch.object(core, "run_arelle") as runner:
