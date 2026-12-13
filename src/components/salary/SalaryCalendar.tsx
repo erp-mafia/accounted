@@ -43,19 +43,10 @@ import { calendarOpeningMonth, countAbsenceDatesInWindow } from '@/lib/salary/pa
 import { defaultDayHours } from '@/lib/salary/work-schedule'
 import type { SalaryType } from '@/types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import type { AbsenceType } from '@/lib/salary/absence-types'
 import { refusalsByMessage, registerAbsenceDays, type SkippedAbsenceDay } from '@/lib/salary/bulk-absence'
 
 // ─── Types ─────────────────────────────────────────────────────────
-
-type AbsenceType =
-  | 'sick'
-  | 'vab'
-  | 'parental'
-  | 'pregnancy'
-  | 'care_relative'
-  | 'study'
-  | 'unpaid_leave'
-  | 'other_leave'
 
 interface AbsenceDay {
   id: string
@@ -82,16 +73,17 @@ interface AbsenceTypeMeta {
 // Absence tone comes from the semantic scale, never the raw Tailwind palette.
 // Every value is alpha-over-token, which is why none of these need a `dark:`
 // variant: the same class reads correctly on both grounds (the approach
-// components/ui/badge.tsx already takes). The eight types share four tones, so
+// components/ui/badge.tsx already takes). The nine types share four tones, so
 // fill carries a second axis: filled vs outlined separates the types inside a
 // tone, and the short label names each one.
 //
 //   terracotta = sick (karens, employer cost)
 //   ochre      = caring for someone else (vab, närstående)
 //   sage       = parental and pregnancy leave
-//   neutral    = the rest (study, unpaid, other)
+//   neutral    = the rest (vacation, study, unpaid, other)
 const TYPE_META: Record<AbsenceType, AbsenceTypeMeta> = {
   sick:          { labelKey: 'type_sick',          shortLabelKey: 'type_sick_short',          pillClass: 'bg-destructive/10 text-destructive' },
+  vacation:      { labelKey: 'type_vacation',      shortLabelKey: 'type_vacation_short',      pillClass: 'bg-foreground/10 text-foreground' },
   vab:           { labelKey: 'type_vab',           shortLabelKey: 'type_vab_short',           pillClass: 'bg-muted text-attn' },
   care_relative: { labelKey: 'type_care_relative', shortLabelKey: 'type_care_relative_short', pillClass: 'border border-border text-attn' },
   parental:      { labelKey: 'type_parental',      shortLabelKey: 'type_parental_short',      pillClass: 'bg-success/10 text-success' },
@@ -101,7 +93,7 @@ const TYPE_META: Record<AbsenceType, AbsenceTypeMeta> = {
   other_leave:   { labelKey: 'type_other_leave',   shortLabelKey: 'type_other_leave_short',   pillClass: 'border border-border text-muted-foreground' },
 }
 
-const TYPE_ORDER: AbsenceType[] = ['sick', 'vab', 'parental', 'pregnancy', 'care_relative', 'study', 'unpaid_leave', 'other_leave']
+const TYPE_ORDER: AbsenceType[] = ['sick', 'vacation', 'vab', 'parental', 'pregnancy', 'care_relative', 'study', 'unpaid_leave', 'other_leave']
 
 // ─── Component ─────────────────────────────────────────────────────
 
@@ -799,6 +791,7 @@ function BulkAbsenceDialog({
 }: BulkAbsenceDialogProps) {
   const t = useTranslations('salary_calendar')
   const [absenceType, setAbsenceType] = useState<AbsenceType>('sick')
+  const isVacation = absenceType === 'vacation'
   const [hours, setHours] = useState<string>(() => String(scheduledDayHours))
   const [notes, setNotes] = useState<string>('')
   const [submitting, setSubmitting] = useState(false)
@@ -817,8 +810,10 @@ function BulkAbsenceDialog({
     setSkipped([])
     setNotRegistered(null)
     try {
-      const hoursNum = parseFloat(hours)
-      if (!isFinite(hoursNum) || hoursNum <= 0 || hoursNum > 24) {
+      // Vacation is whole days (Semesterlagen 3 a §): the route writes one
+      // scheduled day when no hours are sent.
+      const hoursNum = isVacation ? undefined : parseFloat(hours)
+      if (hoursNum !== undefined && (!isFinite(hoursNum) || hoursNum <= 0 || hoursNum > 24)) {
         throw new Error(t('error_hours_range'))
       }
       // No batch endpoint for absence: one POST per date, so a day the route
@@ -883,27 +878,31 @@ function BulkAbsenceDialog({
             </Select>
           </div>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium" htmlFor="bulk-a-hours">{t('hours_per_day')}</label>
-            <Input
-              id="bulk-a-hours"
-              type="number"
-              min={0.5}
-              max={24}
-              step={0.5}
-              value={hours}
-              onChange={(e) => setHours(e.target.value)}
-              className="tabular-nums"
-            />
-            {/* A hint, not a refusal: the row is accepted and counts as one
-                full day. The usual cause is typing a full-time day on a
-                part-time schedule. */}
-            {parseFloat(hours) > scheduledDayHours && (
-              <p className="text-xs text-muted-foreground">
-                {t('hours_over_schedule_hint', { hours: String(scheduledDayHours) })}
-              </p>
-            )}
-          </div>
+          {isVacation ? (
+            <p className="text-xs text-muted-foreground">{t('vacation_whole_days_hint')}</p>
+          ) : (
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium" htmlFor="bulk-a-hours">{t('hours_per_day')}</label>
+              <Input
+                id="bulk-a-hours"
+                type="number"
+                min={0.5}
+                max={24}
+                step={0.5}
+                value={hours}
+                onChange={(e) => setHours(e.target.value)}
+                className="tabular-nums"
+              />
+              {/* A hint, not a refusal: the row is accepted and counts as one
+                  full day. The usual cause is typing a full-time day on a
+                  part-time schedule. */}
+              {parseFloat(hours) > scheduledDayHours && (
+                <p className="text-xs text-muted-foreground">
+                  {t('hours_over_schedule_hint', { hours: String(scheduledDayHours) })}
+                </p>
+              )}
+            </div>
+          )}
 
           <div className="space-y-1.5">
             <label className="text-xs font-medium" htmlFor="bulk-a-notes">{t('notes_label')}</label>

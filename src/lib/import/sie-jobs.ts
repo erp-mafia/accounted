@@ -7,7 +7,7 @@ import type { AccountMapping, ParsedSIEFile, SIEVoucher } from './types'
 import { calculateFileHash, getEffectiveOpeningBalances, hasOpeningBalanceVoucherCandidate, isBalanceSheetAccount, parseSIEFile, sieCurrencyRefusal } from './sie-parser'
 import { ensureFiscalPeriod } from './sie-import'
 import { NO_MATCHING_FISCAL_YEAR, type SIEAdmissionRefusal } from './sie-admission'
-import { SIE_JOB_VERSION, SIE_LIMITS, type SIEJob } from './sie-job-contract'
+import { exceedsSIEEntryLimits, SIE_JOB_VERSION, SIE_LIMITS, sieEntryTooLargeSentence, type SIEJob } from './sie-job-contract'
 import { SIEJobMappingsSchema, SIEJobOptionsSchema } from '@/lib/api/schemas'
 import { isAccountNumber } from '@/lib/invariants/account-number'
 import { isValidBASRange } from './account-mapper'
@@ -407,8 +407,8 @@ export function validateSIEJobInput(content: string, parsed: ParsedSIEFile, mapp
     if (!voucher.lines.length) continue
     for (const line of voucher.lines) required.add(line.account)
     const source = `${voucher.series}${voucher.number}`
-    if (voucher.lines.length > SIE_LIMITS.chunkLines || Buffer.byteLength(JSON.stringify(voucher),'utf8') > SIE_LIMITS.chunkBytes) {
-      throw new SIEJobValidationError(`SIE-verifikation ${source} överskrider gränsen på 2 000 rader eller 1 MB.`)
+    if (exceedsSIEEntryLimits(voucher)) {
+      throw new SIEJobValidationError(sieEntryTooLargeSentence(source,voucher.lines.length))
     }
     const date = voucherDate(voucher)
     if (date < parsed.stats.fiscalYearStart || date > parsed.stats.fiscalYearEnd) {

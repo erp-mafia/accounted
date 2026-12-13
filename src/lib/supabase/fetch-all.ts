@@ -3,7 +3,8 @@ import { dbError } from '@/lib/errors/db-error'
 
 const log = createLogger('fetch-all')
 
-const PAGE_SIZE = 1000
+/** PostgREST's max-rows: the most rows one answer holds, and one embedded list in it. */
+export const PAGE_SIZE = 1000
 
 /**
  * Pages in flight at once after the read has proven large. The first two

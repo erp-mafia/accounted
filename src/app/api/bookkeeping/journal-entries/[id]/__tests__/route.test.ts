@@ -53,6 +53,7 @@ vi.mock('@/lib/core/documents/supplier-invoice-underlag', () => ({
 }))
 
 import { reanchorOrphanedSupplierInvoiceDocuments } from '@/lib/core/documents/supplier-invoice-underlag'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { loadPaymentEntryLinks, syncInvoiceStatusFromPaymentEntry } from '@/lib/bookkeeping/payment-sync'
 
 import { DELETE } from '../route'
@@ -178,6 +179,23 @@ describe('DELETE /api/bookkeeping/journal-entries/[id]', () => {
 
     expect(status).toBe(400)
     expect(body.error).toBe(refusal)
+    expect(reanchorOrphanedSupplierInvoiceDocuments).not.toHaveBeenCalled()
+  })
+
+  // A verifikat dated on or before the company's lock date stays (migration
+  // 20261211075112): the sentence names the lock date and the way out, and
+  // must reach the user as written.
+  it('answers 400 with the RPC refusal verbatim behind the lock date', async () => {
+    const refusal = 'Bokföringen är låst t.o.m. 2026-03-31: använd rättelseverifikat (storno).'
+    enqueue({ data: { id: 'je-1', source_type: 'manual', source_id: null } })
+    enqueue({ data: [{ id: 'doc-1' }] })
+    enqueue({ error: { message: refusal, code: 'P0001' } })
+
+    const { status, body } = await parseJsonResponse<{ error: string }>(await run())
+
+    expect(status).toBe(400)
+    expect(body.error).toBe(refusal)
+    expect(getErrorMessage(body, { context: 'journal_entry' })).toBe(refusal)
     expect(reanchorOrphanedSupplierInvoiceDocuments).not.toHaveBeenCalled()
   })
 

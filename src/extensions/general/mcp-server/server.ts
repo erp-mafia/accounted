@@ -3,7 +3,7 @@ import { CASH_OR_CARD_LEDGER_PATTERN, isCardLedgerAccount } from '@/lib/cash-acc
 import { isSelfHosted } from '@/lib/env/public-flags'
 import { isImportId, listRecentSIEImports, readSIEImportStatus, SIE_IMPORT_STATUS_TOOL_SCHEMA, sieAppendSummary } from './sie-import-status'
 import { MIGRATION_PROVIDER_IDS } from '@/lib/providers/catalog'
-import { isAnyUnattended, markUnattended, unattendedMarks, unattendedScopes } from './unattended'
+import { allowedUnattended, isAnyUnattended, markUnattended, unattendedMarks, unattendedScopes } from './unattended'
 import { UUID_RE } from '@/lib/invariants/uuid'
 import { ACCOUNTING_TASK_INPUT_SCHEMA, getAccountingTask } from './accounting-task'
 import {
@@ -161,6 +161,7 @@ import {
 } from '@/lib/bookkeeping/supplier-invoice-line-totals'
 import { getErrorEntry, siCreateInvalidInputMessages } from '@/lib/errors/structured-errors'
 import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
+import { ABSENCE_TYPES } from '@/lib/salary/absence-types'
 import type { SIEAppendPlan } from '@/lib/import/sie-append'
 import { ACCOUNTS_NOT_IN_CHART } from '@/lib/bookkeeping/errors'
 import { dbError, errorCauseTag } from '@/lib/errors/db-error'
@@ -316,7 +317,7 @@ import { CustomerRecordSchema, readCustomerRecord, toCustomerRecord } from '@/li
 import { yourReferenceForNewInvoice } from '@/lib/customers/invoice-reference'
 import { invoiceMarkingForNewInvoice } from '@/lib/customers/invoice-marking'
 import { SupplierRecordSchema, readSupplierRecord } from '@/lib/suppliers/supplier-record'
-import { fetchEntryLines, fetchLinesByEntryIds, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
+import { fetchEntryLines, fetchLinesByEntryIds, withAllLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { generateARLedger } from '@/lib/reports/ar-ledger'
 import {
   fetchInvoiceRegisterCoverage,
@@ -367,6 +368,7 @@ import {
 } from './recommended-tools'
 import {
   SEARCH_ONLY_STAGED_NOTE,
+  SEARCH_ONLY_EMAIL_SUMMARY_NOTE,
   SEARCH_ONLY_WITHDRAW_NOTE,
   SEARCH_ONLY_WRITE_NOTE,
   STALE_BRIDGE_NOTE,
@@ -872,6 +874,7 @@ import { createFormationTools } from './formation-tools'
 import { createPurchaseCategoryTools } from './purchase-category-tools'
 import { createFeedTools } from './feed-tools'
 import { OPEN_QUESTIONS_HOW, answerQuestionWithFact, briefingQuestion, createQuestionTools } from './question-tools'
+import { EMAIL_SUMMARY_TOOL_NAME, createEmailSummaryTool } from './email-summary-tool'
 import { createOperationTools, toolInputSchema, toolOutputSchema } from './operation-tools'
 import { ALL_OPERATIONS, OPERATIONS } from '@/lib/operations/registry'
 import { transactionsAttachDocument } from '@/lib/operations/documents'
@@ -4417,18 +4420,28 @@ export function isStagingTool(t: { outputSchema?: Record<string, unknown> }): bo
 export const WITHDRAW_TOOL_NAME = 'gnubok_withdraw_pending_operation'
 
 /**
- * What the stage bridge carries: every staging tool, and the one write that
- * is staging's inverse. gnubok_withdraw_pending_operation commits directly,
- * but all it can do is close a pending operation the calling connection
- * staged itself, so it stays inside the bridge's promise that nothing reaches
- * the books through it. It is search-only (tools/list has no room), and a
- * client that only knows tools/list has no other way to name it; without the
- * bridge the tool would exist for no connector. Approve and reject are not
- * carried, as before: they settle other people's proposals and keep their own
- * listed name and client permission.
+ * The writes the stage bridge carries although they run at once, each with
+ * the note a search hit gives it. Both are search-only (tools/list has no
+ * room), and a client that only knows tools/list has no other way to name
+ * them; without the bridge they would exist for no connector. Both stay
+ * inside the bridge's promise that nothing reaches the books through it:
+ * gnubok_withdraw_pending_operation, staging's inverse, can only close a
+ * pending operation the calling connection staged itself, and
+ * gnubok_email_summary only mails the connection's own user.
+ */
+export const DIRECT_BRIDGE_NOTES: ReadonlyMap<string, string> = new Map([
+  [WITHDRAW_TOOL_NAME, SEARCH_ONLY_WITHDRAW_NOTE],
+  [EMAIL_SUMMARY_TOOL_NAME, SEARCH_ONLY_EMAIL_SUMMARY_NOTE],
+])
+
+/**
+ * What the stage bridge carries: every staging tool, and the writes of
+ * DIRECT_BRIDGE_NOTES. Approve and reject are not carried, as before: they
+ * settle other people's proposals and keep their own listed name and client
+ * permission.
  */
 export function ridesStageBridge(t: { name: string; outputSchema?: Record<string, unknown> }): boolean {
-  return isStagingTool(t) || t.name === WITHDRAW_TOOL_NAME
+  return isStagingTool(t) || DIRECT_BRIDGE_NOTES.has(t.name)
 }
 
 /**
@@ -6448,7 +6461,9 @@ export const tools: McpTool[] = [
     // bridgeRefusalReason). Still annotated read-only: the client holding the
     // old copy never sees a new hint anyway, flipping it would make every
     // bridged READ prompt in the clients that do, and the most it adds is a
-    // pending operation that posts nothing until a separate approval.
+    // pending operation that posts nothing until a separate approval, or one
+    // of DIRECT_BRIDGE_NOTES, which reach neither the books nor anyone but the
+    // connection's own user.
     name: 'gnubok_call_tool',
     title: 'Call a Tool by Name',
     description:
@@ -6682,11 +6697,11 @@ export const tools: McpTool[] = [
         // times (feedback seq 372962 and siblings). Response field, so it costs
         // nothing in tools/list.
         const callableVia = callableViaFor(t, viewer)
-        const reach = {
-          callable_via: callableVia,
-          ...(callableVia === 'none' ? { note: SEARCH_ONLY_WRITE_NOTE } : {}),
-          ...(callableVia === 'stage_tool' ? { note: isStagingTool(t) ? SEARCH_ONLY_STAGED_NOTE : SEARCH_ONLY_WITHDRAW_NOTE } : {}),
-        }
+        const note =
+          callableVia === 'none'
+            ? SEARCH_ONLY_WRITE_NOTE
+            : (DIRECT_BRIDGE_NOTES.get(t.name) ?? (callableVia === 'stage_tool' ? SEARCH_ONLY_STAGED_NOTE : null))
+        const reach = { callable_via: callableVia, ...(note ? { note } : {}) }
         if (detail === 'full') {
           const meta = projectMcpPayload(
             { ...(deriveToolMeta(t) ?? {}), ...(t._meta ?? {}) },
@@ -8834,6 +8849,8 @@ export const tools: McpTool[] = [
     write: ANNOTATIONS_STAGED_WRITE,
     idempotentWrite: ANNOTATIONS_IDEMPOTENT_WRITE,
   }),
+
+  createEmailSummaryTool(ANNOTATIONS_WRITE_OPEN_WORLD),
 
   {
     name: 'gnubok_feedback',
@@ -23940,7 +23957,7 @@ export const tools: McpTool[] = [
     catalogVisibility: 'search',
     keywords: ['frånvaro', 'sjukfrånvaro', 'semester', 'vab'],
     title: 'List Absence (Frånvaro)',
-    description: 'List an employee\'s registered absence days (sick, vab, parental, ...) in a date range, max 92 days. These per-day rows drive karensavdrag and sjuklön at calculation time.',
+    description: 'List an employee\'s registered absence days (sick, vacation, vab, ...) in a date range, max 92 days. These per-day rows drive karensavdrag and sjuklön at calculation time.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -23950,7 +23967,7 @@ export const tools: McpTool[] = [
         to: { type: 'string', description: 'YYYY-MM-DD inclusive, max 92 days' },
         absence_type: {
           type: 'string',
-          enum: ['sick', 'vab', 'parental', 'pregnancy', 'care_relative', 'study', 'unpaid_leave', 'other_leave'],
+          enum: [...ABSENCE_TYPES],
           description: 'Optional filter',
         },
       },
@@ -24293,7 +24310,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_register_absence',
     keywords: ['frånvaro', 'sjukanmälan', 'semester', 'vab'],
     title: 'Register Absence (Frånvaro)',
-    description: 'Stage absence (sick, vab, parental, ...) for an employee over a date range, max 92 days, weekends skipped unless included. A day a paid or declared run already read goes to the next draft run via carried_to_run_id. Commit via gnubok_approve_pending_operation; recalculate after.',
+    description: 'Stage absence (sick, vacation, vab, ...) for an employee over a date range, max 92 days, weekends skipped unless included. A day a paid or declared run already read goes to the next draft run via carried_to_run_id. Commit via gnubok_approve_pending_operation; recalculate after.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -24303,10 +24320,10 @@ export const tools: McpTool[] = [
         to: { type: 'string', description: 'YYYY-MM-DD inclusive; single day = same as from' },
         absence_type: {
           type: 'string',
-          enum: ['sick', 'vab', 'parental', 'pregnancy', 'care_relative', 'study', 'unpaid_leave', 'other_leave'],
+          enum: [...ABSENCE_TYPES],
           description: 'Absence type',
         },
-        hours_per_day: { type: 'number', description: 'Hours per day. Omitted: one scheduled day of the employee (use e.g. half that for half days)' },
+        hours_per_day: { type: 'number', description: 'Hours per day. Omitted: one scheduled day of the employee (use e.g. half that for half days). Vacation is whole days: omit' },
         notes: { type: 'string', description: 'Optional note' },
         include_weekends: { type: 'boolean', description: 'Also register Saturday/Sunday (default false)' },
         carried_to_run_id: {
@@ -24426,7 +24443,7 @@ export const tools: McpTool[] = [
         to: { type: 'string', description: 'YYYY-MM-DD inclusive' },
         absence_type: {
           type: 'string',
-          enum: ['sick', 'vab', 'parental', 'pregnancy', 'care_relative', 'study', 'unpaid_leave', 'other_leave'],
+          enum: [...ABSENCE_TYPES],
           description: 'Only this type (omit = all)',
         },
       },
@@ -29751,30 +29768,33 @@ export const tools: McpTool[] = [
           project: string | null
         }> | null
       }
+      const originalLineColumns =
+        'account_number, debit_amount, credit_amount, line_description, currency, amount_in_currency, exchange_rate, tax_code, dimensions, cost_center, project'
       const { data, error: origErr } = await supabase
         .from('journal_entries')
         .select(
           'id, status, entry_date, description, voucher_number, voucher_series, fiscal_period_id, correction_of_id, reverses_id, source_type, source_id, ' +
-          'lines:journal_entry_lines(account_number, debit_amount, credit_amount, line_description, currency, amount_in_currency, exchange_rate, tax_code, dimensions, cost_center, project)'
+          `lines:journal_entry_lines(${originalLineColumns})`
         )
         .eq('id', entryId)
         .eq('company_id', companyId)
         .maybeSingle()
-      const original = data as OriginalRow | null
+      const found = data as OriginalRow | null
 
       if (origErr) {
         throw dbError(origErr, `Database error looking up journal entry ${entryId}`)
       }
-      if (!original) {
+      if (!found) {
         throw new Error(
           `Journal entry not found: id=${entryId}. ` +
           `If this UUID came from an earlier tool result, re-fetch via gnubok_query_journal: ` +
           `UUIDs are frequently hallucinated when reused across turns. You can also pass a voucher ref like "A-113".`
         )
       }
-      if (original.status !== 'posted') {
-        throw new Error(`Only posted entries can be corrected. Current status: ${original.status}.`)
+      if (found.status !== 'posted') {
+        throw new Error(`Only posted entries can be corrected. Current status: ${found.status}.`)
       }
+      const original = await withAllLines(supabase, found, originalLineColumns)
       // The storno lands on the original's date in the original's year, or,
       // when that date takes no write, in the first open, unlocked period
       // after it: the engine's own check (assertStornoTarget, which
@@ -30036,7 +30056,8 @@ export const tools: McpTool[] = [
         }
       }
 
-      const originalLines = original.lines || []
+      const originalLines =
+        (await withAllLines(supabase, original, 'account_number, debit_amount, credit_amount, line_description')).lines || []
       const reversedPreviewLines = originalLines.map((l) => ({
         account_number: l.account_number,
         debit_amount: Number(l.credit_amount),
@@ -32043,10 +32064,16 @@ const BRIDGE_TOOL_BY_VIA: Readonly<Record<'call_tool' | 'stage_tool', McpTool>> 
 
 /**
  * How THIS caller reaches a tool, read off its own tools/list (isListedFor).
- * A bridge counts only when the caller's list carries the bridge itself.
+ * A bridge counts only when the caller's list carries the bridge itself. A
+ * key that can stage nothing is not shown gnubok_stage_tool; a write of
+ * DIRECT_BRIDGE_NOTES it may make (the mail to its own user, under a read
+ * scope) is then reached through gnubok_call_tool, which carries the same.
  */
 export function callableViaFor(t: McpTool, viewer: CatalogViewer): ToolCallableVia {
   const via = toolCallableVia(t, { listed: isListedFor(t, viewer), stages: ridesStageBridge(t) })
+  if (via === 'stage_tool' && DIRECT_BRIDGE_NOTES.has(t.name) && !isListedFor(BRIDGE_TOOL_BY_VIA.stage_tool, viewer)) {
+    return isListedFor(BRIDGE_TOOL_BY_VIA.call_tool, viewer) ? 'call_tool' : 'none'
+  }
   if (via === 'call_tool' || via === 'stage_tool') {
     return isListedFor(BRIDGE_TOOL_BY_VIA[via], viewer) ? via : 'none'
   }
@@ -33889,7 +33916,8 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
       // get_task with unattended: true marks the run (its session and its
       // key); any later write that does not merely stage (an approval,
       // a direct commit) is refused here, whatever the AI was told by what it
-      // read. A mark that cannot be written refuses the run instead of letting
+      // read. The one exception mails the run's summary to its own user
+      // (allowedUnattended). A mark that cannot be written refuses the run instead of letting
       // it start unguarded.
       if (toolName === 'gnubok_get_task' && (toolArgs as Record<string, unknown>).unattended === true) {
         const marks = unattendedMarks(sessionId, actor?.id ?? null)
@@ -33913,7 +33941,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
       // A mark that cannot be read counts as set: when the server cannot tell
       // whether an unattended run is active, commits over MCP wait (a person
       // can still approve in Accounted), rather than slipping past the guard.
-      if (tool.annotations?.effect !== 'read_only' && !isStagingTool(tool) && await isAnyUnattended(unattendedScopes(sessionId, actor?.id ?? null)).catch((err) => {
+      if (tool.annotations?.effect !== 'read_only' && !isStagingTool(tool) && !allowedUnattended(toolName) && await isAnyUnattended(unattendedScopes(sessionId, actor?.id ?? null)).catch((err) => {
         log.warn('Could not read unattended marks; holding the write back', { error: err instanceof Error ? err.message : String(err) })
         return true
       })) {

@@ -318,6 +318,13 @@ export interface AccountMapping {
    * by prepareSIEPreviewMappings from the file and absent when there is none.
    */
   rcBasisPair?: RcBasisPairEvidence
+  /**
+   * The file books sales on this class 3 account that are taxed in full: the
+   * voucher's utgående moms (rutor 10-12) is the moms on all its class 3
+   * lines. A fact about the source account, set by prepareSIEPreviewMappings
+   * from the file and absent when there is none.
+   */
+  soldWithOutputVat?: true
 }
 
 /**

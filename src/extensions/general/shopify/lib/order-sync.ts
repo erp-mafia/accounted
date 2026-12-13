@@ -397,18 +397,35 @@ export function shippingCountryOf(order: Pick<ShopifyOrder, 'shippingAddress'>):
 }
 
 /**
- * Whether nothing on the order is physical: the line-item page is complete
- * and every line is a variant that needs no shipping (digital products,
- * services). A truncated page or a line without the flag counts as shipping.
- * Stored as webshop_orders.ships_nothing on the order and its refunds.
+ * Whether the order's lines all answer requiresShipping with `ships`. A
+ * truncated line page, an order without lines and a line without the flag
+ * answer neither way.
  */
-function shipsNothing(order: Pick<ShopifyOrder, 'lineItems'>): boolean {
+function everyLineAnswers(order: Pick<ShopifyOrder, 'lineItems'>, ships: boolean): boolean {
   const { pageInfo, nodes } = order.lineItems
   return (
     !pageInfo.hasNextPage &&
     nodes.length > 0 &&
-    nodes.every((line) => line.requiresShipping === false)
+    nodes.every((line) => line.requiresShipping === ships)
   )
+}
+
+/**
+ * Whether nothing on the order is physical: every line is a variant that
+ * needs no shipping (digital products, services). Stored as
+ * webshop_orders.ships_nothing on the order and its refunds.
+ */
+function shipsNothing(order: Pick<ShopifyOrder, 'lineItems'>): boolean {
+  return everyLineAnswers(order, false)
+}
+
+/**
+ * Whether the order is goods only: every line is a variant that needs
+ * shipping. Stored as webshop_orders.ships_everything on the order and its
+ * refunds. An order that holds both kinds is neither this nor shipsNothing.
+ */
+function shipsEverything(order: Pick<ShopifyOrder, 'lineItems'>): boolean {
+  return everyLineAnswers(order, true)
 }
 
 /**
@@ -583,6 +600,7 @@ export function mapOrderToWebshopRow(
       // when the store withholds addresses from the app.
       customer_country: orderCountryOf(order),
       ships_nothing: shipsNothing(order),
+      ships_everything: shipsEverything(order),
       payment_method: tender.method,
       payment_method_title: tender.hold ? TENDER_HOLD_TITLES[tender.hold] : tender.method,
       gateway_reference: null,
@@ -638,6 +656,7 @@ export function mapRefundToWebshopRow(
       // address of its own).
       customer_country: orderCountryOf(order),
       ships_nothing: shipsNothing(order),
+      ships_everything: shipsEverything(order),
       payment_method: tender.method,
       payment_method_title: tender.hold ? TENDER_HOLD_TITLES[tender.hold] : tender.method,
       gateway_reference: null,

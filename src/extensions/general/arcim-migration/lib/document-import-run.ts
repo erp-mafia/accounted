@@ -465,21 +465,6 @@ export function queuedDocumentImportRun(provider: string, consentId: string, at:
   }
 }
 
-/**
- * Whether the server starts a run for a register job that finished, given the
- * run the company keeps: none was ever kept, or the kept one finished and
- * started before the job did, so it could not see what the job brought in.
- * An unfinished run belongs to its driver or the continuation, and one that
- * waits for a reconnect to a person.
- */
-export function documentImportServerMayStart(
-  kept: DocumentImportRunSummary | null,
-  job: { created_at: string },
-): boolean {
-  if (!kept) return true
-  return kept.complete && Date.parse(kept.startedAt) < Date.parse(job.created_at)
-}
-
 const leaseHeld = (summary: DocumentImportRunSummary, now: number) =>
   summary.lease !== undefined && Date.parse(summary.lease.until) > now
 
@@ -494,6 +479,29 @@ function serverMayContinue(summary: DocumentImportRunSummary, now: number): bool
     silentFor(summary, now) <= DOCUMENT_IMPORT_SERVER_WINDOW_MS &&
     (summary.serverFailures ?? 0) < DOCUMENT_IMPORT_SERVER_MAX_FAILURES
   )
+}
+
+/**
+ * Whether the server starts a run for a register job that finished, given the
+ * run the company keeps: none was ever kept, or the kept one started before
+ * the job did, so it could not see what the job brought in, and nobody
+ * carries it on. That is a finished run, and an unfinished one the server let
+ * go of for good: a ledger import after it started made it outdated, its
+ * connection was replaced, its attempts kept failing, or it was left past the
+ * window. Such a run used to hold every later start back, so a company that
+ * imported its years in several rounds kept the first round's few files.
+ *
+ * An unfinished run the server still carries on belongs to its driver or the
+ * continuation, and one that waits for a reconnect to a person.
+ */
+export function documentImportServerMayStart(
+  kept: DocumentImportRunSummary | null,
+  job: { created_at: string },
+  now: number,
+): boolean {
+  if (!kept) return true
+  if (kept.needsReconnect === true || serverMayContinue(kept, now)) return false
+  return Date.parse(kept.startedAt) < Date.parse(job.created_at)
 }
 
 /** The server carries the run on if it stops moving: the page can say so. */

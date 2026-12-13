@@ -91,6 +91,31 @@ describe('employee absence doors', () => {
     expect(createMock).not.toHaveBeenCalled()
   })
 
+  it('answer a refusal worded for the request in place of the registry text', async () => {
+    createMock.mockResolvedValue({
+      ok: false,
+      code: 'EMPLOYEE_ABSENCE_REQUEST_VACATION_HOLIDAY_WEEK',
+      messageSv: 'veckan från 2026-12-21 har en helgdag',
+      messageEn: 'the week from 2026-12-21 has a public holiday',
+    })
+    const vacation = { date_from: '2026-12-21', date_to: '2026-12-25', absence_type: 'vacation' }
+    const response = await POST(createMockRequest(url, { method: 'POST', body: vacation }), params)
+    expect(response.status).toBe(400)
+    expect(JSON.stringify(await response.json())).toContain('veckan från 2026-12-21 har en helgdag')
+  })
+
+  it('report vacation in whole days: 201 without hours, 400 with hours per day', async () => {
+    createMock.mockResolvedValue({ ok: true, data: { id: REQUEST_ID, status: 'pending' } })
+    const vacation = { date_from: '2026-07-06', date_to: '2026-07-10', absence_type: 'vacation' }
+    const post = (over: Record<string, unknown>) =>
+      POST(createMockRequest(url, { method: 'POST', body: { ...vacation, ...over } }), params)
+
+    expect((await post({ hours_per_day: 4 })).status).toBe(400)
+    expect(createMock).not.toHaveBeenCalled()
+    expect((await post({ hours_per_day: null })).status).toBe(201)
+    expect(createMock).toHaveBeenCalledWith(service, employment, 'user-1', { ...vacation, hours_per_day: null })
+  })
+
   it('list what the person reported, pinned to the resolved link and their user id', async () => {
     listMock.mockResolvedValue({ ok: true, data: [{ id: REQUEST_ID }] })
     const { status, body: out } = await parseJsonResponse<{ data: unknown[] }>(await GET(createMockRequest(url), params))

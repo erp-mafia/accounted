@@ -362,9 +362,9 @@ describe('POST /api/account/email', () => {
     const { rpc } = mockUserClient({
       user: { id: 'user-1', email: 'old@testbrand.example' },
       updateUserError: {
-        message: 'AAL2 session is required',
-        status: 403,
-        code: 'insufficient_aal',
+        message: 'Email address is invalid',
+        status: 400,
+        code: 'email_address_invalid',
       },
     })
 
@@ -400,13 +400,18 @@ describe('POST /api/account/email', () => {
     expect(body.error).toBe('E-postadressen används redan av ett annat konto.')
   })
 
-  it('returns 400 and surfaces the AAL2 error when Supabase rejects the update', async () => {
-    const { updateUser } = mockUserClient({
+  // A BankID sign-in of a user who also has an authenticator app: GoTrue wants
+  // the code first. The form acts on our code (lib/auth/second-step.ts).
+  it.each([
+    ['with its code', { status: 401, code: 'insufficient_aal' }],
+    ['with its sentence alone', { status: 422 }],
+  ])('answers AUTH_SECOND_STEP_REQUIRED when GoTrue wants the second step, %s', async (_how, refusal) => {
+    const { updateUser, rpc } = mockUserClient({
       user: { id: 'user-1', email: 'old@testbrand.example' },
       updateUserError: {
         message:
           'AAL2 session is required to update email or password when MFA is enabled',
-        status: 422,
+        ...refusal,
       },
     })
 
@@ -414,12 +419,52 @@ describe('POST /api/account/email', () => {
       method: 'POST',
       body: { email: 'new@testbrand.example' },
     })
-    const { status, body } = await parseJsonResponse<{ error?: string }>(
-      await POST(req),
-    )
+    const { status, body } = await parseJsonResponse<{
+      error?: { code?: string; message?: string; message_en?: string }
+    }>(await POST(req))
+
+    expect(status).toBe(403)
+    expect(body.error?.code).toBe('AUTH_SECOND_STEP_REQUIRED')
+    expect(body.error?.message).toContain('Inget är ändrat än')
+    expect(JSON.stringify(body)).not.toContain('AAL2')
+    // Asked on the user's own session, once, and the same address can be
+    // sent again as soon as the code is in.
+    expect(updateUser).toHaveBeenCalledTimes(1)
+    expect(rpc).toHaveBeenCalledWith('release_email_change_request')
+  })
+
+  it('answers the same code when requireAuth wants the second step, before GoTrue is asked', async () => {
+    const { updateUser } = mockUserClient({ user: null })
+    requireAuthMock.mockResolvedValue({
+      user: null,
+      supabase: {},
+      error: NextResponse.json({ error: 'MFA verification required' }, { status: 403 }),
+    })
+
+    const req = createMockRequest('/api/account/email', {
+      method: 'POST',
+      body: { email: 'new@testbrand.example' },
+    })
+    const { status, body } = await parseJsonResponse<{ error?: { code?: string } }>(await POST(req))
+
+    expect(status).toBe(403)
+    expect(body.error?.code).toBe('AUTH_SECOND_STEP_REQUIRED')
+    expect(updateUser).not.toHaveBeenCalled()
+  })
+
+  it("never answers with GoTrue's own words", async () => {
+    mockUserClient({
+      user: { id: 'user-1', email: 'old@testbrand.example' },
+      updateUserError: { message: 'Auth session missing!', status: 400 },
+    })
+
+    const req = createMockRequest('/api/account/email', {
+      method: 'POST',
+      body: { email: 'new@testbrand.example' },
+    })
+    const { status, body } = await parseJsonResponse<{ error?: string }>(await POST(req))
 
     expect(status).toBe(400)
-    expect(updateUser).toHaveBeenCalled()
-    expect(body.error).toContain('AAL2')
+    expect(body.error).toBe('Något gick fel. Försök igen, och kontakta support om det fortsätter.')
   })
 })

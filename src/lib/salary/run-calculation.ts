@@ -58,8 +58,25 @@ import {
 } from './payroll-config'
 import { fetchAllTaxTableRatesForRun, TaxTableUnavailableError } from './tax-tables'
 import { REGIONAL_SUPPORT_PARAM } from './regional-support'
-import { AbsenceInputError, deriveEmployeeAbsence, loadRunAbsence, type DerivedLineItem } from './derive-absence-line-items'
-import { monthWindow, runDeviationWindow } from './deviation-period'
+import {
+  AbsenceInputError,
+  deriveEmployeeAbsence,
+  loadRunAbsence,
+  loadVacationWeekRows,
+  type DerivedLineItem,
+} from './derive-absence-line-items'
+import { isEmptyDeviationWindow, monthWindow, runDeviationWindow } from './deviation-period'
+import {
+  enteredHoursReplacedWarning,
+  enteredHoursWithoutDeviationsWarning,
+  calendarSumToRecord,
+  HOURS_FROM_CALENDAR_PARAM,
+  hoursFromCalendarOf,
+  isEnteredTotal,
+  type BilingualWarning,
+  type EnteredHoursPaidWithoutDeviations,
+  type EnteredHoursReplacedByCalendar,
+} from './entered-hours-warnings'
 import { describeLateDates, isHandDeductionLine, lateDayReaderRunIds, lateDaysSuffix, registerRowReadByRun } from './late-days'
 import type { MoneyLineItemType } from './account-mapping'
 import { RECURRING_TEXT_SORT_ORDER, isTextRow } from './text-rows'
@@ -72,7 +89,7 @@ import { isBaseSalaryDisplayLine, payslipLineFlags, type PayslipLineFlags } from
 import { loadCompanyPayTypes, pricePayInput, type PayInputPayType } from './pay-inputs'
 import { computePriorYtd, loadOpeningBalances } from './ytd'
 import { dailyDivisor, degreeAdjustedMonthlySalary, scheduledHoursPerDay } from './work-schedule'
-import { paidDaysPerDayOff } from './vacation-net-days'
+import { paidDaysPerDayOff, roundPaidDays } from './vacation-net-days'
 import { resolveVacationPayRate } from './vacation-pay-rate'
 import { getVacationYearBounds, getVacationYearStart, type VacationYearBasis } from './vacation-year'
 import {
@@ -103,6 +120,18 @@ import {
   vacationDaysOff,
   type ProcentregelnBasisPayslip,
 } from './vacation-days-pay'
+import { registerVacationDays, type RegisterVacationDays } from './register-vacation-days'
+import {
+  calendarVacationWarnings,
+  emptyCalendarVacationNotes,
+  noteCountedVacation,
+  noteOverdrawn,
+  paidDaysLeftBefore,
+  paidPoolDaysOff,
+} from './calendar-vacation-notes'
+import { hasPaidVacationDays } from './payslips/vacation-balance-snapshot'
+import type { OpenBalanceDays } from './vacation-balance'
+import { deriveOpenVacationLedgerRows } from './vacation-ledger'
 import type { WorkedDayShift } from './shift-premium-engine'
 import type { Logger } from '@/lib/logger'
 import type { SalaryLineItemType, ShiftPremiumRule, ShiftPremiumItemType } from '@/types'
@@ -116,6 +145,12 @@ const BENEFIT_TYPE_TO_LINE_ITEM: Record<string, MoneyLineItemType> = {
   wellness: 'benefit_wellness',
   other: 'benefit_other',
 }
+
+/** Added to a vacation pay refusal when the days come from the payroll calendar (8e0). */
+const CALENDAR_VACATION_HINT_SV =
+  ' Semestern är registrerad i lönekalendern: ta bort den där om du i stället lägger in dagarna som en semesterrad på lönebeskedet.'
+const CALENDAR_VACATION_HINT_EN =
+  ' The vacation is registered in the payroll calendar: remove it there if you put the days on a vacation line on the payslip instead.'
 
 /** Roster row updates in flight at once (step 9e). */
 const ROSTER_WRITE_CONCURRENCY = 10
@@ -246,12 +281,22 @@ export interface RunSalaryCalculationArgs {
 }
 
 export type RunSalaryCalculationResult =
-  | { ok: true; run: Record<string, unknown>; warnings: string[] }
+  | {
+      ok: true
+      run: Record<string, unknown>
+      /** Non-blocking notes for whoever approves the run, in Swedish. */
+      warnings: string[]
+      /**
+       * The same warnings in the same order, in English where a warning has
+       * an English text; the others repeat the Swedish one. Set by every
+       * calculation, for the run page in English and the v1 API.
+       */
+      warningsEn?: string[]
+    }
   | {
       ok: false
       code: string
       details?: unknown
-      status?: number
       /**
        * The refusal's own sentences, for a code whose message names the
        * employees and what to do (thrown_message_sv in the registry). The
@@ -439,7 +484,8 @@ export async function runSalaryCalculation(
 
   // 5. Fetch every needed tax table in one batch. The Skatteverket API has
   //    fallback to local data; if both fail TaxTableUnavailableError surfaces
-  //    as a distinct retryable 503.
+  //    by name: a retryable 503 when the tables could not be fetched, a 409
+  //    when Skatteverket has not published the payment year's yet.
   const tableNumbers = [
     ...new Set(
       runEmployees
@@ -469,9 +515,8 @@ export async function runSalaryCalculation(
       if (err instanceof TaxTableUnavailableError) {
         return {
           ok: false,
-          code: 'SALARY_RUN_TAX_TABLE_MISSING',
+          code: err.notPublished ? 'SALARY_RUN_TAX_TABLE_NOT_PUBLISHED' : 'SALARY_RUN_TAX_TABLE_MISSING',
           details: { reason: err.message, paymentYear, tableNumbers },
-          status: 503,
         }
       }
       throw err
@@ -817,6 +862,75 @@ export async function runSalaryCalculation(
   const variablePayRunsByEmployee = variablePayLoad.value
   const procentregelnBasisByEmployee = procentregelnBasisLoad.value
 
+  // 7d. Vacation days in the payroll calendar, counted per employee
+  //     (lib/salary/register-vacation-days.ts). Given lines carry the
+  //     vacation themselves. Nobody with vacation or a late day in the
+  //     calendar, no read.
+  const calendarVacationByEmployee = new Map<string, RegisterVacationDays>()
+  // The paid days left before this run, for employees whose calendar
+  // vacation draws on them.
+  const paidDaysLeftByEmployee = new Map<string, OpenBalanceDays | null>()
+  if (!payLinesAsGiven) {
+    try {
+      const weekRows = await loadVacationWeekRows(supabase, {
+        companyId,
+        employees: roster.map((sre) => ({ id: sre.employee.id as string, workdaysPerWeek: sre.employee.workdays_per_week })),
+        absence: absenceByEmployee,
+      })
+      for (const { employee } of roster) {
+        const rows = absenceByEmployee.get(employee.id)
+        if (!rows || ![...rows.periodDays, ...(weekRows.get(employee.id) ?? [])].some((d) => d.absence_type === 'vacation')) continue
+        calendarVacationByEmployee.set(
+          employee.id,
+          registerVacationDays({
+            periodDays: rows.periodDays,
+            lateDays: rows.lateDays,
+            weekRows: weekRows.get(employee.id),
+            workdaysPerWeek: employee.workdays_per_week,
+            employmentStart: employee.employment_start,
+            employmentEnd: employee.employment_end,
+          }),
+        )
+      }
+      const withCalendarVacation = roster
+        .map((sre) => sre.employee)
+        .filter((employee) => {
+          const days = calendarVacationByEmployee.get(employee.id)
+          return days?.ok === true && days.daysOff > 0
+        })
+      // Procentregeln prices the days from last year's payslips, read above
+      // only for employees with a vacation line.
+      const calendarBasisEmployeeIds = withCalendarVacation
+        .filter((employee) => employee.vacation_rule === 'procentregeln' && !procentregelnBasisEmployeeIds.includes(employee.id))
+        .map((employee) => employee.id as string)
+      if (calendarBasisEmployeeIds.length > 0) {
+        const loaded = await loadProcentregelnBasisPayslips(supabase, {
+          companyId,
+          employeeIds: calendarBasisEmployeeIds,
+          from: previousVacationYearStart(currentVacationYearStart),
+          to: currentVacationYearStart,
+          excludeRunId: id,
+        })
+        for (const [employeeId, payslips] of loaded) procentregelnBasisByEmployee.set(employeeId, payslips)
+      }
+      // The vacation ledger puts a run's leave in the year its window ends in.
+      const drawing = withCalendarVacation.filter((employee) => hasPaidVacationDays(employee.vacation_rule))
+      const ledger = await deriveOpenVacationLedgerRows(
+        supabase,
+        companyId,
+        drawing.map((employee) => employee.id as string),
+        { asOf: deviation.end },
+      )
+      if (!ledger.ok) throw new Error(`Failed to load vacation balances: ${ledger.message}`)
+      const leaveYearStart = getVacationYearStart(deviation.end, vacationYearBasis)
+      for (const employee of drawing) {
+        paidDaysLeftByEmployee.set(employee.id, paidDaysLeftBefore(ledger.rows, employee, leaveYearStart))
+      }
+    } catch (err) {
+      return databaseError(err)
+    }
+  }
+
   // Per-run aggregates collected during the loop.
   let totalGross = 0
   let totalTax = 0
@@ -835,6 +949,15 @@ export async function runSalaryCalculation(
   const handLinesBesideLateDays: string[] = []
   const fkReportingEmployees: string[] = []
   const hourlyKarensEmployees: string[] = []
+  // Hourly totals entered on the run row that the calculation pays or
+  // replaces by rule (8b2, entered-hours-warnings.ts), told from the sums the
+  // last calculation stored from the calendar; what this one stores, for the
+  // next (step 10).
+  const enteredHoursWithoutDeviations: EnteredHoursPaidWithoutDeviations[] = []
+  const enteredHoursReplaced: EnteredHoursReplacedByCalendar[] = []
+  const storedFromCalendar = hoursFromCalendarOf(run.calculation_params)
+  const hoursFromCalendar: Record<string, number> = {}
+  let pricesHourlyPay = false
   // Given runs: förmåner and standing rows registered on the employee that
   // the sent lines hold no row of the same type for.
   const unsentRegisteredLines: string[] = []
@@ -846,6 +969,8 @@ export async function runSalaryCalculation(
   const vaxaStodRefundEmployees: string[] = []
   const variableVacationPayEmployees: string[] = []
   const vacationDaysPayEmployees: string[] = []
+  // What the calendar cannot settle about vacation (8e0).
+  const calendarVacationNotes = emptyCalendarVacationNotes()
   const netRepayments: string[] = []
   // Employees whose personnummer could not be decrypted: their avgift rate,
   // which follows the age, is unknown, so their rows stay uncalculated.
@@ -1094,6 +1219,30 @@ export async function runSalaryCalculation(
     // a schedule left at the default is seen before the run is approved.
     if (!payLinesAsGiven && hourlyPay && absenceResult.lineItems.some((li) => li.item_type === 'sick_karens')) {
       hourlyKarensEmployees.push(`${employeeName} (${emp.hours_per_week > 0 ? emp.hours_per_week : 40} tim/vecka)`)
+    }
+
+    // 8b2. Hours entered as one total on the run row (8b prices them only
+    //      without calendar days). Never refused: the calculation cannot
+    //      tell hours paid twice from hours paid late on purpose, so it says
+    //      what it did. A run that reads no deviations still pays the total,
+    //      which the run that reads the days can pay again. Calendar days
+    //      win over a total that differs, and 8g stores their sum in its
+    //      place: named unless the stored figure is that sum from the last
+    //      calculation (a day corrected in the calendar since).
+    if (derivedHoursWorked !== null) pricesHourlyPay = true
+    const calendarSum = calendarSumToRecord(sre, derivedHoursWorked, storedFromCalendar)
+    if (calendarSum !== undefined) hoursFromCalendar[sre.id] = calendarSum
+    const enteredHours = Number(sre.hours_worked) || 0
+    if (derivedHoursWorked !== null && enteredHours > 0) {
+      if (isEmptyDeviationWindow(deviation)) {
+        enteredHoursWithoutDeviations.push({ employee: employeeName, hours: enteredHours })
+      } else if (
+        derivedHoursWorked > 0 &&
+        roundOre(enteredHours) !== derivedHoursWorked &&
+        isEnteredTotal(sre, storedFromCalendar)
+      ) {
+        enteredHoursReplaced.push({ employee: employeeName, enteredHours, calendarHours: derivedHoursWorked })
+      }
     }
 
     // 8d. Derive benefit line items from employee_benefits. Given lines
@@ -1363,8 +1512,67 @@ export async function runSalaryCalculation(
     //      with an amount is paid as entered. The rows carry the engine's
     //      provenance and are replaced on every calculation (step 9c). A
     //      payslip whose days cannot be priced is refused by name below.
-    const vacationDays = vacationDaysOff((sre.line_items || []) as Array<Record<string, unknown>>)
+    //      Vacation in the payroll calendar (7d) is priced the same way, on a
+    //      days line the calculation writes. Where the vacation pay is already
+    //      paid with every salary (semesterersättning) the leave is unpaid.
+    const calendarVacation = calendarVacationByEmployee.get(emp.id)
+    if (calendarVacation && !calendarVacation.ok) {
+      vacationPayIssues.push({
+        employee: employeeName,
+        message: calendarVacation.reason.sv,
+        message_en: calendarVacation.reason.en,
+      })
+      continue
+    }
+    const calendarDaysOff = calendarVacation?.daysOff ?? 0
+    const calendarVacationCategory = emp.vacation_rule === 'semesterersattning' ? 'unpaid' : null
+    const enteredVacationLines = ((sre.line_items || []) as Array<Record<string, unknown>>).filter(
+      (li) => li.item_type === 'vacation' && !isCalculatedLine(li, { externalPayLines: payLinesAsGiven }),
+    )
+    const vacationDays = vacationDaysOff([
+      ...enteredVacationLines,
+      ...(calendarDaysOff > 0
+        ? [{ item_type: 'vacation', quantity: calendarDaysOff, vacation_category: calendarVacationCategory }]
+        : []),
+    ])
+    if (calendarVacation) noteCountedVacation(calendarVacationNotes, employeeName, calendarVacation)
+    if (calendarDaysOff > 0 && enteredVacationLines.some((li) => Number(li.quantity) > 0)) {
+      calendarVacationNotes.countedTwice.push(employeeName)
+    }
+    if (calendarDaysOff > 0 && calendarVacationCategory === null) {
+      noteOverdrawn(calendarVacationNotes, employeeName, {
+        paidDaysOff: paidPoolDaysOff(calendarDaysOff, enteredVacationLines),
+        paidDaysPerDayOff: paidDaysPerDayOff(emp.vacation_days_per_year, emp.workdays_per_week),
+        left: paidDaysLeftByEmployee.get(emp.id) ?? null,
+      })
+    }
+    if (
+      payLinesAsGiven &&
+      enteredVacationLines.length === 0 &&
+      absenceByEmployee.get(emp.id)?.periodDays.some((d) => d.absence_type === 'vacation')
+    ) {
+      calendarVacationNotes.unsent.push(employeeName)
+    }
     const vacationPayRows: Array<Record<string, unknown>> = []
+    if (calendarVacation && calendarDaysOff > 0) {
+      vacationPayRows.push({
+        salary_run_employee_id: sre.id,
+        company_id: companyId,
+        item_type: 'vacation',
+        calculation_source: VACATION_PAY_SOURCE,
+        description:
+          `Semester ${describeLateDates(calendarVacation.dates)}` +
+          (calendarVacationCategory === 'unpaid' ? ', semesterlönen betalas som semesterersättning' : '') +
+          lateDaysSuffix(calendarVacation.lateDates, calendarVacation.lateDates.length === calendarVacation.dates.length),
+        // The days off: the vacation ledger and vacation_days_taken count them.
+        quantity: calendarDaysOff,
+        amount: 0,
+        vacation_category: calendarVacationCategory,
+        ...payslipLineFlags('vacation'),
+        account_number: null,
+        sort_order: 49,
+      })
+    }
     let vacationPaySteps: CalculationStep[] = []
     // Given lines carry the vacation pay: a vacation line without an amount
     // records the days for the vacation ledger and pays nothing.
@@ -1395,10 +1603,12 @@ export async function runSalaryCalculation(
             : undefined,
       })
       if (!vacationPay.ok) {
+        // The reason says what to change on the vacation line. Days from the
+        // calendar have no line to change, so the way there is said too.
         vacationPayIssues.push({
           employee: employeeName,
-          message: vacationPay.reason.sv,
-          message_en: vacationPay.reason.en,
+          message: vacationPay.reason.sv + (calendarDaysOff > 0 ? CALENDAR_VACATION_HINT_SV : ''),
+          message_en: vacationPay.reason.en + (calendarDaysOff > 0 ? CALENDAR_VACATION_HINT_EN : ''),
         })
         continue
       }
@@ -1416,8 +1626,9 @@ export async function runSalaryCalculation(
           item_type: 'vacation',
           calculation_source: VACATION_PAY_SOURCE,
           description: row.description,
-          // No quantity: the days are on the operator's own line, which the
-          // vacation ledger and vacation_days_taken count.
+          // No quantity: the days are on the line entered by hand or the one
+          // from the calendar, which the vacation ledger and
+          // vacation_days_taken count.
           quantity: null,
           amount: row.amount,
           ...flags,
@@ -1619,12 +1830,9 @@ export async function runSalaryCalculation(
     const sickDays = absenceResult.aggregated.sickDays
     const vabDays = absenceResult.aggregated.vabDays
     const parentalDays = absenceResult.aggregated.parentalDays
-    const vacationDaysTaken = (sre.line_items || [])
-      .filter((li: Record<string, unknown>) => li.item_type === 'vacation' && !isCalculatedLine(li, { externalPayLines: payLinesAsGiven }))
-      .reduce(
-        (sum: number, li: Record<string, unknown>) => sum + ((li.quantity as number) || 0),
-        0,
-      )
+    const vacationDaysTaken = roundPaidDays(
+      enteredVacationLines.reduce((sum, li) => sum + ((li.quantity as number) || 0), 0) + calendarDaysOff,
+    )
     // The vacation lines hold days off; the ledger counts paid days. Frozen
     // on the row so a later change to the schedule never re-counts this
     // payslip's leave (Semesterlagen 12 a §, vacation-net-days.ts).
@@ -1956,6 +2164,11 @@ export async function runSalaryCalculation(
         ...(regionalSupport ? { [REGIONAL_SUPPORT_PARAM]: true } : {}),
         // Likewise only under 'remeasure': an accrual run's snapshot is unchanged.
         ...(remeasureVacationLiability ? { [VACATION_LIABILITY_METHOD_PARAM]: 'remeasure' } : {}),
+        // The calendar sums hours_worked holds (8b2), for the next
+        // calculation; only with hourly pay priced or such a sum kept.
+        ...(pricesHourlyPay || Object.keys(hoursFromCalendar).length > 0
+          ? { [HOURS_FROM_CALENDAR_PARAM]: hoursFromCalendar }
+          : {}),
       },
     })
     .eq('id', id)
@@ -1974,6 +2187,13 @@ export async function runSalaryCalculation(
 
   // 11. Warnings: non-blocking annotations the caller should surface.
   const warnings: string[] = []
+  // The English of a warning that has one, by its place in warnings.
+  const englishAt = new Map<number, string>()
+  const pushBilingual = (warning: BilingualWarning | null) => {
+    if (!warning) return
+    englishAt.set(warnings.length, warning.en)
+    warnings.push(warning.sv)
+  }
   // First: it is the one warning that stops the run.
   if (unreadablePersonnummerEmployees.length > 0) {
     warnings.push(
@@ -2022,6 +2242,8 @@ export async function runSalaryCalculation(
         'Gäller raden samma dagar, ta bort den och beräkna om, annars dras dagarna två gånger.',
     )
   }
+  pushBilingual(enteredHoursWithoutDeviationsWarning(enteredHoursWithoutDeviations))
+  pushBilingual(enteredHoursReplacedWarning(enteredHoursReplaced))
   if (unsentRegisteredLines.length > 0) {
     warnings.push(
       `Förmåner och stående lönerader läggs inte på en lönekörning vars lönerader kommer från ett annat system, och de här finns registrerade utan någon skickad rad av samma typ: ${unsentRegisteredLines.join(', ')}. ` +
@@ -2067,6 +2289,8 @@ export async function runSalaryCalculation(
     )
   }
 
+  for (const warning of calendarVacationWarnings(calendarVacationNotes)) pushBilingual(warning)
+
   opLog.info('salary calculation complete', {
     requestId,
     salaryRunId: id,
@@ -2074,7 +2298,12 @@ export async function runSalaryCalculation(
     taxTableSource,
   })
 
-  return { ok: true, run: updatedRun as Record<string, unknown>, warnings }
+  return {
+    ok: true,
+    run: updatedRun as Record<string, unknown>,
+    warnings,
+    warningsEn: warnings.map((text, index) => englishAt.get(index) ?? text),
+  }
 }
 
 /**
