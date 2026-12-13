@@ -11,13 +11,16 @@
  *              ended, consent.ts), not_paying (nobody pays: a trial, a
  *              past-due card, a demo; paying.ts)
  *   billing    the Stripe lines are being made
- *   billed     a line on the company's own subscription at Stripe
+ *   billed     a line at Stripe on the company's own subscription, or, for a
+ *              byrå client, on its byrå's own subscription (reason
+ *              byra_subscription)
  *   failed     Stripe refused something; the error is on the row
- *   manual     a byrå client covered by its byrå's agreement, or a company
- *              covered by an agreement of its own without a Stripe
- *              subscription (paying.ts): billed by hand, to the byrå or to
- *              the company, listed in the result (and mailed to support by
- *              the cron), never a Stripe line
+ *   manual     a byrå client its byrå covers, where the lines do not go on
+ *              the byrå's own subscription (below), or a company covered by
+ *              an agreement of its own without a Stripe subscription
+ *              (paying.ts): billed by hand, to the byrå or to the company,
+ *              listed in the result (and mailed to support by the cron),
+ *              never a Stripe line
  *
  * What is billed rides the subscription, never a separate bill: one line per
  * kind ("Betalningar via banken, oktober 2026: 4 st à 2,00 kr", Stripe Tax,
@@ -26,6 +29,18 @@
  * the subscription each month instead of waiting. A subscription started
  * during the trial gets no invoice of its own: its lines wait for its first
  * payment, at the trial's end, whatever the plan.
+ *
+ * A byrå client's lines go on its byrå's own subscription where the byrå
+ * pays for the client there (paying.ts readByraSubscriptions) and the lines
+ * can simply wait for that subscription's next invoice: it renews every
+ * month, or its first charge is still to come (the byrå's test runs). Each
+ * line is named after its client ("Klienten AB: Betalningar via banken,
+ * oktober 2026: 4 st à 2,00 kr"). No invoice is ever made for a byrå's
+ * subscription here, so the lines of a client whose byrå's subscription
+ * renews any other way (once a year) are billed to the byrå by hand, like
+ * those of a byrå with an agreement. Where Stripe cannot be asked how it
+ * renews, nothing is made and no statement is written for those lines: the
+ * company is reported as failed and a rerun bills it.
  *
  * A rerun is safe: a statement that is billed or manual is never touched again, the
  * Stripe calls carry idempotency keys, and a company left billing or failed
@@ -42,10 +57,12 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { consentCovers, readOpenConsentsByCompany, type UsageConsent } from './consent'
 import { countUsageByCompany } from './counters'
 import { formatOre, includedThisMonth, unitPriceOreFor, USAGE_INVOICE_LABELS, USAGE_KINDS, USAGE_PRICES, usageLine, type UsageKind, type UsageLine } from './kinds'
-import { readAgreementCovered, readByraAgreements, subscriptionPays, subscriptionStarting } from './paying'
+import { readAgreementCovered, readByraAgreements, subscriptionPays, subscriptionStarting, type ByraCover, type ByraSubscription } from './paying'
 
 export type StatementStatus = 'preview' | 'billing' | 'billed' | 'failed' | 'manual'
 export type PreviewReason = 'no_price' | 'nothing_billable' | 'billing_off' | 'no_consent' | 'not_paying'
+/** The reason on the statements of lines that went, or were on their way, to a byrå's own subscription. */
+const BYRA_SUBSCRIPTION = 'byra_subscription'
 
 export interface CloseUsageDeps {
   /** Null where Stripe is not configured: every statement is then a preview. */
@@ -64,6 +81,7 @@ export interface CloseUsageResult {
   /**
    * Lines to bill by hand (status manual): a byrå client's to its byrå, and
    * with teamId and teamName null, a company's own agreement's to the company.
+   * Never the lines that went on a byrå's own subscription: those are billed.
    */
   manual: Array<{ companyId: string; teamId: string | null; teamName: string | null; lines: UsageLine[] }>
   /** Companies with a statement already billing or failed: left for a person. */
@@ -86,8 +104,10 @@ interface CompanyContext {
   /** The company's Peppol is part of its plan, for its price (unitPriceOreFor). */
   peppolInPlan: boolean
   consents: Map<UsageKind, UsageConsent>
-  /** The byrå whose agreement covers the company, when one does. */
-  byra: { teamId: string; teamName: string } | null
+  /** The byrå that covers the company, when one does, with its own subscription where it pays for the company there. */
+  byra: ByraCover | null
+  /** The company's name, read for a company its byrå pays for on the byrå's subscription: null for every other. */
+  name: string | null
   /** Covered by a grant given by hand to the company itself (paying.ts agreement). */
   agreement: boolean
 }
@@ -101,10 +121,10 @@ function chunks<T>(items: T[], size: number): T[][] {
   return out
 }
 
-async function readByCompanies<T>(service: SupabaseClient, table: string, columns: string, companyIds: string[]): Promise<T[]> {
+async function readByCompanies<T>(service: SupabaseClient, table: string, columns: string, companyIds: string[], key = 'company_id'): Promise<T[]> {
   const rows: T[] = []
   for (const ids of chunks(companyIds, IN_CHUNK)) {
-    const { data, error } = await service.from(table).select(columns).in('company_id', ids)
+    const { data, error } = await service.from(table).select(columns).in(key, ids)
     if (error) throw new Error(`${table} read failed: ${error.message}`)
     rows.push(...((data ?? []) as T[]))
   }
@@ -146,6 +166,11 @@ async function loadCompanyContexts(service: SupabaseClient, companyIds: string[]
   const subscription = new Map(subscriptions.map((r) => [r.company_id, r]))
   const allowance = new Map(allowances.map((r) => [r.company_id, r]))
   const peppolInPlan = new Set(peppolRows.filter((r) => peppolIncludedInPlan(r)).map((r) => r.company_id))
+  // A line on a byrå's subscription names its client.
+  const onByraSubscription = companyIds.filter((id) => byras.get(id)?.subscription)
+  const names = new Map(
+    (await readByCompanies<{ id: string; name: string | null }>(service, 'companies', 'id, name', onByraSubscription, 'id')).map((r) => [r.id, r.name]),
+  )
   return new Map(
     companyIds.map((id) => {
       const sub = subscription.get(id)
@@ -161,6 +186,7 @@ async function loadCompanyContexts(service: SupabaseClient, companyIds: string[]
           peppolInPlan: peppolInPlan.has(id),
           consents: consents.get(id) ?? new Map(),
           byra: byras.get(id) ?? null,
+          name: names.get(id)?.trim() || null,
           agreement: agreements.has(id),
         },
       ]
@@ -191,10 +217,19 @@ export function previewReason(line: UsageLine, billed: Set<UsageKind>, accepted:
   return null
 }
 
-/** The line text: kind, month, count and unit price ("med antal och belopp per post"). */
-export function invoiceLineDescription(line: UsageLine, period: string): string {
+/** A client's name on a line of its byrå's subscription: a longer one is cut, so the line stays one Stripe takes. */
+const CLIENT_NAME_MAX = 100
+
+/**
+ * The line text: kind, month, count and unit price ("med antal och belopp
+ * per post"). On a byrå's subscription the client's name goes first
+ * ("Klienten AB: Betalningar via banken, ..."), so the byrå sees whose line
+ * it is.
+ */
+export function invoiceLineDescription(line: UsageLine, period: string, client?: string | null): string {
   const month = `${swedishMonthName(period)} ${period.slice(0, 4)}`
-  return `${USAGE_INVOICE_LABELS[line.kind]}, ${month}: ${line.billable} st à ${formatOre(line.unit_price_ore ?? 0)}`
+  const text = `${USAGE_INVOICE_LABELS[line.kind]}, ${month}: ${line.billable} st à ${formatOre(line.unit_price_ore ?? 0)}`
+  return client ? `${client.slice(0, CLIENT_NAME_MAX)}: ${text}` : text
 }
 
 function statementRow(companyId: string, period: string, line: UsageLine, status: StatementStatus, extra: Record<string, unknown> = {}) {
@@ -244,6 +279,11 @@ export class UsageBillingError extends Error {
  * takes them and is charged at once. A monthly plan's items wait for its next
  * subscription invoice, and so do the items of a subscription started during
  * the trial, whatever its plan: they are charged with its first payment.
+ *
+ * With `byra`, the lines go on the byrå's subscription instead, each named
+ * after the client and its statements marked byra_subscription: pending
+ * items only, never an invoice. The caller has seen that they can wait for
+ * that subscription's next invoice (byraLinesWait).
  */
 async function billCompany(input: {
   service: SupabaseClient
@@ -252,17 +292,19 @@ async function billCompany(input: {
   context: CompanyContext
   period: string
   lines: UsageLine[]
+  byra?: { subscription: ByraSubscription; client: string }
 }): Promise<{ amountOre: number; invoiceId: string | null }> {
-  const { service, stripe, companyId, context, period, lines } = input
-  const customer = context.customerId!
-  const subscription = context.subscriptionId!
+  const { service, stripe, companyId, context, period, lines, byra } = input
+  const customer = byra ? byra.subscription.customerId : context.customerId!
+  const subscription = byra ? byra.subscription.subscriptionId : context.subscriptionId!
+  const mark = byra ? { reason: BYRA_SUBSCRIPTION } : {}
   const { start, end } = usagePeriodBounds(period)
   const servicePeriod = { start: Math.floor(Date.parse(start) / 1000), end: Math.floor(Date.parse(end) / 1000) }
   const items = new Map<UsageKind, string>()
   let invoiceId: string | null = null
 
   try {
-    await upsertStatements(service, lines.map((line) => statementRow(companyId, period, line, 'billing')))
+    await upsertStatements(service, lines.map((line) => statementRow(companyId, period, line, 'billing', mark)))
     for (const line of lines) {
       const item = await stripe.invoiceItems.create(
         {
@@ -270,7 +312,7 @@ async function billCompany(input: {
           subscription,
           currency: 'sek',
           amount: line.amount_ore,
-          description: invoiceLineDescription(line, period),
+          description: invoiceLineDescription(line, period, byra?.client),
           tax_behavior: 'exclusive',
           period: servicePeriod,
           metadata: {
@@ -287,7 +329,8 @@ async function billCompany(input: {
     }
 
     const firstChargePending = context.subscriptionStatus === 'trialing'
-    if (context.plan === 'yearly' && !firstChargePending) {
+    // The plan and status are the company's own: they say nothing about its byrå's subscription.
+    if (!byra && context.plan === 'yearly' && !firstChargePending) {
       // With `subscription`, the invoice takes every item pending on that
       // subscription, these among them. Stripe refuses it together with
       // pending_invoice_items_behavior, which only an invoice without one takes.
@@ -313,19 +356,48 @@ async function billCompany(input: {
   await upsertStatements(
     service,
     lines.map((line) =>
-      statementRow(companyId, period, line, 'billed', { stripe_invoice_item_id: items.get(line.kind), stripe_invoice_id: invoiceId }),
+      statementRow(companyId, period, line, 'billed', { ...mark, stripe_invoice_item_id: items.get(line.kind), stripe_invoice_id: invoiceId }),
     ),
   )
   return { amountOre: lines.reduce((sum, line) => sum + line.amount_ore, 0), invoiceId }
 }
 
 /**
+ * Whether lines put on a byrå's subscription simply wait for its next
+ * invoice: its first charge is still to come (the byrå's test runs), or it
+ * renews every month. The byrå price is set at Stripe and nowhere else
+ * (lib/byra-billing/config.ts) and the mirror keeps only its id, so how it
+ * renews is read there, once per price and run. Any other price (once a
+ * year, every third month, one the mirror does not name) says no: nothing
+ * here makes an invoice for a byrå's subscription, and the lines would wait
+ * for one that is months away. Throws when Stripe cannot be asked; that
+ * answer is not kept, so the next client asks again.
+ */
+async function byraLinesWait(stripe: Stripe, subscription: ByraSubscription, monthly: Map<string, boolean>): Promise<boolean> {
+  if (subscription.firstChargePending) return true
+  const priceId = subscription.priceId
+  if (!priceId) return false
+  let renewsMonthly = monthly.get(priceId)
+  if (renewsMonthly === undefined) {
+    const recurring = (await stripe.prices.retrieve(priceId)).recurring
+    renewsMonthly = recurring?.interval === 'month' && recurring?.interval_count === 1
+    monthly.set(priceId, renewsMonthly)
+  }
+  return renewsMonthly
+}
+
+/**
  * Close a month that has ended: write every company's statements and bill
  * what is above the included amount where the kind is billed, the charge was
  * open for the company before the month ended (consentOpenIn) and someone
- * pays: its own active subscription (Stripe
- * lines), its byrå's agreement (manual, billed to the byrå by hand), or an
- * agreement of its own (manual, billed to the company by hand).
+ * pays: its own active subscription (Stripe lines), its byrå's own
+ * subscription where the byrå pays for the company there and the lines can
+ * wait for its next invoice (Stripe lines on the byrå's subscription, named
+ * after the client), its byrå otherwise (manual, billed to the byrå by
+ * hand), or an agreement of its own (manual, billed to the company by hand).
+ * A byrå client is never billed on a Stripe customer of its own for what its
+ * byrå covers, and a byrå's subscription takes only the clients the byrå
+ * chose to pay for.
  * Refuses the current or a future month: a month still open would be billed
  * short.
  */
@@ -347,6 +419,10 @@ export async function closeUsagePeriod(service: SupabaseClient, period: string, 
 
   const [contexts, existingRows] = await Promise.all([loadCompanyContexts(service, companyIds), readStatements(service, period)])
   const existing = new Map(existingRows.map((r) => [`${r.company_id}:${r.kind}`, r.status] as const))
+  // How each byrå price renews, as Stripe answered this run (byraLinesWait).
+  const byraPriceMonthly = new Map<string, boolean>()
+  // The byråer already said to be billed by hand for how their subscription renews: one log line each.
+  const byHandSaid = new Set<string>()
 
   for (const companyId of companyIds) {
     const context = contexts.get(companyId)!
@@ -400,7 +476,33 @@ export async function closeUsagePeriod(service: SupabaseClient, period: string, 
     result.statements += previews.length
 
     if (toBill.length === 0) continue
-    if (byra) {
+    // The byrå pays for the company on its own subscription: the lines go there where they can wait for its next invoice.
+    let onByra: { subscription: ByraSubscription; client: string } | undefined
+    const stripe = deps.stripe
+    const byraSubscription = byra?.subscription
+    if (byra && byraSubscription && stripe) {
+      let wait: boolean
+      try {
+        wait = await byraLinesWait(stripe, byraSubscription, byraPriceMonthly)
+      } catch (err) {
+        // Nothing was made at Stripe, so no statement is written: these lines stay open and a rerun bills them.
+        const error = errorText(err)
+        deps.log.error('byrå price not read: usage lines left for a rerun', { companyId, teamId: byra.teamId, period, priceId: byraSubscription.priceId, error })
+        result.failed.push({ companyId, error })
+        continue
+      }
+      if (wait) onByra = { subscription: byraSubscription, client: context.name ?? companyId }
+      else if (!byHandSaid.has(byra.teamId)) {
+        byHandSaid.add(byra.teamId)
+        deps.log.info('byrå subscription does not renew every month: the usage lines of its clients are billed by hand', {
+          teamId: byra.teamId,
+          period,
+          priceId: byraSubscription.priceId,
+        })
+      }
+    }
+    if (byra && !onByra) {
+      // The byrå's agreement, or a subscription of its own that takes no lines: behind on a payment, or not renewing every month.
       await upsertStatements(service, toBill.map((line) => statementRow(companyId, period, line, 'manual', { reason: 'byra_agreement' })))
       result.statements += toBill.length
       result.manual.push({ companyId, teamId: byra.teamId, teamName: byra.teamName, lines: toBill })
@@ -413,19 +515,26 @@ export async function closeUsagePeriod(service: SupabaseClient, period: string, 
       continue
     }
     try {
-      const billed = await billCompany({ service, stripe: deps.stripe!, companyId, context, period, lines: toBill })
+      const billed = await billCompany({ service, stripe: deps.stripe!, companyId, context, period, lines: toBill, byra: onByra })
       result.billed.push({ companyId, ...billed })
       result.statements += toBill.length
     } catch (err) {
+      // One company's failure is its own: every other company, a byrå's other clients among them, is
+      // still billed. The failed rows are the record of what Stripe holds: each carries the id of the
+      // item that was made for its kind, and such an item stays pending on the subscription and is
+      // charged with its next invoice. For a byrå client (reason byra_subscription) that subscription
+      // is the byrå's. A person then either makes the missing items there and sets the rows to billed,
+      // or deletes the items that were made and bills the lines by hand: the cron never bills them again.
       const error = errorText(err)
       const items = err instanceof UsageBillingError ? err.items : new Map<UsageKind, string>()
       const invoiceId = err instanceof UsageBillingError ? err.invoiceId : null
       deps.log.error('usage billing failed', { companyId, period, invoiceId, items: items.size, error })
       result.failed.push({ companyId, error })
+      const mark = onByra ? { reason: BYRA_SUBSCRIPTION } : {}
       await upsertStatements(
         service,
         toBill.map((line) =>
-          statementRow(companyId, period, line, 'failed', { error, stripe_invoice_item_id: items.get(line.kind) ?? null, stripe_invoice_id: invoiceId }),
+          statementRow(companyId, period, line, 'failed', { ...mark, error, stripe_invoice_item_id: items.get(line.kind) ?? null, stripe_invoice_id: invoiceId }),
         ),
       ).catch((writeErr) => deps.log.error('usage statement failure not recorded', { companyId, period, error: errorText(writeErr) }))
     }

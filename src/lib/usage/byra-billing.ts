@@ -4,6 +4,10 @@
  * a company covered by an agreement of its own (paying.ts), mailed once by
  * the monthly usage cron. Grouped by byrå, those companies under one heading
  * of their own, one row per company and kind, amounts exkl. moms.
+ *
+ * Only what is by hand: where a byrå pays for a client on a subscription of
+ * its own that takes the client's lines at Stripe (close-period.ts), they
+ * are not listed here.
  */
 
 import type { Logger } from '@/lib/logger'
