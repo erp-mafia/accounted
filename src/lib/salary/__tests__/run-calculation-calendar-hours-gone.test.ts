@@ -1,13 +1,15 @@
 /**
  * An hourly employee's hours_worked holds, after a calculation, the sum of
  * the worked days in the run's window (run-calculation.ts, step 8g), and the
- * run's calculation_params records that it does (entered-hours-warnings.ts).
+ * row says so in hours_worked_from_calendar, written in the same update
+ * (entered-hours-warnings.ts).
  *
  * That sum is no total anyone entered. Once every worked day it added up has
  * left the window (deleted, moved to another date or carried to another
  * run), the next calculation pays none of it, clears it and names it. It used
  * to pay it as if someone had entered it: hours no day of the window held,
- * and hours moved to another run's window paid by both runs.
+ * and hours moved to another run's window paid by both runs. A total someone
+ * does enter is paid, also when it is the same figure.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLogger } from '@/lib/logger'
@@ -240,6 +242,48 @@ describe('runSalaryCalculation: the calendar sum stored in hours_worked once its
     expect(timWarnings(result)).toEqual([])
   })
 
+  it('pays a total entered before the next calculation, also the same hours', async () => {
+    const db = createPayrollFakeDb(seed())
+    await calculate(db)
+    await deleteTimsDays(db)
+
+    // The same 14 h, now as the total from the company's own sheet.
+    const set = await setRunEmployeeSalary(db.supabase, { companyId: H, salaryRunId: DEC, employeeId: TIM, hoursWorked: 14 })
+    expect(set.ok).toBe(true)
+
+    const result = await calculate(db)
+    expect(payslip(db)).toMatchObject({ gross: 2625, hoursWorked: 14 })
+    expect(timWarnings(result)).toEqual([])
+  })
+
+  it('knows the sum a calculation stored even when that calculation failed before it wrote the run', async () => {
+    let failRunWrite = false
+    const db = createPayrollFakeDb(seed(), {
+      failOn: ({ table, op }) => failRunWrite && table === 'salary_runs' && op === 'update',
+    })
+    await calculate(db)
+    const { error } = await db.supabase.from('salary_worked_days').insert(worked(H, TIM, [['2026-12-09', 2, null, null]]))
+    expect(error).toBeNull()
+
+    // The payslip is saved with 16 h; the run, and its record of the sums, is not.
+    failRunWrite = true
+    const refused = await runSalaryCalculation({
+      supabase: db.supabase,
+      companyId: H,
+      salaryRunId: DEC,
+      log: createLogger('test/run-calculation-calendar-hours-gone'),
+      requestId: 'req_calendar_hours_gone',
+    })
+    expect(refused.ok).toBe(false)
+    failRunWrite = false
+    expect(payslip(db).hoursWorked).toBe(16)
+    expect(recorded(db)).toEqual({ [`sre-${DEC}-${TIM}`]: 14 })
+
+    await deleteTimsDays(db)
+    await calculate(db)
+    expect(payslip(db)).toMatchObject({ gross: 0, hoursWorked: null })
+  })
+
   it('keeps paying hours_worked on a run whose last calculation recorded no sums', async () => {
     // Calculated before the record existed: nothing says the 14 h are the
     // calendar's, so they are paid as before.
@@ -291,6 +335,34 @@ describe('runSalaryCalculation: the calendar sum stored in hours_worked once its
       const result = await calculate(db, correctionId)
       expect(payslip(db, correctionId)).toMatchObject({ gross: 2625, hoursWorked: 14 })
       expect(timWarnings(result).filter(({ sv }) => sv.includes('betalas inte'))).toEqual([])
+    })
+
+    it('pays that total also after a first calculation that failed before it wrote the run', async () => {
+      let failRunWrite = false
+      const db = createPayrollFakeDb(seed(), {
+        failOn: ({ table, op }) => failRunWrite && table === 'salary_runs' && op === 'update',
+      })
+      await calculate(db)
+      const correctionId = await bookAndCorrect(db)
+      await deleteTimsDays(db)
+      expect((await removeEmployeeFromRun(db.supabase, { companyId: H, salaryRunId: correctionId, employeeId: TIM })).ok).toBe(true)
+      expect((await addEmployeeToRun(db.supabase, { companyId: H, salaryRunId: correctionId, employeeId: TIM, hoursWorked: 14 })).ok).toBe(true)
+
+      // The payslip is saved, tax table year and all; the run is not.
+      failRunWrite = true
+      const refused = await runSalaryCalculation({
+        supabase: db.supabase,
+        companyId: H,
+        salaryRunId: correctionId,
+        log: createLogger('test/run-calculation-calendar-hours-gone'),
+        requestId: 'req_calendar_hours_gone',
+      })
+      expect(refused.ok).toBe(false)
+      failRunWrite = false
+      expect(payslip(db, correctionId)).toMatchObject({ hoursWorked: 14, gross: 2625 })
+
+      await calculate(db, correctionId)
+      expect(payslip(db, correctionId)).toMatchObject({ gross: 2625, hoursWorked: 14 })
     })
 
     it('still pays a total entered on the booked run', async () => {

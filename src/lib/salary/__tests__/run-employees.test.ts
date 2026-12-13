@@ -893,7 +893,12 @@ describe('setRunEmployeeSalary', () => {
       'salary_run_employees',
       'salary_line_items',
     ])
-    expect(mock.findCall('salary_run_employees', 'update')?.[0]).toEqual({ hours_worked: 160.33, calculation_breakdown: null })
+    // Entered, so never read as the calendar's sum (entered-hours-warnings.ts).
+    expect(mock.findCall('salary_run_employees', 'update')?.[0]).toEqual({
+      hours_worked: 160.33,
+      hours_worked_from_calendar: false,
+      calculation_breakdown: null,
+    })
     expect(mock.findCall('salary_line_items', 'update')?.[0]).toEqual({
       amount: 33749.47,
       quantity: 160.33,

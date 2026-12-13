@@ -95,7 +95,6 @@ import {
   HOURS_FROM_CALENDAR_PARAM,
   holdsCalendarSum,
   hoursFromCalendarOf,
-  hoursFromCalendarOfCorrected,
   isEnteredTotal,
   type BilingualWarning,
   type CalendarHoursGone,
@@ -466,15 +465,11 @@ export async function runSalaryCalculation(
   const supportSnapshot = regionalSupportSnapshot(regionalSupport, supportAreaEmployeeIds)
   // A correction answers with today's ticks for the month it corrects.
   let supportChangedSinceCorrected: string[] = []
-  // And its rows are copies of the corrected run's, hours_worked included:
-  // until its own first calculation, that run's record says which hold the
-  // calendar's sum (8b, entered-hours-warnings.ts).
-  let correctedHoursFromCalendar: Map<string, number> | null = null
   const correctedRunId = (run as { corrects_run_id?: string | null }).corrects_run_id
   if (correctedRunId) {
     const { data: corrected, error: correctedError } = await supabase
       .from('salary_runs')
-      .select('calculation_params, rows:salary_run_employees(id, employee_id)')
+      .select('calculation_params, rows:salary_run_employees(employee_id)')
       .eq('id', correctedRunId)
       .eq('company_id', companyId)
       .maybeSingle()
@@ -484,10 +479,6 @@ export async function runSalaryCalculation(
       supportChangedSinceCorrected = runEmployees
         .filter((sre) => sre.employee && changed.has(sre.employee_id as string))
         .map((sre) => `${sre.employee.first_name} ${sre.employee.last_name}`)
-      correctedHoursFromCalendar = hoursFromCalendarOfCorrected(
-        corrected as Parameters<typeof hoursFromCalendarOfCorrected>[0],
-        runEmployees as Parameters<typeof hoursFromCalendarOfCorrected>[1],
-      )
     }
   }
 
@@ -1047,7 +1038,7 @@ export async function runSalaryCalculation(
   const enteredHoursWithoutDeviations: EnteredHoursPaidWithoutDeviations[] = []
   const enteredHoursReplaced: EnteredHoursReplacedByCalendar[] = []
   const calendarHoursGone: CalendarHoursGone[] = []
-  const storedFromCalendar = hoursFromCalendarOf(run.calculation_params) ?? correctedHoursFromCalendar
+  const storedFromCalendar = hoursFromCalendarOf(run.calculation_params)
   const hoursFromCalendar: Record<string, number> = {}
   let pricesHourlyPay = false
   // Given runs: förmåner and standing rows registered on the employee that
@@ -1981,12 +1972,21 @@ export async function runSalaryCalculation(
           : calendarSumGone
             ? null
             : sre.hours_worked
+    // Where they came from, written with them (entered-hours-warnings.ts): the
+    // calendar's sum, or a total given or cleared; kept hours keep their word.
+    const snapshotHoursFromCalendar =
+      givenHours !== null || calendarSumGone
+        ? false
+        : (derivedHoursWorked !== null && derivedHoursWorked > 0) || storedCalendarSum
+          ? true
+          : (sre.hours_worked_from_calendar ?? null)
     const rosterColumns = {
       salary_type: emp.salary_type,
       // A swapped pay type's monthly salary, with the snapshot: step 9a
       // swaps only the display line.
       ...(swapsBaseLine ? { monthly_salary: runMonthlySalary } : {}),
       hours_worked: snapshotHoursWorked,
+      hours_worked_from_calendar: snapshotHoursFromCalendar,
       gross_salary: result.grossSalary,
       gross_deductions: result.grossDeductions,
       benefit_values: result.benefitValues,

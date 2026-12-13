@@ -498,12 +498,14 @@ export async function setRunEmployeeSalary(
   // no-phantom-columns scanner can resolve every column statically. The
   // row's calculation goes in the same statement: a calculation that ran
   // since the clear above saved the row, and an approval must not take the
-  // new salary with the old figures.
+  // new salary with the old figures. Hours written here are entered, also
+  // when they equal the calendar's sum a calculation stored before
+  // (entered-hours-warnings.ts).
   const { error: updError } = hasHours
     ? await whileRunOpen(
         supabase
           .from('salary_run_employees')
-          .update({ hours_worked: hours, ...calculationClearedColumn() })
+          .update({ hours_worked: hours, hours_worked_from_calendar: false, ...calculationClearedColumn() })
           .eq('id', row.id)
           .eq('company_id', args.companyId),
       )

@@ -9,13 +9,16 @@
  * paid in a later run on purpose. These name what it did, so a person can.
  *
  * The calculation also stores the calendar's sum in hours_worked (step 8g),
- * so the column alone cannot say whether it holds a total someone entered or
- * that sum. The run's calculation_params records the sums it stored
- * (HOURS_FROM_CALENDAR_PARAM), and holdsCalendarSum compares against them.
- * Such a sum is no total: once every worked day it added up has left the
- * run's window (deleted, moved to another date or carried to another run),
- * the calculation pays none of it and clears it, so hours no day of the
- * window holds are never paid as if someone had entered them.
+ * so hours_worked alone cannot say whether it holds a total someone entered
+ * or that sum. The row says it in hours_worked_from_calendar, written with
+ * hours_worked by the calculation and by the per-run hours write, and copied
+ * with the row to a correction. A row written before that column existed has
+ * none, and the run's calculation_params record of the sums its calculation
+ * stored (HOURS_FROM_CALENDAR_PARAM) answers for it. holdsCalendarSum reads
+ * both, in that order. Such a sum is no total: once every worked day it added
+ * up has left the run's window (deleted, moved to another date or carried to
+ * another run), the calculation pays none of it and clears it, so hours no
+ * day of the window holds are never paid as if someone had entered them.
  *
  * Pure: run-calculation.ts reads the rows, this says what they mean.
  */
@@ -42,43 +45,25 @@ export function hoursFromCalendarOf(calculationParams: unknown): Map<string, num
   )
 }
 
-/**
- * A correction run's record before its own first calculation. Its rows are
- * copies of the rows of the run it corrects, hours_worked included
- * (correct-run.ts), so that run's record says which of them hold the
- * calendar's sum. A run has one row per employee: the rows are matched by
- * employee. A copy carries the calculated run's tax_table_year; a row added
- * to the correction since has none, and holds what was entered with it.
- * Null when the corrected run has no record either.
- */
-export function hoursFromCalendarOfCorrected(
-  corrected: { calculation_params?: unknown; rows?: ReadonlyArray<{ id: string; employee_id: string | null }> | null },
-  roster: ReadonlyArray<{ id: string; employee_id: string; tax_table_year?: unknown }>,
-): Map<string, number> | null {
-  const recorded = hoursFromCalendarOf(corrected.calculation_params)
-  if (recorded === null) return null
-  const correctedRowOf = new Map((corrected.rows ?? []).map((row) => [row.employee_id, row.id]))
-  const sums = new Map<string, number>()
-  for (const row of roster) {
-    if (row.tax_table_year == null) continue
-    const correctedRow = correctedRowOf.get(row.employee_id)
-    const sum = correctedRow === undefined ? undefined : recorded.get(correctedRow)
-    if (sum !== undefined) sums.set(row.id, sum)
-  }
-  return sums
+/** A payslip as these rules read it. */
+interface HoursRow {
+  id: string
+  hours_worked?: unknown
+  /** True, false, or absent on a row written before the column existed. */
+  hours_worked_from_calendar?: unknown
 }
 
 /**
- * Whether a payslip's hours_worked is the calendar's sum the last calculation
- * stored in it, by the record. Without a record nothing says so, and the
- * hours are taken as entered, as before the record existed.
+ * Whether a payslip's hours_worked is the calendar's sum a calculation stored
+ * in it: as the row says, else as the run's record says. With neither,
+ * nothing says so, and the hours are taken as entered, as before either
+ * existed.
  */
-export function holdsCalendarSum(
-  row: { id: string; hours_worked?: unknown },
-  storedFromCalendar: Map<string, number> | null,
-): boolean {
+export function holdsCalendarSum(row: HoursRow, storedFromCalendar: Map<string, number> | null): boolean {
   const hours = roundOre(Number(row.hours_worked) || 0)
-  return hours > 0 && storedFromCalendar?.get(row.id) === hours
+  if (!(hours > 0)) return false
+  if (typeof row.hours_worked_from_calendar === 'boolean') return row.hours_worked_from_calendar
+  return storedFromCalendar?.get(row.id) === hours
 }
 
 /**
@@ -91,7 +76,7 @@ export function holdsCalendarSum(
  * Undefined when hours_worked holds no such sum.
  */
 export function calendarSumToRecord(
-  row: { id: string; hours_worked?: unknown },
+  row: HoursRow,
   calendarHours: number | null,
   storedFromCalendar: Map<string, number> | null,
 ): number | undefined {
@@ -101,14 +86,15 @@ export function calendarSumToRecord(
 
 /**
  * Whether a payslip's hours_worked is a total someone entered rather than the
- * calendar's sum the last calculation stored in it. Without a record only a
- * row no calculation has written is sure to hold an entered total
- * (tax_table_year is written by the calculation alone).
+ * calendar's sum a calculation stored in it. With neither the row nor the
+ * run's record to say, only a row no calculation has written is sure to hold
+ * an entered total (tax_table_year is written by the calculation alone).
  */
 export function isEnteredTotal(
-  row: { id: string; hours_worked?: unknown; tax_table_year?: unknown },
+  row: HoursRow & { tax_table_year?: unknown },
   storedFromCalendar: Map<string, number> | null,
 ): boolean {
+  if (typeof row.hours_worked_from_calendar === 'boolean') return !row.hours_worked_from_calendar
   if (storedFromCalendar === null) return row.tax_table_year == null
   return !holdsCalendarSum(row, storedFromCalendar)
 }
