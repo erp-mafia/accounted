@@ -16,6 +16,7 @@
 import type { SigningRequestState } from '@/lib/signing/types'
 import { ACTIVE_SUBMISSION_STATUSES } from './bolagsverket-submissions'
 import type { AnnualReportVersionSummary } from './compliance-types'
+import { K2_NOTES_ARE_FIXED } from './note-overrides'
 import type { SignatureRequest } from './signature-service'
 import type { ArsredovisningSigningTrack } from './signing-track'
 import { isAuditorRole } from './workflow-schemas'
@@ -75,6 +76,8 @@ export interface SigningRequestSummary {
 
 export interface NextStepInput {
   workflow: AnnualReportWorkflow
+  /** The framework the year is reported under (report.accounting_framework): 'k2' or 'k3'; null when it could not be read. */
+  framework: string | null
   /** Accounted files this årsredovisning with Bolagsverket itself (capabilities.connected_filing.enabled). */
   connectedFiling: boolean
   /** The version the workflow counts as locked for signing (ready_for_signature, signed, filed or registered). */
@@ -341,6 +344,14 @@ function fileStep(input: NextStepInput): ArsredovisningNextStep {
 }
 
 /**
+ * What the content step adds for a K2 year: an agent that learns it only
+ * from a refused or ignored note has already proposed one to the user.
+ */
+function k2NotesRule(input: NextStepInput): string {
+  return input.framework === 'k2' ? ` ${K2_NOTES_ARE_FIXED}` : ''
+}
+
+/**
  * The next step for the agent to take or to hand to a person. Null once the
  * årsredovisning is registered at Bolagsverket.
  */
@@ -397,7 +408,7 @@ export function arsredovisningNextStep(input: NextStepInput): ArsredovisningNext
         'fix_content',
         'agent',
         'gnubok_update_arsredovisning_narrative',
-        'Fix each blocker. Texts, notes and disclosures go through gnubok_update_arsredovisning_narrative; the figures come from the books, so a statements blocker is fixed in the books. Each blocker\'s remediation says what it needs.',
+        `Fix each blocker. Texts, notes and disclosures go through gnubok_update_arsredovisning_narrative; the figures come from the books, so a statements blocker is fixed in the books. Each blocker's remediation says what it needs.${k2NotesRule(input)}`,
       )
     case 'confirm_content':
       return step(
@@ -405,7 +416,7 @@ export function arsredovisningNextStep(input: NextStepInput): ArsredovisningNext
         'confirm_content',
         'agent',
         'gnubok_update_arsredovisning_compliance',
-        'Show the user the årsredovisning (gnubok_preview_arsredovisning) and, once they have read it, stage narrative_confirmed: true. Their approval of the proposal is the confirmation.',
+        `Show the user the årsredovisning (gnubok_preview_arsredovisning) and, once they have read it, stage narrative_confirmed: true. Their approval of the proposal is the confirmation.${k2NotesRule(input)}`,
       )
     case 'add_signer':
       return step(

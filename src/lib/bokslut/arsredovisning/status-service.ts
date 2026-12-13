@@ -220,6 +220,7 @@ export async function getArsredovisningStatus(
 
     const next = arsredovisningNextStep({
       workflow,
+      framework: model.report.accounting_framework ?? null,
       connectedFiling: connectedFiling.enabled,
       version: signable,
       slots: boundSlots,
