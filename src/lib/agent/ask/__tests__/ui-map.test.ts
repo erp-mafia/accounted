@@ -208,6 +208,14 @@ describe('renderUiGrounding: the menu', () => {
     expect(settingsNav.keywords_import).toMatch(/CSV/)
   })
 
+  it('says what the export page holds, so the SIE export and the archive are findable', () => {
+    const out = renderUiGrounding({ ctx: gateContext(), labels: SV_LABELS })
+    expect(out).toContain(
+      `Sidan ${nav.bookkeeping} → ${nav.v3_export} (/export) innehåller: ${settingsNav.keywords_export}.`,
+    )
+    expect(settingsNav.keywords_export).toMatch(/SIE-export/)
+  })
+
   // PH 216, PH 202: the assistant told a new user it did not know where to
   // add another company: the company row is not in the sidebar tree.
   it('says where another company is added: the company row, and the button on Företag', () => {

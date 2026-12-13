@@ -438,7 +438,7 @@ export const REPORT_CATALOG: ReportDescriptor[] = [
     descKey: 'desc_sie_export',
     category: 'export',
     params: 'fiscal',
-    route: '/import?view=export#sie-export',
+    route: '/export#sie-export',
     libraryOnly: true,
   },
   {

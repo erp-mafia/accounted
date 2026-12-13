@@ -229,6 +229,17 @@ const nextConfig: NextConfig = {
         destination: '/settings/company',
         permanent: false,
       },
+      // The export rows were a tab of the import page until 2026-12; an
+      // address from before still carries ?view=export. The fragment that
+      // names a row (#sie-export, #full-archive) follows the redirect, and
+      // ?history=sie, which named the import history, stays on the import page.
+      {
+        source: '/import',
+        has: [{ type: 'query', key: 'view', value: 'export' }],
+        missing: [{ type: 'query', key: 'history' }],
+        destination: '/export',
+        permanent: false,
+      },
       // The Stripe connect/sync surface moved to the import page (2026-07).
       {
         source: '/settings/payments',

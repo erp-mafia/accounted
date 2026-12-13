@@ -15,6 +15,7 @@ import {
   SpinnerIcon,
 } from '@/components/icons'
 import { formatCurrency, formatDate } from '@/lib/utils'
+import { useInitialFile } from '@/components/import/use-initial-file'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { HOSTED_MAX_UPLOAD_BYTES, isHostedDeployment } from '@/lib/documents/upload-size'
 import type { KustomPayout } from '@/lib/webshop-orders/kustom-settlement'
@@ -43,7 +44,15 @@ interface KustomImportResult {
  * the sales and returns land on the Orders page, and the payouts are shown
  * for booking their bank rows (one payout with its own terms).
  */
-export default function KustomSettlementImport() {
+export default function KustomSettlementImport({
+  initialFile,
+  onInitialFileTaken,
+}: {
+  /** A file the import page's drop zone handed over: read as if dropped here. */
+  initialFile?: File | null
+  /** Called once initialFile is being read. */
+  onInitialFileTaken?: () => void
+} = {}) {
   const t = useTranslations('import')
   const errorLocale = useLocale() as ErrorLocale
   const [isLoading, setIsLoading] = useState(false)
@@ -86,6 +95,8 @@ export default function KustomSettlementImport() {
     },
     [errorLocale, t],
   )
+
+  useInitialFile(initialFile, upload, { onTaken: onInitialFileTaken })
 
   if (result) {
     const payout = result.payouts.length === 1 ? result.payouts[0] : null

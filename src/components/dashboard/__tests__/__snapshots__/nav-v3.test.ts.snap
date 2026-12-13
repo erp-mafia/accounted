@@ -57,6 +57,7 @@ exports[`every dashboard route belongs to an area > places each route as the cov
   "/dimensions/tagging": "ledger > /bookkeeping",
   "/e/x-sector/x-slug": "settings",
   "/expenses": "purchases > /expenses",
+  "/export": "ledger > /export",
   "/extensions": "settings",
   "/extensions/x-sector": "settings",
   "/extensions/x-sector/x-extension": "settings",

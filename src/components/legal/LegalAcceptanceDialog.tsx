@@ -136,7 +136,7 @@ export function LegalAcceptanceDialog({ documents, initialAnalytics, company, ca
         {company ? (
           <p className="text-xs text-muted-foreground">
             {t('export_note')}{' '}
-            <Link href="/import#full-archive" className="underline underline-offset-4">
+            <Link href="/export#full-archive" className="underline underline-offset-4">
               {t('export_link')}
             </Link>
           </p>

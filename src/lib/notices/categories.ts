@@ -567,7 +567,7 @@ export async function detectBackupFailing(
       messageKey: allNeedReauth ? 'backup_reauth' : 'backup_failing',
       messageParams: { provider: names },
       actionKey: 'backup_action',
-      actionHref: '/import#cloud-backup',
+      actionHref: '/export#cloud-backup',
     }
   } catch (err) {
     return logAndNull(

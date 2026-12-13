@@ -325,7 +325,7 @@ export function SystemdokumentationPDF({ report }: SystemdokumentationPDFProps) 
         <Section title="9. Arkivering och behandlingshistorik" note="BFNAR 2013:2 punkt 8.2, 8.3, 9.12, 9.15 och 9.16.">
           <Bullet text={`Bevarandetid: ${report.arkivering.lagringsregel} (7 kap. 2 § BFL).`} />
           <Bullet text={`Lagring: ${report.arkivering.lagringsplats}, ${report.arkivering.format}. Integritetskontroll: ${report.arkivering.integritetskontroll}.`} />
-          <Bullet text="Egen kopia: Importera/Exportera > Exportera > Komplett arkiv ger SIE-filer, rapporter, underlag, register, behandlingshistorik och denna dokumentation som ZIP; förvaras åtskild från originalet." />
+          <Bullet text="Egen kopia: Exportera > Komplett arkiv ger SIE-filer, rapporter, underlag, register, behandlingshistorik och denna dokumentation som ZIP; förvaras åtskild från originalet." />
           <Bullet text="Utskrift: rapporter tas ut som PDF eller Excel, verifikationer visas på skärm och underlag laddas ner som originalfiler." />
           <Bullet text={report.arkivering.behandlingshistorik} />
           <Bullet text="Företagets arkivplan (var räkenskapsinformationen förvaras, egna rutiner, ansvariga) upprättas av företaget; mall finns under Hjälp." />

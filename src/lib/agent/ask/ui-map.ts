@@ -365,6 +365,7 @@ export function menuTrail(route: string, input: UiMapInput): string[] | null {
 /** Menu pages whose contents the settings search describes (settings_nav keywords_*). */
 const SIDEBAR_PAGE_KEYWORDS: ReadonlyArray<{ href: string; keywordsKey: string }> = [
   { href: '/import', keywordsKey: 'keywords_import' },
+  { href: '/export', keywordsKey: 'keywords_export' },
 ]
 
 export interface RenderUiGroundingInput extends UiMapInput {
