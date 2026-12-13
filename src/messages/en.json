@@ -6387,6 +6387,7 @@
     "bankid_line": "You sign in with BankID when you submit VAT or AGI.",
     "details": "Details",
     "more_actions": "More actions",
+    "send_signatory_link": "Send link to signatory",
     "system_predates_opt_in": "The authorization at Skatteverket was signed before the company was connected in {appName}. You do not need to sign again. Have someone who may represent the company at Skatteverket connect with BankID under Sign declarations and press Appoint {appName} as ombud again, and the tax account counts at once. The VAT part counts within an hour after you have submitted or checked a VAT return with BankID in {appName}.",
     "needs_reconsent_message": "The Skatteverket connection needs to be renewed. Skatteverket's BankID sign-in lasts about ten hours, so this is expected. Automatic syncing is paused until you reconnect with BankID.",
     "missing_scope_message": "The connection lacks permission for one or more services, for example the tax account. Reconnect and approve all permissions on Skatteverket's consent page.",
@@ -20354,6 +20355,23 @@
     "rate_limited_retrying": "Skatteverket was asked about the ombud a moment ago. Checking again in {seconds} seconds.",
     "link_failed": "The link to Skatteverket could not be created",
     "verify_failed": "The ombud could not be checked"
+  },
+  "skatteverket_ombud_link": {
+    "title": "Send link to signatory",
+    "description": "The company's authorized signatory (the owner, for an enskild firma) opens the link and signs with BankID at Skatteverket, which appoints {appName} as the company's ombud. No login to {appName} is needed.",
+    "valid_weeks": "The link is valid for three weeks.",
+    "create_link": "Create link",
+    "cancel": "Cancel",
+    "created": "The link is ready. Copy it and send it to the signatory.",
+    "link_label": "Link for the signatory",
+    "copy": "Copy",
+    "copied": "Link copied",
+    "copy_failed": "The link could not be copied",
+    "valid_until": "The link is valid until {date}.",
+    "after_signing": "{appName} checks with Skatteverket every hour and sees by itself when the ombud is appointed.",
+    "already_appointed": "{appName} is already the company's ombud at Skatteverket. No link is needed.",
+    "close": "Close",
+    "create_failed": "The link to Skatteverket could not be created"
   },
   "opening_balance_split": {
     "title": "Split opening balances per project",

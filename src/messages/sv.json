@@ -6387,6 +6387,7 @@
     "bankid_line": "Du loggar in med BankID när du skickar moms eller AGI.",
     "details": "Detaljer",
     "more_actions": "Fler åtgärder",
+    "send_signatory_link": "Skicka länk till firmatecknare",
     "system_predates_opt_in": "Behörigheten hos Skatteverket signerades innan företaget kopplades i {appName}. Du behöver inte signera om. Låt någon som får företräda företaget hos Skatteverket ansluta med BankID under Signera deklarationer och tryck på Utse {appName} som ombud igen, så räknas skattekontot direkt. Momsdelen räknas inom en timme efter att ni har lämnat in eller kontrollerat en momsdeklaration med BankID i {appName}.",
     "needs_reconsent_message": "Anslutningen till Skatteverket behöver förnyas. Skatteverkets inloggning med BankID räcker i ungefär tio timmar, så det här är väntat. Den automatiska synkroniseringen är pausad tills du ansluter igen med BankID.",
     "missing_scope_message": "Anslutningen saknar behörighet för en eller flera tjänster, till exempel skattekontot. Anslut igen och godkänn alla behörigheter på Skatteverkets samtyckessida.",
@@ -20354,6 +20355,23 @@
     "rate_limited_retrying": "Skatteverket fick nyss en fråga om ombudet. Kontrollerar igen om {seconds} sekunder.",
     "link_failed": "Länken till Skatteverket kunde inte skapas",
     "verify_failed": "Ombudet kunde inte kontrolleras"
+  },
+  "skatteverket_ombud_link": {
+    "title": "Skicka länk till firmatecknare",
+    "description": "Firmatecknaren (i enskild firma ägaren) öppnar länken och signerar med BankID hos Skatteverket, så utses {appName} till ombud för företaget. Ingen inloggning i {appName} behövs.",
+    "valid_weeks": "Länken gäller i tre veckor.",
+    "create_link": "Skapa länk",
+    "cancel": "Avbryt",
+    "created": "Länken är skapad. Kopiera den och skicka den till firmatecknaren.",
+    "link_label": "Länk till firmatecknaren",
+    "copy": "Kopiera",
+    "copied": "Länken är kopierad",
+    "copy_failed": "Länken kunde inte kopieras",
+    "valid_until": "Länken gäller till {date}.",
+    "after_signing": "{appName} kontrollerar mot Skatteverket varje timme och ser själv när ombudet är utsett.",
+    "already_appointed": "{appName} är redan ombud för företaget hos Skatteverket. Ingen länk behövs.",
+    "close": "Stäng",
+    "create_failed": "Länken till Skatteverket kunde inte skapas"
   },
   "opening_balance_split": {
     "title": "Dela upp ingående balanser per projekt",

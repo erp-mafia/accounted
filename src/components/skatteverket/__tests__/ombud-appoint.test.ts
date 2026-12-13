@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OMBUD_VERIFY_MAX_AUTO_RETRIES } from '@/lib/skatteverket/ombud-verify-retry'
-import { verifyOmbudGrantWithRetries } from '../ombud-appoint'
+import { requestOmbudDeepLink, verifyOmbudGrantWithRetries } from '../ombud-appoint'
 
 const fetchMock = vi.fn(async (..._a: unknown[]) => new Response())
 
@@ -78,5 +78,45 @@ describe('verifyOmbudGrantWithRetries', () => {
     expect(await done).toBeNull()
     await vi.advanceTimersByTimeAsync(120_000)
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('requestOmbudDeepLink', () => {
+  it('hands back the link and the day it stops working, without opening anything', async () => {
+    const open = vi.fn()
+    vi.stubGlobal('window', { open })
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ data: { djuplank: 'https://sso.skatteverket.se/ea/x', expires_on: '2027-01-03' } }), { status: 200 }),
+    )
+    const link = await requestOmbudDeepLink('sv')
+    expect(link).toEqual({ ok: true, alreadyAppointed: false, url: 'https://sso.skatteverket.se/ea/x', expiresOn: '2027-01-03' })
+    expect(fetchMock).toHaveBeenCalledWith('/api/extensions/ext/skatteverket/system-connection/deeplink', { method: 'POST' })
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('a company that already appointed the app gets no link', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ data: { already_appointed: true, connection: {} } }), { status: 200 }))
+    expect(await requestOmbudDeepLink('sv')).toEqual({ ok: true, alreadyAppointed: true })
+  })
+
+  it("passes the server's refusal on as the person's message", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'Systemanslutningen är inte aktiverad i denna miljö.' }), { status: 503 }))
+    const link = await requestOmbudDeepLink('sv')
+    expect(link.ok).toBe(false)
+    expect(!link.ok && link.error).toBeTruthy()
+  })
+
+  it('an answer with no link, or no answer at all, is a failure with no message of its own', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ data: {} }), { status: 200 }))
+    expect(await requestOmbudDeepLink('sv')).toEqual({ ok: false, error: null })
+    fetchMock.mockRejectedValueOnce(new TypeError('network'))
+    expect(await requestOmbudDeepLink('sv')).toEqual({ ok: false, error: null })
+  })
+
+  it("a failure the server did not explain gets the caller's own sentence", async () => {
+    fetchMock.mockResolvedValueOnce(new Response('upstream down', { status: 502 }))
+    expect(await requestOmbudDeepLink('sv', 'Länken kunde inte skapas')).toEqual({ ok: false, error: 'Länken kunde inte skapas' })
+    fetchMock.mockRejectedValueOnce(new TypeError('network'))
+    expect(await requestOmbudDeepLink('sv', 'Länken kunde inte skapas')).toEqual({ ok: false, error: 'Länken kunde inte skapas' })
   })
 })
