@@ -115,6 +115,8 @@ const EMPTY_COLLECTION: CutoffCollection = {
   strayVatOnZeroRate: [],
   undatedSettlements: [],
   rowlessSupplierInvoices: [],
+  uncarriable: [],
+  overpaid: [],
   carries: [],
   rotPartialManual: [],
   rotPartialManualInvoices: [],
@@ -140,6 +142,10 @@ function assessed(
     ...rest,
     collection: { ...EMPTY_COLLECTION, paidBeforePosting: [paid], ...collection },
   }
+}
+
+const NOT_CARRIABLE: CutoffCollection['uncarriable'][number] = {
+  side: 'supplier', invoiceId: 'si-7', reference: 'L-7', reason: 'en rad ligger på 2440',
 }
 
 const ROT_TARGET = {
@@ -350,12 +356,36 @@ describe('gnubok_post_kontantmetod_cutoff', () => {
     })
   })
 
+  // One invoice with something wrong in its own rows does not hold the
+  // others: they are staged, and it is named with why until it is corrected.
+  it('stages the other carries and names an invoice whose carry cannot be built', async () => {
+    vi.mocked(previewPaidBeforePostingCorrections).mockResolvedValueOnce({ corrections: [], refusals: [] })
+    vi.mocked(assessKontantmetodCutoff).mockResolvedValueOnce(assessed({
+      plans: [plan('inv-1')], collection: { paidBeforePosting: [], uncarriable: [NOT_CARRIABLE] },
+    }))
+    const result = await stage()
+    expect(result.preview.entries.map((e) => e.invoice_id)).toEqual(['inv-1'])
+    expect(result.preview.manual).toMatchObject({
+      not_carriable: [{ side: 'supplier', invoice_id: 'si-7', reference: 'L-7', reason: 'en rad ligger på 2440' }],
+    })
+    expect(result.preview.compliance_warning).toMatch(
+      /^1 faktura som var obetald vid periodens slut kan inte årsomföras: L-7 \(en rad ligger på 2440\)\. .*bokslutet blockeras tills de är hanterade\.$/,
+    )
+    expect(result.message).toMatch(/WARNING: 1 faktura som var obetald vid periodens slut kan inte årsomföras: L-7/)
+  })
+
   it('names the first thing a person must do when nothing can be staged automatically', async () => {
     const manualOnly = (collection: Partial<CutoffCollection>) =>
       vi.mocked(assessKontantmetodCutoff).mockResolvedValueOnce(assessed({
         plans: [], collection: { paidBeforePosting: [], ...collection },
       }))
     vi.mocked(previewPaidBeforePostingCorrections).mockResolvedValue({ corrections: [], refusals: [] })
+
+    manualOnly({ uncarriable: [NOT_CARRIABLE] })
+    await expect(stage()).rejects.toMatchObject({
+      code: 'KONTANTMETOD_CUTOFF_INVOICE_NOT_CARRIABLE',
+      message: expect.stringMatching(/^1 invoice\(s\) unpaid at the year end cannot be carried as they stand: L-7 \(en rad ligger på 2440\)\. Nothing was staged\./),
+    })
 
     manualOnly({ legacyCovered: [{ side: 'customer', invoiceId: 'inv-old', reference: 'F-OLD', legacyPeriodEnd: '2025-12-31' }] })
     await expect(stage()).rejects.toMatchObject({ code: 'KONTANTMETOD_LEGACY_COVERED' })
@@ -454,6 +484,21 @@ describe('gnubok_post_kontantmetod_cutoff', () => {
         compliance_warning: expect.stringContaining('saknar betalningsdatum'),
       }),
     })
+  })
+
+  it('discloses invoices paid beyond their total in the staged preview, and when nothing is left to post', async () => {
+    vi.mocked(assessKontantmetodCutoff).mockResolvedValueOnce(assessed({ collection: { overpaid: ['L-7', 'L-9'] } }))
+    const result = await stage()
+    expect(result.preview.compliance_warning).toMatch(
+      /^2 fakturor var betalda med mer än sitt belopp vid periodens slut och årsomförs därför inte: L-7, L-9\./,
+    )
+    expect(result.message).toMatch(/WARNING: 2 fakturor var betalda med mer än sitt belopp/)
+
+    vi.mocked(previewPaidBeforePostingCorrections).mockResolvedValueOnce({ corrections: [], refusals: [] })
+    vi.mocked(assessKontantmetodCutoff).mockResolvedValueOnce(assessed({
+      plans: [], complete: true, collection: { paidBeforePosting: [], overpaid: ['L-7'] },
+    }))
+    await expect(stage()).rejects.toThrow(/Inga obetalda .*\. 1 faktura var betald med mer än sitt belopp/)
   })
 
   it('names the assumption when it leaves nothing to post', async () => {

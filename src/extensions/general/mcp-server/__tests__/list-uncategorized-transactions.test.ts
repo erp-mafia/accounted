@@ -377,7 +377,7 @@ describe('gnubok_list_uncategorized_transactions', () => {
     enqueue({ data: [], error: null }) // bank_transaction_parts
     enqueue({
       data: [
-        { id: 'si-open', supplier_invoice_number: '74079', remaining_amount: '2494.00', status: 'overdue' },
+        { id: 'si-open', supplier_invoice_number: '74079', remaining_amount: '2494.00', status: 'overdue', party: { name: 'Leverantör AB' } },
         { id: 'si-paid', supplier_invoice_number: '1', remaining_amount: '0', status: 'paid' },
       ],
       error: null,
@@ -393,6 +393,7 @@ describe('gnubok_list_uncategorized_transactions', () => {
       kind: 'supplier_invoice',
       supplier_invoice_id: 'si-open',
       invoice_number: '74079',
+      supplier_name: 'Leverantör AB',
       remaining_amount: 2494,
     })
     expect(byId.get('t-stale')).not.toHaveProperty('suggested_match')

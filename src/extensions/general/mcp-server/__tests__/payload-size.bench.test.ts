@@ -1131,9 +1131,12 @@ describe('tools/list payload size guard', () => {
     // 2026-12-13: regional_support on the two employee tools, paid for on the
     // same tools (see the full catalog case). Measured 63 149 (main 63 149).
     // Ceiling unchanged.
+    // 2026-12-13: AUD in gnubok_create_invoice's currency enum, paid for in
+    // the same tool's dimensions and due_date descriptions. Measured 63 148
+    // (main 63 149). Ceiling unchanged.
     // 2026-12-13: semestertillagg_rate on the two employee tools, paid for on
-    // the same tools (see the full catalog case). Measured 63 146 (main
-    // 63 149). Ceiling unchanged.
+    // the same tools (see the full catalog case). Measured 63 146 against a
+    // main of 63 149, before the AUD change. Ceiling unchanged.
     expect(simple).toBeLessThan(SIMPLE_CATALOG_CEILING)
   })
 

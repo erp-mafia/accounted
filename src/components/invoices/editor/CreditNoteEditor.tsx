@@ -179,7 +179,11 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
       supabase,
       company.id,
       invoice,
-      -invoice.total,
+      {
+        total: creditedAmount(invoice.total),
+        vat_amount: creditedAmount(invoice.vat_amount),
+        items: invoice.items.map((item) => buildCreditNoteItem(invoice.id, item)),
+      },
       booksOriginalFirst,
       companySettings ?? null,
     ).then((ore) => {

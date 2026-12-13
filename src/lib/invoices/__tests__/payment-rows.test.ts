@@ -84,6 +84,7 @@ describe('buildInvoicePaymentRows: order and content', () => {
       'Reference: 1042',
     ])
     expect(rows({ bank_code: '401276' }, { currency: 'GBP' })[0]).toMatchObject({ key: 'sort_code', label: 'Sort code:' })
+    expect(rows({ bank_code: '123-456' }, { currency: 'AUD' })[0]).toMatchObject({ key: 'bsb', label: 'BSB:', value: '123-456' })
     expect(rows({ bank_code: '12345' }, { currency: 'EUR' })[0]).toMatchObject({ key: 'bank_code', label: 'Bankkod:' })
   })
 
