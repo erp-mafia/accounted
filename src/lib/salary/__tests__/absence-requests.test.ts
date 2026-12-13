@@ -92,6 +92,50 @@ describe('createAbsenceRequest', () => {
     expect(mock.supabase.from).not.toHaveBeenCalled()
   })
 
+  describe('vacation', () => {
+    const vacation = (date_from: string, date_to: string) =>
+      createAbsenceRequest(client, employment, USER_ID, { date_from, date_to, absence_type: 'vacation' })
+    const worksDaysPerWeek = (workdays_per_week: number) =>
+      mock.enqueue({ data: { id: EMPLOYEE_ID, hours_per_week: 8 * workdays_per_week, workdays_per_week } })
+
+    it('refuses a period that holds no vacation day: julafton and juldagen', async () => {
+      expect(await vacation('2026-12-24', '2026-12-25')).toEqual({ ok: false, code: 'EMPLOYEE_ABSENCE_REQUEST_NO_WEEKDAYS' })
+      expect(mock.supabase.from).not.toHaveBeenCalled()
+    })
+
+    it('takes a whole Christmas week at five days a week', async () => {
+      worksDaysPerWeek(5)
+      mock.enqueue({ data: { ...row, absence_type: 'vacation' } })
+      expect(await vacation('2026-12-21', '2026-12-25')).toMatchObject({ ok: true })
+      const [payload] = mock.findCall('employee_absence_requests', 'insert') as [Record<string, unknown>]
+      expect(payload).toMatchObject({ absence_type: 'vacation', date_from: '2026-12-21', date_to: '2026-12-25', hours_per_day: null })
+    })
+
+    it('refuses the same week at four days a week, when nobody can tell which day was free', async () => {
+      worksDaysPerWeek(4)
+      expect(await vacation('2026-12-14', '2026-12-25')).toEqual({
+        ok: false,
+        code: 'EMPLOYEE_ABSENCE_REQUEST_VACATION_HOLIDAY_WEEK',
+        // The week with julafton, not the plain one before it.
+        messageSv: expect.stringContaining('veckan från 2026-12-21 har en helgdag'),
+        messageEn: expect.stringContaining('the week from 2026-12-21 has a public holiday'),
+      })
+      expect(mock.findCall('employee_absence_requests', 'insert')).toBeUndefined()
+    })
+
+    it('takes three whole weeks in July at four days a week', async () => {
+      worksDaysPerWeek(4)
+      mock.enqueue({ data: { ...row, absence_type: 'vacation' } })
+      expect(await vacation('2026-07-06', '2026-07-24')).toMatchObject({ ok: true })
+    })
+
+    it('reports nothing when the schedule cannot be read', async () => {
+      mock.enqueue({ data: null, error: { message: 'down' } })
+      expect(await vacation('2026-07-06', '2026-07-10')).toEqual({ ok: false, code: 'INTERNAL_ERROR' })
+      expect(mock.findCall('employee_absence_requests', 'insert')).toBeUndefined()
+    })
+  })
+
   it('inserts a pending request pinned to the resolved link and the signed-in person', async () => {
     mock.enqueue({ data: row })
     const result = await createAbsenceRequest(client, employment, USER_ID, {

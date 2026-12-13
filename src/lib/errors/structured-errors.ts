@@ -9224,7 +9224,7 @@ const SALARY: Record<string, StructuredErrorEntry> = {
       'The pay for the vacation days taken cannot be calculated. Put the amount on the vacation line or change the days\' category, then calculate again.',
     remediation: {
       description:
-        'Read details.issues (employee, message_en). Either put the amount on the vacation line yourself (gnubok_update_payslip_line with amount, or quantity and unit_price: a line with an amount is paid as entered and never re-derived), change the vacation_category (unpaid or advance) when the days are not paid days, or fix the employee (salary_type, vacation_rule) the message names. Then gnubok_calculate_salary_run. Never estimate a procentregeln base: ask the user for the semesterlön.',
+        'Read details.issues (employee, message_en). Either put the amount on the vacation line yourself (gnubok_update_payslip_line with amount, or quantity and unit_price: a line with an amount is paid as entered and never re-derived), change the vacation_category (unpaid or advance) when the days are not paid days, or fix the employee (salary_type, vacation_rule) the message names. Days registered as vacation in the payroll calendar have no line to edit: remove them with gnubok_delete_absence before putting them on a vacation line. Then gnubok_calculate_salary_run. Never estimate a procentregeln base: ask the user for the semesterlön.',
       tool: 'gnubok_update_payslip_line',
     },
     retryable: false,
@@ -9285,6 +9285,14 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     httpStatus: 400,
     message_sv: 'Frånvarointervallet är för stort. Max 92 dagar per anrop.',
     message_en: 'Absence range too large. Maximum 92 days per request.',
+  },
+  // lib/salary/absence.ts partialVacationRefusal (Semesterlagen 3 a §).
+  ABSENCE_VACATION_WHOLE_DAYS: {
+    httpStatus: 400,
+    message_sv:
+      'Semester registreras i hela dagar (Semesterlagen 3 a §). Registrera dagen utan timmar. Ska en del av en dag räknas, lägg in den som en semesterrad på lönebeskedet.',
+    message_en:
+      'Vacation is registered in whole days (Semesterlagen 3 a §). Register the day without hours. If a part of a day is to count, add it as a vacation line on the payslip.',
   },
   ABSENCE_HOURS_CONFLICT: {
     httpStatus: 409,
@@ -9520,6 +9528,16 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     httpStatus: 400,
     message_sv: 'Perioden innehåller inga vardagar.',
     message_en: 'The period has no weekdays.',
+  },
+  // Vacation reported by somebody who works fewer than five days a week, for
+  // more weekdays than they work in a week with a public holiday
+  // (lib/salary/register-vacation-days.ts undeterminedVacationWeeks).
+  EMPLOYEE_ABSENCE_REQUEST_VACATION_HOLIDAY_WEEK: {
+    httpStatus: 400,
+    message_sv:
+      'Du arbetar färre än fem dagar i veckan och perioden har en vecka med en helgdag. Anmäl den veckan för sig, med bara de dagar du skulle ha arbetat.',
+    message_en:
+      'You work fewer than five days a week and the period has a week with a public holiday. Report that week on its own, with only the days you would have worked.',
   },
   EMPLOYEE_ABSENCE_REQUEST_APPROVAL_TIMED_OUT: {
     httpStatus: 503,
