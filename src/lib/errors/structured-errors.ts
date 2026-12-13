@@ -9845,6 +9845,21 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_sv: 'Lönekörningen måste vara i status draft för beräkning.',
     message_en: 'Salary run must be in draft status to calculate.',
   },
+  // lib/salary/run-calculation.ts step 9e: an input of the run (an employee,
+  // a payslip line, a register day, the run itself) changed after the
+  // calculation read it, so its figures were not saved as the run's.
+  SALARY_RUN_CALCULATE_INPUT_CHANGED: {
+    httpStatus: 409,
+    message_sv:
+      'Något som lönekörningen räknas på ändrades medan den beräknades, till exempel en anställds uppgifter eller en rad på ett lönebesked. Beräkna om lönekörningen.',
+    message_en:
+      "Something the salary run is calculated from changed while it was being calculated, such as an employee's details or a payslip line. Calculate the run again.",
+    remediation: {
+      description:
+        'Calculate the run again: gnubok_calculate_salary_run, or POST /salary-runs/{id}/calculate with a new Idempotency-Key (this refusal is stored under the old one). Until then the run is not current, and review, approval and booking refuse it.',
+      tool: 'gnubok_calculate_salary_run',
+    },
+  },
   SALARY_RUN_APPROVE_NOT_REVIEW: {
     httpStatus: 400,
     message_sv: 'Lönekörningen måste vara i status review för godkännande.',

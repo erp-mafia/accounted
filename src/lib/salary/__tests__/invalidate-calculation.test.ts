@@ -133,6 +133,7 @@ const DOORS: Door[] = [
   ['updateEmployee, F-skatt', (db) => updateEmployee(db.supabase, { companyId: C, employeeId: 'anna', patch: { f_skatt_status: 'f_skatt' } }), annaOnly],
   ['updateEmployee, the vacation rule', (db) => updateEmployee(db.supabase, { companyId: C, employeeId: 'anna', patch: { vacation_rule: 'sammaloneregeln' } }), annaOnly],
   ['updateEmployee, the salary', (db) => updateEmployee(db.supabase, { companyId: C, employeeId: 'anna', patch: { monthly_salary: 41000 } }), annaOnly],
+  ['updateEmployee, the regional support tick', (db) => updateEmployee(db.supabase, { companyId: C, employeeId: 'anna', patch: { regional_support: false } }), annaOnly],
   ['setOpeningBalancesBulk', (db) => setOpeningBalancesBulk(db.supabase, { companyId: C, userId: 'u', items: [{ employee_id: 'anna', cutover_date: '2026-01-01', ytd_gross: 0, ytd_tax: 0, ytd_net: 0, vacation_paid_days_remaining: 0, vacation_days_taken_this_year: 0, vacation_saved_days_by_year: {}, opening_semester_liability: 0, opening_semester_liability_avgifter: 0, karens_periods_adjustment: 2 }] }), annaOnly],
   ['createShiftPremiumRule', (db) => createShiftPremiumRule(db.supabase, { companyId: C, userId: 'u', input: RULE_INPUT as never }), everyone],
   ['updateShiftPremiumRule', (db) => updateShiftPremiumRule(db.supabase, { companyId: C, ruleId: 'rule-1', input: { name: 'OB natt' } as never }), everyone],
@@ -206,6 +207,74 @@ describe('the line door, end to end', () => {
     )
     expect(booked.salaryLines.find((l) => l.account_number === '7210')?.debit_amount).toBe(50000)
   })
+})
+
+describe('a write that lands while the run is being calculated', () => {
+  beforeEach(() => {
+    clearTaxTableCache()
+    vi.stubGlobal('fetch', vi.fn(skatteverketFetch))
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  /**
+   * A calculation of the draft with another session's whole write landing
+   * just before the calculation's statement number `at` (1 is its first).
+   */
+  async function racedCalculation(write: Door[1], at: (statement: { op: string }, index: number) => boolean) {
+    let statements = 0
+    let landed: Promise<{ ok: boolean }> | null = null
+    const db: Db = createPayrollFakeDb(seed(), {
+      beforeStatement: (statement) => {
+        if (landed) return
+        statements += 1
+        if (!at(statement, statements)) return
+        landed = Promise.resolve(write(db))
+        return landed.then(() => undefined)
+      },
+    })
+    const result = await calculateIn(db)()
+    // A write placed past the calculation's last statement lands after it.
+    landed ??= Promise.resolve(write(db))
+    return { db, result, written: await landed, statements }
+  }
+
+  const beforeTheFirstWrite = ({ op }: { op: string }) => op !== 'select'
+
+  it('an unraced calculation of the draft is current', async () => {
+    const db = fresh()
+    expect(await calculateIn(db)()).toMatchObject({ ok: true })
+    expect(stateOf(db, RUN)).toBe('current')
+  })
+
+  it.each(DOORS)('%s: after every read, before the first write, the calculation is refused and the run stays stale', async (_name, write, expected) => {
+    const { db, result, written } = await racedCalculation(write, beforeTheFirstWrite)
+
+    expect(written).toMatchObject({ ok: true })
+    expect(result).toEqual({ ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' })
+    expect(stateOf(db, RUN)).toBe('stale')
+    expect(staleEmployees(db, RUN)).toEqual(expected)
+
+    // Beräkna om: calculated again, the run reads the write and is current.
+    expect(await calculateIn(db)()).toMatchObject({ ok: true })
+    expect(stateOf(db, RUN)).toBe('current')
+  })
+
+  // Whichever statement of the calculation the write lands before, the run
+  // never reads current over it: the calculation is refused, or the write's
+  // clear comes after the save.
+  it.each(DOORS.filter(([name]) => ['updateEmployee, the tax table', 'updateDraftSalaryRun', 'createPayslipLine'].includes(name)))(
+    '%s: landing at any point after the first read leaves the run stale',
+    async (_name, write) => {
+      const { statements } = await racedCalculation(write, () => false)
+      expect(statements).toBeGreaterThan(10)
+      for (let at = 2; at <= statements; at += 1) {
+        const { db, written } = await racedCalculation(write, (_statement, index) => index === at)
+        expect(written, `landing before statement ${at}`).toMatchObject({ ok: true })
+        expect(stateOf(db, RUN), `landing before statement ${at}`).toBe('stale')
+      }
+    },
+    30_000,
+  )
 })
 
 describe('what does not touch the calculation', () => {

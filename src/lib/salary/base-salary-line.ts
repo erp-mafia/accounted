@@ -44,17 +44,42 @@ export function runMonthlySalaryFor(employee: { salary_type: string; monthly_sal
  */
 export async function refreshRunEmployeeSalaryType(
   supabase: SupabaseClient,
-  args: {
-    companyId: string
-    salaryRunEmployeeId: string
-    salaryType: string
+  args: SwapBaseSalaryLineArgs & {
     /** The row's monthly salary under the new pay type (runMonthlySalaryFor). */
     monthlySalary: number
-    /** Initial figures for the new display line. */
-    amount: number
-    quantity: number | null
-    unitPrice: number | null
   },
+): Promise<{ error: { message: string; code?: string } | null }> {
+  const swapped = await swapBaseSalaryLine(supabase, args)
+  if (swapped.error) return swapped
+
+  const { error: snapError } = await supabase
+    .from('salary_run_employees')
+    .update({ salary_type: args.salaryType, monthly_salary: args.monthlySalary })
+    .eq('id', args.salaryRunEmployeeId)
+    .eq('company_id', args.companyId)
+  return { error: snapError }
+}
+
+interface SwapBaseSalaryLineArgs {
+  companyId: string
+  salaryRunEmployeeId: string
+  salaryType: string
+  /** Initial figures for the new display line. */
+  amount: number
+  quantity: number | null
+  unitPrice: number | null
+}
+
+/**
+ * The line half of refreshRunEmployeeSalaryType: the Grundlön/Timlön display
+ * line swapped to the new pay type, the snapshot left to the caller. The
+ * calculation writes the snapshot itself, in the one write that holds to the
+ * row as the calculation read it (run-calculation.ts, step 9e): a write of
+ * its own before that would move the row and refuse its own save.
+ */
+export async function swapBaseSalaryLine(
+  supabase: SupabaseClient,
+  args: SwapBaseSalaryLineArgs,
 ): Promise<{ error: { message: string; code?: string } | null }> {
   const lineType = baseSalaryLineType(args.salaryType)
 
@@ -89,12 +114,5 @@ export async function refreshRunEmployeeSalaryType(
     .eq('salary_run_employee_id', args.salaryRunEmployeeId)
     .eq('company_id', args.companyId)
     .in('item_type', BASE_LINE_TYPES.filter((t) => t !== lineType))
-  if (delError) return { error: delError }
-
-  const { error: snapError } = await supabase
-    .from('salary_run_employees')
-    .update({ salary_type: args.salaryType, monthly_salary: args.monthlySalary })
-    .eq('id', args.salaryRunEmployeeId)
-    .eq('company_id', args.companyId)
-  return { error: snapError }
+  return { error: delError }
 }

@@ -789,6 +789,8 @@ function render(db: ReturnType<typeof createPayrollFakeDb>, result: RunSalaryCal
   out.push('# salary_run_employees')
   for (const row of db.rows('salary_run_employees').sort(byId)) {
     const { calculation_breakdown: breakdown, ...rest } = row
+    // The fake database's clock, not a figure.
+    delete rest.updated_at
     out.push(canonical(rest))
     for (const step of ((breakdown as { steps?: unknown[] } | null)?.steps ?? [])) out.push(`  ${canonical(step)}`)
   }

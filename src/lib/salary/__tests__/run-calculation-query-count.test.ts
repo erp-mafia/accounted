@@ -15,7 +15,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLogger } from '@/lib/logger'
 import { clearTaxTableCache } from '../tax-tables'
+import { runCalculationState } from '../calculation-state'
 import { runSalaryCalculation } from '../run-calculation'
+import { setRunEmployeeSalary } from '../run-employees'
 import { createPayrollFakeDb, type PayrollFakeDbOptions, type Row } from './payroll-fake-db'
 import {
   absence,
@@ -180,38 +182,66 @@ describe('runSalaryCalculation statements', () => {
     expect(large.db.queries.filter((q) => q.table === 'salary_line_items' && q.op === 'insert')).toHaveLength(1)
   })
 
-  it("keeps an edit of this month's salary made while the run was calculated", async () => {
-    const control = await calculate(roster(3))
-    clearTaxTableCache()
+  it("keeps an edit of this month's salary made while the run was calculated, and refuses the calculation that missed it", async () => {
     const rowId = `sre-${RUN}-emp-000`
+    // The same run with 45 000 set before the calculation: what the edited
+    // run must come to.
+    const seededEdit = roster(3)
+    seededEdit.salary_run_employees = seededEdit.salary_run_employees.map((row) =>
+      row.id === rowId ? { ...row, monthly_salary: 45000 } : row,
+    )
+    const control = await calculate(seededEdit)
+    clearTaxTableCache()
+
     let edited = false
     const db = createPayrollFakeDb(roster(3), {
-      // After every read, before the first write: another session edits
-      // this month's salary on the draft.
-      beforeStatement: ({ op }) => {
+      // After every read, before the first write: another session sets this
+      // month's salary on the draft, through the door that clears the
+      // calculation before it writes.
+      beforeStatement: async ({ op }) => {
         if (edited || op === 'select') return
         edited = true
-        db.edit('salary_run_employees', rowId, { monthly_salary: 45000 })
+        const saved = await setRunEmployeeSalary(db.supabase, {
+          companyId: COMPANY,
+          salaryRunId: RUN,
+          employeeId: 'emp-000',
+          monthlySalary: 45000,
+        })
+        expect(saved).toMatchObject({ ok: true })
       },
     })
-    const result = await runSalaryCalculation({
-      supabase: db.supabase,
-      companyId: COMPANY,
-      salaryRunId: RUN,
-      log: createLogger('test/run-calculation-query-count'),
-      requestId: 'req_count',
-    })
+    const calculateRun = () =>
+      runSalaryCalculation({
+        supabase: db.supabase,
+        companyId: COMPANY,
+        salaryRunId: RUN,
+        log: createLogger('test/run-calculation-query-count'),
+        requestId: 'req_count',
+      })
+    const row = () => db.rows('salary_run_employees').find((r) => r.id === rowId)!
+    const state = () => runCalculationState(db.rows('salary_runs')[0] as never, db.rows('salary_run_employees') as never)
 
-    expect(result.ok).toBe(true)
+    const result = await calculateRun()
+
     expect(edited).toBe(true)
-    const row = db.rows('salary_run_employees').find((r) => r.id === rowId)!
+    // Figures from 30 000 are not saved as the run's: the run stays stale,
+    // so review, approval and booking refuse it until it is calculated again.
+    expect(result).toEqual({ ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' })
+    expect(row().monthly_salary).toBe(45000)
+    expect(row().calculation_breakdown).toBeNull()
+    expect(state()).not.toBe('current')
+
+    expect(await calculateRun()).toMatchObject({ ok: true })
+    expect(state()).toBe('current')
     const controlRow = control.db.rows('salary_run_employees').find((r) => r.id === rowId)!
-    // The edit survives; every computed column is the calculation's.
-    expect(row.monthly_salary).toBe(45000)
-    expect(controlRow.monthly_salary).toBe(30000)
-    expect({ ...row, monthly_salary: null }).toEqual({ ...controlRow, monthly_salary: null })
-    expect(row.calculation_breakdown).not.toBeNull()
-    expect(row.gross_salary).toBeGreaterThan(0)
+    const figures = ({ gross_salary, tax_withheld, net_salary, avgifter_amount, calculation_breakdown }: Row) => ({
+      gross_salary,
+      tax_withheld,
+      net_salary,
+      avgifter_amount,
+      calculation_breakdown,
+    })
+    expect(figures(row())).toEqual(figures(controlRow))
   })
 
   it('fetches each tax table once, whatever the number of columns used', async () => {

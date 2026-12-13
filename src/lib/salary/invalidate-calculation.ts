@@ -15,6 +15,12 @@
  * order can leave a changed input under a run that still reads current, and a
  * retried insert would add its line twice.
  *
+ * A calculation already under way when the clear lands does not write its
+ * breakdown back: the clear's update moves the row's updated_at (the
+ * sre_updated_at trigger), and the calculation saves a row only while its
+ * updated_at is still the one it read before any input (run-calculation.ts,
+ * step 9e). It is refused instead, and the run stays stale.
+ *
  * Only a run before approval is touched (PRE_APPROVAL_STATUSES). A review row
  * cleared here reads stale and "Beräkna om" takes it back through draft; an
  * approved or booked run keeps what it was calculated with.
