@@ -7,6 +7,7 @@ import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { syncMappedAccounts } from '@/lib/import/account-sync'
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
 import { ledgersWithPostedLines, pickKeeper, type TwinCandidate } from '@/lib/cash-accounts/twins'
+import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import {
   bankLedgerName,
   defaultLedgerForCurrency,
@@ -952,15 +953,22 @@ export async function resolvePsd2LedgerAccount(
       // (company_id, ledger_account) UNIQUE constraint.
       const matches = ((data ?? []) as Array<TwinCandidate & Pick<CashAccount, 'iban' | 'currency'>>)
         .filter(row => physicalAccountKey(row) === wanted && !exclude.has(row.ledger_account))
-      let match: TwinCandidate | null = matches[0] ?? null
-      if (matches.length > 1) {
+      // A company card that carries the IBAN is the account (a card the bank
+      // connection reads, lib/cash-accounts/ledger-change.ts): a renewal or a
+      // reconnect keeps it a card, whatever history a bank row left with the
+      // same IBAN holds. The database holds a member to the same rule
+      // (promote_psd2_cash_account).
+      const cards = matches.filter(row => isCardLedgerAccount(row.ledger_account))
+      const candidates = cards.length > 0 ? cards : matches
+      let match: TwinCandidate | null = candidates[0] ?? null
+      if (candidates.length > 1) {
         // Twin rows left by a broken reconnect: land on the row with the
         // bookkeeping history instead of whichever PostgREST returned first.
         // A group already split across two posted ledgers has no keeper; rank
         // it by primary, then oldest, so the choice is at least stable.
         let posted = new Set<string>()
         try {
-          posted = await ledgersWithPostedLines(supabase, companyId, matches.map(r => r.ledger_account))
+          posted = await ledgersWithPostedLines(supabase, companyId, candidates.map(r => r.ledger_account))
         } catch (postedError) {
           if (input.prepareOnly) throw postedError
           log.warn('resolvePsd2LedgerAccount posted-lines lookup failed', {
@@ -968,7 +976,7 @@ export async function resolvePsd2LedgerAccount(
             error: postedError instanceof Error ? postedError.message : String(postedError),
           })
         }
-        match = pickKeeper(matches, posted) ?? pickKeeper(matches, new Set())
+        match = pickKeeper(candidates, posted) ?? pickKeeper(candidates, new Set())
       }
       if (match) {
         return {

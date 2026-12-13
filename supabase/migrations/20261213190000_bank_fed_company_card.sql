@@ -39,25 +39,31 @@
 --     admin only (cash_accounts_card_admin_only below): an end-user session
 --     that is not owner or admin is refused, failing closed. A row that
 --     already is this account passes: one this connection holds (a renewal
---     clears its uid first) or one with the account's IBAN (a renewal on a
---     new connection), so a member's renewal still carries a card over.
---     Everything else is the definition of 20261102173000, unchanged.
+--     clears its uid first) or one with the account's IBAN (a renewal or a
+--     reconnect on a new connection), so a member's renewal still carries a
+--     card over. And an account no row of this connection holds, whose IBAN
+--     and currency a card carries, is that card: such a session binds it to
+--     that card only, never to another row or a new one. Everything else is
+--     the definition of 20261102173000, unchanged.
 --
 --   cash_accounts_card_admin_only (new trigger)
 --     Only an owner or admin decides that a synced account is a company card
 --     and which liability account a synced card books on, as ledger-change.ts
 --     does in the application. cash_accounts is member-writable and
 --     save_bank_account_selection admits a member, so the database refuses
---     an end-user session that is not owner or admin when a row changes
---     kind, when a card row with a bank connection changes ledger account,
---     when a card row no connection holds is bound to one, or when a card
---     row is inserted with a bank connection. The service role and
---     migrations (auth.uid() IS NULL) pass, as for
+--     an end-user session that is not owner or admin that
+--       * changes a row's kind;
+--       * inserts or deletes a card with a bank connection or an IBAN;
+--       * changes a card's IBAN (the account the card is);
+--       * moves a card a connection reads to another liability account;
+--       * binds a card to a connection and account the connection does not
+--         list with the card's own IBAN and currency.
+--     The service role and migrations (auth.uid() IS NULL) pass, as for
 --     cash_accounts_payee_admin_only. A member's re-save that leaves a card
---     on its ledger, and a renewal that carries a bound card to the new
---     connection, still work; binding a card a disconnect released is owner
---     or admin again. A card added by hand (no connection) keeps the rules it
---     had otherwise.
+--     where it is, a renewal that carries it to the new connection, and a
+--     reconnect that binds a card a disconnect released, all by the card's
+--     IBAN, still work. A card added by hand (no connection, no IBAN) keeps
+--     the rules it had.
 --
 -- The chart rows a card ledger needs are added by the application before the
 -- save (lib/cash-accounts/ledger-change.ts), as when a card is created; the
@@ -69,15 +75,36 @@
 --
 -- pg-test: tests/pg/bank-fed-company-card.pg.test.ts
 
-ALTER TABLE public.cash_accounts DROP CONSTRAINT cash_accounts_card_shape;
-ALTER TABLE public.cash_accounts ADD CONSTRAINT cash_accounts_card_shape CHECK (
-  CASE WHEN kind = 'card' THEN
-         ledger_account ~ '^(248[0-9]|289[0469])$'
-     AND NOT invoice_payee
-     AND NOT is_primary
-  ELSE ledger_account !~ '^2' AND card_issuer IS NULL AND card_last4 IS NULL
-  END
-);
+-- The table lock first, waiting at most 500 ms a try, as 20261211063030
+-- takes it, so the swap never queues the bank pages behind a long
+-- transaction. The CHECK is wider than the one it replaces, so every row
+-- passes it.
+DO $$
+BEGIN
+  PERFORM set_config('lock_timeout', '500ms', true);
+  FOR attempt IN 1..20 LOOP
+    BEGIN
+      LOCK TABLE public.cash_accounts IN ACCESS EXCLUSIVE MODE;
+      EXIT;
+    EXCEPTION WHEN lock_not_available THEN
+      IF attempt = 20 THEN
+        RAISE;
+      END IF;
+      PERFORM pg_sleep(1);
+    END;
+  END LOOP;
+
+  ALTER TABLE public.cash_accounts DROP CONSTRAINT cash_accounts_card_shape;
+  ALTER TABLE public.cash_accounts ADD CONSTRAINT cash_accounts_card_shape CHECK (
+    CASE WHEN kind = 'card' THEN
+           ledger_account ~ '^(248[0-9]|289[0469])$'
+       AND NOT invoice_payee
+       AND NOT is_primary
+    ELSE ledger_account !~ '^2' AND card_issuer IS NULL AND card_last4 IS NULL
+    END
+  );
+END;
+$$;
 
 COMMENT ON COLUMN public.cash_accounts.kind IS
   'bank: a bank, till or payment-provider clearing account (told apart by ledger range). card: a company card whose rows book against a liability account (2480-2489, 2890, 2894, 2896, 2899), from statement files or from a bank connection.';
@@ -561,6 +588,19 @@ BEGIN
   IF v_reuse IS NOT NULL AND v_holder.id IS DISTINCT FROM v_reuse THEN
     RAISE EXCEPTION 'CASH_ACCOUNT_KEEPER_CHANGED' USING ERRCODE = 'PT409';
   END IF;
+  -- An account no row of this connection holds, whose IBAN and currency a
+  -- card carries, is that card: an end-user session that is not owner or
+  -- admin binds it to that card only, never to another row or a new one
+  -- (cash_accounts_card_admin_only, 20261213190000).
+  IF v_own.id IS NULL AND v_iban IS NOT NULL
+    AND EXISTS (SELECT 1 FROM public.cash_accounts c
+      WHERE c.company_id = p_company_id AND c.kind = 'card' AND upper(c.currency) = v_currency
+        AND public.normalize_iban(c.iban) = v_iban AND c.id IS DISTINCT FROM v_holder.id)
+    AND auth.uid() IS NOT NULL AND NOT public.user_is_company_admin(p_company_id)
+  THEN
+    RAISE EXCEPTION 'CASH_ACCOUNT_CARD_ADMIN_ONLY' USING ERRCODE = '42501',
+      HINT = 'Only an owner or admin makes an account a company card, moves or rebinds a card the bank connection reads, or makes it a bank account again.';
+  END IF;
   IF v_holder.id IS NOT NULL THEN
     v_row_iban := public.normalize_iban(v_holder.iban);
     IF v_holder.currency <> v_currency OR (v_row_iban IS NOT NULL AND v_row_iban IS DISTINCT FROM v_iban) THEN
@@ -586,7 +626,7 @@ BEGIN
       AND auth.uid() IS NOT NULL AND NOT public.user_is_company_admin(p_company_id)
     THEN
       RAISE EXCEPTION 'CASH_ACCOUNT_CARD_ADMIN_ONLY' USING ERRCODE = '42501',
-        HINT = 'Only an owner or admin makes an account a company card, moves a card the bank connection reads, or makes it a bank account again.';
+        HINT = 'Only an owner or admin makes an account a company card, moves or rebinds a card the bank connection reads, or makes it a bank account again.';
     END IF;
     v_target := v_holder.id;
   ELSIF v_own.id IS NOT NULL THEN
@@ -743,21 +783,45 @@ RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = ''
 AS $$
+DECLARE
+  v_company uuid;
+  v_decides boolean;
 BEGIN
-  -- In parentheses: PL/pgSQL ends an IF condition at its first THEN, the
-  -- CASE's own included.
-  IF (CASE WHEN TG_OP = 'INSERT' THEN NEW.kind = 'card' AND NEW.bank_connection_id IS NOT NULL
-      ELSE NEW.kind IS DISTINCT FROM OLD.kind
-        OR (NEW.kind = 'card' AND NEW.bank_connection_id IS NOT NULL AND OLD.bank_connection_id IS NULL)
-        OR (NEW.kind = 'card' AND NEW.ledger_account IS DISTINCT FROM OLD.ledger_account
+  IF TG_OP = 'DELETE' THEN
+    v_company := OLD.company_id;
+    v_decides := OLD.kind = 'card'
+      AND (OLD.bank_connection_id IS NOT NULL OR public.normalize_iban(OLD.iban) IS NOT NULL);
+  ELSIF TG_OP = 'INSERT' THEN
+    v_company := NEW.company_id;
+    v_decides := NEW.kind = 'card'
+      AND (NEW.bank_connection_id IS NOT NULL OR public.normalize_iban(NEW.iban) IS NOT NULL);
+  ELSE
+    v_company := NEW.company_id;
+    v_decides := NEW.kind IS DISTINCT FROM OLD.kind
+      OR (NEW.kind = 'card' AND (
+        -- The account the card is.
+        public.normalize_iban(NEW.iban) IS DISTINCT FROM public.normalize_iban(OLD.iban)
+        -- The liability account a card a connection reads books on.
+        OR (NEW.ledger_account IS DISTINCT FROM OLD.ledger_account
           AND (NEW.bank_connection_id IS NOT NULL OR OLD.bank_connection_id IS NOT NULL))
-    END) THEN
-    IF auth.uid() IS NOT NULL THEN
-      IF NOT public.user_is_company_admin(NEW.company_id) THEN
-        RAISE EXCEPTION 'CASH_ACCOUNT_CARD_ADMIN_ONLY' USING ERRCODE = '42501',
-          HINT = 'Only an owner or admin makes an account a company card, moves a card the bank connection reads, or makes it a bank account again.';
-      END IF;
-    END IF;
+        -- A new binding, unless the connection lists the card's own account
+        -- there: its IBAN and currency under that uid.
+        OR (NEW.bank_connection_id IS NOT NULL
+          AND (NEW.bank_connection_id IS DISTINCT FROM OLD.bank_connection_id
+            OR (NEW.external_uid IS NOT NULL AND NEW.external_uid IS DISTINCT FROM OLD.external_uid))
+          AND NOT EXISTS (
+            SELECT 1 FROM public.bank_connections b,
+              jsonb_array_elements(CASE WHEN jsonb_typeof(b.accounts_data) = 'array' THEN b.accounts_data ELSE '[]'::jsonb END) a
+            WHERE b.company_id = NEW.company_id AND b.id = NEW.bank_connection_id
+              AND a->>'uid' = NEW.external_uid AND upper(a->>'currency') = upper(NEW.currency)
+              AND public.normalize_iban(a->>'iban') = public.normalize_iban(NEW.iban)))));
+  END IF;
+  IF v_decides AND auth.uid() IS NOT NULL AND NOT public.user_is_company_admin(v_company) THEN
+    RAISE EXCEPTION 'CASH_ACCOUNT_CARD_ADMIN_ONLY' USING ERRCODE = '42501',
+      HINT = 'Only an owner or admin makes an account a company card, moves or rebinds a card the bank connection reads, or makes it a bank account again.';
+  END IF;
+  IF TG_OP = 'DELETE' THEN
+    RETURN OLD;
   END IF;
   RETURN NEW;
 END;
@@ -766,5 +830,6 @@ $$;
 REVOKE EXECUTE ON FUNCTION public.cash_accounts_card_admin_only() FROM PUBLIC, anon, authenticated;
 
 CREATE TRIGGER cash_accounts_card_admin_only
-  BEFORE INSERT OR UPDATE OF kind, ledger_account, bank_connection_id ON public.cash_accounts
+  BEFORE INSERT OR DELETE OR UPDATE OF kind, ledger_account, bank_connection_id, external_uid, iban
+  ON public.cash_accounts
   FOR EACH ROW EXECUTE FUNCTION public.cash_accounts_card_admin_only();

@@ -1402,6 +1402,31 @@ describe('PATCH /accounts (enable-banking)', () => {
       })
     })
 
+    it('keeps an account a card when a new uid reads it and a bank row with the same IBAN is left too', async () => {
+      const IBAN = 'SE0000000000000000000082'
+      const stub: SupabaseStub = {
+        authUser: { id: 'user-1' },
+        chartAccountNumbers: ['1935', '2899'],
+        cashAccountRows: [
+          { id: 'cash-bank', external_uid: null, bank_connection_id: null, ledger_account: '1935', iban: IBAN, currency: 'SEK' },
+          { id: 'cash-card', external_uid: 'acc-old', bank_connection_id: 'conn-1', ledger_account: '2899', iban: IBAN, currency: 'SEK' },
+        ],
+        connectionRow: {
+          id: 'conn-1',
+          status: 'active',
+          accounts_data: [{ uid: 'acc-new', currency: 'SEK', enabled: true, iban: IBAN }],
+        },
+      }
+      const res = await accountsRoute.handler(
+        makeRequest({ connection_id: 'conn-1', enabled_uids: ['acc-new'], account_mappings: [{ uid: 'acc-new', ledger_account: '1935' }] }),
+        makeContext(buildSupabase(stub))
+      )
+
+      expect(res.status).toBe(400)
+      expect((await res.json()).error).toBe('Kontot bokförs som företagskort på 2899 och byter inte bokföringskonto här.')
+      expect(stub.selectionCalls).toBeUndefined()
+    })
+
     it('never turns a company card back into a bank account in the picker', async () => {
       const stub: SupabaseStub = {
         authUser: { id: 'user-1' },

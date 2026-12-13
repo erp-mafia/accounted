@@ -1444,7 +1444,10 @@ export const enableBankingExtension: Extension = {
           const physical = physicalAccountKey(a)
           const matches = physical ? cashRows.filter(r => physicalAccountKey(r) === physical) : []
           for (const match of matches) ownIbanRowIds.add(match.id)
-          const row = matches.find(r => r.ledger_account === a.ledger_account) ?? matches[0]
+          // A company card with the account's IBAN is the account, as the
+          // resolver and the database hold it (promote_psd2_cash_account).
+          const row = matches.find(r => r.ledger_account === a.ledger_account)
+            ?? matches.find(r => isCardLedgerAccount(r.ledger_account)) ?? matches[0]
           if (row) reuseRowByUid.set(a.uid, row)
         }
         const existingLedgerByUid = new Map(
@@ -1453,10 +1456,18 @@ export const enableBankingExtension: Extension = {
             .map(r => [r.external_uid as string, r.ledger_account])
         )
         // What an account books on now: the row this connection binds it to,
-        // else (new uids after a re-authorization, a fresh connect) the row
-        // its IBAN matches. A row left with the same IBAN never speaks for a
-        // bound account.
-        const currentLedgerOf = (uid: string) => existingLedgerByUid.get(uid) ?? reuseRowByUid.get(uid)?.ledger_account ?? null
+        // else (new uids after a re-authorization, a fresh connect) a company
+        // card with its IBAN, else the row its IBAN matches. A row left with
+        // the same IBAN never speaks for a bound account.
+        const cardWithIbanOf = (uid: string) => {
+          const account = updatedAccounts.find(a => a.uid === uid)
+          const physical = account ? physicalAccountKey(account) : null
+          return physical
+            ? cashRows.find(r => physicalAccountKey(r) === physical && isCardLedgerAccount(r.ledger_account))?.ledger_account ?? null
+            : null
+        }
+        const currentLedgerOf = (uid: string) =>
+          existingLedgerByUid.get(uid) ?? cardWithIbanOf(uid) ?? reuseRowByUid.get(uid)?.ledger_account ?? null
         // A card's liability account only for the account already on it: the
         // picker never makes a card (only the ledger change does).
         const newCardLedger = mappings.find(m => isCardLedgerAccount(m.ledger_account) && currentLedgerOf(m.uid) !== m.ledger_account)
