@@ -47,6 +47,7 @@ vi.mock('@/lib/auth/resource-psu', () => ({
 }))
 
 import { createTableMockSupabase, type TableMockResult } from '@/tests/helpers'
+import { connectionRows } from './connection-rows'
 import { BankFeedRefusedError, ConsentOverError, ProviderUnavailableError, type BankFeedConnect } from '../connect'
 import {
   INITIAL_SYNC_ANSWER_MS,
@@ -56,6 +57,7 @@ import {
   getBankFeedBankDetails,
   listBankFeedBanks,
   pollBankFeedConsent,
+  prepareConsentEnds,
   restartBankFeedConsent,
   selectBankFeedAccounts,
   startBankFeedConsent,
@@ -114,6 +116,20 @@ function row(overrides: Record<string, unknown> = {}) {
 }
 
 const orgAnswers = () => ({ company_settings: [{ data: { org_number: '559538-6219' }, error: null }] })
+
+/** A write onto the attempt that found its row (writeAttempt answers with the rows it wrote); as a queue's last answer, every later one. */
+const WRITTEN = { data: [{ id: CONNECTION }], error: null }
+
+/** The revocation claim is granted for every consent, except the ones some connection still holds. */
+const claims = (held: string[] = []) =>
+  mocks.serviceRpc.mockImplementation(async (name: string, args?: { p_session_id?: string }) => {
+    if (name !== 'claim_bank_session_revocation') return { data: true, error: null }
+    return { data: held.includes(args?.p_session_id ?? '') ? { claimed: false, reason: 'shared' } : { claimed: true, token: 'claim-1' }, error: null }
+  })
+
+/** What Connect was asked to end, in the order asked. */
+const endsAsked = (connect: BankFeedConnect) =>
+  (connect.revokeConsent as ReturnType<typeof vi.fn>).mock.calls.map(([companyId, input]) => ({ companyId: companyId as string, ...(input as { consentId: string; party: Record<string, unknown> }) }))
 
 beforeEach(() => {
   // The app origin these tests sign from is the canonical one: returns go to it directly (a brand host's would go through the hop).
@@ -229,12 +245,12 @@ describe('startBankFeedConsent', () => {
   describe('when Connect refuses a new consent over the company\'s one bank connection (crm#1363)', () => {
     const quota = () => new BankFeedRefusedError('Bank connection quota reached for this company', { code: 'CONNECTOR_QUOTA_EXCEEDED', status: 403 })
     const created = { consentId: 'consent-1', consentStatus: 'received', validUntil: '2027-04-10' }
-    const claims = () =>
-      mocks.serviceRpc.mockImplementation(async (name: string) =>
-        name === 'claim_bank_session_revocation' ? { data: { claimed: true, token: 'claim-1' }, error: null } : { data: true, error: null })
     const order = (fn: unknown, call = 0) => (fn as ReturnType<typeof vi.fn>).mock.invocationCallOrder[call]
 
-    it('a renewal ends the consent it replaces and asks once more', async () => {
+    // Connect does not count the consent a new one names as replaced, so
+    // ending it frees no place: the company would lose the feed it still
+    // reads with, and the new consent be refused all the same.
+    it('a renewal keeps the consent it replaces: with no removed connection\'s consent to end, the refusal stands', async () => {
       const OLD = '7a6c1a2b-9c0d-4e8f-8a1b-2c3d4e5f6a7b'
       const connect = fakeConnect({ createConsent: vi.fn().mockRejectedValueOnce(quota()).mockResolvedValueOnce(created) })
       mocks.door.mockResolvedValue({ ok: true, connect })
@@ -245,21 +261,13 @@ describe('startBankFeedConsent', () => {
           { data: { id: OLD, status: 'error', aggregator: 'open_payments', bic: 'SWEDSESS', affiliated_aspsp_id: null, bank_name: 'Swedbank', psu_type: 'business', session_id: 'consent-0' }, error: null },
           { data: [], error: null },
           { data: [], error: null },
-          { data: row({ authorization_id: null }), error: null },
-          { data: null, error: null },
         ],
       })
       const result = await startBankFeedConsent({ ...ctx, supabase }, { bic: 'SWEDSESS', method: 'qr', signer, replaceConnectionId: OLD, now: NOW })
-      expect(result).toMatchObject({ ok: true, data: { connection_id: CONNECTION, attempt: { state: 'pending' } } })
-      expect(connect.revokeConsent).toHaveBeenCalledWith('co-1', expect.objectContaining({ consentId: 'consent-0' }))
-      expect(connect.createConsent).toHaveBeenCalledTimes(2)
-      expect(order(connect.revokeConsent)).toBeLessThan(order(connect.createConsent, 1))
-      // A Connect without replacements refused the named one; the second ask
-      // names nothing, since the consent it replaced has just been ended.
-      const asks = (connect.createConsent as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[1] as Record<string, unknown>)
-      expect(asks[0]).toMatchObject({ replacesConsentId: 'consent-0' })
-      expect(asks[1]).not.toHaveProperty('replacesConsentId')
-      expect(asks[1]).not.toHaveProperty('replacedPersonalNumber')
+      expect(result).toEqual({ ok: false, code: 'BANK_CONNECTION_IN_PROGRESS' })
+      expect(connect.revokeConsent).not.toHaveBeenCalled()
+      expect(connect.createConsent).toHaveBeenCalledTimes(1)
+      expect(connect.createConsent).toHaveBeenCalledWith('co-1', expect.objectContaining({ replacesConsentId: 'consent-0' }))
     })
 
     it('ends the consent of a removed connection the bank did not end at the time, clears it from the row, and asks once more', async () => {
@@ -286,6 +294,46 @@ describe('startBankFeedConsent', () => {
       expect(payload('bank_connections', 'update')[0]).toEqual({ consent_attempt: { selection: { listing_only: false } } })
       expect(connect.createConsent).toHaveBeenCalledTimes(2)
       expect(order(connect.revokeConsent)).toBeLessThan(order(connect.createConsent, 1))
+    })
+
+    it('ends every consent a removed connection still names: one removed during Svea\'s second signing names two', async () => {
+      claims()
+      const connect = fakeConnect({ createConsent: vi.fn().mockRejectedValueOnce(quota()).mockResolvedValueOnce(created) })
+      mocks.door.mockResolvedValue({ ok: true, connect })
+      const removed = row({ id: EB_ROW, status: 'revoked', session_id: null, consent_attempt: { method: 'qr', listing_consent_id: 'consent-listing', unended_consent_id: 'consent-second' } })
+      const { supabase, payload, calls } = stub({
+        ...orgAnswers(),
+        companies: [{ data: { entity_type: 'aktiebolag' }, error: null }],
+        bank_connections: [
+          { data: [], error: null },
+          { data: [removed], error: null },
+          { data: null, error: null },
+          { data: row({ authorization_id: null }), error: null },
+          { data: null, error: null },
+        ],
+      })
+      expect(await startBankFeedConsent({ ...ctx, supabase }, { bic: 'SWEDSESS', method: 'qr', signer, replaceConnectionId: null, now: NOW })).toMatchObject({ ok: true })
+      expect(calls).toContainEqual({ table: 'bank_connections', method: 'or', args: ['consent_attempt->>listing_consent_id.not.is.null,consent_attempt->>unended_consent_id.not.is.null'] })
+      expect((connect.revokeConsent as ReturnType<typeof vi.fn>).mock.calls.map(([, input]) => (input as { consentId: string }).consentId).sort()).toEqual(['consent-listing', 'consent-second'])
+      expect(payload('bank_connections', 'update')[0]).toEqual({ consent_attempt: { method: 'qr' } })
+      expect(connect.createConsent).toHaveBeenCalledTimes(2)
+    })
+
+    it('a renewal has the removed connections\' consents ended first: the one it replaces is then still live, and named again', async () => {
+      claims()
+      const OLD = '7a6c1a2b-9c0d-4e8f-8a1b-2c3d4e5f6a7b'
+      const connect = fakeConnect({ createConsent: vi.fn().mockRejectedValueOnce(quota()).mockResolvedValueOnce(created) })
+      mocks.door.mockResolvedValue({ ok: true, connect })
+      const rows = [
+        row({ id: OLD, status: 'active', session_id: 'consent-0', consent_attempt: null }),
+        row({ id: EB_ROW, status: 'revoked', session_id: null, consent_attempt: { unended_consent_id: 'consent-gone' } }),
+      ]
+      const { supabase } = stub({ ...orgAnswers(), companies: [{ data: { entity_type: 'aktiebolag' }, error: null }], bank_connections: [connectionRows(rows)] })
+      expect(await startBankFeedConsent({ ...ctx, supabase }, { bic: 'SWEDSESS', method: 'qr', signer, replaceConnectionId: OLD, now: NOW })).toMatchObject({ ok: true })
+      expect(endsAsked(connect).map((end) => end.consentId)).toEqual(['consent-gone'])
+      expect((connect.createConsent as ReturnType<typeof vi.fn>).mock.calls.map(([, input]) => (input as { replacesConsentId?: string }).replacesConsentId)).toEqual(['consent-0', 'consent-0'])
+      expect(rows[0]).toMatchObject({ status: 'active', session_id: 'consent-0' })
+      expect(rows[1].consent_attempt).toEqual({})
     })
 
     it('keeps the refusal and the unended consent on the row when the bank still does not end it', async () => {
@@ -316,13 +364,14 @@ describe('startBankFeedConsent', () => {
         bank_connections: [{ data: [], error: null }],
       })
       expect(await startBankFeedConsent({ ...ctx, supabase }, { bic: 'SWEDSESS', method: 'qr', signer, replaceConnectionId: null, now: NOW })).toMatchObject({ ok: false, code: 'BANK_PROVIDER_REFUSED' })
-      expect(calls).not.toContainEqual(expect.objectContaining({ table: 'bank_connections', method: 'not' }))
+      expect(calls).not.toContainEqual(expect.objectContaining({ table: 'bank_connections', method: 'or' }))
       expect(connect.revokeConsent).not.toHaveBeenCalled()
       expect(connect.createConsent).toHaveBeenCalledTimes(1)
     })
   })
 
   it('creates the consent, stores the pending attempt with provider open_payments and starts BankID', async () => {
+    claims()
     const connect = fakeConnect()
     mocks.door.mockResolvedValue({ ok: true, connect })
     const { supabase, payload, calls } = stub({
@@ -331,6 +380,8 @@ describe('startBankFeedConsent', () => {
       bank_connections: [
         { data: [{ id: 'stale', bic: 'ESSESESS', created_at: '2026-10-01T00:00:00Z', session_id: 'consent-old', consent_attempt: { state: 'pending', started_at: '2026-10-01T00:00:00Z' } }, { id: 'joint', bic: 'SWEDSESS', created_at: '2026-10-01T00:00:00Z', session_id: 'consent-joint', consent_attempt: { state: 'partially_authorised' } }], error: null },
         { data: [{ id: 'stale' }], error: null },
+        { data: null, error: null },
+        { data: null, error: null },
         { data: row({ authorization_id: null }), error: null },
         { data: null, error: null },
       ],
@@ -344,7 +395,8 @@ describe('startBankFeedConsent', () => {
       party: { orgNumber: '5595386219', accountContext: 'corporate', bic: 'SWEDSESS', personalNumber: '199001011239', psuIpAddress: '203.0.113.1', psuUserAgent: 'UA', affiliatedAspspId: null },
       validUntil: '2027-04-10',
     })
-    expect(calls).toContainEqual({ table: 'bank_connections', method: 'in', args: ['id', ['stale']] })
+    expect(calls).toContainEqual({ table: 'bank_connections', method: 'eq', args: ['id', 'stale'] })
+    expect(calls).not.toContainEqual({ table: 'bank_connections', method: 'eq', args: ['id', 'joint'] })
     // The abandoned attempt's consent is ended before the new one is created, so
     // it cannot hold the company's one bank connection at Connect; the joint
     // attempt waiting for its second signatory is left alone.
@@ -356,8 +408,107 @@ describe('startBankFeedConsent', () => {
       consent_expires: '2027-04-10T21:59:59Z',
       consent_attempt: { method: 'qr', state: 'pending', listing_only: false, replace_connection_id: null, extended_history_days: 760 },
     })
-    expect(payload('bank_connections', 'update')[0]).toMatchObject({ authorization_id: 'auth-1', consent_attempt: expect.objectContaining({ state: 'pending', sca_status: 'authenticationStarted' }) })
+    expect(payload('bank_connections', 'update').at(-1)).toMatchObject({ authorization_id: 'auth-1', consent_attempt: expect.objectContaining({ state: 'pending', sca_status: 'authenticationStarted' }) })
     expect(connect.startConsentSigning).toHaveBeenCalledWith('co-1', expect.objectContaining({ consentId: 'consent-1', method: 'qr' }))
+  })
+
+  describe('the attempts nobody finished', () => {
+    /** Left at Svea's second signing: the listing consent is signed and live; the second one, naming the chosen accounts, was never signed. */
+    const left = (overrides: Record<string, unknown> = {}) => row({
+      id: 'left', bic: 'SVEASESS', bank_name: 'Svea Bank', session_id: 'consent-second', created_at: '2026-10-12T09:30:00Z', updated_at: 'as-read',
+      consent_attempt: { method: 'redirect', state: 'pending', started_at: '2026-10-12T09:40:00Z', listing_consent_id: 'consent-listing' },
+      ...overrides,
+    })
+    /** Starts a new attempt over these rows, which stand afterwards as it leaves them. */
+    const starting = async (rows: Record<string, unknown>[], options: { bic?: string; refuse?: Record<string, Error>; held?: string[]; meanwhile?: () => void } = {}) => {
+      claims(options.held)
+      const connect = fakeConnect({
+        bank: vi.fn(async (_companyId: string, bic: string) => ({ ...BANK, bic, affiliates: [] })),
+        revokeConsent: vi.fn(async (_companyId: string, input: { consentId: string }) => {
+          const refusal = options.refuse?.[input.consentId]
+          if (refusal) throw refusal
+          return { revoked: true as const }
+        }),
+      })
+      mocks.door.mockResolvedValue({ ok: true, connect })
+      const { supabase } = stub({ ...orgAnswers(), companies: [{ data: { entity_type: 'aktiebolag' }, error: null }], bank_connections: [connectionRows(rows, options.meanwhile)] })
+      expect(await startBankFeedConsent({ ...ctx, supabase }, { bic: options.bic ?? 'SVEASESS', method: 'qr', signer, now: NOW })).toMatchObject({ ok: true, data: { connection_id: 'new' } })
+      return connect
+    }
+    const DOWN = new ProviderUnavailableError('down', { code: 'CONNECTOR_UNREACHABLE' })
+
+    it('go before the new consent is asked for, each with every consent it names: one left at Svea\'s second signing names two', async () => {
+      const rows = [left()]
+      const connect = await starting(rows)
+      expect(endsAsked(connect).map((end) => end.consentId).sort()).toEqual(['consent-listing', 'consent-second'])
+      const order = (fn: unknown, call = 0) => (fn as ReturnType<typeof vi.fn>).mock.invocationCallOrder[call]
+      expect(order(connect.revokeConsent, 1)).toBeLessThan(order(connect.createConsent))
+      expect(rows.map((r) => r.id)).toEqual(['new'])
+    })
+
+    it('are ended as their own bank and signer, whichever bank the new attempt is at', async () => {
+      mocks.storedPsu.mockImplementation(async (connectionId: string) => (connectionId === 'left' ? { personalNumber: '199001012385', source: 'signatory_link' } : null))
+      const connect = await starting([left({ consent_attempt: { state: 'pending', started_at: '2026-10-12T08:00:00Z', listing_consent_id: 'consent-listing' } })], { bic: 'SWEDSESS' })
+      expect(endsAsked(connect)).toHaveLength(2)
+      for (const end of endsAsked(connect)) expect(end.party).toMatchObject({ bic: 'SVEASESS', personalNumber: '199001012385' })
+    })
+
+    it('go one at a time: two of one company at once would refuse each other the company\'s lock', async () => {
+      const rows = [left(), left({ id: 'earlier', bic: 'SWEDSESS', session_id: 'consent-earlier', consent_attempt: { state: 'failed', started_at: '2026-10-12T08:00:00Z' } })]
+      const connect = await starting(rows)
+      expect(endsAsked(connect).map((end) => end.consentId).sort()).toEqual(['consent-earlier', 'consent-listing', 'consent-second'])
+      expect(rows.map((r) => r.id)).toEqual(['new'])
+    })
+
+    it.each([
+      ['Svea\'s listing consent', ['consent-listing'], { listing_consent_id: 'consent-listing' }],
+      ['the consent it was signing', ['consent-second'], { unended_consent_id: 'consent-second' }],
+      ['both', ['consent-listing', 'consent-second'], { listing_consent_id: 'consent-listing', unended_consent_id: 'consent-second' }],
+    ])('stay as a removed connection that names %s when the bank does not end it', async (_name, consentIds, named) => {
+      const rows = [left()]
+      await starting(rows, { refuse: Object.fromEntries(consentIds.map((consentId) => [consentId, DOWN])) })
+      expect(rows[0]).toMatchObject({ id: 'left', status: 'revoked', session_id: null, authorization_id: null })
+      expect(rows[0].consent_attempt).toEqual({ method: 'redirect', state: 'pending', started_at: '2026-10-12T09:40:00Z', ...named })
+    })
+
+    it.each([
+      ['over', new ConsentOverError('expired', { status: 410 })],
+      ['unknown to the bank', new BankFeedRefusedError('unknown', { code: 'BANK_FEED_NOT_FOUND', status: 404 })],
+      ['not one Connect holds for this key', new BankFeedRefusedError('Unknown consent for this key', { code: 'CONNECTOR_NOT_OWNED', status: 404 })],
+    ])('go when the answer is that their consents are %s: there is nothing left to end', async (_name, answer) => {
+      const rows = [left()]
+      await starting(rows, { refuse: { 'consent-listing': answer, 'consent-second': answer } })
+      expect(rows.map((r) => r.id)).toEqual(['new'])
+    })
+
+    it.each([
+      ['resumed', { authorization_id: 'auth-2' }],
+      ['finished', { status: 'pending_selection' }],
+    ])('keep their row and their consents when somebody %s them after they were read', async (_name, change) => {
+      const rows = [left()]
+      const connect = await starting(rows, { meanwhile: () => Object.assign(rows[0], change, { updated_at: 'since' }) })
+      expect(endsAsked(connect)).toEqual([])
+      expect(rows[0]).toEqual({ ...left(), ...change, updated_at: 'since' })
+    })
+
+    it('leave alone a consent some connection still holds, and keep its name', async () => {
+      const rows = [left()]
+      const connect = await starting(rows, { held: ['consent-listing'] })
+      expect(endsAsked(connect).map((end) => end.consentId)).toEqual(['consent-second'])
+      expect(rows[0]).toMatchObject({ id: 'left', status: 'revoked', consent_attempt: { listing_consent_id: 'consent-listing' } })
+      expect(rows[0].consent_attempt).not.toHaveProperty('unended_consent_id')
+    })
+
+    it('are never the ones waiting for a co-signer, however the co-signer\'s own try went', async () => {
+      const waiting = () => [
+        left({ id: 'partly', consent_attempt: { state: 'partially_authorised', started_at: '2026-10-01T08:00:00Z' } }),
+        left({ id: 'tried', session_id: 'consent-tried', consent_attempt: { state: 'failed', co_signing: true, started_at: '2026-10-01T08:00:00Z' } }),
+      ]
+      const rows = waiting()
+      const connect = await starting(rows)
+      expect(endsAsked(connect)).toEqual([])
+      expect(rows.slice(0, 2)).toEqual(waiting())
+    })
   })
 
   it('defaults an enskild firma to the private context, remembers a switch and the sparbank, and marks Svea as listing only', async () => {
@@ -577,6 +728,27 @@ describe('pollBankFeedConsent', () => {
     expect(payload('bank_connections', 'update')[0]).toMatchObject({ consent_attempt: expect.objectContaining({ state: 'pending', sca_status: 'started' }) })
   })
 
+  it('writes no state over an attempt dropped while it was polled: the removed row keeps naming its consents', async () => {
+    const connect = fakeConnect({ pollConsentSigning: vi.fn().mockResolvedValue({ state: 'pending', challenge: CHALLENGE, failureCode: null, scaStatus: 'started', consentStatus: null, validUntil: null }) })
+    mocks.connect.mockReturnValue(connect)
+    const rows: Record<string, unknown>[] = [row()]
+    const dropped = { status: 'revoked', session_id: null, authorization_id: null, consent_attempt: { method: 'qr', state: 'pending', unended_consent_id: 'consent-1' } }
+    const { supabase } = stub({ ...orgAnswers(), bank_connections: [connectionRows(rows, () => { Object.assign(rows[0], dropped) })] })
+    await pollBankFeedConsent({ ...ctx, supabase }, { connectionId: CONNECTION, signer })
+    expect(connect.pollConsentSigning).toHaveBeenCalledTimes(1)
+    expect(rows[0]).toMatchObject(dropped)
+  })
+
+  it('writes no state over an attempt another poll finalized meanwhile: its account step stays as finalize left it', async () => {
+    const connect = fakeConnect({ pollConsentSigning: vi.fn().mockResolvedValue({ state: 'pending', challenge: CHALLENGE, failureCode: null, scaStatus: 'started', consentStatus: null, validUntil: null }) })
+    mocks.connect.mockReturnValue(connect)
+    const rows: Record<string, unknown>[] = [row()]
+    const finalized = { status: 'pending_selection', consent_attempt: { method: 'qr', selection: { listing_only: false, extended_history_days: 760, replace_connection_id: null } } }
+    const { supabase } = stub({ ...orgAnswers(), bank_connections: [connectionRows(rows, () => { Object.assign(rows[0], finalized) })] })
+    await pollBankFeedConsent({ ...ctx, supabase }, { connectionId: CONNECTION, signer })
+    expect(rows[0]).toMatchObject({ ...finalized, session_id: 'consent-1' })
+  })
+
   it('a typed personnummer on the poll wins over the one on file, and the poll goes on without either', async () => {
     const connect = fakeConnect({ pollConsentSigning: vi.fn().mockResolvedValue({ state: 'pending', challenge: CHALLENGE, failureCode: null, scaStatus: 'started', consentStatus: null, validUntil: null }) })
     mocks.connect.mockReturnValue(connect)
@@ -678,7 +850,10 @@ describe('pollBankFeedConsent', () => {
     const chosen = [{ uid: 'ACC003', enabled: true, ledger_account: '1930' }]
     const second = row({ bic: 'SVEASESS', session_id: 'consent-2', consent_attempt: { method: 'qr', state: 'pending', listing_only: false, listing_consent_id: 'consent-1', selection: { listing_only: false, accounts: chosen, replace_connection_id: null, extended_history_days: 365 } } })
     const stored = [{ uid: 'ACC003', currency: 'SEK', enabled: true, iban: 'SE8050000000052131234567' }]
-    mocks.serviceRpc.mockResolvedValue({ data: { connection_id: CONNECTION, accounts: stored, superseded: [], already_finalized: false }, error: null })
+    mocks.serviceRpc.mockImplementation(async (name: string) => ({
+      data: name === 'claim_bank_session_revocation' ? { claimed: true, token: 'claim-1' } : { connection_id: CONNECTION, accounts: stored, superseded: [], already_finalized: false },
+      error: null,
+    }))
     mocks.readConfig.mockResolvedValue({ token: 'tok', connection: { id: CONNECTION, status: 'pending_selection', session_id: 'consent-2', bank_name: 'Svea Bank', accounts_data: stored, aggregator: 'open_payments' } })
     mocks.saveSelection.mockResolvedValue({ status: 'active', accounts: stored })
     const rows = () => [{ data: second, error: null }, { data: { ...second, status: 'pending_selection', accounts_data: stored }, error: null }, { data: { ...second, status: 'active', accounts_data: stored }, error: null }]
@@ -686,6 +861,7 @@ describe('pollBankFeedConsent', () => {
     expect(await pollBankFeedConsent({ ...ctx, supabase }, { connectionId: CONNECTION })).toMatchObject({ ok: true, data: { state: 'valid', status: 'active' } })
     expect(connect.revokeConsent).toHaveBeenCalledTimes(1)
     expect(connect.revokeConsent).toHaveBeenCalledWith('co-1', expect.objectContaining({ consentId: 'consent-1' }))
+    expect(mocks.serviceRpc).toHaveBeenCalledWith('claim_bank_session_revocation', { p_provider: 'openpayments', p_session_id: 'consent-1' })
 
     // A selection that cannot be saved keeps the listing consent alive.
     mocks.saveSelection.mockRejectedValueOnce(Object.assign(new Error('BANK_CONFIGURATION_CHANGED'), { code: 'BANK_CONFIGURATION_CHANGED' }))
@@ -848,7 +1024,7 @@ describe('restartBankFeedConsent', () => {
   it('starts a new authorisation for the same consent with the row\'s method, and a new consent when the first is over', async () => {
     const connect = fakeConnect({ startConsentSigning: vi.fn().mockRejectedValueOnce(new ConsentOverError('over')).mockResolvedValue({ providerAuthorisationId: 'auth-2', method: 'qr', state: 'pending', challenge: CHALLENGE, failureCode: null, scaStatus: null }) })
     mocks.connect.mockReturnValue(connect)
-    const { supabase, payload } = stub({ bank_connections: [{ data: row({ consent_attempt: { method: 'same_device', state: 'failed', failure_code: 'SIGNING_SESSION_EXPIRED' } }), error: null }, { data: null, error: null }, { data: null, error: null }], ...orgAnswers() })
+    const { supabase, payload } = stub({ bank_connections: [{ data: row({ consent_attempt: { method: 'same_device', state: 'failed', failure_code: 'SIGNING_SESSION_EXPIRED' } }), error: null }, WRITTEN], ...orgAnswers() })
     const result = await restartBankFeedConsent({ ...ctx, supabase }, { connectionId: CONNECTION, now: NOW })
     expect(result).toMatchObject({ ok: true, data: { connection_id: CONNECTION, attempt: { authorisation_id: 'auth-2', method: 'same_device', state: 'pending', step: null } } })
     expect(connect.createConsent).toHaveBeenCalledTimes(1)
@@ -866,8 +1042,7 @@ describe('restartBankFeedConsent', () => {
       bank_connections: [
         { data: renewal, error: null },
         { data: { id: OLD, status: 'active', bic: 'SWEDSESS', affiliated_aspsp_id: null, bank_name: 'Swedbank', psu_type: 'business', session_id: 'consent-0' }, error: null },
-        { data: null, error: null },
-        { data: null, error: null },
+        WRITTEN,
       ],
       ...orgAnswers(),
     })
@@ -883,8 +1058,7 @@ describe('restartBankFeedConsent', () => {
       bank_connections: [
         { data: renewal, error: null },
         { data: { id: OLD, status: 'revoked', bic: 'SWEDSESS', affiliated_aspsp_id: null, bank_name: 'Swedbank', psu_type: 'business', session_id: 'consent-0' }, error: null },
-        { data: null, error: null },
-        { data: null, error: null },
+        WRITTEN,
       ],
       ...orgAnswers(),
     })
@@ -894,7 +1068,8 @@ describe('restartBankFeedConsent', () => {
     expect((plain.createConsent as ReturnType<typeof vi.fn>).mock.calls[0][1]).not.toHaveProperty('replacesConsentId')
   })
 
-  it('Svea\'s second consent created anew names the listing consent again; a Connect without replacements gets it ended first', async () => {
+  it('Svea\'s second consent created anew names the listing consent again, also when asked once more over the count, and the listing consent is not ended for it', async () => {
+    claims()
     const quota = new BankFeedRefusedError('Bank connection quota reached for this company', { code: 'CONNECTOR_QUOTA_EXCEEDED', status: 403 })
     const connect = fakeConnect({
       startConsentSigning: vi.fn().mockRejectedValueOnce(new ConsentOverError('over')).mockResolvedValue({ providerAuthorisationId: 'auth-2', method: 'qr', state: 'pending', challenge: CHALLENGE, failureCode: null, scaStatus: null }),
@@ -906,13 +1081,75 @@ describe('restartBankFeedConsent', () => {
       accounts_data: [{ uid: 'ACC003', currency: 'SEK', enabled: true, iban: 'SE8050000000052131234567', name: 'Företagskonto' }],
       consent_attempt: { method: 'qr', state: 'failed', listing_only: false, listing_consent_id: 'consent-1', selection: { listing_only: false, accounts: [{ uid: 'ACC003', enabled: true, ledger_account: '1930' }] } },
     })
-    const { supabase, payload } = stub({ bank_connections: [{ data: second, error: null }, { data: null, error: null }, { data: null, error: null }], ...orgAnswers() })
+    const removed = row({ id: EB_ROW, status: 'revoked', session_id: null, consent_attempt: { unended_consent_id: 'consent-gone' } })
+    const { supabase, payload } = stub({ bank_connections: [{ data: second, error: null }, { data: [removed], error: null }, { data: null, error: null }, WRITTEN], ...orgAnswers() })
     expect((await restartBankFeedConsent({ ...ctx, supabase }, { connectionId: CONNECTION, now: NOW })).ok).toBe(true)
     const asks = (connect.createConsent as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[1] as Record<string, unknown>)
-    expect(asks[0]).toMatchObject({ replacesConsentId: 'consent-1', accounts: [{ iban: 'SE8050000000052131234567' }] })
-    expect(asks[1]).not.toHaveProperty('replacesConsentId')
-    expect(connect.revokeConsent).toHaveBeenCalledWith('co-1', expect.objectContaining({ consentId: 'consent-1' }))
-    expect(payload('bank_connections', 'update')[0]).toMatchObject({ session_id: 'consent-3' })
+    expect(asks).toHaveLength(2)
+    for (const ask of asks) expect(ask).toMatchObject({ replacesConsentId: 'consent-1', accounts: [{ iban: 'SE8050000000052131234567' }] })
+    // The place freed is the removed connection's; the listing consent Connect does not count stays.
+    expect(endsAsked(connect).map((end) => end.consentId)).toEqual(['consent-gone'])
+    expect(payload('bank_connections', 'update')).toContainEqual(expect.objectContaining({ session_id: 'consent-3' }))
+  })
+
+  // A drop (a new start at the same bank, the scheduled clean-up), or another
+  // restart (a second tab, the signatory link), can change the attempt
+  // between the restart's read and its write: the new consent is then ended,
+  // and never written over the row, which names the consents that are still
+  // to be ended, or the other restart's.
+  describe('when the attempt is dropped or restarted elsewhere while its new consent is created', () => {
+    const over = () => fakeConnect({
+      startConsentSigning: vi.fn().mockRejectedValueOnce(new ConsentOverError('over')).mockResolvedValue({ providerAuthorisationId: 'auth-2', method: 'qr', state: 'pending', challenge: CHALLENGE, failureCode: null, scaStatus: null }),
+      createConsent: vi.fn().mockResolvedValue({ consentId: 'consent-2', consentStatus: 'received', validUntil: '2027-04-10' }),
+    })
+    const attempt = () => row({ consent_attempt: { method: 'qr', state: 'failed', failure_code: 'SIGNING_SESSION_EXPIRED' } })
+
+    it('ends the new consent when the row is gone, and signs nothing', async () => {
+      const connect = over()
+      mocks.connect.mockReturnValue(connect)
+      const rows: Record<string, unknown>[] = [attempt()]
+      const { supabase } = stub({ ...orgAnswers(), bank_connections: [connectionRows(rows, () => { rows.length = 0 })] })
+      expect(await restartBankFeedConsent({ ...ctx, supabase }, { connectionId: CONNECTION, now: NOW })).toEqual({ ok: false, code: 'BANK_CONSENT_CHANGED' })
+      expect(endsAsked(connect).map((end) => end.consentId)).toEqual(['consent-2'])
+      expect(connect.startConsentSigning).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves a row kept as a removed connection as it is, still naming its consent, and ends the new one', async () => {
+      const connect = over()
+      mocks.connect.mockReturnValue(connect)
+      const rows: Record<string, unknown>[] = [attempt()]
+      const dropped = { status: 'revoked', session_id: null, authorization_id: null, consent_attempt: { method: 'qr', state: 'failed', failure_code: 'SIGNING_SESSION_EXPIRED', unended_consent_id: 'consent-1' } }
+      const { supabase } = stub({ ...orgAnswers(), bank_connections: [connectionRows(rows, () => { Object.assign(rows[0], dropped) })] })
+      expect(await restartBankFeedConsent({ ...ctx, supabase }, { connectionId: CONNECTION, now: NOW })).toEqual({ ok: false, code: 'BANK_CONSENT_CHANGED' })
+      expect(rows[0]).toMatchObject(dropped)
+      expect(endsAsked(connect).map((end) => end.consentId)).toEqual(['consent-2'])
+    })
+
+    it('ends its new consent when another restart wrote its own first, and leaves that one on the row', async () => {
+      const connect = over()
+      mocks.connect.mockReturnValue(connect)
+      const rows: Record<string, unknown>[] = [attempt()]
+      const { supabase } = stub({ ...orgAnswers(), bank_connections: [connectionRows(rows, () => { Object.assign(rows[0], { session_id: 'consent-9', authorization_id: null }) })] })
+      expect(await restartBankFeedConsent({ ...ctx, supabase }, { connectionId: CONNECTION, now: NOW })).toEqual({ ok: false, code: 'BANK_CONSENT_CHANGED' })
+      expect(rows[0]).toMatchObject({ status: 'pending', session_id: 'consent-9' })
+      expect(endsAsked(connect).map((end) => end.consentId)).toEqual(['consent-2'])
+    })
+  })
+
+  it('a restart refused over the count ends a removed connection\'s consent and asks once more', async () => {
+    claims()
+    const quota = new BankFeedRefusedError('Bank connection quota reached for this company', { code: 'CONNECTOR_QUOTA_EXCEEDED', status: 403 })
+    const connect = fakeConnect({
+      startConsentSigning: vi.fn().mockRejectedValueOnce(new ConsentOverError('over')).mockResolvedValue({ providerAuthorisationId: 'auth-2', method: 'qr', state: 'pending', challenge: CHALLENGE, failureCode: null, scaStatus: null }),
+      createConsent: vi.fn().mockRejectedValueOnce(quota).mockResolvedValueOnce({ consentId: 'consent-3', consentStatus: 'received', validUntil: '2027-04-10' }),
+    })
+    mocks.connect.mockReturnValue(connect)
+    const removed = row({ id: EB_ROW, status: 'revoked', session_id: null, consent_attempt: { unended_consent_id: 'consent-gone' } })
+    const { supabase, payload } = stub({ bank_connections: [{ data: row({ consent_attempt: { method: 'qr', state: 'failed', failure_code: 'SIGNING_SESSION_EXPIRED' } }), error: null }, { data: [removed], error: null }, { data: null, error: null }, WRITTEN], ...orgAnswers() })
+    expect((await restartBankFeedConsent({ ...ctx, supabase }, { connectionId: CONNECTION, now: NOW })).ok).toBe(true)
+    expect(connect.createConsent).toHaveBeenCalledTimes(2)
+    expect(endsAsked(connect).map((end) => end.consentId)).toEqual(['consent-gone'])
+    expect(payload('bank_connections', 'update')).toContainEqual(expect.objectContaining({ session_id: 'consent-3' }))
   })
 
   it('lets a second signatory sign a partially authorised consent: their personnummer, the same consent, no new one', async () => {
@@ -981,7 +1218,7 @@ describe('restartBankFeedConsent', () => {
         createConsent: vi.fn().mockResolvedValue({ consentId: 'consent-2', consentStatus: 'received', validUntil: '2027-04-10' }),
       })
       mocks.connect.mockReturnValue(connect)
-      const { supabase, payload } = stub({ bank_connections: [{ data: failed(), error: null }, { data: null, error: null }, { data: null, error: null }], ...orgAnswers() })
+      const { supabase, payload } = stub({ bank_connections: [{ data: failed(), error: null }, WRITTEN], ...orgAnswers() })
       const result = await restartBankFeedConsent({ ...ctx, supabase }, { connectionId: CONNECTION, now: NOW })
       expect(result).toMatchObject({ ok: true, data: { connection_id: CONNECTION, attempt: { authorisation_id: 'auth-2', method: 'qr', state: 'pending' } } })
       expect(connect.revokeConsent).toHaveBeenCalledWith('co-1', expect.objectContaining({ consentId: 'consent-1' }))
@@ -997,7 +1234,7 @@ describe('restartBankFeedConsent', () => {
         createConsent: vi.fn().mockResolvedValue({ consentId: 'consent-2', consentStatus: 'received', validUntil: '2027-04-10' }),
       })
       mocks.connect.mockReturnValue(connect)
-      const { supabase } = stub({ bank_connections: [{ data: failed({ method: 'redirect', return_to: 'banking' }), error: null }, { data: null, error: null }, { data: null, error: null }], ...orgAnswers() })
+      const { supabase } = stub({ bank_connections: [{ data: failed({ method: 'redirect', return_to: 'banking' }), error: null }, WRITTEN], ...orgAnswers() })
       expect(await restartBankFeedConsent({ ...ctx, supabase }, { connectionId: CONNECTION, returnOrigin: ORIGIN, now: NOW })).toMatchObject({ ok: true, data: { attempt: { method: 'redirect' } } })
       expect((connect.createConsent as ReturnType<typeof vi.fn>).mock.calls[0][1].party).toMatchObject({ redirectPreferred: true })
     })
@@ -1062,7 +1299,7 @@ describe('restartBankFeedConsent', () => {
         createConsent: vi.fn().mockResolvedValue({ consentId: 'consent-2', consentStatus: 'received', validUntil: '2027-04-10' }),
       })
       mocks.connect.mockReturnValue(connect)
-      const { supabase } = stub({ bank_connections: [{ data: failed(), error: null }, { data: null, error: null }, { data: null, error: null }], ...orgAnswers() })
+      const { supabase } = stub({ bank_connections: [{ data: failed(), error: null }, WRITTEN], ...orgAnswers() })
       expect(await restartBankFeedConsent({ ...ctx, supabase }, { connectionId: CONNECTION, now: NOW })).toMatchObject({ ok: true })
       expect(connect.startConsentSigning).toHaveBeenLastCalledWith('co-1', expect.objectContaining({ consentId: 'consent-2' }))
     })
@@ -1085,7 +1322,7 @@ describe('restartBankFeedConsent', () => {
         createConsent: vi.fn().mockResolvedValue({ consentId: 'consent-2', consentStatus: 'received', validUntil: '2027-04-10' }),
       })
       mocks.connect.mockReturnValue(again)
-      const second = stub({ bank_connections: [{ data: failed(), error: null }, { data: null, error: null }, { data: null, error: null }], ...orgAnswers() })
+      const second = stub({ bank_connections: [{ data: failed(), error: null }, WRITTEN], ...orgAnswers() })
       expect(await restartBankFeedConsent({ ...ctx, supabase: second.supabase }, { connectionId: CONNECTION, now: NOW })).toMatchObject({ ok: true, data: { attempt: { authorisation_id: 'auth-2' } } })
       expect(second.payload('bank_connections', 'update')[0]).toMatchObject({ session_id: 'consent-2' })
     })
@@ -1096,7 +1333,7 @@ describe('restartBankFeedConsent', () => {
         createConsent: vi.fn().mockResolvedValue({ consentId: 'consent-2', consentStatus: 'received', validUntil: '2027-04-10' }),
       })
       mocks.connect.mockReturnValue(connect)
-      const { supabase } = stub({ bank_connections: [{ data: failed(), error: null }, { data: null, error: null }, { data: null, error: null }], ...orgAnswers() })
+      const { supabase } = stub({ bank_connections: [{ data: failed(), error: null }, WRITTEN], ...orgAnswers() })
       expect(await restartBankFeedConsent({ ...ctx, supabase }, { connectionId: CONNECTION, now: NOW })).toMatchObject({ ok: false, code: 'BANK_PROVIDER_REFUSED', details: { provider_code: 'FORMAT_ERROR' } })
       expect(connect.createConsent).toHaveBeenCalledTimes(1)
       expect(connect.startConsentSigning).toHaveBeenCalledTimes(2)
@@ -1169,7 +1406,7 @@ describe('the PSU-ID a consent was created with', () => {
     mocks.connect.mockReturnValue(connect)
     // The kept number could not be read (null): the typed one creates the new consent and replaces it.
     const { supabase, payload } = stub({
-      bank_connections: [{ data: row({ consent_attempt: { method: 'qr', state: 'failed', co_signing: true } }), error: null }, { data: null, error: null }, { data: null, error: null }],
+      bank_connections: [{ data: row({ consent_attempt: { method: 'qr', state: 'failed', co_signing: true } }), error: null }, WRITTEN],
       ...orgAnswers(),
     })
     expect((await restartBankFeedConsent({ ...ctx, supabase }, { connectionId: CONNECTION, signer: { ...signer, personalNumber: '900209-2386' }, now: NOW })).ok).toBe(true)
@@ -1220,7 +1457,7 @@ describe('the PSU-ID a consent was created with', () => {
       accounts_data: [{ uid: 'ACC003', currency: 'SEK', iban: 'SE8050000000052131234567', enabled: true }],
       consent_attempt: { method: 'qr', state: 'pending', selection: { listing_only: true } },
     })
-    const selected = stub({ bank_connections: [{ data: listing, error: null }, { data: null, error: null }, { data: null, error: null }], ...orgAnswers() })
+    const selected = stub({ bank_connections: [{ data: listing, error: null }, WRITTEN], ...orgAnswers() })
     expect((await selectBankFeedAccounts({ ...ctx, supabase: selected.supabase }, { connectionId: CONNECTION, accounts: [{ uid: 'ACC003', enabled: true }], signer, now: NOW })).ok).toBe(true)
     expect(svea.createConsent).toHaveBeenCalledWith('co-1', expect.objectContaining({ party: expect.objectContaining({ personalNumber: STORED }) }))
     expect(mocks.rememberPsu).toHaveBeenCalledWith({ connectionId: CONNECTION, companyId: 'co-1', personalNumber: STORED, source: 'on_file' })
@@ -1397,6 +1634,17 @@ describe('selectBankFeedAccounts', () => {
       expect(mocks.serviceRpc).toHaveBeenCalledWith('claim_bank_session_revocation', { p_provider: 'openpayments', p_session_id: 'consent-0' })
       expect(mocks.serviceRpc).toHaveBeenCalledWith('finish_bank_session_revocation', { p_provider: 'openpayments', p_session_id: 'consent-0', p_claim_token: 'claim-1', p_succeeded: true })
       expect(payload('bank_connections', 'update')).toEqual([])
+    })
+
+    it('end a listing consent the superseded row still names too, and clear it from the row', async () => {
+      const named = { ...oldRow, consent_attempt: { ...(oldRow.consent_attempt as Record<string, unknown>), listing_consent_id: 'consent-listing' } }
+      const { supabase, payload } = atAccountStep('pending_selection', [], [{ data: [named], error: null }, { data: null, error: null }])
+      const connect = fakeConnect()
+      mocks.connect.mockReturnValue(connect)
+      takeoverWithClaim()
+      expect(await selectBankFeedAccounts({ ...ctx, supabase }, { connectionId: CONNECTION, accounts, signer, now: NOW })).toMatchObject({ ok: true, data: { connection: { status: 'active' } } })
+      expect(endsAsked(connect).map((end) => end.consentId).sort()).toEqual(['consent-0', 'consent-listing'])
+      expect(payload('bank_connections', 'update')).toEqual([{ consent_attempt: { selection: { listing_only: false } } }])
     })
 
     it('keep a consent the bank did not end named on the superseded row, for the next attempt and the daily retry, and never end the connection\'s own', async () => {
@@ -1590,7 +1838,7 @@ describe('selectBankFeedAccounts', () => {
     const connect = fakeConnect({ createConsent: vi.fn().mockResolvedValue({ consentId: 'consent-2', consentStatus: 'received', validUntil: '2027-04-10' }) })
     mocks.connect.mockReturnValue(connect)
     const listing = row({ status: 'pending_selection', bic: 'SVEASESS', accounts_data: stored, consent_attempt: { selection: { listing_only: true, extended_history_days: 365, replace_connection_id: null } } })
-    const { supabase, payload } = stub({ bank_connections: [{ data: listing, error: null }, { data: null, error: null }, { data: null, error: null }], ...orgAnswers() })
+    const { supabase, payload } = stub({ bank_connections: [{ data: listing, error: null }, WRITTEN], ...orgAnswers() })
     const result = await selectBankFeedAccounts({ ...ctx, supabase }, { connectionId: CONNECTION, accounts: [{ uid: 'ACC003', enabled: true, ledgerAccount: '1930' }, { uid: 'ACC001', enabled: false, ledgerAccount: null }], method: 'qr', signer, now: NOW })
     expect(result).toMatchObject({ ok: true, data: { sync: null, sync_pending: false, attempt: { authorisation_id: 'auth-1', method: 'qr', state: 'pending' }, connection: { status: 'pending' } } })
     expect(connect.createConsent).toHaveBeenCalledWith('co-1', expect.objectContaining({
@@ -1605,27 +1853,40 @@ describe('selectBankFeedAccounts', () => {
     expect(mocks.saveSelection).not.toHaveBeenCalled()
   })
 
-  it('for Svea, against a Connect without replacements, ends the listing consent after the refusal over the count and asks once more without naming it', async () => {
+  it('for Svea ends the second consent when the row changed before it was written, and keeps the row as it was', async () => {
+    const connect = fakeConnect({ createConsent: vi.fn().mockResolvedValue({ consentId: 'consent-2', consentStatus: 'received', validUntil: '2027-04-10' }) })
+    mocks.connect.mockReturnValue(connect)
+    const rows: Record<string, unknown>[] = [row({ status: 'pending_selection', bic: 'SVEASESS', accounts_data: stored, consent_attempt: { selection: { listing_only: true, extended_history_days: 365, replace_connection_id: null } } })]
+    // Another tab's choice got there first, with its own second consent.
+    const other = { status: 'pending', session_id: 'consent-other', consent_attempt: { listing_only: false, listing_consent_id: 'consent-1' } }
+    const { supabase } = stub({ ...orgAnswers(), bank_connections: [connectionRows(rows, () => { Object.assign(rows[0], other) })] })
+    const result = await selectBankFeedAccounts({ ...ctx, supabase }, { connectionId: CONNECTION, accounts: [{ uid: 'ACC003', enabled: true, ledgerAccount: '1930' }], method: 'qr', signer, now: NOW })
+    expect(result).toEqual({ ok: false, code: 'BANK_CONFIGURATION_CHANGED' })
+    expect(rows[0]).toMatchObject(other)
+    expect(endsAsked(connect).map((end) => end.consentId)).toEqual(['consent-2'])
+    expect(connect.startConsentSigning).not.toHaveBeenCalled()
+    expect(mocks.rememberPsu).not.toHaveBeenCalled()
+  })
+
+  it('for Svea, refused over the count, ends a removed connection\'s consent and asks once more naming the listing consent again, which stays', async () => {
+    claims()
     const quota = new BankFeedRefusedError('Bank connection quota reached for this company', { code: 'CONNECTOR_QUOTA_EXCEEDED', status: 403 })
     const connect = fakeConnect({
       createConsent: vi.fn().mockRejectedValueOnce(quota).mockResolvedValueOnce({ consentId: 'consent-2', consentStatus: 'received', validUntil: '2027-04-10' }),
-      // A bank that keeps refusing the end: Connect releases its row anyway, so the second ask goes ahead.
-      revokeConsent: vi.fn().mockRejectedValue(new ProviderUnavailableError('down', { code: 'CONNECTOR_AIS_PROVIDER_FAILED' })),
     })
     mocks.connect.mockReturnValue(connect)
     const listing = row({ status: 'pending_selection', bic: 'SVEASESS', accounts_data: stored, consent_attempt: { selection: { listing_only: true, extended_history_days: 365, replace_connection_id: null } } })
-    const { supabase, payload } = stub({ bank_connections: [{ data: listing, error: null }, { data: null, error: null }, { data: null, error: null }], ...orgAnswers() })
+    const removed = row({ id: EB_ROW, status: 'revoked', session_id: null, consent_attempt: { unended_consent_id: 'consent-gone' } })
+    const { supabase, payload } = stub({ bank_connections: [{ data: listing, error: null }, { data: [removed], error: null }, { data: null, error: null }, WRITTEN], ...orgAnswers() })
     const result = await selectBankFeedAccounts({ ...ctx, supabase }, { connectionId: CONNECTION, accounts: [{ uid: 'ACC003', enabled: true, ledgerAccount: '1930' }], method: 'qr', signer, now: NOW })
     expect(result).toMatchObject({ ok: true, data: { connection: { status: 'pending' } } })
     const asks = (connect.createConsent as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[1] as Record<string, unknown>)
     expect(asks).toHaveLength(2)
-    expect(asks[0]).toMatchObject({ replacesConsentId: 'consent-1', accounts: [{ iban: 'SE8050000000052131234567' }] })
-    expect(asks[1]).toMatchObject({ accounts: [{ iban: 'SE8050000000052131234567' }] })
-    expect(asks[1]).not.toHaveProperty('replacesConsentId')
-    expect(connect.revokeConsent).toHaveBeenCalledWith('co-1', expect.objectContaining({ consentId: 'consent-1' }))
+    for (const ask of asks) expect(ask).toMatchObject({ replacesConsentId: 'consent-1', accounts: [{ iban: 'SE8050000000052131234567' }] })
+    expect(endsAsked(connect).map((end) => end.consentId)).toEqual(['consent-gone'])
     const order = (fn: unknown, call = 0) => (fn as ReturnType<typeof vi.fn>).mock.invocationCallOrder[call]
     expect(order(connect.revokeConsent)).toBeLessThan(order(connect.createConsent, 1))
-    expect(payload('bank_connections', 'update')[0]).toMatchObject({ session_id: 'consent-2', consent_attempt: expect.objectContaining({ listing_consent_id: 'consent-1' }) })
+    expect(payload('bank_connections', 'update')).toContainEqual(expect.objectContaining({ session_id: 'consent-2', consent_attempt: expect.objectContaining({ listing_consent_id: 'consent-1' }) }))
   })
 
   it('for Svea answers any other refusal of the second consent without ending the listing consent', async () => {
@@ -1643,7 +1904,7 @@ describe('selectBankFeedAccounts', () => {
     mocks.connect.mockReturnValue(connect)
     // The listing consent's row after finalize: the facts live under selection only.
     const listing = row({ status: 'pending_selection', bic: 'SVEASESS', accounts_data: stored, consent_attempt: { selection: { listing_only: true, extended_history_days: 365, replace_connection_id: EB_ROW } } })
-    const { supabase, payload } = stub({ bank_connections: [{ data: listing, error: null }, { data: null, error: null }, { data: null, error: null }], ...orgAnswers() })
+    const { supabase, payload } = stub({ bank_connections: [{ data: listing, error: null }, WRITTEN], ...orgAnswers() })
     expect(await selectBankFeedAccounts({ ...ctx, supabase }, { connectionId: CONNECTION, accounts: [{ uid: 'ACC003', enabled: true, ledgerAccount: '1930' }], method: 'qr', signer, now: NOW })).toMatchObject({ ok: true })
     // finalize_open_payments_consent rebuilds the attempt from its top-level
     // replace_connection_id, extended_history_days and listing_only.
@@ -1660,7 +1921,7 @@ describe('selectBankFeedAccounts', () => {
     })
     mocks.connect.mockReturnValue(connect)
     const listing = () => row({ status: 'pending_selection', bic: 'SVEASESS', accounts_data: stored, consent_attempt: { selection: { listing_only: true, extended_history_days: 365, replace_connection_id: null } } })
-    const { supabase, payload } = stub({ bank_connections: [{ data: listing(), error: null }, { data: null, error: null }, { data: null, error: null }], ...orgAnswers() })
+    const { supabase, payload } = stub({ bank_connections: [{ data: listing(), error: null }, WRITTEN], ...orgAnswers() })
     const result = await selectBankFeedAccounts({ ...ctx, supabase }, { connectionId: CONNECTION, accounts: [{ uid: 'ACC003', enabled: true, ledgerAccount: '1930' }], method: 'qr', returnTo: 'connections', returnOrigin: ORIGIN, signer, now: NOW })
     expect(result).toMatchObject({ ok: true, data: { attempt: { authorisation_id: 'auth-s2', method: 'redirect', state: 'pending', challenge: expect.objectContaining({ redirectUrl: 'https://svea.example/sign' }) } } })
     expect(connect.startConsentSigning).toHaveBeenCalledWith('co-1', expect.objectContaining({ consentId: 'consent-2', method: 'redirect', returnUrl: `${ORIGIN}/settings/connections?bank_connect=${CONNECTION}`, returnState: CONNECTION }))
@@ -1704,6 +1965,37 @@ describe('disconnectBankFeedConnection', () => {
     expect(await disconnectBankFeedConnection({ ...ctx, supabase: none.supabase }, CONNECTION)).toEqual({ ok: false, code: 'NOT_FOUND' })
   })
 
+  describe('while Svea\'s second consent is being signed', () => {
+    const signing = () => row({ bic: 'SVEASESS', session_id: 'consent-second', consent_attempt: { method: 'qr', state: 'pending', listing_consent_id: 'consent-listing' } })
+    const disconnecting = async (refused: string[]) => {
+      const connect = fakeConnect({
+        revokeConsent: vi.fn(async (_companyId: string, input: { consentId: string }) => {
+          if (refused.includes(input.consentId)) throw new ProviderUnavailableError('down', { code: 'CONNECTOR_UNREACHABLE' })
+          return { revoked: true as const }
+        }),
+      })
+      mocks.connect.mockReturnValue(connect)
+      mocks.readConfig.mockResolvedValue({ token: 'tok', connection: { id: CONNECTION, aggregator: 'open_payments' } })
+      mocks.disconnect.mockResolvedValue({ connection_id: CONNECTION, session_id: 'consent-second', bank_name: 'Svea Bank', released_cash_accounts: 0 })
+      mocks.serviceRpc.mockImplementation(async (name: string) => name === 'claim_bank_session_revocation' ? { data: { claimed: true, token: 'claim-1' }, error: null } : { data: true, error: null })
+      const { supabase, payload } = stub({ bank_connections: [{ data: signing(), error: null }, { data: null, error: null }], ...orgAnswers() })
+      expect(await disconnectBankFeedConnection({ ...ctx, supabase }, CONNECTION)).toMatchObject({ ok: true })
+      expect((connect.revokeConsent as ReturnType<typeof vi.fn>).mock.calls.map(([, input]) => (input as { consentId: string }).consentId).sort()).toEqual(['consent-listing', 'consent-second'])
+      return payload('bank_connections', 'update')
+    }
+
+    it('ends the listing consent with the second one, and names neither on the removed row', async () => {
+      expect(await disconnecting([])).toEqual([{ consent_attempt: { method: 'qr', state: 'pending' } }])
+    })
+
+    it('keeps named what the bank did not end, for the next attempt and the daily retry', async () => {
+      expect(await disconnecting(['consent-second'])).toEqual([{ consent_attempt: { method: 'qr', state: 'pending', unended_consent_id: 'consent-second' } }])
+      // The listing consent is on the row already: nothing to write.
+      expect(await disconnecting(['consent-listing'])).toEqual([])
+      expect(await disconnecting(['consent-listing', 'consent-second'])).toEqual([{ consent_attempt: { method: 'qr', state: 'pending', listing_consent_id: 'consent-listing', unended_consent_id: 'consent-second' } }])
+    })
+  })
+
   it.each([
     ['over at the bank', new ConsentOverError('expired', { status: 410 })],
     ['unknown to the bank', new BankFeedRefusedError('not found', { code: 'BANK_FEED_NOT_FOUND', status: 404 })],
@@ -1717,6 +2009,84 @@ describe('disconnectBankFeedConnection', () => {
     // Nothing is live to end or to bill: the claim records it as ended, and no retry is left behind.
     expect(mocks.serviceRpc).toHaveBeenCalledWith('finish_bank_session_revocation', expect.objectContaining({ p_session_id: 'consent-1', p_succeeded: true }))
     expect(payload('bank_connections', 'update')).toEqual([])
+  })
+})
+
+describe('prepareConsentEnds', () => {
+  const log = ctx.log as never
+  afterEach(() => { delete (mocks.service as { from?: unknown }).from })
+
+  /** The person's connections, as the erasure finds them, and the erasure itself: its update of the rows and the numbers it deletes. */
+  const erasing = (rows: Record<string, unknown>[]) => {
+    const { supabase } = stub({ ...orgAnswers(), bank_connections: [connectionRows(rows)] })
+    Object.assign(mocks.service, { from: (supabase as unknown as { from: unknown }).from })
+    return () => {
+      for (const r of rows) if (r.user_id === 'user-1') Object.assign(r, { status: 'revoked', session_id: null })
+      mocks.storedPsu.mockResolvedValue(null)
+      mocks.signerOnFile.mockResolvedValue(null)
+    }
+  }
+
+  it('reads every consent the person gave, and the numbers, before the erasure; ends them when called after it', async () => {
+    claims()
+    const rows = [
+      row({ id: 'a', company_id: 'co-a', status: 'active', session_id: 'consent-a', consent_attempt: { selection: { listing_only: false } } }),
+      row({ id: 'b', company_id: 'co-b', session_id: 'consent-b', consent_attempt: { method: 'qr', listing_consent_id: 'consent-b0' } }),
+      row({ id: 'colleague', user_id: 'user-2', status: 'active', session_id: 'consent-colleague' }),
+      row({ id: 'other-aggregator', aggregator: 'enable_banking', status: 'active', session_id: 'session-eb', consent_attempt: null }),
+    ]
+    const erase = erasing(rows)
+    let atFirstEnd: typeof rows | null = null
+    const connect = fakeConnect({
+      revokeConsent: vi.fn(async (_companyId: string, input: { consentId: string }) => {
+        atFirstEnd ??= structuredClone(rows)
+        if (input.consentId === 'consent-b') throw new ProviderUnavailableError('down', { code: 'CONNECTOR_UNREACHABLE' })
+        return { revoked: true as const }
+      }),
+    })
+    mocks.connect.mockReturnValue(connect)
+    mocks.storedPsu.mockResolvedValue({ personalNumber: '199001012385', source: 'typed' })
+
+    const end = await prepareConsentEnds('user-1', log)
+    expect(connect.revokeConsent).not.toHaveBeenCalled()
+    erase()
+    await end!()
+
+    // The numbers read before the erasure are what goes to the bank.
+    expect(endsAsked(connect).map((asked) => [asked.companyId, asked.consentId]).sort()).toEqual([['co-a', 'consent-a'], ['co-b', 'consent-b'], ['co-b', 'consent-b0']])
+    for (const asked of endsAsked(connect)) expect(asked.party).toMatchObject({ personalNumber: '199001012385' })
+    // Every row names its consents before the first bank is asked, so a run cut short leaves them to the daily retry.
+    expect(atFirstEnd!.slice(0, 2).map((r) => r.consent_attempt)).toEqual([
+      { selection: { listing_only: false }, unended_consent_id: 'consent-a' },
+      { method: 'qr', listing_consent_id: 'consent-b0', unended_consent_id: 'consent-b' },
+    ])
+    // Afterwards only the one the bank did not end is.
+    expect(rows.slice(0, 2).map((r) => r.consent_attempt)).toEqual([{ selection: { listing_only: false } }, { method: 'qr', unended_consent_id: 'consent-b' }])
+  })
+
+  it('still ends a consent whose number could not be read before the erasure', async () => {
+    claims()
+    const connect = fakeConnect()
+    mocks.connect.mockReturnValue(connect)
+    mocks.storedPsu.mockRejectedValueOnce(new Error('db down'))
+    const erase = erasing([row({ id: 'a', status: 'active', session_id: 'consent-a', consent_attempt: null })])
+    const end = await prepareConsentEnds('user-1', log)
+    erase()
+    await end!()
+    expect(endsAsked(connect)).toMatchObject([{ companyId: 'co-1', consentId: 'consent-a' }])
+  })
+
+  it('is null when the person holds no consent, and without a connector key, when nothing is read', async () => {
+    mocks.connect.mockReturnValue(fakeConnect())
+    const none = stub({ bank_connections: [{ data: [], error: null }] })
+    Object.assign(mocks.service, { from: (none.supabase as unknown as { from: unknown }).from })
+    expect(await prepareConsentEnds('user-1', log)).toBeNull()
+
+    mocks.connect.mockReturnValue(null)
+    const dark = stub({ bank_connections: [{ data: [row()], error: null }] })
+    Object.assign(mocks.service, { from: (dark.supabase as unknown as { from: unknown }).from })
+    expect(await prepareConsentEnds('user-1', log)).toBeNull()
+    expect(dark.calls).toEqual([])
   })
 })
 
