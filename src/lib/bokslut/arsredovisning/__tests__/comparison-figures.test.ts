@@ -54,6 +54,16 @@ describe('parseComparisonFigureInput', () => {
     expect(parseComparisonFigureInput('12,50')).toBeUndefined()
     expect(parseComparisonFigureInput('tolv')).toBeUndefined()
   })
+
+  it('refuses öre too small for a number to hold, and keeps a fraction of zeros whole', () => {
+    expect(parseComparisonFigureInput('1,00000000000000001')).toBeUndefined()
+    expect(parseComparisonFigureInput('999 999 999 999,9999')).toBeUndefined()
+    expect(parseComparisonFigureInput('0,000000000000000001')).toBeUndefined()
+    expect(parseComparisonFigureInput(`0,${'0'.repeat(400)}1`)).toBeUndefined()
+    expect(parseComparisonFigureInput('0,00')).toBe(0)
+    expect(parseComparisonFigureInput('12 500,00')).toBe(12_500)
+    expect(parseComparisonFigureInput('12 500,000000000000000000')).toBe(12_500)
+  })
 })
 
 describe('normalizeComparisonFigures', () => {

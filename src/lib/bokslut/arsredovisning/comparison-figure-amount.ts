@@ -17,6 +17,13 @@ export function comparisonFigureAmountIssue(amount: number): string | null {
 }
 
 /**
+ * The digits, from the first to the last that is not zero, that a number
+ * holds exactly: a decimal of more can read as a whole krona it is not
+ * (1,00000000000000001 reads as 1).
+ */
+const EXACT_DIGITS = 15
+
+/**
  * A comparison figure as typed into a field: null for an empty field (the
  * books' figure prints again), undefined when it is not one that can be
  * stated. Read unrounded, so 1,001 is refused instead of saved as the krona
@@ -24,6 +31,9 @@ export function comparisonFigureAmountIssue(amount: number): string | null {
  */
 export function parseComparisonFigureInput(text: string): number | null | undefined {
   if (text.trim() === '') return null
+  if (text.replace(/\D/g, '').replace(/^0+|0+$/g, '').length > EXACT_DIGITS) return undefined
   const amount = parseDecimalInput(text)
+  // A fraction too small for a number reads as 0: öre all the same.
+  if (amount === 0 && /[1-9]/.test(text)) return undefined
   return amount === null || comparisonFigureAmountIssue(amount) !== null ? undefined : amount
 }

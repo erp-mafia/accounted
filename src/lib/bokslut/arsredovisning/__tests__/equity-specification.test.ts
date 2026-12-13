@@ -1691,6 +1691,26 @@ describe('K2: a stated comparison column (comparison-figures.ts)', () => {
     expect(moved.AretsResultatEgetKapital).toEqual({ resultatdisposition: -20_000, arets_resultat: 5_000 })
   })
 
+  it('keeps a dividend paid straight from last year\'s result its own row, a krona too', () => {
+    // 19 999 is balanserat and 1 is a dividend through 2898; the column states the result as 21 000.
+    for (const dividend of [1, 3_000]) {
+      const split = year(
+        [tb('2081', 25_000, 25_000), tb('2098', 10_000, 30_000 - dividend), tb('2099', 20_000, 5_000)],
+        [entry([['2099', 20_000 - dividend, 0], ['2098', 0, 20_000 - dividend]]), entry([['2099', dividend, 0], ['2898', 0, dividend]]), yearEnd()],
+      )
+      const movements = present(split, { ...booksColumn, AretsResultatEgetKapital: 21_000 }, booksColumn, {
+        ...closing,
+        BalanseratResultat: 30_000 - dividend,
+      })
+      expect(movements.AretsResultatEgetKapital).toEqual({
+        resultatdisposition: -(21_000 - dividend),
+        utdelning: -dividend,
+        arets_resultat: 5_000,
+      })
+      expect(movements.BalanseratResultat).toEqual({ resultatdisposition: 21_000 - dividend, rattelse_av_fel: -1_000 })
+    }
+  })
+
   it('makes no correction when the books already open on the stated figure', () => {
     // A krona: the opening holds 10 001 where the books' own column says 10 000.
     const krona = year(

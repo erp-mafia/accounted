@@ -1068,8 +1068,10 @@ interface PresentingRow {
  *   by (a comparison year without books, an opening entered by hand), none
  *   where that is only rounding: within a krona per post, with öre to round.
  * - The disposition is of the result the column states, as the stämma
- *   decided on that report: a disposition booked in the year is printed at
- *   that amount, and one written into the opening takes Årets resultat's gap.
+ *   decided on that report: a disposition booked in the year takes what the
+ *   stated result differs from the books' opening by, so a part of the
+ *   result paid out straight from it (a dividend) stays its own row, and one
+ *   written into the opening takes Årets resultat's gap.
  */
 function presentStatedOpening(
   rows: PresentingRow[],
@@ -1104,12 +1106,11 @@ function presentStatedOpening(
 
   const result = rows.find((row) => row.post.concept === RESULT_CONCEPT)
   if (!result) return
-  const stated = statedOf(RESULT_CONCEPT) ?? result.opening
   const booked = result.movements.resultatdisposition
   const disposition =
     booked !== undefined
       ? statedDifference(RESULT_CONCEPT) !== 0
-        ? -stated - booked
+        ? gaps.get(RESULT_CONCEPT) ?? 0
         : 0
       : // Moved on in the opening, or no result to move: the gap is the disposition.
         Math.abs(result.booksOpening) <= 1 || Math.abs(gaps.get(RESULT_CONCEPT) ?? 0) > rows.length
