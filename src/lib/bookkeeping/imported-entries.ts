@@ -40,8 +40,16 @@ export function mailedFilesOnly<Query>(query: Query): Query {
   return (query as unknown as { eq(column: string, value: boolean): Query }).eq('mailed_file', true)
 }
 
-/** The imported verifikat the previous system's books hold, as a query of imported_entries to filter further. */
-export function previousSystemEntries(supabase: SupabaseDataClient, columns: string, options?: { count?: 'exact'; head?: boolean }) {
+/**
+ * The imported verifikat the previous system's books hold, as a query of
+ * imported_entries to filter further. `columns` stays a literal type, so the
+ * rows are typed by it as a select written in place is.
+ */
+export function previousSystemEntries<Columns extends string>(
+  supabase: SupabaseDataClient,
+  columns: Columns,
+  options?: { count?: 'exact'; head?: boolean },
+) {
   return previousSystemOnly(supabase.from(IMPORTED_ENTRIES).select(columns, options))
 }
 

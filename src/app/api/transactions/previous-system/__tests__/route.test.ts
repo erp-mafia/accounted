@@ -7,7 +7,7 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { NextResponse } from 'next/server'
-import { createMockRequest, createRowsMockSupabase, parseJsonResponse, type TableMockResolver } from '@/tests/helpers'
+import { createMockRequest, createRowsMockSupabase, parseJsonResponse, withImportedEntries, type TableMockResolver } from '@/tests/helpers'
 
 const COMPANY = 'company-1'
 const CUTOFF = '2026-09-30'
@@ -81,7 +81,7 @@ function seed(
     lines = [],
   }: { imported?: boolean; importRow?: Row; cashAccounts?: Row[]; lines?: Row[] } = {},
 ) {
-  db = createRowsMockSupabase({
+  db = createRowsMockSupabase(withImportedEntries({
     sie_imports: imported ? [{ id: 'import-1', company_id: COMPANY, status: 'completed', ...importRow }] : [],
     journal_entries: [
       { id: 'e-1', company_id: COMPANY, entry_date: CUTOFF, status: 'posted', source_type: 'import', description: 'Bankavgift' },
@@ -89,7 +89,7 @@ function seed(
     journal_entry_lines: lines,
     cash_accounts: cashAccounts,
     open_bank_rows: open.map((r) => ({ ...r })),
-  })
+  }))
   db.setTable('transactions', writeTo(open))
   db.supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1', email: 't@t.se' } }, error: null })
 }

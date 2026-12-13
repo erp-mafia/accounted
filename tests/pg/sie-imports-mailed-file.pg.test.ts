@@ -93,8 +93,14 @@ async function mailedFileOf(job: string): Promise<boolean> {
   return rows[0].mailed_file
 }
 
-/** One posted imported verifikat of `job`, written as the import engine writes it (the provenance guard lets only it). */
+/**
+ * One posted imported verifikat of `job`, as a completed import leaves it: the
+ * year's hold released (complete_sie_import_job does), and written past the
+ * provenance guard, which lets only the import engine (not a client role)
+ * write a batch's verifikat.
+ */
 async function importedVoucher(year: Year, job: string, number: number): Promise<string> {
+  await client.query('UPDATE fiscal_periods SET import_hold = NULL WHERE id = $1 AND import_hold = $2', [year.period, job])
   const id = randomUUID()
   await client.query(
     `INSERT INTO journal_entries (id,user_id,company_id,fiscal_period_id,voucher_number,voucher_series,entry_date,description,

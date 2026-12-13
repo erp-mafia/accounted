@@ -165,6 +165,18 @@ function buildSupabase(stub: SupabaseStub) {
           maybeSingle: vi.fn().mockResolvedValue({ data: stub.sieImportRow ?? null, error: null }),
         }
       }
+      // No mailed SIE file's verifikat on the accounts in the window
+      // (lib/bookkeeping/imported-entries.ts): one empty page.
+      if (table === 'imported_entries') {
+        return {
+          select: vi.fn().mockReturnThis(),
+          eq: vi.fn().mockReturnThis(),
+          gte: vi.fn().mockReturnThis(),
+          lte: vi.fn().mockReturnThis(),
+          order: vi.fn().mockReturnThis(),
+          range: vi.fn().mockResolvedValue({ data: [], error: null }),
+        }
+      }
       // Role probe for the reconciliation sweep (viewers cannot write links).
       if (table === 'company_members') {
         return {
