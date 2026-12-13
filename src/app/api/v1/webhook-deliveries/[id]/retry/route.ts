@@ -45,7 +45,7 @@ registerEndpoint({
   doNotUseFor:
     'Retrying live deliveries (pending / in_flight / failed): the dispatcher is already managing them.',
   pitfalls: [
-    'Retrying a delivered delivery causes the receiver to see the event twice. Receivers MUST be idempotent (check the X-Gnubok-Delivery header).',
+    'Retrying a delivered delivery causes the receiver to see the event twice, under a new X-Gnubok-Delivery id, so deduplicating on that header does not catch it. The replay repeats the original\'s type and data.object, and no delivery carries an id of the event itself: make the handler idempotent on the event (apply the record in data.object by its id, or key work that must run once on type together with data.object).',
     'Every call queues a new delivery with its own X-Gnubok-Delivery id. Send an Idempotency-Key: a repeat with the same key answers the first call\'s webhook_delivery_id (Idempotent-Replayed: true) instead of queueing another.',
     "The webhook must be deliverable: an endpoint whose verification_status is 'pending' or 'paused' answers 409 WEBHOOK_NOT_VERIFIED until it passes POST /webhooks/{id}/verify.",
   ],
