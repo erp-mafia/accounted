@@ -195,11 +195,15 @@ export function CompanyProfileView({ snapshot }: { snapshot: SnapshotShape | nul
         </SettingsRow>
       )}
 
-      <SettingsRow label="Anställda">
-        <span className="text-muted-foreground">
-          {snapshot.employeeRange ?? 'Inga anställda'}
-        </span>
-      </SettingsRow>
+      {/* The registry's size class, shown only when the snapshot holds one.
+          A snapshot without it (one written from the signup lookup, or a
+          registry that reports none) knows nothing about headcount, so it
+          must not read as "no employees" next to a filled payroll. */}
+      {snapshot.employeeRange && (
+        <SettingsRow label="Anställda">
+          <span className="text-muted-foreground">{snapshot.employeeRange}</span>
+        </SettingsRow>
+      )}
 
       <SettingsRow label="Senaste bokslut">
         {snapshot.financials ? (
