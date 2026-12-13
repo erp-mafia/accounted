@@ -452,8 +452,11 @@ describe('next_documents_for_integrity_check reads its batch from an index (2026
     expect(queueWalk, 'the walk reads the queue index').toBeDefined()
     // Three never-checked documents come after three checked ones in created_at order: six entries, then it stops.
     expect(queueWalk!['Actual Rows']).toBe(6)
-    // The table itself is read for the batch only, by primary key.
-    expect(documentScans.filter((n) => n !== queueWalk).map((n) => n['Index Name'])).toEqual(['document_attachments_pkey'])
+    // The table itself is read for the batch only, by id: through the primary key, or through the (id, company_id)
+    // key of 20261211063010, which costs the same on a table this small, so the planner may take either.
+    const batchReads = documentScans.filter((n) => n !== queueWalk).map((n) => n['Index Name'])
+    expect(batchReads).toHaveLength(1)
+    expect(['document_attachments_pkey', 'document_attachments_id_company_id_key']).toContain(batchReads[0])
     // The batch was full, so the least-recently-checked step never ran.
     expect(plans.some((p) => p['Query Text'].includes('CROSS JOIN LATERAL'))).toBe(false)
   })
