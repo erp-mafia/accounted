@@ -3,6 +3,7 @@ import { roundOre, sumOre, truncateToWholeKronor } from '@/lib/money'
 import type { TrialBalanceRow } from '@/types'
 import { BOOKED_SLP_ACCOUNTS, BOOKED_SLP_TOLERANCE_KR, isBookedSlpAccount } from './slp-booked-accounts'
 import { fileInEtjanstInstead } from './filing-path'
+import { isPensionCostAccount } from './pension-cost-accounts'
 
 /**
  * INK2 1.4 (SRU 7132) and 1.5 (7133): the underlag för särskild löneskatt på
@@ -53,7 +54,7 @@ export function computeSarskildLoneskattUnderlag(
   )
   const otherPensionAccounts = incomeStatementRows.filter(
     (row) =>
-      /^74\d\d$/.test(row.account_number)
+      isPensionCostAccount(row.account_number)
       && !isSlpPensionAccount(row.account_number)
       && Math.abs(netDebit(row)) >= 0.005,
   )

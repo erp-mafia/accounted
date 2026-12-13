@@ -120,7 +120,7 @@ describe('a set-off undone after a partial credit, over a real PostgREST', () =>
       `INSERT INTO public.supplier_invoices (id, user_id, company_id, supplier_id, arrival_number, supplier_invoice_number,
          invoice_date, due_date, status, currency, subtotal, vat_amount, total, remaining_amount, registration_journal_entry_id)
        VALUES ($1, $2, $3, $4, $5, $6, '2026-11-03', '2026-12-31', 'registered', 'SEK', 16000, 4000, 20000, 20000, $7)`,
-      [id, s.userId, s.companyId, supplierId, Math.floor(Math.random() * 1_000_000) + 1, `LF-${id.slice(0, 6)}`, entryId],
+      [id, s.userId, s.companyId, supplierId, Math.floor(Math.random() * 2_000_000_000) + 1, `LF-${id.slice(0, 6)}`, entryId],
     )
     return id
   }

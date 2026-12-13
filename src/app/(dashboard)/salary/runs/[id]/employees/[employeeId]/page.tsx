@@ -3,8 +3,9 @@
 import { effectiveRow, type EffectiveFiguresInput } from '@/lib/salary/effective-figures'
 import { use, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { ArrowLeftIcon, CalculatorIcon, SpinnerIcon, XMarkIcon } from '@/components/icons'
+import { useToast } from '@/components/ui/use-toast'
 import { Badge } from '@/components/ui/badge'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { LoadError, NotFoundState } from '@/components/ui/empty-state'
@@ -33,6 +34,8 @@ import { payslipCalendarWindow } from '@/lib/salary/payslip-calendar'
 import type { SalaryRun, SalaryRunEmployee, SalaryLineItem, SalaryLineItemType, EmployeeMasked } from '@/types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { salaryRunStatusDisplay } from '@/lib/salary/run-status-display'
+import { calculationWarningsIn } from '@/lib/salary/calculation-warnings'
+import { calculationWarningsDescription } from '@/components/salary/calculation-warnings-description'
 
 /** Translation keys in the `salary_run_employee` namespace. */
 const LINE_ITEM_TYPE_KEYS: Record<SalaryLineItemType, string> = {
@@ -82,6 +85,7 @@ const LINE_ITEM_TYPE_KEYS: Record<SalaryLineItemType, string> = {
 type LineRow = SalaryLineItem & {
   source_recurring_line_id?: string | null
   source_benefit_id?: string | null
+  source_pay_input_id?: string | null
 }
 
 interface DetailResponse {
@@ -92,8 +96,8 @@ interface DetailResponse {
 /**
  * Lines the user may take off a draft payslip: an utlägg line (added with one
  * click on the run page, #2331) and a one-off line added by hand here. Lines
- * the calculation or a recurring line derives are left alone: recalculation
- * would only bring them back.
+ * the calculation, a recurring line or a pay input derives are left alone:
+ * recalculation would only bring them back.
  */
 function isRemovableLine(li: LineRow): boolean {
   if (li.source_expense_claim_id) return true
@@ -105,6 +109,7 @@ function isRemovableLine(li: LineRow): boolean {
     (isManualPayslipLineType(li.item_type) || li.settles_variable_vacation_pay === true) &&
     !li.source_recurring_line_id &&
     !li.source_benefit_id &&
+    !li.source_pay_input_id &&
     !li.calculation_source
   )
 }
@@ -118,6 +123,8 @@ export default function SalaryRunEmployeeDetailPage({
   const tSalary = useTranslations('salary')
   const tRun = useTranslations('salary_run')
   const tCommon = useTranslations('common')
+  const locale = useLocale() === 'en' ? 'en' : 'sv'
+  const { toast } = useToast()
   const { id: runId, employeeId } = use(params)
   const { canWrite, lockedTitle } = useViewerLock()
   const [data, setData] = useState<DetailResponse | null>(null)
@@ -203,6 +210,11 @@ export default function SalaryRunEmployeeDetailPage({
         return
       }
       await load()
+      // The run's warnings, as the run page shows them after Beräkna.
+      const warnings = calculationWarningsIn(json, locale)
+      if (warnings.length > 0) {
+        toast({ title: tRun('toast_calculation_warning'), description: calculationWarningsDescription(warnings) })
+      }
     } catch (e) {
       setError(e instanceof Error ? getUserErrorMessage(e) : t('unknown_error'))
     } finally {

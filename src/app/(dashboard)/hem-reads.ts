@@ -1,16 +1,21 @@
 import { cache } from 'react'
-import { getDashboardAuthContext, getDashboardCompanyRole } from './request-context'
+import { getDashboardAuthContext, getDashboardCompanyRole, getDashboardSettings } from './request-context'
 import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
 import { isCompanyQuestionsEnabled } from '@/lib/env/company-questions-switch'
+import type { AiClient, AiConnection } from '@/lib/onboarding/ai-clients'
+import { readAiConnection, readFirstTaskClient } from '@/lib/onboarding/ai-clients.server'
 import { awaitsAgentQuestionsAnswer, putOffAgentQuestions } from '@/lib/questions/consent'
+import { hasSkatteverketOmbudReadAccess } from '@/lib/skatteverket/ombud-access'
+import { createServiceClient } from '@/lib/supabase/server'
 import type { UserUiState } from '@/types'
 
 /**
- * Reads the Hem islands share. The two islands stream independently and
- * used to run these five queries twice per page load; React cache keys them
- * on the company for the length of one request, so whichever island asks
- * first pays and the other reuses the answer. Each returns the raw query
- * result, so the islands destructure exactly as before.
+ * Reads the Hem islands share. The islands stream independently and would
+ * otherwise run these once each per page load; React cache keys them on
+ * their arguments for the length of one request, so whichever island asks
+ * first pays and the others reuse the answer. The page itself awaits none of
+ * them: one it waited for held up every island, not only the ones that show
+ * what it answers. The query reads return the raw query result.
  */
 export const readActiveBankConnections = cache(async (companyId: string) => {
   const { supabase } = await getDashboardAuthContext()
@@ -37,6 +42,54 @@ export const countInboxItems = cache(async (companyId: string) => {
 })
 
 /**
+ * Is an agent connected (the checklist's connect step and the kopplingar
+ * chip), and which of Claude / ChatGPT / Grok it is when known (the Att göra
+ * row's AI action): one read, one answer for every surface. Keyed on the
+ * person, not the company: the connection follows the person. Throws on a
+ * failed read: guessing "not connected" would re-open the connect step for a
+ * connected user.
+ *
+ * Service role: api_keys' SELECT policy is company_id IN user_company_ids()
+ * (20260330130000), so through the user client a key minted companyless
+ * (company_id NULL, the connect-before-signup flow) or bound to a company the
+ * user has since archived or left is invisible, and the agent would read as
+ * not connected for exactly the user who just connected. The query filters on
+ * user_id explicitly, so no other user's rows are reachable.
+ */
+export const readHemAiConnection = cache((userId: string): Promise<AiConnection> =>
+  readAiConnection(createServiceClient(), userId),
+)
+
+/**
+ * The client Hem asks for a first task. A key only proves the sign-in: until
+ * an agent has worked, Hem asks for one (Kopplingar chip), and that chip is
+ * the page's agent prompt.
+ */
+export const readHemFirstTaskClient = cache(async (userId: string): Promise<AiClient | null> =>
+  readFirstTaskClient(createServiceClient(), userId, await readHemAiConnection(userId)),
+)
+
+/**
+ * Whether Skatteverket counts as connected for this person in this company:
+ * their own active BankID connection, or Accounted as the company's ombud
+ * (lib/skatteverket/ombud-access.ts). 'id', never '*': the token columns are
+ * withheld from end-user roles.
+ */
+export const readSkatteverketConnected = cache(async (companyId: string, userId: string): Promise<boolean> => {
+  const { supabase } = await getDashboardAuthContext()
+  const [{ count }, ombudReadAccess] = await Promise.all([
+    supabase
+      .from('skatteverket_tokens')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', userId)
+      .eq('company_id', companyId)
+      .eq('status', 'active'),
+    hasSkatteverketOmbudReadAccess(companyId),
+  ])
+  return (count || 0) > 0 || ombudReadAccess
+})
+
+/**
  * Whether Hem asks this person if Accounted's question agent may ask the
  * company (lib/questions/consent.ts, components/dashboard/HemAgentQuestions):
  * only where the question list is switched on, to an owner or admin, while
@@ -44,13 +97,10 @@ export const countInboxItems = cache(async (companyId: string) => {
  * any other company; the person's ui_state only when the rest holds. A
  * failed ui_state read asks.
  */
-export async function asksAboutAgentQuestions(
-  companyId: string,
-  userId: string,
-  settings: object | null | undefined,
-): Promise<boolean> {
+export async function asksAboutAgentQuestions(companyId: string, userId: string): Promise<boolean> {
   if (!isCompanyQuestionsEnabled(companyId)) return false
-  if (!awaitsAgentQuestionsAnswer({ companyId, role: await getDashboardCompanyRole(), settings })) return false
+  const [role, { data: settings }] = await Promise.all([getDashboardCompanyRole(), getDashboardSettings()])
+  if (!awaitsAgentQuestionsAnswer({ companyId, role, settings })) return false
   const { supabase } = await getDashboardAuthContext()
   const { data } = await supabase.from('user_preferences').select('ui_state').eq('user_id', userId).maybeSingle()
   return !putOffAgentQuestions((data?.ui_state as UserUiState | null | undefined) ?? null, companyId)

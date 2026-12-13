@@ -39,8 +39,8 @@ export interface ProposeSendLinesInput {
    * The öresavrundning the issue books (IssueOreRounding), as the server
    * decides it: for an invoice its own choice, else the company setting; for
    * a full kreditfaktura { mirror } with exactly the öre its original's issue
-   * verifikat booked (creditNoteIssueOre). Absent: the exact total, no 3740
-   * row.
+   * verifikat booked (creditNoteIssueOre). Absent: the stated total, and a
+   * 3740 row only for öre that total already holds (headerOreRounding).
    */
   oreRounding?: IssueOreRounding
 }
@@ -59,7 +59,8 @@ function toFormAmount(n: number): string {
  * Debit  1513 Skatteverket   [ROT/RUT per item]
  * Credit 30xx Försäljning    [subtotal per rate and account]
  * Credit 26xx Utgående moms  [VAT per rate]
- * Cr/Dr  3740 Öresavrundning [the rounding, when input.oreRounding books it]
+ * Cr/Dr  3740 Öresavrundning [the rounding, when input.oreRounding books it or
+ *                             the total already holds it (headerOreRounding)]
  */
 export function proposeSendLines(input: ProposeSendLinesInput): FormLine[] {
   const { invoice, entityType } = input

@@ -16,6 +16,9 @@
  *   - a year never closed in the books shows the income statement's result
  *     as its Årets resultat (the mapper's currentYearDerived), and what the
  *     result account held under Balanserat resultat;
+ *   - a comparison year whose books moved its result on at the closing day is
+ *     read before that move, as the report reads it
+ *     (result-before-disposition.ts), and its two posts say so;
  *   - a K3 year lists an account under one of K3's own posts in a year the
  *     K3 balance sheet shows that post, and under förändring av
  *     ersättningsfonder in the resultaträkning (toK3Presentation).
@@ -103,6 +106,12 @@ export interface RowAccounts {
   rounding: { current: number; previous: number | null }
   /** The lines tie to the printed amount within that rounding (under 2 kr a year). */
   ties: boolean
+  /**
+   * The comparison year's lines are the accounts before the books moved the
+   * year's result on to balanserat resultat, so the ledger closes on other
+   * amounts (RowAccountsInput.previousResultMovedBack).
+   */
+  previous_before_disposition?: true
 }
 
 /** One entry per printed row, in the report's order: null for a heading or a sum. */
@@ -130,6 +139,8 @@ export interface RowAccountsInput {
    * is null when the comparison year could not be read.
    */
   trialBalances: { current: TrialBalancePair; previous: TrialBalancePair | null }
+  /** The comparison year's trial balances are the ones before its result was moved on (result-before-disposition.ts). */
+  previousResultMovedBack?: boolean
 }
 
 type Field = 'current' | 'previous'
@@ -405,6 +416,8 @@ interface YearAccounts {
   posts: Posts
   /** The year's result as the income statement gives it, when its Årets resultat is read from there. */
   result: number | null
+  /** Read before the books moved the result on (RowAccountsInput.previousResultMovedBack). */
+  resultMovedBack?: boolean
 }
 
 function rowAccounts(
@@ -454,6 +467,7 @@ function rowAccounts(
       resultCurrent !== null || resultPrevious !== null ? { current: resultCurrent, previous: resultPrevious } : null,
     rounding: { current: roundingCurrent, previous: roundingPrevious },
     ties: Math.abs(roundingCurrent) < TIE_LIMIT && (roundingPrevious === null || Math.abs(roundingPrevious) < TIE_LIMIT),
+    ...(previous?.resultMovedBack && (isResult || printed.concept === RETAINED_POST) ? { previous_before_disposition: true as const } : {}),
   }
 }
 
@@ -509,7 +523,7 @@ export function annualReportRowAccounts(input: RowAccountsInput): AnnualReportRo
     ? (mapTrialBalancesToK2(previousPair, null, { legalForm, currentYearOpen: true }).currentYearDerived?.result ?? null)
     : null
   const previous: YearAccounts | null = previousPair
-    ? { posts: yearPosts(previousPair, legalForm, previousResult), result: previousResult }
+    ? { posts: yearPosts(previousPair, legalForm, previousResult), result: previousResult, resultMovedBack: input.previousResultMovedBack }
     : null
 
   // The statements as the report prints them: K3's own posts and sums for a

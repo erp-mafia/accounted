@@ -114,6 +114,8 @@ export function stripSqlComments(sql) {
 
 /** 1-based line numbers of every pg_get_functiondef( call outside a comment. */
 export function functiondefCallLines(sql) {
+  // Blanking the comments is the slow part, and few migrations name the function.
+  if (!/pg_get_functiondef/i.test(sql)) return []
   const code = stripSqlComments(sql)
   const lines = []
   for (const m of code.matchAll(CALL_RE)) {

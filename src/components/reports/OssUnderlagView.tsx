@@ -41,7 +41,7 @@ const QUARTERS = [1, 2, 3, 4]
  * Warnings about what the underlag holds, each shown beside the rows it is
  * about. Every other warning names something missing from the underlag.
  */
-const IN_PLACE_WARNINGS = new Set(['vat_rate_mismatch', 'refund_vouchers_netted'])
+const IN_PLACE_WARNINGS = new Set(['vat_rate_mismatch', 'refund_vouchers_netted', 'supply_not_stated'])
 
 function VoucherTable({ vouchers }: { vouchers: OssUnaccountedVoucher[] }) {
   const t = useTranslations('oss_underlag')
@@ -141,6 +141,7 @@ export function OssUnderlagView() {
   const emptyNotNil = !!report && !report.nil_return && report.rows.length === 0 && report.corrections.length === 0
   const missing = report ? report.warnings.filter((w) => !IN_PLACE_WARNINGS.has(w.code)) : []
   const inPlace = (code: string) => report?.warnings.find((w) => w.code === code)
+  const supplyNotStated = inPlace('supply_not_stated')
   const incomplete =
     !!report && (emptyNotNil || report.unaccounted.length > 0 || missing.some((w) => w.code !== 'rate_unavailable'))
 
@@ -217,6 +218,7 @@ export function OssUnderlagView() {
                   <TableHeader>
                     <TableRow>
                       <TableHead>{t('col_country')}</TableHead>
+                      <TableHead>{t('col_supply')}</TableHead>
                       <TableHead className="text-right">{t('col_rate')}</TableHead>
                       <TableHead className="text-right">{t('col_net_eur')}</TableHead>
                       <TableHead className="text-right">{t('col_vat_eur')}</TableHead>
@@ -225,12 +227,19 @@ export function OssUnderlagView() {
                   </TableHeader>
                   <TableBody className="stagger-enter">
                     {report.rows.map((row) => (
-                      <TableRow key={`${row.country}-${row.vat_rate}`}>
+                      <TableRow key={`${row.country}-${row.supply ?? 'none'}-${row.vat_rate}`}>
                         <TableCell>
                           <span className="inline-flex items-center gap-2">
                             {countryName(row.country)}
                             {row.rate_mismatch && <Badge variant="warning">{t('rate_mismatch_chip')}</Badge>}
                           </span>
+                        </TableCell>
+                        <TableCell>
+                          {row.supply === null ? (
+                            <Badge variant="warning">{t('supply_none')}</Badge>
+                          ) : (
+                            t(row.supply === 'goods' ? 'supply_goods' : 'supply_services')
+                          )}
                         </TableCell>
                         <TableCell className="text-right tabular-nums whitespace-nowrap">{percent.format(row.vat_rate)}&nbsp;%</TableCell>
                         <TableCell className="text-right tabular-nums">{eur(row.net_eur)}</TableCell>
@@ -241,13 +250,26 @@ export function OssUnderlagView() {
                   </TableBody>
                   <TableFooter>
                     <TableRow>
-                      <TableCell colSpan={2} className="font-medium">{t('total')}</TableCell>
+                      <TableCell colSpan={3} className="font-medium">{t('total')}</TableCell>
                       <TableCell className="text-right tabular-nums font-medium">{eur(report.totals.net_eur)}</TableCell>
                       <TableCell className="text-right tabular-nums font-medium">{eur(report.totals.vat_eur)}</TableCell>
                       <TableCell className="text-right tabular-nums text-muted-foreground">{formatCurrency(report.totals.vat_sek)}</TableCell>
                     </TableRow>
                   </TableFooter>
                 </Table>
+                {report.rows.some((row) => row.supply !== null) && (
+                  <p className="text-[13px] text-muted-foreground">{t('supply_basis')}</p>
+                )}
+                {supplyNotStated && (
+                  <div>
+                    <p className="text-[13px]">{message(supplyNotStated)}</p>
+                    {supplyNotStated.order_numbers.length > 0 && (
+                      <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+                        {t('orders_label', { numbers: supplyNotStated.order_numbers.join(', ') })}
+                      </p>
+                    )}
+                  </div>
+                )}
                 {inPlace('vat_rate_mismatch') && <p className="text-[13px]">{message(inPlace('vat_rate_mismatch')!)}</p>}
               </CardContent>
             </Card>

@@ -10,13 +10,13 @@ Anything but a 200 makes the application treat the validator as unavailable,
 which blocks the filing. So a verdict is only ever a 200, and every way of not
 reaching one is something else: the service never answers "passed" by default.
 
-The application's client reads a 200 that does not say `ok: false` and holds
-no error as a pass. So the address it posts to answers a 200 to nothing but a
-validation: a GET of it is a 405, and the two checks of the instance itself are
-asked for by name (`?health=1`, `?deep=1`). A redirect in front of the service
-turns the application's POST into a GET, and must never read as a verdict; a
-redirect can also name one of the two checks, so their 200 carries an error
-that says what it is (NOT_A_VERDICT) and reads as "failed", never as a pass.
+The application's client reads a pass only from `ok: true`, and a 200 without an
+`ok` as no verdict. The service does not lean on that: the address the client
+posts to answers a 200 to nothing but a validation. A GET of it is a 405, and the
+two checks of the instance itself are asked for by name (`?health=1`, `?deep=1`).
+A redirect in front of the service turns the application's POST into a GET, and
+must never read as a verdict; a redirect can also name one of the two checks, so
+their 200 has no `ok` and carries an error that says what it is (NOT_A_VERDICT).
 
 Nothing about a document is kept or logged: not its bytes, not its name, not
 Arelle's messages (they can quote figures). A log line carries sizes, timings and
@@ -104,7 +104,14 @@ def _instance_check(validate: Validate) -> Response:
             wrong.append(name)
     seconds = round(time.monotonic() - started, 1)
     _log("instance-check", results=results, seconds=seconds)
-    body = {"status": "unavailable" if wrong else "ok", "samples": results, "seconds": seconds}
+    # The version names the rule this instance runs: the application's alarm job
+    # (arelle-probe.ts) holds it to the one the application was built with.
+    body = {
+        "status": "unavailable" if wrong else "ok",
+        "samples": results,
+        "seconds": seconds,
+        "validator_version": core.validator_version(),
+    }
     return (503, body) if wrong else (200, {**body, "issues": NOT_A_VERDICT})
 
 

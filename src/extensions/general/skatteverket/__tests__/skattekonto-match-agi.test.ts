@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, createTableMockSupabase } from '@/tests/helpers'
+import { enqueueLedger, ledgerAnswer, type LedgerEntry } from './ledger-read-fixture'
 import {
   findMatchCandidates,
   findMatchSuggestionsBulk,
@@ -126,64 +127,44 @@ function lineRow(opts: {
   }
 }
 
-/**
- * Enqueue the two pages the two-step entry-lines fetch reads
- * (lib/bookkeeping/entry-lines.ts): the parent entries first, then the bare
- * lines keyed by journal_entry_id. Fixtures stay embed-shaped; the helper
- * reattaches the parent under `journal_entries`, which is exactly what the
- * old `journal_entries!inner(...)` embed produced.
- */
-function enqueueLines(
-  enqueue: (result: { data?: unknown; error?: unknown }) => void,
-  rows: ReturnType<typeof lineRow>[],
-) {
-  const entries = [
-    ...new Map(rows.map((r) => [r.journal_entries.id, r.journal_entries])).values(),
-  ]
-  enqueue({ data: entries })
-  // No matching entry means the helper never queries the lines at all.
-  if (entries.length === 0) return
-  enqueue({
-    data: rows.map((r, i) => ({
-      id: `line-${String(i).padStart(4, '0')}`,
-      journal_entry_id: r.journal_entries.id,
-      debit_amount: r.debit_amount,
-      credit_amount: r.credit_amount,
-    })),
-  })
+/** The verifikat `rows` are lines of, each with those lines on 1630. */
+function ledgerEntries(rows: ReturnType<typeof lineRow>[]): LedgerEntry[] {
+  const entries = new Map<string, LedgerEntry>()
+  for (const { debit_amount, credit_amount, journal_entries: e } of rows) {
+    const entry = entries.get(e.id) ?? {
+      id: e.id,
+      voucher: e.voucher_number,
+      date: e.entry_date,
+      description: e.description,
+      lines: [],
+    }
+    entry.lines.push(['1630', debit_amount, credit_amount])
+    entries.set(e.id, entry)
+  }
+  return [...entries.values()]
+}
+
+/** A database with those verifikat, the AGI declarations and their salary runs. */
+function books(rows: ReturnType<typeof lineRow>[], agi: unknown[] = [], salaryRuns: unknown[] = []) {
+  return createTableMockSupabase({
+    'rpc:get_entries_with_account_lines': ledgerAnswer(ledgerEntries(rows)),
+    agi_declarations: { data: agi },
+    salary_runs: { data: salaryRuns },
+  }).supabase
 }
 
 describe('findMatchSuggestionsBulk: AGI period disambiguation', () => {
   it('picks the AGI-linked entry even when two amount-matches exist', async () => {
-    const { supabase, enqueue } = createQueuedMockSupabase()
     // Two journal entries credit 1630 with the same amount: without period
     // disambiguation, this would be ambiguous and return no suggestion.
-    enqueueLines(enqueue, [
-      lineRow({ entryId: 'je-other-month', credit: 12345, entryDate: '2026-06-10' }),
-      lineRow({ entryId: 'je-agi-may', credit: 12345, entryDate: '2026-06-12' }),
-    ])
-    enqueue({ data: [] }) // none already linked
-    // AGI declarations lookup
-    enqueue({
-      data: [
-        {
-          period_year: 2026,
-          period_month: 5,
-          salary_run_id: 'sr-may-2026',
-        },
+    const supabase = books(
+      [
+        lineRow({ entryId: 'je-other-month', credit: 12345, entryDate: '2026-06-10' }),
+        lineRow({ entryId: 'je-agi-may', credit: 12345, entryDate: '2026-06-12' }),
       ],
-    })
-    // salary_runs lookup
-    enqueue({
-      data: [
-        {
-          id: 'sr-may-2026',
-          salary_entry_id: null,
-          avgifter_entry_id: 'je-agi-may',
-          vacation_entry_id: null,
-        },
-      ],
-    })
+      [{ period_year: 2026, period_month: 5, salary_run_id: 'sr-may-2026' }],
+      [{ id: 'sr-may-2026', salary_entry_id: null, avgifter_entry_id: 'je-agi-may', vacation_entry_id: null }],
+    )
 
     const suggestions = await findMatchSuggestionsBulk(supabase as never, COMPANY, [
       {
@@ -203,13 +184,8 @@ describe('findMatchSuggestionsBulk: AGI period disambiguation', () => {
   })
 
   it('falls back to amount-only matching when no AGI declaration exists for the period', async () => {
-    const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueLines(enqueue, [lineRow({ entryId: 'je-unique', credit: 9999, entryDate: '2026-06-12' })
-    ])
-    enqueue({ data: [] })
-    // No AGI declaration for 2026-05
-    enqueue({ data: [] })
-    // (no salary_runs lookup; agi_declarations was empty)
+    // No AGI declaration for 2026-05, so no salary run to look up either.
+    const supabase = books([lineRow({ entryId: 'je-unique', credit: 9999, entryDate: '2026-06-12' })])
 
     const suggestions = await findMatchSuggestionsBulk(supabase as never, COMPANY, [
       {
@@ -229,28 +205,15 @@ describe('findMatchSuggestionsBulk: AGI period disambiguation', () => {
   })
 
   it('returns no suggestion when AGI-linked entries do not match the amount', async () => {
-    const { supabase, enqueue } = createQueuedMockSupabase()
     // Two amount-matching entries, neither is the AGI-linked one.
-    enqueueLines(enqueue, [
-      lineRow({ entryId: 'je-a', credit: 5000, entryDate: '2026-06-12' }),
-      lineRow({ entryId: 'je-b', credit: 5000, entryDate: '2026-06-13' }),
-    ])
-    enqueue({ data: [] })
-    enqueue({
-      data: [
-        { period_year: 2026, period_month: 5, salary_run_id: 'sr-may-2026' },
+    const supabase = books(
+      [
+        lineRow({ entryId: 'je-a', credit: 5000, entryDate: '2026-06-12' }),
+        lineRow({ entryId: 'je-b', credit: 5000, entryDate: '2026-06-13' }),
       ],
-    })
-    enqueue({
-      data: [
-        {
-          id: 'sr-may-2026',
-          salary_entry_id: 'je-different-amount',
-          avgifter_entry_id: null,
-          vacation_entry_id: null,
-        },
-      ],
-    })
+      [{ period_year: 2026, period_month: 5, salary_run_id: 'sr-may-2026' }],
+      [{ id: 'sr-may-2026', salary_entry_id: 'je-different-amount', avgifter_entry_id: null, vacation_entry_id: null }],
+    )
 
     const suggestions = await findMatchSuggestionsBulk(supabase as never, COMPANY, [
       {
@@ -287,13 +250,16 @@ describe('findMatchCandidates: AGI period boost', () => {
   it('moves the AGI-linked entry to position 0 even when a closer-by-date entry exists', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: txRow() })
-    enqueueLines(enqueue, [
-      // closer to SKV date but unrelated
-      lineRow({ entryId: 'je-close', credit: 12345, entryDate: '2026-06-12' }),
-      // further from SKV date but AGI-linked
-      lineRow({ entryId: 'je-agi', credit: 12345, entryDate: '2026-06-05' }),
-    ])
-    enqueue({ data: [] }) // none linked
+    enqueueLedger(
+      supabase,
+      enqueue,
+      ledgerEntries([
+        // closer to SKV date but unrelated
+        lineRow({ entryId: 'je-close', credit: 12345, entryDate: '2026-06-12' }),
+        // further from SKV date but AGI-linked
+        lineRow({ entryId: 'je-agi', credit: 12345, entryDate: '2026-06-05' }),
+      ]),
+    )
     enqueue({
       data: [
         { period_year: 2026, period_month: 5, salary_run_id: 'sr-may-2026' },

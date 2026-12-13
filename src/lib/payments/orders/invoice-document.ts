@@ -16,7 +16,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { giroMessage } from '@/lib/payments/supplier-payee'
+import { foreignPaymentMessage, giroMessage } from '@/lib/payments/supplier-payee'
 
 /** The supplier_invoices columns the facts are read from (plus the document's own row). */
 export const INVOICE_DOCUMENT_COLUMNS =
@@ -117,10 +117,11 @@ function check(paid: string | null | undefined, stated: string | null): Document
 }
 
 /**
- * The reference check also takes the stated reference as the giro message
- * carries it (giroMessage) when the payment sends a message: a long invoice
- * number goes out cut to the message field, and that is still the reference
- * the document states. An OCR is never cut, so it is compared whole: two
+ * The reference check also takes the stated reference as a message carries
+ * it, when the payment sends one: a long invoice number goes out cut to the
+ * giro's message field (giroMessage), and a short one goes abroad named as
+ * the invoice (foreignPaymentMessage). Both are still the reference the
+ * document states. An OCR is never changed, so it is compared whole: two
  * OCR numbers that share a start are two references.
  */
 function checkReference(
@@ -130,7 +131,8 @@ function checkReference(
 ): DocumentCheck {
   const result = check(paid, stated)
   if (result !== 'differs' || type !== 'message' || !paid || !stated || !comparable(paid)) return result
-  return comparable(paid) === comparable(giroMessage(stated)) ? 'same' : 'differs'
+  const sent = [giroMessage(stated), foreignPaymentMessage({ payment_reference: stated, supplier_invoice_number: null })]
+  return sent.some((message) => comparable(message) === comparable(paid)) ? 'same' : 'differs'
 }
 
 /**

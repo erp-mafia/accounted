@@ -420,6 +420,54 @@ describe('upsertAbsenceRange', () => {
       expect(result).toMatchObject({ ok: false, code: 'ABSENCE_CLAIM_LOST' })
     })
   })
+
+  describe('stillOnTime: asked right before each write', () => {
+    const write = (stillOnTime: () => boolean) =>
+      upsertAbsenceRange(supabase, {
+        companyId: COMPANY_ID,
+        employeeId: EMPLOYEE_ID,
+        from: '2026-03-02',
+        to: '2026-03-03',
+        absenceType: 'sick',
+        stillOnTime,
+      })
+
+    it('writes nothing, not even a run invalidation, once it answers false', async () => {
+      const { invalidateRunCalculation } = await import('@/lib/salary/invalidate-calculation')
+      mock.enqueue({ data: { id: EMPLOYEE_ID } })
+      enqueueNoLockingRuns()
+
+      const result = await write(() => false)
+
+      expect(result).toEqual({ ok: false, code: 'ABSENCE_WRITE_TOO_LATE' })
+      expect(invalidateRunCalculation).not.toHaveBeenCalled()
+      expect(mock.findCall('salary_absence_days', 'upsert')).toBeUndefined()
+    })
+
+    it('asks again after the run invalidation and stops the upsert when time ran out meanwhile', async () => {
+      const { invalidateRunCalculation } = await import('@/lib/salary/invalidate-calculation')
+      mock.enqueue({ data: { id: EMPLOYEE_ID } })
+      enqueueNoLockingRuns()
+      const answers = [true, false]
+
+      const result = await write(() => answers.shift() ?? false)
+
+      expect(result).toEqual({ ok: false, code: 'ABSENCE_WRITE_TOO_LATE' })
+      expect(invalidateRunCalculation).toHaveBeenCalled()
+      expect(mock.findCall('salary_absence_days', 'upsert')).toBeUndefined()
+    })
+
+    it('writes as usual while it answers true', async () => {
+      mock.enqueue({ data: { id: EMPLOYEE_ID } })
+      enqueueNoLockingRuns()
+      mock.enqueue({ data: [] })
+
+      const result = await write(() => true)
+
+      expect(result.ok).toBe(true)
+      expect(mock.findCall('salary_absence_days', 'upsert')).toBeDefined()
+    })
+  })
 })
 
 describe('upsertAbsenceDay', () => {
@@ -466,6 +514,59 @@ describe('upsertAbsenceDay', () => {
       expect(result.details).toMatchObject({ salary_run_id: 'run-mar', locked_dates: ['2026-03-02'] })
     }
     expect(mock.findCall('salary_absence_days', 'upsert')).toBeUndefined()
+  })
+})
+
+describe('vacation is whole days (Semesterlagen 3 a §)', () => {
+  const range = (over: { hoursPerDay?: number; absenceType?: string; dryRun?: boolean }) =>
+    upsertAbsenceRange(supabase, {
+      companyId: COMPANY_ID,
+      employeeId: EMPLOYEE_ID,
+      from: '2026-07-06',
+      to: '2026-07-07',
+      absenceType: 'vacation',
+      ...over,
+    })
+
+  it('refuses hours below the scheduled day, on a dry run too, and writes nothing', async () => {
+    for (const dryRun of [false, true]) {
+      mock.enqueue({ data: { id: EMPLOYEE_ID, hours_per_week: 32, workdays_per_week: 5 } })
+      expect(await range({ hoursPerDay: 4, dryRun })).toEqual({
+        ok: false,
+        code: 'ABSENCE_VACATION_WHOLE_DAYS',
+        details: { hours_per_day: 4, scheduled_hours_per_day: 6.4 },
+      })
+    }
+    expect(mock.findCall('salary_absence_days', 'upsert')).toBeUndefined()
+  })
+
+  it('refuses it for a single day of the calendar as well', async () => {
+    mock.enqueue({ data: { id: EMPLOYEE_ID, hours_per_week: 40, workdays_per_week: 5 } })
+    const result = await upsertAbsenceDay(supabase, {
+      companyId: COMPANY_ID,
+      employeeId: EMPLOYEE_ID,
+      day: { absence_date: '2026-07-06', absence_type: 'vacation', hours: 4 },
+    })
+    expect(result).toMatchObject({ ok: false, code: 'ABSENCE_VACATION_WHOLE_DAYS' })
+    expect(mock.findCall('salary_absence_days', 'upsert')).toBeUndefined()
+  })
+
+  it.each([
+    ['no hours', { hours_per_week: 32, workdays_per_week: 5 }, undefined, 6.4],
+    ['the scheduled day', { hours_per_week: 32, workdays_per_week: 5 }, 6.4, 6.4],
+    ['a full-time day on a shorter schedule', { hours_per_week: 32, workdays_per_week: 5 }, 8, 8],
+    ['40 h over three days, rounded down', { hours_per_week: 40, workdays_per_week: 3 }, 13.33, 13.33],
+    ['a whole day and night on a one-day week', { hours_per_week: 40, workdays_per_week: 1 }, 24, 24],
+  ])('takes %s', async (_name, schedule, hoursPerDay, written) => {
+    mock.enqueue({ data: { id: EMPLOYEE_ID, ...schedule } })
+    enqueueNoLockingRuns()
+    expect(await range({ hoursPerDay, dryRun: true })).toMatchObject({ ok: true, data: { count: 2, hours_per_day: written } })
+  })
+
+  it('leaves half days of other absence alone', async () => {
+    mock.enqueue({ data: { id: EMPLOYEE_ID, hours_per_week: 40, workdays_per_week: 5 } })
+    enqueueNoLockingRuns()
+    expect(await range({ absenceType: 'vab', hoursPerDay: 4, dryRun: true })).toMatchObject({ ok: true })
   })
 })
 

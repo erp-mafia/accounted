@@ -214,8 +214,116 @@ describe('INK3 inputs service', () => {
     const own = setup({ inputs: { allmannyttig: false, account_treatments: { '3010': 'exempt', '1930': 'taxable' }, field_overrides: {} } })
     expect(await getInk3UnderlagInputs(ctx(own.supabase), PERIOD)).toEqual({
       ok: true,
-      data: { allmannyttig: false, accountTreatments: { '3010': 'exempt' }, fieldOverrides: {} },
+      data: { allmannyttig: false, accountTreatments: { '3010': 'exempt' }, fieldOverrides: {}, firstPage: {} },
     })
+  })
+
+  it('reads the saved first page, dropping what is not a first-page input', async () => {
+    const own = setup({
+      inputs: { allmannyttig: true, account_treatments: {}, field_overrides: {}, first_page: { '1.3': 48_000, '1.1': 5, '1.7': -1 } },
+    })
+    expect(await getInk3UnderlagInputs(ctx(own.supabase), PERIOD)).toMatchObject({ ok: true, data: { firstPage: { '1.3': 48_000 } } })
+  })
+
+  // Vercel serves the code before the migrations job adds the column.
+  it('reads and saves without the first page while its column is missing', async () => {
+    const missing = { code: '42703', message: 'column ink3_underlag_inputs.first_page does not exist' }
+    const selects: string[] = []
+    const upserts: unknown[] = []
+    const chain = (columns: string) => {
+      const result = columns.includes('first_page')
+        ? { data: null, error: missing }
+        : { data: { allmannyttig: true, account_treatments: {}, field_overrides: {} }, error: null }
+      const q: Record<string, unknown> = {}
+      q.eq = () => q
+      q.maybeSingle = async () => result
+      q.single = async () => result
+      return q
+    }
+    const supabase = {
+      from: (table: string) => {
+        if (table === 'fiscal_periods') {
+          const q: Record<string, unknown> = {}
+          q.select = () => q
+          q.eq = () => q
+          q.maybeSingle = async () => ({ data: { id: PERIOD, period_start: '2026-01-01', period_end: '2026-12-31' }, error: null })
+          q.single = q.maybeSingle
+          return q
+        }
+        return {
+          select: (columns: string) => (selects.push(columns), chain(columns)),
+          upsert: (row: unknown) => (upserts.push(row), { select: (columns: string) => (selects.push(columns), chain(columns)) }),
+        }
+      },
+    } as unknown as SupabaseClient
+    const { loadInk3Inputs, saveInk3Inputs, Ink3FirstPageNotStoredError } = await import('../inputs')
+    expect(await loadInk3Inputs(supabase, COMPANY, PERIOD)).toMatchObject({ allmannyttig: true, firstPage: {} })
+    // The rest saves as before.
+    expect(await saveInk3Inputs(supabase, COMPANY, PERIOD, 'user-1', body)).toMatchObject({ allmannyttig: true })
+    expect(selects.filter((c) => c.includes('first_page'))).toHaveLength(2)
+    expect(upserts[1]).not.toHaveProperty('first_page')
+    // First-page figures are refused, never dropped: the form keeps them for a retry.
+    await expect(saveInk3Inputs(supabase, COMPANY, PERIOD, 'user-1', { ...body, first_page: { '1.3': 1 } })).rejects.toBeInstanceOf(
+      Ink3FirstPageNotStoredError,
+    )
+    expect(upserts).toHaveLength(3)
+    expect(upserts[2]).toMatchObject({ first_page: { '1.3': 1 } })
+  })
+
+  it('saves without the first page when PostgREST does not know the column yet (PGRST204)', async () => {
+    const unknownColumn = { code: 'PGRST204', message: "Could not find the 'first_page' column of 'ink3_underlag_inputs' in the schema cache" }
+    const upserts: unknown[] = []
+    const supabase = {
+      from: () => ({
+        upsert: (row: unknown) => {
+          upserts.push(row)
+          const named = Object.prototype.hasOwnProperty.call(row, 'first_page')
+          return {
+            select: () => ({
+              single: async () =>
+                named
+                  ? { data: null, error: unknownColumn }
+                  : { data: { allmannyttig: true, account_treatments: {}, field_overrides: {} }, error: null },
+            }),
+          }
+        },
+      }),
+    } as unknown as SupabaseClient
+    const { saveInk3Inputs, Ink3FirstPageNotStoredError } = await import('../inputs')
+    await expect(saveInk3Inputs(supabase, COMPANY, PERIOD, 'user-1', { ...body, first_page: { '1.3': 1 } })).rejects.toBeInstanceOf(
+      Ink3FirstPageNotStoredError,
+    )
+    // Nothing was written: the one request PostgREST refused.
+    expect(upserts).toHaveLength(1)
+    // With no first-page figures the rest saves without the column.
+    expect(await saveInk3Inputs(supabase, COMPANY, PERIOD, 'user-1', { ...body, first_page: {} })).toMatchObject({ allmannyttig: true })
+  })
+
+  it('answers a first page it cannot store yet as a transient error, so the form keeps the figures', async () => {
+    const env = setup()
+    env.setTable('ink3_underlag_inputs', {
+      data: null,
+      error: { code: 'PGRST204', message: "Could not find the 'first_page' column of 'ink3_underlag_inputs' in the schema cache" },
+    })
+    expect(await putInk3UnderlagInputs(ctx(env.supabase), PERIOD, { ...body, first_page: { '1.7': 9_287 } })).toMatchObject({
+      ok: false,
+      code: 'TRANSIENT_ERROR',
+      messageSv: 'Första sidans uppgifter kan inte sparas just nu. Försök igen om en stund.',
+    })
+  })
+
+  it('caps 1.15 förnybar el at 30 000 kWh in the 2025P4 edition only', async () => {
+    const p2025 = setup({ periodEnd: '2026-06-30' })
+    expect(await putInk3UnderlagInputs(ctx(p2025.supabase), PERIOD, { ...body, first_page: { '1.15': 30_001 } })).toMatchObject({
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      details: { issues: [{ code: '1.15', message: 'Ruta 1.15 tar högst 30 000 kilowattimmar.' }] },
+    })
+    expect(await putInk3UnderlagInputs(ctx(setup({ periodEnd: '2026-06-30' }).supabase), PERIOD, { ...body, first_page: { '1.15': 30_000 } }))
+      .toMatchObject({ ok: true })
+    // 2026P4: 1.15 is a gåva in kronor.
+    expect(await putInk3UnderlagInputs(ctx(setup().supabase), PERIOD, { ...body, first_page: { '1.15': 50_000 } }))
+      .toMatchObject({ ok: true })
   })
 
   it('refuses a form that does not file INK3, an unpinned period and an invalid override', async () => {

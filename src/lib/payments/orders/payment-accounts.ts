@@ -8,6 +8,9 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import type { OperationOutcome } from '@/lib/operations/types'
+import { needsPlusgiroAccount, nordeaPlusgiroAccount, plusgiroAccountRequiredEn, plusgiroAccountRequiredSv } from '@/lib/payments/nordea-giro'
+import { payingAccountName } from '@/lib/payments/paying-account-label'
 import { paymentAccountContext, resolveDebtor, type DebtorResolution } from './debtor'
 import type { PaymentAccountContext } from './readiness'
 
@@ -28,6 +31,25 @@ export interface PayableAccount {
    * file pays from, so the skattekonto payment dialog opens on it.
    */
   is_primary: boolean
+  /**
+   * Set only on an account no bankgiro or plusgiro number can be paid from
+   * (nordea-giro.ts): the company's PlusGiro account, which can, or null when
+   * none is connected. Absent on every account that pays giro numbers itself.
+   */
+  giro_account_id?: string | null
+  /**
+   * Set (true) only where a payment from the account is signed by the
+   * company's owner alone (availability.ts, withOwnerSigns): the signing says
+   * whose BankID it takes. Absent elsewhere, hosted included.
+   */
+  owner_must_sign?: true
+  /**
+   * Set (true) with owner_must_sign where the person asking has their own
+   * number on file with the owner's ten digits, so the server is sure of the
+   * owner's twelve digits without anything typed: the signing then asks for
+   * no number. Never the number itself.
+   */
+  owner_signs?: true
 }
 
 export async function readPaymentAccounts(client: SupabaseClient, companyId: string): Promise<PayableAccount[]> {
@@ -40,7 +62,7 @@ export async function readPaymentAccounts(client: SupabaseClient, companyId: str
     .eq('kind', 'bank')
     .order('ledger_account', { ascending: true })
   if (error) throw error
-  return ((data ?? []) as unknown as Array<{
+  const accounts = ((data ?? []) as unknown as Array<{
     id: string
     name: string | null
     ledger_account: string
@@ -49,7 +71,7 @@ export async function readPaymentAccounts(client: SupabaseClient, companyId: str
     enabled: boolean
     is_primary: boolean | null
     bank_connection: { bank_name: string | null; bic: string | null; affiliated_aspsp_id: string | null; psu_type: string | null } | null
-  }>).map((a) => {
+  }>).map((a): PayableAccount => {
     const debtor = resolveDebtor(a, a.bank_connection)
     return {
       id: a.id,
@@ -61,6 +83,32 @@ export async function readPaymentAccounts(client: SupabaseClient, companyId: str
       reason: debtor.ok ? null : debtor.reason,
       account_context: paymentAccountContext(a.bank_connection?.psu_type),
       is_primary: a.is_primary === true,
+      ...(debtor.ok && needsPlusgiroAccount('bankgiro', debtor.debtor) ? { giro_account_id: null } : {}),
     }
   })
+  const plusgiro = nordeaPlusgiroAccount(accounts)
+  return accounts.map((a) => (plusgiro && a.giro_account_id === null ? { ...a, giro_account_id: plusgiro.id } : a))
+}
+
+/**
+ * The refusal of a payment to a giro number from an account Nordea pays none
+ * from, as every door answers it: the company's PlusGiro account by name when
+ * one is connected, and by id for an API caller or an agent to pay from.
+ * approved: the payment is made and approved already, and is cancelled first.
+ */
+export async function plusgiroAccountRequired(
+  client: SupabaseClient,
+  companyId: string,
+  details: Record<string, unknown> = {},
+  approved = false,
+): Promise<Extract<OperationOutcome<never>, { ok: false }>> {
+  const instead = nordeaPlusgiroAccount(await readPaymentAccounts(client, companyId))
+  const name = instead ? payingAccountName(instead) : null
+  return {
+    ok: false,
+    code: 'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED',
+    messageSv: plusgiroAccountRequiredSv(name, approved),
+    messageEn: plusgiroAccountRequiredEn(name, approved),
+    details: { ...details, suggested_cash_account_id: instead?.id ?? null },
+  }
 }

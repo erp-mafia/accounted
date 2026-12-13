@@ -166,6 +166,24 @@ describe('the generic approval card', () => {
     expect(html).toMatch(/Serie<\/[a-z]+>.*?>C</)
   })
 
+  it('names the series a webshop booking states, beside the date and text of its verifikat', () => {
+    const journal_entry = {
+      entry_date: '2026-10-14',
+      description: 'Dagsförsäljning 2026-10-14 Butiken (shopify_payments)',
+      lines: [
+        { account_number: '1686', debit_amount: 125, credit_amount: 0, line_description: null },
+        { account_number: '3001', debit_amount: 0, credit_amount: 100, line_description: null },
+        { account_number: '2611', debit_amount: 0, credit_amount: 25, line_description: null },
+      ],
+      total_debit: 125,
+      total_credit: 125,
+    }
+    const html = render('book_webshop_day', { journal_entry: { ...journal_entry, voucher_series: 'O' } })
+    expect(html).toContain('2026-10-14')
+    expect(html).toMatch(/Serie<\/[a-z]+>.*?>O</)
+    expect(render('book_webshop_day', { journal_entry })).not.toContain('Serie')
+  })
+
   it('says there is no detailed preview rather than showing an empty box', () => {
     const html = render('some_operation', { some_new_field: 'internal', id: '44444444-4444-4444-8444-444444444444' })
     expect(html).toContain('Förslaget har ingen detaljerad förhandsvisning')
@@ -424,5 +442,105 @@ describe('Peppol send approval card (crm#1640)', () => {
     expect(html).not.toContain('connector')
     expect(html).not.toContain('on_commit')
     expect(html).not.toContain(formatCurrency(10, 'SEK'))
+  })
+})
+
+describe("a recurring schedule's lines for the next invoice only", () => {
+  const RENT = { line_type: 'product', description: 'Hyra', quantity: 1, unit: 'st', unit_price: 8000, vat_rate: null }
+  const KEY = { description: 'Nyckel', quantity: 2, unit: 'st', unit_price: 200 }
+  const current = (waiting: unknown[]) => ({ name: 'Hyra lgh 12', currency: 'SEK', items: [RENT], one_off_items: waiting })
+
+  it('lists them with their amounts: an auto-sending schedule sends them with no further approval', () => {
+    const proposed = { customer_name: 'Kund AB', next_run_date: '2027-01-25', currency: 'SEK' }
+    const html = render('update_recurring_schedule', { current: current([]), changes: { one_off_items: [KEY] }, proposed })
+    expect(html).toContain('Kund AB')
+    expect(html).toContain('Endast på nästa faktura (2027-01-25, exkl. moms)')
+    expect(html).toContain('Nyckel (2 st)')
+    expect(html).toContain(formatCurrency(400, 'SEK'))
+    expect(html).not.toContain('Engångsrader som tas bort')
+    expect(html).not.toContain('ingen detaljerad förhandsvisning')
+  })
+
+  it('takes off only the ones the change leaves out', () => {
+    const DEPOSIT = { ...KEY, description: 'Deposition' }
+    const html = render('update_recurring_schedule', { current: current([KEY]), changes: { one_off_items: [KEY, DEPOSIT] }, proposed: {} })
+    expect(html).toContain('Deposition (2 st)')
+    expect(html).not.toContain('Engångsrader som tas bort')
+  })
+
+  it('says that one of two alike comes off', () => {
+    const html = render('update_recurring_schedule', { current: current([KEY, KEY]), changes: { one_off_items: [KEY] }, proposed: {} })
+    expect(html).toContain('Engångsrader som tas bort')
+    expect(html.split('Nyckel (2 st)')).toHaveLength(3)
+  })
+
+  it('says that a line is periodiserad, and that one no longer is', () => {
+    const accrued = { ...KEY, accrue_to_period: true }
+    const on = render('update_recurring_schedule', { current: current([KEY]), changes: { one_off_items: [accrued] }, proposed: {} })
+    expect(on).toContain('periodiseras till fakturans period')
+    expect(on).toContain('Engångsrader som tas bort')
+    const off = render('update_recurring_schedule', { current: current([accrued]), changes: { one_off_items: [KEY] }, proposed: {} })
+    expect(off.split('periodiseras till fakturans period')).toHaveLength(2)
+    expect(off.indexOf('periodiseras')).toBeGreaterThan(off.indexOf('Engångsrader som tas bort'))
+  })
+
+  it.each([
+    ['unit', { unit: 'tim' }],
+    ['VAT rate', { vat_rate: 6 }],
+    ['article', { article_id: 'a-1' }],
+    ['tag', { dimensions: { '6': 'P001' } }],
+  ])('a line with another %s replaces the one that waits', (_case, change) => {
+    const html = render('update_recurring_schedule', { current: current([KEY]), changes: { one_off_items: [{ ...KEY, ...change }] }, proposed: {} })
+    expect(html).toContain('Engångsrader som tas bort')
+  })
+
+  it('shows the article and the tags of the new line and of the one it replaces', () => {
+    const before = { ...KEY, article_id: 'a-1', article_name: 'Avgift', dimensions: { '6': 'P001' } }
+    const after = { ...KEY, article_id: 'a-2', article_name: 'Deposition', dimensions: { '6': 'P002' } }
+    const html = render('update_recurring_schedule', { current: current([before]), changes: { one_off_items: [after] }, proposed: {} })
+    expect(html).toContain('artikel Deposition · 6: P002')
+    expect(html.indexOf('artikel Avgift · 6: P001')).toBeGreaterThan(html.indexOf('Engångsrader som tas bort'))
+  })
+
+  it('keeps a line stored without an article or a tag', () => {
+    const waiting = [{ ...KEY, article_id: null, dimensions: {} }]
+    const html = render('update_recurring_schedule', { current: current(waiting), changes: { one_off_items: [KEY] }, proposed: {} })
+    expect(html).not.toContain('Engångsrader som tas bort')
+  })
+
+  it('keeps a line stored without a VAT rate of its own, and a text row stored as zeroes', () => {
+    const text = { line_type: 'text', description: 'Utan zon' }
+    const waiting = [{ ...KEY, line_type: 'product', vat_rate: null }, { ...text, quantity: 0, unit: '', unit_price: 0, vat_rate: null }]
+    const html = render('update_recurring_schedule', { current: current(waiting), changes: { one_off_items: [KEY, { ...text, quantity: 1, unit: 'st', unit_price: 0 }] }, proposed: {} })
+    expect(html).not.toContain('Engångsrader som tas bort')
+  })
+
+  it('says which waiting ones the change takes off', () => {
+    const html = render('update_recurring_schedule', { current: current([KEY]), changes: { one_off_items: [] }, proposed: {} })
+    expect(html).toContain('Engångsrader som tas bort')
+    expect(html).toContain('Nyckel (2 st)')
+    expect(html).not.toContain('Endast på nästa faktura')
+  })
+
+  it('reads as any update when the change names none', () => {
+    const data = { current: current([KEY]), changes: { status: 'paused' }, proposed: { status: 'paused' } }
+    const html = render('update_recurring_schedule', data)
+    expect(html).not.toContain('Nyckel')
+    expect(html).not.toContain('Engångsrader')
+  })
+})
+
+describe("an employee's friskvård on an expense claim", () => {
+  it('states what the person has used and the limit in kronor, also for a receipt in another currency', () => {
+    const html = render('create_expense_claim', {
+      claimant_name: 'Anna Svensson',
+      currency: 'EUR',
+      friskvard_allowance: { year: 2026, limit_sek: 5000, used_before_sek: 3000, used_after_sek: 4130.5, over_limit: false },
+    }).replace(/\s/g, ' ')
+    for (const text of ['Friskvård under året', 'Registrerat sedan tidigare (kr)', '3 000', 'Med det här utlägget (kr)', '4 130,5', 'Skattefritt per år (kr)', '5 000']) {
+      expect(html).toContain(text)
+    }
+    expect(html).not.toContain('EUR 3')
+    expect(html).not.toContain('2 026')
   })
 })

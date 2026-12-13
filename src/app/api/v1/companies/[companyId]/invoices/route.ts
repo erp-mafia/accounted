@@ -41,6 +41,7 @@ import { invoiceMarkingForNewInvoice } from '@/lib/customers/invoice-marking'
 import { resolveInvoicePayeeChoice } from '@/lib/invoices/invoice-payee'
 import { withAmountToPay, type AmountToPayRow } from '@/lib/invoices/amount-to-pay-fields'
 import { PAYMENT_REFERENCE_PITFALL, withPaymentReference } from '@/lib/invoices/payment-reference-fields'
+import { INVOICE_REMINDER_PITFALL, withInvoiceReminders } from '@/lib/invoices/reminder-fields'
 import { effectiveQuoteStatus } from '@/lib/invoices/quote-status'
 import { effectiveInvoiceStatus, filterInvoicesByReportedStatus } from '@/lib/invoices/overdue'
 import {
@@ -152,6 +153,11 @@ const InvoiceSummary = z.object({
   // for no payment under a reference (lib/invoices/payment-reference-fields.ts).
   payment_reference: z.string().nullable(),
   payment_reference_type: z.enum(['ocr', 'invoice_number']).nullable(),
+  // The reminders Accounted sent for it (lib/invoices/reminder-fields.ts): the
+  // latest one's level (1 to 3) and time, null when none, and how many.
+  reminder_level: z.number().int().nullable(),
+  reminder_sent_at: z.string().nullable(),
+  reminder_count: z.number().int(),
   paid_at: z.string().nullable(),
   created_at: z.string(),
   /** Last change to the row; the watermark for ?updated_since. */
@@ -243,6 +249,7 @@ registerEndpoint({
     '?updated_since returns invoices whose own row changed: payment, crediting, sending and draft edits all move updated_at. The line items (expand=items) are written just after the invoice row and do not move it, so a page read in between can return an invoice without its new lines; the next read inside your safety margin returns it with them at the same updated_at, so replace the copy you hold by id rather than skipping a row you already have. Three things never show: the reported status turning overdue as the due date passes (compare due_date yourself), the embedded customer fields (follow the customer list\'s own ?updated_since), and an unnumbered draft deleted outright, which leaves no row behind (a numbered draft is makulerad and does appear).',
     'Draft invoices have invoice_number=null until they are sent.',
     PAYMENT_REFERENCE_PITFALL,
+    INVOICE_REMINDER_PITFALL,
     'remaining_amount is what the customer still owes after payments (paid_amount) and the invoice\'s issued credit notes, never below 0; use status=paid or remaining_amount=0 to filter for closed invoices. A full credit sets it to 0 and the status to credited. A partial credit (POST /invoices/{id}/credit with lines) lowers it by what it credits and keeps the invoice\'s status; the credit that covers the rest of the total moves it to credited.',
     'A credit note is a row of its own with a total below zero. One issued in Accounted stays at status=sent (one imported from another system can be credited), and credited_invoice_id on the detail endpoint names the invoice it credits. status=credited marks the invoice its credit notes cover in full.',
     'Ordering is by created_at (registration time), not invoice_date. Backdated invoices therefore appear where they were created, not where their date falls: filter on ?date_from / ?date_to when you care about the business date.',
@@ -271,6 +278,9 @@ registerEndpoint({
           remaining_amount: 12500,
           payment_reference: '202600425',
           payment_reference_type: 'ocr',
+          reminder_level: null,
+          reminder_sent_at: null,
+          reminder_count: 0,
           paid_at: null,
           created_at: '2026-05-01T09:14:33Z',
         },
@@ -410,7 +420,8 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
 
     const rows = ((data ?? []) as unknown) as InvoiceRow[]
     const priced = await withAmountToPay(ctx.supabase, ctx.companyId!, rows.slice(0, limit))
-    const trimmed = await withPaymentReference(ctx.supabase, ctx.companyId!, priced)
+    const referenced = await withPaymentReference(ctx.supabase, ctx.companyId!, priced)
+    const trimmed = await withInvoiceReminders(ctx.supabase, ctx.companyId!, referenced)
     const hasMore = rows.length > limit
 
     const pickCustomer = (c: InvoiceRow['customer']): CustomerObj | null => {
@@ -442,6 +453,9 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
         remaining_amount: r.remaining_amount,
         payment_reference: r.payment_reference,
         payment_reference_type: r.payment_reference_type,
+        reminder_level: r.reminder_level,
+        reminder_sent_at: r.reminder_sent_at,
+        reminder_count: r.reminder_count,
         paid_at: r.paid_at,
         created_at: r.created_at,
         updated_at: r.updated_at,

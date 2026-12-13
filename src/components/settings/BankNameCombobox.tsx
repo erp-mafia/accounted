@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Input } from '@/components/ui/input'
-import { POPOVER_ENTER_CLASS, POPOVER_SURFACE_CLASS } from '@/components/ui/popover-surface'
+import { AnchoredDropdownPanel } from '@/components/bookkeeping/AnchoredDropdownPanel'
+import { useAnchoredDropdown } from '@/components/bookkeeping/use-anchored-dropdown'
 import { useComboboxNavigation } from '@/lib/hooks/use-combobox-navigation'
 import { cn } from '@/lib/utils'
 
@@ -45,7 +46,9 @@ export function BankNameCombobox({ defaultValue = '', value: controlledValue, on
   const [isOpen, setIsOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
-  const listRef = useRef<HTMLUListElement>(null)
+  // Flush with the field (preferred width 0): a bank's name fits it.
+  const dropdown = useAnchoredDropdown(containerRef, isOpen, 0)
+  const { panelRef } = dropdown
 
   useEffect(() => {
     if (!enableBankingEnabled) return
@@ -78,7 +81,7 @@ export function BankNameCombobox({ defaultValue = '', value: controlledValue, on
   }
 
   const close = useCallback(() => setIsOpen(false), [])
-  const insideRefs = useMemo(() => [containerRef], [])
+  const insideRefs = useMemo(() => [containerRef, panelRef], [panelRef])
   const { highlightedIndex, setHighlightedIndex, resetHighlight, handleKeyDown } = useComboboxNavigation({
     count: filtered.length,
     isOpen,
@@ -87,7 +90,7 @@ export function BankNameCombobox({ defaultValue = '', value: controlledValue, on
     activate: (index) => {
       if (filtered[index]) selectBank(filtered[index])
     },
-    listRef,
+    listRef: panelRef,
     insideRefs,
     wrap: true,
     initialIndex: -1,
@@ -113,6 +116,8 @@ export function BankNameCombobox({ defaultValue = '', value: controlledValue, on
           if (!isOpen) setIsOpen(true)
         }}
         onFocus={() => setIsOpen(true)}
+        // The options keep the focus in the field, so a blur is the user leaving.
+        onBlur={close}
         onKeyDown={handleKeyDown}
         role="combobox"
         aria-expanded={isOpen}
@@ -121,14 +126,9 @@ export function BankNameCombobox({ defaultValue = '', value: controlledValue, on
         autoComplete="off"
       />
       {isOpen && filtered.length > 0 && (
-        <ul
-          ref={listRef}
-          id="bank-name-listbox"
-          role="listbox"
-          className={cn('absolute z-50 mt-1 max-h-56 w-full overflow-auto', POPOVER_SURFACE_CLASS, POPOVER_ENTER_CLASS)}
-        >
+        <AnchoredDropdownPanel dropdown={dropdown} id="bank-name-listbox" role="listbox">
           {filtered.map((bank, i) => (
-            <li
+            <div
               key={bank.name}
               role="option"
               aria-selected={highlightedIndex === i}
@@ -163,9 +163,9 @@ export function BankNameCombobox({ defaultValue = '', value: controlledValue, on
                 </svg>
               )}
               <span className="truncate">{bank.name}</span>
-            </li>
+            </div>
           ))}
-        </ul>
+        </AnchoredDropdownPanel>
       )}
     </div>
   )

@@ -17,8 +17,10 @@ vi.mock('@/lib/company/context', () => ({
   getActiveCompanyId: vi.fn().mockResolvedValue('company-1'),
 }))
 
+const getCompanyRoleMock = vi.fn()
 vi.mock('@/lib/auth/require-write', () => ({
   requireWritePermission: vi.fn().mockResolvedValue({ ok: true }),
+  getCompanyRole: (...args: unknown[]) => getCompanyRoleMock(...args),
 }))
 
 vi.mock('@/lib/init', () => ({ ensureInitialized: vi.fn() }))
@@ -35,6 +37,7 @@ describe('GET /api/pending-operations', () => {
     vi.clearAllMocks()
     reset()
     requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase })
+    getCompanyRoleMock.mockResolvedValue({ ok: true, role: 'member', companyId: 'company-1' })
   })
 
   it('returns 401 when not authenticated', async () => {
@@ -173,6 +176,70 @@ describe('GET /api/pending-operations', () => {
     expect(findCalls('fiscal_periods', 'eq')).toEqual([['company_id', 'company-1']])
     // Read only: nothing about the lock is written to the proposal.
     expect(findCalls('pending_operations', 'update')).toEqual([])
+  })
+
+  describe('a person\'s approval of payments to an account nobody confirmed', () => {
+    const ORDER = 'a0000000-0000-4000-8000-00000000000a'
+    const approval = {
+      id: 'operation-payments',
+      status: 'pending',
+      operation_type: 'approve_payment_orders_new_payee',
+      params: { payment_order_ids: [ORDER] },
+      preview_data: { payment_orders: [{ payment_order_id: ORDER, payee_name: 'Anställd', payee_account: '8327-****7890' }], order_count: 1 },
+    }
+    const order = {
+      id: ORDER,
+      payee_type: 'bank_account',
+      payee_bankgiro: null,
+      payee_plusgiro: null,
+      payee_clearing: '8327',
+      payee_account: '1234567890',
+      payee_iban: null,
+      payee_source: 'employee',
+    }
+    const list = async () => {
+      const response = await GET(createMockRequest('/api/pending-operations'), { params: Promise.resolve({}) })
+      return parseJsonResponse<{ data: Array<{ preview_data: { payment_orders: Array<Record<string, unknown>> } }> }>(response)
+    }
+
+    it('shows whoever may decide it each account in full, read now and never stored', async () => {
+      enqueue({ data: [approval], count: 1 })
+      enqueue({ count: 0 })
+      enqueue({ count: 0 })
+      enqueue({ data: [order] }) // payment_orders
+
+      const { status, body } = await list()
+      expect(status).toBe(200)
+      expect(body.data[0].preview_data.payment_orders).toEqual([{ payment_order_id: ORDER, payee_name: 'Anställd', payee_account: '8327 1234567890' }])
+      expect(findCalls('payment_orders', 'eq')).toEqual([['company_id', 'company-1']])
+      expect(findCalls('pending_operations', 'update')).toEqual([])
+    })
+
+    it('shows a role that cannot decide it the staged preview, the employee\'s account masked', async () => {
+      for (const role of ['viewer', 'invoicer']) {
+        reset()
+        getCompanyRoleMock.mockResolvedValue({ ok: true, role, companyId: 'company-1' })
+        enqueue({ data: [approval], count: 1 })
+        enqueue({ count: 0 })
+        enqueue({ count: 0 })
+        enqueue({ data: [order] })
+
+        const { status, body } = await list()
+        expect(status).toBe(200)
+        expect(body.data[0].preview_data.payment_orders[0].payee_account).toBe('8327-****7890')
+        expect(findCalls('payment_orders', 'select')).toEqual([])
+      }
+    })
+
+    it('reads no role and no order for a queue without one', async () => {
+      enqueue({ data: [{ id: 'operation-1', status: 'pending', operation_type: 'categorize_transaction' }], count: 1 })
+      enqueue({ count: 0 })
+      enqueue({ count: 0 })
+
+      expect((await list()).status).toBe(200)
+      expect(getCompanyRoleMock).not.toHaveBeenCalled()
+      expect(findCalls('payment_orders', 'select')).toEqual([])
+    })
   })
 
   it('reads no period locks for the history tabs: a resolved proposal is not waiting on one', async () => {

@@ -13,11 +13,11 @@
 
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { netVat } from '@/lib/bookkeeping/gross-split'
+import { isWholeKronaRoundingOf } from '@/lib/bookkeeping/invoice-rounding'
 import { roundOre, sumOre } from '@/lib/money'
 import { statedVatTolerance } from '@/lib/vat/document-vat'
 import type { ExtractedInvoiceLineItem, InvoiceExtractionResult, VatBreakdownItem } from '@/types'
 import { rowsFromReading } from './reading-rows'
-import { isWholeKronaRoundingOf } from './total-first'
 
 /** A reading as the inbox stores it; any part may be missing on an older or partial reading. */
 export interface PartialReading {

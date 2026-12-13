@@ -1,6 +1,6 @@
 import { randomUUID, createHash } from 'node:crypto'
 import { describe, it, expect, beforeAll } from 'vitest'
-import { getPool, withUserContext } from './setup'
+import { getPool, runAsServiceRole, withUserContext } from './setup'
 import { seedCompany, insertAuthUser } from './fixtures'
 
 // Migrations under test: 20260802090000 (phone links + link codes),
@@ -370,16 +370,20 @@ describe('burst debounce claim + acked_at marker (20260802210000)', () => {
 describe('check_and_increment_whatsapp_sender_quota', () => {
   it('counts per phone hash and trips the minute cap with rollback semantics', async () => {
     const phoneHash = hash(`quota-${randomUUID()}`)
-    const call = () =>
-      getPool().query(`SELECT public.check_and_increment_whatsapp_sender_quota($1, 2, 100) AS r`, [
-        phoneHash,
-      ])
+    // The RPC reads its minute off now(), which stands still inside one
+    // transaction: the third call cannot open the next minute.
+    await runAsServiceRole(async (client) => {
+      const call = () =>
+        client.query(`SELECT public.check_and_increment_whatsapp_sender_quota($1, 2, 100) AS r`, [
+          phoneHash,
+        ])
 
-    expect((await call()).rows[0].r.ok).toBe(true)
-    expect((await call()).rows[0].r.ok).toBe(true)
-    const third = (await call()).rows[0].r
-    expect(third.ok).toBe(false)
-    expect(third.scope).toBe('minute')
+      expect((await call()).rows[0].r.ok).toBe(true)
+      expect((await call()).rows[0].r.ok).toBe(true)
+      const third = (await call()).rows[0].r
+      expect(third.ok).toBe(false)
+      expect(third.scope).toBe('minute')
+    })
 
     // A different sender is unaffected: the key is the phone hash.
     const other = await getPool().query(

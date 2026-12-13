@@ -207,7 +207,11 @@ export type SkattekontoSourceResolution =
   | { ok: true; due: SkattekontoSourceDue }
   | {
       ok: false
-      code: 'SKATTEKONTO_PAYMENT_AGI_NOT_FOUND' | 'VAT_REPORT_GENERATION_FAILED' | 'AGI_PAYMENT_PERIOD_CONFLICT'
+      code:
+        | 'SKATTEKONTO_PAYMENT_AGI_NOT_FOUND'
+        | 'VAT_REPORT_FISCAL_YEAR_NOT_FOUND'
+        | 'VAT_REPORT_GENERATION_FAILED'
+        | 'AGI_PAYMENT_PERIOD_CONFLICT'
       details?: Record<string, unknown>
       /** AGI_PAYMENT_PERIOD_CONFLICT: the refusal's own sentence, naming the other runs. */
       messageSv?: string
@@ -243,7 +247,13 @@ async function resolveVatDeclaration(
   } catch (err) {
     return {
       ok: false,
-      code: 'VAT_REPORT_GENERATION_FAILED',
+      // A helårsmoms year no räkenskapsår ends in is refused under its own
+      // code (resolvePeriodDates): there is no such declaration, which is not
+      // one that could not be computed.
+      code:
+        (err as { code?: unknown } | null)?.code === 'VAT_REPORT_FISCAL_YEAR_NOT_FOUND'
+          ? 'VAT_REPORT_FISCAL_YEAR_NOT_FOUND'
+          : 'VAT_REPORT_GENERATION_FAILED',
       details: { reason: err instanceof Error ? err.message : 'unknown' },
     }
   }
@@ -500,6 +510,10 @@ export async function resolveSkattekontoDueDate(
     })
     if (placed.due_date !== dueDate) continue
     const resolved = await resolveVatDeclaration(supabase, companyId, source, today, placed)
+    // No räkenskapsår ends in that year, so it has no declaration. One the
+    // deadline list shows may be kept in another program: the day's sum is
+    // not known without it.
+    if (!resolved.ok && resolved.code === 'VAT_REPORT_FISCAL_YEAR_NOT_FOUND' && !placed.listed) continue
     if (!resolved.ok) return { ok: false, code: 'VAT_REPORT_GENERATION_FAILED', details: resolved.details }
     parts.push(resolved.due)
   }

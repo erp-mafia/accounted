@@ -1,46 +1,49 @@
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js'
-import {
-  insertRecurringScheduleItems,
-  toRecurringScheduleItemRow,
-} from '@/lib/invoices/recurring-schedule-items'
+import { insertRecurringScheduleItems, toRecurringScheduleItemRow } from '@/lib/invoices/recurring-schedule-items'
 import type { z } from 'zod'
 import type { RecurringScheduleItemSchema } from '@/lib/api/schemas'
-import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { createLogger } from '@/lib/logger'
 
 /**
  * Apply an edit to a recurring invoice schedule: the header fields first, then
  * a full replace of its items (delete everything, reinsert the new set with
- * `schedule_id` stamped on).
+ * `schedule_id` stamped on). The template lines and the one-off lines are two
+ * sets, each replaced only when the edit names it.
  *
  * Neither write is atomic over PostgREST, and a combined edit touches two
  * tables, so BOTH writes are compensated on failure:
- *   - the items are snapshotted before the delete and best-effort reinserted
- *     when the insert fails (without that, a rejected insert leaves the
- *     schedule with ZERO items and every cron run throws "schedule has no
- *     items", silently skipping billing dates), and
+ *   - the rows the delete removed are reinserted, best effort, when the
+ *     insert fails (without that, a rejected insert leaves the schedule with
+ *     ZERO items and every cron run throws "schedule has no items", silently
+ *     skipping billing dates). The DELETE itself returns them, so no edit in
+ *     between can be missed, and
  *   - the header fields are snapshotted before the update and rolled back to
  *     their previous values, so an item failure cannot leave a half-applied
  *     edit (a new day_of_month kept while the line edit was undone).
  *
- * Same snapshot/restore idiom as replaceInvoiceItems in
- * lib/invoices/replace-invoice-items.ts. `itemsRestored` / `headerRestored` on
- * the failure shapes say whether the schedule is back in its prior state; when
- * either is false the caller must tell the user the schedule may be partially
- * saved instead of reporting a clean failure.
+ * `itemsRestored` / `headerRestored` on the failure shapes say whether the
+ * schedule is back in its prior state; when either is false the caller must
+ * tell the user the schedule may be partially saved instead of reporting a
+ * clean failure.
  *
- * No destructive write happens once its compensating snapshot is known to be
- * unavailable: an unreadable header snapshot fails before the header UPDATE,
- * and an unreadable item snapshot fails before the DELETE (rolling the header
- * back). That is what keeps the cron invariant "a schedule always has items"
- * true on EVERY failure path, not just the ones where the restore succeeded.
+ * An unreadable header snapshot fails before the header UPDATE: no write
+ * happens once it is known that it could not be undone.
+ *
+ * An edit of one-off lines is saved whole, header fields and template lines
+ * too, in one transaction in the database (replace_recurring_one_off_lines,
+ * migration 20261211010217), with nothing to compensate, and only from the
+ * lines the caller read (`oneOff.replaces`, `oneOff.billed`) while no run has
+ * claimed or recorded the schedule since (`oneOff.lastRunAt`). When a run has,
+ * or another edit changed the lines in between, it is refused as
+ * 'one_off_changed' and nothing is written: saved anyway, a line could be
+ * billed twice or miss the invoice it was meant for.
  *
  * Tenancy: `recurring_invoice_schedule_items` has no company_id, so the item
  * DELETE/INSERT can only be scoped by `schedule_id`, and the commit executor
  * runs this on a service-role client with RLS off. The helper therefore proves
  * ownership itself: whenever `items` is provided it first reads the header row
- * filtered by BOTH id and company_id, and a miss aborts before anything is
- * written. Callers should still 404 on their own beforehand (they own the
+ * filtered by BOTH id and company_id (with one-off lines, the database function
+ * does), and a miss aborts before anything is written. Callers should still 404 on their own beforehand (they own the
  * user-facing not-found shape), but a caller that forgets cannot reach another
  * tenant's rows through here.
  *
@@ -67,9 +70,14 @@ export type ApplyRecurringScheduleUpdateResult =
   | { ok: false; stage: 'header'; error: PostgrestError }
   | {
       ok: false
-      stage: 'items_delete' | 'items_insert'
+      /**
+       * one_off_changed: a run has started, or other one-off lines waited
+       * than the edit was made from. one_off_swap: the database could not
+       * save the edit of them.
+       */
+      stage: 'one_off_changed' | 'one_off_swap' | 'items_delete' | 'items_insert'
       error: PostgrestError
-      /** Whether the pre-delete item rows are back (or never went away). */
+      /** Whether the pre-edit item rows are back (or never went away). */
       itemsRestored: boolean
       /** Whether the header fields are back at their pre-edit values. */
       headerRestored: boolean
@@ -84,11 +92,47 @@ export async function applyRecurringScheduleUpdate(
     fields: Record<string, unknown>
     /** Provided = replace all items; omitted = keep the existing ones. */
     items?: RecurringScheduleItemInput[]
+    /**
+     * Provided = the one-off lines waiting for the next invoice ([] = none) in
+     * place of the waiting rows named in `replaces`; omitted = keep them.
+     * `billed` names the rows an invoice had billed when the caller read them,
+     * and `lastRunAt` is the schedule's last_run_at from the same read.
+     */
+    oneOff?: { items: RecurringScheduleItemInput[]; replaces: string[]; billed: string[]; lastRunAt: string | null }
     log?: Log
   },
 ): Promise<ApplyRecurringScheduleUpdateResult> {
-  const { scheduleId, companyId, fields, items, log = moduleLog } = opts
+  const { scheduleId, companyId, fields, items, oneOff, log = moduleLog } = opts
   const hasFields = Object.keys(fields).length > 0
+
+  if (oneOff) {
+    const toRow = (item: RecurringScheduleItemInput, idx: number) => toRecurringScheduleItemRow(scheduleId, item, idx)
+    const { data: saved, error } = await supabase.rpc('replace_recurring_one_off_lines', {
+      p_company_id: companyId,
+      p_schedule_id: scheduleId,
+      p_last_run_at: oneOff.lastRunAt,
+      p_waiting: oneOff.replaces,
+      p_billed: oneOff.billed,
+      p_lines: oneOff.items.map(toRow),
+      p_template: items ? items.map(toRow) : null,
+      p_fields: fields,
+    })
+    if (error) {
+      const refused = databaseRefused(error)
+      return { ok: false, stage: 'one_off_swap', error, itemsRestored: refused, headerRestored: refused || !hasFields }
+    }
+    if (!saved) {
+      return {
+        ok: false,
+        stage: 'one_off_changed',
+        error: asPostgrestError('The one-off lines changed while the edit was saved', 'RECURRING_ONE_OFF_LINES_CHANGED'),
+        itemsRestored: true,
+        headerRestored: true,
+      }
+    }
+    return { ok: true }
+  }
+
   if (!hasFields && !items) return { ok: true }
 
   // Read the header row up front whenever the items are replaced. It does two
@@ -150,58 +194,21 @@ export async function applyRecurringScheduleUpdate(
 
   if (!items) return { ok: true }
 
-  // Snapshot the items before deleting them. Paginated on the id PK: a plain
-  // select is silently capped at 1000 rows by PostgREST, and a truncated
-  // snapshot would restore only part of the schedule while still reporting
-  // itemsRestored: true.
-  let snapshotRows: Record<string, unknown>[]
-  try {
-    snapshotRows = await fetchAllRows<Record<string, unknown>>(({ from, to }) =>
-      supabase
-        .from('recurring_invoice_schedule_items')
-        .select('*')
-        .eq('schedule_id', scheduleId)
-        .order('id')
-        .range(from, to),
-    )
-  } catch (err) {
-    // Without a snapshot the delete below could never be compensated, so the
-    // items are left alone (the schedule keeps its lines and the cron keeps
-    // working) and only the header write is undone.
-    const snapshotError = asPostgrestError(
-      err instanceof Error ? err.message : String(err),
-      'RECURRING_ITEMS_SNAPSHOT_FAILED',
-    )
-    log.error(
-      'recurring schedule items snapshot unreadable: items left untouched',
-      snapshotError,
-      { scheduleId, companyId },
-    )
-    const headerRestored = await restoreHeaderFields(supabase, {
-      scheduleId,
-      companyId,
-      fields,
-      snapshot: headerSnapshot,
-      headerStamp,
-      log,
-    })
-    return {
-      ok: false,
-      stage: 'items_delete',
-      error: snapshotError,
-      itemsRestored: true,
-      headerRestored,
-    }
+  // Template lines alone: this edit names no one-off line.
+  const removeTemplate = (marked: boolean) => {
+    const removal = supabase.from('recurring_invoice_schedule_items').delete().eq('schedule_id', scheduleId)
+    return (marked ? removal.eq('one_off', false) : removal).select('*')
   }
-
-  const { error: deleteError } = await supabase
-    .from('recurring_invoice_schedule_items')
-    .delete()
-    .eq('schedule_id', scheduleId)
+  let removal = await removeTemplate(true)
+  // Until migration 20261211010217 has run there is no such column (42703),
+  // and every line is a template line.
+  if (removal.error?.code === '42703') removal = await removeTemplate(false)
+  const { error: deleteError } = removal
+  const removedRows = (removal.data ?? []) as Array<Record<string, unknown>>
 
   if (deleteError) {
-    // Nothing was removed, so the items are trivially intact; the header write
-    // still has to be undone.
+    // Refused, the items are intact. Otherwise the DELETE may have landed. The
+    // header write has to be undone either way.
     const headerRestored = await restoreHeaderFields(supabase, {
       scheduleId,
       companyId,
@@ -214,25 +221,37 @@ export async function applyRecurringScheduleUpdate(
       ok: false,
       stage: 'items_delete',
       error: deleteError,
-      itemsRestored: true,
+      itemsRestored: databaseRefused(deleteError),
       headerRestored,
     }
   }
 
-  const itemRows = items.map((item, idx) => toRecurringScheduleItemRow(scheduleId, item, idx))
+  // The ids are made here, so that the rows can be taken back.
+  const itemRows = items.map((item, idx) => ({
+    ...toRecurringScheduleItemRow(scheduleId, item, idx),
+    id: crypto.randomUUID(),
+  }))
 
   const { error: insertError } = await insertRecurringScheduleItems(supabase, itemRows)
 
   if (insertError) {
+    let itemsRestored = true
+    // An INSERT that answered an error may have landed (a lost connection),
+    // and the previous lines beside it would bill both.
+    const { error: takeBackError } = await supabase
+      .from('recurring_invoice_schedule_items')
+      .delete()
+      .eq('schedule_id', scheduleId)
+      .in(
+        'id',
+        itemRows.map((row) => row.id),
+      )
+    if (takeBackError) itemsRestored = false
+
     // Best-effort restore of the previous lines so the schedule stays valid for
-    // the cron. A failed restore is reported, never swallowed. (An unreadable
-    // snapshot cannot get here: it aborts before the delete above.)
-    let itemsRestored = false
-    if (snapshotRows.length === 0) {
-      // Nothing existed before, so the prior (empty) state already holds.
-      itemsRestored = true
-    } else {
-      const restoreRows = snapshotRows.map((row) => {
+    // the cron. A failed restore is reported, never swallowed.
+    if (removedRows.length > 0) {
+      const restoreRows = removedRows.map((row) => {
         const copy: Record<string, unknown> = { ...row }
         for (const column of SERVER_GENERATED_ITEM_COLUMNS) delete copy[column]
         copy.schedule_id = scheduleId
@@ -241,8 +260,8 @@ export async function applyRecurringScheduleUpdate(
       const { error: restoreError } = await supabase
         .from('recurring_invoice_schedule_items')
         .insert(restoreRows)
-      itemsRestored = !restoreError
       if (restoreError) {
+        itemsRestored = false
         // The rows are gone from the table and the reinsert was rejected, so
         // this log line is the only remaining copy: it is logged deliberately
         // so support can rebuild the schedule by hand. It is customer content
@@ -279,9 +298,18 @@ export async function applyRecurringScheduleUpdate(
 }
 
 /**
+ * Whether an error is the database's own refusal (a SQLSTATE) or PostgREST's:
+ * nothing was written. Any other answer (a reset connection, which PostgREST
+ * can also answer as PGRST001) may hide a write that landed.
+ */
+function databaseRefused(error: PostgrestError): boolean {
+  const code = error.code ?? ''
+  return code !== 'PGRST001' && /^([0-9A-Z]{5}|PGRST\d{3})$/.test(code)
+}
+
+/**
  * Build the PostgrestError shape callers already handle for a failure that did
- * not come from PostgREST itself (a missing row, or fetchAllRows rethrowing a
- * paged read error as a plain Error).
+ * not come from PostgREST itself (a missing row, or lines that changed).
  */
 function asPostgrestError(message: string, code: string): PostgrestError {
   return { name: 'PostgrestError', message, details: '', hint: '', code } as PostgrestError

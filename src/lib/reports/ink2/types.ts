@@ -1,4 +1,5 @@
 import type { ArsredovisningUpplysningar } from './arsredovisning-upplysningar'
+import type { Ink2ConfirmedFigure } from './confirmed-figures'
 import type { EntityType } from '@/types'
 
 /**
@@ -295,6 +296,13 @@ export interface INK2Declaration {
    * null when not known, and then neither box of the pair is filed.
    */
   arsredovisningUpplysningar: ArsredovisningUpplysningar
+  /**
+   * INK2S figures the user confirms (4.17 and 4.18 värdeminskningsavdrag,
+   * 8020 and 8021, with such assets in the register; 4.20 Lån från
+   * aktieägare, 8026, for an aktiebolag; 4.21 Pensionskostnader, 8022): the
+   * proposal from the books and the confirmed amount, which alone is filed.
+   */
+  confirmedFigures: Ink2ConfirmedFigure[]
   /** The SKV269 edition whose field table the file follows, e.g. '2026P4' (field-table.ts). */
   fieldTableEdition: string
   warnings: string[]

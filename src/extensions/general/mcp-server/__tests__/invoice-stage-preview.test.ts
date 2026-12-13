@@ -371,6 +371,19 @@ describe('gnubok_mark_invoice_as_sent / gnubok_send_invoice: a draft without a n
     expect(result.preview.will_post_journal_entry).toBe(false)
   })
 
+  it('kontantmetoden, an EU sale: approval posts its verifikat, reported for the invoice period (ML 7 kap. 29-30 §§)', async () => {
+    const { supabase } = setup(
+      { accounting_method: 'cash' },
+      sentInvoice({ status: 'draft', invoice_number: null, total: 4321.5, vat_treatment: 'reverse_charge' }),
+    )
+
+    const result = (await markSent.execute(
+      { invoice_id: INVOICE_ID }, 'company-1', 'user-1', supabase as never, { type: 'api_key' } as never,
+    )) as { preview: Record<string, unknown> }
+
+    expect(result.preview.will_post_journal_entry).toBe(true)
+  })
+
   it('leaves the number out of the title when it cannot be peeked', async () => {
     const { supabase, setTable, findCall } = setup({ accounting_method: 'accrual' }, draft())
     setTable('rpc:peek_next_invoice_number', { data: null, error: { message: 'boom' } })

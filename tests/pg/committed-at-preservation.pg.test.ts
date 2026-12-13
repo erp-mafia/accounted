@@ -53,19 +53,6 @@ async function seedBackdatedDraft(): Promise<{ entryId: string; userId: string }
   return { entryId, userId }
 }
 
-// A direct draft -> posted flip from a user session must carry a number the
-// sequence issued (20260902093000). A session no longer draws one itself
-// (next_voucher_number is service-role only since 20261207053000), so the
-// number is drawn here, outside the session.
-async function drawVoucherNumber(entryId: string): Promise<number> {
-  const { rows } = await getPool().query<{ n: number }>(
-    `SELECT public.next_voucher_number(company_id, fiscal_period_id, voucher_series) AS n
-       FROM public.journal_entries WHERE id = $1`,
-    [entryId],
-  )
-  return rows[0]!.n
-}
-
 describe('set_committed_at trusted-writer preservation', () => {
   it('preserves a backdated committed_at when posting as postgres', async () => {
     const { entryId } = await seedBackdatedDraft()
@@ -93,32 +80,6 @@ describe('set_committed_at trusted-writer preservation', () => {
       return rows[0].committed_at
     })
     expect(committedAt.toISOString()).toBe(BACKDATED_ISO)
-  })
-
-  it('overwrites a preset committed_at when an authenticated member posts', async () => {
-    const { entryId, userId } = await seedBackdatedDraft()
-    const voucherNumber = await drawVoucherNumber(entryId)
-    const before = Date.now()
-    const committedAt = await withUserContext(userId, async (client) => {
-      const updated = await client.query(
-        `UPDATE public.journal_entries
-            SET status = 'posted', voucher_number = $2
-          WHERE id = $1 RETURNING id`,
-        [entryId, voucherNumber],
-      )
-      // RLS must actually let the member's UPDATE through; 0 rows would make
-      // the assertion below pass vacuously against the seeded value.
-      expect(updated.rowCount).toBe(1)
-      const { rows } = await client.query<{ committed_at: Date }>(
-        `SELECT committed_at FROM public.journal_entries WHERE id = $1`,
-        [entryId],
-      )
-      return rows[0].committed_at
-    })
-    const after = Date.now()
-    expect(committedAt.toISOString()).not.toBe(BACKDATED_ISO)
-    expect(committedAt.getTime()).toBeGreaterThanOrEqual(before - 60_000)
-    expect(committedAt.getTime()).toBeLessThanOrEqual(after + 60_000)
   })
 
   it('overwrites a preset committed_at when an authenticated member posts via commit_journal_entry', async () => {
@@ -246,15 +207,15 @@ describe('committed_at override audit trail', () => {
 
   it('writes no override row when an authenticated member posts (stamp path)', async () => {
     const { entryId, userId } = await seedBackdatedDraft()
-    const voucherNumber = await drawVoucherNumber(entryId)
     await withUserContext(userId, async (client) => {
-      const updated = await client.query(
-        `UPDATE public.journal_entries
-            SET status = 'posted', voucher_number = $2
-          WHERE id = $1 RETURNING id`,
-        [entryId, voucherNumber],
+      const committed = await client.query<{ voucher_number: number }>(
+        `SELECT c.voucher_number
+           FROM public.journal_entries je
+          CROSS JOIN LATERAL public.commit_journal_entry(je.company_id, je.id) c
+          WHERE je.id = $1`,
+        [entryId],
       )
-      expect(updated.rowCount).toBe(1)
+      expect(committed.rows[0].voucher_number).toBeGreaterThan(0)
     })
     expect(await fetchOverrideRows(entryId)).toHaveLength(0)
   })

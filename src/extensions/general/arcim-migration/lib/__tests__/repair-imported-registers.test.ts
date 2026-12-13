@@ -217,13 +217,17 @@ describe('planRegisterRepair', () => {
   })
 
   it('aborts a register page still in flight at the deadline instead of letting it run on, and keeps the cursor', async () => {
-    // A provider page that only ends when its request is aborted.
+    vi.useFakeTimers()
+    const deadline = Date.now() + 1000
+    // A provider page that only ends when its request is aborted: once it is
+    // in flight, time runs on to the deadline.
     const fetchMigrationPage = vi.fn(() => new Promise((_resolve, reject) => {
       const signal = executionBudgetSignal()!
       signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      vi.advanceTimersByTime(1000)
     }))
     const plan = await planRegisterRepair(tables().supabase as unknown as SupabaseClient, 'company-1', 'fortnox',
-      { from: 'customers:120', deadline: Date.now() + 50, now: NOW }, {
+      { from: 'customers:120', deadline, now: NOW }, {
         resolveConsent: vi.fn().mockResolvedValue({ accessToken: 'token', consent: {} }) as never,
         fetchMigrationPage: fetchMigrationPage as never,
         hydrateCustomers: vi.fn() as never,

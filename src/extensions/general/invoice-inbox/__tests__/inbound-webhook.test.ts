@@ -1589,6 +1589,71 @@ describe('POST /inbound with several recipients (#2181)', () => {
     expect(appendProcessingHistory).not.toHaveBeenCalled()
   })
 
+  describe('a mail whose To header does not name the inbox', () => {
+    const OUTSIDE = 'faktura-leverantor@foretaget.example'
+
+    async function deliver(recipients: Record<string, unknown>) {
+      vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent({ to: [OUTSIDE], ...recipients }) as never)
+      const { supabase, enqueue, calls } = createQueuedMockSupabase()
+      enqueue({ data: { id: 'inbox-1', company_id: 'company-1', status: 'active' } })
+      enqueue({ data: { created_by: 'user-owner-1' } })
+      enqueue({ data: null }) // per-attachment dup check finds nothing
+      vi.mocked(createClient).mockReturnValue(supabase as never)
+      vi.mocked(uploadAndExtract).mockResolvedValue({ inbox_item_id: 'item-1' } as never)
+      vi.mocked(fetchReceivingEmail).mockResolvedValue(fullEmailFor([OUTSIDE], [PDF_ATTACHMENT]) as never)
+      vi.mocked(fetchInboundAttachment).mockResolvedValue(PDF_DOWNLOAD)
+      const res = await webhookRoute.handler(createMockRequest('/inbound', { method: 'POST', body: {} }))
+      return { res, body: await res.json(), calls }
+    }
+
+    it.each([
+      ['a mail rule or Bcc, where only the delivery names it', { received_for: ['acme-ab-x7f2+lev@arcim.io'] }],
+      [
+        'a group that forwards to its members, with every hop listed',
+        { received_for: [OUTSIDE, 'bokforing-grupp@foretaget.example', 'acme-ab-x7f2+lev@arcim.io'] },
+      ],
+      ['Cc', { cc: ['acme-ab-x7f2+lev@arcim.io'], received_for: [] }],
+      ['Bcc named in its own field', { bcc: ['acme-ab-x7f2+lev@arcim.io'], received_for: [] }],
+      ['Bcc with no To header at all', { to: null, received_for: ['acme-ab-x7f2+lev@arcim.io'] }],
+      ['a delivery address in angle brackets', { received_for: ['<acme-ab-x7f2+lev@arcim.io>'] }],
+    ])('files the attachment when the mail came through %s', async (_way, recipients) => {
+      const { res, body, calls } = await deliver(recipients)
+      expect(res.status).toBe(200)
+      expect(body.data.results).toEqual([{ attachment_id: 'att_1', inbox_item_id: 'item-1' }])
+      expect(uploadAndExtract).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(uploadAndExtract).mock.calls[0][2]).toBe('company-1')
+      expect(vi.mocked(uploadAndExtract).mock.calls[0][5]?.kindHint).toBe('supplier_invoice')
+      expect(calls.filter((c) => c.table === 'company_inboxes' && c.method === 'eq').map((c) => c.args)).toEqual([
+        ['local_part', 'acme-ab-x7f2'],
+      ])
+    })
+
+    it('answers 404 when no field names an address on our domain', async () => {
+      const { res } = await deliver({ cc: ['ekonomi@foretaget.example'], received_for: [OUTSIDE] })
+      expect(res.status).toBe(404)
+      expect(uploadAndExtract).not.toHaveBeenCalled()
+    })
+  })
+
+  it('files a mail once when To and the delivery name the same address', async () => {
+    const to = ['acme-ab-x7f2+lev@arcim.io']
+    vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent({ to, received_for: to }) as never)
+    const { supabase, enqueue, calls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'inbox-1', company_id: 'company-1', status: 'active' } })
+    enqueue({ data: { created_by: 'user-owner-1' } })
+    enqueue({ data: null }) // per-attachment dup check finds nothing
+    vi.mocked(createClient).mockReturnValue(supabase as never)
+    vi.mocked(uploadAndExtract).mockResolvedValue({ inbox_item_id: 'item-1' } as never)
+    vi.mocked(fetchReceivingEmail).mockResolvedValue(fullEmailFor(to, [PDF_ATTACHMENT]) as never)
+    vi.mocked(fetchInboundAttachment).mockResolvedValue(PDF_DOWNLOAD)
+
+    const res = await webhookRoute.handler(createMockRequest('/inbound', { method: 'POST', body: {} }))
+    expect(res.status).toBe(200)
+    expect(uploadAndExtract).toHaveBeenCalledTimes(1)
+    expect(calls.filter((c) => c.table === 'company_inboxes' && c.method === 'eq')).toHaveLength(1)
+    expect(receivedEvents()).toHaveLength(1)
+  })
+
   it('skips a retired address in the list and still files for the active one', async () => {
     const to = ['old-inbox-abcd+lev@arcim.io', 'acme-ab-x7f2+ver@arcim.io']
     vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent({ to, attachments: [] }) as never)

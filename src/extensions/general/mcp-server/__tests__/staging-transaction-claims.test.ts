@@ -21,6 +21,7 @@ vi.mock('@/lib/pending-operations/filed-vat-note', () => ({
 }))
 import { createQueuedMockSupabase, makeTransaction } from '@/tests/helpers'
 import { getStructuredError } from '@/lib/errors/get-structured-error'
+import { eventBus } from '@/lib/events/bus'
 import { roundOre } from '@/lib/money'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { detectBookingDuplicate } from '@/lib/transactions/booking-duplicate-detection'
@@ -168,6 +169,26 @@ describe('gnubok_bulk_book_transactions: rows already in an open proposal', () =
     expect(appendProcessingHistory).toHaveBeenCalledWith(
       expect.objectContaining({ eventType: 'PendingOperationRejected', aggregateId: 'op-first', payload: expect.objectContaining({ channel: 'mcp' }) }),
     )
+  })
+
+  it('sends pending_operation.created for the new proposal and rejected for the one it replaces, and nothing for a replay', async () => {
+    const sent: Array<[string, string]> = []
+    const off = [
+      eventBus.on('pending_operation.created', (p) => void sent.push(['created', p.operationId])),
+      eventBus.on('pending_operation.rejected', (p) => void sent.push(['rejected', p.operationId])),
+    ]
+    await stageLink({ ...FIRST_PARAMS }, [openOperation()]).run()
+    expect(sent).toEqual([])
+
+    const s = stageLink({ ...FIRST_PARAMS }, [openOperation({ params: { tx_ids: [TX_1], existing_journal_entry_id: JE_2, force: true } })])
+    s.enqueue({ data: [{ id: 'op-first', status: 'pending', operation_type: 'bulk_book_transactions', risk_level: 'high' }], error: null })
+    s.enqueue({ data: [{ id: 'op-first' }], error: null })
+    await s.run()
+    off.forEach((unsubscribe) => unsubscribe())
+    expect(sent).toEqual([
+      ['created', 'op-second'],
+      ['rejected', 'op-first'],
+    ])
   })
 
   it('stages but reports nothing superseded when the older proposal was approved in between', async () => {

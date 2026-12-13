@@ -18,7 +18,12 @@ runs:
         docker rm -f -v ci-postgres >/dev/null 2>&1 || true
         # Ships the auth schema, auth.uid() and the extensions the migrations
         # need. The wait loop prints this log if Postgres never answers.
-        nohup docker run -d --name ci-postgres -p 5432:5432 \
+        # Without the image's health check, which nothing here reads: Docker
+        # ends one that takes two seconds, as every connection does while
+        # tests/pg/global-setup.ts copies the database, and Postgres, being
+        # process 1, inherits the pg_isready it leaves. That one's exit code
+        # of 2 reads as a crashed session, and Postgres cuts all the others.
+        nohup docker run -d --name ci-postgres -p 5432:5432 --no-healthcheck \
           -e POSTGRES_PASSWORD=postgres \
           supabase/postgres:15.8.1.060@sha256:0e2279598bc0224fb5960c3a61eb23270cd60119427f3a7bdec86ba282600dcc \
           > "$RUNNER_TEMP/postgres-start.log" 2>&1 &

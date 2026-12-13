@@ -179,7 +179,7 @@ describe('Enum schemas', () => {
   })
 
   it('CurrencySchema accepts supported currencies', () => {
-    for (const c of ['SEK', 'EUR', 'USD', 'GBP', 'NOK', 'DKK', 'CHF', 'CAD']) {
+    for (const c of ['SEK', 'EUR', 'USD', 'GBP', 'NOK', 'DKK', 'CHF', 'CAD', 'AUD']) {
       expect(CurrencySchema.safeParse(c).success).toBe(true)
     }
     expect(CurrencySchema.safeParse('JPY').success).toBe(false)
@@ -2100,6 +2100,15 @@ describe('UpdateSettingsSchema', () => {
     expect(result.success).toBe(true)
   })
 
+  it('accepts an AUD payment account with a BSB + account number + BIC and no IBAN', () => {
+    const result = UpdateSettingsSchema.safeParse({
+      invoice_payment_accounts: {
+        AUD: { bic: 'EXMPAU2S', bank_code: '123-456', foreign_account_number: '12345678' },
+      },
+    })
+    expect(result.success).toBe(true)
+  })
+
   it('rejects a USD payment account with neither IBAN nor the full routing triple', () => {
     const result = UpdateSettingsSchema.safeParse({
       invoice_payment_accounts: {
@@ -3840,6 +3849,10 @@ describe('UpdateEmployeeSchema clearing optional fields', () => {
     'jamkning_valid_to',
     'extra_tax_amount',
     'extra_tax_percentage',
+    'employee_number',
+    'workplace_street',
+    'workplace_city',
+    'arbetsstallenummer',
   ]
 
   it.each(CLEARABLE)('accepts null for %s and keeps it in the parsed patch', (field) => {
@@ -4139,5 +4152,66 @@ describe('vacation_days_per_year: 25-day minimum except with vacation_rule none 
     expect(UpdateEmployeeSchema.safeParse({ vacation_rule: 'procentregeln', vacation_days_per_year: 20 }).success).toBe(false)
     // One key alone is left to the merged-row rule (employee-update-rules).
     expect(UpdateEmployeeSchema.safeParse({ vacation_days_per_year: 0 }).success).toBe(true)
+  })
+})
+
+describe('employee schemas: the tjänsteställe answer (AGI fält 245, 246, 060)', () => {
+  const NEW_EMPLOYEE = {
+    first_name: 'Anna',
+    last_name: 'Ek',
+    personnummer: '199001011234',
+    employment_type: 'employee' as const,
+    employment_start: '2026-01-01',
+    salary_type: 'monthly' as const,
+    monthly_salary: 35000,
+    f_skatt_status: 'a_skatt' as const,
+    is_sidoinkomst: false,
+    tax_table_number: 33,
+    tax_municipality: 'Stockholm',
+  }
+
+  it('creates an employee with the address and its ort, with several, or with neither', () => {
+    expect(CreateEmployeeSchema.safeParse({ ...NEW_EMPLOYEE, workplace_street: 'Storgatan 1', workplace_city: 'Sundsvall', arbetsstallenummer: 4711 }).success).toBe(true)
+    expect(CreateEmployeeSchema.safeParse({ ...NEW_EMPLOYEE, workplace_several: true }).success).toBe(true)
+    expect(CreateEmployeeSchema.safeParse(NEW_EMPLOYEE).success).toBe(true)
+  })
+
+  it('reads the stödområde tick, and adds nothing when it was not sent', () => {
+    const created = CreateEmployeeSchema.parse({ ...NEW_EMPLOYEE, regional_support: true })
+    expect(created.regional_support).toBe(true)
+    // Sent as undefined or left out: the insert names no column the database may lack.
+    expect(CreateEmployeeSchema.parse(NEW_EMPLOYEE)).not.toHaveProperty('regional_support')
+    expect(UpdateEmployeeSchema.parse({ regional_support: false })).toMatchObject({ regional_support: false })
+    expect(UpdateEmployeeSchema.parse({ phone: '0701234567' })).not.toHaveProperty('regional_support')
+    expect(UpdateEmployeeSchema.safeParse({ regional_support: 'ja' }).success).toBe(false)
+  })
+
+  it('refuses half an address, an address next to several, and what TEXT50 cannot hold', () => {
+    const half = CreateEmployeeSchema.safeParse({ ...NEW_EMPLOYEE, workplace_street: 'Storgatan 1' })
+    expect(half.success).toBe(false)
+    if (!half.success) expect(half.error.issues[0].path).toEqual(['workplace_city'])
+    expect(CreateEmployeeSchema.safeParse({ ...NEW_EMPLOYEE, workplace_street: 'Storgatan 1', workplace_city: 'Sundsvall', workplace_several: true }).success).toBe(false)
+    expect(CreateEmployeeSchema.safeParse({ ...NEW_EMPLOYEE, workplace_street: 'x'.repeat(51), workplace_city: 'Sundsvall' }).success).toBe(false)
+    expect(CreateEmployeeSchema.safeParse({ ...NEW_EMPLOYEE, workplace_street: '<a>', workplace_city: 'Sundsvall' }).success).toBe(false)
+    expect(UpdateEmployeeSchema.safeParse({ arbetsstallenummer: 100000 }).success).toBe(false)
+  })
+})
+
+describe("UpdateSettingsSchema: the company's tjänsteställe (AGI fält 245, 246)", () => {
+  it('takes street and ort together, or clears both, and leaves a save without them alone', () => {
+    expect(UpdateSettingsSchema.safeParse({ agi_workplace_street: ' Kontorsvägen 2 ', agi_workplace_city: 'Umeå' }).data).toMatchObject({
+      agi_workplace_street: 'Kontorsvägen 2',
+      agi_workplace_city: 'Umeå',
+    })
+    expect(UpdateSettingsSchema.safeParse({ agi_workplace_street: null, agi_workplace_city: null }).success).toBe(true)
+    expect(UpdateSettingsSchema.safeParse({ salary_pay_day: 25 }).success).toBe(true)
+  })
+
+  it('refuses one without the other, and what TEXT50 cannot hold', () => {
+    const half = UpdateSettingsSchema.safeParse({ agi_workplace_street: 'Kontorsvägen 2' })
+    expect(half.success).toBe(false)
+    expect(half.error?.issues[0]?.path).toEqual(['agi_workplace_city'])
+    expect(UpdateSettingsSchema.safeParse({ agi_workplace_street: 'x'.repeat(51), agi_workplace_city: 'Umeå' }).success).toBe(false)
+    expect(UpdateSettingsSchema.safeParse({ agi_workplace_street: 'Gata <1>', agi_workplace_city: 'Umeå' }).success).toBe(false)
   })
 })

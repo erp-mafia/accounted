@@ -200,7 +200,9 @@ export async function deleteDraftInvoice(
   // the same transaction: ON DELETE SET NULL on the hard-delete path above,
   // release_webshop_order_on_invoice_cancel on this one (migrations
   // 20260916190000 and 20260916200000). No application unlink: a second
-  // statement could fail after the cancel and leave the order pinned.
+  // statement could fail after the cancel and leave the order pinned. The
+  // one-off lines of a recurring schedule are freed the same way
+  // (migration 20261211010217).
 
   return { ok: true, outcome: 'cancelled', invoiceNumber: invoice.invoice_number }
 }

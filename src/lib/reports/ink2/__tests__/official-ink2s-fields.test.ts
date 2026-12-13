@@ -59,6 +59,7 @@ function sampleDeclaration(overrides: Partial<INK2SRutor>): INK2Declaration {
     breakdown: {} as INK2Declaration['breakdown'],
     totals: { totalAssets: 0, totalEquityLiabilities: 0, operatingResult: 0, aretsResultat: 0 },
     arsredovisningUpplysningar: { uppdragstagare: null, revision: null },
+    confirmedFigures: [],
     companyInfo: {
       companyName: 'Testbolaget AB',
       entityType: 'aktiebolag',

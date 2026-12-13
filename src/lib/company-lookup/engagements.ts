@@ -4,7 +4,8 @@ import type { EnrichmentCompanyRole } from './types'
 /**
  * BankID engagements: the companies a person holds a registered position in,
  * from TIC's CompanyRoles enrichment of Bolagsverket's register. Fetched at
- * every BankID login and stored per user in `bankid_enrichment`.
+ * every BankID login, and when BankID is linked, and stored per user in
+ * `bankid_enrichment`.
  *
  * The register keeps a position for as long as the company keeps it, and a
  * company that is struck off, merged away or dissolved keeps its last board
@@ -50,9 +51,24 @@ export function isCeasedCompanyStatus(status: string | null | undefined): boolea
 }
 
 /**
+ * An engagement as the company picker gets it: the fields it shows, searches
+ * and picks by. The picker is a client component, so a page passes it these
+ * and no others.
+ */
+export type AddableEngagement = Pick<
+  EnrichmentCompanyRole,
+  | 'companyId'
+  | 'companyRegistrationNumber'
+  | 'legalName'
+  | 'legalEntityType'
+  | 'positionTypes'
+  | 'positionDescriptions'
+>
+
+/**
  * The engagements worth offering under "Lägg till företag": positions still
  * held, in companies that still exist, that are not among the user's own
- * companies yet.
+ * companies yet. Each comes back as the picker gets it (AddableEngagement).
  *
  * `memberOrgNumbers` are the org numbers of the user's non-archived companies
  * as stored. Both sides go through the shared key, because a sole trader's
@@ -65,7 +81,7 @@ export function isCeasedCompanyStatus(status: string | null | undefined): boolea
 export function addableEngagements(
   roles: unknown,
   memberOrgNumbers: ReadonlyArray<string | null | undefined>,
-): EnrichmentCompanyRole[] {
+): AddableEngagement[] {
   if (!Array.isArray(roles)) return []
 
   const memberKeys = new Set(
@@ -74,7 +90,7 @@ export function addableEngagements(
       .filter((key): key is string => !!key),
   )
 
-  return (roles as EnrichmentCompanyRole[]).filter((role) => {
+  const addable = (roles as EnrichmentCompanyRole[]).filter((role) => {
     // Loose `== null` on purpose: TIC has been observed returning
     // `undefined` for an open-ended position, which `=== null` would miss.
     if (role.positionEnd != null) return false
@@ -82,6 +98,14 @@ export function addableEngagements(
     const key = registrationNumberKey(role.companyRegistrationNumber)
     return !key || !memberKeys.has(key)
   })
+  return addable.map((role) => ({
+    companyId: role.companyId,
+    companyRegistrationNumber: role.companyRegistrationNumber,
+    legalName: role.legalName,
+    legalEntityType: role.legalEntityType,
+    positionTypes: role.positionTypes,
+    positionDescriptions: role.positionDescriptions,
+  }))
 }
 
 /**

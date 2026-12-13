@@ -14,7 +14,8 @@ export const maxDuration = 300
  * GET /api/billing/usage/cron: the 1st of every month, 06:00 UTC. Closes
  * the month that just ended (or ?period=YYYY-MM, a closed month, for a rerun):
  * every company's usage statements, and lines on the company's subscription
- * for the kinds in USAGE_BILLING_KINDS whose charge is open for it. A byrå
+ * for the kinds in USAGE_BILLING_KINDS whose charge was open for it before
+ * that month ended. A byrå
  * client's lines are mailed to support to bill the byrå by hand. With no kind
  * listed, or without Stripe, every statement is a preview and nobody is
  * charged (lib/usage/close-period.ts).

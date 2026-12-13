@@ -39,8 +39,8 @@ import { sruSubmitterAddressGap } from '@/lib/reports/sru/submitter-address'
  * SRU file is refused, rather than leaving it out of every ruta. A booked
  * periodiseringsfond (881x) or skatt (89xx) refuses it too: an enskild firma
  * claims the first only on the NE-bilaga, and the second is the owner's
- * private tax. Each ruta is in whole kronor, öre truncated toward zero
- * (SFL 22 kap. 1 §), as on INK2.
+ * private tax. Each ruta is in whole kronor, öre truncated toward zero (the
+ * NE-bilaga: "Ange belopp i hela kronor"), as on INK2.
  */
 
 /** A range whose balance goes to one ruta whatever its sign. */
@@ -510,7 +510,7 @@ export async function generateNEDeclaration(
   }
   bookedResult = roundOre(bookedResult)
 
-  // Whole kronor, öre truncated toward zero (SFL 22 kap. 1 §)
+  // Whole kronor, öre truncated toward zero (the NE-bilaga: "Ange belopp i hela kronor")
   for (const key of Object.keys(rawRutor) as NERuta[]) {
     rutor[key] = truncateToWholeKronor(rawRutor[key])
     breakdown[key].total = rutor[key]

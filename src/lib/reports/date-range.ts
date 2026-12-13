@@ -1,3 +1,5 @@
+import { isSaneDateString } from '@/lib/invariants/iso-date'
+
 /**
  * Parse and validate optional `from_date` / `to_date` query params for the
  * date-range-aware financial reports (resultat- and balansrapport).
@@ -13,8 +15,6 @@ export type DateRangeResult =
   | { ok: true; range: DateRange }
   | { ok: false; error: string }
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
-
 export function parseReportDateRange(
   searchParams: URLSearchParams,
   period: { period_start: string; period_end: string }
@@ -24,12 +24,13 @@ export function parseReportDateRange(
 
   // Null-check, not truthiness: an empty value (`from_date=`, the classic
   // unfilled template variable) must fail the format check rather than slip
-  // through as a silent full-period request with an empty period echo.
-  if (rawFrom !== null && !ISO_DATE.test(rawFrom)) {
-    return { ok: false, error: 'from_date måste vara på formen YYYY-MM-DD.' }
+  // through as a silent full-period request with an empty period echo. A day
+  // that does not exist (2026-02-30) is refused here, not by the database.
+  if (rawFrom !== null && !isSaneDateString(rawFrom)) {
+    return { ok: false, error: 'from_date måste vara ett datum på formen YYYY-MM-DD.' }
   }
-  if (rawTo !== null && !ISO_DATE.test(rawTo)) {
-    return { ok: false, error: 'to_date måste vara på formen YYYY-MM-DD.' }
+  if (rawTo !== null && !isSaneDateString(rawTo)) {
+    return { ok: false, error: 'to_date måste vara ett datum på formen YYYY-MM-DD.' }
   }
 
   const fromDate = rawFrom ?? undefined

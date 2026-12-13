@@ -241,6 +241,26 @@ describe('syncInvoiceStatusFromPaymentEntry', () => {
     expect((supabase.from as ReturnType<typeof vi.fn>).mock.calls.length).toBe(5)
   })
 
+  // A supplier's credit (an invoice below zero) is settled by rows below zero:
+  // what is left of it after one of two set-offs is reversed is below zero too.
+  it.each([
+    [-1000, -600, { status: 'partially_paid', paid_amount: -400, remaining_amount: -600 }],
+    [-1000, -1000, { status: 'registered', paid_amount: 0, remaining_amount: -1000 }],
+  ])('puts a credit below zero back by what the reversed verifikat settled (%d of it, %d)', async (paid, reversed, expected) => {
+    const { supabase, calls } = createRecordingSupabase([
+      { data: [{ id: 'sip-1', amount: reversed, transaction_id: null }] },
+      { data: [] },
+      { data: { paid_amount: paid, total: -1000, due_date: '2020-01-01', approved_at: null } },
+      { data: null },
+      { data: null },
+    ])
+
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', entry())
+
+    const update = calls.find((c) => c.table === 'supplier_invoices' && c.ops.some((o) => o.method === 'update'))
+    expect(update?.ops.find((o) => o.method === 'update')?.args[0]).toMatchObject(expected)
+  })
+
   it('routes customer invoice entries through the invoices table', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([

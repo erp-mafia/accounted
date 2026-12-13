@@ -144,6 +144,16 @@ function bankRowsClient() {
     data: (draftDebits.get(argOf(calls, 'journal_entry_id') as string) ?? []).map((debit_amount, i) => ({ id: `line-${i}`, debit_amount })),
     error: null,
   })
+  // The stubbed generator's draft, read back by id in the company: commitEntry
+  // refuses an id the company does not hold, and the ceiling reads the lines
+  // only of an entry the company holds.
+  const entries: TableMockResolver = (calls) => {
+    const id = argOf(calls, 'id') as string | undefined
+    const company = argOf(calls, 'company_id')
+    const oneRow = calls.some((c) => c.method === 'maybeSingle' || c.method === 'single')
+    const found = oneRow && id !== undefined && draftDebits.has(id) && (company === undefined || company === COMPANY_ID)
+    return { data: found ? { id, company_id: COMPANY_ID, status: 'draft', source_type: 'bank_transaction' } : null, error: null }
+  }
   const fiscalPeriods: TableMockResolver = (calls) =>
     calls.some((c) => c.method === 'limit')
       ? { data: [{ id: 'period-1' }], error: null }
@@ -152,6 +162,7 @@ function bankRowsClient() {
     company_members: OWNER,
     company_settings: { data: { entity_type: 'enskild_firma' }, error: null },
     transactions,
+    journal_entries: entries,
     journal_entry_lines: lines,
     fiscal_periods: fiscalPeriods,
   })
@@ -416,32 +427,58 @@ describe('booking review rules on the key doors', () => {
     expect(client.payloads('transactions', 'update')).toEqual([])
   })
 
-  it('refuses to link a matched row to a verifikat posted first: a key may not book it in two steps', async () => {
-    auth(null)
-    const c = createTableMockSupabase({
+  // A verifikat posted first, of `owner`: office supplies on 5410, which the
+  // rule names. The service role reads it by id alone, so only a read
+  // through the company keeps another company's verifikat out.
+  const postedFirst = (owner: string) => {
+    const lines = [
+      { account_number: '5410', debit_amount: 1250, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: 1250 },
+    ]
+    return createTableMockSupabase({
       company_members: OWNER,
       transactions: {
         data: [{ id: TX_BIG, amount: -1250, currency: 'SEK', description: 'Acme', merchant_name: 'Acme AB', date: '2026-06-05', amount_sek: null, exchange_rate: null, cash_account_id: null }],
         error: null,
       },
       booking_review_rules: { data: [{ ...FROM_1000, amount_from_sek: null, accounts: ['5410'] }], error: null },
-      journal_entry_lines: {
-        data: [
-          { account_number: '5410', debit_amount: 1250, credit_amount: 0 },
-          { account_number: '1930', debit_amount: 0, credit_amount: 1250 },
-        ],
-        error: null,
+      journal_entries: (calls) => {
+        const company = argOf(calls, 'company_id')
+        const found = argOf(calls, 'id') === JE_ID && (company === undefined || company === owner)
+        return { data: found ? { id: JE_ID, company_id: owner, journal_entry_lines: lines } : null, error: null }
       },
+      journal_entry_lines: { data: lines, error: null },
     })
-    mockServiceClient.mockReturnValue(c.supabase)
-
-    const res = await bulkBook(post(`${BASE}/bulk-book`, { tx_ids: [TX_BIG], existing_journal_entry_id: JE_ID }), {
+  }
+  const linkPostedFirst = () =>
+    bulkBook(post(`${BASE}/bulk-book`, { tx_ids: [TX_BIG], existing_journal_entry_id: JE_ID }), {
       params: Promise.resolve({ companyId: COMPANY_ID }),
     })
+
+  it('refuses to link a matched row to a verifikat posted first: a key may not book it in two steps', async () => {
+    auth(null)
+    const c = postedFirst(COMPANY_ID)
+    mockServiceClient.mockReturnValue(c.supabase)
+
+    const res = await linkPostedFirst()
     const body = await res.json()
 
     expect(res.status, JSON.stringify(body)).toBe(409)
     expect(body.error.code).toBe('BOOKING_REVIEW_BULK_REFUSED')
+    expect(c.supabase.rpc.mock.calls.some(([name]) => name === 'bulk_book_transactions')).toBe(false)
+  })
+
+  it('answers 404 for another company\'s verifikat, whatever its lines: no rule runs on them', async () => {
+    auth(null)
+    const c = postedFirst('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee')
+    mockServiceClient.mockReturnValue(c.supabase)
+
+    const res = await linkPostedFirst()
+    const body = await res.json()
+
+    expect(res.status, JSON.stringify(body)).toBe(404)
+    expect(body.error.code).toBe('BULK_BOOK_VOUCHER_NOT_FOUND')
+    expect(c.tables()).not.toContain('journal_entry_lines')
     expect(c.supabase.rpc.mock.calls.some(([name]) => name === 'bulk_book_transactions')).toBe(false)
   })
 })

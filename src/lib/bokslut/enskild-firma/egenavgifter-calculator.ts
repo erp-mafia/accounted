@@ -1,13 +1,15 @@
 import { roundOre, wholeKronaPercentage } from '@/lib/money'
+import { avgiftAgeTier } from '@/lib/salary/avgift-tier'
 import type { EfDeclarationItem } from './types'
 
 /** Full egenavgifter rate (active business, 7 karensdagar, below the age limit of EGENAVGIFTER_PENSIONER). */
 export const EGENAVGIFTER_FULL = 0.2897
 /**
- * Reduced rate, ålderspensionsavgift only, for someone who has turned 67 at
- * the start of the beskattningsår (socialavgiftslagen 3 kap 15 §); someone
- * born 1937 or earlier pays none. Inkomstår 2026: born 1938-1958
- * (Skatteverket, belopp och procent).
+ * Reduced rate, ålderspensionsavgift only (socialavgiftslagen 3 kap. 15 och
+ * 16 §§): for someone who has turned 67 at the start of the beskattningsår
+ * (66 for inkomstår 2025), and for someone younger who had hel sjuk- eller
+ * aktivitetsersättning some part of the year or hel ålderspension the whole
+ * year. Someone born 1937 or earlier pays none (category 'none').
  */
 export const EGENAVGIFTER_PENSIONER = 0.1021
 /** Passive business uses SLP rate instead. */
@@ -18,7 +20,133 @@ export const SCHABLONAVDRAG_FULL = 0.25
 export const SCHABLONAVDRAG_PENSIONER = 0.10
 export const SCHABLONAVDRAG_PASSIVE = 0.20
 
-export type EgenavgiftCategory = 'full' | 'pensioner' | 'passive'
+/**
+ * The rows of Skatteverket's table "Avgift och schablonavdrag för inkomstår
+ * 2025" (and 2026), as categories:
+ *
+ *   full       "Född 1959 eller senare": 28,97 %, schablonavdrag 25 %
+ *   pensioner  "Född 1938-1958", and born later with hel sjuk- eller
+ *              aktivitetsersättning or a whole year's hel ålderspension:
+ *              10,21 %, schablonavdrag 10 %
+ *   none       "Född 1937 eller tidigare": 0 %, schablonavdrag 0 %
+ *   passive    "Passiv näringsverksamhet": särskild löneskatt 24,26 %,
+ *              schablonavdrag 20 %
+ */
+export const EGENAVGIFT_CATEGORIES = ['full', 'pensioner', 'none', 'passive'] as const
+export type EgenavgiftCategory = (typeof EGENAVGIFT_CATEGORIES)[number]
+
+const RATES: Record<EgenavgiftCategory, { schablon: number; avgifter: number }> = {
+  full: { schablon: SCHABLONAVDRAG_FULL, avgifter: EGENAVGIFTER_FULL },
+  pensioner: { schablon: SCHABLONAVDRAG_PENSIONER, avgifter: EGENAVGIFTER_PENSIONER },
+  none: { schablon: 0, avgifter: 0 },
+  passive: { schablon: SCHABLONAVDRAG_PASSIVE, avgifter: SLP_FOR_PASSIVE },
+}
+
+/**
+ * The age at the start of the income year from which only the
+ * ålderspensionsavgift is paid: "Den som vid ingången av beskattningsåret har
+ * fyllt 67 år ska bara betala ålderspensionsavgiften" (socialavgiftslagen
+ * 3 kap. 15 §, SFS 2022:889, from inkomstår 2026), 66 for inkomstår 2025.
+ * Null before 2025: no year earlier than Skatteverket's 2025 table is read here.
+ */
+function reducedRateAge(incomeYear: number): number | null {
+  if (incomeYear < 2025) return null
+  return incomeYear >= 2026 ? 67 : 66
+}
+
+/**
+ * The last birth year that pays only the ålderspensionsavgift in an income
+ * year, read by birth year as Skatteverket's tables read 15 § (inkomstår 2025
+ * and 2026 both "Född 1938-1958"). Null when no table is read for the year.
+ */
+export function egenavgiftReducedBornUpTo(incomeYear: number): number | null {
+  const age = reducedRateAge(incomeYear)
+  return age === null ? null : incomeYear - 1 - age
+}
+
+/** What the owner's personnummer gives for aktiv näringsverksamhet in one income year. */
+export interface EgenavgiftBirthYearRow {
+  birthYear: number
+  incomeYear: number
+  category: Exclude<EgenavgiftCategory, 'passive'>
+}
+
+const CATEGORY_OF_AGE_TIER = { exempt: 'none', reduced: 'pensioner', standard: 'full' } as const
+
+/**
+ * Skatteverket's birth-year row for aktiv näringsverksamhet, from the owner's
+ * 12-digit personnummer (the firm's NE identity): born 1937 or earlier 0 %,
+ * turned the reduced-rate age by the year's start 10,21 %, everyone else
+ * full. The same age tiers as the arbetsgivaravgifter (lib/salary/avgift-tier).
+ * Null without a personnummer or a table for the year. Passiv näringsverksamhet
+ * and the sjuk-, aktivitetsersättning and ålderspension rows are the owner's
+ * answers: a birth year never gives them.
+ */
+export function egenavgiftBirthYearRow(personnummer12: string | null, incomeYear: number): EgenavgiftBirthYearRow | null {
+  const age = reducedRateAge(incomeYear)
+  if (age === null || !personnummer12 || !/^(18|19|20)\d{10}$/.test(personnummer12)) return null
+  return {
+    birthYear: Number(personnummer12.slice(0, 4)),
+    incomeYear,
+    category: CATEGORY_OF_AGE_TIER[avgiftAgeTier(personnummer12, incomeYear, age)],
+  }
+}
+
+/** Where the category the figures use comes from. */
+export type EgenavgiftCategorySource = 'chosen' | 'birth_year' | 'default'
+
+/**
+ * The category the figures use: the owner's choice, else the birth year's
+ * row, else full (no personnummer, or an income year without a table).
+ */
+export function effectiveEgenavgiftCategory(
+  chosen: EgenavgiftCategory | undefined,
+  birthYearRow: EgenavgiftBirthYearRow | null | undefined,
+): { category: EgenavgiftCategory; source: EgenavgiftCategorySource } {
+  if (chosen) return { category: chosen, source: 'chosen' }
+  if (birthYearRow) return { category: birthYearRow.category, source: 'birth_year' }
+  return { category: 'full', source: 'default' }
+}
+
+/** Skatteverket's figures for a birth-year row, in its own words. */
+const ROW_TEXT: Record<EgenavgiftBirthYearRow['category'], string> = {
+  full: 'full avgift, 28,97 procent, och schablonavdrag 25 procent',
+  pensioner: 'bara ålderspensionsavgiften, 10,21 procent, och schablonavdrag 10 procent',
+  none: 'inga egenavgifter och inget schablonavdrag (0 procent)',
+}
+
+/**
+ * What the owner is told about the category against the birth year: why a
+ * proposed row is not full, a chosen category the table contradicts, and the
+ * condition a younger owner needs for the reduced rate. Passive has no
+ * birth-year row in the table, so it is never compared.
+ */
+function categoryNotes(
+  category: EgenavgiftCategory,
+  source: EgenavgiftCategorySource,
+  row: EgenavgiftBirthYearRow | null | undefined,
+): string[] {
+  if (!row || category === 'passive') return []
+  const born = `Personnumret ger födelseår ${row.birthYear}.`
+  if (source === 'birth_year') {
+    return row.category === 'full'
+      ? []
+      : [`${born} För inkomstår ${row.incomeYear} ger Skatteverkets tabell då ${ROW_TEXT[row.category]} vid aktiv näringsverksamhet. Kategorin följer födelseåret tills du väljer en annan.`]
+  }
+  if (category === row.category) return []
+  if (category === 'pensioner' && row.category === 'full') {
+    return [
+      `${born} Den sänkta avgiften gäller dig då bara om du under ${row.incomeYear} har fått hel sjuk- eller aktivitetsersättning, eller under hela året hel ålderspension (Skatteverket).`,
+    ]
+  }
+  return [
+    `${born} För inkomstår ${row.incomeYear} ger Skatteverkets tabell då ${ROW_TEXT[row.category]} vid aktiv näringsverksamhet. Kontrollera vald kategori.`,
+  ]
+}
+
+/** Socialavgiftslagen 3 kap. 14 §, as Skatteverket words it. */
+export const EGENAVGIFTER_UNDER_1000 =
+  'Skatteverket: "Du betalar inte egenavgifter om avgiftsunderlaget understiger 1 000 kronor." Avgiftsunderlaget är i regel överskottet före avdraget (R42). Schablonavdraget i R43 stäms av nästa år mot de egenavgifter som faktiskt tas ut (R40 och R41).'
 
 export interface EgenavgifterInput {
   /**
@@ -28,12 +156,18 @@ export interface EgenavgifterInput {
    * (Skatteverket, NE hjälptext R43). The preview computes it.
    */
   surplusBeforeEgenavgifter: number
-  /** Vilken kategori. Defaults to 'full'. */
+  /** The category the owner chose. Absent: the birth year's row, else 'full'. */
   category?: EgenavgiftCategory
+  /** The owner's birth-year row (egenavgiftBirthYearRow), when the personnummer gives one. */
+  birthYearRow?: EgenavgiftBirthYearRow | null
 }
 
 export interface EgenavgifterComputation {
   category: EgenavgiftCategory
+  /** Where the category comes from: the owner, the birth year, or the default. */
+  categorySource: EgenavgiftCategorySource
+  /** The owner's birth year from the personnummer, when it gives one. */
+  birthYear: number | null
   /** NE R42, signed. */
   surplusBeforeEgenavgifter: number
   /** R42 when positive, else 0: what the schablon applies to. */
@@ -54,25 +188,19 @@ export interface EgenavgifterComputation {
  * personally by the owner via Inkomstdeklaration 1, not by the business.
  */
 export function calculateEgenavgifter(input: EgenavgifterInput): EfDeclarationItem {
-  const category = input.category ?? 'full'
-
-  const ratesByCategory = {
-    full: { schablon: SCHABLONAVDRAG_FULL, avgifter: EGENAVGIFTER_FULL },
-    pensioner: { schablon: SCHABLONAVDRAG_PENSIONER, avgifter: EGENAVGIFTER_PENSIONER },
-    passive: { schablon: SCHABLONAVDRAG_PASSIVE, avgifter: SLP_FOR_PASSIVE },
-  } as const
-  const rates = ratesByCategory[category]
+  const { category, source } = effectiveEgenavgiftCategory(input.category, input.birthYearRow)
+  const rates = RATES[category]
 
   // roundOre before either use below: a caller's sum of doubles can drift
   // just under a whole krona and take the schablonavdrag a krona low (#2597).
   const r42 = roundOre(input.surplusBeforeEgenavgifter)
   const netSurplus = Math.max(0, r42)
-  // Öre dropped (SFL 22 kap 1 §), computed in integer öre so float noise
+  // Öre dropped (the NE-bilaga takes hela kronor), computed in integer öre so float noise
   // cannot lose a krona.
   const schablonavdrag = wholeKronaPercentage(netSurplus, Math.round(rates.schablon * 100))
   const estimatedEgenavgifter = Math.round(netSurplus * rates.avgifter)
 
-  const warnings: string[] = []
+  const warnings: string[] = categoryNotes(category, source, input.birthYearRow)
   if (category === 'full' && netSurplus > 40_000) {
     warnings.push(
       'För aktiv näringsverksamhet med överskott > 40 000 kr ges en automatisk nedsättning av egenavgifterna (7,5 %, max 15 000 kr/år) av Skatteverket.',
@@ -80,10 +208,14 @@ export function calculateEgenavgifter(input: EgenavgifterInput): EfDeclarationIt
   }
   if (r42 <= 0) {
     warnings.push('Inget överskott att beräkna egenavgifter på.')
+  } else if (r42 < 1_000 && (category === 'full' || category === 'pensioner')) {
+    warnings.push(EGENAVGIFTER_UNDER_1000)
   }
 
   const computation: EgenavgifterComputation = {
     category,
+    categorySource: source,
+    birthYear: input.birthYearRow?.birthYear ?? null,
     surplusBeforeEgenavgifter: r42,
     netSurplusForSchablon: netSurplus,
     schablonavdragRate: rates.schablon,

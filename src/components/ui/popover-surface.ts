@@ -11,6 +11,13 @@
 export const POPOVER_SURFACE_CLASS =
   'rounded-pop bg-popover text-popover-foreground shadow-float'
 
+/**
+ * The fill of a heading or footer that stays put while a panel's rows scroll
+ * under it. The muted token is see-through (about 7 %), so on its own the rows
+ * show through the text: here it tints the panel's own opaque background.
+ */
+export const POPOVER_STICKY_FILL_CLASS = 'bg-popover bg-linear-to-b from-muted to-muted'
+
 /** Entry for a hand-positioned panel that opens below its trigger. */
 export const POPOVER_ENTER_CLASS = 'animate-in fade-in-0 zoom-in-98 slide-in-from-top-1 duration-150'
 

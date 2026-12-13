@@ -75,9 +75,11 @@ function createHarness(opts: {
   /** Rows matched by the restore update's .select('id'). Default: one row. */
   headerRestoreMatched?: boolean
   headerRestoreError?: Fail
-  itemsSnapshot?: Record<string, unknown>[] | null
-  itemsSnapshotError?: Fail
+  /** The rows the items DELETE removes and returns. Default: one row. */
+  removedItems?: Record<string, unknown>[]
   itemsDeleteError?: Fail
+  /** Error for the DELETE that takes the inserted rows back by their ids. */
+  takeBackError?: Fail
   /** Error for the n:th insert on the items table (index 0 = the replace). */
   itemsInsertErrors?: Fail[]
 }) {
@@ -85,6 +87,7 @@ function createHarness(opts: {
   const inserts: Record<string, Record<string, unknown>[][]> = {}
   const eqFilters: Record<string, unknown[][]> = {}
   const deletes: string[] = []
+  const takenBack: string[][] = []
   let headerUpdateCall = 0
   let itemsInsertCall = 0
 
@@ -145,25 +148,23 @@ function createHarness(opts: {
       }
     }
     return {
-      // The snapshot is read through fetchAllRows, so the chain ends in
-      // .order().range() rather than resolving straight after .eq().
-      select: () => ({
-        eq: () => ({
-          order: () => ({
-            range: () =>
-              Promise.resolve({
-                data: opts.itemsSnapshot === undefined ? [storedItem()] : opts.itemsSnapshot,
-                error: opts.itemsSnapshotError ?? null,
-              }),
-          }),
-        }),
-      }),
-      delete: () => ({
-        eq: () => {
-          deletes.push(table)
-          return Promise.resolve({ error: opts.itemsDeleteError ?? null })
-        },
-      }),
+      delete: () => {
+        deletes.push(table)
+        const chain = {
+          eq: () => chain,
+          is: () => chain,
+          in: (_column: string, ids: string[]) => {
+            takenBack.push(ids)
+            return Promise.resolve({ error: opts.takeBackError ?? null })
+          },
+          select: () =>
+            Promise.resolve({
+              data: opts.itemsDeleteError ? null : (opts.removedItems ?? [storedItem()]),
+              error: opts.itemsDeleteError ?? null,
+            }),
+        }
+        return chain
+      },
       insert: (rows: Record<string, unknown>[]) => {
         ;(inserts[table] ??= []).push(rows)
         const error = opts.itemsInsertErrors?.[itemsInsertCall] ?? null
@@ -181,6 +182,7 @@ function createHarness(opts: {
     inserts,
     eqFilters,
     deletes,
+    takenBack,
     log,
   }
 }
@@ -225,6 +227,7 @@ describe('applyRecurringScheduleUpdate', () => {
     expect(h.inserts[ITEMS]).toHaveLength(1)
     expect(h.inserts[ITEMS][0]).toEqual([
       {
+        id: expect.any(String),
         schedule_id: SCHEDULE_ID,
         sort_order: 0,
         line_type: 'product',
@@ -237,6 +240,7 @@ describe('applyRecurringScheduleUpdate', () => {
         article_id: null,
       },
       {
+        id: expect.any(String),
         schedule_id: SCHEDULE_ID,
         sort_order: 1,
         line_type: 'product',
@@ -253,7 +257,7 @@ describe('applyRecurringScheduleUpdate', () => {
 
   it('writes the lines again without article_id while that column is not migrated (accounted#52)', async () => {
     const h = createHarness({
-      itemsSnapshot: [storedItem()],
+      removedItems: [storedItem()],
       itemsInsertErrors: [{ message: "Could not find the 'article_id' column", code: 'PGRST204' }, null],
     })
 
@@ -273,7 +277,7 @@ describe('applyRecurringScheduleUpdate', () => {
 
   it('rolls the header fields back when the items insert fails on a combined edit', async () => {
     const h = createHarness({
-      itemsSnapshot: [storedItem(), storedItem({ id: 'item-old-2', sort_order: 1, description: 'Rad 2' })],
+      removedItems: [storedItem(), storedItem({ id: 'item-old-2', sort_order: 1, description: 'Rad 2' })],
       itemsInsertErrors: [insertBoom, null],
     })
 
@@ -304,7 +308,7 @@ describe('applyRecurringScheduleUpdate', () => {
       ['company_id', COMPANY_ID],
       ['updated_at', STAMP],
     ])
-    // Items restored from the snapshot, server columns stripped.
+    // The removed rows are put back, server columns stripped.
     expect(h.inserts[ITEMS]).toHaveLength(2)
     const restore = h.inserts[ITEMS][1]
     expect(restore.map((r) => r.description)).toEqual(['Gammal rad', 'Rad 2'])
@@ -317,7 +321,7 @@ describe('applyRecurringScheduleUpdate', () => {
 
   it('reports itemsRestored: false and logs the lost rows when the items restore fails', async () => {
     const h = createHarness({
-      itemsSnapshot: [storedItem()],
+      removedItems: [storedItem()],
       itemsInsertErrors: [insertBoom, { message: 'restore boom' }],
     })
 
@@ -418,42 +422,8 @@ describe('applyRecurringScheduleUpdate', () => {
     expect(h.from.mock.calls.map((c) => c[0])).not.toContain(ITEMS)
   })
 
-  it('leaves the items untouched and rolls the header back when the item snapshot errors', async () => {
-    // The single branch that can end with a schedule holding zero items: an
-    // unreadable snapshot must abort BEFORE the delete, not delete first and
-    // report itemsRestored: false afterwards.
-    const snapshotBoom = { message: 'items snapshot boom', code: '57014' }
-    const h = createHarness({ itemsSnapshotError: snapshotBoom })
-
-    const result = await applyRecurringScheduleUpdate(h.supabase, {
-      scheduleId: SCHEDULE_ID,
-      companyId: COMPANY_ID,
-      fields: { day_of_month: 5 },
-      items: [makeItem()],
-      log: h.log,
-    })
-
-    expect(result).toMatchObject({
-      ok: false,
-      stage: 'items_delete',
-      itemsRestored: true,
-      headerRestored: true,
-    })
-    expect((result as { error: { message: string } }).error.message).toContain(
-      'items snapshot boom',
-    )
-    // Nothing was deleted and nothing was inserted: the schedule keeps its
-    // lines, so the cron's "schedule has no items" invariant still holds.
-    expect(h.deletes).toEqual([])
-    expect(h.inserts[ITEMS]).toBeUndefined()
-    // The header edit is undone, so the failure is clean rather than partial.
-    expect(h.updates[SCHEDULES]).toHaveLength(2)
-    expect(h.updates[SCHEDULES][1]).toEqual({ day_of_month: 25 })
-    expect(h.log.error.mock.calls.some((c) => /snapshot unreadable/.test(String(c[0])))).toBe(true)
-  })
-
   it('stops at the delete stage without inserting anything', async () => {
-    const deleteBoom = { message: 'delete boom' }
+    const deleteBoom = { message: 'delete boom', code: '57014' }
     const h = createHarness({ itemsDeleteError: deleteBoom })
 
     const result = await applyRecurringScheduleUpdate(h.supabase, {
@@ -477,6 +447,40 @@ describe('applyRecurringScheduleUpdate', () => {
     // The header edit is still rolled back.
     expect(h.updates[SCHEDULES]).toHaveLength(2)
     expect(h.updates[SCHEDULES][1]).toEqual({ day_of_month: 25 })
+  })
+
+  it('does not report the lines intact when the answer to their removal was lost: it may have landed', async () => {
+    const h = createHarness({ itemsDeleteError: { message: 'TypeError: fetch failed', code: '' } })
+
+    const result = await applyRecurringScheduleUpdate(h.supabase, {
+      scheduleId: SCHEDULE_ID,
+      companyId: COMPANY_ID,
+      fields: {},
+      items: [makeItem()],
+      log: h.log,
+    })
+
+    expect(result).toMatchObject({ ok: false, stage: 'items_delete', itemsRestored: false })
+    expect(h.inserts[ITEMS]).toBeUndefined()
+  })
+
+  it.each([
+    ['taken back', null, true],
+    ['not confirmed taken back', { message: 'fetch failed' }, false],
+  ])('an insert that answered an error may have landed: its lines are %s before the old ones return', async (_case, takeBackError, itemsRestored) => {
+    const h = createHarness({ itemsInsertErrors: [{ message: 'fetch failed' }, null], takeBackError })
+
+    const result = await applyRecurringScheduleUpdate(h.supabase, {
+      scheduleId: SCHEDULE_ID,
+      companyId: COMPANY_ID,
+      fields: {},
+      items: [makeItem(), makeItem()],
+      log: h.log,
+    })
+
+    expect(result).toMatchObject({ ok: false, stage: 'items_insert', itemsRestored })
+    expect(h.takenBack).toEqual([h.inserts[ITEMS][0].map((row) => row.id)])
+    expect(h.inserts[ITEMS][1].map((row) => row.description)).toEqual(['Gammal rad'])
   })
 
   it('stops at the header stage without touching the items table', async () => {
@@ -510,7 +514,7 @@ describe('applyRecurringScheduleUpdate', () => {
   })
 
   it('restores an empty item set without a write when there were no items before', async () => {
-    const h = createHarness({ itemsSnapshot: [], itemsInsertErrors: [insertBoom] })
+    const h = createHarness({ removedItems: [], itemsInsertErrors: [insertBoom] })
 
     const result = await applyRecurringScheduleUpdate(h.supabase, {
       scheduleId: SCHEDULE_ID,

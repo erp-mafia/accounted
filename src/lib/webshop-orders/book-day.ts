@@ -3,7 +3,7 @@ import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
 import { isLedgerCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { findFiscalPeriod, validateBalance } from '@/lib/bookkeeping/engine'
-import { toEntryPreview } from '@/lib/bookkeeping/entry-preview'
+import { toEntryPreviewWithSeries } from '@/lib/bookkeeping/entry-preview'
 import { AccountsNotInChartError, FiscalPeriodNotFoundError, isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { uploadDocument } from '@/lib/core/documents/document-service'
@@ -571,7 +571,7 @@ export async function bookWebshopDay(
         lines_sha256: linesSha256,
         booked,
         skipped,
-        journal_entry: toEntryPreview(entryInput),
+        journal_entry: await toEntryPreviewWithSeries(supabase, companyId, entryInput),
         warnings: skippedWarning.map((w) => w.code),
         will: 'post one verifikat (source_type webshop_order) for these orders, link every order to it, and archive the dagssammanställning on it',
       },

@@ -242,6 +242,10 @@ const RISK_TIERS = {
   // pay type when it is added, so a change reaches only lines added later.
   create_salary_pay_type: 'low',
   update_salary_pay_type: 'low',
+  // The pay-input register (lib/salary/pay-inputs.ts): rows a run makes
+  // payslip lines of when it is calculated, so medium like worked days.
+  set_pay_inputs: 'medium',
+  delete_pay_inputs: 'medium',
   delete_employee: 'medium',
   create_supplier_payment_batch: 'high',
   cancel_supplier_payment_batch: 'medium',
@@ -256,6 +260,10 @@ const RISK_TIERS = {
   // paid before and the skattekonto, nothing reaches the bank until a person
   // signs with BankID; high like the approval it stands in for (payment-orders.approve).
   approve_payment_orders: 'high',
+  // A person's approval of drafts to an account nobody confirmed
+  // (gnubok_request_payment_approval): approving confirms the account, the
+  // step invoice fraud needs. High, and approvable by a person only.
+  approve_payment_orders_new_payee: 'high',
   // The signatory link mints a 7-day credential URL (and may mail it); the
   // consent itself is still signed by the firmatecknare with BankID.
   bank_feed_invite: 'medium',
@@ -538,6 +546,8 @@ const RISK_TIERS = {
   create_voucher: 'high',
   correct_entry: 'high',
   reverse_entry: 'high',
+  // Posts an existing draft: its lines were typed by a caller too.
+  post_draft_entry: 'high',
 
   // ── Payroll ────────────────────────────────────────────────────────
   // Salary run creation materialises a draft + per-employee base lines. The
@@ -784,6 +794,7 @@ const HIGH_TIER_CONSEQUENCES = {
 
   // Posts or corrects verifikat.
   create_voucher: 'books',
+  post_draft_entry: 'books',
   correct_entry: 'books',
   reverse_entry: 'books',
   correct_entry_metadata: 'books',
@@ -842,6 +853,10 @@ const HIGH_TIER_CONSEQUENCES = {
   approve_supplier_invoice: 'changes',
   create_supplier_payment_batch: 'changes',
   approve_payment_orders: 'changes',
+  // A person's approval of payments to an account nobody confirmed: it attests
+  // them and confirms the account; nothing reaches the bank before a person
+  // signs, and an attestation is taken back like approve_payment_orders.
+  approve_payment_orders_new_payee: 'changes',
   confirm_supplier_payee: 'changes',
   create_grant: 'changes',
   set_eu_sale_buyer: 'changes',
@@ -910,6 +925,9 @@ export const WEB_ONLY_APPROVAL_TYPES: ReadonlySet<string> = new Set([
   'reminder_daily_batch',
   // A person vouches that the supplier's new bank details are real.
   'confirm_supplier_payee',
+  // A person confirms each new or changed account (or an employee account no
+  // salary has gone to) as they approve the payments to it.
+  'approve_payment_orders_new_payee',
   // Accepting a rule for automatic booking (lib/grants) hands posting
   // authority to agents: only the person decides, in the app, so an agent
   // never accepts its own grant whatever key it holds.

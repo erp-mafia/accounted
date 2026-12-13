@@ -63,6 +63,7 @@ import {
   withAttestationStepColumns,
   withProjects,
 } from './attest-policy-read'
+import { companyPeople } from './attest-audience'
 import { requeueAttestRequest } from './attest-batches'
 import { isAttestRole, isBookkeepingWriterRole } from '@/lib/auth/invoicer-role'
 import { actorUnattendedCeiling } from '@/lib/bookkeeping/unattended-ceiling'
@@ -684,15 +685,21 @@ export interface SupplierInvoiceAttestState {
   viewer: { may_approve: boolean; may_reject: boolean; reason: string | null }
 }
 
-/** Names and addresses of company people, read as the service role (profiles are private to their owner under RLS). */
-export async function loadAttestPeople(service: SupabaseClient, userIds: string[]): Promise<Map<string, AttestPerson>> {
+/**
+ * Names and addresses of the company's own people (companyPeople), read as
+ * the service role (profiles are private to their owner under RLS). Anyone
+ * else the ids name is their id, without a name.
+ */
+export async function loadAttestPeople(service: SupabaseClient, companyId: string, userIds: string[]): Promise<Map<string, AttestPerson>> {
   const ids = [...new Set(userIds)].filter(Boolean)
   const people = new Map<string, AttestPerson>()
-  if (ids.length === 0) return people
-  const { data, error } = await service.from('profiles').select('id, email, full_name').in('id', ids)
-  if (error) throw error
-  for (const row of (data ?? []) as Array<{ id: string; email: string | null; full_name: string | null }>) {
-    people.set(row.id, { user_id: row.id, name: row.full_name?.trim() || null, email: row.email })
+  const own = await companyPeople(service, companyId, ids)
+  if (own.length > 0) {
+    const { data, error } = await service.from('profiles').select('id, email, full_name').in('id', own)
+    if (error) throw error
+    for (const row of (data ?? []) as Array<{ id: string; email: string | null; full_name: string | null }>) {
+      people.set(row.id, { user_id: row.id, name: row.full_name?.trim() || null, email: row.email })
+    }
   }
   for (const id of ids) if (!people.has(id)) people.set(id, { user_id: id, name: null, email: null })
   return people
@@ -778,7 +785,7 @@ export async function getSupplierInvoiceAttestState(
   const preGroups = progress.pre_groups ?? []
   const viewer = attestViewerOf(policy, accountingMethod, invoice, attestations, userId, members, { limits, ...attestKey() })
   const [people, projectNames] = await Promise.all([
-    loadAttestPeople(service, [
+    loadAttestPeople(service, companyId, [
       ...(viewer.acts_for ? [viewer.acts_for] : []),
       ...attestations.flatMap((a) => [a.user_id, ...(a.on_behalf_of ? [a.on_behalf_of] : [])]),
       ...progress.remaining,

@@ -42,6 +42,14 @@
  * extension into an entry (findInitReach().lazyInitEntries). With the loader
  * in instrumentation.ts that is instrumentation.ts alone.
  * no-new-antipatterns.mjs ratchets the count.
+ *
+ * A third question: does an entry of INIT_FREE_ENTRIES reach a registry
+ * getter, which waits for lib/init (findInitReach().initWaiters)? The first
+ * wait in a server process loads lib/init and every extension, and the
+ * process answers nothing while it evaluates them. Hem asked the extension
+ * registry on every load until 2026-12-11, so whoever loaded it first in a
+ * process waited for all of that: more than half again as long to the first
+ * byte. static-init-import.test.ts pins that none does.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -59,6 +67,18 @@ export const INIT_MODULE = 'lib/init.ts'
 export const INIT_IMPORTER = 'instrumentation.ts'
 /** The event bus's and the registry getters' wait for the loader. */
 export const LAZY_INIT_MODULE = 'lib/initialized.ts'
+/** The event bus, which waits for lib/init only when something emits. */
+export const EVENT_BUS_MODULE = 'lib/events/bus.ts'
+/**
+ * Server entries whose render must not wait for lib/init, so whose graph
+ * reaches no registry getter: Hem, and the layout around every dashboard
+ * page. Reaching the event bus is fine: a module that also writes may emit,
+ * and rendering a page writes nothing. The module each extension's manifest
+ * names as its "pageServices" counts as well: pages call it while they
+ * render, and the generated list that imports it is empty where no extension
+ * is enabled (CI).
+ */
+export const INIT_FREE_ENTRIES = ['app/(dashboard)/page.tsx', 'app/(dashboard)/layout.tsx']
 /** What a client module must not reach: lib/init, and the server state behind lib/initialized.ts. */
 export const FORBIDDEN_CLIENT_IMPORTS = [...FORBIDDEN_IMPORTS, LAZY_INIT_MODULE]
 
@@ -184,9 +204,12 @@ export function findStaticInitImports(sourceRoot) {
 }
 
 /**
- * Both questions from one graph walk: `staticInitImports` as above, and
+ * The three questions from one graph walk: `staticInitImports` as above;
  * `lazyInitEntries`, every server entry whose graph reaches INIT_MODULE
- * (sanctioned edge included), in the same shape and sorted by entry.
+ * (sanctioned edge included); and `initWaiters`, every one of
+ * INIT_FREE_ENTRIES and the extensions' page services whose graph reaches
+ * LAZY_INIT_MODULE other than through the event bus. Same shape, sorted by
+ * entry.
  */
 export function findInitReach(sourceRoot) {
   const rel = (p) => path.relative(sourceRoot, p).split(path.sep).join('/')
@@ -230,7 +253,15 @@ export function findInitReach(sourceRoot) {
   const serverActions = findServerActionModules(sourceRoot)
   const serverEntries = findEntryPoints(sourceRoot, serverActions)
   const clientModules = findClientModules(sourceRoot)
-  const stack = [...serverEntries, ...clientModules]
+  const pageServices = walkFiles(path.join(sourceRoot, 'extensions'), (_full, name) => name === 'manifest.json')
+    .map((manifest) => JSON.parse(fs.readFileSync(manifest, 'utf8')).pageServices)
+    .filter(Boolean)
+    .map((specifier) => {
+      const file = resolve(sourceRoot, specifier)
+      if (!file) throw new Error(`an extension's manifest names page services that are not there: ${specifier}`)
+      return file
+    })
+  const stack = [...serverEntries, ...clientModules, ...pageServices]
   while (stack.length > 0) {
     for (const { to } of edgesOf(stack.pop())) if (!edges.has(to)) stack.push(to)
   }
@@ -298,5 +329,11 @@ export function findInitReach(sourceRoot) {
       ...offendersFor('client', clientModules, FORBIDDEN_CLIENT_IMPORTS, isServerActionImport),
     ],
     lazyInitEntries: offendersFor('server', serverEntries, [INIT_MODULE], () => false),
+    initWaiters: offendersFor(
+      'server',
+      [...INIT_FREE_ENTRIES.map(abs), ...pageServices].sort(),
+      [LAZY_INIT_MODULE],
+      (from, edge) => from === abs(EVENT_BUS_MODULE) || isServerActionImport(from, edge),
+    ),
   }
 }

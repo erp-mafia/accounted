@@ -1,4 +1,5 @@
 import type { InvoiceDocumentType } from '@/types'
+import { issueBooksDocument } from '@/lib/bookkeeping/booking-mode'
 import { isMailboxChannel, type ChannelBlockReason, type ChannelOption, type EditorChannel, type MailboxChannel } from './channel'
 
 /**
@@ -52,16 +53,21 @@ export interface BookingContext {
   accountingMethod: 'accrual' | 'cash'
   /** company_settings.defer_invoice_booking (#967): issued without a voucher. */
   deferInvoiceBooking: boolean
+  /** The invoice's header treatment: an EU sale books at issue under kontantmetoden too. */
+  vatTreatment?: string | null
 }
 
 /**
- * Whether sending this document books a verifikation now. Only a faktura
- * books at issue, and only under faktureringsmetoden without deferred
- * booking; proformas, quotes and delivery notes never do
- * (issue-and-book-invoice: isRealInvoice).
+ * Whether sending this document books a verifikation now: the issue step's
+ * own rule (issueBooksDocument). Only a faktura books at issue, under
+ * faktureringsmetoden without deferred booking, and under kontantmetoden
+ * when it is an EU sale; proformas, quotes and delivery notes never do.
  */
 export function booksOnIssue(documentType: InvoiceDocumentType, booking: BookingContext): boolean {
-  return documentType === 'invoice' && booking.accountingMethod === 'accrual' && !booking.deferInvoiceBooking
+  return issueBooksDocument(
+    { document_type: documentType, vat_treatment: booking.vatTreatment ?? null },
+    { accounting_method: booking.accountingMethod, defer_invoice_booking: booking.deferInvoiceBooking },
+  )
 }
 
 export interface SendLabelContext {

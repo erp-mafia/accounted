@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createQueuedMockSupabase, testRoutes } from '@/tests/helpers'
+import { enqueueLedger } from './ledger-read-fixture'
 
 // The company's skattekonto account (lib/skatteverket/skattekonto-account.ts):
 // 1630 here, what every company resolved to before the setting existed.
@@ -182,29 +183,10 @@ describe('POST /skattekonto/transaktioner/group-match-candidates', () => {
   })
 
   it('lists the voucher the selected rows settle together', async () => {
-    const netInterest = {
-      id: 'net-interest',
-      voucher_number: 40,
-      voucher_series: 'A',
-      entry_date: '2026-04-04',
-      description: 'Intäktsränta',
-      status: 'posted',
-      company_id: 'company-1',
-      reverses_id: null,
-      reversed_by_id: null,
-    }
     enqueue({ data: [skvRow(ID_A, 1000), skvRow(ID_B, -400, { transaktionstext: 'Korrigerad intäktsränta' })] })
-    enqueue({ data: [netInterest] }) // 1630 entries in the window
-    enqueue({ data: [{ id: 'l-1', journal_entry_id: 'net-interest', debit_amount: 600, credit_amount: 0 }] })
-    enqueue({ data: [] }) // no rows linked to them yet
-    enqueue({ data: [netInterest] }) // storno check: entries
-    enqueue({ data: [{ id: 'l-1', journal_entry_id: 'net-interest', debit_amount: 600, credit_amount: 0 }] })
-    enqueue({
-      data: [
-        { id: 'a-1', journal_entry_id: 'net-interest', account_number: '1630', debit_amount: 600, credit_amount: 0 },
-        { id: 'a-2', journal_entry_id: 'net-interest', account_number: '8314', debit_amount: 0, credit_amount: 600 },
-      ],
-    })
+    enqueueLedger(supabase, enqueue, [
+      { id: 'net-interest', voucher: 40, date: '2026-04-04', lines: [['1630', 600, 0], ['8314', 0, 600]], description: 'Intäktsränta' },
+    ])
 
     const res = await findRoute().handler(makeRequest({ transaction_ids: [ID_A, ID_B] }), makeContext())
 

@@ -174,6 +174,9 @@ describe('PUT /api/reports/ink3/inputs', () => {
     ['öre in an override', { ...BODY, field_overrides: { '8671': 10.5 } }],
     ['a missing allmannyttig', { account_treatments: {}, field_overrides: {} }],
     ['an extra key', { ...BODY, extra: 1 }],
+    ['a first-page ruta that takes no input', { ...BODY, first_page: { '1.1': 100 } }],
+    ['a negative first-page figure', { ...BODY, first_page: { '1.3': -1 } }],
+    ['öre on the first page', { ...BODY, first_page: { '1.7': 10.5 } }],
   ])('400s %s', async (_label, body) => {
     expect((await put(body)).status).toBe(400)
     expect(service.putInk3UnderlagInputs).not.toHaveBeenCalled()
@@ -194,6 +197,12 @@ describe('PUT /api/reports/ink3/inputs', () => {
     expect(res.status).toBe(status)
     const { body } = await parseJsonResponse<{ error: { code: string } }>(res)
     expect(body.error.code).toBe(code)
+  })
+
+  it('passes the first page on to the service', async () => {
+    const body = { ...BODY, first_page: { '1.3': 48_000, '1.15': 5_000 } }
+    expect((await put(body)).status).toBe(200)
+    expect(service.putInk3UnderlagInputs).toHaveBeenCalledWith(expect.anything(), PERIOD_ID, body)
   })
 
   it('saves and returns the inputs', async () => {

@@ -4,6 +4,7 @@
  * exactly one operation per proposal with the shape the approval card reads.
  */
 import { describe, it, expect, vi } from 'vitest'
+import { eventBus } from '@/lib/events/bus'
 import { runWithTrace } from '@/lib/observability/trace-context-node'
 import { huntCompany } from '../hunt'
 
@@ -32,7 +33,8 @@ function mockSupabase(tables: Record<string, Row[]>, onInsert?: (t: string, rows
       chain.insert = vi.fn((rows: Row[]) => {
         inserts.push({ table, rows })
         onInsert?.(table, rows)
-        return Promise.resolve({ error: null })
+        const written = rows.map((row, i) => ({ id: `op-${i + 1}`, ...row }))
+        return { select: () => Promise.resolve({ data: written, error: null }) }
       })
       chain.then = (resolve: (v: unknown) => unknown) =>
         Promise.resolve({ data: (tables[table] ?? []).slice(from, to + 1), error: null }).then(resolve)
@@ -109,6 +111,16 @@ describe('huntCompany', () => {
     expect(row.actor_type).toBe('cron')
     // Outside a request scope: no trace, and the row does not name the column.
     expect(row).not.toHaveProperty('trace_id')
+  })
+
+  it('sends pending_operation.created for each proposal it staged', async () => {
+    const created: unknown[] = []
+    const off = eventBus.on('pending_operation.created', (payload) => void created.push(payload))
+    await huntCompany(mockSupabase(fixture()).client, 'co-1', 'run-1')
+    off()
+    expect(created).toEqual([
+      expect.objectContaining({ operationId: 'op-1', operationType: 'attach_document_to_transaction', actorType: 'cron', companyId: 'co-1' }),
+    ])
   })
 
   it('stamps the trace id of the run that staged the proposals', async () => {

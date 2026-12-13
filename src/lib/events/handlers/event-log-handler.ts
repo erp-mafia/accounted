@@ -114,12 +114,15 @@ function extractEntityId(payload: Record<string, unknown>): string | null {
   // Bank connection events fall into this category: the connection lives in
   // an extension table, so we record its id directly. invoice.draft_deleted
   // carries only invoiceId because the row is already gone. The payroll,
-  // reconciliation and question list events carry ids only.
+  // reconciliation, question list and pending operation events carry ids
+  // only. operationId comes last: company_question.prepared carries both and
+  // is about its question.
   // event_log.entity_id is a uuid column, so a value that is not one is
   // skipped instead of failing the whole insert (the event matters more than
   // its index column).
   const flatIdKeys = [
     'connectionId', 'invoiceId', 'articleId', 'salaryRunId', 'agiId', 'signoffId', 'externalId', 'questionId',
+    'operationId',
   ] as const
   for (const key of flatIdKeys) {
     const id = payload[key]

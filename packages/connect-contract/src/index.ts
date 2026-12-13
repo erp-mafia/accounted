@@ -83,6 +83,10 @@ import { z } from 'zod'
  * CONNECTOR_PERIOD_ENDED. The entitlements answer gained the optional
  * `company_org_numbers`: an older installation ignores it, and an older
  * service leaves it out, which an installation reads as "not told".
+ *
+ * `bookedReference` on an account's balances (the bank's own day and type for
+ * the booked balance) came without a new version as well (2026-12-11), for
+ * the same reason.
  */
 
 export const CONTRACT_VERSION = '2026-11-30'
@@ -1762,6 +1766,14 @@ export type AisBalancesRequest = z.infer<typeof aisBalancesRequestSchema>
 export const aisBalancesSchema = z.object({
   booked: z.number().nullable(),
   available: z.number().nullable(),
+  /**
+   * Added 2026-12-11. The bank's own day (YYYY-MM-DD) and type
+   * (interimBooked, closingBooked, openingBooked, ...) for `booked`: the
+   * booked balance a bank reports during a day can be the close of the day
+   * before. Null when the bank names no day for it; absent from a service
+   * that does not say.
+   */
+  bookedReference: z.object({ date: z.iso.date(), type: z.string() }).nullable().optional(),
 })
 export type AisBalances = z.infer<typeof aisBalancesSchema>
 

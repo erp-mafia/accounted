@@ -40,7 +40,7 @@ src/lib/extensions/_generated/                         written by npm run setup:
 2. Run `npm run setup:extensions`. `npm run dev` and `npm run build` also run it first, through `predev` and `prebuild`.
 3. Set the env vars listed in each enabled `manifest.json` under `requiredEnvVars`.
 
-`scripts/generate-extension-registry.ts` finds every `manifest.json` under `src/extensions/`. It exits with an error if two manifests share an id, or if the config lists an id that has no manifest. It then writes five files to `src/lib/extensions/_generated/`:
+`scripts/generate-extension-registry.ts` finds every `manifest.json` under `src/extensions/`. It exits with an error if two manifests share an id, or if the config lists an id that has no manifest. It then writes six files to `src/lib/extensions/_generated/`:
 
 | File | Export | Content |
 |------|--------|---------|
@@ -49,6 +49,7 @@ src/lib/extensions/_generated/                         written by npm run setup:
 | `sector-definitions.ts` | `EXTENSION_DEFINITIONS` | Marketplace metadata from each manifest's `definition`, grouped by sector. |
 | `enabled-extensions.ts` | `ENABLED_EXTENSION_IDS` | The set of enabled ids, for conditional UI such as `ENABLED_EXTENSION_IDS.has('skatteverket')`. |
 | `branding-list.ts` | nothing | Side-effect imports of the enabled manifests with `"branding": true`. `src/lib/server-baseline.ts` (imported by the root layout and the route wrappers) and `src/app/manifest.ts` import it so a fork's `registerBrandingService()` runs before `getBranding()` is read, without loading every extension. Empty when no such extension is enabled. |
+| `page-services.ts` | `PAGE_SERVICES` | The `pageServices` of each enabled manifest that names a module for them, keyed by id: what core asks an extension while a page renders, without loading every extension. |
 
 Validation is limited to what the generator itself checks:
 
@@ -112,6 +113,7 @@ Abridged from `src/extensions/general/enable-banking/manifest.json`:
 | `exportName`, `entryPoint` | Named export and import path of the Extension object. If either is `null`, nothing is registered at runtime; the manifest still feeds the marketplace and workspace map. |
 | `workspace` | Import path of a default-exported React component, or `null` |
 | `branding` | Optional. `true` only for an extension that calls `registerBrandingService()` at module load: it is then listed in `_generated/branding-list.ts`. |
+| `pageServices` | Optional. Import path of a module that exports `pageServices`, see [Services](#services-extension-to-core). |
 | `requiredEnvVars`, `optionalEnvVars`, `npmDependencies` | See [Enabling extensions](#enabling-extensions) |
 | `definition` | Marketplace metadata. Required: `name`, `category`, `icon` (a name listed in `src/lib/extensions/icon-resolver.tsx`, which maps it to a Heroicon; any other name renders as `Puzzle`), `dataPattern` (`core`, `manual` or `both`), `description`, `longDescription`. Optional: `readsCoreTables`, `hasOwnData`, `quickAction` (`{ label, description, icon, href?, event?, order? }`), `subscriptionNotice`. |
 
@@ -252,6 +254,8 @@ Other callers follow the same pattern:
 
 - `src/lib/extensions/payment-links.ts` scans `await extensionRegistry.getAll()` for a `createInvoicePaymentLink` service (provided by `stripe`).
 - `src/lib/skatteverket/declaration-status.ts` resolves a `skatteverket` service.
+
+**Page services.** A registry read waits until every enabled extension has loaded in the server process, and the process answers nothing while it loads them. So never read the registry while a page renders: on Hem it added more than half to the first byte for whoever loaded it first in a process. Put what a page asks for in a module of its own that exports `pageServices` and name it in the manifest (`"pageServices": "@/extensions/general/skatteverket/page-services"`). Core reads it from the generated `PAGE_SERVICES` without waiting, and with the extension disabled the entry is missing (`src/lib/skatteverket/ombud-access.ts`). The module becomes part of the page's own graph: import what answers the question, never the extension's `index.ts`. `scripts/checks/__tests__/static-init-import.test.ts` fails when Hem or the dashboard layout reaches a registry read.
 
 A related variant is to register an implementation into a core registry when the module loads. The `email` extension calls `registerEmailService()` from `src/lib/email/service.ts`, whose default is a no-op service; `_example-branding` calls `registerBrandingService()` from `src/lib/branding/service.ts`.
 

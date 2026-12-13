@@ -26,12 +26,14 @@ import type { WebshopCountryAccountRule, WebshopPlatform, WebshopVatBreakdownLin
  *
  * One resolver for every door: buildOrderBookingLines() reads it, so the
  * single dialog prefill, the bulk sweep and the MCP/v1 suggestion all book an
- * order the same way. Shopify and WooCommerce stores take rules. A
- * WooCommerce row synced before the sync read the shipping address holds the
- * BILLING country, which does not say where the goods went: it is never
- * routed abroad (carriesTaxedCountry), and in a store with rules for abroad
- * its destination reads as unknown until the sync reads the order again.
- * Other platforms' rows keep the Swedish booking.
+ * order the same way. Shopify and WooCommerce stores take rules, and so do
+ * the stores whose orders arrive over the API (platform 'api'), whose sender
+ * states the taxed country on every order. A WooCommerce row synced before
+ * the sync read the shipping address holds the BILLING country, which does
+ * not say where the goods went: it is never routed abroad
+ * (carriesTaxedCountry), and in a store with rules for abroad its destination
+ * reads as unknown until the sync reads the order again. Other platforms'
+ * rows keep the Swedish booking.
  */
 
 /** Catch-all scope for every EU country without its own rule. */
@@ -85,6 +87,27 @@ export const COUNTRY_PRESET_ACCOUNTS: readonly string[] = [
  */
 export function servicesRevenueAccountOf(account: string): string {
   return SERVICES_ACCOUNT_BY_GOODS_ACCOUNT.get(account) ?? account
+}
+
+/** Goods or services, the split the OSS declaration asks for (ML 22 kap. 37 §). */
+export type OrderSupply = 'goods' | 'services'
+
+/**
+ * What an order sells, as its store states it: services when it says that
+ * nothing on the order ships (ships_nothing: Shopify flags every line, an api
+ * sender states it), goods when it says that every line does
+ * (ships_everything: Shopify). Null for every other order, never goods:
+ * ships_nothing is false both when something ships and when nobody knows (a
+ * row stored before the column, an api sender who left it out, WooCommerce,
+ * which does not say), and an order that holds both is neither one.
+ *
+ * Services is ships_nothing alone, which is all the country rules
+ * (routeOrderBuckets) and the invoice draft (orderInvoiceDeliveryCountry) ask
+ * for. The OSS underlag splits its rows by the whole answer.
+ */
+export function orderSupplyOf(order: Pick<RoutableOrder, 'ships_nothing' | 'ships_everything'>): OrderSupply | null {
+  if (order.ships_nothing === true) return 'services'
+  return order.ships_everything === true ? 'goods' : null
 }
 
 /**
@@ -231,10 +254,12 @@ export function sameCountryRules(
 export interface RoutableOrder {
   platform?: string | null
   customer_country?: string | null
-  /** webshop_orders.customer_country_taxed: a WooCommerce row's country is the taxed one. */
+  /** webshop_orders.customer_country_taxed: a WooCommerce or api row's country is the taxed one. */
   customer_country_taxed?: boolean | null
   /** webshop_orders.ships_nothing: no line of the order needs shipping. */
   ships_nothing?: boolean | null
+  /** webshop_orders.ships_everything: every line does. No rule reads it, only orderSupplyOf. */
+  ships_everything?: boolean | null
 }
 
 /**
@@ -266,7 +291,7 @@ export function taxedCountryOf(order: {
 }
 
 /** The platforms whose stores take country rules: their rows carry the taxed country. */
-export const COUNTRY_RULE_PLATFORMS: readonly WebshopPlatform[] = ['shopify', 'woocommerce']
+export const COUNTRY_RULE_PLATFORMS: readonly WebshopPlatform[] = ['shopify', 'woocommerce', 'api']
 
 /** Whether a store on this platform takes country rules (country_account_rules). */
 export function takesCountryRules(platform: string | null | undefined): boolean {
@@ -276,14 +301,17 @@ export function takesCountryRules(platform: string | null | undefined): boolean 
 /**
  * Whether the row's customer_country is the country the sale is taxed in
  * (taxedCountryOf), which the rules may key on: every Shopify row, and a
- * WooCommerce row the sync stored with its shipping address read
- * (customer_country_taxed). A WooCommerce row synced before that holds the
- * billing country, which does not say where the goods went; the next sync of
- * the order (Hämta äldre ordrar) stores the taxed one.
+ * WooCommerce or api row stored as holding it (customer_country_taxed). The
+ * WooCommerce sync sets that once it reads the shipping address: a row
+ * synced before holds the billing country, which does not say where the
+ * goods went, until the next sync of the order (Hämta äldre ordrar) stores
+ * the taxed one. An api row's sender states the taxed country itself
+ * (taxed_country, lib/webshop-orders/api-import.ts), so every api row is
+ * stored with it.
  */
 export function carriesTaxedCountry(order: RoutableOrder): boolean {
   if (order.platform === 'shopify') return true
-  return order.platform === 'woocommerce' && order.customer_country_taxed === true
+  return (order.platform === 'woocommerce' || order.platform === 'api') && order.customer_country_taxed === true
 }
 
 /**
@@ -419,7 +447,7 @@ export function routeOrderBuckets(
   const buckets = breakdown.map((bucket) => {
     let rule = resolveCountryRule(rules ?? [], country, bucket.rate)
     if (rule && rule.mode === 'accounts' && !rule.vat_account && bucket.tax !== 0) rule = null
-    if (rule && rule.mode === 'accounts' && order.ships_nothing === true) {
+    if (rule && rule.mode === 'accounts' && orderSupplyOf(order) === 'services') {
       const revenue = servicesRevenueAccountOf(rule.revenue_account)
       if (revenue !== rule.revenue_account) rule = { ...rule, revenue_account: revenue }
     }

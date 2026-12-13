@@ -142,6 +142,8 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
   set_payslip_adjustment: 'warning_set_payslip_adjustment',
   set_worked_days: 'warning_set_worked_days',
   delete_worked_days: 'warning_delete_worked_days',
+  set_pay_inputs: 'warning_set_pay_inputs',
+  delete_pay_inputs: 'warning_delete_pay_inputs',
   add_employee_benefit: 'warning_add_employee_benefit',
   update_employee_benefit: 'warning_update_employee_benefit',
   delete_employee_benefit: 'warning_delete_employee_benefit',
@@ -157,6 +159,7 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
   prepare_payment_orders: 'warning_prepare_payment_orders',
   prepare_salary_payment_orders: 'warning_prepare_salary_payment_orders',
   approve_payment_orders: 'warning_approve_payment_orders',
+  approve_payment_orders_new_payee: 'warning_approve_payment_orders_new_payee',
   cancel_payment_order: 'warning_cancel_payment_order',
   confirm_supplier_payee: 'warning_confirm_supplier_payee',
   bank_feed_invite: 'warning_bank_feed_invite',
@@ -242,6 +245,7 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
   set_opening_balances: 'warning_set_opening_balances',
   run_currency_revaluation: 'warning_run_currency_revaluation',
   create_voucher: 'warning_create_voucher',
+  post_draft_entry: 'warning_post_draft_entry',
   correct_entry: 'warning_correct_entry',
   reverse_entry: 'warning_reverse_entry',
   credit_invoice: 'warning_credit_invoice',
@@ -260,6 +264,9 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
 
 /** The schedule types whose tier rises to 'high' with auto_send (risk-tiers.ts). */
 const RECURRING_SCHEDULE_TYPES: ReadonlySet<string> = new Set(['create_recurring_schedule', 'update_recurring_schedule'])
+
+/** The params of a schedule change that touches its one-off lines alone. */
+const ONE_OFF_LINE_PARAMS: ReadonlySet<string> = new Set(['schedule_id', 'one_off_items', 'expected_generated_count', 'expected_one_off_revision'])
 
 /** What approving a registration of an already-booked invoice does, per reskontra (crm#1094). */
 const REGISTER_BOOKED_SENTENCE_KEYS: Record<RegisterBookedLedger, string> = {
@@ -331,8 +338,16 @@ export function singleActionWarning(
   }
   // A schedule that emails every run is high risk only by its params; the
   // sentence follows the tier, so it shows exactly when the row is 'high'.
-  if (RECURRING_SCHEDULE_TYPES.has(operationType) && isHighRisk(operationType, params ?? undefined)) {
-    return t('warning_recurring_schedule_auto_send')
+  if (RECURRING_SCHEDULE_TYPES.has(operationType)) {
+    const key = isHighRisk(operationType, params ?? undefined)
+      ? 'warning_recurring_schedule_auto_send'
+      : SINGLE_ACTION_WARNING_KEYS[operationType]
+    if (!params?.one_off_items) return t(key)
+    // Lines for a schedule's next invoice only: not its invoices from then
+    // on, said beside the sentence of the other changes when there are any.
+    return Object.keys(params).every((param) => ONE_OFF_LINE_PARAMS.has(param))
+      ? t('warning_recurring_schedule_one_off')
+      : `${t(key)} ${t('warning_recurring_schedule_one_off_too')}`
   }
   // Payment details steer where customers pay, so the sentence says so only
   // when the settings change touches them (crm#1605).
@@ -446,7 +461,7 @@ export function rejectionCategoryLabel(
  * and the row never did: "Godkänn alla" approved warned operations unseen
  * (crm#1003).
  *
- * - missing_underlag: create_voucher's note is agent guidance in English
+ * - missing_underlag: create_voucher's (and post_draft_entry's) note is agent guidance in English
  *   (it names tools), so the UI says it in its own words. Gated on the staged
  *   note, not on document_attached: the server decides when the warning
  *   applies (IB entries are exempt there), so the UI mirrors it instead of
@@ -493,7 +508,7 @@ export function complianceWarningOf(op: {
   }
   const note = typeof data.compliance_warning === 'string' ? data.compliance_warning.trim() : ''
   if (!note) return null
-  if (op.operation_type === 'create_voucher') return { kind: 'missing_underlag' }
+  if (op.operation_type === 'create_voucher' || op.operation_type === 'post_draft_entry') return { kind: 'missing_underlag' }
   if (op.operation_type === 'prepare_salary_payment_orders') return { kind: 'salary_unpaid' }
   return { kind: 'note', text: note }
 }

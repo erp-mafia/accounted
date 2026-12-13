@@ -23,6 +23,7 @@
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
+import { withAllLines } from '@/lib/bookkeeping/entry-lines'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -39,12 +40,17 @@ import { correctionChainDepth, CORRECTION_CHAIN_GUARD_DEPTH } from '@/lib/core/b
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { DATE_FIXED_SOURCE_TYPES } from '@/lib/core/bookkeeping/date-fixed-source-types'
 import { LINE_RATTELSE_EXCLUDED_SOURCES } from '@/lib/core/bookkeeping/correction-paths'
+import { k3TransitionRecordsVoucher } from '@/lib/core/bookkeeping/k3-transition-voucher'
 import { standingStornoOf } from '@/lib/core/bookkeeping/storno-target'
 import { resolveUserLabelsFromProfiles } from '@/lib/reports/behandlingshistorik'
 import { rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
 import { refuseCorrectedImportVatWithoutBase, type ImportVatShapeLine } from '@/lib/bookkeeping/import-vat-base'
 import { isBankLedgerAccount } from '@/lib/core/bookkeeping/correction-bank-leg'
-import { assertNoOwnCorrectionFlow, salaryRunOwnFlowRefusal } from '@/lib/core/bookkeeping/own-correction-flow'
+import {
+  assertNoOwnCorrectionFlow,
+  refuseK3TransitionCorrection,
+  salaryRunOwnFlowRefusal,
+} from '@/lib/core/bookkeeping/own-correction-flow'
 import { hasMonthEndRevaluationPartner, hasMonthEndRevaluationShape } from '@/lib/bookkeeping/month-end-revaluation-shape'
 import {
   AccountsNotInChartError,
@@ -807,26 +813,21 @@ async function monthEndPairRefusal(ctx: OperationContext, entry: PostedEntryRow,
  * its lines and its date are never corrected inline, as
  * correct_entry_lines_inline and correct_entry_metadata refuse them at commit
  * (migration 20261210142317); a storno opens the transition again and it is
- * booked again. Asked for source_type 'system' only, the one
- * commit_k3_transition books. Fails closed when the transition cannot be read.
+ * booked again. Read through k3TransitionRecordsVoucher, the pointer the
+ * verifikat page reads too. Fails closed when the transition cannot be read.
  */
 async function k3TransitionRefusal(
   ctx: OperationContext,
   entry: Pick<PostedEntryRow, 'id' | 'source_type'>,
   code: typeof K3_TRANSITION_LINES | typeof K3_TRANSITION_DATE,
 ): Promise<Failure | null> {
-  if (entry.source_type !== 'system') return null
-  const { data, error } = await ctx.supabase
-    .from('k3_transitions')
-    .select('id')
-    .eq('company_id', ctx.companyId)
-    .eq('journal_entry_id', entry.id)
-    .maybeSingle()
-  if (error) {
-    ctx.log.error('failed to read the K3 transition for rättelse preview', new Error(error.message), { entryId: entry.id })
+  try {
+    const recorded = await k3TransitionRecordsVoucher(ctx.supabase, ctx.companyId, entry)
+    return recorded ? { ok: false, code, details: { journal_entry_id: entry.id } } : null
+  } catch (err) {
+    ctx.log.error('failed to read the K3 transition for rättelse preview', toError(err), { entryId: entry.id })
     return { ok: false, code: 'JOURNAL_RATTELSE_FAILED' }
   }
-  return data ? { ok: false, code, details: { journal_entry_id: entry.id } } : null
 }
 
 async function loadAnchors(
@@ -921,6 +922,9 @@ interface FullLineRow {
   sort_order: number
 }
 
+const REDATE_LINE_COLUMNS =
+  'account_number, debit_amount, credit_amount, line_description, currency, amount_in_currency, dimensions, sort_order'
+
 async function previewRedate(
   ctx: OperationContext,
   entryId: string,
@@ -930,7 +934,7 @@ async function previewRedate(
   const { data, error } = await supabase
     .from('journal_entries')
     .select(
-      'id, status, entry_date, description, fiscal_period_id, voucher_series, voucher_number, correction_of_id, reverses_id, lines:journal_entry_lines(account_number, debit_amount, credit_amount, line_description, currency, amount_in_currency, dimensions, sort_order)',
+      `id, status, entry_date, description, source_type, fiscal_period_id, voucher_series, voucher_number, correction_of_id, reverses_id, lines:journal_entry_lines(${REDATE_LINE_COLUMNS})`,
     )
     .eq('id', entryId)
     .eq('company_id', companyId)
@@ -939,11 +943,15 @@ async function previewRedate(
     if (error) ctx.log.error('failed to load journal entry for redate preview', new Error(error.message), { entryId })
     return bookkeepingFailure(new JournalEntryNotFoundError())
   }
-  const original = data as PostedEntryRow & {
-    correction_of_id: string | null
-    reverses_id: string | null
-    lines: FullLineRow[] | null
-  }
+  const original = await withAllLines(
+    supabase,
+    data as PostedEntryRow & {
+      correction_of_id: string | null
+      reverses_id: string | null
+      lines: FullLineRow[] | null
+    },
+    REDATE_LINE_COLUMNS,
+  )
   if (original.status !== 'posted') return bookkeepingFailure(new CannotCorrectNonPostedError(original.status))
   // Its storno in a later open period already took it out (storno-target.ts):
   // the redate's own storno would be refused at commit.
@@ -983,6 +991,17 @@ async function previewRedate(
     if (chain.depth >= CORRECTION_CHAIN_GUARD_DEPTH) {
       return bookkeepingFailure(new CorrectionChainTooDeepError(chain.depth, chain.rootVoucher))
     }
+  }
+
+  // The verifikat a booked transition to K3 was posted with: its storno would
+  // open the transition again, and the copy would book its adjustment as an
+  // ordinary verifikat (own-correction-flow.ts), so recordateEntry refuses it
+  // before anything is written. A redate is never moved: its storno lands on
+  // the original's date, open here, or is refused above.
+  try {
+    await refuseK3TransitionCorrection(supabase, companyId, original)
+  } catch (err) {
+    return bookkeepingFailure(err)
   }
 
   const lines = (original.lines ?? []).slice().sort((a, b) => a.sort_order - b.sort_order)

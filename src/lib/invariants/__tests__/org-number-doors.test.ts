@@ -66,6 +66,7 @@ function ink2Declaration(orgNumber: string) {
     ink2s: {},
     sruBlockers: [],
     arsredovisningUpplysningar: { uppdragstagare: null, revision: null },
+    confirmedFigures: [],
     companyInfo: {
       companyName: 'Testbolaget AB',
       orgNumber,

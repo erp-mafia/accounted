@@ -8,8 +8,8 @@
  * to its own response; the write itself is here, so every door records the
  * same facts: status, category and reason when given, who rejected and
  * through what (result_data, since pending_operations has no resolved_by
- * column), and one PendingOperationRejected audit row per rejected
- * operation, mirroring the approval path.
+ * column), one PendingOperationRejected audit row per rejected operation,
+ * mirroring the approval path, and one pending_operation.rejected event.
  *
  * The UPDATE is a compare-and-set on status 'pending': commit claims rows
  * atomically (pending -> committing), so a reject that loses that race must
@@ -19,6 +19,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { createLogger } from '@/lib/logger'
+import { emitProposalsResolved, type ProposalOutcome, type ProposalRow } from './events'
 import type { PersonRejectionCategory } from './rejection-categories'
 
 const log = createLogger('pending-operations/reject')
@@ -91,32 +92,39 @@ export async function rejectPendingOperations(
   const byId = new Map(((rows ?? []) as OperationRow[]).map((row) => [row.id, row]))
   const pendingIds = ids.filter((id) => byId.get(id)?.status === 'pending')
 
-  let rejectedIds = new Set<string>()
+  const outcome: ProposalOutcome = {
+    status: 'rejected',
+    resolved_at: new Date().toISOString(),
+    rejection_category: category ?? null,
+    result_data: {
+      rejected_by: actor.userId,
+      rejected_via: actor.type,
+      ...(actor.id ? { actor_id: actor.id } : {}),
+      ...(reason ? { reason } : {}),
+      ...(withdrawn ? { withdrawn: true } : {}),
+    },
+  }
+  let rejectedRows: ProposalRow[] = []
   if (pendingIds.length > 0) {
     const { data: updated, error: updateError } = await supabase
       .from('pending_operations')
       .update({
         status: 'rejected',
-        resolved_at: new Date().toISOString(),
+        resolved_at: outcome.resolved_at,
         ...(category ? { rejection_category: category } : {}),
         ...(reason ? { rejection_reason: reason } : {}),
-        result_data: {
-          rejected_by: actor.userId,
-          rejected_via: actor.type,
-          ...(actor.id ? { actor_id: actor.id } : {}),
-          ...(reason ? { reason } : {}),
-          ...(withdrawn ? { withdrawn: true } : {}),
-        },
+        result_data: outcome.result_data,
       })
       .in('id', pendingIds)
       .eq('company_id', companyId)
       .eq('status', 'pending')
-      .select('id')
+      .select('id, company_id, user_id, operation_type, risk_level, actor_type, actor_id')
     if (updateError) {
       return { ok: false, stage: 'update', error: { message: updateError.message, code: updateError.code } }
     }
-    rejectedIds = new Set(((updated ?? []) as Array<{ id: string }>).map((row) => row.id))
+    rejectedRows = (updated ?? []) as ProposalRow[]
   }
+  const rejectedIds = new Set(rejectedRows.map((row) => row.id))
 
   // Best effort: the rejection stands even when the history write fails.
   await Promise.all(
@@ -161,6 +169,7 @@ export async function rejectPendingOperations(
       }
     }),
   )
+  await emitProposalsResolved(rejectedRows, outcome, actor.userId)
 
   const outcomes: RejectOutcome[] = ids.map((id) => {
     const row = byId.get(id)

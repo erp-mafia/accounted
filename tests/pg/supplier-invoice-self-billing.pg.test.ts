@@ -40,7 +40,7 @@ const INSERT_SQL = `INSERT INTO public.supplier_invoices
    (id, user_id, company_id, supplier_id, arrival_number, supplier_invoice_number,
     invoice_date, due_date, subtotal, vat_amount, total, remaining_amount, status,
     is_self_billed, self_billing_agreement_ref, self_billing_snapshot)
- VALUES ($1, $2, $3, $4, floor(random() * 1000000)::int, $5,
+ VALUES ($1, $2, $3, $4, floor(random() * 2000000000)::int, $5,
          '2026-09-30', '2026-10-30', 1000, 250, 1250, 1250, 'registered',
          $6, $7, $8::jsonb)
  RETURNING id, supplier_invoice_number, self_billing_number`

@@ -45,9 +45,10 @@ import {
 import type { VatPeriodType } from '@/types'
 import { skvRequest } from './api-client'
 import { buildMomsuppgift, type VatDeclarationPrep } from './declaration-prep'
-import { readVatRefusal, type VatRefusalDetails } from './vat-refusal'
+import { kontrollErrorCount, readKontrollResultat } from '@/lib/skatteverket/kontroll'
+import { describeKontrollErrors, readVatRefusal, type VatRefusalDetails } from './vat-refusal'
 import { lockedSubmissionState } from './vat-lock-state'
-import type { SkatteverketKontroll, SkatteverketKontrollResultat, SkatteverketUtkastResponse } from '../types'
+import type { SkatteverketKontrollResultat, SkatteverketUtkastResponse } from '../types'
 
 export interface VatSubmitChainParams {
   periodType: VatPeriodType
@@ -149,7 +150,10 @@ export async function submitVatDeclarationChain(
 
   // 0. Optional kontrollera pre-step: SKV validates the arithmetic without
   //    saving anything. ERROR-level findings abort the chain here, before
-  //    any state exists at Skatteverket.
+  //    any state exists at Skatteverket. Kontrollera answers the
+  //    kontrollresultat itself (status and resultat at the top level, RAML
+  //    200_kontrollresultat.raml), not nested as the utkast answer nests it:
+  //    read as nested, it never stopped the chain.
   if (options.validate) {
     const kontrollera = await skvRequest(
       supabase, userId, companyId, 'POST', `/kontrollera/${redovisare}/${redovisningsperiod}`,
@@ -164,14 +168,13 @@ export async function submitVatDeclarationChain(
         kontrollresultat: null, draftSaved: false,
       }
     }
-    const kontrolleraData = (await kontrollera.json()) as SkatteverketUtkastResponse
-    const findings: SkatteverketKontroll[] = kontrolleraData.kontrollResultat?.resultat ?? []
-    const errorCount = findings.filter((k) => k.status === 'ERROR').length
+    const kontroll = readKontrollResultat(await kontrollera.json())
+    const errorCount = kontrollErrorCount(kontroll)
     if (errorCount > 0) {
       return {
         ok: false, stage: 'validation', httpStatus: 422,
-        error: `Skatteverket hittade ${errorCount} valideringsfel i deklarationen.`,
-        kontrollresultat: kontrolleraData.kontrollResultat ?? null, draftSaved: false,
+        error: describeKontrollErrors(kontroll) ?? `Skatteverket hittade ${errorCount} valideringsfel i deklarationen.`,
+        kontrollresultat: kontroll, draftSaved: false,
       }
     }
   }
@@ -191,7 +194,7 @@ export async function submitVatDeclarationChain(
       kontrollresultat: null, draftSaved: false,
     }
   }
-  const utkastData = (await utkast.json()) as SkatteverketUtkastResponse
+  const utkastKontroll = readKontrollResultat(await utkast.json())
 
   // periodType/year/period ride along so the VAT kvittens cron can complete
   // the period's moms deadline without reverse-parsing redovisningsperiod.
@@ -200,7 +203,7 @@ export async function submitVatDeclarationChain(
     JSON.stringify({
       status: 'draft_saved', redovisare, redovisningsperiod,
       periodType: params.periodType, year: params.year, period: params.period,
-      kontrollresultat: utkastData.kontrollResultat, updatedAt: new Date().toISOString(),
+      kontrollresultat: utkastKontroll, updatedAt: new Date().toISOString(),
     }),
   )
 
@@ -212,11 +215,11 @@ export async function submitVatDeclarationChain(
   if (!las.ok) {
     // The saved draft's own ERROR findings are named with the refusal when
     // the lock's answer carries none of its own.
-    const refusal = await readVatRefusal(las, 'lock', { kontrollresultat: utkastData.kontrollResultat })
+    const refusal = await readVatRefusal(las, 'lock', { kontrollresultat: utkastKontroll })
     return {
       ok: false, stage: 'lock', httpStatus: refusal.status,
       error: `Utkastet är sparat hos Skatteverket. ${refusal.message}`, skv: refusal.details,
-      kontrollresultat: utkastData.kontrollResultat ?? null, draftSaved: true,
+      kontrollresultat: utkastKontroll, draftSaved: true,
     }
   }
   const lockedAt = new Date()
@@ -225,7 +228,7 @@ export async function submitVatDeclarationChain(
     return {
       ok: false, stage: 'lock', httpStatus: 502,
       error: 'Skatteverket låste deklarationen men returnerade ingen signeringslänk.',
-      kontrollresultat: utkastData.kontrollResultat ?? null, draftSaved: true,
+      kontrollresultat: utkastKontroll, draftSaved: true,
     }
   }
 
@@ -245,6 +248,6 @@ export async function submitVatDeclarationChain(
     signingUrl: lasData.signeringsLank,
     redovisare,
     redovisningsperiod,
-    kontrollresultat: utkastData.kontrollResultat ?? null,
+    kontrollresultat: utkastKontroll,
   }
 }

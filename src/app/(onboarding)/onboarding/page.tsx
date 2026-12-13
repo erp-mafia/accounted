@@ -1,4 +1,4 @@
-import { createClient } from '@/lib/supabase/server'
+import { createClient, createServiceClient } from '@/lib/supabase/server'
 import { cookies, headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import OnboardingJourney from '@/components/onboarding/journey/OnboardingJourney'
@@ -9,6 +9,7 @@ import {
 import type { EntityType } from '@/types'
 import type { EnrichmentCompanyRole } from '@/lib/company-lookup/types'
 import { addableEngagements } from '@/lib/company-lookup/engagements'
+import { readOwnEngagements } from '@/lib/company-lookup/own-engagements'
 import { mapSetupEntityType as mapTicEntityType } from '@/lib/company-lookup/entity-type-map'
 import { isScbConfigured } from '@/lib/parties/scb/config'
 import { orgNumberKey, registrationNumberKey } from '@/lib/invariants/org-number'
@@ -17,31 +18,17 @@ import { NEXT_ACTION_HEADER } from '@/lib/company/tab-guard'
 
 export const dynamic = 'force-dynamic'
 
-// The user's CompanyRoles enrichment (from BankID auth). CompanyRoles lives on
-// the TIC Identity API (separate product, separate quota from the Lens
-// `/lookup` endpoint) so this is free: no Lens calls.
-async function readCompanyRoles(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  userId: string,
-): Promise<EnrichmentCompanyRole[]> {
-  const { data } = await supabase
-    .from('bankid_enrichment')
-    .select('company_roles')
-    .eq('user_id', userId)
-    .maybeSingle()
-
-  const roles = (data?.company_roles ?? []) as EnrichmentCompanyRole[]
-  return Array.isArray(roles) ? roles : []
-}
-
-// The role whose orgnr matches a legacy `?org_number=` link. Exported for
+// The role whose orgnr matches a legacy `?org_number=` link, among the user's
+// BankID engagements (CompanyRoles). CompanyRoles lives on the TIC Identity
+// API (separate product, separate quota from the Lens `/lookup` endpoint) so
+// this is free: no Lens calls. Takes the service-role client. Exported for
 // unit testing.
 export async function findCompanyRoleByOrgNumber(
-  supabase: Awaited<ReturnType<typeof createClient>>,
+  service: ReturnType<typeof createServiceClient>,
   userId: string,
   orgNumber: string,
 ): Promise<EnrichmentCompanyRole | null> {
-  const roles = await readCompanyRoles(supabase, userId)
+  const { roles } = await readOwnEngagements(service, userId)
   return roles.find((r) => r.companyRegistrationNumber.replace(/[\s-]/g, '') === orgNumber) ?? null
 }
 
@@ -51,13 +38,13 @@ export async function findCompanyRoleByOrgNumber(
 // the owner's personnummer and the URL lands in analytics ($current_url) and
 // request logs. Exported for unit testing.
 export async function findCompanyRoleByPick(
-  supabase: Awaited<ReturnType<typeof createClient>>,
+  service: ReturnType<typeof createServiceClient>,
   userId: string,
   pick: string,
 ): Promise<EnrichmentCompanyRole | null> {
   if (!/^\d{1,15}$/.test(pick)) return null
   const companyId = Number(pick)
-  const roles = await readCompanyRoles(supabase, userId)
+  const { roles } = await readOwnEngagements(service, userId)
   return roles.find((r) => r.companyId === companyId) ?? null
 }
 
@@ -98,8 +85,8 @@ export async function firstQuestionBackHref(
   supabase: Awaited<ReturnType<typeof createClient>>,
   userId: string,
 ): Promise<string | null> {
-  const [roles, { data }] = await Promise.all([
-    readCompanyRoles(supabase, userId),
+  const [{ roles }, { data }] = await Promise.all([
+    readOwnEngagements(createServiceClient(), userId),
     supabase
       .from('company_members')
       .select('company:company_id ( org_number, archived_at )')
@@ -146,9 +133,9 @@ export default async function OnboardingPage({
   // history and bookmarks; they still resolve, then lose the number below.
   const { pick, org_number: legacyOrgNumber } = await searchParams
   const role = pick
-    ? await findCompanyRoleByPick(supabase, user.id, pick)
+    ? await findCompanyRoleByPick(createServiceClient(), user.id, pick)
     : legacyOrgNumber
-      ? await findCompanyRoleByOrgNumber(supabase, user.id, legacyOrgNumber.replace(/[\s-]/g, ''))
+      ? await findCompanyRoleByOrgNumber(createServiceClient(), user.id, legacyOrgNumber.replace(/[\s-]/g, ''))
       : null
   const registrationNumber = role?.companyRegistrationNumber ?? legacyOrgNumber ?? null
 

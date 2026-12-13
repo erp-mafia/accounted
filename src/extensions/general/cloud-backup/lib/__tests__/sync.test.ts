@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createHash } from 'node:crypto'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 vi.mock('@/lib/reports/full-archive-export', () => ({
   streamFullArchive: vi.fn(),
@@ -489,7 +489,13 @@ describe('performSync startDeadline', () => {
   })
 })
 
-/** A database read nobody answers: it ends only when the signal its caller attaches aborts it, as PostgREST's builder does. */
+const UNTIL_DEADLINE_MS = 1000
+
+/**
+ * A database read nobody answers, on a faked clock: time runs on to the
+ * deadline, and the read ends only when the signal its caller attaches
+ * aborts it, as PostgREST's builder does.
+ */
 function neverAnswers() {
   let signal: AbortSignal | undefined
   const query = {
@@ -503,6 +509,7 @@ function neverAnswers() {
         () => resolve({ data: null, error: { message: 'AbortError: This operation was aborted', code: '' } }),
         { once: true }
       )
+      vi.advanceTimersByTime(UNTIL_DEADLINE_MS)
     },
   }
   return query as unknown as PromiseLike<{ data: null; error: { message: string } }> & {
@@ -511,6 +518,15 @@ function neverAnswers() {
 }
 
 describe('performSync under an execution deadline', () => {
+  // The clock stands still until the read in question is under way. On the
+  // real clock a slow moment could pass the deadline before that.
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('gives up its first read, the connection, when it never answers', async () => {
     const { supabase, from } = makeSupabase({ connection: makeConnection() })
     from.mockImplementationOnce(() => {
@@ -519,7 +535,7 @@ describe('performSync under an execution deadline', () => {
     })
 
     await expect(
-      withExecutionDeadline(Date.now() + 50, 'test', () => performSync(syncParams(supabase)))
+      withExecutionDeadline(Date.now() + UNTIL_DEADLINE_MS, 'test', () => performSync(syncParams(supabase)))
     ).rejects.toBeInstanceOf(ExecutionBudgetExceeded)
     // Not taken for a missing connection: nothing is flagged or written.
     expect(mockRefreshAccessToken).not.toHaveBeenCalled()
@@ -528,12 +544,13 @@ describe('performSync under an execution deadline', () => {
   it('gives up an archive whose own read never answers, while the provider waits for its bytes', async () => {
     const { supabase, upsert } = makeSupabase({ connection: makeConnection() })
     mockStreamFullArchive.mockImplementationOnce(async function* () {
+      vi.advanceTimersByTime(UNTIL_DEADLINE_MS)
       await new Promise(() => undefined)
       yield new Uint8Array(8)
     })
 
     await expect(
-      withExecutionDeadline(Date.now() + 50, 'test', () => performSync(syncParams(supabase)))
+      withExecutionDeadline(Date.now() + UNTIL_DEADLINE_MS, 'test', () => performSync(syncParams(supabase)))
     ).rejects.toBeInstanceOf(ExecutionBudgetExceeded)
     expect(mockUploadFile).toHaveBeenCalledTimes(1)
     expect(upsert.mock.calls.filter(([p]) => p.key === LAST_SYNC_KEY)).toHaveLength(0)

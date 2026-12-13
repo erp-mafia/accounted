@@ -8,6 +8,7 @@
  */
 
 import type { BankPaymentsAllowanceDetails } from '@/lib/payments/allowance'
+import type { BankPaymentsTranslator } from '@/lib/payments/orders/failed-payment-reason'
 import type { PaymentOrderStatus } from '@/lib/payments/orders/status'
 import type { VerificationState } from '@/lib/payments/orders/verification-state'
 import { paymentsReadiness, type PaymentAccountContext, type PaymentsReadiness } from '@/lib/payments/orders/readiness'
@@ -31,6 +32,35 @@ export interface PayableAccount {
   account_context?: PaymentAccountContext
   /** The company's primary bank account, which a skattekonto inbetalning is booked against. Absent from servers before it. */
   is_primary?: boolean
+  /**
+   * Set only on an account the bank pays no bankgiro or plusgiro number from
+   * (a company's ordinary account at Nordea): the company's PlusGiro account,
+   * which pays them, or null when none is connected. Absent elsewhere.
+   */
+  giro_account_id?: string | null
+  /** A payment from the account is signed by the company's owner alone: the signing says whose BankID it takes (ownerMustSignFor). Absent elsewhere. */
+  owner_must_sign?: boolean
+  /** With owner_must_sign: the server is sure of the owner's number, so the signing asks for none (signerKnownFor). Absent elsewhere. */
+  owner_signs?: boolean
+}
+
+/**
+ * Whether a signing of payments from this account asks for no typed
+ * personnummer. For an account the owner alone signs (owner_must_sign, a sole
+ * trader's private agreement paid through a self-hosted installation's
+ * connector key) only when the server is sure of the owner's number
+ * (owner_signs): a number on file that is not the owner's is no use there.
+ * Elsewhere when the person has a number on file (signer_known). Never a number.
+ */
+export function signerKnownFor(availability: Pick<PaymentsAvailability, 'signer_known' | 'accounts'>, accountId: string | null | undefined): boolean {
+  const account = accountId ? availability.accounts.find((candidate) => candidate.id === accountId) : undefined
+  if (account?.owner_must_sign) return account.owner_signs === true
+  return availability.signer_known
+}
+
+/** Whether payments from this account are signed by the company's owner alone, so the signing says whose BankID it takes. */
+export function ownerMustSignFor(availability: Pick<PaymentsAvailability, 'accounts'>, accountId: string | null | undefined): boolean {
+  return Boolean(accountId) && availability.accounts.some((account) => account.id === accountId && account.owner_must_sign === true)
 }
 
 export interface PaymentsAvailability {
@@ -124,7 +154,7 @@ export interface PaymentOrder {
   bank_confirming?: boolean
   /** Unsigned at the bank in a signing nobody is in, its payments not cancelled: Signera igen restarts it (isSignableAgain). Absent from servers before it. */
   sign_again?: boolean
-  /** Unsigned at the bank in a signing that stopped, kept there because the bank did not confirm its cancel: not on its way, Avbryt lets it go (isKeptInStoppedSigning). Absent from servers before it. */
+  /** Unsigned at the bank in a signing that stopped (the bank did not confirm its cancel, or takes no more BankID on it): not on its way, Avbryt lets it go (isKeptInStoppedSigning). Absent from servers before it. */
   signing_stopped?: boolean
   /** The bank waits for another signatory and takes that signature through the API: Kontrasignera signs it here (lib/payments/orders/second-signature). Absent from servers before it. */
   sign_second?: boolean
@@ -225,6 +255,12 @@ export interface SigningView {
   second_signature_here?: boolean
   /** A BankID that ended unsigned: the orders whose payments the bank cancelled, approved again, to sign anew in a new signing (signsAnew). Absent from servers before it. */
   sign_anew?: string[]
+  /**
+   * On a signing start's or restart's answer, and on the signing a refused start left: the bank waits for the BankID of the holder of a
+   * private account, and the person at the screen is not known to be the holder, so the flow says whose BankID it takes
+   * (saysAccountHolderSigns); a poll does not repeat it (keepsAccountHolderSigns). Absent everywhere else.
+   */
+  account_holder_signs?: boolean
   /** bank_confirming: signed, the bank has not confirmed it yet; nothing is left to sign. Absent from servers before it. */
   orders: Array<{ id: string; status: string; provider_status: string | null; outcome_unknown: boolean; bank_confirming?: boolean }>
 }
@@ -253,6 +289,24 @@ export function providerCodeText(t: { has: (key: string) => boolean; (key: strin
   const key = `provider_${code}`
   return t.has(key) ? t(key) : null
 }
+
+/**
+ * Why an invoice was left out of a bank payment, as a sentence; the reason
+ * itself when a newer server names one without a text here. plusgiroAccount is
+ * the company's PlusGiro account by name, null when none is connected: the one
+ * reason that names an account says to pay from it, or how to get one.
+ */
+export function skipReasonText(t: BankPaymentsTranslator, reason: string, plusgiroAccount: string | null): string {
+  const key = `skip_${reason}`
+  return t.has(key) ? t(key, { account: plusgiroAccount ?? 'none' }) : reason
+}
+
+/**
+ * The server's refusal of an account Nordea pays no bankgiro or plusgiro
+ * number from. Its own sentence names the account to pay from, so a dialog
+ * shows it where the account is picked.
+ */
+export const PLUSGIRO_ACCOUNT_REQUIRED = 'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED'
 
 export class PaymentsClientError extends Error {
   constructor(
@@ -373,8 +427,10 @@ export function allowanceRefusalOf(error: unknown): BankPaymentsAllowanceRefusal
  * The signing a refused start left its payments in (details.signing), when
  * the start moved them and they did not go back to approved: held with an
  * unknown outcome, refused by the bank, or waiting unsigned at the bank. The
- * same start can then only be refused again (crm#1357). Null for any other
- * refusal, after which the same start may be tried again.
+ * same start can then only be refused again (crm#1357). So can a start again
+ * the bank refused for good (PAYMENT_SIGNING_NOT_REPEATABLE), whose signing
+ * is stopped. Null for any other refusal, after which the same start may be
+ * tried again.
  */
 export function signingOfRefusedStart(error: unknown): SigningView | null {
   if (!(error instanceof PaymentsClientError)) return null

@@ -268,7 +268,9 @@ describe('apply_migrated_invoice_deduction', () => {
       status_before: 'sent',
       status_after: 'paid',
     })
-    expect(JSON.stringify(events[0].payload)).not.toMatch(/aabbccddeeff|1234/)
+    // The random ids are stripped first: a uuid can happen to hold 1234.
+    const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
+    expect(JSON.stringify(events[0].payload).replace(UUID, '')).not.toMatch(/aabbccddeeff|1234/)
     expect(events[0].actor).toEqual({ type: 'system', id: 'migrated-deduction' })
 
     // Idempotent: the same voucher again is a no-op, not a second write.

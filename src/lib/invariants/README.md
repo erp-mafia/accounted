@@ -38,7 +38,7 @@ names are the only thing keeping a call site honest, so they carry the weight.
 | `iso-date.ts` | `YYYY-MM-DD` shape, plus a real-calendar-date check |
 | `fiscal-year.ts` | Four-digit räkenskapsår key |
 | `postal-code.ts` | Swedish postnummer: five digits, optionally "123 45" (the activation form and INFO.SRU) |
-| `vat-number.ts` | EU VAT number format per member state (VIES prefix): the VIES pre-check and the readers of a seller's VAT number off a document |
+| `vat-number.ts` | EU VAT number format per member state (VIES prefix): the VIES pre-check, the readers of a seller's VAT number off a document and the buyers in the periodisk sammanställning |
 | `zod.ts` | Zod primitives built from the rules above, for API schemas |
 
 `zod.ts` is separate so that consumers which do not use Zod (the MCP server,

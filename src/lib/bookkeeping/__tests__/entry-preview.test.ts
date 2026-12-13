@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
-import { ENTRY_PREVIEW_NOTE, toEntryPreview, type EntryPreviewInput } from '../entry-preview'
+import { describe, expect, it, vi } from 'vitest'
+import { createMockSupabase } from '@/tests/helpers'
+import { ENTRY_PREVIEW_NOTE, toEntryPreview, toEntryPreviewWithSeries, type EntryPreviewInput } from '../entry-preview'
 
 /** A 200 EUR purchase at 11.50: the builder stamps the currency on the skuld only. */
 const FOREIGN: EntryPreviewInput = {
@@ -101,5 +102,47 @@ describe('toEntryPreview', () => {
       { account_number: '2440', debit_amount: 1150, credit_amount: 0, line_description: null },
       { account_number: '1932', debit_amount: 0, credit_amount: 1150, line_description: null },
     ])
+  })
+})
+
+describe('toEntryPreviewWithSeries', () => {
+  const SALE: EntryPreviewInput = {
+    entry_date: '2026-10-14',
+    description: 'Order #1042',
+    source_type: 'webshop_order',
+    lines: [
+      { account_number: '1686', debit_amount: 125, credit_amount: 0 },
+      { account_number: '3001', debit_amount: 0, credit_amount: 125 },
+    ],
+  }
+  const preview = async (input: EntryPreviewInput, settings: { data?: unknown; error?: unknown }) => {
+    const { supabase, mockResult } = createMockSupabase()
+    mockResult(settings)
+    const from = vi.spyOn(supabase, 'from')
+    const result = await toEntryPreviewWithSeries(supabase as never, 'company-1', input)
+    return { result, reads: from.mock.calls.map(([table]) => table) }
+  }
+
+  it('states the series the caller drafts the verifikat in, without reading the settings', async () => {
+    const input = { ...SALE, voucher_series: 'O' }
+    const { result, reads } = await preview(input, { data: { default_voucher_series_per_source_type: { webshop_order: 'L' } } })
+    expect(result).toEqual({ ...toEntryPreview(input), voucher_series: 'O' })
+    expect(reads).toEqual([])
+  })
+
+  it('states the company\'s series for the source type when the caller names none', async () => {
+    const { result, reads } = await preview(SALE, { data: { default_voucher_series_per_source_type: { webshop_order: 'L' } } })
+    expect(result).toEqual({ ...toEntryPreview(SALE), voucher_series: 'L' })
+    expect(reads).toEqual(['company_settings'])
+  })
+
+  it('states A for a company without a series for the source type', async () => {
+    expect((await preview(SALE, { data: { default_voucher_series_per_source_type: {} } })).result.voucher_series).toBe('A')
+    expect((await preview(SALE, { data: null })).result.voucher_series).toBe('A')
+  })
+
+  it('states no series when the setting could not be read', async () => {
+    const { result } = await preview(SALE, { data: null, error: { message: 'timeout' } })
+    expect(result).toEqual(toEntryPreview(SALE))
   })
 })

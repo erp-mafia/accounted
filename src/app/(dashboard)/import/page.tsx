@@ -18,14 +18,6 @@ import { HelpPopover } from '@/components/ui/help-popover'
 import { AttnLine } from '@/components/ui/attn-line'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { EmptyState } from '@/components/ui/empty-state'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
@@ -93,12 +85,11 @@ import type { TheaterModel } from '@/lib/import/theater-model'
 import type { BASAccount } from '@/types'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import dynamic from 'next/dynamic'
-import { FiscalYearSelector } from '@/components/common/FiscalYearSelector'
 import { FullArchiveDialog } from '@/components/import/FullArchiveDialog'
+import { SieExportDialog } from '@/components/import/SieExportDialog'
 import CloudBackupCard from '@/extensions/general/cloud-backup/components/CloudBackupCard'
 import { useViewerLock, ViewerLock } from '@/components/ui/viewer-lock'
 import BankSyncStatusChip from '@/components/transactions/BankSyncStatusChip'
-import { useExportDownload } from '@/lib/hooks/use-export-download'
 
 const MigrationWizard = dynamic(
   () => import('@/components/extensions/general/ArcimMigrationWorkspace'),
@@ -130,6 +121,7 @@ const BankFileConfirmStep = dynamic(() => import('@/components/import/BankFileCo
 const BankFileResultStep = dynamic(() => import('@/components/import/BankFileResultStep'), { loading: ImportStepLoading })
 const BankDepositSpecStep = dynamic(() => import('@/components/import/BankDepositSpecStep'), { loading: ImportStepLoading })
 const KustomSettlementImport = dynamic(() => import('@/components/import/KustomSettlementImport'), { loading: ImportStepLoading })
+const ApiOrderStoresPanel = dynamic(() => import('@/components/orders/ApiOrderStoresPanel'), { loading: ImportStepLoading })
 const OpeningBalanceUploadStep = dynamic(() => import('@/components/import/OpeningBalanceUploadStep'), { loading: ImportStepLoading })
 const OpeningBalanceColumnMappingStep = dynamic(() => import('@/components/import/OpeningBalanceColumnMappingStep'), { loading: ImportStepLoading })
 const OpeningBalanceEditStep = dynamic(() => import('@/components/import/OpeningBalanceEditStep'), { loading: ImportStepLoading })
@@ -1733,7 +1725,7 @@ const ZettlePanel = getSettingsPanel('zettle')
 // Import Page with Selection Cards
 // ============================================================
 
-type ImportMode = null | 'psd2' | 'stripe' | 'woocommerce' | 'shopify' | 'zettle' | 'kustom' | 'bank' | 'skattekonto' | 'sie' | 'underlag' | 'csv_data' | 'migration'
+type ImportMode = null | 'psd2' | 'stripe' | 'woocommerce' | 'shopify' | 'zettle' | 'kustom' | 'api' | 'bank' | 'skattekonto' | 'sie' | 'underlag' | 'csv_data' | 'migration'
 
 // Query params the URL sync effect turns into an open mode (and its
 // preselects). "Tillbaka till val" removes them.
@@ -1746,9 +1738,31 @@ type ImportHistoryKind = 'sie' | 'bank' | 'register'
 const WIZARD_MODES: ReadonlySet<ImportMode> = new Set<ImportMode>(['bank', 'skattekonto', 'sie', 'underlag', 'csv_data'])
 
 export default function ImportPage() {
-  const { isSandbox, role } = useCompany()
+  const { isSandbox, role, company } = useCompany()
+  const companyId = company?.id ?? null
   const { canWrite, lockedTitle } = useViewerLock()
   const [mode, setMode] = useState<ImportMode>(null)
+  // A store whose own system sends its orders over the API has no connection
+  // to open, so its row is listed once the company has such an order: there
+  // its accounts per payment method and country are set. A failed read
+  // leaves the row out; /import?mode=api still opens it.
+  const [hasApiOrders, setHasApiOrders] = useState(false)
+  useEffect(() => {
+    if (!companyId) return
+    let cancelled = false
+    createClient()
+      .from('webshop_orders')
+      .select('id')
+      .eq('company_id', companyId)
+      .eq('platform', 'api')
+      .limit(1)
+      .then(({ data }) => {
+        if (!cancelled) setHasApiOrders((data ?? []).length > 0)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [companyId])
   const [initialProvider, setInitialProvider] = useState<string | null>(null)
   const [initialCsvEntity, setInitialCsvEntity] = useState<CsvDataEntity | null>(null)
   // The SIE file previewed when the user left for the manual opening balances
@@ -1769,12 +1783,6 @@ export default function ImportPage() {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyKind, setHistoryKind] = useState<ImportHistoryKind>('sie')
   const [userId, setUserId] = useState('')
-  const [exportPeriodId, setExportPeriodId] = useState<string | null>(null)
-  const [exportExcludeClosing, setExportExcludeClosing] = useState(true)
-  // Off by default: UTF-8 is the deliberate default (2026-08-08); CP437 is for
-  // older desktop programs that read #FORMAT PC8 literally.
-  const [exportCp437, setExportCp437] = useState(false)
-  const sieDownload = useExportDownload()
   const t = useTranslations('import')
   const tCommon = useTranslations('common')
   // The top bar says what the menu row says (design.md convention 2).
@@ -1790,8 +1798,8 @@ export default function ImportPage() {
     // third-party credentials, so their deep links are ignored in the sandbox.
     // Manual file-import modes (bank file, CSV/Excel, SIE) stay reachable.
     const allowedModes = isSandbox
-      ? ['kustom', 'bank', 'skattekonto', 'sie', 'underlag', 'csv_data']
-      : ['psd2', 'stripe', 'woocommerce', 'shopify', 'zettle', 'kustom', 'bank', 'skattekonto', 'sie', 'underlag', 'csv_data', 'migration']
+      ? ['kustom', 'api', 'bank', 'skattekonto', 'sie', 'underlag', 'csv_data']
+      : ['psd2', 'stripe', 'woocommerce', 'shopify', 'zettle', 'kustom', 'api', 'bank', 'skattekonto', 'sie', 'underlag', 'csv_data', 'migration']
     // A read-only member gets no import wizard from a deep link.
     if (!canWrite) {
       // stays on the choices
@@ -2021,6 +2029,17 @@ export default function ImportPage() {
                   lockTitle={lockedTitle}
                   onClick={() => setMode('kustom')}
                 />
+                {/* Settings, not a connection: the orders arrive in API calls. */}
+                {hasApiOrders && (
+                  <ImportRow
+                    title={t('api_orders_title')}
+                    action={tCommon('open')}
+                    sub={t('api_orders_description')}
+                    disabled={!canWrite}
+                    lockTitle={lockedTitle}
+                    onClick={() => setMode('api')}
+                  />
+                )}
                 {hasMigrationExtension && (
                   <ImportRow
                     title={t('migration_title')}
@@ -2153,63 +2172,7 @@ export default function ImportPage() {
               small centered dialog as the SIE export below. */}
           <FullArchiveDialog open={archiveDialogOpen} onOpenChange={setArchiveDialogOpen} />
 
-          {/* SIE export as a small centered dialog (concept overlay convention) */}
-          <Dialog open={sieDialogOpen} onOpenChange={setSieDialogOpen}>
-            <DialogContent size="confirm">
-              <DialogHeader>
-                <DialogTitle className="text-lg">
-                  {t('export_sie_title')}
-                </DialogTitle>
-                <DialogDescription className="text-[13px] leading-relaxed">
-                  {t('export_sie_dialog_description')}
-                </DialogDescription>
-              </DialogHeader>
-              <div className="space-y-4">
-                <FiscalYearSelector
-                  value={exportPeriodId}
-                  onChange={setExportPeriodId}
-                  includeAllOption={false}
-                  hideFuturePeriods
-                  label={t('export_sie_period_label')}
-                />
-                <label className="flex cursor-pointer items-start gap-2 text-sm text-muted-foreground">
-                  <input
-                    type="checkbox"
-                    className="mt-0.5 h-4 w-4 rounded-sm border-border"
-                    checked={exportExcludeClosing}
-                    onChange={(e) => setExportExcludeClosing(e.target.checked)}
-                  />
-                  <span>{t('export_sie_exclude_closing_label')}</span>
-                </label>
-                <label className="flex cursor-pointer items-start gap-2 text-sm text-muted-foreground">
-                  <input
-                    type="checkbox"
-                    className="mt-0.5 h-4 w-4 rounded-sm border-border"
-                    checked={exportCp437}
-                    onChange={(e) => setExportCp437(e.target.checked)}
-                  />
-                  <span>{t('export_sie_cp437_label')}</span>
-                </label>
-              </div>
-              <DialogFooter>
-                <Button
-                  onClick={() => {
-                    if (exportPeriodId) {
-                      const params = new URLSearchParams({ period_id: exportPeriodId })
-                      if (exportExcludeClosing) params.set('exclude_closing', 'true')
-                      if (exportCp437) params.set('encoding', 'cp437')
-                      void sieDownload.download(`/api/reports/sie-export?${params.toString()}`, 'export.se')
-                    }
-                  }}
-                  disabled={!exportPeriodId}
-                  loading={sieDownload.pending}
-                >
-                  {!sieDownload.pending && <ArrowDownTrayIcon className="h-4 w-4" />}
-                  {t('export_sie_button')}
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
+          <SieExportDialog open={sieDialogOpen} onOpenChange={setSieDialogOpen} />
         </>
       )}
 
@@ -2281,6 +2244,7 @@ export default function ImportPage() {
         )
       )}
       {mode === 'kustom' && <KustomSettlementImport />}
+      {mode === 'api' && <ApiOrderStoresPanel />}
       {mode === 'bank' && <BankFileImportWizard onBack={backToChoices} />}
       {mode === 'skattekonto' && <SkattekontoImportWizard onBack={backToChoices} />}
       {/* The CSV/Excel wizard opens on "Ingående balanser" by default, which is

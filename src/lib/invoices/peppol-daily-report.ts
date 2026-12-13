@@ -22,7 +22,7 @@ import { getEmailService } from '@/lib/email/service'
 import { escapeHtml } from '@/lib/email/user-text'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { formatCurrency } from '@/lib/utils'
-import { peppolSendPeriodStart } from './peppol-access'
+import { peppolSendPeriodStart, withMonthlyCap } from './peppol-access'
 import { PEPPOL_PLAN_RULE_ACTOR, peppolPaidCompanyIds } from './peppol-plan-rule'
 
 export const QVALIA_DASHBOARD_URL = 'https://app.qvalia.com/#/login'
@@ -152,10 +152,11 @@ export async function buildPeppolDailyReport(service: SupabaseClient, now: Date 
     enabled_at: string | null
     enabled_by: string | null
     disabled_at: string | null
+    included_in_plan: boolean
   }>(({ from, to }) =>
     service
       .from('peppol_access')
-      .select('company_id, status, max_sends, requested_at, enabled_at, enabled_by, disabled_at')
+      .select('company_id, status, max_sends, requested_at, enabled_at, enabled_by, disabled_at, included_in_plan')
       .in('status', ['enabled', 'requested'])
       .order('company_id', { ascending: true })
       .range(from, to),
@@ -168,10 +169,15 @@ export async function buildPeppolDailyReport(service: SupabaseClient, now: Date 
 
   const sentThisMonth = new Map<string, number>()
   for (const row of monthSends) sentThisMonth.set(row.company_id, (sentThisMonth.get(row.company_id) ?? 0) + 1)
-  const month = access
-    .filter((row) => row.status === 'enabled' && (sentThisMonth.get(row.company_id) ?? 0) > 0)
-    .map((row) => ({ companyId: row.company_id, sent: sentThisMonth.get(row.company_id) ?? 0, max: row.max_sends }))
-    .sort((a, b) => b.sent - a.sent)
+  const month: PeppolDailyReport['month'] = []
+  for (const row of access) {
+    const sent = sentThisMonth.get(row.company_id) ?? 0
+    if (row.status !== 'enabled' || sent === 0) continue
+    // Only a company at its cap is asked whether the cap still holds.
+    const atCap = row.max_sends !== null && sent >= row.max_sends
+    month.push({ companyId: row.company_id, sent, max: atCap ? (await withMonthlyCap(service, row)).max_sends : row.max_sends })
+  }
+  month.sort((a, b) => b.sent - a.sent)
 
   const switchedOn = access
     .filter((row) => row.status === 'enabled' && row.enabled_by === PEPPOL_PLAN_RULE_ACTOR && row.enabled_at !== null && row.enabled_at >= since)

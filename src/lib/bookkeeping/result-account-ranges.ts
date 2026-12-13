@@ -27,6 +27,11 @@ export function isBasInterestIncomeAccount(account: string): boolean {
   return INTEREST_INCOME_ACCOUNT.test(account)
 }
 
+/** True when the account is a balance-sheet account (BAS class 1-2). */
+export function isBalanceSheetAccount(account: string): boolean {
+  return /^[12]/.test(account)
+}
+
 const RESULT_ACCOUNT = /^[3-8]\d{3}$/
 
 /** A resultatkonto, classes 3-8: what a manual periodisering dissolves into. */

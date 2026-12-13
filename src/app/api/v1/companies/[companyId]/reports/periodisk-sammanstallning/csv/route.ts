@@ -16,7 +16,7 @@ export const GET = v1ReportFileHandler({
   useWhen: 'The periodisk sammanställning is reviewed and is to be uploaded at skatteverket.se.',
   doNotUseFor: 'Reading the rows and warnings (GET /reports/periodisk-sammanstallning).',
   pitfalls: [
-    'Blocking warnings answer 400 PS_REPORT_CSV_BLOCKED_BY_ERRORS: fix them (read the JSON) first.',
+    'Blocking warnings answer 400 PS_REPORT_CSV_BLOCKED_BY_ERRORS, each one in details.errors as the JSON report lists it: fix them first.',
     'A missing tax contact (name and phone on the company settings; the email is optional) answers 400 PS_REPORT_MISSING_FILER_INFO.',
     'A contact name over 35 characters, or a phone with anything but digits, hyphens and a leading plus sign or over 17 characters (spaces are left out), answers 400 PS_REPORT_INVALID_FILER_INFO: Skatteverket refuses such a file.',
     'No momsregistreringsnummer (company_settings.vat_number, else the organisationsnummer and 01) answers 400 PS_REPORT_MISSING_VAT_NUMBER.',

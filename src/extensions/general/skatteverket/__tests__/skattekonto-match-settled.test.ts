@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, createTableMockSupabase } from '@/tests/helpers'
+import { enqueueLedger, ledgerAnswer, type LedgerEntry as E } from './ledger-read-fixture'
 import {
   findGroupMatchCandidates,
   findLedgerTwinCandidates,
@@ -24,59 +25,6 @@ vi.mock('@/lib/skatteverket/skattekonto-account', async (importOriginal) => ({
  */
 
 const COMPANY = 'company-1'
-type Enqueue = (r: { data?: unknown; error?: unknown }) => void
-
-interface E {
-  id: string
-  voucher: number
-  date: string
-  /** All lines: [account, debit, credit]. */
-  lines: Array<[string, number, number]>
-}
-
-function head(e: E) {
-  return {
-    id: e.id,
-    voucher_number: e.voucher,
-    voucher_series: 'A',
-    entry_date: e.date,
-    description: `Verifikat ${e.voucher}`,
-    status: 'posted',
-    company_id: COMPANY,
-    reverses_id: null,
-    reversed_by_id: null,
-  }
-}
-
-/** Entries page, then their 1630 lines. */
-function enqueueCandidateLines(enqueue: Enqueue, entries: E[]) {
-  enqueue({ data: entries.map(head) })
-  if (entries.length === 0) return
-  enqueue({
-    data: entries.flatMap((e, i) =>
-      e.lines
-        .filter(([acc]) => acc === '1630')
-        .map(([, d, c], j) => ({ id: `l-${i}-${j}`, journal_entry_id: e.id, debit_amount: d, credit_amount: c })),
-    ),
-  })
-}
-
-/** The storno check: 1630 entries around the window, their 1630 lines, then ALL their lines. */
-function enqueueCancellationRead(enqueue: Enqueue, entries: E[]) {
-  enqueueCandidateLines(enqueue, entries)
-  if (entries.length === 0) return
-  enqueue({
-    data: entries.flatMap((e, i) =>
-      e.lines.map(([account_number, d, c], j) => ({
-        id: `a-${i}-${j}`,
-        journal_entry_id: e.id,
-        account_number,
-        debit_amount: d,
-        credit_amount: c,
-      })),
-    ),
-  })
-}
 
 function settlementRows(settlementId: string, members: Array<[string, number]>) {
   return members.map(([journal_entry_id, amount]) => ({
@@ -105,10 +53,7 @@ const SETTLEMENT = settlementRows('s-1', [
 describe('findMatchSuggestionsBulk: verifikat held by a live settlement (issue #50)', () => {
   it('without the settlement the -8 and +8 rows are proposed the two verifikat (the shape the settlement must stop)', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [PRIMARY, CORRECTION])
-    enqueue({ data: [LINKED_EVENT] }) // rows already linked
-    enqueueCancellationRead(enqueue, [PRIMARY, CORRECTION])
-    enqueue({ data: [] }) // no live settlement
+    enqueueLedger(supabase, enqueue, [PRIMARY, CORRECTION], { linked: { data: [LINKED_EVENT] } })
 
     const out = await findMatchSuggestionsBulk(supabase as never, COMPANY, [skv('minus', -8), skv('plus', 8)])
 
@@ -118,10 +63,10 @@ describe('findMatchSuggestionsBulk: verifikat held by a live settlement (issue #
 
   it('proposes neither verifikat of a live settlement', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [PRIMARY, CORRECTION])
-    enqueue({ data: [LINKED_EVENT] })
-    enqueueCancellationRead(enqueue, [PRIMARY, CORRECTION])
-    enqueue({ data: SETTLEMENT })
+    enqueueLedger(supabase, enqueue, [PRIMARY, CORRECTION], {
+      linked: { data: [LINKED_EVENT] },
+      settlements: { data: SETTLEMENT },
+    })
 
     const out = await findMatchSuggestionsBulk(supabase as never, COMPANY, [skv('minus', -8), skv('plus', 8)])
 
@@ -134,24 +79,37 @@ describe('findMatchSuggestionsBulk: verifikat held by a live settlement (issue #
     expect(findCalls('account_reconciliation_settlements', 'is')).toEqual([['undone_at', null]])
   })
 
+  it.each([
+    { read: 'the ledger', table: 'rpc:get_entries_with_account_lines' },
+    { read: 'the linked rows', table: 'skattekonto_transactions' },
+  ])('proposes neither when the event is split over them while $read is read', async ({ table }) => {
+    let split = false
+    const answers: Record<string, () => { data: unknown }> = {
+      'rpc:get_entries_with_account_lines': () => ({ data: ledgerAnswer([PRIMARY, CORRECTION]).data }),
+      skattekonto_transactions: () => ({ data: split ? [LINKED_EVENT] : [] }),
+      account_reconciliation_settlements: () => ({ data: split ? SETTLEMENT : [] }),
+    }
+    const { supabase } = createTableMockSupabase({
+      ...answers,
+      [table]: () => {
+        const answer = answers[table]()
+        split = true
+        return answer
+      },
+    })
+
+    const out = await findMatchSuggestionsBulk(supabase as never, COMPANY, [skv('minus', -8), skv('plus', 8)])
+
+    expect(split).toBe(true)
+    expect(out.size).toBe(0)
+  })
+
   it('reads the settlements of the account the caller resolved (2012 for an enskild firma)', async () => {
     const onEquity: E = { id: 'ef-1', voucher: 5, date: '2025-04-23', lines: [['2012', 0, 8], ['8314', 8, 0]] }
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
-    enqueue({ data: [head(onEquity)] })
-    enqueue({ data: [{ id: 'l-0', journal_entry_id: 'ef-1', debit_amount: 0, credit_amount: 8 }] })
-    enqueue({ data: [] })
-    enqueue({ data: [head(onEquity)] })
-    enqueue({ data: [{ id: 'l-0', journal_entry_id: 'ef-1', debit_amount: 0, credit_amount: 8 }] })
-    enqueue({
-      data: onEquity.lines.map(([account_number, d, c], j) => ({
-        id: `a-${j}`,
-        journal_entry_id: 'ef-1',
-        account_number,
-        debit_amount: d,
-        credit_amount: c,
-      })),
+    enqueueLedger(supabase, enqueue, [onEquity], {
+      settlements: { data: settlementRows('s-2', [['ef-1', -8], ['other', 8]]) },
     })
-    enqueue({ data: settlementRows('s-2', [['ef-1', -8], ['other', 8]]) })
 
     const out = await findMatchSuggestionsBulk(supabase as never, COMPANY, [skv('minus', -8)], '2012')
 
@@ -161,10 +119,7 @@ describe('findMatchSuggestionsBulk: verifikat held by a live settlement (issue #
 
   it('proposes nothing when the settlement read fails (no candidate is safe)', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [CORRECTION])
-    enqueue({ data: [] })
-    enqueueCancellationRead(enqueue, [CORRECTION])
-    enqueue({ error: { message: 'boom' } })
+    enqueueLedger(supabase, enqueue, [CORRECTION], { settlements: { error: { message: 'boom' } } })
 
     const out = await findMatchSuggestionsBulk(supabase as never, COMPANY, [skv('minus', -8)])
     expect(out.size).toBe(0)
@@ -175,11 +130,11 @@ describe('findLedgerTwinCandidates: a settled verifikat is no twin (issue #50)',
   it('lists the correction for a -8 row only while no settlement holds it', async () => {
     const run = async (settlement: unknown[]) => {
       const { supabase, enqueue } = createQueuedMockSupabase()
-      enqueueCandidateLines(enqueue, [PRIMARY, CORRECTION])
-      enqueue({ data: [LINKED_EVENT] }) // rows already linked
+      enqueueLedger(supabase, enqueue, [PRIMARY, CORRECTION], {
+        linked: { data: [LINKED_EVENT] },
+        settlements: { data: settlement },
+      })
       enqueue({ data: [] }) // open rows on the probe's dates
-      enqueueCancellationRead(enqueue, [PRIMARY, CORRECTION])
-      enqueue({ data: settlement })
       return findLedgerTwinCandidates(supabase as never, COMPANY, [skv('minus', -8)])
     }
 
@@ -189,11 +144,7 @@ describe('findLedgerTwinCandidates: a settled verifikat is no twin (issue #50)',
 
   it('throws a search failure when the settlement read fails, never an empty answer', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueCandidateLines(enqueue, [CORRECTION])
-    enqueue({ data: [] })
-    enqueue({ data: [] })
-    enqueueCancellationRead(enqueue, [CORRECTION])
-    enqueue({ error: { message: 'boom' } })
+    enqueueLedger(supabase, enqueue, [CORRECTION], { settlements: { error: { message: 'boom' } } })
 
     await expect(findLedgerTwinCandidates(supabase as never, COMPANY, [skv('minus', -8)])).rejects.toThrow(
       /Kunde inte söka kandidater/,
@@ -210,10 +161,10 @@ describe('findGroupMatchCandidates: a ticked selection is not offered a settled 
     const run = async (settlement: unknown[]) => {
       const { supabase, enqueue } = createQueuedMockSupabase()
       enqueue({ data: rows })
-      enqueueCandidateLines(enqueue, [PRIMARY])
-      enqueue({ data: [LINKED_EVENT] })
-      enqueueCancellationRead(enqueue, [PRIMARY])
-      enqueue({ data: settlement })
+      enqueueLedger(supabase, enqueue, [PRIMARY], {
+        linked: { data: [LINKED_EVENT] },
+        settlements: { data: settlement },
+      })
       return findGroupMatchCandidates(supabase as never, COMPANY, ['a', 'b'], '1630')
     }
 

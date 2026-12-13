@@ -1469,6 +1469,53 @@ describe('gnubok_correct_entry: the year\'s opening balance in an open year', ()
   })
 })
 
+// The verifikat a booked K3 transition was posted with is changed by Återför
+// and booking the transition again under Bokslut while its year is open: a
+// storno and a corrected verifikat would open the transition and book its
+// adjustment beside it (lib/core/bookkeeping/own-correction-flow.ts).
+// Refused at staging, the rule correctEntry runs again at approval.
+describe("gnubok_correct_entry: the K3 transition's verifikat in its open year", () => {
+  const blank = { line_description: null, currency: null, amount_in_currency: null, exchange_rate: null, tax_code: null, dimensions: null, cost_center: null, project: null }
+  const original = {
+    id: '66666666-6666-4666-8666-666666666666',
+    status: 'posted',
+    entry_date: '2026-01-01',
+    description: 'Övergång till K3 (BFNAR 2012:1 kap. 35)',
+    voucher_number: 1,
+    voucher_series: 'A',
+    fiscal_period_id: 'fp-1',
+    correction_of_id: null,
+    reverses_id: null,
+    source_type: 'system',
+    source_id: null,
+    lines: [
+      { account_number: '2091', debit_amount: 20600, credit_amount: 0, ...blank },
+      { account_number: '2240', debit_amount: 0, credit_amount: 20600, ...blank },
+    ],
+  }
+  const lines = [
+    { account_number: '2091', debit_amount: 20000, credit_amount: 0 },
+    { account_number: '2240', debit_amount: 0, credit_amount: 20000 },
+  ]
+
+  it('refuses it with K3_TRANSITION_CORRECTION_OWN_FLOW, naming the verifikat, and stages nothing', async () => {
+    const { supabase, enqueue, enqueueMany, findCall, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: original, error: null })
+    enqueueMany(OPEN_STORNO_TARGET)
+    // The transition that names it.
+    enqueue({ data: { id: 'k3t-1' }, error: null })
+
+    await expect(
+      correctEntry.execute({ entry_id: original.id, lines }, 'company-1', 'user-1', supabase as never),
+    ).rejects.toMatchObject({ code: 'K3_TRANSITION_CORRECTION_OWN_FLOW', journalEntryId: original.id })
+    expect(findCalls('k3_transitions', 'eq')).toEqual([
+      ['company_id', 'company-1'],
+      ['journal_entry_id', original.id],
+    ])
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+})
+
 // Importmoms keeps its ruta 50 base through a rättelse (#94): refused at
 // staging, the rule correctEntry runs again at approval.
 describe('gnubok_correct_entry: importmoms without its ruta 50 base', () => {

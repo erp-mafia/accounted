@@ -17,7 +17,8 @@ import { saneIsoDateSchema } from '@/lib/invariants/zod'
 import { bolagetGate } from '@/lib/bolaget/gate'
 import { loadK10Year, saveK10Inputs, type K10OwnerInputs, type K10YearView } from '@/lib/bolaget/owner-tax/k10'
 import { K10_LINE_KEYS } from '@/lib/bolaget/owner-tax/k10-math'
-import { loadKu20Status } from '@/lib/bolaget/owner-tax/ku20'
+import { ku20StatusForMember, loadKu20Status } from '@/lib/bolaget/owner-tax/ku20'
+import { requireCompanyAdmin } from './access'
 import { createOwnerLoan, setLoanInterest, updateOwnerLoan } from '@/lib/bolaget/owner-tax/loans'
 import { loadOwnerLoansView } from '@/lib/bolaget/owner-tax/loans-view'
 import { K10InputsBody, LoanInterestBody, OwnerLoanCreateBody, OwnerLoanUpdateBody } from '@/lib/bolaget/owner-tax/schemas'
@@ -81,6 +82,23 @@ const K10ResultOut = z.object({
   saved_space_carried_forward: z.number(),
 })
 
+const K10BlankettOut = z
+  .object({
+    blankett: z.string().describe('The blankettblock, e.g. K10-2026P4.'),
+    edition: z.string().describe('Skatteverket\'s field-name table the fields follow (SKV 269).'),
+    filoverforing_opens: z.string().describe('The day Skatteverket\'s Filöverföring takes the blankettblock\'s period (2027-01-07 for 2026P4).'),
+    fields: z.array(
+      z.object({
+        point: z.string().nullable().describe('The point on the blankett (1.1); null for the fields above section A.'),
+        code: z.string().describe('The fältkod.'),
+        label_sv: z.string(),
+        value: z.number().int().describe('Hela kronor (öre dropped), or a number of shares for 4531 and 4532.'),
+      }),
+    ),
+    owner_completes_sv: z.array(z.string()).describe('What the owner fills in on the blankett: the books do not hold it.'),
+  })
+  .describe('The result laid out as blankett K10 in hela kronor, the fields the dashboard\'s K10 SRU file holds (with the company\'s organisationsnummer, 4530). Section B is left out when there is no dividend. Null without a result, or for an inkomstår whose K10 Skatteverket has not published.')
+
 const K10YearOut = z.object({
   income_year: z.number().int(),
   supported: z.boolean(),
@@ -113,6 +131,7 @@ const K10YearOut = z.object({
         .describe('Kvalificerade andelar (IL 57:4): the owner\'s answer, or counted as qualified from cash pay the year before; value null while unknown.'),
       cost_basis: z.object({ register_amount: z.number(), contributions_amount: z.number(), amount: z.number(), complete: z.boolean(), gaps_sv: z.array(z.string()) }),
       result: K10ResultOut.nullable().describe('Null when the shares are not kvalificerade: no K10.'),
+      blankett: K10BlankettOut.nullable(),
       warnings: z.array(WARNING),
     }),
   ),
@@ -164,6 +183,7 @@ function k10ForDoors(view: K10YearView) {
       qualified: o.qualified,
       cost_basis: { register_amount: o.cost_basis.register_amount, contributions_amount: o.cost_basis.contributions_amount, amount: o.cost_basis.amount, complete: o.cost_basis.complete, gaps_sv: o.cost_basis.gaps_sv },
       result: o.result,
+      blankett: o.blankett,
       warnings: o.warnings,
     })),
     unlinked_dividend_payouts: view.unlinked_dividend_payouts,
@@ -350,7 +370,9 @@ export const ku20StatusGet = defineOperation({
   },
   run: (ctx, input) =>
     gated(ctx, async () => {
-      const status = await loadKu20Status(ctx, input.income_year)
+      const full = await loadKu20Status(ctx, input.income_year)
+      // Where a recipient lives goes to an owner or admin only, as on the page.
+      const status = (await requireCompanyAdmin(ctx, '')) ? ku20StatusForMember(full) : full
       return { ok: true, data: { ...status, withdrawals: kuWithdrawalsForApi(status.withdrawals) } }
     }),
 })

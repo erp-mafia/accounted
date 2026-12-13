@@ -8,7 +8,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
-  APPROVAL_WRITE_WINDOW_MS,
   createWorkedHoursReport,
   decideWorkedHoursReport,
   listOwnWorkedHoursReports,
@@ -17,6 +16,7 @@ import {
   workedHoursDecisionRefusalCode,
 } from '@/lib/salary/worked-hours-reports'
 import { upsertWorkedDays } from '@/lib/salary/worked-days'
+import { APPROVAL_WRITE_WINDOW_MS } from '@/lib/salary/report-claim'
 import { packageStartRefusal } from '@/lib/modules/package-gate'
 
 vi.mock('@/lib/salary/worked-days', async (original) => ({
@@ -426,26 +426,10 @@ describe('decideWorkedHoursReport', () => {
     expect(service.supabase.rpc).toHaveBeenCalledTimes(2)
   })
 
-  it('a write that failed without a refusal is approved when its day is in the calendar as reported, never released', async () => {
-    service.enqueue({ data: claimed })
-    storedDays()
-    // The upsert went through but its answer was lost.
-    vi.mocked(upsertWorkedDays).mockResolvedValueOnce({ ok: false, code: 'INTERNAL_ERROR', details: { message: 'fetch failed' } })
-    mock.enqueue({ data: employeeRow })
-    mock.enqueue({ data: [day()] })
-    service.enqueue({ data: { ...claimed, status: 'approved' } })
-    const result = await decideWorkedHoursReport(client, serviceClient, args('approve'))
-    expect(result).toEqual({ ok: true, data: { id: REPORT_ID, status: 'approved', days_registered: 1 } })
-    expect(service.supabase.rpc).toHaveBeenCalledTimes(2)
-    expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('approve', { p_claimed_at: CLAIMED_AT }))
-  })
-
   it('a write that failed without a refusal and left no day releases the claim', async () => {
     service.enqueue({ data: claimed })
     storedDays()
     vi.mocked(upsertWorkedDays).mockResolvedValueOnce({ ok: false, code: 'INTERNAL_ERROR', details: { message: 'fetch failed' } })
-    mock.enqueue({ data: employeeRow })
-    mock.enqueue({ data: [] })
     service.enqueue({ data: { ...claimed, status: 'pending', decided_at: null } })
     const result = await decideWorkedHoursReport(client, serviceClient, args('approve'))
     expect(result).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' })
@@ -456,10 +440,8 @@ describe('decideWorkedHoursReport', () => {
   it('a release the database refuses because the day is in the calendar after all approves the report', async () => {
     service.enqueue({ data: claimed })
     storedDays()
+    // The upsert went through, or is still under way, but its answer was lost.
     vi.mocked(upsertWorkedDays).mockResolvedValueOnce({ ok: false, code: 'INTERNAL_ERROR', details: { message: 'fetch failed' } })
-    // The calendar read says the day is not there yet: the write was still under way.
-    mock.enqueue({ data: employeeRow })
-    mock.enqueue({ data: [] })
     service.enqueue({
       data: null,
       error: { message: 'EMPLOYEE_WORKED_HOURS_REPORT_DAY_REGISTERED: the reported day is in the calendar; approve the report' },

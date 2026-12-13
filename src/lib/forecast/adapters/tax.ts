@@ -27,6 +27,9 @@
  *
  * A refund (negative ruta 49) and Skatteverket's credits are not projected:
  * they land on the skattekonto, not in the bank.
+ *
+ * Moms and the AGIs are each read on their own: one that cannot be read
+ * leaves the rest standing (ReadTax).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDaysIso, hasEnded } from '@/lib/dates/iso'
@@ -35,7 +38,7 @@ import { resolveSkattekontoSource } from '@/lib/payments/orders/skattekonto-sour
 import { SKATTEKONTO_CREDIT_WINDOW_DAYS, type SkattekontoCredit } from '@/lib/payments/orders/skattekonto-underway'
 import { getAgiPaymentDueDate, TAX_DEADLINE_CONFIGS, type CompanySettingsForDeadlines } from '@/lib/tax/deadline-config'
 import { getNextBankingDay } from '@/lib/tax/swedish-holidays'
-import { vatPeriodDeadline } from '@/lib/vat/filing-record-store'
+import { vatPeriodDeadline, type VatPeriodDeadline } from '@/lib/vat/filing-record-store'
 import { addMonths, monthOf, monthsBetween } from '../calendar'
 import type { CashFlow, CashFlowKind, CashFlowRef, ForecastCaveat, ForecastWindow } from '../types'
 import type { SalaryTaxBasis } from './salary'
@@ -272,15 +275,21 @@ function vatCandidates(momsPeriod: TaxSettings['moms_period'], window: ForecastW
   return []
 }
 
+interface LoadedVat {
+  due: VatPeriodDue[]
+  /** Räkenskapsår the deadline list shows and the books do not hold. */
+  yearsNotInBooks: VatPeriodDeadline[]
+}
+
 async function loadVat(
   supabase: SupabaseClient,
   companyId: string,
   settings: TaxSettings,
   window: ForecastWindow,
   endedOnly: boolean,
-): Promise<VatPeriodDue[]> {
-  if (settings.vat_registered !== true) return []
-  const out: VatPeriodDue[] = []
+): Promise<LoadedVat> {
+  const out: LoadedVat = { due: [], yearsNotInBooks: [] }
+  if (settings.vat_registered !== true) return out
   for (const source of vatCandidates(settings.moms_period, window)) {
     // A cheap look at the deadline first; only a period due inside the window is computed from the books.
     const placed = await vatPeriodDeadline(supabase, companyId, { periodType: source.periodType, year: source.year, period: source.period })
@@ -288,8 +297,17 @@ async function loadVat(
     // The running period is an estimate (taxCharges): left uncomputed when only ended ones are asked for.
     if (endedOnly && !hasEnded(placed.period_end, window.today)) continue
     const resolved = await resolveSkattekontoSource(supabase, companyId, source, window.today)
-    if (!resolved.ok) throw Object.assign(new Error(`VAT declaration ${placed.tax_period} could not be computed`), { code: resolved.code })
-    out.push({
+    // Helårsmoms is declared per räkenskapsår (SFL 26 kap. 11 §): a year none
+    // ends in has no declaration. One the deadline list shows may be kept in
+    // another program, so it is told.
+    if (!resolved.ok && resolved.code === 'VAT_REPORT_FISCAL_YEAR_NOT_FOUND') {
+      if (placed.listed) out.yearsNotInBooks.push(placed)
+      continue
+    }
+    if (!resolved.ok) {
+      throw Object.assign(new Error(`VAT declaration ${placed.tax_period} could not be computed: ${resolved.details?.reason}`), { code: resolved.code })
+    }
+    out.due.push({
       period: resolved.due.tax_period,
       due_date: resolved.due.due_date ?? placed.due_date,
       declared: resolved.due.declared,
@@ -342,10 +360,14 @@ export interface LoadTaxInputsOptions {
   endedVatOnly?: boolean
 }
 
+/** Reads one tax, or answers null and says it could not be read: the forecast's own `read` (../build.ts). */
+export type ReadTax = <T>(source: 'vat' | 'agi', load: () => Promise<T>) => Promise<T | null>
+
 export async function loadTaxInputs(
   supabase: SupabaseClient,
   companyId: string,
   window: ForecastWindow,
+  read: ReadTax,
   options: LoadTaxInputsOptions = {},
 ): Promise<LoadedTaxInputs> {
   const [settingsRes, snapshotRes, upcomingRes, creditsRes] = await Promise.all([
@@ -390,10 +412,12 @@ export async function loadTaxInputs(
   const synced = !!snapshot && Number.isFinite(rawSaldo)
   const fetchedAtMs = typeof snapshot?.fetchedAt === 'number' ? snapshot.fetchedAt : null
 
-  const [vat, agi] = await Promise.all([
-    loadVat(supabase, companyId, settings, window, options.endedVatOnly === true),
-    loadAgi(supabase, companyId, settings, window),
+  const [loadedVat, loadedAgi] = await Promise.all([
+    read('vat', () => loadVat(supabase, companyId, settings, window, options.endedVatOnly === true)),
+    read('agi', () => loadAgi(supabase, companyId, settings, window)),
   ])
+  const vat = loadedVat?.due ?? []
+  const agi = loadedAgi ?? []
   const caveats: ForecastCaveat[] = []
   if (!synced) {
     caveats.push({
@@ -402,6 +426,15 @@ export async function loadTaxInputs(
         'Skattekontot är inte kopplat till Skatteverket, så saldot där är okänt: prognosen räknar med att varje skatt betalas in från banken.',
       message_en:
         'The skattekonto is not connected to Skatteverket, so its saldo is unknown: the forecast assumes every tax is paid in from the bank.',
+    })
+  }
+  for (const { tax_period, filed } of loadedVat?.yearsNotInBooks ?? []) {
+    // Filed on a synced skattekonto: Skatteverket's own debits hold it.
+    if (filed && synced) continue
+    caveats.push({
+      code: 'VAT_YEAR_NOT_IN_BOOKS',
+      message_sv: `Momsen för ${tax_period} ingår inte i prognosen: räkenskapsåret finns inte i bokföringen.`,
+      message_en: `VAT for ${tax_period} is not in the forecast: that fiscal year is not in the books.`,
     })
   }
   if (vat.some((v) => v.open && v.declared > 0)) {

@@ -99,7 +99,7 @@ export const PendingOperationView = z.object({
     .describe(
       'The number of the proposal in its company: counts up in the order proposals are staged, set when it is staged and never changed. What a person sees in Accounted as "Förslag 128", so it is the way to name a proposal to a person; requests still take pending_operation_id. null on a proposal decided before numbers were introduced.',
     ),
-  operation_type: z.string().describe('What approving it does, e.g. create_invoice, categorize_transaction.'),
+  operation_type: z.string().describe('What approving it does, e.g. create_invoice, categorize_transaction, create_supplier_invoice_from_inbox.'),
   title: z.string().describe('The one line the approver sees, in Swedish.'),
   status: z
     .enum(PENDING_OPERATION_STATUSES)
@@ -117,7 +117,7 @@ export const PendingOperationView = z.object({
     .record(z.string(), z.unknown())
     .nullable()
     .describe(
-      'The outcome once resolved: the committed ids, or why it was not done. null while pending. A committed one names who approved it in approver: actor_type user (a person in Accounted) or the credential that approved it (api_key, mcp_oauth, service_account, with actor_label), and user_id, the person who approved or the one the credential acted for.',
+      'The outcome once resolved: the committed ids, which depend on operation_type (POST /pending-operations/{id}/approve names them), or why it was not done. null while pending. A committed one, read with GET, names who approved it in approver: actor_type user (a person in Accounted) or the credential that approved it (api_key, mcp_oauth, service_account, with actor_label), and user_id, the person who approved or the one the credential acted for.',
     ),
   agent_reason: z
     .string()

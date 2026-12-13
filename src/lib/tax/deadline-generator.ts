@@ -5,7 +5,7 @@
 import { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { isEntityType } from '@/lib/company/entity-type'
+import { filesIncomeReturn, isEntityType } from '@/lib/company/entity-type'
 import type { TaxDeadlineType, DeadlineStatus } from '@/types'
 import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
 import { AGI_RECEIPT_STATUSES } from '@/lib/deadlines/agi-filed'
@@ -118,6 +118,7 @@ export const TAX_RELEVANT_FIELDS = [
   'intrastat_enabled',
   'punktskatt_enabled',
   'fyllnadsinbetalning_enabled',
+  'ink3_exempt_through',
 ] as const
 
 export const DEADLINE_SETTINGS_SELECT =
@@ -160,6 +161,9 @@ export function toDeadlineSettings(
     intrastat_enabled: settings.intrastat_enabled ?? false,
     punktskatt_enabled: settings.punktskatt_enabled ?? false,
     fyllnadsinbetalning_enabled: settings.fyllnadsinbetalning_enabled ?? false,
+    // Undefined (a row read without the column) stays undefined, so the
+    // generator reads it (fetchInk3ExemptThrough).
+    ink3_exempt_through: settings.ink3_exempt_through,
     tax_assessment_notices: settings.tax_assessment_notices,
     fiscal_years: settings.fiscal_years,
     salaried_employee_since: settings.salaried_employee_since,
@@ -325,6 +329,49 @@ async function hydrateTaxAssessmentNotices(
 }
 
 /**
+ * Every company's (or one company's) befrielse from särskild uppgift
+ * (company_settings.ink3_exempt_through), only where one is stored. Read
+ * apart from DEADLINE_SETTINGS_SELECT so a database without the column yet
+ * (the minutes between deploy and migration, 42703) reads as no decision
+ * instead of failing every company's deadlines.
+ */
+async function fetchInk3ExemptThrough(
+  supabase: SupabaseClient,
+  companyId?: string,
+): Promise<Map<string, string>> {
+  let rows: Array<{ company_id: string; ink3_exempt_through: string | null }>
+  try {
+    rows = await fetchAllRows<{ company_id: string; ink3_exempt_through: string | null }>(({ from, to }) => {
+      let query = supabase
+        .from('company_settings')
+        .select('company_id, ink3_exempt_through')
+        .not('ink3_exempt_through', 'is', null)
+      if (companyId) query = query.eq('company_id', companyId)
+      return query.order('company_id', { ascending: true }).range(from, to)
+    })
+  } catch (err) {
+    if ((err as { code?: string }).code === '42703') return new Map()
+    throw err
+  }
+  const byCompany = new Map<string, string>()
+  for (const row of rows) {
+    if (row.ink3_exempt_through) byCompany.set(row.company_id, row.ink3_exempt_through)
+  }
+  return byCompany
+}
+
+async function hydrateInk3ExemptThrough(
+  supabase: SupabaseClient,
+  settingsRows: DeadlineSettingsRow[],
+): Promise<DeadlineSettingsRow[]> {
+  const byCompany = await fetchInk3ExemptThrough(supabase)
+  return settingsRows.map((settings) => ({
+    ...settings,
+    ink3_exempt_through: byCompany.get(settings.company_id) ?? null,
+  }))
+}
+
+/**
  * Decide whether a settings save should (re)generate tax deadlines.
  *
  * Regenerate when a tax-relevant field changed OR when the company has no
@@ -482,6 +529,18 @@ export async function generateTaxDeadlinesForUser(
     settings = {
       ...settings,
       tax_assessment_notices: notices.map(toDeadlineNotice),
+    }
+  }
+
+  // A befrielse from särskild uppgift only removes INK3 rows: read only for
+  // a form that files INK3.
+  if (settings.ink3_exempt_through === undefined) {
+    const filesInk3 = isEntityType(settings.entity_type) && filesIncomeReturn(settings.entity_type) === 'INK3'
+    settings = {
+      ...settings,
+      ink3_exempt_through: filesInk3
+        ? (await fetchInk3ExemptThrough(supabase, companyId)).get(companyId) ?? null
+        : null,
     }
   }
 
@@ -1176,7 +1235,10 @@ export async function generateNewYearDeadlines(
       supabase,
       await hydrateFiscalYears(
         supabase,
-        await hydrateTaxAssessmentNotices(supabase, await fetchAllDeadlineSettings(supabase)),
+        await hydrateTaxAssessmentNotices(
+          supabase,
+          await hydrateInk3ExemptThrough(supabase, await fetchAllDeadlineSettings(supabase)),
+        ),
       ),
     ),
   )
@@ -1258,7 +1320,7 @@ export async function backfillMissingTaxDeadlines(
       supabase,
       await hydrateFiscalYears(
         supabase,
-        await hydrateTaxAssessmentNotices(supabase, rawSettings),
+        await hydrateTaxAssessmentNotices(supabase, await hydrateInk3ExemptThrough(supabase, rawSettings)),
       ),
     ),
   )

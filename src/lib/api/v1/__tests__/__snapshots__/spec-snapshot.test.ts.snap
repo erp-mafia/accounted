@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `522`;
+exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `530`;
 
 exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-keys 1`] = `
 [
@@ -34,6 +34,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "DELETE /api/v1/companies/:companyId/salary-runs/:id",
   "DELETE /api/v1/companies/:companyId/salary-runs/:id/employees/:employeeId",
   "DELETE /api/v1/companies/:companyId/salary-runs/:id/lines/:lineId",
+  "DELETE /api/v1/companies/:companyId/salary/pay-inputs",
   "DELETE /api/v1/companies/:companyId/salary/premium-rules/:id",
   "DELETE /api/v1/companies/:companyId/supplier-invoices/:id",
   "DELETE /api/v1/companies/:companyId/supplier-invoices/attest-substitutes/:id",
@@ -99,6 +100,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "GET /api/v1/companies/:companyId/fiscal-periods/:id/arsredovisning/status",
   "GET /api/v1/companies/:companyId/fiscal-periods/:id/opening-balances/split-per-project",
   "GET /api/v1/companies/:companyId/group-links",
+  "GET /api/v1/companies/:companyId/imports/sie",
   "GET /api/v1/companies/:companyId/inbox-items",
   "GET /api/v1/companies/:companyId/inbox-items/:id",
   "GET /api/v1/companies/:companyId/inbox-items/inbound-mail",
@@ -189,10 +191,13 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "GET /api/v1/companies/:companyId/salary-runs/:id/employees/:employeeId",
   "GET /api/v1/companies/:companyId/salary-runs/:id/payment-files",
   "GET /api/v1/companies/:companyId/salary-runs/:id/payslips/:employeeId/pdf",
+  "GET /api/v1/companies/:companyId/salary/absence-days",
   "GET /api/v1/companies/:companyId/salary/fora-report",
+  "GET /api/v1/companies/:companyId/salary/pay-inputs",
   "GET /api/v1/companies/:companyId/salary/pay-types",
   "GET /api/v1/companies/:companyId/salary/premium-rules",
   "GET /api/v1/companies/:companyId/salary/settings",
+  "GET /api/v1/companies/:companyId/salary/worked-days",
   "GET /api/v1/companies/:companyId/securities",
   "GET /api/v1/companies/:companyId/service-accounts",
   "GET /api/v1/companies/:companyId/service-accounts/:id",
@@ -291,6 +296,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "POST /api/v1/companies/:companyId/accrual-schedules/:id/replan",
   "POST /api/v1/companies/:companyId/agreements",
   "POST /api/v1/companies/:companyId/agreements/:id/end",
+  "POST /api/v1/companies/:companyId/articles",
   "POST /api/v1/companies/:companyId/assets",
   "POST /api/v1/companies/:companyId/assets/:id/components/:componentId/replace",
   "POST /api/v1/companies/:companyId/assets/:id/dispose",
@@ -525,7 +531,9 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "PUT /api/v1/companies/:companyId/inbox-items/:id/purchase-category",
   "PUT /api/v1/companies/:companyId/journal-entries/:id/eu-sale-buyer",
   "PUT /api/v1/companies/:companyId/k10/:year/owners/:partyId",
+  "PUT /api/v1/companies/:companyId/salary/pay-inputs",
   "PUT /api/v1/companies/:companyId/supplier-invoices/attest-policy",
+  "PUT /api/v1/companies/:companyId/webshop-orders",
 ]
 `;
 
@@ -539,13 +547,13 @@ exports[`v1 spec snapshot > matches the recorded module catalogue > endpoint-mod
   "corporate": 19,
   "deadlines": 2,
   "expenses": 8,
-  "import": 8,
+  "import": 9,
   "inbox": 14,
-  "invoicing": 44,
+  "invoicing": 45,
   "ledger": 144,
   "parties": 1,
   "payments": 20,
-  "payroll": 61,
+  "payroll": 66,
   "platform": 30,
   "pos": 10,
   "skatteverket": 4,
@@ -553,13 +561,14 @@ exports[`v1 spec snapshot > matches the recorded module catalogue > endpoint-mod
   "supplier-invoices": 32,
   "transactions": 31,
   "vat": 1,
-  "webshop": 6,
+  "webshop": 7,
   "year-end": 33,
 }
 `;
 
 exports[`v1 spec snapshot > matches the recorded scope catalogue > endpoint-scopes 1`] = `
 [
+  "articles:write",
   "authenticated",
   "bookkeeping:write",
   "companies:read",

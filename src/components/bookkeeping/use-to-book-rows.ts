@@ -21,7 +21,7 @@ import {
   type ToBookSuggestionSources,
 } from '@/lib/bookkeeping/to-book'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
-import { findSalaryRunPayouts } from '@/lib/transactions/salary-run-payouts'
+import { findSalaryRunPayouts, salaryRunHref } from '@/lib/transactions/salary-run-payouts'
 import { createClient } from '@/lib/supabase/client'
 import { useCompany } from '@/contexts/CompanyContext'
 import { useCashAccounts } from '@/lib/reference-data/hooks'
@@ -224,7 +224,9 @@ async function readSuggestions(companyId: string, rows: readonly ToBookBankRow[]
     // Only a row with a cash account: the match names the bank account (as on Bankrader).
     if (payout && row.cash_account_id) salaryRuns.set(row.id, { journalEntryId: payout.journal_entry_id, period: payout.period })
   }
-  return { found: { invoices, supplierInvoices, rotRut, expensePayouts, salary: salaryRuns, vouchers }, counterparts }
+  const salaryToBook = new Map<string, { href: string; period: string }>()
+  for (const [id, run] of salary?.to_book ?? []) salaryToBook.set(id, { href: salaryRunHref(run), period: run.period })
+  return { found: { invoices, supplierInvoices, rotRut, expensePayouts, salary: salaryRuns, salaryToBook, vouchers }, counterparts }
 }
 
 /**

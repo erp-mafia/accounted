@@ -337,6 +337,7 @@ const CUSTOMER_INVOICES: PackageDoors = {
     'PATCH /api/sales-orders/:id',
     'POST /api/sales-orders/:id/deliver',
     'POST /api/sales-orders/:id/transition',
+    'POST /api/v1/companies/:companyId/articles',
     'POST /api/v1/companies/:companyId/customers',
     'DELETE /api/v1/companies/:companyId/customers/:id',
     'PATCH /api/v1/companies/:companyId/customers/:id',
@@ -444,6 +445,7 @@ const SUPPLIER_INVOICES_AND_PAYMENTS: PackageDoors = {
     'POST /api/supplier-invoices/:id/mark-paid',
     'POST /api/supplier-invoices/:id/payee',
     'POST /api/supplier-invoices/:id/reject',
+    'POST /api/supplier-invoices/:id/setoff',
     'POST /api/supplier-invoices/:id/uncredit',
     'POST /api/supplier-invoices/:id/unlink-voucher',
     'PUT /api/supplier-invoices/attest-policy',
@@ -469,6 +471,7 @@ const SUPPLIER_INVOICES_AND_PAYMENTS: PackageDoors = {
     'op:payment-orders.attest',
     'op:payment-orders.cancel',
     'op:payment-orders.prepare',
+    'op:payment-orders.request-approval',
     'op:payment-orders.unapprove',
     'op:payment-signing-links.create',
     'op:payments.verification-start',
@@ -631,6 +634,13 @@ const PAYROLL: PackageDoors = {
     'PATCH /api/salary/premium-rules/:id',
     'POST /api/salary/pay-types',
     'PATCH /api/salary/pay-types/:id',
+    // A pay file read into the registers, the register's rows and the code
+    // mappings the import keeps: register writes like absence and worked hours.
+    'POST /api/salary/pay-import',
+    'POST /api/salary/pay-import/preview',
+    'DELETE /api/salary/pay-inputs',
+    'PATCH /api/salary/pay-code-maps/:id',
+    'DELETE /api/salary/pay-code-maps/:id',
     'POST /api/salary/employees/:id/recurring-lines',
     'DELETE /api/salary/employees/:id/recurring-lines/:lineId',
     'PATCH /api/salary/employees/:id/recurring-lines/:lineId',
@@ -689,6 +699,10 @@ const PAYROLL: PackageDoors = {
     'op:employees.recurring-lines.update',
     'op:employees.worked-days.delete',
     'op:employees.worked-days.upsert',
+    // Pay inputs another system sends (lib/salary/pay-inputs.ts): a register
+    // write like worked days. The v1 PUT and DELETE share these ids.
+    'op:salary.pay-inputs.delete',
+    'op:salary.pay-inputs.upsert',
     'op:salary.pay-types.create',
     'op:salary.pay-types.update',
     'op:salary-runs.approve',
@@ -797,6 +811,9 @@ const POS_AND_WEBSHOP: PackageDoors = {
     'op:pos-sales.update-settings',
     'op:webshop-orders.book',
     'op:webshop-orders.book-day',
+    // Orders a store's own system sends open no connection, as the Kustom
+    // report above: the feed of a store that already sends keeps arriving.
+    'op:webshop-orders.import',
   ],
 }
 /** Every switchable package's doors. */

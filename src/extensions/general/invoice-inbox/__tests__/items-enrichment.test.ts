@@ -235,6 +235,79 @@ describe('GET /items', () => {
     expect(findCalls('transactions', 'in')).toEqual([['id', ['tx-a', 'tx-b']]])
   })
 
+  it('asks at once for what needs only the rows, then for what needs the readings standing in', async () => {
+    /** Answers that come only once `count` of them have been asked for: asked one after another, the first never answers. */
+    const together = (count: number) => {
+      let release = () => {}
+      const allAsked = new Promise<void>((resolve) => (release = resolve))
+      let asked = 0
+      return async <T>(answer: T): Promise<T> => {
+        asked += 1
+        if (asked === count) release()
+        await allAsked
+        return answer
+      }
+    }
+    const first = together(3)
+    const second = together(3)
+
+    const receipt = { documentKind: 'receipt', supplier: { name: 'Kafé Exempel' }, invoice: { invoiceDate: '2026-10-02', currency: 'SEK' }, totals: { total: 148 } }
+    const proposed = { ...makeInvoiceInboxItem({ id: 'proposed', document_id: 'doc-p', extracted_data: receipt as never }), bank_match_transaction_id: 'tx-p', bank_match_basis: 'rule_amount_date', bank_match_evidence_level: 'trolig' }
+    const rows = [
+      makeInvoiceInboxItem({ id: 'matched', matched_transaction_id: TX1, document_id: 'doc-m', extracted_data: receipt as never }),
+      { ...proposed, bank_match_source_key: bankMatchSourceKey(proposed as BankMatchItemRow) },
+      makeInvoiceInboxItem({ id: 'routed', document_id: 'doc-r', extracted_data: null }),
+    ]
+    const bankRow = { id: 'tx-p', date: '2026-10-03', amount: -148, currency: 'SEK', merchant_name: 'KAFE EXEMPEL', description: null, journal_entry_id: null, is_ignored: false, transaction_voucher_links: [] }
+    const { supabase } = createTableMockSupabase({
+      invoice_inbox_items: (calls) => ({ data: calls.some((c) => c.method === 'in') ? [] : rows }),
+      transactions: () => first({ data: [bankRow] }),
+      document_attachments: () => first({ data: [{ id: 'doc-r', extracted_data: { ...receipt, payment: { method: 'card', cardLast4: '6776' } }, extraction_model: null }] }),
+      arrival_outputs: () => second({ data: [] }),
+      cash_accounts: () => second({ data: [{ card_last4: ['6776'] }] }),
+    })
+    resolveBooked.mockImplementation(() => first(new Map([[TX1, JE1]])))
+    resolveAnchoring.mockResolvedValue(anchoring({ matched: 'anchored' }))
+    vendorLogoUrls.mockImplementation(() => second(new Map([['routed', 'https://db.example/icon.png']])))
+
+    const { status, body } = await parseJsonResponse<{ data: { items: Array<Record<string, unknown>> } }>(
+      await route.handler(req(), buildCtx(supabase)),
+    )
+
+    expect(status).toBe(200)
+    const byId = Object.fromEntries(body.data.items.map((i) => [i.id as string, i]))
+    expect(byId.matched).toMatchObject({ matched_transaction_journal_entry_id: JE1, underlag_status: 'anchored' })
+    expect(byId.proposed).toMatchObject({ bank_match: { transaction_id: 'tx-p' }, payment_card_known: null })
+    // The logo, the pairing and the card are read from the reading that stands in.
+    expect(byId.routed).toMatchObject({ logo_url: 'https://db.example/icon.png', payment_card_known: true, extracted_data: { documentKind: 'receipt' } })
+    expect(vendorLogoUrls.mock.calls[0][0]).toContainEqual(expect.objectContaining({ key: 'routed', name: 'Kafé Exempel' }))
+  })
+
+  it.each([
+    { read: 'the documents\' readings', table: 'document_attachments', status: 500 },
+    { read: 'the arrivals', table: 'arrival_outputs', status: 200 },
+    { read: 'the cards', table: 'cash_accounts', status: 200 },
+  ])('answers $status when $read cannot be read', async ({ table, status: expected }) => {
+    const receipt = { documentKind: 'receipt', supplier: { name: 'Kafé Exempel' }, totals: { total: 148 }, payment: { method: 'card', cardLast4: '6776' } }
+    const { supabase } = createTableMockSupabase({
+      invoice_inbox_items: {
+        data: [
+          makeInvoiceInboxItem({ id: 'read', document_id: 'doc-a', extracted_data: receipt as never }),
+          makeInvoiceInboxItem({ id: 'unread', document_id: 'doc-b', extracted_data: null }),
+        ],
+      },
+      [table]: { error: { message: 'timeout' } },
+    })
+
+    const { status, body } = await parseJsonResponse<{ error?: string; data?: { items: Array<{ id: string; pairing: unknown }> } }>(
+      await route.handler(req(), buildCtx(supabase)),
+    )
+
+    expect(status).toBe(expected)
+    if (expected === 500) expect(body.error).toBe('timeout')
+    else expect(body.data?.items.map((i) => [i.id, i.pairing])).toEqual([['read', null], ['unread', null]])
+  })
+
   it('still answers the list when the bank rows cannot be read, without proposals', async () => {
     const reading = { documentKind: 'receipt', supplier: { name: 'Clas Ohlson' }, totals: { total: 499 } }
     const row = { ...makeInvoiceInboxItem({ id: 'a', document_id: 'doc-a', extracted_data: reading as never }), bank_match_transaction_id: 'tx-a', bank_match_basis: 'rule_amount_date', bank_match_evidence_level: 'trolig' }

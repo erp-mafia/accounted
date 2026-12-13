@@ -376,6 +376,7 @@ describe('removeEmployeeFromRun', () => {
     mock.enqueue({ data: { id: SRE_ID } })
     mock.enqueue({ data: [] })
     mock.enqueue({ data: [] })
+    mock.enqueue({ data: [] })
 
     const result = await removeEmployeeFromRun(supabase, {
       companyId: COMPANY_ID,
@@ -386,7 +387,7 @@ describe('removeEmployeeFromRun', () => {
 
     expect(result.ok).toBe(true)
     const fromCalls = (mock.supabase.from as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])
-    expect(fromCalls).toEqual(['salary_runs', 'salary_run_employees', 'salary_absence_days', 'salary_worked_days'])
+    expect(fromCalls).toEqual(['salary_runs', 'salary_run_employees', 'salary_absence_days', 'salary_worked_days', 'salary_pay_inputs'])
   })
 
   it.each([false, true])(

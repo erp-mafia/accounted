@@ -34,15 +34,16 @@ export function validateInk2BlanketterSru(content: string): SruValidation {
 }
 
 /**
- * NE: one NE block with identity, name and räkenskapsårets datum (fields 7011
- * and 7012; their absence is a level-2 rejection at Skatteverket).
+ * NE: one NE block with identity and räkenskapsårets datum (fields 7011 and
+ * 7012; their absence is a level-2 rejection at Skatteverket). No #NAMN: it
+ * is optional, and the NE is the owner's while the name held is the firm's.
  */
 export function validateNeBlanketterSru(content: string): SruValidation {
   const errors: string[] = []
 
   if (!/^#BLANKETT NE-/m.test(content)) errors.push('Missing #BLANKETT NE- block')
   if (!/^#IDENTITET /m.test(content)) errors.push('Missing #IDENTITET')
-  if (!/^#NAMN /m.test(content)) errors.push('Missing #NAMN')
+  if (/^#NAMN /m.test(content)) errors.push('Unexpected #NAMN: the NE block names no one')
   if (!/^#UPPGIFT 7011 /m.test(content)) errors.push('Missing #UPPGIFT 7011 (räkenskapsårets början)')
   if (!/^#UPPGIFT 7012 /m.test(content)) errors.push('Missing #UPPGIFT 7012 (räkenskapsårets slut)')
   if (!/^#FIL_SLUT/m.test(content)) errors.push('Missing #FIL_SLUT terminator')

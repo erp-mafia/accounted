@@ -3,7 +3,7 @@
  * register's own flow instead of the generic one (correctEntry: a storno and
  * a corrected verifikat).
  *
- * Three registers name a verifikat by a pointer the database never moves:
+ * Four registers name a verifikat by a pointer the database never moves:
  *
  *   - the year's opening balance (fiscal_periods.opening_balance_entry_id,
  *     source_type 'opening_balance'), which the year reads as its ingående
@@ -14,7 +14,10 @@
  *     verifikat's underlag;
  *   - a planenlig avskrivning in the asset register
  *     (depreciation_schedules.journal_entry_id, source_type 'year_end'), the
- *     sidoordnad register of BFL 5 kap 4 §.
+ *     sidoordnad register of BFL 5 kap 4 §;
+ *   - a booked transition to K3 (k3_transitions.journal_entry_id, source_type
+ *     'system', read through k3TransitionRecordsVoucher), which reads as
+ *     booked while that verifikat is posted.
  *
  * A generic rättelse reverses the verifikat and books a correction the
  * register does not name, so the register keeps reading the struck one. Each
@@ -30,7 +33,13 @@
  *     while one of them is behind a lock;
  *   - the asset register: reverseEntry releases the register row of a
  *     reversed avskrivning (lib/bookkeeping/engine.ts) and the year's
- *     avskrivning is booked again from the register, both in the open year.
+ *     avskrivning is booked again from the register, both in the open year;
+ *   - the K3 transition: Återför (reverseEntry on the verifikat's own date)
+ *     opens it again, and commit_k3_transition books it again under Bokslut,
+ *     both only while the first K3 year is open and after the company lock
+ *     date. Here a generic rättelse does more than leave the register behind:
+ *     its storno opens the transition too, and booking it again would post
+ *     the adjustment beside the corrected verifikat, twice.
  *
  * Where the flow cannot act, the generic rättelse stays the way: above all a
  * verifikat whose own date takes no write (its year closed or locked, or the
@@ -39,7 +48,10 @@
  * opening balance and a year_end verifikat never move (DATE_FIXED_SOURCE_TYPES):
  * assertStornoTarget refuses them there before this is asked.
  *
- * Reads only for those three source types; every other verifikat passes with
+ * Moved, nothing is written to the verifikat: the K3 transition stays booked
+ * on it and is never booked twice.
+ *
+ * Reads only for those four source types; every other verifikat passes with
  * no read. The registers are read by table, as voucher-owner.ts reads them, so
  * the ledger imports no block.
  */
@@ -47,9 +59,12 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   BookkeepingDatabaseError,
   DepreciationCorrectionOwnFlowError,
+  K3TransitionCorrectionOwnFlowError,
   OpeningBalanceCorrectionOwnFlowError,
   SalaryRunCorrectionOwnFlowError,
 } from '@/lib/bookkeeping/errors'
+import { toError } from '@/lib/errors/to-error'
+import { k3TransitionRecordsVoucher } from './k3-transition-voucher'
 import { resolvePeriodLocksForDates, resolvePeriodStatusForDate } from './period-status'
 
 /** Every read here fails as one operation: the register could not be read. */
@@ -84,6 +99,8 @@ export async function assertNoOwnCorrectionFlow(
       return refuseSalaryRun(supabase, companyId, original)
     case 'year_end':
       return refuseDepreciation(supabase, companyId, original)
+    case 'system':
+      return refuseK3TransitionCorrection(supabase, companyId, original)
     default:
       return
   }
@@ -225,4 +242,30 @@ async function refuseDepreciation(
   if (error) throw new BookkeepingDatabaseError(LOAD, error.message, error.code)
   const row = data as { asset_id: string } | null
   if (row) throw new DepreciationCorrectionOwnFlowError(row.asset_id)
+}
+
+/**
+ * The verifikat a booked transition to K3 was posted with: its storno is not
+ * moved here, so Återför and booking the transition again under Bokslut can
+ * act, and a rättelse's storno would reverse the verifikat, which opens the
+ * transition again (k3_transition_is_committed reads its status). Asked by
+ * assertNoOwnCorrectionFlow, and by the redate preview
+ * (journal-entry-corrections.ts), whose storno is never moved: it lands on
+ * the verifikat's own date or is refused.
+ */
+export async function refuseK3TransitionCorrection(
+  supabase: SupabaseClient,
+  companyId: string,
+  original: Pick<OwnFlowOriginal, 'id' | 'source_type'>,
+): Promise<void> {
+  let recorded: boolean
+  try {
+    recorded = await k3TransitionRecordsVoucher(supabase, companyId, {
+      id: original.id,
+      source_type: original.source_type ?? null,
+    })
+  } catch (err) {
+    throw new BookkeepingDatabaseError(LOAD, toError(err).message)
+  }
+  if (recorded) throw new K3TransitionCorrectionOwnFlowError(original.id)
 }

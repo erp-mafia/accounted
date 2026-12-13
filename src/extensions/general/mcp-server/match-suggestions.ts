@@ -16,6 +16,11 @@ import { dbError } from '@/lib/errors/db-error'
  * A pointer is a suggestion only while its target is still open: an invoice
  * paid or credited since (the pointer is cleared on settlement, but not on
  * every path) or a verifikat that is no longer posted is left out.
+ *
+ * An invoice suggestion names whose invoice it is, as the match dialog does
+ * beside the bank row's own text. A match on the amount and the credit period
+ * alone can point at another party's invoice of the same amount, and an agent
+ * that saw only the number and the amount could not tell.
  */
 
 export interface SuggestionPointerRow {
@@ -27,8 +32,8 @@ export interface SuggestionPointerRow {
 }
 
 export type SuggestedMatch =
-  | { kind: 'supplier_invoice'; supplier_invoice_id: string; invoice_number: string | null; remaining_amount: number | null }
-  | { kind: 'customer_invoice'; invoice_id: string; invoice_number: string | null; remaining_amount: number | null }
+  | { kind: 'supplier_invoice'; supplier_invoice_id: string; invoice_number: string | null; supplier_name: string | null; remaining_amount: number | null }
+  | { kind: 'customer_invoice'; invoice_id: string; invoice_number: string | null; customer_name: string | null; remaining_amount: number | null }
   | { kind: 'journal_entry'; journal_entry_id: string; voucher: string | null; confidence: number | null }
 
 // The statuses the match routes accept (match-supplier-invoice and
@@ -40,6 +45,10 @@ export const SUGGESTION_POINTER_COLUMNS =
   'potential_supplier_invoice_id, potential_invoice_id, potential_journal_entry_id, potential_match_confidence'
 
 const amountOrNull = (v: unknown): number | null => (v === null || v === undefined || v === '' ? null : Number(v))
+
+type PartyRead = { name: string | null } | Array<{ name: string | null }> | null | undefined
+/** The embedded party's name, whichever shape PostgREST gives the to-one relation. */
+const partyName = (party: PartyRead): string | null => (Array.isArray(party) ? party[0]?.name : party?.name) ?? null
 
 /**
  * One read per pointer kind for the whole page, only for the kinds a row on
@@ -60,28 +69,28 @@ export async function loadSuggestedMatches(
   const invoiceIds = ids('potential_invoice_id')
   const entryIds = ids('potential_journal_entry_id')
 
-  const suppliers = new Map<string, { supplier_invoice_number: string | null; remaining_amount: unknown }>()
+  const suppliers = new Map<string, { supplier_invoice_number: string | null; remaining_amount: unknown; party?: PartyRead }>()
   if (supplierIds.length > 0) {
     const { data, error } = await supabase
       .from('supplier_invoices')
-      .select('id, supplier_invoice_number, remaining_amount, status')
+      .select('id, supplier_invoice_number, remaining_amount, status, party:suppliers(name)')
       .eq('company_id', companyId)
       .in('id', supplierIds)
     if (error) throw dbError(error)
-    for (const s of (data ?? []) as Array<{ id: string; supplier_invoice_number: string | null; remaining_amount: unknown; status: string }>) {
+    for (const s of (data ?? []) as Array<{ id: string; supplier_invoice_number: string | null; remaining_amount: unknown; status: string; party?: PartyRead }>) {
       if (OPEN_SUPPLIER_STATUSES.has(s.status)) suppliers.set(s.id, s)
     }
   }
 
-  const invoices = new Map<string, { invoice_number: string | null; remaining_amount: unknown }>()
+  const invoices = new Map<string, { invoice_number: string | null; remaining_amount: unknown; party?: PartyRead }>()
   if (invoiceIds.length > 0) {
     const { data, error } = await supabase
       .from('invoices')
-      .select('id, invoice_number, remaining_amount, status')
+      .select('id, invoice_number, remaining_amount, status, party:customers(name)')
       .eq('company_id', companyId)
       .in('id', invoiceIds)
     if (error) throw dbError(error)
-    for (const i of (data ?? []) as Array<{ id: string; invoice_number: string | null; remaining_amount: unknown; status: string }>) {
+    for (const i of (data ?? []) as Array<{ id: string; invoice_number: string | null; remaining_amount: unknown; status: string; party?: PartyRead }>) {
       if (isOwedInvoiceStatus(i.status)) invoices.set(i.id, i)
     }
   }
@@ -106,6 +115,7 @@ export async function loadSuggestedMatches(
         kind: 'supplier_invoice',
         supplier_invoice_id: row.potential_supplier_invoice_id,
         invoice_number: si.supplier_invoice_number ?? null,
+        supplier_name: partyName(si.party),
         remaining_amount: amountOrNull(si.remaining_amount),
       })
       continue
@@ -116,6 +126,7 @@ export async function loadSuggestedMatches(
         kind: 'customer_invoice',
         invoice_id: row.potential_invoice_id,
         invoice_number: inv.invoice_number ?? null,
+        customer_name: partyName(inv.party),
         remaining_amount: amountOrNull(inv.remaining_amount),
       })
       continue

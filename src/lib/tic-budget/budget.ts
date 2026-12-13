@@ -32,7 +32,6 @@ export const TIC_PROVIDER = 'tic'
 /** Why a Lens call is made. Threaded from the caller; 'other' when unknown. */
 export const TIC_CALL_PURPOSES = [
   'onboarding_lookup',
-  'composer',
   'refresh',
   'mcp_lookup',
   'profile',
@@ -67,14 +66,14 @@ const PRIORITY_PURPOSES: ReadonlySet<TicCallPurpose> = new Set(['onboarding_look
 
 /**
  * Default caps per purpose for a 3,000-call cycle. Onboarding lookup has no
- * purpose cap (it is bounded by the total). The rest add up to the total
- * minus the onboarding reserve (2,500), so the reserve is never eaten.
+ * purpose cap (it is bounded by the total). The rest stay within the total
+ * minus the onboarding reserve (2,500), so the reserve is never eaten. A cap
+ * is a reservation too: what its purpose leaves unspent, the others are still
+ * refused, so a purpose that loses its last caller loses its cap.
  */
 const DEFAULT_PURPOSE_CAPS: Record<Exclude<TicCallPurpose, 'onboarding_lookup'>, number> = {
-  // No caller fetches for the composer any more; 400 of its share moved to group_tree.
-  composer: 800,
-  refresh: 600,
-  mcp_lookup: 300,
+  refresh: 1000,
+  mcp_lookup: 700,
   profile: 200,
   // The group map's ownership trees: one call per tree, kept 30 days (lib/commitments/ownership-tree.ts).
   group_tree: 400,

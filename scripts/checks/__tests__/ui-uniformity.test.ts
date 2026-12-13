@@ -12,6 +12,25 @@ import { classifyToken, findInSource, findUiUniformityFindings } from '../ui-uni
 const rules = (src: string, file = 'components/x/Thing.tsx') =>
   findInSource(file, src).map((f: { rule: string }) => f.rule)
 
+describe('see-through-sticky', () => {
+  it.each([
+    '<div className="sticky top-0 bg-muted" />',
+    "<td className={cn('sticky right-0', ok ? 'bg-background' : 'bg-destructive/5')} />",
+    "<td className={cn('sticky right-0 bg-background', 'group-hover:bg-muted/50')} />",
+  ])('flags %s', (src) => {
+    expect(rules(`const x = ${src}`)).toContain('see-through-sticky')
+  })
+
+  it.each([
+    '<div className="sticky top-0 bg-background" />',
+    '<div className="sticky top-0 bg-background/95 backdrop-blur" />',
+    '<div className="sticky top-0 bg-popover bg-linear-to-b from-muted to-muted" />',
+    '<div className="bg-muted" />',
+  ])('leaves %s alone', (src) => {
+    expect(rules(`const x = ${src}`)).not.toContain('see-through-sticky')
+  })
+})
+
 describe('classifyToken', () => {
   it.each([
     ['duration-200', 'off-token-duration'],

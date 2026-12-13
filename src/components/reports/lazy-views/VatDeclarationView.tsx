@@ -146,19 +146,28 @@ function VatFilingDownloadMenu({ xmlHref, pdfHref }: { xmlHref: string; pdfHref:
 /**
  * The one "?" of the Lämna in step (convention 7): what each action in the
  * row does, including the manual filing steps that used to fill the step
- * as always-visible copy.
+ * as always-visible copy. With direct filing it also gives what Skatteverket's
+ * terms for API Momsdeklaration (Allmänna villkor v1.0, 5 Upplysningsskyldighet)
+ * say the user is to be told: a draft is filed only once signed (a), it can be
+ * changed in the e-tjänst Lämna momsdeklaration (c), and Skatteverket
+ * audit-logs the API's requests (e).
  */
 function VatFilingHelp({ markPrompt }: { markPrompt: string }) {
+  const t = useTranslations('reports')
   return (
     <HelpPopover>
       <div className="space-y-2">
         {SKATTEVERKET_DIRECT_FILING && (
-          <p>
-            Skicka till Skatteverket: deklarationen kontrolleras, sparas som utkast i
-            Eget utrymme (företagets privata yta hos Skatteverket) och låses för
-            signering med BankID. Inget lämnas in förrän du har signerat. Första
-            gången ansluter du med BankID.
-          </p>
+          <>
+            <p>
+              Skicka till Skatteverket: deklarationen kontrolleras, sparas som utkast i
+              Eget utrymme (företagets privata yta hos Skatteverket) och låses för
+              signering med BankID. Inget lämnas in förrän du har signerat. Första
+              gången ansluter du med BankID.
+            </p>
+            <p>{t('vat_filing_api_draft_editable')}</p>
+            <p>{t('vat_filing_api_audit_log')}</p>
+          </>
         )}
         <p>Lämna in själv, med fil. Du behöver inte vara ansluten till Skatteverket.</p>
         <ol className="list-decimal space-y-1 pl-4">

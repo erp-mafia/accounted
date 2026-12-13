@@ -5,7 +5,7 @@ import {
   createMockRouteParams,
   makeJournalEntry,
 } from '@/tests/helpers'
-import { TargetPeriodLockedError, MeaninglessCorrectionError } from '@/lib/bookkeeping/errors'
+import { K3TransitionCorrectionOwnFlowError, TargetPeriodLockedError, MeaninglessCorrectionError } from '@/lib/bookkeeping/errors'
 
 const mockCreateClient = vi.fn()
 vi.mock('@/lib/supabase/server', () => ({
@@ -152,6 +152,26 @@ describe('POST /api/bookkeeping/journal-entries/[id]/recordate', () => {
     expect(body.error.code).toBe('TARGET_PERIOD_LOCKED')
     expect(body.error.details.lockDate).toBe('2025-12-31')
     // A refused move posted nothing: no bank row is met.
+    expect(mockMeetBankRows).not.toHaveBeenCalled()
+  })
+
+  // Rätta datum on the K3 transition's verifikat: recordateEntry refuses it
+  // before anything is written (own-correction-flow.ts), and the door answers
+  // its registered 409, naming the verifikat and Återför.
+  it("maps the K3 transition's refusal to a 409 naming the verifikat", async () => {
+    mockRecordateEntry.mockRejectedValue(new K3TransitionCorrectionOwnFlowError('entry-1'))
+
+    const request = createMockRequest('/api/bookkeeping/journal-entries/entry-1/recordate', {
+      method: 'POST',
+      body: { new_entry_date: '2026-06-30' },
+    })
+    const response = await POST(request, createMockRouteParams({ id: 'entry-1' }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string; details: unknown } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('K3_TRANSITION_CORRECTION_OWN_FLOW')
+    expect(body.error.details).toEqual({ journal_entry_id: 'entry-1' })
+    expect(body.error.message).toMatch(/Återför det med storno/)
     expect(mockMeetBankRows).not.toHaveBeenCalled()
   })
 })

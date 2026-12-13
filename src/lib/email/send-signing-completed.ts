@@ -26,6 +26,11 @@ export async function sendSigningCompletedMail(params: {
   pageCount?: number | null
   verifyUrl: string
   recipients: string[]
+  /**
+   * The address of the person who sent it. Used when the mail leaves from the
+   * company's own domain, whose sender address need not have a mailbox.
+   */
+  replyTo?: string | null
   pdf: { filename: string; bytes: Uint8Array }
   log: Logger
 }): Promise<{ sent: number }> {
@@ -37,6 +42,9 @@ export async function sendSigningCompletedMail(params: {
     return { sent: 0 }
   }
   const sender = await resolveSigningMailIdentity(companyId, params.companyName)
+  // The own domain only with someone to reply to: its address need not have a
+  // mailbox, so without one the mail goes as it does for a company without it.
+  const from = params.replyTo ? sender.from : null
   const data = {
     companyName: params.companyName,
     title: params.title,
@@ -58,9 +66,10 @@ export async function sendSigningCompletedMail(params: {
       subject,
       html,
       text,
+      from: from ?? undefined,
       fromName: sender.fromName ?? undefined,
       fromAddress: sender.fromAddress ?? undefined,
-      replyTo: sender.replyTo ?? undefined,
+      replyTo: (from ? params.replyTo : sender.replyTo) ?? undefined,
       attachments: [{ filename: params.pdf.filename, content, contentType: 'application/pdf' }],
     })
     // The address is the recipient's: never logged.

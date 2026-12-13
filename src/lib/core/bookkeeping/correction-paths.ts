@@ -27,6 +27,14 @@
  * per projekt), since a generic correction leaves the period pointing at the
  * stornoed IB.
  *
+ * The verifikat a booked transition to K3 was posted with keeps its lines
+ * and its date (k3TransitionRecordsVoucher): inside it only its text is
+ * corrected, and a storno opens the transition again. In an open period
+ * Återför is its only storno path: Rätta rader and Rätta datum would book its
+ * adjustment again in an ordinary verifikat, beside the transition once that
+ * is booked again (own-correction-flow.ts). Past a lock Rätta rader is moved,
+ * as for any verifikat, and the transition stays booked on it.
+ *
  * The period verdict is the period-status answer for the verifikat's date
  * (resolvePeriodStatusForDate). Unknown (not read yet, or the read failed)
  * counts as not open, as that answer itself fails closed.
@@ -50,6 +58,14 @@ export interface CorrectionPathInput {
   stornoed: boolean
   /** The period verdict for the verifikat's date; null while unknown. */
   periodStatus: PeriodStatusValue | null
+  /**
+   * The verifikat a booked transition to K3 was posted with
+   * (k3TransitionRecordsVoucher): its lines are never struck inline, its date
+   * stays (the text rättelse keeps it), and in an open period its only storno
+   * path is Återför. A door whose read of the transition failed leaves it
+   * out and offers what it offered before; the server refuses it there.
+   */
+  k3TransitionVoucher?: boolean
 }
 
 export interface CorrectionPaths {
@@ -61,14 +77,22 @@ export interface CorrectionPaths {
 
 const NONE: CorrectionPaths = { inline: [], storno: [] }
 
-export function correctionPaths({ status, source_type, stornoed, periodStatus }: CorrectionPathInput): CorrectionPaths {
+export function correctionPaths({
+  status,
+  source_type,
+  stornoed,
+  periodStatus,
+  k3TransitionVoucher = false,
+}: CorrectionPathInput): CorrectionPaths {
   if (status !== 'posted' || source_type === 'storno' || source_type === 'opening_balance' || stornoed) return NONE
 
   if (periodStatus === 'open') {
-    const inline: InlineCorrectionPath[] = LINE_RATTELSE_EXCLUDED_SOURCES.includes(source_type)
+    const inline: InlineCorrectionPath[] = LINE_RATTELSE_EXCLUDED_SOURCES.includes(source_type) || k3TransitionVoucher
       ? ['correct_metadata']
       : ['strike_lines', 'correct_metadata']
-    return { inline, storno: ['correct_lines', 'correct_date', 'reverse'] }
+    // The K3 transition's verifikat: its storno opens the transition again,
+    // so no corrected or redated copy books its adjustment beside it.
+    return { inline, storno: k3TransitionVoucher ? ['reverse'] : ['correct_lines', 'correct_date', 'reverse'] }
   }
 
   // Locked, closed, behind the lock date, or not known: storno only, moved to

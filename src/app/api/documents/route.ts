@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { declaredDocumentType, uploadDocument, validateDocumentFile } from '@/lib/core/documents/document-service'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { readUploadedFile } from '@/lib/core/documents/staged-upload'
+import { missingUploadTarget, type MissingUploadTarget } from '@/lib/core/documents/upload-target'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { errorResponse, errorResponseFromCode, isPeriodLockRefusal } from '@/lib/errors/get-structured-error'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -15,8 +16,8 @@ import { linkBasisColumns } from '@/lib/links/stamp'
  *   file: the document file, or, for a file sent straight to Storage first
  *     (POST /api/documents/uploads), upload_id + file_name + mime_type
  *   upload_source (optional): 'camera' | 'file_upload' | 'email' | …
- *   journal_entry_id (optional)
- *   journal_entry_line_id (optional)
+ *   journal_entry_id (optional): a verifikat of the company's, else 404
+ *   journal_entry_line_id (optional): a line of that verifikat, else 404
  *   dedupe_by_content (optional): 'true' returns the archived document when
  *     the same bytes are already there and reached a verifikat or Underlag
  *     (`deduplicated: true`, `duplicate_of`) instead of storing a copy. Sent
@@ -34,6 +35,20 @@ export const POST = withRouteContext(
     const { user, supabase, companyId, log, requestId } = ctx
 
     const formData = await request.formData()
+    const journalEntryId = formData.get('journal_entry_id') as string | null
+    const journalEntryLineId = formData.get('journal_entry_line_id') as string | null
+
+    // The verifikat, and the line of it, that the document goes onto: checked
+    // before the file is read, so a refused upload stores nothing.
+    let missingTarget: MissingUploadTarget | null
+    try {
+      missingTarget = await missingUploadTarget(supabase, companyId, { journalEntryId, journalEntryLineId })
+    } catch (err) {
+      return errorResponse(err, log, { requestId })
+    }
+    if (missingTarget === 'journal_entry') return errorResponseFromCode('JOURNAL_ENTRY_NOT_FOUND', log, { requestId })
+    if (missingTarget) return errorResponseFromCode('NOT_FOUND', log, { requestId, details: { field: 'journal_entry_line_id' } })
+
     const uploaded = await readUploadedFile(formData, companyId, user.id)
     if (!uploaded.ok) {
       return errorResponseFromCode(uploaded.code, log, { requestId })
@@ -69,8 +84,6 @@ export const POST = withRouteContext(
         typeof rawSource === 'string' && VALID_SOURCES.includes(rawSource as DocumentUploadSource)
           ? (rawSource as DocumentUploadSource)
           : 'file_upload'
-      const journalEntryId = formData.get('journal_entry_id') as string | null
-      const journalEntryLineId = formData.get('journal_entry_line_id') as string | null
       const dedupeByContent = formData.get('dedupe_by_content') === 'true' && !journalEntryId && !journalEntryLineId
 
       const buffer = await file.arrayBuffer()

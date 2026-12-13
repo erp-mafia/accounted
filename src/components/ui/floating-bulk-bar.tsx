@@ -1,3 +1,4 @@
+import type { Ref } from 'react'
 import { cn } from '@/lib/utils'
 import { PAGE_BOTTOM_BAR_PROPS } from '@/components/ui/fab-clearance'
 
@@ -12,9 +13,18 @@ import { PAGE_BOTTOM_BAR_PROPS } from '@/components/ui/fab-clearance'
 export const FLOATING_BULK_BAR_CLASS =
   'flex items-center gap-x-2.5 gap-y-2 text-[13px] animate-rise fixed bottom-[calc(var(--bottom-nav-h)+1.5rem)] left-1/2 z-30 max-w-[calc(100vw-2rem)] -translate-x-1/2 overflow-x-auto whitespace-nowrap rounded-pop bg-[var(--material)] py-2 pl-4 pr-2 shadow-float backdrop-blur-xl backdrop-saturate-[1.8] reduced-transparency:bg-popover reduced-transparency:backdrop-blur-none md:left-[calc(50%+var(--nav-w)/2)]'
 
-export function FloatingBulkBar({ children, className }: { children: React.ReactNode; className?: string }) {
+export function FloatingBulkBar({
+  children,
+  className,
+  ref,
+}: {
+  children: React.ReactNode
+  className?: string
+  /** The bar itself, for a panel that opens above it (AnchoredPanel). */
+  ref?: Ref<HTMLDivElement>
+}) {
   return (
-    <div {...PAGE_BOTTOM_BAR_PROPS} className={cn(FLOATING_BULK_BAR_CLASS, className)}>
+    <div ref={ref} {...PAGE_BOTTOM_BAR_PROPS} className={cn(FLOATING_BULK_BAR_CLASS, className)}>
       {children}
     </div>
   )

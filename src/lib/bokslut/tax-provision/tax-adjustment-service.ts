@@ -150,7 +150,12 @@ export async function saveTaxAdjustments(
 
 /**
  * INK2S 4.9 (buildings, markanläggningar and mark on their tax plan) is a
- * tax adjustment like the ones above; re-exported here so the declaration
- * reads every adjustment through this module.
+ * tax adjustment like the ones above, and 4.17-4.18 (the deductions on those
+ * plans through the year end) are read from the same plans; re-exported here
+ * so the declaration reads them through this module.
  */
-export { loadBuildingTaxAdjustment } from '@/lib/bokslut/assets/building-tax-service'
+export {
+  loadAccumulatedTaxDeductions,
+  loadBuildingTaxAdjustment,
+  type AccumulatedTaxDeductions,
+} from '@/lib/bokslut/assets/building-tax-service'

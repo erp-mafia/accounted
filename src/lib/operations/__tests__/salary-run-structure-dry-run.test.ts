@@ -83,7 +83,7 @@ const CASES: Array<{ op: AnyOperation; args: Record<string, unknown>; fixture: F
     op: salaryRunsEmployeesRemove,
     args: { salary_run_id: SOME_UUID, employee_id: SOME_UUID },
     // No late days carried to the run for the employee.
-    fixture: { empty: ['salary_absence_days', 'salary_worked_days'] },
+    fixture: { empty: ['salary_absence_days', 'salary_worked_days', 'salary_pay_inputs'] },
   },
   {
     op: salaryRunsLinesCreate,

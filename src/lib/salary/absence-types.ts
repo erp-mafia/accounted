@@ -5,9 +5,14 @@
  * A module of its own, with no imports, so a client component can offer the
  * types without pulling in the API schemas (lib/api/schemas.ts builds
  * AbsenceTypeSchema from this list).
+ *
+ * 'vacation' is the one type that is leave with pay: the calculation turns
+ * its days into a vacation line (lib/salary/register-vacation-days.ts), not
+ * into a deduction.
  */
 export const ABSENCE_TYPES = [
   'sick',
+  'vacation',
   'vab',
   'parental',
   'pregnancy',

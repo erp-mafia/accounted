@@ -98,6 +98,22 @@ describe('public webhook event catalogue', () => {
     }
   })
 
+  it('delivers the four pending operation events in the Pending operations group, documented with their payload fields and scope', () => {
+    const groups: ReadonlyArray<PublicWebhookEventGroup> = PUBLIC_WEBHOOK_EVENT_GROUPS
+    const proposals = groups.find((group) => group.title === 'Pending operations')
+    expect(proposals?.note).toContain('`pending_operations:read`')
+
+    // Each event documents exactly the fields its payload carries beside companyId.
+    const about = ['operationId', 'operationType', 'status', 'taskState', 'riskLevel', 'actorType', 'actorId']
+    const fieldsOf = (description = '') => [...description.matchAll(/`(status|[a-z]+[A-Z]\w*)`/g)].map((match) => match[1])
+    expect(proposals?.events.map((event) => [event.type, fieldsOf(event.description)])).toEqual([
+      ['pending_operation.created', [...about, 'createdAt']],
+      ['pending_operation.approved', [...about, 'resolvedAt', 'rejectionCategory']],
+      ['pending_operation.rejected', [...about, 'resolvedAt', 'rejectionCategory']],
+      ['pending_operation.failed', [...about, 'resolvedAt', 'rejectionCategory']],
+    ])
+  })
+
   it('is exactly the event_type enum the v1 create endpoint advertises in the OpenAPI spec', () => {
     const spec = generateOpenApiSpec('https://unit.test')
     const op = (spec.paths['/api/v1/companies/{companyId}/webhooks'] as Record<string, unknown>).post as {
@@ -140,7 +156,7 @@ describe('scoped event families', () => {
   const scopeOf = (eventType: string): string[] =>
     SCOPED_EVENT_FAMILIES.filter((family) => isEventOfFamily(family, eventType)).map((family) => family.scope)
 
-  it('puts the payroll events behind payroll:read and the question list events behind agent:read', () => {
+  it('puts the payroll events behind payroll:read, the question list events behind agent:read and the pending operation events behind pending_operations:read', () => {
     const scoped = Object.fromEntries(
       PUBLIC_WEBHOOK_EVENTS.filter((type) => scopeOf(type).length > 0).map((type) => [type, scopeOf(type)]),
     )
@@ -154,6 +170,10 @@ describe('scoped event families', () => {
       'company_question.closed': ['agent:read'],
       'company_question.reopened': ['agent:read'],
       'company_question.prepared': ['agent:read'],
+      'pending_operation.created': ['pending_operations:read'],
+      'pending_operation.approved': ['pending_operations:read'],
+      'pending_operation.rejected': ['pending_operations:read'],
+      'pending_operation.failed': ['pending_operations:read'],
     })
   })
 
@@ -166,9 +186,9 @@ describe('scoped event families', () => {
   })
 
   it('lists the families whose scope the caller does not hold', () => {
-    expect(closedEventFamilies(holding()).map((family) => family.scope)).toEqual(['payroll:read', 'agent:read'])
-    expect(closedEventFamilies(holding('payroll:read')).map((family) => family.scope)).toEqual(['agent:read'])
-    expect(closedEventFamilies(holding('payroll:read', 'agent:read'))).toEqual([])
+    expect(closedEventFamilies(holding()).map((family) => family.scope)).toEqual(['payroll:read', 'agent:read', 'pending_operations:read'])
+    expect(closedEventFamilies(holding('payroll:read', 'pending_operations:read')).map((family) => family.scope)).toEqual(['agent:read'])
+    expect(closedEventFamilies(holding('payroll:read', 'agent:read', 'pending_operations:read'))).toEqual([])
   })
 
   it('refuses a listed type of a family whose scope the caller does not hold, naming the scope and the types', () => {
@@ -179,6 +199,10 @@ describe('scoped event families', () => {
     expect(
       refusedEventFamily(['invoice.paid', 'company_question.filed', 'company_question.closed'], holding('payroll:read')),
     ).toEqual({ scope: 'agent:read', eventTypes: ['company_question.filed', 'company_question.closed'] })
+    expect(refusedEventFamily(['invoice.paid', 'pending_operation.created'], holding('payroll:read', 'agent:read'))).toEqual({
+      scope: 'pending_operations:read',
+      eventTypes: ['pending_operation.created'],
+    })
   })
 
   it('refuses nothing when the caller holds the scope, or when no listed type is scoped', () => {

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { generateNEDeclaration } from '@/lib/reports/ne-bilaga/ne-engine'
+import { withConfirmedNeSida2 } from '@/lib/bokslut/enskild-firma/ne-sida2-confirmed'
 import {
   generateNESRUSubmission,
   getZipFilename,
@@ -35,7 +36,8 @@ export const GET = withRouteContext(
     const opLog = log.child({ periodId, format })
 
     try {
-      const declaration = await generateNEDeclaration(supabase, companyId!, periodId)
+      // With the sida 2 figures the owner confirmed and that still hold.
+      const declaration = await withConfirmedNeSida2(supabase, companyId!, periodId, await generateNEDeclaration(supabase, companyId!, periodId))
 
       if (format === 'sru') {
         // The two SRU files, ISO 8859-1 and zipped: the same builder as the v1

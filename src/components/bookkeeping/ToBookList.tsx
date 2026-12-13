@@ -126,6 +126,7 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
   const accountName = (id: string | null) => cashAccounts.find((a) => a.id === id)?.name ?? null
 
   const hrefOf = (row: ToBookRow): string => {
+    if (row.suggestion?.kind === 'salary_to_book') return row.suggestion.href
     switch (toBookRowDoor(row)) {
       case 'bank_rows':
         return bankRowMatchHref(row.transactionId as string)
@@ -150,6 +151,8 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
         return suggestion.name ? t('suggestion_expense_payout', { name: suggestion.name }) : t('suggestion_expense_payout_unnamed')
       case 'salary':
         return t('suggestion_salary', { period: suggestion.period })
+      case 'salary_to_book':
+        return t('suggestion_salary_to_book', { period: suggestion.period })
       case 'voucher':
         return t('suggestion_voucher', { voucher: suggestion.voucher })
       case 'ledger':

@@ -148,7 +148,8 @@ export const salaryRunsPrepareBankPayment = defineOperation({
         next: {
           description:
             'After approval the payments wait as drafts on Betalningar: stage gnubok_approve_payment_orders for the payments to accounts ' +
-            'paid salary before (a person approves the rest there), then a person signs with BankID (gnubok_request_payment_signature).',
+            'paid salary before, and gnubok_request_payment_approval for the rest, one proposal per account, which only a person approves (with their own BankID ' +
+            'through its link, or on Betalningar). Then a person signs with BankID (gnubok_request_payment_signature).',
           tool: 'gnubok_approve_payment_orders',
         },
         // Shown to the person on the proposal (compliance_warning), in

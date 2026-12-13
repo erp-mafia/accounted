@@ -23,7 +23,7 @@ vi.mock('@/lib/supplier-invoices/attest-service', async (importOriginal) => ({
   approveSupplierInvoice: (...args: unknown[]) => approveSupplierInvoice(...args),
   rejectSupplierInvoice: (...args: unknown[]) => rejectSupplierInvoice(...args),
   loadAttestMembers: (...args: unknown[]) => loadAttestMembers(...args),
-  loadAttestPeople: async (_s: unknown, ids: string[]) => new Map(ids.map((id) => [id, { user_id: id, name: id === 'alex' ? 'Alex' : 'Kim', email: null }])),
+  loadAttestPeople: async (_s: unknown, _companyId: string, ids: string[]) => new Map(ids.map((id) => [id, { user_id: id, name: id === 'alex' ? 'Alex' : 'Kim', email: null }])),
 }))
 const collector = { add: vi.fn(), flush: vi.fn(), size: 0 }
 vi.mock('@/lib/supplier-invoices/attest-decision-notify', async (importOriginal) => ({

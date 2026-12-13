@@ -145,7 +145,7 @@ async function supplierInvoice(opts: { total?: number; currency?: string; rate?:
     `INSERT INTO public.supplier_invoices
        (id, user_id, company_id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date,
         currency, exchange_rate, subtotal, vat_amount, total, total_sek, remaining_amount)
-     VALUES ($1, $2, $3, $4, floor(random() * 1000000)::int, $5, $6, '2026-07-01', $7, $8, $9 * 0.8, $9 * 0.2, $9, $10, $9)`,
+     VALUES ($1, $2, $3, $4, floor(random() * 2000000000)::int, $5, $6, '2026-07-01', $7, $8, $9 * 0.8, $9 * 0.2, $9, $10, $9)`,
     [id, w.ownerId, w.companyId, w.supplierId, `F-${id.slice(0, 8)}`, DATE, opts.currency ?? 'SEK', opts.rate ?? null, opts.total ?? 1250, opts.totalSek ?? null],
   )
   return id

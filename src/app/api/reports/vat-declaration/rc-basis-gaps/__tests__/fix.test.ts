@@ -19,7 +19,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextResponse } from 'next/server'
-import { createQueuedMockSupabase, createMockRequest, parseJsonResponse } from '@/tests/helpers'
+import { createQueuedMockSupabase, createMockRequest, manyRows, parseJsonResponse, POSTGREST_MAX_ROWS } from '@/tests/helpers'
 import {
   AccountsNotInChartError,
   BookkeepingDatabaseError,
@@ -207,6 +207,32 @@ describe('POST /api/reports/vat-declaration/rc-basis-gaps/fix', () => {
       ENTRY_ID,
       expect.any(Array),
     )
+  })
+
+  // The storno takes all of the original's lines, so a corrected verifikat
+  // built from the embed PostgREST cut at max-rows would lose the rest.
+  it('corrects a verifikat with more lines than one answer holds from all of them', async () => {
+    const all = [
+      { account_number: '2614', debit_amount: 0, credit_amount: 2500 },
+      { account_number: '2645', debit_amount: 2500, credit_amount: 0 },
+      ...manyRows(1_198, (i) => ({
+        account_number: i % 2 === 0 ? '1930' : '3001',
+        debit_amount: i % 2 === 0 ? 10 : 0,
+        credit_amount: i % 2 === 0 ? 0 : 10,
+      })),
+    ].map((line, i) => ({ ...line, id: `line-${String(i).padStart(5, '0')}`, sort_order: i }))
+    enqueue({ data: { id: ENTRY_ID, status: 'posted', lines: all.slice(0, POSTGREST_MAX_ROWS) } })
+    enqueue({ data: all.slice(0, POSTGREST_MAX_ROWS) })
+    enqueue({ data: all.slice(POSTGREST_MAX_ROWS) })
+    correctEntryMock.mockResolvedValue({ reversal: { id: 'rev-1' }, corrected: { id: 'cor-1' } })
+
+    const response = await POST(fixRequest(validBody), { params: Promise.resolve({}) })
+
+    expect(response.status).toBe(200)
+    const corrected = correctEntryMock.mock.calls[0][4] as Line[]
+    // Every line of the original, and the one basis pair.
+    expect(corrected).toHaveLength(all.length + 2)
+    expect(corrected.slice(0, all.length).map((l) => l.account_number)).toEqual(all.map((l) => l.account_number))
   })
 
   describe('a refusal of the storno service keeps its own code, not a calculation failure', () => {

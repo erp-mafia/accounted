@@ -41,6 +41,20 @@ describe('validateInk2Inputs', () => {
     ])
   })
 
+  it('takes 4.20 (8026) as whole kronor that are not negative (Numeriskt_B)', () => {
+    expect(validateInk2Inputs({ '8026': 150_000 })).toEqual([])
+    expect(validateInk2Inputs({ '8026': -1 })).toEqual([
+      { code: '8026', message: 'Fältkod 8026 tar ett belopp i hela kronor som inte är negativt.' },
+    ])
+  })
+
+  it('takes 4.21 (8022) as whole kronor of any sign, and refuses a box or öre there', () => {
+    expect(validateInk2Inputs({ '8022': 12_000 })).toEqual([])
+    expect(validateInk2Inputs({ '8022': -500 })).toEqual([])
+    expect(validateInk2Inputs({ '8022': true })).toEqual([{ code: '8022', message: 'Fältkod 8022 tar ett belopp i hela kronor.' }])
+    expect(validateInk2Inputs({ '8022': 10.5 })).toEqual([{ code: '8022', message: 'Fältkod 8022 tar ett belopp i hela kronor.' }])
+  })
+
   it('refuses both boxes of the pair, once', () => {
     expect(validateInk2Inputs({ '8040': true, '8041': true })).toEqual([
       { code: '8041', message: 'Fältkod 8040 och 8041 kan inte båda vara ikryssade.' },
@@ -118,5 +132,17 @@ describe('loadInk2Inputs', () => {
   it('throws on any other error', async () => {
     const supabase = supabaseAnswering({ data: null, error: { code: '57014', message: 'canceling statement' } })
     await expect(loadInk2Inputs(supabase, 'company-1', 'period-1')).rejects.toThrow('Failed to load INK2 inputs')
+  })
+})
+
+describe('1.16 gåva (1581): whole kronor up to the 800 000 kr ceiling', () => {
+  it('takes 0 to 800 000 and names the ceiling above it', async () => {
+    const { validateInk2Inputs } = await import('../inputs')
+    expect(validateInk2Inputs({ '1581': 0 })).toEqual([])
+    expect(validateInk2Inputs({ '1581': 800_000 })).toEqual([])
+    expect(validateInk2Inputs({ '1581': 800_001 })).toEqual([
+      { code: '1581', message: 'Underlaget för skattereduktion för gåva får uppgå till högst 800 000 kronor för ett kalenderår.' },
+    ])
+    expect(validateInk2Inputs({ '1581': -1 })[0]?.message).toContain('inte är negativt')
   })
 })

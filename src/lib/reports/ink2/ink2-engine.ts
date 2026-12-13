@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
+  loadAccumulatedTaxDeductions,
   loadBuildingTaxAdjustment,
   loadTaxAdjustmentSnapshot,
   MEMBERSHIP_FEE_ACCOUNT,
@@ -40,8 +41,10 @@ import { computeSarskildLoneskattUnderlag } from './sarskild-loneskatt-underlag'
 import { priorYearDeficit, priorYearDeficitWarning } from './prior-year-deficit'
 import { bolagsskattOn } from './corporate-tax'
 
-import { isEntityType, usesInk2 } from '@/lib/company/entity-type'
-import { loadArsredovisningUpplysningar } from './arsredovisning-upplysningar'
+import { isEntityType, keepsShareRegister, usesInk2 } from '@/lib/company/entity-type'
+import { arsredovisningUpplysningarFrom } from './arsredovisning-upplysningar'
+import { confirmedFigureWarnings, gavaOvrigUpplysningWarning, ink2ConfirmedFigures } from './confirmed-figures'
+import { loadInk2Inputs } from './inputs'
 import { companyIdentityFrom } from '@/lib/company/org-number'
 import { sruSubmitterAddressProblem } from '@/lib/reports/sru/submitter-address'
 import { ink2FieldTableWarning, resolveInk2FieldTable } from './field-table'
@@ -298,7 +301,7 @@ export async function generateINK2Declaration(
 
   // The balance sheet reads the closed books, the income statement the
   // pre-closing books. See the module docblock for why the two differ.
-  const [taxAdjustments, closedTrialBalance, preClosingTrialBalance, buildingTax, chartAccounts, upplysningar] =
+  const [taxAdjustments, closedTrialBalance, preClosingTrialBalance, buildingTax, chartAccounts, inputs, realProperty] =
     await Promise.all([
       loadTaxAdjustmentSnapshot(supabase, companyId, fiscalPeriodId, entityType),
       generateTrialBalance(supabase, companyId, fiscalPeriodId, { closingEntry: 'include' }),
@@ -315,8 +318,11 @@ export async function generateINK2Declaration(
           .order('account_number', { ascending: true })
           .range(from, to),
       ),
-      // INK2S 8040/8041 and 8044/8045 (SFL 31 kap. 9 §).
-      loadArsredovisningUpplysningar(supabase, companyId, fiscalPeriodId),
+      // What the company states that the books cannot show: the
+      // upplysningar (8040-8045) and the confirmed INK2S figures.
+      loadInk2Inputs(supabase, companyId, fiscalPeriodId),
+      // INK2S 4.17 and 4.18: the deductions on the register's tax plans.
+      loadAccumulatedTaxDeductions(supabase, companyId, period as FiscalPeriod),
     ])
 
   const balanceSheetBalances = toSignedBalances(closedTrialBalance.rows)
@@ -349,7 +355,21 @@ export async function generateINK2Declaration(
   )
 
   const warnings: string[] = []
+  const upplysningar = arsredovisningUpplysningarFrom(inputs)
   warnings.push(...upplysningar.warnings)
+  // Figures the user confirms (4.17, 4.18, 4.20, 4.21: proposed from the
+  // books) or enters (1.16 gåva, in the editions that have the field).
+  const confirmedFigures = ink2ConfirmedFigures({
+    incomeStatementRows: preClosingTrialBalance.rows,
+    balanceRows: closedTrialBalance.rows,
+    fieldValues: inputs.fieldValues,
+    hasShareholders: keepsShareRegister(entityType),
+    realProperty,
+    hasGavaField: resolveInk2FieldTable(period.period_end).table.byBlankett.INK2.has('1581'),
+  })
+  warnings.push(...confirmedFigureWarnings(confirmedFigures))
+  const gavaWarning = gavaOvrigUpplysningWarning(period.period_end)
+  if (gavaWarning) warnings.push(gavaWarning)
   // The warnings that also refuse the SRU file (see INK2Declaration.sruBlockers).
   const sruBlockers: string[] = []
 
@@ -735,6 +755,7 @@ export async function generateINK2Declaration(
       aretsResultat,
     },
     arsredovisningUpplysningar: upplysningar.upplysningar,
+    confirmedFigures,
     companyInfo: {
       companyName: settings?.company_name || 'Okänt företag',
       orgNumber,

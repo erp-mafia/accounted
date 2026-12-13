@@ -11,8 +11,10 @@ import type {
   ReconciliationMethod,
   InvoiceInboxItem,
   SupplierInvoice,
+  PendingOperation,
 } from '@/types'
 import type { ReopenedVatPeriod } from '@/lib/vat/filed-periods-reopened'
+import type { PendingOperationTaskState } from '@/lib/pending-operations/task-state'
 import type { QuestionCloseReason } from '@/lib/questions/types'
 
 /**
@@ -69,6 +71,36 @@ export interface DimensionValueEventPayload {
   previousName: string | null
   userId: string
   companyId: string
+}
+
+/**
+ * A proposal (a pending_operations row) as its events carry it: ids and state
+ * only. Its title, preview, params, result, reasons and the stager's label
+ * hold names, pay and other personal data and never travel on the bus:
+ * GET /pending-operations/{id} reads them with the caller's own key.
+ */
+export interface PendingOperationEventPayload {
+  operationId: string
+  operationType: string
+  status: PendingOperation['status']
+  /** The status in the task vocabulary (lib/pending-operations/task-state.ts). */
+  taskState: PendingOperationTaskState
+  riskLevel: PendingOperation['risk_level']
+  actorType: PendingOperation['actor_type']
+  /** Who staged it, null when the row names nobody. */
+  actorId: string | null
+  /** Whoever staged or decided it; for a proposal the system closed, the person it was staged under. */
+  userId: string
+  companyId: string
+}
+
+export interface PendingOperationCreatedPayload extends PendingOperationEventPayload {
+  createdAt: string
+}
+
+export interface PendingOperationResolvedPayload extends PendingOperationEventPayload {
+  resolvedAt: string
+  rejectionCategory: PendingOperation['rejection_category']
 }
 
 export type CoreEvent =
@@ -154,7 +186,10 @@ export type CoreEvent =
   // Emitted when a new or renewed connection supersedes an older row for the
   // same bank in the same company: the old row is parked as 'revoked' with
   // superseded_by pointing at the replacement, and its transactions are
-  // re-pointed. connectionId is the SUPERSEDED (old) row, mirroring .revoked.
+  // re-pointed. Also when a saved Open Payments connection reads every account
+  // of another one (lib/bank-feed/handover.ts): that row is removed instead,
+  // without superseded_by, and keeps its transactions.
+  // connectionId is the SUPERSEDED (old) row, mirroring .revoked.
   | { type: 'bank_connection.superseded'; payload: { connectionId: string; supersededById: string; bankName: string | null; userId: string; companyId: string } }
   // Emitted when the bank/provider redirects the OAuth callback back with an
   // error instead of an authorization code: denied consent, a bank-side
@@ -521,6 +556,17 @@ export type CoreEvent =
   | { type: 'company_question.closed'; payload: { questionId: string; status: 'closed'; closeReason: QuestionCloseReason; answeredVia: string | null; answeredAt: string | null; userId: string | null; companyId: string } }
   | { type: 'company_question.reopened'; payload: { questionId: string; status: 'open'; createdAt: string; userId: string | null; companyId: string } }
   | { type: 'company_question.prepared'; payload: { questionId: string; operationId: string; userId: string | null; companyId: string } }
+  // The proposal queue (lib/pending-operations/events.ts): a write that waits
+  // for a person was staged (created); it was approved and carried out
+  // (approved), closed without being carried out (rejected), or approved and
+  // did not go through (failed). One per transition; a proposal under way
+  // (committing) or released back to pending sends nothing. Public: listed in
+  // the webhook catalogue, so delivered to webhooks and persisted to
+  // event_log.
+  | { type: 'pending_operation.created'; payload: PendingOperationCreatedPayload }
+  | { type: 'pending_operation.approved'; payload: PendingOperationResolvedPayload }
+  | { type: 'pending_operation.rejected'; payload: PendingOperationResolvedPayload }
+  | { type: 'pending_operation.failed'; payload: PendingOperationResolvedPayload }
   // Agent self-reported feedback (gnubok_feedback tool). The product team
   // queries event_log for `agent.feedback` and routes to a backlog.
   | { type: 'agent.feedback'; payload: {

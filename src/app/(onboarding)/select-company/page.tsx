@@ -1,11 +1,12 @@
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
-import { createClient } from '@/lib/supabase/server'
+import { createClient, createServiceClient } from '@/lib/supabase/server'
 import {
   acceptPendingInviteByToken,
   hasPendingInviteForEmail,
 } from '@/lib/company/pending-invites'
 import { addableEngagements } from '@/lib/company-lookup/engagements'
+import { readOwnEngagements } from '@/lib/company-lookup/own-engagements'
 import BankIdCompanyPicker from '@/components/onboarding/BankIdCompanyPicker'
 
 export const dynamic = 'force-dynamic'
@@ -54,10 +55,8 @@ export default async function SelectCompanyPage({
     { data: memberships },
     // Greeting name.
     { data: profile },
-    // BankID enrichment (CompanyRoles from Bolagsverket via TIC). Stored
-    // user-keyed in `bankid_enrichment` because it lands before company
-    // selection, see fetchAndStoreEnrichment in the tic extension.
-    { data: enrichmentRow },
+    // BankID engagements (CompanyRoles from Bolagsverket via TIC).
+    engagements,
     // Pending invitation for this email with no cookie to accept it from:
     // rendered as a "check your invite email" hint in the picker.
     hasPendingInvite,
@@ -73,11 +72,7 @@ export default async function SelectCompanyPage({
       `)
       .eq('user_id', user.id),
     supabase.from('profiles').select('full_name').eq('id', user.id).single(),
-    supabase
-      .from('bankid_enrichment')
-      .select('company_roles, created_at, updated_at')
-      .eq('user_id', user.id)
-      .maybeSingle(),
+    readOwnEngagements(createServiceClient(), user.id),
     user.email ? hasPendingInviteForEmail(user.email) : Promise.resolve(false),
   ])
 
@@ -102,13 +97,12 @@ export default async function SelectCompanyPage({
   // register for good, so they are dropped on the company's status (crm#1034).
   // Other accounts can independently use the same organisation number.
   const candidates = addableEngagements(
-    enrichmentRow?.company_roles,
+    engagements.roles,
     memberCompanies.map((c) => c.org_number),
   )
 
-  const enrichmentTimestamp = enrichmentRow?.updated_at ?? enrichmentRow?.created_at ?? null
-  const enrichmentStale = enrichmentTimestamp
-    ? Date.now() - new Date(enrichmentTimestamp).getTime() > ENRICHMENT_TTL_DAYS * 24 * 60 * 60 * 1000
+  const enrichmentStale = engagements.readAt
+    ? Date.now() - new Date(engagements.readAt).getTime() > ENRICHMENT_TTL_DAYS * 24 * 60 * 60 * 1000
     : false
 
   // Nothing to choose from: "Lägg till företag" (?choose=1) and a user with

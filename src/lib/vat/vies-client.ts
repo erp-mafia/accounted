@@ -1,7 +1,7 @@
 import { createLogger } from '@/lib/logger'
 import { EU_COUNTRIES } from '@/lib/vat/eu-countries'
 // The national part per VIES prefix: one table with the readers of a seller's VAT number (crm#1411).
-import { VAT_FORMAT_PATTERNS } from '@/lib/invariants/vat-number'
+import { VAT_NUMBER_FORMATS } from '@/lib/invariants/vat-number'
 import type { VatValidationResult } from '@/types'
 
 const log = createLogger('vies-client')
@@ -42,7 +42,7 @@ export function parseVatNumber(raw: string): { viesPrefix: string; vatNumber: st
  * Validate the format of a VAT number against country-specific patterns.
  */
 export function validateVatFormat(viesPrefix: string, vatNumber: string): boolean {
-  const pattern = VAT_FORMAT_PATTERNS[viesPrefix]
+  const pattern = VAT_NUMBER_FORMATS[viesPrefix]?.pattern
   if (!pattern) return false
   return pattern.test(vatNumber)
 }

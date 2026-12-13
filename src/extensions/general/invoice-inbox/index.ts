@@ -63,6 +63,7 @@ import {
   verifyInboundWebhook,
   fetchReceivingEmail,
   fetchInboundAttachment,
+  inboundRecipients,
   extractSharedRecipientsForDomain,
   groupSharedRecipientsByInbox,
   resolveKindHintForTags,
@@ -99,7 +100,7 @@ import { CAPABILITY } from '@/lib/entitlements/keys'
 import { evaluateMappingRules } from '@/lib/bookkeeping/mapping-engine'
 import { resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { chunk } from '@/lib/utils'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { buildFallbackKonteringLines } from './lib/fallback-kontering'
 import { buildTransactionEntryLines } from '@/lib/bookkeeping/transaction-entries'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
@@ -128,6 +129,7 @@ import { carriedPersonFields, keepPersonChoices } from '@/lib/documents/person-c
 import { mirrorCorrectedReadingToDocument } from '@/lib/documents/reading-correction'
 import { resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-kind'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
+import { canRegisterOwnCredit } from '@/lib/invoices/supplier-credit-setoff/book'
 import { releasedEntries } from '@/lib/supplier-invoices/released-underlag'
 import { resolvePortal } from '@/lib/receipt-hunt/company-portals'
 import { readCompanyPortals } from '@/lib/receipt-hunt/company-portals-read'
@@ -608,18 +610,6 @@ export const invoiceInboxExtension: Extension = {
           created_at: string
         }
         const rows = ((data ?? []) as ItemRow[]).map(withDocumentHold)
-        const bookedState = await resolveInboxBookedState(ctx.supabase, ctx.companyId, rows)
-
-        // Match on arrival, for the whole list in a few reads (never one per
-        // item): the bank row each open item looks already paid by, checked
-        // again now, as the detail read below does. Read from the rows as
-        // stored, before the document's reading stands in.
-        let bankMatches = new Map<string, BankMatch>()
-        try {
-          bankMatches = await readInboxBankMatches(ctx.supabase, ctx.companyId, rows as unknown as BankMatchItemRow[])
-        } catch (err) {
-          extensionLog.warn('inbox list bank match read failed', { err: err instanceof Error ? err.message : String(err) })
-        }
 
         // Items filed before match on arrival existed (or whose bank rows
         // came before it) were never checked: the newest few are checked
@@ -636,14 +626,6 @@ export const invoiceInboxExtension: Extension = {
           }
         }
 
-        const items = rows.map((r) => ({
-          ...r,
-          matched_transaction_journal_entry_id: bookedState.get(r.id)?.journalEntryId ?? null,
-          underlag_status: bookedState.get(r.id)?.underlag ?? null,
-          bank_match: bankMatches.get(r.id) ?? null,
-          reading_retry: null as ReadingRetry | null,
-        }))
-
         // A receipt dropped into Dokument is routed here the moment the
         // classifier types it, before its reading has landed: the item was
         // created with none and stayed "Inte AI-tolkad" although the document
@@ -655,32 +637,52 @@ export const invoiceInboxExtension: Extension = {
         // (failed:provider_unavailable), reading_retry says whether the sweep
         // reads it again, so the Inkorg shows an outage as one instead of as
         // a document nobody read (2026-10-26).
-        const unread = items
+        const unread = rows
           .filter(
-            (i) =>
-              i.document_id &&
-              (i.extracted_data == null ||
-                (i.extraction_skipped !== true &&
-                  !i.created_supplier_invoice_id &&
-                  !i.created_journal_entry_id &&
-                  nothingRead(i.extracted_data as unknown as InkorgItem['extracted_data']))),
+            (r) =>
+              r.document_id &&
+              (r.extracted_data == null ||
+                (r.extraction_skipped !== true &&
+                  !r.created_supplier_invoice_id &&
+                  !r.created_journal_entry_id &&
+                  nothingRead(r.extracted_data as unknown as InkorgItem['extracted_data']))),
           )
-          .map((i) => i.document_id as string)
-        if (unread.length > 0) {
+          .map((r) => r.document_id as string)
+
+        // The reads that need only the rows as stored, at once.
+        const [bookedState, bankMatches, documents] = await Promise.all([
+          resolveInboxBookedState(ctx.supabase, ctx.companyId, rows),
+          // Match on arrival, for the whole list in a few reads (never one per
+          // item): the bank row each open item looks already paid by, checked
+          // again now, as the detail read below does. Read from the rows as
+          // stored, before the document's reading stands in.
+          readInboxBankMatches(ctx.supabase, ctx.companyId, rows as unknown as BankMatchItemRow[]).catch((err) => {
+            extensionLog.warn('inbox list bank match read failed', { err: err instanceof Error ? err.message : String(err) })
+            return new Map<string, BankMatch>()
+          }),
           // In slices: the list is no longer capped, so the id list is not either.
-          const docs: Array<{ id: string; extracted_data: Record<string, unknown> | null; extraction_model: string | null }> = []
-          for (const ids of chunk(unread, 200)) {
-            const { data: part, error: docsError } = await ctx.supabase.from('document_attachments').select('id, extracted_data, extraction_model').in('id', ids)
-            if (docsError) {
-              ctx.log.error('inbox document readings read failed', toError(docsError))
-              return NextResponse.json({ error: docsError.message }, { status: 500 })
-            }
-            docs.push(...((part ?? []) as typeof docs))
-          }
+          readInSlices<{ id: string; extracted_data: Record<string, unknown> | null; extraction_model: string | null }>(unread, (ids) =>
+            ctx.supabase.from('document_attachments').select('id, extracted_data, extraction_model').in('id', ids),
+          ),
+        ])
+        if (documents.error) {
+          ctx.log.error('inbox document readings read failed', toError(documents.error))
+          return NextResponse.json({ error: documents.error.message }, { status: 500 })
+        }
+
+        const items = rows.map((r) => ({
+          ...r,
+          matched_transaction_journal_entry_id: bookedState.get(r.id)?.journalEntryId ?? null,
+          underlag_status: bookedState.get(r.id)?.underlag ?? null,
+          bank_match: bankMatches.get(r.id) ?? null,
+          reading_retry: null as ReadingRetry | null,
+        }))
+
+        if (unread.length > 0) {
           const readingOf = new Map(
-            docs.filter((d) => d.extracted_data).map((d) => [d.id, d.extracted_data]),
+            documents.data.filter((d) => d.extracted_data).map((d) => [d.id, d.extracted_data]),
           )
-          const stampOf = new Map(docs.map((d) => [d.id, d.extraction_model]))
+          const stampOf = new Map(documents.data.map((d) => [d.id, d.extraction_model]))
           const now = Date.now()
           for (const item of items) {
             if (!item.document_id) continue
@@ -692,44 +694,40 @@ export const invoiceInboxExtension: Extension = {
           }
         }
 
-        // The vendor's own icon, when the logo cron stored one (lib/vendor-logos): resolved from
-        // the supplier as read and the sender, served from our bucket. No icon is no logo_url.
-        const logos = await vendorLogoUrls(
-          items.map((i) => {
-            const supplier = (i.extracted_data as { supplier?: { name?: unknown } } | null)?.supplier?.name
-            const row = i as { email_from?: string | null; email_subject?: string | null }
-            return {
-              key: i.id,
-              name: (typeof supplier === 'string' && supplier.trim()) || row.email_subject || null,
-              emails: [row.email_from],
-            }
+        // The reads that need the documents' readings standing in, at once.
+        const [logos, pairings, knownCards] = await Promise.all([
+          // The vendor's own icon, when the logo cron stored one (lib/vendor-logos): resolved from
+          // the supplier as read and the sender, served from our bucket. No icon is no logo_url.
+          vendorLogoUrls(
+            items.map((i) => {
+              const supplier = (i.extracted_data as { supplier?: { name?: unknown } } | null)?.supplier?.name
+              const row = i as { email_from?: string | null; email_subject?: string | null }
+              return {
+                key: i.id,
+                name: (typeof supplier === 'string' && supplier.trim()) || row.email_subject || null,
+                emails: [row.email_from],
+              }
+            }),
+          ),
+          // An invoice and its receipt from the same arrival are one purchase
+          // (lib/inkorg/pairs.ts): each row says which one it came with. An
+          // invoice registered and still unpaid keeps its receipt with it, and
+          // an open half whose other half is booked already is that booking's
+          // companion, with its verifikat (lib/operations/inbox-pairings.ts).
+          // A pairing that cannot be read is none: the rows stand alone.
+          readInboxPairings(ctx.supabase, ctx.companyId, items as unknown as ListedItem[]).catch((err) => {
+            extensionLog.warn('inbox list pairing read failed', { err: err instanceof Error ? err.message : String(err) })
+            return new Map<string, InboxPairing>()
           }),
-        )
-
-        // An invoice and its receipt from the same arrival are one purchase
-        // (lib/inkorg/pairs.ts): each row says which one it came with, read
-        // after the documents' readings stand in. An invoice registered and
-        // still unpaid keeps its receipt with it, and an open half whose
-        // other half is booked already is that booking's companion, with its
-        // verifikat (lib/operations/inbox-pairings.ts). A pairing that cannot
-        // be read is none: the rows stand alone.
-        let pairings = new Map<string, InboxPairing>()
-        try {
-          pairings = await readInboxPairings(ctx.supabase, ctx.companyId, items as unknown as ListedItem[])
-        } catch (err) {
-          extensionLog.warn('inbox list pairing read failed', { err: err instanceof Error ? err.message : String(err) })
-        }
-
-        // A card number read off a receipt is a reading, not a fact (crm#1534):
-        // each row says whether it is one of the company's own cards, after
-        // the documents' readings stand in. A check that cannot be read is
-        // none known: the number shows as read.
-        let knownCards = new Set<string>()
-        try {
-          knownCards = await readKnownCards(ctx.supabase, ctx.companyId, items.map((i) => readCardOf(i.extracted_data)))
-        } catch (err) {
-          extensionLog.warn('inbox list known cards read failed', { err: err instanceof Error ? err.message : String(err) })
-        }
+          // A card number read off a receipt is a reading, not a fact
+          // (crm#1534): each row says whether it is one of the company's own
+          // cards. A check that cannot be read is none known: the number shows
+          // as read.
+          readKnownCards(ctx.supabase, ctx.companyId, items.map((i) => readCardOf(i.extracted_data))).catch((err) => {
+            extensionLog.warn('inbox list known cards read failed', { err: err instanceof Error ? err.message : String(err) })
+            return new Set<string>()
+          }),
+        ])
 
         // A multi-page paper invoice photographed a page at a time is one
         // item per page: each open row names the others read as the same
@@ -805,7 +803,8 @@ export const invoiceInboxExtension: Extension = {
           return NextResponse.json({ data: { is_credit_note: false, credit_target: null } })
         }
         const creditTarget = await resolveInboxCreditTarget(ctx.supabase, ctx.companyId, row)
-        return NextResponse.json({ data: { is_credit_note: true, credit_target: creditTarget } })
+        const registersOwn = await canRegisterOwnCredit(ctx.supabase, ctx.companyId, row.extracted_data)
+        return NextResponse.json({ data: { is_credit_note: true, credit_target: creditTarget, registers_own: registersOwn } })
       },
     },
 
@@ -1458,7 +1457,7 @@ export const invoiceInboxExtension: Extension = {
         let sharedInboxStatus: string | null = null
         let localPart: string | null = null
 
-        const sharedRecipients = extractSharedRecipientsForDomain(to, domain)
+        const sharedRecipients = extractSharedRecipientsForDomain(inboundRecipients(event.data), domain)
         for (const group of groupSharedRecipientsByInbox(sharedRecipients)) {
           localPart ??= group.localPart
           const { data: inbox } = await serviceSupabase
@@ -1507,7 +1506,15 @@ export const invoiceInboxExtension: Extension = {
           if (sharedInboxStatus && sharedInboxStatus !== 'active') {
             return NextResponse.json({ error: 'Address no longer active' }, { status: 410 })
           }
-          console.warn('[invoice-inbox/inbound] No recipient matched', { to, domain })
+          // Counts for the other fields: enough to tell a mail that named no
+          // inbox from one whose delivery address Resend did not list.
+          console.warn('[invoice-inbox/inbound] No recipient matched', {
+            to,
+            domain,
+            cc: event.data.cc?.length ?? 0,
+            bcc: event.data.bcc?.length ?? 0,
+            receivedFor: event.data.received_for?.length ?? 0,
+          })
           return NextResponse.json(
             { error: localPart ? 'Address not found' : 'No matching recipient' },
             { status: 404 }
@@ -2411,9 +2418,12 @@ export const invoiceInboxExtension: Extension = {
         if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
 
         let body: ReturnType<typeof CreateSupplierInvoiceSchema.parse>
+        let ownCredit: boolean
         try {
           const json = await request.json()
           body = CreateSupplierInvoiceSchema.parse(json)
+          // The editor's own flag: no field of a supplier invoice, so it is not in the shared schema.
+          ownCredit = z.object({ own_credit: z.boolean().optional() }).parse(json).own_credit === true
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Invalid request body'
           return NextResponse.json({ error: message }, { status: 400 })
@@ -2421,6 +2431,7 @@ export const invoiceInboxExtension: Extension = {
 
         const outcome = await convertInboxItemToSupplierInvoice(operationContext(ctx), id, body, {
           emit: (event) => ctx.emit(event),
+          ownCredit,
         })
         if (!outcome.ok) return sessionFailureResponse(outcome, extensionLog, ctx.requestId ?? '')
         if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })

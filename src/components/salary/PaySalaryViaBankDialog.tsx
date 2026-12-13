@@ -18,6 +18,8 @@ import {
   prepareSalaryBankPayment,
   previewSalaryBankPayment,
   remainingBankPayments,
+  ownerMustSignFor,
+  signerKnownFor,
   type PaymentOrder,
   type SalaryBankPaymentPreview,
 } from '@/components/payments/payments-client'
@@ -224,7 +226,8 @@ export default function PaySalaryViaBankDialog({ open, onOpenChange, salaryRunId
         orders.length > 0 && (
           <BankIdSigningFlow
             orders={orders.map((o) => ({ id: o.id, payee_name: o.payee_name, amount: Number(o.amount), currency: o.currency }))}
-            signerKnown={availability.signer_known}
+            signerKnown={signerKnownFor(availability, accountId)}
+            ownerMustSign={ownerMustSignFor(availability, accountId)}
             bankName={account?.bank_name ?? null}
             closeButton={closeButton}
             onStageChange={setSigningStage}

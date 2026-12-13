@@ -9,7 +9,7 @@ import { createTableMockSupabase } from '@/tests/helpers'
 
 vi.mock('@/lib/email/brand-sender', () => ({ getBaseUrlForCompany: vi.fn(async () => 'https://app.example.se') }))
 
-import { bankIdApprovalLinks, ensureBankIdLink, resolveBankIdLink, servesBankIdLink, type BankIdLinkRow } from '../links'
+import { bankIdApprovalLinks, bankIdLinkStagingTool, ensureBankIdLink, resolveBankIdLink, servesBankIdLink, type BankIdLinkRow } from '../links'
 import { bankIdLinkExpiry, bankIdLinkToken, bankIdLinkUrl, readBankIdLinkToken } from '../token'
 
 const COMPANY_ID = '11111111-1111-4111-8111-111111111111'
@@ -85,9 +85,18 @@ describe('the token', () => {
 })
 
 describe('servesBankIdLink', () => {
-  it('serves a supplier\'s new bank details only', () => {
+  it('serves a supplier\'s new bank details and payments to an account nobody confirmed, nothing else', () => {
     expect(servesBankIdLink('confirm_supplier_payee')).toBe(true)
-    for (const type of ['create_voucher', 'create_grant', 'open_collection_case', '', null, undefined]) expect(servesBankIdLink(type)).toBe(false)
+    expect(servesBankIdLink('approve_payment_orders_new_payee')).toBe(true)
+    for (const type of ['create_voucher', 'create_grant', 'open_collection_case', 'approve_payment_orders', 'sign_payment_orders', '', null, undefined]) {
+      expect(servesBankIdLink(type)).toBe(false)
+    }
+  })
+
+  it('names the tool that stages each type it serves, whose scope decides which keys are handed the link', () => {
+    expect(bankIdLinkStagingTool('confirm_supplier_payee')).toBe('gnubok_confirm_supplier_payee')
+    expect(bankIdLinkStagingTool('approve_payment_orders_new_payee')).toBe('gnubok_request_payment_approval')
+    for (const type of ['approve_payment_orders', 'create_voucher', '', null, undefined]) expect(bankIdLinkStagingTool(type)).toBeNull()
   })
 })
 

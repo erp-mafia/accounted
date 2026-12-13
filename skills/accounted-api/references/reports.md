@@ -2759,7 +2759,7 @@ Response `200` (`application/zip`).
 **INK3 underlag (ideell förening): INK3R, INK3S and INK3SUF values per ruta for a räkenskapsår.**
 `scope:reports:read · risk:low · idempotent`
 
-The figures an ideell förening types into Skatteverket's e-tjänst Inkomstdeklaration 2, 3 och 4, by field code: INK3R (balance sheet from the closed books; income statement in two columns, enligt redovisningen from the books before the resultatavslut and som ska tas upp/dras av from the company's per-account treatment), INK3S (7.1/7.2, 7.5a and 7.9/7.10 computed, the rest entered) and INK3SUF (entered; part of filing only when the company states the förening is allmännyttig). Overrides the company saved replace the computed figure. filing holds every field with a value. Field codes from the Skatteverket edition that covers the räkenskapsår's beskattningsperiod: 2025P4 (2025P4 to 2026P3) or 2026P4 (2026P4 to 2027P3); fieldTable names it. Read-only: nothing is filed and no SRU file exists. Only a person registered with Skatteverket or Bolagsverket as ensam firmatecknare can sign directly in the e-tjänst; a deklarationsombud passes the return on to Mina sidor, where the ombud or an ensam firmatecknare signs it, and a return with a särskild uppgift (INK3SUF) only an ensam firmatecknare may sign; on paper (SKV 2003) a behörig firmatecknare signs the first page.
+The figures an ideell förening types into Skatteverket's e-tjänst Inkomstdeklaration 2, 3 och 4, by field code: INK3R (balance sheet from the closed books; income statement in two columns, enligt redovisningen from the books before the resultatavslut and som ska tas upp/dras av from the company's per-account treatment), INK3S (7.1/7.2, 7.5a and 7.9/7.10 computed, the rest entered) and INK3SUF (4.1, 4.2 and 4.5 from the exempt accounts of INK3R 6.1, 6.3 and 6.4, the rest entered; filed only when the company states the förening is allmännyttig). blanketter names the bilagor to file: an allmännyttig förening with only tax-exempt activity files the first page and INK3SUF alone, so INK3R and INK3S are left out of filing. firstPage is the first page every förening signs: 1.1/1.2 from INK3S 7.9/7.10, 1.3/1.4 (särskild löneskatt på pensionskostnader) from accounts 7410-7419 unless the company entered its own figure, 1.7-1.14 (fastighetsavgift, fastighetsskatt) and 1.15 (gåva; förnybar el in kWh in the 2025P4 edition) as entered. Overrides the company saved replace the computed figure. filing holds every field with a value. Field codes from the Skatteverket edition that covers the räkenskapsår's beskattningsperiod: 2025P4 (2025P4 to 2026P3) or 2026P4 (2026P4 to 2027P3); fieldTable names it. Read-only: nothing is filed and no SRU file exists. Only a person registered with Skatteverket or Bolagsverket as ensam firmatecknare can sign directly in the e-tjänst; a deklarationsombud passes the return on to Mina sidor, where the ombud or an ensam firmatecknare signs it, and a return with a särskild uppgift (INK3SUF) only an ensam firmatecknare may sign; on paper (SKV 2003) a behörig firmatecknare signs the first page.
 
 **Use when:** Preparing or checking an ideell förening's INK3 after bokslut, or answering what goes in a ruta.
 **Do not use for:** Aktiebolag or ekonomisk förening (GET /reports/ink2), enskild firma (GET /reports/ne-bilaga), deciding whether the förening is allmännyttig (the company states it), or submitting anything to Skatteverket.
@@ -2769,6 +2769,7 @@ The figures an ideell förening types into Skatteverket's e-tjänst Inkomstdekla
 - Only räkenskapsår in a covered beskattningsperiod (2025P4 to 2027P3: ending 2025-09-01 to 2027-08-31); others answer 422 TAX_DECL_INK3_PERIOD_NOT_SUPPORTED.
 - A field with needsInput true has no final figure yet: a shared or unclassified account feeds it. The treatments and overrides are set in the app, not over v1 or MCP.
 - allmannyttig null means the company has not stated it; INK3SUF is left out of filing until it says yes.
+- complete stays false for an allmännyttig förening until INK3SUF names at least one ändamål enligt stadgarna.
 - Amounts are whole kronor with öre dropped.
 
 | Parameter | In | Type | Required | Notes |
@@ -2786,8 +2787,10 @@ Response `200`:
     companyInfo: { companyName: string, orgNumber: string | null },
     allmannyttig: boolean | null,
     sufApplicable: boolean,
+    blanketter: ("INK3R" | "INK3S" | "INK3SUF")[],
     fields: { code: string, blankett: "INK3R" | "INK3S" | "INK3SUF", ruta: string | null, label: string, column: "bokforing" | "skattepliktig" | null, sign: "+" | "-" | "*" | null, datatyp: string, value: number | boolean | string | null, computed: number | null, source: "books" | "computed" | "input" | "override", overridable: boolean, needsInput: boolean, needsInputReason: "shared_account" | "unclassified_account" | "not_computable" | null, accounts: { accountNumber: string, accountName: string, amount: number, treatment: "exempt" | "taxable" | "shared" | null }[] }[],
     filing: Record<string, number | string>,
+    firstPage: { ruta: string, group: "inkomstskatt" | "sarskild_loneskatt" | "fastighetsavgift" | "fastighetsskatt" | "skattereduktion", label: string, unit: "kr" | "kWh", value: number | null, computed: number | null, source: "books" | "computed" | "input" | "override", overridable: boolean }[],
     accounts: { accountNumber: string, accountName: string, ruta: string, amount: number, treatment: "exempt" | "taxable" | "shared" | null }[],
     totals: { totalAssets: number, totalEquityLiabilities: number, bookkeepingResult: number, taxableResult: number, taxableSurplus: number },
     complete: boolean,
@@ -2819,7 +2822,13 @@ Example response `200`:
     "beskattningsperiod": "2026P4",
     "allmannyttig": true,
     "sufApplicable": true,
+    "blanketter": [
+      "INK3R",
+      "INK3S",
+      "INK3SUF"
+    ],
     "filing": {
+      "8640": 42000,
       "8650": 42000,
       "8653": 120000,
       "8663": 18000,
@@ -3226,14 +3235,14 @@ Example response `200`:
 **NE-bilaga SRU files (INFO.SRU + BLANKETTER.SRU) as a zip, for import in Skatteverket's e-tjänst Inkomstdeklaration 1.**
 `scope:reports:read · risk:low · idempotent`
 
-The enskild firma's NE-bilaga as SRU files, ISO 8859-1 encoded and zipped, byte-identical to the dashboard download. BLANKETTER.SRU holds one NE blankettblock: the räkenskapsår (7011/7012), the balansräkning B1-B16, the räkenskapsschema R1-R11 and, of sida 2, R12 (the booked result) with R13 and R14 (the tax adjustments the books give). It is not the whole NE: the rest of sida 2 (R15-R48: räntefördelning, periodiseringsfond, expansionsfond, egenavgifter and the result R47/R48 that goes to Inkomstdeklaration 1) and the uppgifter on sida 1 the file leaves out (passiv näringsverksamhet, förenklat årsbokslut, uppdragstagare) are the owner's to complete. The owner imports blanketter.sru in Skatteverket's e-tjänst Inkomstdeklaration 1 (Bilagor, Importera vid Enskild näringsverksamhet (NE)), completes the NE there (the sida 2 figures: MCP accounted_preview_ef_declaration) and signs Inkomstdeklaration 1, which counts as filed once signed. The figures are those of GET /reports/ne-bilaga for the same period. The file carries the owner's full personnummer (the identifier Skatteverket files it under). Nothing is sent to Skatteverket from here.
+The enskild firma's NE-bilaga as SRU files, ISO 8859-1 encoded and zipped, byte-identical to the dashboard download. BLANKETTER.SRU holds one NE blankettblock: the räkenskapsår (7011/7012), the balansräkning B1-B16, the räkenskapsschema R1-R11 and, of sida 2, R12 (the booked result) with R13 and R14 (the tax adjustments the books give), and the figures after R29 (R30-R43: räntefördelning, periodiseringsfond, expansionsfond, pension savings, egenavgifter) that the owner confirmed in the dashboard's year-end step and that still equal what the books and the owner's inputs give; a confirmed figure that moved since is left out and named in the warnings of GET /reports/ne-bilaga. It is not the whole NE: the rest of sida 2 (R15-R28, and R44-R48 with the result R47/R48 that goes to Inkomstdeklaration 1) and the sida 1 uppgifter the owner has not answered in the year-end step (verksamhetens art 7020, vanligt årsbokslut 7023, uppdragstagare 8046/8047; passiv 7021 follows the egenavgift category) or the file never fills in (7024, 7025) are the owner's to complete. The owner imports blanketter.sru in Skatteverket's e-tjänst Inkomstdeklaration 1 (Bilagor, Importera vid Enskild näringsverksamhet (NE)), completes the NE there (the sida 2 figures: MCP accounted_preview_ef_declaration) and signs Inkomstdeklaration 1, which counts as filed once signed. The figures are those of GET /reports/ne-bilaga for the same period. The file carries the owner's full personnummer (the identifier Skatteverket files it under). Nothing is sent to Skatteverket from here.
 
 **Use when:** The NE figures are reviewed and the owner is to import blanketter.sru in Skatteverket's e-tjänst Inkomstdeklaration 1.
 **Do not use for:** Reading the figures (GET /reports/ne-bilaga), an aktiebolag (GET /reports/ink2/sru), or Skatteverket's e-tjänst Filöverföring (see pitfalls).
 
 **Pitfalls:**
 - The zip and its file name contain the owner's personnummer: store and forward it as personal data.
-- Do not send these files through Skatteverket's e-tjänst Filöverföring: a filöverförd bilaga counts as filed even before Inkomstdeklaration 1 is signed, and this blankettblock stops at R14, so the NE on file would lack the result that goes to Inkomstdeklaration 1. A correction must then be a complete blankettblock; single field codes are not accepted.
+- Do not send these files through Skatteverket's e-tjänst Filöverföring: a filöverförd bilaga counts as filed even before Inkomstdeklaration 1 is signed, and this blankettblock lacks R15-R28 and R44-R48, so the NE on file would lack the result that goes to Inkomstdeklaration 1. A correction must then be a complete blankettblock; single field codes are not accepted.
 - Unzip and import BLANKETTER.SRU alone (Skatteverket's steps call it blanketter.sru); do not re-encode it to UTF-8. INFO.SRU is the envelope Filöverföring asks for; it is left out of the zip when the company details lack a postnummer or postort it can carry.
 - Only for enskild firma: another legal form answers 400 TAX_DECL_NE_WRONG_LEGAL_FORM.
 - A declaration with sruBlockers (an account without a ruta, R11 not the booked result, a booked periodiseringsfond or skatt) answers 422 TAX_DECL_NE_SRU_BLOCKED with the reason in details.reason: correct the books, do not retry.
@@ -3353,7 +3362,7 @@ The EU sales list for a month or quarter in the file format Skatteverket's e-tj�
 **Do not use for:** Reading the rows and warnings (GET /reports/periodisk-sammanstallning).
 
 **Pitfalls:**
-- Blocking warnings answer 400 PS_REPORT_CSV_BLOCKED_BY_ERRORS: fix them (read the JSON) first.
+- Blocking warnings answer 400 PS_REPORT_CSV_BLOCKED_BY_ERRORS, each one in details.errors as the JSON report lists it: fix them first.
 - A missing tax contact (name and phone on the company settings; the email is optional) answers 400 PS_REPORT_MISSING_FILER_INFO.
 - A contact name over 35 characters, or a phone with anything but digits, hyphens and a leading plus sign or over 17 characters (spaces are left out), answers 400 PS_REPORT_INVALID_FILER_INFO: Skatteverket refuses such a file.
 - No momsregistreringsnummer (company_settings.vat_number, else the organisationsnummer and 01) answers 400 PS_REPORT_MISSING_VAT_NUMBER.
@@ -3435,14 +3444,16 @@ Example response `200`:
 **SIE4 export (.se file) for a fiscal period.**
 `scope:reports:read · risk:low · idempotent`
 
-Returns the period's SIE4 export as text/plain UTF-8. Includes #FNAMN / #ORGNR header, #KONTO chart, #IB/#UB opening + closing balances, #RES result-account totals, and every #VER + #TRANS verifikation in the period. The byte stream matches what the dashboard's `/api/reports/sie-export` produces.
+Returns the period's SIE4 export as text/plain UTF-8. Includes #FNAMN / #ORGNR header, #KONTO chart, #IB/#UB opening + closing balances, #RES result-account totals, and every #VER + #TRANS verifikation in the period. The byte stream matches what the dashboard's `/api/reports/sie-export` produces. With `from_date`, `to_date` or `voucher_series` the answer is a transaction file instead (SIE type 4I, `.si`): the header, the chart and only the #VER + #TRANS that match, without #IB/#UB/#RES, for another bookkeeping system to add to a ledger of its own.
 
-**Use when:** Year-end accountant handoff, migration to another bookkeeping system, audit archival, BFL 7 kap räkenskapsinformation backup.
+**Use when:** Year-end accountant handoff, migration to another bookkeeping system, audit archival, BFL 7 kap räkenskapsinformation backup. With dates or series: handing one month at a time to an accountant who keeps the main books in another system.
 **Do not use for:** JSON drilldown of period entries (use /reports/journal-register). Full archive including documents (use /reports/full-archive: not yet on v1).
 
 **Pitfalls:**
 - `period_id` is required.
-- The response is text/plain with Content-Disposition: attachment: clients should treat as a binary download. Filename uses the pattern `export_{period_id}.se`.
+- The response is text/plain with Content-Disposition: attachment: clients should treat as a binary download. Filename uses the pattern `export_{period_id}.se`, or `export_{from_date}_{to_date}_{series}.si` for a selection.
+- A selection is read by verifikationsdatum (#VER date). A verifikat booked with a date inside a window already handed over is in no file, and one whose date is changed from one window to another is in both: before exporting a month, lock the books through its last day with PATCH /settings/bookkeeping-lock (locking the fiscal period would lock the whole year). A window without verifikat, or a series the year does not use, answers a file without #VER.
+- The opening balance is not a #VER, in a selection either: the receiving ledger carries its own. One that was later replaced is there with its storno, which cancels it out.
 - The compulsory #FORMAT PC8 tag is always present, but default byte encoding is UTF-8 (the de-facto cloud convention; importers detect encoding from the bytes). Pass `encoding=cp437` for actual CP437 bytes, required by some legacy desktop bookkeeping software.
 - Only `posted` entries are exported; drafts and reversed entries' originals are included but marked accordingly.
 
@@ -3450,6 +3461,9 @@ Returns the period's SIE4 export as text/plain UTF-8. Includes #FNAMN / #ORGNR h
 |---|---|---|---|---|
 | `companyId` | path | `string` | yes |  |
 | `period_id` | query | `string` | yes | Fiscal period id (from GET /fiscal-periods). Required. |
+| `from_date` | query | `string` | no | YYYY-MM-DD, inside the fiscal period. Omit with to_date for the whole period. |
+| `to_date` | query | `string` | no | YYYY-MM-DD, inside the fiscal period and not before from_date. |
+| `voucher_series` | query | `string` | no | One verifikationsserie or several, separated by commas, e.g. B or B,C. Default: every series. |
 | `exclude_closing` | query | `string` | no | true leaves the year-end closing verifikat (source_type year_end) out of the #VER records, for importing into a system that books its own closing. Default: included. Archive the default, complete export. |
 | `encoding` | query | `string` | no | cp437 returns CP437 bytes for legacy desktop importers. Default: UTF-8. |
 

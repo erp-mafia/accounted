@@ -500,16 +500,33 @@ export async function bulkBookTransactions(
   // Hard blocks (accounted#130 step 2): linking rows to a posted verifikat
   // books them on its lines. A key, an agent or cron may not book a row a
   // booking review rule matches that way; a person linking in the app has
-  // the verifikat in front of them.
+  // the verifikat in front of them. The verifikat is read through the
+  // company, its lines with it: another company's is not found (the dry
+  // run's answer) and no rule runs on its lines. The v1 and MCP doors read
+  // as the service role, which RLS does not narrow.
   const linkActor = getActor()
   if (body.existing_journal_entry_id && !newEntryPayload && linkActor && !isPersonReview(linkActor)) {
     const blockRules = await loadActiveBookingReviewRules(supabase, companyId)
     if (blockRules.length > 0) {
-      const { data: entryLines } = await supabase
-        .from('journal_entry_lines')
-        .select('account_number, debit_amount, credit_amount')
-        .eq('journal_entry_id', body.existing_journal_entry_id)
-      const lines = Array.isArray(entryLines) ? (entryLines as Array<{ account_number: string; debit_amount: number; credit_amount: number }>) : []
+      const { data: je, error: jeError } = await supabase
+        .from('journal_entries')
+        .select('id, journal_entry_lines(account_number, debit_amount, credit_amount)')
+        .eq('id', body.existing_journal_entry_id)
+        .eq('company_id', companyId)
+        .maybeSingle()
+      if (jeError) {
+        // A failed read, before anything is booked or linked. The dry run
+        // answers it as its own read of the verifikat does; at approval the
+        // proposal goes back to pending, and the same approval can be given
+        // again.
+        if (options.dryRun) return { ok: false, code: 'UNKNOWN_ERROR', error: jeError }
+        opLog.error('bulk link: the verifikat could not be read for the booking review rules', jeError)
+        return { ok: false, code: 'UNKNOWN_ERROR', returnToPending: true }
+      }
+      if (!je) return { ok: false, code: 'BULK_BOOK_VOUCHER_NOT_FOUND' }
+      const lines =
+        (je as { journal_entry_lines?: Array<{ account_number: string; debit_amount: number; credit_amount: number }> | null })
+          .journal_entry_lines ?? []
       const blocked: string[] = []
       for (const tx of txTyped) {
         if ((await matchBookingOfRows(supabase, companyId, [tx], lines, blockRules)).length > 0) blocked.push(tx.id)

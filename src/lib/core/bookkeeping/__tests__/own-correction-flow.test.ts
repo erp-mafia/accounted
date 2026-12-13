@@ -2,10 +2,11 @@
  * A rättelse of a verifikat a register names goes through the register's own
  * flow while that flow can act: the year's opening balance (Korrigera
  * ingående balanser), a booked salary run's verifikat (Korrigera
- * lönekörning) and a planenlig avskrivning (Återför, then the register books
- * the year again). Moved out of a locked year, and in every state the flow
- * itself refuses, the generic rättelse stays allowed. Every other verifikat
- * passes with no read.
+ * lönekörning), a planenlig avskrivning (Återför, then the register books
+ * the year again) and the verifikat a booked K3 transition was posted with
+ * (Återför, then the transition is booked again under Bokslut). Moved out of
+ * a locked year, and in every state the flow itself refuses, the generic
+ * rättelse stays allowed. Every other verifikat passes with no read.
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -14,13 +15,19 @@ import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers
 import {
   BookkeepingDatabaseError,
   DepreciationCorrectionOwnFlowError,
+  K3TransitionCorrectionOwnFlowError,
   OpeningBalanceCorrectionOwnFlowError,
   SalaryRunCorrectionOwnFlowError,
 } from '@/lib/bookkeeping/errors'
 import { classifyError } from '@/lib/errors/get-structured-error'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
-import { assertNoOwnCorrectionFlow, SALARY_RUN_OWN_FLOW_HINT, salaryRunOwnFlowRefusal } from '../own-correction-flow'
+import {
+  assertNoOwnCorrectionFlow,
+  refuseK3TransitionCorrection,
+  SALARY_RUN_OWN_FLOW_HINT,
+  salaryRunOwnFlowRefusal,
+} from '../own-correction-flow'
 
 const COMPANY = 'company-1'
 const OPEN = { moved: false }
@@ -304,15 +311,92 @@ describe('a planenlig avskrivning in the asset register', () => {
   })
 })
 
+// The verifikat a booked transition to K3 was posted with
+// (k3_transitions.journal_entry_id). Not moved, a rättelse's storno reverses
+// it, which opens the transition again, and its corrected verifikat books the
+// adjustment as an ordinary verifikat: booked again under Bokslut, the
+// transition would stand twice. Moved past a lock, nothing is written to it
+// and the transition stays booked on it.
+describe('the verifikat a booked K3 transition was posted with', () => {
+  const transitionVoucher = { id: 'je-k3', entry_date: '2026-01-01', source_type: 'system', source_id: null }
+  const TRANSITION = { id: 'k3t-1', company_id: COMPANY, fiscal_period_id: 'fp-2026', journal_entry_id: 'je-k3' }
+
+  it('is refused in an open year, naming the verifikat, with one read of the transition', async () => {
+    const { supabase, tables } = createRowsMockSupabase({ k3_transitions: [{ ...TRANSITION }] })
+    const refusal = assertNoOwnCorrectionFlow(supabase as never, COMPANY, transitionVoucher, OPEN)
+    await expect(refusal).rejects.toBeInstanceOf(K3TransitionCorrectionOwnFlowError)
+    await expect(refusal).rejects.toMatchObject({ code: 'K3_TRANSITION_CORRECTION_OWN_FLOW', journalEntryId: 'je-k3' })
+    expect(tables()).toEqual(['k3_transitions'])
+  })
+
+  it('is allowed when the correction is moved out of a locked year: the transition stays booked on it', async () => {
+    const { supabase, tables } = createRowsMockSupabase({ k3_transitions: [{ ...TRANSITION }] })
+    await expect(assertNoOwnCorrectionFlow(supabase as never, COMPANY, transitionVoucher, MOVED)).resolves.toBeUndefined()
+    expect(tables()).toEqual([])
+  })
+
+  it('is allowed for a system verifikat the transition does not name, or with no transition at all', async () => {
+    const other = createRowsMockSupabase({ k3_transitions: [{ ...TRANSITION, journal_entry_id: 'je-new' }] })
+    await expect(assertNoOwnCorrectionFlow(other.supabase as never, COMPANY, transitionVoucher, OPEN)).resolves.toBeUndefined()
+    const none = createRowsMockSupabase({ k3_transitions: [] })
+    await expect(assertNoOwnCorrectionFlow(none.supabase as never, COMPANY, transitionVoucher, OPEN)).resolves.toBeUndefined()
+  })
+
+  it('reads company-scoped, by the verifikat', async () => {
+    const { supabase, findCalls } = createRowsMockSupabase({ k3_transitions: [] })
+    await assertNoOwnCorrectionFlow(supabase as never, COMPANY, transitionVoucher, OPEN)
+    expect(findCalls('k3_transitions', 'eq')).toEqual([
+      ['company_id', COMPANY],
+      ['journal_entry_id', 'je-k3'],
+    ])
+  })
+
+  it('throws on a failed read: unknown is never let through', async () => {
+    const { supabase } = createTableMockSupabase({ k3_transitions: { data: null, error: { message: 'boom' } } })
+    await expect(assertNoOwnCorrectionFlow(supabase as never, COMPANY, transitionVoucher, OPEN)).rejects.toBeInstanceOf(
+      BookkeepingDatabaseError,
+    )
+  })
+
+  it('is the same refusal alone, for the redate preview, whose storno is never moved', async () => {
+    const { supabase } = createRowsMockSupabase({ k3_transitions: [{ ...TRANSITION }] })
+    await expect(refuseK3TransitionCorrection(supabase as never, COMPANY, transitionVoucher)).rejects.toMatchObject({
+      code: 'K3_TRANSITION_CORRECTION_OWN_FLOW',
+      journalEntryId: 'je-k3',
+    })
+    const manual = createRowsMockSupabase({ k3_transitions: [{ ...TRANSITION }] })
+    await expect(
+      refuseK3TransitionCorrection(manual.supabase as never, COMPANY, { ...transitionVoucher, source_type: 'manual' }),
+    ).resolves.toBeUndefined()
+    expect(manual.tables()).toEqual([])
+  })
+})
+
 describe('the refusals as every door answers them', () => {
   it.each([
     [new OpeningBalanceCorrectionOwnFlowError('fp-2026'), { fiscalPeriodId: 'fp-2026' }, /Korrigera ingående balanser/, /Correct opening balances/],
     [new SalaryRunCorrectionOwnFlowError('run-1'), { salaryRunId: 'run-1' }, /Korrigera lönekörning/, /Correct payroll run/],
     [new DepreciationCorrectionOwnFlowError('asset-1'), { assetId: 'asset-1' }, /Återför det.*Bokslut/, /Reverse it.*Year-end/],
+    [
+      new K3TransitionCorrectionOwnFlowError('je-k3'),
+      { journal_entry_id: 'je-k3' },
+      /övergången till K3.*Återför det med storno.*bokföras på nytt under Bokslut/,
+      /transition to K3.*Reverse it \(storno\).*posted again under Year-end/,
+    ],
   ])('%s: its own code, details, a 409 and the step that works', (error, details, sv, en) => {
     expect(classifyError(error)).toMatchObject({ code: error.code, details })
     expect(getErrorEntry(error.code)?.httpStatus).toBe(409)
     expect(getErrorMessage(error)).toMatch(sv)
     expect(getErrorMessage(error, { locale: 'en' })).toMatch(en)
+  })
+})
+
+describe('the K3 transition refusal as an agent reads it', () => {
+  it('names Återför as the next step and says why, with nothing written', () => {
+    const entry = getErrorEntry('K3_TRANSITION_CORRECTION_OWN_FLOW')
+    expect(entry?.remediation?.tool).toBe('gnubok_reverse_journal_entry')
+    expect(entry?.remediation?.description).toMatch(/Nothing was written/)
+    expect(entry?.remediation?.description).toMatch(/gnubok_commit_k3_transition/)
+    expect(entry?.remediation?.description).toMatch(/first open period/)
   })
 })

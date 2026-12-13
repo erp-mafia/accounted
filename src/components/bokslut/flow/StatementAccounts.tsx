@@ -274,6 +274,7 @@ function AccountsTable({
         {entry.accounts.length > 0 ? <div>{t('ledger_hint')}</div> : null}
         {hasRounding && entry.ties ? <div>{t('ore_note')}</div> : null}
         {entry.income_statement_result ? <div>{t('derived_note')}</div> : null}
+        {entry.previous_before_disposition ? <div>{t('before_disposition_note')}</div> : null}
         {previousMissing ? <div>{t('no_previous')}</div> : null}
       </div>
     </div>

@@ -57,10 +57,12 @@ const STORAGE_ORIGIN = 'https://example.test'
 
 const PNG_DATA_URL_PREFIX = 'data:image/png;base64,'
 
+// Shapes only: for a text, sharp first reads every font on the machine, which
+// took a CI runner up to five seconds.
 const SVG_LOGO = Buffer.from(
   '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40">' +
     '<rect width="120" height="40" fill="#1a1a1a"/>' +
-    '<text x="8" y="26" fill="#fff" font-size="18">ACME</text></svg>',
+    '<circle cx="20" cy="20" r="12" fill="#fff"/></svg>',
 )
 
 /** Build a one-shot fetch mock that returns the given bytes + content-type. */

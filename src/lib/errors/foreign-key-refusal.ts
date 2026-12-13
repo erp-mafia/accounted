@@ -36,8 +36,9 @@
  *     after its payment file was generated. The file is räkenskapsinformation
  *     kept for seven years (migration 20260919105035), so the run stays
  *     (3 refusals).
- *   - salary_absence_days_carried_to_run_fkey and
- *     salary_worked_days_carried_to_run_fkey: a draft that late days from an
+ *   - salary_absence_days_carried_to_run_fkey,
+ *     salary_worked_days_carried_to_run_fkey and
+ *     salary_pay_inputs_carried_to_run_fkey: a draft that late days from an
  *     earlier, already paid period are carried to (migration 20261125183000).
  *     Deleting it would leave the days deducted by no run, so the days go
  *     first (lib/salary/late-days.ts).
@@ -176,6 +177,15 @@ const PAYROLL_RUN_WITH_LATE_HOURS: MappedRefusal = {
   },
 }
 
+/** The same refusal when pay inputs from another system are what is carried to the run. */
+const PAYROLL_RUN_WITH_LATE_PAY_INPUTS: MappedRefusal = {
+  ...PAYROLL_RUN_WITH_LATE_DAYS,
+  remediation: {
+    description:
+      'Pay inputs from an earlier, already paid or declared period are carried to this draft run (carried_to_run_id) and would be paid by no run without it. Delete those rows first (DELETE /api/v1/companies/{companyId}/salary/pay-inputs for their source and dates; list them with GET /salary/pay-inputs), then delete the run, or keep it.',
+  },
+}
+
 const DOCUMENT_ON_TRANSACTION: MappedRefusal = {
   code: 'DOCUMENT_DELETE_BLOCKED_BY_TRANSACTION',
   register: 'bank_transaction',
@@ -199,6 +209,7 @@ const MAPPED_REFUSALS: Record<string, MappedRefusal> = {
   salary_payment_files_salary_run_id_fkey: PAYROLL_RUN_WITH_PAYMENT_FILE,
   salary_absence_days_carried_to_run_fkey: PAYROLL_RUN_WITH_LATE_DAYS,
   salary_worked_days_carried_to_run_fkey: PAYROLL_RUN_WITH_LATE_HOURS,
+  salary_pay_inputs_carried_to_run_fkey: PAYROLL_RUN_WITH_LATE_PAY_INPUTS,
   transactions_document_id_fkey: DOCUMENT_ON_TRANSACTION,
 }
 

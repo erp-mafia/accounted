@@ -28,6 +28,12 @@ interface Props {
   onCorrected: () => void
   /** The filed momsperiod the verifikat is dated in, when its date is open and the record has one. */
   filedVat?: { tax_period: string; filed_on: string; period_start: string; period_end: string } | null
+  /**
+   * The verifikat a booked transition to K3 was posted with
+   * (k3TransitionRecordsVoucher): the database keeps its date, so only its
+   * text is corrected here.
+   */
+  k3TransitionVoucher?: boolean
 }
 
 /**
@@ -36,7 +42,7 @@ interface Props {
  * ändringsverifikation. Who/when is recorded in the immutable rättelse log
  * and shown in the verifikat's history. Stays Swedish (verifikat surface).
  */
-export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCorrected, filedVat }: Props) {
+export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCorrected, filedVat, k3TransitionVoucher = false }: Props) {
   const { toast } = useToast()
   const t = useTranslations('journal_detail')
   const [description, setDescription] = useState('')
@@ -154,12 +160,15 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
               type="date"
               value={entryDate}
               onChange={(e) => setEntryDate(e.target.value)}
-              disabled={['storno', 'opening_balance', 'year_end'].includes(entry.source_type)}
+              disabled={['storno', 'opening_balance', 'year_end'].includes(entry.source_type) || k3TransitionVoucher}
             />
             {['storno', 'opening_balance', 'year_end'].includes(entry.source_type) && (
               <p className="text-xs text-muted-foreground">
                 Datumet på den här verifikationstypen kan inte ändras.
               </p>
+            )}
+            {k3TransitionVoucher && (
+              <p className="text-xs text-muted-foreground">{t('correct_metadata_date_k3_transition')}</p>
             )}
             {filedDateHint && <p className="text-xs text-muted-foreground">{filedDateHint}</p>}
           </div>

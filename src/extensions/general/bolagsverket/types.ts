@@ -3,9 +3,15 @@
  * årsredovisning, hand-written from Teknisk guide v3.4 (GUIDE §5 + §8
  * trafikexempel) and Anslutningsanvisning v1.7.
  *
- * NOTE: the official OpenAPI 2.0 servicespecifikationer are still pending
- * manual download. When they land, reconcile these types against the specs:
- * the specs win on conflict (GUIDE §5.1).
+ * The servicespecifikationer (Swagger 2.0) win on conflict with the guide
+ * (GUIDE §5.1): Bolagsverket refuses a request with a field they do not
+ * name. Published under https://media.bolagsverket.se/diar/services/:
+ *   2.1/lamnaInArsredovisning-2.1.yaml
+ *   information/1.4/hamtaArsredovisningsinformation-1.4.yaml
+ *   kontrollsumma/1.1/skapaKontrollsumma-1.1.yaml
+ *   prenumeration/hanteraPren/2.0/hanteraArsredovisningsprenumerationer-2.0.yaml
+ *   prenumeration/handelser/2.0/hamtaArsredovisningshandelser-2.0.yaml
+ *   prenumeration/apiTemplate/2.0/arsredovisning_handelse_api_template-2.0.yaml (our webhook)
  */
 
 export type BolagsverketEnvironment = 'test' | 'accept' | 'prod'
@@ -130,7 +136,8 @@ export interface HandelseMeddelande {
 }
 
 export interface HamtaHandelserSvar {
-  meddelanden: HandelseMeddelande[]
+  /** Not required by the specification (HandelserOK): an answer without it names none. */
+  meddelanden?: HandelseMeddelande[]
 }
 
 // ---- submission rows (DB) ---------------------------------------------------

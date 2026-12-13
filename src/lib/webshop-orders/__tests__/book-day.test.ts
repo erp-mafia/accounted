@@ -498,6 +498,41 @@ describe('bookWebshopDay', () => {
 
       expect(h.createDraftEntry.mock.calls[0][3]).toMatchObject({ voucher_series: 'L' })
     })
+
+    // The approver reads the series off the dry run, before the verifikat is
+    // numbered in it.
+    describe('stated by the dry run', () => {
+      async function previewedSeries(): Promise<unknown> {
+        h.db.tables.company_settings[0].default_voucher_series_per_source_type = { webshop_order: 'W' }
+        const outcome = await bookWebshopDay(ctx(), INPUT, { dryRun: true })
+        if (!outcome.ok || !outcome.dryRun) throw new Error('expected a preview')
+        return (outcome.preview.journal_entry as { voucher_series?: string }).voucher_series
+      }
+
+      it('is the store\'s for the payment method, over the company\'s', async () => {
+        seedStoreSeries([order()], 'T')
+        expect(await previewedSeries()).toBe('T')
+      })
+
+      it('is the company\'s for webshop orders when the store names none', async () => {
+        seedStoreSeries([order()], null)
+        expect(await previewedSeries()).toBe('W')
+      })
+
+      it('is the reversed verifikat\'s for a released row, over the store\'s', async () => {
+        seedStoreSeries([order({ journal_entry_id: 'je-rev' })], 'T')
+        h.db.tables.journal_entries.push({
+          id: 'je-rev',
+          company_id: COMPANY,
+          source_type: 'webshop_order',
+          status: 'reversed',
+          voucher_series: 'L',
+          fiscal_period_id: 'fp-2026',
+          correction_of_id: null,
+        })
+        expect(await previewedSeries()).toBe('L')
+      })
+    })
   })
 
   describe('orders a storno released from their verifikat', () => {

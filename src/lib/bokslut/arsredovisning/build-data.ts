@@ -25,9 +25,11 @@ import {
   k3AssetPostLabel,
   statementConcepts,
 } from '@/lib/bokslut/ixbrl/document/statements'
+import { roundWhole } from '@/lib/bokslut/ixbrl/whole-kronor'
 import { buildBrRows, buildRrRows } from './statement-rows'
 import { printedLongTermDebtPosts } from './note-references'
 import { holdsOnlyOpeningBalances, loadBalanceFileYears } from './balance-file-year'
+import { loadResultBeforeDisposition, type ComparisonPair, type ResultBeforeDisposition } from './result-before-disposition'
 import { normalizePreviousYearEquityMovements } from './balance-file-equity'
 import { getNarrative, listFixedAssetNoteRows, type NarrativeRow } from './narrative-service'
 import { formatPdfKronor } from './pdf-format'
@@ -438,6 +440,23 @@ export async function buildArsredovisningReport(
     }
   }
 
+  // A comparison year whose books moved its result on to balanserat resultat
+  // on the closing day is read as it stood before the stämma decided
+  // (result-before-disposition.ts), and the report says so.
+  let previousResult: ResultBeforeDisposition | null = null
+  const bookedPreviousTb = prevPeriodRow ? tbPairs.get(prevPeriodRow.id) ?? null : null
+  if (prevPeriodRow && bookedPreviousTb && balanceFileYears.get(prevPeriodRow.id)?.kind !== 'read') {
+    previousResult = await loadResultBeforeDisposition(
+      supabase, companyId, prevPeriodRow, bookedPreviousTb as ComparisonPair, k2LegalFormOf(entityType),
+    )
+    if (previousResult) {
+      tbPairs.set(prevPeriodRow.id, previousResult.pair)
+      statementWarnings.push(
+        `${formatPdfKronor(roundWhole(previousResult.moved))} kr av jämförelseårets resultat fördes om till balanserat resultat redan på årets sista dag i bokföringen (verifikat ${previousResult.vouchers.join(', ')}). Jämförelsetalen visar beloppet som Årets resultat, eftersom stämman beslutar om resultatet först efter årets slut. Stäm av jämförelsetalen mot föregående års fastställda årsredovisning.`,
+      )
+    }
+  }
+
   // Previous fiscal year comparison (jämförelsesiffror): a TB failure
   // downgrades to "no comparison year" with a warning instead of blocking.
   const previousTb = prevPeriodRow ? tbPairs.get(prevPeriodRow.id) ?? null : null
@@ -529,11 +548,12 @@ export async function buildArsredovisningReport(
   // and K3 (equity-specification.ts); the K2 iXBRL equity table reads it too.
   const equity_specification = await loadEquitySpecification(supabase, companyId, {
     posts: k3Presentation ? k3EquityPosts(legalForm) : k2EquityPosts(legalForm),
-    current: { period, tbRows: tbFull.rows },
+    current: previousResult?.nextYear({ period, tbRows: tbFull.rows }) ?? { period, tbRows: tbFull.rows },
     previous: prevPeriodRow && previousTb
       ? {
           period: prevPeriodRow,
           tbRows: previousTb.full as TrialBalanceRow[],
+          ...(previousResult ? { readEntries: previousResult.readEntries } : {}),
           ...(previousFileYear?.kind === 'read'
             ? { balanceFile: { result: previousFileYear.results.current, previousResult: previousFileYear.results.previous } }
             : {}),

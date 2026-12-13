@@ -36,6 +36,8 @@ const NOT_ON_THE_API: Record<string, string> = {
   salary_calculation_policy: 'payroll: PATCH /salary/settings (merged, not replaced)',
   salary_deviation_period: 'payroll: PATCH /salary/settings',
   salary_regional_support: 'payroll: dashboard switch only so far (PH 208); the PATCH /salary/settings door is a follow-up',
+  agi_workplace_street: "payroll: the company's tjänsteställe for the AGI (fält 245), dashboard first under Lön; employees answer through the employee doors",
+  agi_workplace_city: "payroll: the company's tjänsteställe for the AGI (fält 246), dashboard first under Lön; employees answer through the employee doors",
   finance_lease_capitalisation: 'K3 kapitel 20 opt-in: dashboard first, behind NEXT_PUBLIC_FINANCE_LEASE_ENABLED',
   direct_booking_enabled: "the company's say over one click (accounted#130): owner or admin in the dashboard, so a key cannot switch its own review off",
   auto_book_customer_payments: "booking customer payments without a person (crm#2226): owner or admin in the dashboard, so a key cannot switch on bookings nobody reviews",
@@ -105,6 +107,28 @@ describe('settings operations: field split', () => {
     expect(field.safeParse(false).success).toBe(true)
     expect(field.safeParse('yes').success).toBe(false)
     expect(field.description).toMatch(/project/i)
+  })
+
+  it('lets the API and MCP read and write whether invoices to private persons show the personnummer', () => {
+    expect(keys(settingsUpdate.input)).toContain('invoice_show_org_number')
+    expect(toSettingsResource('c1', { invoice_show_org_number: false } as never).invoice_show_org_number).toBe(false)
+    // A row read before the column exists reports it as unset.
+    expect(toSettingsResource('c1', {} as never).invoice_show_org_number).toBeNull()
+    const field = (settingsUpdate.input as unknown as z.ZodObject<z.ZodRawShape>).shape.invoice_show_org_number as z.ZodType
+    expect(field.safeParse(false).success).toBe(true)
+    expect(field.safeParse('no').success).toBe(false)
+    expect(field.description).toMatch(/personnummer/i)
+  })
+
+  it('lets the API and MCP read and write the plain invoice email', () => {
+    expect(keys(settingsUpdate.input)).toContain('invoice_email_simple')
+    expect(toSettingsResource('c1', { invoice_email_simple: true } as never).invoice_email_simple).toBe(true)
+    // A row read before the column exists reports it as unset.
+    expect(toSettingsResource('c1', {} as never).invoice_email_simple).toBeNull()
+    const field = (settingsUpdate.input as unknown as z.ZodObject<z.ZodRawShape>).shape.invoice_email_simple as z.ZodType
+    expect(field.safeParse(true).success).toBe(true)
+    expect(field.safeParse('yes').success).toBe(false)
+    expect(field.description).toMatch(/payment link/i)
   })
 
   it('lets the API and MCP read and write the first förfallodag of debiterad preliminärskatt, in the tax profile', () => {

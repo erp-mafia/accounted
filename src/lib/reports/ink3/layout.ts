@@ -29,6 +29,24 @@ export const INK3_DERIVED_CODES: ReadonlySet<string> = new Set([
   INK3S_SURPLUS.loss,
 ])
 
+/**
+ * INK3SUF amounts read from the INK3R bookkeeping column, where Skatteverket
+ * defines both rutor in the same words (Så fyller du i Inkomstdeklaration 3):
+ *   4.1 Medlemsavgifter from 6.1 Medlemsavgifter,
+ *   4.2 Bidrag och gåvor from 6.3 Gåvor och bidrag,
+ *   4.5 Rörelseintäkter ("intäkter från försäljning av varor och tjänster")
+ *       from 6.4 Nettoomsättning (the same words).
+ * Only the exempt accounts count: INK3SUF holds "intäkter och kostnader från
+ * den skattefria verksamheten". 6.1 has no taxable column, so all of it does.
+ * The other INK3SUF rutor have no INK3R row of the same meaning and stay the
+ * user's.
+ */
+export const INK3SUF_FROM_INK3R: ReadonlyArray<readonly [sufCode: string, bookCode: string]> = [
+  ['8640', '8650'],
+  ['8641', '8652'],
+  ['8629', '8653'],
+]
+
 /** Pairs of boxes of which at most one may be filled (the xls "Får ej förekomma" rules on the yes/no boxes). */
 export const INK3_EXCLUSIVE_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ['8040', '8041'],

@@ -12,7 +12,7 @@ are in SKILL.md and are not repeated per endpoint.
 **List employees for a company.**
 `scope:payroll:read · risk:low · idempotent`
 
-Returns active employees in created-first order. Pass ?include_inactive=true to include soft-deleted (is_active=false) rows. Use ?search to match against first or last name. Personnummer is masked (birthdate visible, last-4 hidden); use GET /employees/{id} for the full value.
+Returns active employees in created-first order. Pass ?include_inactive=true to include soft-deleted (is_active=false) rows. Use ?search to match against first or last name, and ?employee_number to find the employee another system names by its anställningsnummer. Personnummer is masked (birthdate visible, last-4 hidden); use GET /employees/{id} for the full value.
 
 **Use when:** You need a roster: for building a UI picker, resolving employee_id before adding to a salary run, or syncing an external HR system.
 **Do not use for:** Fetching a single employee you already know the id of: use GET /api/v1/companies/{companyId}/employees/{id}. Salary calculations live on /salary-runs/{id}.
@@ -30,6 +30,7 @@ Returns active employees in created-first order. Pass ?include_inactive=true to 
 | `employment_type` | query | `"employee" \| "company_owner" \| "board_member"` | no | Only employees with this employment type. |
 | `personnel_category` | query | `"arbetare" \| "tjansteman"` | no | Only employees in this personnel category (arbetare or tjansteman). |
 | `search` | query | `string` | no | Case-insensitive match anywhere in the first or last name, 1-200 characters. |
+| `employee_number` | query | `string` | no | Only the employee with this anställningsnummer, compared without regard to case: the lookup another system names an employee by. Combine with include_inactive=true to find an inactive one. |
 | `include_inactive` | query | `"true" \| "false"` | no | true also returns inactive employees. Default: active only. |
 | `cursor` | query | `string` | no | Opaque cursor from the previous page's meta.next_cursor. Omit for the first page. |
 | `limit` | query | `number` | no | Page size, 1-100 (default 50). Larger values are clamped to 100. |
@@ -38,7 +39,7 @@ Returns active employees in created-first order. Pass ?include_inactive=true to 
 Response `200`:
 ```ts
 {
-  data: { id: string, handle?: string, first_name: string, last_name: string, personnummer_masked: string, employment_type: "employee" | "company_owner" | "board_member", personnel_category: "arbetare" | "tjansteman", employment_start: string, employment_end: string | null, salary_type: "monthly" | "hourly", monthly_salary: number | null, hourly_rate: number | null, f_skatt_status: "a_skatt" | "f_skatt" | "fa_skatt" | "not_verified", is_active: boolean, created_at: string, updated_at: string }[],
+  data: { id: string, handle?: string, first_name: string, last_name: string, personnummer_masked: string, employee_number: string | null, employment_type: "employee" | "company_owner" | "board_member", personnel_category: "arbetare" | "tjansteman", employment_start: string, employment_end: string | null, salary_type: "monthly" | "hourly", monthly_salary: number | null, hourly_rate: number | null, f_skatt_status: "a_skatt" | "f_skatt" | "fa_skatt" | "not_verified", is_active: boolean, created_at: string, updated_at: string }[],
   meta: {
     request_id: string,
     api_version: string,
@@ -60,6 +61,7 @@ Example response `200`:
       "first_name": "Anna",
       "last_name": "Andersson",
       "personnummer_masked": "YYYYMMDD-XXXX",
+      "employee_number": "117",
       "employment_type": "employee",
       "personnel_category": "tjansteman",
       "employment_start": "2024-01-15",
@@ -95,12 +97,14 @@ Creates a new employee for the company. Requires Idempotency-Key (UUID). Support
 **Pitfalls:**
 - Idempotency-Key is mandatory: calls without it return 400 VALIDATION_ERROR.
 - personnummer must be exactly 12 digits with the YYYYMMDD prefix (not the short 10-digit form).
+- employee_number (anställningsnummer, 1 to 30 characters) is the key a time system, a payroll app or a PAXml file (anstid) names the employee by. One per company whatever its case: a number another employee has, active or not, returns 409 EMPLOYEE_NUMBER_TAKEN with details.employee_id.
 - Duplicate personnummer within a company returns 409 EMPLOYEE_DUPLICATE_PERSONNUMMER. Personnummer is unique per (company_id, personnummer).
 - For A-skatt employees who are not sidoinkomst, tax_table_number is required (29-42).
 - salary_type drives which salary field is required: monthly_salary for monthly, hourly_rate for hourly.
 - personnel_category defaults to tjansteman (72xx wage accounts). Set arbetare for kollektivanställda so their wages book on 7010, vacation pay on 7082 and the vacation liability change on 7090. Ignored for company_owner and board_member.
 - A worker reported to Fora every month (Avtalspension SAF-LO) needs fora_fok_id (FOK plus six digits, from Fora's Mina sidor) together with fora_fok_start_date; never on company_owner or board_member (400).
 - The response masks personnummer; never echo back the supplied value. Detail endpoint (deliberate drill-in) returns the full value.
+- regional_support (works only at a fast driftställe in a stödområde) counts the employee in the regionalt stöd avdrag, ruta 471 and 476, in runs calculated while the company has it on. Left out, the employee is not counted. Employee responses do not return it.
 - vaxa_stod_eligible never lowers the arbetsgivaravgifter: from redovisningsperiod 202601 (Lag 2025:1334) the AGI declares the full avgifter and the company applies to Skatteverket for the refund after filing. A salary run paid inside vaxa_stod_start..vaxa_stod_end (end optional; never past the 24th calendar month counted from the start month) notes the expected refund per employee and warns to apply.
 
 | Parameter | In | Type | Required | Notes |
@@ -114,6 +118,7 @@ Request body:
   first_name: string,
   last_name: string,
   personnummer: string,
+  employee_number?: string,
   employment_type?: "employee" | "company_owner" | "board_member",
   personnel_category?: "arbetare" | "tjansteman",
   employment_start: string,
@@ -150,7 +155,12 @@ Request body:
   jamkning_valid_to?: string | null,
   extra_tax_amount?: number | null,
   extra_tax_percentage?: number | null,
-  default_dimensions?: Record<string, string>
+  default_dimensions?: Record<string, string>,
+  workplace_street?: string,
+  workplace_city?: string,
+  workplace_several?: boolean,
+  arbetsstallenummer?: number,
+  regional_support?: boolean
 }
 ```
 
@@ -179,6 +189,7 @@ Response `200`:
     first_name: string,
     last_name: string,
     personnummer_masked: string,
+    employee_number: string | null,
     employment_type: "employee" | "company_owner" | "board_member",
     personnel_category: "arbetare" | "tjansteman",
     employment_start: string,
@@ -298,6 +309,7 @@ Response `200`:
     address_line1: string | null,
     postal_code: string | null,
     city: string | null,
+    employee_number: string | null,
     fora_fok_id: string | null,
     fora_fok_start_date: string | null,
     vaxa_stod_eligible: boolean,
@@ -370,8 +382,10 @@ Partial update of an employee. Only the fields supplied in the body are changed:
 - extra_tax_amount and extra_tax_percentage are exclusive: setting one while the other is stored returns 400, so send the other as null in the same PATCH. A draft run picks the change up at its next calculation.
 - personnel_category (arbetare or tjansteman) is read when a salary run is booked: every unbooked run, including one already approved or paid, books on the new category. A booked run keeps the category it was booked with.
 - fora_fok_id (FOK plus six digits, from Fora's Mina sidor) and fora_fok_start_date go together: one without the other returns 400, and so does a code on company_owner or board_member. Changing employment_type away from employee needs fora_fok_id: null in the same PATCH. With a code the employee is in the monthly Fora report (GET /salary/fora-report).
+- employee_number (anställningsnummer, 1 to 30 characters) is one per company whatever its case: a number another employee has, active or not, returns 409 EMPLOYEE_NUMBER_TAKEN with details.employee_id. null removes it.
 - An enskild firma cannot employ its owner or board: employment_type company_owner or board_member returns 400 VALIDATION_ERROR on employment_type (the owner takes eget uttag, not salary).
 - Changing employment_degree on a sammaloneregeln employee returns 400 EMPLOYEE_SAMMALONEREGELN_DEGREE_CHANGED (semesterlagen 16 § second paragraph points 3-4 then calculates holiday pay under procentregeln). Send vacation_rule: "procentregeln" in the same PATCH, or sammaloneregeln_kollektivavtal_confirmed: true when a central kollektivavtal keeps sammalöneregeln (2 a §); the confirmation is recorded in the audit trail. hours_per_week and workdays_per_week do not trigger it.
+- regional_support (works only at a fast driftställe in a stödområde) counts the employee in the regionalt stöd avdrag, ruta 471 and 476, in runs calculated while the company has it on. Employee responses do not return it.
 - vaxa_stod_eligible never lowers the arbetsgivaravgifter: from redovisningsperiod 202601 (Lag 2025:1334) the AGI declares the full avgifter and the company applies to Skatteverket for the refund after filing. A salary run paid inside vaxa_stod_start..vaxa_stod_end (end optional; never past the 24th calendar month counted from the start month) notes the expected refund per employee and warns to apply.
 
 | Parameter | In | Type | Required | Notes |
@@ -386,6 +400,7 @@ Request body:
   first_name?: string,
   last_name?: string,
   personnummer?: string,
+  employee_number?: string | null,
   employment_type?: "employee" | "company_owner" | "board_member",
   personnel_category?: "arbetare" | "tjansteman",
   employment_start?: string,
@@ -423,6 +438,11 @@ Request body:
   extra_tax_amount?: number | null,
   extra_tax_percentage?: number | null,
   default_dimensions?: Record<string, string>,
+  workplace_street?: string | null,
+  workplace_city?: string | null,
+  workplace_several?: boolean,
+  arbetsstallenummer?: number | null,
+  regional_support?: boolean,
   is_active?: boolean,
   sammaloneregeln_kollektivavtal_confirmed?: boolean
 }
@@ -470,6 +490,7 @@ Response `200`:
     address_line1: string | null,
     postal_code: string | null,
     city: string | null,
+    employee_number: string | null,
     fora_fok_id: string | null,
     fora_fok_start_date: string | null,
     vaxa_stod_eligible: boolean,
@@ -540,10 +561,10 @@ Response `204`.
 **List absence days for an employee in a date range.**
 `scope:payroll:read · risk:low · idempotent`
 
-Returns per-day absence rows (sick, vab, parental, ...) between ?from and ?to (inclusive, max 92 days). No cursor pagination: the bounded range is the page. Optional ?type filter.
+Returns per-day absence rows (sick, vacation, vab, ...) between ?from and ?to (inclusive, max 92 days). No cursor pagination: the bounded range is the page. Optional ?type filter.
 
 **Use when:** You need an employee's registered absence: to reconcile with an external time-tracking system, to verify what the salary engine will derive, or to display a calendar.
-**Do not use for:** The derived pay impact (karensavdrag, sjuklön lines): that lives on the payslip detail after :calculate. Worked hours for hourly staff: separate register, not on v1 yet.
+**Do not use for:** The derived pay impact (karensavdrag, sjuklön lines): that lives on the payslip detail after :calculate. Worked hours for hourly staff: GET /employees/{id}/worked-days. All employees, or only what changed: GET /salary/absence-days.
 
 **Pitfalls:**
 - Ranges over 92 days return 400 ABSENCE_RANGE_TOO_LARGE: iterate quarters instead.
@@ -557,12 +578,12 @@ Returns per-day absence rows (sick, vab, parental, ...) between ?from and ?to (i
 | `id` | path | `string` | yes |  |
 | `from` | query | `string` | yes | YYYY-MM-DD. First day of the range (inclusive). Required. |
 | `to` | query | `string` | yes | YYYY-MM-DD. Last day of the range (inclusive), not before from. Required. |
-| `type` | query | `"sick" \| "vab" \| "parental" \| "pregnancy" \| "care_relative" \| "study" \| "unpaid_leave" \| "other_leave"` | no | Only days of this absence type. Default: every type. |
+| `type` | query | `"sick" \| "vacation" \| "vab" \| "parental" \| "pregnancy" \| "care_relative" \| "study" \| "unpaid_leave" \| "other_leave"` | no | Only days of this absence type. Default: every type. |
 
 Response `200`:
 ```ts
 {
-  data: { salary_absence_day_id: string, absence_date: string, absence_type: "sick" | "vab" | "parental" | "pregnancy" | "care_relative" | "study" | "unpaid_leave" | "other_leave", hours: number, notes: string | null, salary_run_employee_id: string | null, carried_to_run_id: string | null, created_at: string, updated_at: string }[],
+  data: { salary_absence_day_id: string, absence_date: string, absence_type: "sick" | "vacation" | "vab" | "parental" | "pregnancy" | "care_relative" | "study" | "unpaid_leave" | "other_leave", hours: number, notes: string | null, salary_run_employee_id: string | null, carried_to_run_id: string | null, created_at: string, updated_at: string }[],
   meta: {
     request_id: string,
     api_version: string,
@@ -604,7 +625,7 @@ Example response `200`:
 Expands [from, to] (max 92 days) to per-day rows and upserts them on the natural key (employee, date, type). Weekends are skipped unless include_weekends=true. Single day = from == to. Idempotent by construction: replaying the same PUT converges on the same rows.
 
 **Use when:** "Anna was sick 3-7 March": one call registers the whole event. Also for pre-cutover history backfill when migrating from another payroll system (any past date is legal; imported sick days feed the karensavdrag lookback).
-**Do not use for:** Vacation day REQUESTS/approval workflows (out of scope). Editing hours on one existing day inside a range: PUT the single day (from == to) with the new hours.
+**Do not use for:** Asking an employer to approve leave: these rows are registered at once. Vacation from the saved, unpaid or advance pool, or without dates: that is a vacation line on the payslip. Editing hours on one existing day inside a range: PUT the single day (from == to) with the new hours.
 
 **Pitfalls:**
 - Weekends are skipped by default: pass include_weekends=true for schedules that span them.
@@ -613,6 +634,7 @@ Expands [from, to] (max 92 days) to per-day rows and upserts them on the natural
 - Days a salary run that is already calculated (review), approved, paid or booked has read are locked: 409 SALARY_REGISTER_DATES_LOCKED_BY_RUN naming the run (details.salary_run_id, details.status, details.locked_dates, details.reason), nothing written, dry runs included. A run is read through its avvikelseperiod (deviation_period_start..deviation_period_end, NULL = the pay month). Draft runs never lock. Run in review or approved, neither paid nor declared: revert it to draft (POST /salary-runs/{id}/revert, after :unapprove for an approved run) and register the days.
 - A day not registered yet on a date a paid, booked or declared run read is a late day (details.reason late_day_needs_later_run): register it on its real date with carried_to_run_id = the next ordinary run that is neither paid nor declared (details.later_salary_run), a draft with the employee on it, paying the employee the same way (monthly or hourly) as the day's own period. That run deducts it, shows the dates on the payslip and reports the frånvarouppgift in its own AGI, the period whose pay the absence reduces (Skatteverket, Teknisk beskrivning 1.1.18.2, 5.6 and 9.3). Do not correct the paid run for it. A correction draft takes late absence only when named, while its period's AGI is not at Skatteverket and the paid run carried a deduction typed by hand for the employee, which the days replace. A wrong carried_to_run_id returns 409 SALARY_REGISTER_LATE_DAY_REFUSED with details.reason.
 - A day already registered that a paid or declared run read (details.reason read_by_settled_run) is part of what was paid and is not rewritten: settle a difference with a payslip line on the next run.
+- absence_type vacation: the calculation puts the days on the payslip as a vacation line (calculation_source vacation_pay) from this year's paid days (unpaid under vacation_rule semesterersattning, whose vacation pay is already in every salary), priced by the employee's vacation rule. Weekends and public holidays are no vacation days (Semesterlagen 3 a §), and a whole week off counts as the employee's own work week; for staff who work fewer than five days a week, register only days they would have worked. Vacation is whole days: hours_per_day below one scheduled day is 400 ABSENCE_VACATION_WHOLE_DAYS, so omit it. More days than the paid days left are still paid, with a warning on :calculate. Do not also add a vacation line for the same days. On a run with external_pay_lines nothing is derived: send the vacation line.
 - Registering absence does not recompute a draft salary run: call POST /salary-runs/{id}/calculate afterwards.
 
 | Parameter | In | Type | Required | Notes |
@@ -626,7 +648,7 @@ Request body:
 {
   from: string,
   to: string,
-  absence_type: "sick" | "vab" | "parental" | "pregnancy" | "care_relative" | "study" | "unpaid_leave" | "other_leave",
+  absence_type: "sick" | "vacation" | "vab" | "parental" | "pregnancy" | "care_relative" | "study" | "unpaid_leave" | "other_leave",
   hours_per_day?: number,
   notes?: string,
   include_weekends?: boolean,
@@ -648,7 +670,7 @@ Response `200`:
 {
   data: {
     count: number,
-    days: { salary_absence_day_id?: string, absence_date: string, absence_type: "sick" | "vab" | "parental" | "pregnancy" | "care_relative" | "study" | "unpaid_leave" | "other_leave", hours: number, notes?: string | null, salary_run_employee_id?: string | null, carried_to_run_id?: string | null, created_at?: string, updated_at?: string }[]
+    days: { salary_absence_day_id?: string, absence_date: string, absence_type: "sick" | "vacation" | "vab" | "parental" | "pregnancy" | "care_relative" | "study" | "unpaid_leave" | "other_leave", hours: number, notes?: string | null, salary_run_employee_id?: string | null, carried_to_run_id?: string | null, created_at?: string, updated_at?: string }[]
   },
   meta: {
     request_id: string,
@@ -705,7 +727,7 @@ Deletes per-day absence rows between ?from and ?to (inclusive), optionally filte
 | `id` | path | `string` | yes |  |
 | `from` | query | `string` | yes | YYYY-MM-DD. First day of the range (inclusive). Required. |
 | `to` | query | `string` | yes | YYYY-MM-DD. Last day of the range (inclusive), not before from. Required. |
-| `type` | query | `"sick" \| "vab" \| "parental" \| "pregnancy" \| "care_relative" \| "study" \| "unpaid_leave" \| "other_leave"` | no | Only days of this absence type. Default: every type. |
+| `type` | query | `"sick" \| "vacation" \| "vab" \| "parental" \| "pregnancy" \| "care_relative" \| "study" \| "unpaid_leave" \| "other_leave"` | no | Only days of this absence type. Default: every type. |
 | `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
 
 Response `200`:
@@ -1665,7 +1687,7 @@ Example response `200`:
 Returns the per-day worked-hours rows (tidrapport) between ?from and ?to (inclusive, max 92 days): hours, optional shift window (start_time/end_time) and notes. No cursor pagination: the bounded range is the page.
 
 **Use when:** You need what is registered for an hourly employee before running payroll, to reconcile with an external time-tracking system, or to verify the hours the salary engine will pick up.
-**Do not use for:** Absence (sick, vab, parental): GET /employees/{id}/absence. The derived pay (hourly gross, OB lines): that lives on the run after POST /salary-runs/{id}/calculate.
+**Do not use for:** Absence (sick, vab, parental): GET /employees/{id}/absence. The derived pay (hourly gross, OB lines): that lives on the run after POST /salary-runs/{id}/calculate. All employees, or only what changed: GET /salary/worked-days.
 
 **Pitfalls:**
 - Ranges over 92 days return 400 VALIDATION_ERROR with details.max_days = 92: iterate quarters instead.
@@ -2264,6 +2286,76 @@ Example response `200`:
 
 ---
 
+### `GET /api/v1/companies/{companyId}/salary/absence-days`
+
+**List every employee's absence days.**
+`scope:payroll:read · risk:low · idempotent`
+
+Returns per-day absence rows (sick, vab, parental, ...) for all employees, each with its employee_id, in created-first order, cursor-paginated. Narrow with ?employee_id, ?type, ?from and ?to. With ?updated_since it returns only the days added or changed at or after the timestamp, oldest change first.
+
+**Use when:** A connected system (booking, scheduling, time reporting) must follow the absence the office registers in Accounted: one call for the whole company instead of one per employee.
+**Do not use for:** Registering or deleting absence: PUT and DELETE /employees/{id}/absence. The derived pay impact (karensavdrag, sjuklön lines): that lives on the payslip detail after :calculate.
+
+**Pitfalls:**
+- A removed day does not appear in ?updated_since: its row is gone. Read a period (?from and ?to, without updated_since) to the last page now and then, and drop every day you hold in it that was not returned. A day whose absence type was changed is one day removed and one added.
+- A day is identified by employee_id, absence_date and absence_type: one date can carry several rows with different types (e.g. half-day sick + half-day vab).
+- Vacation is not an absence type: vacation days are lines on the payslip and never appear here, so a day that is not in the list does not mean the employee works.
+- Days of inactive employees are included.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `employee_id` | query | `string` | no | Only this employee's days. Default: every employee's. |
+| `type` | query | `"sick" \| "vacation" \| "vab" \| "parental" \| "pregnancy" \| "care_relative" \| "study" \| "unpaid_leave" \| "other_leave"` | no | Only days of this absence type. Default: every type. |
+| `from` | query | `string` | no | YYYY-MM-DD. Only days on or after this date. |
+| `to` | query | `string` | no | YYYY-MM-DD. Only days on or before this date. |
+| `cursor` | query | `string` | no | Opaque cursor from the previous page's meta.next_cursor. Omit for the first page. |
+| `limit` | query | `number` | no | Page size, 1-100 (default 50). Larger values are clamped to 100. |
+| `updated_since` | query | `string` | no | ISO 8601 timestamp. Return only days added or changed at or after it, ordered by updated_at then id (oldest change first) instead of the default order. Store the updated_at of the last row you received and pass it back minus a safety margin of a few minutes, and replace the copy you hold of each returned day by its employee_id, absence_date and absence_type. |
+
+Response `200`:
+```ts
+{
+  data: { salary_absence_day_id: string, absence_date: string, absence_type: "sick" | "vacation" | "vab" | "parental" | "pregnancy" | "care_relative" | "study" | "unpaid_leave" | "other_leave", hours: number, notes: string | null, salary_run_employee_id: string | null, carried_to_run_id: string | null, created_at: string, updated_at: string, employee_id: string }[],
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": [
+    {
+      "salary_absence_day_id": "abs_91d2…",
+      "employee_id": "a8f1…",
+      "absence_date": "2026-03-03",
+      "absence_type": "sick",
+      "hours": 8,
+      "notes": null,
+      "salary_run_employee_id": null,
+      "carried_to_run_id": null,
+      "created_at": "2026-03-03T07:12:00Z",
+      "updated_at": "2026-03-03T07:12:00Z"
+    }
+  ],
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12",
+    "next_cursor": null
+  }
+}
+```
+
+---
+
 ### `GET /api/v1/companies/{companyId}/salary/fora-report`
 
 **The Fora monthly report for a payment month: each coded worker, their FOK code and the pay Fora is told about.**
@@ -2335,6 +2427,237 @@ Example response `200`:
       "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
     ],
     "warnings": []
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `GET /api/v1/companies/{companyId}/salary/pay-inputs`
+
+**List the company's pay inputs.**
+`scope:payroll:read · risk:low · idempotent`
+
+Returns the rows of the pay-input register (löneunderlag from other systems): employee_id, pay type, date, quantity, price or amount, dimensions, source and external_ref, in created-first order, cursor-paginated. Narrow with ?employee_id, ?source, ?from and ?to. With ?updated_since it returns only the rows added or changed at or after the timestamp, oldest change first.
+
+**Use when:** Checking what a time or HR system has sent before a salary run is calculated, or reconciling it with the sender.
+**Do not use for:** The pay itself: the payslip lines a run made from the rows are on the run after POST /salary-runs/{id}/calculate. Absence and worked hours: GET /salary/absence-days and GET /salary/worked-days.
+
+**Pitfalls:**
+- A deleted row does not appear in ?updated_since: read a period (?from and ?to) to find what is gone.
+- unit_price null means the pay type's default price applies when the run is calculated, so a changed pay type price changes an uncalculated row.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `employee_id` | query | `string` | no | Only this employee's rows. Default: every employee's. |
+| `source` | query | `string` | no | Who sends the rows, e.g. "planday" or "paxml": the rows of one source are kept apart from another's, and replace only touches its own. Default "api". |
+| `from` | query | `string` | no | YYYY-MM-DD. Only rows dated on or after this date. |
+| `to` | query | `string` | no | YYYY-MM-DD. Only rows dated on or before this date. |
+| `cursor` | query | `string` | no | Opaque cursor from the previous page's meta.next_cursor. Omit for the first page. |
+| `limit` | query | `number` | no | Page size, 1-100 (default 50). Larger values are clamped to 100. |
+| `updated_since` | query | `string` | no | ISO 8601 timestamp. Return only rows created or changed at or after it, ordered by updated_at then id (oldest change first) instead of the default order. Store the updated_at of the last row you received and pass it back minus a safety margin of a few minutes, and replace the copy you hold of each returned row by its id: a row returned again inside the margin can carry the same updated_at with newer embedded data, such as invoice lines written just after the invoice. |
+
+Response `200`:
+```ts
+{
+  data: { salary_pay_input_id: string, employee_id: string, pay_type_id: string, pay_type_code: string | null, date: string, quantity: number | null, unit_price: number | null, amount: number | null, description: string | null, dimensions: Record<string, string>, source: string, external_ref: string | null, carried_to_run_id: string | null, created_at: string, updated_at: string }[],
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": [
+    {
+      "salary_pay_input_id": "pi_7c1e…",
+      "employee_id": "a8f1…",
+      "pay_type_id": "pt_3b0d…",
+      "pay_type_code": "OB1",
+      "date": "2026-11-14",
+      "quantity": 6.5,
+      "unit_price": null,
+      "amount": null,
+      "description": null,
+      "dimensions": {
+        "1": "100"
+      },
+      "source": "planday",
+      "external_ref": null,
+      "carried_to_run_id": null,
+      "created_at": "2026-11-30T16:02:00Z",
+      "updated_at": "2026-11-30T16:02:00Z"
+    }
+  ],
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12",
+    "next_cursor": null
+  }
+}
+```
+
+---
+
+### `PUT /api/v1/companies/{companyId}/salary/pay-inputs`
+
+**Send pay inputs (OB, overtime, bonus, traktamente) for any employees.**
+`scope:payroll:write · risk:low · idempotent · dry-run · reversible`
+
+Stores up to 1000 rows of employee (employee_id or employee_number), pay_type_code, date and quantity or amount. The salary run whose avvikelseperiod holds a row's date makes a payslip line of it through the pay type when it is calculated: amount as sent, else quantity x unit_price, else x the pay type's default price. One row per employee, date, pay type, source and external_ref: sending the same rows again updates them, never adds a second copy. With replace, the request is the source's whole truth for the window: the source's other rows dated in it are deleted, for every employee.
+
+**Use when:** A time, staffing or HR system sends what employees are owed for a period: OB or overtime hours already sorted into pay types, mertid, a bonus, traktamente, a lunch deduction.
+**Do not use for:** Absence (sick, VAB, parental leave): PUT /employees/{id}/absence. The worked hours of an employee paid by the hour, and worked hours with shift times that premium rules price: PUT /employees/{id}/worked-days. Finished payslip lines: a run created with external_pay_lines, then POST /salary-runs/{id}/employees/{employeeId}/lines. A pay type that does not exist yet: POST /salary/pay-types first.
+
+**Pitfalls:**
+- Every row is checked before anything is stored: 400 PAY_INPUT_ROWS_REFUSED lists each bad row by its index in rows (details.rows[]: index, field, reason, message), and nothing is written.
+- A pay type built on a line type the run derives itself (sick pay, VAB, parental leave, OB and overtime by premium rule) or prices by its own rules (monthly_salary, vacation, semesterersättning, a förmån repayment) is refused (reason pay_type_not_allowed): send OB and overtime hours on a pay type over overtime or other, priced by its default price or unit_price.
+- A pay type built on hourly_salary (Timlön) is mertid on a monthly-paid employee's payslip, paid on top of the salary. For an employee paid by the hour it is refused (reason pay_type_not_allowed): the run prices their timlön from the worked hours (PUT /employees/{id}/worked-days); pay at another hourly price goes on a pay type over other.
+- A row with a quantity needs a price: unit_price or the pay type's default price, else reason price_missing. A deduction type (bruttolöneavdrag, nettolöneavdrag) is stored negative whatever the sign of the quantity.
+- Two rows of one employee, date and pay type need different external_ref, or they are refused as duplicate_row: sum them, or tell them apart.
+- source keeps senders apart: replace and DELETE touch only the source they name. Without source the rows are "api".
+- Rows a salary run that is already calculated (review), approved, paid or booked has read are locked: 409 SALARY_REGISTER_DATES_LOCKED_BY_RUN naming the run and the employee (details.employee_id), nothing written, dry runs included. A run reads a row through its avvikelseperiod (deviation_period_start..deviation_period_end). Draft runs never lock. A new row on a date a paid, booked or declared run read (details.reason late_day_needs_later_run) is a late row: send it with carried_to_run_id = the next ordinary run that is neither paid nor declared (details.later_salary_run), a draft with the employee on it, which pays it and names its date on the payslip.
+- Storing rows does not recalculate a draft run; it clears its calculation. Call POST /salary-runs/{id}/calculate afterwards.
+- A run whose pay lines are given (external_pay_lines) reads no pay inputs.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+
+Request body:
+```ts
+{
+  source?: string,
+  rows: { employee_id?: string, employee_number?: string, pay_type_code: string, date: string, quantity?: number, unit_price?: number, amount?: number, description?: string, dimensions?: Record<string, string>, external_ref?: string }[],
+  replace?: { from: string, to: string },
+  carried_to_run_id?: string
+}
+```
+
+Example request:
+```json
+{
+  "source": "planday",
+  "replace": {
+    "from": "2026-11-01",
+    "to": "2026-11-30"
+  },
+  "rows": [
+    {
+      "employee_number": "117",
+      "pay_type_code": "OB1",
+      "date": "2026-11-14",
+      "quantity": 6.5,
+      "dimensions": {
+        "1": "100"
+      }
+    },
+    {
+      "employee_number": "117",
+      "pay_type_code": "BONUS",
+      "date": "2026-11-30",
+      "amount": 2500
+    }
+  ]
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    count: number,
+    deleted_count: number,
+    rows: { salary_pay_input_id: string, employee_id: string, pay_type_id: string, pay_type_code: string | null, date: string, quantity: number | null, unit_price: number | null, amount: number | null, description: string | null, dimensions: Record<string, string>, source: string, external_ref: string | null, carried_to_run_id: string | null, created_at: string, updated_at: string } | { employee_id: string, pay_type_code: string, date: string, quantity: number | null, unit_price: number | null, amount: number, description: string, dimensions: Record<string, string>, source: string, external_ref: string | null, carried_to_run_id: string | null }[]
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "count": 2,
+    "deleted_count": 0,
+    "rows": []
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `DELETE /api/v1/companies/{companyId}/salary/pay-inputs`
+
+**Delete one source's pay inputs in a date window.**
+`scope:payroll:write · risk:low · idempotent · dry-run`
+
+Deletes the rows the named ?source sent dated between ?from and ?to (inclusive), for every employee or one (?employee_id). Returns deleted_count (200, not 204).
+
+**Use when:** A sender pushed a period to the wrong company or with the wrong codes and wants a clean window before sending it again.
+**Do not use for:** Correcting a row: send it again (PUT), or send the whole period with replace.
+
+**Pitfalls:**
+- deleted_count: 0 with a 200 means nothing matched: not an error.
+- A row a salary run that is already calculated (review), approved, paid or booked reads is not deleted: 409 SALARY_REGISTER_DATES_LOCKED_BY_RUN naming the run and the employee (details.employee_id), nothing deleted, dry runs included. Draft runs never lock.
+- Lines a draft run made from the rows go with them; call POST /salary-runs/{id}/calculate again.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `source` | query | `string` | yes | The source whose rows go. Required: one sender never deletes another's. |
+| `employee_id` | query | `string` | no | Only this employee's rows. Default: every employee's. |
+| `from` | query | `string` | yes | YYYY-MM-DD. First day (inclusive). |
+| `to` | query | `string` | yes | YYYY-MM-DD. Last day (inclusive), not before from. |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+
+Response `200`:
+```ts
+{
+  data: { deleted_count: number },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "deleted_count": 14
   },
   "meta": {
     "request_id": "req_…",
@@ -2990,7 +3313,7 @@ Returns the payroll settings that drive new salary runs: pay day (salary_pay_day
 
 **Pitfalls:**
 - salary_payslip_show_employer_cost and salary_payslip_show_breakdown only change the payslip copy the employee receives (the emailed payslip link, and GET /salary-runs/{id}/payslips/{employeeId}/pdf?audience=employee). The employer view (the same PDF endpoint without audience) always prints both sections. The breakdown steps carry the employer cost figures, so salary_payslip_show_employer_cost=false also hides Beräkningsunderlag on the employee copy, whatever salary_payslip_show_breakdown says (its stored value is kept and applies again once the employer cost is shown). Both default to true. A change applies to runs whose payslips have not yet gone to employees: the first send or employee-copy download of a run fixes its sections on the run, and payslips already handed out keep the content they were issued with.
-- salary_deviation_period is snapshotted onto each salary run at creation: changing it never moves a run that already exists. Set it before the first run of a new month. Switching from same_month to previous_month makes the next run read no deviations: the previous run already read its pay month, and this month's days belong to the run after it. That run gets an empty window, deviation_period_start the day after deviation_period_end (a December run after a November run that read November: 2026-12-01..2026-11-30); it pays the fixed salary, deducts and pays no absence or worked days, and its AGI has no frånvarouppgifter except late days carried to it. January then reads December. Switching from previous_month to same_month makes the next run also read the month the previous run left unread: its window starts the day after the previous month's run window ended (at most 62 days).
+- salary_deviation_period is snapshotted onto each salary run at creation: changing it never moves a run that already exists. Set it before the first run of a new month. Switching from same_month to previous_month makes the next run read no deviations: the previous run already read its pay month, and this month's days belong to the run after it. That run gets an empty window, deviation_period_start the day after deviation_period_end (a December run after a November run that read November: 2026-12-01..2026-11-30); it pays the fixed salary, deducts and pays no absence or worked days, and its AGI has no frånvarouppgifter except late days carried to it. An hourly employee's hours_worked (sent with POST /salary-runs/{id}/employees or set with PATCH /salary-runs/{id}/employees/{employeeId}) is still paid on that run, and POST /salary-runs/{id}/calculate names it in warnings: hours that November's run already paid, or that are in the worked days January reads, are then paid twice, so leave hours_worked off that run unless no other run pays those hours. January then reads December. Switching from previous_month to same_month makes the next run also read the month the previous run left unread: its window starts the day after the previous month's run window ended (at most 62 days).
 - salary_pay_day only drives the default payment_date of NEW runs (the day of the pay month, 1-28 so it exists in every month). Existing runs keep their payment_date; override per run on POST /salary-runs.
 - salary_voucher_series is an alias for company_settings.default_voucher_series_per_source_type.salary_payment. Writes MERGE that one key into the per-source-type map; the other source types keep their letters. The default company layout books salaries on K.
 - preferred_payment_format: pain001 (ISO 20022) is the default; bg_lb (Bankgirot Leverantörsbetalningar / Lön) is being retired by the banks during 2026, so only pick it for a customer whose bank still accepts LB files.
@@ -3081,7 +3404,7 @@ Patches the payroll settings: salary_pay_day (1-28), salary_deviation_period (sa
 - Idempotency-Key is mandatory; calls without it return 400.
 - At least one field must be supplied; an empty body returns 400. Unknown fields return 400 (strict body), also inside salary_calculation_policy.
 - salary_payslip_show_employer_cost and salary_payslip_show_breakdown only change the payslip copy the employee receives (the emailed payslip link, and GET /salary-runs/{id}/payslips/{employeeId}/pdf?audience=employee). The employer view (the same PDF endpoint without audience) always prints both sections. The breakdown steps carry the employer cost figures, so salary_payslip_show_employer_cost=false also hides Beräkningsunderlag on the employee copy, whatever salary_payslip_show_breakdown says (its stored value is kept and applies again once the employer cost is shown). Both default to true. A change applies to runs whose payslips have not yet gone to employees: the first send or employee-copy download of a run fixes its sections on the run, and payslips already handed out keep the content they were issued with.
-- salary_deviation_period is snapshotted onto each salary run at creation: changing it never moves a run that already exists. Set it before the first run of a new month. Switching from same_month to previous_month makes the next run read no deviations: the previous run already read its pay month, and this month's days belong to the run after it. That run gets an empty window, deviation_period_start the day after deviation_period_end (a December run after a November run that read November: 2026-12-01..2026-11-30); it pays the fixed salary, deducts and pays no absence or worked days, and its AGI has no frånvarouppgifter except late days carried to it. January then reads December. Switching from previous_month to same_month makes the next run also read the month the previous run left unread: its window starts the day after the previous month's run window ended (at most 62 days).
+- salary_deviation_period is snapshotted onto each salary run at creation: changing it never moves a run that already exists. Set it before the first run of a new month. Switching from same_month to previous_month makes the next run read no deviations: the previous run already read its pay month, and this month's days belong to the run after it. That run gets an empty window, deviation_period_start the day after deviation_period_end (a December run after a November run that read November: 2026-12-01..2026-11-30); it pays the fixed salary, deducts and pays no absence or worked days, and its AGI has no frånvarouppgifter except late days carried to it. An hourly employee's hours_worked (sent with POST /salary-runs/{id}/employees or set with PATCH /salary-runs/{id}/employees/{employeeId}) is still paid on that run, and POST /salary-runs/{id}/calculate names it in warnings: hours that November's run already paid, or that are in the worked days January reads, are then paid twice, so leave hours_worked off that run unless no other run pays those hours. January then reads December. Switching from previous_month to same_month makes the next run also read the month the previous run left unread: its window starts the day after the previous month's run window ended (at most 62 days).
 - salary_pay_day only drives the default payment_date of NEW runs (the day of the pay month, 1-28 so it exists in every month). Existing runs keep their payment_date; override per run on POST /salary-runs.
 - salary_voucher_series is an alias for company_settings.default_voucher_series_per_source_type.salary_payment. Writes MERGE that one key into the per-source-type map; the other source types keep their letters. The default company layout books salaries on K.
 - preferred_payment_format: pain001 (ISO 20022) is the default; bg_lb (Bankgirot Leverantörsbetalningar / Lön) is being retired by the banks during 2026, so only pick it for a customer whose bank still accepts LB files.
@@ -3351,6 +3674,74 @@ Example response `200`:
   "meta": {
     "request_id": "req_…",
     "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `GET /api/v1/companies/{companyId}/salary/worked-days`
+
+**List every employee's worked days.**
+`scope:payroll:read · risk:low · idempotent`
+
+Returns the per-day worked-hours rows (tidrapport) for all employees, each with its employee_id: hours, optional shift window (start_time/end_time) and notes, in created-first order, cursor-paginated. Narrow with ?employee_id, ?from and ?to. With ?updated_since it returns only the days added or changed at or after the timestamp, oldest change first.
+
+**Use when:** A connected system (booking, scheduling, time reporting) must follow the hours the office registers in Accounted: one call for the whole company instead of one per employee.
+**Do not use for:** Registering or deleting hours: PUT and DELETE /employees/{id}/worked-days. Absence: GET /salary/absence-days. The derived pay (hourly gross, OB lines): that lives on the run after POST /salary-runs/{id}/calculate.
+
+**Pitfalls:**
+- A removed day does not appear in ?updated_since: its row is gone. Read a period (?from and ?to, without updated_since) to the last page now and then, and drop every day you hold in it that was not returned.
+- A day is identified by employee_id and work_date (one row per employee and date), not by salary_worked_day_id: editing a day in the app can store it under a new id.
+- Days of inactive employees are included.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `employee_id` | query | `string` | no | Only this employee's days. Default: every employee's. |
+| `from` | query | `string` | no | YYYY-MM-DD. Only days on or after this date. |
+| `to` | query | `string` | no | YYYY-MM-DD. Only days on or before this date. |
+| `cursor` | query | `string` | no | Opaque cursor from the previous page's meta.next_cursor. Omit for the first page. |
+| `limit` | query | `number` | no | Page size, 1-100 (default 50). Larger values are clamped to 100. |
+| `updated_since` | query | `string` | no | ISO 8601 timestamp. Return only days added or changed at or after it, ordered by updated_at then id (oldest change first) instead of the default order. Store the updated_at of the last row you received and pass it back minus a safety margin of a few minutes, and replace the copy you hold of each returned day by its employee_id and work_date. |
+
+Response `200`:
+```ts
+{
+  data: { salary_worked_day_id: string, work_date: string, hours: number, start_time: string | null, end_time: string | null, notes: string | null, carried_to_run_id: string | null, created_at: string, updated_at: string, employee_id: string }[],
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": [
+    {
+      "salary_worked_day_id": "wd_91d2…",
+      "employee_id": "a8f1…",
+      "work_date": "2026-03-02",
+      "hours": 8,
+      "start_time": "22:00:00",
+      "end_time": "06:00:00",
+      "notes": null,
+      "carried_to_run_id": null,
+      "created_at": "2026-03-02T07:12:00Z",
+      "updated_at": "2026-03-02T07:12:00Z"
+    }
+  ],
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12",
+    "next_cursor": null
   }
 }
 ```

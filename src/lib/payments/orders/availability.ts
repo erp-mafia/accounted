@@ -4,7 +4,8 @@
  * customer): what the payment dialog needs before it offers anything.
  */
 
-import { hasSignerOnFile } from '@/lib/auth/bankid-signer'
+import { hasSignerOnFile, signerPersonalNumberOnFile } from '@/lib/auth/bankid-signer'
+import { accountOwnerKey, certainOwnerNumber } from '@/lib/bank-feed/private-account-holder'
 import { companyOrgNumber } from '@/lib/company/org-number'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import {
@@ -15,6 +16,7 @@ import {
 } from '@/lib/payments/initiation/provider'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { createServiceClient } from '@/lib/supabase/server'
+import { ownerSignsAccount } from './party'
 import { readPaymentAccounts, type PayableAccount } from './payment-accounts'
 import { paymentsReadiness, type PaymentsReadiness } from './readiness'
 import { openPaymentsDoor, type PaymentsUnavailableReason } from './switched-on'
@@ -55,7 +57,7 @@ async function openAvailability(ctx: OperationContext): Promise<{ availability: 
   if (await isSandboxCompany(ctx.supabase, ctx.companyId)) return unavailable('sandbox')
   const door = await openPaymentsDoor(ctx)
   if (!door.ok) return unavailable(door.reason)
-  const accounts = await readPaymentAccounts(ctx.supabase, ctx.companyId)
+  const accounts = await withOwnerSigns(ctx, await readPaymentAccounts(ctx.supabase, ctx.companyId))
   return {
     availability: {
       available: true,
@@ -67,6 +69,37 @@ async function openAvailability(ctx: OperationContext): Promise<{ availability: 
     },
     provider: door.provider,
   }
+}
+
+/**
+ * The accounts, marked where a payment from them is signed by the company's
+ * owner alone (party.ts, ownerSignsAccount): a private agreement on a
+ * self-hosted installation that pays through a connector key, for a company
+ * whose number is a person's (accountOwnerKey). Each such account carries
+ * owner_must_sign, so the signing says whose BankID it takes, and
+ * owner_signs only where the person asking has their own number on file with
+ * the owner's ten digits (certainOwnerNumber): only then is no number asked
+ * for. A stored number never is reason enough, since a century typo in it
+ * can still name a living person. A company whose number is no person's gets no
+ * mark, and its signing says why it cannot pay from a private agreement.
+ * Anywhere else nothing is read and the accounts are returned as they are.
+ */
+export async function withOwnerSigns(ctx: Pick<OperationContext, 'supabase' | 'companyId' | 'userId' | 'log'>, accounts: PayableAccount[]): Promise<PayableAccount[]> {
+  if (!accounts.some((account) => ownerSignsAccount(account.account_context))) return accounts
+  let ownerKey: string | null
+  let certain: string | null
+  try {
+    ownerKey = accountOwnerKey(await companyOrgNumber(ctx.supabase, ctx.companyId))
+    certain = ownerKey ? await certainOwnerNumber(ownerKey, () => signerPersonalNumberOnFile(ctx.userId)) : null
+  } catch (error) {
+    // The availability still answers: unmarked, the signing asks for a number and decides there.
+    ctx.log.warn("payments availability: the company's number could not be read, so the owner's accounts are not marked", { error: error instanceof Error ? error.message : String(error) })
+    return accounts
+  }
+  if (!ownerKey) return accounts
+  return accounts.map((account) =>
+    ownerSignsAccount(account.account_context) ? { ...account, owner_must_sign: true as const, ...(certain ? { owner_signs: true as const } : {}) } : account,
+  )
 }
 
 export async function getPaymentsAvailability(ctx: OperationContext): Promise<PaymentsAvailability> {

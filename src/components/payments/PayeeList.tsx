@@ -5,13 +5,19 @@ export interface PayeeListRow {
   key: string
   /** Who is paid, as the app names them: the employee, the supplier. */
   name: string
-  /** The account the payment goes to, as the review shows it: an account number masked, a bankgiro or plusgiro whole. */
+  /**
+   * The account the payment goes to, as the review shows it: an account
+   * number masked, a bankgiro or plusgiro whole; in full where the person
+   * confirms the account (PersonApprovalPayeeList).
+   */
   account: string
   amount: number
   /** The amount's currency; kronor when absent. */
   currency?: string
   /** A short mark after the account ("Nytt konto"), explained on hover. */
   tag?: { label: string; help: string } | null
+  /** A line under the payee: the day, the account paid from, the invoice. */
+  detail?: string | null
 }
 
 /**
@@ -50,6 +56,7 @@ export function PayeeList({
                   {row.tag.label}
                 </span>
               )}
+              {row.detail && <span className="basis-full text-xs text-muted-foreground">{row.detail}</span>}
             </span>
             <span translate="no" className="whitespace-nowrap tabular-nums">
               {formatCurrency(row.amount, row.currency)}

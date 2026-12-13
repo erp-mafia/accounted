@@ -134,7 +134,7 @@ async function insertRegisteredSupplierInvoice(
       s.userId,
       s.companyId,
       supplierId,
-      Math.floor(Math.random() * 1_000_000) + 1,
+      Math.floor(Math.random() * 2_000_000_000) + 1,
       `SF-CE-${id.slice(0, 6)}`,
       net,
       vat,

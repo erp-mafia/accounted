@@ -107,13 +107,17 @@ interface BankBalanceFacts {
   ignored_total: number | string
 }
 
+/** The opening booked balance, as a bank names it (Berlin Group, ISO 20022). */
+const OPENING_BALANCE_TYPE = /^(openingBooked|OPBD)$/i
+
 /**
  * The day a bank balance belongs to, and its type. The bank's own day when
  * the stored reference came with this very balance (its fetched_at is the
  * row's balance_updated_at) and is a real day no later than the fetch;
  * otherwise the Stockholm day of the fetch. A closingBooked balance is the
  * close of its day, often yesterday: read on the fetch day, the rows booked
- * since would count on the book side only.
+ * since would count on the book side only. An opening balance is the close of
+ * the day before the one it opens.
  */
 export function bankBalanceDay(balanceUpdatedAt: string, reference: unknown): { date: string; type: string | null } {
   const fetchDay = todayIsoStockholm(new Date(balanceUpdatedAt))
@@ -126,7 +130,8 @@ export function bankBalanceDay(balanceUpdatedAt: string, reference: unknown): { 
     typeof ref.fetched_at === 'string' &&
     Date.parse(ref.fetched_at) === Date.parse(balanceUpdatedAt)
   ) {
-    return { date: ref.date, type: typeof ref.type === 'string' ? ref.type : null }
+    const type = typeof ref.type === 'string' ? ref.type : null
+    return { date: type !== null && OPENING_BALANCE_TYPE.test(type) ? addDaysIso(ref.date, -1) : ref.date, type }
   }
   return { date: fetchDay, type: null }
 }

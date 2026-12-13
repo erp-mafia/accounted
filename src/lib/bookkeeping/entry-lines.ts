@@ -1,7 +1,7 @@
 import { chunk } from '@/lib/utils'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
-import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { fetchAllRows, PAGE_SIZE } from '@/lib/supabase/fetch-all'
 
 const log = createLogger('bookkeeping/entry-lines')
 
@@ -147,6 +147,28 @@ export async function fetchLinesByEntryIds<TLine extends { id?: unknown }>(
   // same id-ascending order the old single embed query produced.
   allLines.sort(compareById)
   return allLines
+}
+
+/**
+ * The entry with every one of its lines. A `lines:journal_entry_lines(...)`
+ * embed holds at most {@link PAGE_SIZE} lines and says nothing about the rest,
+ * so a full embed is read again, page by page. An entry with fewer lines is
+ * returned as it is, without a query: nearly all of them.
+ *
+ * Whatever writes from an entry's lines (a storno, a rättelse) reads through
+ * this: a cut that happens to balance posts as half a storno, and nothing
+ * refuses it. `lineColumns` are the embed's own.
+ */
+export async function withAllLines<TEntry extends { id: string; lines?: unknown[] | null }>(
+  supabase: SupabaseClient,
+  entry: TEntry,
+  lineColumns = '*'
+): Promise<TEntry> {
+  if ((entry.lines?.length ?? 0) < PAGE_SIZE) return entry
+  const lines = await fetchLinesByEntryIds<{ id?: unknown; sort_order?: number | null }>(
+    supabase, [entry.id], lineColumns)
+  // Array sort is stable: lines with the same sort_order stay in id order.
+  return { ...entry, lines: lines.sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)) }
 }
 
 /**

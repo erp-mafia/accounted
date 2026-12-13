@@ -62,6 +62,8 @@ import { roundOre } from '@/lib/money'
  */
 const PRICEABLE_OPERATIONS: Readonly<Record<string, readonly string[]>> = {
   create_voucher: ['total_debit'],
+  // New 2026-12-11, no production rows yet: validateBalance's own number.
+  post_draft_entry: ['total_debit'],
   categorize_transaction: ['amount'],
   create_supplier_invoice_from_inbox: ['total'],
   link_transaction_journal_entry: ['transaction_amount'],

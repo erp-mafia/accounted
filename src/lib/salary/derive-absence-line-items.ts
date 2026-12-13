@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import type { AbsenceType } from './absence-types'
 import type { PayrollConfig } from './payroll-config'
 import { daysBetweenIso } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
@@ -9,6 +10,7 @@ import { scheduledHoursPerDay } from './work-schedule'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { isSwedishHolidayISO } from '@/lib/tax/swedish-holidays'
 import { CALENDAR_PRICED_ABSENCE_TYPES, FRANVARO_ABSENCE_TYPES } from './late-days'
+import { vacationWeekDates, type VacationWeekRow } from './register-vacation-days'
 
 /**
  * Derive payroll line items from per-day absence records.
@@ -113,16 +115,6 @@ import { CALENDAR_PRICED_ABSENCE_TYPES, FRANVARO_ABSENCE_TYPES } from './late-da
  * prices parental leave, unpaid leave and sick day 15+ per calendar day once
  * an episode exceeds five working days (lib/salary/calendar-leave.ts).
  */
-
-export type AbsenceType =
-  | 'sick'
-  | 'vab'
-  | 'parental'
-  | 'pregnancy'
-  | 'care_relative'
-  | 'study'
-  | 'unpaid_leave'
-  | 'other_leave'
 
 export interface AbsenceDay {
   absence_date: string // YYYY-MM-DD
@@ -1157,6 +1149,51 @@ export async function loadRunAbsence(
     const rows = forEmployee(row.employee_id)
     if (row.absence_type === 'vab') rows.vabDaysYtd += 1
     else rows.parentalDaysPregnancyYtd += 1
+  }
+  return byEmployee
+}
+
+/**
+ * The other rows that counting vacation from the calendar needs, per employee
+ * (register-vacation-days.ts vacationWeekDates): the rest of a week two runs
+ * share, and what an earlier run read on the date of a late day. Which of
+ * them the run itself reads is loadRunAbsence's answer; these only complete
+ * the week. Nobody needs them, no read.
+ */
+export async function loadVacationWeekRows(
+  supabase: SupabaseClient,
+  args: {
+    companyId: string
+    employees: ReadonlyArray<{ id: string; workdaysPerWeek: number | null | undefined }>
+    absence: ReadonlyMap<string, Pick<EmployeeAbsenceRows, 'periodDays' | 'lateDays'>>
+  },
+): Promise<Map<string, VacationWeekRow[]>> {
+  const byEmployee = new Map<string, VacationWeekRow[]>()
+  const datesByEmployee = new Map<string, Set<string>>()
+  for (const employee of args.employees) {
+    const rows = args.absence.get(employee.id)
+    const dates = rows ? vacationWeekDates(rows, employee.workdaysPerWeek) : []
+    if (dates.length > 0) datesByEmployee.set(employee.id, new Set(dates))
+  }
+  if (datesByEmployee.size === 0) return byEmployee
+  const loaded = await fetchAllRows<VacationWeekRow & { employee_id: string }>(({ from, to }) =>
+    supabase
+      .from('salary_absence_days')
+      .select('employee_id, absence_date, absence_type, hours, carried_to_run_id, created_at')
+      .eq('company_id', args.companyId)
+      .in('employee_id', [...datesByEmployee.keys()])
+      .in('absence_date', [...new Set([...datesByEmployee.values()].flatMap((dates) => [...dates]))].sort())
+      // Unique together: a total order for paging.
+      .order('employee_id')
+      .order('absence_date')
+      .order('absence_type')
+      .range(from, to),
+  )
+  for (const { employee_id, ...row } of loaded) {
+    if (!datesByEmployee.get(employee_id)?.has(row.absence_date)) continue
+    const list = byEmployee.get(employee_id)
+    if (list) list.push(row)
+    else byEmployee.set(employee_id, [row])
   }
   return byEmployee
 }

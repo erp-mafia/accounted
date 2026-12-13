@@ -36,13 +36,17 @@ export const POST = withRouteContext(
       return errorResponseFromCode(result.code, log, {
         requestId,
         details: result.details,
-        status: result.status,
         ...(result.messageSv ? { messageSv: result.messageSv } : {}),
         ...(result.messageEn ? { messageEn: result.messageEn } : {}),
       })
     }
 
-    return NextResponse.json({ data: result.run, warnings: result.warnings })
+    // warnings_en: the same warnings for the run page in English.
+    return NextResponse.json({
+      data: result.run,
+      warnings: result.warnings,
+      warnings_en: result.warningsEn ?? result.warnings,
+    })
   },
   { requireWrite: true },
 )

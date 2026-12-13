@@ -80,8 +80,13 @@ import {
   vatCodeAfterAccountChange,
   vatCodeConflictAccounts,
   vatCodeRuleForAccount,
+  withPurchaseVatCode,
+  type PurchaseVatCode,
   type VoucherLineVatCode,
+  type VoucherLineVatRate,
 } from '@/lib/bookkeeping/voucher-line-vat-code'
+import { declaresPurchaseWithoutDomesticVat, domesticVatStates, pickDomesticVat } from '@/lib/bookkeeping/voucher-line-domestic-vat'
+import { isNotVatRegistered } from '@/lib/bookkeeping/vat-registration'
 import { useUnsavedChanges } from '@/lib/hooks/use-unsaved-changes'
 import { useCompany } from '@/contexts/CompanyContext'
 import type { UploadedFile } from '@/components/bookkeeping/DocumentUploadZone'
@@ -111,6 +116,8 @@ export interface FormLine {
    *  line-vat-code.ts). Never sent: the generated lines are what the
    *  declaration reads. */
   vat_code?: VoucherLineVatCode | null
+  /** The purchase's own cost row, the one `purchaseVatCode` is laid on. Never sent. */
+  role?: 'cost'
 }
 
 interface Props {
@@ -118,6 +125,11 @@ interface Props {
   /** Called with the new entry's id and what the booking door answered about it. */
   onEntryCreated?: (entryId: string, booked: BookedEntry) => void
   initialLines?: FormLine[]
+  /** The omvänd moms the purchase being booked carries (the Inkorg's plan): on
+   *  its cost row and the cost accounts typed beside it until the person
+   *  chooses (withPurchaseVatCode). Read once, as initialLines is: an answer
+   *  that comes later must not change a verifikat under review. */
+  purchaseVatCode?: PurchaseVatCode | null
   initialDate?: string
   initialDescription?: string
   initialNotes?: string
@@ -218,6 +230,7 @@ export default function JournalEntryForm({
   onCreated,
   onEntryCreated,
   initialLines,
+  purchaseVatCode: initialPurchaseVatCode = null,
   initialDate,
   initialDescription,
   initialNotes,
@@ -281,6 +294,7 @@ export default function JournalEntryForm({
   const [lines, setLines] = useState<FormLine[]>(
     initialLines ?? [{ ...BLANK_LINE }, { ...BLANK_LINE }]
   )
+  const [purchaseVatCode] = useState(initialPurchaseVatCode)
   const [voucherSeries, setVoucherSeries] = useState(initialVoucherSeries ?? 'A')
   // Embedded forms show the picker only on request (bank transaction dialog).
   const showSeries = !embedded || !!seriesPicker
@@ -384,6 +398,9 @@ export default function JournalEntryForm({
     () => (chartReady ? (accountNumber: string) => accountByNumber.get(accountNumber) : null),
     [chartReady, accountByNumber],
   )
+  // A company without VAT registration books no svensk moms (vat-registration.ts), so
+  // its Moms menu offers the reverse charge alone.
+  const domesticVatRowOf = isNotVatRegistered(companySettings?.vat_registered) ? null : vatRowOf
   // Full BAS catalogue (static reference data, fetched once per session). Lets
   // the account picker surface standard accounts the company hasn't activated
   // yet; picking one activates it at commit via the existing rail.
@@ -824,12 +841,15 @@ export default function JournalEntryForm({
       .join(' · ')
 
   // Close the row dimension popover on outside click (same pattern as the
-  // comboboxes' own dropdowns; their option clicks preventDefault so a
-  // selection never counts as outside).
+  // comboboxes' own dropdowns).
   useEffect(() => {
     if (dimPopoverRow === null) return
     function handlePointerDown(e: MouseEvent | TouchEvent) {
-      if (dimPopoverRef.current && !dimPopoverRef.current.contains(e.target as Node)) {
+      const target = e.target as Element
+      // The comboboxes' lists float on document.body (data-dialog-companion):
+      // a press in one is a pick for this popover.
+      if (target.closest?.('[data-dialog-companion]')) return
+      if (dimPopoverRef.current && !dimPopoverRef.current.contains(target)) {
         setDimPopoverRow(null)
       }
     }
@@ -862,16 +882,25 @@ export default function JournalEntryForm({
       return
     }
 
-    const updated = [...lines]
+    const newRule = field === 'account_number' && value !== lines[index]?.account_number
+      ? vatCodeRuleForAccount(value, accountByNumber.get(value))
+      : null
+    // An account that declares a purchase without svensk moms itself (4531):
+    // what was split out of the row goes back into it.
+    const updated = [
+      ...(newRule && vatRowOf && declaresPurchaseWithoutDomesticVat(value, vatRowOf)
+        ? pickDomesticVat(lines, index, null, domesticVatRowOf, makeBlankLine)
+        : lines),
+    ]
     updated[index] = { ...updated[index], [field]: value }
 
     // A new account decides the momskod again (crm#1096), except that a code
     // chosen on an ordinary cost account survives a correction to another one.
-    if (field === 'account_number' && value !== lines[index]?.account_number) {
-      updated[index].vat_code = vatCodeAfterAccountChange(
-        lines[index]?.vat_code,
-        vatCodeRuleForAccount(value, accountByNumber.get(value)),
-      )
+    if (newRule) {
+      updated[index].vat_code = vatCodeAfterAccountChange(updated[index].vat_code, newRule)
+      // "Ingen momskod" where the purchase carries one is a choice: it stays, but not on
+      // an account with a box of its own, as in Bokför direkt (withExplicitAccountEdit).
+      if (purchaseVatCode && lines[index]?.vat_code === null && newRule.mode !== 'fixed') updated[index].vat_code = null
     }
 
     // Auto-fill line description from account name when selecting an account.
@@ -898,8 +927,30 @@ export default function JournalEntryForm({
     setLines(updated)
   }
 
+  // A code the menu sets. Svensk moms the row was split into goes back into
+  // its amount first: with omvänd moms, or none, the row is all that was paid.
   const updateLineVatCode = (index: number, code: VoucherLineVatCode | null | undefined) => {
-    setLines((ls) => ls.map((l, i) => (i === index ? { ...l, vat_code: code } : l)))
+    // Without a choice the purchase's own momskod would come back, so "Ingen momskod" is one there.
+    const chosen = code ?? (purchaseVatCode ? null : code)
+    setDimPopoverRow(null)
+    setLines((ls) =>
+      pickDomesticVat(ls, index, null, domesticVatRowOf, makeBlankLine)
+        .map((l, i) => (i === index ? { ...l, vat_code: chosen } : l)),
+    )
+  }
+
+  // Svensk moms: the row's amount is split into the net and a row on 2641.
+  // Where the purchase carries omvänd moms, the split is a choice against it:
+  // the seller charged Swedish moms, so the row takes no omvänd moms as well,
+  // also when its 2641 row is there already (typed by hand, at the rate picked).
+  const splitLineVat = (index: number, rate: VoucherLineVatRate) => {
+    setDimPopoverRow(null)
+    setLines((ls) => {
+      const split = pickDomesticVat(ls, index, rate, domesticVatRowOf, makeBlankLine)
+      return purchaseVatCode && domesticVatStates(ls, domesticVatRowOf).get(index)?.status === 'ready'
+        ? split.map((l, i) => (i === index ? { ...l, vat_code: null } : l))
+        : split
+    })
   }
 
   // Outstanding imbalance from every line except `excludeIndex`.
@@ -1021,9 +1072,11 @@ export default function JournalEntryForm({
   // They net to zero, so balance and the FX base above stay on the typed lines;
   // bookedLines is the verifikat that is shown, saved as mall and posted.
   const lineGroups = useMemo(
-    () => groupVoucherLinesWithVatCodes(lines, vatRowOf),
-    [lines, vatRowOf],
+    () => groupVoucherLinesWithVatCodes(withPurchaseVatCode(lines, purchaseVatCode, vatRowOf ?? undefined), vatRowOf),
+    [lines, purchaseVatCode, vatRowOf],
   )
+  // The svensk moms each row has or can take.
+  const domesticVat = useMemo(() => domesticVatStates(lines, domesticVatRowOf), [lines, domesticVatRowOf])
   const bookedLines = useMemo<FormLine[]>(
     () => lineGroups.flatMap((group) => [group.line, ...group.generated]),
     [lineGroups],
@@ -1046,6 +1099,8 @@ export default function JournalEntryForm({
   const shownTotalCredit = roundOre(shownBalance.totalCredit + generatedTotals.credit)
   const vatCodeConflicts = vatCodeConflictAccounts(lineGroups)
   const hasVatCodeConflict = vatCodeConflicts.length > 0
+  // Until the chart is known the purchase's omvänd moms is on no row: it would be posted without it.
+  const purchaseVatPending = !!purchaseVatCode && !chartReady
 
   // A saved draft or a Kopiera copy of a verifikat this form posted carries
   // what a momskod generated as ordinary lines, directly under their line:
@@ -1185,7 +1240,7 @@ export default function JournalEntryForm({
   }
 
   const handleReview = () => {
-    if (!selectedPeriod || !description || !isBalanced || periodMismatch || hasVatCodeConflict) {
+    if (!selectedPeriod || !description || !isBalanced || periodMismatch || hasVatCodeConflict || purchaseVatPending) {
       setShowValidationHints(true)
       return
     }
@@ -1597,7 +1652,7 @@ export default function JournalEntryForm({
   }
 
   const handleSaveDraft = async () => {
-    if (!selectedPeriod || !description || !isBalanced || periodMismatch || hasVatCodeConflict) {
+    if (!selectedPeriod || !description || !isBalanced || periodMismatch || hasVatCodeConflict || purchaseVatPending) {
       setShowValidationHints(true)
       return
     }
@@ -2100,6 +2155,7 @@ export default function JournalEntryForm({
         renderRowActions={(index) => {
           const line = lines[index]
           const vatGroup = lineGroups[index]
+          const domesticState = domesticVat.get(index)
           return (
             <>
               {/* The momskod menu shows on some rows only: first, so the
@@ -2110,6 +2166,7 @@ export default function JournalEntryForm({
                   rule={vatGroup.rule}
                   code={vatGroup.code}
                   onChange={(code) => updateLineVatCode(index, code)}
+                  domestic={domesticState && { state: domesticState, onPick: (rate) => splitLineVat(index, rate) }}
                   compact={dimensionsEnabled}
                 />
               )}
@@ -2282,7 +2339,7 @@ export default function JournalEntryForm({
             </>
           )}
         </div>
-        {showValidationHints && (!description || !selectedPeriod || isUploading || periodMismatch || incompleteLineCount > 0 || (!isBalanced && submittableLines.length < 2) || hasVatCodeConflict) && (
+        {showValidationHints && (!description || !selectedPeriod || isUploading || periodMismatch || incompleteLineCount > 0 || (!isBalanced && submittableLines.length < 2) || hasVatCodeConflict || purchaseVatPending) && (
           <div className="text-xs text-destructive space-y-0.5 text-right">
             {!description && <p>{t('validation_description')}</p>}
             {!selectedPeriod && <p>{t('validation_period')}</p>}
@@ -2299,6 +2356,7 @@ export default function JournalEntryForm({
             {hasVatCodeConflict && (
               <p>{t('validation_vat_code_conflict', { accounts: vatCodeConflicts.join(', ') })}</p>
             )}
+            {purchaseVatPending && <p>{t('validation_purchase_vat_pending')}</p>}
           </div>
         )}
       </div>

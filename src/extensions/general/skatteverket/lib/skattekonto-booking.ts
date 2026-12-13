@@ -250,6 +250,11 @@ function readAvgifterLiabilityAccount(supabase: SupabaseClient, companyId: strin
   }
 }
 
+/** Whether a rule's account gives way to the one the company's avgifter liability sits on. */
+function followsAvgifterLiability(match: CounterAccountMatch, seedRule: boolean): boolean {
+  return seedRule && match.account === SALARY_ACCOUNTS.AVGIFTER_LIABILITY
+}
+
 /**
  * The counter-account for an arbetsgivaravgift event (accounted#68).
  *
@@ -269,7 +274,7 @@ async function resolveAvgifterLiabilityCounterAccount(
   eventDate: string | undefined,
   readLiabilityAccount: AvgifterLiabilityReader,
 ): Promise<CounterAccountMatch> {
-  if (!seedRule || match.account !== SALARY_ACCOUNTS.AVGIFTER_LIABILITY) return match
+  if (!followsAvgifterLiability(match, seedRule)) return match
   const account = await readLiabilityAccount(eventDate)
   if (!account || account === match.account) return match
   return { ...match, account }
@@ -714,6 +719,22 @@ export async function attachBookingSuggestions<
   }
 
   const ctx = await loadRuleContext(supabase, companyId, { account })
+  // The avgifter lookups, one per event date, at once: the context keeps
+  // them, so the rows below, which go one at a time, do not wait for each.
+  await Promise.all(
+    rows.filter(needsSuggestion).map(async (row) => {
+      const rule = matchSkattekontoRule(
+        ctx.rules,
+        row.transaktionstext,
+        ctx.entityType,
+        Number(row.belopp_skatteverket),
+        ctx.employerRegistered,
+      )
+      if (rule.kind === 'match' && followsAvgifterLiability(rule.match, rule.seedRule)) {
+        await ctx.readAvgifterLiability(row.transaktionsdatum)
+      }
+    }),
+  )
   // One 1650 read per event date for the whole page. A suggestion posts
   // nothing, so the refunds already suggested onto 1650 are subtracted in row
   // order (the order the batch commits them): two refunds against one

@@ -1,6 +1,6 @@
 import { isZeroOre, roundOre } from '@/lib/money'
 import { splitGrossVat } from '@/lib/bookkeeping/gross-split'
-import { getDisplayTotal } from '@/lib/bookkeeping/invoice-rounding'
+import { isWholeKronaRoundingOf } from '@/lib/bookkeeping/invoice-rounding'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { isForeignSupplierType } from '@/lib/vat/supplier-invoice-line-checks'
 import { supplierInvoiceEditorAmounts } from './editor-amounts'
@@ -58,22 +58,6 @@ export function totalFirstFill(input: {
   if (amount !== 0 && amount !== filled) return null
   if (input.fromReading && input.reverseCharge) return null
   return amount === net ? null : net
-}
-
-/**
- * Whether the invoice's total is the rows' exact total rounded to whole
- * kronor (SEK only): the case öresavrundning exists for. Same rule as the
- * rounding the invoice is booked and displayed with (getDisplayTotal), so
- * switching öresavrundning on makes the payable equal the invoice total.
- */
-export function isWholeKronaRoundingOf(
-  exactTotal: number,
-  invoiceTotal: number | null,
-  currency: string,
-): boolean {
-  if (invoiceTotal == null) return false
-  const rounded = getDisplayTotal({ total: exactTotal, currency, ore_rounding: true }, null)
-  return rounded.applies && rounded.displayed === invoiceTotal
 }
 
 /**

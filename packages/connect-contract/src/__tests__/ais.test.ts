@@ -12,6 +12,7 @@ import {
   CONTRACT_VERSION,
   DEFAULT_CONNECT_BASE_URL,
   aisAccountSchema,
+  aisBalancesSchema,
   aisBankDetailsSchema,
   aisConsentSigningProgressSchema,
   aisConsentStateSchema,
@@ -195,6 +196,14 @@ describe('AIS family contract', () => {
     expect(aisAccountSchema.parse(account)).toEqual(account)
     expect(aisAccountSchema.safeParse({ ...account, usage: 'PRIV', ownerName: null, balance: null, availableBalance: null }).success).toBe(true)
     expect(aisAccountSchema.safeParse({ ...account, currency: 'sek' }).success).toBe(false)
+  })
+
+  it('balances carry the day and type the bank gave with the booked one; a service that does not say still parses', () => {
+    const balances = { booked: 1000, available: 900, bookedReference: { date: '2026-10-11', type: 'closingBooked' } }
+    expect(aisBalancesSchema.parse(balances)).toEqual(balances)
+    expect(aisBalancesSchema.parse({ ...balances, bookedReference: null })).toEqual({ ...balances, bookedReference: null })
+    expect(aisBalancesSchema.parse({ booked: 1000, available: 900 })).toEqual({ booked: 1000, available: 900 })
+    expect(aisBalancesSchema.safeParse({ ...balances, bookedReference: { date: '2026-02-30', type: 'closingBooked' } }).success).toBe(false)
   })
 
   it('syncTransactions asks for a window and answers in the bank sync shape, with the AIS additions optional', () => {

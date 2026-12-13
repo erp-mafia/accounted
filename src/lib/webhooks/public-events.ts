@@ -188,6 +188,32 @@ export const PUBLIC_WEBHOOK_EVENT_GROUPS = [
       },
     ],
   },
+  {
+    title: 'Pending operations',
+    note: 'proposals waiting for approval, whoever staged them; requires `pending_operations:read` scope alongside `webhooks:manage`. A payload names the proposal and its state, never its title, preview, params, result or reason: read those with `GET /pending-operations/{id}`',
+    events: [
+      {
+        type: 'pending_operation.created',
+        description:
+          'a proposal was staged and waits for a decision. Carries `operationId`, `operationType`, `status` (`pending`), `taskState` (`working`), `riskLevel`, `actorType`, `actorId` (who staged it, `null` if none) and `createdAt`',
+      },
+      {
+        type: 'pending_operation.approved',
+        description:
+          'a proposal was approved and carried out. Carries `operationId`, `operationType`, `status` (`committed`), `taskState` (`completed`), `riskLevel`, `actorType`, `actorId`, `resolvedAt` and `rejectionCategory` (`null`)',
+      },
+      {
+        type: 'pending_operation.rejected',
+        description:
+          'a proposal was closed without being carried out: a person said no, whoever staged it withdrew it, it expired, or it was replaced or handled another way. Carries `operationId`, `operationType`, `status` (`rejected`), `taskState` (`cancelled`), `riskLevel`, `actorType`, `actorId`, `resolvedAt` and `rejectionCategory` (`null` if none)',
+      },
+      {
+        type: 'pending_operation.failed',
+        description:
+          'a proposal was approved and is not known to have gone through in full, so look at it before staging it again. Carries `operationId`, `operationType`, `status` (`rejected`: the commit refused it, `failed_partial`: part of it was posted, or `unknown`: it was interrupted and may have been carried out), `taskState` (`failed`), `riskLevel`, `actorType`, `actorId`, `resolvedAt` and `rejectionCategory` (`failed` on a `rejected` one, otherwise `null`)',
+      },
+    ],
+  },
 ] as const satisfies ReadonlyArray<PublicWebhookEventGroup>
 
 /** Union of every deliverable event type, narrowed from the catalogue. */
@@ -207,7 +233,7 @@ export const PUBLIC_WEBHOOK_EVENTS: ReadonlyArray<PublicWebhookEventType> = PUBL
  */
 export interface ScopedEventFamily {
   /** The scope the caller needs in addition to the surface's own. */
-  scope: 'payroll:read' | 'agent:read'
+  scope: 'payroll:read' | 'agent:read' | 'pending_operations:read'
   /** An event type belongs to the family when it starts with one of these. */
   prefixes: ReadonlyArray<string>
 }
@@ -219,11 +245,14 @@ export interface ScopedEventFamily {
  *     need `payroll:read`.
  *   - company_question.* announce the question list, which is read with
  *     `agent:read` (gnubok_list_questions), so they need the same scope.
+ *   - pending_operation.* announce the proposal queue, which is read with
+ *     `pending_operations:read`, so they need the same scope.
  * A new family is a line here; no door keeps a list of its own.
  */
 export const SCOPED_EVENT_FAMILIES: ReadonlyArray<ScopedEventFamily> = [
   { scope: 'payroll:read', prefixes: ['salary_run.', 'agi.'] },
   { scope: 'agent:read', prefixes: ['company_question.'] },
+  { scope: 'pending_operations:read', prefixes: ['pending_operation.'] },
 ]
 
 /** Whether the event type belongs to the family. */

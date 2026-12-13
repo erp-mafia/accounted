@@ -8,13 +8,25 @@
 import { normalizeBankNumber } from '@/lib/bankgiro/domestic-account'
 
 /**
- * An employee's account as salary documents print it: the clearing number and
- * the last four digits of the account, the rest starred ("8327-****1234", the
- * payslip form). A personkonto number is the holder's personnummer, so a list
- * that leaves the payment file never carries it in full.
+ * The part of an employee's account that may be shown: the clearing number
+ * and the last four digits of the account. A personkonto number is the
+ * holder's personnummer, so nothing that leaves the payment file carries the
+ * rest.
+ */
+export function payeeAccountEnding(
+  clearing: string | null | undefined,
+  account: string | null | undefined,
+): { clearing: string; lastFour: string } {
+  return { clearing: normalizeBankNumber(clearing), lastFour: normalizeBankNumber(account).slice(-4) }
+}
+
+/**
+ * An employee's account as salary documents print it: payeeAccountEnding,
+ * the rest starred ("8327-****1234", the payslip form).
  */
 export function maskPayeeAccount(clearing: string | null | undefined, account: string | null | undefined): string {
-  return `${normalizeBankNumber(clearing)}-****${normalizeBankNumber(account).slice(-4)}`
+  const ending = payeeAccountEnding(clearing, account)
+  return `${ending.clearing}-****${ending.lastFour}`
 }
 
 /** An IBAN's country and check digits plus the last four, the rest starred ("DE89 **** 3000"): enough to recognise the account. */

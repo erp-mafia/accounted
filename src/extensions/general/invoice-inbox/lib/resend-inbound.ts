@@ -78,6 +78,20 @@ export async function fetchInboundAttachment(
   }
 }
 
+/**
+ * Every address the mail names as a recipient, To first. To alone misses the
+ * inbox whenever the sender wrote another address there: a mail rule, a group
+ * the inbox is a member of and Bcc all keep the original To, and the inbox is
+ * named only in `received_for`, the addresses the mail servers on the way
+ * delivered to. Those mails were answered 404 and lost without a trace.
+ * Every field may be absent: a Bcc mail need not carry a To header at all.
+ */
+export function inboundRecipients(
+  data: Partial<Pick<EmailReceivedEvent['data'], 'to' | 'cc' | 'bcc' | 'received_for'>>,
+): string[] {
+  return [...(data.to ?? []), ...(data.cc ?? []), ...(data.bcc ?? []), ...(data.received_for ?? [])]
+}
+
 export interface SharedInboxRecipient {
   /** The company_inboxes.local_part candidate, lowercased, without any +tag. */
   localPart: string
@@ -99,7 +113,9 @@ export function extractSharedRecipientsForDomain(
   const seen = new Set<string>()
   const out: SharedInboxRecipient[] = []
   for (const addr of recipients) {
-    const match = addr.match(/^\s*([^@\s]+)@([^@\s]+?)\s*$/)
+    // A header or a Received clause may write the address as `Name <a@b>` or `<a@b>`.
+    const bare = addr.match(/<([^<>]*)>\s*$/)?.[1] ?? addr
+    const match = bare.match(/^\s*([^@\s]+)@([^@\s]+?)\s*$/)
     if (!match) continue
     const [, rawLocal, addrDomain] = match
     if (addrDomain.toLowerCase() !== normalized) continue

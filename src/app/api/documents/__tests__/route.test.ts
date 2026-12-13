@@ -16,7 +16,7 @@ import {
   parseJsonResponse,
 } from '@/tests/helpers'
 
-const { supabase, reset, enqueue, findCall } = createQueuedMockSupabase()
+const { supabase, reset, enqueue, findCall, findCalls } = createQueuedMockSupabase()
 
 const requireAuthMock = vi.fn()
 vi.mock('@/lib/auth/require-auth', () => ({
@@ -58,6 +58,11 @@ vi.mock('@/lib/auth/api-keys', async () => {
 import { POST } from '../route'
 
 const JE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+const LINE_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+
+/** The verifikat the upload names is one of the company's, and so is the line of it. */
+const verifikatFound = () => enqueue({ data: { id: JE_ID } })
+const lineFound = () => enqueue({ data: { id: LINE_ID } })
 
 function pdf(name = 'kvitto.pdf', type = 'application/pdf'): File {
   return new File([new TextEncoder().encode('%PDF-1.4\nreceipt\n%%EOF\n')], name, { type })
@@ -129,6 +134,7 @@ describe('POST /api/documents', () => {
   })
 
   it('returns 400 when the target verifikat sits in a locked period', async () => {
+    verifikatFound()
     uploadDocumentMock.mockRejectedValue(new Error('Cannot attach to a locked/closed fiscal period'))
 
     const res = await POST(makeRequest({ file: pdf(), journal_entry_id: JE_ID }) as never, createMockRouteParams({}))
@@ -136,6 +142,56 @@ describe('POST /api/documents', () => {
 
     expect(status).toBe(400)
     expect(body.error.code).toBe('DOC_UPLOAD_PERIOD_LOCKED')
+  })
+
+  it("returns 404 for a verifikat that is not one of the company's, and stores nothing", async () => {
+    enqueue({ data: null })
+
+    const res = await POST(
+      makeRequest({ upload_id: '33333333-3333-4333-8333-333333333333', file_name: 'kvitto.pdf', mime_type: 'application/pdf', journal_entry_id: JE_ID }) as never,
+      createMockRouteParams({}),
+    )
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)
+
+    expect(status).toBe(404)
+    expect(body.error.code).toBe('JOURNAL_ENTRY_NOT_FOUND')
+    expect(findCalls('journal_entries', 'eq')).toEqual([
+      ['id', JE_ID],
+      ['company_id', 'company-1'],
+    ])
+    // The file staged in Storage is still there for the next attempt.
+    expect(stagedDownload).not.toHaveBeenCalled()
+    expect(uploadDocumentMock).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, Record<string, string>, () => void]>([
+    ['is not on the verifikat', { journal_entry_id: JE_ID, journal_entry_line_id: LINE_ID }, () => { verifikatFound(); enqueue({ data: null }) }],
+    ['comes without its verifikat', { journal_entry_line_id: LINE_ID }, () => {}],
+  ])('returns 404 for a line that %s, and stores nothing', async (_label, target, answers) => {
+    answers()
+
+    const res = await POST(makeRequest({ file: pdf(), ...target }) as never, createMockRouteParams({}))
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)
+
+    expect(status).toBe(404)
+    expect(body.error.code).toBe('NOT_FOUND')
+    expect(uploadDocumentMock).not.toHaveBeenCalled()
+    // The line is looked up on the verifikat that was found, never by its id alone.
+    if ('journal_entry_id' in target) {
+      expect(findCalls('journal_entry_lines', 'eq')).toEqual([
+        ['id', LINE_ID],
+        ['journal_entry_id', JE_ID],
+      ])
+    }
+  })
+
+  it('answers 500 and stores nothing when the verifikat cannot be read', async () => {
+    enqueue({ data: null, error: { message: 'connection reset' } })
+
+    const res = await POST(makeRequest({ file: pdf(), journal_entry_id: JE_ID }) as never, createMockRouteParams({}))
+
+    expect(res.status).toBe(500)
+    expect(uploadDocumentMock).not.toHaveBeenCalled()
   })
 
   it('returns 500 with a generic code when storage fails, without leaking the raw message', async () => {
@@ -150,6 +206,7 @@ describe('POST /api/documents', () => {
   })
 
   it('stores the file, returns the row, and leaves document.uploaded subscribers for after the response', async () => {
+    verifikatFound()
     const stored = makeDocumentAttachment({ id: 'doc-1', file_name: 'kvitto.pdf', journal_entry_id: JE_ID })
     uploadDocumentMock.mockResolvedValue(stored)
 
@@ -230,8 +287,10 @@ describe('POST /api/documents', () => {
 
   it.each([
     ['a verifikat', { journal_entry_id: JE_ID }],
-    ['a line', { journal_entry_line_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }],
+    ['a line', { journal_entry_id: JE_ID, journal_entry_line_id: LINE_ID }],
   ])('never dedupes an upload that names %s: the same underlag sits on several verifikat as one copy each', async (_label, target) => {
+    verifikatFound()
+    lineFound()
     uploadDocumentMock.mockResolvedValue(makeDocumentAttachment({ id: 'doc-4', journal_entry_id: JE_ID }))
 
     await POST(makeRequest({ file: pdf(), dedupe_by_content: 'true', ...target }) as never, createMockRouteParams({}))
@@ -265,6 +324,7 @@ describe('POST /api/documents', () => {
     const bytes = new TextEncoder().encode('%PDF-1.4\nbig scan\n%%EOF\n')
     stagedDownload.mockResolvedValue({ data: new Blob([bytes]), error: null })
     stagedRemove.mockResolvedValue({ data: [], error: null })
+    verifikatFound()
     uploadDocumentMock.mockResolvedValue(makeDocumentAttachment({ id: 'doc-big', journal_entry_id: JE_ID }))
 
     const res = await POST(

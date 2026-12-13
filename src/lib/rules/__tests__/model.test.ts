@@ -86,7 +86,7 @@ describe('postgrestFilterValue', () => {
 
 describe('ruleOneClick: the Ett klick column (accounted#130)', () => {
   const ON = { enabled: true }
-  const rule = { mode: 'propose' as const, occurrence_count: 5, source: 'user_approved' as const, always_review: false }
+  const rule = { mode: 'propose' as const, occurrence_count: 5, source: 'user_approved' as const, always_review: false, debit_account: '5410', credit_account: '1930' }
 
   it('says yes for a confirmed rule booked the same way three times or more', () => {
     expect(ruleOneClick(rule, ON)).toEqual({ kind: 'yes' })
@@ -110,6 +110,14 @@ describe('ruleOneClick: the Ett klick column (accounted#130)', () => {
     expect(ruleOneClick({ ...rule, vat_treatment: 'unknown' }, ON)).toEqual({ kind: 'vat_unknown' })
     expect(ruleOneClick({ ...rule, mode: 'auto', occurrence_count: 40, vat_treatment: 'unknown' }, ON)).toEqual({ kind: 'vat_unknown' })
     expect(ruleOneClick({ ...rule, vat_treatment: 'standard_25' }, ON)).toEqual({ kind: 'yes' })
+  })
+
+  it('a pair learned from the invoices themselves is always reviewed on their payment', () => {
+    const invoiced = { ...rule, credit_account: '2440' }
+    expect(ruleOneClick(invoiced, ON)).toEqual({ kind: 'always_review' })
+    expect(ruleOneClick({ ...invoiced, mode: 'auto' }, ON)).toEqual({ kind: 'always_review' })
+    expect(ruleOneClick({ ...invoiced, source: 'sie_import' }, ON)).toEqual({ kind: 'always_review' })
+    expect(ruleOneClick(invoiced, { enabled: false })).toEqual({ kind: 'company_off' })
   })
 
   it('agrees with the 3 the transactions page books after, not the 5 the old help text said', () => {

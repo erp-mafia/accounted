@@ -39,6 +39,15 @@ export function seriesFilterLetters(
 }
 
 /**
+ * Every series in use once, sorted, whatever its shape: for a choice that
+ * must not leave one out (the SIE export), where a series missing from the
+ * list is verifikat missing from the file.
+ */
+export function distinctSeries(used: Iterable<string | null>): string[] {
+  return [...new Set([...used].filter((s): s is string => !!s))].sort()
+}
+
+/**
  * Every series the company has numbered vouchers in: one read of
  * voucher_sequences, a row per räkenskapsår and series (at most 125 rows per
  * company in production, far under a PostgREST page).

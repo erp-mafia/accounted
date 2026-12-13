@@ -56,6 +56,7 @@ import { resolveBrandsForTeams } from '@/lib/branding/team-brands'
 import { isNoCompanyDashboardPath } from '@/lib/company/no-company-routes'
 import { fetchCompanySettingsNames } from '@/lib/company/settings-names'
 import { mayHaveBankIdEngagements } from '@/lib/company-lookup/engagements'
+import { storedEngagements } from '@/lib/company-lookup/own-engagements'
 import { addCompanyHref } from '@/components/settings/company-deletion'
 import {
   partitionCompaniesByHomeDomain,
@@ -191,7 +192,7 @@ export default async function DashboardLayout({
     // below). Read only for an account that has been through BankID, the
     // only way the row gets written: nobody else pays for the request.
     mayHaveBankIdEngagements(user.app_metadata)
-      ? supabase.from('bankid_enrichment').select('company_roles').eq('user_id', user.id).maybeSingle()
+      ? storedEngagements(createServiceClient(), user.id)
       : null,
   ])
 

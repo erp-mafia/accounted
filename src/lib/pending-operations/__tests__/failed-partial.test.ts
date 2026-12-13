@@ -197,8 +197,10 @@ describe('match_transaction_invoice: a failure after the payment verifikat poste
     enqueue({ data: [{ id: 'tx-1' }], error: null }) // row claim
     enqueue({ data: [], error: null }) // invoice CAS update: zero rows (raced fully-paid)
     enqueue({ data: null, error: null }) // bank row released
-    enqueue({ data: null, error: null }) // dispatcher pending_operations update
+    enqueue({ data: { id: 'op-1' }, error: null }) // dispatcher pending_operations update
     mockCancelOrphanedEntry.mockResolvedValue({ error: { message: 'refused' } })
+    const failed: unknown[] = []
+    eventBus.on('pending_operation.failed', (payload) => void failed.push(payload))
 
     const op = makePendingOp({ params: { transaction_id: 'tx-1', invoice_id: 'inv-1' } })
     const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
@@ -214,6 +216,7 @@ describe('match_transaction_invoice: a failure after the payment verifikat poste
       status: 'failed_partial',
       result_data: { http_status: 409, posted_ids: { payment_journal_entry_id: 'je-pay' } },
     })
+    expect(failed).toEqual([expect.objectContaining({ operationId: 'op-1', status: 'failed_partial' })])
   })
 
   it('keeps the clean rejected path when the failure happens BEFORE anything is posted', async () => {

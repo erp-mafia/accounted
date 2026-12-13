@@ -167,6 +167,13 @@ export function TaxSettingsContent() {
       tax_contact_email: (formData.get('tax_contact_email') as string) || null,
       preliminary_tax_monthly: parseFloat(formData.get('preliminary_tax_monthly') as string) || null,
       preliminary_tax_first_due_date: (formData.get('preliminary_tax_first_due_date') as string) || null,
+      // Rendered only for a form that files INK3, and sent only when changed:
+      // an absent or unchanged field leaves the stored value (and a save made
+      // before the column's migration has run) untouched.
+      ...(formData.has('ink3_exempt_through') &&
+      ((formData.get('ink3_exempt_through') as string) || null) !== (settings?.ink3_exempt_through ?? null)
+        ? { ink3_exempt_through: (formData.get('ink3_exempt_through') as string) || null }
+        : {}),
       kontrolluppgifter_enabled: formData.get('kontrolluppgifter_enabled') === 'true',
       rot_rut_enabled: formData.get('rot_rut_enabled') === 'true',
       // OSS/IOSS/Intrastat presuppose VAT registration; retire them with it.

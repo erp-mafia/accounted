@@ -177,7 +177,8 @@ describe('company echo and operation routing at the dispatcher', () => {
     )
 
     expect(result.isError).toBe(false)
-    expect(mocks.membershipLookups).toEqual([OTHER_COMPANY_ID])
+    // Once to check the caller reaches the operation's company, once to resolve it.
+    expect(mocks.membershipLookups).toEqual([OTHER_COMPANY_ID, OTHER_COMPANY_ID])
     expect(mocks.commit).toHaveBeenCalledWith(expect.anything(), 'user-1', OTHER_COMPANY_ID, mocks.operationRow, expect.anything())
     expect(result.text.company).toEqual({ company_id: OTHER_COMPANY_ID, name: 'Other AB', is_default: false })
     expect(result.text.status).toBe('committed')
@@ -248,7 +249,7 @@ describe('typed handles in tool arguments (handle-args.ts)', () => {
     )
 
     expect(result.isError).toBe(false)
-    expect(mocks.membershipLookups).toEqual([OTHER_COMPANY_ID])
+    expect(mocks.membershipLookups).toEqual([OTHER_COMPANY_ID, OTHER_COMPANY_ID])
     expect(mocks.commit).toHaveBeenCalledWith(expect.anything(), 'user-1', OTHER_COMPANY_ID, mocks.operationRow, expect.anything())
   })
 

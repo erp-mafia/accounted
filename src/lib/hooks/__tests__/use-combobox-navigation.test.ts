@@ -53,6 +53,27 @@ describe('comboboxes on the shared navigation hook', () => {
 })
 
 /*
+ * A list that is an absolute child of its field is cut off by any ancestor
+ * that scrolls: an invoice's row table, a dialog's body. Every combobox puts
+ * its list on document.body instead (useAnchoredDropdown).
+ */
+describe('combobox lists float above what scrolls around them', () => {
+  const root = path.resolve(__dirname, '../../../')
+  const hosts = fs
+    .readdirSync(path.join(root, 'components'), { recursive: true, encoding: 'utf8' })
+    .filter((rel) => rel.endsWith('.tsx'))
+    .filter((rel) => fs.readFileSync(path.join(root, 'components', rel), 'utf8').includes('useComboboxNavigation('))
+
+  it('finds the comboboxes', () => {
+    expect(hosts.length).toBeGreaterThanOrEqual(7)
+  })
+
+  it.each(hosts)('%s', (rel) => {
+    expect(fs.readFileSync(path.join(root, 'components', rel), 'utf8')).toContain('useAnchoredDropdown(')
+  })
+})
+
+/*
  * The effect that puts the highlight back when the options change runs after
  * every keystroke in the field. Through setHighlightedIndex it queued a render
  * even while the highlight was already there, React counted each commit that

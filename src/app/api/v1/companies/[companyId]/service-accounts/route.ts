@@ -92,6 +92,7 @@ registerEndpoint({
     'Names are unique among the company\'s live accounts (409 SERVICE_ACCOUNT_NAME_TAKEN); a revoked account frees its name.',
     'At most 25 live service accounts per company (409 SERVICE_ACCOUNT_LIMIT).',
     'Not available with a test key (403 TEST_KEY_WRITE_BLOCKED): there is no dry-run.',
+    'An agent connection (an OAuth token, as an MCP client holds) never creates a service account (403 SERVICE_ACCOUNT_NEEDS_PERSON, nothing written): a person does, with an API key of their own.',
   ],
   example: {
     request: { name: 'Nattlig fakturasynk' },
@@ -111,6 +112,7 @@ registerEndpoint({
     errorCodes: [
       ...SERVICE_ACCOUNT_GATE_ERROR_CODES,
       'VALIDATION_ERROR',
+      'SERVICE_ACCOUNT_NEEDS_PERSON',
       'SERVICE_ACCOUNT_SPONSOR_INVALID',
       'SERVICE_ACCOUNT_NAME_TAKEN',
       'SERVICE_ACCOUNT_LIMIT',

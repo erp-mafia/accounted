@@ -423,7 +423,7 @@
       "lib/operations/collections-booking.ts": 3,
       "lib/operations/dimension-rules.ts": 3,
       "lib/operations/expense-claims.ts": 6,
-      "lib/operations/filing-reports.ts": 22,
+      "lib/operations/filing-reports.ts": 23,
       "lib/operations/forenklat-arsbokslut.ts": 2,
       "lib/operations/inbox-items.ts": 3,
       "lib/operations/journal-entries.ts": 7,

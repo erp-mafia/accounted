@@ -1,9 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createTableMockSupabase } from '@/tests/helpers'
 import {
   findCancelledEntryIds,
   findImportedStornoPairs,
-  loadCancelledEntryIds,
+  loadImportedStornoPairs,
+  loadLiveSkattekontoEntries,
   type EntryForCancellation,
 } from '../skattekonto-cancelled-entries'
 
@@ -97,32 +98,104 @@ describe('findImportedStornoPairs', () => {
   })
 })
 
-describe('loadCancelledEntryIds', () => {
-  it('reads 1630 entries around the window, then all their lines', async () => {
-    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
-    enqueue({
-      data: [
-        { id: 'a177', entry_date: '2026-07-13', status: 'posted', voucher_series: 'A', voucher_number: 177, description: 'x', reverses_id: null, reversed_by_id: null },
-        { id: 'a178', entry_date: '2026-07-13', status: 'posted', voucher_series: 'A', voucher_number: 178, description: 'y', reverses_id: null, reversed_by_id: null },
-      ],
+describe('loadLiveSkattekontoEntries', () => {
+  const A177 = entry('a177', 177, '2026-07-13', [['1630', 0, 7704], ['2940', 7704, 0]])
+  const A178 = entry('a178', 178, '2026-07-13', [['1630', 7704, 0], ['2940', 0, 7704]])
+  const DRAFT = entry('draft', 0, '2026-07-20', [['1630', 500, 0], ['1930', 0, 500]], { status: 'draft' })
+  const FUNCTION = 'rpc:get_entries_with_account_lines'
+
+  /** PostgREST's answers about `entries`: heads by status, lines on the account, then every line. */
+  function paged(entries: EntryForCancellation[]) {
+    const lines = entries.flatMap((e) => e.lines.map((l, i) => ({ id: `${e.id}-${i}`, journal_entry_id: e.id, ...l })))
+    return {
+      journal_entries: (calls: { method: string; args: unknown[] }[]) => {
+        const statuses = calls.find((c) => c.method === 'in' && c.args[0] === 'status')?.args[1] as string[]
+        return { data: entries.filter((e) => statuses.includes(e.status)) }
+      },
+      journal_entry_lines: (calls: { method: string; args: unknown[] }[]) => {
+        const ids = calls.find((c) => c.method === 'in')?.args[1] as string[]
+        const account = calls.find((c) => c.method === 'eq' && c.args[0] === 'account_number')?.args[1]
+        return { data: lines.filter((l) => ids.includes(l.journal_entry_id) && (!account || l.account_number === account)) }
+      },
+    }
+  }
+  const load = (supabase: unknown) =>
+    loadLiveSkattekontoEntries(supabase as never, 'company-1', '2026-06-29', '2026-07-27', '1630')
+
+  it('reads the drafts, then asks for the booked verifikat on the account around the window', async () => {
+    const { supabase, findCall, findCalls } = createTableMockSupabase({ ...paged([DRAFT]), [FUNCTION]: { data: [A177, A178] } })
+
+    const entries = await load(supabase)
+
+    expect(entries.map((e) => e.id)).toEqual(['draft', 'a177', 'a178'])
+    expect(entries.every((e) => e.lines.length === 2)).toBe(true)
+    expect(findCall(FUNCTION, 'rpc')).toEqual([
+      {
+        p_company_id: 'company-1',
+        p_start: '2026-05-29',
+        p_end: '2026-08-27',
+        p_accounts: ['1630'],
+        p_statuses: ['posted', 'reversed'],
+        p_all_lines: true,
+      },
+    ])
+    expect(findCalls('journal_entries', 'eq')).toEqual([['company_id', 'company-1']])
+    expect(findCalls('journal_entries', 'in')).toEqual([['status', ['draft']]])
+    expect(findCalls('journal_entries', 'gte')).toEqual([['entry_date', '2026-05-29']])
+    expect(findCalls('journal_entries', 'lte')).toEqual([['entry_date', '2026-08-27']])
+  })
+
+  // The first of the two reads still sees a draft. Before the second it is ...
+  it.each([
+    { become: 'posted', live: [['a177', 'posted']] },
+    { become: 'reversed', live: [] },
+  ])('has the last word of a draft that is $become between the two reads', async ({ become, live }) => {
+    let reads = 0
+    const { supabase } = createTableMockSupabase({
+      journal_entries: () => ({ data: reads++ === 0 ? [{ ...A177, status: 'draft' }] : [] }),
+      journal_entry_lines: paged([A177]).journal_entry_lines,
+      [FUNCTION]: () => ({ data: reads++ === 0 ? [] : [{ ...A177, status: become }] }),
     })
-    enqueue({
-      data: [
-        { id: 'l1', journal_entry_id: 'a177', debit_amount: 0, credit_amount: 7704 },
-        { id: 'l2', journal_entry_id: 'a178', debit_amount: 7704, credit_amount: 0 },
-      ],
-    })
-    enqueue({
-      data: [
-        { id: 'l1', journal_entry_id: 'a177', account_number: '1630', debit_amount: 0, credit_amount: 7704 },
-        { id: 'l3', journal_entry_id: 'a177', account_number: '2940', debit_amount: 7704, credit_amount: 0 },
-        { id: 'l2', journal_entry_id: 'a178', account_number: '1630', debit_amount: 7704, credit_amount: 0 },
-        { id: 'l4', journal_entry_id: 'a178', account_number: '2940', debit_amount: 0, credit_amount: 7704 },
-      ],
-    })
-    const result = await loadCancelledEntryIds(supabase as never, 'company-1', '2026-06-29', '2026-07-27', '1630')
-    expect(result).toEqual(new Set(['a177', 'a178']))
-    expect(findCalls('journal_entries', 'gte')).toContainEqual(['entry_date', '2026-05-29'])
-    expect(findCalls('journal_entries', 'lte')).toContainEqual(['entry_date', '2026-08-27'])
+    expect((await load(supabase)).map((e) => [e.id, e.status])).toEqual(live)
+  })
+
+  it('leaves out a reversed verifikat, and keeps the storno that names it for the storno check', async () => {
+    const reversed = entry('orig', 1, '2026-07-10', [['1630', 0, 300], ['2710', 300, 0]], { status: 'reversed' })
+    const storno = entry('st', 2, '2026-07-10', [['1630', 300, 0], ['2710', 0, 300]], { reverses_id: 'orig' })
+    const { supabase } = createTableMockSupabase({ ...paged([]), [FUNCTION]: { data: [reversed, storno] } })
+    const entries = await load(supabase)
+    expect(entries.map((e) => e.id)).toEqual(['st'])
+    expect(findCancelledEntryIds(entries)).toEqual(new Set(['st']))
+  })
+
+  it.each([
+    { why: 'the database does not have the function yet', error: { code: 'PGRST202', message: 'Could not find the function' } },
+    { why: 'the connection drops', error: { code: '', message: 'TypeError: fetch failed' } },
+    { why: 'the call times out', error: { code: '57014', message: 'canceling statement due to statement timeout' } },
+  ])('pages the booked verifikat when $why', async ({ error }) => {
+    const reversed = entry('orig', 1, '2026-07-10', [['1630', 0, 300], ['2710', 300, 0]], { status: 'reversed' })
+    const { supabase } = createTableMockSupabase({ ...paged([A177, A178, DRAFT, reversed]), [FUNCTION]: { error } })
+    const entries = await load(supabase)
+    expect(entries.map((e) => [e.id, e.status, e.lines.length])).toEqual([
+      ['draft', 'draft', 2],
+      ['a177', 'posted', 2],
+      ['a178', 'posted', 2],
+    ])
+  })
+
+  it('throws when the verifikat cannot be read either way, or the drafts cannot', async () => {
+    const timeout = { error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+    let reads = 0
+    const posted = createTableMockSupabase({ journal_entries: () => (reads++ === 0 ? { data: [] } : timeout), [FUNCTION]: timeout })
+    await expect(load(posted.supabase)).rejects.toThrow('statement timeout')
+    expect(reads).toBe(2)
+    const drafts = createTableMockSupabase({ [FUNCTION]: { data: [A177] }, journal_entries: timeout })
+    await expect(load(drafts.supabase)).rejects.toThrow('statement timeout')
+  })
+
+  it('is what the imported storno pairs are found among', async () => {
+    const { supabase } = createTableMockSupabase({ ...paged([DRAFT]), [FUNCTION]: { data: [A177, A178] } })
+    const pairs = await loadImportedStornoPairs(supabase as never, 'company-1', '2026-06-29', '2026-07-27', '1630')
+    expect(pairs).toEqual([['a177', 'a178']])
   })
 })

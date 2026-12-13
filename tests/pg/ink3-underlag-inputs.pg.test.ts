@@ -7,6 +7,7 @@ import { insertAuthUser, insertCompanyMember, seedCompany } from './fixtures'
  * write in their own name, viewers and strangers do not, no DELETE policy),
  * the shape CHECKs on the two jsonb maps, the one row per räkenskapsår, the
  * period belonging to the same company, and the audit trail.
+ * 20261209193117_ink3_first_page_inputs.sql: the first_page CHECK.
  */
 
 async function insertInputs(
@@ -162,6 +163,37 @@ describe('ink3_underlag_inputs constraints and audit', () => {
     const id = await insertInputs(companyId, fiscalPeriodId, userId)
     const res = await getPool().query(`SELECT field_overrides FROM public.ink3_underlag_inputs WHERE id = $1`, [id])
     expect(res.rows[0].field_overrides).toEqual({ '8671': 12000, '8822': true, '8620': 'Kulturarv', '8787': -5 })
+  })
+
+  it.each([
+    ['a ruta that is not on the first page', '{"1.1":100}'],
+    ['a field code', '{"8671":100}'],
+    ['a negative figure', '{"1.3":-1}'],
+    ['öre', '{"1.3":100.5}'],
+    ['an amount above the range', '{"1.7":1000000000000}'],
+    ['text', '{"1.15":"100"}'],
+    ['a list instead of an object', '["1.3"]'],
+  ])('refuses first_page with %s (20261209193117)', async (_label, firstPage) => {
+    const { userId, companyId, fiscalPeriodId } = await seedCompany()
+    const id = await insertInputs(companyId, fiscalPeriodId, userId)
+    await expect(
+      getPool().query(`UPDATE public.ink3_underlag_inputs SET first_page = $2::jsonb WHERE id = $1`, [id, firstPage]),
+    ).rejects.toThrow(/first_page_check/)
+  })
+
+  it('stores the first-page rutor, empty by default (20261209193117)', async () => {
+    const { userId, companyId, fiscalPeriodId } = await seedCompany()
+    const id = await insertInputs(companyId, fiscalPeriodId, userId)
+    const before = await getPool().query(`SELECT first_page FROM public.ink3_underlag_inputs WHERE id = $1`, [id])
+    expect(before.rows[0].first_page).toEqual({})
+    const firstPage = { '1.3': 48000, '1.4': 0, '1.7': 9287, '1.14': 1, '1.15': 30000 }
+    const res = await withUserContext(userId, (client) =>
+      client.query(
+        `UPDATE public.ink3_underlag_inputs SET first_page = $2::jsonb, updated_by = $3 WHERE id = $1 RETURNING first_page`,
+        [id, JSON.stringify(firstPage), userId],
+      ),
+    )
+    expect(res.rows[0].first_page).toEqual(firstPage)
   })
 
   it('stays editable after the räkenskapsår is closed', async () => {

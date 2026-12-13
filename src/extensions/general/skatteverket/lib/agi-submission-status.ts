@@ -54,6 +54,36 @@ export function parseCachedAgiSubmission(cached: unknown): AgiSubmissionState | 
 }
 
 /**
+ * The extension_data key of the period's inlämning that Accounted read into
+ * Skatteverket's Eget utrymme and has not seen signed (agi-submit.ts takes it
+ * out again before a new underlag). Apart from `agi_submission_{period}`:
+ * the signing step rewrites that record and an unlock (lasUpp) clears it,
+ * while the draft stays in Eget utrymme.
+ */
+export function agiInlamningKey(period: string): string {
+  return `agi_inlamning_${period}`
+}
+
+/** A tracked inlämning: what "Ta bort sparad inlämning" addresses it by. */
+export interface TrackedAgiInlamning {
+  inlamningId: number
+  /** The 12-digit arbetsgivare it was read in for. */
+  arbetsgivare: string
+  /** YYYYMM. */
+  period: string
+}
+
+/** The tracked inlämning stored under agiInlamningKey; anything else reads as none. */
+export function parseTrackedAgiInlamning(value: unknown): TrackedAgiInlamning | null {
+  if (!value || typeof value !== 'object') return null
+  const { inlamningId, arbetsgivare, period } = value as Partial<Record<keyof TrackedAgiInlamning, unknown>>
+  if (typeof inlamningId !== 'number' || !Number.isSafeInteger(inlamningId) || inlamningId < 1) return null
+  if (typeof arbetsgivare !== 'string' || !/^\d{12}$/.test(arbetsgivare)) return null
+  if (typeof period !== 'string' || !PERIOD_RE.test(period)) return null
+  return { inlamningId, arbetsgivare, period }
+}
+
+/**
  * Build a `signed` submission record from the agi_declarations row, or null
  * when the row carries no receipt (still generated / pending_signature).
  *

@@ -472,8 +472,8 @@ describe('commit_monthly_currency_revaluation: what it refuses to post', () => {
   it('a lock date over the month end refuses the pair, though it spares the återföring', async () => {
     const seed = await seedCompany()
     const pair = await insertPair(seed)
-    // Set after the drafts were made: the lock date's trigger reads inserts
-    // and redating only, so the function reads it itself.
+    // Set after the drafts were made: the function reads it before either of
+    // them is posted, and refuses in its own words.
     await getPool().query(
       `INSERT INTO public.company_settings (company_id, user_id, bookkeeping_locked_through)
        VALUES ($1, $2, $3)
@@ -491,9 +491,9 @@ describe('commit_monthly_currency_revaluation: what it refuses to post', () => {
 })
 
 describe('commit_monthly_currency_revaluation: a lock date saved during the run', () => {
-  // No trigger reads the lock date when a draft is posted (its trigger fires
-  // on insert and redating only), so the function reads it under a share
-  // lock on the settings row, held until the pair is committed.
+  // The triggers read the lock date one verifikat at a time, so the function
+  // reads it for the pair, under a share lock on the settings row that it
+  // holds until the pair is committed.
   async function settingsWithoutLockDate(seed: Seed): Promise<void> {
     await getPool().query(
       `INSERT INTO public.company_settings (company_id, user_id, bookkeeping_locked_through)

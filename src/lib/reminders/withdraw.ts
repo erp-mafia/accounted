@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { emitProposalsResolved } from '@/lib/pending-operations/events'
 import { REMINDER_BATCH_TYPE } from './batch'
 
 /**
@@ -25,7 +26,8 @@ export async function withdrawPendingReminderBatches(db: Pick<SupabaseClient, 'f
     .eq('company_id', companyId)
     .eq('operation_type', REMINDER_BATCH_TYPE)
     .eq('status', 'pending')
-    .select('id')
+    .select('id, company_id, user_id, operation_type, risk_level, actor_type, actor_id')
   if (error) throw new Error(`reminder batch withdrawal failed: ${error.message}`)
+  await emitProposalsResolved(data, { status: 'rejected', resolved_at: now.toISOString(), rejection_category: 'superseded' })
   return (data ?? []).length
 }

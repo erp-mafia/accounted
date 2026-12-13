@@ -391,6 +391,16 @@ export function defaultCountryForParty(
 }
 
 /**
+ * Whether the buyer is in Sweden. One with no country stated is when it is a
+ * private person or a Swedish business; a country stated but not recognised
+ * is not read as Sweden.
+ */
+export function buyerInSweden(customer: { customer_type?: string | null; country?: string | null }): boolean {
+  if (customer.country?.trim()) return normalizeCountryCode(customer.country) === 'SE'
+  return customer.customer_type === 'individual' || customer.customer_type === 'swedish_business'
+}
+
+/**
  * Does the country agree with the party type (and the VAT number's prefix)?
  *
  * - swedish_business: country must be SE.

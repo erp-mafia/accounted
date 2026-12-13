@@ -188,6 +188,10 @@ import '@/app/api/v1/companies/[companyId]/salary/vacation-year-close/route'
 // provisioning), worked days (tidrapport for hourly staff and OB) and the
 // salary payment file (pain.001 / Bankgirot LB) for a run.
 import '@/app/api/v1/companies/[companyId]/salary/settings/route'
+import '@/app/api/v1/companies/[companyId]/salary/absence-days/route'
+import '@/app/api/v1/companies/[companyId]/salary/worked-days/route'
+// Payroll phase 0(c): pay inputs from other systems (lib/salary/pay-inputs.ts).
+import '@/app/api/v1/companies/[companyId]/salary/pay-inputs/route'
 import '@/app/api/v1/companies/[companyId]/salary/fora-report/route'
 import '@/app/api/v1/companies/[companyId]/salary/vacation-liability/reconcile/route'
 import '@/app/api/v1/companies/[companyId]/employees/[id]/worked-days/route'
@@ -383,7 +387,7 @@ import '@/app/api/v1/companies/[companyId]/pos-sales/fetch/route'
 import '@/app/api/v1/companies/[companyId]/cash-forecast/route'
 import '@/app/api/v1/companies/[companyId]/cash-forecast-rows/route'
 import '@/app/api/v1/companies/[companyId]/cash-forecast-rows/cancel/route'
-// Webshop orders (Shopify, WooCommerce, Zettle): lib/operations/webshop-orders.ts
+// Webshop orders (Shopify, WooCommerce, Zettle, and orders sent over the API): lib/operations/webshop-orders.ts
 import '@/app/api/v1/companies/[companyId]/webshop-orders/route'
 import '@/app/api/v1/companies/[companyId]/webshop-orders/[orderId]/route'
 import '@/app/api/v1/companies/[companyId]/webshop-orders/[orderId]/book/route'

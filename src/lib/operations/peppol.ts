@@ -498,7 +498,7 @@ export const peppolGetRegistration = defineOperation({
       'participant.ok=false with PEPPOL_SENDER_GLN_REQUIRED means a sole trader (its org number is the owner\'s personnummer) without its own GLN: it sends e-invoices with the GLN as Peppol id, which Accounted support adds (peppol_gln, read-only in GET /settings) once it has checked that the GLN is the firm\'s. receiving_participant.ok=false with PEPPOL_REGISTRATION_PERSONAL_NUMBER means it cannot register to receive: that would publish the personnummer in the Peppol directory.',
       'registration.can_retry says whether registering again can help; a permanent verdict (e.g. CONNECTOR_PEPPOL_PARTICIPANT_TAKEN) needs support.',
       'plan_required=true: the company has no Peppol yet and no paid plan. Peppol is switched on by itself within minutes of the company choosing a plan (or adding a card to its trial), once the add-on is open where it is needed.',
-      'addon_required=true: the company has no Peppol yet and Peppol is not part of its plan: it is an add-on (addon.monthly_ore a month, addon.sends_included_per_month sends included, then addon.send_price_ore each). Asking for access (POST /peppol/access-request) orders it; Accounted support opens the add-on and Peppol switches on by itself within minutes after that.',
+      'addon_required=true: the company has no Peppol yet and Peppol is not part of its plan: it is an add-on (addon.monthly_ore a month, addon.sends_included_per_month sends included, then addon.send_price_ore each). Asking for access (POST /peppol/access-request) orders it; an owner or administrator of a paying company then opens the add-on on the settings page (Settings, Connections, E-invoicing via Peppol), at the price shown there, or Accounted support opens it, and Peppol switches on by itself within minutes after that. No API call opens it.',
     ],
     example: {
       response: {
@@ -523,7 +523,7 @@ export const peppolGetRegistration = defineOperation({
     receiving_supported: z.boolean(),
     access: Access,
     plan_required: z.boolean().describe('True when the company has no Peppol yet and no paid plan; it is switched on by itself once it pays.'),
-    addon_required: z.boolean().describe('True when the company has no Peppol yet, Peppol is not part of its plan and the add-on is not open: it switches on once support opens the add-on.'),
+    addon_required: z.boolean().describe('True when the company has no Peppol yet, Peppol is not part of its plan and the add-on is not open: it switches on once an owner or administrator opens the add-on on the settings page, or support does.'),
     addon: z.object({
       monthly_ore: z.number().describe('The add-on a month, öre exkl. moms.'),
       sends_included_per_month: z.number().describe('Sent e-invoices a month includes.'),
@@ -649,7 +649,7 @@ export const peppolRequestAccess = defineOperation({
   docs: {
     summary: 'Order Peppol for the company (sending, and receiving when chosen); needs a paid plan and, unless Peppol is part of it, the add-on.',
     description:
-      'Peppol is an add-on to the paid plans, except for a company whose Peppol is part of its plan (it had Peppol before the add-on existed). For a company on a paid plan (or a trial with a card on file) whose Peppol is part of the plan, or whose add-on is open, this switches Peppol on at once: sending, capped per calendar month, and receiving when wants_receiving is true. Otherwise the request is kept and the answer says what is still needed: addon_required=true orders the add-on (Accounted support opens it, then Peppol switches on by itself within minutes), plan_required=true means a paid plan is needed too (the person who asked is mailed where to choose one). Idempotent: a second request keeps the first. Dry-runnable.',
+      'Peppol is an add-on to the paid plans, except for a company whose Peppol is part of its plan (it had Peppol before the add-on existed). For a company on a paid plan (or a trial with a card on file) whose Peppol is part of the plan, or whose add-on is open, this switches Peppol on at once: sending, capped per calendar month, and receiving when wants_receiving is true. Otherwise the request is kept and the answer says what is still needed: addon_required=true orders the add-on (an owner or administrator of a paying company opens it on the settings page at the price shown there, or Accounted support opens it; then Peppol switches on by itself within minutes), plan_required=true means a paid plan is needed too (the person who asked is mailed where to choose one). Idempotent: a second request keeps the first. Dry-runnable.',
     useWhen: 'GET /invoices/{id}/peppol or GET /peppol/registration reports PEPPOL_ACCESS_REQUIRED and the user wants Peppol.',
     doNotUseFor: 'Registering the participant id once access is granted (POST /peppol/registration).',
     pitfalls: [
@@ -659,7 +659,7 @@ export const peppolRequestAccess = defineOperation({
       'A company that cannot send answers 422 with the code GET /peppol/registration reports in participant.code (PEPPOL_SENDER_GLN_REQUIRED for a sole trader without its own GLN: the user sends it to support, which adds it once it has checked that it is the firm\'s); nothing is recorded.',
       'wants_receiving=true for a company that cannot register to receive (a sole trader) answers 422 PEPPOL_REGISTRATION_PERSONAL_NUMBER; ask without it to switch on sending.',
       'plan_required=true means nothing was switched on: tell the user Peppol needs a paid plan (Inställningar > Abonnemang); it switches on by itself once they pay.',
-      'addon_required=true means nothing was switched on yet: tell the user Peppol is an add-on (price from GET /peppol/registration, addon) and that it switches on once support has opened it. Do not ask again: the order stands.',
+      'addon_required=true means nothing was switched on yet: tell the user Peppol is an add-on (price from GET /peppol/registration, addon) and that an owner or administrator of a paying company opens it under Settings, Connections, E-invoicing via Peppol, at the price shown there, or else support opens it. This call never opens it. Do not ask again: the order stands.',
     ],
     example: {
       request: { wants_receiving: true, note: 'Vi fakturerar kommuner.' },
@@ -679,7 +679,7 @@ export const peppolRequestAccess = defineOperation({
     access: Access,
     created: z.boolean().describe('False when an open request already existed.'),
     plan_required: z.boolean().describe('True when the company has no paid plan: the request is kept and Peppol switches on by itself once it pays.'),
-    addon_required: z.boolean().describe('True when Peppol is not part of the plan and the add-on is not open yet: the order is kept and Peppol switches on once support opens it.'),
+    addon_required: z.boolean().describe('True when Peppol is not part of the plan and the add-on is not open yet: the order is kept and Peppol switches on once an owner or administrator opens the add-on on the settings page, or support does.'),
   }),
   errorCodes: [
     'FORBIDDEN',

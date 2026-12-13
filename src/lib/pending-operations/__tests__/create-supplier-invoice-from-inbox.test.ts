@@ -217,7 +217,9 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox', () => {
     // approval (crm#1074); this one is 'committing', so only 'pending' rows go.
     expect(findCall('pending_operations', 'contains')).toEqual(['params', { inbox_item_id: 'inbox-1' }])
     expect(findCalls('pending_operations', 'eq')).toContainEqual(['status', 'pending'])
-    expect(result.data).toMatchObject({
+    // Every key of it: integrations read this as the operation's result, as
+    // POST /pending-operations/{id}/approve documents it. Change both together.
+    expect(result.data).toEqual({
       supplier_invoice_id: 'inv-1',
       inbox_item_id: 'inbox-1',
       registration_journal_entry_id: 'je-100',

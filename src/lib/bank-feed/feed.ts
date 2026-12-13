@@ -648,6 +648,7 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
         ...(a.balance !== undefined ? { balance: a.balance } : {}),
         ...(a.available_balance !== undefined ? { available_balance: a.available_balance } : {}),
         ...(a.balance_updated_at !== undefined ? { balance_updated_at: a.balance_updated_at } : {}),
+        ...(a.balance_reference !== undefined ? { balance_reference: a.balance_reference } : {}),
         ...(a.dedup_scope ? { dedup_scope: a.dedup_scope } : {}),
       })),
       // A first import the bank had not finished stays owed: the rows that

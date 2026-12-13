@@ -86,7 +86,9 @@ describe('audit_employee_pay_basis', () => {
     // Exactly the labelled pay basis plus the name.
     expect(Object.keys(row.new_state!).sort()).toEqual([...Object.keys(EMPLOYEE_PAY_FIELDS), 'first_name', 'last_name'].sort())
     for (const key of NEVER_LOGGED) expect(row.new_state).not.toHaveProperty(key)
-    expect(JSON.stringify(row)).not.toMatch(/sealed-pnr-payload|9999999999|8327|anstalld@example/)
+    // The random ids are stripped first: a uuid can happen to hold 8327.
+    const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
+    expect(JSON.stringify(row).replace(UUID, '')).not.toMatch(/sealed-pnr-payload|9999999999|8327|anstalld@example/)
   })
 
   it('a signed-in admin raising the salary is logged under the admin, old and new, not under the creator', async () => {

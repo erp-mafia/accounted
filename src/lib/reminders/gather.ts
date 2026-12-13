@@ -8,6 +8,7 @@ import { REMINDERS_SENDING_ENABLED } from '@/lib/invoices/reminders-enabled'
 import { createLogger, type Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { expireStaleDailyBatches, resolveDailyBatchOwner } from '@/lib/pending-operations/daily-batch-staging'
+import { emitProposalsCreated, emitProposalsResolved } from '@/lib/pending-operations/events'
 import { getRiskLevel } from '@/lib/pending-operations/risk-tiers'
 import { traceIdColumn, writeWithTraceId } from '@/lib/observability/trace-column'
 import { titleI18nColumn, writeWithTitleMessage } from '@/lib/pending-operations/staged-title-column'
@@ -266,13 +267,14 @@ export async function stageReminderBatch(
       ...traceIdColumn(traceId),
       created_at: now.toISOString(),
     })
-    .select('id')
+    .select('id, company_id, user_id, operation_type, risk_level, actor_type, actor_id, created_at')
     .single()))
   if (insertError) {
     // Another run staged it first (one pending batch per company, one per day).
     if ((insertError as { code?: string }).code === '23505') return { status: 'already_staged', sent }
     throw new Error(`reminder batch staging failed: ${insertError.message}`)
   }
+  await emitProposalsCreated([inserted])
   return { status: 'staged', operationId: (inserted as { id: string }).id, items: items.length, excluded: gathered.excluded.length, sent }
 }
 
@@ -376,7 +378,7 @@ async function countUnseenFailures(db: Db, companyId: string, excluded: readonly
 
 /** A waiting batch that only lists goes when a batch with reminders is staged: nobody judged it. */
 async function withdrawListOnlyBatch(db: Db, operationId: string, now: Date): Promise<void> {
-  const { error } = await db
+  const { data, error } = await db
     .from('pending_operations')
     .update({
       status: 'rejected',
@@ -386,7 +388,9 @@ async function withdrawListOnlyBatch(db: Db, operationId: string, now: Date): Pr
     })
     .eq('id', operationId)
     .eq('status', 'pending')
+    .select('id, company_id, user_id, operation_type, risk_level, actor_type, actor_id')
   if (error) throw new Error(`reminder batch withdrawal failed: ${error.message}`)
+  await emitProposalsResolved(data, { status: 'rejected', resolved_at: now.toISOString(), rejection_category: 'superseded' })
 }
 
 export interface ReminderBatchCronSummary {
@@ -643,8 +647,9 @@ async function withdrawBatchesOfCompaniesTurnedOff(db: Db, now: Date): Promise<n
       })
       .in('id', part)
       .eq('status', 'pending')
-      .select('id')
+      .select('id, company_id, user_id, operation_type, risk_level, actor_type, actor_id')
     if (updateError) throw new Error(`reminder batch withdrawal failed: ${updateError.message}`)
+    await emitProposalsResolved(data, { status: 'rejected', resolved_at: now.toISOString(), rejection_category: 'superseded' })
     withdrawn += (data ?? []).length
   }
   return withdrawn

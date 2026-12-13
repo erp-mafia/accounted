@@ -1039,6 +1039,21 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     // A draft with underlag is refused (DRAFT_HAS_DOCUMENTS): this one has none.
     empty: ['document_attachments'],
   },
+  // Post a draft verifikat in an open, unlocked 2026: the preview reads the
+  // draft with its lines, the lock and the booking-time warnings (none).
+  gnubok_post_draft_entry: {
+    rows: {
+      journal_entries: {
+        status: 'draft', description: 'Bankavgift', entry_date: '2026-01-15', source_type: 'manual', voucher_series: 'B', voucher_number: 0, notes: null,
+        lines: [
+          { account_number: '6570', debit_amount: 61.25, credit_amount: 0, sort_order: 0 },
+          { account_number: '1930', debit_amount: 0, credit_amount: 61.25, sort_order: 1 },
+        ],
+      },
+      fiscal_periods: { ...FISCAL_YEAR_2026, locked_at: null },
+      company_settings: { bookkeeping_locked_through: null },
+    },
+  },
   // One 5410 line struck, replaced by a balanced 5420 / 2440 pair; nothing
   // anchored to a bank row or payment, no underlag on the struck line.
   gnubok_correct_entry_lines: {
@@ -1502,6 +1517,17 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
       },
     },
   },
+  // A person's approval: a draft to an account nobody confirmed (new for the
+  // supplier); the preview writes nothing, asks no bank and mints the BankID
+  // link without a write.
+  gnubok_request_payment_approval: {
+    rows: {
+      payment_orders: {
+        status: 'draft', payee_check: 'new', payee_source: 'invoice', payee_type: 'bankgiro', payee_bankgiro: '90200007',
+        payee_name: 'Leverantören AB', amount: 737.5, currency: 'SEK', requested_execution_date: '2099-10-20', cash_account_id: SOME_UUID,
+      },
+    },
+  },
   // The payment signing link: approved orders from one account, an owner
   // asking, no open link over them; the preview mints nothing and asks no bank.
   gnubok_request_payment_signature: {
@@ -1689,7 +1715,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
       companies: LIMITED_COMPANY,
     },
     // No 1630 verifikat in the window: the ledger-twin guard lets it through.
-    empty: ['journal_entries'],
+    empty: ['journal_entries', 'rpc:get_entries_with_account_lines'],
   },
   gnubok_book_skattekonto_rows: {
     rows: {
@@ -1698,7 +1724,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
       companies: LIMITED_COMPANY,
     },
     // No 1630 verifikat in the window: the ledger-twin guard lets it through.
-    empty: ['journal_entries'],
+    empty: ['journal_entries', 'rpc:get_entries_with_account_lines'],
   },
   // The credit side depends on the legal form (enskild firma owner trips
   // credit 2018), so the preview reads companies.entity_type.
@@ -1913,7 +1939,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // a booked run to correct, an approved run to mark paid. The previews read
   // and never write.
   gnubok_add_salary_run_employee: { empty: ['salary_run_employees'] },
-  gnubok_remove_salary_run_employee: { empty: ['salary_absence_days', 'salary_worked_days'] },
+  gnubok_remove_salary_run_employee: { empty: ['salary_absence_days', 'salary_worked_days', 'salary_pay_inputs'] },
   gnubok_delete_payslip_line: { rows: { salary_line_items: { salary_run_employee: { salary_run_id: SOME_UUID } } } },
   gnubok_correct_salary_run: {
     rows: { salary_runs: { status: 'booked', period_year: 2026, period_month: 5, payment_date: '2026-05-25', salary_entry_id: SOME_UUID } },
@@ -1946,6 +1972,15 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     rows: {
       salary_pay_types: { code: 'OB1', name: 'OB kväll', item_type: 'other', account_number: null, default_unit_price: null, is_active: true },
     },
+  },
+  // A pay input: hours on a stored pay type with a default price, for the
+  // employee every generic row is. No run reads the date.
+  gnubok_set_pay_inputs: {
+    args: { rows: [{ employee_id: SOME_UUID, pay_type_code: 'OB1', date: '2026-03-02', quantity: 6.5 }] },
+    rows: {
+      salary_pay_types: { code: 'OB1', name: 'OB kväll', item_type: 'other', account_number: null, default_unit_price: 38.5, is_active: true },
+    },
+    empty: ['salary_runs', 'salary_pay_inputs'],
   },
   // A hand-entered bonus line on a draft run's payslip, given a new amount.
   gnubok_update_payslip_line: {

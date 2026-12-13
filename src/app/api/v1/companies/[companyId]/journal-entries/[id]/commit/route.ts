@@ -18,6 +18,7 @@ import { dryRunPreview } from '@/lib/api/v1/dry-run'
 import { registerEndpoint, dataEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
+import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { peekNextVoucherNumber } from '@/lib/bookkeeping/engine'
 import { postingPort } from '@/lib/posting/port'
 import { entryDebitTotal } from '@/lib/bookkeeping/unattended-ceiling'
@@ -138,6 +139,17 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       })
     }
 
+    // The lock the posting would meet (the lock date, a locked or closed
+    // year), before the dry run so a dry run answers what the commit would. A
+    // lock that could not be read is left to the database, which decides.
+    const lock = await checkPeriodLock(ctx.supabase, ctx.companyId!, typed.entry_date)
+    if (lock.locked && lock.reason !== 'lookup_failed') {
+      return v1ErrorResponseFromCode('PERIOD_LOCKED', ctx.log, {
+        requestId: ctx.requestId,
+        details: { reason: lock.reason, fiscal_period_id: lock.fiscal_period_id, entry_date: typed.entry_date },
+      })
+    }
+
     // Booking-time warnings on a typed draft, before the dry run so a dry run
     // answers what the commit would (lib/bookkeeping/voucher-warnings-guard.ts).
     const voucherGuard = (DASHBOARD_VOUCHER_SOURCE_TYPES as readonly string[]).includes(typed.source_type)
@@ -176,7 +188,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     //    actually bounds exposure is a cumulative rolling-window limit, tracked
     //    separately.
     if (ctx.unattendedCommitLimit !== null) {
-      const attempted = await entryDebitTotal(ctx.supabase, entryId)
+      const attempted = await entryDebitTotal(ctx.supabase, { companyId: ctx.companyId!, entryId })
       if (attempted > ctx.unattendedCommitLimit) {
         return v1ErrorResponseFromCode('UNATTENDED_COMMIT_LIMIT_EXCEEDED', ctx.log, {
           requestId: ctx.requestId,

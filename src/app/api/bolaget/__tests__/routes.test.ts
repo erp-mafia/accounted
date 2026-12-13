@@ -140,22 +140,23 @@ describe('GET /api/bolaget/share-register', () => {
     expect(JSON.stringify(body)).not.toMatch(/"(19|20)\d{6}-?\d{4}"/)
   })
 
-  it('sends a person\'s address, e-mail and birth date to an owner or admin only', async () => {
+  it('sends a person\'s address, e-mail, birth date and TIN to an owner or admin only', async () => {
     const anna = {
       party_id: ANNA, name: 'Anna Ek', kind: 'person' as const, org_number: null, personnummer_masked: 'XXXXXXXX-1234', foreign_id_masked: null,
       birth_date: '1980-01-01', address: { line1: 'Storgatan 1', line2: null, postal_code: '111 22', city: 'Stockholm', country: 'SE' }, email: 'anna@example.se',
+      tin_masked: 'XXXXXXX2345', tin_country: 'NO',
     }
     vi.mocked(loadRegisterParties).mockResolvedValue(new Map([[ANNA, anna]]))
 
     vi.mocked(getCompanyRole).mockResolvedValueOnce({ ok: true, role: 'member' } as never)
     const forMember = (await (await get('')).json()).data
     expect(forMember.can_print_full_identity).toBe(false)
-    expect(forMember.people).toEqual([expect.objectContaining({ party_id: ANNA, name: 'Anna Ek', personnummer_masked: 'XXXXXXXX-1234', address: null, email: null, birth_date: null })])
+    expect(forMember.people).toEqual([expect.objectContaining({ party_id: ANNA, name: 'Anna Ek', personnummer_masked: 'XXXXXXXX-1234', address: null, email: null, birth_date: null, tin_masked: null, tin_country: null })])
 
     vi.mocked(getCompanyRole).mockResolvedValueOnce({ ok: true, role: 'admin' } as never)
     const forAdmin = (await (await get('')).json()).data
     expect(forAdmin.can_print_full_identity).toBe(true)
-    expect(forAdmin.people).toEqual([expect.objectContaining({ email: 'anna@example.se', birth_date: '1980-01-01', address: expect.objectContaining({ line1: 'Storgatan 1' }) })])
+    expect(forAdmin.people).toEqual([expect.objectContaining({ email: 'anna@example.se', birth_date: '1980-01-01', address: expect.objectContaining({ line1: 'Storgatan 1' }), tin_masked: 'XXXXXXX2345', tin_country: 'NO' })])
     vi.mocked(loadRegisterParties).mockResolvedValue(new Map())
   })
 })
@@ -216,6 +217,15 @@ describe('PATCH /api/bolaget/people/{partyId}', () => {
   it('answers 404 for a party outside the company', async () => {
     vi.mocked(savePersonPrivate).mockResolvedValueOnce({ ok: false, code: 'BOLAGET_PARTY_NOT_FOUND' })
     expect((await patch({ city: 'Lund' })).status).toBe(404)
+  })
+
+  // A recipient abroad: the KU states the TIN with the country that issued it (fields 252 and 076).
+  it('passes a foreign TIN and its country on, and refuses a country that is not two letters or a TIN over 20 characters', async () => {
+    vi.mocked(savePersonPrivate).mockResolvedValueOnce({ ok: true, personnummer_masked: null })
+    expect((await patch({ tin: '01017012345', tin_country: 'NO' })).status).toBe(200)
+    expect(savePersonPrivate).toHaveBeenCalledWith('company-1', ANNA, { tin: '01017012345', tin_country: 'NO' })
+    expect((await patch({ tin: '01017012345', tin_country: 'Norge' })).status).toBe(400)
+    expect((await patch({ tin: 'X'.repeat(21), tin_country: 'NO' })).status).toBe(400)
   })
 
   it('saves and answers only the masked personnummer', async () => {

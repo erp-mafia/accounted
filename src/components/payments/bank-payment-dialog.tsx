@@ -8,7 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { AttnLine } from '@/components/ui/attn-line'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { defaultPaymentAccount, PaymentAccountPicker } from './PaymentAccountPicker'
+import { defaultPaymentAccount, PaymentAccountPicker, rememberAccountPaidFrom } from './PaymentAccountPicker'
 import { primaryPaymentAccount } from './payment-account-choice'
 import { PaymentsVerificationLine } from './PaymentsVerificationLine'
 import type { SigningFlowStage } from './BankIdSigningFlow'
@@ -17,6 +17,7 @@ import {
   fetchPaymentsAvailability,
   paymentReadinessFor,
   PaymentsClientError,
+  PLUSGIRO_ACCOUNT_REQUIRED,
   withIncludedPayments,
   type BankPaymentsUsage,
   type PayableAccount,
@@ -37,11 +38,13 @@ import {
  * It may arrive after the accounts; until the person picks one in the
  * picker, the default follows it. preferPrimary prefers the company's primary
  * bank account (primaryAccount) instead: the skattekonto payment, whose
- * inbetalning is booked against it.
+ * inbetalning is booked against it. toGiro says the payment goes to a
+ * bankgiro or plusgiro number, which Nordea takes only from the company's
+ * PlusGiro account: the default is then that one.
  */
 export function useBankPaymentDialog(
   open: boolean,
-  { preferredAccountId = null, preferPrimary = false }: { preferredAccountId?: string | null; preferPrimary?: boolean } = {},
+  { preferredAccountId = null, preferPrimary = false, toGiro = false }: { preferredAccountId?: string | null; preferPrimary?: boolean; toGiro?: boolean } = {},
 ) {
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
@@ -50,13 +53,19 @@ export function useBankPaymentDialog(
   const [usage, setUsage] = useState<BankPaymentsUsage | null>(null)
   /** The account the person picked in the picker; null while the dialog's default stands. */
   const [picked, setPicked] = useState<string | null>(null)
+  /** The last account the server refused because Nordea pays no giro number from it, and its words. */
+  const [refused, setRefused] = useState<{ accountId: string; text: string } | null>(null)
 
+  /** A failure in the person's language. */
+  const messageOf = useCallback(
+    (error: unknown) => getErrorMessage(error instanceof PaymentsClientError ? error.body : null, { locale }),
+    [locale],
+  )
   const fail = useCallback(
     (title: string, error: unknown) => {
-      const body = error instanceof PaymentsClientError ? error.body : null
-      toast({ title, description: getErrorMessage(body, { locale }), variant: 'destructive' })
+      toast({ title, description: messageOf(error), variant: 'destructive' })
     },
-    [locale, toast],
+    [messageOf, toast],
   )
 
   useEffect(() => {
@@ -92,11 +101,27 @@ export function useBankPaymentDialog(
   const primaryAccount = useMemo(() => primaryPaymentAccount(availability?.accounts ?? []), [availability])
   const preferred = preferredAccountId ?? (preferPrimary ? (primaryAccount?.id ?? null) : null)
   const defaultAccountId = useMemo(
-    () => defaultPaymentAccount(payableAccounts, preferred)?.id ?? '',
-    [payableAccounts, preferred],
+    () => defaultPaymentAccount(payableAccounts, preferred, toGiro)?.id ?? '',
+    [payableAccounts, preferred, toGiro],
   )
   const accountId = picked && payableAccounts.some((a) => a.id === picked) ? picked : defaultAccountId
   const setAccountId = useCallback((id: string) => setPicked(id), [])
+  const rememberAccount = useCallback(
+    () => rememberAccountPaidFrom(payableAccounts, accountId, picked, preferred),
+    [payableAccounts, accountId, picked, preferred],
+  )
+  // The server names the account to pay from instead, so its words are shown where the account is picked, and only
+  // while the account they are about is the one chosen.
+  const accountRefusal = refused?.accountId === accountId ? refused.text : null
+  /** Keeps the error's words when it is that refusal of the account chosen, and drops them when it is another; whether it was. */
+  const refuseAccount = useCallback(
+    (error: unknown): boolean => {
+      const isAccountRefusal = error instanceof PaymentsClientError && error.code === PLUSGIRO_ACCOUNT_REQUIRED
+      setRefused(isAccountRefusal ? { accountId, text: messageOf(error) } : null)
+      return isAccountRefusal
+    },
+    [accountId, messageOf],
+  )
   const account = payableAccounts.find((a) => a.id === accountId) ?? null
   // With no payable account, a bank the provider does not pay from is named
   // instead of the IBAN requirement it already meets (crm#1424).
@@ -116,7 +141,7 @@ export function useBankPaymentDialog(
   const chargeOpened = useCallback((next: BankPaymentsUsage | null) => {
     if (next) setUsage(next)
   }, [])
-  return { availability, usage, raiseIncluded, chargeOpened, accountId, setAccountId, payableAccounts, account, primaryAccount, unsupportedBank, readiness, verificationLine, fail }
+  return { availability, usage, raiseIncluded, chargeOpened, accountId, setAccountId, payableAccounts, account, primaryAccount, unsupportedBank, readiness, verificationLine, rememberAccount, accountRefusal, refuseAccount, fail }
 }
 
 /**
@@ -207,6 +232,8 @@ export function BankPaymentDialogFrame({
   const t = useTranslations(messages)
   const tb = useTranslations('bank_payments')
   const done = phase === 'sign' && signingStage === 'done'
+  // Nothing is left to cancel from here: the button only closes, and says so.
+  const onlyCloses = done || (phase === 'sign' && signingStage === 'stopped')
 
   function close(nextOpen: boolean) {
     if (!nextOpen && changed.current) onDone?.()
@@ -215,7 +242,7 @@ export function BankPaymentDialogFrame({
 
   const closeButton = (
     <Button variant="outline" onClick={() => close(false)}>
-      {done ? tb('close') : tb('cancel')}
+      {onlyCloses ? tb('close') : tb('cancel')}
     </Button>
   )
 

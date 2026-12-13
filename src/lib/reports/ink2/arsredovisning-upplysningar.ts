@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { auditedAnswer, loadInk2Inputs, preparedWithUppdragstagare } from './inputs'
+import { auditedAnswer, preparedWithUppdragstagare, type Ink2DeclarationInputs } from './inputs'
 
 /**
  * Upplysningar om årsredovisningen on INK2S (SFL 31 kap. 9 §; SKV 294,
@@ -51,12 +51,10 @@ export async function revisionSuggestion(
   return typeof required === 'boolean' ? required : null
 }
 
-export async function loadArsredovisningUpplysningar(
-  supabase: SupabaseClient,
-  companyId: string,
-  fiscalPeriodId: string,
-): Promise<{ upplysningar: ArsredovisningUpplysningar; warnings: string[] }> {
-  const inputs = await loadInk2Inputs(supabase, companyId, fiscalPeriodId)
+/** The upplysningar from the saved inputs, with a warning for what is unanswered. */
+export function arsredovisningUpplysningarFrom(
+  inputs: Ink2DeclarationInputs,
+): { upplysningar: ArsredovisningUpplysningar; warnings: string[] } {
   const upplysningar = { uppdragstagare: preparedWithUppdragstagare(inputs), revision: auditedAnswer(inputs) }
   const unanswered: string[] = []
   if (upplysningar.uppdragstagare === null) unanswered.push('om en uppdragstagare har biträtt vid upprättandet av årsredovisningen')

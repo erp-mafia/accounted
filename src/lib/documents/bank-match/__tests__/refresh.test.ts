@@ -254,7 +254,7 @@ describe('refreshInboxItemBankMatch', () => {
     const bank = (statement: unknown[], reads: unknown[][], rowsWithAmount = 1): TableMockResolver => {
       let read = 0
       return (calls) => {
-        if (calls.some((c) => c.method === 'or' && String(c.args[0]).includes('ilike'))) return { data: statement }
+        if (calls.some((c) => c.method === 'or' && String(c.args[0]).includes('.like.'))) return { data: statement }
         // The head count of every bank row with the amount (mojlig's own check).
         if (calls.some((c) => c.method === 'select' && (c.args[1] as { head?: boolean } | undefined)?.head)) return { data: null, count: rowsWithAmount }
         return { data: reads[Math.min(read++, reads.length - 1)] }

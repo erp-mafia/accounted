@@ -1,14 +1,21 @@
-import { readFileSync } from 'fs'
+import { existsSync, readFileSync } from 'fs'
 import path from 'path'
+import { createTranslator } from 'next-intl'
 import { describe, expect, it } from 'vitest'
 import en from '@/messages/en.json'
 import sv from '@/messages/sv.json'
+import { WRONG_COMPANY_HREF, WRONG_COMPANY_PATH } from '@/lib/company/wrong-company-route'
 
 // The journey is not rendered in tests, so this guards the wiring in its
 // source: the method question shows its two choices plainly, and the
 // start-date question does not ask a person without F-skatt for the day they
-// registered.
+// registered. Further down: which organisation the journey takes is always a
+// deliberate pick, the step that creates the company names it, and a wrong
+// one has a way out.
 const journey = readFileSync(path.resolve(__dirname, '..', 'OnboardingJourney.tsx'), 'utf8')
+const css = readFileSync(path.resolve(__dirname, '..', 'journey.css'), 'utf8')
+const onboardingSv = createTranslator({ locale: 'sv', messages: sv, namespace: 'onboarding' })
+const onboardingEn = createTranslator({ locale: 'en', messages: en, namespace: 'onboarding' })
 
 /** The source of one `case '<step>':` up to the next case. */
 function stepSource(step: string): string {
@@ -38,5 +45,122 @@ describe('the start-date question for a sole trader', () => {
   it('has the line in both languages', () => {
     expect(sv.onboarding.journey_fystart_ef_sub_unregistered).toBe('Dagen firman gjorde sitt första köp eller sin första försäljning.')
     expect(en.onboarding.journey_fystart_ef_sub_unregistered).toBe('The day the business made its first purchase or its first sale.')
+  })
+})
+
+describe('the search-as-you-type rows', () => {
+  it('no hover handler moves the highlight Enter acts on', () => {
+    // A pointer resting where the list opens used to highlight a row, and
+    // Enter then took that row instead of searching: a fuzzy name match
+    // became the company without anyone choosing it.
+    const step = stepSource('orgnr')
+    expect(step).not.toContain('onMouseEnter')
+    expect(step).not.toContain('onMouseOver')
+    expect(step).not.toContain('onMouseMove')
+    expect(step).not.toContain('onPointer')
+    // Only the arrow keys, a new text and a new answer set it.
+    const calls = [...journey.matchAll(/setSuggestActive\((.{0,8})/g)].map((m) => m[1])
+    expect(calls.length).toBeGreaterThan(2)
+    expect(calls.filter((start) => !start.startsWith('-1)') && !start.startsWith('(i) =>'))).toEqual([])
+    expect(calls.filter((start) => start.startsWith('(i) =>'))).toHaveLength(2)
+  })
+
+  it('the stylesheet still tints the row under the pointer', () => {
+    expect(css).toMatch(/\.jny-suggest li:hover, \.jny-suggest li\.is-active \{/)
+  })
+
+  it('Enter takes a row only when one is highlighted, and searches otherwise', () => {
+    expect(journey).toContain('const active = suggestActive >= 0 ? suggestions[suggestActive] : undefined')
+    const enter = journey.slice(journey.indexOf("if (e.key === 'Enter') {"))
+    expect(enter.indexOf('pickSuggestion(active)')).toBeLessThan(enter.indexOf('submitOrg(orgInput)'))
+    // A click on a row is still a pick.
+    expect(stepSource('orgnr')).toMatch(/onMouseDown=\{\(e\) => \{\s*e\.preventDefault\(\)\s*pickSuggestion\(s\)/)
+  })
+
+  it('come back after a name search that found nothing', () => {
+    // The name search reads Bolagsverket, which does not list a förening:
+    // the register rows are the only place it shows, so a miss must not
+    // leave them suppressed for the text just searched.
+    expect(journey).toContain("(query === lastConfirmed.current && state.lookupNote !== 'nomatch')")
+    expect(journey).toContain('[orgInput, state.step, state.lookupPending, state.searchHits.length, state.lookupNote]')
+  })
+})
+
+describe('the line that identifies an organisation', () => {
+  it('comes from the one helper in every place the journey shows one', () => {
+    const step = stepSource('orgnr')
+    // The suggestion rows, the search-hit chips and the typed-number preview.
+    expect(step.match(/companyLine\(\{/g)).toHaveLength(3)
+    expect(stepSource('method')).toContain('companyLine({')
+    // No second definition: nothing in the journey formats a number itself.
+    expect(journey).not.toContain('identFor')
+    expect(journey).not.toContain('formatOrgNumberDisplay')
+    expect(journey).toContain("import { companyLine } from '@/lib/onboarding-journey/company-line'")
+  })
+})
+
+describe('the question whose answer creates the company', () => {
+  it('names the company in its sub line', () => {
+    const step = stepSource('method')
+    expect(step).toContain("dispatch({ type: 'METHOD_PICKED'")
+    expect(step).toMatch(
+      /sub=\{t\('journey_method_sub', \{\s*company: companyLine\(\{\s*name: s\.company_name,\s*legalEntityType: s\.entity_type,\s*orgNumber: s\.org_number,\s*city: s\.city,\s*\}\),\s*\}\)\}/,
+    )
+  })
+
+  it('says so in both languages', () => {
+    const company = 'Björkdalens Jaktklubb · Ideell förening · 802400-0000 · Sorsele'
+    expect(onboardingSv('journey_method_sub', { company })).toBe(`Företaget skapas när du väljer: ${company}.`)
+    expect(onboardingEn('journey_method_sub', { company })).toBe(`The company is created when you choose: ${company}.`)
+  })
+
+  it('shows the line on a phone, where the answers under the stations are hidden', () => {
+    const flat = css.replace(/\s+/g, ' ')
+    expect(flat).toContain('@media (max-width: 640px) { .jny-lbl, .jny-ans { display: none; } }')
+    expect(flat).not.toMatch(/@media \(max-width: \d+px\) \{[^}]*\.jny-qsub/)
+  })
+})
+
+describe('the done screen', () => {
+  const backRow = journey.slice(journey.indexOf('<div className="jny-backrow">'))
+  const row = backRow.slice(0, backRow.indexOf('\n        </div>'))
+
+  it('carries the way out of a wrong company where Tillbaka was', () => {
+    expect(row).toContain("state.step === 'done'")
+    expect(row).toContain("{t('journey_done_wrong_company')}")
+    expect(row).toMatch(/<Link className="jny-link" href=\{WRONG_COMPANY_HREF\}>\s*\{t\('journey_done_wrong_company_link'\)\}/)
+    // Tillbaka stays on every other step.
+    expect(row).toContain("&lsaquo; {t('back')}")
+  })
+
+  it('leads to the settings page that holds the delete with the typed name', () => {
+    expect(WRONG_COMPANY_HREF).toBe('/settings/company#wrong-company')
+    const src = path.resolve(__dirname, '../../../..')
+    expect(existsSync(path.join(src, 'app/(dashboard)', WRONG_COMPANY_PATH, 'page.tsx'))).toBe(true)
+  })
+
+  it('deletes nothing itself', () => {
+    expect(journey).not.toContain('/delete')
+    expect(journey).not.toContain('confirm_name')
+  })
+
+  it('has the line in both languages', () => {
+    expect(`${sv.onboarding.journey_done_wrong_company} ${sv.onboarding.journey_done_wrong_company_link}`).toBe(
+      'Fel företag? Radera det och lägg till rätt',
+    )
+    expect(`${en.onboarding.journey_done_wrong_company} ${en.onboarding.journey_done_wrong_company_link}`).toBe(
+      'Wrong company? Delete it and add the right one',
+    )
+  })
+})
+
+describe('a name search that finds nothing', () => {
+  it('says what works instead of blaming a new registration', () => {
+    expect(sv.onboarding.journey_search_nomatch).toBe(
+      'Inget företag matchade. Enskilda firmor går inte att söka på namn: skriv personnumret, annars organisationsnumret.',
+    )
+    expect(en.onboarding.journey_search_nomatch).toBe(
+      'No company matched. An enskild firma cannot be searched by name: type the personal identity number, otherwise the organisation number.',
+    )
   })
 })

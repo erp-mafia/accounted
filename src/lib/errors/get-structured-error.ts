@@ -56,6 +56,7 @@ import {
   ImportVatWithoutBaseError,
   CorrectionBankAccountChangedError,
   DepreciationCorrectionOwnFlowError,
+  K3TransitionCorrectionOwnFlowError,
   OpeningBalanceCorrectionOwnFlowError,
   SalaryRunCorrectionOwnFlowError,
   MigratedDeductionHeldByRequestError,
@@ -424,8 +425,11 @@ export function classifyError(error: unknown): ErrorClassification {
 
   const code = extractCode(error)
   if (code) {
+    // An operation's refusal that brought both its sentences (OperationError).
+    const messageEn = (error as { messageEn?: unknown }).messageEn
     return {
       code,
+      ...(typeof messageEn === 'string' && messageEn ? { message_sv: message, message_en: messageEn } : {}),
       ...(code === 'VALIDATION_ERROR' ? { details: thrownIssues(error) } : {}),
       ...(remediation ? { remediation } : {}),
       transient,
@@ -852,6 +856,9 @@ export function extractBookkeepingDetails(err: unknown): { code: string; details
   }
   if (err instanceof DepreciationCorrectionOwnFlowError) {
     return { code: err.code, details: { assetId: err.assetId } }
+  }
+  if (err instanceof K3TransitionCorrectionOwnFlowError) {
+    return { code: err.code, details: { journal_entry_id: err.journalEntryId } }
   }
   // Without this arm a required-dimension refusal (account_dimension_rules)
   // fell through to the INTERNAL_ERROR default: a 500 that never said which

@@ -58,6 +58,7 @@ import {
   MAX_DOCUMENT_SIZE,
   ALLOWED_DOCUMENT_TYPES,
 } from '@/lib/core/documents/document-service'
+import { missingUploadTarget, type MissingUploadTarget } from '@/lib/core/documents/upload-target'
 import type { DocumentUploadSource } from '@/types'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { v1OperationHandler } from '@/lib/operations/v1'
@@ -240,63 +241,31 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
       })
     }
 
-    // If the caller supplied journal_entry_id, verify it belongs to the
-    // caller's company before the upload commits. Otherwise we'd persist a
-    // document whose `journal_entry_id` points at another company's JE:
-    // the DB has no FK enforcing cross-table tenancy.
-    if (journalEntryId) {
-      const { data: jeRow, error: jeErr } = await ctx.supabase
-        .from('journal_entries')
-        .select('id')
-        .eq('id', journalEntryId)
-        .eq('company_id', ctx.companyId!)
-        .maybeSingle()
-      if (jeErr) {
-        ctx.log.error('documents.upload JE pre-check DB error', jeErr as Error, { journalEntryId })
-        return v1ErrorResponseFromCode('INTERNAL_ERROR', ctx.log, {
-          requestId: ctx.requestId, details: { step: 'je_ownership_check' },
-        })
-      }
-      if (!jeRow) {
-        return v1ErrorResponseFromCode('NOT_FOUND', ctx.log, {
-          requestId: ctx.requestId,
-          details: { resource: 'journal_entry', field: 'journal_entry_id' },
-        })
-      }
+    if (journalEntryLineId && !journalEntryId) {
+      return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
+        requestId: ctx.requestId,
+        details: {
+          field: 'journal_entry_line_id',
+          message: 'journal_entry_line_id requires journal_entry_id.',
+        },
+      })
     }
 
-    // If the caller supplied journal_entry_line_id, verify the line belongs
-    // to the supplied JE (and transitively to the company we already
-    // validated). Without this guard the row would persist with a
-    // line-level pointer to another company's JE line.
-    if (journalEntryLineId) {
-      if (!journalEntryId) {
-        return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
-          requestId: ctx.requestId,
-          details: {
-            field: 'journal_entry_line_id',
-            message: 'journal_entry_line_id requires journal_entry_id.',
-          },
-        })
-      }
-      const { data: lineRow, error: lineErr } = await ctx.supabase
-        .from('journal_entry_lines')
-        .select('id')
-        .eq('id', journalEntryLineId)
-        .eq('journal_entry_id', journalEntryId)
-        .maybeSingle()
-      if (lineErr) {
-        ctx.log.error('documents.upload JE-line pre-check DB error', lineErr as Error, { journalEntryLineId })
-        return v1ErrorResponseFromCode('INTERNAL_ERROR', ctx.log, {
-          requestId: ctx.requestId, details: { step: 'je_line_ownership_check' },
-        })
-      }
-      if (!lineRow) {
-        return v1ErrorResponseFromCode('NOT_FOUND', ctx.log, {
-          requestId: ctx.requestId,
-          details: { resource: 'journal_entry_line', field: 'journal_entry_line_id' },
-        })
-      }
+    // The verifikat, and the line of it, that the document goes onto: checked before anything is stored.
+    let missingTarget: MissingUploadTarget | null
+    try {
+      missingTarget = await missingUploadTarget(ctx.supabase, ctx.companyId!, { journalEntryId, journalEntryLineId })
+    } catch (err) {
+      ctx.log.error('documents.upload target pre-check DB error', err as Error, { journalEntryId, journalEntryLineId })
+      return v1ErrorResponseFromCode('INTERNAL_ERROR', ctx.log, {
+        requestId: ctx.requestId, details: { step: 'upload_target_check' },
+      })
+    }
+    if (missingTarget) {
+      return v1ErrorResponseFromCode('NOT_FOUND', ctx.log, {
+        requestId: ctx.requestId,
+        details: { resource: missingTarget, field: `${missingTarget}_id` },
+      })
     }
 
     const opLog = ctx.log.child({ filename: file.name, sizeBytes: file.size })

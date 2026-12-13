@@ -31,7 +31,12 @@ vi.mock('@/lib/reports/rc-basis-gaps', () => ({
 import { submitVatDeclarationChain } from '../lib/vat-submit'
 import type { ExtensionContext } from '@/lib/extensions/types'
 import { COMPLETE_VAT_DECLARATION, INCOMPLETE_VAT_DECLARATION } from './vat-declaration-fixture'
-import { RAML_INLAMNAT_GET, RAML_LAS_PUT } from '@/tests/fixtures/skatteverket-momsdeklaration'
+import {
+  KONTROLLERA_WARNING_ONLY,
+  RAML_INLAMNAT_GET,
+  RAML_KONTROLLERA_POST,
+  RAML_LAS_PUT,
+} from '@/tests/fixtures/skatteverket-momsdeklaration'
 
 const PARAMS = { periodType: 'monthly' as const, year: 2026, period: 6 }
 
@@ -103,16 +108,14 @@ describe('submitVatDeclarationChain: completeness gate', () => {
 })
 
 describe('submitVatDeclarationChain', () => {
+  // Skatteverket's own example answer (RAML 200_kontrollresultat.raml):
+  // Kontrollera answers the kontrollresultat itself, status and resultat at
+  // the top level, not nested as the utkast answer nests it.
   it('validation ERRORs abort before any write at SKV', async () => {
     mockSkvRequest.mockResolvedValueOnce({
       ok: true,
       status: 200,
-      json: async () => ({
-        kontrollResultat: {
-          status: 'ERROR',
-          resultat: [{ kod: '49', status: 'ERROR', beskrivning: 'Summan stämmer inte' }],
-        },
-      }),
+      json: async () => RAML_KONTROLLERA_POST,
     })
 
     const ctx = makeCtx()
@@ -123,23 +126,51 @@ describe('submitVatDeclarationChain', () => {
       stage: 'validation',
       httpStatus: 422,
       draftSaved: false,
+      kontrollresultat: RAML_KONTROLLERA_POST,
     })
+    if (result.ok) throw new Error('unreachable')
+    expect(result.error).toBe(
+      'Skatteverkets kontroll visade 1 fel: ruta 49 (Moms att betala eller få tillbaka): Det måste finnas ett belopp i fält 49.',
+    )
     // Only the kontrollera call: no utkast, no lås, no persisted state.
     expect(mockSkvRequest).toHaveBeenCalledTimes(1)
     expect(mockSkvRequest.mock.calls[0][4]).toBe('/kontrollera/165560000000/202606')
     expect((ctx.settings.set as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled()
   })
 
+  it('a Kontrollera answer nested under kontrollResultat still stops the chain', async () => {
+    mockSkvRequest.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ kontrollResultat: RAML_KONTROLLERA_POST }),
+    })
+
+    const result = await submitVatDeclarationChain(makeCtx(), PARAMS, { validate: true })
+
+    expect(result).toMatchObject({ ok: false, stage: 'validation', httpStatus: 422, draftSaved: false })
+    expect(mockSkvRequest).toHaveBeenCalledTimes(1)
+  })
+
+  it('a status of ERROR without an itemised finding stops the chain too', async () => {
+    mockSkvRequest.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ status: 'ERROR', resultat: [] }),
+    })
+
+    const result = await submitVatDeclarationChain(makeCtx(), PARAMS, { validate: true })
+
+    expect(result).toMatchObject({ ok: false, stage: 'validation', httpStatus: 422, draftSaved: false })
+    if (result.ok) throw new Error('unreachable')
+    expect(result.error).toBe('Skatteverket hittade 1 valideringsfel i deklarationen.')
+    expect(mockSkvRequest).toHaveBeenCalledTimes(1)
+  })
+
   it('validation warnings do not block: full chain runs to signing link', async () => {
     mockSkvRequest
       .mockResolvedValueOnce({
         ok: true, status: 200,
-        json: async () => ({
-          kontrollResultat: {
-            status: 'WARNING',
-            resultat: [{ kod: '10', status: 'WARNING', beskrivning: 'Ovanligt belopp' }],
-          },
-        }),
+        json: async () => KONTROLLERA_WARNING_ONLY,
       }) // kontrollera
       .mockResolvedValueOnce({
         ok: true, status: 200,

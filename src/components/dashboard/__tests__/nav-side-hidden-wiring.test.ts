@@ -14,12 +14,12 @@ import { describe, expect, it } from 'vitest'
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8')
 const count = (source: string, snippet: string) => source.split(snippet).length - 1
 
-describe('the button on the rail', () => {
+describe('the row on the rail', () => {
   const rail = read('src/components/dashboard/ShellRail.tsx')
   const nav = read('src/components/dashboard/DashboardNav.tsx')
 
   it('is a disclosure of the sidebar, named for what a press does', () => {
-    expect(rail).toContain('aria-label={sidebarToggle.label}')
+    expect(rail).toContain('<span className={RAIL_LABEL_CLASS}>{sidebarToggle.label}</span>')
     expect(rail).toContain('aria-expanded={!sidebarToggle.hidden}')
     expect(rail).toContain('aria-controls={sidebarToggle.controls}')
     expect(nav).toContain("label: tNav(sideMenu.hidden ? 'v3_menu_show' : 'v3_menu_hide')")

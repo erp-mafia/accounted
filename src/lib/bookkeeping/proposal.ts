@@ -1,6 +1,7 @@
 import { getTemplateById, type BookingTemplate, type TemplateGroup } from './booking-templates'
 import { PINNED_JURISDICTION, resolveAccountRole } from './account-roles'
 import { isCashLedger } from './bank-leg'
+import { clearingLedger } from './invoice-clearing'
 import { isLibraryTemplateId } from './template-library'
 import { resolveTemplateAccountsForEntity } from './proposal-lines'
 import type { SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
@@ -144,6 +145,12 @@ export interface BookingProposal {
   /** The two legs as the source states them: the chip's hue and the simple preview read these. */
   debit_account: string
   credit_account: string
+  /**
+   * A transfer between two of the company's own cash ledgers (19xx): the one
+   * the row's money moved to or from, never the row's own. Both legs are a
+   * bank's, so they do not say which is which (businessAccount reads this).
+   */
+  transfer_account?: string
   confidence: number
   description_sv: string
   risk_level: string
@@ -218,6 +225,13 @@ export interface BookingProposal {
    * catalog template books: the saved fact names the account, not the moms.
    */
   vat_unknown?: boolean
+  /**
+   * A learned counterpart whose pair is its invoices' own verifikat
+   * (invoicePairLedger in invoice-clearing.ts): the row is proposed on the
+   * receivable or payable those invoices are booked on, not on their cost or
+   * revenue, and never books without a review.
+   */
+  clears_invoices?: boolean
   /** Source 'clearing': the record behind it. Never booked without a review. */
   clearing?: ClearingEvidence
   /** Source 'memory': the saved facts (agent_memory ids) that name the account. */
@@ -232,9 +246,19 @@ export interface BookingProposal {
   replaces_learned_rule?: boolean
 }
 
-/** The leg that is not the bank: what the chip, the assistant and Claude call "the account". */
-export function businessAccount(p: Pick<BookingProposal, 'debit_account' | 'credit_account'>): string {
+/**
+ * The leg that is not the bank: what the chip, the assistant and Claude call
+ * "the account". In a transfer between two own accounts both legs are a
+ * bank's, and the account is the other one (transfer_account).
+ */
+export function businessAccount(p: Pick<BookingProposal, 'debit_account' | 'credit_account' | 'transfer_account'>): string {
+  if (p.transfer_account) return p.transfer_account
   return p.debit_account.startsWith('19') ? p.credit_account : p.debit_account
+}
+
+/** transfer_account of a booking on `account` against the bank: set when the account is itself one of the cash ledgers. */
+function transferTo(account: string): Pick<BookingProposal, 'transfer_account'> {
+  return isCashLedger(account) ? { transfer_account: account } : {}
 }
 
 /**
@@ -242,7 +266,7 @@ export function businessAccount(p: Pick<BookingProposal, 'debit_account' | 'cred
  * first business line of a learned pattern, otherwise the leg that is not the
  * bank.
  */
-export function slateAccount(p: Pick<BookingProposal, 'debit_account' | 'credit_account' | 'line_pattern'>): string {
+export function slateAccount(p: Pick<BookingProposal, 'debit_account' | 'credit_account' | 'transfer_account' | 'line_pattern'>): string {
   return p.line_pattern?.find((l) => l.type === 'business')?.account ?? businessAccount(p)
 }
 
@@ -311,6 +335,7 @@ export function accountProposal(input: {
     group: 'account',
     debit_account: input.amount < 0 ? input.account : '1930',
     credit_account: input.amount < 0 ? '1930' : input.account,
+    ...transferTo(input.account),
     confidence: input.confidence ?? 1,
     description_sv: input.description ?? '',
     risk_level: 'LOW',
@@ -565,6 +590,7 @@ function personsBooking(
     group: 'account',
     debit_account: amount < 0 ? account : '1930',
     credit_account: amount < 0 ? '1930' : account,
+    ...transferTo(account),
     confidence: 1,
     description_sv: '',
     risk_level: 'LOW',
@@ -656,6 +682,12 @@ export function whyKeyFor(p: BookingProposal): { key: string; values?: Record<st
     case 'rule':
       return { key: 'rec_why_rule' }
     case 'counterparty':
+      if (p.clears_invoices) {
+        return {
+          key: p.direction_mismatch ? 'rec_why_counterparty_invoiced_refund' : 'rec_why_counterparty_invoiced',
+          values: { account: businessAccount(p) },
+        }
+      }
       return { key: p.direction_mismatch ? 'rec_why_counterparty_refund' : 'rec_why_counterparty', values: { count: p.seen_count ?? 1 } }
     case 'catalog':
       return { key: 'rec_why_catalog' }
@@ -813,6 +845,10 @@ export function clearingReasonSv(e: ClearingEvidence): string {
   return `${what}. Försäljningen bokförs i dagskassan, så raden bokförs mot ${e.account} och inte som intäkt igen, annars räknas försäljningen två gånger.`
 }
 
+/** What an agent is told beside a proposal that moves money between two own accounts (MCP, Swedish like `why`). */
+export const OWN_TRANSFER_HINT_SV =
+  'Överföring mellan egna konton: den bokförs en gång. Har det andra kontot en egen bankrad för överföringen kopplas den till samma verifikat (gnubok_link_transaction_to_journal_entry) och bokförs inte.'
+
 /** The why in Swedish, for surfaces without the UI's message catalog (the MCP tool). */
 export function whyTextSv(p: BookingProposal): string {
   // Unknown moms is said first; a box the read disputes is said after it.
@@ -833,6 +869,15 @@ export function whyTextSv(p: BookingProposal): string {
   return `${why}, men assistentens läsning lägger köpet i ruta ${reverseChargeBoxNumber(box.read)}, inte ruta ${reverseChargeBoxNumber(box.proposal)}: rätt ruta beror på vilket bolag som fakturerar, se fakturan`
 }
 
+function invoicedCounterpartySv(p: BookingProposal): string {
+  const account = businessAccount(p)
+  const booked = clearingLedger(account) === 'receivables' ? 'intäkten' : 'kostnaden'
+  if (p.direction_mismatch) {
+    return `Motpartens fakturor bokförs på ${account}, men pengarna går åt andra hållet: troligen en återbetalning, som bokförs mot ${account} utan moms. ${booked[0].toUpperCase()}${booked.slice(1)} och eventuell moms minskas av kreditfakturans eget verifikat: registrera den först om den saknas`
+  }
+  return `Motpartens fakturor bokförs på ${account}, så raden bokförs mot ${account} utan moms: ${booked} och eventuell moms hör till fakturans eget verifikat. Matcha raden mot fakturan. Finns den inte i bokföringen, registrera den först: annars saknas ${booked}`
+}
+
 function sourceWhySv(p: BookingProposal): string {
   switch (p.source) {
     case 'clearing':
@@ -840,6 +885,7 @@ function sourceWhySv(p: BookingProposal): string {
     case 'rule':
       return 'Enligt företagets regel'
     case 'counterparty': {
+      if (p.clears_invoices) return invoicedCounterpartySv(p)
       const times = `${p.seen_count ?? 1} ${(p.seen_count ?? 1) === 1 ? 'gång' : 'gånger'}`
       if (p.direction_mismatch) {
         return `Motparten är bokförd ${times} tidigare, men pengarna går åt andra hållet: troligen en återbetalning eller kreditering, som bokförs omvänt mot samma konto. Stäm av mot kreditnotan eller ursprungsköpet`

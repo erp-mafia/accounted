@@ -98,7 +98,7 @@ describe('commitPendingOperation: delete_draft_invoice', () => {
       invoice_number: 'F-2026042',
     })
     // Makulering leaves its trail in the invoice row: no delete event.
-    expect(emitSpy).not.toHaveBeenCalled()
+    expect(emitSpy).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'invoice.draft_deleted' }))
   })
 
   it('auto-rejects (409) when an unnumbered draft was finalized after staging (outcome pin)', async () => {

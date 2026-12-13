@@ -15,6 +15,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { addMonthsIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { emitProposalsCreated } from '@/lib/pending-operations/events'
 import { getRiskLevel } from '@/lib/pending-operations/risk-tiers'
 import { traceIdColumn, writeWithTraceId } from '@/lib/observability/trace-column'
 import { getMailSearchService } from '@/lib/mail-search/service'
@@ -591,10 +592,16 @@ export async function huntCompany(
     }
   })
 
-  const { error } = await writeWithTraceId((traceId) =>
-    writeWithTitleMessages((withTitleMessages) => supabase.from('pending_operations').insert(rowsWith(traceId, withTitleMessages))),
+  const { data: staged, error } = await writeWithTraceId((traceId) =>
+    writeWithTitleMessages((withTitleMessages) =>
+      supabase
+        .from('pending_operations')
+        .insert(rowsWith(traceId, withTitleMessages))
+        .select('id, company_id, user_id, operation_type, risk_level, actor_type, actor_id, created_at'),
+    ),
   )
   if (error) throw new Error(`Failed to stage receipt-hunt proposals: ${error.message}`)
+  await emitProposalsCreated(staged)
 
   return { ...base, proposed: proposals.length }
 }

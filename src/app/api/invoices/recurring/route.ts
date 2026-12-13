@@ -8,6 +8,7 @@ import {
   insertRecurringScheduleItems,
   toRecurringScheduleItemRow,
   toRecurringScheduleRow,
+  withTemplateItems,
 } from '@/lib/invoices/recurring-schedule-items'
 import {
   computeInitialRunDate,
@@ -29,7 +30,7 @@ export const GET = withRouteContext(
       log.error('failed to list recurring schedules', error)
       return errorResponse(error, log, { requestId })
     }
-    return NextResponse.json({ data })
+    return NextResponse.json({ data: (data ?? []).map(withTemplateItems) })
   },
 )
 

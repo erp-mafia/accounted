@@ -101,9 +101,9 @@ export interface OperationWarning {
  * code but speaks another registry entry's answer (a document on a locked
  * year: PERIOD_LOCKED with DOC_UPLOAD_PERIOD_LOCKED's) brings `messageEn`
  * and `remediation` too. The v1 and dashboard doors answer all three in the
- * envelope; a thrown failure (MCP) keeps the Swedish and the next step; an
- * approved staged operation keeps the Swedish as its error and the other two
- * in its result data.
+ * envelope, and a thrown failure (MCP) carries all three; an approved staged
+ * operation keeps the Swedish as its error and the other two in its result
+ * data.
  */
 export type OperationOutcome<O> =
   | { ok: true; dryRun: true; preview: Record<string, unknown> }
@@ -160,6 +160,14 @@ export interface OperationHttpBinding {
   pathParams?: Record<string, string>
   /** Writes require an Idempotency-Key header. Defaults to true for writes. */
   requireIdempotencyKey?: boolean
+  /**
+   * With requireIdempotencyKey false: the same request sent again cannot
+   * write twice (an upsert on the rows' own key), so the endpoint is still
+   * published as idempotent. Left out for a keyless write whose repeat
+   * repeats a side effect outside the books. The reason is held in
+   * lib/api/v1/__tests__/v1-write-idempotency.test.ts.
+   */
+  idempotentWithoutKey?: boolean
 }
 
 export interface OperationMcpBinding {

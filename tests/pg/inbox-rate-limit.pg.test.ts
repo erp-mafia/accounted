@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import type { PoolClient } from 'pg'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { seedCompany } from '@/tests/pg/fixtures'
-import { getPool } from '@/tests/pg/setup'
+import { getClient } from '@/tests/pg/setup'
 
 /**
  * Smoke for check_and_increment_inbox_quota (migration 20260512083644).
@@ -22,6 +23,20 @@ import { getPool } from '@/tests/pg/setup'
  * in production.
  */
 
+// Each test runs in one transaction. The RPC reads its windows off now(),
+// which stands still inside one, so no call of a test opens the next minute.
+let db: PoolClient
+
+beforeEach(async () => {
+  db = await getClient()
+  await db.query('BEGIN')
+})
+
+afterEach(async () => {
+  await db.query('ROLLBACK')
+  db.release()
+})
+
 interface QuotaResult {
   ok: boolean
   scope?: 'minute' | 'day'
@@ -33,7 +48,7 @@ async function callQuota(
   minuteMax: number,
   dayMax: number,
 ): Promise<QuotaResult> {
-  const res = await getPool().query<{ result: QuotaResult }>(
+  const res = await db.query<{ result: QuotaResult }>(
     `SELECT public.check_and_increment_inbox_quota($1::uuid, $2::int, $3::int) AS result`,
     [companyId, minuteMax, dayMax],
   )
@@ -43,7 +58,7 @@ async function callQuota(
 async function getCounters(
   companyId: string,
 ): Promise<{ minute: number; day: number }> {
-  const res = await getPool().query<{
+  const res = await db.query<{
     window_kind: 'minute' | 'day'
     count: number
   }>(
@@ -138,20 +153,23 @@ describe('check_and_increment_inbox_quota.pg', () => {
     const { companyId } = await seedCompany()
 
     await callQuota(companyId, 30, 500)
-    const first = await getPool().query<{ updated_at: Date }>(
+    const first = await db.query<{ updated_at: Date }>(
       `SELECT updated_at FROM public.inbox_rate_counters
-        WHERE company_id = $1 AND window_kind = 'minute'`,
+        WHERE company_id = $1 AND window_kind = 'day'`,
       [companyId],
     )
 
-    // Trigger an UPDATE path (second call hits ON CONFLICT DO UPDATE).
-    // Sleep so the timestamp delta is observable.
+    // Trigger an UPDATE path (second call hits ON CONFLICT DO UPDATE), on the
+    // day's counter: the next minute would start a minute counter of its own.
+    // Sleep, and leave the transaction, so the timestamp delta is observable.
     await new Promise((r) => setTimeout(r, 10))
+    await db.query('COMMIT')
+    await db.query('BEGIN')
     await callQuota(companyId, 30, 500)
 
-    const second = await getPool().query<{ updated_at: Date }>(
+    const second = await db.query<{ updated_at: Date }>(
       `SELECT updated_at FROM public.inbox_rate_counters
-        WHERE company_id = $1 AND window_kind = 'minute'`,
+        WHERE company_id = $1 AND window_kind = 'day'`,
       [companyId],
     )
 

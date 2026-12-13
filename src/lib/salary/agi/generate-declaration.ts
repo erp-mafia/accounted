@@ -70,6 +70,7 @@ import { addMonthsIso, previousMonthEndIso } from '@/lib/dates/iso'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import { runPeriodLabelSv, sameDeclaredRates } from '../extra-runs'
 import { regionalSupportEnabled } from '../regional-support'
+import { agiWorkplaceFields, companyWorkplaceOf, type WorkplaceAddress } from './workplace'
 
 // Strict runtime validation of the joined salary_run_employees row. Without
 // this, columns added by recent migrations (removed_from_agi,
@@ -84,6 +85,12 @@ const EmployeeJoinSchema = z
     f_skatt_status: z.string(),
     monthly_salary: z.number().nullable().optional(),
     housing_benefit_type: z.enum(['smahus', 'ej_smahus']).nullable().optional(),
+    // Where the employee works (lib/salary/agi/workplace.ts); absent before
+    // the columns' migration.
+    workplace_street: z.string().nullable().optional(),
+    workplace_city: z.string().nullable().optional(),
+    workplace_several: z.boolean().nullable().optional(),
+    arbetsstallenummer: z.number().nullable().optional(),
   })
   .passthrough()
 
@@ -662,14 +669,16 @@ type AgiCompanyIdentity = Omit<AGICompanyData, 'periodYear' | 'periodMonth'>
  * Reads the employer identity and kontaktperson the AGI files with: one
  * reader for generation and for the staging pre-check, so the check can
  * neither pass a company generation refuses nor refuse one it accepts
- * (crm#1435). Null when the company row is missing.
+ * (crm#1435). Null when the company row is missing. With the company's
+ * tjänsteställe for employees without an answer of their own
+ * (lib/salary/agi/workplace.ts), null when it has stated none.
  */
 async function readAgiCompanyIdentity(
   supabase: SupabaseClient,
   companyId: string,
   userId: string,
   userEmail: string | null,
-): Promise<AgiCompanyIdentity | null> {
+): Promise<(AgiCompanyIdentity & { companyWorkplace: WorkplaceAddress | null }) | null> {
   const { data: company } = await supabase
     .from('companies')
     .select('name, org_number, entity_type')
@@ -678,11 +687,22 @@ async function readAgiCompanyIdentity(
 
   if (!company) return null
 
-  const { data: settings } = await supabase
+  // With the company's tjänsteställe (agi_workplace_street, agi_workplace_city).
+  // A database without those columns yet (42703, migration 20261211152913) is
+  // read without them: the company has stated none.
+  let settingsRead = await supabase
     .from('company_settings')
-    .select('company_name, org_number, entity_type, phone, email, tax_contact_name, tax_contact_phone, tax_contact_email')
+    .select('company_name, org_number, entity_type, phone, email, tax_contact_name, tax_contact_phone, tax_contact_email, agi_workplace_street, agi_workplace_city')
     .eq('company_id', companyId)
     .single()
+  if ((settingsRead.error as { code?: string } | null)?.code === '42703') {
+    settingsRead = await supabase
+      .from('company_settings')
+      .select('company_name, org_number, entity_type, phone, email, tax_contact_name, tax_contact_phone, tax_contact_email')
+      .eq('company_id', companyId)
+      .single()
+  }
+  const settings = settingsRead.data
 
   const { data: profile } = await supabase
     .from('profiles')
@@ -704,6 +724,7 @@ async function readAgiCompanyIdentity(
     contactName: (settings?.tax_contact_name?.trim() || profile?.full_name || companyName || '').trim(),
     contactPhone: (settings?.tax_contact_phone?.trim() || settings?.phone || '').trim(),
     contactEmail: (settings?.tax_contact_email?.trim() || settings?.email || profile?.email || userEmail || '').trim(),
+    companyWorkplace: companyWorkplaceOf(settings),
   }
 }
 
@@ -753,14 +774,29 @@ async function buildRunDeclarationRows(
   companyId: string,
   run: AgiSourceRun,
   agiPeriod: AgiReportingPeriod,
+  /** The company's tjänsteställe for employees without an answer of their own; null when none is stated. */
+  companyWorkplace: WorkplaceAddress | null,
 ): Promise<RunDeclarationRows> {
   // 3. Roster + line items + per-day absence.
-  const { data: runEmployees } = await supabase
+  // With where each employee works (fält 245, 246 and 060,
+  // lib/salary/agi/workplace.ts). A database without those columns yet
+  // (42703, migration 20261211104417) is read without them: nothing is
+  // answered, and the individuppgifter leave the fields out, as before.
+  const withWorkplace = await supabase
     .from('salary_run_employees')
     .select(
-      '*, employee:employees(personnummer, specification_number, f_skatt_status, monthly_salary, housing_benefit_type), line_items:salary_line_items(*)',
+      '*, employee:employees(personnummer, specification_number, f_skatt_status, monthly_salary, housing_benefit_type, workplace_street, workplace_city, workplace_several, arbetsstallenummer), line_items:salary_line_items(*)',
     )
     .eq('salary_run_id', run.id)
+  const { data: runEmployees } =
+    (withWorkplace.error as { code?: string } | null)?.code === '42703'
+      ? await supabase
+          .from('salary_run_employees')
+          .select(
+            '*, employee:employees(personnummer, specification_number, f_skatt_status, monthly_salary, housing_benefit_type), line_items:salary_line_items(*)',
+          )
+          .eq('salary_run_id', run.id)
+      : withWorkplace
 
   // An empty roster is valid: a registered employer must file a
   // nolldeklaration (HU-only, no individuppgifter) for months without payroll.
@@ -1074,6 +1110,7 @@ async function buildRunDeclarationRows(
         parentalDays:
           (sre.parental_days ?? 0) > 0 ? (sre.parental_days ?? 0) : undefined,
         absenceEvents: absenceEvents && absenceEvents.length > 0 ? absenceEvents : undefined,
+        workplace: agiWorkplaceFields(emp, companyWorkplace),
       }
     },
   )
@@ -1139,12 +1176,13 @@ export async function generateAgiDeclaration(
   }
 
   // 3. Roster + line items + per-day absence, mapped to individuppgifter.
+  const { companyWorkplace, ...identityFields } = identity
   const companyData: AGICompanyData = {
-    ...identity,
+    ...identityFields,
     periodYear: agiPeriod.periodYear,
     periodMonth: agiPeriod.periodMonth,
   }
-  const own = await buildRunDeclarationRows(supabase, companyId, run as AgiSourceRun, agiPeriod)
+  const own = await buildRunDeclarationRows(supabase, companyId, run as AgiSourceRun, agiPeriod, companyWorkplace)
   if (!own.ok) return own
   let { parsedRows, employeeData } = own
 
@@ -1162,7 +1200,7 @@ export async function generateAgiDeclaration(
     for (const other of month.others) {
       let rows: RunDeclarationRows
       try {
-        rows = await buildRunDeclarationRows(supabase, companyId, other, agiPeriod)
+        rows = await buildRunDeclarationRows(supabase, companyId, other, agiPeriod, companyWorkplace)
       } catch (err) {
         // A malformed row on another run of the month refuses like one on
         // this run would be named, not as a server error.

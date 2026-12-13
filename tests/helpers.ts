@@ -1373,6 +1373,18 @@ export function testRoutes(extension: Extension): TestExtensionRoute[] {
 // ============================================================
 
 /**
+ * A Swedish IBAN at a bank, told by its three-digit bank code, over a made-up
+ * account number. The check digits are worked out here (ISO 7064 mod 97-10,
+ * SE as 2814), so no valid account number is written in a test
+ * (check:guards, identity-in-tests).
+ */
+export function makeSwedishIban(bankCode: string, accountNumber = '1234567890'): string {
+  const bban = `${bankCode}${accountNumber.padStart(17, '0')}`
+  const checkDigits = 98 - Number(BigInt(`${bban}281400`) % BigInt(97))
+  return `SE${String(checkDigits).padStart(2, '0')}${bban}`
+}
+
+/**
  * A cash account as the payment-file rule reads it (lib/payments/
  * paying-account.ts: id, name, ledger, currency, enabled, both IBANs, BIC,
  * clearing, bank name and the bank connection). Defaults to the seeded

@@ -4,7 +4,7 @@ import { createQueuedMockSupabase } from '@/tests/helpers'
 const { supabase, enqueue, reset, findCall } = createQueuedMockSupabase()
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => supabase }))
 
-import { identityText, maskForeignId, matchRegisterPerson, personNameWords, renameRegisterParty } from '../people'
+import { identityText, loadForeignTaxIds, loadSavedCountries, maskForeignId, matchRegisterPerson, personNameWords, renameRegisterParty, savePersonPrivate } from '../people'
 import type { OperationContext } from '@/lib/operations/types'
 import type { RegisterParty } from '../types'
 
@@ -160,5 +160,65 @@ describe('renameRegisterParty', () => {
     expect(findCall('parties', 'update')).toBeUndefined()
     enqueue({ data: [holder] })
     expect(await renameRegisterParty(ctx, 'p1', { name: ' ' }, { dryRun: true })).toMatchObject({ ok: false, code: 'BOLAGET_PARTY_INVALID' })
+  })
+})
+
+/**
+ * The foreign tax identification number of a recipient living abroad (KU
+ * fields 252 and 076; SFF 11 c §). It is written on its own after the
+ * person, so the person still saves while the migration that adds the
+ * columns has not reached the database (the code ships first).
+ */
+describe('loadSavedCountries', () => {
+  beforeEach(() => {
+    reset()
+  })
+
+  it('reads the saved country per party, upper-cased, also with no address lines saved', async () => {
+    enqueue({ data: [{ party_id: 'p1', country: ' no ' }, { party_id: 'p2', country: '' }] })
+    expect(await loadSavedCountries('c1', ['p1', 'p2'])).toEqual(new Map([['p1', 'NO']]))
+    expect(findCall('party_person_private', 'select')?.[0]).toBe('party_id, country')
+  })
+})
+
+describe('savePersonPrivate and loadForeignTaxIds: the TIN', () => {
+  beforeEach(() => {
+    reset()
+  })
+
+  it('writes the TIN and its country, upper-cased, after the person', async () => {
+    enqueue({ data: [{ id: 'p1', display_name: 'Anna Ek', kind: 'person', org_number: null }] }) // parties
+    enqueue({ data: null }) // party_person_private upsert
+    enqueue({ data: null }) // tin update
+    enqueue({ data: { personnummer_masked: null } }) // masked read
+    const outcome = await savePersonPrivate('c1', 'p1', { city: 'Oslo', tin: ' 01017012345 ', tin_country: 'no' })
+    expect(outcome).toEqual({ ok: true, personnummer_masked: null })
+    expect(findCall('party_person_private', 'update')?.[0]).toEqual({ tin: '01017012345', tin_country: 'NO' })
+  })
+
+  it('still saves the person while the TIN columns do not exist yet', async () => {
+    enqueue({ data: [{ id: 'p1', display_name: 'Anna Ek', kind: 'person', org_number: null }] })
+    enqueue({ data: null })
+    enqueue({ data: null, error: { code: 'PGRST204', message: "Could not find the 'tin' column" } })
+    enqueue({ data: { personnummer_masked: null } })
+    expect(await savePersonPrivate('c1', 'p1', { tin: '01017012345', tin_country: 'NO' })).toEqual({ ok: true, personnummer_masked: null })
+  })
+
+  it('writes no TIN when none is sent', async () => {
+    enqueue({ data: [{ id: 'p1', display_name: 'Anna Ek', kind: 'person', org_number: null }] })
+    enqueue({ data: null })
+    enqueue({ data: { personnummer_masked: null } })
+    await savePersonPrivate('c1', 'p1', { city: 'Lund' })
+    expect(findCall('party_person_private', 'update')).toBeUndefined()
+  })
+
+  it('reads the full TIN per party, and nothing while the columns do not exist yet', async () => {
+    enqueue({ data: [{ party_id: 'p1', tin: ' 01017012345 ', tin_country: 'no' }] })
+    expect(await loadForeignTaxIds('c1', ['p1'])).toEqual(new Map([['p1', { tin: '01017012345', tin_country: 'NO' }]]))
+    // A country saved before its TIN is read too, so the dialog shows it.
+    enqueue({ data: [{ party_id: 'p2', tin: null, tin_country: 'no' }] })
+    expect(await loadForeignTaxIds('c1', ['p2'])).toEqual(new Map([['p2', { tin: null, tin_country: 'NO' }]]))
+    enqueue({ data: null, error: { code: '42703', message: 'column party_person_private.tin does not exist' } })
+    expect(await loadForeignTaxIds('c1', ['p1'])).toEqual(new Map())
   })
 })

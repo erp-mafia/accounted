@@ -7,7 +7,8 @@
  * and either has Peppol as part of its plan (peppol_access.included_in_plan,
  * every company that had it switched on before the add-on existed) or has
  * the add-on open (a usage_consents row for peppol_addon at today's price,
- * written by an operator) gets Peppol: sending, capped at
+ * written when an owner or an admin of a company with a payer orders Peppol
+ * on the settings page, else by an operator) gets Peppol: sending, capped at
  * PEPPOL_MONTHLY_SENDS transmissions a calendar month, and receiving when it
  * chose to and can register (a legal person). Any other company keeps its
  * request, is told what it still needs (a paid plan, the add-on, or both),
@@ -20,10 +21,10 @@
  * and receiving choice it had. A row the operators set to `disabled` is never
  * touched.
  *
- * Applied in two places: right after a request (requestPeppolAccessForCompany)
- * and on every inbound cron run, every ten minutes, which catches a plan that
- * starts or ends, an agreement granted by hand, and requests made before the
- * rule existed.
+ * Applied in three places: right after a request (requestPeppolAccessForCompany),
+ * right after the add-on opens (lib/usage/requests.ts), and on every inbound
+ * cron run, every ten minutes, which catches a plan that starts or ends, an
+ * agreement granted by hand, and requests made before the rule existed.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -127,9 +128,10 @@ async function readRuleRows(service: SupabaseClient, companyIds?: readonly strin
 }
 
 /**
- * Which of these companies have the Peppol add-on open: an operator's
- * usage_consents row for peppol_addon that covers today's price
- * (lib/usage/consent.ts). Only an operator writes it.
+ * Which of these companies have the Peppol add-on open: a usage_consents row
+ * for peppol_addon that covers today's price (lib/usage/consent.ts), written
+ * by the order of an owner or an admin of a company with a payer, or by an
+ * operator (lib/usage/requests.ts).
  */
 export async function peppolAddonOpenCompanyIds(
   service: SupabaseClient,

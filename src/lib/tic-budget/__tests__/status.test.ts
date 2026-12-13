@@ -60,7 +60,7 @@ describe('readTicBudgetStatus', () => {
       external_call_budget: {
         data: [
           { purpose: '_total', calls: 700 },
-          { purpose: 'composer', calls: 500 },
+          { purpose: 'refresh', calls: 500 },
           { purpose: 'onboarding_lookup', calls: 200 },
         ],
       },
@@ -68,7 +68,7 @@ describe('readTicBudgetStatus', () => {
     const status = await readTicBudgetStatus(mock.supabase as unknown as SupabaseClient, NOW)
     expect(status.cycleStart).toBe('2026-10-22')
     expect(status.local?.total).toBe(700)
-    expect(status.local?.byPurpose.composer).toBe(500)
+    expect(status.local?.byPurpose.refresh).toBe(500)
     expect(status.local?.byPurpose.mcp_lookup).toBe(0)
     expect(status.unattributed).toBe(300)
     expect(mock.findCalls('external_call_budget', 'eq')).toEqual([
@@ -105,9 +105,9 @@ describe('readTicPurposeSpent', () => {
   it('is spent when the purpose cap is reached under the total', async () => {
     const client = counters([
       { purpose: '_total', calls: 1300 },
-      { purpose: 'composer', calls: 1200 },
+      { purpose: 'mcp_lookup', calls: 700 },
     ])
-    await expect(readTicPurposeSpent('composer', client, NOV)).resolves.toMatchObject({ spent: true })
+    await expect(readTicPurposeSpent('mcp_lookup', client, NOV)).resolves.toMatchObject({ spent: true })
     await expect(readTicPurposeSpent('refresh', client, NOV)).resolves.toMatchObject({ spent: false })
   })
 

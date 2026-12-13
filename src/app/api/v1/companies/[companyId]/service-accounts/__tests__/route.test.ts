@@ -30,7 +30,7 @@ vi.mock('@supabase/supabase-js', async () => {
   return { ...actual, createClient: vi.fn().mockReturnValue({}) }
 })
 
-import { createServiceClientNoCookies, hashApiKey, validateApiKey } from '@/lib/auth/api-keys'
+import { createServiceClientNoCookies, hashApiKey, OAUTH_MCP_KEY_NAME, validateApiKey } from '@/lib/auth/api-keys'
 import { createTableMockSupabase, IDEMPOTENCY_CLAIM_RPC } from '@/tests/helpers'
 import { GET as listAccounts, POST as createAccount } from '../route'
 import { GET as getAccount } from '../[id]/route'
@@ -74,6 +74,9 @@ const KEY_ROW = {
 type Grant = {
   scopes?: string[]
   serviceAccount?: { id: string; name: string } | null
+  /** The OAuth client that minted the key: set, the key is an agent connection. */
+  client?: string | null
+  apiKeyName?: string
 }
 
 function authAs(grant: Grant = {}) {
@@ -81,13 +84,14 @@ function authAs(grant: Grant = {}) {
     userId: USER_ID,
     companyId: COMPANY_ID,
     apiKeyId: 'ak_admin',
-    apiKeyName: 'Admin key',
+    apiKeyName: grant.apiKeyName ?? 'Admin key',
     scopes: (grant.scopes ?? ['service_accounts:manage', 'invoices:read', 'invoices:write']) as never,
     mode: 'live',
     unattendedCommitLimit: null,
     allowedCompanyIds: null,
     readOnlyCompanyIds: null,
     serviceAccount: grant.serviceAccount ?? null,
+    client: grant.client ?? null,
   })
 }
 
@@ -431,5 +435,71 @@ describe('POST /service-accounts/:id/keys/:keyId/revoke', () => {
       p_revoked_by: USER_ID,
       p_actor_type: 'api_key',
     })
+  })
+})
+
+/**
+ * An agent connection (the OAuth token an MCP client holds, which
+ * credentialActor names mcp_oauth) never creates a credential: a key it
+ * minted would act as the service account, beyond what the agent may do. A
+ * person's key creates and mints as before.
+ */
+describe('an agent connection never creates a service account or a key', () => {
+  const asAgent = () => authAs({ client: 'claude', apiKeyName: OAUTH_MCP_KEY_NAME })
+  /** Every write a create or a mint makes. */
+  const credentialWrites = (mock: ReturnType<typeof db>) =>
+    mock.calls.filter(
+      (c) =>
+        c.table === 'rpc:create_service_account' ||
+        c.table === 'rpc:create_service_account_key' ||
+        ((c.table === 'service_accounts' || c.table === 'api_keys') && (c.method === 'insert' || c.method === 'update')),
+    )
+
+  it('refuses to create a service account, writing nothing', async () => {
+    const mock = db()
+    asAgent()
+    mock.setTable('rpc:create_service_account', { data: { ...ACCOUNT_ROW, sponsor_user_id: USER_ID } })
+    const res = await createAccount(request('', { method: 'POST', body: JSON.stringify({ name: 'Synk' }) }), companyParams)
+    expect(res.status).toBe(403)
+    expect((await res.json()).error.code).toBe('SERVICE_ACCOUNT_NEEDS_PERSON')
+    expect(credentialWrites(mock)).toEqual([])
+  })
+
+  it('refuses to mint a key, writing nothing and answering no secret', async () => {
+    const mock = db()
+    asAgent()
+    mock.setTable('rpc:create_service_account_key', { data: KEY_ID })
+    const res = await mintKey(
+      request(`/${ACCOUNT_ID}/keys`, { method: 'POST', body: JSON.stringify({ scopes: ['invoices:read'] }) }),
+      accountParams(),
+    )
+    expect(res.status).toBe(403)
+    const body = await res.json()
+    expect(body.error.code).toBe('SERVICE_ACCOUNT_NEEDS_PERSON')
+    expect(JSON.stringify(body)).not.toContain('gnubok_sk_')
+    expect(credentialWrites(mock)).toEqual([])
+  })
+
+  it("lets a person's key create an account and mint its key as before", async () => {
+    const mock = db()
+    mock.setTable('rpc:create_service_account', { data: { ...ACCOUNT_ROW, sponsor_user_id: USER_ID } })
+    mock.setTable('company_members', (calls) =>
+      calls.some((c) => c.method === 'in')
+        ? { data: [{ user_id: USER_ID, role: 'owner' }] }
+        : { data: { company_id: COMPANY_ID, role: 'owner' } },
+    )
+    mock.setTable('rpc:create_service_account_key', { data: KEY_ID })
+    mock.setTable('api_keys', { data: [KEY_ROW] })
+    mock.setTable('api_key_companies', { data: [] })
+    const created = await createAccount(request('', { method: 'POST', body: JSON.stringify({ name: 'Synk' }) }), companyParams)
+    expect(created.status).toBe(201)
+    const minted = await mintKey(
+      request(`/${ACCOUNT_ID}/keys`, { method: 'POST', body: JSON.stringify({ scopes: ['invoices:read'] }) }),
+      accountParams(),
+    )
+    expect(minted.status).toBe(201)
+    expect((await minted.json()).data.key).toMatch(/^gnubok_sk_/)
+    expect(mock.findCall('rpc:create_service_account', 'rpc')?.[0]).toMatchObject({ p_actor_type: 'api_key' })
+    expect(mock.findCall('rpc:create_service_account_key', 'rpc')?.[0]).toMatchObject({ p_actor_type: 'api_key' })
   })
 })

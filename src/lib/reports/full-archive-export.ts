@@ -1386,6 +1386,10 @@ export const MASTER_DATA_DUMP_TABLES: MasterDataTableSpec[] = [
   // The company's pay types (löneartsregister): what a payslip line's
   // pay_type_id names.
   { name: 'salary_pay_types', file: 'salary_pay_types.json' },
+  // Pay inputs another system sent (OB, overtime, bonus, traktamente): the
+  // underlag behind the payslip lines whose source_pay_input_id names them.
+  { name: 'salary_pay_inputs', file: 'salary_pay_inputs.json', orderBy: 'created_at' },
+  { name: 'salary_pay_code_maps', file: 'salary_pay_code_maps.json', orderBy: 'created_at' },
   { name: 'agi_declarations', file: 'agi_declarations.json', orderBy: 'created_at' },
   // Every AGI kvittens as received, an original's beside its correction's:
   // the filing receipts, kept as received (BFL 7 kap. 1 §).
@@ -2042,12 +2046,13 @@ async function fetchPeriodAuditEntries(
     lineIds.push(...lines.map((r) => r.id))
   }
 
-  // write_audit_log derives company_id from the audited row, and
-  // journal_entry_lines has no such column, so line audit rows carry
-  // company_id NULL: a plain company filter would drop them. The record-id
-  // set above is already tenant-scoped; the OR admits NULL-company rows only
-  // for journal_entry_lines. Under RLS (manual download) those rows stay
-  // invisible; the service-role backup path (Drive cron) sees them.
+  // A line's audit row carries its verifikat's company (audit_booked_lines,
+  // 20261211055512). One written before that can carry company_id NULL, as
+  // journal_entry_lines has no such column: a plain company filter would
+  // drop it. The record-id set above is already tenant-scoped; the OR admits
+  // NULL-company rows only for journal_entry_lines. Under RLS (manual
+  // download) those rows stay invisible; the service-role backup path (Drive
+  // cron) sees them.
   const recordIds = [...entryIds, ...lineIds]
   for (let i = 0; i < recordIds.length; i += CHILD_FK_CHUNK) {
     const chunk = recordIds.slice(i, i + CHILD_FK_CHUNK)

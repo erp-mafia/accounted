@@ -1160,3 +1160,30 @@ describe('individuppgifter on file and their borttagsuppgift (TB 1.1.18.2, 9.2)'
     expect(back).toEqual({ replacesFiled: [true, true, false], withdrawn: [] })
   })
 })
+
+describe('generateAGIXml: where the employee works (fält 245, 246, 060)', () => {
+  // SFL 26 kap. 19 a § första stycket 7; Fältlista 1.1.18.1; S_186, S_187.
+  const withWorkplace = (workplace: AGIEmployeeData['workplace'], removed = false): AGIEmployeeData[] => [
+    { ...employees[0], workplace, removed },
+  ]
+
+  it('states the one tjänsteställe street and ort together, escaped, and the arbetsställenummer', () => {
+    const xml = generateAGIXml(company, withWorkplace({ address: { street: 'Storgatan 1 & 3', city: 'Sundsvall' }, arbetsstallenummer: 4711 }), totals)
+    expect(xml).toContain('<gem:ArbetsplatsensGatuadress faltkod="245">Storgatan 1 &amp; 3</gem:ArbetsplatsensGatuadress>')
+    expect(xml).toContain('<gem:ArbetsplatsensOrt faltkod="246">Sundsvall</gem:ArbetsplatsensOrt>')
+    expect(xml).toContain('<gem:Arbetsstallenummer faltkod="060">4711</gem:Arbetsstallenummer>')
+  })
+
+  it('leaves the address out for several tjänsteställen or no answer, and states an arbetsställenummer 0', () => {
+    const xml = generateAGIXml(company, withWorkplace({ address: null, arbetsstallenummer: 0 }), totals)
+    expect(xml).not.toContain('Arbetsplatsens')
+    expect(xml).toContain('<gem:Arbetsstallenummer faltkod="060">0</gem:Arbetsstallenummer>')
+    expect(generateAGIXml(company, employees, totals)).not.toMatch(/Arbetsplatsens|Arbetsstallenummer/)
+  })
+
+  it('never puts them on a borttag', () => {
+    const xml = generateAGIXml(company, withWorkplace({ address: { street: 'Storgatan 1', city: 'Sundsvall' }, arbetsstallenummer: 1 }, true), totals)
+    expect(xml).toContain('<gem:Borttag faltkod="205">1</gem:Borttag>')
+    expect(xml).not.toMatch(/Arbetsplatsens|Arbetsstallenummer/)
+  })
+})

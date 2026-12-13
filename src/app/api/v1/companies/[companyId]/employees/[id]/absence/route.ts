@@ -28,24 +28,11 @@ import {
   upsertAbsenceRange,
 } from '@/lib/salary/absence'
 import { CarriedToRunIdSchema } from '@/lib/salary/late-days'
+import { AbsenceDayResourceSchema, toAbsenceDayResource } from '@/lib/salary/register-day-resources'
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD date format')
 
-const AbsenceDay = z.object({
-  salary_absence_day_id: z.string().uuid(),
-  absence_date: z.string(),
-  absence_type: AbsenceTypeSchema,
-  hours: z.number(),
-  notes: z.string().nullable(),
-  salary_run_employee_id: z.string().uuid().nullable(),
-  carried_to_run_id: z
-    .string()
-    .uuid()
-    .nullable()
-    .describe('The later salary run that settles this day (a late day), or null: the run whose deviation window holds the date.'),
-  created_at: z.string(),
-  updated_at: z.string(),
-})
+const AbsenceDay = AbsenceDayResourceSchema
 
 const RangeQuery = z
   .object({
@@ -61,11 +48,11 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/employees/:id/absence',
   summary: 'List absence days for an employee in a date range.',
   description:
-    'Returns per-day absence rows (sick, vab, parental, ...) between ?from and ?to (inclusive, max 92 days). No cursor pagination: the bounded range is the page. Optional ?type filter.',
+    'Returns per-day absence rows (sick, vacation, vab, ...) between ?from and ?to (inclusive, max 92 days). No cursor pagination: the bounded range is the page. Optional ?type filter.',
   useWhen:
     'You need an employee\'s registered absence: to reconcile with an external time-tracking system, to verify what the salary engine will derive, or to display a calendar.',
   doNotUseFor:
-    'The derived pay impact (karensavdrag, sjuklön lines): that lives on the payslip detail after :calculate. Worked hours for hourly staff: separate register, not on v1 yet.',
+    'The derived pay impact (karensavdrag, sjuklön lines): that lives on the payslip detail after :calculate. Worked hours for hourly staff: GET /employees/{id}/worked-days. All employees, or only what changed: GET /salary/absence-days.',
   pitfalls: [
     'Ranges over 92 days return 400 ABSENCE_RANGE_TOO_LARGE: iterate quarters instead.',
     'A day can carry multiple rows with different absence_type values (e.g. half-day sick + half-day vab).',
@@ -140,10 +127,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
       })
     }
 
-    return ok(
-      result.data.map(({ id: rowId, ...rest }) => ({ salary_absence_day_id: rowId, ...rest })),
-      { requestId: ctx.requestId },
-    )
+    return ok(result.data.map(toAbsenceDayResource), { requestId: ctx.requestId })
   },
 )
 
@@ -192,7 +176,7 @@ registerEndpoint({
   useWhen:
     '"Anna was sick 3-7 March": one call registers the whole event. Also for pre-cutover history backfill when migrating from another payroll system (any past date is legal; imported sick days feed the karensavdrag lookback).',
   doNotUseFor:
-    'Vacation day REQUESTS/approval workflows (out of scope). Editing hours on one existing day inside a range: PUT the single day (from == to) with the new hours.',
+    'Asking an employer to approve leave: these rows are registered at once. Vacation from the saved, unpaid or advance pool, or without dates: that is a vacation line on the payslip. Editing hours on one existing day inside a range: PUT the single day (from == to) with the new hours.',
   pitfalls: [
     'Weekends are skipped by default: pass include_weekends=true for schedules that span them.',
     'Upsert REPLACES the (date, type) rows in the range: hours/notes are overwritten, not merged.',
@@ -200,6 +184,7 @@ registerEndpoint({
     'Days a salary run that is already calculated (review), approved, paid or booked has read are locked: 409 SALARY_REGISTER_DATES_LOCKED_BY_RUN naming the run (details.salary_run_id, details.status, details.locked_dates, details.reason), nothing written, dry runs included. A run is read through its avvikelseperiod (deviation_period_start..deviation_period_end, NULL = the pay month). Draft runs never lock. Run in review or approved, neither paid nor declared: revert it to draft (POST /salary-runs/{id}/revert, after :unapprove for an approved run) and register the days.',
     'A day not registered yet on a date a paid, booked or declared run read is a late day (details.reason late_day_needs_later_run): register it on its real date with carried_to_run_id = the next ordinary run that is neither paid nor declared (details.later_salary_run), a draft with the employee on it, paying the employee the same way (monthly or hourly) as the day\'s own period. That run deducts it, shows the dates on the payslip and reports the frånvarouppgift in its own AGI, the period whose pay the absence reduces (Skatteverket, Teknisk beskrivning 1.1.18.2, 5.6 and 9.3). Do not correct the paid run for it. A correction draft takes late absence only when named, while its period\'s AGI is not at Skatteverket and the paid run carried a deduction typed by hand for the employee, which the days replace. A wrong carried_to_run_id returns 409 SALARY_REGISTER_LATE_DAY_REFUSED with details.reason.',
     'A day already registered that a paid or declared run read (details.reason read_by_settled_run) is part of what was paid and is not rewritten: settle a difference with a payslip line on the next run.',
+    'absence_type vacation: the calculation puts the days on the payslip as a vacation line (calculation_source vacation_pay) from this year\'s paid days (unpaid under vacation_rule semesterersattning, whose vacation pay is already in every salary), priced by the employee\'s vacation rule. Weekends and public holidays are no vacation days (Semesterlagen 3 a §), and a whole week off counts as the employee\'s own work week; for staff who work fewer than five days a week, register only days they would have worked. Vacation is whole days: hours_per_day below one scheduled day is 400 ABSENCE_VACATION_WHOLE_DAYS, so omit it. More days than the paid days left are still paid, with a warning on :calculate. Do not also add a vacation line for the same days. On a run with external_pay_lines nothing is derived: send the vacation line.',
     'Registering absence does not recompute a draft salary run: call POST /salary-runs/{id}/calculate afterwards.',
   ],
   example: {

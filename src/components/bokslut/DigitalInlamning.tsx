@@ -18,6 +18,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslations } from 'next-intl'
+import { BolagsverketCaseLine, type BolagsverketCase } from '@/components/bokslut/BolagsverketCaseLine'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { Badge } from '@/components/ui/badge'
@@ -108,12 +109,6 @@ interface RegistryInformation {
   }>
 }
 
-interface RegistryCaseStatus {
-  typ: string
-  arendenummer: string | null
-  rakenskapsperiod: { from: string; tom: string } | null
-}
-
 type SubmitOutcome =
   | { outcome: 'avtal_required'; avtalstext: string; avtalstextAndrad: string }
   | { outcome: 'preflight_failed'; issues: PreflightIssue[] }
@@ -187,7 +182,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
   const [versions, setVersions] = useState<AnnualReportVersionSummary[]>([])
   const [selectedVersionId, setSelectedVersionId] = useState('')
   const [registryInformation, setRegistryInformation] = useState<RegistryInformation | null>(null)
-  const [registryCase, setRegistryCase] = useState<RegistryCaseStatus | null>(null)
+  const [registryCase, setRegistryCase] = useState<BolagsverketCase | null>(null)
 
   const versionQuery = selectedVersionId
     ? `version=${encodeURIComponent(selectedVersionId)}`
@@ -281,7 +276,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
             }
             if (caseResponse.ok) {
               const caseBody = await caseResponse.json()
-              if (!cancelled) setRegistryCase(caseBody.data as RegistryCaseStatus)
+              if (!cancelled) setRegistryCase(caseBody.data as BolagsverketCase)
             }
           })
           .catch(() => undefined)
@@ -488,8 +483,14 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
         toast({ title: 'Kunde inte hämta händelser', description: getUserErrorMessage(body.error), variant: 'destructive' })
         return
       }
+      const refreshed = body.data as { handelser_read: boolean; arendestatus: BolagsverketCase | null }
+      if (refreshed.arendestatus) setRegistryCase(refreshed.arendestatus)
       void loadSubmissions()
-      toast({ title: 'Status uppdaterad från Bolagsverket' })
+      toast(
+        refreshed.handelser_read === false
+          ? { title: tStudio('registry_case.events_unread'), description: tStudio('registry_case.events_unread_hint') }
+          : { title: 'Status uppdaterad från Bolagsverket' },
+      )
     } catch {
       toast({ title: 'Kunde inte hämta händelser', variant: 'destructive' })
     } finally {
@@ -785,12 +786,6 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                       {registryInformation.rakenskapsperioder[0].kravPaRevisionsberattelse}.
                     </p>
                   )}
-                  {registryCase && (
-                    <p className="mt-1 text-muted-foreground">
-                      Senaste ärendestatus: {registryCase.typ}
-                      {registryCase.arendenummer ? `, ärende ${registryCase.arendenummer}` : ''}.
-                    </p>
-                  )}
                 </div>
               )}
 
@@ -998,6 +993,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                 {pollingEvents ? 'Uppdaterar …' : 'Uppdatera status'}
               </Button>
             </div>
+            {registryCase && <BolagsverketCaseLine value={registryCase} />}
             {submissionsError && submissions.length > 0 && (
               <AttnLine action={{ label: tCommon('retry'), onClick: () => void loadSubmissions() }}>
                 {tCommon('refresh_failed')}

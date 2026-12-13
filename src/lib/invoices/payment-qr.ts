@@ -51,6 +51,7 @@ import {
   type BankPaymentQrCompany,
 } from '@/lib/invoices/bank-payment-qr'
 import { invoiceAutogiroPayerNumber, invoicePrintsSwish } from '@/lib/invoices/payment-rows'
+import { sellerOrgNumber } from '@/lib/invoices/seller-org-number'
 import { buildSwishQrPayload, isValidSwish, normaliseSwish } from '@/lib/payments/swish'
 import { normalizeCountryCode } from '@/lib/vat/country-codes'
 
@@ -73,6 +74,8 @@ export const INVOICE_QR_REASONS = [
   'no_printed_giro',
   /** The bank-app code needs the seller's org number. */
   'no_org_number',
+  /** The company leaves its org number off invoices to private persons, and the bank-app code carries it. */
+  'org_number_hidden',
   /** The printed giro has a wrong check digit: a wrong machine-read account is worse than none. */
   'invalid_giro',
   /** No giro prints, only a bank account: the bank-app code needs a giro, the account prints as text. */
@@ -158,6 +161,10 @@ export type InvoicePaymentQrCompany = BankPaymentQrCompany & {
   swish?: string | null
   invoice_show_swish?: boolean | null
   ore_rounding?: boolean | null
+  // Whether the invoice shows the org number (lib/invoices/seller-org-number.ts).
+  entity_type?: string | null
+  vat_registered?: boolean | null
+  invoice_show_org_number?: boolean | null
 }
 
 export interface ResolveInvoicePaymentQrInput {
@@ -165,8 +172,9 @@ export interface ResolveInvoicePaymentQrInput {
   /** The company with the invoice's payee applied (see the module comment). */
   company: InvoicePaymentQrCompany
   /**
-   * Decides auto's Swish-first rule (a missing customer counts as a business)
-   * and whether auto may print a Swedish-bank code at all (country).
+   * Decides auto's Swish-first rule (a missing customer counts as a business),
+   * whether auto may print a Swedish-bank code at all (country), and whether
+   * the invoice shows the seller's org number.
    */
   customer?: { customer_type?: string | null; country?: string | null } | null
   /** Document language: the bank-app code's reference is the OCR only on a Swedish invoice. */
@@ -201,12 +209,13 @@ function isForeignCustomer(customer: ResolveInvoicePaymentQrInput['customer']): 
 type Candidate = { ok: true; payload: string } | { ok: false; reason: InvoiceQrReason }
 
 function bankAppCandidate(input: ResolveInvoicePaymentQrInput, amount: number): Candidate {
-  const { invoice, company, lang } = input
+  const { invoice, company, customer, lang } = input
   if ((invoice.currency ?? 'SEK') !== 'SEK') return { ok: false, reason: 'currency_not_sek' }
   // The same account choice the payload makes: bankgiro, else plusgiro.
   const payee = bankPaymentQrPayee(company)
   if (!payee.ok) return { ok: false, reason: payee.reason }
   if (!company.org_number?.trim()) return { ok: false, reason: 'no_org_number' }
+  if (!sellerOrgNumber(company, customer, invoice)) return { ok: false, reason: 'org_number_hidden' }
   if (!invoice.invoice_number?.trim()) return { ok: false, reason: 'no_invoice_number' }
   const payload = buildBankPaymentQrPayload({ company, invoice, amountDue: amount, lang })
   return payload ? { ok: true, payload } : { ok: false, reason: 'incomplete_details' }

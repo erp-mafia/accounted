@@ -19,7 +19,7 @@ async function insertSupplierInvoice(companyId: string, userId: string, supplier
     `INSERT INTO public.supplier_invoices
        (id, user_id, company_id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date,
         subtotal, vat_amount, total, remaining_amount, status, currency, payee_bankgiro)
-     VALUES ($1, $2, $3, $4, floor(random() * 1000000)::int, $5, '2026-10-01', '2026-10-31',
+     VALUES ($1, $2, $3, $4, floor(random() * 2000000000)::int, $5, '2026-10-01', '2026-10-31',
              800, 200, 1000, 1000, 'approved', 'SEK', '9020-0001')`,
     [id, userId, companyId, supplierId, `PC-${id.slice(0, 8)}`],
   )

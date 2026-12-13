@@ -24,6 +24,8 @@ type SettleResult = {
   batches?: Array<{ batch_id: string; employee_id: string; total_sek: string | number; claim_count: number }>
 }
 
+let employeeSeq = 0
+
 async function insertEmployee(companyId: string, userId: string, first = 'Anna'): Promise<string> {
   const { rows } = await getPool().query<{ id: string }>(
     `INSERT INTO public.employees
@@ -31,7 +33,7 @@ async function insertEmployee(companyId: string, userId: string, first = 'Anna')
         employment_type, employment_start, employment_degree, salary_type)
      VALUES ($1, $2, $3, 'Anställd', $4, $5, 'employee', '2026-01-01', 100, 'monthly')
      RETURNING id`,
-    [companyId, userId, first, `19900101${String(Math.floor(1000 + Math.random() * 9000))}`, '1234'],
+    [companyId, userId, first, `19900101${1000 + employeeSeq++}`, '1234'],
   )
   return rows[0].id
 }

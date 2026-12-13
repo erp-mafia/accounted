@@ -441,6 +441,11 @@ describe('bankBalanceDay', () => {
     expect(bankBalanceDay(at, ref({ date: '2026-10-26', type: null }))).toEqual({ date: '2026-10-26', type: null })
   })
 
+  it.each(['openingBooked', 'OPBD', 'opbd'])('takes an opening balance (%s) as the end of the day before the one it opens', (type) => {
+    expect(bankBalanceDay(at, ref({ date: '2026-10-26', type }))).toEqual({ date: '2026-10-25', type })
+    expect(bankBalanceDay(at, ref({ date: '2026-03-01', type }))).toEqual({ date: '2026-02-28', type })
+  })
+
   it.each([
     ['no reference', null],
     ['a reference from an earlier balance', ref({ fetched_at: '2026-10-25T10:00:00+00:00' })],

@@ -9,7 +9,6 @@ import {
 } from '@/lib/extensions/i18n'
 import { getRequestAppName } from '@/lib/branding/request-brand'
 import CategoryBadge from '@/components/extensions/CategoryBadge'
-import { WORKSPACES } from '@/lib/extensions/_generated/workspace-map'
 import { Button } from '@/components/ui/button'
 import Link from 'next/link'
 import { PageHeader } from '@/components/ui/page-header'
@@ -37,8 +36,6 @@ export default async function ExtensionDetailPage({
   const extensionLongDescription = longDescriptionKey ? t(longDescriptionKey, { appName }) : definition.longDescription
 
   const Icon = resolveIcon(definition.icon)
-
-  const hasWorkspace = `${sectorSlug}/${extensionSlug}` in WORKSPACES
 
   const dataPatternLabels: Record<string, string> = {
     core: t('data_pattern_core'),
@@ -69,7 +66,7 @@ export default async function ExtensionDetailPage({
         title={extensionName}
         parent={{ label: t('breadcrumb'), href: '/extensions' }}
         action={
-          hasWorkspace ? (
+          definition.hasWorkspace ? (
             <Button size="toolbar" asChild>
               <Link href={`/e/${sectorSlug}/${extensionSlug}`}>
                 {t('open')}

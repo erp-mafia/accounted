@@ -100,9 +100,11 @@ export const USAGE_UNITS_SV: Readonly<Record<UsageKind, string>> = Object.freeze
 })
 
 /**
- * The kinds whose paid action stops at the included amount until the
- * company asks for more and an operator opens the charge for it
- * (lib/usage/gate.ts and requests.ts; bank payments in
+ * The kinds whose paid action stops at the included amount until the charge
+ * is open for the company: an owner or an admin of a company with a payer
+ * opens it with the press that states the price, and any other member or a
+ * company without a payer asks and an operator opens it (lib/usage/gate.ts
+ * and requests.ts; bank payments in
  * lib/payments/allowance.ts; bank accounts where accounts are switched on;
  * the Peppol add-on in lib/invoices/peppol-plan-rule.ts, which switches
  * Peppol on only once the charge is open).

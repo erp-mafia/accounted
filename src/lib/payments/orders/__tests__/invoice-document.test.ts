@@ -96,6 +96,14 @@ describe('checkAgainstDocument', () => {
     expect(checkAgainstDocument({ payee: 'BG 5050-1055', reference: 'ABC/26/123456-7890/1/9999', referenceType: 'message' }, stated).reference).toBe('differs')
   })
 
+  it('same: a short reference the document states, sent abroad named as the invoice', () => {
+    const stated = { payee: 'DE89370400440532013000', reference: '12345' }
+    expect(checkAgainstDocument({ payee: 'DE89370400440532013000', reference: 'Invoice 12345', referenceType: 'message' }, stated).reference).toBe('same')
+    // Another number under the same name is still another reference, and an OCR is never named.
+    expect(checkAgainstDocument({ payee: 'DE89370400440532013000', reference: 'Invoice 54321', referenceType: 'message' }, stated).reference).toBe('differs')
+    expect(checkAgainstDocument({ payee: 'DE89370400440532013000', reference: 'Invoice 12345', referenceType: 'ocr' }, stated).reference).toBe('differs')
+  })
+
   it('differs: an OCR is never cut, so one that matches only the start of the stated OCR is another reference', () => {
     const stated = { payee: 'BG 5050-1055', reference: '1234 1234 1234 1234 1234 1230' }
     expect(checkAgainstDocument({ payee: 'BG 5050-1055', reference: '12341234123412341234', referenceType: 'ocr' }, stated).reference).toBe('differs')

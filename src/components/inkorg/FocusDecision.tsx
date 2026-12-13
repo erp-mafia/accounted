@@ -40,6 +40,7 @@ import type { PayInBankTarget } from './PayInBankDialog'
 import { PayFromDocumentDialog } from './PayFromDocumentDialog'
 import { followCompanion } from './follow-companion'
 import { registersWithoutBooking } from './one-click-words'
+import { planEditorLines, planVatCode } from './plan-vat-code'
 import { AccrualPeriodLine } from './AccrualPeriodLine'
 import type { BookingPlan, OneClickAnswers, OneClickBooking } from './use-booking-plan'
 
@@ -142,6 +143,7 @@ export function FocusDecision({
   matchedSupplierId = null,
   onBack,
   bookingPlan = null,
+  planPending = false,
   answers = {},
   onBook,
   openEditor = null,
@@ -164,6 +166,8 @@ export function FocusDecision({
   onBack?: () => void
   /** What one click books (GET /api/inkorg/items/:id/booking-plan), or what it asks first. */
   bookingPlan?: BookingPlan | null
+  /** The plan is being read: the editors that take its omvänd moms with them wait for it. */
+  planPending?: boolean
   /** What the person answered on the page, sent with the booking. */
   answers?: OneClickAnswers
   /**
@@ -193,10 +197,12 @@ export function FocusDecision({
   // pay_doc: pay from the document, nothing registered; owner: book it as paid with the owner's own money;
   // account: book it as paid from a company card or another account with no bank feed (paidFrom);
   // plan_editor: the one verifikat one click would book, opened in the editor with the plan's lines.
-  const [open, setOpen] = useState<null | 'invoice' | 'settle' | 'pay' | 'pay_doc' | 'match' | 'book' | 'owner' | 'account' | 'editor' | 'plan_editor'>(null)
+  const [open, setOpen] = useState<null | 'invoice' | 'credit' | 'settle' | 'pay' | 'pay_doc' | 'match' | 'book' | 'owner' | 'account' | 'editor' | 'plan_editor'>(null)
   const [paidFrom, setPaidFrom] = useState<InkorgPaymentAccount | null>(null)
   const plan = bookingPlan?.plan ?? null
-  const planLines = plan?.lines.length ? plan.lines : null
+  const planLines = planEditorLines(plan)
+  // The omvänd moms the purchase carries: the editors lay it on the cost row they open with.
+  const purchaseVatCode = planVatCode(plan)
   // The invoice states the months it covers: the supplier invoice editor
   // opens with the periodisering, never the one verifikat (lib/operations/inkorg-one-click.ts).
   const accrualAsked = plan?.ask === 'editor' && plan.reason === 'accrual_period'
@@ -556,7 +562,7 @@ export function FocusDecision({
         if (lead) {
           return (
             // data-ph-mask: the label carries the account's own name, user data in a replay.
-            <Button key={action} variant={variant} className={width} data-ph-mask="" onClick={() => payFrom(lead)}>
+            <Button key={action} variant={variant} className={width} data-ph-mask="" disabled={planPending} onClick={() => payFrom(lead)}>
               {paymentAccountLabel(lead)}
             </Button>
           )
@@ -564,7 +570,7 @@ export function FocusDecision({
         return (
           <DropdownMenu key={action}>
             <DropdownMenuTrigger asChild>
-              <Button variant={variant} className={width}>
+              <Button variant={variant} className={width} disabled={planPending}>
                 {t('action_paid_from_account')}
                 <ChevronDownIcon aria-hidden="true" className="h-3.5 w-3.5" />
               </Button>
@@ -581,7 +587,7 @@ export function FocusDecision({
       }
       case 'book':
         return (
-          <Button key={action} variant={variant} className={width} disabled={waits} onClick={() => (oneClick(action) ? book() : setOpen('book'))}>
+          <Button key={action} variant={variant} className={width} disabled={waits || planPending} onClick={() => (oneClick(action) ? book() : setOpen('book'))}>
             {oneClick(action) ? t('action_book') : suggestion?.lines.length || planLines ? tWork('review_and_book') : tWork('book_manually')}
           </Button>
         )
@@ -667,7 +673,7 @@ export function FocusDecision({
       case 'owner_paid':
         return (
           // Without the owner's account (never for an enskild firma) the verifikat editor stands in.
-          <Button key={action} variant={variant} className={width} onClick={() => setOpen(ownerAccount ? 'owner' : 'editor')}>
+          <Button key={action} variant={variant} className={width} disabled={planPending} onClick={() => setOpen(ownerAccount ? 'owner' : 'editor')}>
             {t('action_owner_paid')}
           </Button>
         )
@@ -762,6 +768,7 @@ export function FocusDecision({
             itemId={item.id}
             extracted={(data ?? null) as Record<string, unknown> | null}
             onCredited={() => onDone({ leaves: true })}
+            onRegisterOwn={() => setOpen('credit')}
             onFieldsUpdated={() => void onDone({ leaves: false })}
           />
         </ReadOnlyLock>
@@ -818,7 +825,7 @@ export function FocusDecision({
       )}
 
       <NewSupplierInvoiceDialog
-        open={open === 'invoice' || open === 'settle' || open === 'pay'}
+        open={open === 'invoice' || open === 'settle' || open === 'pay' || open === 'credit'}
         onOpenChange={(next) => {
           if (!next) setOpen(null)
         }}
@@ -828,9 +835,12 @@ export function FocusDecision({
         settleWith={open === 'settle' ? settleWith : null}
         // The account of what was bought, as one click would book it, on every line the reading gives.
         prefillAccount={plan?.costAccount ?? null}
+        asCredit={open === 'credit'}
         onCreated={async (invoiceId) => {
           const mode = open
           setOpen(null)
+          // On to the credit's own page, where it is set off against the supplier's invoices.
+          if (mode === 'credit' && invoiceId) router.push(`/supplier-invoices/${invoiceId}`)
           await onDone(mode === 'pay' ? { leaves: true, payInBank: { inboxItemId: item.id, supplierInvoiceId: invoiceId ?? null } } : { leaves: true })
         }}
       />
@@ -876,6 +886,7 @@ export function FocusDecision({
           description={data?.supplier?.name ?? item.email_subject ?? t('document_label')}
           // The plan's lines when it has them (its VAT included), else the bank row's proposal.
           lines={planLines ?? (suggestion?.lines.length ? suggestion.lines : (suggestion?.fallback_lines ?? []))}
+          purchaseVatCode={purchaseVatCode}
           matchedTransaction={suggestion?.transaction ?? null}
           onBooked={() => {
             setOpen(null)
@@ -896,6 +907,7 @@ export function FocusDecision({
           entryDate={plan.entryDate ?? data?.invoice?.invoiceDate ?? todayIsoStockholm()}
           description={data?.supplier?.name ?? item.email_subject ?? t('document_label')}
           lines={planLines}
+          purchaseVatCode={purchaseVatCode}
           onBooked={() => {
             setOpen(null)
             void onDone({ leaves: true })
@@ -916,6 +928,7 @@ export function FocusDecision({
           entryDate={data?.invoice?.invoiceDate ?? todayIsoStockholm()}
           description={data?.supplier?.name ?? item.email_subject ?? t('document_label')}
           lines={ownerPaidLines(data ?? null, ownerAccount, companySettings?.vat_registered, ownerCostAccount)}
+          purchaseVatCode={purchaseVatCode}
           onBooked={() => {
             setOpen(null)
             void onDone({ leaves: true })
@@ -937,6 +950,7 @@ export function FocusDecision({
           description={data?.supplier?.name ?? item.email_subject ?? t('document_label')}
           // The cost account the page names ("Bokförs på ..."), else the one the supplier is booked on.
           lines={ownerPaidLines(data ?? null, paidFrom.ledger_account, companySettings?.vat_registered, plan?.costAccount ?? ownerCostAccount)}
+          purchaseVatCode={purchaseVatCode}
           onBooked={() => {
             setOpen(null)
             void onDone({ leaves: true })
@@ -959,6 +973,8 @@ export function FocusDecision({
           item={item}
           docUrl={documentMeta?.url ?? null}
           docMime={documentMeta?.mime ?? null}
+          purchaseVatCode={purchaseVatCode}
+          purchaseVatPending={planPending}
           onSuccess={async () => {
             setOpen(null)
             await onDone({ leaves: true })

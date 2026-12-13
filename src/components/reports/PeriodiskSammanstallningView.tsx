@@ -470,11 +470,12 @@ export function PeriodiskSammanstallningView() {
 
 function WarningItem({ warning, onBuyerSaved }: { warning: PsWarning; onBuyerSaved: () => void }) {
   const t = useTranslations('reports')
+  const locale = useLocale()
   return (
     <div className="flex items-start gap-2">
       <span className="text-muted-foreground shrink-0">•</span>
       <div className="flex-1">
-        <div>{warning.message}</div>
+        <div>{locale === 'en' && warning.messageEn ? warning.messageEn : warning.message}</div>
         {(warning.customerId || warning.invoiceId || warning.journalEntryId) && (
           <div className="text-xs text-muted-foreground mt-1 flex gap-3">
             {warning.customerId && (

@@ -24,6 +24,8 @@ import type {
  *   2. GET  /underlag/{inlamningId}/kontrollresultat         (poll until status != PROCESSING)
  *   3a. POST /underlag/{inlamningId}/spara                   (move into Eget utrymme)
  *   3b. DELETE /underlag/{inlamningId}                       (abort if user wants to retry)
+ *   DELETE /arbetsgivare/{x}/redovisningsperioder/{y}/inlamningar/{inlamningId}
+ *       (take a saved, unsigned inlämning out of Eget utrymme before a re-send)
  *   4. POST /arbetsgivare/{x}/redovisningsperioder/{y}/skapaGranskningsunderlag?lasPeriod=true
  *      → returns Mina Sidor deep-link for BankID signing
  *   5. GET /arbetsgivare/{x}/redovisningsperioder/{y}/kvittenser   (after user signs)
@@ -227,6 +229,51 @@ export async function agiSkapaGranskningsunderlag(
 
   const data = (await response.json()) as SkatteverketAGIGranskningsunderlagResponse
   return { ok: true, status: response.status, data }
+}
+
+/**
+ * DELETE /arbetsgivare/{x}/redovisningsperioder/{y}/inlamningar/{inlamningId}:
+ * "Ta bort sparad inlämning" (Tjänstebeskrivning Arbetsgivardeklaration
+ * inlämning v1.7, dokumentversion 1.23, 4.1.1): "Ett lyckat anrop (http-status=200) tar bort alla
+ * uppgifter för en arbetsgivarregistrerad och redovisningsperiod som ingick
+ * i inläsningen med angivet inlämning-Id". It reaches the unsigned draft in
+ * Eget utrymme only, never a filed declaration, and only "samma användare
+ * som gjorde inlämningen ursprungligen" may make it.
+ *
+ * Nothing left to remove is `removed: false`: a 404 (kod 31, no saved
+ * underlag for the period; kod 32, "Inlämning saknas": one refused at
+ * kontroll, removed in the e-tjänst, or signed and sent in), which the audit
+ * row records as a normal answer, and the 400 with kod 20, "Inlämningen är
+ * redan [sparad | borttagen]" (4.1.2.2), which it records as Skatteverket's.
+ */
+export async function agiTaBortSparadInlamning(
+  supabase: SupabaseClient,
+  userId: string,
+  companyId: string,
+  arbetsgivare: string,
+  period: string,
+  inlamningId: number,
+): Promise<Result<{ removed: boolean }>> {
+  const response = await skvRequest(
+    supabase,
+    userId,
+    companyId,
+    'DELETE',
+    `${periodPath(arbetsgivare, period)}/inlamningar/${inlamningId}`,
+    { endpoint: 'agi/ta-bort-inlamning', ...periodScope(arbetsgivare, period), okStatuses: [404] },
+    undefined,
+    { baseUrl: getInlamningBaseUrl() },
+  )
+
+  if (response.status === 404) return { ok: true, status: response.status, data: { removed: false } }
+
+  if (!response.ok) {
+    const { error, body } = await readErrorBody(response)
+    if (response.status === 400 && body?.kod === 20) return { ok: true, status: response.status, data: { removed: false } }
+    return { ok: false, status: response.status, error, body }
+  }
+
+  return { ok: true, status: response.status, data: { removed: true } }
 }
 
 /**

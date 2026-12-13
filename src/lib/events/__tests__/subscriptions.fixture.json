@@ -171,6 +171,22 @@
   "mcp.workflow_started": [
     "event-log"
   ],
+  "pending_operation.approved": [
+    "event-log",
+    "webhooks"
+  ],
+  "pending_operation.created": [
+    "event-log",
+    "webhooks"
+  ],
+  "pending_operation.failed": [
+    "event-log",
+    "webhooks"
+  ],
+  "pending_operation.rejected": [
+    "event-log",
+    "webhooks"
+  ],
   "period.lock_date_changed": [
     "event-log",
     "webhooks"

@@ -7,6 +7,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { createTableMockSupabase } from '@/tests/helpers'
+import { codedRefusal } from '@/lib/errors/refusal'
 
 const vat = vi.hoisted(() => ({ computeVatDeclaration: vi.fn(), vatPeriodDeadline: vi.fn() }))
 vi.mock('@/lib/reports/vat-declaration', () => ({ computeVatDeclaration: vat.computeVatDeclaration }))
@@ -49,6 +50,9 @@ beforeEach(() => {
 })
 
 const VAT_Q3 = { kind: 'vat_declaration', periodType: 'quarterly', year: 2026, period: 3 } as const
+
+/** resolvePeriodDates' refusal (lib/reports/vat-declaration.ts). */
+const NO_YEAR_ENDS = codedRefusal('VAT_REPORT_FISCAL_YEAR_NOT_FOUND', 'No räkenskapsår ends in 2026')
 
 describe('resolveSkattekontoSource: momsdeklaration', () => {
   it('asks for ruta 49 as filed (whole kronor per ruta), by the period deadline', async () => {
@@ -113,6 +117,17 @@ describe('resolveSkattekontoSource: momsdeklaration', () => {
     vat.computeVatDeclaration.mockRejectedValue(new Error('no fiscal period'))
     const result = await resolveSkattekontoSource(db.supabase as never, COMPANY, VAT_Q3, TODAY)
     expect(result).toMatchObject({ ok: false, code: 'VAT_REPORT_GENERATION_FAILED' })
+  })
+
+  it('answers a helårsmoms year no räkenskapsår ends in under its own code, as the VAT report does', async () => {
+    vat.computeVatDeclaration.mockRejectedValue(NO_YEAR_ENDS)
+    const result = await resolveSkattekontoSource(
+      db.supabase as never,
+      COMPANY,
+      { kind: 'vat_declaration', periodType: 'yearly', year: 2026, period: 1 },
+      TODAY,
+    )
+    expect(result).toEqual({ ok: false, code: 'VAT_REPORT_FISCAL_YEAR_NOT_FOUND', details: { reason: NO_YEAR_ENDS.message } })
   })
 })
 
@@ -428,5 +443,35 @@ describe('resolveSkattekontoDueDate: everything declared due on one day', () => 
     vat.computeVatDeclaration.mockRejectedValue(new Error('no fiscal period'))
     const result = await resolveSkattekontoDueDate(db.supabase as never, COMPANY, DUE, TODAY)
     expect(result).toMatchObject({ ok: false, code: 'VAT_REPORT_GENERATION_FAILED' })
+  })
+
+  describe('helårsmoms of a year no räkenskapsår ends in', () => {
+    const placed = (listed: boolean) => {
+      db.setTable('company_settings', { data: { vat_registered: true, vat_taxable_base_over_40m: false, moms_period: 'yearly' } })
+      vat.vatPeriodDeadline.mockImplementation((_supabase: unknown, _companyId: string, input: { year: number }) =>
+        Promise.resolve({
+          tax_period: `${input.year - 1}/${input.year}`,
+          due_date: input.year === 2026 ? DUE : '2025-11-12',
+          filed: false,
+          listed,
+        }),
+      )
+      vat.computeVatDeclaration.mockRejectedValue(NO_YEAR_ENDS)
+    }
+
+    it('is no declaration: the AGI due that day is paid alone', async () => {
+      placed(false)
+      const result = await resolveSkattekontoDueDate(db.supabase as never, COMPANY, DUE, TODAY)
+      expect(result).toMatchObject({
+        ok: true,
+        combined: { total: 30568, components: [{ source: 'agi', period: '2026-10', amount: 30568 }], excluded: [] },
+      })
+    })
+
+    it('refuses the day when the deadline list shows it: it may be kept in another program, and the sum would lack it', async () => {
+      placed(true)
+      const result = await resolveSkattekontoDueDate(db.supabase as never, COMPANY, DUE, TODAY)
+      expect(result).toMatchObject({ ok: false, code: 'VAT_REPORT_GENERATION_FAILED', details: { reason: NO_YEAR_ENDS.message } })
+    })
   })
 })

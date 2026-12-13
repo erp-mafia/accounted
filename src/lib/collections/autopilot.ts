@@ -6,6 +6,7 @@ import { roundOre } from '@/lib/money'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
 import { expireStaleDailyBatches, resolveDailyBatchOwner } from '@/lib/pending-operations/daily-batch-staging'
+import { emitProposalsCreated } from '@/lib/pending-operations/events'
 import { getRiskLevel } from '@/lib/pending-operations/risk-tiers'
 import { traceIdColumn, writeWithTraceId } from '@/lib/observability/trace-column'
 import { loadCollectionsGateFacts } from './availability'
@@ -437,13 +438,14 @@ export async function stageDailyBatch(db: Pick<SupabaseClient, 'from'>, input: S
       ...traceIdColumn(traceId),
       created_at: now.toISOString(),
     })
-    .select('id')
+    .select('id, company_id, user_id, operation_type, risk_level, actor_type, actor_id, created_at')
     .single()))
   if (insertError) {
     // Another run staged it first (one pending batch per company, one per day).
     if ((insertError as { code?: string }).code === '23505') return { status: 'already_staged', expired }
     throw new Error(`collections batch staging failed: ${insertError.message}`)
   }
+  await emitProposalsCreated([inserted])
   return {
     status: 'staged',
     operationId: (inserted as { id: string }).id,

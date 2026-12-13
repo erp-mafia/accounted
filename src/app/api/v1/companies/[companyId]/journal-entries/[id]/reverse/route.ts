@@ -193,7 +193,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
 
     // An API key's unattended ceiling, which the storno's commit asks: here
     // before the dry-run return too. The storno is the original's amount.
-    const overCeiling = await entryUnattendedCeilingRefusal(ctx.supabase, entryId)
+    const overCeiling = await entryUnattendedCeilingRefusal(ctx.supabase, { companyId: ctx.companyId!, entryId })
     if (overCeiling) return v1ErrorResponse(overCeiling, ctx.log, { requestId: ctx.requestId })
 
     // The object the verifikat books, if any (advice, never a refusal): a

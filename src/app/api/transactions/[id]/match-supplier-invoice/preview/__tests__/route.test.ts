@@ -15,6 +15,12 @@ vi.mock('@/lib/company/context', () => ({
   getActiveCompanyId: vi.fn().mockResolvedValue('company-1'),
 }))
 
+// The payment-day rate is a network read; null falls back to the invoice's own.
+vi.mock('@/lib/currency/riksbanken', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/currency/riksbanken')>()),
+  fetchExchangeRate: vi.fn(async () => null),
+}))
+
 // The registration-first planner (defer_invoice_booking) has its own suite;
 // here it answers per test, by default "nothing to book first".
 vi.mock('@/lib/supplier-invoices/registration-first', () => ({
@@ -23,6 +29,7 @@ vi.mock('@/lib/supplier-invoices/registration-first', () => ({
 
 import { GET } from '../route'
 import { buildSupplierInvoicePaymentLines } from '@/lib/bookkeeping/supplier-invoice-entries'
+import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { planRegistrationBeforeSettlement } from '@/lib/supplier-invoices/registration-first'
 
 const mockUser = { id: 'user-1', email: 'test@test.se' }
@@ -423,6 +430,7 @@ describe('GET /api/transactions/[id]/match-supplier-invoice/preview: the preview
       registration_journal_entry_id: 'je-registered', default_dimensions: BAG,
     }
     enqueueMatch({ tx: { amount: -1080, currency: 'SEK' }, invoice })
+    vi.mocked(fetchExchangeRate).mockResolvedValueOnce({ currency: 'EUR', rate: 10.8, date: '2026-05-12' })
 
     const res = await GET(makeReq(), createMockRouteParams({ id: TX_UUID }))
     const { body } = await parseJsonResponse<Body>(res)

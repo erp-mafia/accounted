@@ -591,6 +591,37 @@ describe('approvePaymentOrders', () => {
     })
   })
 
+  it('refuses a person\'s staged approval when the invoice, the payee or the account the pin names changed, and approves one that did not', async () => {
+    const row = {
+      id: 'p1', status: 'draft', payee_check: 'new', payee_source: 'invoice', supplier_invoice_id: 'a', purpose: 'supplier',
+      amount: 4200, currency: 'SEK', cash_account_id: 'acc-1', requested_execution_date: '2099-01-12', payee_name: 'Northwind Traders',
+      payee_type: 'bankgiro', payee_bankgiro: '5050-1055', payee_plusgiro: null, payee_clearing: null, payee_account: null, payee_iban: null,
+    }
+    const pin = {
+      payment_order_id: 'p1', amount: 4200, currency: 'SEK', cash_account_id: 'acc-1', requested_execution_date: '2099-01-12',
+      supplier_invoice_id: 'a', payee_name: 'Northwind Traders', payee_account: 'BG 5050-1055',
+    }
+    for (const changed of [
+      { supplier_invoice_id: 'b' },
+      { payee_name: 'Northwind Trading' },
+      { payee_bankgiro: '9020-0007' },
+      { payee_type: 'bank_account', payee_clearing: '3300', payee_account: '1234567' },
+    ]) {
+      db.setTable('payment_orders', { data: [{ ...row, ...changed }] })
+      expect(await approvePaymentOrders(ctx, { orderIds: ['p1'], confirmedPayeeInvoiceIds: ['a', 'b'], expected: [pin] })).toMatchObject({
+        ok: false,
+        code: 'PAYMENT_ORDERS_CHANGED_SINCE_STAGED',
+      })
+    }
+    expect(db.findCalls('payment_orders', 'update')).toHaveLength(0)
+
+    db.setTable('payment_orders', [{ data: [row] }, { data: [{ id: 'p1' }] }])
+    expect(await approvePaymentOrders(ctx, { orderIds: ['p1'], confirmedPayeeInvoiceIds: ['a'], expected: [pin] })).toMatchObject({
+      ok: true,
+      data: { approved: ['p1'] },
+    })
+  })
+
   it('refuses an agent\'s approval of any order a person has not checked, confirmation or not, and writes nothing', async () => {
     db.setTable('payment_orders', {
       data: [

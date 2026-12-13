@@ -15,13 +15,14 @@
  *      guards run; then the F-series invoice_number is allocated (ML 17 kap
  *      24§ p.2: only issued invoices consume numbers).
  *   2. Invoice status flips to 'sent' (compare-and-set on draft).
- *   3. If the company books at issue (faktureringsmetoden without
- *      defer_invoice_booking) AND document_type='invoice', the revenue
+ *   3. If the invoice books at issue (issueBooksDocument: faktureringsmetoden
+ *      without defer_invoice_booking, or a kontantmetod EU sale) AND
+ *      document_type='invoice', the revenue
  *      verifikat is posted from the full items (fakturamodellen: Dr 1510
  *      customer share + Dr 1513 Skatteverket share on ROT/RUT; periodised
  *      lines on 29xx or 17xx with their accrual schedules). When it cannot be
  *      posted the invoice goes back to draft (number kept) and the request
- *      fails. Under kontantmetoden no journal entry is created here.
+ *      fails. Under kontantmetoden no other journal entry is created here.
  *   4. The PDF is archived as underlag, the manual delivery recorded and
  *      invoice.sent emitted.
  *
@@ -48,7 +49,7 @@ import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/l
 import { MarkInvoiceSentPaidAtIssueSchema } from '@/lib/api/schemas'
 import { INVOICER_PAID_AT_ISSUE_REFUSAL, roleMayIssueInvoicePaid } from '@/lib/auth/invoicer-role'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
-import { booksInvoicesOnIssue } from '@/lib/bookkeeping/booking-mode'
+import { issueBooksDocument } from '@/lib/bookkeeping/booking-mode'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import {
@@ -101,7 +102,7 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/invoices/:id/mark-sent',
   summary: 'Transition a draft invoice to sent (without emailing).',
   description:
-    'Marks a draft invoice as sent: for invoices delivered outside Accounted (an external e-invoice provider, postal, manual email). Not needed after a successful Peppol send (POST /invoices/{id}/send-peppol, gnubok_send_invoice_peppol or the dashboard): that flow issues the invoice itself. If a Peppol send reports that the invoice was sent but could not be marked as sent (issuance.ok=false with warning PEPPOL_SENT_NOT_ISSUED, invoice still in draft), :mark-sent is the documented recovery and completes the issuance; a number already allocated is reused, never consumed twice. Peppol sending needs a per-company access grant (POST /peppol/access-request, or Inställningar > Kopplingar > E-faktura via Peppol (Settings > Connections > E-invoicing via Peppol) in the dashboard; check an invoice with GET /invoices/{id}/peppol): senders whose org number is not a personnummer (every legal form except enskild firma), standard invoices only, Swedish org-number buyers whose org number is not a personnummer, SEK with taxable Swedish VAT at 6/12/25 % only, no ROT/RUT deductions. Allocates the F-series invoice_number atomically (ML 17 kap 24§ p.2). When the company books at issue (faktureringsmetoden without defer_invoice_booking), also posts the invoice journal entry (Debit AR 1510 / Credit revenue + output VAT); under defer_invoice_booking the invoice is marked sent without a verifikat and is booked afterwards with POST /invoices/{id}/book. With body paid_at_issue: { account_number } (a 19xx kassa, bank or Swish account; 1686 when a card acquirer or payment provider such as Klarna owes the money until its payout; or an account a webshop store books a payment method to) the invoice is issued already paid, a kontantfaktura: one verifikat on the invoice date, Debit that account / Credit revenue + output VAT, no 1510 leg, in either accounting method, and status ends paid (no :mark-paid afterwards). Emits invoice.sent. Idempotent and dry-runnable. The companion :send action (PR-B-2b-3) adds PDF rendering and email delivery on top of this same flow.',
+    'Marks a draft invoice as sent: for invoices delivered outside Accounted (an external e-invoice provider, postal, manual email). Not needed after a successful Peppol send (POST /invoices/{id}/send-peppol, gnubok_send_invoice_peppol or the dashboard): that flow issues the invoice itself. If a Peppol send reports that the invoice was sent but could not be marked as sent (issuance.ok=false with warning PEPPOL_SENT_NOT_ISSUED, invoice still in draft), :mark-sent is the documented recovery and completes the issuance; a number already allocated is reused, never consumed twice. Peppol sending needs a per-company access grant (POST /peppol/access-request, or Inställningar > Kopplingar > E-faktura via Peppol (Settings > Connections > E-invoicing via Peppol) in the dashboard; check an invoice with GET /invoices/{id}/peppol): senders whose org number is not a personnummer (every legal form except enskild firma), standard invoices only, Swedish org-number buyers whose org number is not a personnummer, SEK with taxable Swedish VAT at 6/12/25 % only, no ROT/RUT deductions. Allocates the F-series invoice_number atomically (ML 17 kap 24§ p.2). When the invoice books at issue (faktureringsmetoden without defer_invoice_booking; under kontantmetoden only a sale to a business in another EU country, vat_treatment reverse_charge, which the VAT return and the EC Sales List report for the period of the invoice, ML 7 kap. 29-30 §§), also posts the invoice journal entry (Debit AR 1510 / Credit revenue + output VAT); under defer_invoice_booking the invoice is marked sent without a verifikat and is booked afterwards with POST /invoices/{id}/book. With body paid_at_issue: { account_number } (a 19xx kassa, bank or Swish account; 1686 when a card acquirer or payment provider such as Klarna owes the money until its payout; or an account a webshop store books a payment method to) the invoice is issued already paid, a kontantfaktura: one verifikat on the invoice date, Debit that account / Credit revenue + output VAT, no 1510 leg, in either accounting method, and status ends paid (no :mark-paid afterwards). Emits invoice.sent. Idempotent and dry-runnable. The companion :send action (PR-B-2b-3) adds PDF rendering and email delivery on top of this same flow.',
   useWhen:
     'You delivered the invoice through a channel other than Accounted\'s email or Peppol send (an external e-invoice provider, postal, your own SMTP) and need to record it as sent so the F-series number is allocated and the journal entry is posted; or a Peppol send was accepted by the network but reported that the invoice could not be marked as sent. With paid_at_issue: the customer paid when the invoice was issued (Swish, card, cash at the counter) and the invoice is also the receipt.',
   doNotUseFor:
@@ -276,10 +277,10 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     }
 
     const accountingMethod = companySettings.accounting_method ?? 'accrual'
-    const isRealInvoice = !typed.document_type || typed.document_type === 'invoice'
     // #967: kontantmetoden and defer_invoice_booking companies mark sent
-    // WITHOUT booking (same gate as the dashboard, issue-and-book-invoice.ts).
-    const wouldCreateJournalEntry = isRealInvoice && booksInvoicesOnIssue(companySettings)
+    // WITHOUT booking, except a kontantmetod EU sale: the issue step's own
+    // rule (issueBooksDocument, issue-and-book-invoice.ts).
+    const wouldCreateJournalEntry = issueBooksDocument(typed, companySettings)
 
     if (ctx.dryRun) {
       // The guards the commit runs before it takes a number, in its order

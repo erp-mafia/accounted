@@ -86,6 +86,7 @@ import {
   employeesWorkedDaysList,
   employeesWorkedDaysUpsert,
 } from './salary-employee-setup'
+import { salaryPayInputsDelete, salaryPayInputsList, salaryPayInputsUpsert } from './salary-pay-inputs'
 import { salaryPayTypesCreate, salaryPayTypesList, salaryPayTypesUpdate } from './salary-pay-types'
 import { salaryRunsPaymentFilesList } from './salary-payment-files'
 import { salaryRunsPrepareBankPayment } from './salary-run-bank-payment'
@@ -158,6 +159,7 @@ import {
   paymentOrdersGet,
   paymentOrdersList,
   paymentOrdersPrepare,
+  paymentOrdersRequestApproval,
   paymentOrdersUnapprove,
   paymentsAvailability,
   paymentsSigningLink,
@@ -226,6 +228,7 @@ import {
   journalEntriesStrikeLines,
   journalEntriesUpdateDraft,
   journalEntriesCancelDraft,
+  journalEntriesPostDraft,
 } from './journal-entries'
 import { accrualSchedulesCancel, accrualSchedulesCreate, accrualSchedulesReplan } from './accrual-schedules'
 import {
@@ -292,7 +295,7 @@ import {
   posSalesUpdateSettings,
   posSalesVenuesList,
 } from './pos-sales'
-import { webshopOrdersBook, webshopOrdersBookDay, webshopOrdersCreateInvoice, webshopOrdersGet, webshopOrdersList, webshopOrdersOssUnderlag } from './webshop-orders'
+import { webshopOrdersBook, webshopOrdersBookDay, webshopOrdersCreateInvoice, webshopOrdersGet, webshopOrdersImport, webshopOrdersList, webshopOrdersOssUnderlag } from './webshop-orders'
 import { SPEND_OPERATIONS_LIST } from './spend'
 import { COLLECTIONS_OPERATION_LIST } from './collections'
 import { PACKAGE_OPERATIONS } from './packages'
@@ -409,6 +412,10 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   salaryPayTypesList,
   salaryPayTypesCreate,
   salaryPayTypesUpdate,
+  // salary-pay-inputs (löneunderlag from other systems)
+  salaryPayInputsList,
+  salaryPayInputsUpsert,
+  salaryPayInputsDelete,
   // invoice-booking
   invoicesBook,
   invoicesBulkBook,
@@ -491,6 +498,8 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   paymentOrdersApprove,
   // MCP only, staged: an agent approves drafts to accounts paid before (v1 keeps payment-orders.approve)
   paymentOrdersAttest,
+  // MCP only, staged: a person approves drafts to an account nobody confirmed, with BankID or in the app
+  paymentOrdersRequestApproval,
   paymentOrdersUnapprove,
   paymentOrdersCancel,
   // Bankgiro Lookup (premium, behind OPENPAYMENTS_BANKGIRO_LOOKUP): reads only.
@@ -553,6 +562,7 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   // journal-entries
   journalEntriesUpdateDraft,
   journalEntriesCancelDraft,
+  journalEntriesPostDraft,
   journalEntriesSetNote,
   journalEntriesSetEuSaleBuyer,
   journalEntriesCorrectMetadata,
@@ -646,10 +656,12 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   posSalesDayBook,
   posSalesClearingBalance,
   posSalesFetch,
-  // webshop-orders (Shopify, WooCommerce, Zettle): read the synced rows, book one with the caller's lines,
-  // book a day and payment method as one verifikat, and the OSS underlag the booked orders add up to
+  // webshop-orders (Shopify, WooCommerce, Zettle, and stores that send their own): read the rows, send a
+  // store's orders and refunds (v1 only), book one with the caller's lines, book a day and payment method as
+  // one verifikat, and the OSS underlag the booked orders add up to
   webshopOrdersList,
   webshopOrdersGet,
+  webshopOrdersImport,
   webshopOrdersBook,
   webshopOrdersCreateInvoice,
   webshopOrdersBookDay,

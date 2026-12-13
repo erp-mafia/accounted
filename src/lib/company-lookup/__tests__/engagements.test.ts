@@ -22,6 +22,9 @@ function role(overrides: Partial<EnrichmentCompanyRole> = {}): EnrichmentCompany
   }
 }
 
+/** The companies of a list of engagements, in order. */
+const numbers = (list: ReadonlyArray<{ companyRegistrationNumber: string }>) => list.map((r) => r.companyRegistrationNumber)
+
 describe('isCeasedCompanyStatus', () => {
   it('treats a missing status as an active company', () => {
     expect(isCeasedCompanyStatus(undefined)).toBe(false)
@@ -70,7 +73,21 @@ describe('isCeasedCompanyStatus', () => {
 describe('addableEngagements', () => {
   it('offers an active company the user does not have yet', () => {
     const active = role()
-    expect(addableEngagements([active], [OWN_AB])).toEqual([active])
+    expect(numbers(addableEngagements([active], [OWN_AB]))).toEqual(numbers([active]))
+  })
+
+  it('gives an engagement only the fields the picker shows', () => {
+    const more = { ...role({ companyStatus: 'LiquidationDecided', signatureDescription: 'Firman tecknas av styrelsen.' }), notShown: { deeper: ['x'] } }
+    expect(addableEngagements([more], [])).toStrictEqual([
+      {
+        companyId: 1,
+        companyRegistrationNumber: '5569999990',
+        legalName: 'Exempel AB',
+        legalEntityType: 'Aktiebolag',
+        positionTypes: ['boardMember'],
+        positionDescriptions: ['Styrelseledamot'],
+      },
+    ])
   })
 
   it('drops companies that no longer exist (crm#1034)', () => {
@@ -84,7 +101,7 @@ describe('addableEngagements', () => {
 
   it('keeps a company in an ongoing proceeding', () => {
     const inLiquidation = role({ companyStatus: 'LiquidationDecided' })
-    expect(addableEngagements([inLiquidation], [])).toEqual([inLiquidation])
+    expect(numbers(addableEngagements([inLiquidation], []))).toEqual(numbers([inLiquidation]))
   })
 
   it('leaves out the companies the user already has, whatever the formatting', () => {
@@ -107,12 +124,12 @@ describe('addableEngagements', () => {
     const open = role({ companyRegistrationNumber: '5569999995' })
     // TIC omits positionEnd altogether, which reads as undefined, not null.
     delete (open as Partial<EnrichmentCompanyRole>).positionEnd
-    expect(addableEngagements([ended, open], [])).toEqual([open])
+    expect(numbers(addableEngagements([ended, open], []))).toEqual(numbers([open]))
   })
 
   it('keeps an engagement whose registration number cannot be keyed', () => {
     const unkeyed = role({ companyRegistrationNumber: '80200000000001' })
-    expect(addableEngagements([unkeyed], [OWN_AB])).toEqual([unkeyed])
+    expect(numbers(addableEngagements([unkeyed], [OWN_AB]))).toEqual(numbers([unkeyed]))
   })
 
   it('reads anything but an array as no engagements', () => {
@@ -126,7 +143,7 @@ describe('addableEngagements', () => {
     const struckOff = role({ companyRegistrationNumber: '5569999996', companyStatus: 'CompanyStruckOff' })
     const bankrupt = role({ companyRegistrationNumber: '5569999997', companyStatus: 'BankruptcyProceedingsTerminated' })
     const board = role({ companyRegistrationNumber: '5569999998', legalEntityType: 'Bostadsrättsförening' })
-    expect(addableEngagements([own, struckOff, bankrupt, board], [OWN_AB, null])).toEqual([board])
+    expect(numbers(addableEngagements([own, struckOff, bankrupt, board], [OWN_AB, null]))).toEqual(numbers([board]))
   })
 })
 

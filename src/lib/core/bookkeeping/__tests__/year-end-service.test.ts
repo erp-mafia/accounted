@@ -1418,6 +1418,51 @@ describe('validateYearEndReadiness: kontantmetoden cut-off gate', () => {
       expect.stringMatching(/^1 faktura saknar betalningsdatum: .* per 2024-12-31 som i dag\./),
     )
   })
+
+  // 400 + 100 moms, on kontantmetoden and open on the year's last day.
+  const supplierInvoice = {
+    id: 'si-1', company_id: 'company-1', supplier_invoice_number: 'L-1', arrival_number: 7,
+    invoice_date: '2024-11-20', status: 'registered', currency: 'SEK', exchange_rate: null,
+    subtotal: 400, vat_amount: 100, total: 500, paid_amount: 0, remaining_amount: 500, paid_at: null,
+    reverse_charge: false, is_credit_note: false, vat_treatment: 'standard_25',
+    registration_journal_entry_id: null, supplier: { supplier_type: 'swedish_business' },
+    items: [{ id: 'row-1', sort_order: 0, description: 'Rad', account_number: '6110', line_total: 400, vat_rate: 0.25, vat_amount: 100 }],
+  }
+  const supplierTables = (invoice: Row, payments: Row[] = []): SeededTables => ({
+    ...cashTables(), invoices: [], supplier_invoices: [invoice], supplier_invoice_payments: payments,
+  })
+  const cutoffCodes = (codes: string[]) => codes.filter((code) => code.startsWith('KONTANTMETOD_CUTOFF'))
+
+  it('warns, without blocking, about a supplier invoice paid beyond its total, and carries nothing for it', async () => {
+    const payment = (id: string, paymentDate: string, entryId: string | null): Row => ({
+      id, company_id: 'company-1', supplier_invoice_id: 'si-1', amount: 500, payment_date: paymentDate, journal_entry_id: entryId,
+    })
+    const result = await validateYearEndReadiness(
+      makeFilteringClient(supplierTables(
+        { ...supplierInvoice, status: 'paid', paid_amount: 500, remaining_amount: 0 },
+        [payment('sp-left', '2024-11-28', null), payment('sp-1', '2024-12-02', 'je-paid')],
+      )) as never,
+      'company-1', 'user-1', 'fp-1',
+    )
+    expect(cutoffCodes(result.blockers.map((b) => b.code))).toEqual([])
+    expect(result.ready).toBe(true)
+    expect(result.warnings).toContainEqual(
+      '1 faktura var betald med mer än sitt belopp vid periodens slut och årsomförs därför inte: L-1. Kontrollera betalningarna på fakturan.',
+    )
+  })
+
+  it('names a supplier invoice with a row on 2440 instead of saying only that the check could not run', async () => {
+    const result = await validateYearEndReadiness(
+      makeFilteringClient(supplierTables({
+        ...supplierInvoice, subtotal: 500, vat_amount: 0,
+        items: [{ ...supplierInvoice.items[0], account_number: '2440', line_total: 500, vat_rate: 0, vat_amount: 0 }],
+      })) as never,
+      'company-1', 'user-1', 'fp-1',
+    )
+    expect(cutoffCodes(result.blockers.map((b) => b.code))).toEqual(['KONTANTMETOD_CUTOFF_REQUIRED'])
+    expect(result.blockers.find((b) => b.code === 'KONTANTMETOD_CUTOFF_REQUIRED')!.message)
+      .toMatch(/^1 faktura som var obetald vid periodens slut kan inte årsomföras: L-1 \(.*2440.*\)\. Rätta fakturan och kör avgränsningen igen\./)
+  })
 })
 
 describe('validateYearEndReadiness: open FX items at balansdagen (ÅRL 4 kap. 13 §)', () => {
@@ -2307,7 +2352,7 @@ describe('previewYearEndClosing: the omföring it discloses', () => {
 describe('kontantmetodCutoffBlockers (year-end readiness texts, #3440)', () => {
   const EMPTY: CutoffCollection = {
     receivables: [], payables: [], unknownVatTreatment: [], strayVatOnZeroRate: [],
-    undatedSettlements: [], rowlessSupplierInvoices: [], carries: [], rotPartialManual: [], rotPartialManualInvoices: [], paidBeforePosting: [],
+    undatedSettlements: [], rowlessSupplierInvoices: [], uncarriable: [], overpaid: [], carries: [], rotPartialManual: [], rotPartialManualInvoices: [], paidBeforePosting: [],
     paidBeforePostingManual: [], legacyCovered: [],
   }
   const plan = { side: 'customer', invoiceId: 'inv-1' } as KontantmetodCarryPlan
@@ -2373,6 +2418,26 @@ describe('kontantmetodCutoffBlockers (year-end readiness texts, #3440)', () => {
       collection: { rowlessSupplierInvoices: Array.from({ length: 12 }, (_, i) => `ankomstnr ${i + 1}`) },
     }), open)
     expect(many[0]!.message).toMatch(/^12 leverantörsfakturor .*ankomstnr 10 och 2 till\./)
+  })
+
+  it('names every invoice whose carry cannot be built, with why, beside the carries that can be posted', () => {
+    const refused = (reference: string, reason: string) =>
+      ({ side: 'supplier' as const, invoiceId: `id-${reference}`, reference, reason })
+    const blockers = kontantmetodCutoffBlockers(assessment({
+      plans: [plan],
+      collection: { uncarriable: [refused('L-7', 'växelkurs till kronor saknas'), refused('L-8', 'raderna stämmer inte')] },
+    }), open)
+    expect(blockers).toHaveLength(2)
+    expect(blockers[1]).toEqual({
+      code: 'KONTANTMETOD_CUTOFF_REQUIRED',
+      message: expect.stringMatching(
+        /^2 fakturor som var obetalda vid periodens slut kan inte årsomföras: L-7 \(växelkurs till kronor saknas\), L-8 \(raderna stämmer inte\)\. Rätta fakturorna och kör avgränsningen igen\./,
+      ),
+    })
+    const many = kontantmetodCutoffBlockers(assessment({
+      collection: { uncarriable: Array.from({ length: 12 }, (_, i) => refused(`L-${i + 1}`, 'x')) },
+    }), open)
+    expect(many[0]!.message).toMatch(/L-10 \(x\) och 2 till\./)
   })
 
   it('names at most ten invoices', () => {

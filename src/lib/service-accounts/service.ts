@@ -15,7 +15,8 @@
  * the caps, the key binding, and the active-account predicate the key
  * validation reads. This module is the application half for the v1 doors:
  * the owner/admin gate for reads (writes are re-checked in their RPCs), the
- * scope cap of a minted key, the secret shown once, and the views.
+ * refusal of an agent connection's create and mint, the scope cap of a minted
+ * key, the secret shown once, and the views.
  *
  * Imports nothing that reaches lib/init (v1 routes import this module).
  */
@@ -25,6 +26,7 @@ import {
   API_KEY_SCOPES,
   findStageApproveConflict,
   generateApiKey,
+  isAgentConnection,
   type ApiKeyMode,
   type ApiKeyScope,
   type ApiKeyServiceAccount,
@@ -183,6 +185,19 @@ export async function assertCanManageServiceAccounts(
     return failure('SERVICE_ACCOUNT_ADMIN_REQUIRED', { required_roles: [...SERVICE_ACCOUNT_ADMIN_ROLES] })
   }
   return null
+}
+
+/**
+ * An agent never creates a credential: an agent connection (isAgentConnection,
+ * the OAuth token an MCP client holds) may not create a service account or
+ * mint its key. A minted key acts as service_account, not as the agent, so it
+ * would do what an agent connection may not, such as confirm a payee account
+ * (payment-orders.approve). Asked first by both writes, before anything is
+ * written. A key a person created creates and mints as before, and a service
+ * account's key is refused by the gate already (SERVICE_ACCOUNT_KEY_NOT_PERMITTED).
+ */
+function agentCreatesCredential(caller: Pick<ServiceAccountCaller, 'actor'>): ServiceAccountFailure | null {
+  return isAgentConnection(caller.actor) ? failure('SERVICE_ACCOUNT_NEEDS_PERSON') : null
 }
 
 /**
@@ -377,6 +392,8 @@ export async function createServiceAccount(
   caller: ServiceAccountCaller,
   input: { name: string; sponsorUserId?: string },
 ): Promise<ServiceAccountResult<ServiceAccountView>> {
+  const agent = agentCreatesCredential(caller)
+  if (agent) return agent
   const { data, error } = await supabase.rpc('create_service_account', {
     p_company_id: companyId,
     p_name: input.name,
@@ -459,6 +476,8 @@ export async function mintServiceAccountKey(
   serviceAccountId: string,
   input: MintKeyInput,
 ): Promise<ServiceAccountResult<{ key: ServiceAccountKeyView; secret: string; sodAcknowledged: boolean }>> {
+  const agent = agentCreatesCredential(caller)
+  if (agent) return agent
   const scopes = [...new Set(input.scopes)].filter((scope) => scope in API_KEY_SCOPES)
   if (scopes.length === 0 || scopes.length !== new Set(input.scopes).size) {
     return failure('API_KEY_SCOPE_INVALID', { received: input.scopes })

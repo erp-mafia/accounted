@@ -7,6 +7,7 @@ import {
   isDestinationUnknown,
   isEuRuleCountry,
   isOssRule,
+  orderSupplyOf,
   presetAccountsFor,
   resolveCountryRule,
   routeOrderBuckets,
@@ -17,6 +18,7 @@ import {
   taxedCountryOf,
   usesRevenueTemplate,
   usesSwedishAccounts,
+  type RoutableOrder,
 } from '../country-routing'
 import type { WebshopCountryAccountRule } from '@/types'
 
@@ -215,6 +217,10 @@ describe('an order with nothing to ship (#88)', () => {
     expect(
       routeOrderBuckets({ ...shopify('US'), ships_nothing: false }, breakdown, OSS_PRESET_RULES).buckets[0].rule,
     ).toBe(OSS_PRESET_RULES[1])
+    // That every line ships is for the OSS underlag: it changes no account.
+    expect(
+      routeOrderBuckets({ ...shopify('US'), ships_nothing: false, ships_everything: true }, breakdown, OSS_PRESET_RULES).buckets[0].rule,
+    ).toBe(OSS_PRESET_RULES[1])
   })
 
   it('keeps OSS on 3106/2670 for an EU sale with VAT', () => {
@@ -236,6 +242,44 @@ describe('an order with nothing to ship (#88)', () => {
     expect(routeOrderBuckets(digital('DE'), [{ rate: 19, net: 100, tax: 19 }], [DE_OWN]).buckets[0].rule).toBe(DE_OWN)
     const sweden: WebshopCountryAccountRule = { country: 'SE', vat_rate: null, mode: 'swedish', revenue_account: '3011' }
     expect(routeOrderBuckets(digital('SE'), [{ rate: 25, net: 100, tax: 25 }], [sweden]).buckets[0].rule).toBe(sweden)
+  })
+})
+
+describe('orderSupplyOf', () => {
+  const PLATFORMS = ['shopify', 'api', 'woocommerce', 'zettle', null]
+  const order = (platform: string | null, flags: Pick<RoutableOrder, 'ships_nothing' | 'ships_everything'> = {}): RoutableOrder => ({
+    platform,
+    customer_country: 'DE',
+    ...flags,
+  })
+
+  it('reads services when the store states that nothing ships, and goods when it states that every line does', () => {
+    expect(orderSupplyOf(order('shopify', { ships_nothing: true, ships_everything: false }))).toBe('services')
+    expect(orderSupplyOf(order('api', { ships_nothing: true }))).toBe('services')
+    expect(orderSupplyOf(order('shopify', { ships_nothing: false, ships_everything: true }))).toBe('goods')
+  })
+
+  it('reads neither, never goods, when the store did not state it', () => {
+    // ships_nothing is false on every one of these: a row stored before the
+    // column, an order that holds both, a line page cut short, an api order
+    // whose sender left it out, a WooCommerce order.
+    for (const platform of PLATFORMS) {
+      expect(orderSupplyOf(order(platform, { ships_nothing: false, ships_everything: false }))).toBeNull()
+      expect(orderSupplyOf(order(platform, { ships_nothing: false }))).toBeNull()
+      expect(orderSupplyOf(order(platform, { ships_nothing: null, ships_everything: null }))).toBeNull()
+      expect(orderSupplyOf(order(platform))).toBeNull()
+    }
+  })
+
+  it('reads services from ships_nothing alone: the account choice and the invoice draft ask only for that', () => {
+    for (const platform of PLATFORMS) {
+      for (const ships_nothing of [true, false, null, undefined]) {
+        for (const ships_everything of [true, false, null, undefined]) {
+          const supply = orderSupplyOf(order(platform, { ships_nothing, ships_everything }))
+          expect(supply === 'services').toBe(ships_nothing === true)
+        }
+      }
+    }
   })
 })
 
@@ -319,6 +363,50 @@ describe('a Sverige row (crm#1449)', () => {
     expect(isOssRule(SE_OWN)).toBe(false)
     expect(presetAccountsFor('SE', null)).toEqual({ revenue: null, vat: null })
     expect(presetAccountsFor('SE', 25)).toEqual({ revenue: null, vat: null })
+  })
+})
+
+describe('api rows (orders sent over the API)', () => {
+  // As the import stores them: the taxed country the sender stated.
+  const api = (customer_country: string | null) => ({
+    platform: 'api' as const,
+    customer_country,
+    customer_country_taxed: true,
+  })
+
+  it('carry the taxed country the sender stated', () => {
+    expect(carriesTaxedCountry(api('DE'))).toBe(true)
+    expect(routedCountryOf(api('de'))).toBe('DE')
+    expect(routedCountryOf(api('SE'))).toBeNull()
+    expect(routedCountryOf(api(null))).toBeNull()
+    // Never from the platform alone: the row must say its country is the taxed one.
+    expect(carriesTaxedCountry({ platform: 'api', customer_country: 'DE' })).toBe(false)
+    expect(routedCountryOf({ platform: 'api', customer_country: 'DE', customer_country_taxed: false })).toBeNull()
+  })
+
+  it('book an order taxed in another EU country on the OSS accounts', () => {
+    const routing = routeOrderBuckets(api('DE'), [{ rate: 19, net: 1000, tax: 190 }], OSS_PRESET_RULES)
+    expect(routing.country).toBe('DE')
+    expect(routing.unroutedRates).toEqual([])
+    expect(routing.buckets[0].rule).toMatchObject({ revenue_account: '3106', vat_account: '2670' })
+  })
+
+  it('leave an order abroad unrouted, on the Swedish accounts, in a store without rules', () => {
+    const routing = routeOrderBuckets(api('DE'), [{ rate: 19, net: 1000, tax: 190 }], [])
+    expect(routing.country).toBe('DE')
+    expect(routing.unroutedRates).toEqual([19])
+    expect(routing.buckets[0].rule).toBeNull()
+  })
+
+  it('read an order without a taxed country as unknown in a store with rules for abroad', () => {
+    expect(isDestinationUnknown(api(null), OSS_PRESET_RULES)).toBe(true)
+    expect(isDestinationUnknown(api(null), [])).toBe(false)
+    expect(isDestinationUnknown(api('SE'), OSS_PRESET_RULES)).toBe(false)
+  })
+
+  it('book an order with nothing to ship as services where a rule names a goods account', () => {
+    const routing = routeOrderBuckets({ ...api('US'), ships_nothing: true }, [{ rate: 0, net: 500, tax: 0 }], OSS_PRESET_RULES)
+    expect(routing.buckets[0].rule).toMatchObject({ revenue_account: '3305' })
   })
 })
 
@@ -447,9 +535,10 @@ describe('WooCommerce rows', () => {
   const SE_OWN: WebshopCountryAccountRule = { country: 'SE', vat_rate: null, mode: 'swedish', revenue_account: '3011' }
   const order25 = [{ rate: 25, net: 800, tax: 200 }]
 
-  it('take country rules, like Shopify; the other platforms do not', () => {
+  it('take country rules, like Shopify and api stores; the other platforms do not', () => {
     expect(takesCountryRules('woocommerce')).toBe(true)
     expect(takesCountryRules('shopify')).toBe(true)
+    expect(takesCountryRules('api')).toBe(true)
     expect(takesCountryRules('zettle')).toBe(false)
     expect(takesCountryRules('kustom')).toBe(false)
     expect(takesCountryRules(null)).toBe(false)

@@ -576,9 +576,15 @@ describe('gnubok_get_invoice: registered from the books', () => {
     for (const key of ['voucher_label', 'voucher_document_ids', 'note']) {
       expect(result, key).not.toHaveProperty(key)
     }
-    // No read of the verifikat or its documents. The two reads after the
-    // invoice are its payment reference's (the settings, its own facts).
-    expect(supabase.from.mock.calls.map(([table]) => table)).toEqual(['invoices', 'company_settings', 'invoices'])
+    // No read of the verifikat or its documents. The reads after the invoice
+    // are its payment reference's (the settings, its own facts) and its
+    // sent reminders.
+    expect(supabase.from.mock.calls.map(([table]) => table)).toEqual([
+      'invoices',
+      'company_settings',
+      'invoices',
+      'invoice_reminders',
+    ])
   })
 
   it('does not mark a draft without lines: it has no verifikat', async () => {
@@ -604,7 +610,65 @@ describe('gnubok_get_invoice: registered from the books', () => {
 
     expect(result.registered_from_books).toBe(false)
     expect(result).not.toHaveProperty('note')
-    expect(supabase.from).toHaveBeenCalledTimes(1)
+    expect(supabase.from.mock.calls.map(([table]) => table)).toEqual(['invoices', 'invoice_reminders'])
+  })
+})
+
+// The reminders sent for the invoice, as gnubok_list_invoices and the v1
+// responses report them.
+describe('gnubok_get_invoice: sent reminders', () => {
+  const execute = (supabase: unknown) =>
+    getInvoice.execute(
+      { invoice_id: INVOICE_ID },
+      COMPANY_ID,
+      USER_ID,
+      supabase as never,
+      { type: 'api_key' } as never,
+    ) as Promise<Record<string, unknown>>
+  const sentInvoice = () => invoiceRow({ status: 'sent', invoice_number: '0073', journal_entry_id: 'je-1' })
+
+  it('declares the fields in the output schema and is found on påminnelse', () => {
+    const props = (getInvoice.outputSchema as { properties: Record<string, { type: unknown }> }).properties
+    expect(props.reminder_level.type).toEqual(['number', 'null'])
+    expect(props.reminder_sent_at.type).toEqual(['string', 'null'])
+    expect(props.reminder_count.type).toBe('number')
+    expect(getInvoice.keywords).toContain('påminnelse')
+  })
+
+  it('returns the latest level and time, and how many were sent', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: sentInvoice() })
+    enqueue({ data: null }) // company_settings
+    enqueue({ data: [] }) // the payment reference's facts
+    enqueue({
+      data: [
+        { invoice_id: INVOICE_ID, reminder_level: 2, sent_at: '2026-12-01T06:00:12+00:00' },
+        { invoice_id: INVOICE_ID, reminder_level: 1, sent_at: '2026-11-16T06:00:12+00:00' },
+      ],
+    })
+
+    expect(await execute(supabase)).toMatchObject({
+      reminder_level: 2,
+      reminder_sent_at: '2026-12-01T06:00:12+00:00',
+      reminder_count: 2,
+    })
+  })
+
+  it('reports none on an invoice nobody was reminded of', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: sentInvoice() })
+
+    expect(await execute(supabase)).toMatchObject({ reminder_level: null, reminder_sent_at: null, reminder_count: 0 })
+  })
+
+  it('fails the call when the reminders cannot be read, never reporting none', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: sentInvoice() })
+    enqueue({ data: null })
+    enqueue({ data: [] })
+    enqueue({ error: { message: 'permission denied' } }) // invoice_reminders
+
+    await expect(execute(supabase)).rejects.toThrow(/invoice reminders/)
   })
 })
 

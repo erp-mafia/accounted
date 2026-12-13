@@ -50,6 +50,48 @@ export const RAML_INLAMNAT_GET = [
   },
 ]
 
+/**
+ * examples/responses/200_kontrollresultat.raml: POST /kontrollera answers the
+ * kontrollresultat itself, its status and resultat at the top level.
+ */
+export const RAML_KONTROLLERA_POST = {
+  status: 'ERROR',
+  resultat: [
+    {
+      status: 'ERROR',
+      kod: '49',
+      beskrivning: 'Det måste finnas ett belopp i fält 49.',
+    },
+  ],
+}
+
+/** examples/responses/200_utkastPOST.raml: POST /utkast nests the kontrollresultat. */
+export const RAML_UTKAST_POST = {
+  sparad: true,
+  last: true,
+  kontrollResultat: { status: 'OK', resultat: [] },
+  signeringsLank: 'signingBaseURL',
+}
+
+/**
+ * A Kontrollera answer with a rimlighetskontroll only, in the RAML shape (the
+ * RAML has no WARNING example): "WARNING: det finns minst ett kontrollfel med
+ * status WARNING. Inga fel med status ERROR förekommer. Deklarationsutkastet
+ * kan ändå skrivas under." (Tjänstebeskrivning 1.6, 4.1.1.2). The text is
+ * RK009's "Text som visas" (4.1.1.6).
+ */
+export const KONTROLLERA_WARNING_ONLY = {
+  status: 'WARNING',
+  resultat: [
+    {
+      status: 'WARNING',
+      kod: '10',
+      beskrivning:
+        'Momsuppgifter avseende utgående moms stämmer inte med momsuppgifter som avser momspliktig försäljning eller uttag, momspliktiga inköp vid omvänd betalningsskyldighet eller import.',
+    },
+  ],
+}
+
 /** examples/responses/200_lasPUT.raml: PUT /las/{redovisare}/{redovisningsperiod}. */
 export const RAML_LAS_PUT = {
   locked: true,

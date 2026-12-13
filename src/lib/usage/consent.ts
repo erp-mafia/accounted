@@ -1,19 +1,25 @@
 /**
  * The charge for use above what a month includes, open for one company
  * (usage_consents). When a company reaches the included amount of a priced
- * kind, the paid action stops; the company asks for more (requests.ts) and an
- * operator opens the charge by writing the company's row at today's price and
- * included amount. It holds, month after month, until an operator closes it
- * (revoked_at). Nothing above the included amount is billed without it.
+ * kind, the paid action stops. An owner or an admin of a company with a
+ * payer opens the charge with the press that states its price: the
+ * company's row is written at that price, today's, and the included amount,
+ * accepted by that person (requests.ts; bank payments under Fler
+ * betalningar, lib/payments/allowance.ts, with its own rule for who opens).
+ * It holds, month after month, until an operator closes it (revoked_at).
+ * Nothing above the included amount is billed without it, and a month is
+ * billed only when the row was accepted before the month ended
+ * (close-period.ts).
+ *
+ * Any other member and a company without a payer ask instead, and an
+ * operator opens the charge by hand, as for a request that came through a
+ * door without a person's own press:
  *
  *   insert into usage_consents (company_id, kind, unit_price_ore, included, accepted_by)
  *   values ('<company>', '<kind>', <price in öre>, <included>, '<operator user id>');
  *
  * An open row covers the price it was given at or lower: a price raised
- * since needs a new row. Bank payments are the exception to the operator:
- * a company with a payer opens that charge itself under Fler betalningar,
- * at the price the dialog states (lib/payments/allowance.ts). No route
- * opens any other kind, and no agent opens one.
+ * since needs a new row. No agent opens a charge, and no API key does.
  *
  * Imports only the registry, so the payments cap (lib/payments/usage.ts) can
  * read it without a cycle.

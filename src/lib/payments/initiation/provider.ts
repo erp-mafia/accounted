@@ -294,6 +294,10 @@ export interface PaymentInitiationProvider {
  *   - neither: a definitive refusal. The bank holds nothing, and the same
  *     instruction would be refused again.
  *
+ * authorisationExists is a fact about a refused signing start, beside its
+ * code: the bank already has a signing of that payment or basket, and starts
+ * no other. The payment can never be signed from here again.
+ *
  * `instanceof` answers by a process-wide mark, not by the prototype
  * (lib/errors/brand.ts). A production server holds more than one copy of this
  * module (one per bundler layer, lib/global-singleton.ts): lib/init builds the
@@ -314,6 +318,7 @@ export class PaymentProviderError extends Error {
     readonly retryable: boolean,
     readonly httpStatus: number | null = null,
     readonly outcomeUnknown: boolean = false,
+    readonly authorisationExists: boolean = false,
   ) {
     super(message)
     brandError(this, PAYMENT_PROVIDER_ERROR)

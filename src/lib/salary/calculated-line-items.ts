@@ -18,12 +18,14 @@ import type { SalaryLineItemType, ShiftPremiumItemType } from '@/types'
 export const VACATION_COMPENSATION_SOURCE = 'vacation_compensation'
 
 /**
- * Provenance of the vacation rows the calculation derives from vacation days
- * taken (lib/salary/vacation-days-pay.ts, issue #85): the semestertillägg,
- * the semesterlön and semesterlöneavdrag, and the deduction for obetalda
- * dagar. Always on item_type 'vacation' (the DB CHECK of migration
- * 20261023142500), with no quantity: the days are on the operator's own
- * vacation line, which the vacation ledger counts.
+ * Provenance of the vacation rows the calculation writes: the pay for
+ * vacation days taken (lib/salary/vacation-days-pay.ts, issue #85: the
+ * semestertillägg, the semesterlön and semesterlöneavdrag, and the deduction
+ * for obetalda dagar), and the days themselves when they come from the
+ * payroll calendar (lib/salary/register-vacation-days.ts). Always on
+ * item_type 'vacation' (the DB CHECK of migration 20261023142500). Only the
+ * row with the days has a quantity, which the vacation ledger counts; the pay
+ * rows have none.
  */
 export const VACATION_PAY_SOURCE = 'vacation_pay'
 
@@ -42,7 +44,7 @@ export function isAutomaticVacationLine(line: {
   return line.item_type === 'semesterersattning' && line.calculation_source === VACATION_COMPENSATION_SOURCE
 }
 
-/** True for a vacation row the engine derived from the days on a vacation line. */
+/** True for a vacation row the engine derived: the calendar's days, or the pay for days taken. */
 export function isDerivedVacationPayLine(line: {
   item_type?: unknown
   calculation_source?: unknown
@@ -98,7 +100,7 @@ export function isCalculatedLineType(itemType: unknown): boolean {
  * row, a vacation row derived from vacation days, or the öresavrundning row. Editing or deleting one by hand is undone by
  * the next calculation, which every run needs before it can be booked; the
  * change belongs in the source (absence, worked hours and premium rules, the
- * förmån, the recurring line). run-calculation.ts reads its manual lines as
+ * förmån, the recurring line, the pay input). run-calculation.ts reads its manual lines as
  * exactly the lines this rejects.
  *
  * On a run whose pay lines are taken as given (external-pay-lines.ts) the
@@ -112,6 +114,7 @@ export function isCalculatedLine(
     calculation_source?: unknown
     source_benefit_id?: unknown
     source_recurring_line_id?: unknown
+    source_pay_input_id?: unknown
   },
   options: { externalPayLines?: boolean } = {},
 ): boolean {
@@ -119,6 +122,7 @@ export function isCalculatedLine(
     (!options.externalPayLines && isCalculatedLineType(line.item_type)) ||
     Boolean(line.source_benefit_id) ||
     Boolean(line.source_recurring_line_id) ||
+    Boolean(line.source_pay_input_id) ||
     isAutomaticVacationLine(line) ||
     isDerivedVacationPayLine(line) ||
     line.item_type === 'oresavrundning'

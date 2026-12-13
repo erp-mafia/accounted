@@ -68,7 +68,7 @@ async function seedInvoice(total = 737.5) {
     `INSERT INTO public.supplier_invoices
        (id, user_id, company_id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date,
         subtotal, vat_amount, total, remaining_amount, status)
-     VALUES ($1, $2, $3, $4, floor(random() * 1000000)::int, $5, '2026-09-20', '2026-10-20', $6 * 0.8, $6 * 0.2, $6, $6, 'approved')`,
+     VALUES ($1, $2, $3, $4, floor(random() * 2000000000)::int, $5, '2026-09-20', '2026-10-20', $6 * 0.8, $6 * 0.2, $6, $6, 'approved')`,
     [invoiceId, ctx.userId, ctx.companyId, supplierId, `CD-${invoiceId.slice(0, 8)}`, total],
   )
   const cashAccountId = await insertCashAccount({ companyId: ctx.companyId, ledgerAccount: '1930', iban: 'SE3550000000054910000003' })

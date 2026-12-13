@@ -95,12 +95,13 @@ describe('correctionPeriodFiled', () => {
 })
 
 describe('lateDaysCarriedTo', () => {
-  it('reads both registers for the runs, company and employee scoped, and merges the dates', async () => {
+  it('reads the three registers for the runs, company and employee scoped, and merges the dates', async () => {
     mock.enqueue({ data: [{ absence_date: '2026-10-20' }, { absence_date: '2026-10-19' }] })
     mock.enqueue({ data: [{ work_date: '2026-10-19' }] })
+    mock.enqueue({ data: [{ input_date: '2026-10-28' }] })
     const result = await lateDaysCarriedTo(supabase, COMPANY_ID, 'emp-1', ['run-nov', 'run-nov-original'])
-    expect(result).toEqual({ ok: true, dates: ['2026-10-19', '2026-10-20'] })
-    for (const table of ['salary_absence_days', 'salary_worked_days']) {
+    expect(result).toEqual({ ok: true, dates: ['2026-10-19', '2026-10-20', '2026-10-28'] })
+    for (const table of ['salary_absence_days', 'salary_worked_days', 'salary_pay_inputs']) {
       expect(mock.findCalls(table, 'eq')).toEqual([
         ['company_id', COMPANY_ID],
         ['employee_id', 'emp-1'],

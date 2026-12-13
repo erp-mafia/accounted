@@ -1,11 +1,15 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
+  fetchEntriesWithAccountLines,
   fetchEntryLines,
   fetchLinesByEntryIds,
   type EntryLinesQuery,
 } from '@/lib/bookkeeping/entry-lines'
 import { addDaysIso } from '@/lib/dates/iso'
+import { createLogger } from '@/lib/logger'
 import type { SkattekontoLedgerAccount } from './skattekonto-account'
+
+const log = createLogger('skattekonto-cancelled-entries')
 
 /**
  * Verifikat that are economically cancelled and must never be proposed as the
@@ -144,26 +148,84 @@ interface HeadRow {
   journal_entries: Omit<EntryForCancellation, 'lines'>
 }
 
+/** A live verifikat on the skattekonto account (loadLiveSkattekontoEntries). */
+export interface LiveSkattekontoEntry extends EntryForCancellation {
+  status: 'draft' | 'posted'
+}
+
 /**
- * Cancelled entries among those touching the skattekonto account (1630, or
- * 2012 for an enskild firma that runs it there) in [from, to], looking
+ * The live verifikat touching the skattekonto account (1630, or 2012 for an
+ * enskild firma that runs it there) in [from, to], looking
  * CANCELLATION_LOOKAROUND_DAYS further on both sides for the other half of a
- * pair. Throws on a read failure: callers treat that as "no safe candidates".
+ * storno pair, each with ALL its lines. Live is posted or draft: a reversed
+ * verifikat is gone, and a cancelled draft (an abandoned or failed booking
+ * keeps its lines) never reached the ledger, so neither is the ledger side of
+ * an event. Throws on a read failure: callers treat that as "no safe
+ * candidates".
+ *
+ * The booked ones are one call for the few verifikat on the account
+ * (fetchEntriesWithAccountLines). Paging them read every verifikat the
+ * company has in the window, since only the lines say which account a
+ * verifikat is on. The call does not answer reversed_by_id, which only a
+ * reversed verifikat has, nor drafts, which are read before it: whatever
+ * happens to a draft between the two reads, the call has the last word. It
+ * answers one that was posted, and one that was reversed too, which is not
+ * live. The other way round a draft posted in between would be in neither
+ * answer, and the booking guard would miss it.
  */
-export async function loadCancelledEntryIds(
+export async function loadLiveSkattekontoEntries(
   supabase: SupabaseClient,
   companyId: string,
   from: string,
   to: string,
   account: SkattekontoLedgerAccount,
-): Promise<Set<string>> {
-  return findCancelledEntryIds(await loadEntriesForCancellation(supabase, companyId, from, to, account))
+): Promise<LiveSkattekontoEntry[]> {
+  const window = {
+    start: addDaysIso(from, -CANCELLATION_LOOKAROUND_DAYS),
+    end: addDaysIso(to, CANCELLATION_LOOKAROUND_DAYS),
+  }
+  const drafts = await readEntriesPaged(supabase, companyId, window, account, ['draft'])
+  const booked =
+    (await callForBooked(supabase, companyId, window, account)) ??
+    (await readEntriesPaged(supabase, companyId, window, account, BOOKED_STATUSES))
+  const byId = new Map([...drafts, ...booked].map((e) => [e.id, e]))
+  return Array.from(byId.values()).filter((e) => e.status !== 'reversed') as LiveSkattekontoEntry[]
+}
+
+const BOOKED_STATUSES = ['posted', 'reversed'] as const
+
+/**
+ * The booked verifikat in one call, or null when it did not answer: a
+ * database without the function, or any failure. The caller then pages the
+ * same verifikat with GET requests, which supabase-js sends again after a
+ * dropped connection; a function call it does not.
+ */
+async function callForBooked(
+  supabase: SupabaseClient,
+  companyId: string,
+  window: { start: string; end: string },
+  account: SkattekontoLedgerAccount,
+): Promise<EntryForCancellation[] | null> {
+  try {
+    return await fetchEntriesWithAccountLines(supabase, companyId, {
+      ...window,
+      accounts: [account],
+      statuses: BOOKED_STATUSES,
+      allLines: true,
+    })
+  } catch (err) {
+    log.warn('skattekonto verifikat not answered in one call, paging them', {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return null
+  }
 }
 
 /**
  * The imported storno pairs among entries touching the skattekonto account in
- * [from, to], with the same lookaround as loadCancelledEntryIds. Throws on a
- * read failure.
+ * [from, to], with the same lookaround as loadLiveSkattekontoEntries. Throws
+ * on a read failure.
  */
 export async function loadImportedStornoPairs(
   supabase: SupabaseClient,
@@ -172,15 +234,16 @@ export async function loadImportedStornoPairs(
   to: string,
   account: SkattekontoLedgerAccount,
 ): Promise<Array<[string, string]>> {
-  return findImportedStornoPairs(await loadEntriesForCancellation(supabase, companyId, from, to, account))
+  return findImportedStornoPairs(await loadLiveSkattekontoEntries(supabase, companyId, from, to, account))
 }
 
-async function loadEntriesForCancellation(
+/** The verifikat of `statuses` on the account, through PostgREST: which they are, then all their lines. */
+async function readEntriesPaged(
   supabase: SupabaseClient,
   companyId: string,
-  from: string,
-  to: string,
+  window: { start: string; end: string },
   account: SkattekontoLedgerAccount,
+  statuses: readonly string[],
 ): Promise<EntryForCancellation[]> {
   const heads = await fetchEntryLines<HeadRow>({
     supabase,
@@ -190,8 +253,9 @@ async function loadEntriesForCancellation(
     filterEntries: (q: EntryLinesQuery) =>
       q
         .eq('company_id', companyId)
-        .gte('entry_date', addDaysIso(from, -CANCELLATION_LOOKAROUND_DAYS))
-        .lte('entry_date', addDaysIso(to, CANCELLATION_LOOKAROUND_DAYS)),
+        .in('status', [...statuses])
+        .gte('entry_date', window.start)
+        .lte('entry_date', window.end),
     filterLines: (q: EntryLinesQuery) => q.eq('account_number', account),
   })
   const byId = new Map<string, EntryForCancellation>()

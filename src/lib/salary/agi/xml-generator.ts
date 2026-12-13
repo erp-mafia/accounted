@@ -5,6 +5,7 @@ import { truncateToWholeKronor } from '@/lib/money'
 import { escapeXml } from '@/lib/xml/escape'
 import type { EntityType } from '@/types'
 import { AGI_COMPANY_DATA_MISSING, agiCompanyDataMessages, type AgiCompanyField } from './missing-company-data'
+import type { AgiWorkplaceFields } from './workplace'
 
 /**
  * AGI XML generator: Arbetsgivardeklaration på individnivå.
@@ -210,6 +211,14 @@ export interface AGIEmployeeData {
    * emission. VAB and parental only: sick days excluded by spec (FK).
    */
   absenceEvents?: AGIAbsenceEvent[]
+  /**
+   * Where the employee works (lib/salary/agi/workplace.ts): fält 245
+   * ArbetsplatsensGatuadress and 246 ArbetsplatsensOrt together for the one
+   * tjänsteställe (SFL 26 kap. 19 a § första stycket 7; S_186, S_187), left
+   * out for several or when not answered; fält 060 Arbetsställenummer when
+   * given. Never on a borttag.
+   */
+  workplace?: AgiWorkplaceFields
 }
 
 export interface AGICompanyData {
@@ -741,6 +750,16 @@ export function generateAGIXml(
     //   - VAB and parental leave are reported via the top-level
     //     <Franvarouppgift> section (FK820-827) as per-event date records,
     //     not as per-IU day counts. Not implemented in this generator yet.
+
+    // Where the employee works: fält 245 and 246 together (S_186, S_187), and
+    // fält 060. TEXT50, escaped like every text the file carries.
+    if (emp.workplace?.address) {
+      lines.push(`        <gem:ArbetsplatsensGatuadress faltkod="245">${escapeXml(emp.workplace.address.street)}</gem:ArbetsplatsensGatuadress>`)
+      lines.push(`        <gem:ArbetsplatsensOrt faltkod="246">${escapeXml(emp.workplace.address.city)}</gem:ArbetsplatsensOrt>`)
+    }
+    if (emp.workplace?.arbetsstallenummer !== null && emp.workplace?.arbetsstallenummer !== undefined) {
+      lines.push(`        <gem:Arbetsstallenummer faltkod="060">${emp.workplace.arbetsstallenummer}</gem:Arbetsstallenummer>`)
+    }
     closeIU()
   }
 

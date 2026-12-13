@@ -58,6 +58,7 @@ function order(overrides: Partial<WebshopOrder> = {}): WebshopOrder {
     customer_city: null,
     customer_vat_number: null,
     ships_nothing: false,
+    ships_everything: false,
     payment_method: 'shopify_payments',
     payment_method_title: null,
     gateway_reference: null,

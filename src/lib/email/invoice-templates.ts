@@ -4,6 +4,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import { companyWithInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { customerGreetingName } from '@/lib/invoices/customer-greeting-name'
+import { sellerOrgNumber } from '@/lib/invoices/seller-org-number'
 import { sellerRegisteredOffice } from '@/lib/invoices/seller-registered-office'
 import {
   buildInvoicePaymentRows,
@@ -161,6 +162,16 @@ function resolveLang(customer: Customer): EmailLang {
 function isStandardInvoice(invoice: Invoice): boolean {
   const docType = (invoice as Invoice & { document_type?: InvoiceDocumentType }).document_type || 'invoice'
   return docType === 'invoice' && !invoice.credited_invoice_id
+}
+
+/**
+ * Whether this email is the plain one (company_settings.invoice_email_simple):
+ * greeting, message and sign-off like a letter a person wrote, with no
+ * heading, summary table or payment details, since the attached PDF states
+ * all of them. A standard invoice only, like the company texts.
+ */
+function isSimpleInvoiceEmail(data: InvoiceEmailData): boolean {
+  return data.company.invoice_email_simple === true && isStandardInvoice(data.invoice)
 }
 
 function getDocumentLabel(invoice: Invoice, lang: EmailLang): string {
@@ -359,13 +370,70 @@ function autogiroNotice(invoice: Invoice, lang: EmailLang, hidePayment: boolean)
   return INVOICE_AUTOGIRO_TEXT[lang]
 }
 
+// The pay-online button of both layouts.
+function payOnlineButtonHtml(url: string, color: string, label: string): string {
+  return `<a href="${escapeHtml(url)}" style="display: inline-block; background: ${color}; color: #ffffff; text-decoration: none; padding: 12px 32px; border-radius: 6px; font-size: 16px; font-weight: 600;">
+        ${label}
+      </a>`
+}
+
+// The seller's identity line at the foot of the invoice email.
+function sellerIdentityHtml(company: CompanySettings, orgNumber: string, L: (typeof LABELS)[EmailLang]): string {
+  return `${L.orgNo} ${orgNumber}${registeredOfficeHtml(company, L)}
+        ${company.vat_number ? ` | ${L.vat} ${company.vat_number}` : ''}
+        ${company.f_skatt ? ` | ${L.fSkatt}` : ''}`
+}
+
+/**
+ * The plain invoice email (isSimpleInvoiceEmail). One font, one size, one
+ * colour, left-aligned with even spacing. Arial, since every mail client has
+ * it.
+ */
+function simpleInvoiceEmailHtml(data: InvoiceEmailData): string {
+  const { invoice, customer } = data
+  const company = companyWithInvoicePaymentAccount(data.company, invoice.currency, invoice.payment_details ?? null)
+  const orgNumber = sellerOrgNumber(company, customer, invoice)
+  const lang = resolveLang(customer)
+  const L = LABELS[lang]
+  const custom = resolveCustomTexts(data, lang)
+  const copyNotice = copyNoticeFor(data, lang)
+  const payLink = autogiroNotice(invoice, lang, false) ? null : invoice.payment_link_url
+  const paragraphs = [
+    userTextToHtml(custom.greeting ?? L.greeting(customerGreetingName(customer))),
+    ...(copyNotice ? [escapeHtml(copyNotice)] : []),
+    userTextToHtml(custom.body ?? L.bodyInvoice),
+    ...(payLink
+      ? [payOnlineButtonHtml(payLink, safeBrandingColor(company.invoice_primary_color, '#111111'), L.payOnline)]
+      : []),
+    `${userTextToHtml(custom.signoff ?? L.sincerely)}<br>${escapeHtml(getCompanyDisplayName(company))}`,
+    ...(orgNumber ? [sellerIdentityHtml(company, orgNumber, L)] : []),
+  ]
+
+  return `
+<!DOCTYPE html>
+<html lang="${L.htmlLang}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${L.docInvoice} ${escapeHtml(invoice.invoice_number ?? '')}</title>
+</head>
+<body style="margin: 0; padding: 16px; font-family: Arial, Helvetica, sans-serif; font-size: 15px; line-height: 1.5; color: #222222;">
+  ${paragraphs.map((html) => `<p style="margin: 0 0 16px 0;">${html}</p>`).join('\n  ')}
+</body>
+</html>
+`
+}
+
 /**
  * Generate HTML email for sending an invoice
  */
 export function generateInvoiceEmailHtml(data: InvoiceEmailData): string {
+  if (isSimpleInvoiceEmail(data)) return simpleInvoiceEmailHtml(data)
+
   const { invoice, customer } = data
   const company = companyWithInvoicePaymentAccount(data.company, invoice.currency, invoice.payment_details ?? null)
 
+  const orgNumber = sellerOrgNumber(company, customer, invoice)
   const lang = resolveLang(customer)
   const L = LABELS[lang]
   const documentType = getDocumentLabel(invoice, lang)
@@ -459,9 +527,7 @@ export function generateInvoiceEmailHtml(data: InvoiceEmailData): string {
          for the attribute context: a URL may legally contain quotes. -->
     ${!hidePayment && !autogiro && invoice.payment_link_url ? `
     <div style="margin-bottom: 30px; text-align: center;">
-      <a href="${escapeHtml(invoice.payment_link_url)}" style="display: inline-block; background: ${primaryColor}; color: #ffffff; text-decoration: none; padding: 12px 32px; border-radius: 6px; font-size: 16px; font-weight: 600;">
-        ${L.payOnline}
-      </a>
+      ${payOnlineButtonHtml(invoice.payment_link_url, primaryColor, L.payOnline)}
     </div>
     ` : ''}
 
@@ -494,11 +560,9 @@ export function generateInvoiceEmailHtml(data: InvoiceEmailData): string {
         ${custom.signoff !== undefined ? userTextToHtml(custom.signoff) : L.sincerely}<br>
         <strong style="color: ${primaryColor};">${getCompanyDisplayName(company)}</strong>
       </p>
-      ${company.org_number ? `
+      ${orgNumber ? `
       <p style="margin: 10px 0 0 0; color: #999; font-size: 12px;">
-        ${L.orgNo} ${company.org_number}${registeredOfficeHtml(company, L)}
-        ${company.vat_number ? ` | ${L.vat} ${company.vat_number}` : ''}
-        ${company.f_skatt ? ` | ${L.fSkatt}` : ''}
+        ${sellerIdentityHtml(company, orgNumber, L)}
       </p>
       ` : ''}
     </div>
@@ -508,13 +572,45 @@ export function generateInvoiceEmailHtml(data: InvoiceEmailData): string {
 `
 }
 
+function sellerIdentityText(company: CompanySettings, orgNumber: string, L: (typeof LABELS)[EmailLang]): string {
+  let text = `${L.orgNo} ${orgNumber}`
+  const office = sellerRegisteredOffice(company)
+  if (office) text += ` | ${L.registeredOffice} ${office}`
+  if (company.vat_number) text += ` | ${L.vat} ${company.vat_number}`
+  if (company.f_skatt) text += ` | ${L.fSkatt}`
+  return text
+}
+
+// The plain text part of simpleInvoiceEmailHtml: the same paragraphs.
+function simpleInvoiceEmailText(data: InvoiceEmailData): string {
+  const { invoice, customer } = data
+  const company = companyWithInvoicePaymentAccount(data.company, invoice.currency, invoice.payment_details ?? null)
+  const orgNumber = sellerOrgNumber(company, customer, invoice)
+  const lang = resolveLang(customer)
+  const L = LABELS[lang]
+  const custom = resolveCustomTexts(data, lang)
+  const copyNotice = copyNoticeFor(data, lang)
+  const payLink = autogiroNotice(invoice, lang, false) ? null : invoice.payment_link_url
+  return [
+    custom.greeting ?? L.greeting(customerGreetingName(customer)),
+    ...(copyNotice ? [copyNotice] : []),
+    custom.body ?? L.bodyInvoice,
+    ...(payLink ? [`${L.payOnline}: ${payLink}`] : []),
+    `${custom.signoff ?? L.sincerely}\n${getCompanyDisplayName(company)}`,
+    ...(orgNumber ? [sellerIdentityText(company, orgNumber, L)] : []),
+  ].join('\n\n') + '\n'
+}
+
 /**
  * Generate plain text email for sending an invoice
  */
 export function generateInvoiceEmailText(data: InvoiceEmailData): string {
+  if (isSimpleInvoiceEmail(data)) return simpleInvoiceEmailText(data)
+
   const { invoice, customer } = data
   const company = companyWithInvoicePaymentAccount(data.company, invoice.currency, invoice.payment_details ?? null)
 
+  const orgNumber = sellerOrgNumber(company, customer, invoice)
   const lang = resolveLang(customer)
   const L = LABELS[lang]
   const documentType = getDocumentLabel(invoice, lang)
@@ -565,13 +661,8 @@ export function generateInvoiceEmailText(data: InvoiceEmailData): string {
   text += `${custom.signoff ?? L.sincerely}\n`
   text += `${getCompanyDisplayName(company)}\n`
 
-  if (company.org_number) {
-    text += `\n${L.orgNo} ${company.org_number}`
-    const office = sellerRegisteredOffice(company)
-    if (office) text += ` | ${L.registeredOffice} ${office}`
-    if (company.vat_number) text += ` | ${L.vat} ${company.vat_number}`
-    if (company.f_skatt) text += ` | ${L.fSkatt}`
-    text += `\n`
+  if (orgNumber) {
+    text += `\n${sellerIdentityText(company, orgNumber, L)}\n`
   }
 
   return text
@@ -625,6 +716,7 @@ export function generatePaymentConfirmationEmailSubject(data: InvoiceEmailData):
 
 export function generatePaymentConfirmationEmailHtml(data: InvoiceEmailData): string {
   const { invoice, customer, company } = data
+  const orgNumber = sellerOrgNumber(company, customer, invoice)
   const lang = resolveLang(customer)
   const L = LABELS[lang]
   const firstName = customerGreetingName(customer)
@@ -691,9 +783,9 @@ export function generatePaymentConfirmationEmailHtml(data: InvoiceEmailData): st
         ${L.sincerely}<br>
         <strong style="color: ${primaryColor};">${escapeHtml(getCompanyDisplayName(company))}</strong>
       </p>
-      ${company.org_number ? `
+      ${orgNumber ? `
       <p style="margin: 10px 0 0 0; color: #999; font-size: 12px;">
-        ${L.orgNo} ${escapeHtml(company.org_number)}${registeredOfficeHtml(company, L)}
+        ${L.orgNo} ${escapeHtml(orgNumber)}${registeredOfficeHtml(company, L)}
         ${company.vat_number ? ` | ${L.vat} ${escapeHtml(company.vat_number)}` : ''}
         ${company.f_skatt ? ` | ${L.fSkatt}` : ''}
       </p>
@@ -707,6 +799,7 @@ export function generatePaymentConfirmationEmailHtml(data: InvoiceEmailData): st
 
 export function generatePaymentConfirmationEmailText(data: InvoiceEmailData): string {
   const { invoice, customer, company } = data
+  const orgNumber = sellerOrgNumber(company, customer, invoice)
   const lang = resolveLang(customer)
   const L = LABELS[lang]
   const firstName = customerGreetingName(customer)
@@ -727,8 +820,8 @@ export function generatePaymentConfirmationEmailText(data: InvoiceEmailData): st
   text += `${L.sincerely}\n`
   text += `${getCompanyDisplayName(company)}\n`
 
-  if (company.org_number) {
-    text += `\n${L.orgNo} ${company.org_number}`
+  if (orgNumber) {
+    text += `\n${L.orgNo} ${orgNumber}`
     const office = sellerRegisteredOffice(company)
     if (office) text += ` | ${L.registeredOffice} ${office}`
     if (company.vat_number) text += ` | ${L.vat} ${company.vat_number}`

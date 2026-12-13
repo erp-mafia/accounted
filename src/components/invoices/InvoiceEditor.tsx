@@ -3509,6 +3509,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const booksOnIssue = resolveBooksOnIssue(watchDocumentType, {
     accountingMethod,
     deferInvoiceBooking: companySettings?.defer_invoice_booking === true,
+    vatTreatment: headerVatTreatment,
   })
   const channelContext: ChannelContext = {
     documentType: watchDocumentType,

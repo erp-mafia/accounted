@@ -59,6 +59,8 @@ import { GET as listEmployees } from '../employees/route'
 import { GET as listJournalEntries } from '../journal-entries/route'
 import { GET as listSupplierInvoices } from '../supplier-invoices/route'
 import { GET as listTransactions } from '../transactions/route'
+import { GET as listAbsenceDays } from '../salary/absence-days/route'
+import { GET as listWorkedDays } from '../salary/worked-days/route'
 
 const mockValidate = validateApiKey as ReturnType<typeof vi.fn>
 const mockServiceClient = createServiceClientNoCookies as ReturnType<typeof vi.fn>
@@ -218,6 +220,7 @@ function makeKeysetSupabase(tables: Record<string, Row[]>) {
 const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const CUSTOMER_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 const SUPPLIER_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+const EMPLOYEE_ID = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
 const FISCAL_PERIOD_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
 const USER_ID = 'user-1'
 
@@ -428,7 +431,11 @@ async function fetchPage(
     status: res.status,
     body,
     page: {
-      ids: (body.data ?? []).map((row: { id: string }) => row.id),
+      // The payroll registers name their row id in full.
+      ids: (body.data ?? []).map(
+        (row: { id?: string; salary_absence_day_id?: string; salary_worked_day_id?: string }) =>
+          row.id ?? row.salary_absence_day_id ?? row.salary_worked_day_id,
+      ),
       nextCursor: body.meta?.next_cursor,
     },
   }
@@ -737,6 +744,38 @@ function employeeRows(): Row[] {
   }))
 }
 
+function absenceDayRows(): Row[] {
+  return IDS.map((id, i) => ({
+    id,
+    company_id: COMPANY_ID,
+    employee_id: EMPLOYEE_ID,
+    // One day for all seven, so only the types tell the rows apart.
+    absence_date: BUSINESS_DATE,
+    absence_type: ['sick', 'vab', 'parental', 'pregnancy', 'care_relative', 'study', 'unpaid_leave'][i],
+    hours: 1,
+    notes: null,
+    salary_run_employee_id: null,
+    carried_to_run_id: null,
+    created_at: CREATED_AT[i],
+  }))
+}
+
+function workedDayRows(): Row[] {
+  return IDS.map((id, i) => ({
+    id,
+    company_id: COMPANY_ID,
+    employee_id: EMPLOYEE_ID,
+    work_date: `2026-07-0${i + 1}`,
+    hours: 8,
+    start_time: null,
+    end_time: null,
+    notes: null,
+    salary_run_employee_id: null,
+    carried_to_run_id: null,
+    created_at: CREATED_AT[i],
+  }))
+}
+
 const CHANGE_FEED_ENDPOINTS: Array<Pick<ListEndpointCase, 'name' | 'segment' | 'table' | 'handler' | 'rows'>> = [
   { name: 'invoices', segment: 'invoices', table: 'invoices', handler: listInvoices as ListHandler, rows: invoiceRows },
   {
@@ -749,7 +788,52 @@ const CHANGE_FEED_ENDPOINTS: Array<Pick<ListEndpointCase, 'name' | 'segment' | '
   { name: 'customers', segment: 'customers', table: 'customers', handler: listCustomers as ListHandler, rows: customerRows },
   { name: 'suppliers', segment: 'suppliers', table: 'suppliers', handler: listSuppliers as ListHandler, rows: supplierRows },
   { name: 'employees', segment: 'employees', table: 'employees', handler: listEmployees as ListHandler, rows: employeeRows },
+  {
+    name: 'salary/absence-days',
+    segment: 'salary/absence-days',
+    table: 'salary_absence_days',
+    handler: listAbsenceDays as ListHandler,
+    rows: absenceDayRows,
+  },
+  {
+    name: 'salary/worked-days',
+    segment: 'salary/worked-days',
+    table: 'salary_worked_days',
+    handler: listWorkedDays as ListHandler,
+    rows: workedDayRows,
+  },
 ]
+
+// Reading a period to the last page without updated_since is how a caller finds
+// the days that were removed, so the two registers' default order is walked too.
+describe.each(CHANGE_FEED_ENDPOINTS.filter((e) => e.segment.startsWith('salary/')))(
+  'GET /api/v1/companies/:companyId/$name default order',
+  (endpoint) => {
+    it('walks every row exactly once, oldest first, and terminates', async () => {
+      const rows = withUpdatedAt(endpoint.rows())
+      mockServiceClient.mockReturnValue(makeKeysetSupabase({ company_members: MEMBERSHIP, [endpoint.table]: rows }))
+      const seen: string[] = []
+      let cursor: string | undefined
+      let pages = 0
+
+      while (pages < 20) {
+        pages++
+        const query = cursor ? `limit=2&cursor=${encodeURIComponent(cursor)}` : 'limit=2'
+        const { status, page } = await fetchPage(endpoint as ListEndpointCase, query)
+        expect(status).toBe(200)
+        seen.push(...page.ids)
+        cursor = page.nextCursor
+        if (!cursor) break
+      }
+
+      const oldestFirst = [...rows].sort(
+        (a, b) => cmp(a.created_at, b.created_at) || cmp(a.id, b.id),
+      )
+      expect(pages).toBe(4) // 7 rows at limit=2
+      expect(seen).toEqual(oldestFirst.map((row) => row.id))
+    })
+  },
+)
 
 describe.each(CHANGE_FEED_ENDPOINTS)('GET /api/v1/companies/:companyId/$name?updated_since', (endpoint) => {
   const asCase = endpoint as ListEndpointCase

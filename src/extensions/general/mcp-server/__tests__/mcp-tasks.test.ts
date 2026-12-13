@@ -388,6 +388,20 @@ describe('MCP Tasks extension', () => {
 
   describe('tasks/cancel and tasks/update', () => {
     it('acknowledges cancellation and flips a working row', async () => {
+      // Cancel reads the task first: only one its owner still reaches is flipped.
+      mocks.taskRow = {
+        id: 'task-1',
+        company_id: '11111111-1111-4111-8111-111111111111',
+        user_id: 'user-1',
+        tool_name: 'gnubok_audit_package',
+        status: 'working',
+        status_message: null,
+        result: null,
+        error: null,
+        poll_interval_ms: 2000,
+        ttl_ms: 3600000,
+        created_at: new Date(Date.now() - 60_000).toISOString(),
+      }
       const { result } = await readBody(mcpRequest('tasks/cancel', { taskId: 'task-1' }))
       expect(result?.resultType).toBe('complete')
       expect(mocks.taskUpdates).toHaveLength(1)

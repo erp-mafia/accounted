@@ -1,4 +1,7 @@
+import { NextResponse } from 'next/server'
 import { generateSIEExport, encodeSIEToCP437 } from '@/lib/reports/sie-export'
+import { parseSIESeries, resolveSIESelection, sieExportFilename } from '@/lib/reports/sie-export-selection'
+import { parseReportDateRange } from '@/lib/reports/date-range'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
@@ -20,6 +23,24 @@ export const GET = withRouteContext(
 
     const opLog = log.child({ periodId })
 
+    const { data: period, error: periodError } = await supabase
+      .from('fiscal_periods')
+      .select('period_start, period_end')
+      .eq('id', periodId)
+      .eq('company_id', companyId)
+      .maybeSingle()
+
+    if (periodError) throw periodError
+    if (!period) {
+      return errorResponseFromCode('PERIOD_NOT_FOUND', opLog, { requestId })
+    }
+
+    const range = parseReportDateRange(searchParams, period)
+    if (!range.ok) return NextResponse.json({ error: range.error }, { status: 400 })
+    const series = parseSIESeries(searchParams.get('voucher_series'))
+    if (!series.ok) return NextResponse.json({ error: series.error }, { status: 400 })
+    const selection = resolveSIESelection(period, range.range, series.series)
+
     const { data: company } = await supabase
       .from('company_settings')
       .select('company_name, org_number')
@@ -36,13 +57,14 @@ export const GET = withRouteContext(
         company_name: company.company_name || 'Unknown',
         org_number: company.org_number,
         exclude_year_end_closing: excludeClosing,
+        selection,
       })
 
       const body = useCP437 ? Buffer.from(encodeSIEToCP437(sieContent)) : sieContent
       const contentType = useCP437 ? 'application/octet-stream' : 'text/plain; charset=utf-8'
 
       return fileResponse(body, {
-        filename: `export_${periodId}.se`,
+        filename: sieExportFilename({ fiscal_period_id: periodId, selection }),
         contentType,
         headers: { 'X-Request-Id': requestId },
       })

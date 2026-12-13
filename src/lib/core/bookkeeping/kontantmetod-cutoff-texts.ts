@@ -4,6 +4,16 @@
  * purpose: this module must stay safe for a client bundle.
  */
 
+/** At most this many invoices are named in one message. */
+const REFERENCES_NAMED = 10
+
+/** 'L-1, L-2 och 3 till': how the cut-off's texts name invoices. */
+export function namedReferences(references: readonly string[]): string {
+  const shown = references.slice(0, REFERENCES_NAMED).join(', ')
+  const rest = references.length - REFERENCES_NAMED
+  return rest > 0 ? `${shown} och ${rest} till` : shown
+}
+
 /**
  * The warning for a company with a year end closed by a legacy cut-off
  * (aggregate verifikat with a vändning on day one, self-hosted only; code

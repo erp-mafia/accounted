@@ -22,7 +22,7 @@ async function seedSupplierInvoice(): Promise<{
        (id, user_id, company_id, supplier_id, arrival_number,
         supplier_invoice_number, invoice_date, due_date,
         subtotal, vat_amount, total)
-     VALUES ($1, $2, $3, $4, floor(random() * 1000000)::int,
+     VALUES ($1, $2, $3, $4, floor(random() * 2000000000)::int,
              $5, '2026-08-01', '2026-08-31', 1000, 250, 1250)`,
     [invoiceId, userId, companyId, supplierId, `VAT-${invoiceId.slice(0, 8)}`],
   )

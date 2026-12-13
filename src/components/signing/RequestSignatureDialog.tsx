@@ -73,7 +73,7 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
   const [error, setError] = useState<unknown>(null)
   const [showErrors, setShowErrors] = useState(false)
   const [created, setCreated] = useState<CreatedSigningRequest | null>(null)
-  // Stopped at the signings the month includes: the service to ask for more of.
+  // Stopped at the signings that are included: the service to open or ask for more of.
   const [charge, setCharge] = useState<{ included: number; unitPriceOre: number; waiting: number } | null>(null)
 
   // The company's members for the picker; without them the dialog takes typed people only.
@@ -152,7 +152,11 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
     } catch (err) {
       if (signingErrorCode(err) === 'USAGE_LIMIT_REACHED') {
         const details = (signingErrorBody(err) as { error?: { details?: { included?: number; unit_price_ore?: number; waiting?: number } } } | null)?.error?.details
-        setCharge({ included: details?.included ?? 0, unitPriceOre: details?.unit_price_ore ?? 0, waiting: details?.waiting ?? 0 })
+        setCharge({
+          included: details?.included ?? 0,
+          unitPriceOre: details?.unit_price_ore ?? 0,
+          waiting: details?.waiting ?? 0,
+        })
       } else {
         setError(signingErrorBody(err) ?? err)
       }
@@ -352,6 +356,8 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
             onOpenChange={(next) => {
               if (!next) setCharge(null)
             }}
+            // Once the charge is open, the request that was stopped is sent from here.
+            onContinue={() => void submit()}
           />
         )}
       </DialogContent>

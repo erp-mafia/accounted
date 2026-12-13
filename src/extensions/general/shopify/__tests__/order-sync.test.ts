@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 const listOrdersPage = vi.fn()
@@ -210,6 +210,10 @@ beforeEach(() => {
   listOrderTransactions.mockResolvedValue(new Map())
   vi.mocked(upsertWebshopOrders).mockResolvedValue({ ...emptyUpsertResult })
   syncShopifyPayouts.mockResolvedValue({ stored: 0, skipped: 0, scopeMissing: false })
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 describe('frozen external_id formats', () => {
@@ -494,6 +498,7 @@ describe('mapOrderToWebshopRow', () => {
         customer_orgnr: null,
         customer_country: 'SE',
         ships_nothing: false,
+        ships_everything: true,
         payment_method: 'Klarna',
         payment_method_title: 'Klarna',
         gateway_reference: null,
@@ -643,6 +648,36 @@ describe('mapOrderToWebshopRow', () => {
     }
   })
 
+  it('marks an order whose every line ships, and its refunds, as ships_everything, whatever the shipping lines cost', () => {
+    const order = makeOrder({
+      lineItems: conn([lineItem('Bok', 1, '1000.00'), lineItem('Affisch', 2, '200.00')]),
+      shippingLines: conn([shippingLine('Frakt', '50.00')]),
+    })
+    expect(mapOrderToWebshopRow(connection, 's', order)[0]).toMatchObject({ ships_nothing: false, ships_everything: true })
+    expect(mapRefundToWebshopRow(connection, 's', order, makeRefund())[0]).toMatchObject({ ships_nothing: false, ships_everything: true })
+  })
+
+  it('marks neither for an order that holds both, an unknown line, a truncated page or no lines', () => {
+    const { requiresShipping: _flag, ...unflagged } = lineItem('Bok', 1, '1250.00')
+    for (const lineItems of [
+      conn([lineItem('Bok', 1, '1150.00'), digitalLine('Kurs', '100.00')]),
+      conn([unflagged]),
+      conn([lineItem('Bok', 1, '1150.00'), unflagged]),
+      conn([lineItem('Bok', 1, '1250.00')], true),
+      conn<ShopifyLineItem>([]),
+    ]) {
+      const order = makeOrder({ lineItems })
+      for (const [row] of [mapOrderToWebshopRow(connection, 's', order), mapRefundToWebshopRow(connection, 's', order, makeRefund())]) {
+        expect([row.ships_nothing, row.ships_everything]).toEqual([false, false])
+      }
+    }
+  })
+
+  it('never marks an order with nothing to ship as ships_everything', () => {
+    const digital = makeOrder({ lineItems: conn([digitalLine('E-bok', '1250.00')]) })
+    expect(mapOrderToWebshopRow(connection, 's', digital)[0]).toMatchObject({ ships_nothing: true, ships_everything: false })
+  })
+
   it('keeps the country null when the store withholds the billing address of a digital order', () => {
     const lines = conn([digitalLine('E-bok', '1250.00', [taxLine(25, '250.00')])])
     const [withheld] = mapOrderToWebshopRow(
@@ -765,6 +800,7 @@ describe('mapRefundToWebshopRow', () => {
         customer_orgnr: null,
         customer_country: 'SE',
         ships_nothing: false,
+        ships_everything: true,
         payment_method: 'Klarna',
         payment_method_title: 'Klarna',
         gateway_reference: null,
@@ -1316,9 +1352,11 @@ describe('syncShopifyOrders', () => {
 
   it('stops between pages on deadline with the processed pages cursored', async () => {
     const { client, updates } = makeSupabaseMock()
-    const deadlineMs = Date.now() + 150
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const deadlineMs = Date.now() + 60_000
+    // Reading the first page takes the run past its deadline.
     listOrdersPage.mockImplementationOnce(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 200))
+      vi.setSystemTime(deadlineMs + 1)
       return page([makeOrder()], true, 'cursor-1')
     })
 

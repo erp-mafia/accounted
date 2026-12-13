@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { getPool } from '@/tests/pg/setup'
 
 /**
- * pg-real coverage for 20261207234000_change_feed_updated_at_indexes.sql.
+ * pg-real coverage for 20261207234000_change_feed_updated_at_indexes.sql and
+ * 20261211010843_payroll_days_change_feed_indexes.sql.
  *
- * ?updated_since on the v1 invoice, supplier invoice, customer, supplier and
- * employee lists reads one company's rows with updated_at at or after the
+ * ?updated_since on the v1 invoice, supplier invoice, customer, supplier,
+ * employee, absence day and worked day lists reads one company's rows with updated_at at or after the
  * watermark, ordered (updated_at, id). What makes each page one range scan is
  * a catalog property: a plain btree keyed (company_id, updated_at, id) on each
  * table. That is what this asserts, so a later index cleanup cannot drop or
@@ -23,6 +24,8 @@ const EXPECTED: Array<{ table: string; index: string }> = [
   { table: 'customers', index: 'idx_customers_company_updated_at' },
   { table: 'suppliers', index: 'idx_suppliers_company_updated_at' },
   { table: 'employees', index: 'idx_employees_company_updated_at' },
+  { table: 'salary_absence_days', index: 'idx_salary_absence_days_company_updated_at' },
+  { table: 'salary_worked_days', index: 'idx_salary_worked_days_company_updated_at' },
 ]
 
 type IndexRow = {

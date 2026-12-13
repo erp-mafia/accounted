@@ -23,7 +23,7 @@ import {
   saveNeDeclarationInputs,
 } from '../enskild-firma/declaration-inputs'
 
-const RUTOR = { R12: 300_000, R13: 0, R14: 0, R29: 300_000, R30: 0, R31: 0, R32: 20_000, R33: 320_000, R34: 50_000, R35: 270_000, R36: 30_000, R37: 0, R38: 0, R39: 0, R40: 55_000, R41: 60_000, R42: 235_000, R43: 58_750 }
+const RUTOR = { R12: 300_000, R13: 0, R14: 0, R29: 300_000, R30: 0, R31: 0, R32: 20_000, R33: 320_000, R34: 50_000, R35: 270_000, R36: 30_000, R37: 0, R38: 0, R39: 0, R40: 55_000, R41: 60_000, R42: 235_000, R43: 58_750, R47: 176_250, R48: 0 }
 
 function preview(over: Partial<EfDeclarationPreview> = {}): EfDeclarationPreview {
   return {
@@ -135,5 +135,21 @@ describe('loadNeDeclarationInputs', () => {
     await expect(
       saveNeDeclarationInputs(supabase as never, 'company-1', 'period-1', 'user-1', {}),
     ).rejects.toBeInstanceOf(EfDeclarationNotApplicableError)
+  })
+})
+
+describe('NeDeclarationInputsSchema: confirmed sida 2 figures', () => {
+  it('takes whole kronor by sida 2 ruta after R29, and refuses another ruta', () => {
+    expect(NeDeclarationInputsSchema.safeParse({ confirmedSida2: { R43: 25_000, R41: -100 } }).success).toBe(true)
+    expect(NeDeclarationInputsSchema.safeParse({ confirmedSida2: { R33: 1 } }).success).toBe(false)
+    expect(NeDeclarationInputsSchema.safeParse({ confirmedSida2: { R43: 10.5 } }).success).toBe(false)
+  })
+})
+
+describe('NeDeclarationInputsSchema: sida 1 answers', () => {
+  it('takes a short business description and the two yes/no answers, and refuses what 7020 cannot hold', () => {
+    expect(NeDeclarationInputsSchema.safeParse({ verksamhetensArt: 'Datakonsult', vanligtArsbokslut: true, uppdragstagare: false }).success).toBe(true)
+    expect(NeDeclarationInputsSchema.safeParse({ verksamhetensArt: 'x'.repeat(81) }).success).toBe(false)
+    expect(NeDeclarationInputsSchema.safeParse({ verksamhetensArt: '<b>' }).success).toBe(false)
   })
 })

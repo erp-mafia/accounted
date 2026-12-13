@@ -92,7 +92,7 @@ import { commitPendingOperation } from '../commit'
 import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
 import { createJournalEntry, findFiscalPeriod, reverseEntry } from '@/lib/bookkeeping/engine'
 import { correctEntry } from '@/lib/core/bookkeeping/storno-service'
-import { TargetPeriodClosedError } from '@/lib/bookkeeping/errors'
+import { K3TransitionCorrectionOwnFlowError, TargetPeriodClosedError } from '@/lib/bookkeeping/errors'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 
 function makePendingOp(overrides: Partial<PendingOperation>): PendingOperation {
@@ -1810,6 +1810,38 @@ describe('commitPendingOperation: correct_entry', () => {
     expect(result.status).toBe('failed')
     expect(result.operation_status).toBe('rejected')
     expect(result.error).toMatch(/closed/)
+  })
+
+  // The K3 transition's verifikat in its open year, staged before the
+  // refusal or its year reopened since: correctEntry refuses it before
+  // anything is written (own-correction-flow.ts), and the approval answers
+  // it as the typed refusal it is (a 400 with its sentence, as every typed
+  // bookkeeping refusal here), not a 500 executor failure.
+  it("rejects the operation as a typed refusal when correctEntry refuses the K3 transition's verifikat", async () => {
+    vi.mocked(correctEntry).mockRejectedValueOnce(new K3TransitionCorrectionOwnFlowError('je-original'))
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: { id: 'je-original', status: 'posted', entry_date: '2026-01-01', source_type: 'system' }, error: null }) // pre-flight
+    enqueue({ data: null, error: null }) // dispatcher's reject update
+
+    const op = makePendingOp({
+      operation_type: 'correct_entry',
+      params: {
+        entry_id: 'je-original',
+        lines: [
+          { account_number: '2091', debit_amount: 20000, credit_amount: 0 },
+          { account_number: '2240', debit_amount: 0, credit_amount: 20000 },
+        ],
+      },
+    })
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result.status).toBe('failed')
+    expect(result.operation_status).toBe('rejected')
+    expect(result.http_status).toBe(400)
+    expect(result.error).toMatch(/transition to K3: reverse it/)
+    expect(mockCorrectedBankLink).not.toHaveBeenCalled()
   })
 
   it('returns 400 when required fields are missing', async () => {

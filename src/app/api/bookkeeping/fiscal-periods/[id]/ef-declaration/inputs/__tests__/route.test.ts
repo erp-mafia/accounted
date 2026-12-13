@@ -153,4 +153,17 @@ describe('PUT /api/bookkeeping/fiscal-periods/[id]/ef-declaration/inputs', () =>
     expect((await res.json()).data.source).toBe('saved')
     expect(saveNeDeclarationInputs).toHaveBeenCalledWith(expect.anything(), 'company-1', 'period-1', 'user-1', inputs)
   })
+
+  it('saves the 0 % category for an owner born 1937 or earlier, and inputs with no category', async () => {
+    const { enqueue } = signedIn()
+    enqueue({ data: { id: 'period-1' } })
+    enqueue({ data: { id: 'period-1' } })
+    vi.mocked(saveNeDeclarationInputs).mockImplementation(async (_s, _c, _p, _u, inputs) => ({ inputs, source: 'saved' }))
+
+    expect((await PUT(put({ category: 'none' }), mkParams())).status).toBe(200)
+    expect(saveNeDeclarationInputs).toHaveBeenLastCalledWith(expect.anything(), 'company-1', 'period-1', 'user-1', { category: 'none' })
+
+    expect((await PUT(put({ kapitalunderlag: 1_000 }), mkParams())).status).toBe(200)
+    expect(saveNeDeclarationInputs).toHaveBeenLastCalledWith(expect.anything(), 'company-1', 'period-1', 'user-1', { kapitalunderlag: 1_000 })
+  })
 })

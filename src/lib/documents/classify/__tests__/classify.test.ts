@@ -346,13 +346,13 @@ describe('normaliseClassification', () => {
   const valid = answer().value
 
   it('leaves a valid answer exactly as it is', () => {
-    expect(normaliseClassification(valid)).toEqual({ value: valid, raw: {} })
+    expect(normaliseClassification(valid)).toEqual({ value: valid, replacedChars: {} })
   })
 
   it('maps an off-list type to other with the label kept, and an off-list relevance to ask', () => {
     expect(normaliseClassification({ ...valid, doc_type: 'payment_notice', suggested_type: null, relevance: 'unsure' })).toEqual({
       value: { ...valid, doc_type: 'other', suggested_type: 'payment_notice', relevance: 'ask' },
-      raw: { doc_type: 'payment_notice', relevance: 'unsure' },
+      replacedChars: { doc_type: 14, relevance: 6 },
     })
     // The model's own label wins over the off-list type when it gave one.
     expect(normaliseClassification({ ...valid, doc_type: 'loan_notice', suggested_type: 'Låneavi' }).value).toMatchObject({ doc_type: 'other', suggested_type: 'Låneavi' })
@@ -361,14 +361,14 @@ describe('normaliseClassification', () => {
   it('reads a label that differs only in case or space as the listed value, without calling it a miss', () => {
     expect(normaliseClassification({ ...valid, doc_type: ' Supplier_Invoice ', relevance: 'RELEVANT' })).toEqual({
       value: { ...valid, doc_type: 'supplier_invoice', relevance: 'relevant' },
-      raw: {},
+      replacedChars: {},
     })
   })
 
   it('invents nothing for a missing field or an answer that is not an object', () => {
     const missing = { confidence: 0.5, summary: 'x' }
-    expect(normaliseClassification(missing)).toEqual({ value: missing, raw: {} })
-    expect(normaliseClassification(null)).toEqual({ value: null, raw: {} })
-    expect(normaliseClassification('other')).toEqual({ value: 'other', raw: {} })
+    expect(normaliseClassification(missing)).toEqual({ value: missing, replacedChars: {} })
+    expect(normaliseClassification(null)).toEqual({ value: null, replacedChars: {} })
+    expect(normaliseClassification('other')).toEqual({ value: 'other', replacedChars: {} })
   })
 })

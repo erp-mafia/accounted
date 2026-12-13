@@ -111,7 +111,7 @@ export function v1OperationHandler(op: AnyOperation) {
     example: op.docs.example,
     scope: op.scope,
     risk: op.risk,
-    idempotent: !isWrite || (http.requireIdempotencyKey ?? true),
+    idempotent: !isWrite || (http.requireIdempotencyKey ?? true) || http.idempotentWithoutKey === true,
     reversible: op.reversible,
     dryRunSupported: isWrite,
     stageSupported: stageBinding !== undefined,

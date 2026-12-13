@@ -172,7 +172,7 @@ async function seedWorld(): Promise<World> {
 const INSERT_INVOICE = `INSERT INTO public.supplier_invoices
    (id, user_id, company_id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date,
     subtotal, vat_amount, total, remaining_amount, currency, total_sek, exchange_rate, default_dimensions)
- VALUES ($1, $2, $3, $4, floor(random() * 1000000)::int, $5, '2026-10-01', '2099-12-31', $6, $7, $8, $8, 'SEK', NULL, NULL, $9::jsonb)`
+ VALUES ($1, $2, $3, $4, floor(random() * 2000000000)::int, $5, '2026-10-01', '2099-12-31', $6, $7, $8, $8, 'SEK', NULL, NULL, $9::jsonb)`
 
 const INSERT_ITEM = `INSERT INTO public.supplier_invoice_items
    (supplier_invoice_id, description, quantity, unit_price, line_total, account_number, vat_rate, vat_amount, dimensions)

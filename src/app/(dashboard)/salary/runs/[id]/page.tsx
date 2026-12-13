@@ -37,6 +37,7 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 import { downloadFile, saveBlobToDisk } from '@/lib/browser/download-file'
 import { failureDescription } from '@/lib/browser/action-failure'
 import { AGIPanel } from '@/components/salary/AGIPanel'
+import { AgiWorkplaceNotice } from '@/components/salary/AgiWorkplaceNotice'
 import { PaymentFilePanel } from '@/components/salary/PaymentFilePanel'
 import {
   SalaryBankPaymentDialog,
@@ -70,6 +71,8 @@ import {
   formatAgiPeriodDashed,
 } from '@/lib/salary/agi/reporting-period'
 import { runCalculationState } from '@/lib/salary/calculation-state'
+import { calculationWarningsIn } from '@/lib/salary/calculation-warnings'
+import { calculationWarningsDescription } from '@/components/salary/calculation-warnings-description'
 import { parseAmountInput, roundOre } from '@/lib/money'
 import { fetchActiveSendingProviders } from '@/lib/digital-mailboxes/sending-status'
 import {
@@ -152,7 +155,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   // (Billo, Kivra) the company sends through, read once. A failed read
   // leaves the email link alone, as before the mailboxes.
   const [payslipChannels, setPayslipChannels] = useState<PayslipSendChannel[]>(['email'])
-  // A mailbox send stopped at what the month includes: the service to ask for more of.
+  // A mailbox send stopped at what the month includes: the service to open or ask for more of.
   const [payslipCharge, setPayslipCharge] = useState<{ channel: Exclude<PayslipSendChannel, 'email'>; included: number; unitPriceOre: number } | null>(null)
   useEffect(() => {
     let cancelled = false
@@ -718,13 +721,11 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
       if (res.ok) {
         const payload = await res.json().catch(() => ({}))
         await loadRun()
-        const warnings = (payload.warnings as string[] | undefined) ?? []
+        const warnings = calculationWarningsIn(payload, errorLocale)
         if (warnings.length === 0) {
           toast({ title: t('toast_calculation_done') })
         } else {
-          for (const warning of warnings) {
-            toast({ title: t('toast_calculation_warning'), description: warning })
-          }
+          toast({ title: t('toast_calculation_warning'), description: calculationWarningsDescription(warnings) })
         }
       } else {
         const result = await res.json().catch(() => ({}))
@@ -788,7 +789,11 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         const result = await res.json().catch(() => ({}))
         const refused = (result as { error?: { code?: string; details?: { included?: number; unit_price_ore?: number } } }).error
         if (refused?.code === 'USAGE_LIMIT_REACHED' && channel !== 'email') {
-          setPayslipCharge({ channel, included: refused.details?.included ?? 0, unitPriceOre: refused.details?.unit_price_ore ?? 0 })
+          setPayslipCharge({
+            channel,
+            included: refused.details?.included ?? 0,
+            unitPriceOre: refused.details?.unit_price_ore ?? 0,
+          })
           return
         }
         toast({
@@ -1072,14 +1077,14 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
       const calculated = await post('calculate')
       if (await stoppedAt(calculated)) return
       const payload = await calculated.json().catch(() => ({}))
-      const warnings = (payload.warnings as string[] | undefined) ?? []
+      const warnings = calculationWarningsIn(payload, errorLocale)
       if (await stoppedAt(await post('review'))) return
       toast({
         title: t('toast_payday_moved', { date: formatDate(date) }),
         description: t('toast_payday_moved_hint'),
       })
-      for (const warning of warnings) {
-        toast({ title: t('toast_calculation_warning'), description: warning })
+      if (warnings.length > 0) {
+        toast({ title: t('toast_calculation_warning'), description: calculationWarningsDescription(warnings) })
       }
     } catch (err) {
       toast({
@@ -1316,6 +1321,8 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
           lives in the header's ⋯ menu. The anchor of the header's "Lämna in
           AGI"; scroll-mt clears the sticky top bar. */}
       <div id={AGI_SECTION_ID} className="scroll-mt-24">
+        {/* Who the individuppgifter leave arbetsplatsens adress out for (fält 245, 246): a warning only. */}
+        <AgiWorkplaceNotice employeeIds={employees.map((sre) => sre.employee_id)} />
         <AGIPanel
           salaryRunId={id}
           arbetsgivare={run.arbetsgivare ?? ''}
@@ -1528,6 +1535,8 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
           onOpenChange={(open) => {
             if (!open) setPayslipCharge(null)
           }}
+          // Once the charge is open, the payslips that were stopped go out from here.
+          onContinue={() => void handleSendPayslips(payslipCharge.channel)}
         />
       )}
 

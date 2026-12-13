@@ -6,17 +6,20 @@
  * personal BankID session stops mattering for them. Core surfaces that would
  * otherwise nag about that session (Hem, the reconnect notice, onboarding)
  * ask here. `lib/` cannot import from `@/extensions/` (CI guard), so the
- * answer comes through the registry-resolved `services` channel, the same
- * seam as ./extension-actions.ts. With the extension absent or not wired,
- * both answers are "no": exactly today's BankID-only behaviour.
+ * answer comes through the extension's page services
+ * (lib/extensions/_generated/page-services.ts). Not through the extension
+ * registry: Hem asks on every load, and a registry read waits for lib/init
+ * and every enabled extension, which added more than half to the first byte
+ * of the first Hem load in each server process. With the extension absent or
+ * not wired, both answers are "no": exactly today's BankID-only behaviour.
  */
-import { extensionRegistry } from '@/lib/extensions/registry'
+import { PAGE_SERVICES } from '@/lib/extensions/_generated/page-services'
 import { createLogger } from '@/lib/logger'
 import type { OmbudAppointment } from './ombud-appointment'
 
 const log = createLogger('skatteverket-ombud-access')
 
-/** What a fully wired skatteverket extension exposes on `services` for this. */
+/** What the skatteverket extension's page services answer (extensions/general/skatteverket/page-services.ts). */
 export interface SkatteverketOmbudServices {
   /** System auth is on in this deployment: companies can appoint Accounted and reads use it. */
   isOmbudEnabled: () => Promise<boolean>
@@ -26,13 +29,13 @@ export interface SkatteverketOmbudServices {
   getOmbudAppointment: (companyId: string) => Promise<OmbudAppointment>
 }
 
-async function services(): Promise<Partial<SkatteverketOmbudServices> | undefined> {
-  return (await extensionRegistry.get('skatteverket'))?.services as Partial<SkatteverketOmbudServices> | undefined
+function services(): Partial<SkatteverketOmbudServices> | undefined {
+  return PAGE_SERVICES.skatteverket as Partial<SkatteverketOmbudServices> | undefined
 }
 
 /** True when companies should be offered "Utse Accounted som ombud" instead of a BankID login. */
 export async function isSkatteverketOmbudEnabled(): Promise<boolean> {
-  const check = (await services())?.isOmbudEnabled
+  const check = services()?.isOmbudEnabled
   if (!check) return false
   try {
     return await check()
@@ -47,7 +50,7 @@ export async function isSkatteverketOmbudEnabled(): Promise<boolean> {
  * prompts behave as they did before ombud existed.
  */
 export async function hasSkatteverketOmbudReadAccess(companyId: string): Promise<boolean> {
-  const check = (await services())?.hasOmbudReadAccess
+  const check = services()?.hasOmbudReadAccess
   if (!check) return false
   try {
     return await check(companyId)
@@ -67,7 +70,7 @@ export async function hasSkatteverketOmbudReadAccess(companyId: string): Promise
  * as not appointed, the state those surfaces showed before.
  */
 export async function getSkatteverketOmbudAppointment(companyId: string): Promise<OmbudAppointment> {
-  const check = (await services())?.getOmbudAppointment
+  const check = services()?.getOmbudAppointment
   if (!check) return { state: 'none', predatesOptIn: false }
   try {
     return await check(companyId)

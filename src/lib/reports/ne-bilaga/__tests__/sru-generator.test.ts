@@ -96,7 +96,9 @@ describe('NE-bilaga SRU generator', () => {
       const { blanketterSru } = generateNESRUSubmission(makeDeclaration())
       expect(blanketterSru).toMatch(/#BLANKETT NE-2024P4/)
       expect(blanketterSru).toMatch(/#IDENTITET 199001019802 \d{8} \d{6}/)
-      expect(blanketterSru).toContain('#NAMN Östgöta Träförädling')
+      // #NAMN is the declarant's own name and optional; the firm's name is not it.
+      expect(blanketterSru).not.toContain('#NAMN')
+      expect(blanketterSru).not.toContain('Östgöta Träförädling')
       expect(blanketterSru).toContain('#BLANKETTSLUT')
       expect(blanketterSru).toContain('#FIL_SLUT')
     })
@@ -310,5 +312,55 @@ describe('NE-bilaga SRU: balansräkning and R12', () => {
   it('files a loss on R12 with its sign and leaves R12 out at zero', () => {
     expect(generateNESRUSubmission(makeDeclaration({ rutor: { R1: 0, R4: 0, R11: -5_000 } })).blanketterSru).toContain('#UPPGIFT 7600 -5000')
     expect(generateNESRUSubmission(makeDeclaration({ rutor: { R1: 0, R4: 0, R5: 0, R6: 0, R8: 0, R10: 0, R11: 0 } })).blanketterSru).not.toContain('#UPPGIFT 7600')
+  })
+})
+
+describe('NE sida 2 after R29: only the figures the owner confirmed', () => {
+  it('writes them after R14 in the form order, each with its fält code, and leaves 0 out', () => {
+    const declaration: NEDeclaration = {
+      ...makeDeclaration({ sida2: { R13: 500 } }),
+      sida2Confirmed: [
+        { ruta: 'R43', amount: 25_000 },
+        { ruta: 'R34', amount: 20_000 },
+        { ruta: 'R30', amount: 0 },
+      ],
+    }
+    const { blanketterSru } = generateNESRUSubmission(declaration)
+    const lines = blanketterSru.split(/\r?\n/)
+    const r13At = lines.findIndex((line) => line.startsWith('#UPPGIFT 7601 '))
+    expect(lines.slice(r13At + 1, r13At + 3)).toEqual(['#UPPGIFT 7709 20000', '#UPPGIFT 7714 25000'])
+    expect(blanketterSru).not.toContain('#UPPGIFT 7708')
+    expect(validateNeBlanketterSru(blanketterSru).isValid).toBe(true)
+  })
+
+  it('writes nothing after R14 without confirmations', () => {
+    const { blanketterSru } = generateNESRUSubmission(makeDeclaration())
+    for (const code of ['7708', '7607', '7608', '7709', '7710', '7609', '7711', '7712', '7610', '7713', '7714']) {
+      expect(blanketterSru).not.toContain(`#UPPGIFT ${code} `)
+    }
+  })
+})
+
+describe('NE sida 1 uppgifter: only as the owner answered them', () => {
+  it('writes verksamhetens art, passiv, vanligt årsbokslut and the uppdragstagare answer', () => {
+    const declaration: NEDeclaration = {
+      ...makeDeclaration(),
+      sida1: { verksamhetensArt: 'Datakonsult', passiv: true, vanligtArsbokslut: true, uppdragstagare: true },
+    }
+    const { blanketterSru } = generateNESRUSubmission(declaration)
+    expect(blanketterSru).toContain('#UPPGIFT 7020 Datakonsult')
+    expect(blanketterSru).toContain('#UPPGIFT 7021 X')
+    expect(blanketterSru).toContain('#UPPGIFT 7023 X')
+    expect(blanketterSru).toContain('#UPPGIFT 8046 X')
+    expect(blanketterSru).not.toContain('#UPPGIFT 8047')
+    expect(validateNeBlanketterSru(blanketterSru).isValid).toBe(true)
+  })
+
+  it('writes nej for no uppdragstagare, nothing for förenklat, and nothing unanswered', () => {
+    const answered = generateNESRUSubmission({ ...makeDeclaration(), sida1: { passiv: false, vanligtArsbokslut: false, uppdragstagare: false } })
+    expect(answered.blanketterSru).toContain('#UPPGIFT 8047 X')
+    expect(answered.blanketterSru).not.toMatch(/#UPPGIFT (7020|7021|7023|8046) /)
+    const unanswered = generateNESRUSubmission({ ...makeDeclaration(), sida1: { passiv: false } })
+    expect(unanswered.blanketterSru).not.toMatch(/#UPPGIFT (7020|7021|7023|8046|8047) /)
   })
 })

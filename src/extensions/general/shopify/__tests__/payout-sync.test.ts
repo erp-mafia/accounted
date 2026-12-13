@@ -1,9 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { listPayoutsPage, storeWebshopPayouts } = vi.hoisted(() => ({ listPayoutsPage: vi.fn(), storeWebshopPayouts: vi.fn() }))
+const { listPayoutsPage, storeWebshopPayouts, withdrawWebshopPayouts } = vi.hoisted(() => ({
+  listPayoutsPage: vi.fn(),
+  storeWebshopPayouts: vi.fn(),
+  withdrawWebshopPayouts: vi.fn(),
+}))
 vi.mock('../lib/api-client', () => ({ listPayoutsPage: (...args: unknown[]) => listPayoutsPage(...args) }))
-vi.mock('@/lib/webshop-orders/payout-store', () => ({ storeWebshopPayouts: (...args: unknown[]) => storeWebshopPayouts(...args) }))
+vi.mock('@/lib/webshop-orders/payout-store', () => ({
+  storeWebshopPayouts: (...args: unknown[]) => storeWebshopPayouts(...args),
+  withdrawWebshopPayouts: (...args: unknown[]) => withdrawWebshopPayouts(...args),
+}))
 
+import { pairRowsWithPayouts } from '@/lib/webshop-orders/payout-proposals'
 import { planPayoutVoucher } from '@/lib/webshop-orders/payouts'
 import { shopifyPayoutExternalId, shopifyPayoutRecord, syncShopifyPayouts } from '../lib/payout-sync'
 import type { ShopifyPayout } from '../types'
@@ -89,10 +97,18 @@ describe('shopifyPayoutRecord', () => {
     expect(planPayoutVoucher({ payout: adjusted.record, clearingAccount: '1686', vatRegistered: true })).toEqual({ ok: false, reason: 'adjustment' })
   })
 
-  it('leaves out a payout that is not a paid deposit, and one whose summary does not add up', () => {
-    expect(shopifyPayoutRecord('s', payout({ status: 'SCHEDULED' }))).toEqual({ ok: false, reason: 'not_paid' })
+  it('reads a scheduled payout before the money lands, so the bank row finds it the same morning', () => {
+    const outcome = shopifyPayoutRecord('s', payout({ status: 'SCHEDULED', issuedAt: '2026-12-10T00:00:00Z' }))
+    if (!outcome.ok) throw new Error(outcome.reason)
+    const row = { id: 'row-1', date: '2026-12-10', amount: 845.5, currency: 'SEK' }
+    expect(pairRowsWithPayouts([row], [{ id: 'payout-1', ...outcome.record }]).get('row-1')?.id).toBe('payout-1')
+  })
+
+  it('leaves out a payout that never reaches the bank, and one whose summary does not add up', () => {
     expect(shopifyPayoutRecord('s', payout({ status: 'FAILED' }))).toEqual({ ok: false, reason: 'not_paid' })
+    expect(shopifyPayoutRecord('s', payout({ status: 'CANCELED' }))).toEqual({ ok: false, reason: 'not_paid' })
     expect(shopifyPayoutRecord('s', payout({ transactionType: 'WITHDRAWAL' }))).toEqual({ ok: false, reason: 'not_paid' })
+    expect(shopifyPayoutRecord('s', payout({ net: { amount: '0.00', currencyCode: 'SEK' } }))).toEqual({ ok: false, reason: 'not_paid' })
     expect(shopifyPayoutRecord('s', payout({ status: 'IN_TRANSIT' })).ok).toBe(true)
     expect(shopifyPayoutRecord('s', payout({ net: { amount: '850.00', currencyCode: 'SEK' } }))).toEqual({ ok: false, reason: 'unreadable' })
     expect(shopifyPayoutRecord('s', payout({}, { chargesGross: money('abc') }))).toEqual({ ok: false, reason: 'unreadable' })
@@ -105,15 +121,30 @@ describe('syncShopifyPayouts', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     storeWebshopPayouts.mockResolvedValue(undefined)
+    withdrawWebshopPayouts.mockResolvedValue(undefined)
   })
 
-  it('reads the last weeks\' payouts and stores the paid deposits', async () => {
-    listPayoutsPage.mockResolvedValueOnce({ kind: 'page', payouts: [payout(), payout({ legacyResourceId: '2', status: 'SCHEDULED' })], hasNextPage: false, endCursor: null })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('reads the last weeks\' payouts, stores the deposits and takes back one that failed', async () => {
+    listPayoutsPage.mockResolvedValueOnce({
+      kind: 'page',
+      payouts: [payout({ legacyResourceId: '3', status: 'SCHEDULED' }), payout(), payout({ legacyResourceId: '2', status: 'FAILED' }), payout({ legacyResourceId: '1', status: 'SOMETHING_NEW' })],
+      hasNextPage: false,
+      endCursor: null,
+    })
     const summary = await syncShopifyPayouts({} as never, {} as never, args, log)
-    expect(summary).toEqual({ stored: 1, skipped: 1, scopeMissing: false })
+    expect(summary).toEqual({ stored: 2, skipped: 2, scopeMissing: false })
+    expect(withdrawWebshopPayouts).toHaveBeenCalledWith({}, 'company-1', [shopifyPayoutExternalId('butik.myshopify.com', '2'), shopifyPayoutExternalId('butik.myshopify.com', '1')])
     expect(listPayoutsPage).toHaveBeenCalledWith({}, { issuedOnOrAfter: '2026-10-24', after: null })
     const [, companyId, userId, records] = storeWebshopPayouts.mock.calls[0] as [unknown, string, string, Array<{ external_id: string }>]
-    expect([companyId, userId, records.map((r) => r.external_id)]).toEqual(['company-1', 'user-1', [shopifyPayoutExternalId('butik.myshopify.com', '168750317903')]])
+    expect([companyId, userId, records.map((r) => r.external_id)]).toEqual([
+      'company-1',
+      'user-1',
+      [shopifyPayoutExternalId('butik.myshopify.com', '3'), shopifyPayoutExternalId('butik.myshopify.com', '168750317903')],
+    ])
   })
 
   it('stops at the first payout older than the lookback, even when the store ignored the date filter', async () => {
@@ -147,11 +178,13 @@ describe('syncShopifyPayouts', () => {
   })
 
   it('stores nothing when the deadline passes while it reads: the next run reads the payouts again', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const deadlineMs = Date.now() + 60_000
     listPayoutsPage.mockImplementationOnce(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 60))
+      vi.setSystemTime(deadlineMs + 1)
       return { kind: 'page', payouts: [payout()], hasNextPage: true, endCursor: 'c1' }
     })
-    expect(await syncShopifyPayouts({} as never, {} as never, { ...args, deadlineMs: Date.now() + 20 }, log)).toBeUndefined()
+    expect(await syncShopifyPayouts({} as never, {} as never, { ...args, deadlineMs }, log)).toBeUndefined()
     expect(listPayoutsPage).toHaveBeenCalledTimes(1)
     expect(storeWebshopPayouts).not.toHaveBeenCalled()
   })

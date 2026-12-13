@@ -2121,3 +2121,70 @@ describe('the first förfallodag of debiterad preliminärskatt', () => {
     ).toEqual([])
   })
 })
+
+describe('befrielse from särskild uppgift (company_settings.ink3_exempt_through)', () => {
+  const FORENING: CompanySettingsForDeadlines = {
+    ...SETTINGS,
+    entity_type: 'ideell_forening',
+    moms_period: null,
+    f_skatt: false,
+    preliminary_tax_monthly: null,
+    vat_registered: false,
+    pays_salaries: false,
+  }
+  // A fixed day and its years: the calendar year 2026 is due 2 August 2027
+  // after the banking-day move, inside the generation window.
+  const YEARS = [2026, 2027]
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 11, 12))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  const ink3Rows = (inserts: Array<Array<Record<string, unknown>>>) =>
+    inserts.flat().filter((row) => row.tax_deadline_type === 'inkomstdeklaration_ideell_forening')
+
+  it('reads the decision for a förening and gives no INK3 row while it lasts', async () => {
+    const { supabase, inserts } = makeSupabase({
+      company_settings: [{ company_id: 'company-1', ink3_exempt_through: '2099-12-31' }],
+    })
+    await generateTaxDeadlinesForUser(supabase, 'company-1', FORENING, YEARS)
+    expect(supabase.from).toHaveBeenCalledWith('company_settings')
+    expect(ink3Rows(inserts)).toEqual([])
+  })
+
+  it('gives the INK3 row without a decision', async () => {
+    const { supabase, inserts } = makeSupabase({ company_settings: [] })
+    await generateTaxDeadlinesForUser(supabase, 'company-1', FORENING, YEARS)
+    expect(ink3Rows(inserts).length).toBeGreaterThan(0)
+  })
+
+  it('reads a database without the column yet (42703) as no decision', async () => {
+    const { supabase, inserts } = makeSupabase(
+      { company_settings: [] },
+      { company_settings: { code: '42703', message: 'column company_settings.ink3_exempt_through does not exist' } },
+    )
+    await generateTaxDeadlinesForUser(supabase, 'company-1', FORENING, YEARS)
+    expect(ink3Rows(inserts).length).toBeGreaterThan(0)
+  })
+
+  it('does not read it for a form that files no INK3', async () => {
+    const { supabase } = makeSupabase({})
+    await generateTaxDeadlinesForUser(supabase, 'company-1', SETTINGS, YEARS)
+    expect(supabase.from).not.toHaveBeenCalledWith('company_settings')
+  })
+
+  it('takes a decision the caller already resolved', async () => {
+    const { supabase, inserts } = makeSupabase({})
+    await generateTaxDeadlinesForUser(supabase, 'company-1', { ...FORENING, ink3_exempt_through: '2099-12-31' }, YEARS)
+    expect(supabase.from).not.toHaveBeenCalledWith('company_settings')
+    expect(ink3Rows(inserts)).toEqual([])
+  })
+
+  it('counts ink3_exempt_through as a tax-relevant field', () => {
+    expect(hasTaxRelevantFields({ ink3_exempt_through: '2030-12-31' })).toBe(true)
+  })
+})

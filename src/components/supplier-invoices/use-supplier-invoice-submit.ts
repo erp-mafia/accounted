@@ -68,6 +68,8 @@ interface UseSupplierInvoiceSubmitParams {
   buildPayload: (data: SupplierInvoiceFormData) => unknown
   reset: (data: SupplierInvoiceFormData) => void
   finishCreate: (invoiceId?: string) => void
+  /** The host goes on to the registered invoice's page, so it is told which one on every path. */
+  opensCreated?: boolean
   documentUploadInProgress: boolean
   documentUploadFailed: boolean
   showNoPeriodWarning: boolean
@@ -121,6 +123,7 @@ export function useSupplierInvoiceSubmit({
   buildPayload,
   reset,
   finishCreate,
+  opensCreated = false,
   documentUploadInProgress,
   documentUploadFailed,
   showNoPeriodWarning,
@@ -446,7 +449,7 @@ export function useSupplierInvoiceSubmit({
       finishCreate(result.data.id)
     } else {
       toast({ title: t('invoice_registered_title'), description: t('arrival_number_label', { number: result.data.arrival_number }) })
-      finishCreate()
+      finishCreate(opensCreated ? result.data.id : undefined)
     }
     setIsSubmitting(false)
   }

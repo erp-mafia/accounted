@@ -123,8 +123,8 @@ const GROUPS: Array<{ file: string; title: string; members: string[]; blurb: str
     title: 'Customers and articles',
     members: ['customers', 'articles'],
     blurb:
-      'The customer register (bulk-create supported, archive via DELETE) and the read-only ' +
-      'article register used for invoice line linkage.',
+      'The customer register (bulk-create supported, archive via DELETE) and the article ' +
+      'register used for invoice line linkage (list and create).',
   },
   {
     file: 'suppliers.md',

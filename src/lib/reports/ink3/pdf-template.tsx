@@ -2,7 +2,7 @@ import { Document, Page, Text, View, StyleSheet } from '@react-pdf/renderer'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
 import { formatDateSv, pdfNumberText } from '@/lib/pdf/number-text'
 import { ink3IsPercent, ink3Sections, ink3SignMark } from './presentation'
-import type { Ink3Field, Ink3Underlag } from './types'
+import type { Ink3Field, Ink3FirstPageField, Ink3Underlag } from './types'
 
 /**
  * The INK3 underlag as a PDF: what to type into Skatteverket's e-tjänst
@@ -114,10 +114,37 @@ function FieldTable({ title, fields }: { title: string; fields: Ink3Field[] }) {
   )
 }
 
+/** The first page (INK3M): no field codes, so the code column stays empty. */
+function FirstPageTable({ fields }: { fields: Ink3FirstPageField[] }) {
+  if (fields.length === 0) return null
+  return (
+    <View>
+      <Text style={styles.section}>Första sidan (Inkomstdeklaration 3)</Text>
+      <View style={styles.headRow} fixed>
+        <Text style={[styles.head, styles.colRuta]}>Ruta</Text>
+        <Text style={[styles.head, styles.colLabel]}>Beskrivning</Text>
+        <Text style={[styles.head, styles.colCode]}></Text>
+        <Text style={[styles.head, styles.colAmount]}>Belopp</Text>
+      </View>
+      {fields.map((field) => (
+        <View key={field.ruta} style={styles.row} wrap={false}>
+          <Text style={styles.colRuta}>{field.ruta}</Text>
+          <Text style={styles.colLabel}>{field.label}</Text>
+          <Text style={styles.colCode}></Text>
+          <Text style={styles.colAmount}>
+            {field.value === null || field.value === 0 ? '' : `${kr(field.value)}${field.unit === 'kWh' ? ' kWh' : ''}`}
+          </Text>
+        </View>
+      ))}
+    </View>
+  )
+}
+
 export function Ink3UnderlagPDF({ underlag, generatedAt }: { underlag: Ink3Underlag; generatedAt: string }) {
   const sections = ink3Sections(underlag.fields)
   const { companyInfo, fiscalYear } = underlag
-  const waiting = underlag.fields.filter((f) => f.needsInput).length
+  const filesInk3r = underlag.blanketter.includes('INK3R')
+  const waiting = underlag.fields.filter((f) => f.needsInput && underlag.blanketter.includes(f.blankett)).length
   const allmannyttig =
     underlag.allmannyttig === null ? 'inte angivet' : underlag.allmannyttig ? 'ja' : 'nej'
 
@@ -156,43 +183,57 @@ export function Ink3UnderlagPDF({ underlag, generatedAt }: { underlag: Ink3Under
           </Text>
         </View>
 
-        <FieldTable title="INK3R Räkenskapsschema: Tillgångar" fields={sections.assets} />
-        <FieldTable title="INK3R Räkenskapsschema: Eget kapital, avsättningar och skulder" fields={sections.equityLiabilities} />
+        <FirstPageTable fields={underlag.firstPage ?? []} />
 
-        <View>
-          <Text style={styles.section}>INK3R Räkenskapsschema: Resultaträkning</Text>
-          <View style={styles.headRow} fixed>
-            <Text style={[styles.head, styles.colRuta]}>Ruta</Text>
-            <Text style={[styles.head, styles.colLabel]}>Beskrivning</Text>
-            <Text style={[styles.head, styles.colCode]}>Fältkod</Text>
-            <Text style={[styles.head, styles.colAmount]}>Enligt redovisningen</Text>
-            <Text style={[styles.head, styles.colCode]}>Fältkod</Text>
-            <Text style={[styles.head, styles.colAmount]}>Som ska tas upp/dras av</Text>
+        {!filesInk3r && (
+          <View style={styles.note}>
+            <Text style={styles.noteText}>
+              Föreningen är allmännyttig och har bara skattefri verksamhet: lämna deklarationens första sida och
+              särskild uppgift (INK3SUF), inte INK3R och INK3S (Skatteverket, Deklarera och betala skatt i en
+              ideell förening eller ett trossamfund).
+            </Text>
           </View>
-          {sections.incomeStatement.map((row) => (
-            <View key={row.key} style={styles.row} wrap={false}>
-              <Text style={styles.colRuta}>{row.ruta}</Text>
-              <Text style={styles.colLabel}>
-                {row.sign} {row.label}
-              </Text>
-              <Text style={styles.colCode}>{row.bokforing?.code ?? ''}</Text>
-              <Text style={styles.colAmount}>
-                {shown(row.bokforing)}
-                {waitingMark(row.bokforing)}
-              </Text>
-              <Text style={styles.colCode}>{row.skattepliktig?.code ?? ''}</Text>
-              <Text style={[styles.colAmount, ...(row.skattepliktig?.needsInput ? [styles.waiting] : [])]}>
-                {shown(row.skattepliktig)}
-                {waitingMark(row.skattepliktig)}
-              </Text>
-            </View>
-          ))}
-          {sections.results.map((field) => (
-            <FieldRow key={field.code} field={field} />
-          ))}
-        </View>
+        )}
 
-        <FieldTable title="INK3S Skattemässiga justeringar" fields={sections.ink3s} />
+        {filesInk3r && <FieldTable title="INK3R Räkenskapsschema: Tillgångar" fields={sections.assets} />}
+        {filesInk3r && <FieldTable title="INK3R Räkenskapsschema: Eget kapital, avsättningar och skulder" fields={sections.equityLiabilities} />}
+
+        {filesInk3r && (
+          <View>
+            <Text style={styles.section}>INK3R Räkenskapsschema: Resultaträkning</Text>
+            <View style={styles.headRow} fixed>
+              <Text style={[styles.head, styles.colRuta]}>Ruta</Text>
+              <Text style={[styles.head, styles.colLabel]}>Beskrivning</Text>
+              <Text style={[styles.head, styles.colCode]}>Fältkod</Text>
+              <Text style={[styles.head, styles.colAmount]}>Enligt redovisningen</Text>
+              <Text style={[styles.head, styles.colCode]}>Fältkod</Text>
+              <Text style={[styles.head, styles.colAmount]}>Som ska tas upp/dras av</Text>
+            </View>
+            {sections.incomeStatement.map((row) => (
+              <View key={row.key} style={styles.row} wrap={false}>
+                <Text style={styles.colRuta}>{row.ruta}</Text>
+                <Text style={styles.colLabel}>
+                  {row.sign} {row.label}
+                </Text>
+                <Text style={styles.colCode}>{row.bokforing?.code ?? ''}</Text>
+                <Text style={styles.colAmount}>
+                  {shown(row.bokforing)}
+                  {waitingMark(row.bokforing)}
+                </Text>
+                <Text style={styles.colCode}>{row.skattepliktig?.code ?? ''}</Text>
+                <Text style={[styles.colAmount, ...(row.skattepliktig?.needsInput ? [styles.waiting] : [])]}>
+                  {shown(row.skattepliktig)}
+                  {waitingMark(row.skattepliktig)}
+                </Text>
+              </View>
+            ))}
+            {sections.results.map((field) => (
+              <FieldRow key={field.code} field={field} />
+            ))}
+          </View>
+        )}
+
+        {underlag.blanketter.includes('INK3S') && <FieldTable title="INK3S Skattemässiga justeringar" fields={sections.ink3s} />}
 
         {underlag.sufApplicable && (
           <View>

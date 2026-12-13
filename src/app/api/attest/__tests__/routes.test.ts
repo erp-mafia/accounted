@@ -21,7 +21,7 @@ vi.mock('@/lib/supplier-invoices/attest-service', () => ({
   approveSupplierInvoice: (...args: unknown[]) => approveSupplierInvoice(...args),
   rejectSupplierInvoice: (...args: unknown[]) => rejectSupplierInvoice(...args),
   getSupplierInvoiceAttestState: (...args: unknown[]) => getSupplierInvoiceAttestState(...args),
-  loadAttestPeople: async (_s: unknown, ids: string[]) => new Map(ids.map((id) => [id, { user_id: id, name: `Namn ${id}`, email: null }])),
+  loadAttestPeople: async (_s: unknown, _companyId: string, ids: string[]) => new Map(ids.map((id) => [id, { user_id: id, name: `Namn ${id}`, email: null }])),
 }))
 
 import { GET as readLink } from '../[token]/route'

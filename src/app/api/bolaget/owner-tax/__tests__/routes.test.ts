@@ -23,7 +23,18 @@ vi.mock('@/lib/bolaget/owner-tax/k10', async (importOriginal) => {
     saveK10Inputs: vi.fn(),
   }
 })
-vi.mock('@/lib/bolaget/owner-tax/ku20', () => ({ loadKu20Status: vi.fn(), generateKu20File: vi.fn() }))
+vi.mock('@/lib/bolaget/owner-tax/ku20', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bolaget/owner-tax/ku20')>()),
+  loadKu20Status: vi.fn(),
+  generateKu20File: vi.fn(),
+  generateKu20Statements: vi.fn(),
+}))
+vi.mock('@/lib/bolaget/capital/ku-statements-pdf', () => ({ renderKuStatementsPdf: vi.fn().mockResolvedValue(Buffer.from('%PDF-ku20')) }))
+vi.mock('@/lib/bolaget/people', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bolaget/people')>()),
+  loadRegisterParties: vi.fn().mockResolvedValue(new Map()),
+}))
+vi.mock('@/lib/bolaget/owner-tax/k10-sru', () => ({ generateK10SruFile: vi.fn() }))
 vi.mock('@/lib/bolaget/owner-tax/loans', () => ({ createOwnerLoan: vi.fn(), updateOwnerLoan: vi.fn(), setLoanInterest: vi.fn() }))
 vi.mock('@/lib/bolaget/owner-tax/loans-view', () => ({ loadOwnerLoansView: vi.fn(), loadBoardLoansNote: vi.fn(), specialList: vi.fn().mockReturnValue([]) }))
 vi.mock('@/lib/bolaget/owner-tax/pdf', () => ({
@@ -32,20 +43,26 @@ vi.mock('@/lib/bolaget/owner-tax/pdf', () => ({
 }))
 
 import { requireAuth } from '@/lib/auth/require-auth'
+import { getCompanyRole } from '@/lib/auth/require-write'
 import { bolagetGate } from '@/lib/bolaget/gate'
 import { loadK10Year, saveK10Inputs } from '@/lib/bolaget/owner-tax/k10'
-import { generateKu20File, loadKu20Status } from '@/lib/bolaget/owner-tax/ku20'
+import { generateKu20File, generateKu20Statements, loadKu20Status } from '@/lib/bolaget/owner-tax/ku20'
+import { renderKuStatementsPdf } from '@/lib/bolaget/capital/ku-statements-pdf'
+import { loadRegisterParties } from '@/lib/bolaget/people'
+import { generateK10SruFile } from '@/lib/bolaget/owner-tax/k10-sru'
 import { createOwnerLoan, setLoanInterest, updateOwnerLoan } from '@/lib/bolaget/owner-tax/loans'
 import { loadBoardLoansNote, loadOwnerLoansView } from '@/lib/bolaget/owner-tax/loans-view'
 import { renderK10UnderlagPdf } from '@/lib/bolaget/owner-tax/pdf'
 import { GET as getPage } from '../route'
 import { PUT as putInputs } from '../k10/[year]/owners/[partyId]/route'
 import { GET as getK10Pdf } from '../k10/[year]/owners/[partyId]/pdf/route'
+import { GET as getK10Sru } from '../k10/[year]/owners/[partyId]/sru/route'
 import { POST as postLoan } from '../loans/route'
 import { PATCH as patchLoan } from '../loans/[id]/route'
 import { POST as postInterest } from '../loans/[id]/interest/route'
 import { GET as getSpecialList } from '../special-list/[year]/route'
 import { GET as getKu20File } from '../ku20/[year]/file/route'
+import { GET as getKu20Statements } from '../ku20/[year]/statements/route'
 
 const supabase = {
   from: () => ({ select: () => ({ eq: () => ({ gte: () => ({ lte: () => ({ order: () => ({ limit: () => Promise.resolve({ data: [{ period_end: '2026-12-31' }], error: null }) }) }) }) }) }) }),
@@ -102,9 +119,67 @@ describe('GET /api/bolaget/owner-tax', () => {
     const res = await getPage(req('/api/bolaget/owner-tax?year=2026', undefined, 'GET'), noParams)
     expect(res.status).toBe(200)
     const body = await res.json()
-    expect(body.data).toMatchObject({ year: 2026, k10: { income_year: 2026 }, special_list: [], can_download_ku20: true })
+    expect(body.data).toMatchObject({ year: 2026, k10: { income_year: 2026 }, special_list: [], can_download_ku20: true, can_download_k10_sru: true })
     expect(vi.mocked(loadK10Year).mock.calls[0]![1]).toBe(2026)
     expect(vi.mocked(loadBoardLoansNote).mock.calls[0]!.slice(1)).toEqual(['2026-12-31', '2026-01-01'])
+  })
+
+  it('tells a member that a lender\'s particulars need completing, and only an owner or admin where the lender lives', async () => {
+    vi.mocked(loadK10Year).mockResolvedValue(K10_VIEW as never)
+    vi.mocked(loadOwnerLoansView).mockResolvedValue({ as_of: '2026-10-29', loans: [], reconciliation: [], flagged: 0, ledger_flagged: 0 })
+    vi.mocked(loadBoardLoansNote).mockResolvedValue({ balance_date: '2026-12-31', applicable: false } as never)
+    vi.mocked(loadKu20Status).mockResolvedValue({
+      income_year: 2026,
+      recipients: [{ party_id: ANNA, name: 'Anna Ek' }],
+      blockers: [{ code: 'KU20_TIN_MISSING', party_id: ANNA, message_sv: 'Anna Ek bor utomlands: ...' }],
+      ready: false,
+    } as never)
+
+    vi.mocked(getCompanyRole).mockResolvedValueOnce({ ok: true, role: 'member' } as never)
+    const forMember = (await (await getPage(req('/api/bolaget/owner-tax?year=2026', undefined, 'GET'), noParams)).json()).data
+    expect(forMember.can_download_ku20).toBe(false)
+    expect(forMember.ku20.blockers).toEqual([expect.objectContaining({ code: 'KU20_PERSON_DETAILS_MISSING', party_id: ANNA })])
+    expect(JSON.stringify(forMember.ku20)).not.toContain('utomlands')
+
+    const forOwner = (await (await getPage(req('/api/bolaget/owner-tax?year=2026', undefined, 'GET'), noParams)).json()).data
+    expect(forOwner.ku20.blockers).toEqual([expect.objectContaining({ code: 'KU20_TIN_MISSING' })])
+  })
+
+  it('gives an owner or admin the particulars of every KU20 recipient, also one the aktiebok does not name, and a member none', async () => {
+    vi.mocked(loadK10Year).mockResolvedValue(K10_VIEW as never)
+    vi.mocked(loadOwnerLoansView).mockResolvedValue({ as_of: '2026-10-29', loans: [], reconciliation: [], flagged: 0, ledger_flagged: 0 })
+    vi.mocked(loadBoardLoansNote).mockResolvedValue({ balance_date: '2026-12-31', applicable: false } as never)
+    vi.mocked(loadKu20Status).mockResolvedValue({
+      income_year: 2026,
+      recipients: [{ party_id: ANNA, name: 'Anna Ek' }],
+      blockers: [{ code: 'KU20_TIN_MISSING', party_id: ANNA, message_sv: 'Anna Ek bor utomlands: ...' }],
+      ready: false,
+    } as never)
+    const anna = {
+      party_id: ANNA,
+      name: 'Anna Ek',
+      kind: 'person',
+      org_number: null,
+      personnummer_masked: 'XXXXXXXX-1231',
+      foreign_id_masked: null,
+      birth_date: null,
+      address: { line1: 'Storgata 1', line2: null, postal_code: '0155', city: 'Oslo', country: 'NO' },
+      email: null,
+      tin_masked: null,
+      tin_country: null,
+    }
+    vi.mocked(loadRegisterParties).mockResolvedValue(new Map([[ANNA, anna]]) as never)
+
+    const forOwner = (await (await getPage(req('/api/bolaget/owner-tax?year=2026', undefined, 'GET'), noParams)).json()).data
+    expect(forOwner.ku20_people).toEqual([anna])
+    expect(vi.mocked(loadRegisterParties).mock.calls[0]).toEqual(['company-1', [ANNA]])
+
+    vi.mocked(loadRegisterParties).mockClear()
+    vi.mocked(getCompanyRole).mockResolvedValueOnce({ ok: true, role: 'member' } as never)
+    const forMember = (await (await getPage(req('/api/bolaget/owner-tax?year=2026', undefined, 'GET'), noParams)).json()).data
+    expect(forMember.ku20_people).toEqual([])
+    expect(loadRegisterParties).not.toHaveBeenCalled()
+    expect(JSON.stringify(forMember)).not.toContain('Oslo')
   })
 
   it('without a year, reads the year the page opens on: last year in January', async () => {
@@ -297,6 +372,43 @@ describe('GET /api/bolaget/owner-tax/special-list/{year}', () => {
   })
 })
 
+describe('GET /api/bolaget/owner-tax/k10/{year}/owners/{partyId}/sru', () => {
+  it('returns 401 when not authenticated', async () => {
+    unauthenticated()
+    expect((await getK10Sru(req('/x', undefined, 'GET'), ownerParams('2026', ANNA))).status).toBe(401)
+    expect(generateK10SruFile).not.toHaveBeenCalled()
+  })
+
+  it('refuses a bad year or party id', async () => {
+    expect((await getK10Sru(req('/x', undefined, 'GET'), ownerParams('20x6', ANNA))).status).toBe(400)
+    expect((await getK10Sru(req('/x', undefined, 'GET'), ownerParams('2026', 'nope'))).status).toBe(400)
+    expect(generateK10SruFile).not.toHaveBeenCalled()
+  })
+
+  it('answers 404 for someone who is no owner that year, 403 for a member who is no owner or admin, 409 while it waits', async () => {
+    vi.mocked(generateK10SruFile).mockResolvedValueOnce({ ok: false, code: 'K10_OWNER_NOT_FOUND' })
+    let res = await getK10Sru(req('/x', undefined, 'GET'), ownerParams('2026', ANNA))
+    expect(res.status).toBe(404)
+    vi.mocked(generateK10SruFile).mockResolvedValueOnce({ ok: false, code: 'FORBIDDEN', messageSv: 'Bara ägare och administratörer kan hämta K10-filen: den innehåller personnummer.' })
+    res = await getK10Sru(req('/x', undefined, 'GET'), ownerParams('2026', ANNA))
+    expect(res.status).toBe(403)
+    vi.mocked(generateK10SruFile).mockResolvedValueOnce({ ok: false, code: 'K10_SRU_NOT_READY', messageSv: 'Anna Ek saknar ett läsbart personnummer.' })
+    res = await getK10Sru(req('/x', undefined, 'GET'), ownerParams('2026', ANNA))
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('K10_SRU_NOT_READY')
+  })
+
+  it('downloads the zipped SRU files for the owner and year asked for', async () => {
+    vi.mocked(generateK10SruFile).mockResolvedValueOnce({ ok: true, data: { filename: 'K10_2026_Anna_Ek.zip', zip: new Uint8Array([0x50, 0x4b, 0x03, 0x04]) } })
+    const res = await getK10Sru(req('/x', undefined, 'GET'), ownerParams('2026', ANNA))
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe('application/zip')
+    expect(res.headers.get('content-disposition')).toContain('K10_2026_Anna_Ek.zip')
+    expect(res.headers.get('cache-control')).toBe('private, no-store')
+    expect(vi.mocked(generateK10SruFile).mock.calls[0]!.slice(1)).toEqual([2026, ANNA])
+  })
+})
+
 describe('GET /api/bolaget/owner-tax/ku20/{year}/file', () => {
   it('returns 401 when not authenticated', async () => {
     unauthenticated()
@@ -316,5 +428,35 @@ describe('GET /api/bolaget/owner-tax/ku20/{year}/file', () => {
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toContain('application/xml')
     expect(await res.text()).toBe('<Skatteverket/>')
+  })
+})
+
+// SFL 34 kap. 3 §: each recipient is informed of the kontrolluppgift by 31 January.
+describe('GET /api/bolaget/owner-tax/ku20/{year}/statements', () => {
+  it('returns 401 when not authenticated', async () => {
+    unauthenticated()
+    expect((await getKu20Statements(req('/x', undefined, 'GET'), yearParams('2026'))).status).toBe(401)
+  })
+
+  it('returns 400 for a year that is not one', async () => {
+    expect((await getKu20Statements(req('/x', undefined, 'GET'), yearParams('20x6'))).status).toBe(400)
+    expect(generateKu20Statements).not.toHaveBeenCalled()
+  })
+
+  it('refuses, with its code, until the KU20 file can be made', async () => {
+    vi.mocked(generateKu20Statements).mockResolvedValueOnce({ ok: false, code: 'KU20_NOT_READY', messageSv: 'Ange kontaktperson.' })
+    const res = await getKu20Statements(req('/x', undefined, 'GET'), yearParams('2026'))
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('KU20_NOT_READY')
+  })
+
+  it('downloads one PDF with a page per recipient', async () => {
+    const data = { company: { name: 'Exempel AB', org_number: '5560000000' }, statements: [], generated_at: '2027-01-10' }
+    vi.mocked(generateKu20Statements).mockResolvedValueOnce({ ok: true, data })
+    const res = await getKu20Statements(req('/x', undefined, 'GET'), yearParams('2026'))
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toContain('application/pdf')
+    expect(res.headers.get('content-disposition')).toContain('KU20-information_2026.pdf')
+    expect(renderKuStatementsPdf).toHaveBeenCalledWith(data)
   })
 })

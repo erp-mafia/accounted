@@ -18,8 +18,10 @@ import {
 import { formatCurrency, formatRowAmount } from '@/lib/utils'
 import { roundOre } from '@/lib/money'
 import { isFiscalYear } from '@/lib/invariants/fiscal-year'
-import type { EgenavgiftCategory } from '@/lib/bokslut/enskild-firma/egenavgifter-calculator'
+import { egenavgiftReducedBornUpTo, type EgenavgiftCategory } from '@/lib/bokslut/enskild-firma/egenavgifter-calculator'
 import type { NeDeclarationInputs } from '@/lib/bokslut/enskild-firma/declaration-inputs'
+import type { EfDeclarationFigures } from '@/lib/bokslut/enskild-firma/ef-declaration-preview'
+import { NE_SIDA2_FIELD_CODES, type NeSida2Ruta } from '@/lib/reports/ne-bilaga/sida2-fields'
 import { EF_NE_BOOKED_ROWS, EF_NE_PENSION_ROWS, type EfDeclarationItem, type EfNeRutor, type EfOvrigUppgift } from '@/lib/bokslut/enskild-firma/types'
 import type { EfFondState } from '@/lib/bokslut/enskild-firma/periodiseringsfond-ef'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
@@ -34,7 +36,8 @@ interface EfDeclarationSectionProps {
 }
 
 interface EfOverrideInputs {
-  category: EgenavgiftCategory
+  /** The category the owner chose, '' not chosen: the server's (the birth year's) is shown and used. */
+  category: EgenavgiftCategory | ''
   kapitalunderlag: string
   sparatFordelningsbelopp: string
   expansionsfondKapitalunderlag: string
@@ -47,6 +50,14 @@ interface EfOverrideInputs {
   expansionsfondChange: string
   /** NE R38, the owner's own pension savings. */
   pensionPremiums: string
+  /** The sida 2 figures after R29 the owner confirmed for the SRU file, by ruta. */
+  confirmedSida2: Partial<Record<NeSida2Ruta, number>>
+  /** NE sida 1: Verksamhetens art (7020), as typed. */
+  verksamhetensArt: string
+  /** NE sida 1 (7023): förenklat or vanligt årsbokslut, '' not answered. */
+  arsbokslut: '' | 'forenklat' | 'vanligt'
+  /** NE sida 1 (8046/8047): an uppdragstagare helped, '' not answered. */
+  uppdragstagare: '' | 'ja' | 'nej'
 }
 
 interface EfPreviewResponse {
@@ -62,12 +73,14 @@ interface EfPreviewResponse {
   rutor?: EfNeRutor
   ovrigaUppgifter?: EfOvrigUppgift[]
   warnings?: string[]
+  egenavgiftCategory?: EfDeclarationFigures['egenavgiftCategory']
+  ink1?: EfDeclarationFigures['ink1']
   postedEntryCount: number
   inputWarnings: string[]
 }
 
 const DEFAULT_OVERRIDES: EfOverrideInputs = {
-  category: 'full',
+  category: '',
   kapitalunderlag: '',
   sparatFordelningsbelopp: '',
   expansionsfondKapitalunderlag: '',
@@ -78,6 +91,10 @@ const DEFAULT_OVERRIDES: EfOverrideInputs = {
   expansionsfondBalance: '',
   expansionsfondChange: '',
   pensionPremiums: '',
+  confirmedSida2: {},
+  verksamhetensArt: '',
+  arsbokslut: '',
+  uppdragstagare: '',
 }
 
 /**
@@ -177,7 +194,7 @@ export function EfDeclarationSection({
 
   const queryString = useMemo(() => {
     const params = new URLSearchParams()
-    params.set('category', overrides.category)
+    if (overrides.category) params.set('category', overrides.category)
     const kap = parseFloat(overrides.kapitalunderlag)
     if (Number.isFinite(kap)) params.set('kapitalunderlag', String(kap))
     const sparat = parseFloat(overrides.sparatFordelningsbelopp)
@@ -258,8 +275,38 @@ export function EfDeclarationSection({
   const inputWarnings = preview?.inputWarnings ?? []
   const rutor = preview?.rutor
   const ovrigaUppgifter = preview?.ovrigaUppgifter ?? []
+
+  /**
+   * Whether a sida 2 figure after R29 goes into the SRU file: only once the
+   * owner confirms the figure shown, and only while it stays that figure
+   * (lib/bokslut/enskild-firma/ne-sida2-confirmed.ts). Saved with the inputs.
+   */
+  function sida2FileCell(ruta: keyof EfNeRutor) {
+    if (!rutor || !(ruta in NE_SIDA2_FIELD_CODES) || rutor[ruta] === 0) return null
+    const key = ruta as NeSida2Ruta
+    const confirmed = overrides.confirmedSida2[key]
+    if (confirmed === rutor[ruta]) return t('sida2_confirmed')
+    const amount = rutor[ruta]
+    return (
+      <span className="inline-flex items-center gap-2">
+        {confirmed !== undefined && <span className="text-xs text-muted-foreground">{t('sida2_moved')}</span>}
+        <Button
+          type="button"
+          size="toolbar"
+          variant="outline"
+          onClick={() => setOverrides((prev) => ({ ...prev, confirmedSida2: { ...prev.confirmedSida2, [key]: amount } }))}
+        >
+          {t('sida2_confirm')}
+        </Button>
+      </span>
+    )
+  }
   const previewWarnings = preview?.warnings ?? []
   const noPostedEntries = preview ? preview.postedEntryCount === 0 : false
+  // Until the owner chooses, the select shows the category the server used:
+  // the birth year's row in Skatteverket's table, else full.
+  const usedCategory = preview?.egenavgiftCategory
+  const bornUpTo = egenavgiftReducedBornUpTo(fiscalYear)
 
   return (
     <div className="space-y-6">
@@ -309,18 +356,71 @@ export function EfDeclarationSection({
           {saveFailed && <p className="text-xs text-destructive">{t('save_failed')}</p>}
         </CardHeader>
         <CardContent className="space-y-4">
+          {/* NE sida 1, Allmänna uppgifter: the owner's answers, never assumed (fält 7020, 7023, 8046/8047). */}
+          <div className="space-y-3">
+            <p className="text-sm font-medium">{t('sida1_heading')}</p>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-1">
+                <Label htmlFor="ne-verksamhetens-art" className="text-xs">{t('verksamhetens_art_label')}</Label>
+                <Input
+                  id="ne-verksamhetens-art"
+                  maxLength={80}
+                  value={overrides.verksamhetensArt}
+                  onChange={(e) => update('verksamhetensArt', e.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">{t('verksamhetens_art_help')}</p>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="ne-arsbokslut" className="text-xs">{t('arsbokslut_label')}</Label>
+                <select
+                  id="ne-arsbokslut"
+                  className="rounded-lg h-9 text-sm px-2 w-full bg-control shadow-raised"
+                  value={overrides.arsbokslut}
+                  onChange={(e) => update('arsbokslut', e.target.value as EfOverrideInputs['arsbokslut'])}
+                >
+                  <option value="">{t('unanswered')}</option>
+                  <option value="forenklat">{t('arsbokslut_forenklat')}</option>
+                  <option value="vanligt">{t('arsbokslut_vanligt')}</option>
+                </select>
+                <p className="text-xs text-muted-foreground">{t('arsbokslut_help')}</p>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="ne-uppdragstagare" className="text-xs">{t('uppdragstagare_label')}</Label>
+                <select
+                  id="ne-uppdragstagare"
+                  className="rounded-lg h-9 text-sm px-2 w-full bg-control shadow-raised"
+                  value={overrides.uppdragstagare}
+                  onChange={(e) => update('uppdragstagare', e.target.value as EfOverrideInputs['uppdragstagare'])}
+                >
+                  <option value="">{t('unanswered')}</option>
+                  <option value="ja">{t('uppdragstagare_ja')}</option>
+                  <option value="nej">{t('uppdragstagare_nej')}</option>
+                </select>
+                <p className="text-xs text-muted-foreground">{t('uppdragstagare_help')}</p>
+              </div>
+              <p className="text-xs text-muted-foreground self-end">{t('passiv_note')}</p>
+            </div>
+          </div>
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1">
-              <Label className="text-xs">Egenavgifter: kategori</Label>
+              <Label htmlFor="ne-egenavgift-category" className="text-xs">{t('category_label')}</Label>
               <select
+                id="ne-egenavgift-category"
                 className="rounded-lg h-9 text-sm px-2 w-full bg-control shadow-raised"
-                value={overrides.category}
+                value={overrides.category || usedCategory?.category || 'full'}
                 onChange={(e) => update('category', e.target.value as EgenavgiftCategory)}
               >
-                <option value="full">Aktiv, full sats (28,97 %)</option>
-                <option value="pensioner">Pensionär (10,21 %)</option>
-                <option value="passive">Passiv (SLP 24,26 %)</option>
+                <option value="full">{t('category_full')}</option>
+                <option value="pensioner">{t('category_pensioner')}</option>
+                <option value="none">{t('category_none')}</option>
+                <option value="passive">{t('category_passive')}</option>
               </select>
+              {!overrides.category && usedCategory?.source === 'birth_year' && usedCategory.birthYear !== null && (
+                <p className="text-xs text-muted-foreground">{t('category_from_birth_year', { birthYear: usedCategory.birthYear })}</p>
+              )}
+              <p className="text-xs text-muted-foreground">
+                {bornUpTo === null ? t('category_help_no_table') : t('category_help', { bornUpTo })}
+              </p>
             </div>
             <div className="space-y-1">
               <Label className="text-xs">
@@ -524,6 +624,7 @@ export function EfDeclarationSection({
             <p className="text-sm text-muted-foreground">
               Beloppen att fylla i, i blankettens ordning. Summarutorna visas alltid, övriga när de inte är 0.
             </p>
+            <p className="text-sm text-muted-foreground">{t('sida2_file_note')}</p>
           </CardHeader>
           <CardContent className="space-y-4">
             <Table>
@@ -532,6 +633,7 @@ export function EfDeclarationSection({
                   <TableHead className="w-16">Ruta</TableHead>
                   <TableHead>Uppgift</TableHead>
                   <TableHead className="text-right">Belopp</TableHead>
+                  <TableHead className="text-right">{t('sida2_file_header')}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -540,6 +642,7 @@ export function EfDeclarationSection({
                     <TableCell className="text-sm tabular-nums">{row.ruta}</TableCell>
                     <TableCell className={`text-sm ${row.sum ? 'font-medium' : ''}`}>{row.label}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatRowAmount(rutor[row.ruta])}</TableCell>
+                    <TableCell className="text-right text-sm">{sida2FileCell(row.ruta)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -567,6 +670,42 @@ export function EfDeclarationSection({
                 {w}
               </p>
             ))}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Where the results go on Inkomstdeklaration 1 (lib/bokslut/enskild-firma/ink1-transfers.ts). */}
+      {preview?.ink1 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">{t('ink1_heading')}</CardTitle>
+            <p className="text-sm text-muted-foreground">{t('ink1_note')}</p>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {preview.ink1.length > 0 && (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-16">{t('ink1_punkt')}</TableHead>
+                    <TableHead>{t('ink1_uppgift')}</TableHead>
+                    <TableHead className="text-right">{t('ink1_belopp')}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {preview.ink1.map((row) => (
+                    <TableRow key={row.punkt}>
+                      <TableCell className="text-sm tabular-nums">{row.punkt}</TableCell>
+                      <TableCell className="text-sm">
+                        {row.label} ({row.ruta})
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">{formatRowAmount(row.amount)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+            <p className="text-xs text-muted-foreground">{t('ink1_stodomrade')}</p>
+            <p className="text-xs text-muted-foreground">{t('ink1_rantekostnader')}</p>
           </CardContent>
         </Card>
       )}
@@ -616,6 +755,8 @@ const NE_RUTA_ROWS: Array<{ ruta: keyof EfNeRutor; label: string; sum?: boolean 
   { ruta: 'R41', label: 'Påförda egenavgifter enligt slutskattebesked' },
   { ruta: 'R42', label: 'Överskott/underskott före årets avdrag för egenavgifter', sum: true },
   { ruta: 'R43', label: 'Årets beräknade avdrag för egenavgifter' },
+  { ruta: 'R47', label: 'Överskott', sum: true },
+  { ruta: 'R48', label: 'Underskott' },
 ]
 
 /** A figure as typed, or undefined when it is not a number. */
@@ -641,7 +782,7 @@ function toInputs(o: EfOverrideInputs): NeDeclarationInputs {
     ['expansionsfondDesiredChange', typedNumber(o.expansionsfondChange)],
     ['pensionPremiums', typedNumber(o.pensionPremiums)],
   ]
-  const inputs: NeDeclarationInputs = { category: o.category }
+  const inputs: NeDeclarationInputs = o.category ? { category: o.category } : {}
   for (const [key, value] of entries) {
     // The server refuses a negative figure where none can be negative; the
     // field keeps what was typed, and the preview says what is wrong.
@@ -650,6 +791,11 @@ function toInputs(o: EfOverrideInputs): NeDeclarationInputs {
     ;(inputs as Record<string, number>)[key] = value
   }
   if (fonder.length > 0) inputs.pfondExistingFonder = fonder.slice(0, 10)
+  if (Object.keys(o.confirmedSida2).length > 0) inputs.confirmedSida2 = o.confirmedSida2
+  const art = o.verksamhetensArt.trim()
+  if (art) inputs.verksamhetensArt = art.slice(0, 80)
+  if (o.arsbokslut) inputs.vanligtArsbokslut = o.arsbokslut === 'vanligt'
+  if (o.uppdragstagare) inputs.uppdragstagare = o.uppdragstagare === 'ja'
   return inputs
 }
 
@@ -657,7 +803,7 @@ function toInputs(o: EfOverrideInputs): NeDeclarationInputs {
 function fromInputs(i: NeDeclarationInputs): EfOverrideInputs {
   const text = (n: number | undefined) => (n === undefined ? '' : String(n))
   return {
-    category: i.category ?? 'full',
+    category: i.category ?? '',
     kapitalunderlag: text(i.kapitalunderlag),
     sparatFordelningsbelopp: text(i.sparatFordelningsbelopp),
     expansionsfondKapitalunderlag: text(i.expansionsfondKapitalunderlag),
@@ -668,6 +814,10 @@ function fromInputs(i: NeDeclarationInputs): EfOverrideInputs {
     expansionsfondBalance: text(i.expansionsfondExistingBalance),
     expansionsfondChange: text(i.expansionsfondDesiredChange),
     pensionPremiums: text(i.pensionPremiums),
+    confirmedSida2: i.confirmedSida2 ?? {},
+    verksamhetensArt: i.verksamhetensArt ?? '',
+    arsbokslut: i.vanligtArsbokslut === undefined ? '' : i.vanligtArsbokslut ? 'vanligt' : 'forenklat',
+    uppdragstagare: i.uppdragstagare === undefined ? '' : i.uppdragstagare ? 'ja' : 'nej',
   }
 }
 

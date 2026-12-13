@@ -44,6 +44,10 @@ const unitProject = {
     // state one file leaves behind for another shows up; a project cannot
     // set that itself, and pg-real and tool-pg must not be shuffled.
     isolate: false,
+    // The limit is there to end a hang, not to time a test: now and then a CI
+    // runner is many times slower than the rest. A test it cuts off also goes
+    // on running, beside the files its worker runs next.
+    testTimeout: 30000,
     setupFiles: ['tests/unit/isolate-modules.ts', 'tests/unit/setup.ts'],
   },
 }

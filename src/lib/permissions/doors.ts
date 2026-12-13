@@ -375,6 +375,8 @@ export const OPERATION_DOORS: Readonly<Record<string, DoorSpec>> = Object.freeze
   'bank-feed.disconnect': BOOK_HOUSE,
   'bank-feed.invite': BOOK_HOUSE,
   'pos-sales.fetch': BOOK_HOUSE,
+  // Order and refund rows onto the Orders page; books nothing.
+  'webshop-orders.import': BOOK_HOUSE,
   'skattekonto.sync': BOOK_HOUSE,
   'transactions.refresh-exchange-rate': BOOK_HOUSE,
   'transactions.attach-document': BOOK_HOUSE,
@@ -683,8 +685,11 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     // Bank payment packs charge the company's card: a company decision, and
     // the owner's alone (the handler checks the role).
     'POST /api/billing/payment-packs': SETTINGS,
-    // Asking for more of a priced service than the month includes: any member
-    // who records may ask; the operators open the charge by hand.
+    // More of a priced service than the month includes: any member who
+    // records may press. An owner or an admin of a company with a payer
+    // opens the charge with it, at the price the screen states
+    // (lib/usage/requests.ts decides); anyone else asks, and the operators
+    // open it by hand.
     'POST /api/billing/usage/requests': BOOK_RECORD,
     '/api/calendar': BOOK_HOUSE,
     '/api/deadlines': BOOK_HOUSE,
@@ -848,6 +853,12 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     '/api/salary/employees': PAYROLL_RECORD,
     '/api/salary/premium-rules': PAYROLL_RECORD,
     '/api/salary/pay-types': PAYROLL_RECORD,
+    // A pay file read into the payroll registers (lib/salary/pay-import):
+    // register writes like absence and worked hours, its preview included
+    // (only those who may read a file in have one parsed).
+    '/api/salary/pay-import': PAYROLL_RECORD,
+    '/api/salary/pay-inputs': PAYROLL_RECORD,
+    '/api/salary/pay-code-maps': PAYROLL_RECORD,
     // An employee's reported absence: approving registers payroll days,
     // like POST /api/salary/employees/:id/absence.
     '/api/salary/absence-requests': PAYROLL_RECORD,

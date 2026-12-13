@@ -21,7 +21,8 @@
  *   enrich   the sync response's enrichment (the account's last enrichment
  *            time and whether the window carries it) is handed back for the
  *            connection row and the sync log;
- *   balance  refreshed when the stored one is older than BALANCE_MAX_AGE_MS.
+ *   balance  refreshed when the stored one is older than BALANCE_MAX_AGE_MS,
+ *            with the bank's own day for it (balance_reference).
  *
  * The Enable Banking sync (extensions/general/enable-banking/lib/sync.ts)
  * delegates here when the route names the Open Payments aggregator; the
@@ -36,6 +37,7 @@ import { ingestTransactions as defaultIngest } from '@/lib/transactions/ingest'
 import { bankFeedRowTitle, buildStableExternalIds, dropRepeatedBankRows, FALLBACK_DESCRIPTION, isBankText, normalizeImportedDescription } from '@/lib/transactions/external-id'
 import { OPEN_PAYMENTS_AGGREGATOR } from '@/lib/bank-sync/aggregator'
 import { isNordeaCardHold } from '@/lib/bank-sync/card-hold'
+import type { BankBalanceReference } from '@/lib/bank-sync/persist-sync-result'
 import { normalizeIban } from '@/lib/cash-accounts/ledger-slots'
 import type { BankIngestRoute, IngestOptions, IngestResult, RawTransaction } from '@/types'
 import { ConsentOverError, getBankFeedConnect, type BankFeedConnect } from './connect'
@@ -69,6 +71,8 @@ export interface BankFeedAccount {
   balance?: number | null
   available_balance?: number | null
   balance_updated_at?: string | null
+  /** The bank's own day and type for `balance`; null when it named no day. Set only by a balance read. */
+  balance_reference?: BankBalanceReference | null
   /** ORGA (the company's) or PRIV (the signer's own), as the bank reports it. */
   usage?: string | null
 }
@@ -358,6 +362,9 @@ export async function syncOpenPaymentsAccount(supabase: SupabaseClient, input: B
         account.balance = balance
         account.available_balance = balances.available ?? undefined
         account.balance_updated_at = new Date(now).toISOString()
+        // Replaced with the balance, never kept: an old day next to a new
+        // balance would date it wrong. The day is the booked balance's.
+        account.balance_reference = balances.booked !== null && balances.bookedReference ? balances.bookedReference : null
       }
     } catch (balanceError) {
       if (balanceError instanceof ConsentOverError) throw balanceError

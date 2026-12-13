@@ -1,11 +1,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
+import { NE_SIDA2_RUTOR, type NeSida2Ruta } from '@/lib/reports/ne-bilaga/sida2-fields'
 import { filesIncomeReturn, resolveCompanyEntityType } from '@/lib/company/entity-type'
 import {
   computeEfDeclarationPreview,
   EfDeclarationNotApplicableError,
   type EfDeclarationPreviewInput,
 } from './ef-declaration-preview'
+import { EGENAVGIFT_CATEGORIES } from './egenavgifter-calculator'
 
 /**
  * What an enskild firma's owner enters for the NE-bilaga's sida 2, kept per
@@ -15,7 +17,8 @@ import {
  */
 export const NeDeclarationInputsSchema = z
   .object({
-    category: z.enum(['full', 'pensioner', 'passive']).optional(),
+    /** The egenavgift category the owner chose. Absent: the birth year in the personnummer gives it. */
+    category: z.enum(EGENAVGIFT_CATEGORIES).optional(),
     kapitalunderlag: z.number().finite().optional(),
     sparatFordelningsbelopp: z.number().finite().nonnegative().optional(),
     expansionsfondKapitalunderlag: z.number().finite().optional(),
@@ -41,6 +44,26 @@ export const NeDeclarationInputsSchema = z
     expansionsfondDesiredChange: z.number().finite().optional(),
     /** NE R38, the owner's own pension savings: this year's figure, never carried. */
     pensionPremiums: z.number().finite().nonnegative().optional(),
+    /**
+     * The sida 2 figures after R29 the owner confirmed for the SRU file, by
+     * ruta, whole kronor as the preview showed them: this year's own, never
+     * carried. The file carries one only while it still equals the preview
+     * (ne-sida2-confirmed.ts).
+     */
+    confirmedSida2: z.partialRecord(z.enum(NE_SIDA2_RUTOR as [NeSida2Ruta, ...NeSida2Ruta[]]), z.number().int()).optional(),
+    /** NE sida 1, Verksamhetens art (fält 7020, Str_80): a short description. */
+    verksamhetensArt: z.string().trim().min(1).max(80).regex(/^[^<>]*$/).optional(),
+    /**
+     * NE sida 1, fält 7023 "Jag har inte tillämpat reglerna om förenklat
+     * årsbokslut": true for a vanligt årsbokslut, false for a förenklat one.
+     * Absent: not answered. The owner's answer, never assumed.
+     */
+    vanligtArsbokslut: z.boolean().optional(),
+    /**
+     * NE sida 1, fält 8046 (ja) or 8047 (nej): an uppdragstagare sakkunnig
+     * inom bokföringsområdet helped make the årsbokslut. Absent: not answered.
+     */
+    uppdragstagare: z.boolean().optional(),
   })
   .strict()
 

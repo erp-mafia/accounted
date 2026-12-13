@@ -47,6 +47,7 @@ import type { RegisterParty } from '../types'
 import { loadDistributions, loadDividends, payoutsAwaitingRecipients, type DividendRow, type LedgerPayout } from './dividends'
 import { deriveFamansforetag, type FamansDerivation } from './famans'
 import { isForeignHolder } from './foreign-holders'
+import { ku31Statements, type KuStatementsPdfData } from './ku-statements'
 import { loadKuBorttag, loadKuWithdrawals, recordKuFile, type KuCarried, type KuWithdrawal } from './ku-file-identifiers'
 import { buildKu31Xml, KU31_INCOME_YEAR, KU31_SCHEMA_VERSION, validateKu31File, type Ku31FileInput, type Ku31Recipient } from './ku31-xml'
 
@@ -364,10 +365,18 @@ export function kuRecipientIdentity(
 ): KuRecipientIdentity | null {
   const pnr = personnummer.get(partyId)
   if (!pnr) return null
+  return { identity: pnr.replace('-', ''), ...kuNameAndAddress(name, parties.get(partyId)) }
+}
+
+/**
+ * The name split in two and the postal address as a Kontrolluppgifter file
+ * states them (fields 216-220), for kuRecipientIdentity and for a status
+ * that checks them before the file is made.
+ */
+export function kuNameAndAddress(name: string, party: RegisterParty | undefined): Omit<KuRecipientIdentity, 'identity'> {
   const split = splitName(name)
-  const address = parties.get(partyId)?.address ?? null
+  const address = party?.address ?? null
   return {
-    identity: pnr.replace('-', ''),
     first_name: split.first,
     last_name: split.last,
     street: address?.line1 ?? null,
@@ -376,13 +385,21 @@ export function kuRecipientIdentity(
   }
 }
 
+/**
+ * Where a KU20 recipient's particulars are completed: Uppgifter on the
+ * recipient's row under KU20, for every lender, also one the aktiebok does
+ * not name (the same form as a holder's under Aktiebok).
+ */
+export const KU20_PARTICULARS_WHERE = 'under Bolaget, Ägarskatt (Uppgifter på mottagarens rad under KU20)'
+
 /** The refusal when a recipient's personnummer does not read (KU31 or KU20). */
 export function unreadablePersonnummer(form: 'KU31' | 'KU20', r: { party_id: string; name: string }): Extract<OperationOutcome<never>, { ok: false }> {
   return {
     ok: false,
     code: `${form}_NOT_READY`,
     details: { blockers: [{ code: `${form}_PERSONNUMMER_MISSING`, party_id: r.party_id }] },
-    messageSv: `${r.name || 'En mottagare'} saknar ett läsbart personnummer. Ange det igen under Bolaget, Aktiebok.`,
+    // A KU31 recipient is a holder (Aktiebok); a KU20 lender need not be one.
+    messageSv: `${r.name || 'En mottagare'} saknar ett läsbart personnummer. Ange det igen ${form === 'KU20' ? KU20_PARTICULARS_WHERE : 'under Bolaget, Aktiebok'}.`,
   }
 }
 
@@ -426,6 +443,27 @@ export interface Ku31File {
   /** Borttag blanketter: kontrolluppgifter an earlier file carried, withdrawn. */
   withdrawals: number
   total_reported: number
+}
+
+/**
+ * The page each KU31 recipient is given (SFL 34 kap. 3 §: by 31 January, the
+ * uppgifter the kontrolluppgift states): what the file reports for them, so
+ * only once the file can be made. Masked identities only.
+ */
+export async function generateKu31Statements(ctx: OperationContext, year: number): Promise<OperationOutcome<KuStatementsPdfData>> {
+  const status = await loadKu31Status(ctx, year)
+  if (!status.ready) {
+    return { ok: false, code: 'KU31_NOT_READY', details: { blockers: status.blockers }, messageSv: status.blockers.map((b) => b.message_sv).join(' ') }
+  }
+  const company = await companyIdentity(ctx)
+  return {
+    ok: true,
+    data: {
+      company: { name: company.name, org_number: company.org_number },
+      statements: ku31Statements({ income_year: year, famansforetag: status.famansforetag === true, recipients: status.recipients }),
+      generated_at: todayIsoStockholm(),
+    },
+  }
 }
 
 /**

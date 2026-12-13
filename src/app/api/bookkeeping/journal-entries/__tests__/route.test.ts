@@ -1479,6 +1479,59 @@ describe('GET /api/bookkeeping/journal-entries', () => {
       expect(mockLogWarn).toHaveBeenCalledWith('reversing verifikat for the verifikat list failed', expect.anything())
     })
   })
+
+  // The verifikat a booked K3 transition was posted with: its row in the list
+  // offers no line or date rättelse in an open period, only its text and
+  // Återför (correctionPaths), so the page says which row it is.
+  describe("k3_transition_voucher_id: the K3 transition's verifikat on the page", () => {
+    const noParams = { params: Promise.resolve({}) }
+    type Body = { data: { id: string }[]; k3_transition_voucher_id?: string }
+
+    it('names the verifikat on the page the transition was posted with, read in the company', async () => {
+      enqueue({
+        data: [makeJournalEntry({ id: 'je-1' }), makeJournalEntry({ id: 'je-k3', source_type: 'system', entry_date: '2026-01-01' })],
+        error: null,
+        count: 2,
+      })
+      enqueue({ data: { journal_entry_id: 'je-k3' }, error: null })
+
+      const { status, body } = await parseJsonResponse<Body>(await GET(createMockRequest('/api/bookkeeping/journal-entries'), noParams))
+
+      expect(status).toBe(200)
+      expect(body.k3_transition_voucher_id).toBe('je-k3')
+      expect(findCalls('k3_transitions', 'eq')).toEqual([['company_id', 'company-1']])
+    })
+
+    it('leaves it out when the transition names no verifikat on the page', async () => {
+      enqueue({ data: [makeJournalEntry({ id: 'je-2', source_type: 'system' })], error: null, count: 1 })
+      enqueue({ data: { journal_entry_id: 'je-k3' }, error: null })
+
+      const { body } = await parseJsonResponse<Body>(await GET(createMockRequest('/api/bookkeeping/journal-entries'), noParams))
+
+      expect(body.k3_transition_voucher_id).toBeUndefined()
+    })
+
+    it('reads nothing more for a page without a system verifikat', async () => {
+      enqueue({ data: [makeJournalEntry({ id: 'je-1' })], error: null, count: 1 })
+
+      const { body } = await parseJsonResponse<Body>(await GET(createMockRequest('/api/bookkeeping/journal-entries'), noParams))
+
+      expect(body.k3_transition_voucher_id).toBeUndefined()
+      expect(mockSupabase.from).toHaveBeenCalledTimes(1)
+    })
+
+    it('still answers the rows when the read fails, without the name', async () => {
+      enqueue({ data: [makeJournalEntry({ id: 'je-k3', source_type: 'system' })], error: null, count: 1 })
+      enqueue({ data: null, error: { message: 'connection reset' } })
+
+      const { status, body } = await parseJsonResponse<Body>(await GET(createMockRequest('/api/bookkeeping/journal-entries'), noParams))
+
+      expect(status).toBe(200)
+      expect(body.data.map((e) => e.id)).toEqual(['je-k3'])
+      expect(body.k3_transition_voucher_id).toBeUndefined()
+      expect(mockLogWarn).toHaveBeenCalledWith('K3 transition read for the verifikat list failed', expect.anything())
+    })
+  })
 })
 
 const VALID_UUID = '550e8400-e29b-41d4-a716-446655440000'

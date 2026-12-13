@@ -291,6 +291,36 @@ describe('event-log-handler', () => {
     })
   })
 
+  it('records a pending operation event under its operation id; an event that names a question too stays under the question', async () => {
+    const operationId = 'e0000000-0000-4000-8000-000000000002'
+    const questionId = 'e0000000-0000-4000-8000-000000000001'
+
+    await eventBus.emit({
+      type: 'pending_operation.created',
+      payload: {
+        operationId,
+        operationType: 'create_voucher',
+        status: 'pending',
+        taskState: 'working',
+        riskLevel: 'high',
+        actorType: 'api_key',
+        actorId: null,
+        createdAt: '2026-12-11T09:00:00.000Z',
+        userId: 'user-1',
+        companyId: 'company-1',
+      },
+    })
+    await eventBus.emit({
+      type: 'company_question.prepared',
+      payload: { questionId, operationId, userId: 'user-1', companyId: 'company-1' },
+    })
+
+    expect(mockInsert.mock.calls.map(([row]) => [row.event_type, row.entity_id])).toEqual([
+      ['pending_operation.created', operationId],
+      ['company_question.prepared', questionId],
+    ])
+  })
+
   it('persists an event whose flat id is not a uuid, with a null entity_id', async () => {
     // entity_id is a uuid column: a non-uuid id would fail the whole insert.
     await eventBus.emit({

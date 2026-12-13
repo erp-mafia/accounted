@@ -187,6 +187,53 @@ describe('POST /items/:id/convert', () => {
     expect(findCall('supplier_invoices', 'insert')).toBeUndefined()
   })
 
+  it('refuses a credit note registered on its own with amounts above zero: it would be a payable', async () => {
+    const { supabase, enqueue, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueue({
+      data: makeInvoiceInboxItem({ status: 'received', extracted_data: { documentKind: 'credit_note' } as never }),
+    })
+    enqueueMany([
+      { data: makeSupplier({ id: SUPPLIER_UUID, supplier_type: 'swedish_business' }) },
+      { data: makeCompanySettings({ accounting_method: 'accrual' }) },
+    ])
+    const request = createMockRequest('/items/item-1/convert', {
+      method: 'POST',
+      body: { ...VALID_CONVERT_BODY, own_credit: true },
+      searchParams: { _id: 'item-1' },
+    })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await route.handler(request, buildCtx(supabase)))
+    expect(status).toBe(422)
+    expect(body.error.code).toBe('SI_OWN_CREDIT_NOT_NEGATIVE')
+    expect(findCall('supplier_invoices', 'insert')).toBeUndefined()
+  })
+
+  it('registers a credit note on its own, below zero, when the editor says so', async () => {
+    const { supabase, enqueue, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueue({
+      data: makeInvoiceInboxItem({ status: 'received', extracted_data: { documentKind: 'credit_note' } as never }),
+    })
+    enqueueMany([
+      { data: makeSupplier({ id: SUPPLIER_UUID, supplier_type: 'swedish_business' }) },
+      { data: makeCompanySettings({ accounting_method: 'accrual' }) },
+    ])
+    const request = createMockRequest('/items/item-1/convert', {
+      method: 'POST',
+      body: {
+        ...VALID_CONVERT_BODY,
+        own_credit: true,
+        items: [{ description: 'Retur', amount: -10000, account_number: '6200', vat_rate: 0.25 }],
+      },
+      searchParams: { _id: 'item-1' },
+    })
+    await route.handler(request, buildCtx(supabase))
+    expect(findCall('supplier_invoices', 'insert')?.[0]).toMatchObject({
+      subtotal: -10000,
+      vat_amount: -2500,
+      total: -12500,
+      remaining_amount: -12500,
+    })
+  })
+
   it('returns 400 when required fields missing', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: makeInvoiceInboxItem({ status: 'received' }) })

@@ -6,7 +6,6 @@ import { useTranslations } from 'next-intl'
 import {
   enrollWebauthn,
   fetchMfaStatus,
-  isInsufficientAal,
   unenrollFactor,
   verifyWebauthn,
   verifiedWebauthnFactors,
@@ -15,6 +14,7 @@ import {
 import { browserSupportsWebauthn, createWebauthnCredential } from '@/lib/auth/webauthn-browser'
 import { isWebauthnMfaEnabled } from '@/lib/auth/webauthn-mfa'
 import { isMfaRequired } from '@/lib/auth/mfa'
+import { needsSecondStep, secondStepUrl } from '@/lib/auth/second-step'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { Button } from '@/components/ui/button'
 import { useToast } from '@/components/ui/use-toast'
@@ -22,7 +22,6 @@ import { SettingsRow, SettingsRowEnd, SettingsRowNote } from '@/components/setti
 
 const webauthnEnabled = isWebauthnMfaEnabled()
 const mfaRequired = isMfaRequired()
-const STEP_UP_URL = `/mfa/verify?returnTo=${encodeURIComponent('/settings/account')}`
 
 /**
  * Security keys (WebAuthn) as a second factor next to TOTP (crm#1448).
@@ -66,8 +65,8 @@ function SecurityKeyRow() {
     try {
       const started = await enrollWebauthn()
       if (started.error || !started.data) {
-        if (isInsufficientAal(started.error)) {
-          router.push(STEP_UP_URL)
+        if (needsSecondStep(started.error)) {
+          router.push(secondStepUrl())
           return
         }
         toast({
@@ -110,8 +109,8 @@ function SecurityKeyRow() {
     try {
       const { error } = await unenrollFactor(factorId)
       if (error) {
-        if (isInsufficientAal(error)) {
-          router.push(STEP_UP_URL)
+        if (needsSecondStep(error)) {
+          router.push(secondStepUrl())
           return
         }
         toast({

@@ -14,6 +14,7 @@ import {
 } from '@/lib/bookkeeping/accruals/stated-period'
 import { K2_ACCRUAL_THRESHOLD_SEK } from '@/components/bookkeeping/accrual-k2-hint'
 import type { SupplierInvoiceFormData, SupplierInvoiceLineItem } from '@/lib/supplier-invoices/form-payload'
+import { readingAsCredit } from '@/lib/supplier-invoices/credit-reading'
 import {
   accountForRowsPutAgain,
   accountOfReading,
@@ -96,6 +97,8 @@ interface UseInboxPrefillParams {
    * supplier default.
    */
   prefillAccount?: string | null
+  /** The item is a credit note registered on its own: its amounts go in below zero (readingAsCredit). */
+  asCredit?: boolean
   /**
    * Whether the company is momsregistrerad: one that is not books the
    * invoice's whole total as the cost (rowsFromReading).
@@ -332,6 +335,7 @@ export function useInboxPrefill({
   onInvoiceTotal,
   onInvoiceVat,
   prefillAccount = null,
+  asCredit = false,
   vatRegistered = true,
   reverseCharge = false,
   items = NO_ROWS,
@@ -396,8 +400,9 @@ export function useInboxPrefill({
 
   const applyInboxItem = useCallback(
     (item: InboxItemData): boolean => {
-      const extracted = item.extracted_data
-      if (!extracted) return false
+      const read = item.extracted_data
+      if (!read) return false
+      const extracted = asCredit ? readingAsCredit(read) : read
 
       setExtractedData(extracted)
       setOriginalExtracted(extracted)
@@ -477,7 +482,7 @@ export function useInboxPrefill({
       setApplyCount((c) => c + 1)
       return true
     },
-    [setValue, putRows, reset, getValues, onFieldPrefilled, onInvoiceTotal, onInvoiceVat, prefillAccount],
+    [setValue, putRows, reset, getValues, onFieldPrefilled, onInvoiceTotal, onInvoiceVat, prefillAccount, asCredit],
   )
 
   // The invoice's own lines are a choice beside the rows the reading opens

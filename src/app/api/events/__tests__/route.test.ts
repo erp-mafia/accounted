@@ -164,6 +164,24 @@ describe('GET /api/events', () => {
     expect(mockValidateApiKey).toHaveBeenCalledWith('gnubok_sk_test123')
   })
 
+  // The webhooks guide says the feed reads one company per key, the key's
+  // default company, and takes no company parameter: a key that reaches
+  // several companies catches up on the others through the delivery log.
+  it("reads only the key's default company, whatever company the query names or the key reaches", async () => {
+    mockExtractBearerToken.mockReturnValue('gnubok_sk_firm')
+    mockValidateApiKey.mockResolvedValue(apiKeyAuth({ allowedCompanyIds: ['company-1', 'company-2'] }))
+    const keyClient = withKeyClient([membershipFound, { data: sampleEvents }])
+
+    const response = await GET(createMockRequest('/api/events', { searchParams: { company_id: 'company-2' } }))
+
+    expect(response.status).toBe(200)
+    expect(keyClient.findCalls('company_members', 'eq')).toEqual([
+      ['user_id', 'user-1'],
+      ['company_id', 'company-1'],
+    ])
+    expect(keyClient.findCalls('event_log', 'eq')).toEqual([['company_id', 'company-1']])
+  })
+
   it('returns 401 for invalid API key', async () => {
     mockExtractBearerToken.mockReturnValue('gnubok_sk_invalid')
     mockValidateApiKey.mockResolvedValue({ error: 'Invalid API key', status: 401 })
@@ -638,8 +656,8 @@ describe('GET /api/events', () => {
 
     expect(status).toBe(200)
     expect(body.data.map((e) => e.sequence)).toEqual([1, 2])
-    // Three families' prefixes on the two type reads and the page read.
-    expect(keyClient.findCalls('event_log', 'not')).toHaveLength(9)
+    // The families' four prefixes on the two type reads and the page read.
+    expect(keyClient.findCalls('event_log', 'not')).toHaveLength(12)
   })
 
   it('answers 500 when the read of one type fails, and starts no read after it', async () => {
@@ -789,11 +807,12 @@ describe('GET /api/events', () => {
 
   // ── Scoped event families need their scope on a key ─────────
   // Payroll events (salary_run.*, agi.*) need payroll:read; question list
-  // events (company_question.*) need agent:read.
+  // events (company_question.*) need agent:read; pending operation events
+  // (pending_operation.*) need pending_operations:read.
 
   it('withholds payroll events from a key without payroll:read', async () => {
     mockExtractBearerToken.mockReturnValue('gnubok_sk_ok')
-    mockValidateApiKey.mockResolvedValue(apiKeyAuth({ scopes: ['events:read', 'agent:read'] }))
+    mockValidateApiKey.mockResolvedValue(apiKeyAuth({ scopes: ['events:read', 'agent:read', 'pending_operations:read'] }))
     const keyClient = withKeyClient([membershipFound, { data: sampleEvents }])
 
     const response = await GET(createMockRequest('/api/events'))
@@ -807,7 +826,7 @@ describe('GET /api/events', () => {
 
   it('withholds question list events from a key without agent:read', async () => {
     mockExtractBearerToken.mockReturnValue('gnubok_sk_ok')
-    mockValidateApiKey.mockResolvedValue(apiKeyAuth({ scopes: ['events:read', 'payroll:read'] }))
+    mockValidateApiKey.mockResolvedValue(apiKeyAuth({ scopes: ['events:read', 'payroll:read', 'pending_operations:read'] }))
     const keyClient = withKeyClient([membershipFound, { data: sampleEvents }])
 
     const response = await GET(createMockRequest('/api/events'))
@@ -816,7 +835,18 @@ describe('GET /api/events', () => {
     expect(keyClient.findCalls('event_log', 'not')).toEqual([['event_type', 'like', 'company_question.%']])
   })
 
-  it('withholds both families from a key holding only events:read', async () => {
+  it('withholds pending operation events from a key without pending_operations:read', async () => {
+    mockExtractBearerToken.mockReturnValue('gnubok_sk_ok')
+    mockValidateApiKey.mockResolvedValue(apiKeyAuth({ scopes: ['events:read', 'payroll:read', 'agent:read'] }))
+    const keyClient = withKeyClient([membershipFound, { data: sampleEvents }])
+
+    const response = await GET(createMockRequest('/api/events'))
+
+    expect(response.status).toBe(200)
+    expect(keyClient.findCalls('event_log', 'not')).toEqual([['event_type', 'like', 'pending_operation.%']])
+  })
+
+  it('withholds every family from a key holding only events:read', async () => {
     mockExtractBearerToken.mockReturnValue('gnubok_sk_ok')
     mockValidateApiKey.mockResolvedValue(apiKeyAuth())
     const keyClient = withKeyClient([membershipFound, { data: sampleEvents }])
@@ -828,12 +858,13 @@ describe('GET /api/events', () => {
       ['event_type', 'like', 'salary_run.%'],
       ['event_type', 'like', 'agi.%'],
       ['event_type', 'like', 'company_question.%'],
+      ['event_type', 'like', 'pending_operation.%'],
     ])
   })
 
-  it('serves payroll and question list events to a key holding payroll:read and agent:read', async () => {
+  it('serves every family to a key holding their scopes', async () => {
     mockExtractBearerToken.mockReturnValue('gnubok_sk_ok')
-    mockValidateApiKey.mockResolvedValue(apiKeyAuth({ scopes: ['events:read', 'payroll:read', 'agent:read'] }))
+    mockValidateApiKey.mockResolvedValue(apiKeyAuth({ scopes: ['events:read', 'payroll:read', 'agent:read', 'pending_operations:read'] }))
     const keyClient = withKeyClient([membershipFound, { data: sampleEvents }])
 
     const response = await GET(createMockRequest('/api/events'))
@@ -913,6 +944,25 @@ describe('GET /api/events', () => {
     expect(body.error.details).toMatchObject({
       required_scope: 'agent:read',
       reason: 'Reading company_question.answered requires agent:read in addition to events:read.',
+    })
+    expect(keyClient.findCalls('event_log', 'select')).toEqual([])
+  })
+
+  it('refuses a pending operation type named in types without pending_operations:read, before reading events', async () => {
+    mockExtractBearerToken.mockReturnValue('gnubok_sk_ok')
+    mockValidateApiKey.mockResolvedValue(apiKeyAuth({ scopes: ['events:read', 'payroll:read', 'agent:read'] }))
+    const keyClient = withKeyClient([membershipFound, { data: sampleEvents }])
+
+    const response = await GET(
+      createMockRequest('/api/events', { searchParams: { types: 'invoice.paid,pending_operation.approved' } }),
+    )
+    const { status, body } = await parseJsonResponse<ErrorEnvelope>(response)
+
+    expect(status).toBe(403)
+    expect(body.error.code).toBe('INSUFFICIENT_SCOPE')
+    expect(body.error.details).toMatchObject({
+      required_scope: 'pending_operations:read',
+      reason: 'Reading pending_operation.approved requires pending_operations:read in addition to events:read.',
     })
     expect(keyClient.findCalls('event_log', 'select')).toEqual([])
   })

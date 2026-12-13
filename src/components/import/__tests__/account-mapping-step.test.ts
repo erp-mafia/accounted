@@ -229,6 +229,38 @@ describe('AccountMappingStep VAT review gate (crm#1118)', () => {
   })
 })
 
+describe('AccountMappingStep sales accounts the file books with moms', () => {
+  const sold = (number: string): AccountMapping => ({
+    ...pendingRow({ account_number: number, account_name: 'Egen försäljning' }),
+    defaultVatTreatment: null,
+    defaultVatRate: null,
+    vatTreatmentSuggested: false,
+    soldWithOutputVat: true,
+  })
+  const note = sv.chart_of_accounts.vat_treatment_sold_with_vat
+  const choose = '2 försäljningskonton bokförs med utgående moms i filen men ingen momskod är vald. Välj momskod på kontona innan du fortsätter.'
+
+  it('leaves them out of the bulk confirm and says why on their rows', () => {
+    const html = render([sold('3005'), sold('3041'), PENDING[0], PENDING[1]])
+    expect(html).toContain('2 föreslagna momskoder behöver bekräftas innan du kan fortsätta.')
+    expect(html).toContain('Bekräfta alla föreslagna (2)')
+    expect(html.split(note)).toHaveLength(3)
+  })
+
+  it('asks for a momskod, with no bulk confirm left, once only they remain', () => {
+    const confirmed = { ...PENDING[0], vatTreatmentReviewed: true }
+    const html = render([sold('3005'), sold('3041'), confirmed])
+    expect(html).toContain(choose)
+    expect(html).not.toContain('Bekräfta alla föreslagna')
+    expect(html).toContain('2 momskoder återstår att bekräfta')
+  })
+
+  it('says nothing once they have a momskod', () => {
+    const answered: AccountMapping = { ...sold('3005'), defaultVatTreatment: 'standard_25', defaultVatRate: 0.25, vatTreatmentReviewed: true }
+    expect(render([answered])).not.toContain(note)
+  })
+})
+
 describe('AccountMappingStep reverse-charge basis on a separate pair (crm#1096)', () => {
   const MARCH = new Date(2026, 2, 1).getTime()
   const pairOf = (legs: string[], offsets: string[], vouchers = 8) => ({ legs, offsets, vouchers, lastAt: MARCH })

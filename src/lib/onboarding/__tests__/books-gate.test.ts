@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { decideBooksGate, shouldArmBooksGate, BOOKS_PATH } from '../books-gate'
+import { WRONG_COMPANY_PATH } from '@/lib/company/wrong-company-route'
 
 const base = { cookieCompanyId: 'c1', activeCompanyId: 'c1', enabled: true, search: '' }
 
@@ -22,6 +23,17 @@ describe('decideBooksGate', () => {
   it('never intercepts the act itself, the API, or the account escape hatches', () => {
     for (const p of [BOOKS_PATH, '/onboarding', '/api/import/sie/execute', '/settings/account', '/select-company', '/login', '/auth/callback']) {
       expect(decideBooksGate({ ...base, pathname: p })).toEqual({ action: 'pass' })
+    }
+  })
+
+  it('lets the page that undoes a wrong company through, and no other settings page with it', () => {
+    // The journey's done screen links there in the first session: the
+    // company the gate guards may be the wrong one, and deleting it (then
+    // adding the right one) happens on that page only.
+    expect(WRONG_COMPANY_PATH).toBe('/settings/company')
+    expect(decideBooksGate({ ...base, pathname: WRONG_COMPANY_PATH })).toEqual({ action: 'pass' })
+    for (const p of ['/settings', '/settings/bookkeeping', '/settings/members', '/settings/security', '/settings/fiscal-years']) {
+      expect(decideBooksGate({ ...base, pathname: p })).toEqual({ action: 'redirect', to: BOOKS_PATH })
     }
   })
 

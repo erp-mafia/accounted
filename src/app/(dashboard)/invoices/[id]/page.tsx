@@ -468,8 +468,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const [showResendDialog, setShowResendDialog] = useState(false)
   const [isPreparingPeppol, setIsPreparingPeppol] = useState(false)
   const [isSendingPeppol, setIsSendingPeppol] = useState(false)
-  // A send stopped at what the month includes: the service to ask for more of.
-  const [usageCharge, setUsageCharge] = useState<{ kind: UsageKind; included: number; unitPriceOre: number } | null>(null)
+  // A send stopped at what the month includes: the service to open or ask for more of, and the mailbox the send was for (null: Peppol).
+  const [usageCharge, setUsageCharge] = useState<{ kind: UsageKind; included: number; unitPriceOre: number; mailbox: DigitalMailboxProviderId | null } | null>(null)
   const [showPeppolSendDialog, setShowPeppolSendDialog] = useState(false)
   // A file uploading into the Peppol dialog's Bilagor: the send waits (crm#1545).
   const [peppolAttachmentsBusy, setPeppolAttachmentsBusy] = useState(false)
@@ -1582,6 +1582,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           kind: `${provider}_send`,
           included: body.error.details?.included ?? 0,
           unitPriceOre: body.error.details?.unit_price_ore ?? 0,
+          mailbox: provider,
         })
       } else if (!response.ok) {
         toast({
@@ -1633,6 +1634,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           kind: 'peppol_send',
           included: body.error.details?.included ?? 0,
           unitPriceOre: body.error.details?.unit_price_ore ?? 0,
+          mailbox: null,
         })
         return
       }
@@ -3837,6 +3839,18 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           open
           onOpenChange={(open) => {
             if (!open) setUsageCharge(null)
+          }}
+          // Once the charge is open, the send that was stopped goes on behind its
+          // own confirmation, which shows it running. Stopped again, it sets a
+          // fresh charge: the dialog has closed by then and cannot clear it.
+          onContinue={() => {
+            if (usageCharge.mailbox) {
+              setMailboxConfirmProvider(usageCharge.mailbox)
+              void sendToMailbox(usageCharge.mailbox)
+            } else {
+              setShowPeppolSendDialog(true)
+              void sendViaPeppol()
+            }
           }}
         />
       )}

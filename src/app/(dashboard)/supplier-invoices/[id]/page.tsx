@@ -44,6 +44,7 @@ import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import { supplierInvoiceStatusDisplay } from '@/lib/supplier-invoices/status-display'
 import type { StatusChip } from '@/lib/status-display'
 const PaymentFileDialog = dynamic(() => import('@/components/supplier-invoices/PaymentFileDialog'), { ssr: false })
+const CreditSetoffDialog = dynamic(() => import('@/components/supplier-invoices/CreditSetoffDialog').then((m) => m.CreditSetoffDialog), { ssr: false })
 const PayViaBankDialog = dynamic(() => import('@/components/payments/PayViaBankDialog'), { ssr: false })
 // "Bifoga underlag": the inbox picker, loaded when it is first used.
 const InboxDocumentPicker = dynamic(() => import('@/components/bookkeeping/InboxDocumentPicker'), { ssr: false })
@@ -89,10 +90,12 @@ import { supplierInvoiceBankAppQr } from '@/lib/payments/bank-app-qr'
 import { PaymentReferenceDialog } from '@/components/supplier-invoices/PaymentReferenceDialog'
 import { SupplierInvoiceNoteDialog } from '@/components/supplier-invoices/SupplierInvoiceNoteDialog'
 import { ChangeSupplierDialog } from '@/components/supplier-invoices/ChangeSupplierDialog'
+import { isStandaloneSupplierCredit } from '@/lib/invoices/supplier-credit-setoff/plan'
 import { supplierChangeRowRefusal } from '@/lib/supplier-invoices/change-supplier-rules'
 import { DueDateDialog } from '@/components/supplier-invoices/DueDateDialog'
 import { SupplierInvoiceAttestPanel, useSupplierInvoiceAttest } from '@/components/supplier-invoices/SupplierInvoiceAttestPanel'
 import { useAttestPolicyOn } from '@/components/supplier-invoices/use-attest-policy-on'
+import { isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { listContextKey } from '@/lib/navigation/list-context'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import type { SupplierInvoice, SupplierInvoiceItem, SupplierInvoicePayment } from '@/types'
@@ -282,6 +285,7 @@ export default function SupplierInvoiceDetailPage() {
     !!invoice?.items?.some((item) => itemHasAccrual(item as SupplierInvoiceItem)),
   )
   const [isPayDialogOpen, setIsPayDialogOpen] = useState(false)
+  const [isSetoffOpen, setIsSetoffOpen] = useState(false)
   // Chart of accounts for the row account cells, from the session cache
   // (lib/reference-data): one request per session at most, shared with
   // every other picker, instead of a deferred fetch per detail page.
@@ -789,10 +793,13 @@ export default function SupplierInvoiceDetailPage() {
   // moves to the meta line and the facts below; an invoice registered without
   // a supplier number keeps the arrival number as its title.
   const docNumber = invoice.supplier_invoice_number
+  // A credit from the supplier registered on its own, below zero: set off
+  // against the supplier's open invoices, never paid.
+  const standaloneCredit = isStandaloneSupplierCredit(invoice)
   // A självfaktura (crm#1367) is titled as one: the number is the company's.
   const title = !docNumber
     ? t('arrival_header', { number: invoice.arrival_number })
-    : invoice.is_credit_note
+    : invoice.is_credit_note || standaloneCredit
       ? t('title_credit_note', { number: docNumber })
       : invoice.is_self_billed
         ? t('title_self_billed', { number: docNumber })
@@ -866,6 +873,7 @@ export default function SupplierInvoiceDetailPage() {
   // invoice ready to pay as it stands, as on the list.
   const canAddToFile =
     !invoice.is_credit_note &&
+    !standaloneCredit &&
     !invoice.auto_debit &&
     ['registered', 'approved', 'overdue'].includes(invoice.status) &&
     (!!invoice.approved_at || !attests) &&
@@ -893,6 +901,7 @@ export default function SupplierInvoiceDetailPage() {
   // it is the step right before it. Viewers see the bock only when it is set.
   const showBankEntered =
     !invoice.auto_debit &&
+    !standaloneCredit &&
     canMarkSupplierInvoiceBankEntered(invoice, companySettings?.accounting_method, attestPolicyOn) &&
     (canWrite || !!invoice.bank_entered_at)
   // "Dras automatiskt" (crm#1463): changeable while the invoice is unsettled
@@ -900,6 +909,7 @@ export default function SupplierInvoiceDetailPage() {
   const canSetAutoDebit =
     canWrite &&
     !invoice.is_credit_note &&
+    !standaloneCredit &&
     isUnsettledSupplierInvoiceStatus(invoice.status) &&
     !lifecycle?.batch &&
     !lifecycle?.payment_order
@@ -948,7 +958,9 @@ export default function SupplierInvoiceDetailPage() {
       ? [{ key: 'mark_paid', label: t('mark_paid'), icon: canWrite ? CreditCardIcon : LockClosedIcon, onSelect: () => setIsPayDialogOpen(true) }]
       : []),
   ].map((option) => ({ ...option, disabled: isProcessing || !canWrite, disabledTitle: payDisabledTitle }))
-  const payVariant = canApprove || hasOpenBankPaymentOrder(openPayment) ? 'outline' : 'default'
+  // "Kvitta mot fakturor": a supplier's credit against its open invoices.
+  const canSetOff = standaloneCredit && isMatchableSupplierInvoiceStatus(invoice.status)
+  const payVariant = canApprove || canSetOff || hasOpenBankPaymentOrder(openPayment) ? 'outline' : 'default'
   const singlePayOption = payOptions.length === 1 ? payOptions[0] : null
   // No underlag and no verifikat to hold one (kontantmetoden before payment,
   // a deferred booking, an invoice moved in without its file): "Bifoga
@@ -1048,6 +1060,18 @@ export default function SupplierInvoiceDetailPage() {
                 <LockClosedIcon className="h-4 w-4" />
               )}
               {t('approve')}
+            </Button>
+          )}
+          {canSetOff && (
+            <Button
+              size="toolbar"
+              variant={canApprove ? 'outline' : 'default'}
+              onClick={() => setIsSetoffOpen(true)}
+              disabled={isProcessing || !canWrite}
+              title={payDisabledTitle}
+            >
+              {canWrite ? <ArrowsRightLeftIcon className="h-4 w-4" /> : <LockClosedIcon className="h-4 w-4" />}
+              {t('setoff_button')}
             </Button>
           )}
           {payOptions.length > 1 ? (
@@ -1601,6 +1625,19 @@ export default function SupplierInvoiceDetailPage() {
           onCreated={() => {
             setIsFileDialogOpen(false)
             void mutateLifecycle()
+          }}
+        />
+      )}
+      {isSetoffOpen && (
+        <CreditSetoffDialog
+          invoiceId={invoice.id}
+          title={title}
+          onOpenChange={setIsSetoffOpen}
+          onDone={() => {
+            if (shownInvoiceIdRef.current === invoice.id) {
+              void fetchInvoice()
+              void mutateLifecycle()
+            }
           }}
         />
       )}

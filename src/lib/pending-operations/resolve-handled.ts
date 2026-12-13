@@ -32,6 +32,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { createLogger } from '@/lib/logger'
 import type { PendingOperation } from '@/types'
+import { emitProposalsResolved } from './events'
 import { HANDLED_ELSEWHERE_REASON } from './handled-elsewhere'
 import { claimedTransactionIds } from './transaction-claims'
 
@@ -102,18 +103,19 @@ export async function resolveHandledProposals(
       .map(([id]) => id)
     if (handled.length === 0) return []
 
+    const resolvedAt = new Date().toISOString()
     const { data: closed, error: closeError } = await supabase
       .from('pending_operations')
       .update({
         status: 'rejected',
-        resolved_at: new Date().toISOString(),
+        resolved_at: resolvedAt,
         rejection_category: 'superseded',
         result_data: { auto_rejected: true, reason: HANDLED_ELSEWHERE_REASON },
       })
       .in('id', handled)
       .eq('company_id', companyId)
       .eq('status', 'pending')
-      .select('id')
+      .select('id, company_id, user_id, operation_type, risk_level, actor_type, actor_id')
     if (closeError) throw new Error(closeError.message)
     const closedIds = ((closed ?? []) as Array<{ id: string }>).map((row) => row.id)
 
@@ -148,6 +150,7 @@ export async function resolveHandledProposals(
         }
       }),
     )
+    await emitProposalsResolved(closed, { status: 'rejected', resolved_at: resolvedAt, rejection_category: 'superseded' })
     if (closedIds.length > 0) log.info('closed proposals whose bank row is already booked', { companyId, count: closedIds.length })
     return closedIds
   } catch (err) {

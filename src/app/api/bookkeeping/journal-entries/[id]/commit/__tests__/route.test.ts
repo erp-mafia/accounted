@@ -6,7 +6,13 @@ import {
   createMockRouteParams,
   makeJournalEntry,
 } from '@/tests/helpers'
-import { AccrualDraftPostedByScheduleError, BookkeepingDatabaseError, JournalEntryNotBalancedError } from '@/lib/bookkeeping/errors'
+import {
+  AccrualDraftPostedByScheduleError,
+  BookkeepingDatabaseError,
+  JournalEntryNotBalancedError,
+  JournalEntryNotFoundError,
+} from '@/lib/bookkeeping/errors'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
 
 // Route path ids are uuids: the route answers its 404 to anything else before it reads.
 const ENTRY_1 = '017acff0-ac7e-5f8b-99fb-6567a5691e8f'
@@ -183,6 +189,24 @@ describe('POST /api/bookkeeping/journal-entries/[id]/commit', () => {
     expect(body.error.code).toBe('JOURNAL_ENTRY_NOT_BALANCED')
   })
 
+  it('names the lock date when the draft is dated on or before it', async () => {
+    mockCommitEntry.mockRejectedValue(
+      new BookkeepingDatabaseError(
+        'commit_entry',
+        'Bokföringen är låst t.o.m. 2026-03-31. Kan inte skapa verifikation med datum 2026-03-14.',
+        'P0001',
+      ),
+    )
+
+    const request = createMockRequest(`/api/bookkeeping/journal-entries/${ENTRY_1}/commit`, { method: 'POST' })
+    const response = await POST(request, createMockRouteParams({ id: ENTRY_1 }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('PERIOD_LOCKED')
+    expect(getErrorMessage(body, { context: 'journal_entry' })).toBe('Bokföringen är låst t.o.m. 2026-03-31.')
+  })
+
   it('refuses a periodisering draft with 409 and the Swedish reason: only its schedule posts it', async () => {
     // A draft a killed accrual run left behind, picked up by a person or an
     // agent cleaning up drafts: the engine's generic commit refuses it.
@@ -201,6 +225,21 @@ describe('POST /api/bookkeeping/journal-entries/[id]/commit', () => {
     expect(mockCommitEntry).toHaveBeenCalledWith(expect.anything(), 'company-1', 'user-1', ENTRY_1, 'user_accept')
   })
 
+  it('answers 404 for a draft the company does not hold: the engine refuses it and nothing is posted', async () => {
+    // The route's own read finds nothing (the default client), and the
+    // commit is the engine's to answer: not found, before it reads anything else.
+    mockCommitEntry.mockRejectedValue(new JournalEntryNotFoundError())
+
+    const request = createMockRequest(`/api/bookkeeping/journal-entries/${ENTRY_1}/commit`, { method: 'POST' })
+    const response = await POST(request, createMockRouteParams({ id: ENTRY_1 }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+    expect(status).toBe(404)
+    expect(body.error.code).toBe('JOURNAL_ENTRY_NOT_FOUND')
+    expect(getErrorMessage(body, { context: 'journal_entry' })).toBe('Verifikationen kunde inte hittas.')
+    expect(mockLink).not.toHaveBeenCalled()
+  })
+
   it('answers a bank-row draft without its bank link with 409 and where to book it, not a database error', async () => {
     // 2026-11-16: guard_bank_booking_context refused it (23514) and the
     // person read "Verifikationen kunde inte sparas. Försök igen.", twice.
@@ -216,6 +255,25 @@ describe('POST /api/bookkeeping/journal-entries/[id]/commit', () => {
     expect(body.error.message).toBe(
       'Utkastet kommer från en banktransaktion men saknar kopplingen till den, så det kan inte bokföras härifrån. ' +
       'Öppna transaktionen under Transaktioner och bokför den där. Är den redan bokförd behövs inte utkastet.')
+  })
+
+  it("answers a currency revaluation draft refused beside the year's own with 409 and its own words, not the generic conflict", async () => {
+    // refuse_second_year_currency_revaluation (20261212140100): a revaluation
+    // draft left behind, committed after the year's own revaluation was posted.
+    mockCreateClient.mockResolvedValue(
+      clientWithDraft({ entry_date: '2025-12-31', description: 'Omvärdering utländsk valuta 2025-12-31', source_type: 'currency_revaluation', lines: [] }),
+    )
+    mockCommitEntry.mockRejectedValue(new BookkeepingDatabaseError('commit_entry', 'CURRENCY_REVALUATION_ALREADY_EXISTS', 'PT409'))
+
+    const request = createMockRequest(`/api/bookkeeping/journal-entries/${ENTRY_1}/commit`, { method: 'POST' })
+    const response = await POST(request, createMockRouteParams({ id: ENTRY_1 }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string; message_en: string } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('CURRENCY_REVALUATION_ALREADY_EXISTS')
+    expect(body.error.message).toBe('En valutaomvärdering finns redan för denna period.')
+    expect(body.error.message_en).toBe('Currency revaluation already exists for this period.')
+    expect(getErrorMessage(body, { context: 'journal_entry' })).toBe('En valutaomvärdering finns redan för denna period.')
   })
 
   describe('booking-time voucher warnings on a typed draft', () => {

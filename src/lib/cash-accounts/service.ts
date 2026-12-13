@@ -1,6 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CashAccount, CashAccountSource, MappingResult } from '@/types'
 import { createLogger } from '@/lib/logger'
+import { dbError } from '@/lib/errors/db-error'
+import { isUuid } from '@/lib/invariants/uuid'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { syncMappedAccounts } from '@/lib/import/account-sync'
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
@@ -482,6 +484,8 @@ export interface CounterLegTopology {
   orphaned: ReadonlySet<string>
   /** The ledgers of the company's cards: money ledgers besides 19xx (bank-leg.ts). */
   cardLedgers: readonly string[]
+  /** The ledgers of the company's accounts in another currency than kronor. */
+  foreignLedgers: ReadonlySet<string>
   contextFor: (cashAccountId: string | null | undefined) => CounterLegContext
 }
 
@@ -503,6 +507,7 @@ export async function loadCounterLegTopology(
   return {
     orphaned: topology.orphaned,
     cardLedgers: topology.rows.filter((row) => row.kind === 'card').map((row) => row.ledger_account),
+    foreignLedgers: new Set(topology.rows.filter((row) => !isKronorCurrency(row.currency)).map((row) => row.ledger_account)),
     contextFor: (cashAccountId) => {
       if (!cashAccountId) return { settlementLedger: null, twins: new Set() }
       const cached = cache.get(cashAccountId)
@@ -1307,6 +1312,27 @@ export async function resolveDefaultCashAccount(
   const candidates = bankConnectionId ? rows.filter((row) => row.bank_connection_id === bankConnectionId) : rows
   const picked = candidates.length === 1 ? candidates[0] : candidates.find((row) => row.is_primary === true)
   return picked ? { id: picked.id, ledger_account: picked.ledger_account } : null
+}
+
+/**
+ * Whether the id is one of the company's own bank connections: what a row
+ * that does not come from the bank feed may be tied to (create_transactions,
+ * when it is staged and when it is approved). Throws when it cannot be read.
+ */
+export async function isBankConnectionOfCompany(
+  supabase: SupabaseClient,
+  companyId: string,
+  connectionId: string,
+): Promise<boolean> {
+  if (!isUuid(connectionId)) return false
+  const { data, error } = await supabase
+    .from('bank_connections')
+    .select('id')
+    .eq('id', connectionId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (error) throw dbError(error, 'bank connection lookup failed')
+  return !!data
 }
 
 /**

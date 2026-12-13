@@ -19,6 +19,7 @@ const serviceClient = {
         payoutDelete()
         const chain = {
           eq: (...args: unknown[]) => (deleteFilters.push(['eq', ...args]), chain),
+          in: (...args: unknown[]) => (deleteFilters.push(['in', ...args]), chain),
           is: (...args: unknown[]) => (deleteFilters.push(['is', ...args]), chain),
           then: (resolve: (v: unknown) => unknown) => resolve({ error: null }),
         }
@@ -160,7 +161,7 @@ describe('POST /api/webshop-orders/kustom-settlement', () => {
     // The shop feeds were asked about these order numbers, in this company.
     expect(findCalls('webshop_orders', 'eq')).toContainEqual(['company_id', 'company-1'])
     expect(findCalls('webshop_orders', 'in')).toEqual([
-      ['platform', ['woocommerce', 'shopify']],
+      ['platform', ['woocommerce', 'shopify', 'api']],
       ['order_number', ['REFA', 'REFC']],
     ])
 
@@ -236,7 +237,7 @@ describe('POST /api/webshop-orders/kustom-settlement', () => {
     expect(payoutDelete).toHaveBeenCalledTimes(1)
     expect(deleteFilters).toEqual(
       expect.arrayContaining([
-        ['eq', 'external_id', 'kustom_M100_payout_PAY123'],
+        ['in', 'external_id', ['kustom_M100_payout_PAY123']],
         ['is', 'transaction_id', null],
         ['is', 'journal_entry_id', null],
       ]),
@@ -277,7 +278,7 @@ describe('POST /api/webshop-orders/kustom-settlement', () => {
     expect(status).toBe(200)
 
     expect(findCalls('webshop_orders', 'in')).toEqual([
-      ['platform', ['woocommerce', 'shopify']],
+      ['platform', ['woocommerce', 'shopify', 'api']],
       ['order_number', ['REFA', 'REFC', 'REFD', 'REFE']],
     ])
     expect(upsertMock).toHaveBeenCalledTimes(1)

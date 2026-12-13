@@ -167,7 +167,6 @@ async function checkTrip(
   input: CreateInput,
 ): Promise<Extract<OperationOutcome<never>, { ok: false }> | null> {
   if (input.employee_id) {
-    // The FK on employee_id is not company-scoped, so tenancy is checked here.
     const { data: employee, error } = await ctx.supabase
       .from('employees')
       .select('id')

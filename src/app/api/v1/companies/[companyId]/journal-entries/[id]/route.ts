@@ -16,6 +16,7 @@ import { ok } from '@/lib/api/v1/response'
 import { registerEndpoint, dataEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponse, v1ErrorResponseFromCode } from '@/lib/api/v1/errors'
+import { withAllLines } from '@/lib/bookkeeping/entry-lines'
 import { cancelDraftJournalEntry } from '@/lib/core/bookkeeping/journal-entry-edits'
 import { v1OperationHandler, v1OutcomeResponse } from '@/lib/operations/v1'
 import { journalEntriesUpdateDraft } from '@/lib/operations/journal-entries'
@@ -179,6 +180,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
     if (!data) {
       return v1ErrorResponseFromCode('JOURNAL_ENTRY_NOT_FOUND', ctx.log, { requestId: ctx.requestId })
     }
+    const entry = await withAllLines(ctx.supabase, data, JE_LINE_COLUMNS)
     // Additive: read after the entry, so an unknown id never costs the lookup.
     // A failed lookup must not take the verifikation read down with it, and
     // must not pass for "no decision" either: it answers null (unknown).
@@ -197,7 +199,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
       ctx.log.error('journal-entries.get links failed', err as Error)
       links = null
     }
-    return ok({ ...data, decision_receipts: receipts, links }, { requestId: ctx.requestId })
+    return ok({ ...entry, decision_receipts: receipts, links }, { requestId: ctx.requestId })
   },
 )
 

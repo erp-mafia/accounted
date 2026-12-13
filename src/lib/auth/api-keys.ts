@@ -319,6 +319,20 @@ export function credentialActor(key: CredentialFacts): {
 }
 
 /**
+ * Whether a credential is an agent connection: a key the OAuth sign-in minted
+ * (credentialActor's mcp_oauth), held by an AI agent the person connected,
+ * a partner's agent or any other OAuth client; the sign-in cannot tell which.
+ * The doors that refuse an agent what a key a person created may do ask this:
+ * it never confirms a payee account or approves a payment to an account no
+ * person confirmed (payment-orders.approve), and never creates a service
+ * account or mints a key (lib/service-accounts). A missing actor (a session
+ * route) is no agent connection.
+ */
+export function isAgentConnection(actor: { type: string } | null | undefined): boolean {
+  return actor?.type === 'mcp_oauth'
+}
+
+/**
  * Whether a key's company allowlist lets the key into a company, as
  * `allowedCompanyIds` below is read: no list (a key without api_key_companies
  * rows) reaches every company its user is a live member of, a list only the

@@ -33,15 +33,11 @@
  * order (its end-to-end id, its payee, or its own OCR number or message).
  */
 
-import { addDaysIso } from '@/lib/dates/iso'
+import { debitInExecutionWindow } from '@/lib/dates/debit-window'
 import { roundOre } from '@/lib/money'
 import type { Transaction } from '@/types'
 import type { PaymentOrderStatus } from './status'
 import type { PaymentOrderRow } from './types'
-
-/** Days before and after requested_execution_date a debit may land on and still be the order's. */
-export const DEBIT_WINDOW_DAYS_BEFORE = 1
-export const DEBIT_WINDOW_DAYS_AFTER = 3
 
 /**
  * The bank feeds whose debits may move a payment order without a person: rows
@@ -146,14 +142,6 @@ function sameAmount(debit: OrderDebit, order: DebitMatchCandidate): boolean {
 
 function sameAccount(debit: OrderDebit, order: DebitMatchCandidate): boolean {
   return debit.cash_account_id == null || debit.cash_account_id === order.cash_account_id
-}
-
-/** Whether the debit's booking date or value date lies in the order's execution window. */
-export function debitInExecutionWindow(debit: OrderDebit, order: Pick<DebitMatchCandidate, 'requested_execution_date'>): boolean {
-  const from = addDaysIso(order.requested_execution_date, -DEBIT_WINDOW_DAYS_BEFORE)
-  const to = addDaysIso(order.requested_execution_date, DEBIT_WINDOW_DAYS_AFTER)
-  const inWindow = (day: string | null | undefined) => Boolean(day) && (day as string) >= from && (day as string) <= to
-  return inWindow(debit.date) || inWindow(debit.value_date)
 }
 
 /**

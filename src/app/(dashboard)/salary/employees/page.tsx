@@ -4,7 +4,7 @@ import { useState } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -15,7 +15,8 @@ import { TH_CLASS, TD_CLASS } from '@/components/ui/dry-table'
 import { PlusIcon, UserCircleIcon } from '@/components/icons'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { cn, formatRowAmount } from '@/lib/utils'
-import { useEmployees } from '@/lib/reference-data/hooks'
+import { useCompanySettings, useEmployees } from '@/lib/reference-data/hooks'
+import { companyWorkplaceOf, employeesWithoutWorkplace } from '@/lib/salary/agi/workplace'
 import { DialogLoadingSkeleton } from '@/components/ui/dialog-loading-skeleton'
 
 const NewEmployeeDialog = dynamic(
@@ -37,6 +38,7 @@ const EMPLOYMENT_LABEL_KEYS: Record<string, string> = {
 export default function EmployeesPage() {
   const t = useTranslations('employees')
   const tCommon = useTranslations('common')
+  const locale = useLocale()
   // The whole register, inactive rows included, filtered here: the page has
   // to know that inactive employees exist to offer the way back to them.
   // Before, "Inaktivera" made the person vanish with nothing on the page
@@ -66,6 +68,14 @@ export default function EmployeesPage() {
   const [showInactiveChoice, setShowInactiveChoice] = useState<boolean | null>(null)
   const showInactive = showInactiveChoice ?? (inactiveCount > 0 && inactiveCount === employees.length)
   const visibleEmployees = showInactive ? employees : employees.filter((emp) => emp.is_active)
+  // Active employees whose individuppgift would leave arbetsplatsens adress
+  // (fält 245, 246) out for want of an answer: none of their own and no
+  // company tjänsteställe. A warning, never a block (lib/salary/agi/workplace.ts).
+  // Judged once the settings are read, so it never flashes for everyone.
+  const { settings: companySettings } = useCompanySettings()
+  const withoutWorkplace = companySettings
+    ? employeesWithoutWorkplace(employees.filter((emp) => emp.is_active), companyWorkplaceOf(companySettings))
+    : []
 
   return (
     <div className="space-y-8">
@@ -95,10 +105,19 @@ export default function EmployeesPage() {
         </div>
       )}
 
-      {refreshFailed && (
+      {refreshFailed ? (
         <AttnLine action={{ label: tCommon('retry'), onClick: () => void refreshEmployees() }}>
           {tCommon('refresh_failed')}
         </AttnLine>
+      ) : (
+        !loading &&
+        withoutWorkplace.length > 0 && (
+          <AttnLine>
+            {t('workplace_missing', {
+              names: new Intl.ListFormat(locale, { type: 'conjunction' }).format(withoutWorkplace),
+            })}
+          </AttnLine>
+        )
       )}
 
       {loading ? (

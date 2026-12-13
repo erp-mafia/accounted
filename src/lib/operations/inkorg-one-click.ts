@@ -50,6 +50,10 @@
  *   VAT that looks foreign: ask where the seller is. A Swedish VAT number
  *   beside an address abroad names no country (seller-country.ts): the
  *   editor when the document shows VAT, else the same question.
+ *   Every plan names the purchase's omvänd betalningsskyldighet for the
+ *   editors too (byHand), also when one click does not book it (unpaid under
+ *   kontantmetoden or with the package off, or no bank row yet): the editor
+ *   opens with it, else the buyer's VAT would be left out of the verifikat.
  *
  *   Periodisering: an invoice that states a service period of two months or
  *   more and is, its rows together, at or above the accrual limit of its
@@ -278,6 +282,13 @@ export type OneClickVat =
   | { kind: 'cost'; amount: number }
   | { kind: 'reverse_charge'; rcKind: ReverseChargeKind; rate: number }
 
+/** The omvänd moms an editor proposes on the cost, and the accounts (number prefixes) it is never proposed on. */
+export interface OneClickByHand {
+  rcKind: ReverseChargeKind
+  rate: number
+  notOnAccounts: readonly string[]
+}
+
 /** A supplier card created from the reading, in CreateSupplierSchema's words. */
 export interface OneClickSupplierCreate {
   name: string
@@ -328,6 +339,8 @@ export interface OneClickPlan {
   transactionId: string | null
   supplier: { id: string } | { create: OneClickSupplierCreate } | null
   vat: OneClickVat
+  /** The omvänd moms of the purchase for an editor a person books it in, also when `form` is null. */
+  byHand: OneClickByHand | null
   ask: OneClickAsk | null
   reason: OneClickReason
   category: PurchaseCategoryCode | null
@@ -452,6 +465,24 @@ export function costAccountFor(
   return SE_PURCHASE_CATEGORY_PACK.accountsFor(category)[0] ?? null
 }
 
+/**
+ * The cost accounts (class 4-6) whose categories are all goods, an exception or unclear (5410, 5831,
+ * 6250), as the prefixes of their numbers: a whole group is its three digits. An account in no
+ * category says nothing and is not here.
+ */
+const NO_SERVICE_ACCOUNTS: readonly string[] = (() => {
+  const digits = [...'0123456789']
+  const holdsNoService = (account: string) => {
+    const categories = SE_PURCHASE_CATEGORY_PACK.categoriesFor(account)
+    return categories.length > 0 && !categories.some((code) => purchaseVatNature(code) === 'service')
+  }
+  const groups = [...'456'].flatMap((cls) => digits.flatMap((a) => digits.map((b) => `${cls}${a}${b}`)))
+  return groups.flatMap((group) => {
+    const accounts = digits.map((digit) => `${group}${digit}`).filter(holdsNoService)
+    return accounts.length === digits.length ? [group] : accounts
+  })
+})()
+
 /** R4: the booking date of a purchase paid by `bankDate`. */
 export function purchaseEntryDate(documentDate: string | null, bankDate: string, cashMethod: boolean): string {
   if (cashMethod || !documentDate) return bankDate
@@ -568,6 +599,26 @@ function foreignVat(input: OneClickInput, doc: DocumentVat, category: PurchaseCa
   if (isNotVatRegistered(input.company.vatRegistered)) return { ok: false, ask: 'editor', reason: 'not_vat_registered_abroad' }
   const rcKind: ReverseChargeKind = region === 'eu' ? 'eu_services' : 'non_eu_services'
   return { ok: true, vat: { kind: 'reverse_charge', rcKind, rate: resolveReverseChargeRate({}) }, groups: [] }
+}
+
+/**
+ * The omvänd moms an editor opens with when a person books the purchase by hand, whatever one click
+ * would do with it: the same rule (foreignVat). Null where that rule asks or refuses, and for a
+ * document that is no purchase.
+ *
+ * Stricter than the one click on two points, since the editor asks nothing. Where the seller is paid
+ * says nothing: an account abroad beside a Swedish seller must not put a Swedish purchase in ruta 21
+ * or 22. And it is proposed on no account that holds no service (a hotel, goods): what was bought is
+ * then not what the category says, and the server asks (voucher-foreign-seller-warning.ts).
+ */
+function reverseChargeByHand(input: OneClickInput, reason: OneClickReason): OneClickByHand | null {
+  const { reading, category } = input
+  if (!reading || !category || reason === 'credit_note' || reason === 'own_invoice') return null
+  const region = sellerCountry({ ...reading.supplier, iban: null }).region ?? input.sellerRegionAnswer
+  if (!region || region === 'se') return null
+  const booked = foreignVat(input, documentVat(reading), category, region)
+  if (!booked.ok || booked.vat.kind !== 'reverse_charge') return null
+  return { rcKind: booked.vat.rcKind, rate: booked.vat.rate, notOnAccounts: NO_SERVICE_ACCOUNTS }
 }
 
 /** The one verifikat of a purchase paid from the bank row: cost, VAT, the bank's account. */
@@ -805,6 +856,7 @@ export function planOneClick(input: OneClickInput): OneClickPlan {
     transactionId: at.form === 'register' ? null : transactionId,
     supplier: input.supplier ? { id: input.supplier.id } : null,
     vat: { kind: 'none' },
+    byHand: reverseChargeByHand(input, at.reason),
     ask: null,
     reason: at.reason,
     category: input.category,

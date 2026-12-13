@@ -1124,8 +1124,27 @@ describe('gnubok_query_journal: status default and balance integrity', () => {
   it('rejects an unknown status value instead of matching nothing', async () => {
     const { supabase } = makeTwoStepTextMock([])
     await expect(
-      tool().execute({ status: 'draft' }, 'company-1', 'user-1', supabase),
+      tool().execute({ status: 'cancelled' }, 'company-1', 'user-1', supabase),
     ).rejects.toThrow(/status must be/)
+  })
+
+  // A draft is found by its id here to be posted (gnubok_post_draft_entry).
+  it("status 'draft' lists the drafts by id and says they are in no balance", async () => {
+    const { supabase, entryQueries } = makeTwoStepTextMock([
+      makeLineRow({ id: 'l1', account_number: '6570', debit_amount: 61.25, entry_status: 'draft', voucher_number: 0 }),
+    ])
+    const result = (await tool().execute({ status: 'draft' }, 'company-1', 'user-1', supabase)) as {
+      lines: Array<{ journal_entry_id: string; status: string }>
+      status_filter_warning?: string
+    }
+
+    expect(result.lines).toHaveLength(1)
+    expect(result.lines[0]).toMatchObject({ status: 'draft', journal_entry_id: expect.any(String) })
+    expect(result.status_filter_warning).toMatch(/Drafts are not booked/)
+    // Only the drafts are asked for: no count of posted or reversed entries.
+    expect(
+      entryQueries().flatMap((q) => q.filters.filter((f) => f.column === 'status')),
+    ).toEqual([{ op: 'eq', column: 'status', value: 'draft' }])
   })
 })
 

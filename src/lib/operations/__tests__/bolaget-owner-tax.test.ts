@@ -2,13 +2,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/bolaget/gate', () => ({ bolagetGate: vi.fn() }))
 vi.mock('@/lib/bolaget/owner-tax/k10', () => ({ loadK10Year: vi.fn(), saveK10Inputs: vi.fn() }))
-vi.mock('@/lib/bolaget/owner-tax/ku20', () => ({ loadKu20Status: vi.fn() }))
+vi.mock('@/lib/bolaget/owner-tax/ku20', () => ({ loadKu20Status: vi.fn(), ku20StatusForMember: vi.fn((status: object) => ({ ...status, blockers: [] })) }))
+vi.mock('@/lib/operations/access', () => ({ requireCompanyAdmin: vi.fn() }))
 vi.mock('@/lib/bolaget/owner-tax/loans', () => ({ createOwnerLoan: vi.fn(), updateOwnerLoan: vi.fn(), setLoanInterest: vi.fn() }))
 vi.mock('@/lib/bolaget/owner-tax/loans-view', () => ({ loadOwnerLoansView: vi.fn() }))
 
 import { bolagetGate } from '@/lib/bolaget/gate'
 import { loadK10Year } from '@/lib/bolaget/owner-tax/k10'
-import { loadKu20Status } from '@/lib/bolaget/owner-tax/ku20'
+import { ku20StatusForMember, loadKu20Status } from '@/lib/bolaget/owner-tax/ku20'
+import { requireCompanyAdmin } from '@/lib/operations/access'
 import { createOwnerLoan } from '@/lib/bolaget/owner-tax/loans'
 import { loadOwnerLoansView } from '@/lib/bolaget/owner-tax/loans-view'
 import { computeK10 } from '@/lib/bolaget/owner-tax/k10-math'
@@ -45,6 +47,7 @@ const RESULT = computeK10({
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(bolagetGate).mockResolvedValue(null)
+  vi.mocked(requireCompanyAdmin).mockResolvedValue(null)
 })
 
 describe('Bolaget owner tax operations', () => {
@@ -85,6 +88,13 @@ describe('Bolaget owner tax operations', () => {
           cost_basis: { register_amount: 25_000, contributions_amount: 0, amount: 25_000, complete: true, gaps: [], gaps_sv: [] },
           own_pay_employees: [{ employee_id: 'emp-1', name: 'Anna Ek', amount: 600_000 }],
           result: RESULT,
+          blankett: {
+            blankett: 'K10-2026P4',
+            edition: 'K10_SKV2110-39-04-26-01',
+            filoverforing_opens: '2027-01-07',
+            fields: [{ point: '1.1', code: '4511', label_sv: 'Grundbelopp', value: 322_400 }],
+            owner_completes_sv: [],
+          },
           warnings: [],
         },
       ],
@@ -95,6 +105,7 @@ describe('Bolaget owner tax operations', () => {
     expect(outcome.ok).toBe(true)
     const data = (outcome as { data: Record<string, unknown> }).data
     expect(k10Get.output.safeParse(data).success).toBe(true)
+    expect(JSON.stringify(data)).toContain('"code":"4511"')
     expect(JSON.stringify(data)).not.toContain('own_pay_employees')
     // The grundbelopp answer is the holdings elsewhere; the old yes or no stays inside.
     expect(JSON.stringify(data)).toContain('"other_holdings_pct":null')
@@ -125,6 +136,15 @@ describe('Bolaget owner tax operations', () => {
     expect((status as { data: { withdrawals: unknown[] } }).data.withdrawals).toEqual([
       { specification_number: 3, identity: 'XXXXXXXX-5678', name: 'Bo Ek', party_id: null, last_in_file_at: '2027-01-10T09:00:00Z', withdrawn_in_file_at: null, never_filed: true },
     ])
+    // An owner or admin reads the blockers as they are.
+    expect(ku20StatusForMember).not.toHaveBeenCalled()
+    expect((status as { data: { blockers: unknown[] } }).data.blockers).toEqual([{ code: 'KU20_CONTACT_MISSING', message_sv: 'x' }])
+
+    // A member or viewer reads the member view: where a recipient lives is the owner's and admin's.
+    vi.mocked(requireCompanyAdmin).mockResolvedValueOnce({ ok: false, code: 'FORBIDDEN', messageSv: '' })
+    const forMember = await ku20StatusGet.run(ctx, ku20StatusGet.input.parse({ income_year: '2026' }), { dryRun: false })
+    expect(ku20StatusForMember).toHaveBeenCalledTimes(1)
+    expect((forMember as { data: { blockers: unknown[] } }).data.blockers).toEqual([])
   })
 
   it('never takes a personnummer: the inputs are strict', () => {

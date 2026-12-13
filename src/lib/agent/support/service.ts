@@ -14,6 +14,7 @@ import { loadBankSwitchLines } from './bank-switch'
 import { loadMessageTree, loadPageTextIndex, stripRoleMarks } from './page-texts'
 import { SEND_TO_SUPPORT_LABEL, supportSystemPrompt } from './prompt'
 import { supportAssistantEffort } from './rollout'
+import { loadSpendNotOfferedLines } from './spend-offer'
 
 const log = createLogger('agent.support')
 
@@ -97,7 +98,7 @@ export async function answerSupportQuestion(req: SupportAskRequest): Promise<Sup
   const locale = req.locale ?? 'sv'
   const index = loadPageTextIndex()
 
-  const [readTools, profile, snapshot, bankSwitch, ui, messages] = await Promise.all([
+  const [readTools, profile, snapshot, bankSwitch, spendNotOffered, ui, messages] = await Promise.all([
     buildLedgerTools(req.supabase, req.companyId, req.userId, req.conversationId, [
       ...LEDGER_READ_TOOLS,
       ...SUPPORT_SKILL_TOOLS,
@@ -105,6 +106,7 @@ export async function answerSupportQuestion(req: SupportAskRequest): Promise<Sup
     companyProfileLine(req.supabase, req.companyId),
     buildAssistantSnapshot(req.supabase, req.companyId),
     loadBankSwitchLines(req.supabase, req.companyId),
+    loadSpendNotOfferedLines(req.supabase, req.companyId, req.userId),
     loadUi(req.supabase, req.companyId, locale),
     index ? loadMessageTree(locale) : Promise.resolve(null),
   ])
@@ -141,6 +143,11 @@ export async function answerSupportQuestion(req: SupportAskRequest): Promise<Sup
   // answered from the company's own connections, not from a page text.
   if (bankSwitch) {
     promptParts.push(bankSwitch)
+    promptParts.push('')
+  }
+  // A company with a connection keeps its row on Kopplingar whatever Connect offers.
+  if (spendNotOffered && ui && !ui.ctx.hasSpend) {
+    promptParts.push(spendNotOffered)
     promptParts.push('')
   }
   if (ui) {

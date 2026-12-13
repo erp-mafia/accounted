@@ -160,7 +160,7 @@ describe('GET /api/v1/companies/:companyId/recurring-invoice-schedules', () => {
             items: [
               { line_type: 'product', description: 'Timmar', quantity: 1, unit: 'tim', unit_price: 50, vat_rate: 25, sort_order: 1 },
               { line_type: 'text', description: 'Avser {månad}', quantity: 0, unit: '', unit_price: 0, vat_rate: null, sort_order: 2 },
-              { line_type: 'product', description: 'Support', quantity: 2, unit: 'st', unit_price: 100, vat_rate: null, sort_order: 0 },
+              { line_type: 'product', description: 'Support', quantity: 2, unit: 'st', unit_price: 100, vat_rate: null, sort_order: 0, accrue_to_period: true },
             ],
           }),
           storedSchedule({ id: '44444444-4444-4444-8444-444444444444' }),
@@ -176,6 +176,7 @@ describe('GET /api/v1/companies/:companyId/recurring-invoice-schedules', () => {
     expect(row).toMatchObject({ recurring_schedule_id: SCHEDULE_ID, customer_name: 'Kunden AB', monthly_total_excl_vat: 250 })
     expect(row).not.toHaveProperty('id')
     expect(row.items.map((i: { description: string }) => i.description)).toEqual(['Support', 'Timmar', 'Avser {månad}'])
+    expect(row.items.map((i: { accrue_to_period: boolean }) => i.accrue_to_period)).toEqual([true, false, false])
     expect(mock.calls).toContainEqual({ table: 'recurring_invoice_schedules', method: 'eq', args: ['company_id', COMPANY_ID] })
     expect(mock.calls).toContainEqual({ table: 'recurring_invoice_schedules', method: 'eq', args: ['status', 'active'] })
     expect(mock.calls).toContainEqual({ table: 'recurring_invoice_schedules', method: 'range', args: [1, 2] })
@@ -285,6 +286,23 @@ describe('POST /api/v1/companies/:companyId/recurring-invoice-schedules', () => 
     expect(header).toMatchObject({ end_date: '2999-03-25', status: 'active' })
   })
 
+  it('stores accrue_to_period on the line, and refuses it without a period_start', async () => {
+    const items = [{ ...CREATE_BODY.items[0], accrue_to_period: true }]
+    const mock = db({
+      customers: { data: CUSTOMER },
+      recurring_invoice_schedules: { data: { id: SCHEDULE_ID } },
+      recurring_invoice_schedule_items: { data: null },
+    })
+    const refusedRes = await post({ ...CREATE_BODY, items })
+    expect(refusedRes.status).toBe(400)
+    expect((await refusedRes.json()).error.code).toBe('VALIDATION_ERROR')
+    expect(wroteSchedules(mock)).toBe(false)
+
+    expect((await post({ ...CREATE_BODY, items, period_start: '2999-04-01' })).status).toBe(201)
+    const [lines] = mock.payloads('recurring_invoice_schedule_items', 'insert') as Array<Array<Record<string, unknown>>>
+    expect(lines).toEqual([expect.objectContaining({ accrue_to_period: true })])
+  })
+
   it('?stage=true proposes the schedule for a person to approve: 202, nothing created', async () => {
     const mock = db({ customers: { data: CUSTOMER } })
     const res = await post({ ...CREATE_BODY, auto_send: true }, '?stage=true')
@@ -321,6 +339,19 @@ describe('PATCH /api/v1/companies/:companyId/recurring-invoice-schedules/:id', (
     expect((await res.json()).error.code).toBe('RECURRING_SCHEDULE_NOT_FOUND')
     expect(mock.calls).toContainEqual({ table: 'recurring_invoice_schedules', method: 'eq', args: ['company_id', COMPANY_ID] })
     expect(wroteSchedules(mock)).toBe(false)
+  })
+
+  it('400 for a line that periodiserar when no period_start will be in effect, naming the field', async () => {
+    const items = [{ description: 'Hyra', quantity: 1, unit: 'mån', unit_price: 8000, accrue_to_period: true }]
+    const mock = db({ recurring_invoice_schedules: { data: storedSchedule() } })
+    const res = await patch({ items })
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.details.field).toBe('period_start')
+    expect(wroteSchedules(mock)).toBe(false)
+
+    const stored = db({ recurring_invoice_schedules: { data: storedSchedule({ period_start: '2999-02-01', items }) } })
+    expect((await patch({ period_start: null })).status).toBe(400)
+    expect(wroteSchedules(stored)).toBe(false)
   })
 
   it('400 for a next_run_date that is not after today, naming the field', async () => {
@@ -397,6 +428,119 @@ describe('PATCH /api/v1/companies/:companyId/recurring-invoice-schedules/:id', (
       items_replaced: false,
     })
     expect(mock.payloads('recurring_invoice_schedules', 'update')).toEqual([{ status: 'paused' }])
+  })
+
+  it('adds lines for the next invoice only, with the lines every invoice carries left as they are', async () => {
+    const mock = db({ recurring_invoice_schedules: { data: storedSchedule() }, 'rpc:replace_recurring_one_off_lines': { data: true } })
+    const res = await patch({ one_off_items: [{ description: 'Nyckel', quantity: 1, unit: 'st', unit_price: 400 }] })
+    expect(res.status).toBe(200)
+    expect((await res.json()).data).toMatchObject({ updated_fields: [], items_replaced: false, one_off_item_count: 1 })
+    expect(mock.payloads('rpc:replace_recurring_one_off_lines', 'rpc')).toEqual([
+      expect.objectContaining({
+        p_company_id: COMPANY_ID,
+        p_schedule_id: SCHEDULE_ID,
+        p_lines: [expect.objectContaining({ description: 'Nyckel', unit_price: 400 })],
+      }),
+    ])
+    expect(mock.tables()).not.toContain('recurring_invoice_schedule_items')
+    expect(mock.payloads('recurring_invoice_schedules', 'update')).toEqual([])
+  })
+
+  it('400 for a line without a description, and a period placeholder without a period, naming one_off_items as any line', async () => {
+    const mock = db({ recurring_invoice_schedules: { data: storedSchedule() } })
+    expect((await patch({ one_off_items: [{ description: '', quantity: 1, unit: 'st', unit_price: 400 }] })).status).toBe(400)
+    const period = await patch({ one_off_items: [{ description: 'Avser {periodstart}', quantity: 1, unit: 'st', unit_price: 400 }] })
+    expect(period.status).toBe(400)
+    expect((await period.json()).error.details.field).toBe('period_start')
+    expect(wroteSchedules(mock)).toBe(false)
+  })
+
+  it('400 when an invoice was created or a line added after the caller read it, and for an expectation alone, which changes nothing', async () => {
+    const mock = db({ recurring_invoice_schedules: { data: storedSchedule() }, 'rpc:replace_recurring_one_off_lines': { data: true } })
+    const line = { description: 'Nyckel', quantity: 1, unit: 'st', unit_price: 400 }
+    const late = await patch({ one_off_items: [line], expected_generated_count: 1 })
+    expect(late.status).toBe(400)
+    expect((await late.json()).error.details.field).toBe('expected_generated_count')
+    const added = await patch({ one_off_items: [line], expected_one_off_revision: 'other' })
+    expect(added.status).toBe(400)
+    expect((await added.json()).error.details.field).toBe('expected_one_off_revision')
+    expect((await patch({ expected_generated_count: 2 })).status).toBe(400)
+    expect((await patch({ expected_one_off_revision: 'other' })).status).toBe(400)
+    const { data } = await (await patch({ one_off_items: [line] }, '?dry_run=true')).json()
+    expect(wroteSchedules(mock)).toBe(false)
+    const read = { expected_generated_count: 2, expected_one_off_revision: data.preview.current.one_off_revision }
+    expect((await patch({ one_off_items: [line], ...read })).status).toBe(200)
+    // Added and billed since, before the run was recorded: again none waits.
+    const billed = { ...line, id: 'line-9', one_off: true, one_off_invoice_id: 'inv-9' }
+    const stored = storedSchedule()
+    mock.setTable('recurring_invoice_schedules', { data: { ...stored, items: [...(stored.items as unknown[]), billed] } })
+    const again = await patch({ one_off_items: [line], ...read })
+    expect(again.status).toBe(400)
+    expect((await again.json()).error.details.field).toBe('expected_one_off_revision')
+  })
+
+  it('400 when the lines changed while the edit was saved', async () => {
+    const mock = db({ recurring_invoice_schedules: { data: storedSchedule() }, 'rpc:replace_recurring_one_off_lines': { data: false } })
+    const res = await patch({ name: 'Nytt namn', one_off_items: [{ description: 'Nyckel', quantity: 1, unit: 'st', unit_price: 400 }] })
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.details.field).toBe('expected_one_off_revision')
+    expect(wroteSchedules(mock)).toBe(false)
+  })
+
+  it('saves from the lines and the run it read, so one that billed a line meanwhile is found', async () => {
+    const line = { description: 'Nyckel', quantity: 1, unit: 'st', unit_price: 400 }
+    const stored = storedSchedule({ last_run_at: '2026-11-25T07:00:12.123+00:00' })
+    const waiting = { ...line, id: 'l-2', sort_order: 0, one_off: true, one_off_invoice_id: null }
+    const billed = { ...waiting, id: 'l-3', one_off_invoice_id: 'inv-9' }
+    const mock = db({
+      recurring_invoice_schedules: { data: { ...stored, items: [...(stored.items as unknown[]), waiting, billed] } },
+      'rpc:replace_recurring_one_off_lines': { data: true },
+    })
+    expect((await patch({ one_off_items: [line] })).status).toBe(200)
+    expect(mock.payloads('rpc:replace_recurring_one_off_lines', 'rpc')).toEqual([
+      expect.objectContaining({ p_waiting: ['l-2'], p_billed: ['l-3'], p_last_run_at: '2026-11-25T07:00:12.123+00:00' }),
+    ])
+  })
+
+  it('400 for removing the period a one-off line on a draft needs: the draft removed, the line would wait without one', async () => {
+    for (const asks of [{ description: 'Avser {periodstart}' }, { description: 'Nyckel', accrue_to_period: true }]) {
+      const stored = storedSchedule({ period_start: '2026-12-01' })
+      const onInvoice = { ...asks, id: 'l-2', sort_order: 0, one_off: true, one_off_invoice_id: 'inv-9' }
+      const tables = { recurring_invoice_schedules: { data: { ...stored, items: [...(stored.items as unknown[]), onInvoice] } } }
+      // Not among the issued ones: a draft, or one removed since the lines were read.
+      const mock = db({ ...tables, invoices: { data: [] } })
+      const res = await patch({ period_start: null })
+      expect(res.status).toBe(400)
+      expect((await res.json()).error.details.field).toBe('period_start')
+      expect(wroteSchedules(mock)).toBe(false)
+      expect(mock.findCalls('invoices', 'eq')).toEqual([['company_id', COMPANY_ID]])
+      expect(mock.findCalls('invoices', 'in')).toEqual([['id', ['inv-9']]])
+      expect(mock.findCalls('invoices', 'not')).toEqual([['status', 'in', '(draft,cancelled)']])
+      // Issued, it frees no line.
+      db({ ...tables, invoices: { data: [{ id: 'inv-9' }] } })
+      expect((await patch({ period_start: null })).status).toBe(200)
+    }
+  })
+
+  it('400 for a line linked to another company\'s article', async () => {
+    const mock = db({ recurring_invoice_schedules: { data: storedSchedule() }, articles: { data: [] } })
+    const res = await patch({ one_off_items: [{ description: 'Deposition', quantity: 1, unit: 'st', unit_price: 8000, article_id: PENDING_ID }] })
+    expect(res.status).toBe(400)
+    expect(wroteSchedules(mock)).toBe(false)
+  })
+
+  it('the dry run shows the one-off lines as they are and as they would be', async () => {
+    const waiting = { line_type: 'product', description: 'Nyckel', quantity: 1, unit: 'st', unit_price: 400, vat_rate: null, sort_order: 0, dimensions: {}, one_off: true, one_off_invoice_id: null }
+    const billed = { ...waiting, description: 'Deposition', one_off_invoice_id: 'inv-1' }
+    const schedule = storedSchedule()
+    db({ recurring_invoice_schedules: { data: { ...schedule, items: [...schedule.items, waiting, billed] } } })
+    const res = await patch({ one_off_items: [] }, '?dry_run=true')
+    expect(res.status).toBe(200)
+    const { preview } = (await res.json()).data
+    expect(preview.current.items.map((line: { description: string }) => line.description)).toEqual(['Support'])
+    expect(preview.current.one_off_items.map((line: { description: string }) => line.description)).toEqual(['Nyckel'])
+    expect(preview.changes).toEqual({ one_off_items: [] })
+    expect(preview.proposed.one_off_items).toEqual([])
   })
 
   it('?stage=true proposes the change: 202 with flat params, nothing written', async () => {

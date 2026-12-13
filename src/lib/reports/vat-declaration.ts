@@ -7,16 +7,15 @@ import type {
   VatRevenueAccountWithoutRuta,
   VatAccountWithoutRuta,
 } from '@/types'
-import { multiplyOre, ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
-import { VAT_ACCOUNT_TABLE } from '@/lib/vat/moms-box-mapping'
+import { multiplyOre, roundOre } from '@/lib/money'
+import { isRevenueAccountReadByNumber, VAT_ACCOUNT_TABLE } from '@/lib/vat/moms-box-mapping'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { VatCheckAccountTotals } from './vat-declaration-checks'
 import { rcBasisTotalsByRate } from './vat-filing-gate'
 import {
   fetchDynamicVatAccounts,
-  isUnclassifiedRevenueAccount,
+  revenueAccountNeedsVatCode,
   type DynamicVatAccounts,
-  type VatAccountClassificationRow,
 } from './vat-revenue-accounts'
 import { createLogger } from '@/lib/logger'
 import { codedRefusal } from '@/lib/errors/refusal'
@@ -31,6 +30,9 @@ const log = createLogger('reports/vat-declaration')
 // Calendar period bounds are shared with periodisk sammanställning; re-exported
 // because callers have always imported them from here.
 export { calculatePeriodDates }
+// The kontoplan half of revenueAccountsWithoutRuta, kept where the account
+// classification is so the import wizard can read it without this module.
+export { revenueAccountNeedsVatCode }
 
 /**
  * Calculate VAT declaration (Momsdeklaration) for a given period.
@@ -829,38 +831,6 @@ export function rcInputTotalsFromDeclaration(
 ): VatCheckAccountTotals | undefined {
   const pair = declaration.rcInputAccountTotals
   return pair ? new Map(Object.entries(pair)) : undefined
-}
-
-/**
- * Class 3 accounts that are not omsättning at all and that Accounted's own
- * flows book without moms on ordinary sales and payments: 3740 Öres- och
- * kronutjämning (invoice and payment rounding, the momsredovisning's own
- * rounding line) and 3960 Valutakursvinster (exchange differences on
- * receivables and payables). Neither belongs in any ruta and no momskod fits
- * them, so listing them in REVENUE_ACCOUNT_WITHOUT_RUTA would fire for nearly
- * every invoicing company every period with advice that cannot be followed.
- * Any other account that is not a sale is silenced by setting momssats 0 %.
- */
-const NON_TURNOVER_REVENUE_ACCOUNTS: ReadonlySet<string> = new Set([
-  ORE_ROUNDING_ACCOUNT,
-  '3960',
-])
-
-/** A class 3 account the declaration needs no momskod for: a ruta sums it by its number, or it carries no omsättning. */
-function isRevenueAccountReadByNumber(account: string): boolean {
-  return Boolean(ACCOUNT_RUTA[account]) || NON_TURNOVER_REVENUE_ACCOUNTS.has(account)
-}
-
-/**
- * Whether a class 3 account needs a momskod before the declaration can read
- * it: no momskod, no momssats (configured, or inferred from its number and
- * name), not summed by its number and not an account without omsättning. The
- * account's half of revenueAccountsWithoutRuta, which adds the period's
- * balance: the same resolution fetchDynamicVatAccounts runs, for a caller
- * that holds the kontoplan and no period (the import result of the books act).
- */
-export function revenueAccountNeedsVatCode(row: VatAccountClassificationRow): boolean {
-  return isUnclassifiedRevenueAccount(row) && !isRevenueAccountReadByNumber(row.account_number)
 }
 
 /**

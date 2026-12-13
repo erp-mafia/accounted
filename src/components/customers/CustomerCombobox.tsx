@@ -11,6 +11,7 @@ import {
   POPOVER_SURFACE_CLASS,
   POPOVER_ENTER_CLASS,
   POPOVER_ENTER_UP_CLASS,
+  POPOVER_STICKY_FILL_CLASS,
 } from '@/components/ui/popover-surface'
 import {
   buildCustomerIndex,
@@ -235,7 +236,8 @@ export default function CustomerCombobox<T extends SearchableCustomer>({
   // min-h-10: a 40px touch target per row, the picker's main use is a phone.
   const rowClass = (highlighted: boolean) =>
     cn(
-      'flex min-h-10 w-full cursor-pointer flex-col justify-center px-3 py-2 text-left text-sm',
+      // scroll-mb: an arrowed-to row stops above the capped footer.
+      'flex min-h-10 w-full scroll-mb-9 cursor-pointer flex-col justify-center px-3 py-2 text-left text-sm',
       highlighted ? 'bg-primary/10 text-primary' : 'hover:bg-secondary/60',
     )
 
@@ -319,7 +321,7 @@ export default function CustomerCombobox<T extends SearchableCustomer>({
         )
       })}
       {capped && (
-        <div className="sticky bottom-0 border-t border-input bg-muted px-3 py-2 text-xs text-muted-foreground">
+        <div className={cn('sticky bottom-0 border-t border-input px-3 py-2 text-xs text-muted-foreground', POPOVER_STICKY_FILL_CLASS)}>
           {t('capped', { shown: items.length, total: result.total })}
         </div>
       )}

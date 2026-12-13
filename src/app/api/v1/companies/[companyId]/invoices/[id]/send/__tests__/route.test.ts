@@ -1381,4 +1381,53 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send honours defer_invo
     expect(body.data.preview.would_create_journal_entry).toBe(false)
     expect(body.data.preview.accounting_method).toBe('accrual')
   })
+
+  // An EU sale is reported for its invoice's period whatever the method (ML
+  // 7 kap. 29-30 §§), so under kontantmetoden it is the sale that books at issue.
+  const EU_DRAFT_INVOICE = {
+    ...DRAFT_INVOICE,
+    vat_amount: 0,
+    total: 10000,
+    vat_treatment: 'reverse_charge',
+    moms_ruta: '39',
+    customer: {
+      ...DRAFT_INVOICE.customer,
+      name: 'Beispiel GmbH',
+      address_line1: 'Hauptstrasse 1',
+      postal_code: '10115',
+      city: 'Berlin',
+      country: 'DE',
+      vat_number: 'DE123456789',
+    },
+    items: [{ ...DRAFT_INVOICE.items[0], vat_rate: 0, vat_amount: 0 }],
+  }
+
+  it.each([
+    ['a domestic sale books at payment', DRAFT_INVOICE, false],
+    ['an EU sale books at issue', EU_DRAFT_INVOICE, true],
+  ])('dry-run under kontantmetoden: %s', async (_label, invoice, expected) => {
+    mockServiceClient.mockReturnValue(
+      createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        invoices: { data: invoice, error: null },
+        company_settings: {
+          data: { ...COMPANY_SETTINGS, accounting_method: 'cash' },
+          error: null,
+        },
+      }).supabase,
+    )
+
+    const res = await sendInvoice(
+      makeRequest(
+        `https://x.test/api/v1/companies/${COMPANY_ID}/invoices/${INVOICE_ID}/send?dry_run=true`,
+        {},
+      ),
+      detailParams(COMPANY_ID, INVOICE_ID),
+    )
+
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.data.preview.would_create_journal_entry).toBe(expected)
+    expect(body.data.preview.accounting_method).toBe('cash')
+  })
 })

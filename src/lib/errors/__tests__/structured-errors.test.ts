@@ -42,8 +42,8 @@ describe('structured-errors registry', () => {
     }
   })
 
-  it('has 422 entries for the Björn Lundén connect verdicts (valid key, missing activation; unknown key)', () => {
-    for (const code of ['BL_INTEGRATION_NOT_ACTIVATED', 'BL_COMPANY_KEY_NOT_FOUND']) {
+  it("has 422 entries for the Björn Lundén connect verdicts (refused on Björn Lundén's side; unknown key)", () => {
+    for (const code of ['BL_CONNECTION_REFUSED', 'BL_COMPANY_KEY_NOT_FOUND']) {
       const entry = getErrorEntry(code)
       expect(entry, `missing entry for ${code}`).toBeDefined()
       // 422, never 401: the caller's own session is fine and a 401 can trip

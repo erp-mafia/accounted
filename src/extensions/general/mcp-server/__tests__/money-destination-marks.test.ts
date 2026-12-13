@@ -71,6 +71,11 @@ const EXEMPT: Record<string, Record<string, string>> = {
   gnubok_approve_payment_orders: {
     'expected_orders[].cash_account_id': 'a lock: refuses the approval when an order\'s paying account changed after staging',
   },
+  gnubok_request_payment_approval: {
+    'expected_orders[].cash_account_id': 'a lock: refuses the approval when an order\'s paying account changed after staging',
+    'expected_orders[].payee_name': 'a lock: refuses the approval when an order\'s payee changed after staging',
+    'expected_orders[].payee_account': 'a lock: refuses the approval when an order\'s account changed after staging',
+  },
   gnubok_bank_feed_connect_link: {
     bic: 'the bank whose transactions are read',
     bank_name: 'the bank as named in the mail',

@@ -32,6 +32,27 @@ export interface NewDeadline {
   notes?: string | null
 }
 
+/**
+ * The refusal when a deadline names a customer that is not one of the
+ * company's; null when it is, or when it names none. Shared with the edit
+ * (PUT /api/deadlines/:id).
+ */
+export async function deadlineCustomerRefusal(
+  ctx: Pick<OperationContext, 'supabase' | 'companyId'>,
+  customerId: string | null | undefined,
+): Promise<Extract<OperationOutcome<never>, { ok: false }> | null> {
+  if (!customerId) return null
+  const { data: customer, error } = await ctx.supabase
+    .from('customers')
+    .select('id')
+    .eq('id', customerId)
+    .eq('company_id', ctx.companyId)
+    .maybeSingle()
+  if (error) return { ok: false, code: 'UNKNOWN_ERROR', error }
+  if (!customer) return { ok: false, code: 'CUSTOMER_NOT_FOUND', details: { customer_id: customerId } }
+  return null
+}
+
 /** The row the dashboard reads back: the deadline with its customer's name. */
 
 export async function createDeadline(
@@ -51,16 +72,8 @@ export async function createDeadline(
     source: 'user' as const,
   }
 
-  if (row.customer_id) {
-    const { data: customer, error } = await supabase
-      .from('customers')
-      .select('id')
-      .eq('id', row.customer_id)
-      .eq('company_id', companyId)
-      .maybeSingle()
-    if (error) return { ok: false, code: 'UNKNOWN_ERROR', error }
-    if (!customer) return { ok: false, code: 'CUSTOMER_NOT_FOUND', details: { customer_id: row.customer_id } }
-  }
+  const refusal = await deadlineCustomerRefusal(ctx, row.customer_id)
+  if (refusal) return refusal
 
   if (dryRun) {
     const { source: _source, ...preview } = row

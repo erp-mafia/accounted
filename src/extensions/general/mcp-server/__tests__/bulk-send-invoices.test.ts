@@ -147,6 +147,31 @@ describe('gnubok_bulk_send_invoices', () => {
     expect(row.title).toBe('Skicka 1 kundfaktura med e-post')
   })
 
+  it('kontantmetoden: says which drafts book at issue, only an EU sale (ML 7 kap. 29-30 §§)', async () => {
+    const cash = { ...SETTINGS, accounting_method: 'cash' }
+    const euSale = { vat_treatment: 'reverse_charge', vat_amount: 0, total: 10000, total_sek: 10000 }
+
+    const domesticOnly = setup([draft(ID_A)], cash)
+    const plain = (await call({ invoice_ids: [ID_A] }, domesticOnly.supabase)) as { preview: Record<string, unknown> }
+    expect((domesticOnly.findCall('pending_operations', 'insert')![0] as { title: string }).title).toBe(
+      'Skicka 1 kundfaktura med e-post',
+    )
+    expect(plain.preview).toMatchObject({ will_post_journal_entry: false, invoices: [{ invoice_id: ID_A, will_post_journal_entry: false }] })
+
+    const mixed = setup([draft(ID_A), draft(ID_B, euSale)], cash)
+    const result = (await call({ invoice_ids: [ID_A, ID_B] }, mixed.supabase)) as { preview: Record<string, unknown> }
+    expect((mixed.findCall('pending_operations', 'insert')![0] as { title: string }).title).toBe(
+      'Bokför och skicka 2 kundfakturor med e-post',
+    )
+    expect(result.preview).toMatchObject({
+      will_post_journal_entry: true,
+      invoices: [
+        { invoice_id: ID_A, will_post_journal_entry: false },
+        { invoice_id: ID_B, will_post_journal_entry: true },
+      ],
+    })
+  })
+
   it('refuses the batch naming every draft at fault, and stages nothing', async () => {
     const { supabase, findCall } = setup([
       draft(ID_A, { status: 'sent', invoice_number: 'F-051' }),

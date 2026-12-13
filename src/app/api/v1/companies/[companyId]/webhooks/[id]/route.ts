@@ -177,7 +177,7 @@ registerEndpoint({
     'Re-enabling a webhook (active: true) does NOT replay deliveries that went to dead status while it was disabled: those need POST /webhook-deliveries/{id}/retry.',
     'Changing webhook_url withholds deliveries until the new URL is verified: have the new receiver answer webhook.verification before you switch.',
     'active: true does not bypass verification: a pending or paused endpoint stays without deliveries until it passes the handshake.',
-    'event_types replaces the whole list: send every type the webhook should keep. Listing salary_run.* or agi.generated requires payroll:read; listing company_question.* requires agent:read.',
+    'event_types replaces the whole list: send every type the webhook should keep. Listing salary_run.* or agi.generated requires payroll:read; listing company_question.* requires agent:read; listing pending_operation.* requires pending_operations:read. A new webhook_url on a webhook that lists one requires the same scope.',
   ],
   example: {
     request: { active: true },
@@ -223,8 +223,9 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
     const eventTypes = resolveWebhookEventTypes(body)
 
     // Same elevated-scope gate as create: listing a payroll type routes
-    // lönesummor and skatteavdrag to the receiver, and a question list type
-    // needs the scope the list is read with (SCOPED_EVENT_FAMILIES).
+    // lönesummor and skatteavdrag to the receiver, and a question list or a
+    // pending operation type needs the scope its list is read with
+    // (SCOPED_EVENT_FAMILIES).
     const refused = eventTypes ? refusedEventFamily(eventTypes, (scope) => hasScope(ctx.scopes, scope)) : null
     if (refused) {
       return v1ErrorResponseFromCode('INSUFFICIENT_SCOPE', ctx.log, {
@@ -245,6 +246,29 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
           requestId: ctx.requestId,
           details: { field: 'webhook_url', reason: urlCheck.reason, message: urlCheck.detail },
         })
+      }
+
+      // A new URL sends what the webhook already lists to a new receiver, so
+      // it asks for the scopes that listing those types asks for.
+      if (!eventTypes) {
+        const { data: stored, error: storedError } = await ctx.supabase
+          .from('webhooks')
+          .select('event_type, event_types')
+          .eq('company_id', ctx.companyId!)
+          .eq('id', id)
+          .maybeSingle()
+        if (storedError) return v1ErrorResponse(storedError, ctx.log, { requestId: ctx.requestId })
+        const listed = stored ? resolveWebhookEventTypes(stored) : null
+        const kept = listed ? refusedEventFamily(listed, (scope) => hasScope(ctx.scopes, scope)) : null
+        if (kept) {
+          return v1ErrorResponseFromCode('INSUFFICIENT_SCOPE', ctx.log, {
+            requestId: ctx.requestId,
+            details: {
+              required_scope: kept.scope,
+              reason: `Sending ${kept.eventTypes.join(', ')} to a new URL requires ${kept.scope} in addition to webhooks:manage.`,
+            },
+          })
+        }
       }
     }
 

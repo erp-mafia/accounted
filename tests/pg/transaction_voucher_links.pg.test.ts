@@ -46,7 +46,7 @@ async function insertInvoice(params: {
   total?: number
 }): Promise<string> {
   const id = randomUUID()
-  const invoiceNumber = `F-${Date.now() % 1_000_000}-${Math.floor(Math.random() * 1_000)}`
+  const invoiceNumber = `F-${id.slice(0, 8)}`
   await getPool().query(
     `INSERT INTO public.invoices
        (id, user_id, company_id, customer_id, invoice_number, invoice_date, due_date, status,
@@ -79,6 +79,8 @@ async function insertSupplier(params: {
   return id
 }
 
+let arrivalSeq = 0
+
 async function insertSupplierInvoice(params: {
   userId: string
   companyId: string
@@ -86,7 +88,8 @@ async function insertSupplierInvoice(params: {
   total?: number
 }): Promise<string> {
   const id = randomUUID()
-  const arrivalNumber = (Date.now() % 1_000_000_000) + Math.floor(Math.random() * 10_000)
+  // Time component for cross-run uniqueness, counter for within-run uniqueness.
+  const arrivalNumber = (Date.now() % 1_000_000) * 1000 + arrivalSeq++
   await getPool().query(
     `INSERT INTO public.supplier_invoices
        (id, user_id, company_id, supplier_id, arrival_number, supplier_invoice_number,

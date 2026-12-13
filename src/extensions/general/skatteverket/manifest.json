@@ -4,6 +4,7 @@
   "exportName": "skatteverketExtension",
   "entryPoint": "@/extensions/general/skatteverket",
   "workspace": null,
+  "pageServices": "@/extensions/general/skatteverket/page-services",
   "requiredEnvVars": [
     "SKATTEVERKET_OAUTH2_CLIENT_ID",
     "SKATTEVERKET_OAUTH2_CLIENT_SECRET",

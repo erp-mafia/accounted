@@ -2,6 +2,11 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import type { Ink3FieldTable } from './field-table'
 import { INK3_DERIVED_CODES, INK3_EXCLUSIVE_PAIRS } from './layout'
+import {
+  INK3_FIRST_PAGE_INPUT_RUTOR,
+  INK3_RENEWABLE_POWER_MAX_KWH,
+  ink3FirstPageRenewablePower,
+} from './first-page'
 import { INK3_TREATMENTS, type Ink3FieldValue, type Ink3Inputs, type Ink3Treatment } from './types'
 
 /**
@@ -31,12 +36,33 @@ export const Ink3InputsBodySchema = z
         z.union([z.number().int().min(-MAX_AMOUNT).max(MAX_AMOUNT), z.boolean(), z.string().max(36)]),
       )
       .refine((value) => Object.keys(value).length <= 300, 'Högst 300 fält.'),
+    /** The first page by ruta. Left out: the saved figures stay as they are. */
+    first_page: z
+      .partialRecord(z.enum(INK3_FIRST_PAGE_INPUT_RUTOR), z.number().int().min(0).max(MAX_AMOUNT))
+      .optional(),
   })
   .strict()
 
 export type Ink3InputsBody = z.infer<typeof Ink3InputsBodySchema>
 
-export const EMPTY_INK3_INPUTS: Ink3Inputs = { allmannyttig: null, accountTreatments: {}, fieldOverrides: {} }
+export const EMPTY_INK3_INPUTS: Ink3Inputs = {
+  allmannyttig: null,
+  accountTreatments: {},
+  fieldOverrides: {},
+  firstPage: {},
+}
+
+/** The first-page rules that depend on the edition: 1.15 förnybar el is at most 30 000 kWh. */
+export function validateInk3FirstPage(
+  table: Ink3FieldTable,
+  firstPage: Readonly<Record<string, number | undefined>>,
+): Ink3OverrideIssue[] {
+  const kwh = firstPage['1.15']
+  if (ink3FirstPageRenewablePower(table.beskattningsperiod) && typeof kwh === 'number' && kwh > INK3_RENEWABLE_POWER_MAX_KWH) {
+    return [{ code: '1.15', message: 'Ruta 1.15 tar högst 30 000 kilowattimmar.' }]
+  }
+  return []
+}
 
 /** One problem with a field override, against the period's field table. */
 export interface Ink3OverrideIssue {
@@ -107,6 +133,19 @@ interface InputsRow {
   allmannyttig: boolean | null
   account_treatments: unknown
   field_overrides: unknown
+  first_page?: unknown
+}
+
+const FIRST_PAGE_RUTOR: ReadonlySet<string> = new Set(INK3_FIRST_PAGE_INPUT_RUTOR)
+
+/**
+ * The first_page column's migration has not run yet (Vercel ships the code
+ * before the migrations job): Postgres undefined_column (42703) on a read,
+ * PostgREST PGRST204 on a write that names the column. The inputs work
+ * without the first page meanwhile.
+ */
+function isMissingFirstPageColumn(error: { code?: string; message?: string } | null): boolean {
+  return (error?.code === '42703' || error?.code === 'PGRST204') && (error.message ?? '').includes('first_page')
 }
 
 function parseRow(row: InputsRow | null): Ink3Inputs {
@@ -127,7 +166,15 @@ function parseRow(row: InputsRow | null): Ink3Inputs {
       }
     }
   }
-  return { allmannyttig: row.allmannyttig ?? null, accountTreatments: treatments, fieldOverrides: overrides }
+  const firstPage: Record<string, number> = {}
+  if (row.first_page && typeof row.first_page === 'object') {
+    for (const [ruta, value] of Object.entries(row.first_page as Record<string, unknown>)) {
+      if (FIRST_PAGE_RUTOR.has(ruta) && typeof value === 'number' && Number.isInteger(value) && value >= 0) {
+        firstPage[ruta] = value
+      }
+    }
+  }
+  return { allmannyttig: row.allmannyttig ?? null, accountTreatments: treatments, fieldOverrides: overrides, firstPage }
 }
 
 /** The company's inputs for the räkenskapsår; the empty set when nothing is saved yet. */
@@ -136,14 +183,35 @@ export async function loadInk3Inputs(
   companyId: string,
   fiscalPeriodId: string,
 ): Promise<Ink3Inputs> {
-  const { data, error } = await supabase
+  // Literal selects, so the column guard (tests/schema/no-phantom-columns) reads them.
+  const read = await supabase
     .from('ink3_underlag_inputs')
-    .select('allmannyttig, account_treatments, field_overrides')
+    .select('allmannyttig, account_treatments, field_overrides, first_page')
     .eq('company_id', companyId)
     .eq('fiscal_period_id', fiscalPeriodId)
     .maybeSingle()
+  const { data, error } = isMissingFirstPageColumn(read.error)
+    ? await supabase
+        .from('ink3_underlag_inputs')
+        .select('allmannyttig, account_treatments, field_overrides')
+        .eq('company_id', companyId)
+        .eq('fiscal_period_id', fiscalPeriodId)
+        .maybeSingle()
+    : read
   if (error) throw new Error(`Failed to load INK3 inputs: ${error.message}`)
-  return parseRow(data as InputsRow | null)
+  return parseRow(data as unknown as InputsRow | null)
+}
+
+/**
+ * The first-page figures could not be stored: the column's migration has not
+ * run yet. Nothing was written, so the caller can say so and the person can
+ * save again in a moment with the figures still in the form.
+ */
+export class Ink3FirstPageNotStoredError extends Error {
+  constructor() {
+    super('Första sidans uppgifter kan inte sparas just nu. Försök igen om en stund.')
+    this.name = 'Ink3FirstPageNotStoredError'
+  }
 }
 
 /** Replace the räkenskapsår's inputs with `body`, in the caller's name. */
@@ -154,7 +222,10 @@ export async function saveInk3Inputs(
   userId: string,
   body: Ink3InputsBody,
 ): Promise<Ink3Inputs> {
-  const { data, error } = await supabase
+  // Object literals and literal selects, so the column guard reads them. A
+  // body without first_page leaves the saved first page as it is: the key
+  // is left out of the request and the upsert does not set the column.
+  const written = await supabase
     .from('ink3_underlag_inputs')
     .upsert(
       {
@@ -164,11 +235,34 @@ export async function saveInk3Inputs(
         account_treatments: body.account_treatments,
         field_overrides: body.field_overrides,
         updated_by: userId,
+        first_page: body.first_page,
       },
       { onConflict: 'company_id,fiscal_period_id' },
     )
-    .select('allmannyttig, account_treatments, field_overrides')
+    .select('allmannyttig, account_treatments, field_overrides, first_page')
     .single()
+  // Figures for the first page that cannot be stored are refused, never
+  // dropped: a save that answered ok would clear them from the form.
+  if (isMissingFirstPageColumn(written.error) && Object.keys(body.first_page ?? {}).length > 0) {
+    throw new Ink3FirstPageNotStoredError()
+  }
+  const { data, error } = isMissingFirstPageColumn(written.error)
+    ? await supabase
+        .from('ink3_underlag_inputs')
+        .upsert(
+          {
+            company_id: companyId,
+            fiscal_period_id: fiscalPeriodId,
+            allmannyttig: body.allmannyttig,
+            account_treatments: body.account_treatments,
+            field_overrides: body.field_overrides,
+            updated_by: userId,
+          },
+          { onConflict: 'company_id,fiscal_period_id' },
+        )
+        .select('allmannyttig, account_treatments, field_overrides')
+        .single()
+    : written
   if (error) throw error
-  return parseRow(data as InputsRow)
+  return parseRow(data as unknown as InputsRow)
 }
