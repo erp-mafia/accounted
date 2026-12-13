@@ -10452,10 +10452,26 @@ const API_KEY: Record<string, StructuredErrorEntry> = {
 }
 
 // ─────────────────────────────────────────────────────────────────
-// The user's own account (POST /api/account/password)
+// The user's own account (POST /api/account/password, /api/account/email)
 // ─────────────────────────────────────────────────────────────────
 
 const ACCOUNT_SECURITY: Record<string, StructuredErrorEntry> = {
+  // The auth server wants the second step before it changes a password or a
+  // sign-in e-mail, and this session has not passed it: a BankID sign-in of a
+  // user who also has an authenticator app. The pages recognise the code
+  // (lib/auth/second-step.ts) and take the person to /mfa/verify and back.
+  AUTH_SECOND_STEP_REQUIRED: {
+    httpStatus: 403,
+    message_sv:
+      'Inget är ändrat än. Skriv koden från din autentiseringsapp och gör sedan ändringen igen.',
+    message_en:
+      'Nothing has been changed yet. Enter the code from your authenticator app, then make the change again.',
+    retryable: false,
+    remediation: {
+      description:
+        'The user confirms the second step on /mfa/verify in this same session, and then sends the same request again.',
+    },
+  },
   // The password WAS written, and the auth server did not confirm the logout
   // of the user's other sessions that follows it (CASA 2.2.2). A 500 and
   // never retryable: the same password sent again is refused as unchanged,
