@@ -17627,6 +17627,7 @@
   },
   "skattekonto_bank_payment": {
     "account_not_booked": "Inbetalningen till skattekontot bokförs mot {account}. Betalar du från ett annat konto stämmer bokföringen inte med banken.",
+    "book_from_bank_row": "Bokför inbetalningen från bankraden på {account}. Bokförd från skattekontot hamnar den på {primary} och stämmer inte med banken.",
     "title": "Betala in till Skatteverket",
     "title_sign": "Signera betalningen",
     "title_done": "Betalningen är skickad",
@@ -20643,6 +20644,7 @@
     "provider_FUNDS_NOT_AVAILABLE": "Betalningen kunde inte genomföras: otillräckliga medel på kontot.",
     "provider_CREDITOR_ACCOUNT_INVALID": "Betalningen misslyckades: ogiltigt mottagarkonto. Kontrollera mottagarens kontouppgifter.",
     "provider_SWEDBANK_CLEARING_FIVE_DIGITS": "Mottagarens clearingnummer börjar med 8 men har bara fyra siffror. Swedbanks clearingnummer som börjar med 8 har fem siffror, och banken du betalar från behöver alla fem. Lägg till den femte siffran (den står ofta efter ett bindestreck, till exempel 8327-9) i mottagarens kontouppgifter och gör betalningen igen.",
+    "provider_NORDEA_PLUSGIRO_ACCOUNT_REQUIRED": "Via Accounted tar Nordea bara emot betalningar till bankgiro och plusgiro från företagets plusgirokonto. Gör betalningen igen från plusgirokontot. Är det inte kopplat än: koppla det under Inställningar → Kopplingar, eller betala i Nordeas egen app.",
     "provider_DEBTOR_ACCOUNT_INVALID": "Betalningen misslyckades: ogiltigt avsändarkonto. Kontrollera kontot du betalar från.",
     "provider_DAILY_PAYMENT_LIMIT_EXCEEDED": "Den dagliga betalningsgränsen har överskridits. Ändra gränsen i internetbanken.",
     "provider_PSU_ACCOUNT_LIMIT_EXCEEDED": "Användaren har överskridit sin betalningsgräns. Ändra gränsen för användaren i internetbanken.",
@@ -20740,6 +20742,7 @@
     "skip_payee_abroad_incomplete": "leverantörskortet saknar IBAN, BIC, bankens namn eller adress för en betalning till utlandet",
     "skip_abroad_over_reporting_limit": "betalningar till utlandet över 150 000 kr görs i internetbanken",
     "skip_abroad_rate_missing": "fakturan saknar valutakurs",
+    "skip_plusgiro_account_required": "{account, select, none {kan bara betalas från företagets plusgirokonto hos Nordea: koppla det under Inställningar → Kopplingar, eller betala i Nordeas egen app} other {kan bara betalas från {account}, företagets plusgirokonto hos Nordea}}",
     "sign_summary": "{count, plural, one {En betalning} other {# betalningar}} om totalt {total} signeras med en BankID-signering.",
     "sign_abroad_note": "Dras i kronor till dagens kurs, som sätts när du signerar.",
     "personal_number_label": "Personnummer för den som signerar",

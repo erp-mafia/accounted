@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createTableMockSupabase, makeSwedishIban } from '@/tests/helpers'
 import { loadDebtor } from '../debtor'
 import { readPaymentAccounts } from '../payment-accounts'
 
@@ -64,6 +64,25 @@ describe('readPaymentAccounts: the primary bank account', () => {
       { id: OPEN_PAYMENTS_ACCOUNT, is_primary: true },
       { id: ENABLE_BANKING_ACCOUNT, is_primary: false },
     ])
+  })
+})
+
+describe("readPaymentAccounts at Nordea, which takes giro payments from a company's PlusGiro account only", () => {
+  const nordea = { bank_name: 'Nordea', bic: 'NDEASESS', affiliated_aspsp_id: null, psu_type: 'business' }
+  const ordinary = { ...rows[0], id: 'ordinary', iban: makeSwedishIban('300'), bank_connection: nordea }
+  const plusgiro = { ...rows[0], id: 'plusgiro', ledger_account: '1920', iban: makeSwedishIban('950'), bank_connection: nordea }
+  const read = async (data: unknown[]) =>
+    readPaymentAccounts(createTableMockSupabase({ cash_accounts: { data } }).supabase as unknown as SupabaseClient, COMPANY)
+
+  it('points the ordinary account to the PlusGiro account, and says nothing of the accounts that pay giro numbers', async () => {
+    const accounts = await read([ordinary, plusgiro, rows[0]])
+    expect(accounts.find((a) => a.id === 'ordinary')).toMatchObject({ payable: true, reason: null, giro_account_id: 'plusgiro' })
+    for (const id of ['plusgiro', OPEN_PAYMENTS_ACCOUNT]) expect(accounts.find((a) => a.id === id), id).not.toHaveProperty('giro_account_id')
+  })
+
+  it('answers null when no PlusGiro account is connected, or the one connected cannot pay', async () => {
+    expect((await read([ordinary]))[0]).toMatchObject({ giro_account_id: null })
+    expect((await read([ordinary, { ...plusgiro, enabled: false }]))[0]).toMatchObject({ giro_account_id: null })
   })
 })
 

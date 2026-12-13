@@ -1,8 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { createTranslator } from 'next-intl'
 import { describe, expect, it } from 'vitest'
+import type { BankPaymentsTranslator } from '@/lib/payments/orders/failed-payment-reason'
 import { PERMANENT_SIGNING_FAILURES } from '../payment-order-status'
-import { providerCodeText } from '../payments-client'
+import { providerCodeText, skipReasonText } from '../payments-client'
 
 /**
  * The bank's refusal codes as sentences: every code the signing screen may
@@ -79,5 +81,29 @@ describe('providerCodeText', () => {
     const sv = Object.keys(messages('sv')).filter((k) => k.startsWith('provider_')).sort()
     const en = Object.keys(messages('en')).filter((k) => k.startsWith('provider_')).sort()
     expect(sv).toEqual(en)
+  })
+})
+
+describe('skipReasonText: why an invoice was left out of a bank payment', () => {
+  const tOf = (locale: 'sv' | 'en') =>
+    createTranslator({ locale, messages: { bank_payments: messages(locale) }, namespace: 'bank_payments' }) as unknown as BankPaymentsTranslator
+
+  it('names the PlusGiro account Nordea takes the payment from, in both languages', () => {
+    expect(skipReasonText(tOf('sv'), 'plusgiro_account_required', 'Plusgirokonto (1920)')).toBe('kan bara betalas från Plusgirokonto (1920), företagets plusgirokonto hos Nordea')
+    expect(skipReasonText(tOf('en'), 'plusgiro_account_required', 'Plusgirokonto (1920)')).toBe("can only be paid from Plusgirokonto (1920), the company's PlusGiro account at Nordea")
+  })
+
+  it('says how to get one, or where to pay instead, when none is connected', () => {
+    expect(skipReasonText(tOf('sv'), 'plusgiro_account_required', null)).toBe(
+      'kan bara betalas från företagets plusgirokonto hos Nordea: koppla det under Inställningar → Kopplingar, eller betala i Nordeas egen app',
+    )
+    expect(skipReasonText(tOf('en'), 'plusgiro_account_required', null)).toBe(
+      "can only be paid from the company's PlusGiro account at Nordea: connect it under Settings → Connections, or pay in Nordea's own app",
+    )
+  })
+
+  it('keeps the sentence of every other reason, and the reason itself where there is none', () => {
+    expect(skipReasonText(tOf('sv'), 'already_in_payment', 'Plusgirokonto (1920)')).toBe(messages('sv').skip_already_in_payment)
+    expect(skipReasonText(tOf('sv'), 'something_new', null)).toBe('something_new')
   })
 })

@@ -587,6 +587,13 @@ describe('toPaymentProviderError', () => {
     expect(toPaymentProviderError(refused, 'startSigning').code).toBe('FORMAT_ERROR')
   })
 
+  it("names a refused create by the account Nordea demands, a reason that comes in words under a FORMAT_ERROR alone", () => {
+    const detail = 'FORMAT_ERROR: PlusGiro account must be specified for DebtorAccount.'
+    const refused = new ConnectorCallError('Connector: refused', { code: 'CONNECTOR_PAYMENTS_REFUSED', retryable: false, status: 422, providerCode: 'FORMAT_ERROR', detail })
+    expect(toPaymentProviderError(refused, 'createPayment')).toMatchObject({ code: 'NORDEA_PLUSGIRO_ACCOUNT_REQUIRED', retryable: false, outcomeUnknown: false })
+    expect(toPaymentProviderError(refused, 'startSigning').code).toBe('FORMAT_ERROR')
+  })
+
   describe('a signing start refused because the payment already has one at the bank', () => {
     const refused = (providerCode: string, detail: string | null) =>
       new ConnectorCallError('Connector: refused', { code: 'CONNECTOR_PAYMENTS_REFUSED', retryable: false, status: 422, providerCode, detail })

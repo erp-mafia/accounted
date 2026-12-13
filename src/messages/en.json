@@ -17627,6 +17627,7 @@
   },
   "skattekonto_bank_payment": {
     "account_not_booked": "The payment to the tax account is booked on {account}. Paid from another account, the books will not match the bank.",
+    "book_from_bank_row": "Book the payment from the bank row on {account}. Booked from the tax account, it goes on {primary} and will not match the bank.",
     "title": "Pay in to Skatteverket",
     "title_sign": "Sign the payment",
     "title_done": "The payment was sent",
@@ -20643,6 +20644,7 @@
     "provider_FUNDS_NOT_AVAILABLE": "The payment could not be completed: insufficient funds on the account.",
     "provider_CREDITOR_ACCOUNT_INVALID": "The payment failed: invalid payee account. Check the payee account details.",
     "provider_SWEDBANK_CLEARING_FIVE_DIGITS": "The payee's clearing number starts with 8 but has only four digits. Swedbank clearing numbers starting with 8 have five digits, and the bank you pay from needs all five. Add the fifth digit (it often follows a hyphen, for example 8327-9) to the payee's account details and make the payment again.",
+    "provider_NORDEA_PLUSGIRO_ACCOUNT_REQUIRED": "Through Accounted, Nordea only accepts payments to bankgiro and plusgiro numbers from the company's PlusGiro account. Make the payment again from the PlusGiro account. If it is not connected yet, connect it under Settings → Connections, or pay in Nordea's own app.",
     "provider_DEBTOR_ACCOUNT_INVALID": "The payment failed: invalid paying account. Check the account you pay from.",
     "provider_DAILY_PAYMENT_LIMIT_EXCEEDED": "The daily payment limit is exceeded. Change the limit in the online bank.",
     "provider_PSU_ACCOUNT_LIMIT_EXCEEDED": "The user has exceeded their payment limit. Change the limit for the user in the online bank.",
@@ -20740,6 +20742,7 @@
     "skip_payee_abroad_incomplete": "the supplier card lacks the IBAN, BIC, bank name or address a payment abroad needs",
     "skip_abroad_over_reporting_limit": "payments abroad over 150 000 kr are made in the online bank",
     "skip_abroad_rate_missing": "the invoice has no exchange rate",
+    "skip_plusgiro_account_required": "{account, select, none {can only be paid from the company's PlusGiro account at Nordea: connect it under Settings → Connections, or pay in Nordea's own app} other {can only be paid from {account}, the company's PlusGiro account at Nordea}}",
     "sign_summary": "{count, plural, one {One payment} other {# payments}} of {total} in total are signed with one BankID signature.",
     "sign_abroad_note": "Debited in kronor at the day's rate, set when you sign.",
     "personal_number_label": "Personal identity number of the signer",

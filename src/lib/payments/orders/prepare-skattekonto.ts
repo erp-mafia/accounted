@@ -35,12 +35,14 @@ import { readCompanyOrgNumber } from '@/lib/company/org-number'
 import { roundOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { earliestExecutionDateIso, executionDateFor } from '@/lib/payments/bank-days'
+import { needsPlusgiroAccount } from '@/lib/payments/nordea-giro'
 import { formatPayeeLabel } from '@/lib/payments/supplier-payee'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { readReportedSkattekontoSaldo, resolveSkattekontoOcr, SKATTEKONTO_BANKGIRO } from '@/lib/skatteverket/skattekonto-ocr'
 import { createServiceClient } from '@/lib/supabase/server'
 import { listSkattekontoPaymentDue } from '@/lib/worklist/categories'
 import { loadDebtor } from './debtor'
+import { plusgiroAccountRequired } from './payment-accounts'
 import {
   resolveSkattekontoDueDate,
   resolveSkattekontoSource,
@@ -388,29 +390,26 @@ export async function prepareSkattekontoPaymentOrder(
   }
 
   const bankgiro = SKATTEKONTO_BANKGIRO.replace(/\D/g, '')
-  if (input.dryRun) {
-    return {
-      ok: true,
-      dryRun: true,
-      preview: {
-        cash_account_id: input.cashAccountId,
-        debtor: { bank_name: debtor.debtor.bank_name, bic: debtor.debtor.bic },
-        amount,
-        currency: debtor.debtor.currency,
-        requested_execution_date: executionDate,
-        date_moved_from: input.executionDate && executionDate !== input.executionDate ? input.executionDate : null,
-        due: due ? { date: due.due, charge: due.charge, balance: due.balance, amount: due.amount } : null,
-        source,
-        ...(combined ? { combined } : {}),
-        balance,
-        payee: { type: 'bankgiro', label: formatPayeeLabel({ type: 'bankgiro', bankgiro }), name: SKATTEKONTO_PAYEE_NAME },
-        reference: { type: 'ocr', value: ocr },
-        warnings,
-        replaces_drafts: 0,
-        ...(mergesInto ? { merges_into: mergesInto } : {}),
-      },
-    }
+  const preview = {
+    cash_account_id: input.cashAccountId,
+    debtor: { bank_name: debtor.debtor.bank_name, bic: debtor.debtor.bic },
+    amount,
+    currency: debtor.debtor.currency,
+    requested_execution_date: executionDate,
+    date_moved_from: input.executionDate && executionDate !== input.executionDate ? input.executionDate : null,
+    due: due ? { date: due.due, charge: due.charge, balance: due.balance, amount: due.amount } : null,
+    source,
+    ...(combined ? { combined } : {}),
+    balance,
+    payee: { type: 'bankgiro', label: formatPayeeLabel({ type: 'bankgiro', bankgiro }), name: SKATTEKONTO_PAYEE_NAME },
+    reference: { type: 'ocr', value: ocr },
+    warnings,
+    replaces_drafts: 0,
+    ...(mergesInto ? { merges_into: mergesInto } : {}),
   }
+  // Refused with the payment worked out: its OCR number, amount and day are what it takes to pay it in the bank's own app.
+  if (needsPlusgiroAccount(preview.payee.type, debtor.debtor)) return plusgiroAccountRequired(supabase, companyId, { payment: preview })
+  if (input.dryRun) return { ok: true, dryRun: true, preview }
 
   const writer = createServiceClient()
   const { data: rpc, error: rpcError } = await writer.rpc('create_skattekonto_payment_order', {
