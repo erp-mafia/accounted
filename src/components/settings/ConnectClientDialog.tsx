@@ -222,6 +222,7 @@ export function ConnectClientDialog({
   origin,
   onClose,
   initialSet,
+  description,
 }: {
   target: ConnectTarget | null
   /** window.location.origin, resolved after mount; '' until then. */
@@ -229,6 +230,8 @@ export function ConnectClientDialog({
   onClose: () => void
   /** The mode to open on, when the caller knows better than the first one. */
   initialSet?: StepSet
+  /** The line under the title. The default points at this page's list of connections, which only Settings has. */
+  description?: string
 }) {
   const t = useTranslations('settings_api_keys')
   const targetName = useConnectTargetName()
@@ -251,7 +254,7 @@ export function ConnectClientDialog({
       <DialogContent size="form">
         <DialogHeader>
           <DialogTitle>{t('connect_dialog_title', { name })}</DialogTitle>
-          <DialogDescription>{t('connect_dialog_description')}</DialogDescription>
+          <DialogDescription>{description ?? t('connect_dialog_description')}</DialogDescription>
         </DialogHeader>
 
         {mode && (
