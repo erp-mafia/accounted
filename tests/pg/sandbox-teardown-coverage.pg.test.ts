@@ -119,6 +119,10 @@ const CONDITIONAL_DELETE_GUARDS: Record<string, string> = {
   block_sent_invoice_document_deletion:
     'only while a sent invoice_deliveries row points at the PDF; the teardown deletes deliveries first',
   remove_team_member_from_companies: 'never raises',
+  salary_run_employees_while_open:
+    'only for a request naming an x-accounted-salary-run-open or x-accounted-salary-save hold (a salary door, a calculation); the teardown names none',
+  salary_line_items_while_open:
+    'only for a request naming an x-accounted-salary-run-open or x-accounted-salary-save hold (a salary door, a calculation); the teardown names none, and cascades pass',
   arrivals_append_only:
     'refuses only while the company row exists; the teardown reaches arrivals through the companies cascade, after that row is gone',
   arrival_outputs_append_only:

@@ -95,6 +95,8 @@ describe('POST /api/salary/runs/[id]/review', () => {
     expect(body.data.status).toBe('review')
     // The roster read is scoped to the company, not only to the run id.
     expect(findCalls('salary_run_employees', 'eq')).toContainEqual(['company_id', 'company-1'])
+    // Not while a calculation's save holds the run: its rows may be half written.
+    expect(findCalls('salary_runs', 'is')).toContainEqual(['save_token', null])
   })
 
   it('moves a calculated empty roster (a nolldeklaration) to review', async () => {
@@ -135,10 +137,25 @@ describe('POST /api/salary/runs/[id]/review', () => {
       { data: CALCULATED_DRAFT },
       { data: [rosterRow()] },
       { data: null, error: { message: 'no rows' } }, // update finds no draft row
+      { data: { status: 'approved', save_token: null } }, // the run as it is now
     ])
     const { status, body } = await parseJsonResponse<{ error: string }>(await review())
     expect(status).toBe(400)
     expect(body.error).toContain('utkaststatus')
+  })
+
+  it("returns 409 while a calculation's save holds the draft, in flight or stopped half-way", async () => {
+    const { enqueueMany, findCalls } = authed()
+    enqueueMany([
+      { data: CALCULATED_DRAFT },
+      { data: [rosterRow()] },
+      { data: null, error: { message: 'no rows' } }, // update: the save holds the run
+      { data: { status: 'draft', save_token: 'save-1' } },
+    ])
+    const { status, body } = await parseJsonResponse<{ error: string }>(await review())
+    expect(status).toBe(409)
+    expect(body.error).toContain('beräknas just nu')
+    expect(findCalls('salary_runs', 'is')).toContainEqual(['save_token', null])
   })
 
   it('refuses a draft whose payment date change cleared the calculation (crm#1001)', async () => {

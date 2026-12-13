@@ -47,6 +47,8 @@ const READABLE_NOT_CREDENTIALS: Record<string, string> = {
     'which kind of key a rule for automatic booking applies to (any, api_key, service_account): a label that grants nothing',
   'collection_payment_forwards.lease_token':
     'the forwarding drain\'s lease marker; finish_collection_forward runs on the service role only, so it grants a member nothing',
+  'salary_runs.save_token':
+    'marks the calculation whose save holds the run (begin_salary_run_save); approval waits while it is set, and it grants nothing',
 }
 
 const TABLES = Object.keys(WITHHELD)

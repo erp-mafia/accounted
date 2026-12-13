@@ -25,7 +25,10 @@
  *
  * Only a run before approval is touched (PRE_APPROVAL_STATUSES). A review row
  * cleared here reads stale and "Beräkna om" takes it back through draft; an
- * approved or booked run keeps what it was calculated with.
+ * approved or booked run keeps what it was calculated with. The runs are
+ * chosen in one request and cleared in the next, so the clear also holds to
+ * that in the database when it lands (onlyOpenRuns, open-run.ts): the rows
+ * of a run approved in between are left as they are.
  *
  * Left out on purpose:
  *   - the review step's overrides (tax_withheld_override and the avgifter
@@ -40,6 +43,7 @@ import { addDaysIso } from '@/lib/dates/iso'
 import { createLogger } from '@/lib/logger'
 import { SalaryCalculationPolicySchema } from './calculation-policy'
 import { PRE_APPROVAL_STATUSES } from './calculation-state'
+import { onlyOpenRuns } from './open-run'
 import { runDeviationWindow, type RunDeviationSource } from './deviation-period'
 
 interface DateRange {
@@ -68,6 +72,16 @@ export type CalculationInputWrite =
 export type InvalidationFailure = { ok: false; code: 'INTERNAL_ERROR'; details: { message: string } }
 
 const log = createLogger('salary/invalidate-calculation')
+
+/**
+ * The cleared calculation of a roster row, for a payload to spread: a write
+ * of the row's own input clears it in the same statement, so that no
+ * approval can read the row between the write and a separate clear. The
+ * schema guard (tests/schema) reads the spread as this one column.
+ */
+export function calculationClearedColumn(): { calculation_breakdown: null } {
+  return { calculation_breakdown: null }
+}
 
 const failure = (error: { message: string }): InvalidationFailure => ({
   ok: false,
@@ -129,9 +143,7 @@ export async function invalidateRunCalculation(
     .map((run) => run.id)
   if (runIds.length === 0) return null
 
-  let clear = supabase
-    .from('salary_run_employees')
-    .update({ calculation_breakdown: null })
+  let clear = onlyOpenRuns(supabase.from('salary_run_employees').update({ calculation_breakdown: null }))
     .eq('company_id', companyId)
     .in('salary_run_id', runIds)
   if ('salaryRunEmployeeId' in write) clear = clear.eq('id', write.salaryRunEmployeeId)

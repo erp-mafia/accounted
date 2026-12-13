@@ -40,6 +40,7 @@ import { findPayslipLineForClaim } from '@/lib/salary/expense-claim-lines'
 import type { PayslipLineForClaim } from '@/lib/salary/expense-claim-lines'
 import { withExpenseClaimPayoutState, type ExpenseClaimPayoutState } from '@/lib/salary/expense-claim-payout-state'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
+import { runNoLongerOpen, whileRunOpen } from '@/lib/salary/open-run'
 import { roundOre, sumOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { ownerSettlementAccount, parseEntityType } from '@/lib/company/entity-type'
@@ -808,12 +809,16 @@ export async function deleteExpenseClaim(
   if (payslip) {
     const invalidated = await invalidateRunCalculation(supabase, companyId, { salaryRunId: payslip.salary_run_id })
     if (invalidated) return { ok: false, code: 'DELETE_FAILED', detail: invalidated.details.message }
-    const { error: lineError } = await supabase
-      .from('salary_line_items')
-      .delete()
-      .eq('id', payslip.line_id)
-      .eq('company_id', companyId)
-    if (lineError) return { ok: false, code: 'DELETE_FAILED', detail: lineError.message }
+    const { error: lineError } = await whileRunOpen(
+      supabase.from('salary_line_items').delete().eq('id', payslip.line_id).eq('company_id', companyId),
+    )
+    if (lineError) {
+      const status = runNoLongerOpen(lineError)
+      if (status) {
+        return { ok: false, code: 'ON_PAYSLIP', detail: `claim ${claimId} is on salary run ${payslip.salary_run_id} (${status})` }
+      }
+      return { ok: false, code: 'DELETE_FAILED', detail: lineError.message }
+    }
     await invalidateRunCalculationAgain(supabase, companyId, { salaryRunId: payslip.salary_run_id })
   }
 
