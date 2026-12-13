@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type Stripe from 'stripe'
 import { createLogger, type Logger } from '@/lib/logger'
 import { endPaidGrants, statusGrantsAccess, throwOnWriteError } from '@/lib/stripe/paid-grants'
+import { putPayerEmail, readPayerEmail } from '@/lib/stripe/payer-email'
 import {
   FIRST_COMPANY_KEY,
   applyTeamSubscription,
@@ -175,13 +176,13 @@ async function liveTeamSubscription(
  * The byrå's one Stripe customer. Made with a key and parameters that are the
  * team's alone, so two first activations at the same moment (two admins, two
  * tabs) get the same customer from Stripe and every checkout of the byrå
- * lands on it; the person's email is added after. The mirror keeps the first
- * customer written. Throws on a Stripe error or a failed write.
+ * lands on it. The mirror keeps the first customer written. Throws on a
+ * Stripe error or a failed write.
  */
 async function claimByraCustomer(
   service: SupabaseClient,
   stripe: Stripe,
-  input: { teamId: string; teamName: string; email: string | null },
+  input: { teamId: string; teamName: string },
 ): Promise<string> {
   // Only what never changes for the team goes into the keyed create: a
   // renamed byrå or another admin asks with the same parameters. A second
@@ -194,14 +195,10 @@ async function claimByraCustomer(
     await new Promise((resolve) => setTimeout(resolve, 1000))
     return create()
   })
-  const update: Stripe.CustomerUpdateParams = {
-    ...(customer.name ? {} : { name: input.teamName }),
-    ...(input.email && !customer.email ? { email: input.email } : {}),
-  }
-  if (Object.keys(update).length > 0) {
-    // The name and where Stripe sends receipts until Checkout asks; a failure only leaves them to Checkout.
-    await stripe.customers.update(customer.id, update).catch((err) => {
-      log.warn('byrå customer name or email not set', { teamId: input.teamId, error: err instanceof Error ? err.message : String(err) })
+  if (!customer.name) {
+    // Until Checkout asks for it; a failure only leaves it to Checkout.
+    await stripe.customers.update(customer.id, { name: input.teamName }).catch((err) => {
+      log.warn('byrå customer name not set', { teamId: input.teamId, error: err instanceof Error ? err.message : String(err) })
     })
   }
   throwOnWriteError(
@@ -288,7 +285,8 @@ export async function activateByraPays(service: SupabaseClient, stripe: Stripe, 
   // incomplete first payment): no company is added to it until it does.
   if (live) return { ok: false, reason: 'payment_due' }
 
-  const customerId = row?.stripe_customer_id ?? (await claimByraCustomer(service, stripe, { teamId, teamName, email: input.userEmail }))
+  const customerId = row?.stripe_customer_id ?? (await claimByraCustomer(service, stripe, { teamId, teamName }))
+  await putPayerEmail(stripe, customerId, await readPayerEmail(service, { id: userId, email: input.userEmail }))
 
   const firstCharge = licence.kind === 'test' ? deferredFirstCharge(licence.endsAt) : null
   const trialEnd = firstCharge ? Math.floor(new Date(firstCharge).getTime() / 1000) : undefined
