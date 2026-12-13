@@ -15,7 +15,7 @@ import { GIRO_MESSAGE_MAX } from '@/lib/payments/supplier-payee'
 import { useAccounts } from '@/lib/reference-data/hooks'
 import { formatDate } from '@/lib/utils'
 import { BankPaymentAccountGate, useBankPaymentDialog } from './bank-payment-dialog'
-import { PaymentAccountPicker, rememberPaymentAccount } from './PaymentAccountPicker'
+import { PaymentAccountPicker } from './PaymentAccountPicker'
 import { prepareManualPayment, type ManualPaymentInput } from './payments-client'
 
 type PayeeKind = ManualPaymentInput['payee']['type']
@@ -45,14 +45,14 @@ export default function NewManualPaymentDialog({
 }) {
   const t = useTranslations('manual_payment')
   const { toast } = useToast()
-  const setup = useBankPaymentDialog(open)
-  const { availability, payableAccounts, unsupportedBank, accountId, setAccountId, fail } = setup
+  const [kind, setKind] = useState<PayeeKind>('bank_account')
+  const setup = useBankPaymentDialog(open, { toGiro: kind !== 'bank_account' })
+  const { availability, payableAccounts, unsupportedBank, accountId, setAccountId, rememberAccount, fail } = setup
   const { accounts } = useAccounts(true)
 
   // One key per opened form: a second send of the same form returns the same draft.
   const [idempotencyKey] = useState(() => crypto.randomUUID())
   const [name, setName] = useState('')
-  const [kind, setKind] = useState<PayeeKind>('bank_account')
   const [clearing, setClearing] = useState('')
   const [account, setAccount] = useState('')
   const [giro, setGiro] = useState('')
@@ -91,7 +91,7 @@ export default function NewManualPaymentDialog({
         counterAccount,
         idempotencyKey,
       })
-      rememberPaymentAccount(accountId)
+      rememberAccount()
       const moved = prepared.warnings.find((w) => w.code === 'date_moved')
       toast({
         title: t('created_title'),

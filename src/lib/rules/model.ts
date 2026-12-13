@@ -1,4 +1,5 @@
 import type { CategorizationTemplateSource, TemplateVatTreatment } from '@/types'
+import { invoicePairLedger } from '@/lib/bookkeeping/invoice-clearing'
 import {
   COUNTERPART_SEEN_FOR_DIRECT,
   reviewReason,
@@ -135,7 +136,8 @@ export type RuleOneClick =
   | { kind: 'hits'; remaining: number }
 
 export function ruleOneClick(
-  row: Pick<RuleRow, 'mode' | 'occurrence_count' | 'source' | 'always_review'> & Partial<Pick<RuleRow, 'vat_treatment'>>,
+  row: Pick<RuleRow, 'mode' | 'occurrence_count' | 'source' | 'always_review' | 'debit_account' | 'credit_account'> &
+    Partial<Pick<RuleRow, 'vat_treatment'>>,
   settings: DirectBookingSettings,
 ): RuleOneClick {
   // Moms of no one rate (stored 'unknown'): the rule books none of its own,
@@ -152,8 +154,10 @@ export function ruleOneClick(
     },
     settings,
   )
-  if (reason === null) return { kind: 'yes' }
   if (reason === 'company_off') return { kind: 'company_off' }
+  // Learned from the invoices' own verifikat: the payment is always reviewed.
+  if (invoicePairLedger(row)) return { kind: 'always_review' }
+  if (reason === null) return { kind: 'yes' }
   if (reason === 'rule_always_review') return { kind: 'always_review' }
   if (reason === 'rule_import_unconfirmed') return { kind: 'import' }
   if (vatUnknown) return { kind: 'vat_unknown' }

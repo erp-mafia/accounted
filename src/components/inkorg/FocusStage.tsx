@@ -26,7 +26,7 @@ import { useCapability } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import type { SellerRegion } from '@/lib/vat/seller-country'
 import { FocusDecision, type DecisionDone, type SuggestedBooking } from './FocusDecision'
-import { useBookingPlan, type OneClickBooking } from './use-booking-plan'
+import { PLAN_WAIT_MS, useBookingPlan, type OneClickBooking } from './use-booking-plan'
 import { FocusDocumentFields } from './FocusDocumentFields'
 import { FocusDocumentPreview, useDocumentMeta } from './FocusDocumentPreview'
 import { Fold } from './motion'
@@ -61,14 +61,17 @@ type DetailState = { key: string; detail: ItemDetail | null; readingFailed: bool
  * The item's detail read: the one reading (?include=reading) and what it
  * bought. When the reading cannot be assembled the route answers 500 for the
  * whole read, so the plain read follows and only the field list says it
- * failed.
+ * failed. `waiting` is `loading` for PLAN_WAIT_MS at most: the editors that
+ * wait for the plan, which is read after this, must not wait on a read that hangs.
  */
-function useItemDetail(itemId: string, revision: number): { detail: ItemDetail | null; loading: boolean; readingFailed: boolean } {
+function useItemDetail(itemId: string, revision: number): { detail: ItemDetail | null; loading: boolean; waiting: boolean; readingFailed: boolean } {
   const key = `${itemId}:${revision}`
   const [answer, setAnswer] = useState<DetailState | null>(null)
+  const [lateKey, setLateKey] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
+    const late = setTimeout(() => setLateKey(key), PLAN_WAIT_MS)
     ;(async () => {
       const read = async (url: string) => {
         const res = await fetch(url)
@@ -89,11 +92,12 @@ function useItemDetail(itemId: string, revision: number): { detail: ItemDetail |
     })()
     return () => {
       cancelled = true
+      clearTimeout(late)
     }
   }, [itemId, key])
 
   const current = answer?.key === key ? answer : null
-  return { detail: current?.detail ?? null, loading: current === null, readingFailed: current?.readingFailed ?? false }
+  return { detail: current?.detail ?? null, loading: current === null, waiting: current === null && lateKey !== key, readingFailed: current?.readingFailed ?? false }
 }
 
 /** The proposal for a matched purchase, read only while the item asks to book one. */
@@ -192,7 +196,7 @@ export function FocusStage({
   const { meta: receiptMeta, state: receiptDocState } = useDocumentMeta(showingReceipt ? receiptDocumentId : null, docGeneration)
   const meta = showingReceipt ? receiptMeta : invoiceMeta
   const docState = showingReceipt ? receiptDocState : invoiceDocState
-  const { detail, loading: detailLoading, readingFailed } = useItemDetail(item.id, revision)
+  const { detail, loading: detailLoading, waiting: detailWaiting, readingFailed } = useItemDetail(item.id, revision)
   // A document nobody read gets "Läs igen" only where the server would read it (retry-extraction needs ai).
   const canRead = useCapability(CAPABILITY.ai)
   // Until the detail lands, the match the list read carried: the question does not change under the person.
@@ -209,7 +213,7 @@ export function FocusStage({
   // What one click books, read after the detail (whose read checks the bank first), and again for each answer.
   const [answers, setAnswers] = useState<{ itemId: string; category: number; seller: SellerRegion | null }>({ itemId: item.id, category: 0, seller: null })
   const answered = answers.itemId === item.id ? answers : { itemId: item.id, category: 0, seller: null }
-  const bookingPlan = useBookingPlan(
+  const { bookingPlan, pending: planPending } = useBookingPlan(
     item.id,
     !detailLoading && FIRST_DECISION.has(decision.question),
     `${item.id}:${revision}:${answered.category}:${detail?.bank_match?.transaction_id ?? ''}`,
@@ -376,6 +380,7 @@ export function FocusStage({
             matchedSupplierId={detail?.matched_supplier_id ?? null}
             onBack={onBack}
             bookingPlan={bookingPlan}
+            planPending={detailWaiting || planPending}
             answers={answered.seller ? { seller_country: answered.seller } : {}}
             onBook={onBook}
             canWrite={canWrite}

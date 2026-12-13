@@ -87,6 +87,8 @@ import {
 } from '@/lib/documents/inbox-kind'
 import { newEditorHref } from '@/lib/invoices/editor/new-editor-params'
 import BookDirectlyDialog from '@/components/extensions/general/BookDirectlyDialog'
+import { planVatCode } from '@/components/inkorg/plan-vat-code'
+import { useBookingPlan } from '@/components/inkorg/use-booking-plan'
 import RegisterExpenseDialog, { type ExpensePayer } from '@/components/extensions/general/RegisterExpenseDialog'
 import { PayerChoiceSelect, type PayerChoice } from '@/components/expenses/PayerChoiceSelect'
 import NewSupplierInvoiceDialog from '@/components/supplier-invoices/NewSupplierInvoiceDialog'
@@ -543,6 +545,15 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
   const [isRotating, setIsRotating] = useState(false)
   const [isDragging, setIsDragging] = useState(false)
   const [bookDirectOpen, setBookDirectOpen] = useState(false)
+  // Bokför direkt opens with the omvänd moms the purchase carries, read for
+  // each opening: a reading or a category corrected in between changes it.
+  const [bookDirectRead, setBookDirectRead] = useState(0)
+  const { bookingPlan: bookDirectPlan, pending: bookDirectPlanPending } = useBookingPlan(
+    selected?.id ?? '',
+    bookDirectOpen && selected !== null,
+    `${selected?.id}:${bookDirectRead}`,
+    {},
+  )
   // "Vem betalade?" answered with a person: the utlägg confirm step.
   const [registerExpensePayer, setRegisterExpensePayer] = useState<ExpensePayer | null>(null)
   // The layout computes the Utlägg nav gate (hasExpenseClaims) on the server;
@@ -1996,7 +2007,10 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
               onArkivMore={(q) => setArkivDecision(decisionDocumentFor(q))}
               onArkivAnswered={() => void fetchArkivQuestions()}
               onDelete={() => handleDelete(selected.id)}
-              onBookDirect={() => setBookDirectOpen(true)}
+              onBookDirect={() => {
+                setBookDirectRead((n) => n + 1)
+                setBookDirectOpen(true)
+              }}
               onCreateSupplierInvoice={() => setCreateSupplierInvoiceAs('invoice')}
               onRegisterCredit={() => setCreateSupplierInvoiceAs('credit')}
               onRegisterExpense={(payer) => setRegisterExpensePayer(payer)}
@@ -2072,6 +2086,8 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
         item={selected}
         docUrl={docUrl}
         docMime={docMime}
+        purchaseVatCode={planVatCode(bookDirectPlan?.plan ?? null)}
+        purchaseVatPending={bookDirectPlanPending}
         onSuccess={async () => {
           await Promise.all([fetchItems(), handleSelect(selected.id)])
         }}

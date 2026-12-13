@@ -6,7 +6,7 @@
  * the message is the status and the provider's short reason only.
  */
 import { fetchWithTimeout, isTimeoutError } from '@/lib/http/fetch-with-timeout'
-import type { DigitalMailboxProviderId } from './types'
+import type { DigitalMailboxProviderId, SenderRegistration } from './types'
 
 export const DIGITAL_MAILBOX_TIMEOUT_MS = 20_000
 
@@ -35,6 +35,41 @@ export class DigitalMailboxApiError extends Error {
 
 export function isDigitalMailboxApiError(error: unknown): error is DigitalMailboxApiError {
   return error instanceof Error && error.name === 'DigitalMailboxApiError'
+}
+
+/**
+ * The providerCode on the conflict registerSender throws when the company is
+ * a sender through another service and the provider would not take the access
+ * request: trying again does not help, so it is not reported as a failure to
+ * retry.
+ */
+export const SENDER_ELSEWHERE = 'sender_elsewhere'
+
+/** Refusals that say nothing about the request itself: the provider was down, slow or busy. */
+const TRANSIENT_KINDS: ReadonlySet<DigitalMailboxErrorKind> = new Set(['network', 'unavailable', 'rate_limited'])
+
+/**
+ * What a failed access request means. A provider that is down or slow is
+ * worth trying again; any other refusal leaves the conflict standing.
+ */
+export function accessRequestError(provider: DigitalMailboxProviderId, error: unknown): unknown {
+  if (!isDigitalMailboxApiError(error) || TRANSIENT_KINDS.has(error.kind)) return error
+  return new DigitalMailboxApiError(provider, 'conflict', error.message, error.status, SENDER_ELSEWHERE)
+}
+
+/**
+ * Where an access request stands, from the provider's request object.
+ * `granted` is the provider's own word for yes (Kivra accepted, Billo
+ * approved): only then does the object's tenant_key become the sender. Any
+ * status that is neither yes nor rejected waits.
+ */
+export function accessRequestOutcome(body: unknown, requestRef: string, granted: 'accepted' | 'approved'): SenderRegistration {
+  const request = (body ?? {}) as { status?: unknown; tenant_key?: unknown }
+  const status = typeof request.status === 'string' ? request.status.trim().toLowerCase() : ''
+  const tenantRef = typeof request.tenant_key === 'string' ? request.tenant_key.trim() : ''
+  if (status === granted && tenantRef) return { status: 'active', tenantRef }
+  if (status === 'rejected') return { status: 'rejected', requestRef }
+  return { status: 'pending', requestRef }
 }
 
 export function errorKindForStatus(status: number): DigitalMailboxErrorKind {

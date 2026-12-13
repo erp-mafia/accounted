@@ -427,7 +427,8 @@ async function mailSignedCopy(
 ): Promise<void> {
   const { request, signers } = input
   const { data } = await service.auth.admin.getUserById(request.created_by)
-  const recipients = signedCopyRecipients(signers.map((s) => s.email), data?.user?.email ?? null)
+  const senderEmail = data?.user?.email ?? null
+  const recipients = signedCopyRecipients(signers.map((s) => s.email), senderEmail)
   await sendSigningCompletedMail({
     companyId: request.company_id,
     companyName: input.companyName,
@@ -437,6 +438,7 @@ async function mailSignedCopy(
     pageCount: input.pageCount,
     verifyUrl: input.verifyUrl,
     recipients,
+    replyTo: senderEmail,
     pdf: input.pdf,
     log: input.log,
   })

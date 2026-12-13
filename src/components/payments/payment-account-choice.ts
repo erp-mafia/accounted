@@ -6,19 +6,38 @@
  * can still pay, else the first payable one. Without the preferred account a
  * salary run opened on whatever account the last supplier payment used, so
  * the salaries could leave from the savings account while the books credit
- * 1930. Pure, so the rule is tested without a browser.
+ * 1930. For a payment to a giro number (toGiro), an account the bank pays
+ * none from gives way to the company's PlusGiro account when one is
+ * connected. Pure, so the rule is tested without a browser.
  */
 
 export interface ChoosableAccount {
   id: string
+  /** See PayableAccount.giro_account_id. */
+  giro_account_id?: string | null
 }
 
 export function pickPaymentAccount<T extends ChoosableAccount>(
   payable: readonly T[],
-  { preferred, remembered }: { preferred?: string | null; remembered?: string | null },
+  { preferred, remembered, toGiro = false }: { preferred?: string | null; remembered?: string | null; toGiro?: boolean },
 ): T | undefined {
   const byId = (id: string | null | undefined) => (id ? payable.find((a) => a.id === id) : undefined)
-  return byId(preferred) ?? byId(remembered) ?? payable[0]
+  const account = byId(preferred) ?? byId(remembered) ?? payable[0]
+  return (toGiro ? byId(account?.giro_account_id) : undefined) ?? account
+}
+
+/**
+ * Whether the account just paid from is the one the next dialog opens on: one
+ * the person picked, or the dialog's own default. Not the PlusGiro account a
+ * giro number moved the dialog to, or the next payment to a bank account
+ * would leave from it too.
+ */
+export function remembersPaymentAccount<T extends ChoosableAccount>(
+  payable: readonly T[],
+  accountId: string,
+  { picked, ...choice }: { picked: string | null; preferred?: string | null; remembered?: string | null },
+): boolean {
+  return accountId === picked || accountId === pickPaymentAccount(payable, choice)?.id
 }
 
 /**

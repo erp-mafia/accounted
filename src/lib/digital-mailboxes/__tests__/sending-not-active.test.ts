@@ -3,7 +3,10 @@
  * not active names where it stands (details.state) and what that leaves to
  * do, per state (../sending-not-active.ts).
  */
+import { createTranslator } from 'next-intl'
 import { describe, expect, it } from 'vitest'
+import en from '@/messages/en.json'
+import sv from '@/messages/sv.json'
 import { isActiveSender, sendingNotActiveRefusal } from '../sending-not-active'
 import { sendingStateOf } from '../sending-status'
 
@@ -56,6 +59,21 @@ describe('sendingNotActiveRefusal', () => {
 
   it('names the provider it was asked about', () => {
     expect(sendingNotActiveRefusal('billo', null).messageSv).toContain('Utskick via Billo')
+  })
+
+  it('says how long the wait is for Kivra only: nobody knows it for Billo', () => {
+    const connection = { send_state: 'off' as const, provider_meta: request('pending') }
+    const kivra = sendingNotActiveRefusal('kivra', connection)
+    const billo = sendingNotActiveRefusal('billo', connection)
+    expect(kivra.messageSv).toContain('när Kivra har godkänt, det brukar gå fort under kontorstid. Skicka med e-post')
+    expect(billo.messageSv).toContain('när Billo har godkänt. Skicka med e-post')
+    expect(kivra.messageEn).toContain('once Kivra approves, usually quickly during office hours. Send by email')
+    expect(billo.messageEn).toContain('once Billo approves. Send by email')
+    for (const [locale, messages] of [['sv', sv], ['en', en]] as const) {
+      const t = createTranslator({ locale, messages, namespace: 'inkorg' })
+      expect(t('digital_sending_pending', { provider: t('mailbox_kivra_name') })).toMatch(/ (kontorstid|office hours)\.$/)
+      expect(t('digital_sending_pending', { provider: t('mailbox_billo_name') })).toMatch(/(godkänner|approve)\.$/)
+    }
   })
 
   it('reads a row switched on without its tenant as off: it cannot send', () => {

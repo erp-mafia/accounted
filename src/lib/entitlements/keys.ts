@@ -52,8 +52,8 @@ export const CAPABILITY = {
    */
   multi_user: 'multi_user',
   /**
-   * Invoice email from the company's own verified sending domain (Resend
-   * domain per company). Opt-in: granted manually per company, NOT part of
+   * Invoice and signing email from the company's own verified sending domain
+   * (Resend domain per company). Opt-in: granted manually per company, NOT part of
    * PAID_CAPABILITIES, so it is never trial-seeded or written by the Stripe
    * subscription sync. Without the grant the settings section is hidden and
    * mail keeps leaving from the platform sender.

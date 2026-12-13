@@ -924,6 +924,22 @@ describe('gnubok_create_employee', () => {
     expect(inserted.title).not.toContain(SAMPLE_PERSONNUMMER)
   })
 
+  it.each([true, undefined])('shows the approver the stödområde tick when it is set (%s)', async (regional_support) => {
+    const supabaseMock = makeCapturingSupabase({
+      company_settings: { data: { entity_type: 'ab' } },
+      fiscal_periods: { data: null },
+      pending_operations: { data: { id: 'op-regional' }, error: null },
+    })
+
+    const result = (await createEmployee.execute(
+      { ...validArgs, regional_support }, 'company-1', 'user-1', supabaseMock as never, { type: 'mcp_oauth' },
+    )) as { preview: Record<string, unknown> }
+
+    expect(result.preview.regional_support).toBe(regional_support)
+    const inserted = supabaseMock.inserts.pending_operations?.[0] as { params: Record<string, unknown> }
+    expect(inserted.params.regional_support).toBe(regional_support)
+  })
+
   it('stages default_dimensions on the employee (free-text passthrough while dims are off)', async () => {
     const supabaseMock = makeCapturingSupabase({
       // Serves BOTH the dimensions resolver (dimensions_enabled undefined →

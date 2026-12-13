@@ -4167,6 +4167,16 @@ describe('employee schemas: the tjänsteställe answer (AGI fält 245, 246, 060)
     expect(CreateEmployeeSchema.safeParse(NEW_EMPLOYEE).success).toBe(true)
   })
 
+  it('reads the stödområde tick, and adds nothing when it was not sent', () => {
+    const created = CreateEmployeeSchema.parse({ ...NEW_EMPLOYEE, regional_support: true })
+    expect(created.regional_support).toBe(true)
+    // Sent as undefined or left out: the insert names no column the database may lack.
+    expect(CreateEmployeeSchema.parse(NEW_EMPLOYEE)).not.toHaveProperty('regional_support')
+    expect(UpdateEmployeeSchema.parse({ regional_support: false })).toMatchObject({ regional_support: false })
+    expect(UpdateEmployeeSchema.parse({ phone: '0701234567' })).not.toHaveProperty('regional_support')
+    expect(UpdateEmployeeSchema.safeParse({ regional_support: 'ja' }).success).toBe(false)
+  })
+
   it('refuses half an address, an address next to several, and what TEXT50 cannot hold', () => {
     const half = CreateEmployeeSchema.safeParse({ ...NEW_EMPLOYEE, workplace_street: 'Storgatan 1' })
     expect(half.success).toBe(false)

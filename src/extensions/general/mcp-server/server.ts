@@ -15078,6 +15078,21 @@ export const tools: McpTool[] = [
         transactions as Transaction[],
         { withPrecedentLines: true },
       )
+      // A counterpart learned from its invoices' own verifikat is proposed on
+      // the ledger those are booked on: the match is shown as that booking
+      // too, never as the cost the invoice already booked.
+      for (const [txId, list] of Object.entries(proposed)) {
+        const shown = counterpartyResult[txId] as Record<string, unknown> | undefined
+        const payment = list.find((p) => p.clears_invoices)
+        if (!shown || payment?.booking.kind !== 'account') continue
+        Object.assign(shown, {
+          debit_account: payment.debit_account,
+          credit_account: payment.credit_account,
+          category: payment.booking.category,
+        })
+        if (payment.direction_mismatch) shown.direction_mismatch = true
+        else delete shown.direction_mismatch
+      }
       // A catalog template that names the skattekonto (1630) books the
       // company's skattekonto account (2012 for an enskild firma that runs it
       // there, PH 175): read once, only when a proposal names it.
@@ -22606,7 +22621,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_list_employees',
     keywords: ['anställd', 'anställda', 'personal'],
     title: 'List Employees',
-    description: 'List employees for the active company; personnummer masked (YYYYMMDD-XXXX).',
+    description: 'List employees; personnummer masked (YYYYMMDD-XXXX).',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -23766,18 +23781,18 @@ export const tools: McpTool[] = [
       let read = await supabase
         .from('employees')
         .select(
-          'id, first_name, last_name, personnummer, employee_number, employment_type, personnel_category, employment_start, employment_end, employment_degree, hours_per_week, workdays_per_week, salary_type, monthly_salary, hourly_rate, tax_table_number, tax_column, tax_municipality, is_sidoinkomst, f_skatt_status, f_skatt_verified_at, jamkning_percentage, jamkning_valid_from, jamkning_valid_to, extra_tax_amount, extra_tax_percentage, clearing_number, bank_account_number, vacation_rule, vacation_days_per_year, vacation_days_saved, semestertillagg_rate, vacation_pay_rate, vaxa_stod_eligible, vaxa_stod_start, vaxa_stod_end, email, phone, address_line1, postal_code, city, default_dimensions, is_active, fora_fok_id, fora_fok_start_date, workplace_street, workplace_city, workplace_several, arbetsstallenummer',
+          'id, first_name, last_name, personnummer, employee_number, employment_type, personnel_category, employment_start, employment_end, employment_degree, hours_per_week, workdays_per_week, salary_type, monthly_salary, hourly_rate, tax_table_number, tax_column, tax_municipality, is_sidoinkomst, f_skatt_status, f_skatt_verified_at, jamkning_percentage, jamkning_valid_from, jamkning_valid_to, extra_tax_amount, extra_tax_percentage, clearing_number, bank_account_number, vacation_rule, vacation_days_per_year, vacation_days_saved, semestertillagg_rate, vacation_pay_rate, vaxa_stod_eligible, vaxa_stod_start, vaxa_stod_end, email, phone, address_line1, postal_code, city, default_dimensions, is_active, fora_fok_id, fora_fok_start_date, workplace_street, workplace_city, workplace_several, arbetsstallenummer, regional_support',
         )
         .eq('id', employeeId)
         .eq('company_id', companyId)
         .maybeSingle()
-      // Before the workplace columns' migration (20261211104417, 42703): the
-      // employee without them, read as nothing stated.
+      // Before regional_support's migration (20261213114634, 42703): the
+      // employee without it, read as not ticked.
       if ((read.error as { code?: string } | null)?.code === '42703') {
         read = await supabase
           .from('employees')
           .select(
-            'id, first_name, last_name, personnummer, employee_number, employment_type, personnel_category, employment_start, employment_end, employment_degree, hours_per_week, workdays_per_week, salary_type, monthly_salary, hourly_rate, tax_table_number, tax_column, tax_municipality, is_sidoinkomst, f_skatt_status, f_skatt_verified_at, jamkning_percentage, jamkning_valid_from, jamkning_valid_to, extra_tax_amount, extra_tax_percentage, clearing_number, bank_account_number, vacation_rule, vacation_days_per_year, vacation_days_saved, semestertillagg_rate, vacation_pay_rate, vaxa_stod_eligible, vaxa_stod_start, vaxa_stod_end, email, phone, address_line1, postal_code, city, default_dimensions, is_active, fora_fok_id, fora_fok_start_date',
+            'id, first_name, last_name, personnummer, employee_number, employment_type, personnel_category, employment_start, employment_end, employment_degree, hours_per_week, workdays_per_week, salary_type, monthly_salary, hourly_rate, tax_table_number, tax_column, tax_municipality, is_sidoinkomst, f_skatt_status, f_skatt_verified_at, jamkning_percentage, jamkning_valid_from, jamkning_valid_to, extra_tax_amount, extra_tax_percentage, clearing_number, bank_account_number, vacation_rule, vacation_days_per_year, vacation_days_saved, semestertillagg_rate, vacation_pay_rate, vaxa_stod_eligible, vaxa_stod_start, vaxa_stod_end, email, phone, address_line1, postal_code, city, default_dimensions, is_active, fora_fok_id, fora_fok_start_date, workplace_street, workplace_city, workplace_several, arbetsstallenummer',
           )
           .eq('id', employeeId)
           .eq('company_id', companyId)
@@ -23809,6 +23824,8 @@ export const tools: McpTool[] = [
           workplace_city: e.workplace_city ?? null,
           workplace_several: e.workplace_several ?? false,
           arbetsstallenummer: e.arbetsstallenummer ?? null,
+          // Counts in the regionalt stöd avdrag (lib/salary/regional-support.ts).
+          regional_support: (e as { regional_support?: boolean }).regional_support ?? false,
         },
         pay: {
           salary_type: e.salary_type,
@@ -24542,14 +24559,14 @@ export const tools: McpTool[] = [
     keywords: ['anställd', 'ny anställd', 'personal'],
     undeclaredArgs: EMPLOYEE_WORKPLACE_ARGS,
     title: 'Create Employee',
-    description: 'Stage a new employee; once approved, attach to a salary run.',
+    description: 'Stage a new employee; once approved, add to a salary run.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       properties: {
         first_name: { type: 'string' },
         last_name: { type: 'string' },
-        personnummer: { type: 'string', description: '12 digits (YYYYMMDDNNNN). Encrypted at staging.' },
+        personnummer: { type: 'string', description: 'YYYYMMDDNNNN, encrypted at staging' },
         employee_number: { type: 'string' },
         employment_type: { type: 'string', enum: ['employee', 'company_owner', 'board_member'] },
         personnel_category: { type: 'string', enum: ['arbetare', 'tjansteman'], description: 'arbetare 70xx, tjansteman 72xx (default)' },
@@ -24572,25 +24589,26 @@ export const tools: McpTool[] = [
         bank_account_number: { type: 'string' },
         vacation_rule: { type: 'string', enum: ['procentregeln', 'sammaloneregeln', 'semesterersattning', 'none'] },
         vacation_days_per_year: { type: 'number', description: 'Min 25 unless rule none; keep 25 on a short week' },
-        semestertillagg_rate: { type: 'number', description: 'Sammalöneregeln: of månadslön per paid day (0.008 = 0.8 %); default 0.0043' },
-        vacation_pay_rate: { type: ['number', 'null'], description: 'CBA fraction 0.12-0.30; sammalöneregeln: of variable pay; null = statutory' },
+        semestertillagg_rate: { type: 'number', description: 'Sammalöneregeln: of månadslön per paid day; default 0.0043' },
+        vacation_pay_rate: { type: ['number', 'null'], description: 'CBA 0.12-0.30; sammalöneregeln: of variable pay; null = statutory' },
         email: { type: 'string' },
         phone: { type: 'string' },
         address_line1: { type: 'string' },
         postal_code: { type: 'string' },
         city: { type: 'string' },
-        vaxa_stod_eligible: { type: 'boolean', description: 'Never lowers avgifter: apply to Skatteverket for the refund' },
+        vaxa_stod_eligible: { type: 'boolean', description: 'Never lowers avgifter: apply to Skatteverket for refund' },
         vaxa_stod_start: { type: 'string' },
         vaxa_stod_end: { type: 'string' },
+        regional_support: { type: 'boolean', description: 'Works only at a fast driftställe in a stödområde' },
         jamkning_percentage: { type: 'number', description: 'Requires both dates' },
         jamkning_valid_from: { type: 'string' },
         jamkning_valid_to: { type: 'string' },
         extra_tax_amount: { type: 'integer', description: 'Requested extra tax, kr per run' },
-        extra_tax_percentage: { type: 'number', description: 'Or requested total tax %: max(table tax, % of pay)' },
+        extra_tax_percentage: { type: 'number', description: 'Or total tax %: max(table tax, % of pay)' },
         default_dimensions: {
           type: 'object',
           additionalProperties: { type: 'string' },
-          description: 'Dims bag {sie_dim_no: kod eller namn} on salary cost lines. Never auto-created.',
+          description: 'Dims bag {sie_dim_no: kod eller namn} on salary cost lines; never auto-created',
         },
       },
       required: ['first_name', 'last_name', 'personnummer', 'employment_start'],
@@ -24652,6 +24670,7 @@ export const tools: McpTool[] = [
           monthly_salary: body.monthly_salary ?? null,
           hourly_rate: body.hourly_rate ?? null,
           tax_table_number: body.tax_table_number ?? null,
+          ...(body.regional_support ? { regional_support: true } : {}),
           bank_details_provided: !!(body.clearing_number && body.bank_account_number),
         },
         actor,
@@ -24697,19 +24716,20 @@ export const tools: McpTool[] = [
         bank_account_number: { type: ['string', 'null'] },
         vacation_rule: { type: 'string', enum: ['procentregeln', 'sammaloneregeln', 'semesterersattning', 'none'] },
         vacation_days_per_year: { type: 'number', description: 'Min 25 unless rule none; keep 25 on a short week' },
-        semestertillagg_rate: { type: 'number', description: 'Sammalöneregeln, 0.008 = 0.8 %' },
+        semestertillagg_rate: { type: 'number' },
         vacation_pay_rate: { type: ['number', 'null'] },
         email: { type: ['string', 'null'] },
         phone: { type: ['string', 'null'] },
         address_line1: { type: ['string', 'null'] },
         postal_code: { type: ['string', 'null'] },
         city: { type: ['string', 'null'] },
-        is_active: { type: 'boolean', description: 'false deactivates (row kept), true reactivates' },
+        is_active: { type: 'boolean', description: 'false deactivates (row kept)' },
         // The refusal (EMPLOYEE_SAMMALONEREGELN_DEGREE_CHANGED) explains it.
         sammaloneregeln_kollektivavtal_confirmed: { type: 'boolean' },
-        vaxa_stod_eligible: { type: 'boolean', description: 'Never lowers avgifter: apply to Skatteverket for the refund' },
+        vaxa_stod_eligible: { type: 'boolean', description: 'Never lowers avgifter: apply to Skatteverket for refund' },
         vaxa_stod_start: { type: ['string', 'null'] },
         vaxa_stod_end: { type: ['string', 'null'] },
+        regional_support: { type: 'boolean' },
         jamkning_percentage: { type: ['number', 'null'], description: 'Requires both dates' },
         jamkning_valid_from: { type: ['string', 'null'] },
         jamkning_valid_to: { type: ['string', 'null'] },

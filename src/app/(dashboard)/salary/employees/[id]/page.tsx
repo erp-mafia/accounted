@@ -109,6 +109,8 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
   const [personnelCategory, setPersonnelCategory] = useState('tjansteman')
   // The tjänsteställe answer for the arbetsgivardeklaration (fält 245 and 246).
   const [workplaceMode, setWorkplaceMode] = useState<WorkplaceMode>('')
+  // Regionalt stöd: this employee works at a fast driftställe in a stödområde.
+  const [regionalSupport, setRegionalSupport] = useState(false)
   const [salaryType, setSalaryType] = useState('monthly')
   const [vacationRule, setVacationRule] = useState('procentregeln')
   const payRateBasis = vacationPayRateBasis(vacationRule)
@@ -134,6 +136,10 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
   const companyWorkplaceText = companyWorkplace
     ? t('form_workplace_company', { address: `${companyWorkplace.street}, ${companyWorkplace.city}` })
     : null
+  // The stödområde tick says nothing until the company claims the avdrag, so
+  // it is shown only then, or where it is already set.
+  const showRegionalSupport =
+    companySettings?.salary_regional_support === true || employee?.regional_support === true
   const [dimensions, setDimensions] = useState<Record<string, string>>({})
 
   // The controlled form fields mirror the saved row. Called on load and again
@@ -144,6 +150,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
     setEmploymentType(data.employment_type)
     setPersonnelCategory(data.personnel_category || 'tjansteman')
     setWorkplaceMode(workplaceModeOf(data))
+    setRegionalSupport(data.regional_support === true)
     setSalaryType(data.salary_type || 'monthly')
     setVacationRule(data.vacation_rule || 'procentregeln')
     setSemestertillaggInput(String(semestertillaggRateToPercent(data.semestertillagg_rate)))
@@ -300,6 +307,8 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
         },
         employee,
       ),
+      // Likewise only when changed.
+      regional_support: regionalSupport !== (employee?.regional_support === true) ? regionalSupport : undefined,
       clearing_number: clearableField(normalizeBankNumber(clearing), employee?.clearing_number),
       bank_account_number: clearableField(normalizeBankNumber(account), employee?.bank_account_number),
       vacation_rule: vacationRule,
@@ -589,6 +598,11 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
         {employee.arbetsstallenummer != null && (
           <DefRow label={t('form_arbetsstallenummer')}>
             <span className="tabular-nums">{employee.arbetsstallenummer}</span>
+          </DefRow>
+        )}
+        {showRegionalSupport && (
+          <DefRow label={t('form_regional_support')}>
+            {employee.regional_support ? t('detail_yes') : t('detail_no')}
           </DefRow>
         )}
       </DetailSection>
@@ -910,6 +924,21 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                       />
                       <p className="text-xs text-muted-foreground">{t('form_arbetsstallenummer_hint')}</p>
                     </div>
+                    {showRegionalSupport && (
+                      <div className="flex items-start gap-2 md:col-span-2">
+                        <Checkbox
+                          id="regional_support"
+                          checked={regionalSupport}
+                          onCheckedChange={(checked) => setRegionalSupport(checked === true)}
+                          disabled={!canWrite}
+                          className="mt-0.5"
+                        />
+                        <div className="space-y-1">
+                          <Label htmlFor="regional_support">{t('form_regional_support')}</Label>
+                          <p className="text-xs text-muted-foreground">{t('form_regional_support_hint')}</p>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </section>
 

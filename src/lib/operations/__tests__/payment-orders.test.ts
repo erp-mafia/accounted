@@ -8,7 +8,7 @@ vi.mock('@/lib/entitlements/has-capability', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/entitlements/has-capability')>()),
   hasCapability: vi.fn().mockResolvedValue(true),
 }))
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createTableMockSupabase, makeSwedishIban } from '@/tests/helpers'
 import {
   registerPaymentInitiationProvider,
   resetPaymentInitiationProviders,
@@ -976,8 +976,35 @@ describe('payments.availability', () => {
     const result = await run(paymentsAvailability, {})
     if (!result.ok || result.dryRun) throw new Error('unexpected')
     expect(result.data).toMatchObject({ available: true, provider: 'open_payments', signer_known: false })
-    expect(result.data.accounts[0]).toMatchObject({ cash_account_id: ACCOUNT, iban: 'SE35 **** 0003', payable: true, reason: null })
+    expect(result.data.accounts[0]).toMatchObject({ cash_account_id: ACCOUNT, iban: 'SE35 **** 0003', payable: true, reason: null, pays_giro: true })
     expect(result.data.accounts[0]).not.toHaveProperty('id')
+  })
+
+  it('answers everything its schema promises: a client that checks the answer refuses one that lacks a key', async () => {
+    db.setTable('cash_accounts', { data: [ACCOUNT_ROW] })
+    const result = await run(paymentsAvailability, {})
+    if (!result.ok || result.dryRun) throw new Error('unexpected')
+    expect(paymentsAvailability.output.safeParse(result.data).error?.issues ?? []).toEqual([])
+  })
+
+  it("says which accounts pay a bankgiro or plusgiro number: at Nordea the company's PlusGiro account, not its ordinary one", async () => {
+    const nordea = { bank_name: 'Nordea', bic: 'NDEASESS', psu_type: 'business' }
+    db.setTable('cash_accounts', {
+      data: [
+        { ...ACCOUNT_ROW, id: 'plusgiro', iban: makeSwedishIban('950'), bank_connection: nordea },
+        { ...ACCOUNT_ROW, id: 'ordinary', iban: makeSwedishIban('300'), bank_connection: nordea },
+        { ...ACCOUNT_ROW, id: 'private', iban: makeSwedishIban('300'), bank_connection: { ...nordea, psu_type: 'personal' } },
+        { ...ACCOUNT_ROW, id: 'disabled', enabled: false },
+      ],
+    })
+    const result = await run(paymentsAvailability, {})
+    if (!result.ok || result.dryRun) throw new Error('unexpected')
+    expect(result.data.accounts.map((a) => [a.cash_account_id, a.payable, a.pays_giro])).toEqual([
+      ['plusgiro', true, true],
+      ['ordinary', true, false],
+      ['private', true, true],
+      ['disabled', false, false],
+    ])
   })
 })
 

@@ -2,6 +2,7 @@
 
 import { useCallback, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
+import { Switch } from '@/components/ui/switch'
 import { useSaveSettings } from '@/components/settings/use-save-settings'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import {
@@ -92,6 +93,7 @@ export function InvoiceEmailTextsSettings({ settings, onUpdate }: InvoiceEmailTe
   const saveSettings = useSaveSettings()
   const { canWrite } = useCanWrite()
   const [lang, setLang] = useState<Lang>('sv')
+  const [savingSimple, setSavingSimple] = useState(false)
   const [texts, setTexts] = useState<DisplayTexts>(() => buildDisplay(settings.invoice_email_texts))
   // Serialized last-persisted overrides: skips no-op PUTs on blur without
   // edits. toOverrides() builds keys in a fixed order, so comparison is stable.
@@ -115,6 +117,13 @@ export function InvoiceEmailTextsSettings({ settings, onUpdate }: InvoiceEmailTe
     lastSavedRef.current = serialized
     onUpdate({ invoice_email_texts: overrides })
   }, [onUpdate, saveSettings, t])
+
+  const saveSimple = async (value: boolean) => {
+    setSavingSimple(true)
+    const saved = await saveSettings({ invoice_email_simple: value }, { failedTitle: t('toast_save_failed') })
+    if (saved) onUpdate({ invoice_email_simple: value })
+    setSavingSimple(false)
+  }
 
   const handleBlur = () => {
     const normalized = normalize(texts)
@@ -149,6 +158,17 @@ export function InvoiceEmailTextsSettings({ settings, onUpdate }: InvoiceEmailTe
         </div>
       }
     >
+      <SettingsRow label={t('simple_label')} help={t('simple_help')} htmlFor="invoice-email-simple">
+        <SettingsRowEnd>
+          <Switch
+            id="invoice-email-simple"
+            checked={settings.invoice_email_simple ?? false}
+            onCheckedChange={(value) => void saveSimple(value)}
+            disabled={!canWrite || savingSimple}
+          />
+        </SettingsRowEnd>
+      </SettingsRow>
+
       <div className="flex flex-wrap items-center gap-3 border-b-hairline px-1 py-3">
         <SettingsSeg
           value={lang}

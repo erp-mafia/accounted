@@ -15,8 +15,9 @@ import type { Logger } from '@/lib/logger'
 
 /**
  * Tell the person who sent a document for signing that a signer signed (with
- * others still to sign) or declined. The same sender identity as the other
- * signing mails (./signing-mail-sender.ts). A send failure never throws: the
+ * others still to sign) or declined. The platform's own notice to a member:
+ * it never leaves from the company's own sending domain, unlike the mails the
+ * signers get (./signing-mail-sender.ts). A send failure never throws: the
  * request's state is in the app either way.
  */
 export async function sendSigningProgressMail(params: {

@@ -5,9 +5,10 @@ import type { CompanySendingDomain } from '@/types'
 import { isReservedSenderDomain, isValidHostname } from '@/lib/email/domain-name'
 
 /**
- * Sender identity for invoice email: the From header's display name and
- * address. Only used when a company has opted in to its own sending domain;
- * otherwise invoice mail keeps the platform sender.
+ * Sender identity for invoice email, and for the signing mails a signer gets
+ * (./signing-mail-sender.ts): the From header's display name and address.
+ * Only used when a company has opted in to its own sending domain; otherwise
+ * the mail keeps the platform sender.
  */
 export interface InvoiceSenderIdentity {
   name: string
