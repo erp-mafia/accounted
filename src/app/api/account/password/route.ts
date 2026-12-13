@@ -108,7 +108,11 @@ const SetPasswordSchema = z.object({
  */
 export async function POST(request: Request) {
   const { user, supabase, error: authError } = await requireAuth()
-  if (authError) return authError
+  if (authError) {
+    // The guard's one 403: this session has not passed the user's second
+    // factor. Same way on as after the auth server's own refusal below.
+    return authError.status === 403 ? errorResponseFromCode(SECOND_STEP_REQUIRED, log) : authError
+  }
 
   const result = await validateBody(request, SetPasswordSchema)
   if (!result.success) return result.response

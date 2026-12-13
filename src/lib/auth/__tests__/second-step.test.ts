@@ -30,7 +30,8 @@ describe('needsSecondStep', () => {
   it('is false for every other answer', () => {
     expect(needsSecondStep({ error: 'Något gick fel. Försök igen.' })).toBe(false)
     expect(needsSecondStep({ error: { code: 'weak_password', message: 'Password is too weak' } })).toBe(false)
-    // Our own gate: the session may not be here at all, so it is not this.
+    // requireAuth says it in words of its own, which no page acts on: the two
+    // account routes answer the code in their place (their own tests).
     expect(needsSecondStep({ error: 'MFA verification required' })).toBe(false)
     expect(needsSecondStep({ data: { ok: true } })).toBe(false)
     // A body that could not be parsed, and no error at all.

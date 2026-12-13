@@ -433,6 +433,25 @@ describe('POST /api/account/email', () => {
     expect(rpc).toHaveBeenCalledWith('release_email_change_request')
   })
 
+  it('answers the same code when requireAuth wants the second step, before GoTrue is asked', async () => {
+    const { updateUser } = mockUserClient({ user: null })
+    requireAuthMock.mockResolvedValue({
+      user: null,
+      supabase: {},
+      error: NextResponse.json({ error: 'MFA verification required' }, { status: 403 }),
+    })
+
+    const req = createMockRequest('/api/account/email', {
+      method: 'POST',
+      body: { email: 'new@testbrand.example' },
+    })
+    const { status, body } = await parseJsonResponse<{ error?: { code?: string } }>(await POST(req))
+
+    expect(status).toBe(403)
+    expect(body.error?.code).toBe('AUTH_SECOND_STEP_REQUIRED')
+    expect(updateUser).not.toHaveBeenCalled()
+  })
+
   it("never answers with GoTrue's own words", async () => {
     mockUserClient({
       user: { id: 'user-1', email: 'old@testbrand.example' },

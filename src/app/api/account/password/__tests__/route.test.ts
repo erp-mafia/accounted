@@ -178,6 +178,33 @@ describe('POST /api/account/password', () => {
     expect(status).toBe(401)
   })
 
+  // A forgotten password, by a person with an authenticator app: the session
+  // from the mail link has not passed the second step, and requireAuth says so
+  // before GoTrue is asked. The page takes our code to /mfa/verify and back.
+  it('answers AUTH_SECOND_STEP_REQUIRED when requireAuth wants the second step, and writes nothing', async () => {
+    const { updateUser } = mockUserClient({ user: null })
+    const { updateUserById } = mockService({})
+    requireAuthMock.mockResolvedValue({
+      user: null,
+      supabase: {},
+      error: NextResponse.json({ error: 'MFA verification required' }, { status: 403 }),
+    })
+
+    const req = createMockRequest('/api/account/password', {
+      method: 'POST',
+      body: { password: STRONG_PASSWORD },
+    })
+    const { status, body } = await parseJsonResponse<{
+      error?: { code?: string; message?: string }
+    }>(await POST(req))
+
+    expect(status).toBe(403)
+    expect(body.error?.code).toBe('AUTH_SECOND_STEP_REQUIRED')
+    expect(body.error?.message).toContain('Inget är ändrat än')
+    expect(updateUser).not.toHaveBeenCalled()
+    expect(updateUserById).not.toHaveBeenCalled()
+  })
+
   it('returns 400 when password is too weak', async () => {
     mockUserClient({ user: { id: 'user-1', app_metadata: { has_password: true } } })
     mockService({ priorAppMetadata: { has_password: true } })
