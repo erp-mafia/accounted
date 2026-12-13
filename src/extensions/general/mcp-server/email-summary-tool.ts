@@ -13,7 +13,7 @@
  * carried by the stage bridge (ridesStageBridge in ./server.ts): a connection
  * made before the tool existed reaches it without being set up again.
  */
-import { badArgument, codedRefusal } from '@/lib/errors/refusal'
+import { badArgument } from '@/lib/errors/refusal'
 import { createLogger } from '@/lib/logger'
 import { AGENT_SUMMARIES_PER_DAY, sendAgentSummary } from '@/lib/email/send-agent-summary'
 import type { McpTool, McpToolAnnotations } from './server'
@@ -81,14 +81,16 @@ export function createEmailSummaryTool(annotations: McpToolAnnotations): McpTool
           return { sent: false, message: 'Not confirmed: the mail may have gone out. Do not send it again; say so in your summary.' }
         case 'foreign_link':
           throw badArgument('body', `the text links outside Accounted (${result.link}). Name the thing instead of linking to it, then send again`)
+        // Answers, not errors: no argument changes them, and an error envelope
+        // would add its own advice to retry or to try another company.
         case 'rate_limited':
-          throw codedRefusal('RATE_LIMITED', `At most ${AGENT_SUMMARIES_PER_DAY} summaries per company and 24 hours are mailed. Nothing was sent; do not retry in this run.`)
+          return { sent: false, message: `Nothing was sent: at most ${AGENT_SUMMARIES_PER_DAY} summaries per company and 24 hours are mailed. Do not retry in this run.` }
         case 'no_address':
-          throw codedRefusal('NOT_FOUND', "This connection's user has no confirmed login address, so nothing was sent. Do not retry.")
+          return { sent: false, message: "Nothing was sent: this connection's user has no confirmed login address. Do not retry, for this or another company." }
         case 'unavailable':
-          throw codedRefusal('INVOICE_SEND_EMAIL_NOT_CONFIGURED', 'This installation has no email service set up, so nothing was sent. Do not retry.')
+          return { sent: false, message: 'Nothing was sent: this installation has no email service set up. Do not retry.' }
         case 'refused':
-          throw codedRefusal('INTERNAL_ERROR', 'The email service refused the mail, so nothing was sent. Try once more, then leave it.')
+          return { sent: false, message: 'Nothing was sent: the email service refused the mail. Try once more, then leave it.' }
       }
     },
   }

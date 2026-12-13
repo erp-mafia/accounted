@@ -362,7 +362,9 @@ describe('gnubok_stage_tool carries exactly what the dispatcher says it carries'
     // idempotency if every carried tool does.
     const carrier = tools.find((t) => t.name === 'gnubok_stage_tool')!.annotations
     expect(carrier.readOnlyHint).toBe(false)
-    const targets = STAGE_BRIDGE_TARGETS.map((t) => t.annotations)
+    const targets = tools
+      .filter((t) => STAGE_BRIDGE_TARGETS.includes(t) || DIRECT_BRIDGE_NOTES.has(t.name))
+      .map((t) => t.annotations)
     expect(targets.some((a) => a.destructiveHint === true)).toBe(true)
     if (targets.some((a) => a.destructiveHint !== false)) expect(carrier.destructiveHint).toBe(true)
     if (targets.some((a) => a.openWorldHint !== false)) expect(carrier.openWorldHint).not.toBe(false)

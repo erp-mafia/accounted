@@ -83,7 +83,7 @@ describe('gnubok_email_summary', () => {
   it('is an unlisted direct write that names no recipient', () => {
     expect(isDefaultCatalogTool(tool)).toBe(false)
     expect(isStagingTool(tool)).toBe(false)
-    expect(tool.annotations.readOnlyHint).toBe(false)
+    expect(tool.annotations).toMatchObject({ readOnlyHint: false, openWorldHint: true })
     expect(Object.keys(tool.inputSchema.properties as object)).toEqual(['subject', 'body'])
     expect(tool.inputSchema.additionalProperties).toBe(false)
   })
@@ -150,17 +150,27 @@ describe('gnubok_email_summary', () => {
     expect(mocks.sendAgentSummary).not.toHaveBeenCalled()
   })
 
-  it.each([
-    ['foreign_link', { outcome: 'foreign_link', link: 'https://evil.test' }, 'https://evil.test'],
-    ['rate_limited', { outcome: 'rate_limited' }, 'RATE_LIMITED'],
-    ['no_address', { outcome: 'no_address' }, 'NOT_FOUND'],
-    ['unavailable', { outcome: 'unavailable' }, 'INVOICE_SEND_EMAIL_NOT_CONFIGURED'],
-    ['refused', { outcome: 'refused' }, 'INTERNAL_ERROR'],
-  ])('answers %s as an error', async (_case, outcome, says) => {
-    mocks.sendAgentSummary.mockResolvedValue(outcome)
+  it('answers a foreign link as an error in the text, naming the link', async () => {
+    mocks.sendAgentSummary.mockResolvedValue({ outcome: 'foreign_link', link: 'https://evil.test' })
     const result = await call(EMAIL_SUMMARY_TOOL_NAME, SUMMARY)
     expect(result.isError).toBe(true)
+    expect(result.text).toContain('VALIDATION_ERROR')
+    expect(result.text).toContain('https://evil.test')
+  })
+
+  it.each([
+    ['rate_limited', 'Do not retry in this run'],
+    ['no_address', 'Do not retry, for this or another company'],
+    ['unavailable', 'Do not retry'],
+    ['refused', 'Try once more, then leave it'],
+  ])('answers %s as not sent, with one advice and none beside it', async (outcome, says) => {
+    mocks.sendAgentSummary.mockResolvedValue({ outcome })
+    const result = await call(EMAIL_SUMMARY_TOOL_NAME, SUMMARY)
+    expect(result.isError).toBe(false)
+    expect(result.text).toContain('"sent": false')
+    expect(result.text).toContain('Nothing was sent')
     expect(result.text).toContain(says)
+    expect(result.text).not.toMatch(/retryable|candidates/)
   })
 
   it('never calls an unconfirmed mail sent, and says not to send it again', async () => {

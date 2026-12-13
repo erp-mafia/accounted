@@ -10,7 +10,8 @@
  * What it says is the AI's, and the AI may have read a stranger's document
  * just before. So the text is shown as plain text under a line that says who
  * wrote it, and it holds no web address outside the app: a mail from us must
- * not hand its reader somebody else's link.
+ * not hand its reader somebody else's link. A full address is refused; a bare
+ * domain may be a supplier's name (Byggvaror.se), so it is sent unlinkable.
  *
  * Not a customer mail, so it is not counted among the free plan's emails
  * (lib/usage/free-email.ts); its own limit is AGENT_SUMMARIES_PER_DAY.
@@ -21,7 +22,6 @@ import { createHash } from 'crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { checkRateLimit } from '@/lib/auth/rate-limit-http'
 import { getBranding } from '@/lib/branding/service'
-import { todayIsoStockholm } from '@/lib/dates/iso'
 import {
   AGENT_SUMMARY_TEMPLATE,
   generateAgentSummaryEmailHtml,
@@ -50,17 +50,48 @@ export type AgentSummaryOutcome =
   | { outcome: 'sent' | 'unknown' | 'refused' | 'unavailable' | 'no_address' | 'rate_limited' }
   | { outcome: 'foreign_link'; link: string }
 
-const WEB_ADDRESS = /(?:https?:\/\/|\bwww\.)[^\s<>"']+/gi
+// To the next whitespace: a quote or "<" inside an address does not end it for every mail client.
+const WEB_ADDRESS = /(?:[a-z][a-z0-9+.-]{0,30}:\/\/|\bwww\.)\S+/gi
+
+const TRAILING_PUNCTUATION = /[.,;:!?)\]>"'”’»]+$/
+
+function leadsToApp(link: string, appUrls: readonly string[]): boolean {
+  const href = /^www\./i.test(link) ? `https://${link}` : link
+  if (!URL.canParse(href)) return false
+  const { origin, username, password } = new URL(href)
+  return !username && !password && appUrls.some((url) => new URL(url).origin === origin)
+}
 
 /** The first web address in the text that does not lead to the app; null when there is none. */
 export function foreignLink(text: string, appUrls: readonly string[]): string | null {
-  const hosts = new Set(appUrls.map((url) => new URL(url).host))
   for (const [match] of text.matchAll(WEB_ADDRESS)) {
-    const link = match.replace(/[.,;:!?)\]]+$/, '')
-    const href = /^www\./i.test(link) ? `https://${link}` : link
-    if (!URL.canParse(href) || !hosts.has(new URL(href).host)) return link
+    const link = match.replace(TRAILING_PUNCTUATION, '')
+    if (!leadsToApp(link, appUrls)) return link
   }
   return null
+}
+
+/** A dot that could stand inside a domain or an IP address, or the colon of a scheme. */
+const ADDRESS_MARK =
+  /[.\u3002\uFF0E\uFF61](?=[\p{L}\p{M}\p{Cf}])|(?<=\b\d{1,3}\.\d{1,3}\.\d{1,3})\.(?=\d)|:(?=\/\/)/gu
+/** A full address up to its path. */
+const ADDRESS_START = /((?:https?:\/\/|\bwww\.)[^\s/?#\\]+)/i
+
+/**
+ * The text with a hair space after every mark a mail client could read as part
+ * of an address: many turn "evil.test/login" into a link by themselves. The
+ * space is hardly seen, and as whitespace it ends an address for any of them.
+ */
+export function unlinkable(text: string): string {
+  return text.replace(ADDRESS_MARK, '$&\u200A')
+}
+
+/** unlinkable, but for the full addresses that lead to the app. */
+export function unlinkableButApp(text: string, appUrls: readonly string[]): string {
+  return text
+    .split(ADDRESS_START)
+    .map((part, i) => (i % 2 === 1 && leadsToApp(part.replace(TRAILING_PUNCTUATION, ''), appUrls) ? part : unlinkable(part)))
+    .join('')
 }
 
 /** The user's login address once confirmed, null without one. A failed read throws: it is not "no address". */
@@ -96,7 +127,8 @@ export async function sendAgentSummary(
 
   const branding = getBranding()
   const appUrl = getBaseUrlForBrand(sender.brand)
-  const link = foreignLink(`${subject}\n${body}`, [appUrl, branding.appUrl])
+  const appUrls = [appUrl, branding.appUrl]
+  const link = foreignLink(`${subject}\n${body}`, appUrls)
   if (link) return { outcome: 'foreign_link', link }
 
   // Last before the provider, so a refused text costs nothing.
@@ -109,14 +141,14 @@ export async function sendAgentSummary(
   if (!limit.ok) return { outcome: 'rate_limited' }
 
   const data: AgentSummaryEmailData = {
-    companyName: company.data.name as string,
-    subject,
-    body,
-    connectionName,
+    companyName: unlinkable(company.data.name as string),
+    subject: unlinkableButApp(subject, appUrls),
+    body: unlinkableButApp(body, appUrls),
+    connectionName: connectionName && unlinkable(connectionName),
     appUrl,
     appName: sender.brand?.appName ?? branding.appName,
   }
-  const result = await emailService.sendEmail({
+  const message = {
     to,
     subject: generateAgentSummaryEmailSubject(data),
     html: generateAgentSummaryEmailHtml(data),
@@ -124,10 +156,13 @@ export async function sendAgentSummary(
     fromName: sender.fromName ?? undefined,
     fromAddress: sender.fromAddress ?? undefined,
     replyTo: sender.replyTo ?? undefined,
-    // A call sent again after a lost answer is one mail. The day is part of the
-    // key: "nothing is waiting" today and tomorrow are two.
+  }
+  const result = await emailService.sendEmail({
+    ...message,
+    // A call sent again after a lost answer is one mail. The hour is part of
+    // the key: "nothing is waiting" in the morning and in the afternoon are two.
     idempotencyKey: createHash('sha256')
-      .update(JSON.stringify([AGENT_SUMMARY_TEMPLATE, userId, companyId, todayIsoStockholm(), subject, body]))
+      .update(JSON.stringify([AGENT_SUMMARY_TEMPLATE, userId, companyId, new Date().toISOString().slice(0, 13), message]))
       .digest('hex'),
   })
   if (result.success) {

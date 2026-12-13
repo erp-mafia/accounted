@@ -6460,7 +6460,9 @@ export const tools: McpTool[] = [
     // bridgeRefusalReason). Still annotated read-only: the client holding the
     // old copy never sees a new hint anyway, flipping it would make every
     // bridged READ prompt in the clients that do, and the most it adds is a
-    // pending operation that posts nothing until a separate approval.
+    // pending operation that posts nothing until a separate approval, or one
+    // of DIRECT_BRIDGE_NOTES, which reach neither the books nor anyone but the
+    // connection's own user.
     name: 'gnubok_call_tool',
     title: 'Call a Tool by Name',
     description:
@@ -8847,7 +8849,7 @@ export const tools: McpTool[] = [
     idempotentWrite: ANNOTATIONS_IDEMPOTENT_WRITE,
   }),
 
-  createEmailSummaryTool(ANNOTATIONS_STAGED_WRITE),
+  createEmailSummaryTool(ANNOTATIONS_WRITE_OPEN_WORLD),
 
   {
     name: 'gnubok_feedback',
