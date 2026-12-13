@@ -10972,6 +10972,8 @@
     "save_template_dialog_title": "Save as booking template",
     "save_template_dialog_description": "Save this entry as a reusable template. Amounts are stored as ratios of the total, so you enter a fresh amount when applying the template. Review the lines below before saving.",
     "attachments_label": "Documents",
+    "attachments_pick_inbox": "Choose from the inbox",
+    "attachments_pick_inbox_remove": "Remove document",
     "difference": "Difference: {amount}",
     "save_draft": "Save as draft",
     "review_and_create": "Review & create",
