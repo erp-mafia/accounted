@@ -204,6 +204,19 @@ describe('heldUnderlag', () => {
 })
 
 describe('underlagLinkTargets', () => {
+  it('links a verifikat typed by hand without a bank row: no row is pinned, the pick still takes its inbox item', () => {
+    const attached = {
+      files: [upload({ id: 'doc-a', fileName: 'a.pdf', uploadKey: 'upload-a' })],
+      inboxDocs: [inboxDoc()],
+    }
+    const targets = underlagLinkTargets(attached)
+    expect(targets).toEqual([
+      { documentId: 'doc-a', fileName: 'a.pdf' },
+      { documentId: 'doc-inbox-1', fileName: 'Leverantör AB', inboxItemId: 'inbox-1' },
+    ])
+    expect(targets.every((target) => !('transactionId' in target))).toBe(true)
+  })
+
   it('links finished uploads, then picks with the inbox item each consumes, all against the row', () => {
     const attached = {
       files: [

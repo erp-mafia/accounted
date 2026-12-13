@@ -10974,6 +10974,8 @@
     "save_template_dialog_title": "Spara som bokföringsmall",
     "save_template_dialog_description": "Spara den här konteringen som en återanvändbar mall. Beloppen sparas som andelar av totalsumman, du anger ett nytt belopp när du använder mallen. Kontrollera raderna nedan innan du sparar.",
     "attachments_label": "Underlag",
+    "attachments_pick_inbox": "Välj från Inkorgen",
+    "attachments_pick_inbox_remove": "Ta bort underlag",
     "difference": "Differens: {amount}",
     "save_draft": "Spara som utkast",
     "review_and_create": "Granska & skapa",
