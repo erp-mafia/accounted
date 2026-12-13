@@ -28,6 +28,7 @@ import {
   mealBenefitSchablonFromRunParams,
 } from '@/lib/salary/manual-payslip-lines'
 import { comparePayslipLines, isTextRow } from '@/lib/salary/text-rows'
+import { isBaseSalaryDisplayLine, isBaseSalaryLineType } from '@/lib/salary/line-item-roles'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { hasCustomDeviationWindow, isEmptyDeviationWindow } from '@/lib/salary/deviation-period'
 import { payslipCalendarWindow } from '@/lib/salary/payslip-calendar'
@@ -99,14 +100,18 @@ interface DetailResponse {
  * the calculation, a recurring line or a pay input derives are left alone:
  * recalculation would only bring them back.
  */
-function isRemovableLine(li: LineRow): boolean {
+function isRemovableLine(li: LineRow, runSalaryType: string): boolean {
   if (li.source_expense_claim_id) return true
   // calculation_source marks an engine row, such as the semestertillägg the
   // calculation derives from a vacation line's days (#85): the vacation line
   // itself stays removable. A Semesterlön rörliga lönedelar row is stored as
-  // semesterersättning, a type the dialog does not offer on its own.
+  // semesterersättning, a type the dialog does not offer on its own. A
+  // Grundlön or Timlön row other than the display of the run row's pay type
+  // is pay on top typed through the API, which the calculation asks to have
+  // removed when the employee's pay type changes (base-salary-line.ts).
+  const payOnTop = isBaseSalaryLineType(li.item_type) && !isBaseSalaryDisplayLine(li.item_type, [runSalaryType])
   return (
-    (isManualPayslipLineType(li.item_type) || li.settles_variable_vacation_pay === true) &&
+    (isManualPayslipLineType(li.item_type) || li.settles_variable_vacation_pay === true || payOnTop) &&
     !li.source_recurring_line_id &&
     !li.source_benefit_id &&
     !li.source_pay_input_id &&
@@ -577,7 +582,7 @@ export default function SalaryRunEmployeeDetailPage({
                       </td>
                       {canEditLines && (
                         <td className={cn(TD_CLASS, 'pr-0 text-right')}>
-                          {isRemovableLine(li) && (
+                          {isRemovableLine(li, runEmployee.salary_type) && (
                             <Button
                               variant="ghost"
                               size="icon"

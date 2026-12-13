@@ -18,7 +18,13 @@ import { roundOre } from '@/lib/money'
 import { degreeAdjustedMonthlySalary } from '@/lib/salary/work-schedule'
 import { runDeviationWindow } from '@/lib/salary/deviation-period'
 import { HOURS_WORKED_MAX, SALARY_OVERRIDE_MAX } from '@/lib/api/schemas'
-import { refreshRunEmployeeSalaryType, runMonthlySalaryFor } from '@/lib/salary/base-salary-line'
+import {
+  refreshRunEmployeeSalaryType,
+  rowsTheSwapTakesOver,
+  rowTheSwapTakesOverMessage,
+  runMonthlySalaryFor,
+  type SwappedPayslipRow,
+} from '@/lib/salary/base-salary-line'
 import { calculationClearedColumn, invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { baseSalaryLineType, payslipLineFlags } from '@/lib/salary/line-item-roles'
 import { onlyOpenRuns, runNoLongerOpen, whileRunOpen } from '@/lib/salary/open-run'
@@ -360,6 +366,35 @@ export async function setRunEmployeeSalary(
       ok: false,
       code: 'SALARY_RUN_SALARY_FIELD_MISMATCH',
       details: { salary_type: salaryType },
+    }
+  }
+
+  // The swap below would take over a Grundlön or Timlön row typed as pay on
+  // top under the old pay type, and the line write after it would price it
+  // as the base: refused by name, as the calculation refuses it.
+  if (snapshotStale) {
+    const { data: lines, error: linesError } = await supabase
+      .from('salary_line_items')
+      .select('id, item_type, description, calculation_source, source_benefit_id, source_recurring_line_id, source_pay_input_id')
+      .eq('salary_run_employee_id', row.id)
+      .eq('company_id', args.companyId)
+      .in('item_type', ['monthly_salary', 'hourly_salary'])
+    if (linesError) {
+      return { ok: false, code: 'INTERNAL_ERROR', details: { message: linesError.message, code: linesError.code } }
+    }
+    const takenOver = rowsTheSwapTakesOver((lines ?? []) as Array<SwappedPayslipRow & { id: string }>, row.salary_type, salaryType)
+    if (takenOver.length > 0) {
+      const messages = takenOver.map(rowTheSwapTakesOverMessage)
+      return {
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        details: {
+          reason: 'pay_type_swap_takes_over_line',
+          message: messages.map((message) => message.sv).join(' '),
+          message_en: messages.map((message) => message.en).join(' '),
+          salary_line_item_ids: takenOver.map((li) => li.id),
+        },
+      }
     }
   }
 
