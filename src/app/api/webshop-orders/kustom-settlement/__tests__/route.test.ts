@@ -19,6 +19,7 @@ const serviceClient = {
         payoutDelete()
         const chain = {
           eq: (...args: unknown[]) => (deleteFilters.push(['eq', ...args]), chain),
+          in: (...args: unknown[]) => (deleteFilters.push(['in', ...args]), chain),
           is: (...args: unknown[]) => (deleteFilters.push(['is', ...args]), chain),
           then: (resolve: (v: unknown) => unknown) => resolve({ error: null }),
         }
@@ -236,7 +237,7 @@ describe('POST /api/webshop-orders/kustom-settlement', () => {
     expect(payoutDelete).toHaveBeenCalledTimes(1)
     expect(deleteFilters).toEqual(
       expect.arrayContaining([
-        ['eq', 'external_id', 'kustom_M100_payout_PAY123'],
+        ['in', 'external_id', ['kustom_M100_payout_PAY123']],
         ['is', 'transaction_id', null],
         ['is', 'journal_entry_id', null],
       ]),

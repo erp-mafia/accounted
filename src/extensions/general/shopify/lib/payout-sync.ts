@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import type { Logger } from '@/lib/logger'
 import { equalOre, parseSwedishAmount, roundOre, sumOre } from '@/lib/money'
-import { storeWebshopPayouts, type WebshopPayoutRecord } from '@/lib/webshop-orders/payout-store'
+import { storeWebshopPayouts, withdrawWebshopPayouts, type WebshopPayoutRecord } from '@/lib/webshop-orders/payout-store'
 import { payoutLine } from '@/lib/webshop-orders/payouts'
 import type { WebshopPayoutLine } from '@/types'
 import { listPayoutsPage, type ShopifySession } from './api-client'
@@ -21,21 +21,25 @@ import type { ShopifyMoney, ShopifyPayout } from '../types'
  *
  * Each run reads the payouts issued in the last PAYOUT_LOOKBACK_DAYS: a few a
  * week, stored once by their id, and a payout no bank row has claimed takes
- * the latest figures (one in transit settles). Only deposits that are paid or
- * in transit: a scheduled payout can still change, a failed or cancelled one
- * never reaches the bank, and a withdrawal is money back to Shopify.
+ * the latest figures. A scheduled deposit is read too: Shopify keeps a payout
+ * SCHEDULED until it is PAID (IN_TRANSIT is deprecated), and the run is
+ * nightly, so waiting for PAID stored the payout the night after its bank row
+ * and left the row a day without its proposal. One whose figures change before
+ * it is paid fits no bank row until the next run reads it. A payout left out
+ * (failed, cancelled, or no longer readable) is taken back if an earlier run
+ * stored it. A withdrawal is money back to Shopify.
  */
 
 export const PAYOUT_LOOKBACK_DAYS = 35
 /** Pages one run reads at most: 25 payouts a week is far above any shop's. */
 const MAX_PAYOUT_PAGES = 4
 
-const BANK_STATUSES = new Set(['PAID', 'IN_TRANSIT'])
+const BANK_STATUSES = new Set(['SCHEDULED', 'IN_TRANSIT', 'PAID'])
 
 export interface ShopifyPayoutSyncSummary {
   /** Payouts stored or refreshed this run. */
   stored: number
-  /** Payouts left out: not a paid deposit, or a summary that does not add up to the payout. */
+  /** Payouts left out: no money to the bank, or a summary that does not add up to the payout. */
   skipped: number
   /** The app lacks the payout scopes. */
   scopeMissing: boolean
@@ -60,7 +64,7 @@ function swedishDayOf(timestamp: string): string {
 
 export type PayoutRecordOutcome =
   | { ok: true; record: WebshopPayoutRecord }
-  /** not_paid: not a paid or in-transit deposit; unreadable: the summary does not add up to the payout. */
+  /** not_paid: a failed or cancelled payout, a withdrawal, or nothing to pay; unreadable: the summary does not add up to the payout. */
   | { ok: false; reason: 'not_paid' | 'unreadable' }
 
 /**
@@ -89,6 +93,7 @@ export function shopifyPayoutRecord(shopScope: string, payout: ShopifyPayout): P
   if (net === null || Object.values(grosses).some((v) => v === null) || fees.some((v) => v === null)) {
     return { ok: false, reason: 'unreadable' }
   }
+  if (net <= 0) return { ok: false, reason: 'not_paid' }
   const gross = sumOre(Object.values(grosses) as number[])
   const fee = sumOre(fees as number[])
   // The payout is the grosses less the fees: fees reported as costs (positive)
@@ -146,6 +151,7 @@ export async function syncShopifyPayouts(
   const issuedOnOrAfter = addDaysIso(args.today ?? todayIsoStockholm(), -PAYOUT_LOOKBACK_DAYS)
   let after: string | null = null
   const records: WebshopPayoutRecord[] = []
+  const leftOut: string[] = []
   for (let pageNo = 0; pageNo < MAX_PAYOUT_PAGES; pageNo++) {
     if (outOfTime()) return undefined
     const page = await listPayoutsPage(session, { issuedOnOrAfter, after })
@@ -166,6 +172,7 @@ export async function syncShopifyPayouts(
       if (outcome.ok) records.push(outcome.record)
       else {
         summary.skipped += 1
+        leftOut.push(shopifyPayoutExternalId(args.shopScope, payout.legacyResourceId))
         if (outcome.reason === 'unreadable') {
           log.warn('shopify payout summary does not add up to the payout; left out', { connectionId: args.connectionId, payout: payout.legacyResourceId })
         }
@@ -176,6 +183,7 @@ export async function syncShopifyPayouts(
   }
   if (outOfTime()) return undefined
   await storeWebshopPayouts(service, args.companyId, args.userId, records)
+  await withdrawWebshopPayouts(service, args.companyId, leftOut)
   summary.stored = records.length
   return summary
 }

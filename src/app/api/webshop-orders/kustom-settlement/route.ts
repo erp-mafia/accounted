@@ -6,7 +6,7 @@ import type { Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { createServiceClient } from '@/lib/supabase/server'
 import { upsertWebshopOrders } from '@/lib/webshop-orders/ingest'
-import { storeWebshopPayouts } from '@/lib/webshop-orders/payout-store'
+import { storeWebshopPayouts, withdrawWebshopPayouts } from '@/lib/webshop-orders/payout-store'
 import {
   kustomImport,
   kustomOrderNumbers,
@@ -166,15 +166,10 @@ async function storePayout(
   // A corrected report whose payout reached no bank: the payout an earlier
   // upload stored under the same reference is not proposed any more, unless a
   // bank row already claimed or booked it.
-  const { error: withdrawError } = await service
-    .from('webshop_payouts')
-    .delete()
-    .eq('company_id', companyId)
-    .eq('external_id', kustomPayoutExternalId(payout))
-    .is('transaction_id', null)
-    .is('journal_entry_id', null)
-  if (withdrawError) {
-    log.error('kustom payout not withdrawn', { reference: payout.reference, error: withdrawError.message })
+  try {
+    await withdrawWebshopPayouts(service, companyId, [kustomPayoutExternalId(payout)])
+  } catch (err) {
+    log.error('kustom payout not withdrawn', { reference: payout.reference, error: err instanceof Error ? err.message : String(err) })
     return 'failed'
   }
   return 'none'
