@@ -318,8 +318,9 @@ type CreditIssueOreSource = Pick<Parameters<typeof storedHeaderOre>[0], 'total' 
  * An original imported at its rounded total (storedHeaderOre) is credited at
  * that total, so one whose verifikat stands at its rows' total mirrors the
  * difference. That holds for a ROT/RUT original too, read against the
- * customer's share: no issue rounds one (issueBookedOre), but its verifikat
- * may still stand at either figure.
+ * customer's share or the whole total, whichever its verifikat put on 1510:
+ * no issue rounds one (issueBookedOre), but its verifikat may still stand at
+ * the stated figure or the rows'.
  *
  * A credit without öre in its total or between its total and its rows costs
  * no read. Throws on a read error.
@@ -335,10 +336,18 @@ export async function creditNoteIssueOre(
   const [original] = await fetchIssueReceivables(supabase, companyId, [originalId])
   const total = roundOre(Number(original?.total) || 0)
   if (!original || !equalOre(-(Number(credit.total) || 0), total)) return 0
-  const booked = roundedHeader
-    ? { currency: original.currency, total: invoiceCustomerShare({ total, deduction_total: Number(original.deduction_total) || 0 }) }
-    : original
-  return issueBookedOre(booked, roundOre(Number(original.sek)))
+  const sek = roundOre(Number(original.sek))
+  if (!roundedHeader) return issueBookedOre(original, sek)
+  // A ROT/RUT original's verifikat holds on 1510 either the customer's share
+  // (1513 beside it) or, the way some systems book it, the whole total, with
+  // Skatteverket's share moved to 1513 by a verifikat of its own.
+  const deduction = Number(original.deduction_total) || 0
+  const figures = deduction !== 0 ? [invoiceCustomerShare({ total, deduction_total: deduction }), total] : [total]
+  for (const figure of figures) {
+    const ore = issueBookedOre({ currency: original.currency, total: figure }, sek)
+    if (ore !== 0) return ore
+  }
+  return 0
 }
 
 /**

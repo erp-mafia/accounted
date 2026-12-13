@@ -398,6 +398,15 @@ describe('createCreditNoteJournalEntry: an original whose total was rounded befo
       expect(booked).toContainEqual(['1510', 0, 8078])
       expect(booked).toContainEqual(['3740', 0.5, 0])
     }
+    // All of it on 1510 at its rows' total, Skatteverket's 3 000 moved to 1513
+    // by a verifikat of its own: 8 077,50 is left on 1510, and taken back.
+    const wholeAtRows = await creditedWith([{ ...roundedHeaderIssued(11077.5)[0], deduction_total: 3000 }], rot)
+    expect(wholeAtRows.booked).toEqual([
+      ['3001', 8862, 0],
+      ['2611', 2215.5, 0],
+      ['1510', 0, 8077.5],
+      ['1513', 0, 3000],
+    ])
   })
 
   it("the same for an original of a few kronor, where the öre are a large part", async () => {
