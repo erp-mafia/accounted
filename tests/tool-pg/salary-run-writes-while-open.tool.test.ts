@@ -3,14 +3,14 @@
  * PostgREST and Postgres (lib/salary/open-run.ts, migration 20261213220000).
  *
  * What only PostgREST can vouch for: that the x-accounted-salary-run-open
- * header a write names reaches the triggers as request.headers, and that
- * begin_salary_run_save answers each roster row's updated_at in a form the
- * calculation's own saves can hold to through PostgREST's filter (otherwise
- * every calculation would refuse itself).
+ * and x-accounted-salary-save headers a write names reach the triggers as
+ * request.headers, and that the save token begin_salary_run_save answers
+ * comes back through the header and the run totals' filter as the same
+ * token (otherwise every calculation would refuse itself).
  */
 import { randomUUID } from 'node:crypto'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { onlyOpenRuns, whileRunOpen } from '@/lib/salary/open-run'
+import { heldToSave, onlyOpenRuns, whileRunOpen } from '@/lib/salary/open-run'
 import { writeRosterRowAsRead } from '@/lib/salary/run-calculation'
 import { seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
@@ -101,7 +101,7 @@ describe('salary writes held to an open run over a real PostgREST', () => {
     expect(await breakdown(approvedRow)).not.toBeNull()
   })
 
-  it("begins a calculation's save and answers updated_at in a form its saves hold to", async () => {
+  it("holds the run with a calculation's save token, which the save's writes and its end name", async () => {
     const client = createToolPgClient()
     const { data: read, error: readError } = await client
       .from('salary_run_employees')
@@ -110,23 +110,39 @@ describe('salary writes held to an open run over a real PostgREST', () => {
       .eq('company_id', companyId)
     expect(readError).toBeNull()
 
-    const { data: begun, error } = await client.rpc('begin_salary_run_save', {
+    const { data: token, error } = await client.rpc('begin_salary_run_save', {
       p_company_id: companyId,
       p_salary_run_id: draftRun,
       p_roster: read,
     })
     expect(error).toBeNull()
-    const saved = begun as Array<{ id: string; updated_at: string }>
-    expect(saved.map((row) => row.id)).toEqual([draftRow])
-    expect(await breakdown(draftRow)).toBeNull()
+    expect(typeof token).toBe('string')
 
-    const written = await writeRosterRowAsRead(client, companyId, {
-      id: draftRow,
-      readAt: saved[0]!.updated_at,
-      columns: { calculation_breakdown: { steps: [] } },
-    })
+    const line = await heldToSave(client.from('salary_line_items').insert(bonusOn(draftRow)), token as string)
+    expect(line.error).toBeNull()
+    const written = await writeRosterRowAsRead(
+      client,
+      companyId,
+      { id: draftRow, readAt: (read as Array<{ updated_at: string }>)[0]!.updated_at, columns: { calculation_breakdown: { steps: [] } } },
+      token as string,
+    )
     expect(written.error).toBeNull()
     expect(written.data).toEqual({ id: draftRow })
+
+    // The save's end: the run totals, held to the token, clear it.
+    const ended = await client
+      .from('salary_runs')
+      .update({ save_token: null })
+      .eq('id', draftRun)
+      .eq('company_id', companyId)
+      .eq('save_token', token as string)
+      .select('id')
+      .maybeSingle()
+    expect(ended.data).toEqual({ id: draftRun })
+
+    // A write naming a save that no longer holds the run is refused.
+    const late = await heldToSave(client.from('salary_line_items').insert(bonusOn(draftRow)), token as string)
+    expect(late.error).toMatchObject({ code: 'PT409', message: 'SALARY_RUN_SAVE_TAKEN_OVER' })
 
     // The approved run is never begun.
     const { data: refused } = await client.rpc('begin_salary_run_save', {

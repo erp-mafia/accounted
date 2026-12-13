@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { baseSalaryLineType, payslipLineFlags } from '@/lib/salary/line-item-roles'
-import { whileRunOpen } from '@/lib/salary/open-run'
+import { whileRunOpen, type HoldWrite } from '@/lib/salary/open-run'
 
 const BASE_LINE_TYPES = ['monthly_salary', 'hourly_salary'] as const
 
@@ -83,6 +83,8 @@ interface SwapBaseSalaryLineArgs {
 export async function swapBaseSalaryLine(
   supabase: SupabaseClient,
   args: SwapBaseSalaryLineArgs,
+  /** A door's writes are held to the run being before approval; the calculation's to its own save. */
+  holdWrite: HoldWrite = whileRunOpen,
 ): Promise<{ error: { message: string; code?: string } | null }> {
   const lineType = baseSalaryLineType(args.salaryType)
 
@@ -96,7 +98,7 @@ export async function swapBaseSalaryLine(
 
   const hasNewLine = ((existing ?? []) as Array<{ item_type: string }>).some((l) => l.item_type === lineType)
   if (!hasNewLine) {
-    const { error: insError } = await whileRunOpen(
+    const { error: insError } = await holdWrite(
       supabase.from('salary_line_items').insert({
         salary_run_employee_id: args.salaryRunEmployeeId,
         company_id: args.companyId,
@@ -113,7 +115,7 @@ export async function swapBaseSalaryLine(
     if (insError) return { error: insError }
   }
 
-  const { error: delError } = await whileRunOpen(
+  const { error: delError } = await holdWrite(
     supabase
       .from('salary_line_items')
       .delete()

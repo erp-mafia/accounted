@@ -70,7 +70,7 @@ import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/s
 import { isBaseSalaryDisplayLine, isBaseSalaryLineType, isDeductionLineType, payslipLineFlags } from '@/lib/salary/line-item-roles'
 import { RUN_COMPUTED_TAX_ACCOUNT_MESSAGE, isRunComputedTaxAccount } from '@/lib/salary/line-account-override'
 import { recordVariableVacationPayKollektivavtal } from '@/lib/salary/sammaloneregeln-kollektivavtal-record'
-import { whileRunOpen } from '@/lib/salary/open-run'
+import { runNoLongerOpen, whileRunOpen } from '@/lib/salary/open-run'
 import { GIVEN_VACATION_DEDUCTION_MESSAGE, isExternalPayLinesRun } from '@/lib/salary/external-pay-lines'
 import type { SalaryLineItemType } from '@/types'
 import {
@@ -578,6 +578,8 @@ export async function createPayslipLine(
     .single()
 
   if (error) {
+    const status = runNoLongerOpen(error)
+    if (status) return { ok: false, code: 'SALARY_RUN_LINE_NOT_DRAFT', details: { current_status: status } }
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   }
   await invalidateRunCalculationAgain(supabase, args.companyId, { salaryRunEmployeeId: sre.data.id })
@@ -825,6 +827,8 @@ export async function updatePayslipLine(
     .maybeSingle()
 
   if (error) {
+    const status = runNoLongerOpen(error)
+    if (status) return { ok: false, code: 'SALARY_RUN_LINE_NOT_DRAFT', details: { current_status: status } }
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   }
   if (!updated) {
@@ -881,6 +885,8 @@ export async function deletePayslipLine(
   )
 
   if (error) {
+    const status = runNoLongerOpen(error)
+    if (status) return { ok: false, code: 'SALARY_RUN_LINE_NOT_DRAFT', details: { current_status: status } }
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   }
   await invalidateRunCalculationAgain(supabase, args.companyId, {

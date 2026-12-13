@@ -21,7 +21,7 @@ import { HOURS_WORKED_MAX, SALARY_OVERRIDE_MAX } from '@/lib/api/schemas'
 import { refreshRunEmployeeSalaryType, runMonthlySalaryFor } from '@/lib/salary/base-salary-line'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { baseSalaryLineType, payslipLineFlags } from '@/lib/salary/line-item-roles'
-import { onlyOpenRuns, whileRunOpen } from '@/lib/salary/open-run'
+import { onlyOpenRuns, runNoLongerOpen, whileRunOpen } from '@/lib/salary/open-run'
 import { lateDayReaderRunIds, lateDaysCarriedTo } from '@/lib/salary/late-days'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import { findRosterClashes, readSiblingRuns, rosterClashDetails } from '@/lib/salary/extra-runs'
@@ -192,6 +192,8 @@ export async function addEmployeeToRun(
     if ((sreError as { code?: string }).code === '23505') {
       return { ok: false, code: 'SALARY_RUN_EMPLOYEE_DUPLICATE' }
     }
+    const status = runNoLongerOpen(sreError)
+    if (status) return { ok: false, code: 'SALARY_RUN_EMPLOYEES_NOT_DRAFT', details: { current_status: status } }
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: sreError.message } }
   }
 
@@ -445,6 +447,8 @@ export async function setRunEmployeeSalary(
       unitPrice: null,
     })
     if (refreshError) {
+      const status = runNoLongerOpen(refreshError)
+      if (status) return { ok: false, code: 'SALARY_RUN_EMPLOYEES_NOT_DRAFT', details: { current_status: status } }
       // The swap can have written part of its rows.
       await invalidateRunCalculationAgain(supabase, args.companyId, { salaryRunEmployeeId: row.id })
       return {
@@ -474,6 +478,8 @@ export async function setRunEmployeeSalary(
       )
 
   if (updError) {
+    const status = runNoLongerOpen(updError)
+    if (status) return { ok: false, code: 'SALARY_RUN_EMPLOYEES_NOT_DRAFT', details: { current_status: status } }
     // The pay-type swap above has written whatever this update answers.
     if (snapshotStale) await invalidateRunCalculationAgain(supabase, args.companyId, { salaryRunEmployeeId: row.id })
     return {
@@ -657,6 +663,8 @@ export async function removeEmployeeFromRun(
   )
 
   if (error) {
+    const status = runNoLongerOpen(error)
+    if (status) return { ok: false, code: 'SALARY_RUN_EMPLOYEES_NOT_DRAFT', details: { current_status: status } }
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   }
   await invalidateRunCalculationAgain(supabase, args.companyId, { salaryRunId: args.salaryRunId })

@@ -7,9 +7,12 @@
  *     header (lib/salary/open-run.ts): 'refuse' fails it with PT409
  *     SALARY_RUN_NOT_OPEN when the row's run is past review, 'skip' leaves
  *     such rows as they are; a write without the header is not touched;
- *   - begin_salary_run_save starts a calculation's writes only while the run
- *     is a draft and its roster is as read, and clears every row in that one
- *     statement.
+ *   - a payslip line held that way clears its roster row's calculation in
+ *     the same statement;
+ *   - begin_salary_run_save holds a draft whose roster is as read with a new
+ *     save token, a write naming the token in x-accounted-salary-save is
+ *     refused (PT409 SALARY_RUN_SAVE_TAKEN_OVER) once the run's token is
+ *     another, and approve_salary_run refuses a run while a save holds it.
  *
  * The header reaches the triggers as PostgREST hands it to every request:
  * request.headers, set here per transaction. Two connections play an
@@ -82,11 +85,16 @@ beforeEach(async () => {
 })
 
 /** One request's statements, in one transaction, with the hold PostgREST would hand the triggers. */
-async function asRequest<T>(hold: 'refuse' | 'skip' | null, work: (client: PoolClient) => Promise<T>, client?: PoolClient): Promise<T> {
+async function asRequest<T>(
+  hold: 'refuse' | 'skip' | { save: string } | null,
+  work: (client: PoolClient) => Promise<T>,
+  client?: PoolClient,
+): Promise<T> {
   const own = client ?? (await getClient())
   try {
     await own.query('BEGIN')
-    const headers = hold ? { 'x-accounted-salary-run-open': hold } : {}
+    const headers =
+      hold === null ? {} : typeof hold === 'string' ? { 'x-accounted-salary-run-open': hold } : { 'x-accounted-salary-save': hold.save }
     await own.query(`SELECT set_config('request.headers', $1, true)`, [JSON.stringify(headers)])
     const result = await work(own)
     await own.query('COMMIT')
@@ -183,6 +191,40 @@ describe('a write held to its run before approval.pg', () => {
     expect(await lineCount(annaApprovedRow)).toBe(2)
   })
 
+  it("a held payslip line clears its roster row's calculation in the same statement", async () => {
+    await asRequest('refuse', insertLine(annaDraftRow))
+    expect(await breakdown(annaDraftRow)).toBeNull()
+    expect(await breakdown(boDraftRow)).not.toBeNull()
+    // A write that names no hold leaves the row as it is.
+    await asRequest(null, insertLine(boDraftRow))
+    expect(await breakdown(boDraftRow)).not.toBeNull()
+  })
+
+  it("a roster row's update waits behind an approval in flight and is then refused", async () => {
+    const roster = await rosterAsRead(draftRun)
+    const approver = await getClient()
+    const writer = await getClient()
+    try {
+      await approver.query('BEGIN')
+      expect((await approver.query(APPROVE_SQL, [companyId, draftRun, 'draft', roster, userId])).rows).toEqual([{ id: draftRun }])
+
+      const pid = await backendPid(writer)
+      const pending = asRequest(
+        'refuse',
+        (c) => c.query(`UPDATE public.salary_run_employees SET monthly_salary = 31000 WHERE id = $1`, [annaDraftRow]),
+        writer,
+      )
+      const outcome = expect(pending).rejects.toMatchObject({ ...NOT_OPEN, hint: 'approved' })
+      await waitUntilBlockedOnLock(pid)
+      await approver.query('COMMIT')
+      await outcome
+    } finally {
+      await approver.query('ROLLBACK').catch(() => {})
+      approver.release()
+      writer.release()
+    }
+  })
+
   it('a payslip line waits for an approval in flight and is then refused', async () => {
     const roster = await rosterAsRead(draftRun)
     const approver = await getClient()
@@ -206,44 +248,76 @@ describe('a write held to its run before approval.pg', () => {
   })
 })
 
-describe('a calculation begins its save only while the run is a draft as read.pg', () => {
-  const BEGIN_SQL = `SELECT public.begin_salary_run_save($1, $2, $3::jsonb) AS saved`
+describe("a calculation's save holds the run from its first write to its last.pg", () => {
+  const BEGIN_SQL = `SELECT public.begin_salary_run_save($1, $2, $3::jsonb) AS token`
 
-  async function begin(runId: string, roster: string, client?: PoolClient): Promise<Array<{ id: string; updated_at: string }> | null> {
+  async function begin(runId: string, roster: string, client?: PoolClient): Promise<string | null> {
     const run = client ?? getPool()
-    const { rows } = await run.query<{ saved: Array<{ id: string; updated_at: string }> | null }>(BEGIN_SQL, [companyId, runId, roster])
-    return rows[0]!.saved
+    const { rows } = await run.query<{ token: string | null }>(BEGIN_SQL, [companyId, runId, roster])
+    return rows[0]!.token
   }
 
-  it('clears every row and answers its new updated_at', async () => {
-    const roster = await rosterAsRead(draftRun)
-    const saved = await begin(draftRun, roster)
+  async function saveToken(runId: string): Promise<string | null> {
+    const { rows } = await getPool().query<{ save_token: string | null }>(`SELECT save_token FROM public.salary_runs WHERE id = $1`, [runId])
+    return rows[0]!.save_token
+  }
 
-    expect(saved?.map((row) => row.id).sort()).toEqual([annaDraftRow, boDraftRow].sort())
-    expect(await breakdown(annaDraftRow)).toBeNull()
-    expect(await breakdown(boDraftRow)).toBeNull()
-    const read = new Map((JSON.parse(roster) as Array<{ id: string; updated_at: string }>).map((row) => [row.id, row.updated_at]))
-    for (const row of saved ?? []) expect(new Date(row.updated_at).getTime()).toBeGreaterThanOrEqual(new Date(read.get(row.id)!).getTime())
+  it('holds a draft whose roster is as read with a new token, and a later begin takes it over', async () => {
+    const first = await begin(draftRun, await rosterAsRead(draftRun))
+    expect(first).toMatch(/^[0-9a-f-]{36}$/)
+    expect(await saveToken(draftRun)).toBe(first)
+    // Nothing of the run is written by the begin itself.
+    expect(await breakdown(annaDraftRow)).not.toBeNull()
+
+    const second = await begin(draftRun, await rosterAsRead(draftRun))
+    expect(second).not.toBe(first)
+    expect(await saveToken(draftRun)).toBe(second)
   })
 
-  it('refuses a roster changed or grown since the read, and clears nothing', async () => {
+  it("lets the save's own writes through and refuses a save that was taken over", async () => {
+    const first = (await begin(draftRun, await rosterAsRead(draftRun)))!
+    await asRequest({ save: first }, insertLine(annaDraftRow))
+    const second = (await begin(draftRun, await rosterAsRead(draftRun)))!
+
+    await expect(asRequest({ save: first }, insertLine(annaDraftRow))).rejects.toMatchObject({
+      code: 'PT409',
+      message: 'SALARY_RUN_SAVE_TAKEN_OVER',
+    })
+    await expect(
+      asRequest({ save: first }, (c) => c.query(`UPDATE public.salary_run_employees SET gross_salary = 1 WHERE id = $1`, [annaDraftRow])),
+    ).rejects.toMatchObject({ code: 'PT409', message: 'SALARY_RUN_SAVE_TAKEN_OVER' })
+    await asRequest({ save: second }, (c) =>
+      c.query(`UPDATE public.salary_run_employees SET gross_salary = 2 WHERE id = $1`, [annaDraftRow]),
+    )
+    // The save's own lines are not a door's: they leave the row's calculation alone.
+    expect(await breakdown(annaDraftRow)).not.toBeNull()
+  })
+
+  it('refuses a roster changed or grown since the read, and a run that is no longer a draft', async () => {
     const roster = await rosterAsRead(draftRun)
     await getPool().query(`UPDATE public.salary_run_employees SET monthly_salary = 31000 WHERE id = $1`, [annaDraftRow])
     expect(await begin(draftRun, roster)).toBeNull()
-    expect(await breakdown(boDraftRow)).not.toBeNull()
 
     const fresh = await rosterAsRead(draftRun)
     await insertRosterRow(draftRun, await insertEmployee('Cilla'))
     expect(await begin(draftRun, fresh)).toBeNull()
-    expect(await breakdown(boDraftRow)).not.toBeNull()
-  })
 
-  it('refuses a run that is no longer a draft', async () => {
     expect(await begin(approvedRun, await rosterAsRead(approvedRun))).toBeNull()
-    expect(await breakdown(annaApprovedRow)).not.toBeNull()
+    expect(await saveToken(draftRun)).toBeNull()
+    expect(await saveToken(approvedRun)).toBeNull()
   })
 
-  it('waits for an approval in flight, then refuses and leaves the approved rows as they were', async () => {
+  it('a run held by a save is not approved, and is again once the save ends', async () => {
+    const roster = await rosterAsRead(draftRun)
+    const token = await begin(draftRun, roster)
+    expect((await getPool().query(APPROVE_SQL, [companyId, draftRun, 'draft', roster, userId])).rows).toEqual([])
+
+    // The save's last write, the run totals, ends it.
+    await getPool().query(`UPDATE public.salary_runs SET save_token = NULL WHERE id = $1 AND save_token = $2`, [draftRun, token])
+    expect((await getPool().query(APPROVE_SQL, [companyId, draftRun, 'draft', roster, userId])).rows).toEqual([{ id: draftRun }])
+  })
+
+  it('waits for an approval in flight, then refuses', async () => {
     const roster = await rosterAsRead(draftRun)
     const approver = await getClient()
     const calculator = await getClient()
@@ -261,14 +335,27 @@ describe('a calculation begins its save only while the run is a draft as read.pg
       approver.release()
       calculator.release()
     }
-    expect(await breakdown(annaDraftRow)).not.toBeNull()
+    expect(await saveToken(draftRun)).toBeNull()
   })
 
-  it('once begun, the run cannot be approved until its rows are saved again', async () => {
+  it('an approval waits for a begin in flight, then refuses the held run', async () => {
     const roster = await rosterAsRead(draftRun)
-    expect(await begin(draftRun, await rosterAsRead(draftRun))).not.toBeNull()
-    expect((await getPool().query(APPROVE_SQL, [companyId, draftRun, 'draft', await rosterAsRead(draftRun), userId])).rows).toEqual([])
-    expect((await getPool().query(APPROVE_SQL, [companyId, draftRun, 'draft', roster, userId])).rows).toEqual([])
+    const calculator = await getClient()
+    const approver = await getClient()
+    try {
+      await calculator.query('BEGIN')
+      expect(await begin(draftRun, roster, calculator)).not.toBeNull()
+
+      const pid = await backendPid(approver)
+      const pending = approver.query(APPROVE_SQL, [companyId, draftRun, 'draft', roster, userId])
+      await waitUntilBlockedOnLock(pid)
+      await calculator.query('COMMIT')
+      expect((await pending).rows).toEqual([])
+    } finally {
+      await calculator.query('ROLLBACK').catch(() => {})
+      calculator.release()
+      approver.release()
+    }
   })
 
   it('runs for signed-in users and the service role, never for anon; nobody calls the triggers', async () => {

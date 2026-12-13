@@ -90,6 +90,8 @@ export interface RunApprovalVerdict {
 
 const NOT_CALCULATED_SV = 'Lönekörningen är inte beräknad: beräkna den först.'
 const CHANGED_WHILE_APPROVED_SV = 'Lönekörningen ändrades medan den godkändes: granska den och godkänn igen.'
+const BEING_CALCULATED_SV =
+  'Lönekörningen beräknas just nu, eller avbröts mitt i en beräkning: vänta tills beräkningen är klar, eller beräkna den igen.'
 /** Postgres cancelled one of two transactions waiting on each other's row locks. */
 const DEADLOCK_DETECTED = '40P01'
 
@@ -272,16 +274,18 @@ export async function approveRunAsChecked(
   }
   if (approved) return { ok: true, run: pickColumns(approved as Record<string, unknown>, columns) }
 
-  // Nothing moved. Say why: the run's status, else its roster.
+  // Nothing moved. Say why: the run's status, a calculation's save that
+  // holds the run (save_token, begin_salary_run_save), else its roster.
   const { data: current, error: currentError } = await supabase
     .from('salary_runs')
-    .select('status')
+    .select('status, save_token')
     .eq('id', salaryRunId)
     .eq('company_id', companyId)
     .maybeSingle()
   if (currentError) return { ok: false, code: 'SALARY_RUN_APPROVE_FAILED', dbError: currentError }
   if (!current) return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
-  if ((current as { status: string }).status !== fromStatus) {
+  const { status: currentStatus, save_token: saveToken } = current as { status: string; save_token?: string | null }
+  if (currentStatus !== fromStatus) {
     return { ok: false, code: 'SALARY_RUN_APPROVE_NOT_REVIEW', details: { reason: 'race' } }
   }
   const roster = await readApprovalRoster(supabase, companyId, salaryRunId)
@@ -290,7 +294,7 @@ export async function approveRunAsChecked(
   return {
     ok: false,
     code: 'SALARY_APPROVE_BLOCKED',
-    verdict: { ...now, blocking: [CHANGED_WHILE_APPROVED_SV, ...now.blocking] },
+    verdict: { ...now, blocking: [saveToken ? BEING_CALCULATED_SV : CHANGED_WHILE_APPROVED_SV, ...now.blocking] },
   }
 }
 

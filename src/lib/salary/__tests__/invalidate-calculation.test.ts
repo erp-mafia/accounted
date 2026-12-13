@@ -14,6 +14,7 @@ import { createLogger } from '@/lib/logger'
 import { upsertAbsenceDay, upsertAbsenceRange, deleteAbsenceRange } from '../absence'
 import { approveReviewedSalaryRun } from '../approve-run'
 import { advanceAndBookSalaryRun } from '../book-run'
+import { whileRunOpen } from '../open-run'
 import { runCalculationState, rosterRowsWithoutCalculation } from '../calculation-state'
 import { createEmployeeBenefit, deleteEmployeeBenefit, updateEmployeeBenefit } from '../employee-benefits'
 import { updateEmployee } from '../employee-commands'
@@ -459,6 +460,26 @@ describe('a write that lands while the run is being approved', () => {
     expect(statusOf(db)).toBe('approved')
   })
 
+  // A door's line lands after the approval read the roster: a calculation
+  // ran in the door's own gap, so the row it clears again reads calculated.
+  // A line moves no roster row, so the held line clears its row itself.
+  it('a payslip line between the check and the move of an approval from draft: refused', async () => {
+    const heldLine = async (raced: Db) => {
+      const { error } = await whileRunOpen(
+        raced.supabase.from('salary_line_items').insert(
+          line(C, `sre-${RUN}-anna`, 'late-bonus', { item_type: 'bonus', description: 'Bonus', amount: 10000 }),
+        ),
+      )
+      return { ok: !error }
+    }
+    const { db, result, written } = await racedApproval(heldLine, MCP_APPROVE)
+
+    expect(written).toMatchObject({ ok: true })
+    expect(result).toMatchObject({ ok: false, code: 'SALARY_APPROVE_BLOCKED' })
+    expect(refusedFor(result)).toEqual(names(['anna']))
+    expect(statusOf(db)).toBe('draft')
+  })
+
   it('every door moves a run to approved through approve_salary_run, the one write that holds to the roster as checked', () => {
     const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', 'src'], { encoding: 'utf8' })
       .split('\n')
@@ -479,10 +500,15 @@ describe('a write that found the run before approval and lands after it', () => 
     approveReviewedSalaryRun(db.supabase, approvalArgs, { fromDraft: true, columns: 'id, status, approved_at' })
 
   /** The run's rows and payslip lines as they are: what an approved run keeps. */
+  /** The run, its rows and its payslip lines as they are: what an approved run keeps. */
   const runAsItIs = (db: Db) => {
     const rows = rosterOf(db, RUN)
     const ids = new Set(rows.map((row) => row.id))
-    return { rows, lines: db.rows('salary_line_items').filter((line) => ids.has(line.salary_run_employee_id)) }
+    return {
+      run: db.rows('salary_runs').find((run) => run.id === RUN),
+      rows,
+      lines: db.rows('salary_line_items').filter((line) => ids.has(line.salary_run_employee_id)),
+    }
   }
   const statusOf = (db: Db) => db.rows('salary_runs').find((run) => run.id === RUN)?.status
 
@@ -491,12 +517,16 @@ describe('a write that found the run before approval and lands after it', () => 
    * before work's statement number `at` (1 is its first; a predicate picks
    * the statement instead). Returns the run as the approval left it.
    */
-  async function approvedDuring<T>(work: (db: Db) => Promise<T>, at: number | ((statement: { op: string }) => boolean)) {
+  async function approvedDuring<T>(
+    work: (db: Db) => PromiseLike<T>,
+    at: number | ((statement: { op: string }) => boolean),
+    seeded: () => Record<string, Row[]> = seed,
+  ) {
     let statements = 0
     let landed: Promise<void> | null = null
     let approval: { ok: boolean } | null = null
     let approved: ReturnType<typeof runAsItIs> | null = null
-    const db: Db = createPayrollFakeDb(seed(), {
+    const db: Db = createPayrollFakeDb(seeded(), {
       beforeStatement: (statement) => {
         if (landed) return
         statements += 1
@@ -548,6 +578,53 @@ describe('a write that found the run before approval and lands after it', () => 
       }
     }
   }, 60_000)
+
+  // A run with no roster has no row to hold an approval off: the save's
+  // token does, until the run totals end it.
+  it('an empty run approved from draft at any statement of its calculation: never written over the approval', async () => {
+    const empty = () => ({ ...seed(), salary_run_employees: [], salary_line_items: [] })
+    const { statements } = await approvedDuring((db) => calculateIn(db)(), () => false, empty)
+    for (let at = 1; at <= statements; at += 1) {
+      const { db, result, approved } = await approvedDuring((raced) => calculateIn(raced)(), at, empty)
+      if (statusOf(db) === 'approved') {
+        expect(runAsItIs(db), `approved before statement ${at}`).toEqual(approved)
+      } else {
+        expect(result, `refused before statement ${at}`).toMatchObject({ ok: true })
+      }
+    }
+  }, 60_000)
+
+  // One calculation's save begins; a bonus is added and a second calculation
+  // of the run saves in full; the draft is approved; the first one writes on.
+  it('a calculation whose save another calculation took over writes nothing more, and the approved run keeps the other one', async () => {
+    let begun = false
+    let other: { approval: { ok: boolean }; approved: ReturnType<typeof runAsItIs> } | null = null
+    const db: Db = createPayrollFakeDb(seed(), {
+      beforeStatement: async ({ table }) => {
+        if (other) return
+        if (table === 'begin_salary_run_save') {
+          begun = true
+          return
+        }
+        if (!begun) return
+        other = { approval: { ok: false }, approved: runAsItIs(db) }
+        // Calculated for real, both are paid out: the approval asks for an account.
+        for (const id of everyone) db.edit('employees', id, { clearing_number: '8327', bank_account_number: '123456789' })
+        const door = await createPayslipLine(db.supabase, { ...lineTarget, target: { employeeId: 'anna' }, input: { item_type: 'bonus', description: 'Bonus', amount: 10000, sort_order: 0 } as never })
+        expect(door).toMatchObject({ ok: true })
+        expect(await calculateIn(db)()).toMatchObject({ ok: true })
+        other.approval = await approveFromDraft(db)
+        other.approved = runAsItIs(db)
+      },
+    })
+
+    const first = await calculateIn(db)()
+
+    expect(first).toEqual({ ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' })
+    expect(other!.approval).toMatchObject({ ok: true })
+    expect(statusOf(db)).toBe('approved')
+    expect(runAsItIs(db)).toEqual(other!.approved)
+  })
 })
 
 describe('what does not touch the calculation', () => {
@@ -748,9 +825,10 @@ describe('the inputs, read from the code', () => {
       const source = readFileSync(file, 'utf8')
       for (const match of source.matchAll(write)) {
         writes += 1
-        // The hold wraps the statement it holds: whileRunOpen( or onlyOpenRuns( just before it.
+        // The hold wraps the statement it holds, just before it: whileRunOpen,
+        // onlyOpenRuns, or a shared writer's holdWrite (open-run.ts).
         const before = source.slice(Math.max(0, match.index - 120), match.index)
-        if (!/(?:whileRunOpen|onlyOpenRuns)\(supabase\.$/.test(before.replace(/\s+/g, ''))) {
+        if (!/(?:whileRunOpen|onlyOpenRuns|holdWrite)\(supabase\.$/.test(before.replace(/\s+/g, ''))) {
           unheld.push(`${file}:${source.slice(0, match.index).split('\n').length}`)
         }
       }

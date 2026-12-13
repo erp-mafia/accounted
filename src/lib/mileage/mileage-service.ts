@@ -9,7 +9,7 @@ import { loadPayrollConfig, type PayrollConfig } from '@/lib/salary/payroll-conf
 import { baseLineItemAccount } from '@/lib/salary/account-mapping'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { payslipLineFlags } from '@/lib/salary/line-item-roles'
-import { whileRunOpen } from '@/lib/salary/open-run'
+import { runNoLongerOpen, whileRunOpen } from '@/lib/salary/open-run'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
 import { roundOre } from '@/lib/money'
@@ -722,6 +722,8 @@ export async function pushMileageToSalaryRun(
   ))
   if (itemError) {
     await revertClaim()
+    // Approved since the check above: as that check answers it.
+    if (runNoLongerOpen(itemError)) return { ok: false, code: 'RUN_NOT_EDITABLE' }
     throw new Error(`Failed to add mileage line items: ${itemError.message}`)
   }
   await invalidateRunCalculationAgain(supabase, companyId, { salaryRunEmployeeId: sre.id })
