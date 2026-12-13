@@ -310,6 +310,10 @@ export const OPERATION_DOORS: Readonly<Record<string, DoorSpec>> = Object.freeze
   'employees.recurring-lines.delete': PAYROLL_RECORD,
   // The company's pay types (löneartsregister): a payroll register, like the premium rules.
   'salary.pay-types.create': PAYROLL_RECORD,
+  // OB and övertid rules: the v1 routes and the MCP tools share these ids.
+  'salary.premium-rules.create': PAYROLL_RECORD,
+  'salary.premium-rules.update': PAYROLL_RECORD,
+  'salary.premium-rules.delete': PAYROLL_RECORD,
   'salary.pay-types.update': PAYROLL_RECORD,
   'employees.worked-days.upsert': PAYROLL_RECORD,
   // The körjournal: logging a trip records underlag, like the session route
@@ -433,9 +437,6 @@ export const V1_DOORS: Readonly<Record<string, DoorSpec | OutsideDoor>> = Object
   [`DELETE ${V1}/employees/:id/absence`]: PAYROLL_RECORD,
   [`PUT ${V1}/employees/:id/opening-balances`]: PAYROLL_RECORD,
   [`PUT ${V1}/employees/opening-balances`]: PAYROLL_RECORD,
-  [`POST ${V1}/salary/premium-rules`]: PAYROLL_RECORD,
-  [`PATCH ${V1}/salary/premium-rules/:id`]: PAYROLL_RECORD,
-  [`DELETE ${V1}/salary/premium-rules/:id`]: PAYROLL_RECORD,
   [`PATCH ${V1}/salary/settings`]: SETTINGS,
   [`POST ${V1}/salary-runs/:id/payment-file`]: PAYMENTS,
   [`POST ${V1}/reconciliation/bank/run`]: BOOK_RECORD,

@@ -200,6 +200,9 @@ In the user's language, short groups:
 - \`gnubok_book_salary_run\` (staged, high risk; approves and marks the run paid on the way), \`gnubok_mark_salary_run_paid\` (staged, when the pay-out is recorded before booking)
 - \`gnubok_correct_salary_run\` (staged, high risk: rättelsekörning of a booked run)
 - \`gnubok_list_salary_payment_files\` (read: which bank payment files were generated; the file itself is downloaded on the salary run page)
+- \`gnubok_list_premium_rules\` (read); \`gnubok_create_premium_rule\`, \`gnubok_update_premium_rule\`, \`gnubok_delete_premium_rule\` (staged: the company's OB and övertid rules, which price worked hours with shift times in every run not yet approved)
+- \`gnubok_delete_salary_run\` (staged: a draft run only, for a run created for the wrong month; its typed lines go with it, the registers stay)
+- \`gnubok_reconcile_vacation_liability\` (staged: books the semesterlöneskuld at its computed value on a date, one verifikat against 2920 and 2940, for a month or quarter end without a salary run)
 - \`gnubok_prepare_salary_payments\` (staged, via \`gnubok_stage_tool\` when not listed: the net pay as draft bank payments for BankID signing on Betalningar), then \`gnubok_approve_payment_orders\` (staged) to approve the drafts, and \`gnubok_request_payment_approval\` (staged, one proposal per account, a person approves it with BankID) for an employee's first salary to an account
 - \`gnubok_generate_agi\`, \`gnubok_agi_submit\` (staged; filing needs BankID), \`gnubok_agi_status\` (read)
 - \`gnubok_get_fora_report\` (read, via \`gnubok_call_tool\`: what the monthly Fora file says for a payment month, for arbetare with a Fora code \`fora_fok_id\` on the employee; the file itself is downloaded on the salary run page and uploaded on Fora's Mina sidor by the last day of the following month)

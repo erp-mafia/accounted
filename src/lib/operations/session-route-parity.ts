@@ -902,9 +902,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'DELETE /api/salary/employees/:id/worked-hours': covered([`DELETE ${V}/employees/:id/worked-days`, 'gnubok_delete_worked_days']),
   'PUT /api/salary/employees/:id/opening-balances': covered([`PUT ${V}/employees/:id/opening-balances`, 'gnubok_set_employee_opening_balances']),
   // OB and overtime premium rules: v1 only for now; an MCP tool is a follow-up.
-  'POST /api/salary/premium-rules': covered([`POST ${V}/salary/premium-rules`]),
-  'PATCH /api/salary/premium-rules/:id': covered([`PATCH ${V}/salary/premium-rules/:id`]),
-  'DELETE /api/salary/premium-rules/:id': covered([`DELETE ${V}/salary/premium-rules/:id`]),
+  'POST /api/salary/premium-rules': covered([`POST ${V}/salary/premium-rules`, 'gnubok_create_premium_rule']),
+  'PATCH /api/salary/premium-rules/:id': covered([`PATCH ${V}/salary/premium-rules/:id`, 'gnubok_update_premium_rule']),
+  'DELETE /api/salary/premium-rules/:id': covered([`DELETE ${V}/salary/premium-rules/:id`, 'gnubok_delete_premium_rule']),
   'POST /api/salary/pay-types': covered([`POST ${V}/salary/pay-types`, 'gnubok_create_salary_pay_type']),
   'PATCH /api/salary/pay-types/:id': covered([`PATCH ${V}/salary/pay-types/:id`, 'gnubok_update_salary_pay_type']),
   // A pay file (PAXml, CSV) read in the browser: an integration or an agent sends the rows themselves.
@@ -919,7 +919,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'DELETE /api/salary/pay-code-maps/:id': uiOnly('a mapping the dashboard file import keeps; the API takes pay_type_code itself'),
   'POST /api/salary/runs': covered([`POST ${V}/salary-runs`, 'gnubok_create_salary_run']),
   'PATCH /api/salary/runs/:id': covered([`PATCH ${V}/salary-runs/:id`, 'gnubok_update_salary_run']),
-  'DELETE /api/salary/runs/:id': covered([`DELETE ${V}/salary-runs/:id`]),
+  'DELETE /api/salary/runs/:id': covered([`DELETE ${V}/salary-runs/:id`, 'gnubok_delete_salary_run']),
   'POST /api/salary/runs/:id/calculate': covered([`POST ${V}/salary-runs/:id/calculate`, 'gnubok_calculate_salary_run']),
   'POST /api/salary/runs/:id/review': covered([`POST ${V}/salary-runs/:id/calculate`], 'v1 calculate advances draft to review'),
   'POST /api/salary/runs/:id/revert': covered([`POST ${V}/salary-runs/:id/revert`, 'gnubok_revert_salary_run']),
@@ -945,8 +945,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'PATCH /api/salary/runs/:id/lines/:lineId': covered([`PATCH ${V}/salary-runs/:id/lines/:lineId`, 'gnubok_update_payslip_line']),
   'DELETE /api/salary/runs/:id/lines/:lineId': covered([`DELETE ${V}/salary-runs/:id/lines/:lineId`, 'gnubok_delete_payslip_line']),
   'POST /api/salary/vacation-liability/reconcile': covered(
-    [`POST ${V}/salary/vacation-liability/reconcile`],
-    'stäm av semesterlöneskuld per datum; MCP tool not yet (needs a staged pending type)',
+    [`POST ${V}/salary/vacation-liability/reconcile`, 'gnubok_reconcile_vacation_liability'],
+    'stäm av semesterlöneskuld per datum',
   ),
   'POST /api/salary/vacation-liability/method': gap(
     'P3',
