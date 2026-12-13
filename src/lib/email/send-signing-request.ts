@@ -41,6 +41,9 @@ export async function sendSigningRequestMail(params: {
     return { emailSent: false }
   }
   const sender = await resolveSigningMailIdentity(companyId, params.companyName)
+  // The own domain only with someone to reply to: its address need not have a
+  // mailbox, so without one the mail goes as it does for a company without it.
+  const from = params.replyTo ? sender.from : null
   const data = {
     companyName: params.companyName,
     requester: params.requester,
@@ -59,10 +62,10 @@ export async function sendSigningRequestMail(params: {
     subject: generateSigningRequestEmailSubject(data),
     html: generateSigningRequestEmailHtml(data),
     text: generateSigningRequestEmailText(data),
-    from: sender.from ?? undefined,
+    from: from ?? undefined,
     fromName: sender.fromName ?? undefined,
     fromAddress: sender.fromAddress ?? undefined,
-    replyTo: (sender.from ? null : sender.replyTo) ?? params.replyTo ?? undefined,
+    replyTo: (from ? null : sender.replyTo) ?? params.replyTo ?? undefined,
   })
   if (result.success) {
     // The address is the recipient's, the URL carries the token: neither is logged.

@@ -67,6 +67,21 @@ describe('sendSigningCompletedMail', () => {
     ])
   })
 
+  it('does not use the own domain when there is no one to reply to: the mail goes as without it', async () => {
+    identity.resolveSigningMailIdentity.mockResolvedValue({
+      from: { name: 'Bolaget AB', address: 'faktura@bolaget.example' },
+      fromName: 'Byrån Ekonomi',
+      fromAddress: 'noreply@byran.example',
+      replyTo: 'kontakt@byran.example',
+      platformName: 'Byrån Ekonomi',
+      logo: null,
+    })
+    await sendSigningCompletedMail({ ...params, replyTo: null })
+    const [sent] = service.sendEmail.mock.calls[0]!
+    expect(sent.from).toBeUndefined()
+    expect(sent).toMatchObject({ fromAddress: 'noreply@byran.example', replyTo: 'kontakt@byran.example' })
+  })
+
   it('counts only what went out, and never throws on a failed send', async () => {
     service.sendEmail.mockResolvedValueOnce({ success: false, error: 'bounced' })
     expect(await sendSigningCompletedMail(params)).toEqual({ sent: 1 })

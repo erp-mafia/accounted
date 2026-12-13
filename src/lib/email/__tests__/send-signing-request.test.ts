@@ -77,6 +77,21 @@ describe('sendSigningRequestMail', () => {
     })
   })
 
+  it('does not use the own domain when there is no one to reply to: the mail goes as without it', async () => {
+    identity.resolveSigningMailIdentity.mockResolvedValue({
+      from: { name: 'Bolaget AB', address: 'faktura@bolaget.example' },
+      fromName: 'Byrån Ekonomi',
+      fromAddress: 'noreply@byran.example',
+      replyTo: 'kontakt@byran.example',
+      platformName: 'Byrån Ekonomi',
+      logo: null,
+    })
+    await sendSigningRequestMail({ ...params, replyTo: null })
+    const [sent] = service.sendEmail.mock.calls[0]!
+    expect(sent.from).toBeUndefined()
+    expect(sent).toMatchObject({ fromAddress: 'noreply@byran.example', replyTo: 'kontakt@byran.example' })
+  })
+
   it('keeps a brand\'s own reply-to when the company has no domain of its own', async () => {
     identity.resolveSigningMailIdentity.mockResolvedValue({ from: null, fromName: 'Byrån Ekonomi', fromAddress: 'noreply@byran.example', replyTo: 'kontakt@byran.example', platformName: 'Byrån Ekonomi', logo: null })
     await sendSigningRequestMail({ ...params, replyTo: 'anna@bolaget.example' })
