@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Webhooks: a delivery after 30 days (2026-12)
+
+- **Behaviour change: a webhook delivery keeps names and other text for 30 days** (2026-12-13), as an event in \`GET /api/events\` does. After that its payload keeps its ids, dates, amounts, flags, statuses and codes, and the rest becomes \`null\`; the delivery itself, its status, attempts, response status and error stay. \`GET /webhooks/{id}/deliveries\` answers \`response_body\` \`null\` for such a delivery, and \`POST /webhook-deliveries/{id}/retry\` does not send it again: \`400 VALIDATION_ERROR\` with \`details.field\` \`created_at\`. A delivery queued in the last 30 days is retried as before. The API version date is unchanged.
+
 ### Webhooks: deduplicating a replayed delivery (2026-12)
 
 - **Docs fix: \`X-Gnubok-Delivery\` does not catch a replay** (2026-12-13): the webhooks guide and the \`POST /webhook-deliveries/{id}/retry\` reference told receivers to deduplicate a retried delivery on \`X-Gnubok-Delivery\`, and the webhooks cookbook that a replay needs no special handling. A retry through that endpoint is a new delivery with a new id and header, and no delivery carries an id of the event itself, so the header catches only the dispatcher's own retries of one delivery. A replay repeats the original's \`type\` and \`data.object\`: make the handler idempotent on the event, by applying the record in \`data.object\` by its id or by keying work that must run once on \`type\` together with \`data.object\` ([delivery debugging](/docs/api/webhooks#delivery-debugging)). Nothing on the wire changed.

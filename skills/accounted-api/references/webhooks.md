@@ -439,6 +439,7 @@ Returns deliveries for the webhook in newest-first order. Each row carries the c
 
 **Pitfalls:**
 - response_body is truncated to 4 KB: receivers returning long error pages have their response truncated.
+- response_body is kept for 30 days after the delivery was queued and is null after that, when names and other text also leave the delivery's payload. response_status and error stay.
 - A delivery in `failed` status is non-terminal: the dispatcher will retry it at next_attempt_at. `dead` is terminal.
 
 | Parameter | In | Type | Required | Notes |
@@ -682,6 +683,7 @@ Re-enqueues a dead (or delivered) delivery as a fresh pending row. The new deliv
 - Retrying a delivered delivery causes the receiver to see the event twice, under a new X-Gnubok-Delivery id, so deduplicating on that header does not catch it. The replay repeats the original's type and data.object, and no delivery carries an id of the event itself: make the handler idempotent on the event (apply the record in data.object by its id, or key work that must run once on type together with data.object).
 - Every call queues a new delivery with its own X-Gnubok-Delivery id. Send an Idempotency-Key: a repeat with the same key answers the first call's webhook_delivery_id (Idempotent-Replayed: true) instead of queueing another.
 - The webhook must be deliverable: an endpoint whose verification_status is 'pending' or 'paused' answers 409 WEBHOOK_NOT_VERIFIED until it passes POST /webhooks/{id}/verify.
+- A delivery queued more than 30 days ago is not sent again (400 VALIDATION_ERROR, details.field created_at): names, addresses and other text leave a delivery's payload after 30 days. Read the records it names instead.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

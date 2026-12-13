@@ -329,6 +329,42 @@ describe('POST /api/v1/webhook-deliveries/:id/retry', () => {
     expect(body.error.details.message).toMatch(/dead or delivered/i)
   })
 
+  it('does not send again a delivery whose personal details have left its payload, and enqueues nothing', async () => {
+    const { supabase: client } = createTableMockSupabase({
+      webhook_deliveries: [
+        {
+          data: {
+            ...DEAD_DELIVERY,
+            status: 'delivered',
+            payload: { invoice: { id: 'inv_x', customer: { name: null, email: null } } },
+            personal_details_removed_at: '2026-06-15T02:00:00Z',
+          },
+          error: null,
+        },
+        { data: { id: NEW_DELIVERY_ID }, error: null },
+      ],
+      company_members: { data: { company_id: COMPANY_ID }, error: null },
+      webhooks: { data: ACTIVE_WEBHOOK, error: null },
+    })
+    mockServiceClient.mockReturnValue(client)
+
+    const res = await retryDelivery(
+      makeRequest(`https://x.test/api/v1/webhook-deliveries/${DELIVERY_ID}/retry`, {
+        method: 'POST',
+      }),
+      idParams(DELIVERY_ID),
+    )
+
+    expect(res.status).toBe(400)
+    const body = await res.json()
+    expect(body.error.code).toBe('VALIDATION_ERROR')
+    expect(body.error.details).toMatchObject({ field: 'created_at' })
+    expect(body.error.details.message).toMatch(/30 days/)
+    // Only the lookup ran: no insert, no webhook read.
+    expect(client.from.mock.calls.filter(([t]) => t === 'webhook_deliveries')).toHaveLength(1)
+    expect(client.from).not.toHaveBeenCalledWith('webhooks')
+  })
+
   it('returns 404 NOT_FOUND when the caller is not a member of the delivery company', async () => {
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({
