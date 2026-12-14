@@ -52,8 +52,8 @@
     "version": 2
   },
   "horizontal/swedish-daily-bookkeeping/cost-types-and-underlag": {
-    "hash": "e5f0eaa9ce49d9855f6e36714fbd166be07d3f07c1a35813006806bab2ad035b",
-    "version": 3
+    "hash": "d573d1c68ccf43eb182282d506f8872d2e51ecd6bb701454d611d74e68c8a5b8",
+    "version": 4
   },
   "horizontal/swedish-daily-bookkeeping/foreign-purchases": {
     "hash": "f0495335bac1b825ee725202057dc4c828a800177509dd0018c34502397fd962",
@@ -352,8 +352,8 @@
     "version": 5
   },
   "horizontal/swedish-vat/vat-compliance-reference": {
-    "hash": "4cc2268d190b94682381223f7bba701ca397fe0d97d6674f926ab7bf1ba3c68e",
-    "version": 6
+    "hash": "bc8023dfc494d2f55ef31557b601b7953a72d76fe781047971ba46d7cd595d07",
+    "version": 7
   },
   "horizontal/swedish-year-end-closing": {
     "hash": "c506507bc0a4705586074f8648c18bff15b3cf1adffeb0acba2caabfb92fcccc",

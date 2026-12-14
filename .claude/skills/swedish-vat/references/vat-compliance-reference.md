@@ -158,19 +158,34 @@ From 1 July 2030, ViDA replaces the periodisk sammanställning with mandatory e-
 
 ### VAT deduction limits
 
-Max beskattningsunderlag: 300 SEK excl. moms per person per occasion.
+Max beskattningsunderlag: 300 SEK excl. moms per person per occasion (ML 13 kap. 25 §). At or below 300 SEK excl. moms per person the whole VAT charged is deductible, mixed rates included.
 
-| Scenario | Max VAT deduction per person |
+Above 300 SEK excl. moms per person:
+
+| Receipt | Max VAT deduction |
 |------|------|
-| Food only (12% VAT) | 300 × 12% = 36 SEK |
-| Food + alcohol (mixed 12%/25%) | Schablon 46 SEK |
-| All at 25% VAT | 300 × 25% = 75 SEK |
-| Events/entertainment | Max base 180 SEK/person |
-| Representationsgåvor | Max base 300 SEK/person |
+| One rate, 6 % (food bought in a shop or as takeaway) | 300 × 6% = 18 SEK per person |
+| One rate, 12 % (restaurant food) | 300 × 12% = 36 SEK per person |
+| One rate, 25 % | 300 × 25% = 75 SEK per person |
+| Several rates: proportionering (main rule) | VAT charged × (300 × participants) / total excl. moms, rounded once |
+| Several rates: schablon instead (optional) | 12 % + 25 %: 46 SEK per person; 6 % + 25 % or 6 % + 12 % + 25 %: 33 SEK per person; 6 % + 12 %: no schablon. Only when the VAT charged is at least the schablon × participants |
 
-**April 2026 change:** Food (livsmedel) VAT is 6% from 1 April 2026 to 31 December 2027. Restaurant and catering services stay at 12%, so the 36 SEK and 46 SEK limits above still apply to restaurant meals. When the food itself is at 6% (e.g. bought in a store or as takeaway): food only max 300 × 6% = 18 SEK; food + alcohol costing more than 300 SEK excl. moms per person, schablon 33 SEK.
+Other representation, not the meal base: kringkostnader (entertainment, venue, tickets) max base 180 SEK per person; representationsgåvor max base 300 SEK per person.
+
+The schablon is a choice ("kan du istället välja"), not an entitlement, and no rule asks for the same choice every time, so the larger of proportionering and an allowed schablon is deducted. Skatteverket's example: 3 people, 900 SEK at 12% (108 SEK moms) and 600 SEK at 25% (150 SEK moms) is 1 500 SEK excl. moms; proportionering gives 258 × 900 / 1 500 = 154.80 SEK, the schablon 3 × 46 = 138 SEK, so 154.80 SEK is deducted. Never more than the VAT actually charged.
+
+Who and what counts:
+- Per occasion, not per receipt: several bills for one meal are computed together.
+- Participants are everyone who ate: the host, the company's own staff and the card holder included. The number must be skäligt.
+- Voluntary dricks carries no VAT and is outside the base; a mandatory serveringsavgift carries VAT and is inside it.
+- Foreign VAT is never deductible ingående skatt (ML 13 kap. 4 §): a meal abroad is booked gross.
+- The capped amount then goes through the normal input VAT path: nothing without VAT registration, and a blandad verksamhet share applies after the cap.
+
+**April 2026 change:** Food (livsmedel) VAT is 6% from 1 April 2026 to 31 December 2027. Restaurant and catering services stay at 12%, so the 36 SEK and 46 SEK limits above still apply to restaurant meals. When the food itself is at 6% (e.g. bought in a store or as takeaway): food only max 300 × 6% = 18 SEK per person; beside alcohol at 25%, the optional schablon is 33 SEK per person (dnr 8-125142-2026).
 
 Dual-track: A 500 SEK/person dinner is NOT deductible for income tax but VAT IS deductible on first 300 SEK base.
+
+In Accounted the rule has one home: `src/lib/vat/representation-cap.ts` (`representationVatDeduction`).
 
 ### BAS accounts for representation
 
@@ -186,7 +201,7 @@ Non-deductible VAT booked as cost, not claimed on momsdeklaration.
 
 ### Legal basis
 
-ML 13 kap. 24-25 §§. IL 16 kap. 2 §. Ställningstagande: Dnr 131 519171-16/111 (2016-12-21); Dnr 202 416536-17/111.
+ML 13 kap. 4 §, 24-25 §§. IL 16 kap. 2 §. Ställningstagande dnr 8-125142-2026 (2026-04-22; replaces dnr 131 519171-16/111 of 2016-12-21 with no change in substance and adds the 6 % rules); rättslig vägledning 2026.14; Dnr 202 416536-17/111 (income tax).
 
 ---
 
@@ -466,7 +481,7 @@ Double-counting (paying Tullverket AND reporting in momsdeklaration). Reporting 
 
 ### Representation errors
 
-Deducting full VAT without 300 SEK cap. Confusing income tax deductibility (abolished 2017) with VAT deductibility (retained). Not separating avdragsgill/ej avdragsgill on correct accounts (6071 vs 6072).
+Deducting full VAT without 300 SEK cap. Taking the schablon when the VAT charged does not reach it. Confusing income tax deductibility (abolished 2017) with VAT deductibility (retained). Not separating avdragsgill/ej avdragsgill on correct accounts (6071 vs 6072).
 
 ### Penalties
 
@@ -517,7 +532,7 @@ Replaced ML (1994:200) on 1 July 2023. Key terminology: "omsättning" → "lever
 
 ### Key Skatteverket ställningstaganden
 
-- **Representation:** Dnr 131 519171-16/111 (2016-12-21, 300 SEK/schablon); Dnr 202 416536-17/111 (income tax)
+- **Representation:** Dnr 8-125142-2026 (2026-04-22: 300 SEK base, proportionering or the 46/33 SEK schablon, the 6 % rules; replaces Dnr 131 519171-16/111 of 2016-12-21 with no change in substance); rättslig vägledning 2026.14; Dnr 202 416536-17/111 (income tax)
 - **Mixed activities:** Dnr 8-2749853 (2024-02-05, post-HFD 2023 ref. 45)
 - **Jämkning:** Dnr 131 347924-07/111 (5% threshold); Dnr 8-2349336 (2023-05-12, property transfers)
 - **Import VAT:** Dnr 131 183789-16/111 (liability)
