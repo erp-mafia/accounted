@@ -19,7 +19,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { absenceCovering, absenceJustEnded, reportAbsence, sickSince, withdrawAbsence, type AbsenceReport } from './absence'
 import { AwayScreen } from './away-screen'
-import { addDays, dayInWords, isoWeekNumber, mondayOf } from './days'
+import { addDays, dayInWords, daysBetween, isoWeekNumber, mondayOf } from './days'
 import { EmployeePayInputSection, type PayInputReportsState } from './employee-pay-input-section'
 import { LeaveScreen } from './leave-screen'
 import { BackRow, BottomBar, PHONE_BAR_ROOM, PHONE_BUTTON, PHONE_LEAD, PHONE_PRESS, PHONE_TEXT, PhoneNotice, PhoneScreen, PhoneTitle, QuietRow } from './phone'
@@ -498,6 +498,12 @@ export function EmployeeAbsenceClient() {
       setBusy(false)
     }
   }
+  /** The days of a whole-day absence that stands, with what it is called: the week of worked time opens those as days off. */
+  const awayDays: Record<string, string> = {}
+  for (const report of absence) {
+    if (report.status === 'withdrawn' || report.status === 'rejected' || report.hours_per_day !== null) continue
+    for (const day of daysBetween(report.date_from, report.date_to)) awayDays[day] = typeLabel(report.absence_type)
+  }
   const shownAbsence = screen.name === 'absence' ? (absence.find((report) => report.id === screen.id) ?? null) : null
   const absencePeriod = (report: AbsenceReport) =>
     report.date_from === report.date_to
@@ -777,6 +783,7 @@ export function EmployeeAbsenceClient() {
             company={company}
             today={today}
             reports={worked}
+            away={awayDays}
             monday={screen.monday}
             onSent={(message) => home(message)}
             onChanged={reload}

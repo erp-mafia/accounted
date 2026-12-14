@@ -28,6 +28,7 @@ export function WeekScreen({
   company,
   today,
   reports,
+  away,
   monday: openOn,
   onSent,
   onChanged,
@@ -37,6 +38,8 @@ export function WeekScreen({
   today: string
   /** The person's own worked-time reports, as the page read them. */
   reports: WorkedReport[]
+  /** The days the person is reported away for the whole day, with what the absence is called: such a day opens as a day off. */
+  away: Record<string, string>
   /** The Monday of the week to open on; this week when absent. */
   monday?: string
   /** The week was sent: back to the start page. */
@@ -56,7 +59,8 @@ export function WeekScreen({
   const [problems, setProblems] = useState<string[]>([])
 
   const days = Array.from({ length: 7 }, (_, index) => addDays(monday, index))
-  const draftOf = (day: string): DayDraft => edited[day] ?? draftFromEarlier(reports, day)
+  // A day the person is reported away for is not filled in as worked: they say so themselves if they did work.
+  const draftOf = (day: string): DayDraft => edited[day] ?? (away[day] ? emptyDay() : draftFromEarlier(reports, day))
   const change = (day: string, patch: Partial<DayDraft>) => setEdited((all) => ({ ...all, [day]: { ...draftOf(day), ...patch } }))
   /** The days of this week that can be sent now: not sent already, not ahead of today, and counted. */
   const ready = days
@@ -64,7 +68,7 @@ export function WeekScreen({
     .map((day) => ({ day, draft: draftOf(day), hours: draftHours(draftOf(day)) }))
     .filter((entry): entry is { day: string; draft: DayDraft; hours: number } => entry.hours !== null)
   const total = Math.round(ready.reduce((sum, entry) => sum + entry.hours, 0) * 100) / 100
-  const prefilled = days.some((day) => !edited[day] && day <= today && !reportOf(reports, day) && draftHours(draftFromEarlier(reports, day)) !== null)
+  const prefilled = days.some((day) => !edited[day] && day <= today && !reportOf(reports, day) && draftHours(draftOf(day)) !== null)
   const weekendShown = weekendOpen || days.slice(5).some((day) => reportOf(reports, day) || draftHours(draftOf(day)) !== null || needsRest(draftOf(day)))
 
   const send = async () => {
@@ -178,10 +182,10 @@ export function WeekScreen({
                           ? t('week_times', { start: draft.start, end: draft.end })
                           : hours !== null
                             ? t('row_hours', { hours })
-                            : t('week_off')}
+                            : (away[day] ?? t('week_off'))}
                 </span>
                 <span className="shrink-0 text-right text-sm tabular-nums text-muted-foreground">
-                  {sent ? (sent.status === 'approved' ? t('status_approved') : t('week_sent')) : hours !== null && draft.start ? t('row_hours', { hours }) : ''}
+                  {sent ? (sent.status === 'approved' ? t('status_approved') : t('week_sent')) : !ahead && hours !== null && draft.start ? t('row_hours', { hours }) : ''}
                 </span>
                 {!ahead && (!sent || sent.status === 'pending') && (
                   <ChevronRightIcon className={cn('h-5 w-5 shrink-0 text-muted-foreground transition-transform duration-150', isOpen && 'rotate-90')} />
