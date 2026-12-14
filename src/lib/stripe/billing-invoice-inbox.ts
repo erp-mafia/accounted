@@ -12,7 +12,9 @@
  * Inkorg like any receipt.
  *
  * - One item per Stripe invoice: a redelivered event finds the item it filed
- *   (channel_context.stripe_invoice_id) and stops.
+ *   (channel_context.stripe_invoice_id) and stops. Two deliveries at the
+ *   same moment both pass that lookup; a unique index on the invoice id
+ *   lets one insert stand, and the other returns that item.
  * - Never a second copy: a company that already brings our invoices in
  *   itself gets nothing from this door. About half the paying companies
  *   forward Stripe's receipt mail to their inbox address or upload the PDF,
@@ -282,6 +284,19 @@ async function companyBringsOwn(
   return ((data ?? []) as unknown[]).length > 0
 }
 
+/** The item this door already filed for the invoice, if any. */
+async function filedItemId(supabase: SupabaseClient, companyId: string, stripeInvoiceId: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('invoice_inbox_items')
+    .select('id')
+    .eq('company_id', companyId)
+    .eq('channel_context->>stripe_invoice_id', stripeInvoiceId)
+    .limit(1)
+    .maybeSingle()
+  if (error) throw new Error(`inbox lookup failed: ${error.message}`)
+  return (data as { id: string } | null)?.id ?? null
+}
+
 function safeFilePart(value: string): string {
   return value.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60)
 }
@@ -319,15 +334,8 @@ export async function deliverBillingInvoiceToInbox(
     return { inboxItemId: null, skipped: 'company_unavailable' }
   }
 
-  const { data: existing, error: existingError } = await supabase
-    .from('invoice_inbox_items')
-    .select('id')
-    .eq('company_id', companyId)
-    .eq('channel_context->>stripe_invoice_id', args.invoice.id)
-    .limit(1)
-    .maybeSingle()
-  if (existingError) throw new Error(`inbox lookup failed: ${existingError.message}`)
-  if (existing) return { inboxItemId: (existing as { id: string }).id, skipped: 'already_filed' }
+  const existing = await filedItemId(supabase, companyId, args.invoice.id)
+  if (existing) return { inboxItemId: existing, skipped: 'already_filed' }
   if (await companyBringsOwn(supabase, companyId, args.invoice, deps.now ?? new Date())) {
     return { inboxItemId: null, skipped: 'company_brings_own' }
   }
@@ -397,7 +405,15 @@ export async function deliverBillingInvoiceToInbox(
     })
     .select('id')
     .single()
-  if (insertError) throw new Error(`inbox item insert failed: ${insertError.message}`)
+  if (insertError) {
+    // A concurrent delivery of the same invoice filed it first: the unique
+    // index on the invoice id held, and its item is the one.
+    if (insertError.code === '23505') {
+      const raced = await filedItemId(supabase, companyId, invoice.id)
+      if (raced) return { inboxItemId: raced, skipped: 'already_filed' }
+    }
+    throw new Error(`inbox item insert failed: ${insertError.message}`)
+  }
   const inboxItemId = (item as { id: string }).id
 
   // Best effort, never throws: the item stands without its arrival.

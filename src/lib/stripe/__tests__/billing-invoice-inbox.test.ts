@@ -308,6 +308,36 @@ describe('deliverBillingInvoiceToInbox', () => {
   // Measured 2026-10-26: about half the paying companies forward Stripe's
   // receipt mail to their inbox address or upload the PDF themselves, and
   // Stripe renders the PDF anew on every download (no content dedupe).
+  // Two deliveries of one event at the same moment both pass the lookup
+  // above; the unique index on the invoice id lets only one insert stand.
+  it('returns the item a concurrent delivery filed when the insert loses the race', async () => {
+    enqueue({ data: { id: 'company-1', archived_at: null } }) // company
+    enqueue({ data: null }) // nothing filed yet when this delivery looked
+    enqueue({ data: [] }) // the company brings none in itself
+    enqueue({ data: { user_id: 'user-owner' } }) // first owner
+    enqueue({ data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } }) // insert
+    enqueue({ data: { id: 'inbox-winner' } }) // the item the other delivery filed
+
+    const result = await deliver()
+
+    expect(result).toEqual({ inboxItemId: 'inbox-winner', skipped: 'already_filed' })
+    const lookups = calls.filter((c) => c.table === 'invoice_inbox_items' && c.method === 'eq').map((c) => c.args)
+    expect(lookups.filter((args) => args[0] === 'channel_context->>stripe_invoice_id')).toHaveLength(2)
+    // The winner records the arrival and asks the bank; the loser does neither.
+    expect(recordDocumentArrivalMock).not.toHaveBeenCalled()
+    expect(proposeBankMatchMock).not.toHaveBeenCalled()
+  })
+
+  it('throws on any other insert failure, so Stripe delivers the event again', async () => {
+    enqueue({ data: { id: 'company-1', archived_at: null } })
+    enqueue({ data: null })
+    enqueue({ data: [] })
+    enqueue({ data: { user_id: 'user-owner' } })
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    await expect(deliver()).rejects.toThrow('inbox item insert failed')
+  })
+
   it('files nothing for a company that brings our invoices in itself, by the invoice number series', async () => {
     enqueue({ data: { id: 'company-1', archived_at: null } })
     enqueue({ data: null })
