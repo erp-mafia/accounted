@@ -540,6 +540,19 @@ export function readClaimProperty(lines: InvoiceItem[], missingMessage: string):
   return { ok: false, code: 'MISSING_PROPERTY', message: missingMessage }
 }
 
+/**
+ * AntalTimmar for one work type: its lines' hours summed, as whole hours
+ * rounded up. The schema takes whole hours only (AntalTimmarTYPE, an
+ * xs:long from 0 to 999 in V6 and V1.1), and Skatteverket's instructions for
+ * the begäran round up: "Ange hela timmar och avrunda uppåt" (SKV 4551,
+ * rutarbete) and "Note that the number of hours is rounded up" (SKV 4552,
+ * rotarbete). A sum that floats a hair above a whole hour (2,1 + 2,9) stays
+ * that hour.
+ */
+export function begaranHours(hours: number): number {
+  return hours > 0 ? Math.ceil(hours - 1e-9) : 0
+}
+
 /** Pointer for a grön teknik invoice met on a HUS surface. */
 const GRON_TEKNIK_ELSEWHERE =
   'Fakturans skattereduktion är grön teknik: den begärs med en fil för grön teknik, inte med en ROT- eller RUT-fil.'
@@ -660,7 +673,7 @@ export function evaluateInvoiceForFile(
   const work: EvaluatedArende['work'] = []
   for (const def of elementMap) {
     if (!hoursByCode.has(def.code)) continue
-    const hours = Math.round(hoursByCode.get(def.code) ?? 0)
+    const hours = begaranHours(hoursByCode.get(def.code) ?? 0)
     if (!def.schablon && (hours < 1 || hours > 999)) {
       return block('HOURS_OUT_OF_RANGE', `Antal timmar för ${def.element} måste vara 1-999 (är ${hours}).`)
     }

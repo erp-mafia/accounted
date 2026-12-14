@@ -5,6 +5,7 @@ import { encryptPersonnummer } from '@/lib/salary/personnummer'
 import { proposeSendLines } from '@/lib/bookkeeping/propose-send-lines'
 import { computeLineDeductions } from '@/lib/bookkeeping/rot-rut-rules'
 import {
+  begaranHours,
   buildRotRutFile,
   checkClaimBuyer,
   evaluateInvoiceForFile,
@@ -168,8 +169,8 @@ describe('buildRotRutFile: rot', () => {
       today: TODAY,
     }).xml!
 
-    // 3 + 2.4 h VVS → 5 (whole hours per XSD long)
-    expect(xml).toMatch(/<ns2:Vvs>\s*<ns2:AntalTimmar>5<\/ns2:AntalTimmar>/)
+    // 3 + 2.4 h VVS → 6: whole hours (XSD long), rounded up (SKV 4551, SKV 4552)
+    expect(xml).toMatch(/<ns2:Vvs>\s*<ns2:AntalTimmar>6<\/ns2:AntalTimmar>/)
     expect(xml).toMatch(/<ns2:El>\s*<ns2:AntalTimmar>2<\/ns2:AntalTimmar>/)
     // El precedes Vvs in the XSD sequence
     expect(xml.indexOf('<ns2:El>')).toBeLessThan(xml.indexOf('<ns2:Vvs>'))
@@ -1411,6 +1412,48 @@ describe('buildRotRutFile: Begaran.xsd V1.1 from 2027-01-01', () => {
     expect(result.xml).toContain('ht/begaran/6.0')
     expect(result.xml).not.toContain('Underentreprenor')
     expect(result.arenden[0].answers).toBeNull()
+  })
+})
+
+/**
+ * AntalTimmar: whole hours (AntalTimmarTYPE, xs:long 0-999), rounded up as
+ * Skatteverket's instructions for the begäran say: "Ange hela timmar och
+ * avrunda uppåt" (SKV 4551) and "Note that the number of hours is rounded
+ * up" (SKV 4552).
+ */
+describe('begaranHours: whole hours rounded up', () => {
+  it('rounds any part of an hour up', () => {
+    expect(begaranHours(5.4)).toBe(6)
+    expect(begaranHours(5.01)).toBe(6)
+    expect(begaranHours(0.4)).toBe(1)
+  })
+
+  it('keeps a whole hour, also when the sum of parts floats a hair above it', () => {
+    expect(begaranHours(5)).toBe(5)
+    expect(begaranHours(2.1 + 2.9)).toBe(5)
+    expect(begaranHours(0.1 + 0.2 + 0.7)).toBe(1)
+  })
+
+  it('states 0 for no hours (a schablontjänst)', () => {
+    expect(begaranHours(0)).toBe(0)
+  })
+
+  it('files 0,4 hours as 1 hour instead of refusing it, in V6 and V1.1', () => {
+    const invoice = makeRotInvoice({}, [makeItem({ labor_hours: 0.4 })])
+    const v6 = buildRotRutFile({ type: 'rot', name: 'ROT', invoices: [invoice], today: TODAY })
+    expect(v6.blockers).toEqual([])
+    expect(v6.xml).toMatch(/<ns2:Bygg>\s*<ns2:AntalTimmar>1<\/ns2:AntalTimmar>/)
+
+    const v11 = buildRotRutFile({
+      type: 'rot',
+      name: 'ROT',
+      invoices: [invoice],
+      today: '2027-01-04',
+      utforare: '165566778899',
+      answers: [{ invoice_id: invoice.id, underentreprenor: false, bemanningsforetag: false }],
+    })
+    expect(v11.blockers).toEqual([])
+    expect(v11.xml).toContain('<AntalTimmar>1</AntalTimmar>')
   })
 })
 
