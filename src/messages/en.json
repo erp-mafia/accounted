@@ -26408,6 +26408,7 @@
     "owners_group_sub": "{count} owners · {share} together",
     "owners_group_count": "{count} owners",
     "owners_group_title": "Other owners of {company}",
+    "loose_caption": "No known owners yet",
     "view_label": "Show as",
     "view_map": "Map",
     "view_list": "List",

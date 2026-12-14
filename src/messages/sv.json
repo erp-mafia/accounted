@@ -26408,6 +26408,7 @@
     "owners_group_sub": "{count} ägare · {share} tillsammans",
     "owners_group_count": "{count} ägare",
     "owners_group_title": "Övriga ägare i {company}",
+    "loose_caption": "Inga kända ägare än",
     "view_label": "Visa som",
     "view_map": "Karta",
     "view_list": "Lista",

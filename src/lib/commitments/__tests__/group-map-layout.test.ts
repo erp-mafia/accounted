@@ -110,4 +110,34 @@ describe('layoutGroupMap', () => {
     )
     expect(new Set(two.edges.map((e) => e.label.y)).size).toBe(1)
   })
+
+  it('puts companies with no known owner in a row of their own under the map, by name, with room for a caption', () => {
+    const out = layoutGroupMap(
+      [
+        { key: 'p', name: 'Person' },
+        { key: 'a', name: 'Ägt AB' },
+        { key: 'z', name: 'Zeta AB' },
+        { key: 'b', name: 'Beta AB' },
+        { key: 'c', name: 'Gamma AB' },
+      ],
+      [{ key: 'pa', owner: 'p', owned: 'a', majority: false, weight: 100 }],
+    )
+    const at = new Map(out.nodes.map((n) => [n.key, n]))
+    const mapBottom = Math.max(at.get('p')!.y, at.get('a')!.y) + CARD_H
+    for (const k of ['z', 'b', 'c']) expect(at.get(k)!.y).toBeGreaterThan(mapBottom)
+    expect(['b', 'c', 'z'].map((k) => at.get(k)!.x)).toEqual([...['b', 'c', 'z'].map((k) => at.get(k)!.x)].sort((x1, x2) => x1 - x2))
+    expect(new Set(['z', 'b', 'c'].map((k) => at.get(k)!.y)).size).toBe(1)
+    expect(out.loose).not.toBeNull()
+    expect(out.loose!.y).toBeGreaterThan(mapBottom)
+    expect(out.loose!.y).toBeLessThan(at.get('b')!.y)
+    expect(out.height).toBeGreaterThanOrEqual(at.get('b')!.y + CARD_H)
+  })
+
+  it('has no row of loose companies when everything is linked, or when nothing is', () => {
+    const linked = layoutGroupMap([{ key: 'p', name: 'P' }, { key: 'a', name: 'A' }], [{ key: 'pa', owner: 'p', owned: 'a', majority: false, weight: 100 }])
+    expect(linked.loose).toBeNull()
+    const none = layoutGroupMap([{ key: 'a', name: 'A' }, { key: 'b', name: 'B' }], [])
+    expect(none.loose).toBeNull()
+  })
 })
+

@@ -27,6 +27,9 @@ const TRACK = 16
 const LABEL_RISE = 22
 /** Lines into one card closer than this put every other share a row higher, so two never overlap. */
 const LABEL_ROOM = 64
+/** The row of companies with no known owner: this far below the map, its caption above it, cards this far apart. */
+const LOOSE_GAP = 40
+const LOOSE_ROW = CARD_H + 20
 const LABEL_STEP = 18
 
 export interface LayoutNode {
@@ -72,6 +75,8 @@ export interface GroupMapLayout {
   nodes: PlacedNode[]
   edges: PlacedEdge[]
   bands: PlacedBand[]
+  /** Where the caption over the companies with no known owner sits; null when there are none apart from a map. */
+  loose: { x: number; y: number } | null
   width: number
   height: number
 }
@@ -115,11 +120,15 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
   const weightOf = (owner: string, owned: string) => links.find((e) => e.owner === owner && e.owned === owned)?.weight ?? -1
   for (const [p, list] of children) list.sort((a, b) => weightOf(p, b) - weightOf(p, a) || byName(names)(a, b))
 
+  // A company with no known owner and nothing it owns is not part of the map: it waits in a row of
+  // its own below it, so a person's other companies never stretch the map's top row.
+  const isolated = new Set(links.length === 0 ? [] : nodes.map((n) => n.key).filter((k) => !links.some((e) => e.owner === k || e.owned === k)))
+
   // Roots: owners first (they head the map), then companies nobody owns. A co-owner waits until the rest is placed.
   const coOwner = (k: string) => !parent.has(k) && !children.has(k) && links.some((e) => e.owner === k)
   const roots = nodes
     .map((n) => n.key)
-    .filter((k) => !parent.has(k) && !coOwner(k))
+    .filter((k) => !parent.has(k) && !coOwner(k) && !isolated.has(k))
     .sort((a, b) => Number(children.has(b)) - Number(children.has(a)) || byName(names)(a, b))
 
   const width = new Map<string, number>()
@@ -218,7 +227,21 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
     level.set(c.k, 0)
   }
 
-  const placed: PlacedNode[] = nodes.map((n) => ({ key: n.key, x: Math.round(x.get(n.key)!), y: top + level.get(n.key)! * ROW_STEP, level: level.get(n.key)! }))
+  // The row of companies with no known owner: under the map, as wide as it, wrapped, by name.
+  const mainKeys = nodes.map((n) => n.key).filter((k) => !isolated.has(k))
+  const mainLevel = Math.max(0, ...mainKeys.map((k) => level.get(k)!))
+  const mainLeft = Math.min(...mainKeys.map((k) => x.get(k)!))
+  const mainRight = Math.max(...mainKeys.map((k) => x.get(k)! + CARD_W))
+  const looseTop = top + mainLevel * ROW_STEP + CARD_H + BAND_PAD + BAND_LABEL + LOOSE_GAP
+  const perRow = Math.max(3, Math.floor((mainRight - mainLeft + GAP_X) / (CARD_W + GAP_X)))
+  const looseY = new Map<string, number>()
+  ;[...isolated].sort(byName(names)).forEach((k, i) => {
+    x.set(k, mainLeft + (i % perRow) * (CARD_W + GAP_X))
+    level.set(k, mainLevel + 1 + Math.floor(i / perRow))
+    looseY.set(k, looseTop + Math.floor(i / perRow) * LOOSE_ROW)
+  })
+
+  const placed: PlacedNode[] = nodes.map((n) => ({ key: n.key, x: Math.round(x.get(n.key)!), y: looseY.get(n.key) ?? top + level.get(n.key)! * ROW_STEP, level: level.get(n.key)! }))
   const at = new Map(placed.map((p) => [p.key, p]))
 
   // Incoming links share the child's top edge, spread in the order of their owners.
@@ -272,8 +295,8 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
   }
 
   const shift = -Math.min(0, ...bands.map((b) => b.x), ...placed.map((p) => p.x))
-  const maxLevel = Math.max(0, ...placed.map((p) => p.level))
   const right = Math.max(CARD_W, ...placed.map((p) => p.x + CARD_W), ...bands.map((b) => b.x + b.w))
+  const bottom = Math.max(top + mainLevel * ROW_STEP + CARD_H + BAND_PAD + BAND_LABEL, ...placed.map((p) => p.y + CARD_H), ...bands.map((b) => b.y + b.h))
   return {
     nodes: placed.map((p) => ({ ...p, x: p.x + shift })),
     edges: placedEdges.map((e) => ({
@@ -282,7 +305,8 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
       label: { x: e.label.x + shift, y: e.label.y },
     })),
     bands: bands.map((b) => ({ ...b, x: b.x + shift })),
+    loose: isolated.size > 0 ? { x: Math.round(mainLeft) + shift, y: looseTop - 18 } : null,
     width: right + shift,
-    height: top + maxLevel * ROW_STEP + CARD_H + BAND_PAD + BAND_LABEL + 2,
+    height: bottom + 2,
   }
 }
