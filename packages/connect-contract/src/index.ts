@@ -101,7 +101,9 @@ import { z } from 'zod'
  * request and `nextCursor` on its response. All optional: an installation
  * that sends no `exportRef` answers as before, and an older service strips
  * the request fields and leaves the response fields out, which an
- * installation reads as "not told".
+ * installation reads as "not told". A service holds at most one waiting
+ * export of an expense per connection, so an installation reads `unknown`
+ * and `stale` by `externalId`.
  */
 
 export const CONTRACT_VERSION = '2026-11-30'
@@ -2882,6 +2884,11 @@ export const DELIVERY_START_OPERATIONS = ['methods', 'send'] as const satisfies 
  *   again, so a late answer never stands for a corrected re-export. An
  *   answer without `exportRef` answers whichever export of the expense
  *   waits.
+ * - Per connection, at most one export of an expense (one `externalId`)
+ *   waits at a time: a new export waits only once the earlier one is
+ *   answered, by the installation or by the service at its deadline. So an
+ *   `externalId` in `unknown` or `stale` is unambiguous, and an installation
+ *   matches them by `externalId` alone.
  * - `expenses` answers from the oldest waiting expense. With `cursor` (the
  *   `nextCursor` of an earlier answer) it answers only the expenses offered
  *   after the last one of that answer, so an installation reads past the
@@ -3316,7 +3323,9 @@ export const spendAcknowledgeResponseSchema = z.object({
   /**
    * externalIds whose answer named an export that no longer waits: the
    * expense was exported again since, and that export waits and is offered
-   * again. Not taken. Absent from an older service.
+   * again. Not taken. Per connection at most one export of an expense
+   * waits at a time, so an externalId here is unambiguous. Absent from an
+   * older service.
    */
   stale: z.array(spendRefSchema).optional(),
 })

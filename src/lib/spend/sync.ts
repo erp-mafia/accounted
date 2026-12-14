@@ -663,10 +663,11 @@ export async function syncSpendConnection(admin: SupabaseClient, connectionId: s
       }
       if (result.stoppedEarly) break
       if (!answer.more) break
-      if (answer.nextCursor) {
-        cursor = answer.nextCursor
-        continue
-      }
+      // The next page starts where this answer says and nowhere else: an
+      // answer that names no cursor (an older service) is read on from the
+      // oldest waiting expense, never from an earlier page's cursor.
+      cursor = answer.nextCursor ?? null
+      if (cursor) continue
       // Without a cursor a page of only deferred expenses would come back unchanged: wait for the next run.
       if (answers.length === 0) break
     }
