@@ -37,10 +37,11 @@ const REGISTER = {
   ],
 }
 
-/** Inside the Bolaget rollout: the gate reads the company's legal form, then the route reads the period. */
+/** Inside the Bolaget rollout: the gate reads the company's legal form and its registered form, then the route reads the period. */
 function insideRollout(period: { id: string } | null) {
   process.env.BOLAGET_COMPANY_IDS = 'company-1'
   enqueue({ data: { entity_type: 'aktiebolag' } })
+  enqueue({ data: { registered_form: 'Aktiebolag' } })
   enqueue({ data: period })
   ;(loadRoles as ReturnType<typeof vi.fn>).mockResolvedValue(REGISTER)
   ;(listSignatureRequests as ReturnType<typeof vi.fn>).mockResolvedValue([])
@@ -121,10 +122,11 @@ describe('GET .../arsredovisning/signatures/from-roles: who is missing from the 
     ...overrides,
   })
   const candidates = async () => {
-    // Inside the rollout, an aktiebolag: the gate reads the company's legal form.
+    // Inside the rollout, an aktiebolag: the gate reads the company's legal form and its registered form.
     process.env.BOLAGET_COMPANY_IDS = 'company-1'
     reset()
     enqueue({ data: { entity_type: 'aktiebolag' }, error: null })
+    enqueue({ data: { registered_form: 'Aktiebolag' }, error: null })
     // The roster is read as v1 reads it: the period first.
     enqueue({ data: { id: PERIOD }, error: null })
     const { status, body } = await parseJsonResponse<{ data: { candidates: Array<{ signer_name: string }> } }>(

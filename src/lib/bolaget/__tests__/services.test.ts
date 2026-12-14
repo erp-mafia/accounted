@@ -639,6 +639,18 @@ describe('confirmBeneficialOwners', () => {
     expect(outcome).toMatchObject({ ok: false, code: 'BENEFICIAL_OWNER_INVALID' })
   })
 
+  it('refuses the conclusion that there is none while the aktiebok holds no shares', async () => {
+    enqueueRegister([])
+    enqueue({ data: { aktiekapital: null, antal_aktier: null } }) // company_settings
+    const outcome = await confirmBeneficialOwners(
+      ctx,
+      { assessed_on: '2026-10-29', conclusion: 'no_beneficial_owner', owners: [], family_aggregation_checked: true, control_agreements: false },
+      { dryRun: false },
+    )
+    expect(outcome).toMatchObject({ ok: false, code: 'BENEFICIAL_OWNER_INVALID' })
+    expect(findCalls('beneficial_owner_assessments', 'insert')).toEqual([])
+  })
+
   it('refuses owners with the conclusion that there is none', async () => {
     const outcome = await confirmBeneficialOwners(
       ctx,

@@ -18,6 +18,7 @@ import { PHONE_HIDDEN, ROW_ACTIONS_TD } from './register-table'
 import { SettingsSelect } from '@/components/settings/SettingsRows'
 import { useToast } from '@/components/ui/use-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
+import { useCompany } from '@/contexts/CompanyContext'
 import { cn, formatDate } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { COMPANY_ROLE_KINDS } from '@/lib/bolaget/types'
@@ -62,6 +63,8 @@ interface BoData {
   confirmed: Array<{ company_role_id: string; party_id: string; name: string; extent: string | null; valid_from: string | null }>
   assessments: Array<{ beneficial_owner_assessment_id: string; assessed_on: string; conclusion: string; owners: Array<{ name?: string }>; changed: boolean; filed?: boolean; basis: string }>
   differs: boolean
+  /** The aktiebok holds no shares yet (lib/bolaget/beneficial-owners.ts BoView). */
+  register_empty: boolean
   filing_url: string
 }
 
@@ -82,7 +85,12 @@ export function BoardAndSignatories() {
   const tCommon = useTranslations('common')
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
-  const { canWrite } = useCanWrite()
+  const { canWrite: canKeepBooks } = useCanWrite()
+  const { role } = useCompany()
+  // Every write here (roles, firmateckning, verkliga huvudmän) needs the owner or an administrator, as the
+  // aktiebok does: a member who keeps the books sees the register without forms the server would refuse.
+  const isAdmin = role === 'owner' || role === 'admin'
+  const canWrite = canKeepBooks && isAdmin
 
   const [asOf, setAsOf] = useState('')
   const [showEnded, setShowEnded] = useState(false)
@@ -271,6 +279,8 @@ export function BoardAndSignatories() {
 
   return (
     <div className="space-y-8">
+      {/* Said once, instead of forms the server refuses (as under Aktiebok). */}
+      {canKeepBooks && !isAdmin && <p className="text-xs text-muted-foreground">{t('member_note')}</p>}
       <BolagetHeader title={tNav('v3_board')} help={t('help')} asOf={asOf} onAsOfChange={setAsOf} asOfLabel={t('as_of')} action={
           canWrite ? (
             <Button onClick={() => setRoleForm({ party: people[0]?.party_id ?? NEW_PARTY, name: '', kind: 'person', org_number: '', role: 'styrelseledamot', valid_from: '', registered_at: '' })}>
@@ -380,7 +390,7 @@ export function BoardAndSignatories() {
               <h2 className="text-[15px] font-medium leading-[22px] text-strong">{t('bo_heading')}</h2>
               <p className="max-w-[760px] text-sm text-muted-foreground">{t('bo_intro')}</p>
               {bo.proposal.owners.length === 0 && bo.confirmed.length === 0 ? (
-                <p className="text-sm">{t('bo_none_proposed')}</p>
+                <p className="text-sm">{t(bo.register_empty ? 'bo_register_empty' : 'bo_none_proposed')}</p>
               ) : (
                 <div className="space-y-2">
                   {[...new Map([...bo.proposal.owners, ...bo.confirmed.map((c) => ({ party_id: c.party_id, name: c.name, kind: 'person' as const, votes_pct: 0, capital_pct: 0, extent: c.extent ?? '' }))].map((o) => [o.party_id, o])).values()].map((o) => (
@@ -424,9 +434,12 @@ export function BoardAndSignatories() {
                   {boForm.control && (
                     <Textarea value={boForm.controlNote} onChange={(e) => setBoForm({ ...boForm, controlNote: e.target.value })} maxLength={2000} rows={2} placeholder={t('bo_note_placeholder')} />
                   )}
-                  <Button variant="outline" onClick={() => setConfirmBo(true)}>
-                    {t('bo_confirm')}
-                  </Button>
+                  {/* "No verklig huvudman" is concluded from the owners: refused (and not offered) while the aktiebok holds no shares. */}
+                  {bo.register_empty && boForm.owners.size === 0 ? null : (
+                    <Button variant="outline" onClick={() => setConfirmBo(true)}>
+                      {t('bo_confirm')}
+                    </Button>
+                  )}
                 </div>
               )}
               {bo.assessments.length > 0 && (

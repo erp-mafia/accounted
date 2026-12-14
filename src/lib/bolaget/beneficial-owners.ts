@@ -95,6 +95,8 @@ export interface BoView {
   assessments: BoAssessment[]
   /** The proposal names other persons than the confirmed set: a new assessment is due. */
   differs: boolean
+  /** The aktiebok holds no shares yet: there are no owners to conclude "no verklig huvudman" from. */
+  register_empty: boolean
   filing_url: string
 }
 
@@ -164,7 +166,7 @@ export async function loadBeneficialOwnerView(ctx: OperationContext, asOf: strin
   const proposed = new Set(proposal.owners.map((o) => o.party_id))
   const current = new Set(confirmed.map((c) => c.party_id))
   const differs = proposed.size !== current.size || [...proposed].some((id) => !current.has(id)) || (assessments.length === 0 && register.summary.total_shares > 0)
-  return { proposal, confirmed, assessments: await withFiled(ctx, assessments), differs, filing_url: BENEFICIAL_OWNER_FILING_URL }
+  return { proposal, confirmed, assessments: await withFiled(ctx, assessments), differs, register_empty: register.summary.total_shares <= 0, filing_url: BENEFICIAL_OWNER_FILING_URL }
 }
 
 export interface ConfirmBoInput {
@@ -205,6 +207,10 @@ export async function confirmBeneficialOwners(
     if (input.conclusion === 'no_beneficial_owner' && ownerIds.length > 0) return { ok: false, code: 'BENEFICIAL_OWNER_INVALID' }
 
     const register = await loadShareRegisterData(ctx, input.assessed_on)
+    // "No verklig huvudman" is concluded from the owners; with no shares in the aktiebok there are none to conclude it from.
+    if (input.conclusion === 'no_beneficial_owner' && register.summary.total_shares <= 0) {
+      return { ok: false, code: 'BENEFICIAL_OWNER_INVALID', messageSv: 'Aktieboken har inga aktier än. Fyll i aktieboken innan bolaget bedömer att det saknar verklig huvudman.' }
+    }
     const parties = await loadRegisterParties(ctx.companyId, ownerIds)
     for (const id of ownerIds) {
       const p = parties.get(id)
