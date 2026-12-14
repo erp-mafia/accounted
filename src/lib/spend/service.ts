@@ -22,6 +22,7 @@ import {
 } from './connect-client'
 import { linkedEntryCancelled } from './claims'
 import { buildSpendItemEntry, evaluateSpendExpense, spendItemDescription, type SpendReason } from './evaluate'
+import { readSpendItemLinkState, type SpendItemLinkState } from './link-entry'
 import { loadSpendCompanyContext } from './master-data'
 import {
   applySpendSettingsPatch,
@@ -809,6 +810,12 @@ export interface SpendItemDetail {
   /** The verifikat this expense books as now, or would book as; empty while something needs a person or the kind books nothing. */
   proposal: { lines: ReturnType<typeof buildSpendItemEntry>['lines'] }
   reasons: SpendReason[]
+  /**
+   * Whether a verifikat booked by hand may close the expense, and the
+   * verifikat it is linked to now (lib/spend/link-entry.ts). Null when it
+   * could not be read: the expense still reads, without the link offer.
+   */
+  link: SpendItemLinkState | null
 }
 
 export async function getSpendItem(ctx: OperationContext, input: { item_id: string }): Promise<OperationOutcome<SpendItemDetail>> {
@@ -871,6 +878,7 @@ export async function getSpendItem(ctx: OperationContext, input: { item_id: stri
       reasons = [...reasons, ...plan.problems.filter((problem) => !reasons.some((reason) => reason.code === problem.code))]
     }
   }
+  const link = await readSpendItemLinkState(ctx.supabase, ctx.companyId, row, ctx.log)
   return {
     ok: true,
     data: {
@@ -879,6 +887,7 @@ export async function getSpendItem(ctx: OperationContext, input: { item_id: stri
       description: spendItemDescription(row.expense, conn.provider_name),
       proposal: { lines },
       reasons,
+      link,
     },
   }
 }

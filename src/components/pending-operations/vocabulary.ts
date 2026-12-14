@@ -215,6 +215,7 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
   book_pos_sales_day: 'warning_book_pos_sales_day',
   book_spend_item: 'warning_book_spend_item',
   book_spend_items: 'warning_book_spend_items',
+  link_spend_item_to_voucher: 'warning_link_spend_item_to_voucher',
   update_spend_settings: 'warning_update_spend_settings',
   disconnect_spend_connection: 'warning_disconnect_spend_connection',
   split_opening_balances_per_project: 'warning_split_opening_balances_per_project',

@@ -417,6 +417,7 @@ import '@/app/api/v1/companies/[companyId]/spend/connections/[connectionId]/sett
 import '@/app/api/v1/companies/[companyId]/spend/items/route'
 import '@/app/api/v1/companies/[companyId]/spend/items/[itemId]/route'
 import '@/app/api/v1/companies/[companyId]/spend/items/[itemId]/book/route'
+import '@/app/api/v1/companies/[companyId]/spend/items/[itemId]/link-voucher/route'
 import '@/app/api/v1/companies/[companyId]/spend/items/book/route'
 import '@/app/api/v1/companies/[companyId]/spend/fetch/route'
 // Operation registry, wave 2: booking, payment files, utlägg, payroll.

@@ -9,7 +9,9 @@ import { connectionFailureHealth, type ConnectionFailurePolicy } from '@/lib/con
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getCanonicalAppOrigin } from '@/lib/domains/trusted-app-origin'
 import type { SafeFetchDeps } from '@/lib/http/safe-fetch'
+import { linkDocumentToVoucher } from '@/lib/documents/link-document'
 import type { Logger } from '@/lib/logger'
+import { canonicalJson } from '@/lib/operations/preview-token'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import {
   SPEND_ACTION_REQUIRED_CODES,
@@ -251,6 +253,85 @@ interface StoreContext {
   periodCache: Map<string, { locked: boolean; hasFiscalPeriod: boolean }>
   now: Date
   receipts?: SafeFetchDeps
+  log?: Logger
+}
+
+/** What a later export's receipts did for an expense booked without one. */
+type LateReceipts = 'none' | 'added' | 'deferred'
+
+/**
+ * Receipts a later export brings to an expense booked without one: reverse
+ * charge booked by hand before its receipt came, then linked in Kortköp.
+ * They are stored with the expense and linked as the verifikat's underlag,
+ * which adds underlag and changes nothing booked (spend_items_freeze_booked
+ * lets a booked expense without receipts take them, migration
+ * 20261214113517). A receipt the verifikat cannot take now (a locked period)
+ * stays with the expense, and the verifikat stays on the worklist of
+ * verifikat without underlag. Nothing is stored for a receipt that cannot be
+ * downloaded: the expense stays unanswered and the next delivery tries again.
+ */
+async function addLateReceipts(
+  admin: SupabaseClient,
+  row: { id: string; journal_entry_id: string },
+  expense: SpendExpense,
+  ctx: StoreContext,
+): Promise<LateReceipts> {
+  const { connection } = ctx
+  if (!connection.created_by) return 'none'
+  const { data: entry, error: entryError } = await admin
+    .from('journal_entries')
+    .select('status')
+    .eq('id', row.journal_entry_id)
+    .eq('company_id', connection.company_id)
+    .maybeSingle()
+  if (entryError) throw new Error(`spend item late receipts verifikat read failed: ${entryError.message}`)
+  const status = (entry as { status?: string } | null)?.status
+  // Only a committed booking: one in flight was made from what it read.
+  if (status !== 'posted' && status !== 'reversed') return 'none'
+  const stored = await storeSpendReceipts(
+    admin,
+    { companyId: connection.company_id, userId: connection.created_by, itemId: row.id, files: expense.files },
+    ctx.receipts,
+  )
+  if (!stored.ok) return stored.permanent ? 'none' : 'deferred'
+  const { data: updated, error } = await admin
+    .from('spend_items')
+    .update({ document_ids: stored.documentIds })
+    .eq('id', row.id)
+    .eq('journal_entry_id', row.journal_entry_id)
+    .select('id')
+  if (error) throw new Error(`spend item late receipts failed: ${error.message}`)
+  // The link moved since the read: the next delivery reads it again.
+  if (!updated || updated.length === 0) return 'none'
+  // A verifikat a storno reversed takes no new underlag: the receipts wait
+  // with the expense for the verifikat it is linked to next.
+  if (status !== 'posted') return 'added'
+  for (const documentId of stored.documentIds) {
+    const linked = await linkDocumentToVoucher(
+      admin,
+      connection.company_id,
+      { document_id: documentId, journal_entry_id: row.journal_entry_id },
+      { userId: connection.created_by },
+    )
+    if (!linked.ok) {
+      ctx.log?.warn('spend late receipt not linked to its verifikat', { itemId: row.id, documentId, code: linked.code })
+    }
+  }
+  return 'added'
+}
+
+/**
+ * Whether two exports of an expense differ in anything but their receipts:
+ * the files, the export's batch and the provider's open issues (a missing
+ * receipt is one) leave what was booked as it was.
+ */
+function differsApartFromReceipts(stored: unknown, model: SpendExpenseModel): boolean {
+  const strip = (value: unknown) => {
+    if (!value || typeof value !== 'object') return value
+    const { files: _files, batchRef: _batchRef, issues: _issues, ...rest } = value as Record<string, unknown>
+    return rest
+  }
+  return canonicalJson(strip(stored)) !== canonicalJson(strip(model))
 }
 
 function rejectionAnswer(expense: SpendExpense, evaluation: SpendEvaluation): SpendAckResult {
@@ -267,7 +348,7 @@ export async function storeSpendExpense(admin: SupabaseClient, expense: SpendExp
   const { connection } = ctx
   const { data: existing, error: readError } = await admin
     .from('spend_items')
-    .select('id, journal_entry_id, raw_sha256, receive_count, changed_after_booking, latest_raw_sha256, document_ids, ack_outcome, status')
+    .select('id, journal_entry_id, raw_sha256, receive_count, changed_after_booking, latest_raw_sha256, document_ids, ack_outcome, status, expense')
     .eq('company_id', connection.company_id)
     .eq('provider', connection.provider)
     .eq('external_id', expense.externalId)
@@ -283,6 +364,7 @@ export async function storeSpendExpense(admin: SupabaseClient, expense: SpendExp
     document_ids: string[] | null
     ack_outcome: string | null
     status: string
+    expense: unknown
   } | null
 
   const received = (itemId: string, changedAfterBooking = false): StoredOutcome => ({
@@ -292,19 +374,26 @@ export async function storeSpendExpense(admin: SupabaseClient, expense: SpendExp
     result: { ...answerTo(expense), outcome: 'received', ledgerRef: itemId, ledgerUrl: spendItemUrl(itemId) },
   })
 
-  // A booked expense keeps what it was booked from; a different answer is a flag.
+  // A booked expense keeps what it was booked from; a different answer is a
+  // flag. Receipts it was booked without are the one thing it takes.
   if (row?.journal_entry_id) {
     const differs = row.raw_sha256 !== expense.raw.sha256
+    const late =
+      differs && (row.document_ids ?? []).length === 0 && expense.files.length > 0
+        ? await addLateReceipts(admin, { id: row.id, journal_entry_id: row.journal_entry_id }, expense, ctx)
+        : 'none'
+    if (late === 'deferred') return { kind: 'deferred', itemId: row.id }
+    const flagged = differs && (late !== 'added' || differsApartFromReceipts(row.expense, modelOf(expense)))
     const { error } = await admin
       .from('spend_items')
       .update({
         latest_received_at: ctx.now.toISOString(),
-        changed_after_booking: differs || row.changed_after_booking,
+        changed_after_booking: flagged || row.changed_after_booking,
         latest_raw_sha256: differs ? expense.raw.sha256 : row.latest_raw_sha256,
       })
       .eq('id', row.id)
     if (error) throw new Error(`spend booked item flag failed: ${error.message}`)
-    return received(row.id, differs)
+    return received(row.id, flagged)
   }
 
   const model = modelOf(expense)
@@ -615,7 +704,7 @@ export async function syncSpendConnection(admin: SupabaseClient, connectionId: s
     const settings = resolveSpendSettings(connection.settings)
     const isBookableAccount = await loadBookableAccounts(admin, connection.company_id)
     const periodCache = new Map<string, { locked: boolean; hasFiscalPeriod: boolean }>()
-    const storeContext: StoreContext = { connection, company, settings, isBookableAccount, periodCache, now, receipts: options.receipts }
+    const storeContext: StoreContext = { connection, company, settings, isBookableAccount, periodCache, now, receipts: options.receipts, log }
 
     const maxPages = options.maxPages ?? MAX_PAGES
     // Where the next page starts, as Connect named it: past the expenses of
