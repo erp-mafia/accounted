@@ -86,6 +86,7 @@ The first stable release of the public REST API. Six phases of development cover
 
 ### Payroll: the month as a checklist (2026-12)
 
+- **Changed: the payslips come before the pay in \`GET /salary/cycle\`** (2026-12-14). The steps are now inputs, calculate, approve, payslips, pay, agi, book, so \`next_step\` on an approved run is \`payslips\` until they are sent: an employee can point out a missed day while the run can still be unapproved. The pay never waits for the payslips, and a step done out of order still reads \`done\`. Same shape and keys; only the order of \`steps\` moved.
 - **New: \`GET /salary/cycle\`** (2026-12-13, scope \`payroll:read\`). The payroll month in progress as seven steps (inputs, calculate, approve, pay, payslips, agi, book), each \`done\`, \`current\`, \`attention\` or \`upcoming\`, with who takes it (\`you\`, \`employees\`, \`accounted\`) and its last day: approval by the banking day before payday, the AGI by the day its tax and avgifter are due. \`next_step\` is the first step not done; \`waiting\` counts the reports from employees that wait for a decision. The month is the oldest run of the last months not booked with its AGI filed, else the next month with no run. The same read is the MCP tool \`gnubok_get_payroll_cycle\`. Additive; the API version date is unchanged.
 
 ### Payroll: deciding what employees report (2026-12)
