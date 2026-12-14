@@ -766,11 +766,18 @@ async function processMediaMessage(
     }
 
     // ── Upload + extract (the shared invoice-inbox funnel) ──
+    // A company link has no person: its receipts are filed on behalf of the
+    // member who made the link (routing checked they are still a member).
+    const uploaderId = link.user_id ?? link.created_by
+    if (!uploaderId) {
+      await markStatus(supabase, row.id, 'error', { errorMessage: 'Company link without a member to file for' })
+      return { kind: 'none' }
+    }
     let inboxItemId: string
     try {
       const result = await uploadAndExtract(
         supabase,
-        link.user_id,
+        uploaderId,
         companyId,
         { name: row.media_filename || fallbackFilename(mime, row), buffer: media.buffer, type: mime },
         'whatsapp',
@@ -1377,7 +1384,9 @@ async function processAnswerMessage(
       // parse, validation) degrades to storing the raw text: never a retry
       // loop, never a user-visible error.
       let interpretation: Awaited<ReturnType<typeof interpretChatAnswer>> = { ok: false }
-      const rate = await checkAgentRateLimit(supabase, link.user_id)
+      // A company link counts against the member who made it.
+      const quotaUserId = link.user_id ?? link.created_by
+      const rate = quotaUserId ? await checkAgentRateLimit(supabase, quotaUserId) : { ok: false }
       if (rate.ok) {
         interpretation = await interpretChatAnswer({ text, questionType: target.type })
       }

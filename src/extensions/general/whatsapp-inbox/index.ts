@@ -45,6 +45,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import { createServiceClient } from '@/lib/supabase/server'
 import { createLogger } from '@/lib/logger'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { toError } from '@/lib/errors/to-error'
 import type { WhatsAppConversation, WhatsAppPhoneLink } from '@/types'
 import { verifyMetaSignature, verifyChallengeToken } from './lib/webhook-verify'
@@ -56,6 +57,7 @@ import {
   LinkCodeRateLimitError,
   looksLikeLinkCode,
   lookupActiveLink,
+  mintCompanyLinkCode,
   mintLinkCode,
 } from './lib/linking'
 import { sendText, sendReaction, getDisplayPhoneNumber, MAX_REPLY_BUTTONS, type SendMessageBase } from './lib/graph-api'
@@ -74,6 +76,7 @@ import {
   type ConversationContext,
 } from './lib/conversation'
 import { summarizeInboundEvent } from './lib/last-event'
+import { keepsTheBooks } from './lib/keeps-the-books'
 import { applyCompanyChoice, type CompanyChoiceVia } from './lib/company-question'
 import {
   applyListQuestionTap,
@@ -131,6 +134,26 @@ const QUESTIONS_ON_KEYWORDS = new Set(['frågor', 'fragor', 'start frågor', 'st
 const QuestionsSettingSchema = z.object({
   questionsOff: z.boolean(),
 })
+
+const CompanyLinkRevokeSchema = z.object({
+  linkId: z.string().uuid(),
+})
+
+/**
+ * The wa.me link that opens a chat with Accounted's number, the code typed in.
+ * Needs the real number, not the Graph object id: WHATSAPP_PUBLIC_NUMBER
+ * (E.164 digits) is authoritative when set; otherwise display_phone_number is
+ * resolved from the Graph API (cached). Null when neither is known.
+ */
+async function waMeLink(code: string): Promise<string | null> {
+  const publicNumber = (process.env.WHATSAPP_PUBLIC_NUMBER ?? '').replace(/\D/g, '')
+  const displayNumber = publicNumber || (await getDisplayPhoneNumber())
+  return displayNumber ? `https://wa.me/${displayNumber}?text=${encodeURIComponent(code)}` : null
+}
+
+function whatsAppConfigured(): boolean {
+  return Boolean(process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID)
+}
 
 const DefaultCompanySchema = z.object({
   companyId: z.string().uuid().nullable(),
@@ -314,6 +337,7 @@ async function handleUnknownSender(
         userId: consumed.userId,
         phone: msg.from,
         profileName: msg.profileName,
+        companyId: consumed.companyId,
       })
 
       // Persist a content-free row for the code message so a Meta redelivery
@@ -327,6 +351,30 @@ async function handleUnknownSender(
         message_type: 'text',
         processing_status: 'done',
       })
+
+      // A company link (code minted for a company, sender with no login):
+      // the greeting names that company and nothing else of the member who
+      // minted the code, neither their other companies nor their questions.
+      if (consumed.companyId) {
+        const { data: company } = await supabase
+          .from('companies')
+          .select('name')
+          .eq('id', consumed.companyId)
+          .maybeSingle()
+        await sendText(supabase, {
+          to: msg.from,
+          body: copy.m3Linked({
+            companyName: (company as { name?: string } | null)?.name ?? null,
+            companyCount: 1,
+            questionList: false,
+          }),
+          template: TEMPLATE.m3Linked,
+          senderPhoneHash: phoneHash,
+          phoneLinkId: link.id,
+          conversationId,
+        })
+        return
+      }
 
       // Non-archived only: the greeting must describe what the channel will
       // then do (name the sole live company, or say it will ask), not count a
@@ -619,6 +667,8 @@ async function handleLinkedSender(
       : null
     disposition = target ? { kind: 'answer' } : { kind: 'fallback' }
   }
+  // A company link files into its one company: there is no other to switch to.
+  if (link.company_id && disposition.kind === 'byt') disposition = { kind: 'fallback' }
 
   const correlationId = crypto.randomUUID()
   const copy = botCopy('sv')
@@ -1065,7 +1115,7 @@ export const whatsappInboxExtension: Extension = {
       method: 'POST',
       path: '/link/start',
       handler: async (request: Request, ctx: ExtensionContext) => {
-        if (!process.env.WHATSAPP_ACCESS_TOKEN || !process.env.WHATSAPP_PHONE_NUMBER_ID) {
+        if (!whatsAppConfigured()) {
           return NextResponse.json(
             { error: 'WhatsApp-kanalen är inte konfigurerad på den här installationen.' },
             { status: 503 },
@@ -1087,18 +1137,133 @@ export const whatsappInboxExtension: Extension = {
           throw err
         }
 
-        // The wa.me link needs the real number, not the Graph object id.
-        // WHATSAPP_PUBLIC_NUMBER (E.164 digits) is authoritative when set;
-        // otherwise resolve display_phone_number from the Graph API (cached).
-        const publicNumber = (process.env.WHATSAPP_PUBLIC_NUMBER ?? '').replace(/\D/g, '')
-        const displayNumber = publicNumber || (await getDisplayPhoneNumber())
-        const waLink = displayNumber
-          ? `https://wa.me/${displayNumber}?text=${encodeURIComponent(minted.code)}`
-          : null
+        const waLink = await waMeLink(minted.code)
 
         return NextResponse.json({
           data: { code: minted.code, expiresAt: minted.expiresAt, waLink },
         })
+      },
+    },
+
+    // ── Company links (settings panel): a number for someone with no login ──
+    // A member mints a code for the ACTIVE company and sends the link to,
+    // say, a byrå's customer; the number that sends the code files into that
+    // company only. The rows have no user_id, so RLS shows them to no one:
+    // the routes read and write them with the service client, scoped to the
+    // company the dispatcher verified (requireWrite: a bookkeeper of it).
+    {
+      method: 'POST',
+      path: '/company-link/start',
+      requireWrite: true,
+      handler: async (_request: Request, ctx: ExtensionContext) => {
+        if (!whatsAppConfigured()) {
+          return NextResponse.json(
+            { error: 'WhatsApp-kanalen är inte konfigurerad på den här installationen.' },
+            { status: 503 },
+          )
+        }
+        const serviceClient = createServiceClient()
+        let minted: Awaited<ReturnType<typeof mintCompanyLinkCode>>
+        try {
+          minted = await mintCompanyLinkCode(serviceClient, { userId: ctx.userId, companyId: ctx.companyId })
+        } catch (err) {
+          if (err instanceof LinkCodeRateLimitError) {
+            return NextResponse.json(
+              { error: 'För många länkar skapade. Vänta en stund och försök igen.' },
+              { status: 429 },
+            )
+          }
+          throw err
+        }
+        const waLink = await waMeLink(minted.code)
+        return NextResponse.json({
+          data: { code: minted.code, expiresAt: minted.expiresAt, waLink },
+        })
+      },
+    },
+
+    {
+      method: 'GET',
+      path: '/company-link',
+      requireWrite: true,
+      handler: async (_request: Request, ctx: ExtensionContext) => {
+        const serviceClient = createServiceClient()
+        type CompanyLinkRow = {
+          id: string
+          phone_masked: string
+          wa_profile_name: string | null
+          verified_at: string
+          last_message_at: string | null
+          muted_at: string | null
+          created_by: string | null
+        }
+        let rows: CompanyLinkRow[]
+        try {
+          rows = await fetchAllRows<CompanyLinkRow>(({ from, to }) =>
+            serviceClient
+              .from('whatsapp_phone_links')
+              .select('id, phone_masked, wa_profile_name, verified_at, last_message_at, muted_at, created_by')
+              .eq('company_id', ctx.companyId)
+              .is('revoked_at', null)
+              .order('verified_at', { ascending: false })
+              .order('id', { ascending: true })
+              .range(from, to),
+          )
+        } catch (err) {
+          log.error('company links could not be read', toError(err))
+          return NextResponse.json({ error: 'Kunde inte läsa de kopplade numren.' }, { status: 500 })
+        }
+        // A link files only while the member who made it keeps the books here
+        // (lib/routing.ts): one that stopped is shown as stopped. A read that
+        // fails shows the link as working, which is never wrong to show.
+        const makers = [...new Set(rows.map((row) => row.created_by).filter((id): id is string => id != null))]
+        const keeping = new Map<string, boolean>()
+        await Promise.all(
+          makers.map(async (makerId) => {
+            keeping.set(makerId, (await keepsTheBooks(serviceClient, makerId, ctx.companyId)) !== false)
+          }),
+        )
+        return NextResponse.json({
+          data: {
+            links: rows.map((row) => ({
+              id: row.id,
+              phoneMasked: row.phone_masked,
+              profileName: row.wa_profile_name,
+              verifiedAt: row.verified_at,
+              lastMessageAt: row.last_message_at,
+              muted: row.muted_at != null,
+              stopped: row.created_by == null || keeping.get(row.created_by) === false,
+            })),
+          },
+        })
+      },
+    },
+
+    {
+      method: 'POST',
+      path: '/company-link/revoke',
+      requireWrite: true,
+      handler: async (request: Request, ctx: ExtensionContext) => {
+        const parsed = CompanyLinkRevokeSchema.safeParse(await request.json().catch(() => null))
+        if (!parsed.success) {
+          return NextResponse.json({ error: 'Ogiltig förfrågan.' }, { status: 400 })
+        }
+        const serviceClient = createServiceClient()
+        const { data, error } = await serviceClient
+          .from('whatsapp_phone_links')
+          .update({ revoked_at: new Date().toISOString() })
+          .eq('id', parsed.data.linkId)
+          .eq('company_id', ctx.companyId)
+          .is('revoked_at', null)
+          .select('id')
+        if (error) {
+          log.error('company link revoke failed', toError(error))
+          return NextResponse.json({ error: 'Kunde inte koppla från numret.' }, { status: 500 })
+        }
+        if (!Array.isArray(data) || data.length === 0) {
+          return NextResponse.json({ error: 'Numret är inte kopplat till företaget.' }, { status: 404 })
+        }
+        return NextResponse.json({ data: { revoked: true } })
       },
     },
 

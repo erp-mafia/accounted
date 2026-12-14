@@ -405,6 +405,32 @@ describe('askCompanyQuestion', () => {
     expect(findCalls('whatsapp_conversations', 'update')).toHaveLength(0)
   })
 
+  it('tells a company link customer to ask for a new link, never to open the app, and reads no memberships', async () => {
+    const { supabase, enqueue, calls } = createQueuedMockSupabase()
+    enqueue({ data: null }) // staged rows re-marked no_company_options
+    enqueue({ data: null }) // M19 burst dedupe: none sent yet
+
+    const asked = await askCompanyQuestion(supabase as unknown as SupabaseClient, {
+      conversation: makeConversation(),
+      link: makeLink({ user_id: null, company_id: 'company-7', created_by: 'user-1' }),
+      to: '46701234567',
+      replyBase,
+      stagedCount: 1,
+    })
+
+    expect(asked).toBe('no_options')
+    expect(calls.some((c) => c.table === 'company_members')).toBe(false)
+    expect(sendTextMock).toHaveBeenCalledTimes(1)
+    const reply = sendTextMock.mock.calls[0][1]
+    expect(reply.template).toBe(TEMPLATE.m19NoCompanyLink)
+    expect(reply.body).toContain('Be den som skickade länken')
+    expect(reply.body).not.toContain('Inställningar')
+    // The burst dedupe looks for the same wording.
+    expect(
+      calls.some((c) => c.table === 'whatsapp_messages' && c.method === 'eq' && c.args[0] === 'raw_payload->>template' && c.args[1] === TEMPLATE.m19NoCompanyLink),
+    ).toBe(true)
+  })
+
   it('suppresses a repeat M19 inside the burst window', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: [] }) // memberships: none

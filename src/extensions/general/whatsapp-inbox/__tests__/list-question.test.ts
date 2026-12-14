@@ -101,6 +101,8 @@ function makeLink(overrides: Partial<WhatsAppPhoneLink> = {}): WhatsAppPhoneLink
   return {
     id: 'link-1',
     user_id: USER,
+    company_id: null,
+    created_by: null,
     phone_hash: 'hash-1',
     phone_enc: encryptPhone(PHONE),
     phone_masked: '+46 70 *** ** 67',

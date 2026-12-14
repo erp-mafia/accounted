@@ -2,6 +2,7 @@
 
 import { useTranslations } from 'next-intl'
 import { WhatsAppLinkPanel } from '@/components/extensions/general/WhatsAppLinkPanel'
+import { WhatsAppCompanyLinkPanel } from '@/components/extensions/general/WhatsAppCompanyLinkPanel'
 import { WhatsAppMark } from '@/components/extensions/general/WhatsAppMark'
 import { SettingsBackLink, SettingsSectionHeader } from '@/components/settings/SettingsRows'
 
@@ -18,6 +19,7 @@ export function WhatsAppSettingsContent() {
         mark={<WhatsAppMark size={26} />}
       />
       <WhatsAppLinkPanel />
+      <WhatsAppCompanyLinkPanel />
     </div>
   )
 }
