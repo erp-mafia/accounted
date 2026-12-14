@@ -6,9 +6,10 @@
  * copies the employee's pay config onto salary_run_employees and seeds the
  * base salary line item. In a draft the calculation prices the employee's
  * live pay type, rate, degree and tax table; the row's monthly salary is the
- * one per-run figure (a salary typed in the run), and it follows a corrected
- * employee salary until one is typed (followEmployeeSalaryInDraftRuns).
- * An approved or booked run keeps what it was calculated with.
+ * one per-run figure (a salary typed in the run), and on an ordinary draft it
+ * follows a corrected employee salary until one is typed
+ * (followEmployeeSalaryInDraftRuns). A correction keeps the salary its month
+ * was paid. An approved or booked run keeps what it was calculated with.
  *
  * Result-object convention mirrors lib/salary/run-calculation.ts.
  */
@@ -625,7 +626,12 @@ async function forgetCalendarSum(
  * is never overwritten. The caller has cleared the calculation
  * (updateEmployee: invalidate-calculation.ts), as a per-run salary edit
  * clears it, so booking needs a recalculation first. Approved and booked
- * runs are never touched.
+ * runs are never touched, and neither is a correction draft: its rows hold
+ * the salary the corrected month was paid, as its pay type is the one that
+ * month was paid on (line-item-roles.ts pricedPayType), and a salary saved on
+ * the card since is how the employee is paid from a later month. The
+ * corrected month's salary is changed on the correction itself
+ * (setRunEmployeeSalary).
  */
 export async function followEmployeeSalaryInDraftRuns(
   supabase: SupabaseClient,
@@ -651,9 +657,10 @@ export async function followEmployeeSalaryInDraftRuns(
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: draftError.message } }
   }
   // A run whose pay lines are given pays the Grundlön the other system sent:
-  // following the card would overwrite that row (external-pay-lines.ts).
-  const draftRunIds = ((drafts ?? []) as Array<{ id: string; external_pay_lines?: boolean }>)
-    .filter((r) => !isExternalPayLinesRun(r))
+  // following the card would overwrite that row (external-pay-lines.ts). A
+  // correction keeps the salary its month was paid.
+  const draftRunIds = ((drafts ?? []) as Array<{ id: string; external_pay_lines?: boolean; corrects_run_id?: string | null }>)
+    .filter((r) => !isExternalPayLinesRun(r) && !r.corrects_run_id)
     .map((r) => r.id)
   if (draftRunIds.length === 0) return none
 

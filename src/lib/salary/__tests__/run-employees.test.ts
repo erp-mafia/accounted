@@ -274,6 +274,32 @@ describe('followEmployeeSalaryInDraftRuns (crm#1337)', () => {
     expect(mock.findCall('salary_runs', 'select')).toEqual(['*'])
   })
 
+  it('leaves a correction draft alone: it keeps the salary its month was paid', async () => {
+    mock.enqueue({ data: [{ id: RUN_ID, corrects_run_id: null }, { id: 'run-correction', corrects_run_id: 'run-paid' }] })
+    mock.enqueue({ data: [{ id: SRE_ID }] })
+    mock.enqueue({ data: null })
+
+    const result = await followEmployeeSalaryInDraftRuns(
+      supabase,
+      args(MONTHLY, { ...MONTHLY, monthly_salary: 32000 }),
+    )
+
+    expect(result.ok).toBe(true)
+    expect(mock.findCall('salary_run_employees', 'in')).toEqual(['salary_run_id', [RUN_ID]])
+  })
+
+  it('writes nothing when the only draft run is a correction', async () => {
+    mock.enqueue({ data: [{ id: 'run-correction', corrects_run_id: 'run-paid' }] })
+
+    const result = await followEmployeeSalaryInDraftRuns(
+      supabase,
+      args(MONTHLY, { ...MONTHLY, monthly_salary: 32000 }),
+    )
+
+    expect(result).toEqual({ ok: true, data: { salary_run_employee_ids: [] } })
+    expect(mock.findCall('salary_run_employees', 'update')).toBeUndefined()
+  })
+
   it('writes nothing when every draft run has given pay lines', async () => {
     mock.enqueue({ data: [{ id: 'run-given', external_pay_lines: true }] })
 
