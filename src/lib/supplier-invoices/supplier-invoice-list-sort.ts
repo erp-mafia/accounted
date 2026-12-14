@@ -6,15 +6,18 @@ import type { SupplierInvoice, SupplierInvoiceStatus } from '@/types'
 // and a stable newest-date/id tie-break. Kept separate because the column set
 // and status lifecycle differ from customer invoices.
 
-export type SupplierInvoiceListSortColumn =
-  | 'supplier'
-  | 'number'
-  | 'invoice_date'
-  | 'due'
-  | 'amount'
-  | 'remaining'
-  | 'vat'
-  | 'status'
+/** The columns the list sorts on, as ?sort= names them. */
+export const SUPPLIER_INVOICE_LIST_SORT_COLUMNS = [
+  'supplier',
+  'number',
+  'invoice_date',
+  'due',
+  'amount',
+  'remaining',
+  'vat',
+  'status',
+] as const
+export type SupplierInvoiceListSortColumn = (typeof SUPPLIER_INVOICE_LIST_SORT_COLUMNS)[number]
 export type SupplierInvoiceListSortDirection = 'asc' | 'desc'
 
 export interface SupplierInvoiceListSort {

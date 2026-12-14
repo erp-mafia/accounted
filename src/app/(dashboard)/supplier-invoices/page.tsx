@@ -68,12 +68,14 @@ import {
   isAwaitingAttestInList,
   isOutstandingInList,
   isToPayInList,
+  DEFAULT_SUPPLIER_INVOICE_LIST_TAB,
   listTabFromParam,
   SUPPLIER_INVOICE_LIST_TABS,
   type SupplierInvoiceListTab as ListTab,
 } from '@/lib/supplier-invoices/list-tabs'
 import { supplierInvoiceMatchesSearch } from '@/lib/supplier-invoices/list-search'
 import {
+  SUPPLIER_INVOICE_LIST_SORT_COLUMNS,
   sortSupplierInvoiceList,
   type SupplierInvoiceListSort,
   type SupplierInvoiceListSortColumn,
@@ -87,6 +89,15 @@ import {
 import { useUiState } from '@/lib/hooks/use-ui-state'
 import { persistUiState } from '@/lib/ui-state/client'
 import { listContextKey, writeListContext } from '@/lib/navigation/list-context'
+import { listSortKeys, readListSearch, readListSort } from '@/lib/navigation/list-view-query'
+import { useListViewAddress } from '@/lib/hooks/use-list-view-address'
+import { isRecordPath, lastReadKey } from '@/lib/lists/last-read'
+import {
+  SUPPLIER_INVOICE_RECORD_BASE,
+  supplierInvoiceListLastRead,
+  type SupplierInvoiceListLastRead,
+  type SupplierInvoiceListRow,
+} from '@/lib/supplier-invoices/supplier-invoice-list-last-read'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import type { SupplierInvoice } from '@/types'
 import { useCompanySettings } from '@/components/settings/useSettings'
@@ -108,7 +119,6 @@ import {
   hasOpenBankPaymentOrder,
   openPaymentMarker,
   OPEN_PAYMENT_MARKER_LABEL_KEYS,
-  type OpenPaymentInstruction,
 } from '@/lib/supplier-invoices/stages'
 
 const NewSupplierInvoiceDialog = dynamic(
@@ -151,12 +161,7 @@ function isBatchSelectable(inv: SupplierInvoice, abroad = false): boolean {
 }
 
 /** A list row: the invoice, its supplier, the payment instruction that already covers it and its attest (GET /api/supplier-invoices?attest=1). */
-type ListInvoice = SupplierInvoice & {
-  supplier?: { id: string; name: string }
-  open_payment?: OpenPaymentInstruction | null
-  /** Who attested it or whom it waits for; absent where the company has no attest step (lib/supplier-invoices/list-attest.ts). */
-  attest?: ListAttest | null
-}
+type ListInvoice = SupplierInvoiceListRow
 
 /**
  * The attest mark: an amber dot, on the Registrerade segment and before a
@@ -261,8 +266,17 @@ export default function SupplierInvoicesPage() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const company = useCompanyOptional()?.company ?? null
-  const [invoices, setInvoices] = useState<ListInvoice[]>([])
-  const [isLoading, setIsLoading] = useState(true)
+  // The list as it stood when it was left for one of its invoices, for the
+  // same company, while nothing has changed since
+  // (lib/supplier-invoices/supplier-invoice-list-last-read.ts): its rows and
+  // markers are the state the list opens with, and the first read reconciles
+  // behind them instead of from a skeleton. Used once: the mount clears it.
+  const [lastRead] = useState(() => (company ? supplierInvoiceListLastRead.get(lastReadKey(company.id)) : null))
+  useEffect(() => {
+    supplierInvoiceListLastRead.clear()
+  }, [])
+  const [invoices, setInvoices] = useState<ListInvoice[]>(() => lastRead?.invoices ?? [])
+  const [isLoading, setIsLoading] = useState(lastRead === null)
   // The last read failed. With no rows on screen the list says so in place
   // of them; rows already on screen stay, with one line above them.
   const [loadFailed, setLoadFailed] = useState(false)
@@ -273,8 +287,12 @@ export default function SupplierInvoicesPage() {
   // way, or its read failed with only the open invoices on screen), a search
   // claims nothing about the settled ones: no hidden-hits count, no "no
   // match".
-  const [wholeRegisterLoaded, setWholeRegisterLoaded] = useState(false)
+  const [wholeRegisterLoaded, setWholeRegisterLoaded] = useState(lastRead !== null)
   const loadSeq = useRef(0)
+  // The whole register on screen is a complete read with none on its way:
+  // false from the start of a read until the whole register lands. Only then
+  // is the list kept on the way to one of its invoices (supplierInvoiceListLastRead).
+  const wholeReadOnScreen = useRef(lastRead !== null)
   // ?tab= opens a status tab directly: the Att göra row and the byrå client
   // list link to Att betala (to_pay) and the attest queue (registered).
   // Without one the list opens on Att hantera.
@@ -296,7 +314,11 @@ export default function SupplierInvoicesPage() {
     accountingMethod: companySettings ? (companySettings.accounting_method ?? null) : undefined,
   })
   const reskontraLine = reskontraTie ? <ReskontraTieSentence tie={reskontraTie} ledger="supplier" /> : null
-  const [searchTerm, setSearchTerm] = useState('')
+  // The search and the sort open from the address as the tab does
+  // (lib/navigation/list-view-query.ts), so Back from an invoice, its link
+  // back here and a reload show the list as it was. Read once, on mount;
+  // from then on the state is the view and the address follows it (listHref).
+  const [searchTerm, setSearchTerm] = useState(() => readListSearch(searchParams))
   // The list draws its first 100 rows and more on request, as the invoice
   // list does. It drew every row: 8 500 for the largest register in
   // production, each with its links, chips and checkboxes, on every render
@@ -305,7 +327,9 @@ export default function SupplierInvoicesPage() {
   const [visibleCount, setVisibleCount] = useState(SHOW_MORE_STEP)
   const resetPaging = () => setVisibleCount(SHOW_MORE_STEP)
   // null = the API's default order (förfallodatum stigande).
-  const [sort, setSort] = useState<SupplierInvoiceListSort | null>(null)
+  const [sort, setSort] = useState<SupplierInvoiceListSort | null>(() =>
+    readListSort(searchParams, SUPPLIER_INVOICE_LIST_SORT_COLUMNS),
+  )
   // The extra columns this person switched on, stored on the person
   // (ui_state.si_columns), so the choice follows them to every company.
   const { uiState } = useUiState()
@@ -327,6 +351,16 @@ export default function SupplierInvoicesPage() {
   const [groupMode, setGroupMode] = useState<GroupMode>(() => {
     const param = searchParams.get('group')
     return param && GROUP_MODES.includes(param as never) ? (param as GroupMode) : 'none'
+  })
+  // The address follows the view with the History API, the way the verifikat
+  // list does it: no navigation and no server render per search, tab or sort.
+  // Each default owns the address without its key; ?new= and ?inbox_item_id=
+  // (the register dialog) stay as they are.
+  const { href: listHref, flush: flushListAddress } = useListViewAddress('/supplier-invoices', {
+    tab: activeTab === DEFAULT_SUPPLIER_INVOICE_LIST_TAB ? null : activeTab,
+    group: groupMode === 'none' ? null : groupMode,
+    q: searchTerm,
+    ...listSortKeys(sort),
   })
   // Fiscal-year scope (convention 8): null = all years.
   // The year is app-wide context (the sidebar); "all years" lists everything.
@@ -390,6 +424,7 @@ export default function SupplierInvoicesPage() {
     // replaying the entrance animation.
     const firstLoad = invoices.length === 0
     if (firstLoad) setIsLoading(true)
+    wholeReadOnScreen.current = false
     const readList = async (status: 'unsettled' | 'all') => {
       const res = await fetch(`/api/supplier-invoices?status=${status}&attest=1`)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -420,6 +455,7 @@ export default function SupplierInvoicesPage() {
       const data = await whole
       wholeLanded = true
       if (!isCurrent()) return
+      wholeReadOnScreen.current = true
       setInvoices(data)
       setWholeRegisterLoaded(true)
       setLoadFailed(false)
@@ -437,7 +473,7 @@ export default function SupplierInvoicesPage() {
 
   // Invoices whose stated bank details hold their payment back: a marker per
   // row (lib/payments/payee-alerts.ts). Marker data only: the list renders without it.
-  const [payeeMarkers, setPayeeMarkers] = useState<Map<string, PayeeAlertMarker>>(new Map())
+  const [payeeMarkers, setPayeeMarkers] = useState<Map<string, PayeeAlertMarker>>(() => lastRead?.payeeMarkers ?? new Map())
   async function fetchPayeeMarkers() {
     try {
       setPayeeMarkers(await fetchPayeeAlertMarkers())
@@ -464,6 +500,9 @@ export default function SupplierInvoicesPage() {
       return
     }
     if (invoiceId) {
+      // The rows on screen do not hold the invoice just registered, so they
+      // are not kept for the way back from it (lib/lists/last-read.ts).
+      wholeReadOnScreen.current = false
       router.push(`/supplier-invoices/${invoiceId}`)
       return
     }
@@ -574,25 +613,43 @@ export default function SupplierInvoicesPage() {
     return `${meta?.label ?? key} (${count})`
   }
 
+  // The grouping reaches the address (?group=) through useListViewAddress above.
   const updateGroup = (mode: GroupMode) => {
     setGroupMode(mode)
     resetPaging()
-    const params = new URLSearchParams(searchParams.toString())
-    // Flat is the default, so it owns the URL-less state; every other mode
-    // is written out so it round-trips through reload and back-navigation.
-    if (mode === 'none') params.delete('group')
-    else params.set('group', mode)
-    const qs = params.toString()
-    router.replace(qs ? `/supplier-invoices?${qs}` : '/supplier-invoices', { scroll: false })
   }
 
   // Detail-pager context: the list as rendered (filtered + sectioned +
-  // sorted), written when the user navigates into a row.
+  // sorted), written when the user navigates into a row. The list's own
+  // address rides along for the invoice's link back here.
   const rememberListContext = () => {
+    // A search still resting reaches the address before the row's navigation.
+    flushListAddress()
     writeListContext(listContextKey('supplier-invoices', company?.id), {
       ids: orderedInvoices.map((inv) => inv.id),
+      href: listHref,
     })
   }
+
+  // The list as it stands, for the way back (supplierInvoiceListLastRead):
+  // only the whole register with no read on its way. Taken when the list
+  // unmounts, and kept only when the address it left for is one of its
+  // invoices: a row opened in a new tab, or a navigation that never happens,
+  // keeps nothing.
+  const listAsItStands = useRef<() => { key: string; read: SupplierInvoiceListLastRead } | null>(() => null)
+  useEffect(() => {
+    listAsItStands.current = () => {
+      if (!company || !wholeReadOnScreen.current || isLoading || loadFailed || historyPending) return null
+      return { key: lastReadKey(company.id), read: { invoices, payeeMarkers } }
+    }
+  })
+  useEffect(
+    () => () => {
+      const kept = isRecordPath(window.location.pathname, SUPPLIER_INVOICE_RECORD_BASE) ? listAsItStands.current() : null
+      if (kept) supplierInvoiceListLastRead.set(kept.key, kept.read)
+    },
+    [],
+  )
 
   // Each segment's count, over every year (the rows follow the sidebar's year).
   const segmentCounts = Object.fromEntries(

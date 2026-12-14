@@ -1,4 +1,5 @@
 import type { CaptureResult, PostHog } from 'posthog-js'
+import { LIST_SEARCH_KEY } from '@/lib/navigation/list-view-query'
 import { redact } from '@/lib/observability/redact'
 import { drainEarlyErrors } from './early-errors'
 import { isAnalyticsEnabled } from './enabled'
@@ -91,6 +92,33 @@ export const ANALYTICS_CLICK_SCOPE = ['nav', 'aside', '.page-header', '[data-ph-
 export const REPLAY_SAMPLE_RATE = 0.7
 
 /**
+ * Query parameters that can carry personal data, masked wherever a page
+ * address leaves the browser:
+ *   - org_number, personnummer, personal_number: a sole trader's org number
+ *     is the owner's personnummer (#58);
+ *   - q (LIST_SEARCH_KEY, lib/navigation/list-view-query.ts): the search text
+ *     the invoice, article and verifikat lists keep in their address, which
+ *     can hold a customer's name or number.
+ * The SDK masks them (mask_personal_data_properties with
+ * custom_personal_data_properties) in $current_url, the initial and session
+ * entry URL, the heatmap and web vitals URLs and session replay's page
+ * address. maskPersonalUrls below masks them in what the SDK does not: the
+ * referrer (document.referrer holds the full address of the page a full page
+ * load came from) and the link a recorded click went to ($elements_chain).
+ */
+export const PERSONAL_QUERY_PARAMETERS = ['org_number', 'personnummer', 'personal_number', LIST_SEARCH_KEY] as const
+
+/** The SDK's own mask for a masked parameter's value (@posthog/browser-common MASKED). */
+const MASKED_VALUE = '<masked>'
+
+const PERSONAL_QUERY_PARAMETER_RE = new RegExp(`([?&](?:${PERSONAL_QUERY_PARAMETERS.join('|')})=)[^&#"\\s]*`, 'g')
+
+/** `text` with the value of every personal query parameter in it masked, wherever it sits in a URL. */
+export function maskPersonalQueryParameters(text: string): string {
+  return text.replace(PERSONAL_QUERY_PARAMETER_RE, `$1${MASKED_VALUE}`)
+}
+
+/**
  * Hostnames that get the X-POSTHOG-DISTINCT-ID / X-POSTHOG-SESSION-ID headers,
  * which is what lets a server error captured in instrumentation.ts link back
  * to this user's session replay.
@@ -156,14 +184,16 @@ export function initAnalytics(): boolean {
             css_selector_allowlist: [...ANALYTICS_CLICK_SCOPE],
           },
           capture_pageleave: false,
-          // Every exception event is redacted before it leaves the browser,
+          // Every event leaves with the personal query parameters masked in its
+          // addresses (maskPersonalUrls), and every exception event redacted,
           // whichever path raised it (redactExceptionEvent below).
-          before_send: redactExceptionEvent,
-          // Masks these query parameters in $current_url and the initial-URL person
-          // properties: a sole trader's org number is the owner's personnummer
-          // (#58). The flag also masks ad click ids (gclid, fbclid, ...).
+          before_send: [maskPersonalUrls, redactExceptionEvent],
+          // Masks PERSONAL_QUERY_PARAMETERS (above: the org numbers and the
+          // lists' search text) in $current_url, the initial and session entry
+          // URL and session replay's page address. The flag also masks ad click
+          // ids (gclid, fbclid, ...).
           mask_personal_data_properties: true,
-          custom_personal_data_properties: ['org_number', 'personnummer', 'personal_number'],
+          custom_personal_data_properties: [...PERSONAL_QUERY_PARAMETERS],
           tracing_headers: tracingHosts(),
           session_recording: {
             sampleRate: REPLAY_SAMPLE_RATE,
@@ -290,6 +320,42 @@ export function captureBoundaryError(error: unknown, boundary: string, autoReloa
 /** Next.js sets `digest` on an error from a server render, which the server has captured. */
 function hasServerDigest(error: unknown): boolean {
   return typeof error === 'object' && error !== null && typeof (error as { digest?: unknown }).digest === 'string'
+}
+
+/**
+ * posthog.init's first before_send. Every text property of an event, its
+ * person properties ($set, $set_once) and the links of a recorded click
+ * ($elements) leave with PERSONAL_QUERY_PARAMETERS masked: the SDK masks
+ * $current_url itself but sends the referrer ($referrer, $initial_referrer,
+ * $session_entry_referrer) and a clicked link's address ($elements_chain,
+ * attr__href) as they are. A replay snapshot is left to the SDK, which masks
+ * its page address. An event that cannot be masked is dropped rather than sent.
+ */
+export function maskPersonalUrls(event: CaptureResult | null): CaptureResult | null {
+  if (!event || event.event === '$snapshot') return event
+  try {
+    const masked: CaptureResult = { ...event, properties: maskTextProperties(event.properties) }
+    if (event.$set) masked.$set = maskTextProperties(event.$set)
+    if (event.$set_once) masked.$set_once = maskTextProperties(event.$set_once)
+    const elements: unknown = masked.properties.$elements
+    if (Array.isArray(elements)) {
+      masked.properties.$elements = elements.map((element: unknown) =>
+        element && typeof element === 'object' ? maskTextProperties(element as Record<string, unknown>) : element,
+      )
+    }
+    return masked
+  } catch {
+    // Nothing of an event that could not be masked leaves the browser.
+    return null
+  }
+}
+
+function maskTextProperties<T extends Record<string, unknown>>(properties: T): T {
+  const masked: Record<string, unknown> = { ...properties }
+  for (const [key, value] of Object.entries(masked)) {
+    if (typeof value === 'string') masked[key] = maskPersonalQueryParameters(value)
+  }
+  return masked as T
 }
 
 /**
