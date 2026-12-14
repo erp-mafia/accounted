@@ -245,6 +245,18 @@ describe('previewPayImport', () => {
     expect(svc.upsertAbsenceRange).not.toHaveBeenCalled()
   })
 
+  it('counts each new pay type as a register call, and asks none of them when the file takes too many', async () => {
+    // One code per row, each made a pay type of its own.
+    const codes = Array.from({ length: 501 }, (_, i) => `K${i}`)
+    const text = 'Anstnr;Datum;Kod;Antal;Belopp\n' + codes.map((code) => `117;2026-11-14;${code};;100`).join('\n') + '\n'
+    const decisions = { codes: Object.fromEntries(codes.map((code) => [code, { create: { code, name: code, item_type: 'bonus' } }])) }
+    const { client } = fakeSupabase({ employees: EMPLOYEES })
+    const expected = { ok: false, code: 'PAY_IMPORT_TOO_MANY_ROWS', details: { register_calls: 501, max_register_calls: 500 } }
+    expect(await previewPayImport(ctx(client), { text, decisions })).toEqual(expected)
+    expect(await commitPayImport(ctx(client), { text, decisions })).toEqual(expected)
+    expect(svc.createSalaryPayType).not.toHaveBeenCalled()
+  })
+
   it('refuses a file it cannot read', async () => {
     const { client } = fakeSupabase({})
     expect(await previewPayImport(ctx(client), { text: 'Konto;Belopp\n1930;1\n' })).toEqual({

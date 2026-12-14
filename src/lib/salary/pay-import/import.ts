@@ -77,11 +77,11 @@ export interface PayImportResult {
 type Context = Pick<OperationContext, 'supabase' | 'companyId' | 'log'>
 
 /**
- * Most register calls one file may take: an absence range or a chunk of an
- * employee's worked days is one call, checked against the register locks
- * one after the other, in the preview and again in the commit. A month for a
- * large staff takes a few dozen; a file that splits its absence into
- * thousands of separate days is refused, not walked.
+ * Most register calls one file may take: an absence range, a chunk of an
+ * employee's worked days or a new pay type is one call, checked one after
+ * the other, in the preview and again in the commit. A month for a large
+ * staff takes a few dozen; a file that splits its absence into thousands of
+ * separate days is refused, not walked.
  */
 export const PAY_IMPORT_MAX_REGISTER_CALLS = 500
 
@@ -147,7 +147,9 @@ async function loadPlanInput(
     return { ok: false, code: 'PAY_IMPORT_TOO_MANY_ROWS', details: { rows: plan.pay_inputs.length, max_rows: PAY_INPUTS_MAX_ROWS } }
   }
   const registerCalls =
-    plan.absence.length + plan.worked.reduce((n, e) => n + Math.ceil(e.days.length / WORKED_DAYS_RANGE_MAX_DAYS), 0)
+    plan.absence.length +
+    plan.worked.reduce((n, e) => n + Math.ceil(e.days.length / WORKED_DAYS_RANGE_MAX_DAYS), 0) +
+    plan.codes.filter((code) => code.resolution?.kind === 'create').length
   if (registerCalls > PAY_IMPORT_MAX_REGISTER_CALLS) {
     return {
       ok: false,
