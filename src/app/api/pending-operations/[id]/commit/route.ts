@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { withRouteContext } from '@/lib/api/with-route-context'
+import { noteOnCompletedLine, withRouteContext } from '@/lib/api/with-route-context'
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
 import { recordAppApproval } from '@/lib/pending-operations/record-app-approval'
 import { bookkeepingErrorResponse, AccountsNotInChartError, ACCOUNTS_NOT_IN_CHART } from '@/lib/bookkeeping/errors'
@@ -32,7 +32,8 @@ export const maxDuration = 300
 
 export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
   'pending_operation.commit',
-  async (request, { supabase, user, companyId, log }, { params }) => {
+  async (request, ctx, { params }) => {
+    const { supabase, user, companyId, log } = ctx
     const { id } = await params
 
     // The plain approval sends no body at all.
@@ -61,6 +62,9 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     if (fetchError || !op) {
       return NextResponse.json({ error: 'Pending operation not found' }, { status: 404 })
     }
+    // The line that times the approval says what it approved: a booking takes
+    // longer than a new customer.
+    noteOnCompletedLine(ctx, { operationType: (op as PendingOperation).operation_type })
 
     try {
       const result = await commitPendingOperation(
