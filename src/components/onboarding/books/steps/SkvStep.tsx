@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { BuildingLibraryIcon } from '@/components/icons'
 import { useBranding } from '@/lib/branding/brand-context'
 import { useFormat } from '@/lib/hooks/use-format'
 import { useOAuthPopup } from '@/lib/hooks/use-oauth-popup'
@@ -288,7 +287,8 @@ export function SkvStep({ ctx }: { ctx: BooksCtx }) {
             >
               {!flags.sourcesFlow && (
                 <span className="pmark" aria-hidden="true">
-                  <BuildingLibraryIcon className="h-4 w-4" />
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src="/logos/skatteverket.svg" alt="" />
                 </span>
               )}
               <span className="jny-bankid-txt">
@@ -305,7 +305,6 @@ export function SkvStep({ ctx }: { ctx: BooksCtx }) {
         <SkvHandshake
           phase={phase}
           holdText={holdText}
-          mark={sourcesFlow ? 'tax' : 'authority'}
           leftLabel={appName}
           rightLabel={t('station_skv')}
         />

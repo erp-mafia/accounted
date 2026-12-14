@@ -505,6 +505,7 @@ export default function NewUserChecklist({
             onSkip={skipStep && (() => skipStep('skatteverket'))}
             skipLabel={t('step_skip')}
             doneNote={skvSkipped ? skippedNote : undefined}
+            marks={<LogoMark src="/logos/skatteverket_color.svg" name="Skatteverket" />}
             action={(variant) =>
               skvOmbudEnabled ? (
                 <Button

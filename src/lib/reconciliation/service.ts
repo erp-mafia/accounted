@@ -404,8 +404,7 @@ export async function listReconciliationAccounts(
         account_number: s.account_number,
         name: 'Skattekonto',
         currency: 'SEK',
-        // Skatteverket's API terms forbid its logo: the row shows a monogram.
-        logo_url: null,
+        logo_url: '/logos/skatteverket_color.svg',
         source: {
           type: 'skatteverket_api',
           synced_at: s.skattekonto?.fetched_at ?? null,

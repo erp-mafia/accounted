@@ -3,7 +3,7 @@ import { isExcludedDomain } from '../excluded'
 
 describe('isExcludedDomain', () => {
   it.each([
-    // Skatteverket: its API terms forbid its logo in the app.
+    // Skatteverket: the app carries its own file of the mark.
     'skatteverket.se',
     'www.skatteverket.se',
     // Banks

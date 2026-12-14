@@ -862,7 +862,11 @@ export default function SkattekontoPage() {
           <>
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-lg p-4 bg-control shadow-raised">
-                <p className="text-xs text-muted-foreground">Saldo hos Skatteverket</p>
+                <div className="flex items-center gap-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src="/logos/skatteverket_color.svg" alt="" className="h-4 w-4 shrink-0 rounded-sm object-contain dark:bg-white" />
+                  <p className="text-xs text-muted-foreground">Saldo hos Skatteverket</p>
+                </div>
                 <p
                   className={cn(
                     'mt-2 font-display text-2xl tabular-nums tracking-tight',
