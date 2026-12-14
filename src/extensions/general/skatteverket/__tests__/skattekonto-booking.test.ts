@@ -841,6 +841,24 @@ describe('guessCounterAccount: preliminärskatt follows the account the company 
     expect((await guess(supabase, 'Tillgodoförd debiterad preliminärskatt', 18852))?.account).toBe('2510')
   })
 
+  // A positive row that is not the tillgodoförd credit is a debitering lowered
+  // during the year: it moves this year's charges, so it follows the newest
+  // charge, not the oldest one in its window.
+  it("credits a lowered debitering to this year's account, not last year's", async () => {
+    const { supabase, enqueue } = makeSupabase()
+    enqueue({ data: SEED_RULES })
+    enqueue({
+      data: [
+        verifikat('2518', '2027-03-12', 'Skattekonto: Debiterad preliminärskatt'),
+        verifikat('2518', '2027-02-12', 'Skattekonto: Debiterad preliminärskatt'),
+        verifikat('2510', '2026-09-14', 'Skattekonto: Debiterad preliminärskatt'),
+        verifikat('2510', '2026-08-17', 'Skattekonto: Debiterad preliminärskatt'),
+      ],
+    })
+
+    expect((await guess(supabase, 'Debiterad preliminärskatt', 3000, '2027-04-12'))?.account).toBe('2518')
+  })
+
   it('keeps 2518 when nothing in the books is a preliminärskatt booking', async () => {
     const { supabase, enqueue } = makeSupabase()
     enqueue({ data: SEED_RULES })
@@ -873,7 +891,12 @@ describe('guessCounterAccount: preliminärskatt follows the account the company 
     enqueue({ data: SEED_RULES })
     enqueue({
       data: [
-        verifikat('2518', '2026-11-20', 'Storno: Debiterad preliminärskatt', 'credit', { source_type: 'storno', reverses_id: 'je-x' }),
+        // The newest charge, on 2518, and its storno: cancelled, it does not decide.
+        verifikat('2518', '2026-11-20', 'Storno: Debiterad preliminärskatt', 'credit', {
+          source_type: 'storno',
+          reverses_id: 'je-2518-2026-11-18-debit',
+        }),
+        verifikat('2518', '2026-11-18', 'Skattekonto: Debiterad preliminärskatt'),
         verifikat('2510', '2026-11-15', 'Omföring betald F-skatt', 'debit', {
           lines: [
             { id: 'l1', account_number: '2510', debit_amount: 18852, credit_amount: 0 },

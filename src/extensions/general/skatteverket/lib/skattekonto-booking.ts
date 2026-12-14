@@ -29,7 +29,7 @@ import {
   findAvgifterLiabilityAccounts,
 } from '@/lib/salary/agi/avgifter-liability-account'
 import { sameTaxEventAccounts } from '@/lib/transactions/skattekonto-tax-accounts'
-import { findTaxEventAccounts, type TaxEvent, type TaxEventAccounts } from './tax-event-account'
+import { findTaxEventAccounts, taxEventSide, type TaxEvent, type TaxEventAccounts } from './tax-event-account'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { buildRotRutPayoutLines, type RotRutPayoutLeg } from '@/lib/bookkeeping/rot-rut-entries'
@@ -351,22 +351,24 @@ function taxEventToFollow(outcome: RuleMatchOutcome): TaxEvent | null {
 /**
  * The counter-account for a tax event two accounts can hold: the seed rule's
  * account follows the company's own bookings of the event
- * (tax-event-account.ts). A charge goes where the latest one went; a credit
- * (a positive amount, Skatteverket's "Tillgodoförd debiterad
- * preliminärskatt") clears the account the charges of the year it closes sit
- * on. Everything else keeps the rule's account: no booking in the lookback,
- * both accounts on the deciding date, and a failed read.
+ * (tax-event-account.ts). A charge, and a debitering lowered during the
+ * year, go where the latest charge went; the credit (Skatteverket's
+ * "Tillgodoförd debiterad preliminärskatt", taxEventSide) clears the account
+ * the charges of the year it closes sit on. Everything else keeps the rule's
+ * account: no booking in the lookback, both accounts on the deciding date,
+ * and a failed read.
  */
 async function resolveTaxEventCounterAccount(
   match: CounterAccountMatch,
   event: TaxEvent | null,
+  transaktionstext: string,
   belopp: number | undefined,
   eventDate: string | undefined,
   readAccount: TaxEventAccountReader,
 ): Promise<CounterAccountMatch> {
   if (!event || !event.accounts.includes(match.account)) return match
   const accounts = await readAccount(eventDate, event)
-  const account = belopp !== undefined && belopp > 0 ? accounts.credit : accounts.charge
+  const account = accounts[taxEventSide(transaktionstext, belopp)]
   if (!account || account === match.account) return match
   return { ...match, account }
 }
@@ -781,6 +783,7 @@ async function resolveCounterAccount(
   const taxEventMatch = await resolveTaxEventCounterAccount(
     avgifterMatch,
     taxEventToFollow(outcome),
+    event.transaktionstext,
     event.belopp,
     event.transaktionsdatum,
     ctx.readTaxEventAccount,

@@ -26,7 +26,7 @@ const log = createLogger('skatteverket/tax-event-account')
  * text, moving exactly one of the accounts and debiting it (a charge). A
  * credit never decides: booked where last year's charges sit, it says nothing
  * about where the company books its charges now. A charge follows the newest
- * charge. A credit clears the charges of the year it closes, which are the
+ * charge. The credit (taxEventSide) clears the charges of the year it closes, which are the
  * oldest in its window (the credit comes after the slutskattebesked, so its
  * 13 months start inside that year's charges): it follows the oldest charge,
  * so a company that moved to 2518 in the middle of a year still gets last
@@ -47,6 +47,18 @@ export interface TaxEvent {
 export interface TaxEventAccounts {
   charge: string | null
   credit: string | null
+}
+
+/**
+ * Which side of the event a skattekonto row is. The credit is Skatteverket's
+ * credit of a year's charges when the slutskatteberäkning comes
+ * ("Tillgodoförd debiterad preliminärskatt", SKV 408 utgåva 13, p. 11). Any
+ * other row, a positive one included (a debitering lowered during the year,
+ * skattekonto-decided-charges.ts), moves this year's charges: it follows the
+ * charge.
+ */
+export function taxEventSide(transaktionstext: string, belopp: number | undefined): keyof TaxEventAccounts {
+  return belopp !== undefined && belopp > 0 && /tillgodoförd/i.test(transaktionstext) ? 'credit' : 'charge'
 }
 
 /**

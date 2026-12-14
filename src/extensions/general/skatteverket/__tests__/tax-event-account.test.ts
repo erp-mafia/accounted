@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase } from '@/tests/helpers'
-import { findTaxEventAccounts, pickTaxEventAccount, type TaxEventEntry } from '../lib/tax-event-account'
+import { findTaxEventAccounts, pickTaxEventAccount, taxEventSide, type TaxEventEntry } from '../lib/tax-event-account'
 
 const PRELIMINARY_TAX = {
   accounts: ['2510', '2518'],
@@ -213,5 +213,19 @@ describe('findTaxEventAccounts', () => {
     ])
 
     expect(Object.fromEntries(accounts)).toEqual({ '2026-12-05': { charge: null, credit: null } })
+  })
+})
+
+describe('taxEventSide', () => {
+  it("reads only Skatteverket's tillgodoförd row as the credit of a year's charges", () => {
+    expect(taxEventSide('Tillgodoförd debiterad preliminärskatt', 18852)).toBe('credit')
+    expect(taxEventSide('TILLGODOFÖRD DEBITERAD PRELIMINÄRSKATT', 18852)).toBe('credit')
+  })
+
+  it('reads a charge, and a debitering lowered during the year, as the charge side', () => {
+    expect(taxEventSide('Debiterad preliminärskatt', -1571)).toBe('charge')
+    expect(taxEventSide('Debiterad preliminärskatt', 3000)).toBe('charge')
+    expect(taxEventSide('Tillgodoförd debiterad preliminärskatt', -18852)).toBe('charge')
+    expect(taxEventSide('Tillgodoförd debiterad preliminärskatt', undefined)).toBe('charge')
   })
 })
