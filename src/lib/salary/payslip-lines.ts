@@ -67,7 +67,7 @@ import { roundOre } from '@/lib/money'
 import { coerceDimensionsBag, DimensionsBagSchema } from '@/lib/bookkeeping/dimension-resolver'
 import { isCalculatedLine, isCalculatedLineType } from '@/lib/salary/calculated-line-items'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
-import { isBaseSalaryDisplayLine, isBaseSalaryLineType, isDeductionLineType, payslipLineFlags } from '@/lib/salary/line-item-roles'
+import { isBaseSalaryDisplayLine, isBaseSalaryLineType, isDeductionLineType, payslipLineFlags, pricedPayType } from '@/lib/salary/line-item-roles'
 import { RUN_COMPUTED_TAX_ACCOUNT_MESSAGE, isRunComputedTaxAccount } from '@/lib/salary/line-account-override'
 import { recordVariableVacationPayKollektivavtal } from '@/lib/salary/sammaloneregeln-kollektivavtal-record'
 import { runNoLongerOpen, whileRunOpen } from '@/lib/salary/open-run'
@@ -419,9 +419,10 @@ async function ownBaseSalaryRowKept(
  * Refuses a Grundlön/Timlön row of the payslip's own pay type: Step 1 prices
  * that pay from the monthly salary or the worked hours and never reads the
  * row, so a second one would be printed and paid nothing (crm#1331). Judged
- * against the run's snapshot and the employee's current pay type, since the
- * next calculation makes the current one the payslip's. The other base type
- * is accepted: it is pay on top.
+ * against the run's snapshot and the pay type the next calculation prices
+ * (pricedPayType): on an ordinary run the employee's current one, which the
+ * next calculation makes the payslip's; on a correction the payslip's own.
+ * The other base type is accepted: it is pay on top.
  */
 async function ownBaseSalaryLineRefusal(
   supabase: SupabaseClient,
@@ -432,15 +433,20 @@ async function ownBaseSalaryLineRefusal(
   if (!isBaseSalaryLineType(itemType)) return null
   const { data, error } = await supabase
     .from('salary_run_employees')
-    .select('salary_type, employee:employees(salary_type)')
+    .select('salary_type, employee:employees(salary_type), salary_run:salary_runs(corrects_run_id)')
     .eq('id', salaryRunEmployeeId)
     .eq('company_id', companyId)
     .maybeSingle()
   if (error) {
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   }
-  const row = data as { salary_type?: string | null; employee?: { salary_type?: string | null } | null } | null
-  if (!isBaseSalaryDisplayLine(itemType, [row?.salary_type, row?.employee?.salary_type])) return null
+  const row = data as {
+    salary_type?: string | null
+    employee?: { salary_type?: string | null } | null
+    salary_run?: { corrects_run_id?: string | null } | null
+  } | null
+  const priced = pricedPayType(row?.salary_run ?? {}, row?.salary_type, row?.employee?.salary_type)
+  if (!isBaseSalaryDisplayLine(itemType, [row?.salary_type, priced])) return null
   return {
     ok: false,
     code: 'VALIDATION_ERROR',

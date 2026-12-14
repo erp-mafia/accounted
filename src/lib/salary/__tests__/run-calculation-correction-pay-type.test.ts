@@ -16,6 +16,8 @@ import { createPayrollFakeDb, type Row } from './payroll-fake-db'
 import { draftRun, employee, line, PAYROLL_CONFIG_2026, rosterRow, skatteverketFetch } from './payroll-fixtures'
 import { runSalaryCalculation } from '../run-calculation'
 import { correctSalaryRun } from '../correct-run'
+import { loadRunReview } from '../run-review'
+import { createPayslipLine, updatePayslipLine } from '../payslip-lines'
 
 // The correction's own side effects outside the payroll tables.
 vi.mock('@/lib/salary/payslips/links', () => ({ revokeLinksForRun: vi.fn(async () => {}) }))
@@ -48,6 +50,10 @@ const BASE_TABLES: Record<string, Row[]> = {
   employee_recurring_lines: [],
   salary_pay_types: [],
   salary_pay_inputs: [],
+  // What the Kontroll reads besides the run (run-review.ts).
+  employee_absence_requests: [],
+  employee_worked_hours_reports: [],
+  salary_payslip_checks: [],
 }
 
 function workedDay(date: string, hours: number): Row {
@@ -228,5 +234,86 @@ describe('runSalaryCalculation: a correction prices the pay type the corrected m
     }
     expect(declared(MARCH)).toMatchObject({ salary_type: 'monthly', gross_salary: 30000 })
     expect(declared(corrected.correctionRun.id)).toEqual(declared(MARCH))
+  })
+})
+
+/**
+ * The doors that judge a draft payslip by its pay type read the one the
+ * calculation prices (pricedPayType): on a correction the payslip's own. The
+ * Kontroll before approval and the line commands judged a correction by the
+ * employee's pay type today.
+ */
+describe('a correction is judged on the pay type it is priced on, whatever the employee has today', () => {
+  beforeEach(() => {
+    clearTaxTableCache()
+    vi.stubGlobal('fetch', vi.fn(skatteverketFetch))
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  /** The correction calculated, and its Kontroll for Anna. */
+  async function reviewed(s: ReturnType<typeof scenario>) {
+    const db = createPayrollFakeDb(s.seed)
+    const result = await calculateRun(db, s.runId)
+    if (!result.ok) throw new Error(`calculation refused: ${JSON.stringify(result)}`)
+    const review = await loadRunReview(db.supabase, C, s.runId)
+    const anna = review!.employees[0]
+    return { gross: anna.gross, reasons: anna.reasons, warnings: anna.warnings }
+  }
+
+  it('the Kontroll of a month paid monthly reads as it did before the employee moved to hourly pay', async () => {
+    const today = await reviewed(scenario(paidMonthly))
+    const unchanged = await reviewed(scenario({ ...paidMonthly, today: { ...paidMonthly.today, salary_type: 'monthly' } }))
+
+    expect(today.gross).toBe(30000)
+    expect(today.warnings).not.toContainEqual(expect.objectContaining({ code: 'hourly_no_hours' }))
+    expect(today).toEqual(unchanged)
+  })
+
+  it('the Kontroll of a month paid by the hour still names its hours after the move to monthly pay', async () => {
+    const today = await reviewed(scenario(paidHourly))
+    const unchanged = await reviewed(scenario({ ...paidHourly, today: { ...paidHourly.today, salary_type: 'hourly' } }))
+
+    expect(today.gross).toBe(3200)
+    expect(today.reasons).toContainEqual({ code: 'worked_hours', hours: 16 })
+    expect(today).toEqual(unchanged)
+  })
+
+  it('takes a Timlön row on top of a month paid monthly, and the correction pays it, after the move to hourly pay', async () => {
+    const s = scenario(paidMonthly)
+    const db = createPayrollFakeDb(s.seed)
+    const added = await createPayslipLine(db.supabase, {
+      companyId: C,
+      salaryRunId: s.runId,
+      target: { employeeId: 'emp-anna' },
+      input: { item_type: 'hourly_salary', description: 'Mertid', quantity: 5, unit_price: 200, amount: 1000, sort_order: 10 },
+    })
+    expect(added.ok).toBe(true)
+    // The month's own base type is still refused: Step 1 prices it.
+    const ownBase = await createPayslipLine(db.supabase, {
+      companyId: C,
+      salaryRunId: s.runId,
+      target: { employeeId: 'emp-anna' },
+      input: { item_type: 'monthly_salary', description: 'Grundlön', amount: 1000, sort_order: 10 },
+      dryRun: true,
+    })
+    expect(ownBase).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { field: 'item_type' } })
+    // A retype through the line command is judged the same way.
+    const bonus = await createPayslipLine(db.supabase, {
+      companyId: C,
+      salaryRunId: s.runId,
+      target: { employeeId: 'emp-anna' },
+      input: { item_type: 'bonus', description: 'Bonus', amount: 500, sort_order: 20 },
+    })
+    if (!bonus.ok) throw new Error(`bonus refused: ${bonus.code}`)
+    const retype = (item_type: 'monthly_salary' | 'hourly_salary') =>
+      updatePayslipLine(db.supabase, { companyId: C, salaryRunId: s.runId, lineId: bonus.data.id as string, patch: { item_type }, dryRun: true })
+    expect(await retype('monthly_salary')).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { field: 'item_type' } })
+    expect((await retype('hourly_salary')).ok).toBe(true)
+
+    const result = await calculateRun(db, s.runId)
+    expect(result.ok).toBe(true)
+    expect(db.rows('salary_run_employees').find((row) => row.id === s.sreId)).toMatchObject({ salary_type: 'monthly', gross_salary: 31500 })
   })
 })
