@@ -168,6 +168,9 @@ export function EmployeeExpenseReportsPanel({
           }),
         })
       }
+      // A read of the list that is still on its way was made before this approval: it is dropped.
+      loadSeq.current += 1
+      setLoading(false)
       setReports((rows) => rows.filter((r) => r.id !== report.id))
       onDecided?.()
     } catch (error) {

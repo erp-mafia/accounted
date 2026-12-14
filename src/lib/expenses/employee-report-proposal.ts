@@ -77,8 +77,9 @@ export function proposedFiguresOf(report: EmployeeReportToPropose): Omit<Employe
   return {
     description: opens.description,
     expense_date: opens.expenseDate,
-    amount: opens.amount,
-    vat_amount: opens.vatAmount,
+    // To the öre, as the form sends what a person typed.
+    amount: roundOre(opens.amount),
+    vat_amount: roundOre(opens.vatAmount),
   }
 }
 
