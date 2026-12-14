@@ -781,7 +781,7 @@
     "turnstile_required": "Slutför säkerhetskontrollen och försök igen.",
     "turnstile_error": "Säkerhetskontrollen kunde inte laddas. Ladda om sidan och försök igen.",
     "login_failed_bankid": "Kunde inte slutföra BankID-inloggningen.",
-    "bankid_email_unconfirmed": "Bekräfta din e-postadress via länken vi skickade innan du loggar in med BankID. Vi har skickat länken igen.",
+    "bankid_email_unconfirmed": "Bekräfta din e-postadress via länken i bekräftelsemailet innan du loggar in med BankID.",
     "login_invalid_credentials": "Fel e-postadress eller lösenord.",
     "login_error_email_not_confirmed": "E-postadressen är inte bekräftad än. Klicka på länken i mejlet du fick när kontot skapades.",
     "login_error_rate_limited": "För många inloggningsförsök. Vänta en stund och försök igen.",

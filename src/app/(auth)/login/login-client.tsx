@@ -304,7 +304,8 @@ export function LoginClient({
 
     if (result.error === 'email_unconfirmed') {
       // The BankID identity exists but its e-mail was never confirmed: the
-      // server re-sent the confirmation mail and explains what to do.
+      // server tries to re-send the confirmation mail, and its message says
+      // what came of it.
       setFormError({ kind: 'bankid', message: result.message ?? tAuth('bankid_email_unconfirmed') })
       return
     }

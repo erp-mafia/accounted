@@ -2,8 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 const sendEmailMock = vi.hoisted(() => vi.fn())
+const isConfiguredMock = vi.hoisted(() => vi.fn(() => true))
 vi.mock('@/lib/email/service', () => ({
-  getEmailService: () => ({ sendEmail: sendEmailMock, isConfigured: () => true }),
+  getEmailService: () => ({ sendEmail: sendEmailMock, isConfigured: isConfiguredMock }),
 }))
 
 const resolveBrandResultByHostMock = vi.hoisted(() => vi.fn())
@@ -208,6 +209,37 @@ describe('sendBankIdSignupConfirmation', () => {
   })
 
   it('reports a send failure so the caller can roll the signup back', async () => {
+    sendEmailMock.mockResolvedValue({ success: false, error: 'no reply from the provider' })
+    const { supabase } = serviceClient(LINK_OK)
+
+    const result = await sendBankIdSignupConfirmation({
+      supabase,
+      email: 'fresh@example.com',
+      host: '',
+    })
+
+    // The service did not say whether it went out: read as unknown.
+    expect(result).toEqual({ ok: false, step: 'send', message: 'no reply from the provider', outcomeUnknown: true })
+  })
+
+  it.each([
+    [false, false],
+    [true, true],
+  ])('passes on the email service outcomeUnknown %s as %s', async (serviceSays, reported) => {
+    sendEmailMock.mockResolvedValue({ success: false, error: 'no', outcomeUnknown: serviceSays })
+    const { supabase } = serviceClient(LINK_OK)
+
+    const result = await sendBankIdSignupConfirmation({
+      supabase,
+      email: 'fresh@example.com',
+      host: '',
+    })
+
+    expect(result).toEqual({ ok: false, step: 'send', message: 'no', outcomeUnknown: reported })
+  })
+
+  it('reports a refusal when no email provider is configured: nothing can have gone out', async () => {
+    isConfiguredMock.mockReturnValueOnce(false)
     sendEmailMock.mockResolvedValue({ success: false, error: 'Email service not configured' })
     const { supabase } = serviceClient(LINK_OK)
 
@@ -217,6 +249,6 @@ describe('sendBankIdSignupConfirmation', () => {
       host: '',
     })
 
-    expect(result).toEqual({ ok: false, step: 'send', message: 'Email service not configured' })
+    expect(result).toEqual({ ok: false, step: 'send', message: 'Email service not configured', outcomeUnknown: false })
   })
 })
