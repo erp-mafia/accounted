@@ -6,6 +6,7 @@ import { consumeInvite } from '@/lib/bank-feed/invites'
 import { returnOriginFor } from '@/lib/bank-feed/request-return'
 import { BANK_CONNECT_SIGNATORY_TARGET } from '@/lib/bank-feed/return-url'
 import { selectBankFeedAccounts } from '@/lib/bank-feed/service'
+import { CASH_OR_CARD_LEDGER_PATTERN } from '@/lib/cash-accounts/card-ledger'
 import { requireCapability } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { isUuid } from '@/lib/invariants/uuid'
@@ -21,7 +22,8 @@ const SelectSchema = z.object({
       z.object({
         uid: z.string().min(1),
         enabled: z.boolean(),
-        ledger_account: z.string().regex(/^19\d{2}$/).nullish(),
+        /** As on the session route: 19xx, or the card ledger a company card already books on. */
+        ledger_account: z.string().regex(CASH_OR_CARD_LEDGER_PATTERN).nullish(),
       }),
     )
     .min(1)

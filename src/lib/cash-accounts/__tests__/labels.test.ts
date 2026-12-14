@@ -61,8 +61,14 @@ describe('cashAccountKontoLabel for a company card', () => {
 
   it('falls back to the card ledger when no digits were given', () => {
     expect(cashAccountKontoLabel(account({
-      name: 'Eurocard', kind: 'card', ledger_account: '2899', card_last4: null, bank_connection: null,
+      name: 'Eurocard', kind: 'card', ledger_account: '2899', card_last4: null, iban: null, bank_connection: null,
     }))).toBe('Eurocard 2899')
+  })
+
+  it('names a card the bank connection reads without digits by its IBAN ending', () => {
+    expect(cashAccountKontoLabel(account({
+      name: 'Företagskort', kind: 'card', ledger_account: '2899', card_last4: null, iban: 'SE0000000000000000000082', bank_connection: null,
+    }))).toBe('Företagskort ••0082')
   })
 })
 

@@ -7,7 +7,8 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useAccounts, useCashAccounts } from '@/lib/reference-data/hooks'
 import { ledgerName } from '@/lib/onboarding-books/ledger'
 import { BankLedgerChangeDialog, type LedgerChangeAsk } from './BankLedgerChangeDialog'
-import { ledgerChoices, ledgersHeldElsewhere, syncedAccountsOf, type CashAccountRowLike, type SyncedBankAccount } from './ledger-rows'
+import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
+import { cardLedgerChoices, ledgerChoices, ledgersHeldByOtherRows, ledgersHeldElsewhere, syncedAccountsOf, type CashAccountRowLike, type SyncedBankAccount } from './ledger-rows'
 
 interface BankAccountLedgerRowsProps {
   connectionId: string
@@ -22,6 +23,10 @@ interface BankAccountLedgerRowsProps {
  * ledger account are on the same line, and choosing another one opens the
  * confirmation that says what the change does (BankLedgerChangeDialog).
  * Viewers see the ledger account as a disabled field.
+ *
+ * Banks hand a credit card to the connection as one more account, so the
+ * choices also hold the company card liability accounts, in a group of their
+ * own: choosing one books the account as a company card from then on.
  */
 export function BankAccountLedgerRows({ connectionId }: BankAccountLedgerRowsProps) {
   const t = useTranslations('bank_ledger_change')
@@ -33,18 +38,29 @@ export function BankAccountLedgerRows({ connectionId }: BankAccountLedgerRowsPro
   const rows = cashAccounts as unknown as CashAccountRowLike[]
   const synced = useMemo(() => syncedAccountsOf(connectionId, rows), [connectionId, rows])
   const heldElsewhere = useMemo(() => ledgersHeldElsewhere(connectionId, rows), [connectionId, rows])
+  const heldByOthers = useMemo(() => ledgersHeldByOtherRows(connectionId, rows), [connectionId, rows])
   const chartNames = useMemo(() => Object.fromEntries(chart.map((a) => [a.account_number, a.account_name])), [chart])
 
   if (synced.length === 0) return null
 
   const label = (account: SyncedBankAccount) =>
     [account.name ?? t('account_generic'), account.ibanLast4 ? `••${account.ibanLast4}` : null].filter(Boolean).join(' ')
-  const ledgerLabel = (ledger: string, currency = 'SEK') => `${ledger} ${ledgerName(ledger, currency, chartNames)}`
+  // A card ledger the chart lacks is added with the change; until then it is named by what it holds.
+  const nameOf = (ledger: string, currency: string) =>
+    isCardLedgerAccount(ledger) ? chartNames[ledger] ?? t('card_ledger_name') : ledgerName(ledger, currency, chartNames)
+  const ledgerLabel = (ledger: string, currency = 'SEK') => `${ledger} ${nameOf(ledger, currency)}`
 
   return (
     <>
       {synced.map((account) => {
-        const choices = ledgerChoices(account.ledger, chart, heldElsewhere, (ledger) => ledgerName(ledger, account.currency, chartNames))
+        const fallback = (ledger: string) => nameOf(ledger, account.currency)
+        const choices = ledgerChoices(account.ledger, chart, heldElsewhere, fallback)
+        const cardChoices = cardLedgerChoices(account.ledger, chart, heldByOthers, fallback)
+        const option = (choice: { account_number: string; account_name: string }) => (
+          <option key={choice.account_number} value={choice.account_number}>
+            {`${choice.account_number} ${choice.account_name}`}
+          </option>
+        )
         return (
           <SettingsRow
             key={account.cashAccountId}
@@ -68,11 +84,8 @@ export function BankAccountLedgerRows({ connectionId }: BankAccountLedgerRowsPro
                 }
               }}
             >
-              {choices.map((choice) => (
-                <option key={choice.account_number} value={choice.account_number}>
-                  {`${choice.account_number} ${choice.account_name}`}
-                </option>
-              ))}
+              <optgroup label={t('bank_group')}>{choices.map(option)}</optgroup>
+              <optgroup label={t('card_group')}>{cardChoices.map(option)}</optgroup>
             </SettingsSelect>
           </SettingsRow>
         )

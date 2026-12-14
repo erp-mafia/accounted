@@ -6536,6 +6536,15 @@ const BANK_SELECTION: Record<string, StructuredErrorEntry> = {
     httpStatus: 403,
     message_sv: 'Bytet av bokföringskonto flyttar också betalningsuppgifterna för fakturor, och dem kan bara företagets ägare eller en administratör ändra. Inget sparades. Be en ägare eller administratör att göra bytet.',
     message_en: 'The ledger account change also moves the invoice payment details, which only the company owner or an administrator can change. Nothing was saved. Ask an owner or administrator to make the change.',
+  },  // Whether an account of a bank connection books as a company card, and on
+  // which liability account, is owner/admin only (cash_accounts_card_admin_only
+  // and promote_psd2_cash_account, 20261213190000). The ledger change refuses
+  // a member first with its own sentence; this is the database's answer to any
+  // other save that would decide it.
+  CASH_ACCOUNT_CARD_ADMIN_ONLY: {
+    httpStatus: 403,
+    message_sv: 'Bara företagets ägare eller en administratör kan göra ett konto i en bankkoppling till företagskort, flytta ett sådant kort till ett annat skuldkonto eller göra det till ett bankkonto igen. Inget sparades. Be en ägare eller administratör att göra ändringen.',
+    message_en: 'Only the company owner or an administrator can make an account of a bank connection a company card, move such a card to another liability account, or make it a bank account again. Nothing was saved. Ask an owner or administrator to make the change.',
   },
 }
 

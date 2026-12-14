@@ -811,6 +811,34 @@ describe('resolvePsd2LedgerAccount', () => {
     expect(resolved).toEqual({ ledgerAccount: '1930', reuseCashAccountId: 'row-1930', source: 'iban' })
   })
 
+  it('among rows with the IBAN, reuses a company card the bank connection read, whatever history a bank row holds', async () => {
+    const supabase = makeSupabase(
+      [
+        { id: 'row-1930', ledger_account: '1930', bank_connection_id: null, iban: IBAN, currency: 'SEK', is_primary: true, created_at: '2026-01-01T00:00:00Z' },
+        { id: 'row-card', ledger_account: '2899', bank_connection_id: 'conn-1', iban: IBAN, currency: 'SEK', is_primary: false, created_at: '2026-02-01T00:00:00Z' },
+      ],
+      { postedLedgers: ['1930'] },
+    )
+
+    const resolved = await resolvePsd2LedgerAccount(supabase, 'c1', 'u1', { iban: IBAN, currency: 'SEK' })
+
+    expect(resolved).toEqual({ ledgerAccount: '2899', reuseCashAccountId: 'row-card', source: 'iban' })
+  })
+
+  it('between two company cards on one account, reuses the older whatever history either holds: the card the account step\'s save keeps', async () => {
+    const supabase = makeSupabase(
+      [
+        { id: 'row-newer', ledger_account: '2899', bank_connection_id: null, iban: IBAN, currency: 'SEK', is_primary: false, created_at: '2026-06-01T00:00:00Z' },
+        { id: 'row-older', ledger_account: '2890', bank_connection_id: null, iban: IBAN, currency: 'SEK', is_primary: false, created_at: '2026-01-01T00:00:00Z' },
+      ],
+      { postedLedgers: ['2899'] },
+    )
+
+    const resolved = await resolvePsd2LedgerAccount(supabase, 'c1', 'u1', { iban: IBAN, currency: 'SEK' })
+
+    expect(resolved).toEqual({ ledgerAccount: '2890', reuseCashAccountId: 'row-older', source: 'iban' })
+  })
+
   it('among twin rows split across two posted ledgers, falls back to the primary row', async () => {
     const supabase = makeSupabase(
       [

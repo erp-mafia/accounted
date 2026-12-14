@@ -25,6 +25,7 @@ import { getBasLoadedByNumber } from '@/lib/bookkeeping/bas-lazy'
 import {
   CARD_LEDGER_ORDER,
   isCardLedgerAccount,
+  OFFERED_CARD_LEDGERS,
   suggestCardLedger,
   type CardLedgerUsage,
 } from '@/lib/cash-accounts/card-ledger'
@@ -86,8 +87,6 @@ const ISSUER_MARK: Partial<Record<CardIssuer, string>> = {
   swedbank: 'Swedbank',
 }
 
-/** The ledgers the picker offers: the four 289x accounts and the first kontokredit. */
-const OFFERED_LEDGERS = CARD_LEDGER_ORDER.slice(0, 5)
 
 interface LedgerState {
   /** Ledger to the name of the cash account that holds it. */
@@ -201,7 +200,7 @@ export default function AddCardAccountDialog({
   }
 
   const offered = useMemo(() => {
-    const list = [...OFFERED_LEDGERS]
+    const list = [...OFFERED_CARD_LEDGERS]
     if (ledger && !list.includes(ledger)) list.push(ledger)
     return list
   }, [ledger])

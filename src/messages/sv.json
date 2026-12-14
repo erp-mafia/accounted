@@ -21316,7 +21316,7 @@
     "change_lead": "{account} bokförs på {from}.",
     "change_label": "Nytt bokföringskonto",
     "ledger_range": "Ange ett konto i 1920-1999.",
-    "row_help": "Bokföringskontot är kontot i kontoplanen som bankkontots transaktioner bokförs på. Byt det här om kontot hamnade fel när banken kopplades.",
+    "row_help": "Bokföringskontot är kontot i kontoplanen som bankkontots transaktioner bokförs på. Byt det här om kontot hamnade fel när banken kopplades. Är kontot ett kreditkort väljer du ett skuldkonto under Företagskort.",
     "select_label": "Bokföringskonto för {account}",
     "account_generic": "Bankkonto",
     "confirm_title": "Byta bokföringskonto till {to}?",
@@ -21329,7 +21329,12 @@
     "action": "Byt till {to}",
     "checking": "Kontrollerar vad bytet påverkar",
     "refused_title": "Bokföringskontot kan inte bytas",
-    "refused_fallback": "Bytet kunde inte göras. Försök igen."
+    "refused_fallback": "Bytet kunde inte göras. Försök igen.",
+    "bank_group": "Bankkonton",
+    "card_group": "Företagskort (skuldkonto)",
+    "card_ledger_name": "Skuld företagskort",
+    "becomes_card": "Kontot blir ett företagskort: köp med kortet blir en skuld på {to}.",
+    "becomes_bank": "Kontot bokförs som ett bankkonto igen, på {to}."
   },
   "previous_system_rows": {
     "line": "{count, plural, one {# bankrad är} other {# bankrader är}} från tiden före {date}, som redan finns i bokföringen från ditt tidigare system.",

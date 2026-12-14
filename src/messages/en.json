@@ -21316,7 +21316,7 @@
     "change_lead": "{account} is booked on {from}.",
     "change_label": "New ledger account",
     "ledger_range": "Enter an account in 1920-1999.",
-    "row_help": "The ledger account is the account in the chart of accounts that this bank account's transactions are booked on. Change it here if it ended up wrong when the bank was connected.",
+    "row_help": "The ledger account is the account in the chart of accounts that this bank account's transactions are booked on. Change it here if it ended up wrong when the bank was connected. If the account is a credit card, choose a liability account under Company card.",
     "select_label": "Ledger account for {account}",
     "account_generic": "Bank account",
     "confirm_title": "Change the ledger account to {to}?",
@@ -21329,7 +21329,12 @@
     "action": "Change to {to}",
     "checking": "Checking what the change affects",
     "refused_title": "The ledger account cannot be changed",
-    "refused_fallback": "The change could not be made. Try again."
+    "refused_fallback": "The change could not be made. Try again.",
+    "bank_group": "Bank accounts",
+    "card_group": "Company card (liability account)",
+    "card_ledger_name": "Company card debt",
+    "becomes_card": "The account becomes a company card: purchases with the card become a debt on {to}.",
+    "becomes_bank": "The account is booked as a bank account again, on {to}."
   },
   "previous_system_rows": {
     "line": "{count, plural, one {# bank row is} other {# bank rows are}} from before {date}, which is already in the books from your previous system.",

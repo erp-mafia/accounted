@@ -49,6 +49,7 @@ import type { StoredAccount } from './types'
 import { createServiceClient } from '@/lib/supabase/server'
 import { attachSharedBankSession, readBankConfiguration, saveBankAccountSelection } from '@/lib/cash-accounts/configuration'
 import { physicalAccountKey } from '@/lib/cash-accounts/ledger-slots'
+import { CASH_OR_CARD_LEDGER_PATTERN, cardLedgerOfListedAccount, cardRowOfAccount, isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import { bankAccountLabel, ibanLast4, ledgerSyncedElsewhereMessage } from '@/lib/cash-accounts/selection-refusal'
 import { errorResponse } from '@/lib/errors/get-structured-error'
 import { aggregatorOf, ENABLE_BANKING_AGGREGATOR } from '@/lib/bank-sync/aggregator'
@@ -1213,7 +1214,12 @@ export const enableBankingExtension: Extension = {
         // ledger and momsdeklaration. The chart-of-accounts existence check
         // below is necessary but not sufficient: those accounts likely do
         // exist in the chart, but they're the wrong class.
-        const BAS_ACCOUNT_PATTERN = /^19[0-9]{2}$/
+        // A company card's liability account (2480-2489, 2890, 2894, 2896,
+        // 2899) is accepted only for the account that already books there,
+        // checked once the company's rows are read below: a card the bank
+        // connection reads keeps its ledger through a renewal, and only the
+        // ledger change makes an account a card (lib/cash-accounts/ledger-change.ts).
+        const BAS_ACCOUNT_PATTERN = CASH_OR_CARD_LEDGER_PATTERN
         type AccountMapping = { uid: string; ledger_account?: string | null }
         let mappings: AccountMapping[] = []
         if (account_mappings !== undefined) {
@@ -1232,7 +1238,7 @@ export const enableBankingExtension: Extension = {
             }
             if (m.ledger_account != null && (typeof m.ledger_account !== 'string' || !BAS_ACCOUNT_PATTERN.test(m.ledger_account))) {
               return NextResponse.json(
-                { error: 'account_mappings: ledger_account måste vara ett BAS-konto i klass 19 (1900-1999)' },
+                { error: 'account_mappings: ledger_account måste vara ett BAS-konto i klass 19 (1900-1999), eller skuldkontot ett företagskort redan bokförs på' },
                 { status: 400 }
               )
             }
@@ -1409,7 +1415,7 @@ export const enableBankingExtension: Extension = {
         // a conflict names the bank account that holds the ledger.
         const { data: companyCashRows, error: cashReadError } = await supabase
           .from('cash_accounts')
-          .select('id, external_uid, bank_connection_id, ledger_account, iban, currency, enabled, name, bank_connection:bank_connections(bank_name)')
+          .select('id, external_uid, bank_connection_id, ledger_account, iban, currency, enabled, name, created_at, bank_connection:bank_connections(bank_name)')
           .eq('company_id', companyId)
         if (cashReadError) return errorResponse(cashReadError, log)
         // The client types the many-to-one embed as an array; PostgREST returns
@@ -1423,6 +1429,7 @@ export const enableBankingExtension: Extension = {
           currency: string
           enabled: boolean | null
           name?: string | null
+          created_at?: string | null
           bank_connection?: { bank_name: string | null } | null
         }>
 
@@ -1438,7 +1445,10 @@ export const enableBankingExtension: Extension = {
           const physical = physicalAccountKey(a)
           const matches = physical ? cashRows.filter(r => physicalAccountKey(r) === physical) : []
           for (const match of matches) ownIbanRowIds.add(match.id)
-          const row = matches.find(r => r.ledger_account === a.ledger_account) ?? matches[0]
+          // A company card with the account's IBAN is the account, as the
+          // resolver and the database hold it (promote_psd2_cash_account).
+          const row = matches.find(r => r.ledger_account === a.ledger_account)
+            ?? cardRowOfAccount(matches) ?? matches[0]
           if (row) reuseRowByUid.set(a.uid, row)
         }
         const existingLedgerByUid = new Map(
@@ -1446,6 +1456,36 @@ export const enableBankingExtension: Extension = {
             .filter(r => r.bank_connection_id === connection.id && r.external_uid)
             .map(r => [r.external_uid as string, r.ledger_account])
         )
+        // The company card an account already is: the row this connection
+        // binds it to, else (new uids after a re-authorization, a fresh
+        // connect, a reused session) the card that carries its IBAN. A row
+        // left with the same IBAN never speaks for a bound account. The
+        // picker starts the account on the same answer (cardLedgerOfListedAccount).
+        const cardLedgerOf = (uid: string) => {
+          const account = updatedAccounts.find(a => a.uid === uid)
+          return account ? cardLedgerOfListedAccount(account, connection.id, cashRows) : null
+        }
+        // A company card keeps its liability account here: the picker never
+        // turns one back into a bank account, nor onto another card's ledger.
+        const leavesCard = mappings.find(m => {
+          const card = cardLedgerOf(m.uid)
+          return m.ledger_account != null && card !== null && card !== m.ledger_account
+        })
+        if (leavesCard) {
+          return NextResponse.json(
+            { error: `Kontot bokförs som företagskort på ${cardLedgerOf(leavesCard.uid)} och byter inte bokföringskonto här.` },
+            { status: 400 }
+          )
+        }
+        // A card's liability account only for the account already on it: the
+        // picker never makes a card (only the ledger change does).
+        const newCardLedger = mappings.find(m => isCardLedgerAccount(m.ledger_account) && cardLedgerOf(m.uid) !== m.ledger_account)
+        if (newCardLedger) {
+          return NextResponse.json(
+            { error: `${newCardLedger.ledger_account} är ett skuldkonto för företagskort och kan inte väljas här. Välj ett konto i 1900-1999.` },
+            { status: 400 }
+          )
+        }
         // Slots held by OTHER connections' PSD2 accounts - an explicit mapping
         // onto one of those would violate the unique constraint. Manual rows
         // are not foreign: upsertFromPsd2 promotes them in place. Rows held by
