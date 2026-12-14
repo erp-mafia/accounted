@@ -61,7 +61,10 @@ const EARLY_MS = 10 * 60 * 1000
 /** The scheduled moment the run at `now` is the run of: today's, or yesterday's for a run before it. */
 export function scheduledRun(now: Date): Date {
   const { hour, minute } = EMPLOYEE_REPORTS_MAIL_AT_UTC
-  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), hour, minute)
+  // The schedule is a UTC clock time (cron), so the moment is counted in whole UTC days of the clock itself.
+  // No calendar day is read here: the day the run belongs to is asked of todayIsoStockholm, of this moment.
+  const startOfUtcDay = Math.floor(now.getTime() / MS_PER_DAY) * MS_PER_DAY
+  const today = startOfUtcDay + (hour * 60 + minute) * 60 * 1000
   return new Date(now.getTime() >= today - EARLY_MS ? today : today - MS_PER_DAY)
 }
 
