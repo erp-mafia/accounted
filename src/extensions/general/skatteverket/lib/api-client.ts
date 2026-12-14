@@ -704,6 +704,29 @@ export async function skvRequest(
   )
 }
 
+/** How one call goes out, beyond its method, path, audit and body. */
+export interface SkvRequestOptions {
+  baseUrl?: string
+  contentType?: string
+  accept?: string
+  /**
+   * How long to wait for the answer, in ms. Unset: MOMSDEKLARATION_TIMEOUT_MS
+   * for Momsdeklaration, SKV_TIMEOUT_MS for every other service. For a
+   * service with its own documented answer time (the Inkomstdeklaration 2-4
+   * API answers within 30 s in production and 45 s in test,
+   * Tjänstebeskrivning v1.04 avsnitt 3.3).
+   */
+  timeoutMs?: number
+  /**
+   * Sent as the external_client_software header, "Samma information som
+   * skickas i en User-Agent: Namn eller ID på programvara och version"
+   * (Tjänstebeskrivning Inkomstdeklaration 2-4 v1.04 avsnitt 5.6). Opt-in:
+   * only a service that lists the header gets it, since Skatteverket warns
+   * that headers outside a service's list can block the call.
+   */
+  clientSoftware?: string
+}
+
 /**
  * Make an authenticated request to the Skatteverket API and write exactly one
  * row to skatteverket_api_audit_log for it (product decision D4: every
@@ -724,7 +747,7 @@ export async function skvRequestWithAuth(
   path: string,
   audit: SkvAudit,
   body?: unknown,
-  options?: { baseUrl?: string; contentType?: string; accept?: string }
+  options?: SkvRequestOptions
 ): Promise<Response> {
   const trace: SkvCallTrace = { sent: false, status: null, correlationId: null, requestSizeBytes: null }
   let response: Response
@@ -768,7 +791,7 @@ async function sendSkvRequest(
   method: string,
   path: string,
   body: unknown,
-  options: { baseUrl?: string; contentType?: string; accept?: string } | undefined,
+  options: SkvRequestOptions | undefined,
   trace: SkvCallTrace
 ): Promise<Response> {
   if (isDisabled()) {
@@ -835,6 +858,7 @@ async function sendSkvRequest(
   // Ombudshantering lists Accept as a required header (406 otherwise); the
   // moms/skattekonto/AGI services never needed it, so it stays opt-in.
   if (options?.accept) headers['Accept'] = options.accept
+  if (options?.clientSoftware) headers['external_client_software'] = options.clientSoftware
 
   // A body goes with Content-Type application/json unless the caller names
   // another type (AGI's POST /underlag passes its XML as a string body with
@@ -852,9 +876,11 @@ async function sendSkvRequest(
 
   trace.requestSizeBytes = serializedBody === undefined ? null : Buffer.byteLength(serializedBody, 'utf8')
   trace.sent = true
-  // The Momsdeklaration base is the one a call without a base of its own
-  // goes to (getApiBaseUrl); every other service names its base.
-  const timeoutMs = effectiveBase === getApiBaseUrl() ? MOMSDEKLARATION_TIMEOUT_MS : SKV_TIMEOUT_MS
+  // A caller that names its own limit gets it. Otherwise the Momsdeklaration
+  // base is the one a call without a base of its own goes to (getApiBaseUrl);
+  // every other service names its base.
+  const timeoutMs =
+    options?.timeoutMs ?? (effectiveBase === getApiBaseUrl() ? MOMSDEKLARATION_TIMEOUT_MS : SKV_TIMEOUT_MS)
   let response = await fetch(url, {
     method,
     headers,
@@ -1190,9 +1216,14 @@ async function sendSkvRequest(
         'BEHORIGHET_SAKNAS'
       )
     }
+    // A 403 whose body names no cause the branches above know: the
+    // Inkomstdeklaration 2-4 API answers every refusal { "message":
+    // "Forbidden" } (Tjänstebeskrivning v1.04 avsnitt 5.7). The detail lets
+    // a service that knows what its own 403 means say it.
     throw new SkatteverketAuthError(
       'Åtkomst nekad av Skatteverket (403). Kontakta support om problemet kvarstår.',
-      'ACCESS_DENIED'
+      'ACCESS_DENIED',
+      'FORBIDDEN_UNEXPLAINED'
     )
   }
 
@@ -1262,10 +1293,12 @@ export class SkatteverketAuthError extends Error {
      * Narrows a code whose blast radius callers must know. APIGW_CLIENT_REFUSED:
      * the gateway refused the APIGW client itself (see
      * isApigwClientRefusalResponse), an installation-level state no connection
-     * can change. Kept off `code` on purpose: every existing consumer of
+     * can change. FORBIDDEN_UNEXPLAINED: a user-mode 403 whose body named no
+     * cause the transport knows, which a service client may word as what its
+     * own 403 means. Kept off `code` on purpose: every existing consumer of
      * ACCESS_DENIED / SYSTEM_AUTH_FAILED (error map, MCP, v1 API) stays correct.
      */
-    public readonly detail?: 'APIGW_CLIENT_REFUSED'
+    public readonly detail?: 'APIGW_CLIENT_REFUSED' | 'FORBIDDEN_UNEXPLAINED'
   ) {
     super(message)
     this.name = 'SkatteverketAuthError'
