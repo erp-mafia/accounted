@@ -92,6 +92,20 @@ export const KONTROLLERA_WARNING_ONLY = {
   ],
 }
 
+/**
+ * examples/responses/200_utkastGET.raml: GET /utkast/{redovisare}/{redovisningsperiod}.
+ * `last` says whether the draft is locked (Tjänstebeskrivning 1.6, 4.1.1:
+ * "uppgift om deklarationsutkastet är låst eller inte").
+ */
+export const RAML_UTKAST_GET = {
+  redovisningsperiod: '202109',
+  redovisare: '5020000013',
+  sparadTidpunkt: '2019-02-12T08:00:10Z',
+  last: false,
+  kontrollResultat: { status: 'OK', resultat: [] },
+  momsuppgift: { ...ZERO_MOMSUPPGIFT, momspliktigForsaljning: 1000, momspliktigaUttag: 10, momsForsaljningUtgaendeHog: 250 },
+}
+
 /** examples/responses/200_lasPUT.raml: PUT /las/{redovisare}/{redovisningsperiod}. */
 export const RAML_LAS_PUT = {
   locked: true,

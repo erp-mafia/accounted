@@ -199,9 +199,10 @@ export function listMixesCurrencies(currencies: Iterable<string | null | undefin
  * Whole-krona amount, no decimals, sv-SE grouping: `1234.56` → `1 235`. For
  * compact KPI tiles and rounded summaries.
  *
- * NOTE: not for statutory output. INK2 / NE-bilaga / SRU require *truncation*
- * (`Math.trunc`) per SFL 22:1, not rounding: use the dedicated SRU formatter
- * for those surfaces.
+ * NOTE: not for statutory output. INK2 / NE-bilaga / SRU take hela kronor
+ * (the forms: "Ange belopp i hela kronor") with the öre dropped
+ * (`Math.trunc`), not rounded: use the dedicated SRU formatter for those
+ * surfaces.
  */
 export function formatWholeKr(amount: number): string {
   return new Intl.NumberFormat('sv-SE', {

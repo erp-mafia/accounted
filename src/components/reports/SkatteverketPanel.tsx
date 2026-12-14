@@ -454,7 +454,9 @@ function SkatteverketPanelInner({
    * returns the signing link. Stage-aware failures come back with a `stage`
    * discriminator: `validation` stopped before anything was written at SKV,
    * `lock` with `draft_saved` means the draft survives in Eget utrymme and
-   * only the lock step needs a retry (available under Fler åtgärder).
+   * only the lock step needs a retry (available under Fler åtgärder), and
+   * `lock` with `locked_without_link` that the draft is locked at Skatteverket
+   * but no signing link came back.
    */
   const handleSubmit = async () => {
     if (localBlocked) {
@@ -497,6 +499,11 @@ function SkatteverketPanelInner({
             kind: 'error',
             text: getErrorMessage(result, { fallback: 'Skatteverket hittade valideringsfel i deklarationen.' }),
           })
+        } else if (result.stage === 'lock' && result.locked_without_link) {
+          // Locked at Skatteverket without a signing link: the server's
+          // sentence says where to sign, or to unlock and send again. A retry
+          // of the lock alone would meet the lock.
+          setNotice({ kind: 'error', text: getErrorMessage(result, { fallback: tSigning('locked_without_link') }) })
         } else if (result.stage === 'lock' && result.draft_saved) {
           // The server's sentence says what Skatteverket answered to the
           // lock; how to retry the lock alone is this panel's own.
@@ -629,9 +636,13 @@ function SkatteverketPanelInner({
     let ignore = false
     fetch(`/api/extensions/ext/skatteverket/declaration/signing?redovisningsperiod=${storedStatePeriod}`)
       .then((res) => (res.ok ? res.json() : null))
-      .then((json: { data?: { signeringsLank?: unknown } | null } | null) => {
+      .then((json: { data?: { signeringsLank?: unknown } | null; expired?: unknown } | null) => {
+        if (ignore) return
         const link = json?.data?.signeringsLank
-        if (!ignore && typeof link === 'string') setSigneringslank((current) => current ?? link)
+        if (typeof link === 'string') setSigneringslank((current) => current ?? link)
+        // Skatteverket deleted the locked draft unsigned after 30 days: its
+        // link leads nowhere, and the declaration is sent again from here.
+        else if (json?.expired) setNotice((current) => current ?? { kind: 'info', text: tSigning('draft_expired_notice') })
       })
       .catch(() => {
         // Best effort: without the stored state the panel shows what it did before.
@@ -639,7 +650,7 @@ function SkatteverketPanelInner({
     return () => {
       ignore = true
     }
-  }, [hasSkvCapability, storedStatePeriod])
+  }, [hasSkvCapability, storedStatePeriod, tSigning])
 
   const handleDeleteDraft = async () => {
     setActionLoading('delete')

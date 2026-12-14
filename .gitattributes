@@ -12,6 +12,10 @@ docker/crontab.* text eol=lf
 # matches what the generator writes.
 src/lib/bokslut/ixbrl/taxonomy/generated/*.json text eol=lf linguist-generated=true
 
+# The inkomstdeklaration XBRL maps, compared byte-for-byte by their unit test
+# (src/lib/reports/income-tax-xbrl/__tests__/element-map.test.ts).
+src/lib/reports/income-tax-xbrl/generated/*.json text eol=lf linguist-generated=true
+
 # The extension registry is rewritten with LF by `setup:extensions` on every
 # dev/build, and Vitest rewrites snapshots with LF. With core.autocrlf=true
 # git would expect CRLF and flag these as phantom modifications; pin LF so

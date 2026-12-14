@@ -19,6 +19,7 @@ import { TH_CLASS, TD_CLASS, HOVER_REVEAL_CLASS } from '@/components/ui/dry-tabl
 import { SalaryCalendar } from '@/components/salary/SalaryCalendar'
 import { AbsenceRequestsPanel } from '@/components/salary/AbsenceRequestsPanel'
 import { WorkedHoursReportsPanel } from '@/components/salary/WorkedHoursReportsPanel'
+import { PayInputReportsPanel } from '@/components/salary/PayInputReportsPanel'
 import { HourlyTotalHours } from '@/components/salary/HourlyTotalHours'
 import { SalaryOverridePanel } from '@/components/salary/SalaryOverridePanel'
 import { AddPayslipLineDialog } from '@/components/salary/AddPayslipLineDialog'
@@ -471,6 +472,15 @@ export default function SalaryRunEmployeeDetailPage({
         canWrite={!readOnly}
         onDecided={() => {
           setCalendarKey((key) => key + 1)
+          void load()
+        }}
+      />
+      {/* Tillägg this employee reported: approving writes the pay input the
+          run reads (Löneunderlag), so the payslip loads again. */}
+      <PayInputReportsPanel
+        employeeId={employee.id}
+        canWrite={!readOnly}
+        onDecided={() => {
           void load()
         }}
       />

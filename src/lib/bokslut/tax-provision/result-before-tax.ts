@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { isAretsResultatAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
 import { roundOre } from '@/lib/money'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
+import type { TrialBalanceRow } from '@/types'
 import { isIncomeTaxAccount } from './income-tax-accounts'
 
 /** BAS classes 3-8, read as INK2 and result_closing_entry_ids read them. */
@@ -15,6 +16,8 @@ export interface YearResult {
   beforeDispositions: number
   /** Resultat före skatt: the same with the booked dispositions in it. */
   beforeTax: number
+  /** The 'exclude-final' trial balance it was read from (the INK2S 4.7 share sales read it too). */
+  rows?: readonly TrialBalanceRow[]
 }
 
 /**
@@ -53,5 +56,6 @@ export async function readYearResult(
   return {
     beforeDispositions: roundOre(beforeDispositions),
     beforeTax: roundOre(beforeDispositions + dispositions),
+    rows,
   }
 }

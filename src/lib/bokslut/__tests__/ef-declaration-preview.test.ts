@@ -177,6 +177,20 @@ describe('computeEfDeclarationPreview: base is NE R11', () => {
   })
 })
 
+describe('computeEfDeclarationPreview: R42 under 1 000 kr', () => {
+  // One sale of 900 kr, no periodiseringsfond: R42 = 900. No egenavgifter are
+  // taken under 1 000 kr (socialavgiftslagen 3 kap. 14 §), and Skatteverket's
+  // NE instruction for R42: "Du behöver inte göra något schablonavdrag i ruta 43".
+  it('makes no schablonavdrag in R43 and carries all of R42 to R47', async () => {
+    useRows(() => [row('3001', 'credit', 900)])
+    const { supabase } = makeSupabase('enskild_firma')
+
+    const preview = await computeEfDeclarationPreview(supabase, 'co-1', 'fp-1', { pfondDesiredAmount: 0 })
+
+    expect(preview.rutor).toMatchObject({ R42: 900, R43: 0, R47: 900, R48: 0 })
+  })
+})
+
 describe('computeEfDeclarationPreview: the egenavgift category from the birth year (Skatteverket, inkomstår 2025 and 2026)', () => {
   // NE R11 = 120 000 (one sale), no periodiseringsfond: R42 = 120 000. The
   // numbers are fictitious (check digits 0000).

@@ -145,3 +145,57 @@ describe('inkomstdeklaration_ideell_forening while a befrielse from särskild up
     expect(config.generateDates(2028, omlaggning('2027-03-31')).map((d) => d.period)).toEqual(['2026/2027'])
   })
 })
+
+describe("the förening's answer whether it files an inkomstdeklaration", () => {
+  // SFL 30 kap. 4 § 2-4: an ideell förening files only as its income says.
+  // Without the duty an allmännyttig förening still files the särskild
+  // uppgift "senast den sista dagen för inkomstdeklaration enligt 32 kap.
+  // 2 §" (33 kap. 3 och 10 §§), on the INK3 form's first page.
+  const ink3Configs = (over: Partial<CompanySettingsForDeadlines>) =>
+    getApplicableDeadlineConfigs(settings(over)).filter((c) => c.type === 'inkomstdeklaration_ideell_forening')
+  const titled = (over: Partial<CompanySettingsForDeadlines>, year: number) =>
+    ink3Configs(over).flatMap((c) =>
+      c.generateDates(year, settings(over)).map((d) => ({
+        title: c.titleTemplate.replace('{periodLabel}', d.periodLabel),
+        due: formatDateISO(adjustDeadlineToNextBankingDay(new Date(d.year, d.month, d.day))),
+      })),
+    )
+
+  it('gives exactly one INK3 row whatever the answer', () => {
+    for (const answer of [null, true, false, undefined]) {
+      expect(ink3Configs({ income_return_required: answer }), String(answer)).toHaveLength(1)
+    }
+  })
+
+  it('names the row Inkomstdeklaration 3 while the förening files or has not answered', () => {
+    for (const answer of [null, true, undefined]) {
+      expect(titled({ income_return_required: answer }, 2027), String(answer)).toEqual([
+        { title: 'Inkomstdeklaration 3 2026', due: '2027-08-02' },
+      ])
+    }
+  })
+
+  it('makes it the särskild uppgift of an allmännyttig förening, on the same day, after a no', () => {
+    expect(titled({ income_return_required: false }, 2027)).toEqual([
+      { title: 'Särskild uppgift 2026 (allmännyttig förening)', due: '2027-08-02' },
+    ])
+    const [row] = ink3Configs({ income_return_required: false })
+    expect(row.priority).toBe('critical')
+    expect(row.linkedReportType).toBe('ink3-declaration')
+  })
+
+  it('lets a befrielse remove the särskild uppgift, but not an inkomstdeklaration the förening files', () => {
+    expect(titled({ income_return_required: false, ink3_exempt_through: '2030-12-31' }, 2027)).toEqual([])
+    expect(titled({ income_return_required: null, ink3_exempt_through: '2030-12-31' }, 2027)).toEqual([])
+    // SFL 33 kap. 4 §: "undantag från skyldigheten att lämna särskilda uppgifter enligt 3 §".
+    expect(titled({ income_return_required: true, ink3_exempt_through: '2030-12-31' }, 2027)).toEqual([
+      { title: 'Inkomstdeklaration 3 2026', due: '2027-08-02' },
+    ])
+  })
+
+  it('reads no answer for another form', () => {
+    for (const form of ['aktiebolag', 'enskild_firma', 'ekonomisk_forening'] as const) {
+      expect(ink3Configs({ entity_type: form, income_return_required: false }), form).toEqual([])
+    }
+  })
+})

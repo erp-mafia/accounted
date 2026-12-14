@@ -119,6 +119,18 @@ describe('PATCH /api/reports/ink2/inputs', () => {
     expect(body.error.code).toBe(code)
   })
 
+  it('passes answers per share sale on, by verifikat id (INK2S 4.7)', async () => {
+    const answers = { share_sales: { 'aa000000-0000-4000-8000-000000000001': 'kapitalplacering', 'bb000000-0000-4000-8000-000000000002': null } }
+    expect((await patch(answers)).status).toBe(200)
+    expect(service.patchInk2DeclarationInputs).toHaveBeenCalledWith(expect.anything(), PERIOD_ID, answers)
+  })
+
+  it('400s an answer that is not one of the five before saving anything', async () => {
+    const res = await patch({ share_sales: { 'aa000000-0000-4000-8000-000000000001': 'lager' } })
+    expect(res.status).toBe(400)
+    expect(service.patchInk2DeclarationInputs).not.toHaveBeenCalled()
+  })
+
   it('passes a cleared code on as null', async () => {
     const clearing = { field_values: { '8040': true, '8041': null } }
     expect((await patch(clearing)).status).toBe(200)

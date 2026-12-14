@@ -251,3 +251,30 @@ describe('the kvittens mail', () => {
     expect(mail.text).not.toContain('Inlämnad:')
   })
 })
+
+// An INK2 or INK3 Skatteverket lists as "Deklaration inlämnad" (the
+// Inkomstdeklaration 2-4 status): no kvittensnummer, a day without a time,
+// and no kvittens to say is kept.
+describe('sendKvittensNotification: an income tax return', () => {
+  it('names the inkomstdeklaration and the day Skatteverket received it', async () => {
+    const { supabase } = makeSupabase()
+
+    const result = await sendKvittensNotification(supabase, {
+      companyId: 'company-1',
+      userId: 'user-1',
+      kind: 'income_tax',
+      period: 'räkenskapsåret 2025',
+      kvittensnummer: null,
+      filedAt: '2026-05-04',
+      referenceId: 'income_tax_company-1_2025-12-31',
+    })
+
+    expect(result).toEqual({ sent: true })
+    const mail = mockSendEmail.mock.calls[0][0] as { subject: string; text: string; html: string }
+    expect(mail.subject).toBe('Inkomstdeklarationen för räkenskapsåret 2025 är inlämnad')
+    expect(mail.text).toContain('Din inkomstdeklaration för räkenskapsåret 2025 har signerats och lämnats in hos Skatteverket.')
+    expect(mail.text).toContain('Inlämnad: 4 maj 2026')
+    expect(mail.text).not.toContain('Kvittens')
+    expect(mail.text).toContain('Ingen åtgärd behövs.')
+  })
+})

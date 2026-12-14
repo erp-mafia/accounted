@@ -31,7 +31,13 @@ vi.mock('../lib/oauth', () => ({
 // itself, so the writer is stubbed (transport-audit.test.ts covers the rows).
 vi.mock('../lib/audit', () => ({ writeSkatteverketAudit: vi.fn() }))
 
-import { skvRequest, skvRequestWithAuth, SkatteverketAuthError, isApigwClientRefusal } from '../lib/api-client'
+import {
+  isApigwClientRefusal,
+  MOMSDEKLARATION_TIMEOUT_MS,
+  SkatteverketAuthError,
+  skvRequest,
+  skvRequestWithAuth,
+} from '../lib/api-client'
 import { __resetSystemTokenCacheForTests } from '../lib/system-auth/token-provider'
 import { getOmbudRoleDescriptions, listOmbudGrants } from '../lib/ombud-client'
 
@@ -293,6 +299,27 @@ describe('skvRequest: error mapping', () => {
     }
   })
 
+  // The Inkomstdeklaration 2-4 API answers every refusal { "message":
+  // "Forbidden" } (Tjänstebeskrivning v1.04 avsnitt 5.7): the detail lets its
+  // client say what its own 403 means. A 403 whose body names a cause keeps
+  // no such detail.
+  it('marks a 403 that names no cause FORBIDDEN_UNEXPLAINED, and only that one', async () => {
+    mockFetchStatus(403, '{ "message": "Forbidden" }')
+    const unexplained = await skvRequest(fakeSupabase, 'user-1', 'comp-1', 'GET', '/x', AUDIT).catch((e: unknown) => e)
+    expect((unexplained as SkatteverketAuthError).detail).toBe('FORBIDDEN_UNEXPLAINED')
+    expect(isApigwClientRefusal(unexplained)).toBe(false)
+
+    mockFetchStatus(403, '{"error":"invalid_scope"}')
+    const scope = await skvRequest(fakeSupabase, 'user-1', 'comp-1', 'GET', '/x', AUDIT).catch((e: unknown) => e)
+    expect((scope as SkatteverketAuthError).code).toBe('MISSING_SCOPE')
+    expect((scope as SkatteverketAuthError).detail).toBeUndefined()
+
+    mockFetchStatus(403, '{"error":"The required scopes are not authorized"}')
+    const gateway = await skvRequest(fakeSupabase, 'user-1', 'comp-1', 'GET', '/x', AUDIT).catch((e: unknown) => e)
+    expect((gateway as SkatteverketAuthError).code).toBe('ACCESS_DENIED')
+    expect((gateway as SkatteverketAuthError).detail).toBeUndefined()
+  })
+
   it('maps 429 → RATE_LIMITED (new behavior)', async () => {
     mockFetchStatus(429)
     try {
@@ -551,6 +578,39 @@ describe('skvRequestWithAuth: system mode', () => {
       await skvRequestWithAuth({ mode: 'system' }, 'GET', '/x', SYSTEM_AUDIT)
       expect(headersOfLastCall()).not.toHaveProperty('Content-Type')
       expect(headersOfLastCall()).not.toHaveProperty('Accept')
+    })
+  })
+
+  // external_client_software is listed for the Inkomstdeklaration 2-4 API's
+  // lämna operation only (Tjänstebeskrivning v1.04 avsnitt 5.6).
+  describe('external_client_software', () => {
+    const headersOfLastCall = () =>
+      ((global.fetch as ReturnType<typeof vi.fn>).mock.calls.at(-1)![1] as RequestInit).headers as Record<string, string>
+
+    it('goes out only when the caller names it', async () => {
+      mockFetchStatus(200, '{}')
+      await skvRequestWithAuth({ mode: 'system' }, 'POST', '/x', SYSTEM_AUDIT, {}, { clientSoftware: 'Accounted/abc123' })
+      expect(headersOfLastCall()).toMatchObject({ external_client_software: 'Accounted/abc123' })
+
+      mockFetchStatus(200, '{}')
+      await skvRequestWithAuth({ mode: 'system' }, 'POST', '/x', SYSTEM_AUDIT, {})
+      expect(headersOfLastCall()).not.toHaveProperty('external_client_software')
+    })
+  })
+
+  describe('time limit', () => {
+    it("waits the service's own time unless the caller names one, which wins", async () => {
+      const timeout = vi.spyOn(AbortSignal, 'timeout')
+      mockFetchStatus(200, '{}')
+      await skvRequestWithAuth({ mode: 'system' }, 'GET', '/x', SYSTEM_AUDIT, undefined, { baseUrl: 'https://api.test.example/other' })
+      expect(timeout).toHaveBeenLastCalledWith(15_000)
+
+      mockFetchStatus(200, '{}')
+      await skvRequestWithAuth({ mode: 'system' }, 'GET', '/x', SYSTEM_AUDIT, undefined, {
+        baseUrl: 'https://api.test.example/other',
+        timeoutMs: 50_000,
+      })
+      expect(timeout).toHaveBeenLastCalledWith(50_000)
     })
   })
 })
@@ -887,5 +947,51 @@ describe('skvRequest: rate limit under concurrency', () => {
     expect(sentAt).toHaveLength(4)
     const gaps = sentAt.slice(1).map((t, i) => t - sentAt[i])
     for (const gap of gaps) expect(gap).toBeGreaterThanOrEqual(250)
+  })
+})
+
+// Tjänstebeskrivning Momsdeklaration 1.6, 3.4: "Maximal svarstid
+// (timeoutvärden) ... Tid från anrop till svar 30 sekunder". Cut off at 15 s,
+// a draft saved or locked between 15 and 30 s was reported as failed, and the
+// next try met "Utkastet är låst" (409).
+describe('skvRequest: how long a call waits for its answer', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    // Past any send slot an earlier test reserved (the 4 calls a second limit).
+    vi.setSystemTime(Date.now() + 10 * 60_000)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** Runs a call to its end, moving the clock past the limiter's wait. */
+  async function settle<T>(call: Promise<T>): Promise<T> {
+    await vi.advanceTimersByTimeAsync(1_000)
+    return call
+  }
+
+  it('waits 35 s for API Momsdeklaration: its 30 s maximum response time and the way back', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    mockFetchStatus(200, '{}')
+
+    await settle(skvRequest(fakeSupabase, 'user-1', 'comp-1', 'PUT', '/las/165560000000/202606', AUDIT))
+
+    expect(MOMSDEKLARATION_TIMEOUT_MS).toBe(35_000)
+    expect(timeout).toHaveBeenCalledTimes(1)
+    expect(timeout).toHaveBeenLastCalledWith(35_000)
+  })
+
+  it("keeps 15 s for Skatteverket's other services, which name their own base", async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    mockFetchStatus(200, '{}')
+
+    await settle(
+      skvRequest(fakeSupabase, 'user-1', 'comp-1', 'GET', '/saldo', AUDIT, undefined, {
+        baseUrl: 'https://api.test.example/skattekonto',
+      }),
+    )
+
+    expect(timeout).toHaveBeenCalledTimes(1)
+    expect(timeout).toHaveBeenLastCalledWith(15_000)
   })
 })

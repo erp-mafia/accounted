@@ -24,7 +24,7 @@ const ROLE_REFUSAL = 'Otillräcklig behörighet för att lämna uppgifter till S
 /** Read-only POSTs: they validate against Skatteverket but file nothing. */
 const EXEMPT = new Set(['POST /declaration/validate'])
 
-const SKV_WRITE_PREFIXES = ['/declaration/', '/agi/', '/system-connection']
+const SKV_WRITE_PREFIXES = ['/declaration/', '/agi/', '/system-connection', '/income-tax/']
 
 const gatedRoutes = (skatteverketExtension.apiRoutes ?? []).filter(
   (r) =>
@@ -79,6 +79,10 @@ const fetchSpy = vi.fn(async () => new Response('{}', { status: 500 }))
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // The income tax routes answer 404 until the Inkomstdeklaration 2-4 API is
+  // configured; with it, they reach the role gate like the others.
+  vi.stubEnv('SKATTEVERKET_ENABLED', 'true')
+  vi.stubEnv('SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL', 'https://api.test.skatteverket.se/foretag/inkomstdeklaration/v1')
   vi.stubGlobal('fetch', fetchSpy)
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -86,6 +90,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
 })
 
 describe('skatteverket write-role gate', () => {
@@ -99,6 +104,7 @@ describe('skatteverket write-role gate', () => {
       'POST /agi/send-for-signing',
       'POST /agi/granskningsunderlag',
       'POST /agi/lasUpp',
+      'POST /income-tax/upload',
     ]) {
       expect(keys).toContain(key)
     }

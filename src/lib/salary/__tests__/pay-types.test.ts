@@ -33,6 +33,7 @@ const STORED: SalaryPayTypeRow = {
   account_number: '7212',
   default_unit_price: 38.5,
   is_active: true,
+  employee_reportable: false,
   created_at: '2026-12-09T08:00:00Z',
   updated_at: '2026-12-09T08:00:00Z',
 }
@@ -144,6 +145,62 @@ describe('createSalaryPayType', () => {
     expect(outcome.ok).toBe(true)
     expect(mock.findCall('chart_of_accounts', 'select')).toBeUndefined()
     expect(mock.findCall('salary_pay_types', 'insert')?.[0]).toMatchObject({ account_number: null, default_unit_price: null })
+  })
+})
+
+describe('a pay type employees may report', () => {
+  const RESTID: SalaryPayTypeRow = { ...STORED, code: 'RESTID', name: 'Restid', item_type: 'other', account_number: null, default_unit_price: 150 }
+
+  it('is created on the line type Övrigt with a price', async () => {
+    const { mock, ctx } = ctxWith({ salary_pay_types: [{ data: null }, { data: { ...RESTID, employee_reportable: true } }] })
+    const outcome = await createSalaryPayType(ctx, { code: 'RESTID', name: 'Restid', item_type: 'other', default_unit_price: 150, employee_reportable: true })
+    expect(outcome.ok).toBe(true)
+    expect(mock.findCall('salary_pay_types', 'insert')?.[0]).toMatchObject({ employee_reportable: true, item_type: 'other' })
+  })
+
+  it('is closed to employees unless asked', async () => {
+    const { mock, ctx } = ctxWith({ salary_pay_types: [{ data: null }, { data: RESTID }] })
+    await createSalaryPayType(ctx, { code: 'RESTID', name: 'Restid', item_type: 'other', default_unit_price: 150 })
+    expect(mock.findCall('salary_pay_types', 'insert')?.[0]).toMatchObject({ employee_reportable: false })
+  })
+
+  it('refuses another line type (milersättning goes in the körjournal) and a missing or zero price, writing nothing', async () => {
+    for (const [input, field] of [
+      [{ item_type: 'mileage_taxfree' as const, default_unit_price: 25 }, 'employee_reportable'],
+      [{ item_type: 'overtime_50' as const, default_unit_price: 300 }, 'employee_reportable'],
+      [{ item_type: 'other' as const }, 'default_unit_price'],
+      [{ item_type: 'other' as const, default_unit_price: 0 }, 'default_unit_price'],
+    ] as const) {
+      const { mock, ctx } = ctxWith({ salary_pay_types: { data: null } })
+      const outcome = await createSalaryPayType(ctx, { code: 'X', name: 'X', employee_reportable: true, ...input })
+      expect(outcome).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { field } })
+      expect(mock.findCall('salary_pay_types', 'insert')).toBeUndefined()
+    }
+  })
+
+  it('opens a stored pay type of the line type Övrigt with a price', async () => {
+    const { mock, ctx } = ctxWith({
+      salary_pay_types: [{ data: RESTID }, { data: { ...RESTID, employee_reportable: true } }],
+    })
+    const outcome = await updateSalaryPayType(ctx, PAY_TYPE_ID, { employee_reportable: true })
+    expect(outcome.ok).toBe(true)
+    expect(mock.findCall('salary_pay_types', 'update')?.[0]).toEqual({ employee_reportable: true })
+  })
+
+  it('refuses opening an OB pay type, or clearing the price of an open one', async () => {
+    const ob = ctxWith({ salary_pay_types: { data: STORED } })
+    expect(await updateSalaryPayType(ob.ctx, PAY_TYPE_ID, { employee_reportable: true })).toMatchObject({
+      ok: false,
+      details: { field: 'employee_reportable' },
+    })
+    expect(ob.mock.findCall('salary_pay_types', 'update')).toBeUndefined()
+
+    const open = ctxWith({ salary_pay_types: { data: { ...RESTID, employee_reportable: true } } })
+    expect(await updateSalaryPayType(open.ctx, PAY_TYPE_ID, { default_unit_price: null })).toMatchObject({
+      ok: false,
+      details: { field: 'default_unit_price' },
+    })
+    expect(open.mock.findCall('salary_pay_types', 'update')).toBeUndefined()
   })
 })
 

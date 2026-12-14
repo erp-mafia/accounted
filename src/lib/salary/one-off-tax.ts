@@ -13,8 +13,8 @@
  * path splits the income into a regular part and one-off parts.
  *
  * Amounts with the same percentage are grouped before the öre are dropped
- * (SFL 22 kap. 1 §), so splitting one bonus over two rows cannot change the
- * withholding by a krona.
+ * (SFF 2011:1261 22 kap. 1 §), so splitting one bonus over two rows cannot
+ * change the withholding by a krona.
  */
 
 /** Wage types an operator may mark for engångsskatt. Mirrors the salary_line_items CHECK. */
@@ -136,7 +136,7 @@ export function splitTaxableIncome(taxableIncome: number, oneOffByRate: Map<numb
 }
 
 /**
- * Tax on one rate group. `truncate` drops the öre (SFL 22 kap. 1 §);
+ * Tax on one rate group. `truncate` drops the öre (SFF 2011:1261 22 kap. 1 §);
  * `nearest` rounds to the closest krona (compatibility convention).
  */
 export function oneOffTaxForGroup(basis: number, percent: number, rounding: 'truncate' | 'nearest'): number {

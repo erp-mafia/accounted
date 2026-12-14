@@ -87,7 +87,7 @@ vi.mock('@/lib/company/org-number', async (importOriginal) => ({
   companyRedovisare: vi.fn().mockResolvedValue('165560000000'),
 }))
 
-import { GET } from '../route'
+import { GET, maxDuration } from '../route'
 import { createClient } from '@supabase/supabase-js'
 import { verifyCronSecret } from '@/lib/auth/cron'
 import { skvRequestWithAuth, SkatteverketAuthError } from '@/extensions/general/skatteverket/lib/api-client'
@@ -308,7 +308,8 @@ describe('VAT kvittenser cron', () => {
 
   it("reads Skatteverket's own example answer: its kvittensnummer, and its time without a zone as Swedish time", async () => {
     // RAML 200_inlamnatGET: "2025-05-08T11:06:25.721357", filed after a lock
-    // taken the day before.
+    // taken the day before; the run comes that afternoon.
+    vi.setSystemTime(new Date('2025-05-08T12:30:00Z'))
     const client = stubHappyTables({ ...LOCKED_STATE, lockedAt: '2025-05-07T10:00:00.000Z', kvittenserAtLock: undefined })
     mockCreateClient.mockReturnValueOnce(client)
     mockSkvRequest.mockResolvedValueOnce(onFile(...RAML_INLAMNAT_GET))
@@ -776,7 +777,12 @@ describe('VAT kvittenser cron', () => {
     expect(warnRecorder).toHaveBeenCalledWith('Failed to record the grant refusal', expect.objectContaining({ companyId: 'comp-1' }))
   })
 
-  it('starts no row after 30 s, so the slowest one (refresh 10 s, second look 1 s, call 15 s, writes, mail) ends inside the 60 s limit', async () => {
+  // Skatteverket's maximum response time is 30 s (Tjänstebeskrivning
+  // Momsdeklaration 1.6, 3.4), and a call waits 35 s for it
+  // (MOMSDEKLARATION_TIMEOUT_MS, api-client.test.ts). A lock past the 30 days
+  // makes two calls, /utkast and /inlamnat.
+  it('starts no row after 60 s, so the slowest one (refresh 10 s, second look 1 s, two calls of 35 s, writes, mail) ends inside the 180 s limit', async () => {
+    expect(maxDuration).toBe(180)
     // The first read takes `ms` of the run's clock.
     const slowRead = (ms: number) => async () => {
       vi.setSystemTime(Date.now() + ms)
@@ -784,13 +790,129 @@ describe('VAT kvittenser cron', () => {
     }
 
     mockCreateClient.mockReturnValueOnce(stubTwoCompanyTables())
-    mockSkvRequest.mockImplementationOnce(slowRead(29_999)).mockImplementationOnce(slowRead(0))
+    mockSkvRequest.mockImplementationOnce(slowRead(59_999)).mockImplementationOnce(slowRead(0))
     expect((await (await GET(makeRequest())).json()).processed).toBe(2)
 
     mockCreateClient.mockReturnValueOnce(stubTwoCompanyTables())
-    mockSkvRequest.mockImplementationOnce(slowRead(30_001))
+    mockSkvRequest.mockImplementationOnce(slowRead(60_001))
     expect((await (await GET(makeRequest())).json()).processed).toBe(1)
     expect(mockSkvRequest).toHaveBeenCalledTimes(3)
+  })
+
+  // Tjänstebeskrivning 1.6, 2.2: a draft is "tas bort efter 30 dagar från den
+  // tidpunkt då det lästes in om ingen under den tiden arbetat med
+  // deklarationsutkastet eller skrivit under det".
+  describe('a lock older than the 30 days Skatteverket keeps a draft', () => {
+    // Locked 37 days before the run (2026-07-01T08:30Z), never signed.
+    const OLD_LOCK = { ...LOCKED_STATE, lockedAt: '2026-05-25T07:00:00.000Z', updatedAt: '2026-05-25T07:00:01.000Z' }
+    const gone = { ok: false, status: 404, text: async () => '{"kod":404,"meddelandeTillAnvandare":"Utkast saknas"}' } as any
+    const nothingFiled = { ok: false, status: 404 } as any
+
+    it("is retired once Skatteverket answers GET /utkast with 404 and nothing is filed: no link, no more polling, no mail", async () => {
+      const client = stubHappyTables(OLD_LOCK)
+      mockCreateClient.mockReturnValueOnce(client)
+      mockSkvRequest.mockResolvedValueOnce(gone).mockResolvedValueOnce(nothingFiled)
+
+      const body = await (await GET(makeRequest())).json()
+
+      expect(body).toMatchObject({ processed: 1, signed: 0, stillPending: 0, draftsDeleted: 1 })
+      expect(body.results[0]).toMatchObject({ companyId: 'comp-1', period: '202606', status: 'draft_deleted' })
+      expect(mockSkvRequest).toHaveBeenNthCalledWith(
+        1,
+        expect.anything(),
+        'GET',
+        '/utkast/165560000000/202606',
+        expect.objectContaining({ endpoint: 'declaration/draft/read', okStatuses: [404] }),
+      )
+      expect(mockSkvRequest).toHaveBeenNthCalledWith(2, expect.anything(), 'GET', '/inlamnat/165560000000/202606', expect.anything())
+      const written = JSON.parse(updateChain(client).update.mock.calls[0][0].value)
+      expect(written).toMatchObject({
+        status: 'draft_expired',
+        redovisningsperiod: '202606',
+        lockedAt: '2026-05-25T07:00:00.000Z',
+        expiredAt: '2026-07-01T08:30:00.000Z',
+      })
+      expect(written).not.toHaveProperty('signeringsLank')
+      // Written over the row as the run read it, like the signed flip.
+      expect(updateChain(client).is).toHaveBeenCalledWith('updated_at', null)
+      expect(mockRecordVatFilingConfirmed).not.toHaveBeenCalled()
+      expect(mockSendKvittensNotification).not.toHaveBeenCalled()
+    })
+
+    it('stays waiting while Skatteverket still has the draft (someone worked on it)', async () => {
+      const client = stubHappyTables(OLD_LOCK)
+      mockCreateClient.mockReturnValueOnce(client)
+      mockSkvRequest
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ last: true }) } as any)
+        .mockResolvedValueOnce(nothingFiled)
+
+      const body = await (await GET(makeRequest())).json()
+
+      expect(body.results[0]).toMatchObject({ status: 'still_pending' })
+      expect(updateChain(client)).toBeUndefined()
+    })
+
+    // "I samband med att ett deklarationsutkast skrivs under digitalt tas det
+    // bort från Eget utrymme" (2.2): a signed draft answers 404 too.
+    it('is signed, not retired, when the 404 is a signature: the filing after the lock is on file', async () => {
+      mockCreateClient.mockReturnValueOnce(stubHappyTables(OLD_LOCK))
+      mockSkvRequest.mockResolvedValueOnce(gone).mockResolvedValueOnce(onFile(filing('KV-OLD', '2026-06-20T10:00:00Z')))
+
+      const body = await (await GET(makeRequest())).json()
+
+      expect(body.results[0]).toMatchObject({ status: 'signed' })
+      expect(body.draftsDeleted).toBe(0)
+      expect(mockSendKvittensNotification).toHaveBeenCalledTimes(1)
+    })
+
+    it('a correction past the 30 days, with only the earlier filing on file, is asked about too', async () => {
+      const correction = { ...OLD_LOCK, kvittenserAtLock: ['KV-FIRST'] }
+      mockCreateClient.mockReturnValueOnce(stubHappyTables(correction))
+      mockSkvRequest.mockResolvedValueOnce(gone).mockResolvedValueOnce(onFile(filing('KV-FIRST', '2026-05-10T10:00:00Z')))
+
+      const body = await (await GET(makeRequest())).json()
+
+      expect(body.results[0]).toMatchObject({ status: 'draft_deleted' })
+    })
+
+    it('a lock younger than 30 days is not asked about', async () => {
+      mockCreateClient.mockReturnValueOnce(stubHappyTables())
+      mockSkvRequest.mockResolvedValueOnce(nothingFiled)
+
+      const body = await (await GET(makeRequest())).json()
+
+      expect(body.results[0]).toMatchObject({ status: 'still_pending' })
+      expect(mockSkvRequest).toHaveBeenCalledTimes(1)
+    })
+
+    it('a refused draft read is counted, and the lock is kept for the next run', async () => {
+      const client = stubHappyTables(OLD_LOCK)
+      mockCreateClient.mockReturnValueOnce(client)
+      mockSkvRequest.mockResolvedValueOnce({ ok: false, status: 503, text: async () => '' } as any)
+
+      const body = await (await GET(makeRequest())).json()
+
+      expect(body.results[0]).toMatchObject({ status: 'error', error: 'utkast 503' })
+      expect(mockSkvRequest).toHaveBeenCalledTimes(1)
+      expect(updateChain(client)).toBeUndefined()
+    })
+
+    it('a row someone wrote since the run read it is left to them', async () => {
+      const client = makeSupabaseStub({
+        extension_data: {
+          data: [{ company_id: 'comp-1', key: 'submission_202606', value: JSON.stringify(OLD_LOCK) }],
+          updated: [],
+        },
+        skatteverket_tokens: { data: [{ user_id: 'user-1', status: 'active' }] },
+      })
+      mockCreateClient.mockReturnValueOnce(client)
+      mockSkvRequest.mockResolvedValueOnce(gone).mockResolvedValueOnce(nothingFiled)
+
+      const body = await (await GET(makeRequest())).json()
+
+      expect(body.results[0]).toMatchObject({ status: 'state_changed' })
+      expect(body.draftsDeleted).toBe(0)
+    })
   })
 
   it('a throwing markNeedsReconsent does not abort the remaining companies', async () => {

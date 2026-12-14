@@ -41,6 +41,18 @@ export const SpendBookManyBodySchema = z.object({
   expected_raw_sha256: z.record(z.string().uuid(), z.string().regex(/^[0-9a-f]{64}$/)).optional(),
 })
 
+export const SpendLinkVoucherBodySchema = z.object({
+  journal_entry_id: z.string().uuid(),
+  expected_raw_sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  // The verifikat the expense was linked to when the person looked: a reversed one, or none.
+  expected_current_entry_id: z.string().uuid().nullable().optional(),
+  confirm_amount_difference: z.boolean().optional(),
+})
+
+export const SpendVoucherCandidatesQuerySchema = z.object({
+  voucher: z.string().trim().max(40).optional(),
+})
+
 export const SpendFetchBodySchema = z.object({
   connection_id: z.string().uuid().optional(),
 })

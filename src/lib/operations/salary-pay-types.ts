@@ -34,6 +34,9 @@ const PayTypeFields = z.object({
     .describe('BAS account a line of the pay type books on, as a string; null = the line type\'s default.'),
   default_unit_price: z.number().nullable().describe('SEK per unit filled in on a line that gives none.'),
   is_active: z.boolean(),
+  employee_reportable: z
+    .boolean()
+    .describe('Employees may report quantities of it through their own login, for the employer to approve.'),
 })
 
 const PayType = PayTypeFields.extend({
@@ -50,6 +53,7 @@ function toPayTypeFields(row: SalaryPayTypeRow | SalaryPayTypePreview): z.infer<
     account_number: row.account_number,
     default_unit_price: row.default_unit_price,
     is_active: row.is_active,
+    employee_reportable: row.employee_reportable,
   }
 }
 
@@ -65,6 +69,7 @@ const PAY_TYPE_EXAMPLE = {
   account_number: null,
   default_unit_price: 38.5,
   is_active: true,
+  employee_reportable: false,
   created_at: '2026-12-09T08:00:00Z',
   updated_at: '2026-12-09T08:00:00Z',
 }
@@ -75,6 +80,8 @@ const LINE_TYPE_PITFALL =
   'What a line does to the pay (tax, avgifter, the AGI field, semestergrundande) follows item_type, never the pay type: a pay type has no flags of its own.'
 const CALCULATED_TYPE_PITFALL =
   'A pay type built on a type the calculation derives (sick_*, vab, parental_leave, overtime_50, overtime_100, ob_*) is refused on an ordinary run\'s lines (SALARY_LINE_CALCULATED), as that type is.'
+const REPORTABLE_PITFALL =
+  'employee_reportable true needs item_type other and a default_unit_price above 0 (VALIDATION_ERROR otherwise): an employee reports a quantity, priced at the pay type\'s price.'
 const SNAPSHOT_PITFALL =
   'A payslip line copies the pay type\'s type, name, account and price when it is added: a later change reaches only lines added afterwards, never a booked run.'
 
@@ -141,6 +148,7 @@ export const salaryPayTypesCreate = defineOperation({
       SNAPSHOT_PITFALL,
       'A code that exists already, in any case, answers 409 PAY_TYPE_CODE_TAKEN with details.pay_type_id.',
       'An account that is not active in the chart, or one in 2710-2739, answers VALIDATION_ERROR on account_number.',
+      REPORTABLE_PITFALL,
     ],
     example: {
       request: { code: 'OB1', name: 'OB kväll', item_type: 'ob_weekday_evening', default_unit_price: 38.5 },
@@ -192,6 +200,7 @@ export const salaryPayTypesUpdate = defineOperation({
       SNAPSHOT_PITFALL,
       'Changing item_type once a payslip line uses the pay type answers 409 PAY_TYPE_IN_USE.',
       'A switched-off pay type cannot be named on a new line (PAY_TYPE_INACTIVE); lines that already name it keep it.',
+      REPORTABLE_PITFALL,
     ],
     example: {
       request: { pay_type_id: '7d2e…', name: 'OB kväll (Handels)' },

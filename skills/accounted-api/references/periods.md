@@ -1789,6 +1789,83 @@ Example response `200`:
 
 ---
 
+### `GET /api/v1/companies/{companyId}/deadlines/fyllnadsinbetalning`
+
+**Estimate the fyllnadsinbetalning for a räkenskapsår that has ended: the year's tax from the books against the debiterad F-skatt.**
+`scope:reports:read · risk:low · idempotent`
+
+For an aktiebolag or ekonomisk förening: bolagsskatt on the INK2 överskott plus särskild löneskatt on its underlag, less the year's debiterad F-skatt, and what to pay in so no kostnadsränta runs: the part over 30 000 kr by the 12th of the second month after the year, the rest by the 3rd of the fifth (SFL 65 kap. 4 § andra stycket). Without fiscal_period_id, the latest räkenskapsår that has ended whose later day is still ahead. estimate is null for a form that files no INK2, and when there is no such year. The figures the deadlines page shows.
+
+**Use when:** Asked whether, how much and by when to pay in extra to the skattekonto after a year has ended, to avoid kostnadsränta on the kvarskatt.
+**Do not use for:** A running year: no projection of the rest of a year is made (409). The tax itself as declared (the INK2), or what Skatteverket has decided (the skattekonto).
+
+**Pitfalls:**
+- preliminary true: the books as they stand before the year is closed; the figures move with every booking.
+- remaining negative: more F-skatt was debited than the estimated tax; nothing to pay in.
+- debited_f_skatt null: neither the skattekonto nor the settings say what was debited, so remaining is null.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `fiscal_period_id` | query | `string` | no | The räkenskapsår, one that has ended. Left out: the latest ended one whose later day is still ahead. |
+
+Response `200`:
+```ts
+{
+  data: {
+    estimate: { fiscal_year: { fiscal_period_id: string, name: string, start: string, end: string }, preliminary: boolean, bolagsskatt: number, sarskild_loneskatt: number | null, estimated_tax: number, debited_f_skatt: { amount: number, source: "skattekonto" | "stated" } | null, remaining: number | null, over_30000: { amount: number, due_date: string }, up_to_30000: { amount: number, due_date: string } } | null
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "estimate": {
+      "fiscal_year": {
+        "fiscal_period_id": "22222222-2222-4222-8222-222222222222",
+        "name": "Räkenskapsår 2026",
+        "start": "2026-01-01",
+        "end": "2026-12-31"
+      },
+      "preliminary": true,
+      "bolagsskatt": 103000,
+      "sarskild_loneskatt": 0,
+      "estimated_tax": 103000,
+      "debited_f_skatt": {
+        "amount": 60000,
+        "source": "stated"
+      },
+      "remaining": 43000,
+      "over_30000": {
+        "amount": 13000,
+        "due_date": "2027-02-12"
+      },
+      "up_to_30000": {
+        "amount": 30000,
+        "due_date": "2027-05-03"
+      }
+    }
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `GET /api/v1/companies/{companyId}/dimensions`
 
 **List dimensions (kostnadsställe/projekt) with their values.**
@@ -6160,7 +6237,21 @@ Request body:
   redovisningsPeriod: string,
   summaSkatteavdr?: number,
   summaArbAvgSlf?: number,
-  totalSjuklonekostnad?: number
+  totalSjuklonekostnad?: number,
+  ulagSkatteavdrPensFors?: number,
+  skatteavdrPensFors?: number,
+  ulagSkatteavdrRantaUtd?: number,
+  skatteavdrRantaUtd?: number,
+  ulagSlfVinstandel?: number,
+  slfVinstandelFK486?: number,
+  ulagFoU?: number,
+  avdragFoU?: number,
+  ulagRegionaltStod?: number,
+  avdragRegionaltStod?: number,
+  annatDriftstod?: number,
+  ulagRederiRegress?: number,
+  avdragRederiRegress?: number,
+  ejFastDriftstalleISv?: boolean
 }
 ```
 
@@ -6240,31 +6331,87 @@ Request body:
 {
   agRegistreradId: string,
   redovisningsPeriod: string,
-  betalningsmottagarId: string,
   specifikationsnummer: number,
-  kontantErsattningUlagAG?: number,
+  betalningsmottagarId?: string,
+  fodelsetid?: string,
+  annatId?: string,
+  fornamn?: string,
+  efternamn?: string,
+  gatuadress?: string,
+  gatuadress2?: string,
+  postnummer?: string,
+  postort?: string,
+  landskodPostort?: string,
+  friAdress?: string,
+  orgNamn?: string,
+  fodelseort?: string,
+  landskodFodelseort?: string,
+  landskodMedborgare?: string,
+  tIN?: string,
+  landskodTIN?: string,
   avdrPrelSkatt?: number,
+  avdrSkattSINK?: number,
+  avdrSkattASINK?: number,
+  skattebefrEnlAvtal?: boolean,
+  lokalanstalld?: boolean,
+  ambassadanstISvMAvtal?: boolean,
+  ejskatteavdragEjbeskattningSv?: boolean,
+  kontantErsattningUlagAG?: number,
+  skatteplOvrigaFormanerUlagAG?: number,
   skatteplBilformanUlagAG?: number,
   drivmVidBilformanUlagAG?: number,
-  skatteplOvrigaFormanerUlagAG?: number,
+  betForDrivmVidBilformanUlagAG?: number,
+  avdragUtgiftArbetet?: number,
   bostadsformanSmahusUlagAG?: boolean,
   bostadsformanEjSmahusUlagAG?: boolean,
+  formanHarJusterats?: boolean,
+  andelStyrelsearvode?: number,
   kontantErsattningUlagEA?: number,
+  skatteplOvrigaFormanerUlagEA?: number,
   skatteplBilformanUlagEA?: number,
   drivmVidBilformanUlagEA?: number,
-  skatteplOvrigaFormanerUlagEA?: number,
   bostadsformanSmahusUlagEA?: boolean,
   bostadsformanEjSmahusUlagEA?: boolean,
   kontantErsattningEjUlagSA?: number,
+  skatteplOvrigaFormanerEjUlagSA?: number,
   skatteplBilformanEjUlagSA?: number,
   drivmVidBilformanEjUlagSA?: number,
-  skatteplOvrigaFormanerEjUlagSA?: number,
+  formanSomPensionEjUlagSA?: boolean,
   bostadsformanSmahusEjUlagSA?: boolean,
   bostadsformanEjSmahusEjUlagSA?: boolean,
+  avrakningAvgiftsfriErs?: number,
+  andraKostnadsers?: number,
+  underlagRutarbete?: number,
+  underlagRotarbete?: number,
+  tjanstepension?: number,
+  ersEjSocAvgEjJobbavd?: number,
+  forskarskattenamnden?: number,
+  ersFormanBostadMmSINK?: number,
+  vissaAvdrag?: number,
+  hyresersattning?: number,
+  bilersattning?: boolean,
+  traktamente?: boolean,
+  personaloption?: boolean,
+  ersattningsKod1?: number,
+  ersattningsBelopp1?: number,
+  ersattningsKod2?: number,
+  ersattningsBelopp2?: number,
+  ersattningsKod3?: number,
+  ersattningsBelopp3?: number,
+  ersattningsKod4?: number,
+  ersattningsBelopp4?: number,
+  arbetsstallenummer?: number,
   arbetsplatsensGatuadress?: string,
   arbetsplatsensOrt?: string,
-  arbetsstallenummer?: number,
-  formanHarJusterats?: boolean,
+  landskodArbetsland?: string,
+  utsandUnderTid?: "A" | "B" | "C",
+  konventionMed?: string,
+  ejFastDriftstalleIndivid?: boolean,
+  antalDagarSjoinkomst?: number,
+  narfartFjarrfart?: "N" | "F",
+  fartygssignal?: string,
+  fartygetsNamn?: string,
+  verksamhetensArt?: string,
   forstaAnstalld?: boolean,
   vaxaStod?: boolean,
   borttag?: boolean

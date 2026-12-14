@@ -47,7 +47,10 @@ function invalid(issues: Ink2InputIssue[]): OperationOutcome<never> {
   }
 }
 
-/** Set or clear the given codes; the codes left out keep their saved value. */
+/**
+ * Set or clear the given codes and share sale answers; the codes and sales
+ * left out keep their saved value.
+ */
 export async function patchInk2DeclarationInputs(
   ctx: OperationContext,
   periodId: string,
@@ -58,12 +61,18 @@ export async function patchInk2DeclarationInputs(
   const form = await resolveCompanyEntityType(ctx.supabase, ctx.companyId)
   if (filesIncomeReturn(form) !== 'INK2') return { ok: false, code: 'TAX_DECL_INK2_WRONG_LEGAL_FORM' }
 
-  // Each entry on its own; the pairs are checked on the result.
-  const issues = validateInk2InputsPatch(body.field_values)
+  // Each entry on its own; the pairs are checked on the result. The answers'
+  // shape is the body schema's; a verifikat that books no sale is ignored by
+  // the declaration (./share-sales).
+  const fieldValues = body.field_values ?? {}
+  const issues = validateInk2InputsPatch(fieldValues)
   if (issues.length > 0) return invalid(issues)
 
-  const result = await patchInk2Inputs(ctx.supabase, ctx.companyId, periodId, ctx.userId, body.field_values)
+  const result = await patchInk2Inputs(ctx.supabase, ctx.companyId, periodId, ctx.userId, fieldValues, body.share_sales ?? {})
   if (result.ok) return { ok: true, data: result.inputs }
   if (result.reason === 'invalid') return invalid(result.issues)
+  if (result.reason === 'not_ready') {
+    return { ok: false, code: 'CONFLICT', messageSv: 'Svaren om försäljningar av aktier och andelar kan inte sparas just nu. Försök igen om en stund.' }
+  }
   return { ok: false, code: 'CONFLICT', messageSv: 'Uppgifterna ändrades samtidigt på annat håll. Läs in sidan igen och försök på nytt.' }
 }

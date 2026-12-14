@@ -233,6 +233,16 @@ export function sumOre(values: readonly number[]): number {
 }
 
 /**
+ * At most two decimals, as a numeric(_, 2) column keeps them: a value with
+ * more would be stored rounded, different from the one sent. Compares within
+ * a millionth of an öre, so binary representation (1.13 * 100 is
+ * 112.99999999999999) does not refuse a value typed with two decimals.
+ */
+export function atMostTwoDecimals(value: number): boolean {
+  return Math.abs(value * 100 - Math.round(value * 100)) < 1e-6
+}
+
+/**
  * Parse a decimal number a person typed or pasted into a form field, as
  * written: no rounding. Returns null when the text is not one unambiguous
  * number, so a caller can tell "nothing usable typed" from zero. For money use
@@ -393,6 +403,38 @@ export function parseAmountInput(input: string | null | undefined): number | nul
   if (n === null) return null
   const rounded = roundOre(n)
   return rounded === 0 ? 0 : rounded
+}
+
+/**
+ * Parse a decimal number typed into a text field, read by the app's language,
+ * `decimal` being its decimal mark. As written: no rounding (round with
+ * `roundOre` where the figure is money to the öre). Null when the text is not
+ * one number.
+ *
+ * A text field, not an <input type="number">: Chrome reads a number field by
+ * the browser's own language, not the page's, so in an English Chrome
+ * "100,50" became 10050.
+ * - Swedish (','): as parseDecimalInput reads it, a comma or a dot decimal and
+ *   space-grouped thousands, so "10,000" is ten.
+ * - English ('.'): a dot decimal and comma-grouped thousands, so "10,000" is
+ *   ten thousand, as an English Chrome's number field read it. A comma that
+ *   cannot group thousands ("100,50", "1.234,56") is a decimal comma, the
+ *   only decimal key a phone set to a Swedish region offers, and so is a
+ *   comma after a first group that starts with a zero ("0,500" is 0.5).
+ * The sign is read here: "-0,500" is the negation of "0,500" in both.
+ *
+ * The verifikat rows' amount fields read by the same rule
+ * (lib/bookkeeping/kontering-amount-entry.ts, readKonteringAmount), rounded
+ * to the öre, and that field takes one sign off before it reads, so its
+ * zero-group test never sees one. It keeps its own copy rather than calling
+ * this one: on text with two signs ("--0,005") the two give different
+ * answers, and the verifikat rows read every input as they did.
+ */
+export function parseDecimalInputByLanguage(input: string | null | undefined, decimal: DecimalMark): number | null {
+  if (input == null) return null
+  if (decimal === ',') return parseDecimalInput(input)
+  if (/^[-−]?0\d{0,2},/.test(input.replace(/\s/g, ''))) return parseDecimalInput(input)
+  return parseWithDecimalMark(compactAmountText(input), '.') ?? parseDecimalInput(input)
 }
 
 /**

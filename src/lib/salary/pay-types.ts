@@ -37,6 +37,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { escapeLikePattern } from '@/lib/supabase/like-pattern'
 import { RUN_COMPUTED_TAX_ACCOUNT_MESSAGE, isRunComputedTaxAccount } from '@/lib/salary/line-account-override'
+import { employeeReportableProblem } from '@/lib/salary/pay-type-item-types'
 import type { SalaryLineItemType, SalaryPayType } from '@/types'
 
 /** A stored pay type, as every door answers it (the shared type in @/types). */
@@ -52,7 +53,7 @@ type PayTypeContext = Pick<OperationContext, 'supabase' | 'companyId' | 'log'>
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
 const COLUMNS =
-  'id, company_id, code, name, item_type, account_number, default_unit_price, is_active, created_at, updated_at'
+  'id, company_id, code, name, item_type, account_number, default_unit_price, is_active, employee_reportable, created_at, updated_at'
 
 export const PAY_TYPE_ACCOUNT_NOT_ACTIVE_MESSAGE =
   'Kontot finns inte som aktivt konto i kontoplanen. Aktivera det i kontoplanen först, eller lämna kontot tomt så bokförs raden på radtypens konto.'
@@ -72,6 +73,34 @@ function toRow(raw: Record<string, unknown>): SalaryPayTypeRow {
     ...(raw as unknown as SalaryPayTypeRow),
     default_unit_price: price === null || price === undefined ? null : Number(price),
   }
+}
+
+/**
+ * Refuses a pay type opened to employees that they could not report on
+ * (employeeReportableProblem), naming the field to correct.
+ */
+function reportableFailure(row: {
+  employee_reportable: boolean
+  item_type: string
+  default_unit_price: number | null
+}): Failure | null {
+  if (!row.employee_reportable) return null
+  const problem = employeeReportableProblem(row)
+  if (problem === 'item_type') {
+    return validationFailure(
+      'employee_reportable',
+      'Anställda kan bara rapportera lönearter byggda på radtypen Övrigt, som restid och mattillägg. Milersättning förs i körjournalen.',
+      'Employees can only report pay types built on the line type Other, such as travel time and meal allowance. Mileage goes in the mileage log.',
+    )
+  }
+  if (problem === 'default_unit_price') {
+    return validationFailure(
+      'default_unit_price',
+      'Ange ett à-pris över noll: den anställda rapporterar ett antal, och lönekörningen räknar det gånger à-priset.',
+      'Enter a unit price above zero: the employee reports a quantity, and the salary run multiplies it by the unit price.',
+    )
+  }
+  return null
 }
 
 /** The price as stored: whole öre, or none. */
@@ -175,6 +204,9 @@ export async function createSalaryPayType(
   const item_type = input.item_type as SalaryLineItemType
   const default_unit_price = normalizePrice(input.default_unit_price)
   const is_active = input.is_active ?? true
+  const employee_reportable = input.employee_reportable ?? false
+  const notReportable = reportableFailure({ employee_reportable, item_type, default_unit_price })
+  if (notReportable) return notReportable
   if (options.dryRun) {
     const preview: SalaryPayTypePreview = {
       id: null,
@@ -185,6 +217,7 @@ export async function createSalaryPayType(
       account_number: accountNumber,
       default_unit_price,
       is_active,
+      employee_reportable,
     }
     return { ok: true, dryRun: true, preview: { pay_type: preview } }
   }
@@ -200,6 +233,7 @@ export async function createSalaryPayType(
       account_number: accountNumber,
       default_unit_price,
       is_active,
+      employee_reportable,
     })
     .select(COLUMNS)
     .single()
@@ -247,6 +281,7 @@ export async function updateSalaryPayType(
   const updates: Partial<SalaryPayTypeRow> = {}
   if (patch.name !== undefined) updates.name = patch.name.trim()
   if (patch.is_active !== undefined) updates.is_active = patch.is_active
+  if (patch.employee_reportable !== undefined) updates.employee_reportable = patch.employee_reportable
   if (patch.default_unit_price !== undefined) updates.default_unit_price = normalizePrice(patch.default_unit_price)
   if (patch.account_number !== undefined) {
     const refusal = await accountFailure(ctx, patch.account_number)
@@ -261,6 +296,8 @@ export async function updateSalaryPayType(
     }
     updates.item_type = patch.item_type as SalaryLineItemType
   }
+  const notReportable = reportableFailure({ ...existing.row, ...updates })
+  if (notReportable) return notReportable
 
   if (options.dryRun) {
     return { ok: true, dryRun: true, preview: { pay_type: { ...existing.row, ...updates } } }

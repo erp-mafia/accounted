@@ -20,10 +20,17 @@ export function Ink2ConfirmedFigures({
   periodId,
   figures,
   onSaved,
+  title,
+  intro,
+  unconfirmedNote,
 }: {
   periodId: string
   figures: Ink2ConfirmedFigure[]
   onSaved: () => void
+  /** Overrides for a group whose file waits for the figures (4.7 e and f): its own heading and notes. */
+  title?: string
+  intro?: string
+  unconfirmedNote?: string
 }) {
   const t = useTranslations('reports')
   const locale = useLocale() as ErrorLocale
@@ -76,8 +83,8 @@ export function Ink2ConfirmedFigures({
 
   return (
     <div className="space-y-3">
-      <p className="font-medium text-foreground">{t('ink2_confirm_title')}</p>
-      <p>{t('ink2_confirm_intro')}</p>
+      <p className="font-medium text-foreground">{title ?? t('ink2_confirm_title')}</p>
+      <p>{intro ?? t('ink2_confirm_intro')}</p>
       {figures.map((figure) => (
         <div key={figure.code} className="space-y-2 rounded-md border p-3">
           <p className="text-foreground">
@@ -118,7 +125,7 @@ export function Ink2ConfirmedFigures({
           </div>
           <p>
             {figure.confirmed === null
-              ? t('ink2_confirm_unconfirmed')
+              ? (unconfirmedNote ?? t('ink2_confirm_unconfirmed'))
               : t('ink2_confirm_confirmed', { amount: formatWholeKronor(figure.confirmed) })}
           </p>
         </div>

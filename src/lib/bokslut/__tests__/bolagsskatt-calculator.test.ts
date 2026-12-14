@@ -116,3 +116,12 @@ describe('calculateBolagsskatt', () => {
     expect(result.amount).toBe(84_942)
   })
 })
+
+describe('calculateBolagsskatt: INK2S 4.7 and 4.8 a/c', () => {
+  it('adds the share sales effect to the taxable result and shows it on its own line', () => {
+    const result = calculateBolagsskatt({ resultBeforeTax: 200_000, manualAdjustments: { shareSales: 30_000 } })
+    expect(result.computation).toMatchObject({ shareSaleAdjustment: 30_000, taxableResult: 230_000 })
+    expect(result.amount).toBe(47_380)
+  })
+})
+

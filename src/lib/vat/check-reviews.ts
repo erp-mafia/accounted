@@ -52,7 +52,7 @@ export interface VatCheckGapInput {
  */
 export interface VatCheckReviewInputs {
   declaration: Pick<VatDeclaration, 'rutor'> &
-    Partial<Pick<VatDeclaration, 'rcInputAccountTotals' | 'rcBasisByRate' | 'revenueAccountsWithoutRuta' | 'vatAccountsWithoutRuta' | 'rcDeductionShareStated' | 'vmbOutputVatByRate'>>
+    Partial<Pick<VatDeclaration, 'rcInputAccountTotals' | 'rcBasisByRate' | 'revenueAccountsWithoutRuta' | 'vatAccountsWithoutRuta' | 'rcDeductionShareStated' | 'vmbOutputVatByRate' | 'negativeVinstmarginal'>>
   gaps: ReadonlyArray<VatCheckGapInput> | null
 }
 
@@ -114,6 +114,8 @@ function fingerprintPayload(check: VatDeclarationCheck, inputs: VatCheckReviewIn
     const vmb = declaration.vmbOutputVatByRate
     payload.push(vmb ? [ore(vmb.r25), ore(vmb.r12), ore(vmb.r6)] : null)
   }
+  // Ruta 07 is 0 whenever this finding shows: the margin left out is its figure.
+  if (check.code === 'VMB_NEGATIVE_MARGIN') payload.push(ore(declaration.negativeVinstmarginal))
   if (check.code === 'REVENUE_ACCOUNT_WITHOUT_RUTA' || check.code === 'VAT_ACCOUNT_WITHOUT_RUTA') {
     const accounts = check.code === 'REVENUE_ACCOUNT_WITHOUT_RUTA'
       ? declaration.revenueAccountsWithoutRuta

@@ -49,6 +49,14 @@ import { companyIdentityFrom } from '@/lib/company/org-number'
 import { sruSubmitterAddressProblem } from '@/lib/reports/sru/submitter-address'
 import { ink2FieldTableWarning, resolveInk2FieldTable } from './field-table'
 import { outsideFileWarnings } from './outside-file'
+import {
+  hasTaxedShareSale,
+  ink2ShareSales,
+  loadBookedShareSales,
+  loadShareLossBroughtForward,
+  shareSaleContextFrom,
+  shareSaleTaxEffect,
+} from './share-sales'
 // Re-exported so existing importers (ne-engine, tests) keep their paths.
 export { INK2R_ACCOUNT_MAPPINGS, isAccountInMapping }
 
@@ -71,6 +79,8 @@ export { INK2R_ACCOUNT_MAPPINGS, isAccountInMapping }
  * periodiseringsfond and överavskrivningar when those have been posted via the
  * bokslut-dispositions calculators in lib/bokslut/, and the schablonintäkt on
  * the opening periodiseringsfonder (4.6a) for räkenskapsår of whole months.
+ * Sales of aktier, andra delägarrätter and handelsbolagsandelar (4.7 a, b, e,
+ * f and 4.8 a, c) follow the company's answer per sale (./share-sales).
  *
  * Balances come from generateTrialBalance, never from a raw journal scan, and
  * the two sides of INK2R read DIFFERENT views of the same period:
@@ -114,8 +124,10 @@ const SIGN_RECLASSIFICATION_ROUTES: Record<
 
 /**
  * Slack allowed before a difference counts as a real disagreement. Every INK2
- * field is truncated to whole kronor per SFL 22 kap. 1 §, so a few öre of
- * truncation residual can accumulate across the form legitimately.
+ * field is in whole kronor with the öre truncated ("Ange belopp i hela
+ * kronor"), so a few öre of truncation residual can accumulate across the
+ * form legitimately (SKV 294: "Bortse från eventuella avrundningsfel som
+ * därvid kan uppstå").
  */
 const ROUNDING_TOLERANCE_KR = 2
 
@@ -324,6 +336,10 @@ export async function generateINK2Declaration(
       // INK2S 4.17 and 4.18: the deductions on the register's tax plans.
       loadAccumulatedTaxDeductions(supabase, companyId, period as FiscalPeriod),
     ])
+
+  // INK2S 4.7 and 4.8 a/c: each verifikat that books a result on a
+  // share-sale account, read only when one moved in the year.
+  const bookedShareSales = await loadBookedShareSales(supabase, companyId, period, preClosingTrialBalance.rows)
 
   const balanceSheetBalances = toSignedBalances(closedTrialBalance.rows)
   const incomeBalances = toSignedBalances(preClosingTrialBalance.rows)
@@ -583,11 +599,32 @@ export async function generateINK2Declaration(
         fiscalYears: await loadTaxYearSpans(supabase, companyId),
       })
     : NO_UPPRAEKNING
+  // 4.7 a, b, e, f and 4.8 a, c: the booked result of each share sale
+  // adjusted by what the company says it sold (./share-sales). The manual
+  // 4.3c/4.5c and the 4.5b dividends are read for the warnings only.
+  // A taxed sale can use what earlier years did not deduct (IL 48 kap. 26 §).
+  const lossBroughtForward = hasTaxedShareSale(bookedShareSales, inputs.shareSales)
+    ? await loadShareLossBroughtForward(supabase, companyId, period)
+    : 0
+  const shares = ink2ShareSales(
+    bookedShareSales,
+    inputs.shareSales,
+    inputs.fieldValues,
+    shareSaleContextFrom(taxAdjustments),
+    lossBroughtForward,
+  )
+  const shareRutor = shares.rutor
+  for (const blocker of shares.blockers) {
+    warnings.push(blocker)
+    sruBlockers.push(blocker)
+  }
+  warnings.push(...shares.warnings)
   const taxableResult =
     aretsResultat + taxAmount
     + nonDeductibleExpenses - nonTaxableIncome
     + schablonintakt.amount
     + uppraekning.amount
+    + shareSaleTaxEffect(shareRutor)
     + buildingAdjustment
     - deficitCarryforward
     + deficitAmountBlock
@@ -621,6 +658,7 @@ export async function generateINK2Declaration(
     '7754': nonTaxableIncome - dividends,
     '7654': schablonintakt.amount,
     '7673': uppraekning.amount,
+    ...shareRutor,
     '7666': buildingAdjustment > 0 ? buildingAdjustment : 0,
     '7765': buildingAdjustment < 0 ? -buildingAdjustment : 0,
     '7763': deficitCarryforward,
@@ -756,6 +794,7 @@ export async function generateINK2Declaration(
     },
     arsredovisningUpplysningar: upplysningar.upplysningar,
     confirmedFigures,
+    shareSales: shares.shareSales,
     companyInfo: {
       companyName: settings?.company_name || 'Okänt företag',
       orgNumber,

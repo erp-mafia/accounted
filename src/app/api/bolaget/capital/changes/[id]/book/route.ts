@@ -26,7 +26,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     const outcome = await bookCapitalChange(operationContext(ctx), { ...validation.data, capital_change_id: id }, { dryRun })
     if (!outcome.ok) return sessionFailureResponse(outcome, ctx.log, ctx.requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
-    return NextResponse.json({ data: outcome.data })
+    return NextResponse.json({ data: outcome.data, warnings: outcome.warnings ?? [] })
   },
   { requireWrite: true },
 )

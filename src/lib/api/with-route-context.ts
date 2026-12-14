@@ -159,6 +159,18 @@ function generateRequestId(): string {
   return `req_${crypto.randomUUID()}`
 }
 
+/** What a handler added to its request's 'op completed' line (noteOnCompletedLine). */
+const completedLineFields = new WeakMap<RouteContext, Record<string, unknown>>()
+
+/**
+ * Adds fields to this request's 'op completed' line: what only the handler
+ * knows the request was about, such as the type of operation an approval
+ * committed, so the line can be read by it.
+ */
+export function noteOnCompletedLine(ctx: RouteContext, fields: Record<string, unknown>): void {
+  completedLineFields.set(ctx, { ...completedLineFields.get(ctx), ...fields })
+}
+
 /**
  * The response with ACTIVE_COMPANY_HEADER set to the company the server acted
  * on. A response whose headers are immutable (one relayed from fetch) is
@@ -443,6 +455,7 @@ export function withRouteContext<P extends DynamicParams = { params: Promise<Rec
       if (response instanceof Response) response = stamp(response)
 
       ctx.log.info('op completed', {
+        ...completedLineFields.get(ctx),
         durationMs: Date.now() - start,
         status: response.status,
         authMs,

@@ -16,8 +16,8 @@ const querySchema = z.object({ fiscal_period_id: z.string().uuid().optional() })
  * (lib/tax/fyllnadsinbetalning-estimate.ts): the slutlig skatt the books give
  * a räkenskapsår that has ended against its debiterad F-skatt, and what to
  * pay in by the two fyllnadsinbetalning days. `fiscal_period_id` names the
- * räkenskapsår; without it, the latest one that has ended whose later day is
- * still ahead. `data` is null for a form that files no INK2 and when there is
+ * räkenskapsår, one that has ended (409 for a running one); without it, the
+ * latest one that has ended whose later day is still ahead. `data` is null for a form that files no INK2 and when there is
  * no such räkenskapsår. Read only: nothing is booked or filed.
  */
 export const GET = withRouteContext(
@@ -32,6 +32,7 @@ export const GET = withRouteContext(
         todayIso: todayIsoStockholm(),
       })
       if (estimate === 'not_found') return errorResponseFromCode('PERIOD_NOT_FOUND', log, { requestId })
+      if (estimate === 'not_ended') return errorResponseFromCode('FYLLNADSINBETALNING_YEAR_NOT_ENDED', log, { requestId })
       return NextResponse.json({ data: estimate })
     } catch (err) {
       log.error('fyllnadsinbetalning estimate failed', err as Error)

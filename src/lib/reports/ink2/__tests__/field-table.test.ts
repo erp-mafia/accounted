@@ -144,7 +144,7 @@ function everyField(start: string, end: string): INK2Declaration {
     [...INK2R_ASSET_CODES, ...INK2R_EQUITY_LIABILITY_CODES, ...INK2R_INCOME_CODES].map((code) => [code, 1_000]),
   ) as unknown as INK2Declaration['ink2r']
   const ink2s = Object.fromEntries(
-    ['7650', '7750', '7651', '7652', '7653', '7753', '7754', '7654', '7673', '7666', '7765', '7763', '7671', '7672', '7670', '7770'].map(
+    ['7650', '7750', '7651', '7652', '7653', '7753', '7754', '7654', '7673', '7755', '7656', '7658', '7757', '7758', '7660', '7666', '7765', '7763', '7671', '7672', '7670', '7770'].map(
       (code) => [code, 1_000],
     ),
   )
@@ -168,6 +168,7 @@ function everyField(start: string, end: string): INK2Declaration {
     // One box of each pair: 8040 and 8045.
     arsredovisningUpplysningar: { uppdragstagare: true, revision: false },
     confirmedFigures: [],
+    shareSales: { sales: [], figures: [], lossNotDeducted: 0 },
     warnings: [],
     sruBlockers: [],
   }

@@ -178,6 +178,24 @@ describe('loadKu31Status', () => {
     expect(status.blockers.map((b) => b.code)).toEqual(['KU31_FAMANS_UNANSWERED', 'KU31_CONTACT_MISSING'])
   })
 
+  it('names a minskning för återbetalning registered in the year, without blocking the file: KU31 or KU32 is not made for it', async () => {
+    setup([{ dividend_id: 'd1', party_id: ANNA, amount: 60_000 }])
+    expect((await loadKu31Status(ctx, 2026)).warnings).toEqual([])
+    mock.setTable('capital_changes', (chain) => {
+      // Only a registered minskning för återbetalning of the year, as the filters ask.
+      const eq = Object.fromEntries(chain.filter((c) => c.method === 'eq').map((c) => [c.args[0], c.args[1]]))
+      const range = chain.filter((c) => c.method === 'gte' || c.method === 'lte').map((c) => c.args)
+      return eq.kind === 'minskning' && eq.purpose === 'aterbetalning' && eq.status === 'registered' && JSON.stringify(range) === JSON.stringify([['registered_on', '2026-01-01'], ['registered_on', '2026-12-31']])
+        ? { data: [{ id: 'cc-1', registered_on: '2026-09-15', share_count: 0, share_capital_amount: 250_000 }] }
+        : { data: [] }
+    })
+    const status = await loadKu31Status(ctx, 2026)
+    expect(status.warnings).toEqual([{ code: 'KU31_REPAYMENT_NOT_INCLUDED', message_sv: expect.stringContaining('Bolaget registrerade 2026-09-15 en minskning av aktiekapitalet för återbetalning med 250 000 kr.') }])
+    expect(status.warnings[0]!.message_sv).toContain('"Utdelning inkluderar även utbetalning till aktieägarna vid minskning av aktiekapitalet')
+    expect(status.blockers).toEqual([])
+    expect(status.ready).toBe(true)
+  })
+
   it('blocks the file while a dividend with a betalningsdag in the year is decided but not booked', async () => {
     setup([{ dividend_id: 'd1', party_id: ANNA, amount: 1 }], [dividendRow('d1'), dividendRow('d3', { status: 'decided' }), dividendRow('d4', { status: 'decided', payment_date: '2027-05-15' })])
     const status = await loadKu31Status(ctx, 2026)

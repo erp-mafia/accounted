@@ -60,7 +60,7 @@ const V = '/api/v1/companies/:companyId'
 const AUTH = 'auth, password or session management'
 const PREFS = 'per-user UI preference or notice state'
 const PRIVILEGE = 'grants access or mints credentials (privilege escalation)'
-const EMPLOYEE_SELF = "an employee's own absence or worked-hours report through their own login; no API key or agent acts for an employee"
+const EMPLOYEE_SELF = "an employee's own absence, worked-hours or tillägg report through their own login; no API key or agent acts for an employee"
 const OAUTH_CONNECT = 'third-party OAuth/consent connect runs in the browser'
 const ASSISTANT = 'in-app assistant runtime; external agents are the API customer'
 const CRON = 'machine endpoint: cron receiver'
@@ -90,6 +90,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'DELETE /api/account/employments/:id/absence-requests/:requestId': uiOnly(EMPLOYEE_SELF),
   'POST /api/account/employments/:id/worked-hours': uiOnly(EMPLOYEE_SELF),
   'DELETE /api/account/employments/:id/worked-hours/:reportId': uiOnly(EMPLOYEE_SELF),
+  'POST /api/account/employments/:id/pay-input-reports': uiOnly(EMPLOYEE_SELF),
+  'DELETE /api/account/employments/:id/pay-input-reports/:reportId': uiOnly(EMPLOYEE_SELF),
   'POST /api/auth/anonymous': uiOnly(AUTH),
   'POST /api/auth/email-hook': machine('machine endpoint: Supabase auth email hook'),
   'POST /api/auth/heartbeat': uiOnly(AUTH),
@@ -824,6 +826,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
     'gnubok_update_spend_settings',
   ]),
   'POST /api/spend/items/:id/book': covered([`POST ${V}/spend/items/:itemId/book`, 'gnubok_book_spend_item']),
+  'POST /api/spend/items/:id/link-voucher': covered([`POST ${V}/spend/items/:itemId/link-voucher`, 'gnubok_link_spend_item_to_voucher']),
   'POST /api/spend/items/book': covered([`POST ${V}/spend/items/book`, 'gnubok_book_spend_items']),
   'POST /api/spend/fetch': covered([`POST ${V}/spend/fetch`]),
 
@@ -896,6 +899,10 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'DELETE /api/salary/employees/:id/absence-login': uiOnly(PRIVILEGE),
   'POST /api/salary/absence-requests/:id/decision': covered([`POST ${V}/salary/absence-requests/:id/decision`, 'gnubok_decide_absence_request']),
   'POST /api/salary/worked-hours-reports/:id/decision': covered([`POST ${V}/salary/worked-hours-reports/:id/decision`, 'gnubok_decide_worked_hours_report']),
+  'POST /api/salary/pay-input-reports/:id/decision': gap(
+    'P2',
+    'deciding a tillägg an employee reported through their own login; the pay input itself is written through PUT .../salary/pay-inputs',
+  ),
   'POST /api/salary/employees/:id/benefits': covered([`POST ${V}/employees/:id/benefits`, 'gnubok_add_employee_benefit']),
   'PATCH /api/salary/employees/:id/benefits/:benefitId': covered([`PATCH ${V}/employees/:id/benefits/:benefitId`, 'gnubok_update_employee_benefit']),
   'DELETE /api/salary/employees/:id/benefits/:benefitId': covered([`DELETE ${V}/employees/:id/benefits/:benefitId`, 'gnubok_delete_employee_benefit']),
@@ -1106,6 +1113,10 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/extensions/ext/skatteverket/agi/send-for-signing': covered(['gnubok_agi_submit']),
   'POST /api/extensions/ext/skatteverket/agi/lasUpp': gap('P3', 'unlock an AGI awaiting signature'),
   'POST /api/extensions/ext/skatteverket/agi/granskningsunderlag': covered(['gnubok_agi_submit'], 'step 2 of the chain (the signing link, with the period locked): the tool\'s approval runs both steps (submitAgiChain), never step 2 alone'),
+  'POST /api/extensions/ext/skatteverket/income-tax/upload': gap(
+    'P2',
+    'put the INK2 in Skatteverket\'s eget utrymme through the Inkomstdeklaration 2-4 API (hidden until its base URL is set); an MCP tool with a high-risk pending operation is API.md PR 7, not built',
+  ),
   'POST /api/extensions/ext/skatteverket/skattekonto/sync': covered([`POST ${V}/skattekonto/sync`]),
   'POST /api/extensions/ext/skatteverket/skattekonto/transaktioner/bokfor-batch': covered(['gnubok_book_skattekonto_rows']),
   'POST /api/extensions/ext/skatteverket/skattekonto/transaktioner/:id/bokfor': covered(['gnubok_book_skattekonto_row']),
@@ -1339,5 +1350,13 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * (POST /api/sales-orders/:id/confirmation/send), new and dashboard first.
  * 163 -> 164: preparing an employee's utlägg as one bank payment
  * (POST /api/payments/orders/expense-payout), dashboard first.
+ * 164 -> 165: approving a tillägg an employee reported through their own
+ * login (POST /api/salary/pay-input-reports/:id/decision), dashboard first
+ * as the worked-hours decision was; the pay input itself is written through
+ * PUT .../salary/pay-inputs.
+ * 165 -> 166: sending the year's INK2 to Skatteverket's eget utrymme through
+ * the Inkomstdeklaration 2-4 API (POST /api/extensions/ext/skatteverket/
+ * income-tax/upload), dashboard first: it runs on the person's own BankID
+ * connection, and the MCP tool with a staged operation is API.md PR 7.
  */
-export const GAP_CEILING = 164
+export const GAP_CEILING = 166

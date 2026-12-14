@@ -39,6 +39,7 @@ export const SE_IDEELL_FORENING: LegalFormProfile = {
   },
   filings: {
     incomeReturn: 'INK3',
+    incomeReturnDependsOnIncome: true,
     booksCurrentTax: false,
     corporateTaxDispositions: false,
     arsredovisning: false,

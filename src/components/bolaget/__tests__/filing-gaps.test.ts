@@ -58,6 +58,16 @@ describe('the KU31 and KU20 attention sentence', () => {
     expect(sentence('sv', 'bolaget_owner_tax', 'ku20_blocked', [issue('KU20_CONTACT_MISSING')], KU20_GAP_KEYS)).toBe('KU20 kan inte skapas än: kontaktperson saknas.')
   })
 
+  it('names what the KU31 file leaves out when nothing blocks it: a minskning för återbetalning registered in the year', () => {
+    const issues = [issue('KU31_REPAYMENT_NOT_INCLUDED')]
+    expect(sentence('sv', 'bolaget_capital', 'ku31_check', issues, KU31_GAP_KEYS)).toBe(
+      'Kontrollera innan KU31 lämnas: en minskning av aktiekapitalet för återbetalning registrerad 2026 finns inte med (KU31 eller KU32 för den lämnar du själv).',
+    )
+    expect(sentence('en', 'bolaget_capital', 'ku31_check', issues, KU31_GAP_KEYS)).toBe(
+      'Check before KU31 is filed: a reduction of share capital for repayment registered in 2026 is not included (you file KU31 or KU32 for it yourself).',
+    )
+  })
+
   it.each([
     ['sv', 'bolaget_capital', KU31_GAP_KEYS],
     ['en', 'bolaget_capital', KU31_GAP_KEYS],
@@ -69,7 +79,7 @@ describe('the KU31 and KU20 attention sentence', () => {
       expect(typeof messages[namespace][key], key).toBe('string')
       expect(messages[namespace][key] as string, key).not.toMatch(/\.$/)
     }
-    for (const lead of namespace === 'bolaget_capital' ? ['ku31_blocked'] : ['ku20_blocked', 'ku20_check']) {
+    for (const lead of namespace === 'bolaget_capital' ? ['ku31_blocked', 'ku31_check'] : ['ku20_blocked', 'ku20_check']) {
       expect(messages[namespace][lead], lead).toMatch(/\{list\}\.$/)
     }
   })

@@ -1,7 +1,7 @@
 /**
  * What keeps a KU31 or KU20 file from being made, as the one attention line
  * its section shows (design convention 6: attention is one sentence). The
- * server's blockers (and KU20's warnings) are grouped by code in the order
+ * server's blockers (and the warnings of both) are grouped by code in the order
  * it gives them, one message key per code with the count of rows that share
  * it ("2 ägare saknar personnummer"). A code without a key keeps the
  * server's own sentence. Pure: the pages render it, the tests pin it.
@@ -21,7 +21,7 @@ export interface FilingGap {
   text: string
 }
 
-/** KU31 blocker codes (lib/bolaget/capital/ku31.ts) and their list items in bolaget_capital. */
+/** KU31 blocker and warning codes (lib/bolaget/capital/ku31.ts) and their list items in bolaget_capital. */
 export const KU31_GAP_KEYS: Readonly<Record<string, string>> = {
   KU31_SCHEMA_YEAR: 'blocker_schema_year',
   KU31_UNBOOKED_DIVIDEND: 'blocker_unbooked_dividend',
@@ -31,6 +31,7 @@ export const KU31_GAP_KEYS: Readonly<Record<string, string>> = {
   KU31_FAMANS_UNANSWERED: 'blocker_famans_unanswered',
   KU31_CONTACT_MISSING: 'blocker_contact_missing',
   KU31_PAYER_ORG_NUMBER: 'blocker_payer_org_number',
+  KU31_REPAYMENT_NOT_INCLUDED: 'warning_repayment_not_included',
 }
 
 /** KU20 blocker and warning codes (lib/bolaget/owner-tax/ku20.ts) and their list items in bolaget_owner_tax. */

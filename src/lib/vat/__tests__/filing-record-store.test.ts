@@ -56,7 +56,7 @@ function createStoreSupabase(
       ;(entry.orders ??= []).push(args)
       return b
     }
-    for (const m of ['eq', 'in', 'is', 'or']) {
+    for (const m of ['eq', 'in', 'is', 'or', 'not']) {
       b[m] = (...args: unknown[]) => {
         entry.filters.push([m, ...args])
         return b
@@ -1353,6 +1353,36 @@ describe('vatPeriodDeadline', () => {
     const result = await vatPeriodDeadline(supabase, COMPANY, { periodType: 'quarterly', year: 2026, period: 2 })
     expect(result).toMatchObject({ tax_period: '2026-Q2', period_end: '2026-06-30', due_date: '2026-08-17', filed: true })
     expect(captured[1].filters).toContainEqual(['eq', 'tax_period', '2026-Q2'])
+  })
+
+  it("dates a förening's helårsmoms without a row by its answer whether it files an inkomstdeklaration", async () => {
+    // SFL 26 kap. 33 b § dates only a juridisk person that "ska lämna
+    // inkomstdeklaration"; without that duty 33 § gives the 26th of the
+    // second month: 26 February 2027 for the calendar year 2026, against
+    // 17 August 2027 by the table.
+    const forening = { data: { ...CALENDAR_AB.data, entity_type: 'ideell_forening' } }
+    const period = { periodType: 'yearly' as const, year: 2026, period: 1 }
+    const filesNone = createStoreSupabase([forening, { data: null }, { data: [{ company_id: COMPANY, income_return_required: false }] }])
+    expect(await vatPeriodDeadline(filesNone.supabase, COMPANY, period)).toMatchObject({ due_date: '2027-02-26', filed: false })
+    expect(filesNone.captured.map((c) => c.table)).toEqual(['company_settings', 'deadlines', 'company_settings'])
+
+    const unanswered = createStoreSupabase([forening, { data: null }, { data: [] }])
+    expect(await vatPeriodDeadline(unanswered.supabase, COMPANY, period)).toMatchObject({ due_date: '2027-08-17' })
+
+    // An aktiebolag files whatever its income: no answer is read.
+    const ab = createStoreSupabase([CALENDAR_AB, { data: null }])
+    expect(await vatPeriodDeadline(ab.supabase, COMPANY, period)).toMatchObject({ due_date: '2027-08-17' })
+    expect(ab.captured.map((c) => c.table)).toEqual(['company_settings', 'deadlines'])
+  })
+
+  it("dates an enskild firma's helårsmoms without a row on 26 June when its byrå has byråanstånd (SFL 36 kap. 6 §)", async () => {
+    const ef = { data: { ...CALENDAR_AB.data, entity_type: 'enskild_firma' } }
+    const period = { periodType: 'yearly' as const, year: 2026, period: 1 }
+    const withAnstand = createStoreSupabase([ef, { data: null }, { data: [{ company_id: COMPANY, vat_byraanstand: true }] }])
+    // 26 June 2027 is a Saturday: Skatteverket's "senast 28 juni 2027".
+    expect(await vatPeriodDeadline(withAnstand.supabase, COMPANY, period)).toMatchObject({ due_date: '2027-06-28' })
+    const without = createStoreSupabase([ef, { data: null }, { data: [] }])
+    expect(await vatPeriodDeadline(without.supabase, COMPANY, period)).toMatchObject({ due_date: '2027-05-12' })
   })
 
   it('places the due date the way the generator would when the company has no row, on a banking day', async () => {

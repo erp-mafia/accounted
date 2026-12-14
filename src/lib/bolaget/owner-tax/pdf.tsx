@@ -108,7 +108,9 @@ export function K10UnderlagPDF({ data }: { data: K10PdfData }) {
         <Text style={styles.note}>
           Underlaget är beräknat av Accounted ur bolagets aktiebok, utdelningar, lönekörningar och aktieägartillskott, med de belopp du själv har angett.
           Delägaren lämnar blankett K10 till Skatteverket med sin inkomstdeklaration och ansvarar för uppgifterna. Takbeloppet för utdelning som
-          beskattas i tjänst gäller per år för all utdelning från fåmansföretag; beräkningen här ser bara det här bolaget.
+          beskattas i tjänst, 90 inkomstbasbelopp, gäller per år och företag för dig och dina närstående tillsammans (57 kap. 20 a § IL).
+          Beräkningen här räknar med hela takbeloppet för dig: har en närstående också tagit upp utdelning från bolaget i tjänst under året,
+          minskar det vad du kan ta upp i tjänst.
         </Text>
         <Footer text={`Utskrivet ${data.generated_at}`} />
       </Page>

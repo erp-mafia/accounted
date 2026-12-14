@@ -64,6 +64,12 @@ describe('GET /api/tax-deadlines/fyllnadsinbetalning', () => {
     expect(response.status).toBe(404)
   })
 
+  it('returns 409 for a räkenskapsår that has not ended', async () => {
+    loadMock.mockResolvedValue('not_ended')
+    const response = await GET(createMockRequest(`/api/tax-deadlines/fyllnadsinbetalning?fiscal_period_id=${PERIOD_ID}`), CONTEXT)
+    expect(response.status).toBe(409)
+  })
+
   it('answers the estimate for the active company and the räkenskapsår asked for', async () => {
     const { status, body } = await parseJsonResponse<{ data: typeof ESTIMATE }>(
       await GET(createMockRequest(`/api/tax-deadlines/fyllnadsinbetalning?fiscal_period_id=${PERIOD_ID}`), CONTEXT),

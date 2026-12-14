@@ -116,6 +116,17 @@ export interface LegalFormProfile {
   filings: {
     /** The income return the product prepares for the form; null when none is modelled. */
     incomeReturn: 'INK2' | 'NE' | 'INK3' | null
+    /**
+     * Whether the form's duty to file an inkomstdeklaration depends on its
+     * income, so the company answers whether it files one
+     * (company_settings.income_return_required): an ideell förening files
+     * only above the grundavdrag, or from 200 kronor of taxable income when
+     * it is not allmännyttig, or with underlag for fastighetsskatt and the
+     * like (SFL 30 kap. 4 § 2-4, tax-free income not counted, 5 §). False: the
+     * deadlines take the return as due every year (an aktiebolag or ekonomisk
+     * förening files whatever its income, 30 kap. 4 § 1).
+     */
+    incomeReturnDependsOnIncome: boolean
     /** Whether the year-end books the year's income tax as a liability (AB 2510/8910). */
     booksCurrentTax: boolean
     /** Periodiseringsfond and överavskrivningar proposals in the year-end wizard. */

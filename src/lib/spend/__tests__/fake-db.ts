@@ -6,14 +6,21 @@
  * ascending), maybeSingle / single (more than one row read is PGRST116, as
  * PostgREST answers), a count for select(..., { count }) over every matching
  * row, and the unique keys of spend_connections and spend_items so a racing
- * insert answers 23505 like Postgres.
+ * insert answers 23505 like Postgres. rpc answers from `rpcs`, a handler per
+ * function the test sets; any other function answers PGRST202, as PostgREST
+ * does for a function it does not know.
  */
 type Row = Record<string, unknown>
 type Filter = (row: Row) => boolean
 
+export type FakeRpc = (args: Record<string, unknown>) => { data: unknown; error: { code: string; message: string } | null }
+
 export interface FakeDb {
   tables: Record<string, Row[]>
-  client: { from: (table: string) => unknown }
+  // rpc is optional so a test may stand in a client of its own that only reads tables.
+  client: { from: (table: string) => unknown; rpc?: (fn: string, args?: Record<string, unknown>) => PromiseLike<unknown> }
+  rpcs: Record<string, FakeRpc>
+  rpcCalls: Array<{ fn: string; args: Record<string, unknown> }>
   inserts: Array<{ table: string; row: Row }>
   updates: Array<{ table: string; patch: Row; matched: number }>
   deletes: Array<{ table: string; matched: number }>
@@ -200,5 +207,15 @@ export function createFakeDb(seed: Record<string, Row[]> = {}): FakeDb {
     return chain
   }
 
-  return { tables, inserts, updates, deletes, client: { from: (table: string) => builder(table) } }
+  const rpcs: Record<string, FakeRpc> = {}
+  const rpcCalls: FakeDb['rpcCalls'] = []
+  const rpc = (fn: string, args: Record<string, unknown> = {}) => {
+    rpcCalls.push({ fn, args })
+    const handler = rpcs[fn]
+    return Promise.resolve(
+      handler ? handler(args) : { data: null, error: { code: 'PGRST202', message: `fake-db: no function ${fn}` } },
+    )
+  }
+
+  return { tables, inserts, updates, deletes, rpcs, rpcCalls, client: { from: (table: string) => builder(table), rpc } }
 }

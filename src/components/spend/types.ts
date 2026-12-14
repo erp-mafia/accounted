@@ -117,4 +117,25 @@ export interface SpendItemDetailJson {
   description: string
   proposal: { lines: SpendProposalLineJson[] }
   reasons: SpendReasonJson[]
+  /** Whether a verifikat booked by hand may close the expense, and the verifikat it is linked to now; null when unread. */
+  link: SpendItemLinkJson | null
+}
+
+export interface SpendItemLinkJson {
+  linkable: boolean
+  /** The Kortköp verifikat a plain storno reversed, which released the expense. */
+  released_entry_id: string | null
+  storno_entry_id: string | null
+  entry: { id: string; status: string; voucher_series: string | null; voucher_number: number | null; source_type: string } | null
+}
+
+/** A verifikat booked by hand the expense may be linked to (GET /api/spend/items/[id]/voucher-candidates). */
+export interface SpendVoucherCandidateJson {
+  journal_entry_id: string
+  entry_date: string
+  voucher_series: string | null
+  voucher_number: number | null
+  description: string | null
+  source_type: string
+  amount_matches: boolean
 }

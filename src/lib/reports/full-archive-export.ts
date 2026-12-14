@@ -1368,6 +1368,10 @@ export const MASTER_DATA_DUMP_TABLES: MasterDataTableSpec[] = [
   // Hours an employee reported through their own login, with the employer's
   // decision: the underlag behind approved salary_worked_days rows.
   { name: 'employee_worked_hours_reports', file: 'employee_worked_hours_reports.json', orderBy: 'created_at' },
+  // Tillägg an employee reported through their own login, with the
+  // employer's decision: the underlag behind approved salary_pay_inputs rows
+  // (source anstalld).
+  { name: 'employee_pay_input_reports', file: 'employee_pay_input_reports.json', orderBy: 'created_at' },
   // Cutover state (payroll gap-closure 2.1): part of the payroll underlag a
   // switching company brings; belongs in the archive like the run data it
   // seeds.
@@ -1571,6 +1575,9 @@ export const MASTER_DATA_DUMP_TABLES: MasterDataTableSpec[] = [
       'id, company_id, signing_request_id, position, name, email, role_label, user_id, lock_kind, annual_report_signature_id, link_sent_at, last_reminded_at, first_opened_at, status, signed_at, bankid_given_name, bankid_surname, user_visible_data, declined_at, decline_reason, created_at, updated_at',
   },
   { name: 'arsredovisning_submissions', file: 'arsredovisning_submissions.json' },
+  // Each INK2 or INK3 put in Skatteverket's eget utrymme through the
+  // Inkomstdeklaration 2-4 API and Skatteverket's answer (20261214123113).
+  { name: 'income_tax_return_submissions', file: 'income_tax_return_submissions.json', orderBy: 'created_at' },
   // The förenklat årsbokslut's own inputs per räkenskapsår (BFNAR 2010:1):
   // the eligibility confirmation with who and when, tilläggsupplysningar and
   // signatories. Part of the årsbokslut kept with the books (BFL 7 kap. 2 §).

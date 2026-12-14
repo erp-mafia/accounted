@@ -357,7 +357,7 @@ export function CapitalEvents() {
     if (!result.ok) return
     if (dryRun) return setPreview(result.data ?? null)
     setChangeBook(null)
-    done(t('change_book_saved'))
+    done(t('change_book_saved'), result.warnings)
   }
 
   // ── Who received (dividends booked before the aktiebok) ────────────
@@ -527,15 +527,21 @@ export function CapitalEvents() {
 
   const statusLabel = (status: string) => t(`status_${status}`)
 
-  /** What keeps the KU31 file from being made, as one sentence (convention 6); the rows keep their own chips. */
-  /** No payout without a recipient, no dividend to report and nothing filed to take back: the server's KU31_NO_RECIPIENTS case. */
+  /** No payout without a recipient, no dividend to report, nothing filed to take back and nothing to warn about: the server's KU31_NO_RECIPIENTS case. */
   function ku31NothingToFile(status: Ku31Status): boolean {
-    return status.ledger_payouts.length === 0 && !status.recipients.some((r) => r.reported) && !(status.withdrawals ?? []).some((w) => !w.never_filed)
+    return (
+      status.ledger_payouts.length === 0 &&
+      !status.recipients.some((r) => r.reported) &&
+      !(status.withdrawals ?? []).some((w) => !w.never_filed) &&
+      (status.warnings ?? []).length === 0
+    )
   }
 
+  /** What keeps the KU31 file from being made, or what it leaves out, as one sentence (convention 6); the rows keep their own chips. */
   function ku31Attention(status: Ku31Status): string {
-    const gaps = filingGaps(status.blockers, KU31_GAP_KEYS, status.income_year, { KU31_UNBOOKED_DIVIDEND: status.unbooked_dividends, KU31_LEDGER_PAYOUT: status.ledger_payouts.length })
-    return t('ku31_blocked', { list: filingGapList(gaps, (key, values) => t(key, values), locale) })
+    const blocking = filingGaps(status.blockers, KU31_GAP_KEYS, status.income_year, { KU31_UNBOOKED_DIVIDEND: status.unbooked_dividends, KU31_LEDGER_PAYOUT: status.ledger_payouts.length })
+    const gaps = [...blocking, ...filingGaps(status.warnings ?? [], KU31_GAP_KEYS, status.income_year)]
+    return t(blocking.length > 0 ? 'ku31_blocked' : 'ku31_check', { list: filingGapList(gaps, (key, values) => t(key, values), locale) })
   }
 
   if (loading && !data) {
@@ -776,7 +782,7 @@ export function CapitalEvents() {
 </div>
             )}
             <KuWithdrawals withdrawals={ku31.withdrawals ?? []} canAdmin={Boolean(data?.can_download_ku31)} onChanged={() => void loadKu31()} />
-            {ku31.blockers.length > 0 && !ku31NothingToFile(ku31) && (
+            {(ku31.blockers.length > 0 || (ku31.warnings ?? []).length > 0) && !ku31NothingToFile(ku31) && (
               <AttnLine
                 action={
                   canWrite && ku31.ledger_payouts.length > 0

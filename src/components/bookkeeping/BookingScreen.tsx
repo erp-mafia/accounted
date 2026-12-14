@@ -31,7 +31,7 @@ import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { checkFigures, figureRegion, underlagFigures } from '@/lib/documents/extract/booking-figures'
 import { bookingChecks } from '@/lib/documents/extract/booking-checks'
 import { BOOKING_SCREEN_PATH, bookingScreenHref, bookingScreenOrigin } from '@/lib/bookkeeping/booking-screen'
-import { bookingWalk, toBookAmountLabel, toBookFilterOfBack, toBookScreenSubject, type ToBookRow } from '@/lib/bookkeeping/to-book'
+import { bookingWalk, bookingWalkOfBack, bookingWalkRows, toBookAmountLabel, toBookScreenSubject, type ToBookRow } from '@/lib/bookkeeping/to-book'
 import { focusKeyAction, focusPosition, neighbour } from '@/lib/inkorg/focus'
 import { isEditableTarget, isOverlayBlocking } from '@/lib/hooks/detail-pager-guards'
 import { categorizeBodyFor, type BookingProposal } from '@/lib/bookkeeping/proposal'
@@ -102,9 +102,11 @@ export function BookingScreen({ transaction, account, found, foundFailed = false
     ? `${transaction.amount > 0 ? '+' : ''}${formatCurrency(transaction.amount, transaction.currency)}`
     : null
 
-  // Opened from Att bokföra: the screen steps through the list's bank rows
-  // (J, K, Esc) until the person types, and Bokför opens the next one.
-  const [touched, setTouched] = useState(false)
+  // Opened from Att bokföra or Bankrader: the screen steps through Att
+  // bokföra's bank rows (J, K, Esc) until the person types, and Bokför opens
+  // the next one. A row opened with an account or a proposal already picked
+  // (Bankrader's picker) counts as typed in: a key must not drop that pick.
+  const [touched, setTouched] = useState(account !== null || picked)
   const walk = useBookingWalk(transaction && !transaction.journal_entry_id && canWrite ? transaction.id : null, back, backHref)
   const walking = walk.position !== null
   useEffect(() => {
@@ -202,15 +204,28 @@ export function BookingScreen({ transaction, account, found, foundFailed = false
 
 /**
  * Where the screen is in Att bokföra's list, when it was opened from there
- * (the return address names the list and its filter): the position, the rows
- * before and after it, and where Bokför leads (the next row, else the one
- * before, else back to the list). The rows are the list's own read, shared
- * through its cache. Opened from anywhere else, there is nothing to step to.
+ * (the return address names the list and its filter) or from Bankrader (the
+ * list's rows under Alla; the way back stays Bankrader): the position, the
+ * rows before and after it, and where Bokför leads (the next row, else the
+ * one before, else back to the page it was opened from). The rows are the
+ * list's own read, shared through its cache. A row that is not among them
+ * (booked, ignored, one Att bokföra opens elsewhere) has nothing to step to,
+ * and neither has a screen opened from anywhere else (bookingWalkOfBack).
  */
 function useBookingWalk(transactionId: string | null, back: string | null, backHref: string) {
   const router = useRouter()
-  const filter = toBookFilterOfBack(back)
-  const { rows, refreshBankRows } = useToBookRows({ enabled: filter !== null && transactionId !== null, cachedOnly: true })
+  const source = bookingWalkOfBack(back)
+  const fromBankRows = source?.from === 'bank_rows'
+  const read = useToBookRows({ enabled: source !== null && transactionId !== null, cachedOnly: true, walkOnly: fromBankRows })
+  const { refreshBankRows } = read
+  // Opened from Bankrader, the rows are read as the screen opens (its doors
+  // drop the cached read), and the walk is built only from rows read while
+  // every read that decides where a row opens had answered: the last such
+  // rows are kept while the rows are read again after a booking.
+  const [lastSettled, setLastSettled] = useState<readonly ToBookRow[] | null>(null)
+  if (fromBankRows && read.settled && lastSettled !== read.rows) setLastSettled(read.rows)
+  const rows = source ? bookingWalkRows(source.from, read, lastSettled) : read.rows
+  const filter = source?.filter ?? null
   const walk = useMemo(() => (filter ? bookingWalk(rows, filter) : []), [rows, filter])
   const position = focusPosition(walk, transactionId)
   const previousId = position && transactionId ? neighbour(walk, transactionId, -1) : null

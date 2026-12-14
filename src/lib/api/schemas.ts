@@ -62,7 +62,7 @@ import {
   pastPeriodDeferralSuggestion,
   periodEndsBeforeInvoiceMonth,
 } from '@/lib/bookkeeping/accruals/account-suggestions'
-import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
+import { atMostTwoDecimals, ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { VOUCHER_WARNING_CODES } from '@/lib/bookkeeping/voucher-plausibility'
 import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import {
@@ -4405,6 +4405,11 @@ export const UpdateSettingsSchema = z.object({
   // (SFL 33 kap. 4 §, SKV 2501): no INK3 deadline for a räkenskapsår that
   // ends on or before it.
   ink3_exempt_through: saneIsoDate.nullable().optional(),
+  // A förening whose duty to file an inkomstdeklaration depends on its
+  // income (SFL 30 kap. 4 § 2-4): whether it files one. Null: not answered.
+  income_return_required: z.boolean().nullable().optional(),
+  // An enskild firma's byråanstånd for its helårsmoms (SFL 36 kap. 6 §).
+  vat_byraanstand: z.boolean().nullable().optional(),
   // Share capital per Bolagsverket (annual report aktiekapital note).
   aktiekapital: z.number().int('Aktiekapital anges i hela kronor').positive('Aktiekapital måste vara större än 0').nullable().optional(),
   antal_aktier: z.number().int('Antal aktier måste vara ett heltal').positive('Antal aktier måste vara större än 0').nullable().optional(),
@@ -5660,6 +5665,12 @@ export const CreateSalaryPayTypeSchema = z.object({
     .optional()
     .describe('SEK per unit filled in when a line names the pay type without a unit_price; null or omitted for none.'),
   is_active: z.boolean().optional().describe('false creates it switched off. Default true.'),
+  employee_reportable: z
+    .boolean()
+    .optional()
+    .describe(
+      'true opens it to employees, who report quantities of it through their own login for the employer to approve. Only item_type other with a default_unit_price above 0. Default false.',
+    ),
 })
 
 // code is the key other systems send, so it never changes: a new code is a
@@ -5671,6 +5682,7 @@ export const UpdateSalaryPayTypeSchema = z.object({
   account_number: accountNumber.nullable().optional(),
   default_unit_price: z.number().nullable().optional(),
   is_active: z.boolean().optional(),
+  employee_reportable: z.boolean().optional(),
 })
 
 // Base employee object (no refinements, safe for .partial())
@@ -6159,20 +6171,18 @@ const isoWeekdayArray = z
   .max(7)
   .refine((days) => new Set(days).size === days.length, 'Samma veckodag angiven flera gånger')
 
-const twoDecimals = (v: number) => Math.round(v * 100) === v * 100
-
-const premiumPercent = z.number().min(0).max(500).refine(twoDecimals, 'Max två decimaler')
+const premiumPercent = z.number().min(0).max(500).refine(atMostTwoDecimals, 'Max två decimaler')
 const premiumMonthlyDivisor = z
   .number()
   .min(1, 'Delaren måste vara minst 1')
   .max(10000)
-  .refine(twoDecimals, 'Max två decimaler')
-const premiumSekPerHour = z.number().min(0).max(10000).refine(twoDecimals, 'Max två decimaler')
+  .refine(atMostTwoDecimals, 'Max två decimaler')
+const premiumSekPerHour = z.number().min(0).max(10000).refine(atMostTwoDecimals, 'Max två decimaler')
 const premiumHourlyDivisor = z
   .number()
   .min(1, 'Delaren måste vara minst 1')
   .max(1000)
-  .refine(twoDecimals, 'Max två decimaler')
+  .refine(atMostTwoDecimals, 'Max två decimaler')
 
 const SHIFT_PREMIUM_SCOPE_MESSAGE = 'Välj antingen alla anställda eller minst en namngiven anställd'
 
@@ -6627,6 +6637,28 @@ export const CreateEmployeeWorkedHoursReportSchema = z
 export const DecideEmployeeWorkedHoursReportSchema = DecideEmployeeAbsenceRequestSchema
 
 export const EmployeeWorkedHoursReportsQuerySchema = EmployeeAbsenceRequestsQuerySchema
+
+// ── Tillägg an employee reports through their own login ─────────────
+// (lib/salary/pay-input-reports.ts): a quantity of a pay type the employer
+// opened to employees, on one date, with what it was for.
+
+export const CreateEmployeePayInputReportSchema = z.object({
+  pay_type_id: uuid,
+  // A real calendar day: 2026-02-30 is a 400, not a failed insert.
+  input_date: saneIsoDate,
+  // numeric(10, 2) in the table: at most two decimals, so what is stored is what was sent.
+  quantity: z
+    .number()
+    .positive()
+    .max(10000)
+    .refine(atMostTwoDecimals, 'Högst två decimaler'),
+  note: z.string().trim().min(1).max(200),
+})
+
+/** The same decision as an absence report's. */
+export const DecideEmployeePayInputReportSchema = DecideEmployeeAbsenceRequestSchema
+
+export const EmployeePayInputReportsQuerySchema = EmployeeAbsenceRequestsQuerySchema
 
 // ── Employee opening balances (payroll cutover) ─────────────────────
 //

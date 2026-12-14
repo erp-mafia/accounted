@@ -5,7 +5,7 @@ import { useTranslations } from 'next-intl'
 import { useFabHidden } from '@/components/agent/use-fab-hidden'
 import { QuestionMarkCircleIcon, XMarkIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { AGENT_FAB_PROPS } from '@/components/ui/fab-clearance'
+import { AGENT_FAB_PROPS, FAB_ABOVE_BOTTOM_BAR_CLASS } from '@/components/ui/fab-clearance'
 
 /**
  * The floating button that opens the support panel (SupportDock.tsx), for
@@ -51,7 +51,7 @@ export function SupportAskTrigger({
   return (
     <div
       {...AGENT_FAB_PROPS}
-      className="fixed bottom-4 right-4 z-[45] hidden items-center gap-0.5 rounded-pop bg-popover p-1 shadow-float md:flex md:[body:has([data-page-bottom-bar])_&]:bottom-20"
+      className={`fixed bottom-4 right-4 z-[45] hidden items-center gap-0.5 rounded-pop bg-popover p-1 shadow-float md:flex ${FAB_ABOVE_BOTTOM_BAR_CLASS}`}
     >
       <Button type="button" variant="ghost" size="toolbar" onClick={onOpen}>
         <QuestionMarkCircleIcon className="h-4 w-4" />

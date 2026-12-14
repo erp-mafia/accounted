@@ -60,6 +60,12 @@ function makeDeclaration(overrides?: Partial<INK2Declaration>): INK2Declaration 
       '7754': 0,
       '7654': 0,
       '7673': 0,
+      '7755': 0,
+      '7656': 0,
+      '7658': 0,
+      '7757': 0,
+      '7758': 0,
+      '7660': 0,
       '7763': 0,
       '7671': 0,
       '7672': 0,
@@ -77,6 +83,7 @@ function makeDeclaration(overrides?: Partial<INK2Declaration>): INK2Declaration 
     },
     arsredovisningUpplysningar: { uppdragstagare: null, revision: null },
     confirmedFigures: [],
+    shareSales: { sales: [], figures: [], lossNotDeducted: 0 },
     companyInfo: {
       companyName: 'Test AB',
       entityType: 'aktiebolag',
@@ -497,3 +504,36 @@ describe('INK2 SRU Generator: 1.16 Underlag för skattereduktion gåva (1581)', 
     }
   })
 })
+
+describe('INK2 SRU Generator: sales of shares (4.7 and 4.8 a/c)', () => {
+  it('writes 4.7 a, b, e, f and 4.8 a, c on INK2S in the form\'s order, between 4.6d and 4.9', () => {
+    const base = makeDeclaration()
+    const sru = generateSRUSubmission(
+      makeDeclaration({
+        ink2s: {
+          ...base.ink2s,
+          '7673': 1_000,
+          '7755': 30_000,
+          '7656': 200_000,
+          '7658': 30_000,
+          '7757': 30_000,
+          '7758': 5_000,
+          '7660': 1_000,
+          '7666': 2_000,
+        },
+      }),
+    ).blanketterSru
+    const ink2s = sru.slice(sru.indexOf('#BLANKETT INK2S-'))
+    const codes = [...ink2s.matchAll(/#UPPGIFT (\d+) /g)].map((m) => m[1])
+    expect(codes.filter((code) => ['7673', '7755', '7656', '7658', '7757', '7758', '7660', '7666'].includes(code))).toEqual([
+      '7673', '7755', '7656', '7658', '7757', '7758', '7660', '7666',
+    ])
+    expect(ink2s).toContain('#UPPGIFT 7656 200000')
+  })
+
+  it('writes none of them at 0', () => {
+    const sru = generateSRUSubmission(makeDeclaration()).blanketterSru
+    expect(sru).not.toMatch(/#UPPGIFT (7755|7656|7658|7757|7758|7660) /)
+  })
+})
+

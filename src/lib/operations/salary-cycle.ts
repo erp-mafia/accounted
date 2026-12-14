@@ -53,7 +53,7 @@ export const salaryCycleGet = defineOperation({
             { key: 'book', state: 'upcoming', actor: 'you', due_date: null },
           ],
           next_step: 'inputs',
-          waiting: { absence_requests: 2, worked_hours_reports: 0, employees_with_login: 5 },
+          waiting: { absence_requests: 2, worked_hours_reports: 0, pay_input_reports: 0, employees_with_login: 5 },
           auto_run_date: null,
         },
         meta: META,
@@ -76,6 +76,10 @@ export const salaryCycleGet = defineOperation({
     waiting: z.object({
       absence_requests: z.number().int(),
       worked_hours_reports: z.number().int(),
+      pay_input_reports: z
+        .number()
+        .int()
+        .describe('Tillägg (restid, mattillägg) employees reported through their own login, waiting for a decision.'),
       employees_with_login: z.number().int(),
     }),
     auto_run_date: z

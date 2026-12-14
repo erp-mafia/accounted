@@ -67,4 +67,28 @@ describe('ink2sTaxComputation', () => {
     expect(signedSum(computation.lines)).toBe(1250)
     expect(computation.bookedTax).toBe(0)
   })
+
+  it('takes the share sales into the sum: 4.7 a and 4.8 a minus, 4.7 b, e and 4.8 c plus, 4.7 f minus', () => {
+    const computation = ink2sTaxComputation({
+      '7650': 100_000,
+      '7755': 30_000,
+      '7656': 200_000,
+      '7658': 30_000,
+      '7757': 30_000,
+      '7758': 5_000,
+      '7660': 1_000,
+      '7670': 266_000,
+    })
+    expect(computation.lines.map((line) => [line.point, line.sign, line.amount])).toEqual([
+      ['4.1', '', 100_000],
+      ['4.7a', '-', 30_000],
+      ['4.7b', '+', 200_000],
+      ['4.7e', '+', 30_000],
+      ['4.7f', '-', 30_000],
+      ['4.8a', '-', 5_000],
+      ['4.8c', '+', 1_000],
+    ])
+    expect(signedSum(computation.lines)).toBe(computation.surplus)
+  })
 })
+

@@ -34,7 +34,7 @@ vi.mock('@/lib/auth/require-write', async (importOriginal) => {
 
 const supabaseRef = vi.hoisted(() => ({ supabase: null as unknown }))
 
-import { withRouteContext } from '../with-route-context'
+import { noteOnCompletedLine, withRouteContext } from '../with-route-context'
 import { getActiveCompanyId } from '@/lib/company/context'
 import { getActor } from '@/lib/bookkeeping/actor-context'
 
@@ -254,6 +254,34 @@ describe('withRouteContext', () => {
       vi.stubEnv('EXPOSE_TIMING_HEADERS', 'true')
       const optedIn = await route(new Request('http://localhost/api/test'), EMPTY_PARAMS)
       expect(optedIn.headers.get('Server-Timing')).toMatch(/^auth;dur=\d+/)
+    } finally {
+      vi.unstubAllEnvs()
+      logLines.mockRestore()
+    }
+  })
+
+  // An approval's line says what it approved, so a slow booking is told apart
+  // from a quick new customer (2026-12-14: the type was not on the line).
+  it('puts what the handler noted on the op-completed line, for that request only', async () => {
+    const logLines = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      vi.stubEnv('VERCEL_ENV', undefined)
+      vi.stubEnv('NODE_ENV', 'production')
+      const route = withRouteContext('test.commit', async (request, ctx) => {
+        if (request.headers.get('x-op')) noteOnCompletedLine(ctx, { operationType: request.headers.get('x-op') })
+        return NextResponse.json({ ok: true })
+      })
+
+      await route(new Request('http://localhost/api/test', { headers: { 'x-op': 'categorize_transaction' } }), EMPTY_PARAMS)
+      await route(new Request('http://localhost/api/test'), EMPTY_PARAMS)
+
+      const completed = logLines.mock.calls
+        .map((call) => String(call[0]))
+        .filter((line) => line.includes('"op completed"'))
+      expect(completed).toHaveLength(2)
+      expect(completed[0]).toContain('"operationType":"categorize_transaction"')
+      expect(completed[0]).toMatch(/"handlerMs":\d+/)
+      expect(completed[1]).not.toContain('operationType')
     } finally {
       vi.unstubAllEnvs()
       logLines.mockRestore()

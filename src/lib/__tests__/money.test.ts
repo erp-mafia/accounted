@@ -6,6 +6,7 @@ import {
   parseAmountInput,
   parseAmountTerm,
   parseDecimalInput,
+  parseDecimalInputByLanguage,
   formatAmountInput,
   truncateToWholeKronor,
   roundToWholeKronor,
@@ -414,6 +415,52 @@ describe('parseDecimalInput', () => {
 
   it('never returns negative zero', () => {
     expect(Object.is(parseDecimalInput('-0'), 0)).toBe(true)
+  })
+})
+
+describe('parseDecimalInputByLanguage', () => {
+  it('reads Swedish as parseDecimalInput does: a comma or a dot is the decimal', () => {
+    for (const input of ['100,50', '100.50', '1 000,50', '1.000,50', '1,000.50', '10,000', '0,125', '-50', '', 'abc', '1e3', null]) {
+      expect(parseDecimalInputByLanguage(input, ','), String(input)).toBe(parseDecimalInput(input))
+    }
+  })
+
+  it.each([
+    ['10,000', 10000],
+    ['1,500', 1500],
+    ['1,234,567', 1234567],
+    ['-1,500', -1500],
+    ['1,000.50', 1000.5],
+    ['100.50', 100.5],
+    ['0.125', 0.125],
+  ])('reads %j in English with comma-grouped thousands, as an English number field did: %d', (input, value) => {
+    expect(parseDecimalInputByLanguage(input, '.')).toBe(value)
+  })
+
+  it.each([
+    ['100,50', 100.5],
+    ['1,5', 1.5],
+    ['1.000,50', 1000.5],
+    ['1 000,50', 1000.5],
+    ['0,500', 0.5],
+    ['-0,500', -0.5],
+    [',5', 0.5],
+    ['5,', 5],
+  ])('reads %j in English, a comma that cannot group thousands, as a decimal comma: %d', (input, value) => {
+    expect(parseDecimalInputByLanguage(input, '.')).toBe(value)
+  })
+
+  it('keeps every decimal: nothing is rounded to the öre', () => {
+    expect(parseDecimalInputByLanguage('0,125', ',')).toBe(0.125)
+    expect(parseDecimalInputByLanguage('1.2345', '.')).toBe(1.2345)
+    expect(parseDecimalInputByLanguage('1,005', ',')).toBe(1.005)
+  })
+
+  it('refuses what is not one number in either language', () => {
+    for (const input of ['', '  ', '-', ',', 'abc', '1,5,5', '1e3', '1.2.3', null, undefined]) {
+      expect(parseDecimalInputByLanguage(input, ','), String(input)).toBeNull()
+      expect(parseDecimalInputByLanguage(input, '.'), String(input)).toBeNull()
+    }
   })
 })
 

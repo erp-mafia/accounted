@@ -2,6 +2,8 @@ import { escapeXml } from '@/lib/xml/escape'
 import type { Invoice, InvoiceItem } from '@/types'
 import { roundOre, truncateToWholeKronor } from '@/lib/money'
 import { decryptPersonnummer } from '@/lib/salary/personnummer'
+import { hasInvalidOrgNumberCheckDigit } from '@/lib/invariants/org-number'
+import { isKassaAccount } from '@/lib/bookkeeping/bas-data/kassa-accounts'
 import { invoiceCustomerOutstanding } from '@/lib/bookkeeping/customer-share'
 import { isPastDue } from '@/lib/dates/iso'
 import { getRotRutBegaranLastDay } from '@/lib/tax/deadline-config'
@@ -134,6 +136,8 @@ export type RotRutBlockerCode =
   | 'ZERO_DEDUCTION'
   | 'DEDUCTION_RECLAIMED'
   | 'MISSING_ANSWERS'
+  | 'BUYER_UNDER_18'
+  | 'BUYER_IS_UTFORARE'
 
 export interface RotRutBlocker {
   invoice_id: string
@@ -416,6 +420,72 @@ export function readClaimBuyer(invoice: Invoice): ClaimStep<string> {
   return { ok: true, value: kopare }
 }
 
+/**
+ * Two buyer checks Skatteverket's e-tjänst runs on a begäran, run here before
+ * the file is made (Regler för att importera fil till Rot och rut, and to
+ * Grön teknik, "Validering i e-tjänsten"):
+ *   - "Köparen ska fylla minst 18 år under betalningsåret": the birth year,
+ *     the first four digits of the 12-digit personnummer (a samordningsnummer
+ *     adds 60 to the day only), plus 18 is at most the payment year.
+ *   - "Köparens personnummer får inte vara identiskt med utförarens
+ *     personnummer": a sole trader's own personnummer as the buyer.
+ *     `utforare` is the company's 12-digit identity (companyRedovisare);
+ *     unknown, the e-tjänst is left to check it.
+ */
+export function checkClaimBuyer(kopare: string, paidDate: string, utforare: string | null | undefined): ClaimStep<null> {
+  const paymentYear = Number(paidDate.slice(0, 4))
+  const birthYear = Number(kopare.slice(0, 4))
+  if (birthYear + 18 > paymentYear) {
+    return {
+      ok: false,
+      code: 'BUYER_UNDER_18',
+      message: `Köparen fyller inte 18 år under betalningsåret ${paymentYear}. Skatteverket tar inte emot en begäran för en köpare som inte fyller minst 18 år under betalningsåret.`,
+    }
+  }
+  if (utforare && utforare === kopare) {
+    return {
+      ok: false,
+      code: 'BUYER_IS_UTFORARE',
+      message: 'Köparens personnummer är utförarens eget. Skatteverket tar inte emot en begäran där köparen och utföraren har samma personnummer.',
+    }
+  }
+  return { ok: true, value: null }
+}
+
+/** The verifikat lines of an invoice's payments, as the rot/rut reads embed them (PAYMENT_LINES_EMBED). */
+type PaymentLines = { lines?: Array<{ account_number: string; debit_amount: number | string | null }> | null }
+type InvoicePaymentWithLines = { journal_entry?: PaymentLines | PaymentLines[] | null }
+
+/**
+ * Whether a payment of the invoice was booked to a kassa account (BAS 191x).
+ * The deduction needs an electronic payment: IL 67 kap. 15 a § "krävs att
+ * det utförda hushållsarbetet har betalats elektroniskt" (for grön teknik
+ * 42 §: "den utförda installationen har betalats elektroniskt"), and
+ * Skatteverket: "arbetet kan inte betalas med exempelvis kontanter, check
+ * eller presentkort om kunden vill ha rotavdrag".
+ * Accounted keeps the account a payment was booked to, not how it was paid,
+ * so this is a warning, never a blocker. An invoice read without its
+ * payments is not checked.
+ */
+export function paidToKassaAccount(invoice: Invoice): boolean {
+  // The embed carries the verifikat lines; Invoice types its payments without them.
+  const payments = (invoice as unknown as { payments?: InvoicePaymentWithLines[] | null }).payments ?? []
+  return payments.some((payment) => {
+    const entries = Array.isArray(payment.journal_entry)
+      ? payment.journal_entry
+      : payment.journal_entry
+        ? [payment.journal_entry]
+        : []
+    return entries.some((entry) =>
+      (entry.lines ?? []).some((line) => isKassaAccount(String(line.account_number)) && Number(line.debit_amount) > 0),
+    )
+  })
+}
+
+/** The warning for paidToKassaAccount (the file puts "Faktura <nr>: " before it). */
+export const PAID_TO_KASSA_WARNING =
+  'Betalningen är bokförd på ett kassakonto (191x). Skattereduktionen kräver att arbetet har betalats elektroniskt (IL 67 kap. 15 a §, för grön teknik 42 §): en kontant betalning ger inte rätt till den.'
+
 /** Where the work was done: fastighetsbeteckning, or lägenhetsnummer + BRF orgnr. */
 export interface ClaimProperty {
   fastighet?: string
@@ -443,6 +513,15 @@ export function readClaimProperty(lines: InvoiceItem[], missingMessage: string):
         message: `Föreningens organisationsnummer "${brfRaw}" är ogiltigt (10 eller 12 siffror krävs).`,
       }
     }
+    // Skatteverket's e-tjänst: "Bostadsrättsföreningens organisationsnummer
+    // ska vara formellt korrekt" (import rules for rot, rut and grön teknik).
+    if (hasInvalidOrgNumberCheckDigit(brf)) {
+      return {
+        ok: false,
+        code: 'INVALID_BRF_ORGNR',
+        message: `Föreningens organisationsnummer "${brfRaw}" har fel kontrollsiffra. Skatteverket tar bara emot ett formellt korrekt organisationsnummer.`,
+      }
+    }
     if (lagenhet.length > 25) {
       return { ok: false, code: 'PROPERTY_TOO_LONG', message: 'Lägenhetsnumret är längre än 25 tecken.' }
     }
@@ -461,6 +540,19 @@ export function readClaimProperty(lines: InvoiceItem[], missingMessage: string):
   return { ok: false, code: 'MISSING_PROPERTY', message: missingMessage }
 }
 
+/**
+ * AntalTimmar for one work type: its lines' hours summed, as whole hours
+ * rounded up. The schema takes whole hours only (AntalTimmarTYPE, an
+ * xs:long from 0 to 999 in V6 and V1.1), and Skatteverket's instructions for
+ * the begäran round up: "Ange hela timmar och avrunda uppåt" (SKV 4551,
+ * rutarbete) and "Note that the number of hours is rounded up" (SKV 4552,
+ * rotarbete). A sum that floats a hair above a whole hour (2,1 + 2,9) stays
+ * that hour.
+ */
+export function begaranHours(hours: number): number {
+  return hours > 0 ? Math.ceil(hours - 1e-9) : 0
+}
+
 /** Pointer for a grön teknik invoice met on a HUS surface. */
 const GRON_TEKNIK_ELSEWHERE =
   'Fakturans skattereduktion är grön teknik: den begärs med en fil för grön teknik, inte med en ROT- eller RUT-fil.'
@@ -474,7 +566,11 @@ const GRON_TEKNIK_ELSEWHERE =
 export function evaluateInvoiceForFile(
   type: HusDeductionType,
   invoice: Invoice,
-  options: { today?: string } = {},
+  options: {
+    today?: string
+    /** The company's 12-digit identity, to refuse a buyer who is the utförare (checkClaimBuyer). */
+    utforare?: string | null
+  } = {},
 ): { ok: true; value: EvaluatedArende } | { ok: false; blocker: RotRutBlocker } {
   const block = (code: RotRutBlockerCode, message: string): { ok: false; blocker: RotRutBlocker } => ({
     ok: false,
@@ -545,6 +641,8 @@ export function evaluateInvoiceForFile(
   const buyer = readClaimBuyer(invoice)
   if (!buyer.ok) return block(buyer.code, buyer.message)
   const kopare = buyer.value
+  const buyerCheck = checkClaimBuyer(kopare, paidDate, options.utforare)
+  if (!buyerCheck.ok) return block(buyerCheck.code, buyerCheck.message)
 
   // Aggregate hours per work type, in XSD element order.
   const elementMap = WORK_TYPE_ELEMENTS[type]
@@ -575,7 +673,7 @@ export function evaluateInvoiceForFile(
   const work: EvaluatedArende['work'] = []
   for (const def of elementMap) {
     if (!hoursByCode.has(def.code)) continue
-    const hours = Math.round(hoursByCode.get(def.code) ?? 0)
+    const hours = begaranHours(hoursByCode.get(def.code) ?? 0)
     if (!def.schablon && (hours < 1 || hours > 999)) {
       return block('HOURS_OUT_OF_RANGE', `Antal timmar för ${def.element} måste vara 1-999 (är ${hours}).`)
     }
@@ -739,7 +837,8 @@ export function buildRotRutFile(params: {
   answers?: readonly BegaranItemInput[]
   /**
    * The company's 12-digit identity (companyRedovisare): V1.1 names the
-   * utförare. Required for a file made from 2027-01-01.
+   * utförare, and a file given it refuses a buyer with the same number
+   * (checkClaimBuyer). Required for a file made from 2027-01-01.
    */
   utforare?: string
 }): BuildRotRutFileResult {
@@ -752,7 +851,7 @@ export function buildRotRutFile(params: {
   const warnings: string[] = []
 
   for (const invoice of invoices) {
-    const evaluation = evaluateInvoiceForFile(type, invoice, { today })
+    const evaluation = evaluateInvoiceForFile(type, invoice, { today, utforare: params.utforare })
     if (!evaluation.ok) {
       blockers.push(evaluation.blocker)
       continue
@@ -790,6 +889,9 @@ export function buildRotRutFile(params: {
     }
     evaluated.push(ev)
     arenden.push(ev.arende)
+    if (paidToKassaAccount(invoice)) {
+      warnings.push(`Faktura ${ev.arende.invoice_number ?? ev.arende.invoice_id}: ${PAID_TO_KASSA_WARNING}`)
+    }
     if (isPastRequestDeadline(ev.arende.betalnings_datum, today)) {
       warnings.push(
         `Faktura ${ev.arende.invoice_number ?? ev.arende.invoice_id}: betalningen (${ev.arende.betalnings_datum}) har passerat sista begäransdatum (31 januari året efter betalningsåret). Skatteverket kan avslå.`,
