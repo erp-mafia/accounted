@@ -23291,7 +23291,7 @@ export const tools: McpTool[] = [
         throw Object.assign(
           codedRefusal('AGI_INCOMPLETE_DATA', gap.message, {
             description:
-              'details.missing_fields names what is missing. kontaktperson (namn), telefon and e-post are tax_contact_name, tax_contact_phone and tax_contact_email; set them, then stage gnubok_generate_agi again. organisationsnummer is set under Settings in the web app.',
+              'details.missing_fields names what is missing; details.invalid_fields names those of them whose value Skatteverket\'s schema refuses (the message says what is wrong). kontaktperson (namn), telefon and e-post are tax_contact_name, tax_contact_phone and tax_contact_email; set them, then stage gnubok_generate_agi again. organisationsnummer is set under Settings in the web app.',
             tool: 'gnubok_update_company_settings',
           }),
           { details: gap.toRefusalDetails() },
