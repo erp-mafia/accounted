@@ -15,8 +15,9 @@
  * person has to decide or correct first. Each also carries what it tells a
  * person in the app, in Swedish and English, with the filed VAT periods to
  * acknowledge (kontantmetodCutoffRefusalForPerson). A failure that carries
- * none (a read that failed) is not a refusal, and the app answers it as the
- * error it is.
+ * none (a read that failed, also a lock state that could not be read:
+ * kontantmetodCutoffReadFailed) is not a refusal, and the app answers it as
+ * the error it is.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { parseEntityType } from '@/lib/company/entity-type'
@@ -86,6 +87,20 @@ export function kontantmetodCutoffRefusalForPerson(err: unknown): KontantmetodCu
   return (err as { [FOR_PERSON]?: KontantmetodCutoffRefusalForPerson })[FOR_PERSON] ?? null
 }
 
+// A lock state that could not be read: the agent reads it as the coded
+// refusal it always was (retryable by its own text), the app as a failed read.
+const READ_FAILED = Symbol('kontantmetodCutoffReadFailed')
+
+/** `err` marked as a read that failed behind a coded refusal. */
+export function withReadFailed<E extends Error>(err: E): E {
+  return Object.assign(err, { [READ_FAILED]: true })
+}
+
+/** Whether `err` is a read that failed behind a coded refusal: retryable, nothing to correct. */
+export function kontantmetodCutoffReadFailed(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { [READ_FAILED]?: true })[READ_FAILED] === true
+}
+
 /** A refusal whose own sentence is Swedish, with its English for a person. */
 function refusedInSwedish(err: Error, messageEn: string): Error {
   return withRefusalForPerson(err, { messageSv: err.message, messageEn, filedVatPeriods: [] })
@@ -151,7 +166,7 @@ export async function prepareKontantmetodCutoffStaging(
   const acknowledgedFiledVatPeriods = [...new Set(input.acknowledgedFiledVatPeriods)]
   const acknowledgedLegacyInvoiceIds = [...new Set(input.acknowledgedLegacyInvoiceIds)]
 
-  const [{ data: period }, { data: settings }] = await Promise.all([
+  const [{ data: period, error: periodError }, { data: settings, error: settingsError }] = await Promise.all([
     supabase
       .from('fiscal_periods')
       .select('id, name, period_start, period_end, is_closed, locked_at')
@@ -165,6 +180,13 @@ export async function prepareKontantmetodCutoffStaging(
       .maybeSingle(),
   ])
 
+  // A failed read is no answer: neither "no such period" nor "not the cash method".
+  if (periodError || settingsError) {
+    throw new Error(
+      `Kontantmetodens bokslutsavgränsning kunde inte läsa ${periodError ? 'räkenskapsperioden' : 'företagets inställningar'}: ` +
+        (periodError ?? settingsError)?.message,
+    )
+  }
   if (!period) return null
   if (period.is_closed || period.locked_at) {
     throw refusedInSwedish(new Error('Räkenskapsperioden är stängd eller låst'), 'The fiscal year is closed or locked.')
@@ -374,6 +396,9 @@ export async function prepareKontantmetodCutoffStaging(
       .filter((date): date is string => !!date),
   })
   if (!preflight.ok) {
+    if (preflight.code === 'KONTANTMETOD_CUTOFF_PERIOD_LOCKED' && preflight.reason === 'lookup_failed') {
+      throw withReadFailed(codedRefusal(preflight.code, preflight.message_en))
+    }
     // The person in the app reads the pre-flight's own Swedish sentence and
     // the filed tax periods they can acknowledge; the agent reads message_en.
     throw withRefusalForPerson(
@@ -388,14 +413,12 @@ export async function prepareKontantmetodCutoffStaging(
           }
         : {
             messageSv: preflight.message_sv,
-            // A failed lock read or a date with no fiscal year is no lock:
-            // say what it is, as the Swedish does.
+            // A date with no fiscal year is no lock: say what it is, as the
+            // Swedish does.
             messageEn:
-              preflight.reason === 'lookup_failed'
-                ? preflight.message_en
-                : preflight.reason === 'no_fiscal_period'
-                  ? `The cash method year-end cut-off has to book on ${preflight.date}, and no fiscal year covers that date. Nothing was staged.`
-                  : `${getErrorEntry(preflight.code)?.message_en ?? preflight.message_en} Date: ${preflight.date}.`,
+              preflight.reason === 'no_fiscal_period'
+                ? `The cash method year-end cut-off has to book on ${preflight.date}, and no fiscal year covers that date. Nothing was staged.`
+                : `${getErrorEntry(preflight.code)?.message_en ?? preflight.message_en} Date: ${preflight.date}.`,
             filedVatPeriods: [],
           },
     )

@@ -3,10 +3,12 @@ import { z } from 'zod'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import {
+  kontantmetodCutoffReadFailed,
   kontantmetodCutoffRefusalForPerson,
   prepareKontantmetodCutoffStaging,
 } from '@/lib/pending-operations/kontantmetod-cutoff-staging'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { supersedeIdenticalProposals } from '@/lib/pending-operations/identical-proposal'
 import { insertStagedOperation } from '@/lib/pending-operations/stage'
 import { createServiceClient } from '@/lib/supabase/server'
 
@@ -52,8 +54,9 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
 
       // A session may only insert agent_chat operations: the staged row is
       // written with the service client, as the person (actor user).
+      const service = createServiceClient()
       const { row } = await insertStagedOperation(
-        createServiceClient(),
+        service,
         {
           companyId,
           userId: user.id,
@@ -67,8 +70,23 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         },
         opLog,
       )
+      // Pressed again (after a reload) with the books unchanged: the person's
+      // older identical card leaves the queue (identical-proposal.ts), so one
+      // cut-off waits for approval, not two.
+      await supersedeIdenticalProposals(
+        service,
+        companyId,
+        { id: row.id, operationType: 'post_kontantmetod_cutoff', params: prepared.params, batchId: null },
+        { stager: { userId: user.id, actorType: 'user', actorId: null }, actorLabel: user.email ?? null, channel: 'app' },
+      )
       return NextResponse.json({ data: { operation_id: row.id } })
     } catch (err) {
+      // A lock state that could not be read is retryable, nothing to correct:
+      // 503, not the lock refusal the agent reads it as.
+      if (kontantmetodCutoffReadFailed(err)) {
+        opLog.warn('kontantmetod cut-off lock state could not be read', { error: err instanceof Error ? err.message : String(err) })
+        return errorResponseFromCode('TRANSIENT_ERROR', opLog, { requestId })
+      }
       // A refusal says why in the person's language; anything else (a read
       // that failed) is answered as the error it is, a 5xx and not a refusal.
       const forPerson = kontantmetodCutoffRefusalForPerson(err)

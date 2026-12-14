@@ -33,9 +33,13 @@ const insertMock = vi.fn()
 vi.mock('@/lib/pending-operations/stage', () => ({
   insertStagedOperation: (...args: unknown[]) => insertMock(...args),
 }))
+const supersedeMock = vi.fn()
+vi.mock('@/lib/pending-operations/identical-proposal', () => ({
+  supersedeIdenticalProposals: (...args: unknown[]) => supersedeMock(...args),
+}))
 
 import { POST } from '../route'
-import { withRefusalForPerson } from '@/lib/pending-operations/kontantmetod-cutoff-staging'
+import { withReadFailed, withRefusalForPerson } from '@/lib/pending-operations/kontantmetod-cutoff-staging'
 
 const PERIOD = '22222222-2222-4222-8222-222222222222'
 
@@ -60,6 +64,7 @@ beforeEach(() => {
   requireWritePermissionMock.mockResolvedValue({ ok: true })
   prepareMock.mockResolvedValue(PREPARED)
   insertMock.mockResolvedValue({ row: { id: 'op-9' } })
+  supersedeMock.mockResolvedValue([])
 })
 
 describe('POST /api/bookkeeping/fiscal-periods/:id/kontantmetod-cutoff', () => {
@@ -115,6 +120,13 @@ describe('POST /api/bookkeeping/fiscal-periods/:id/kontantmetod-cutoff', () => {
         dateForPeriodCheck: '2026-12-31',
       },
       expect.anything(),
+    )
+    // Pressed again with the books unchanged: the person's older identical card leaves the queue.
+    expect(supersedeMock).toHaveBeenCalledWith(
+      serviceClient,
+      'company-1',
+      { id: 'op-9', operationType: 'post_kontantmetod_cutoff', params: PREPARED.params, batchId: null },
+      { stager: { userId: 'user-1', actorType: 'user', actorId: null }, actorLabel: 'anna@example.se', channel: 'app' },
     )
   })
 
@@ -199,5 +211,16 @@ describe('POST /api/bookkeeping/fiscal-periods/:id/kontantmetod-cutoff', () => {
     const res = await call(PERIOD)
     expect(res.status).toBeGreaterThanOrEqual(500)
     expect(JSON.stringify(await res.json())).not.toContain('statement timeout')
+  })
+
+  it('answers a lock state that could not be read as a retryable failure, not as a locked date', async () => {
+    prepareMock.mockRejectedValue(withReadFailed(codedRefusal(
+      'KONTANTMETOD_CUTOFF_PERIOD_LOCKED',
+      'The kontantmetoden cut-off has to book on 2026-12-31, and its lock state could not be read. Nothing was staged; try again shortly.',
+    )))
+    const res = await call(PERIOD)
+    expect(res.status).toBe(503)
+    expect((await res.json()).error.code).toBe('TRANSIENT_ERROR')
+    expect(insertMock).not.toHaveBeenCalled()
   })
 })

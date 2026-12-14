@@ -13,6 +13,7 @@ vi.mock('@/lib/vat/filing-record-store', async (importOriginal) => ({
 }))
 
 import {
+  kontantmetodCutoffReadFailed,
   kontantmetodCutoffRefusalForPerson,
   prepareKontantmetodCutoffStaging,
 } from '../kontantmetod-cutoff-staging'
@@ -33,7 +34,7 @@ const PERIOD = {
   is_closed: false, locked_at: null,
 }
 
-function makeSupabase(rows: Record<string, unknown> = {}) {
+function makeSupabase(rows: Record<string, unknown> = {}, errors: Record<string, { message: string }> = {}) {
   const tables: Record<string, unknown> = {
     fiscal_periods: PERIOD,
     company_settings: { accounting_method: 'cash', entity_type: 'enskild_firma' },
@@ -49,7 +50,10 @@ function makeSupabase(rows: Record<string, unknown> = {}) {
     }
     // The seeded period is company-1's: any other company reads nothing.
     const visible = () => table !== 'fiscal_periods' || filters.company_id === 'company-1'
-    chain.maybeSingle = async () => ({ data: visible() ? tables[table] ?? null : null, error: null })
+    chain.maybeSingle = async () =>
+      errors[table]
+        ? { data: null, error: errors[table] }
+        : { data: visible() ? tables[table] ?? null : null, error: null }
     chain.single = async () => ({ data: tables[table] ?? null, error: null })
     chain.then = (resolve: (value: unknown) => unknown) => resolve({ data: tables[table] ?? null, error: null })
     return chain
@@ -226,18 +230,34 @@ describe('prepareKontantmetodCutoffStaging', () => {
     })
   })
 
-  it('tells a person in English that a lock state could not be read, not that the date is locked', async () => {
+  it('marks a lock state that could not be read as a failed read, not a lock refusal', async () => {
     vi.mocked(checkPeriodLock).mockResolvedValue({ locked: true, reason: 'lookup_failed' })
     const failedRead = await prepareKontantmetodCutoffStaging(makeSupabase(), 'company-1', input()).catch((err: unknown) => err)
-    expect(failedRead).toMatchObject({ code: 'KONTANTMETOD_CUTOFF_PERIOD_LOCKED' })
-    expect(kontantmetodCutoffRefusalForPerson(failedRead)).toMatchObject({
-      messageSv: expect.stringContaining('kunde inte läsas'),
-      messageEn: expect.stringMatching(/could not be read.*try again/),
+    // The agent reads the coded refusal it always did, retryable by its text.
+    expect(failedRead).toMatchObject({
+      code: 'KONTANTMETOD_CUTOFF_PERIOD_LOCKED',
+      message: expect.stringMatching(/could not be read.*try again/),
     })
+    expect(kontantmetodCutoffReadFailed(failedRead)).toBe(true)
+    expect(kontantmetodCutoffRefusalForPerson(failedRead)).toBeNull()
 
     vi.mocked(checkPeriodLock).mockResolvedValue({ locked: true, reason: 'company_lock_date_covers', fiscal_period_id: 'fp-1' })
     const locked = await prepareKontantmetodCutoffStaging(makeSupabase(), 'company-1', input()).catch((err: unknown) => err)
+    expect(kontantmetodCutoffReadFailed(locked)).toBe(false)
     expect(kontantmetodCutoffRefusalForPerson(locked)?.messageEn).toMatch(/date that is locked.* Date: 2026-12-31\.$/)
+  })
+
+  it('throws a failed period or settings read, never answering it as no period or not the cash method', async () => {
+    const timeout = { message: 'canceling statement due to statement timeout' }
+    for (const table of ['fiscal_periods', 'company_settings']) {
+      const failed = await prepareKontantmetodCutoffStaging(makeSupabase({}, { [table]: timeout }), 'company-1', input())
+        .catch((err: unknown) => err)
+      expect(failed).toBeInstanceOf(Error)
+      expect((failed as Error).message).toMatch(/kunde inte läsa.*statement timeout/)
+      expect(kontantmetodCutoffRefusalForPerson(failed)).toBeNull()
+      expect(kontantmetodCutoffReadFailed(failed)).toBe(false)
+    }
+    expect(assessKontantmetodCutoff).not.toHaveBeenCalled()
   })
 
   it('names in English what the nothing-to-carry answer rests on, as the Swedish does', async () => {
