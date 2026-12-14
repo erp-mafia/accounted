@@ -1130,11 +1130,13 @@ async function buildRunDeclarationRows(
     // something; a tax-free traktamente alone is reported, as FK051). This yields a clean
     // HU-only nolldeklaration for a full nollkörning, and omits zero-paid
     // employees in a mixed run. Borttag (removed) tombstones are always kept.
+    // A negative tax is kept too: generateAGIXml refuses it (FK001 cannot be
+    // negative), where dropping it would leave it in FK497 with no IU.
     .filter(
       (e) =>
         e.removed === true ||
         (e.grossSalary ?? 0) > 0 ||
-        (e.taxWithheld ?? 0) > 0 ||
+        (e.taxWithheld ?? 0) !== 0 ||
         e.benefitCar !== undefined ||
         (e.benefitFuel ?? 0) > 0 ||
         e.benefitOther !== undefined ||
