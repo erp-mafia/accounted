@@ -87,7 +87,7 @@ import { useCompanySettings } from '@/lib/reference-data/hooks'
 import { isInvoiceTypeEnabled } from '@/lib/invoices/invoice-type-toggles'
 import { accountAfterInvoiceWords, ownRowAccrual, useInboxPrefill, type InboxItemData } from '@/components/supplier-invoices/use-inbox-prefill'
 import { accrualFrameworkOf, accrualThresholdSek } from '@/components/bookkeeping/accrual-k2-hint'
-import { useCapability, useCompanyOptional } from '@/contexts/CompanyContext'
+import { useCapability, useCompanyOptional, useInboxHref } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import {
   PLAIN_DOCUMENT_UPLOAD_URL,
@@ -262,6 +262,7 @@ export default function NewSupplierInvoiceForm({
   // descriptions for non-hardcoded accounts are available.
   useBasReference()
   const ta = useTranslations('accruals')
+  const inboxPageHref = useInboxHref()
 
   // When opened from an invoice-inbox item, every redirect should land the
   // user back in the inbox so they can pick the next document. Outside the
@@ -269,7 +270,7 @@ export default function NewSupplierInvoiceForm({
   // invoice id, otherwise the list).
   const afterCreate = (invoiceId?: string) =>
     inboxItemId
-      ? '/e/general/invoice-inbox'
+      ? inboxPageHref
       : invoiceId
         ? `/supplier-invoices/${invoiceId}`
         : '/supplier-invoices'
@@ -2031,7 +2032,7 @@ export default function NewSupplierInvoiceForm({
   function handleCancel() {
     void discardUploadedDocument().finally(() => {
       if (onCancel) onCancel()
-      else router.push(inboxItemId ? '/e/general/invoice-inbox' : '/supplier-invoices')
+      else router.push(inboxItemId ? inboxPageHref : '/supplier-invoices')
     })
   }
 
@@ -2162,7 +2163,7 @@ export default function NewSupplierInvoiceForm({
           <Button
             variant="ghost"
             size="icon"
-            onClick={() => router.push(inboxItemId ? '/e/general/invoice-inbox' : '/supplier-invoices')}
+            onClick={() => router.push(inboxItemId ? inboxPageHref : '/supplier-invoices')}
             aria-label={inboxItemId ? t('back_aria_inbox') : t('back_aria')}
           >
             <ArrowLeftIcon className="h-5 w-5" />

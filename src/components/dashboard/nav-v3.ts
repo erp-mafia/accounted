@@ -234,7 +234,8 @@ export const NAV_V3_AREAS: NavV3Area[] = [
     labelKey: 'v2_purchases',
     icon: ShoppingCartIcon,
     rail: 1,
-    create: [{ href: '/supplier-invoices/new', module: 'supplier-invoices', labelKey: 'v3_create_supplier_invoice' }],
+    // The list opens its registration dialog on ?new=1; /supplier-invoices/new only redirects there.
+    create: [{ href: '/supplier-invoices?new=1', module: 'supplier-invoices', labelKey: 'v3_create_supplier_invoice' }],
     groups: [
       {
         items: [
