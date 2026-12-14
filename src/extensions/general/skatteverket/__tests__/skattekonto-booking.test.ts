@@ -639,11 +639,26 @@ describe('guessCounterAccount: the avgift draw clears the account the liability 
     expect(findCalls('journal_entries', 'select')).toEqual([])
   })
 
+  // The same booking as get_entries_with_account_lines answers it: its lines on 2731 and 2730 only.
+  const liabilityVerifikat = (account: string, entryDate = '2026-09-25') => ({
+    id: `je-${account}-${entryDate}`,
+    voucher_series: 'A',
+    voucher_number: 1,
+    entry_date: entryDate,
+    description: 'Lön',
+    status: 'posted',
+    source_type: 'manual',
+    source_id: null,
+    reverses_id: null,
+    correction_of_id: null,
+    lines: [{ id: `line-${account}-${entryDate}`, account_number: account, debit_amount: 0, credit_amount: 22319 }],
+  })
+
   it('suggests the same account in the list', async () => {
     const { supabase, enqueue } = makeSupabase()
     enqueue({ data: SEED_RULES })
     enqueue({ data: { entity_type: 'aktiebolag', employer_registered: true } })
-    enqueue({ data: [liabilityBooking('2730')] })
+    enqueue({ data: [liabilityVerifikat('2730')] }) // get_entries_with_account_lines
 
     const [row] = await attachBookingSuggestions(supabase as unknown as SupabaseClient, 'company-1', [
       {
@@ -658,7 +673,49 @@ describe('guessCounterAccount: the avgift draw clears the account the liability 
     expect(row.booking_suggestion).toMatchObject({ account: '2730', label: 'Arbetsgivaravgifter' })
   })
 
-  it('asks for every event date of the list at once, one read per date', async () => {
+  it('asks once for every event date of the list, and reads only the days 2731 and 2730 moved', async () => {
+    const dates = ['2026-08-12', '2026-09-14', '2026-10-12']
+    let calls = 0
+    const { supabase, findCalls } = createTableMockSupabase({
+      skattekonto_rules: { data: SEED_RULES },
+      company_settings: { data: { entity_type: 'aktiebolag', employer_registered: true } },
+      'rpc:get_entries_with_account_lines': () => {
+        calls += 1
+        return { data: [liabilityVerifikat('2730', '2026-07-25')] }
+      },
+    })
+
+    const rows = await attachBookingSuggestions(
+      supabase as unknown as SupabaseClient,
+      'company-1',
+      [...dates, dates[0]].map((transaktionsdatum) => ({
+        transaktionstext: drawText,
+        belopp_skatteverket: -22319,
+        journal_entry_id: null,
+        status: 'booked',
+        transaktionsdatum,
+      })),
+    )
+
+    expect(rows.map((r) => r.booking_suggestion?.account)).toEqual(['2730', '2730', '2730', '2730'])
+    expect(calls).toBe(1)
+    // From the earliest date's 13 months back to the latest date.
+    expect(findCalls('rpc:get_entries_with_account_lines', 'rpc')).toEqual([
+      [
+        {
+          p_company_id: 'company-1',
+          p_start: '2025-07-12',
+          p_end: '2026-10-12',
+          p_accounts: ['2731', '2730'],
+          p_statuses: ['posted'],
+          p_all_lines: false,
+        },
+      ],
+    ])
+    expect(findCalls('journal_entries', 'select')).toEqual([])
+  })
+
+  it('asks for every event date at once, one read per date, when the database has no such call', async () => {
     const dates = ['2026-08-12', '2026-09-14', '2026-10-12']
     // Every read waits until all three are asked for: read one after another, the first never answers.
     let reads = 0
@@ -667,6 +724,9 @@ describe('guessCounterAccount: the avgift draw clears the account the liability 
     const { supabase } = createTableMockSupabase({
       skattekonto_rules: { data: SEED_RULES },
       company_settings: { data: { entity_type: 'aktiebolag', employer_registered: true } },
+      'rpc:get_entries_with_account_lines': {
+        error: { code: 'PGRST202', message: 'Could not find the function public.get_entries_with_account_lines' },
+      },
       journal_entries: async () => {
         reads += 1
         if (reads === dates.length) release()
